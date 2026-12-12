@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/dagucloud/dagu/v2/internal/auth"
@@ -16,8 +17,6 @@ import (
 )
 
 var _ auth.ServiceAccountStore = (*ServiceAccountStore)(nil)
-
-const maxServiceAccountNameLength = 64
 
 // ServiceAccountStore implements [auth.ServiceAccountStore]. Names stay
 // unique across every process that opens the same collection and lock.
@@ -74,6 +73,90 @@ func (s *ServiceAccountStore) Create(ctx context.Context, account *auth.ServiceA
 		}
 		return err
 	})
+}
+
+// CreateMissing stores, in order, each of accounts whose ID no stored account
+// has, and skips the others. An account whose name a stored or earlier
+// account has, ignoring case, takes the first free name that
+// [auth.NumberedServiceAccountName] gives. It reads the stored accounts once,
+// under one hold of the lock, so its cost grows linearly with the accounts.
+func (s *ServiceAccountStore) CreateMissing(ctx context.Context, accounts []*auth.ServiceAccount) error {
+	for _, account := range accounts {
+		if account.ID == "" {
+			return errors.New("service account store: ID is required")
+		}
+		if err := validateServiceAccount(account); err != nil {
+			return err
+		}
+	}
+	return s.lock.Do(ctx, func(held func() error) error {
+		recs, err := listAllStrict(ctx, s.col, persis.ListQuery{})
+		if err != nil {
+			return err
+		}
+		ids := make(map[string]struct{}, len(recs)+len(accounts))
+		names := make(map[string]struct{}, len(recs)+len(accounts))
+		for _, rec := range recs {
+			stored, err := serviceAccountFromRecord(rec)
+			if err != nil {
+				return err
+			}
+			ids[rec.ID] = struct{}{}
+			names[foldName(stored.Name)] = struct{}{}
+		}
+		for _, account := range accounts {
+			if _, taken := ids[account.ID]; taken {
+				continue
+			}
+			base := account.Name
+			for n := 1; ; n++ {
+				account.Name = auth.NumberedServiceAccountName(base, n)
+				if _, taken := names[foldName(account.Name)]; !taken {
+					break
+				}
+			}
+			if err := s.createHeld(ctx, account, held); err != nil {
+				return err
+			}
+			ids[account.ID] = struct{}{}
+			names[foldName(account.Name)] = struct{}{}
+		}
+		return nil
+	})
+}
+
+// createHeld writes account as a new record while the caller holds lock. An
+// ID another record has already is left as stored.
+func (s *ServiceAccountStore) createHeld(ctx context.Context, account *auth.ServiceAccount, held func() error) error {
+	data, err := persis.Encode(account)
+	if err != nil {
+		return err
+	}
+	if err := held(); err != nil {
+		return err
+	}
+	err = s.col.Create(ctx, &persis.Record{
+		ID:        account.ID,
+		Data:      data,
+		CreatedAt: account.CreatedAt,
+		UpdatedAt: account.UpdatedAt,
+	})
+	if errors.Is(err, persis.ErrConflict) {
+		return nil
+	}
+	return err
+}
+
+// foldName returns a key that two names share exactly when strings.EqualFold
+// reports them equal: each rune becomes the least rune of its case folding.
+func foldName(name string) string {
+	return strings.Map(func(r rune) rune {
+		least := r
+		for f := unicode.SimpleFold(r); f != r; f = unicode.SimpleFold(f) {
+			least = min(least, f)
+		}
+		return least
+	}, name)
 }
 
 // GetByID retrieves a service account by its ID.
@@ -252,7 +335,7 @@ func (s *ServiceAccountStore) swap(ctx context.Context, rec *persis.Record, data
 // the account's access as an API key's access is checked.
 func validateServiceAccount(account *auth.ServiceAccount) error {
 	account.Name = strings.TrimSpace(account.Name)
-	if account.Name == "" || utf8.RuneCountInString(account.Name) > maxServiceAccountNameLength {
+	if account.Name == "" || utf8.RuneCountInString(account.Name) > auth.MaxServiceAccountNameLength {
 		return auth.ErrInvalidServiceAccountName
 	}
 	return auth.ValidateAccess(account.Role, account.WorkspaceAccess, account.ProjectGrants)

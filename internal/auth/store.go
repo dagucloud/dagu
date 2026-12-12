@@ -244,6 +244,13 @@ type ServiceAccountStore interface {
 	// same name exists.
 	Create(ctx context.Context, account *ServiceAccount) error
 
+	// CreateMissing stores, in order, each of accounts whose ID no stored
+	// account has, and skips the others. An account whose name a stored or
+	// earlier account has, ignoring case, takes the first free name that
+	// NumberedServiceAccountName gives. It sets the stored name on each
+	// account it stores.
+	CreateMissing(ctx context.Context, accounts []*ServiceAccount) error
+
 	// GetByID retrieves a service account by its ID.
 	// Returns ErrServiceAccountNotFound if the account does not exist.
 	GetByID(ctx context.Context, id string) (*ServiceAccount, error)
