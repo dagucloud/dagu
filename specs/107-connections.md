@@ -6,11 +6,13 @@ Partly implemented.
 
 This spec's behavior is on by default. `experimental_connections: false` in
 the Dagu configuration turns it off. With the switch
-off, no connection endpoint, SSE topic, UI page, CLI help, `dagu_read`
+off, no connection endpoint, SSE topic, UI page, `dagu_read`
 connection target, starter DAG in `dagu example`, or getting started item
 exists; stored
 records stay untouched; DAGs that declare connections still load, and a run
 of one fails before its first step, saying connections are not enabled.
+`dagu connection` stays in the CLI help, and its subcommands fail, saying
+the server does not serve connections.
 
 Behavior lands in parts. Each part that implements a
 section of this spec updates this status, adds conformance tests for what
