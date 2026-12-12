@@ -182,6 +182,24 @@ describe('LibraryDAGPage', () => {
     expect(screen.queryByRole('button', { name: 'Save' })).toBeNull();
   });
 
+  it('warns that the schedule of the DAG never starts a run', () => {
+    answer({
+      data: {
+        spec: SPEC,
+        sha256: 'abc',
+        errors: [],
+        dag: { name: 'etl', schedule: [{ expression: '0 * * * *' }] },
+      },
+    });
+    renderPage();
+
+    expect(
+      screen.getByText(
+        'Library DAGs are not scheduled, so the schedule of this DAG never starts a run.'
+      )
+    ).toBeVisible();
+  });
+
   it('explains a name that the library does not have', () => {
     answer({ error: { code: 'not_found', message: 'not found' } });
     renderPage();

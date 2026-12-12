@@ -456,6 +456,15 @@ Rules:
   URL, secret, or credentials. Of the notification settings they see whether
   SMTP and its secrets are set and the OAuth provider, never the SMTP host,
   account, or sender, or an OAuth tenant or client ID.
+- A notification of a run in a project other than the default project names
+  the project by its display name at the time it is sent: its default title,
+  such as an email's subject, reads `<display name> / <title>`, its default
+  text starts with `Project: <display name>`, and each run of a webhook's
+  default payload has `project`, the project's name. A subject or message
+  template that places no project token is led the same way. Templates
+  read `{{project.name}}` and `{{project.displayName}}` of every project,
+  and a command channel reads `PROJECT_NAME` and `PROJECT_DISPLAY_NAME`.
+  The default project's notifications read as on v2.
 - Changing a project's settings needs the role in that project that
   [Roles](#roles) lists.
 - A credential that every project uses belongs in a secret provider
@@ -521,6 +530,12 @@ Rules:
 - A DAG name resolves in the addressed project: in its DAG directory, then
   among its files that run in place. A name never resolves to a library
   DAG, which a command reaches by path.
+- A command given a DAG name that the addressed project lacks fails, when
+  other projects or the library have a DAG of that name, with the text of
+  the API's `404`: it names those projects, and the error says to pass
+  `--project` with one of them, or names the library DAG's file.
+- `dagu validate` reports a `dag.run` target given by the path of another
+  project's DAG file, with the load error that the run fails with.
 - A local run starts its child process with `--project`. `DAGU_HOME` stays
   the server's, so the child reads the same `config.yaml`.
 - `dagu server`, `dagu scheduler`, `dagu coordinator`, `dagu start-all`,
@@ -991,6 +1006,11 @@ Rules:
 - A missing project is listed as missing and is not scheduled. It keeps its
   registry entry, grants, binding, and state until its DAG directory returns
   or an admin deletes it.
+- A missing project has no DAGs, and a wiki kept in its DAG directory has
+  no pages. Those lists and searches answer empty, also when the directory
+  goes away while the server runs, and a search of every project still
+  covers the others. Creating a wiki page there fails and makes no
+  directory.
 - A project whose DAG directory is gone but which has a file running in
   place that exists is not missing, and keeps running that file.
 - A DAG directory renamed outside Dagu is not a project until an admin
@@ -1284,6 +1304,9 @@ Rules:
   asks before the switch.
 - Every page and live update reads the selected project. A run started
   from the run progress stack opens in the project it started in.
+- While the selected project is missing, every page but the projects page
+  says that its DAG directory is missing. For an admin, the notice links
+  to the projects page.
 - The name of a project appears only where people type it: CLI hints,
   `project_mappings`, and links.
 - Creating a project asks for a display name and suggests a name from it,
@@ -1294,6 +1317,14 @@ Rules:
   shows the server's error and stays open.
 - The access editor, the base config page, and the pages for secrets,
   profiles, notification routes, and incident policies work on one project.
+  The base config page, the pages for secrets, profiles, and notification
+  routes, and the secret dialog name it.
+- A user who is `manager` in a project and not an admin finds API Keys in
+  the navigation. The page lists the keys that user manages, and its
+  dialog offers roles only in the projects where the user is `manager`,
+  with no server-wide role.
+- The users and API keys lists show a user or key with no server-wide role
+  as having project roles only.
 - The projects page shows admins:
   - missing projects
   - unattached state directories, to restore or delete
@@ -1306,7 +1337,10 @@ Rules:
   - for a migrated project that has a `base.yaml` of its own, the global
     base config settings to add to it
 - The Library page lists the library DAGs. Every user can read them; only
-  admins change them.
+  admins change them. A library DAG that sets a schedule carries the
+  warning `dagu validate` gives: the schedule never starts a run.
+- The git sync page of the default project names `git_sync` in
+  `config.yaml`, which sets that project's git sync.
 
 ### Migration
 

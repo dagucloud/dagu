@@ -2033,6 +2033,7 @@ func (b0 GetWorkersRequest_builder) Build() *GetWorkersRequest {
 type GetWorkersResponse struct {
 	state         protoimpl.MessageState `protogen:"hybrid.v1"`
 	Workers       []*WorkerInfo          `protobuf:"bytes,1,rep,name=workers,proto3" json:"workers,omitempty"`
+	Projects      bool                   `protobuf:"varint,2,opt,name=projects,proto3" json:"projects,omitempty"` // As PollResponse.projects
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2069,14 +2070,26 @@ func (x *GetWorkersResponse) GetWorkers() []*WorkerInfo {
 	return nil
 }
 
+func (x *GetWorkersResponse) GetProjects() bool {
+	if x != nil {
+		return x.Projects
+	}
+	return false
+}
+
 func (x *GetWorkersResponse) SetWorkers(v []*WorkerInfo) {
 	x.Workers = v
+}
+
+func (x *GetWorkersResponse) SetProjects(v bool) {
+	x.Projects = v
 }
 
 type GetWorkersResponse_builder struct {
 	_ [0]func() // Prevents comparability and use of unkeyed literals for the builder.
 
-	Workers []*WorkerInfo
+	Workers  []*WorkerInfo
+	Projects bool
 }
 
 func (b0 GetWorkersResponse_builder) Build() *GetWorkersResponse {
@@ -2084,6 +2097,7 @@ func (b0 GetWorkersResponse_builder) Build() *GetWorkersResponse {
 	b, x := &b0, m0
 	_, _ = b, x
 	x.Workers = b.Workers
+	x.Projects = b.Projects
 	return m0
 }
 
@@ -12176,9 +12190,10 @@ const file_proto_coordinator_v1_coordinator_proto_rawDesc = "" +
 	"attemptKey\x12\x1d\n" +
 	"\n" +
 	"attempt_id\x18\x03 \x01(\tR\tattemptId\"\x13\n" +
-	"\x11GetWorkersRequest\"J\n" +
+	"\x11GetWorkersRequest\"f\n" +
 	"\x12GetWorkersResponse\x124\n" +
-	"\aworkers\x18\x01 \x03(\v2\x1a.coordinator.v1.WorkerInfoR\aworkers\"\xbf\x06\n" +
+	"\aworkers\x18\x01 \x03(\v2\x1a.coordinator.v1.WorkerInfoR\aworkers\x12\x1a\n" +
+	"\bprojects\x18\x02 \x01(\bR\bprojects\"\xbf\x06\n" +
 	"\n" +
 	"WorkerInfo\x12\x1b\n" +
 	"\tworker_id\x18\x01 \x01(\tR\bworkerId\x12\x1b\n" +

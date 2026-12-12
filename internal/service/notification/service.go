@@ -37,6 +37,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	notificationmodel "github.com/dagucloud/dagu/v2/internal/notification"
 	"github.com/dagucloud/dagu/v2/internal/persis"
+	"github.com/dagucloud/dagu/v2/internal/project"
 	"github.com/dagucloud/dagu/v2/internal/service/chatbridge"
 	"github.com/dagucloud/dagu/v2/internal/workspace"
 )
@@ -59,6 +60,9 @@ type Service struct {
 	projectsEnabled bool
 	// project names the project whose runs the service reports.
 	project string
+	// projectDisplayName returns the display name of project as it is
+	// now, or is nil.
+	projectDisplayName func() string
 	// connections hands out the notification connection, or nil.
 	connections broker.Connections
 }
@@ -141,6 +145,18 @@ func WithProjectsEnabled(enabled bool) Option {
 func WithProject(name string) Option {
 	return func(s *Service) {
 		s.project = name
+	}
+}
+
+// WithProjectDisplayName sets how the service reads the display name of
+// the project that WithProject names, when it renders a notification.
+// While projects are on, a notification of a project other than the
+// default one names that display name in its title and its default text;
+// the project.displayName template value is it for every project. Without
+// it, the display name is the project's name.
+func WithProjectDisplayName(displayName func() string) Option {
+	return func(s *Service) {
+		s.projectDisplayName = displayName
 	}
 }
 
@@ -1547,12 +1563,13 @@ func (s *Service) sendEmail(ctx context.Context, target notificationmodel.Target
 	if from == "" {
 		return safeErrorf("email sender is not configured")
 	}
-	subject := emailSubjectForEvents(target.Email, events, s.runLinks())
+	links := s.runLinks()
+	subject := emailSubjectForEvents(target.Email, events, links)
 	attachments := []string{}
 	if target.Email.AttachLogs {
 		attachments = logAttachments(events)
 	}
-	body := emailBodyForEvents(target.Email.BodyTemplate, events, s.runLinks())
+	body := emailBodyForEvents(target.Email.BodyTemplate, events, links)
 	return s.sendSMTP(ctx, workspaceSettings.SMTP, func(client *mailer.Client) error {
 		return client.SendWithRecipients(ctx, from, target.Email.To, target.Email.Cc, target.Email.Bcc, subject, body, attachments)
 	})
@@ -1922,7 +1939,7 @@ func signWebhookBody(body []byte, secret string) string {
 	return hex.EncodeToString(mac.Sum(nil))
 }
 
-func titleForEvents(events []chatbridge.NotificationEvent) string {
+func titleForEvents(events []chatbridge.NotificationEvent, links runLinks) string {
 	if len(events) == 1 && events[0].Connection != nil {
 		return connectionTitle(events[0])
 	}
@@ -1930,9 +1947,9 @@ func titleForEvents(events []chatbridge.NotificationEvent) string {
 		return "DAG notification"
 	}
 	if len(events) == 1 {
-		return fmt.Sprintf("%s %s", events[0].Status.Name, events[0].Status.Status.String())
+		return links.withProject(fmt.Sprintf("%s %s", events[0].Status.Name, events[0].Status.Status.String()))
 	}
-	return fmt.Sprintf("%s: %d notifications", events[0].Status.Name, len(events))
+	return links.withProject(fmt.Sprintf("%s: %d notifications", events[0].Status.Name, len(events)))
 }
 
 func emailSubjectForEvents(email *notificationmodel.EmailTarget, events []chatbridge.NotificationEvent, links runLinks) string {
@@ -1943,10 +1960,13 @@ func emailSubjectForEvents(email *notificationmodel.EmailTarget, events []chatbr
 			}
 			subject := strings.TrimSpace(renderNotificationTemplate(email.SubjectTemplate, event, links))
 			if subject != "" {
-				return subject
+				if namesProject(email.SubjectTemplate) {
+					return subject
+				}
+				return links.withProject(subject)
 			}
 		}
-		return titleForEvents(events)
+		return titleForEvents(events, links)
 	}
 	subject := ""
 	if email != nil {
@@ -1955,7 +1975,7 @@ func emailSubjectForEvents(email *notificationmodel.EmailTarget, events []chatbr
 	if subject == "" {
 		subject = "[DAGU]"
 	}
-	return strings.TrimSpace(fmt.Sprintf("%s %s", subject, titleForEvents(events)))
+	return strings.TrimSpace(fmt.Sprintf("%s %s", subject, titleForEvents(events, links)))
 }
 
 func bodyForEvents(events []chatbridge.NotificationEvent, links runLinks) string {
@@ -1976,6 +1996,9 @@ func bodyForEvents(events []chatbridge.NotificationEvent, links runLinks) string
 			b.WriteString("\n\n")
 		}
 		status := event.Status
+		if shown := links.shownProject(); shown != "" {
+			fmt.Fprintf(&b, "Project: %s\n", shown)
+		}
 		fmt.Fprintf(&b, "DAG: %s\n", status.Name)
 		fmt.Fprintf(&b, "Run ID: %s\n", status.DAGRunID)
 		fmt.Fprintf(&b, "Status: %s\n", status.Status.String())
@@ -2013,6 +2036,16 @@ func messageForEvents(
 		}
 		return body
 	}
+	// A template that places no project token is led by the project's
+	// line, as the default body is. An HTML document must start with its
+	// doctype, so it is left as written.
+	projectLine := ""
+	if shown := links.shownProject(); shown != "" && !namesProject(template) && !isHTMLDocument(template) {
+		if escape != nil {
+			shown = escape(shown)
+		}
+		projectLine = "Project: " + shown + "\n"
+	}
 	parts := make([]string, 0, len(events))
 	for _, event := range events {
 		if event.Status == nil {
@@ -2020,10 +2053,26 @@ func messageForEvents(
 		}
 		rendered := strings.TrimSpace(renderTemplateTokens(template, notificationTemplateValues(event, links), escape))
 		if rendered != "" {
-			parts = append(parts, rendered)
+			parts = append(parts, projectLine+rendered)
 		}
 	}
 	return strings.Join(parts, "\n\n")
+}
+
+// namesProject reports whether template places a token of the project.
+func namesProject(template string) bool {
+	for _, match := range notificationTemplateTokenRE.FindAllStringSubmatch(template, -1) {
+		if match[1] == "project.name" || match[1] == "project.displayName" {
+			return true
+		}
+	}
+	return false
+}
+
+// isHTMLDocument reports whether template is an HTML document, as an email
+// body is sent as HTML when it starts with its doctype.
+func isHTMLDocument(template string) bool {
+	return strings.HasPrefix(strings.ToLower(strings.TrimSpace(template)), "<!doctype html")
 }
 
 var notificationTemplateTokenRE = regexp.MustCompile(`\{\{\s*([A-Za-z0-9_.-]+)\s*\}\}`)
@@ -2071,6 +2120,10 @@ func escapeJSONStringContent(value string) string {
 func notificationTemplateValues(event chatbridge.NotificationEvent, links runLinks) map[string]string {
 	values := map[string]string{
 		"event.type": string(event.Type),
+	}
+	if links.project != "" {
+		values["project.name"] = links.project
+		values["project.displayName"] = links.displayName
 	}
 	if !event.ObservedAt.IsZero() {
 		values["event.observedAt"] = event.ObservedAt.Format(time.RFC3339)
@@ -2207,6 +2260,8 @@ type runLinks struct {
 	publicURL string
 	// project names the project of the runs, or is empty to name none.
 	project string
+	// displayName is the display name of project.
+	displayName string
 	// projects reports that projects are on, so a connection's owner is
 	// its project.
 	projects bool
@@ -2216,10 +2271,34 @@ type runLinks struct {
 // project only while projects are on.
 func (s *Service) runLinks() runLinks {
 	links := runLinks{publicURL: s.publicURL(), projects: s.projectsEnabled}
-	if s.projectsEnabled {
+	if s.projectsEnabled && s.project != "" {
 		links.project = s.project
+		links.displayName = s.project
+		if s.projectDisplayName != nil {
+			if name := s.projectDisplayName(); name != "" {
+				links.displayName = name
+			}
+		}
 	}
 	return links
+}
+
+// shownProject returns the display name a notification names its project
+// by: that of a project other than the default one, and "" for the
+// default project, whose notifications read as they did before projects.
+func (l runLinks) shownProject() string {
+	if l.project == "" || strings.EqualFold(l.project, project.DefaultName) {
+		return ""
+	}
+	return l.displayName
+}
+
+// withProject returns title led by the project that shownProject names.
+func (l runLinks) withProject(title string) string {
+	if shown := l.shownProject(); shown != "" {
+		return shown + " / " + title
+	}
+	return title
 }
 
 // run returns the path of the page of the run status reports, or "" when
@@ -2281,7 +2360,7 @@ func normalizeNotificationPublicURL(rawURL string) string {
 // teamsPayloadForEvents builds a Message Card accepted by Teams Workflows and
 // legacy connectors. The summary provides concise notification preview text.
 func teamsPayloadForEvents(template string, events []chatbridge.NotificationEvent, links runLinks) map[string]any {
-	title := titleForEvents(events)
+	title := titleForEvents(events, links)
 	return map[string]any{
 		"@type":    "MessageCard",
 		"@context": "http://schema.org/extensions",
@@ -2353,6 +2432,9 @@ func webhookPayloadForEvents(events []chatbridge.NotificationEvent, links runLin
 		}
 		if runURL := links.url(runPath); runURL != "" {
 			item["runUrl"] = runURL
+		}
+		if links.shownProject() != "" {
+			item["project"] = links.project
 		}
 		items = append(items, item)
 	}

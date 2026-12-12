@@ -232,6 +232,20 @@ export function useIsAdmin(): boolean {
 }
 
 /**
+ * Whether the user can open the API keys page: an admin, or while projects
+ * are on, a manager of a project, who manages the keys limited to the
+ * projects they manage.
+ */
+export function useCanManageAPIKeys(): boolean {
+  const isAdmin = useIsAdmin();
+  const { enabled, projects } = useProjects();
+  return (
+    isAdmin ||
+    (enabled && projects.some((project) => project.role === UserRole.manager))
+  );
+}
+
+/**
  * The user's role for what the server keeps per project, such as nodes and
  * webhooks: while projects are on, the role in the project of the page.
  */

@@ -108,6 +108,11 @@ export const projectMessages = defineMessages({
       'These state directories hold the runs, logs, and settings of a project that the registry no longer has, as after it was restored from an older backup. A project of the same name cannot be created until you restore or delete them.',
     'Restore {name}': 'Restore {name}',
     'Delete the state of {name}': 'Delete the state of {name}',
+    'The DAG directory of {project} is missing, so it shows no DAGs or wiki pages and is not scheduled.':
+      'The DAG directory of {project} is missing, so it shows no DAGs or wiki pages and is not scheduled.',
+    'Open Projects': 'Open Projects',
+    'Ask an admin to restore its directory.':
+      'Ask an admin to restore its directory.',
   },
   'zh-CN': {
     "Couldn't load the projects": '无法加载项目',
@@ -181,8 +186,7 @@ export const projectMessages = defineMessages({
     'Read in v2’s order until the project has a base.yaml of its own.':
       '在项目拥有自己的 base.yaml 之前，按 v2 的顺序读取。',
     'Run work directories': '运行工作目录',
-    'State that moved into projects: {count}':
-      '已移入项目的状态：{count}',
+    'State that moved into projects: {count}': '已移入项目的状态：{count}',
     'No state needed to move.': '没有需要移动的状态。',
     'moved to': '移至',
     'Stayed where they were:': '保留在原处：',
@@ -206,6 +210,10 @@ export const projectMessages = defineMessages({
       '这些状态目录保存着注册表中已不存在的项目的运行、日志和设置，例如注册表从较旧的备份恢复之后。在您恢复或删除它们之前，无法创建同名项目。',
     'Restore {name}': '恢复 {name}',
     'Delete the state of {name}': '删除 {name} 的状态',
+    'The DAG directory of {project} is missing, so it shows no DAGs or wiki pages and is not scheduled.':
+      '{project} 的 DAG 目录不存在，因此不显示 DAG 或 Wiki 页面，也不会被调度。',
+    'Open Projects': '打开项目页面',
+    'Ask an admin to restore its directory.': '请让管理员恢复其目录。',
   },
   ja: {
     "Couldn't load the projects": 'プロジェクトを読み込めませんでした',
@@ -310,6 +318,11 @@ export const projectMessages = defineMessages({
       'これらの状態ディレクトリには、レジストリにもう存在しないプロジェクトの実行、ログ、設定があります。レジストリを古いバックアップから戻した後などに起こります。復元または削除するまで、同じ名前のプロジェクトは作成できません。',
     'Restore {name}': '{name} を復元',
     'Delete the state of {name}': '{name} の状態を削除',
+    'The DAG directory of {project} is missing, so it shows no DAGs or wiki pages and is not scheduled.':
+      '{project} の DAG ディレクトリがないため、DAG と Wiki ページは表示されず、スケジュールもされません。',
+    'Open Projects': 'プロジェクトを開く',
+    'Ask an admin to restore its directory.':
+      '管理者にディレクトリの復元を依頼してください。',
   },
   de: {
     "Couldn't load the projects": 'Die Projekte konnten nicht geladen werden',
@@ -418,6 +431,11 @@ export const projectMessages = defineMessages({
       'Diese Statusverzeichnisse enthalten die Läufe, Logs und Einstellungen eines Projekts, das die Registry nicht mehr kennt, etwa nachdem sie aus einer älteren Sicherung wiederhergestellt wurde. Ein Projekt gleichen Namens kann erst erstellt werden, wenn Sie sie wiederherstellen oder löschen.',
     'Restore {name}': '{name} wiederherstellen',
     'Delete the state of {name}': 'Status von {name} löschen',
+    'The DAG directory of {project} is missing, so it shows no DAGs or wiki pages and is not scheduled.':
+      'Das DAG-Verzeichnis von {project} fehlt, daher zeigt es keine DAGs oder Wiki-Seiten und wird nicht geplant.',
+    'Open Projects': 'Projekte öffnen',
+    'Ask an admin to restore its directory.':
+      'Bitten Sie einen Administrator, sein Verzeichnis wiederherzustellen.',
   },
   fr: {
     "Couldn't load the projects": 'Impossible de charger les projets',
@@ -526,5 +544,10 @@ export const projectMessages = defineMessages({
       'Ces répertoires d’état contiennent les exécutions, journaux et réglages d’un projet que le registre n’a plus, par exemple après sa restauration depuis une sauvegarde plus ancienne. Un projet du même nom ne peut être créé qu’après les avoir restaurés ou supprimés.',
     'Restore {name}': 'Restaurer {name}',
     'Delete the state of {name}': 'Supprimer l’état de {name}',
+    'The DAG directory of {project} is missing, so it shows no DAGs or wiki pages and is not scheduled.':
+      'Le répertoire de DAG de {project} est absent\u00a0: il n’affiche donc aucun DAG ni page wiki et n’est pas planifié.',
+    'Open Projects': 'Ouvrir les projets',
+    'Ask an admin to restore its directory.':
+      'Demandez à un administrateur de restaurer son répertoire.',
   },
 });

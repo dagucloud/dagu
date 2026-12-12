@@ -596,6 +596,7 @@ func (l *ConfigLoader) buildConfig(def Definition) (*Config, error) {
 		load    func()
 	}{
 		{SectionServer, func() { l.loadServerConfig(&cfg, def) }},
+		{SectionServer | SectionScheduler, func() { l.loadServerNotificationConfig(&cfg, def) }},
 		{SectionUI, func() { l.loadUIConfig(&cfg, def) }},
 		{SectionQueues, func() { l.loadQueuesConfig(&cfg, def) }},
 		{SectionCoordinator, func() { l.loadCoordinatorConfig(&cfg, def) }},
@@ -951,21 +952,28 @@ func (l *ConfigLoader) loadServerConfig(cfg *Config, def Definition) {
 	cfg.Server = Server{
 		Host:        def.Host,
 		Port:        def.Port,
-		PublicURL:   def.PublicURL,
 		BasePath:    def.BasePath,
 		APIBasePath: def.APIBasePath,
-		Permissions: map[Permission]bool{
-			PermissionWriteDAGs: true,
-			PermissionRunDAGs:   true,
-		},
 	}
 
-	l.loadServerPermissions(cfg, def)
 	l.loadServerRemoteNodes(cfg, def)
 	l.loadServerFlags(cfg, def)
 	l.loadServerTLS(cfg, def)
 	l.loadServerAuth(cfg, def)
 	l.loadServerDefaults(cfg, def)
+}
+
+// loadServerNotificationConfig loads the server settings that notification
+// delivery reads: the public URL their links use, and the permissions that
+// command channels need. The scheduler delivers notifications too, so it
+// loads them even when it runs without the server.
+func (l *ConfigLoader) loadServerNotificationConfig(cfg *Config, def Definition) {
+	cfg.Server.PublicURL = def.PublicURL
+	cfg.Server.Permissions = map[Permission]bool{
+		PermissionWriteDAGs: true,
+		PermissionRunDAGs:   true,
+	}
+	l.loadServerPermissions(cfg, def)
 }
 
 func (l *ConfigLoader) loadServerPermissions(cfg *Config, def Definition) {
