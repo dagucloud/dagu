@@ -81,27 +81,26 @@ export function useEditorConnections(
     return [...names].sort().join('\n');
   }, [connections, spec]);
 
-  // Tools by connection name. A name without an entry is not asked yet.
+  // Tools by connection name. A name without an entry is not asked yet. A
+  // Map, since a connection name such as "constructor" is an object key.
   const [tools, setTools] = React.useState<
-    Record<string, EditorConnectionTools>
-  >({});
+    ReadonlyMap<string, EditorConnectionTools>
+  >(() => new Map());
 
   React.useEffect(() => {
     if (!namedKey) {
       return;
     }
-    const unasked = namedKey
-      .split('\n')
-      .filter((name) => tools[name] === undefined);
+    const unasked = namedKey.split('\n').filter((name) => !tools.has(name));
     if (unasked.length === 0) {
       return;
     }
-    const settle = (key: string, state: EditorConnectionTools) =>
-      setTools((prev) => ({ ...prev, [key]: state }));
+    const settle = (name: string, state: EditorConnectionTools) =>
+      setTools((prev) => new Map(prev).set(name, state));
     setTools((prev) => {
-      const next = { ...prev };
+      const next = new Map(prev);
       for (const name of unasked) {
-        next[name] = LOADING_TOOLS;
+        next.set(name, LOADING_TOOLS);
       }
       return next;
     });
@@ -123,10 +122,9 @@ export function useEditorConnections(
 
   const refresh = React.useCallback(() => {
     void mutate();
-    setTools((prev) =>
-      Object.fromEntries(
-        Object.entries(prev).filter(([, entry]) => entry.state !== 'failed')
-      )
+    setTools(
+      (prev) =>
+        new Map([...prev].filter(([, entry]) => entry.state !== 'failed'))
     );
   }, [mutate]);
   useConnectionAttentionChange(enabled, refresh);
@@ -146,7 +144,7 @@ export function useEditorConnections(
         status: connection.status,
         account: connection.account || undefined,
         tools: hasTools(connection)
-          ? (tools[connection.name] ?? UNREAD_TOOLS)
+          ? (tools.get(connection.name) ?? UNREAD_TOOLS)
           : NO_TOOLS,
       })),
       refresh,
