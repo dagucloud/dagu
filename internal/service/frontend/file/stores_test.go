@@ -198,44 +198,16 @@ func TestResolveTokenSecret(t *testing.T) {
 func TestNewStoresFailsWhenEventStorageIsUnavailable(t *testing.T) {
 	t.Parallel()
 
+	// The default project's event store is under paths.data_dir.
 	blocker := filepath.Join(t.TempDir(), "blocker")
 	require.NoError(t, os.WriteFile(blocker, []byte("not a directory"), 0o600))
 	cfg := &config.Config{
 		EventStore: config.EventStoreConfig{Enabled: true},
-		Paths:      config.PathsConfig{EventStoreDir: filepath.Join(blocker, "events")},
+		Paths:      config.PathsConfig{DataDir: blocker},
 	}
 
 	_, err := newStores(t, cfg)
 	require.ErrorContains(t, err, "failed to initialize event store")
-}
-
-func TestNewStoresProvidesWorkspaceBaseConfig(t *testing.T) {
-	t.Parallel()
-
-	root := t.TempDir()
-	cfg := &config.Config{
-		Paths: config.PathsConfig{
-			DAGsDir:        filepath.Join(root, "dags"),
-			WikiDir:        filepath.Join(root, "wiki"),
-			DataDir:        filepath.Join(root, "data"),
-			BaseConfig:     filepath.Join(root, "base.yaml"),
-			RemoteNodesDir: filepath.Join(root, "remote-nodes"),
-			WorkspacesDir:  filepath.Join(root, "workspaces"),
-			ViewsDir:       filepath.Join(root, "views"),
-		},
-		Server: config.Server{Auth: config.Auth{Mode: config.AuthModeNone}},
-	}
-
-	stores, err := newStores(t, cfg)
-	require.NoError(t, err)
-	require.NotNil(t, stores.WorkspaceBaseConfig)
-
-	workspaceStore, err := stores.WorkspaceBaseConfig("operations")
-	require.NoError(t, err)
-	require.NoError(t, workspaceStore.UpdateSpec(t.Context(), []byte("max_active_runs: 2\n")))
-	spec, err := workspaceStore.GetSpec(t.Context())
-	require.NoError(t, err)
-	assert.Equal(t, "max_active_runs: 2\n", spec)
 }
 
 // While connections are off, the server builds no connection store and
@@ -268,10 +240,9 @@ func TestNewStoresConnections(t *testing.T) {
 	}
 }
 
-// While projects are on, the server records the status change of a
-// project's connection in that project's event store, where the project's
-// notification monitor reads it, and the notification connection's in the
-// default project's.
+// The server records the status change of a project's connection in that
+// project's event store, where the project's notification monitor reads
+// it, and the notification connection's in the default project's.
 func TestNewStoresRecordConnectionEventsInProject(t *testing.T) {
 	t.Parallel()
 
@@ -283,14 +254,13 @@ func TestNewStoresRecordConnectionEventsInProject(t *testing.T) {
 			DataDir:     filepath.Join(root, "data"),
 		},
 		Server:             config.Server{Auth: config.Auth{Mode: config.AuthModeNone}},
-		ProjectsEnabled:    true,
 		ConnectionsEnabled: true,
 	}
 	cfg.EventStore.Enabled = true
 	stores, err := newStores(t, cfg)
 	require.NoError(t, err)
 	require.NotNil(t, stores.RecordConnectionStatus)
-	for _, key := range []connection.Key{{Workspace: "ops", Name: "mail"}, {Name: "notify"}} {
+	for _, key := range []connection.Key{{Project: "ops", Name: "mail"}, {Name: "notify"}} {
 		stores.RecordConnectionStatus(t.Context(), broker.StatusChange{Connection: key, ConnectionID: key.Name,
 			ConnectionFrom: connection.TokenStatusConnected, ConnectionTo: connection.TokenStatusNeedsReconnect})
 	}
@@ -430,8 +400,8 @@ func TestNewWikiStoreDataLayoutCompatibility(t *testing.T) {
 	})
 }
 
-// TestStoresBumpDAGChangeMarker verifies that editing the global or a workspace
-// base configuration signals DAG changes to schedulers on other hosts.
+// TestStoresBumpDAGChangeMarker verifies that editing the base configuration
+// signals DAG changes to schedulers on other hosts.
 func TestStoresBumpDAGChangeMarker(t *testing.T) {
 	t.Parallel()
 
@@ -446,14 +416,6 @@ func TestStoresBumpDAGChangeMarker(t *testing.T) {
 				require.NoError(t, stores.BaseConfig.UpdateSpec(t.Context(), []byte("env:\n  - A=1\n")))
 			},
 		},
-		{
-			name: "WorkspaceBaseConfig",
-			update: func(t *testing.T, stores frontend.Stores) {
-				store, err := stores.WorkspaceBaseConfig("team")
-				require.NoError(t, err)
-				require.NoError(t, store.UpdateSpec(t.Context(), []byte("env:\n  - A=1\n")))
-			},
-		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -461,7 +423,6 @@ func TestStoresBumpDAGChangeMarker(t *testing.T) {
 			cfg := storesTestConfig(tmpDir, config.InitialAdmin{})
 			cfg.Paths.DAGsDir = filepath.Join(tmpDir, "dags")
 			cfg.Paths.BaseConfig = filepath.Join(tmpDir, "base.yaml")
-			require.NoError(t, os.MkdirAll(filepath.Join(cfg.Paths.DAGsDir, "workspaces", "team"), 0o750))
 
 			stores, err := newStores(t, cfg)
 			require.NoError(t, err)

@@ -5,7 +5,6 @@ package spec102_projects_test
 
 import (
 	"fmt"
-	"net/http"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -52,17 +51,9 @@ func TestSchedulerServesMigratedProject(t *testing.T) {
 	out := filepath.Join(t.TempDir(), "invoices")
 	invoices := in.write(t, "dags/invoices.yaml", fmt.Sprintf("labels:\n  - workspace: billing\n"+
 		"steps:\n  - run: printf '%%s' \"$DAGU_PROJECT\" > '%s'\n", filepath.ToSlash(out)))
-	auth := []string{
-		"DAGU_AUTH_MODE=builtin",
-		"DAGU_AUTH_BUILTIN_INITIAL_ADMIN_USERNAME=admin",
-		"DAGU_AUTH_BUILTIN_INITIAL_ADMIN_PASSWORD=adminpass",
-	}
-	in.serve(t, false, auth, func(base string) {
-		code, body := post(t, base+"/workspaces", login(t, base), `{"name":"billing"}`)
-		require.Equal(t, http.StatusCreated, code, body)
-	})
+	newV2Install(t, in.home).workspace(t, "billing")
 
-	scheduler := in.dagu.StartWithEnv(append(slices.Clone(in.env), "DAGU_EXPERIMENTAL_PROJECTS=true",
+	scheduler := in.dagu.StartWithEnv(append(slices.Clone(in.env),
 		fmt.Sprintf("DAGU_SCHEDULER_PORT=%d", harness.FreePort(t))), "scheduler")
 	t.Cleanup(func() {
 		if t.Failed() {
@@ -71,7 +62,7 @@ func TestSchedulerServesMigratedProject(t *testing.T) {
 		}
 	})
 	require.Eventually(t, func() bool {
-		list := in.run(true, nil, "project", "list")
+		list := in.run(nil, "project", "list")
 		return list.ExitCode() == 0 && regexp.MustCompile(`(?m)^billing\s+billing\s+active\s`).MatchString(list.Stdout())
 	}, harness.WaitTimeout(t), 200*time.Millisecond, "billing is not listed as active")
 	entries, err := os.ReadDir(filepath.Join(in.home, "projects", "billing"))
@@ -79,7 +70,7 @@ func TestSchedulerServesMigratedProject(t *testing.T) {
 	require.Empty(t, entries)
 	require.FileExists(t, invoices)
 
-	in.run(true, nil, "enqueue", "--project", "billing", invoices).ExpectExitCode(0)
+	in.run(nil, "enqueue", "--project", "billing", invoices).ExpectExitCode(0)
 	require.Eventually(t, func() bool {
 		data, err := os.ReadFile(out)
 		return err == nil && string(data) == "billing"

@@ -30,7 +30,6 @@ import { useDebouncedValue } from '@/hooks/useDebouncedValue';
 import { useNavigationSections } from '@/hooks/useNavigationSections';
 import { useI18n } from '@/i18n/I18nProvider';
 import { cn } from '@/lib/utils';
-import { workspaceSelectionQuery } from '@/lib/workspace';
 import type { RegisteredPaletteGroup } from './CommandPaletteProvider';
 
 const WORKFLOW_RESULT_LIMIT = 8;
@@ -93,10 +92,6 @@ export default function CommandPaletteDialog({
   const trimmedQuery = query.trim();
   const debouncedQuery = useDebouncedValue(trimmedQuery, SEARCH_DEBOUNCE_MS);
   const remoteNode = appBar.selectedRemoteNode || 'local';
-  const workspaceQuery = React.useMemo(
-    () => workspaceSelectionQuery(appBar.workspaceSelection),
-    [appBar.workspaceSelection]
-  );
 
   const { data: workflowData, isLoading: workflowsLoading } = useQuery(
     '/dags',
@@ -106,7 +101,6 @@ export default function CommandPaletteDialog({
           remoteNode,
           perPage: WORKFLOW_RESULT_LIMIT,
           ...(debouncedQuery ? { name: debouncedQuery } : {}),
-          ...workspaceQuery,
         },
       },
     })

@@ -582,6 +582,8 @@ export const baseChinese = {
   'Default Layer': '默认层',
   'Default only': '仅默认',
   'Default profile': '默认配置文件',
+  'Project defaults': '项目默认值',
+  Project: '项目',
   'Default route for workflows without workflow overrides.':
     '没有工作流覆盖的工作流的默认路由。',
   'Default route for workflows without workspace or workflow overrides.':
@@ -817,8 +819,6 @@ export const baseChinese = {
   'Full view': '完整视图',
   'Generate HMAC': '生成 HMAC',
   'Git Sync': 'Git 同步',
-  'Git sync allows you to synchronize workflow definitions and Wiki pages with a remote Git repository. Configure it in your server settings.':
-    'Git 同步允许您将工作流定义和 Wiki 页面与远程 Git 仓库进行同步。请在服务器设置中进行配置。',
   Global: '全局',
   '{project} project defaults inherited by its workflows':
     '{project} 项目的默认设置，由其工作流继承',
@@ -1004,8 +1004,6 @@ export const baseChinese = {
   'Manage API keys for programmatic access': '管理用于程序化访问的 API 密钥',
   'Manage channels': '管理频道',
   'Manage connections to remote Dagu instances': '管理到远程 Dagu 实例的连接',
-  'Manage environment profiles and individual secret references used by runs.':
-    '管理运行使用的环境配置文件和单个密钥引用。',
   'Manage rules': '管理规则',
   'Manage user accounts and their roles': '管理用户账户及其角色',
   'Manage views…': '管理视图…',
@@ -2038,10 +2036,10 @@ export const baseChinese = {
     '此工作流不在所选工作区中。',
   'This workflow override has no destinations. Inherited rules are not used while the override exists.':
     '此工作流覆盖没有目标。在覆盖存在期间，继承的规则不会被使用。',
+  "This workflow override replaces the project's rules for future runs. Send test verifies delivery now.":
+    '此工作流覆盖将替换未来运行的项目规则。发送测试以立即验证投递。',
   'This workflow override replaces the project rules for future runs. Send test verifies delivery now.':
     '此工作流覆盖将替换未来运行的项目规则。发送测试以立即验证投递。',
-  'This workflow override replaces workspace and Global rules for future runs. Send test verifies delivery now.':
-    '此工作流覆盖将替换未来运行的工作区和全局规则。发送测试以立即验证投递。',
   'This DAG uses': '此 DAG 使用',
   'This feature requires an active Dagu license or trial. Visit the':
     '此功能需要有效的 Dagu 许可证或试用版。请访问',
@@ -2202,7 +2200,7 @@ export const baseChinese = {
   Workflows: '工作流',
   'Workflows page': '工作流页面',
   Workspace: '工作区',
-  'Workspace access': '工作区访问权限',
+  'Project access': '项目访问权限',
   'Workspace Access': '工作区访问权限',
   'Workspace access is': '工作区访问权限是',
   'Workspace default profile': '工作区默认配置',
@@ -2488,7 +2486,7 @@ export const baseChinese = {
   'View artifacts for {name} {runId}': '查看 {name} {runId} 的制品',
   'View {label}': '查看{label}',
   'Wiki pages': 'Wiki 页面',
-  'Workspace access managed by {provider}': '工作区访问权限由 {provider} 管理',
+  'Project access managed by {provider}': '项目访问权限由 {provider} 管理',
   'You have unsaved changes in {page}. Discard changes?':
     '{page}中有未保存的更改。要放弃更改吗？',
   '“{name}” will be removed for everyone with access to this workspace scope. Workflows are not affected.':

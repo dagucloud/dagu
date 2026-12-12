@@ -23,13 +23,13 @@ const FALLBACK_INTERVAL_MS = 60_000;
 const NO_ATTENTION: ConnectionAttention = {
   needsReconnect: 0,
   refreshTokenExpiring: 0,
-  workspaces: [],
+  signedIn: 0,
 };
 
 /**
- * Returns how many connections the user can see need reconnecting, and how
- * many have a refresh token that expires within two days, with their
- * workspaces. The live stream sends it again only when it changes.
+ * Returns how many connections of the project need reconnecting, and how
+ * many have a refresh token that expires within two days. The live stream
+ * sends it again only when it changes.
  * While another node is selected, the tab's stream is that node's, so the
  * count is polled rather than held on a second stream. While connections
  * are off, it neither streams nor reads.
@@ -44,7 +44,6 @@ export function useConnectionAttention(): ConnectionAttention {
   const enabled =
     useConfig().connectionsEnabled === true &&
     (!streamLocal ||
-      !projects.enabled ||
       findProject(projects.projects, projects.project) !== undefined);
   const sse = useSSE<ConnectionAttention>(
     '/events/connection-attention',

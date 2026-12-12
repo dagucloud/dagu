@@ -391,8 +391,7 @@ func TestRunGrantsWorkspaceRoles(t *testing.T) {
 	key.WorkspaceAccess = &auth.WorkspaceAccess{Grants: []auth.WorkspaceGrant{{Workspace: "con", Role: auth.RoleDeveloper}}}
 	key.ServiceAccountID = "sa-ci"
 	require.NoError(t, keys.Create(ctx, key))
-	// A key made with projects on holds project grants, and keeps them as
-	// they are.
+	// A key that holds project grants keeps them as they are.
 	projectKey, err := auth.NewAPIKey("deploy", "", auth.RoleViewer, "deploy-hash", "dagu_deploy", "admin")
 	require.NoError(t, err)
 	projectKey.WorkspaceAccess = &auth.WorkspaceAccess{Grants: []auth.WorkspaceGrant{}}

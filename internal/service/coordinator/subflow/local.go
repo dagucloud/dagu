@@ -771,10 +771,6 @@ func loadInProcessDAG(
 		dag.WorkingDir = req.DAG.WorkingDir
 	}
 	dag.SourceFile = req.DAG.SourceFile
-	if baseWorkspace := subWorkflowBaseWorkspace(req); baseWorkspace != nil ||
-		(dag.BaseConfigWorkspace != nil && *dag.BaseConfigWorkspace == "") {
-		dag.BaseConfigWorkspace = baseWorkspace
-	}
 	return dag, workspace, nil
 }
 
@@ -793,9 +789,6 @@ func inProcessLoadOptions(
 	}
 	if req.DAG.SourceFile != "" {
 		loadOpts = append(loadOpts, spec.WithSourceFile(req.DAG.SourceFile))
-	}
-	if cfg != nil {
-		loadOpts = append(loadOpts, spec.WithWorkspaceBaseConfigDir(cfg.WorkspaceBaseConfigDir()))
 	}
 	// Params are always applied so that a child started without params still
 	// enforces its required params. A command step's child is the parent's
@@ -823,9 +816,6 @@ func inProcessLoadOptions(
 // ctx carries, so a child gets its caller's project's base config, or "" when
 // none applies.
 func runBaseConfig(ctx context.Context, cfg *config.Config) string {
-	if !cfg.ProjectsEnabled {
-		return cfg.Paths.BaseConfig
-	}
 	// The name of a running project always places a DAG directory.
 	baseConfig, _ := cfg.ProjectBaseConfig(runProject(ctx))
 	return baseConfig

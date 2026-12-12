@@ -38,7 +38,6 @@ function renderBanner(selected: Project, path = '/dags') {
         <MemoryRouter initialEntries={[path]}>
           <ProjectContext.Provider
             value={{
-              enabled: true,
               projects: [selected],
               loaded: true,
               error: null,

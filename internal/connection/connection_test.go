@@ -25,12 +25,12 @@ func TestValidateName(t *testing.T) {
 
 func TestKeyValidate(t *testing.T) {
 	t.Parallel()
-	// A project may take a name that no workspace may, such as all.
-	for _, ws := range []string{"", secret.GlobalWorkspace, "payments", "default", "all"} {
-		assert.NoError(t, connection.Key{Workspace: ws, Name: "mail"}.Validate(), ws)
+	// The notification connection's project is empty.
+	for _, project := range []string{"", "payments", "default", "all"} {
+		assert.NoError(t, connection.Key{Project: project, Name: "mail"}.Validate(), project)
 	}
-	for _, ws := range []string{"../x", ".other", "a b"} {
-		assert.ErrorIs(t, connection.Key{Workspace: ws, Name: "mail"}.Validate(), connection.ErrInvalid, ws)
+	for _, project := range []string{secret.GlobalWorkspace, "../x", ".other", "a b"} {
+		assert.ErrorIs(t, connection.Key{Project: project, Name: "mail"}.Validate(), connection.ErrInvalid, project)
 	}
 }
 
@@ -51,13 +51,13 @@ func TestConnectionValidate(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			conn := &connection.Connection{
-				Workspace: "payments",
-				Name:      "mail",
-				Provider:  connection.ProviderGoogle,
-				App:       "app-1",
-				Grant:     connection.GrantAuthorizationCode,
-				Services:  []connection.Service{{Name: "gmail", Access: connection.AccessRead}},
-				Holder:    connection.HolderLocal,
+				Project:  "payments",
+				Name:     "mail",
+				Provider: connection.ProviderGoogle,
+				App:      "app-1",
+				Grant:    connection.GrantAuthorizationCode,
+				Services: []connection.Service{{Name: "gmail", Access: connection.AccessRead}},
+				Holder:   connection.HolderLocal,
 			}
 			tt.modify(conn)
 			err := conn.Validate()

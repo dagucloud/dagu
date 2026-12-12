@@ -20,12 +20,10 @@ import {
   RunDatePreset,
   RunSpecificPeriod,
   ViewSpecType,
-  ViewWorkspaceScope,
 } from '@/api/v1/schema';
 import type { View } from '@/hooks/useViews';
 import { AppBarContext } from '@/contexts/AppBarContext';
 import { ConfigContext, type Config } from '@/contexts/ConfigContext';
-import { WorkspaceKind } from '@/lib/workspace';
 import DAGRuns from '..';
 
 const {
@@ -231,8 +229,6 @@ function makeRunView(overrides: Partial<View> = {}): View {
     specificPeriod: RunSpecificPeriod.date,
     specificValue: '',
     pinned: false,
-    workspace: '',
-    workspaceScope: ViewWorkspaceScope.all,
     createdAt: '2026-09-15T00:00:00Z',
     updatedAt: '2026-09-15T00:00:00Z',
     ...overrides,
@@ -281,7 +277,6 @@ function renderPage(
             {
               setTitle,
               selectedRemoteNode: 'local',
-              workspaceSelection: { kind: WorkspaceKind.all },
             } as never
           }
         >
@@ -335,7 +330,6 @@ describe('DAGRuns page', () => {
       remoteNode: 'local',
       backfillId: 'bf123456',
       limit: 100,
-      workspace: 'all',
     });
     expect(
       screen.queryByPlaceholderText('Filter by workflow name...')
@@ -995,71 +989,6 @@ describe('DAGRuns page', () => {
     await waitFor(() => {
       expect(lastRunQuery()['dagRunId']).toBeUndefined();
     });
-  });
-
-  it('switches workspaces to the destination default run view', async () => {
-    sharedRunViewState.views.push(
-      makeRunView({
-        id: 'a-view',
-        name: 'Workspace A view',
-        dagName: 'a-dag',
-        workspace: 'a',
-        workspaceScope: ViewWorkspaceScope.workspace,
-        isDefault: true,
-      })
-    );
-    sharedRunViewState.views.push(
-      makeRunView({
-        id: 'b-view',
-        name: 'Workspace B view',
-        dagName: 'b-dag',
-        workspace: 'b',
-        workspaceScope: ViewWorkspaceScope.workspace,
-        isDefault: true,
-      })
-    );
-
-    const setTitle = vi.fn();
-    function Harness(): React.JSX.Element {
-      const [workspace, setWorkspace] = React.useState('a');
-      return (
-        <MemoryRouter initialEntries={['/dag-runs?view=a-view']}>
-          <LocationProbe />
-          <button type="button" onClick={() => setWorkspace('b')}>
-            Switch to workspace B
-          </button>
-          <ConfigContext.Provider value={config}>
-            <AppBarContext.Provider
-              value={
-                {
-                  setTitle,
-                  selectedRemoteNode: 'local',
-                  workspaceSelection: {
-                    kind: WorkspaceKind.workspace,
-                    workspace,
-                  },
-                } as never
-              }
-            >
-              <DAGRuns />
-            </AppBarContext.Provider>
-          </ConfigContext.Provider>
-        </MemoryRouter>
-      );
-    }
-    render(<Harness />);
-
-    await waitFor(() => {
-      expect(lastRunQuery()['name']).toBe('a-dag');
-    });
-
-    fireEvent.click(
-      screen.getByRole('button', { name: 'Switch to workspace B' })
-    );
-    await waitFor(() => {
-      expect(lastRunQuery()['name']).toBe('b-dag');
-    });
-    expect(locationSearchParams().get('view')).toBe('b-view');
   });
 
   it('ignores stale concrete dates for preset views and derives them fresh', async () => {

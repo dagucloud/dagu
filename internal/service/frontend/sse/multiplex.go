@@ -131,8 +131,7 @@ const eventTypeTopicError = "topic_error"
 // streamScope is the project a stream serves.
 type streamScope struct {
 	// key is the scope of the stream's project topics: empty for the
-	// default project and while projects are off, and the project's ID
-	// otherwise.
+	// default project, and the project's ID otherwise.
 	key string
 	// query holds the parameters that name the stream's project.
 	query url.Values

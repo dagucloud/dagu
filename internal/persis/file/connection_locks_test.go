@@ -24,7 +24,7 @@ func TestConnectionLocks(t *testing.T) {
 	// Two processes that share the data directory.
 	first := persisfile.NewServerStores(cfg).ConnectionLocks()
 	second := persisfile.NewServerStores(cfg).ConnectionLocks()
-	work := connection.Key{Workspace: "ops", Name: "work"}
+	work := connection.Key{Project: "ops", Name: "work"}
 
 	lock, err := first.TryLock(ctx, work)
 	require.NoError(t, err)
@@ -37,7 +37,7 @@ func TestConnectionLocks(t *testing.T) {
 	assert.ErrorIs(t, second.WaitUnlocked(short, work), context.DeadlineExceeded)
 
 	// Another connection's lock is separate.
-	other, err := second.TryLock(ctx, connection.Key{Workspace: "Ops", Name: "work"})
+	other, err := second.TryLock(ctx, connection.Key{Project: "Ops", Name: "work"})
 	require.NoError(t, err)
 	other.Unlock()
 
@@ -60,7 +60,7 @@ func TestConnectionCatalogLocks(t *testing.T) {
 	cfg := &config.Config{Paths: config.PathsConfig{DataDir: t.TempDir()}}
 	first := persisfile.NewServerStores(cfg)
 	second := persisfile.NewServerStores(cfg)
-	work := connection.Key{Workspace: "ops", Name: "work"}
+	work := connection.Key{Project: "ops", Name: "work"}
 
 	lock, err := first.ConnectionCatalogLocks().TryLock(ctx, work, "gmail")
 	require.NoError(t, err)

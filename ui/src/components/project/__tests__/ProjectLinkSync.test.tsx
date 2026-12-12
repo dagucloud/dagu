@@ -26,14 +26,13 @@ const INFRA: Project = {
   role: UserRole.viewer,
 };
 
-function renderLink(path: string) {
+function renderLink(path: string, project = 'default') {
   const selectProject = vi.fn();
   const value: ProjectContextValue = {
-    enabled: true,
-    projects: [INFRA],
+    projects: project ? [INFRA] : [],
     loaded: true,
     error: null,
-    project: 'default',
+    project,
     selectProject,
     refresh: vi.fn(),
   };
@@ -63,5 +62,11 @@ describe('ProjectLinkSync', () => {
     expect(selectProject).not.toHaveBeenCalled();
     expect(showToast).toHaveBeenCalledTimes(1);
     expect(showToast.mock.calls[0]?.[0]).toContain('secret');
+  });
+
+  it('ignores a link on a node that lists no projects', () => {
+    const { selectProject } = renderLink('/dags/etl?project=infra', '');
+    expect(selectProject).not.toHaveBeenCalled();
+    expect(showToast).not.toHaveBeenCalled();
   });
 });

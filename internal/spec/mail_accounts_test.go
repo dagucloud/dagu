@@ -320,7 +320,7 @@ steps:
 	assert.Equal(t, "base-password", dag.MailAccounts["alerts@example.com"].Password)
 }
 
-func TestMailAccountsWorkspaceBaseReplacesGlobalEntry(t *testing.T) {
+func TestMailAccountsFallbackBaseReplacesEntry(t *testing.T) {
 	t.Parallel()
 
 	root := t.TempDir()
@@ -340,15 +340,12 @@ mail_accounts:
     password: workspace-password
 `), 0600))
 	dagPath := createTempYAMLFile(t, `
-labels:
-  - workspace=ops
 steps:
   - run: "true"
 `)
 
 	dag, err := spec.Load(context.Background(), dagPath,
-		spec.WithBaseConfig(globalBase),
-		spec.WithWorkspaceBaseConfigDir(workspaceDir),
+		spec.WithBaseConfigFallback(globalBase, filepath.Join(workspaceDir, "ops", "base.yaml")),
 	)
 	require.NoError(t, err)
 

@@ -29,7 +29,6 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/connection/mailauth"
 	"github.com/dagucloud/dagu/v2/internal/connection/statusevent"
 	"github.com/dagucloud/dagu/v2/internal/connection/toolcatalog"
-	"github.com/dagucloud/dagu/v2/internal/dagsettings"
 	"github.com/dagucloud/dagu/v2/internal/eventstore"
 	persisfile "github.com/dagucloud/dagu/v2/internal/persis/file"
 	fileaudit "github.com/dagucloud/dagu/v2/internal/persis/file/audit"
@@ -45,7 +44,6 @@ import (
 	authservice "github.com/dagucloud/dagu/v2/internal/service/auth"
 	"github.com/dagucloud/dagu/v2/internal/service/chatbridge"
 	"github.com/dagucloud/dagu/v2/internal/service/frontend"
-	"github.com/dagucloud/dagu/v2/internal/workspace"
 )
 
 // NewStores creates the file-backed stores used by the frontend service from
@@ -91,13 +89,6 @@ func initStores(
 	// Base config edits change every DAG definition, so they signal the
 	// scheduler on other hosts the same way DAG edits do.
 	changeMarker := filedag.NewChangeMarker(project.DAGChangeMarkerPath())
-	stores.WorkspaceBaseConfig = func(workspaceName string) (dagsettings.BaseConfigStore, error) {
-		return filebaseconfig.New(
-			workspace.BaseConfigPath(project.Paths.DAGsDir, workspaceName),
-			filebaseconfig.WithSkipDefault(true),
-			filebaseconfig.WithOnChange(changeMarker.Bump),
-		)
-	}
 	// Calendar edits change the business days of the DAGs that use them.
 	if cfg.Paths.CalendarsDir != "" {
 		calendarStore, err := server.CalendarStore(filecalendar.WithOnChange(changeMarker.Bump))
@@ -115,9 +106,7 @@ func initStores(
 		}
 	}
 
-	if cfg.ProjectsEnabled {
-		stores.Projects = projectregistry.New(cfg.Paths.DataDir)
-	}
+	stores.Projects = projectregistry.New(cfg.Paths.DataDir)
 
 	var apiKeyStore authmodel.APIKeyStore
 	if cfg.Server.Auth.Mode == config.AuthModeBuiltin {
@@ -141,18 +130,16 @@ func initStores(
 	}
 	stores.Wiki = wikiStore
 	var wikis *projectWikis
-	if cfg.ProjectsEnabled && wikiStore != nil {
+	if wikiStore != nil {
 		// The API addresses the default project's wiki.
 		wikis = newProjectWikis(cfg, stores.Projects, wikiStore)
 		stores.Wiki = wikis.defaults
 		stores.ProjectWiki = wikis.projectStore
 		stores.ProjectWikiDir = wikis.dirOf
 	}
-	if cfg.ProjectsEnabled {
-		// A delete edits the grants through the stores the API serves, so
-		// their indexes stay current.
-		stores.ProjectLifecycle = newProjectLifecycle(cfg, server, stores.Projects, wikis, stores.UserStore, apiKeyStore)
-	}
+	// A delete edits the grants through the stores the API serves, so their
+	// indexes stay current.
+	stores.ProjectLifecycle = newProjectLifecycle(cfg, server, stores.Projects, wikis, stores.UserStore, apiKeyStore)
 
 	workspaceStore, err := newWorkspaceStore(cfg, server)
 	if err != nil {
@@ -271,13 +258,11 @@ func storePathExists(path string) (bool, error) {
 	return false, fmt.Errorf("inspect %s: %w", path, err)
 }
 
+// newWorkspaceStore opens the v2 workspace records, which the server only
+// reads. It creates no directory, so a fresh install has none.
 func newWorkspaceStore(cfg *config.Config, server *persisfile.ServerStores) (*store.WorkspaceStore, error) {
-	dir := cfg.Paths.WorkspacesDir
-	if dir == "" {
+	if cfg.Paths.WorkspacesDir == "" {
 		return nil, fmt.Errorf("workspace store: WorkspacesDir cannot be empty")
-	}
-	if err := os.MkdirAll(dir, 0o750); err != nil {
-		return nil, fmt.Errorf("workspace store: create directory %s: %w", dir, err)
 	}
 	return server.WorkspaceStore()
 }
@@ -307,8 +292,6 @@ func initEncryptedStores(
 			stores.Connect = connectEngine
 			stores.ConnectEvents = connectEvents
 		}
-	} else {
-		stores.StoredConnections = server.StoredConnectionStore
 	}
 
 	remoteNodeStore, err := newRemoteNodeStore(cfg, server, encryptor)
@@ -340,13 +323,12 @@ func initEncryptedStores(
 }
 
 // connectionEventsOf returns the service that receives the status changes
-// of the connections that owner holds. While projects are on, those of a
-// project other than the default one go to that project's store, where
-// its notification monitor sends them through its routes. The rest, and
-// the changes of apps and of the notification connection, go to server,
-// the default project's.
+// of the connections that owner holds. Those of a project other than the
+// default one go to that project's store, where its notification monitor
+// sends them through its routes. The rest, and the changes of apps and of
+// the notification connection, go to server, the default project's.
 func connectionEventsOf(cfg *config.Config, server *eventstore.Service, owner string) *eventstore.Service {
-	if server == nil || !cfg.ProjectsEnabled || owner == "" || strings.EqualFold(owner, project.DefaultName) {
+	if server == nil || owner == "" || strings.EqualFold(owner, project.DefaultName) {
 		return server
 	}
 	paths, err := persisfile.ProjectStorePaths(cfg, owner)

@@ -7,17 +7,11 @@ import dayjs from 'dayjs';
 import React from 'react';
 import { MemoryRouter, useLocation } from 'react-router-dom';
 import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest';
-import {
-  RunDateMode,
-  RunDatePreset,
-  ViewSpecType,
-  ViewWorkspaceScope,
-} from '@/api/v1/schema';
+import { RunDateMode, RunDatePreset, ViewSpecType } from '@/api/v1/schema';
 import type { ArtifactListItem } from '@/features/artifacts/hooks/artifactListPagination';
 import type { View } from '@/hooks/useViews';
 import { AppBarContext } from '@/contexts/AppBarContext';
 import { ConfigContext, type Config } from '@/contexts/ConfigContext';
-import { WorkspaceKind } from '@/lib/workspace';
 import Artifacts from '..';
 import { useClient } from '@/hooks/api';
 import { ArtifactFilePreview } from '@/features/dags/components/artifacts/ArtifactFilePreview';
@@ -155,8 +149,6 @@ function makeArtifactView(overrides: Partial<View> = {}): View {
     dateMode: RunDateMode.preset,
     datePreset: RunDatePreset.all,
     pinned: false,
-    workspace: '',
-    workspaceScope: ViewWorkspaceScope.all,
     createdAt: '2026-09-15T00:00:00Z',
     updatedAt: '2026-09-15T00:00:00Z',
     ...overrides,
@@ -195,7 +187,6 @@ function renderPage(
             {
               setTitle,
               selectedRemoteNode,
-              workspaceSelection: { kind: WorkspaceKind.all },
             } as never
           }
         >
@@ -228,12 +219,11 @@ describe('Artifacts page', () => {
     expect(setTitle).toHaveBeenCalledWith('Artifacts');
   });
 
-  it('passes the workspace and remote node in the query', () => {
+  it('passes the remote node in the query', () => {
     renderPage();
 
     const query = lastQuery();
     expect(query.remoteNode).toBe('local');
-    expect(query.workspace).toBe(WorkspaceKind.all);
     expect(query.limit).toBe(100);
   });
 

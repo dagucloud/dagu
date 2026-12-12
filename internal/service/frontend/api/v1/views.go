@@ -42,29 +42,82 @@ func viewChanged() *Error {
 	}
 }
 
-// ListViews returns the saved views visible to the caller. Workspace-scoped
-// views are returned only when the caller can access that workspace;
-// all-workspace views (empty workspace) are visible to every authenticated user.
+// ListViews returns the saved views visible to the caller (see visibleViews).
 func (a *API) ListViews(ctx context.Context, _ api.ListViewsRequestObject) (api.ListViewsResponseObject, error) {
 	if a.viewStore == nil {
 		return nil, viewStoreUnavailable()
 	}
-	views, err := a.viewStore.List(ctx)
+	views, err := a.visibleViews(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("failed to list views: %w", err)
+		return nil, err
 	}
+	defaults := defaultViews(views)
 	out := make([]api.View, 0, len(views))
 	for _, v := range views {
-		if !a.canViewViewWorkspace(ctx, v.Workspace) {
-			continue
+		resp := toViewResponse(v)
+		if !defaults[v.ID] {
+			resp.IsDefault = nil
 		}
-		out = append(out, toViewResponse(v))
+		out = append(out, resp)
 	}
 	return api.ListViews200JSONResponse{Views: out}, nil
 }
 
-// CreateView creates a saved view. Requires write access to the target
-// workspace (the caller's effective role for that workspace).
+// visibleViews returns the saved views the caller may see, oldest first. A
+// view that v2 saved for a workspace is visible only to callers with access
+// to that workspace; every other view, to every authenticated user.
+func (a *API) visibleViews(ctx context.Context) ([]*view.View, error) {
+	views, err := a.viewStore.List(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("failed to list views: %w", err)
+	}
+	visible := make([]*view.View, 0, len(views))
+	for _, v := range views {
+		if a.canViewViewWorkspace(ctx, v.Workspace) {
+			visible = append(visible, v)
+		}
+	}
+	return visible, nil
+}
+
+// defaultViews returns the IDs of the views that pages open by default: for
+// each type, its default in the all scope, else its first default, which v2
+// kept per workspace scope.
+func defaultViews(views []*view.View) map[string]bool {
+	chosen := make(map[string]*view.View)
+	for _, v := range views {
+		if !v.Default {
+			continue
+		}
+		current, ok := chosen[v.Type]
+		if !ok || (current.WorkspaceScope != view.WorkspaceScopeAll && v.WorkspaceScope == view.WorkspaceScopeAll) {
+			chosen[v.Type] = v
+		}
+	}
+	ids := make(map[string]bool, len(chosen))
+	for _, v := range chosen {
+		ids[v.ID] = true
+	}
+	return ids
+}
+
+// toVisibleViewResponse converts v as ListViews shows it to the caller.
+func (a *API) toVisibleViewResponse(ctx context.Context, v *view.View) (api.View, error) {
+	resp := toViewResponse(v)
+	if !v.Default || v.WorkspaceScope == view.WorkspaceScopeAll {
+		return resp, nil
+	}
+	views, err := a.visibleViews(ctx)
+	if err != nil {
+		return api.View{}, err
+	}
+	if !defaultViews(views)[v.ID] {
+		resp.IsDefault = nil
+	}
+	return resp, nil
+}
+
+// CreateView creates a saved view. Requires the developer role.
 func (a *API) CreateView(ctx context.Context, request api.CreateViewRequestObject) (api.CreateViewResponseObject, error) {
 	if a.viewStore == nil {
 		return nil, viewStoreUnavailable()
@@ -117,11 +170,15 @@ func (a *API) GetView(ctx context.Context, request api.GetViewRequestObject) (ap
 	if !a.canViewViewWorkspace(ctx, v.Workspace) {
 		return api.GetView404JSONResponse(viewNotFound()), nil
 	}
-	return api.GetView200JSONResponse(toViewResponse(v)), nil
+	resp, err := a.toVisibleViewResponse(ctx, v)
+	if err != nil {
+		return nil, err
+	}
+	return api.GetView200JSONResponse(resp), nil
 }
 
-// UpdateView replaces a view's configuration. Requires write access to both the
-// existing and the new target workspace. ID, CreatedBy, and CreatedAt are
+// UpdateView replaces a view's configuration. Requires write access to the
+// view. ID, CreatedBy, CreatedAt, and the scope the view was saved with are
 // preserved from the existing record.
 func (a *API) UpdateView(ctx context.Context, request api.UpdateViewRequestObject) (api.UpdateViewResponseObject, error) {
 	if a.viewStore == nil {
@@ -149,14 +206,12 @@ func (a *API) UpdateView(ctx context.Context, request api.UpdateViewRequestObjec
 	}
 
 	updated := viewFromSpec(*request.Body)
-	if request.Body.Workspace == nil {
-		updated.Workspace = existing.Workspace
-	}
+	// The scope decides who may see and change a view that v2 saved for a
+	// workspace, so an edit keeps it.
+	updated.Workspace = existing.Workspace
+	updated.WorkspaceScope = existing.WorkspaceScope
 	if request.Body.Columns == nil {
 		updated.Columns = slices.Clone(existing.Columns)
-	}
-	if request.Body.WorkspaceScope == nil {
-		updated.WorkspaceScope = existing.WorkspaceScope
 	}
 	if request.Body.DagName == nil {
 		updated.DAGName = existing.DAGName
@@ -216,9 +271,6 @@ func (a *API) UpdateView(ctx context.Context, request api.UpdateViewRequestObjec
 	if err := updated.Validate(); err != nil {
 		return api.UpdateView400JSONResponse(viewBadRequest(err.Error())), nil
 	}
-	if err := a.requireViewWriteForWorkspace(ctx, updated.Workspace); err != nil {
-		return nil, err
-	}
 
 	if err := a.viewStore.Update(ctx, updated, existing.Workspace); err != nil {
 		if errors.Is(err, view.ErrViewNotFound) {
@@ -231,7 +283,11 @@ func (a *API) UpdateView(ctx context.Context, request api.UpdateViewRequestObjec
 	}
 
 	a.logAudit(ctx, audit.CategorySystem, "view_update", viewAuditDetails(updated))
-	return api.UpdateView200JSONResponse(toViewResponse(updated)), nil
+	resp, err := a.toVisibleViewResponse(ctx, updated)
+	if err != nil {
+		return nil, err
+	}
+	return api.UpdateView200JSONResponse(resp), nil
 }
 
 // DeleteView removes a view by ID. Requires write access to the view's workspace.
@@ -296,7 +352,6 @@ func viewFromSpec(spec api.ViewSpec) *view.View {
 	v := &view.View{
 		Name:          spec.Name,
 		IntervalDays:  spec.IntervalDays,
-		Workspace:     valueOf(spec.Workspace),
 		DAGName:       valueOf(spec.DagName),
 		FileName:      valueOf(spec.FileName),
 		Pinned:        valueOf(spec.Pinned),
@@ -322,9 +377,6 @@ func viewFromSpec(spec api.ViewSpec) *view.View {
 		for i, column := range *spec.Columns {
 			v.Columns[i] = string(column)
 		}
-	}
-	if spec.WorkspaceScope != nil {
-		v.WorkspaceScope = string(*spec.WorkspaceScope)
 	}
 	if spec.SortField != nil {
 		v.SortField = string(*spec.SortField)
@@ -353,7 +405,6 @@ func toViewResponse(v *view.View) api.View {
 		CreatedAt:    v.CreatedAt,
 		UpdatedAt:    v.UpdatedAt,
 	}
-	resp.Workspace = ptrOf(v.Workspace)
 	resp.DagName = ptrOf(v.DAGName)
 	resp.Pinned = ptrOf(v.Pinned)
 	resp.CreatedBy = ptrOf(v.CreatedBy)
@@ -367,10 +418,8 @@ func toViewResponse(v *view.View) api.View {
 		resp.Labels = &labels
 	}
 	if v.Type == view.TypeWorkflow {
-		workspaceScope := api.ViewWorkspaceScope(v.WorkspaceScope)
 		sortField := api.ViewSortField(v.SortField)
 		sortOrder := api.ViewSortOrder(v.SortOrder)
-		resp.WorkspaceScope = &workspaceScope
 		resp.SortField = &sortField
 		resp.SortOrder = &sortOrder
 		resp.ActiveOnly = ptrOf(v.ActiveOnly)
@@ -384,26 +433,22 @@ func toViewResponse(v *view.View) api.View {
 		dateMode := api.RunDateMode(v.DateMode)
 		datePreset := api.RunDatePreset(v.DatePreset)
 		specificPeriod := api.RunSpecificPeriod(v.SpecificPeriod)
-		workspaceScope := api.ViewWorkspaceScope(v.WorkspaceScope)
 		resp.DateMode = &dateMode
 		resp.DatePreset = &datePreset
 		resp.SpecificPeriod = &specificPeriod
 		resp.SpecificValue = ptrOf(v.SpecificValue)
 		resp.FromDate = ptrOf(v.FromDate)
 		resp.ToDate = ptrOf(v.ToDate)
-		resp.WorkspaceScope = &workspaceScope
 		resp.IsDefault = ptrOf(v.Default)
 	}
 	if v.Type == view.TypeArtifact {
 		resp.FileName = ptrOf(v.FileName)
 		dateMode := api.RunDateMode(v.DateMode)
 		datePreset := api.RunDatePreset(v.DatePreset)
-		workspaceScope := api.ViewWorkspaceScope(v.WorkspaceScope)
 		resp.DateMode = &dateMode
 		resp.DatePreset = &datePreset
 		resp.FromDate = ptrOf(v.FromDate)
 		resp.ToDate = ptrOf(v.ToDate)
-		resp.WorkspaceScope = &workspaceScope
 		resp.IsDefault = ptrOf(v.Default)
 	}
 	return resp

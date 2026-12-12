@@ -49,20 +49,25 @@ func TestProjectParam_SettingsStayInProject(t *testing.T) {
 	assert.Empty(t, baseConfigSpec(t, server, token, "/api/v1/settings/base-config?project=payments"))
 
 	value := "s3cret"
-	server.Client().Post("/api/v1/secrets?project=infra", api.CreateSecretJSONRequestBody{
+	created := server.Client().Post("/api/v1/secrets?project=infra", api.CreateSecretJSONRequestBody{
 		Ref:          "db-password",
 		ProviderType: api.CreateSecretRequestProviderTypeDaguManaged,
 		Value:        &value,
 	}).WithBearerToken(token).ExpectStatus(http.StatusCreated).Send(t)
+	// A secret belongs to the project the request addresses, not to a
+	// workspace.
+	var createdJSON map[string]any
+	created.Unmarshal(t, &createdJSON)
+	assert.NotContains(t, createdJSON, "workspace")
 	assert.Equal(t, []string{"db-password"}, secretRefs(t, server, token, "/api/v1/secrets?project=infra"))
 	assert.Empty(t, secretRefs(t, server, token, "/api/v1/secrets"))
 
-	server.Client().Put("/api/v1/notification-routes/global?project=infra", api.UpdateGlobalNotificationRoutesJSONRequestBody{
+	server.Client().Put("/api/v1/notification-routes/project?project=infra", api.UpdateProjectNotificationRoutesJSONRequestBody{
 		Enabled: true,
 		Routes:  []api.NotificationRouteInput{},
 	}).WithBearerToken(token).ExpectStatus(http.StatusOK).Send(t)
-	assert.NotNil(t, savedRouteSetID(t, server, token, "/api/v1/notification-routes/global?project=infra"))
-	assert.Nil(t, savedRouteSetID(t, server, token, "/api/v1/notification-routes/global"),
+	assert.NotNil(t, savedRouteSetID(t, server, token, "/api/v1/notification-routes/project?project=infra"))
+	assert.Nil(t, savedRouteSetID(t, server, token, "/api/v1/notification-routes/project"),
 		"the default project's routes stay unsaved")
 }
 
@@ -117,7 +122,7 @@ func TestProjectParam_SettingsNeedProjectRole(t *testing.T) {
 	assert.Equal(t, http.StatusForbidden, createSecret(developer.Key, "infra"))
 
 	assert.Equal(t, "", baseConfigSpec(t, server, developer.Key, "/api/v1/settings/base-config?project=infra"))
-	server.Client().Get("/api/v1/profiles/_global?project=infra").WithBearerToken(developer.Key).
+	server.Client().Get("/api/v1/profiles/_defaults?project=infra").WithBearerToken(developer.Key).
 		ExpectStatus(http.StatusOK).Send(t)
 	server.Client().Get("/api/v1/profiles?project=infra").WithBearerToken(developer.Key).
 		ExpectStatus(http.StatusForbidden).Send(t)
@@ -274,7 +279,7 @@ func TestProjectParam_ChannelsUsedByProject(t *testing.T) {
 		Enabled: true,
 		Webhook: &api.NotificationWebhookTargetInput{Url: new("https://hooks.example.com/T000/secret")},
 	}).WithBearerToken(adminToken).ExpectStatus(http.StatusCreated).Send(t).Unmarshal(t, &channel)
-	server.Client().Put("/api/v1/notification-routes/global?project=infra", api.UpdateGlobalNotificationRoutesJSONRequestBody{
+	server.Client().Put("/api/v1/notification-routes/project?project=infra", api.UpdateProjectNotificationRoutesJSONRequestBody{
 		Enabled: true,
 		Routes:  []api.NotificationRouteInput{{ChannelId: channel.Id, Enabled: true}},
 	}).WithBearerToken(adminToken).ExpectStatus(http.StatusOK).Send(t)
@@ -293,8 +298,7 @@ func TestProjectParam_ChannelsUsedByProject(t *testing.T) {
 	assert.Contains(t, errorMessage(t, resp), "project infra")
 }
 
-// A webhook is never made for a library DAG, which no webhook URL reaches,
-// and a project's secret takes no workspace, which its runs never read.
+// A webhook is never made for a library DAG, which no webhook URL reaches.
 func TestProjectParam_RefusesUnreachableSettings(t *testing.T) {
 	t.Parallel()
 	library := t.TempDir()
@@ -305,14 +309,6 @@ func TestProjectParam_RefusesUnreachableSettings(t *testing.T) {
 
 	server.Client().Post("/api/v1/dags/shared/webhook?project=infra", nil).WithBearerToken(token).
 		ExpectStatus(http.StatusNotFound).Send(t)
-
-	value, workspace := "v", "ops"
-	server.Client().Post("/api/v1/secrets?project=infra", api.CreateSecretJSONRequestBody{
-		Ref:          "scoped",
-		ProviderType: api.CreateSecretRequestProviderTypeDaguManaged,
-		Value:        &value,
-		Workspace:    &workspace,
-	}).WithBearerToken(token).ExpectStatus(http.StatusBadRequest).Send(t)
 }
 
 // A missing project, one with no DAG directory and no DAG running in place,
@@ -497,7 +493,7 @@ func TestProjectParam_ChannelDeleteNeedsReadableRoutes(t *testing.T) {
 		Enabled: true,
 		Webhook: &api.NotificationWebhookTargetInput{Url: new("https://hooks.example.com/T000/secret")},
 	}).WithBearerToken(adminToken).ExpectStatus(http.StatusCreated).Send(t).Unmarshal(t, &channel)
-	server.Client().Put("/api/v1/notification-routes/global?project=infra", api.UpdateGlobalNotificationRoutesJSONRequestBody{
+	server.Client().Put("/api/v1/notification-routes/project?project=infra", api.UpdateProjectNotificationRoutesJSONRequestBody{
 		Enabled: true,
 		Routes:  []api.NotificationRouteInput{},
 	}).WithBearerToken(adminToken).ExpectStatus(http.StatusOK).Send(t)

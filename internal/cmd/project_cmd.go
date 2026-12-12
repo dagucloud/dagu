@@ -17,70 +17,24 @@ import (
 	"github.com/spf13/cobra"
 )
 
-// projectCommandName names the command group. It stays hidden while
-// projects are experimental.
+// projectCommandName names the command group.
 const projectCommandName = "project"
 
 // Project returns the command group that creates, lists, and deletes
 // projects.
 func Project() *cobra.Command {
-	cmd := newProjectCommand(&cobra.Command{
-		Use:    projectCommandName,
-		Short:  "Create, list, and delete projects",
-		Hidden: true,
-	}, cobra.NoArgs, func(ctx *Context, _ []string) error {
-		return ctx.Command.Help()
-	})
-	// Cobra shows the help of a hidden command too, so the help of the group
-	// and its subcommands answers as an unknown command while projects are
-	// off.
-	help := cmd.HelpFunc()
-	cmd.SetHelpFunc(func(c *cobra.Command, args []string) {
-		if cfg, _, err := loadCommandConfig(c, nil); err == nil && cfg.ProjectsEnabled {
-			help(c, args)
-			return
-		}
-		_ = unknownProjectCommand(c)
-		exitProjectHelp(1)
+	cmd := newCommandGroup(&cobra.Command{
+		Use:   projectCommandName,
+		Short: "Create, list, and delete projects",
 	})
 	cmd.AddCommand(projectCreateCommand(), projectListCommand(), projectDeleteCommand())
 	return cmd
 }
 
-// exitProjectHelp ends the process after the help of a project command
-// refuses, which Cobra would end with status 0.
-var exitProjectHelp = os.Exit
-
-// unknownProjectCommand prints and returns the error of a command that does
-// not exist.
-func unknownProjectCommand(cmd *cobra.Command) error {
-	return unknownCommand(cmd, projectCommandName)
-}
-
-// unknownCommand prints and returns the error of the command group name,
-// which does not exist while projects are off.
-func unknownCommand(cmd *cobra.Command, name string) error {
-	root := cmd.Root()
-	err := fmt.Errorf("unknown command %q for %q", name, root.Name())
-	cmd.SilenceErrors = true
-	cmd.PrintErrln(cmd.ErrPrefix(), err.Error())
-	cmd.PrintErrf("Run '%v --help' for usage.\n", root.CommandPath())
-	return err
-}
-
-// newProjectCommand returns a command that, while projects are off, answers
-// as for a command that does not exist, whatever its arguments.
+// newProjectCommand returns cmd, which takes args and runs run.
 func newProjectCommand(cmd *cobra.Command, args cobra.PositionalArgs, run func(*Context, []string) error) *cobra.Command {
-	cmd.Args = cobra.ArbitraryArgs
-	return NewCommand(cmd, nil, func(ctx *Context, values []string) error {
-		if !ctx.Config.ProjectsEnabled {
-			return unknownProjectCommand(ctx.Command)
-		}
-		if err := args(ctx.Command, values); err != nil {
-			return err
-		}
-		return run(ctx, values)
-	})
+	cmd.Args = args
+	return NewCommand(cmd, nil, run)
 }
 
 func projectCreateCommand() *cobra.Command {

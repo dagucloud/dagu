@@ -22,6 +22,8 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/connection"
 	"github.com/dagucloud/dagu/v2/internal/connection/broker"
 	"github.com/dagucloud/dagu/v2/internal/persis/file"
+	"github.com/dagucloud/dagu/v2/internal/persis/file/projectregistry"
+	"github.com/dagucloud/dagu/v2/internal/project"
 )
 
 const (
@@ -254,7 +256,7 @@ func TestModelConnectionHasNoToken(t *testing.T) {
 	})
 	ctx := context.Background()
 	conn, err := f.store.Create(ctx, &connection.Connection{
-		Workspace: "ops", Name: "anthropic-main", Provider: connection.ProviderModel, Grant: connection.GrantAPIKey,
+		Project: "ops", Name: "anthropic-main", Provider: connection.ProviderModel, Grant: connection.GrantAPIKey,
 		Model: &connection.ModelSettings{Preset: "anthropic", Protocols: map[connection.Protocol]connection.ModelProtocol{
 			connection.ProtocolAnthropicMessages: {Origin: "https://api.anthropic.com", Auth: connection.AuthXAPIKey},
 		}},
@@ -1065,9 +1067,9 @@ type fixture struct {
 	conn  *connection.Connection
 }
 
-// newFixture returns a connected connection whose access token expired,
-// with refresh token rt-1, on an app whose token endpoint answers with
-// respond.
+// newFixture returns a connected connection of project ops whose access
+// token expired, with refresh token rt-1, on an app whose token endpoint
+// answers with respond.
 func newFixture(t *testing.T, respond func(http.ResponseWriter, tokenRequest)) *fixture {
 	t.Helper()
 	ctx := context.Background()
@@ -1075,6 +1077,8 @@ func newFixture(t *testing.T, respond func(http.ResponseWriter, tokenRequest)) *
 		cfg:      &config.Config{Paths: config.PathsConfig{DataDir: t.TempDir()}},
 		endpoint: newTokenEndpoint(t, respond),
 	}
+	_, err := projectregistry.New(f.cfg.Paths.DataDir).Create(ctx, project.CreateInput{Name: "ops"})
+	require.NoError(t, err)
 	stores := file.NewServerStores(f.cfg)
 	s, err := stores.ConnectionStore()
 	require.NoError(t, err)
@@ -1093,11 +1097,11 @@ func newFixture(t *testing.T, respond func(http.ResponseWriter, tokenRequest)) *
 	})
 	require.NoError(t, err)
 	f.conn, err = f.store.Create(ctx, &connection.Connection{
-		Workspace: "ops",
-		Name:      "work",
-		Provider:  connection.ProviderOAuth2,
-		App:       app.ID,
-		Grant:     connection.GrantAuthorizationCode,
+		Project:  "ops",
+		Name:     "work",
+		Provider: connection.ProviderOAuth2,
+		App:      app.ID,
+		Grant:    connection.GrantAuthorizationCode,
 	})
 	require.NoError(t, err)
 	f.update(t, func(st *connection.TokenState) {
@@ -1128,7 +1132,7 @@ func (f *fixture) modelConnection(t *testing.T, grant connection.Grant, key stri
 		preset = "vllm"
 	}
 	conn, err := f.store.Create(ctx, &connection.Connection{
-		Workspace: "ops", Name: "model", Provider: connection.ProviderModel, Grant: grant,
+		Project: "ops", Name: "model", Provider: connection.ProviderModel, Grant: grant,
 		Model: &connection.ModelSettings{Preset: preset, Protocols: connection.ModelProtocols(anthropicEndpoints)},
 	})
 	require.NoError(t, err)
@@ -1200,7 +1204,7 @@ func (f *fixture) otherConnection(t *testing.T, endpoint *tokenEndpoint) *connec
 	})
 	require.NoError(t, err)
 	conn, err := f.store.Create(ctx, &connection.Connection{
-		Workspace: "ops", Name: "other", Provider: connection.ProviderOAuth2, App: app.ID, Grant: connection.GrantAuthorizationCode,
+		Project: "ops", Name: "other", Provider: connection.ProviderOAuth2, App: app.ID, Grant: connection.GrantAuthorizationCode,
 	})
 	require.NoError(t, err)
 	_, err = f.store.UpdateTokenState(ctx, conn, func(st *connection.TokenState) error {

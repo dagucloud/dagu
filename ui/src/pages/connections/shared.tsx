@@ -20,13 +20,7 @@ import { useProjectRole, useProjects } from '@/contexts/ProjectContext';
 import { useI18n } from '@/i18n/I18nProvider';
 import dayjs from '@/lib/dayjs';
 import { cn } from '@/lib/utils';
-import { WorkspaceKind, sanitizeWorkspaceSelection } from '@/lib/workspace';
-import type { WorkspaceSelection } from '@/lib/workspace';
-import {
-  effectiveWorkspaceRole,
-  normalizeAccess,
-  roleAtLeast,
-} from '@/lib/workspaceAccess';
+import { roleAtLeast } from '@/lib/roles';
 import { Plug } from 'lucide-react';
 import React from 'react';
 import { Link } from 'react-router-dom';
@@ -36,9 +30,6 @@ type ConnectionRedirect = components['schemas']['ConnectionRedirect'];
 
 /** The router state that asks the connection page to start signing in. */
 export type ConnectionPageState = { connect?: boolean };
-
-/** The workspace value that names the connections of DAGs without one. */
-export const GLOBAL_WORKSPACE = 'global';
 
 /** The connections API serves only the server the browser talks to. */
 export const LOCAL_NODE = 'local';
@@ -71,32 +62,8 @@ const STATUS_BADGES: Record<
   [ConnectionStatus.broken]: { label: 'Broken', variant: 'error' },
 };
 
-export function workspaceForSelection(selection?: WorkspaceSelection): string {
-  const sanitized = sanitizeWorkspaceSelection(selection);
-  if (sanitized.kind === WorkspaceKind.workspace && sanitized.workspace) {
-    return sanitized.workspace;
-  }
-  return GLOBAL_WORKSPACE;
-}
-
-/**
- * The workspace whose connections a page addresses: the one its address
- * names, else fallback. While projects are on, the page's project owns its
- * connections, which the API lists under the global workspace, so a
- * workspace that an older link names is ignored.
- */
-export function useConnectionWorkspace(
-  named: string | null,
-  fallback: string = GLOBAL_WORKSPACE
-): string {
-  const { enabled } = useProjects();
-  if (enabled) return GLOBAL_WORKSPACE;
-  return named || fallback;
-}
-
-export function connectionsPath(workspace: string): string {
-  return `/connections?workspace=${encodeURIComponent(workspace)}`;
-}
+/** The page that lists the connections of the current project. */
+export const CONNECTIONS_PATH = '/connections';
 
 /**
  * The redirect a browser's session of a client type gets: the first offer
@@ -130,17 +97,18 @@ export function clientToRegister(providers: {
     : { clientType: OAuthClientType.desktop, redirectUri: undefined };
 }
 
-/** The page of one connection, as connection events link to it. */
-export function connectionPath(name: string, workspace: string): string {
-  return `/connections/${encodeURIComponent(name)}?workspace=${encodeURIComponent(workspace)}`;
+/** The page of one connection of the current project. */
+export function connectionPath(name: string): string {
+  return `${CONNECTIONS_PATH}/${encodeURIComponent(name)}`;
 }
 
 /**
- * What the current user may do with the connections of a workspace, or,
- * while projects are on, of the page's project: test them and list their
- * tools as developer, and change, connect, and remove them as manager.
+ * What the current user may do with the connections of the page's project:
+ * test them and list their tools as developer, and change, connect, and
+ * remove them as manager. While requests name no project, the server-wide
+ * role decides.
  */
-export function useConnectionAccess(workspace: string): {
+export function useConnectionAccess(): {
   canTest: boolean;
   canManage: boolean;
 } {
@@ -150,13 +118,7 @@ export function useConnectionAccess(workspace: string): {
   if (config.authMode !== 'builtin') {
     return { canTest: true, canManage: true };
   }
-  const role =
-    projectRole !== undefined
-      ? projectRole
-      : effectiveWorkspaceRole(
-          user,
-          workspace === GLOBAL_WORKSPACE ? '' : workspace
-        );
+  const role = projectRole !== undefined ? projectRole : (user?.role ?? null);
   return {
     canTest: roleAtLeast(role, UserRole.developer),
     canManage: roleAtLeast(role, UserRole.manager),
@@ -165,22 +127,16 @@ export function useConnectionAccess(workspace: string): {
 
 /**
  * Whether the current user may read OAuth apps: developer or above, or
- * manager in some workspace, or, while projects are on, in some project
- * (Spec 107, Permissions).
+ * manager in some project (Spec 107, Permissions).
  */
 export function useCanReadOAuthApps(): boolean {
   const { user } = useAuth();
   const config = useConfig();
-  const { enabled, projects } = useProjects();
+  const { projects } = useProjects();
   if (config.authMode !== 'builtin') return true;
   if (roleAtLeast(user?.role ?? null, UserRole.developer)) return true;
-  if (enabled) {
-    return projects.some((project) =>
-      roleAtLeast(project.role, UserRole.manager)
-    );
-  }
-  return normalizeAccess(user?.workspaceAccess).grants.some((grant) =>
-    roleAtLeast(grant.role, UserRole.manager)
+  return projects.some((project) =>
+    roleAtLeast(project.role, UserRole.manager)
   );
 }
 
@@ -279,16 +235,14 @@ export function SignInEnds({
   );
 }
 
-/** The name of a new connection, with why the workspace cannot take it. */
+/** The name of a new connection, with why the project cannot take it. */
 export function NameField({
-  workspace,
   name,
   nameValid,
   taken,
   onName,
   placeholder,
 }: {
-  workspace: string;
   name: string;
   nameValid: boolean;
   taken: boolean;
@@ -323,13 +277,10 @@ export function NameField({
       )}
       {taken && (
         <p id="connection-name-error" className="text-xs text-destructive">
-          {ts('This workspace already has a connection named {name}.', {
+          {ts('This project already has a connection named {name}.', {
             name,
           })}{' '}
-          <Link
-            to={connectionPath(name, workspace)}
-            className="font-medium underline"
-          >
+          <Link to={connectionPath(name)} className="font-medium underline">
             {ts('Open it')}
           </Link>
         </p>

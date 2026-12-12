@@ -32,10 +32,8 @@ function listed(...projects: Project[]) {
   return { data: { projects }, response: { status: 200 } };
 }
 
-function renderState(enabled = true, remoteNode = 'local') {
-  return renderHook(() =>
-    useProjectState({ enabled, remoteNode, canFetch: true })
-  );
+function renderState(remoteNode = 'local') {
+  return renderHook(() => useProjectState({ remoteNode, canFetch: true }));
 }
 
 describe('useProjectState', () => {
@@ -108,27 +106,28 @@ describe('useProjectState', () => {
     expect(localStorage.getItem('dagu-selected-project')).toBe('infra');
   });
 
-  it('turns projects off for a node that answers that they are off', async () => {
+  // A node of an earlier version lists no projects.
+  it('names no project on a node that lists none', async () => {
     clientGET.mockResolvedValue({
       error: { message: 'not found' },
       response: { status: 404 },
     });
     const { result } = renderState();
 
-    await waitFor(() => expect(result.current.enabled).toBe(false));
+    await waitFor(() => expect(result.current.loaded).toBe(true));
     expect(result.current.project).toBe('');
   });
 
   // Only a local admin may list a remote node's projects.
-  it('works without projects on a remote node that refuses the list', async () => {
+  it('names no project on a remote node that refuses the list', async () => {
     localStorage.setItem('dagu-selected-project', 'infra');
     clientGET.mockResolvedValue({
       error: { message: 'forbidden' },
       response: { status: 403 },
     });
-    const { result } = renderState(true, 'edge');
+    const { result } = renderState('edge');
 
-    await waitFor(() => expect(result.current.enabled).toBe(false));
+    await waitFor(() => expect(result.current.loaded).toBe(true));
     expect(result.current.project).toBe('');
     expect(result.current.error).toBeNull();
   });
@@ -137,8 +136,7 @@ describe('useProjectState', () => {
   it('drops the list when the user signs out', async () => {
     clientGET.mockResolvedValue(listed(project('default'), project('infra')));
     const { result, rerender } = renderHook(
-      ({ canFetch }) =>
-        useProjectState({ enabled: true, remoteNode: 'local', canFetch }),
+      ({ canFetch }) => useProjectState({ remoteNode: 'local', canFetch }),
       { initialProps: { canFetch: true } }
     );
     await waitFor(() => expect(result.current.projects).toHaveLength(2));
@@ -157,18 +155,11 @@ describe('useProjectState', () => {
     await waitFor(() =>
       expect(result.current.error?.message).toBe('server down')
     );
-    expect(result.current.enabled).toBe(true);
+    expect(result.current.project).toBe('default');
 
     clientGET.mockResolvedValue(listed(project('default')));
     act(() => result.current.refresh());
     await waitFor(() => expect(result.current.error).toBeNull());
     expect(result.current.projects).toHaveLength(1);
-  });
-
-  it('reads nothing while the server has projects off', () => {
-    const { result } = renderState(false);
-    expect(result.current.enabled).toBe(false);
-    expect(result.current.project).toBe('');
-    expect(clientGET).not.toHaveBeenCalled();
   });
 });

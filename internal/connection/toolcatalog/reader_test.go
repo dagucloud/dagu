@@ -19,6 +19,8 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/connection"
 	"github.com/dagucloud/dagu/v2/internal/connection/toolcatalog"
 	"github.com/dagucloud/dagu/v2/internal/persis/file"
+	"github.com/dagucloud/dagu/v2/internal/persis/file/projectregistry"
+	"github.com/dagucloud/dagu/v2/internal/project"
 )
 
 const (
@@ -187,7 +189,7 @@ func TestCatalogStaticConnection(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
 	conn, err := f.store.Create(testCtx(t), &connection.Connection{
-		Workspace: "ops", Name: "docs", Provider: connection.ProviderMCP, Grant: connection.GrantStatic,
+		Project: "ops", Name: "docs", Provider: connection.ProviderMCP, Grant: connection.GrantStatic,
 		Resource: "https://docs.example.com",
 	})
 	require.NoError(t, err)
@@ -223,8 +225,8 @@ type fixture struct {
 	clock *clock
 }
 
-// newFixture returns a Google connection that uses gmail, calendar, and
-// mailbox, without catalogs.
+// newFixture returns a Google connection of project ops that uses gmail,
+// calendar, and mailbox, without catalogs.
 func newFixture(t *testing.T) *fixture {
 	t.Helper()
 	ctx := context.Background()
@@ -232,6 +234,8 @@ func newFixture(t *testing.T) *fixture {
 		cfg:   &config.Config{Paths: config.PathsConfig{DataDir: t.TempDir()}},
 		clock: &clock{t: time.Date(2026, 11, 27, 9, 0, 0, 0, time.UTC)},
 	}
+	_, err := projectregistry.New(f.cfg.Paths.DataDir).Create(ctx, project.CreateInput{Name: "ops"})
+	require.NoError(t, err)
 	s, err := file.NewServerStores(f.cfg).ConnectionStore()
 	require.NoError(t, err)
 	f.store = s
@@ -246,11 +250,11 @@ func newFixture(t *testing.T) *fixture {
 	})
 	require.NoError(t, err)
 	f.conn, err = s.Create(ctx, &connection.Connection{
-		Workspace: "ops",
-		Name:      "work",
-		Provider:  connection.ProviderGoogle,
-		App:       app.ID,
-		Grant:     connection.GrantAuthorizationCode,
+		Project:  "ops",
+		Name:     "work",
+		Provider: connection.ProviderGoogle,
+		App:      app.ID,
+		Grant:    connection.GrantAuthorizationCode,
 		Services: []connection.Service{
 			{Name: "gmail", Access: connection.AccessRead},
 			{Name: "calendar", Access: connection.AccessRead},

@@ -30,7 +30,7 @@ var ErrTokenHeld = errors.New("another connection holds this refresh token")
 // consent found. It holds no secret.
 type ImportResult struct {
 	Connection *connection.Connection
-	// Duplicates name the other connections of the workspace that hold
+	// Duplicates name the other connections of the project that hold
 	// the same account through the same client.
 	Duplicates []string
 }
@@ -113,7 +113,7 @@ func (e *Engine) Import(
 		defer cancelCleanup()
 		if derr := e.store.Delete(cleanupCtx, created.Key()); derr != nil && !errors.Is(derr, connection.ErrNotFound) {
 			logger.Warn(ctx, "Failed to delete a connection whose import failed",
-				slog.String("workspace", created.Workspace), slog.String("connection", created.Name), tag.Error(derr))
+				slog.String("project", created.Project), slog.String("connection", created.Name), tag.Error(derr))
 		}
 		return nil, fmt.Errorf("connection %q: save the imported token: %w", conn.Name, err)
 	}
@@ -121,7 +121,7 @@ func (e *Engine) Import(
 }
 
 // requireUnheld returns ErrTokenHeld when a connection on this server, in
-// any workspace or for notifications, stores the refresh token whose
+// any project or for notifications, stores the refresh token whose
 // import hash is hash, live or in a session, or was imported from it. A
 // token state that cannot be decoded or decrypted holds no usable token
 // and is skipped; any other failed read fails the check.
@@ -138,7 +138,7 @@ func (e *Engine) requireUnheld(ctx context.Context, hash string) error {
 		if err != nil {
 			return fmt.Errorf("check the refresh token of connection %q: %w", conn.Name, err)
 		}
-		// The holder may be in a workspace the caller cannot see, so the
+		// The holder may be in a project the caller cannot see, so the
 		// error does not name it.
 		if holds(st, hash) {
 			return ErrTokenHeld

@@ -20,8 +20,6 @@ type memoryStore struct {
 	providers  map[string]*incidentmodel.Provider
 	policySets map[string]*incidentmodel.PolicySet
 	states     map[string]*incidentmodel.IncidentState
-	// saved, when set, receives a copy of each state that SaveState stores.
-	saved chan incidentmodel.IncidentState
 }
 
 var _ incidentmodel.Store = (*memoryStore)(nil)
@@ -154,22 +152,10 @@ func (s *memoryStore) DeletePolicySet(_ context.Context, scope incidentmodel.Pol
 
 func (s *memoryStore) SaveState(_ context.Context, state *incidentmodel.IncidentState) error {
 	s.mu.Lock()
+	defer s.mu.Unlock()
 	copy := *state
 	s.states[stateKey(state.ProviderID, state.DedupKey)] = &copy
-	saved := s.saved
-	s.mu.Unlock()
-	if saved != nil {
-		saved <- copy
-	}
 	return nil
-}
-
-// watchSaves sends each state that SaveState stores to saved from now on,
-// or stops sending when saved is nil.
-func (s *memoryStore) watchSaves(saved chan incidentmodel.IncidentState) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.saved = saved
 }
 
 func (s *memoryStore) GetState(_ context.Context, providerID, dedupKey string) (*incidentmodel.IncidentState, error) {

@@ -24,7 +24,7 @@ var testKeyUpdatedAt = time.Date(2026, 12, 6, 10, 0, 0, 0, time.UTC)
 
 func testModelConnection() api.Connection {
 	return api.Connection{
-		Name: "anthropic-main", Workspace: "ops", Provider: api.ConnectionProviderNameModel, Grant: api.ConnectionGrantApiKey,
+		Name: "anthropic-main", Project: "ops", Provider: api.ConnectionProviderNameModel, Grant: api.ConnectionGrantApiKey,
 		Status: api.ConnectionStatusConnected, Preset: new("anthropic"),
 		Protocols: &map[string]api.ModelProtocol{
 			"anthropic-messages": {Origin: "https://api.anthropic.com", Auth: api.ModelAuthXApiKey},
@@ -54,7 +54,7 @@ func TestConnectionAddModel(t *testing.T) {
 	})
 
 	require.NoError(t, err, out.String())
-	assert.Contains(t, fake.sent(), "POST /connections?workspace=ops")
+	assert.Contains(t, fake.sent(), "POST /connections?project=ops")
 	var raw map[string]json.RawMessage
 	fake.body(t, "POST /connections", &raw)
 	assert.JSONEq(t, `[]`, string(raw["services"]))

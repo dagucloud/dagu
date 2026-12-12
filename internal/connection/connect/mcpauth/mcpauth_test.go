@@ -27,6 +27,8 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/connection/broker"
 	"github.com/dagucloud/dagu/v2/internal/connection/connect"
 	"github.com/dagucloud/dagu/v2/internal/persis/file"
+	"github.com/dagucloud/dagu/v2/internal/persis/file/projectregistry"
+	"github.com/dagucloud/dagu/v2/internal/project"
 	"github.com/dagucloud/dagu/v2/internal/test/oauth2test"
 )
 
@@ -400,7 +402,7 @@ func TestCallbackChecksIssuer(t *testing.T) {
 				})
 				require.NoError(t, err)
 				conn, err := f.store.Create(ctx, &connection.Connection{
-					Workspace: "ops", Name: "tracker", Provider: connection.ProviderMCP, App: app.ID,
+					Project: "ops", Name: "tracker", Provider: connection.ProviderMCP, App: app.ID,
 					Grant: connection.GrantAuthorizationCode, Resource: "https://mcp.example.com/mcp",
 				})
 				require.NoError(t, err)
@@ -446,7 +448,7 @@ func TestIssuerCheckFailsClosed(t *testing.T) {
 	})
 	require.NoError(t, err)
 	conn, err := f.store.Create(ctx, &connection.Connection{
-		Workspace: "ops", Name: "tracker", Provider: connection.ProviderMCP, App: app.ID,
+		Project: "ops", Name: "tracker", Provider: connection.ProviderMCP, App: app.ID,
 		Grant: connection.GrantAuthorizationCode, Resource: "https://mcp.example.com/mcp",
 	})
 	require.NoError(t, err)
@@ -495,7 +497,7 @@ func TestConnectSendsResource(t *testing.T) {
 	const resource = "https://mcp.example.com/mcp"
 	require.Equal(t, resource, client.Resource)
 	conn, err := f.store.Create(ctx, &connection.Connection{
-		Workspace: "ops", Name: "tracker", Provider: connection.ProviderMCP, App: app.ID,
+		Project: "ops", Name: "tracker", Provider: connection.ProviderMCP, App: app.ID,
 		Grant: connection.GrantAuthorizationCode, Resource: client.Resource,
 	})
 	require.NoError(t, err)
@@ -551,9 +553,14 @@ func (s *flakyApps) GetApp(ctx context.Context, id string) (*connection.App, err
 	return s.Store.GetApp(ctx, id)
 }
 
+// newFixture returns an engine with p, whose connections are in project
+// ops.
 func newFixture(t *testing.T, p *Provider) *fixture {
 	t.Helper()
-	stores := file.NewServerStores(&config.Config{Paths: config.PathsConfig{DataDir: t.TempDir()}})
+	dataDir := t.TempDir()
+	_, err := projectregistry.New(dataDir).Create(t.Context(), project.CreateInput{Name: "ops"})
+	require.NoError(t, err)
+	stores := file.NewServerStores(&config.Config{Paths: config.PathsConfig{DataDir: dataDir}})
 	store, err := stores.ConnectionStore()
 	require.NoError(t, err)
 	enc, err := stores.Encryptor()

@@ -56,7 +56,6 @@ func newStepSecretFixtureOf(t *testing.T, edit func(*ir.DAG)) *stepSecretFixture
 	require.NoError(t, err)
 	now := time.Now().UTC()
 	sec, err := secretpkg.New(secretpkg.CreateInput{
-		Workspace:    "payments",
 		Ref:          "prod/git-token",
 		ProviderType: secretpkg.ProviderDaguManaged,
 		CreatedBy:    "test",

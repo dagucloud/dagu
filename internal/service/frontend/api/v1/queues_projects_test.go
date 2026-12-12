@@ -270,8 +270,8 @@ func admit(t *testing.T, server test.Server, runIDs ...string) {
 	}
 }
 
-// setupSharedQueueServer starts a server with projects on and a shared
-// queue called shared, which the DAG cleanup of the default project uses.
+// setupSharedQueueServer starts a server with a shared queue called
+// shared, which the DAG cleanup of the default project uses.
 // The queue paths read the shared queues through wrap's result. It returns
 // the server and an admin token.
 func setupSharedQueueServer(t *testing.T, wrap func(*store.ServerQueueStore) queue.SharedQueues) (test.Server, string) {
@@ -279,7 +279,6 @@ func setupSharedQueueServer(t *testing.T, wrap func(*store.ServerQueueStore) que
 	shared := &sharedQueuesProxy{}
 	server := setupBuiltinAuthServerWith(t,
 		test.WithConfigMutator(func(cfg *config.Config) {
-			cfg.ProjectsEnabled = true
 			cfg.Core.SkipExamples = true
 			cfg.Queues.Enabled = true
 			cfg.Queues.Config = []config.QueueConfig{{Name: "shared", MaxActiveRuns: 1}}

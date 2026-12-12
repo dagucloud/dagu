@@ -31,7 +31,7 @@ func opsManager() context.Context {
 
 func (f *connectionsFixture) createModel(ctx context.Context, body *apigen.CreateConnectionRequest) (apigen.Connection, error) {
 	body.Provider = new(apigen.CreateConnectionRequestProviderModel)
-	resp, err := f.api.CreateConnection(ctx, apigen.CreateConnectionRequestObject{Params: apigen.CreateConnectionParams{Workspace: new("ops")}, Body: body})
+	resp, err := f.api.CreateConnection(ctx, apigen.CreateConnectionRequestObject{Body: body})
 	if err := expectResponse[apigen.CreateConnection201JSONResponse](resp, err); err != nil {
 		return apigen.Connection{}, err
 	}
@@ -39,7 +39,7 @@ func (f *connectionsFixture) createModel(ctx context.Context, body *apigen.Creat
 }
 
 func (f *connectionsFixture) updateModel(ctx context.Context, name string, body *apigen.UpdateConnectionRequest) (apigen.Connection, error) {
-	resp, err := f.api.UpdateConnection(ctx, apigen.UpdateConnectionRequestObject{Name: name, Params: apigen.UpdateConnectionParams{Workspace: new("ops")}, Body: body})
+	resp, err := f.api.UpdateConnection(ctx, apigen.UpdateConnectionRequestObject{Name: name, Body: body})
 	if err := expectResponse[apigen.UpdateConnection200JSONResponse](resp, err); err != nil {
 		return apigen.Connection{}, err
 	}
@@ -79,10 +79,10 @@ func TestCreateModelConnection(t *testing.T) {
 	assert.Equal(t, testModelKey, cred.Key)
 	assert.Equal(t, "https://gateway.example.com"+testModelPath, cred.Endpoints[connection.ProtocolOpenAIChat].BaseURL)
 
-	got, err := f.api.GetConnection(manager, apigen.GetConnectionRequestObject{Name: "openai-main", Params: apigen.GetConnectionParams{Workspace: new("ops")}})
+	got, err := f.api.GetConnection(manager, apigen.GetConnectionRequestObject{Name: "openai-main"})
 	require.NoError(t, err)
 	assert.Equal(t, created, apigen.Connection(got.(apigen.GetConnection200JSONResponse)))
-	list, err := f.api.ListConnections(manager, apigen.ListConnectionsRequestObject{Params: apigen.ListConnectionsParams{Workspace: new("ops")}})
+	list, err := f.api.ListConnections(manager, apigen.ListConnectionsRequestObject{})
 	require.NoError(t, err)
 
 	developer := asConnectionUser(auth.RoleViewer, &auth.WorkspaceAccess{Grants: []auth.WorkspaceGrant{{Workspace: "ops", Role: auth.RoleDeveloper}}})
@@ -125,16 +125,16 @@ func TestModelConnectionRefusals(t *testing.T) {
 		body.Name = name
 		_, err := f.createModel(manager, body)
 		requireStatus(t, http.StatusBadRequest, err)
-		_, err = f.store.Get(t.Context(), connection.Key{Workspace: "ops", Name: name})
+		_, err = f.store.Get(t.Context(), connection.Key{Project: "ops", Name: name})
 		require.ErrorIs(t, err, connection.ErrNotFound, "%s: a refused create stores nothing", name)
 	}
 	// A key belongs to a model connection alone.
-	resp, err := f.api.CreateConnection(manager, apigen.CreateConnectionRequestObject{Params: apigen.CreateConnectionParams{Workspace: new("ops")}, Body: &apigen.CreateConnectionRequest{
+	resp, err := f.api.CreateConnection(manager, apigen.CreateConnectionRequestObject{Body: &apigen.CreateConnectionRequest{
 		Name: "google-key", App: &app.Id, Key: new(testModelKey),
 		Services: []apigen.ConnectionServiceRequest{{Name: "gmail", Access: apigen.ConnectionAccessRead}},
 	}})
 	requireStatus(t, http.StatusBadRequest, expectResponse[apigen.CreateConnection201JSONResponse](resp, err))
-	f.createConnection(t, f.admin(), "ops", "google", app.Id)
+	f.createConnection(t, f.admin(), "google", app.Id)
 	_, err = f.updateModel(manager, "google", &apigen.UpdateConnectionRequest{Key: new(testModelKey)})
 	requireStatus(t, http.StatusBadRequest, err)
 
@@ -146,14 +146,14 @@ func TestModelConnectionRefusals(t *testing.T) {
 	_, err = f.createModel(manager, &apigen.CreateConnectionRequest{Name: "main", Preset: new("anthropic"), Key: new(testModelKey)})
 	require.NoError(t, err)
 
-	params := apigen.FetchConnectionTokenParams{Workspace: new("ops")}
+	params := apigen.FetchConnectionTokenParams{}
 	fetched, err := f.api.FetchConnectionToken(manager, apigen.FetchConnectionTokenRequestObject{Name: "main", Params: params})
 	requireStatus(t, http.StatusBadRequest, expectResponse[apigen.FetchConnectionToken200JSONResponse](fetched, err))
 	started, err := f.api.StartConnectionAuthorization(manager, apigen.StartConnectionAuthorizationRequestObject{
-		Name: "main", Params: apigen.StartConnectionAuthorizationParams{Workspace: new("ops")},
+		Name: "main",
 	})
 	requireStatus(t, http.StatusBadRequest, expectResponse[apigen.StartConnectionAuthorization200JSONResponse](started, err))
-	tested, err := f.api.TestConnection(manager, apigen.TestConnectionRequestObject{Name: "main", Params: apigen.TestConnectionParams{Workspace: new("ops")}})
+	tested, err := f.api.TestConnection(manager, apigen.TestConnectionRequestObject{Name: "main"})
 	requireStatus(t, http.StatusBadRequest, expectResponse[apigen.TestConnection200JSONResponse](tested, err))
 	for _, payload := range []string{mustJSON(t, []any{fetched, started, tested}), mustJSON(t, f.audit.entries)} {
 		assert.NotContains(t, payload, testModelKey)
@@ -230,7 +230,7 @@ func TestCreateModelConnectionRollsBack(t *testing.T) {
 	_, err := f.createModel(opsManager(), &apigen.CreateConnectionRequest{Name: "main", Preset: new("anthropic"), Key: new(testModelKey)})
 	require.ErrorContains(t, err, "disk full")
 	assert.NotContains(t, err.Error(), testModelKey)
-	_, err = f.store.Get(t.Context(), connection.Key{Workspace: "ops", Name: "main"})
+	_, err = f.store.Get(t.Context(), connection.Key{Project: "ops", Name: "main"})
 	require.ErrorIs(t, err, connection.ErrNotFound)
 	assert.Empty(t, auditActionsOf(f.audit, "connection_create"))
 }

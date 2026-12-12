@@ -32,35 +32,34 @@ import (
 
 // entryReaderImpl manages DAGs on local filesystem.
 type entryReaderImpl struct {
-	baseConfigPath         string
-	baseConfigFallback     []string // Checked on each refresh, not watched
-	workspaceBaseConfigDir string
-	calendarsDir           string
-	baseConfigState        string
-	baseWatchPaths         []baseWatchPath
-	targetDir              string
-	registry               map[string]*ir.DAG
-	loads                  map[string]dagFileLoad
-	watchedDirs            map[string]string // the path each resolved to when watched
-	lock                   sync.Mutex
-	dagRepository          *persis.DAGRepository
-	dagSource              *dagFileSource
-	watcher                filenotify.FileWatcher
-	recursive              bool
-	skipDirs               []string
-	skipRoots              []string
-	quit                   chan struct{}
-	closeOnce              sync.Once
-	events                 chan persis.DAGChangeEvent
-	newWatcher             func() filenotify.FileWatcher
-	resyncInterval         time.Duration
-	symlinkPollInterval    time.Duration
-	symlinkTargets         map[string]symlinkTarget
-	marker                 *ChangeMarker
-	markerInterval         time.Duration
-	markerRefreshGap       time.Duration
-	markerSeen             markerVersions
-	reportedIssues         map[string]struct{}
+	baseConfigPath      string
+	baseConfigFallback  []string // Checked on each refresh, not watched
+	calendarsDir        string
+	baseConfigState     string
+	baseWatchPaths      []string
+	targetDir           string
+	registry            map[string]*ir.DAG
+	loads               map[string]dagFileLoad
+	watchedDirs         map[string]string // the path each resolved to when watched
+	lock                sync.Mutex
+	dagRepository       *persis.DAGRepository
+	dagSource           *dagFileSource
+	watcher             filenotify.FileWatcher
+	recursive           bool
+	skipDirs            []string
+	skipRoots           []string
+	quit                chan struct{}
+	closeOnce           sync.Once
+	events              chan persis.DAGChangeEvent
+	newWatcher          func() filenotify.FileWatcher
+	resyncInterval      time.Duration
+	symlinkPollInterval time.Duration
+	symlinkTargets      map[string]symlinkTarget
+	marker              *ChangeMarker
+	markerInterval      time.Duration
+	markerRefreshGap    time.Duration
+	markerSeen          markerVersions
+	reportedIssues      map[string]struct{}
 
 	// stopInit cancels the context Init works under. While it is set,
 	// Init rather than Stop closes the watcher. Guarded by lock.
@@ -256,23 +255,22 @@ type registryState struct {
 }
 
 // NewFileEntryReader creates a filesystem DAG entry reader.
-func NewFileEntryReader(dir string, dagRepository *persis.DAGRepository, recursive bool, baseConfigPath, workspaceBaseConfigDir string, opts ...EntryReaderOption) *entryReaderImpl {
+func NewFileEntryReader(dir string, dagRepository *persis.DAGRepository, recursive bool, baseConfigPath string, opts ...EntryReaderOption) *entryReaderImpl {
 	er := &entryReaderImpl{
-		targetDir:              dir,
-		baseConfigPath:         baseConfigPath,
-		workspaceBaseConfigDir: workspaceBaseConfigDir,
-		registry:               make(map[string]*ir.DAG),
-		loads:                  make(map[string]dagFileLoad),
-		watchedDirs:            make(map[string]string),
-		dagRepository:          dagRepository,
-		dagSource:              newDAGFileSource(dir, dagRepository),
-		recursive:              recursive,
-		quit:                   make(chan struct{}),
-		events:                 make(chan persis.DAGChangeEvent, 64),
-		newWatcher:             func() filenotify.FileWatcher { return filenotify.New(time.Minute) },
-		resyncInterval:         defaultResyncInterval,
-		symlinkPollInterval:    defaultSymlinkPollInterval,
-		markerRefreshGap:       defaultMarkerRefreshGap,
+		targetDir:           dir,
+		baseConfigPath:      baseConfigPath,
+		registry:            make(map[string]*ir.DAG),
+		loads:               make(map[string]dagFileLoad),
+		watchedDirs:         make(map[string]string),
+		dagRepository:       dagRepository,
+		dagSource:           newDAGFileSource(dir, dagRepository),
+		recursive:           recursive,
+		quit:                make(chan struct{}),
+		events:              make(chan persis.DAGChangeEvent, 64),
+		newWatcher:          func() filenotify.FileWatcher { return filenotify.New(time.Minute) },
+		resyncInterval:      defaultResyncInterval,
+		symlinkPollInterval: defaultSymlinkPollInterval,
+		markerRefreshGap:    defaultMarkerRefreshGap,
 	}
 	for _, opt := range opts {
 		opt(er)
@@ -284,7 +282,7 @@ func NewFileEntryReader(dir string, dagRepository *persis.DAGRepository, recursi
 // Once Stop has run, it loads the registry without watching. A Stop that runs
 // meanwhile cuts the load short.
 func (er *entryReaderImpl) Init(ctx context.Context) (err error) {
-	for _, path := range []*string{&er.targetDir, &er.baseConfigPath, &er.workspaceBaseConfigDir, &er.calendarsDir} {
+	for _, path := range []*string{&er.targetDir, &er.baseConfigPath, &er.calendarsDir} {
 		if *path != "" {
 			absolute, err := filepath.Abs(*path)
 			if err != nil {
@@ -515,7 +513,7 @@ func (er *entryReaderImpl) watch(ctx context.Context) {
 			switch {
 			case er.isBaseConfigEvent(event), er.isInPlaceEvent(event):
 				scheduleRefresh()
-			case !pathWithin(event.Name, er.targetDir), pathWithin(event.Name, er.workspaceBaseConfigDir):
+			case !pathWithin(event.Name, er.targetDir):
 				continue
 			case er.recursive || er.inPlace:
 				if needsRecursiveRefresh(event) {
@@ -1097,7 +1095,7 @@ func (er *entryReaderImpl) loadRegistry(ctx context.Context, scan DiscoveryResul
 // describeInputState describes the base configs and calendar files the
 // loaded DAGs depend on.
 func (er *entryReaderImpl) describeInputState() string {
-	return describeDefinitionInputState(er.baseConfigPath, er.workspaceBaseConfigDir, er.calendarsDir) +
+	return describeDefinitionInputState(er.baseConfigPath, er.calendarsDir) +
 		describeBaseConfigFallbackState(er.baseConfigPath, er.baseConfigFallback)
 }
 

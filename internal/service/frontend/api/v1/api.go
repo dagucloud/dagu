@@ -70,7 +70,6 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/view"
 	"github.com/dagucloud/dagu/v2/internal/wiki"
 	"github.com/dagucloud/dagu/v2/internal/workspace"
-	"github.com/dagucloud/dagu/v2/internal/workspace/deprecation"
 	"github.com/getkin/kin-openapi/openapi3"
 	"github.com/getkin/kin-openapi/openapi3filter"
 	"github.com/getkin/kin-openapi/routers"
@@ -90,7 +89,7 @@ type API struct {
 	artifactRepository   *persis.ArtifactRepository
 	dagRunMgr            runtime.Manager
 	queueStore           queue.QueueStore
-	sharedQueues         queue.SharedQueues // Queues defined in config.yaml, while projects are on
+	sharedQueues         queue.SharedQueues // Queues defined in config.yaml
 	procRepository       processRepository
 	dagRunLeaseStore     dispatch.DAGRunLeaseStore
 	workerHeartbeatStore dispatch.WorkerHeartbeatStore
@@ -123,7 +122,6 @@ type API struct {
 	workspaceWikiMu      sync.RWMutex
 	secretStore          secretpkg.Store
 	connectionStore      connection.Store
-	storedConnections    func() (connection.Store, error)
 	connectEngine        *connect.Engine
 	toolCatalog          *toolcatalog.Reader
 	toolCalls            toolCalls // Try it calls in flight
@@ -151,7 +149,7 @@ type API struct {
 	projectAPIs          func(project.Project) (*API, bool)
 	libraryAPIs          func(project.Project) (*API, bool)
 	projectDAGs          func(project.Project) (*persis.DAGRepository, bool)
-	routesOnce           sync.Once // Builds routes, which serve the API while projects are on
+	routesOnce           sync.Once // Builds routes, which serve the requests dispatched to the API
 	routes               http.Handler
 	leaseStaleThreshold  time.Duration
 	runSortDAGLimit      int
@@ -167,21 +165,19 @@ type API struct {
 	dagMutationNotifier  func(fileName string)
 	wikiMutationNotifier func()
 	connectionChanged    func()
-	baseConfigProvider   dagsettings.BaseConfigProvider
 	oidcRoleMapping      func() config.OIDCRoleMapping
 	openCodeHost         *opencodehost.Host
 	// admission refuses the requests that would admit a run while it is
 	// closed; nil admits them.
-	admission            *intake.Gate
-	workspaceDeprecation deprecation.Sources
-	serviceDAGFailures   failureStreaks
-	serviceDAGReads      serviceDAGDirectoryReads
-	activities           activityCache
-	activityReads        singleflight.Group
-	runChanges           runChanges
-	restartBackoffStore  schedulerstate.RestartBackoffStore
-	periodStore          schedulerstate.PeriodStore
-	process              serverProcess // What health reports of the server process
+	admission           *intake.Gate
+	serviceDAGFailures  failureStreaks
+	serviceDAGReads     serviceDAGDirectoryReads
+	activities          activityCache
+	activityReads       singleflight.Group
+	runChanges          runChanges
+	restartBackoffStore schedulerstate.RestartBackoffStore
+	periodStore         schedulerstate.PeriodStore
+	process             serverProcess // What health reports of the server process
 	// socketUser gives the user that a request on the local socket without
 	// a credential acts as, or is nil.
 	socketUser frontendauth.SocketUser
@@ -376,12 +372,6 @@ func WithCalendarStore(store persis.CalendarStore) APIOption {
 	}
 }
 
-func WithWorkspaceBaseConfigProvider(provider dagsettings.BaseConfigProvider) APIOption {
-	return func(a *API) {
-		a.baseConfigProvider = provider
-	}
-}
-
 // WithSecretStore returns an APIOption that sets the secret registry store.
 func WithSecretStore(store secretpkg.Store) APIOption {
 	return func(a *API) {
@@ -397,16 +387,6 @@ func WithConnections(store connection.Store, engine *connect.Engine, catalog *to
 		a.connectionStore = store
 		a.connectEngine = engine
 		a.toolCatalog = catalog
-	}
-}
-
-// WithStoredConnections returns an APIOption that sets what opens the
-// connections stored by an earlier run while the API has no connection
-// store. Workspace deletes and renames check them. open returns nil when
-// none are stored.
-func WithStoredConnections(open func() (connection.Store, error)) APIOption {
-	return func(a *API) {
-		a.storedConnections = open
 	}
 }
 
@@ -541,14 +521,6 @@ func WithWorkspaceStore(s workspace.Store) APIOption {
 	}
 }
 
-// WithWorkspaceDeprecation sets where the workspace settings that v3.0 stops
-// applying are read from.
-func WithWorkspaceDeprecation(src deprecation.Sources) APIOption {
-	return func(a *API) {
-		a.workspaceDeprecation = src
-	}
-}
-
 // WithBaseConfigFallback sets the base config files that apply while the
 // file at paths.base_config does not exist; see spec.WithBaseConfigFallback.
 func WithBaseConfigFallback(files ...string) APIOption {
@@ -567,7 +539,7 @@ func WithRunDirs(logDir, artifactDir string) APIOption {
 }
 
 // WithProjectAccess sets the project access checker. Setting it turns on the
-// API surface of projects, which stays off while projects are off.
+// API surface of projects, which stays off without it.
 func WithProjectAccess(c *projectaccess.Checker) APIOption {
 	return func(a *API) {
 		a.projectAccess = c
@@ -651,8 +623,8 @@ func WithDAGRunLeaseStore(store dispatch.DAGRunLeaseStore) APIOption {
 }
 
 // WithSharedQueues sets the store of the queues defined in config.yaml,
-// which every project shares while projects are on. The queue paths read
-// those queues' runs of every project the caller can see from it.
+// which every project shares. The queue paths read those queues' runs of
+// every project the caller can see from it.
 func WithSharedQueues(store queue.SharedQueues) APIOption {
 	return func(a *API) {
 		a.sharedQueues = store
@@ -727,19 +699,12 @@ func New(
 	for _, opt := range opts {
 		opt(a)
 	}
-	a.requireValidBaseConfigWiring()
 
 	// Set read-only mode flag based on git sync config
 	// When enabled with push disabled, DAG write operations are blocked
 	a.dagWritesDisabled = cfg.GitSync.Enabled && !cfg.GitSync.PushEnabled
 
 	return a
-}
-
-func (a *API) requireValidBaseConfigWiring() {
-	if a.baseConfigStore != nil && a.baseConfigProvider == nil {
-		panic("api: workspace base config provider must be configured when base config store is configured")
-	}
 }
 
 // runDirs returns the log and artifact directories of the runs that the API
@@ -801,7 +766,6 @@ func (a *API) ConfigureRoutes(ctx context.Context, r chi.Router, writeTimeout ti
 		r.Use(frontendauth.Middleware(authOptions))
 		r.Use(a.externalIdentityMiddleware(frontendauth.PublicPathMatcher(authOptions)))
 		r.Use(a.restAuditSubjectMiddleware())
-		r.Use(a.projectsOffMiddleware(mountedAPIPath))
 		r.Use(a.hideDesktopRoutes(mountedAPIPath))
 		r.Use(remoteNodeAuthorization)
 		r.Use(workerAccessAuthorization)
@@ -822,6 +786,7 @@ func (a *API) ConfigureRoutes(ctx context.Context, r chi.Router, writeTimeout ti
 		r.Use(WithRemoteNode(a.remoteNodeResolver, mountedAPIPath))
 		// A remote node checks the body of a request that it serves.
 		r.Use(closedBodyMiddleware(swagger, mountedAPIPath))
+		r.Use(refuseWorkspaceAccess(mountedAPIPath))
 		r.Use(WebhookRequestContextMiddleware(a.webhookMaxPayloadSize()))
 
 		// The last middleware runs first, so the external check runs before

@@ -6,17 +6,12 @@ import MarkdownEditor, {
 } from '@/components/editors/MarkdownEditor';
 import { WikiPageMarkdownPreview } from '@/components/ui/wiki-page-markdown-preview';
 import { useSimpleToast } from '@/components/ui/simple-toast';
-import { useCanWrite, useCanWriteForWorkspace } from '@/contexts/AuthContext';
+import { useCanWrite } from '@/contexts/AuthContext';
 import { useWikiPageTabContext } from '@/contexts/WikiPageTabContext';
 import { useClient, useQuery } from '@/hooks/api';
 import { useContentEditor } from '@/hooks/useContentEditor';
 import { useWikiPageSSE } from '@/hooks/useWikiPageSSE';
 import { sseFallbackOptions, useSSECacheSync } from '@/hooks/useSSECacheSync';
-import {
-  isMutableWorkspaceSelection,
-  workspaceWikiQueryForWorkspace,
-  workspaceWikiSelectionQuery,
-} from '@/lib/workspace';
 import { cn } from '@/lib/utils';
 import { useCopyFeedback } from '@/hooks/useCopyFeedback';
 import { AppBarContext } from '@/contexts/AppBarContext';
@@ -55,7 +50,6 @@ import { useI18n } from '@/i18n/I18nProvider';
 type Props = {
   tabId: string;
   wikiPagePath: string;
-  workspace?: string | null;
   onDeleteWikiPage?: () => void;
   onContentChange?: (content: string | null) => void;
 };
@@ -67,7 +61,6 @@ function normalizeWikiPageContentForSave(content: string): string {
 function WikiPageEditor({
   tabId,
   wikiPagePath,
-  workspace,
   onDeleteWikiPage,
   onContentChange,
 }: Props) {
@@ -75,50 +68,14 @@ function WikiPageEditor({
   const client = useClient();
   const appBarContext = useContext(AppBarContext);
   const remoteNode = appBarContext.selectedRemoteNode || 'local';
-  const workspaceSelection = appBarContext.workspaceSelection;
-  const selectedWorkspaceQuery = useMemo(
-    () => workspaceWikiSelectionQuery(workspaceSelection),
-    [workspaceSelection]
-  );
-  const workspaceQuery = useMemo(
-    () =>
-      workspace === undefined
-        ? (selectedWorkspaceQuery ?? workspaceWikiQueryForWorkspace(null))
-        : workspaceWikiQueryForWorkspace(workspace),
-    [selectedWorkspaceQuery, workspace]
-  );
-  const workspaceTargetQuery = useMemo(
-    () =>
-      workspace === undefined
-        ? selectedWorkspaceQuery
-        : workspaceWikiQueryForWorkspace(workspace),
-    [selectedWorkspaceQuery, workspace]
-  );
-  const workspaceQueryKey = useMemo(
-    () => JSON.stringify(workspaceQuery),
-    [workspaceQuery]
-  );
-  const canWriteSelectedScope = useCanWrite();
-  const canWriteWikiWorkspace = useCanWriteForWorkspace(workspace ?? '');
-  const canWrite =
-    workspace === undefined ? canWriteSelectedScope : canWriteWikiWorkspace;
-  const canEdit =
-    canWrite &&
-    !!workspaceTargetQuery &&
-    (workspace !== undefined ||
-      isMutableWorkspaceSelection(workspaceSelection));
+  const canEdit = useCanWrite();
   const canEditRef = useRef(canEdit);
   canEditRef.current = canEdit;
   const { showToast } = useSimpleToast();
   const { markTabUnsaved, markTabSaved, openWikiPage } =
     useWikiPageTabContext();
 
-  const wikiPageSSE = useWikiPageSSE(
-    wikiPagePath,
-    !!wikiPagePath,
-    workspaceQuery,
-    remoteNode
-  );
+  const wikiPageSSE = useWikiPageSSE(wikiPagePath, !!wikiPagePath, remoteNode);
 
   // Fetch page — SWR is the single source of truth, refreshed by live invalidations
   const { data: page, mutate: mutateWikiPage } = useQuery(
@@ -128,7 +85,6 @@ function WikiPageEditor({
         query: {
           remoteNode,
           path: wikiPagePath,
-          ...workspaceQuery,
         },
       },
     },
@@ -152,7 +108,6 @@ function WikiPageEditor({
     key: JSON.stringify({
       wikiPagePath,
       remoteNode,
-      workspace: workspaceQueryKey,
     }),
     serverContent,
   });
@@ -176,9 +131,8 @@ function WikiPageEditor({
       JSON.stringify({
         tabId,
         remoteNode,
-        workspace: workspaceQueryKey,
       }),
-    [remoteNode, tabId, workspaceQueryKey]
+    [remoteNode, tabId]
   );
   const { clearPersistedDraft, currentValueRef, hasUnsavedChangesRef } =
     useWikiPageDraftPersistence({
@@ -220,12 +174,7 @@ function WikiPageEditor({
   }, [currentValue, onContentChange]);
 
   const handleSave = useCallback(async () => {
-    if (
-      isSaving ||
-      !canEdit ||
-      !workspaceTargetQuery ||
-      !hasUnsavedChangesRef.current
-    ) {
+    if (isSaving || !canEdit || !hasUnsavedChangesRef.current) {
       return;
     }
     setIsSaving(true);
@@ -235,7 +184,7 @@ function WikiPageEditor({
     try {
       const { error } = await client.PATCH('/wiki/page', {
         params: {
-          query: { remoteNode, path: wikiPagePath, ...workspaceTargetQuery },
+          query: { remoteNode, path: wikiPagePath },
         },
         body: { content: contentToSave },
       });
@@ -265,7 +214,6 @@ function WikiPageEditor({
   }, [
     isSaving,
     canEdit,
-    workspaceTargetQuery,
     client,
     remoteNode,
     wikiPagePath,
@@ -318,7 +266,6 @@ function WikiPageEditor({
               remoteNode,
               path: wikiPagePath,
               name,
-              ...workspaceTargetQuery,
             },
           },
           body: file as unknown as string,
@@ -354,7 +301,6 @@ function WikiPageEditor({
       client,
       remoteNode,
       wikiPagePath,
-      workspaceTargetQuery,
       showToast,
       setCurrentValue,
       currentValueRef,
@@ -580,14 +526,13 @@ function WikiPageEditor({
           />
         ) : (
           <div className="h-full overflow-y-auto p-6">
-            <WikiLiveProvider workspace={workspace ?? null}>
+            <WikiLiveProvider>
               <WikiPageMarkdownPreview
                 content={currentValue}
                 linkContext={{
-                  workspace: workspace ?? null,
                   wikiPagePath,
-                  onOpenWikiPage: (path, ws) =>
-                    openWikiPage(path, path.split('/').pop() || path, ws),
+                  onOpenWikiPage: (path) =>
+                    openWikiPage(path, path.split('/').pop() || path),
                 }}
               />
             </WikiLiveProvider>
@@ -611,7 +556,6 @@ function WikiPageEditor({
         isOpen={historyOpen}
         onClose={() => setHistoryOpen(false)}
         wikiPagePath={wikiPagePath}
-        workspace={workspace ?? null}
         currentContent={currentValue ?? ''}
         onRestore={(content) => setCurrentValue(content)}
       />

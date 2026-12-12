@@ -12,12 +12,7 @@ import userEvent from '@/test/userEvent';
 import React from 'react';
 import { MemoryRouter } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import {
-  ProjectState,
-  UserRole,
-  ViewSpecType,
-  ViewWorkspaceScope,
-} from '@/api/v1/schema';
+import { ProjectState, UserRole, ViewSpecType } from '@/api/v1/schema';
 import { AppBarContext } from '@/contexts/AppBarContext';
 import { ConfigContext, type Config } from '@/contexts/ConfigContext';
 import {
@@ -27,7 +22,6 @@ import {
 import { UserPreferencesProvider } from '@/contexts/UserPreference';
 import { I18nProvider } from '@/i18n/I18nProvider';
 import { mainListItems as MainListItems } from '../menu';
-import { defaultWorkspaceSelection, WorkspaceKind } from '@/lib/workspace';
 import { preloadStaticCatalogs } from '@/test/catalogs';
 
 preloadStaticCatalogs();
@@ -46,9 +40,6 @@ const useViewsMock = vi.fn();
 const useConnectionAttentionMock = vi.fn();
 
 vi.mock('@/components/LicenseBadge', () => ({ LicenseBadge: () => null }));
-vi.mock('@/components/WorkspaceDeprecationNotice', () => ({
-  WorkspaceDeprecationNotice: () => null,
-}));
 
 vi.mock('@/contexts/AuthContext', () => ({
   useAuth: () => useAuthMock(),
@@ -94,7 +85,6 @@ const config: Config = {
   version: 'test',
   maxDashboardPageLimit: 100,
   remoteNodes: 'local',
-  initialWorkspaces: [],
   authMode: 'builtin',
   setupRequired: false,
   oidcEnabled: false,
@@ -164,12 +154,6 @@ function renderMenu(
                 setRemoteNodes: vi.fn(),
                 selectedRemoteNode: 'local',
                 selectRemoteNode: vi.fn(),
-                workspaces: [],
-                workspaceError: null,
-                workspaceSelection: defaultWorkspaceSelection(),
-                selectWorkspace: vi.fn(),
-                createWorkspace: vi.fn(),
-                deleteWorkspace: vi.fn(),
                 ...appBarOverride,
               }}
             >
@@ -196,7 +180,7 @@ beforeEach(() => {
   useConnectionAttentionMock.mockReturnValue({
     needsReconnect: 0,
     refreshTokenExpiring: 0,
-    workspaces: [],
+    signedIn: 0,
   });
   useAuthMock.mockReturnValue({
     user: { id: '1', username: 'admin', role: UserRole.admin },
@@ -286,7 +270,6 @@ describe('sidebar menu', () => {
     async ({ names }) => {
       const selectProject = vi.fn();
       renderMenu('/cockpit', {}, { remoteNodes: [] }, true, false, {
-        enabled: true,
         project: 'default',
         projects: names.map((name) => ({
           name,
@@ -368,6 +351,7 @@ describe('sidebar menu', () => {
     expectLinks(document.body, [
       ['Overview', '/'],
       ['Workflows', '/dags'],
+      ['Library', '/library'],
       ['Executions', '/dag-runs'],
       ['Queues', '/queues'],
       ['Artifacts', '/artifacts'],
@@ -398,15 +382,14 @@ describe('sidebar menu', () => {
     useConnectionAttentionMock.mockReturnValue({
       needsReconnect: 2,
       refreshTokenExpiring: 0,
-      workspaces: ['dev', 'ops'],
+      signedIn: 2,
     });
     renderMenu('/cockpit', {}, {}, false);
 
     const link = within(
       screen.getByRole('group', { name: 'Configure' })
     ).getByRole('link', { name: 'Integrations, needing reconnect: 2' });
-    // The link opens a workspace that holds one of the connections.
-    expect(link).toHaveAttribute('href', '/connections?workspace=dev');
+    expect(link).toHaveAttribute('href', '/connections');
     expect(link).toHaveAttribute('title', 'Connections needing reconnect: 2');
   });
 
@@ -414,7 +397,7 @@ describe('sidebar menu', () => {
     useConnectionAttentionMock.mockReturnValue({
       needsReconnect: 1,
       refreshTokenExpiring: 3,
-      workspaces: ['ops'],
+      signedIn: 4,
     });
     renderMenu('/cockpit', {}, {}, false);
 
@@ -423,7 +406,7 @@ describe('sidebar menu', () => {
     ).getByRole('link', {
       name: 'Integrations, needing reconnect: 1, sign-in ending within two days or ended: 3',
     });
-    expect(link).toHaveAttribute('href', '/connections?workspace=ops');
+    expect(link).toHaveAttribute('href', '/connections');
     expect(link).toHaveAttribute(
       'title',
       'Connections needing reconnect: 1\nConnections whose sign-in ends within two days or has ended: 3'
@@ -436,7 +419,7 @@ describe('sidebar menu', () => {
     useConnectionAttentionMock.mockReturnValue({
       needsReconnect: 0,
       refreshTokenExpiring: 1,
-      workspaces: ['ops'],
+      signedIn: 1,
     });
     renderMenu('/cockpit', {}, {}, false);
 
@@ -449,13 +432,13 @@ describe('sidebar menu', () => {
     expect(link.querySelector('.bg-error')).toBeNull();
   });
 
-  // The notification connection belongs to no workspace, so Notifications
+  // The notification connection belongs to no project, so Notifications
   // carries its badge and Integrations does not count it.
   it('marks Notifications while the notification connection needs reconnecting', () => {
     useConnectionAttentionMock.mockReturnValue({
       needsReconnect: 0,
       refreshTokenExpiring: 0,
-      workspaces: [],
+      signedIn: 0,
       notificationConnection: 'needs_reconnect',
     });
     renderMenu('/cockpit', {}, {}, false);
@@ -478,13 +461,12 @@ describe('sidebar menu', () => {
     ).toBeNull();
   });
 
-  it('shows Git Sync to all-workspace viewers', () => {
+  it('shows Git Sync to server-wide viewers', () => {
     useAuthMock.mockReturnValue({
       user: {
         id: 'viewer-1',
         username: 'viewer',
         role: UserRole.viewer,
-        workspaceAccess: { all: true, grants: [] },
       },
     });
 
@@ -584,7 +566,6 @@ describe('sidebar menu', () => {
               ].indexOf(type)
             ],
             pinned: true,
-            workspaceScope: ViewWorkspaceScope.all,
           },
         ],
       }));
@@ -728,7 +709,7 @@ describe('sidebar menu', () => {
     });
   });
 
-  it('renders starred workflow views for the current scope in the sidebar', () => {
+  it('renders starred workflow views in the sidebar', () => {
     useViewsMock.mockImplementation((type?: ViewSpecType) => ({
       views:
         type === ViewSpecType.workflow
@@ -737,14 +718,11 @@ describe('sidebar menu', () => {
                 id: 'workflow-1',
                 name: 'Production workflows',
                 pinned: true,
-                workspace: '',
               },
               {
                 id: 'other-scope',
                 name: 'Default workspace workflows',
                 pinned: true,
-                workspace: '',
-                workspaceScope: ViewWorkspaceScope.default,
               },
             ]
           : [],
@@ -764,8 +742,8 @@ describe('sidebar menu', () => {
     expect(workflowsLink).not.toHaveAttribute('aria-current');
     expect(workflowsLink.querySelector('svg')).toHaveClass('lucide-network');
     expect(
-      screen.queryByRole('link', { name: 'Default workspace workflows' })
-    ).not.toBeInTheDocument();
+      screen.getByRole('link', { name: 'Default workspace workflows' })
+    ).toHaveAttribute('href', '/dags?view=other-scope');
   });
 
   it('renders starred run views for the current scope in the sidebar', () => {
@@ -777,8 +755,6 @@ describe('sidebar menu', () => {
                 id: 'run-1',
                 name: 'Failed runs',
                 pinned: true,
-                workspace: '',
-                workspaceScope: ViewWorkspaceScope.all,
               },
             ]
           : [],
@@ -803,8 +779,6 @@ describe('sidebar menu', () => {
                 id: 'artifact-1',
                 name: 'Nightly reports',
                 pinned: true,
-                workspace: '',
-                workspaceScope: ViewWorkspaceScope.all,
               },
             ]
           : [],
@@ -834,8 +808,6 @@ describe('sidebar menu', () => {
                 id: 'workflow-1',
                 name: 'Production workflows',
                 pinned: false,
-                workspace: '',
-                workspaceScope: ViewWorkspaceScope.all,
               },
             ]
           : [],
@@ -898,105 +870,5 @@ describe('sidebar menu', () => {
       'aria-current',
       'page'
     );
-  });
-});
-
-describe('sidebar workspace selector', () => {
-  async function submitNewWorkspace(name: string): Promise<void> {
-    const user = userEvent.setup();
-    await user.click(screen.getByRole('combobox', { name: 'Workspace' }));
-    await user.click(screen.getByRole('option', { name: 'New workspace' }));
-    await user.type(
-      screen.getByPlaceholderText('Workspace name...'),
-      `${name}{Enter}`
-    );
-  }
-
-  it('closes the name input once the workspace is created', async () => {
-    const createWorkspace = vi.fn().mockResolvedValue(undefined);
-    renderMenu('/cockpit', {}, { createWorkspace });
-
-    await submitNewWorkspace('ops');
-
-    expect(createWorkspace).toHaveBeenCalledWith('ops');
-    expect(
-      await screen.findByRole('combobox', { name: 'Workspace' })
-    ).toBeInTheDocument();
-    expect(
-      screen.queryByPlaceholderText('Workspace name...')
-    ).not.toBeInTheDocument();
-  });
-
-  it('keeps the name input open with the server error when create fails', async () => {
-    const createWorkspace = vi
-      .fn()
-      .mockRejectedValue(
-        new Error('Workspace name conflicts with an existing Wiki page')
-      );
-    renderMenu('/cockpit', {}, { createWorkspace });
-
-    await submitNewWorkspace('ops');
-
-    expect(await screen.findByRole('alert')).toHaveTextContent(
-      'Workspace name conflicts with an existing Wiki page'
-    );
-    expect(screen.getByPlaceholderText('Workspace name...')).toHaveValue('ops');
-  });
-
-  // A request that settles after its input was cancelled and reopened must
-  // not close the new input or show its error there.
-  it('ignores a create that settles after the input was reopened', async () => {
-    let rejectFirst: (reason: Error) => void = () => {};
-    const createWorkspace = vi
-      .fn()
-      .mockImplementationOnce(
-        () =>
-          new Promise<void>((_, reject) => {
-            rejectFirst = reject;
-          })
-      )
-      .mockImplementationOnce(() => new Promise<void>(() => {}));
-    renderMenu('/cockpit', {}, { createWorkspace });
-
-    await submitNewWorkspace('ops');
-    fireEvent.keyDown(screen.getByPlaceholderText('Workspace name...'), {
-      key: 'Escape',
-    });
-    await submitNewWorkspace('platform');
-    rejectFirst(new Error('Workspace with this name already exists'));
-
-    expect(createWorkspace).toHaveBeenCalledTimes(2);
-    expect(await screen.findByPlaceholderText('Workspace name...')).toHaveValue(
-      'platform'
-    );
-    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
-  });
-
-  it('keeps the delete dialog open with the server error when delete fails', async () => {
-    const user = userEvent.setup();
-    const deleteWorkspace = vi
-      .fn()
-      .mockRejectedValue(
-        new Error('Delete workspace Wiki pages before deleting the workspace')
-      );
-    renderMenu(
-      '/cockpit',
-      {},
-      {
-        workspaces: [{ id: 'ws-1', name: 'ops' }],
-        workspaceSelection: { kind: WorkspaceKind.workspace, workspace: 'ops' },
-        deleteWorkspace,
-      }
-    );
-
-    await user.click(screen.getByRole('button', { name: 'Delete Workspace' }));
-    const dialog = screen.getByRole('dialog');
-    await user.click(within(dialog).getByRole('button', { name: 'Delete' }));
-
-    expect(deleteWorkspace).toHaveBeenCalledWith('ws-1');
-    expect(await within(dialog).findByRole('alert')).toHaveTextContent(
-      'Delete workspace Wiki pages before deleting the workspace'
-    );
-    expect(dialog).toBeVisible();
   });
 });

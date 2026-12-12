@@ -136,7 +136,7 @@ func gatewayContext(t *testing.T, baseURL string, allowedModels ...string) (cont
 	require.NoError(t, err)
 	recorder := &recordingGateway{local: aigateway.NewLocal(gateway, "run-1", "release")}
 	conn := &connection.Connection{
-		Workspace: "ops", Name: "anthropic-main", Provider: connection.ProviderModel, Grant: connection.GrantAPIKey,
+		Project: "ops", Name: "anthropic-main", Provider: connection.ProviderModel, Grant: connection.GrantAPIKey,
 		Model: &connection.ModelSettings{Preset: "custom", AllowedModels: allowedModels, Protocols: map[connection.Protocol]connection.ModelProtocol{
 			connection.ProtocolAnthropicMessages: {Origin: baseURL, Auth: connection.AuthXAPIKey},
 		}},

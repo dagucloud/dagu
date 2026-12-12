@@ -118,7 +118,7 @@ func newStaticFixture(t *testing.T) (*fixture, *mcpServer) {
 func (f *fixture) staticConnection(t *testing.T, srv *mcpServer) *connection.Connection {
 	t.Helper()
 	conn, err := f.store.Create(context.Background(), &connection.Connection{
-		Workspace: "ops", Name: "docs", Provider: connection.ProviderMCP, Grant: connection.GrantStatic,
+		Project: "ops", Name: "docs", Provider: connection.ProviderMCP, Grant: connection.GrantStatic,
 		Resource: srv.srv.URL,
 	})
 	require.NoError(t, err)

@@ -50,8 +50,8 @@ import GitSyncPage from '..';
 
 const itemID = 'scripts/a,b.sh';
 
-const PROJECTS_OFF: ProjectContextValue = {
-  enabled: false,
+// A node that lists no projects for the user.
+const NO_PROJECTS: ProjectContextValue = {
   projects: [],
   loaded: true,
   error: null,
@@ -61,8 +61,7 @@ const PROJECTS_OFF: ProjectContextValue = {
 };
 
 const WEATHER: ProjectContextValue = {
-  ...PROJECTS_OFF,
-  enabled: true,
+  ...NO_PROJECTS,
   projects: [
     { name: 'default', displayName: 'Default' },
     { name: 'weather', displayName: 'Weather' },
@@ -70,7 +69,7 @@ const WEATHER: ProjectContextValue = {
   project: 'weather',
 };
 
-function renderPage(search = '?type=file', projects = PROJECTS_OFF) {
+function renderPage(search = '?type=file', projects = NO_PROJECTS) {
   render(
     <MemoryRouter initialEntries={[`/${search}`]}>
       <ProjectContext.Provider value={projects}>

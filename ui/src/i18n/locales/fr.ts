@@ -608,6 +608,8 @@ export const baseFrench = {
   'Default Layer': 'Couche par défaut',
   'Default only': 'Par défaut uniquement',
   'Default profile': 'Profil par défaut',
+  'Project defaults': 'Valeurs par défaut du projet',
+  Project: 'Projet',
   'Default route for workflows without workflow overrides.':
     'Route par défaut des workflows sans surcharge de workflow.',
   'Default route for workflows without workspace or workflow overrides.':
@@ -864,8 +866,6 @@ export const baseFrench = {
   'Full view': 'Vue complète',
   'Generate HMAC': 'Générer le HMAC',
   'Git Sync': 'Synchronisation Git',
-  'Git sync allows you to synchronize workflow definitions and Wiki pages with a remote Git repository. Configure it in your server settings.':
-    'La synchronisation Git permet de synchroniser les définitions de workflows et les pages du wiki avec un dépôt Git distant. Configurez-la dans les réglages du serveur.',
   Global: 'Global',
   '{project} project defaults inherited by its workflows':
     'Valeurs par défaut du projet {project} héritées par ses workflows',
@@ -1060,8 +1060,6 @@ export const baseFrench = {
   'Manage channels': 'Gérer les canaux',
   'Manage connections to remote Dagu instances':
     'Gérer les connexions aux instances Dagu distantes',
-  'Manage environment profiles and individual secret references used by runs.':
-    'Gérer les profils d’environnement et les références de secrets individuelles utilisés par les exécutions.',
   'Manage rules': 'Gérer les règles',
   'Manage user accounts and their roles':
     'Gérer les comptes d’utilisateurs et leurs rôles',
@@ -2150,10 +2148,10 @@ export const baseFrench = {
     'Ce workflow n’est pas dans l’espace de travail sélectionné.',
   'This workflow override has no destinations. Inherited rules are not used while the override exists.':
     'Cette surcharge du workflow n’a aucune destination. Les règles héritées ne s’appliquent pas tant que la surcharge existe.',
+  "This workflow override replaces the project's rules for future runs. Send test verifies delivery now.":
+    'Cette surcharge du workflow remplace les règles du projet pour les prochaines exécutions. «\u00a0Envoyer un test\u00a0» vérifie l’envoi dès maintenant.',
   'This workflow override replaces the project rules for future runs. Send test verifies delivery now.':
     'Cette surcharge du workflow remplace les règles du projet pour les prochaines exécutions. «\u00a0Envoyer un test\u00a0» vérifie l’envoi dès maintenant.',
-  'This workflow override replaces workspace and Global rules for future runs. Send test verifies delivery now.':
-    'Cette surcharge du workflow remplace les règles de l’espace de travail et de Global pour les prochaines exécutions. «\u00a0Envoyer un test\u00a0» vérifie l’envoi dès maintenant.',
   'This DAG uses': 'Ce DAG utilise',
   'This feature requires an active Dagu license or trial. Visit the':
     'Cette fonctionnalité nécessite une licence ou un essai Dagu actif. Consultez la page',
@@ -2324,7 +2322,7 @@ export const baseFrench = {
   Workflows: 'Workflows',
   'Workflows page': 'page Workflows',
   Workspace: 'Espace de travail',
-  'Workspace access': 'Accès aux espaces de travail',
+  'Project access': 'Accès aux projets',
   'Workspace Access': 'Accès aux espaces de travail',
   'Workspace access is': 'L’accès aux espaces de travail est',
   'Workspace default profile': 'Profil par défaut de l’espace de travail',
@@ -2629,8 +2627,8 @@ export const baseFrench = {
   'View artifacts for {name} {runId}': 'Voir les artefacts de {name} {runId}',
   'View {label}': 'Voir les {label}',
   'Wiki pages': 'Pages du wiki',
-  'Workspace access managed by {provider}':
-    'Accès aux espaces de travail géré par {provider}',
+  'Project access managed by {provider}':
+    'Accès aux projets géré par {provider}',
   'You have unsaved changes in {page}. Discard changes?':
     'Vous avez des modifications non enregistrées dans {page}. Abandonner les modifications\u00a0?',
   '“{name}” will be removed for everyone with access to this workspace scope. Workflows are not affected.':

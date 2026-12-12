@@ -17,12 +17,13 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestNewContext_InitializesConfiguredDAGStateStore(t *testing.T) {
+// paths.dag_state_dir only names where v2 kept DAG state, so the store
+// opens in the default project's directory.
+func TestNewContext_InitializesProjectDAGStateStore(t *testing.T) {
 	t.Parallel()
 
 	home := t.TempDir()
-	stateDir := filepath.Join(home, "custom-state")
-	configPath := writeStateTestConfig(t, home, stateDir)
+	configPath := writeStateTestConfig(t, home, filepath.Join(home, "custom-state"))
 
 	command := &cobra.Command{Use: "status"}
 	initFlags(command)
@@ -41,7 +42,7 @@ func TestNewContext_InitializesConfiguredDAGStateStore(t *testing.T) {
 	require.NoError(t, err)
 
 	var stateFiles []string
-	require.NoError(t, filepath.Walk(stateDir, func(path string, info os.FileInfo, err error) error {
+	require.NoError(t, filepath.Walk(ctx.projectPaths().DAGStateDir, func(path string, info os.FileInfo, err error) error {
 		if err != nil {
 			return err
 		}

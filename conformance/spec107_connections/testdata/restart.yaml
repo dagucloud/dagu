@@ -1,4 +1,3 @@
-labels: [workspace=ops]
 working_dir: .
 steps:
   - name: first

@@ -168,13 +168,14 @@ type Scheduler struct {
 	// events records the run events of the scheduler's project; nil when
 	// the event store is off.
 	events *eventstore.Service
-	// units runs the other projects' units; nil while projects are off.
+	// units runs the other projects' units; nil in a unit and without
+	// Dependencies.Projects.
 	units *projectUnits
 	// serverQueues admits the runs of every project to the queues defined
-	// in config.yaml; nil while projects are off, and in a unit.
+	// in config.yaml; nil in a unit and without Dependencies.ServerQueues.
 	serverQueues *serverQueues
 	// sharedQueues holds the queues defined in config.yaml, which every
-	// project shares; nil while projects are off.
+	// project shares; nil without Dependencies.ServerQueues.
 	sharedQueues *store.ServerQueueStore
 	// stopRetries, in a unit, closes when the units stop, which ends the
 	// retries of a unit that is still starting.
@@ -247,10 +248,10 @@ type Dependencies struct {
 	// Nodes reads the node a queued run is bound to, so a run bound to a
 	// worker node goes to that worker. Nil binds no queued run to a worker.
 	Nodes runtime.NodeSelector
-	// Projects, while projects are on, holds the stores of every registered
-	// project. The other dependencies are the default project's; the
-	// scheduler also schedules each other project, from the dependencies
-	// OpenProject returns for it. Nil schedules the default project alone.
+	// Projects holds the stores of every registered project. The other
+	// dependencies are the default project's; the scheduler also schedules
+	// each other project, from the dependencies OpenProject returns for it.
+	// Nil schedules the default project alone.
 	Projects    *persisfile.ProjectStoreCache
 	OpenProject func(ctx context.Context, p project.Project, stores *persisfile.ProjectStores) (Dependencies, error)
 	// LibraryDAG reports whether a DAG file is a library DAG, which no
@@ -260,8 +261,8 @@ type Dependencies struct {
 	// project with no DAG directory is scheduled while such a file exists.
 	// Nil records none.
 	InPlace project.InPlaceRecords
-	// ServerQueues, while projects are on, holds the queues defined in
-	// config.yaml, whose runs the scheduler admits for every project.
+	// ServerQueues holds the queues defined in config.yaml, whose runs the
+	// scheduler admits for every project.
 	ServerQueues *store.ServerQueueStore
 }
 
@@ -314,7 +315,7 @@ func New(cfg *config.Config, deps Dependencies) (*Scheduler, error) {
 func newWithScope(cfg *config.Config, deps Dependencies, sc scope) (*Scheduler, error) {
 	var profileResolver DAGProfileResolver
 	if deps.DAGSettingsStore != nil {
-		profileResolver = NewDAGProfileResolver(deps.DAGSettingsStore, deps.ProfileStore, cfg.ProjectsEnabled)
+		profileResolver = NewDAGProfileResolver(deps.DAGSettingsStore, deps.ProfileStore)
 	}
 	scheduler, err := newScheduler(
 		cfg,
@@ -449,7 +450,6 @@ func newScheduler(
 		cfg.DefaultExecMode,
 		sc.baseConfig,
 		WithDAGExecutorProfileResolver(profileResolver),
-		WithDAGExecutorWorkspaceBaseConfigDir(sc.workspaceBaseConfigDir),
 		withDAGExecutorBaseConfigFallback(sc.baseConfigFallback),
 	)
 	healthServer := NewHealthServer(cfg.Scheduler.Port)
@@ -488,7 +488,6 @@ func newScheduler(
 				sc.logDir,
 				sc.artifactDir,
 				sc.baseConfig,
-				sc.workspaceBaseConfigDir,
 				sc.dagsDir,
 				entry.DefinitionID,
 				dag,
@@ -1321,7 +1320,7 @@ func hasGlobalQueue(cfg *config.Config, sc scope) HasGlobalQueueFunc {
 		if !cfg.Queues.Enabled || len(cfg.Queues.Config) == 0 {
 			return false, nil
 		}
-		resolved, err := rehydrateExecutionDAG(ctx, dag, params, sc.baseConfig, sc.workspaceBaseConfigDir, sc.dagsDir)
+		resolved, err := rehydrateExecutionDAG(ctx, dag, params, sc.baseConfig, sc.dagsDir)
 		if err != nil {
 			return false, fmt.Errorf("resolve the queue of the run: %w", err)
 		}
@@ -1646,7 +1645,6 @@ func (s *Scheduler) enqueueFileRun(ctx context.Context, entry DAGEntry, runID, p
 		s.scope.logDir,
 		s.scope.artifactDir,
 		s.scope.baseConfig,
-		s.scope.workspaceBaseConfigDir,
 		s.scope.dagsDir,
 		entry.DefinitionID,
 		entry.DAG,

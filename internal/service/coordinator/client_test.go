@@ -709,9 +709,9 @@ func TestClientPoll(t *testing.T) {
 	assert.Equal(t, expectedTask.DagRunId, task.DagRunId)
 }
 
-// A worker with projects on takes no task from a coordinator that answers
-// without projects, and polls it no more; a poll without projects, as with
-// projects off, takes its task as before.
+// A worker takes no task from a coordinator that answers without projects,
+// and polls it no more; a poll that does not ask for projects takes its task
+// as before.
 func TestClientPollSkipsOlderCoordinators(t *testing.T) {
 	t.Parallel()
 
@@ -753,8 +753,8 @@ func TestClientPollSkipsOlderCoordinators(t *testing.T) {
 	assert.Equal(t, "from-older", task.GetDagRunId())
 }
 
-// A heartbeat that finds a coordinator older ends a poll of a worker with
-// projects on that waits on it, so the poller does not idle there.
+// A heartbeat that finds a coordinator older ends a poll that waits on it,
+// so the poller does not idle there.
 func TestClientHeartbeatEndsPollOnOlderCoordinator(t *testing.T) {
 	t.Parallel()
 
@@ -793,8 +793,8 @@ func TestClientHeartbeatEndsPollOnOlderCoordinator(t *testing.T) {
 	}
 }
 
-// A worker with projects on claims no agent session cleanup from a
-// coordinator it refused, which could not take the cleanup's completion.
+// A worker claims no agent session cleanup from a coordinator it refused,
+// which could not take the cleanup's completion.
 func TestClientClaimsNoCleanupFromRefusedCoordinator(t *testing.T) {
 	t.Parallel()
 
@@ -818,9 +818,8 @@ func TestClientClaimsNoCleanupFromRefusedCoordinator(t *testing.T) {
 	assert.Contains(t, err.Error(), "no coordinator serves projects")
 }
 
-// A worker with projects on sends no call for another project's run to a
-// coordinator it refused, which would look the run up among the default
-// project's runs.
+// A worker sends no call for another project's run to a coordinator it
+// refused, which would look the run up among the default project's runs.
 func TestClientSendsNoProjectCallToRefusedCoordinator(t *testing.T) {
 	t.Parallel()
 

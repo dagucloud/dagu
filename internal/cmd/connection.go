@@ -32,21 +32,12 @@ import (
 // connectionTimeLayout prints the times that connections report.
 const connectionTimeLayout = "2006-01-02 15:04 MST"
 
-var (
-	connectionWorkspaceFlag = commandLineFlag{
-		name:  "workspace",
-		usage: "Workspace that owns the connection while projects are off (default: global, the connections of DAGs without a workspace label)",
-	}
-	connectionYesFlag = commandLineFlag{
-		name:      "yes",
-		shorthand: "y",
-		usage:     "Remove without asking",
-		isBool:    true,
-	}
-	// errConnectionWorkspaceInProjects refuses --workspace while projects
-	// are on, when a project owns the connections.
-	errConnectionWorkspaceInProjects = errors.New("--workspace is not used while projects are on: a project owns its connections, and --project names it")
-)
+var connectionYesFlag = commandLineFlag{
+	name:      "yes",
+	shorthand: "y",
+	usage:     "Remove without asking",
+	isBool:    true,
+}
 
 // Connection returns the command group for connections (Spec 107 §CLI). It
 // stays hidden while connections are experimental.
@@ -57,7 +48,7 @@ func Connection() *cobra.Command {
 		Hidden:  true,
 		Short:   "Add, list, test, reconnect, and remove connections",
 		Long: `Work with connections: named OAuth sign-ins, such as a Google Workspace
-account, that a workspace's DAGs name from steps such as mcp.call, and
+account, that a project's DAGs name from steps such as mcp.call, and
 model connections, which hold a model provider's API key.
 
 Every subcommand calls the server's REST API. With a remote context it
@@ -129,22 +120,13 @@ func connectionCommand(cmd *cobra.Command, flags []commandLineFlag, run func(ctx
 }
 
 func newConnectionCLI(ctx *Context) (*connectionCLI, error) {
-	c := &connectionCLI{term: stdConnectionTerm(), sessionLifetime: sessionLifetime}
-	if flag := ctx.Command.Flags().Lookup(connectionWorkspaceFlag.name); flag != nil {
-		c.owner.workspace = strings.TrimSpace(flag.Value.String())
-	}
+	// A project owns connections, and a local command acts in the project
+	// that --project, $DAGU_PROJECT, or the current directory addresses. A
+	// remote context names none, so its server's default project serves.
+	c := &connectionCLI{term: stdConnectionTerm(), sessionLifetime: sessionLifetime, owner: connectionOwner{project: ctx.project.Name}}
 	if ctx.IsRemote() {
 		c.client, c.remoteContext = ctx.Remote, ctx.ContextName
 		return c, nil
-	}
-	// While projects are on, a project owns connections, and a command acts
-	// in the project that --project, $DAGU_PROJECT, or the current
-	// directory addresses.
-	if ctx.Config.ProjectsEnabled {
-		if c.owner.workspace != "" {
-			return nil, errConnectionWorkspaceInProjects
-		}
-		c.owner.project = ctx.project.Name
 	}
 	client, base, err := localServerClient(ctx, ctx.Config)
 	if err != nil {
@@ -337,9 +319,6 @@ func (c *connectionCLI) explain(err error) error {
 // connection named name of this CLI's owner, on this CLI's server.
 func (c *connectionCLI) command(sub, name string) string {
 	s := "dagu connection " + sub + " " + name
-	if c.owner.workspace != "" {
-		s += " --workspace " + c.owner.workspace
-	}
 	// The project is named even when it is the default one, since
 	// $DAGU_PROJECT or the directory may address another where the command
 	// runs.
@@ -504,7 +483,7 @@ has the agent flag, each service with an MCP server lists its tools, which
 refreshes its tool catalog; any other service reads its REST profile.
 Fails when any service fails.`,
 		Args: cobra.ExactArgs(1),
-	}, []commandLineFlag{connectionWorkspaceFlag}, func(ctx *Context, c *connectionCLI, args []string) error {
+	}, nil, func(ctx *Context, c *connectionCLI, args []string) error {
 		conn, err := c.client.connection(ctx, c.owner, args[0])
 		if err != nil {
 			return err
@@ -553,7 +532,7 @@ refresh token where the provider supports it, unless another connection on
 this server holds the same account on the same client. Connections on
 other servers that use the same client can lose access.`,
 		Args: cobra.ExactArgs(1),
-	}, []commandLineFlag{connectionWorkspaceFlag, connectionYesFlag}, func(ctx *Context, c *connectionCLI, args []string) error {
+	}, []commandLineFlag{connectionYesFlag}, func(ctx *Context, c *connectionCLI, args []string) error {
 		yes, err := ctx.Command.Flags().GetBool(connectionYesFlag.name)
 		if err != nil {
 			return err

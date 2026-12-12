@@ -63,7 +63,6 @@ import { fitsOAuth2, splitList, splitScopes } from './oauth2';
 import {
   type ConnectionPageState,
   CopyableValue,
-  GLOBAL_WORKSPACE,
   LOCAL_NODE,
   NameField,
   PROVIDER_LABELS,
@@ -181,22 +180,20 @@ function clientFileType(text: string): OAuthClientType | null {
 }
 
 /**
- * Adds a connection to a workspace: the provider gallery, then the Google
- * wizard's Services, Agents, and OAuth app steps, the OAuth2 wizard's
- * OAuth app and connection steps, or the MCP wizard's one step, whose
- * client the server discovers as it creates the connection. Creating the
+ * Adds a connection to the current project: the provider gallery, then the
+ * Google wizard's Services, Agents, and OAuth app steps, the OAuth2
+ * wizard's OAuth app and connection steps, or the MCP wizard's one step,
+ * whose client the server discovers as it creates the connection. Creating the
  * connection opens its page, where the Consent and Done steps run in the
  * connect dialog. A client credentials connection fetches its token as it
  * is created instead.
  */
 export function NewConnectionDialog({
-  workspace,
   existing,
   open,
   onClose,
 }: {
-  workspace: string;
-  /** The names of the workspace's connections, which a new one cannot take. */
+  /** The names of the project's connections, which a new one cannot take. */
   existing: string[];
   open: boolean;
   onClose: () => void;
@@ -318,7 +315,7 @@ export function NewConnectionDialog({
     setDCROffered(false);
     try {
       const { error: apiError, response } = await client.POST('/connections', {
-        params: { query: { workspace, remoteNode: LOCAL_NODE } },
+        params: { query: { remoteNode: LOCAL_NODE } },
         body,
       });
       if (apiError) {
@@ -333,7 +330,7 @@ export function NewConnectionDialog({
           apiError.message || ts('Could not create the connection.')
         );
       }
-      const target = connectionPath(name, workspace);
+      const target = connectionPath(name);
       reset();
       navigate(target, { state: { connect: signsIn } as ConnectionPageState });
     } catch (err) {
@@ -397,14 +394,9 @@ export function NewConnectionDialog({
                   : ts('Connect Google Workspace')}
           </DialogTitle>
           <DialogDescription>
-            {projectLabel
-              ? ts('The connection belongs to project {project}.', {
-                  project: projectLabel,
-                })
-              : ts('The connection belongs to workspace {workspace}.', {
-                  workspace:
-                    workspace === GLOBAL_WORKSPACE ? ts('Global') : workspace,
-                })}
+            {ts('The connection belongs to project {project}.', {
+              project: projectLabel,
+            })}
           </DialogDescription>
         </DialogHeader>
 
@@ -456,7 +448,6 @@ export function NewConnectionDialog({
           {step === 'services' && google && (
             <ServicesStep
               provider={google}
-              workspace={workspace}
               name={name}
               nameValid={nameValid}
               taken={taken}
@@ -500,7 +491,6 @@ export function NewConnectionDialog({
             <OAuth2ConnectionStep
               app={oauth2App}
               providers={providers}
-              workspace={workspace}
               name={name}
               nameValid={nameValid}
               taken={taken}
@@ -511,7 +501,6 @@ export function NewConnectionDialog({
           )}
           {mcpWizard && providers && (
             <MCPConnectionStep
-              workspace={workspace}
               name={name}
               nameValid={nameValid}
               taken={taken}
@@ -617,7 +606,6 @@ function Gallery({
 
 function ServicesStep({
   provider,
-  workspace,
   name,
   nameValid,
   taken,
@@ -626,7 +614,6 @@ function ServicesStep({
   onChosen,
 }: {
   provider: Provider;
-  workspace: string;
   name: string;
   nameValid: boolean;
   taken: boolean;
@@ -647,7 +634,6 @@ function ServicesStep({
   return (
     <div className="space-y-3">
       <NameField
-        workspace={workspace}
         name={name}
         nameValid={nameValid}
         taken={taken}

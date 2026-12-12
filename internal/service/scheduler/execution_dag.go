@@ -19,14 +19,12 @@ func rehydrateExecutionDAG(
 	dag *ir.DAG,
 	params any,
 	baseConfig string,
-	workspaceBaseConfigDir string,
 	dagsDir string,
 ) (*ir.DAG, error) {
 	fresh, err := spec.ResolveRuntimeParams(ctx, dag, params, spec.ResolveRuntimeParamsOptions{
-		BaseConfig:             baseConfig,
-		WorkspaceBaseConfigDir: workspaceBaseConfigDir,
-		DAGsDir:                dagsDir,
-		DeferEvals:             true,
+		BaseConfig: baseConfig,
+		DAGsDir:    dagsDir,
+		DeferEvals: true,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("rehydrate execution DAG: %w", err)

@@ -101,9 +101,9 @@ func TestConfigQueuePageAcrossProjects(t *testing.T) {
 		code, _ := authorized(t, http.MethodGet, base+"/dags?project=intraday", session, "")
 		return code == http.StatusOK
 	}, harness.WaitTimeout(t), 50*time.Millisecond)
-	code, body := post(t, base+"/api-keys", session, `{"name":"intraday-viewer","role":"viewer",`+
+	code, body := post(t, base+"/api-keys", session, `{"name":"intraday-viewer",`+
 		`"allowedSurfaces":["rest_api"],"attributionClass":"service_account",`+
-		`"workspaceAccess":{"all":false,"grants":[]},"projectGrants":[{"project":"intraday","role":"viewer"}]}`)
+		`"projectGrants":[{"project":"intraday","role":"viewer"}]}`)
 	require.Equal(t, http.StatusCreated, code, body)
 	var created struct {
 		Key string `json:"key"`

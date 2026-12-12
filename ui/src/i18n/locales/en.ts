@@ -590,6 +590,8 @@ export const baseEnglish = {
   'Default Layer': 'Default Layer',
   'Default only': 'Default only',
   'Default profile': 'Default profile',
+  'Project defaults': 'Project defaults',
+  Project: 'Project',
   'Default route for workflows without workflow overrides.':
     'Default route for workflows without workflow overrides.',
   'Default route for workflows without workspace or workflow overrides.':
@@ -835,8 +837,6 @@ export const baseEnglish = {
   'Full view': 'Full view',
   'Generate HMAC': 'Generate HMAC',
   'Git Sync': 'Git Sync',
-  'Git sync allows you to synchronize workflow definitions and Wiki pages with a remote Git repository. Configure it in your server settings.':
-    'Git sync allows you to synchronize workflow definitions and Wiki pages with a remote Git repository. Configure it in your server settings.',
   Global: 'Global',
   '{project} project defaults inherited by its workflows':
     '{project} project defaults inherited by its workflows',
@@ -1027,8 +1027,6 @@ export const baseEnglish = {
   'Manage channels': 'Manage channels',
   'Manage connections to remote Dagu instances':
     'Manage connections to remote Dagu instances',
-  'Manage environment profiles and individual secret references used by runs.':
-    'Manage environment profiles and individual secret references used by runs.',
   'Manage rules': 'Manage rules',
   'Manage user accounts and their roles':
     'Manage user accounts and their roles',
@@ -2094,10 +2092,10 @@ export const baseEnglish = {
     'This workflow is not in the selected workspace.',
   'This workflow override has no destinations. Inherited rules are not used while the override exists.':
     'This workflow override has no destinations. Inherited rules are not used while the override exists.',
+  "This workflow override replaces the project's rules for future runs. Send test verifies delivery now.":
+    "This workflow override replaces the project's rules for future runs. Send test verifies delivery now.",
   'This workflow override replaces the project rules for future runs. Send test verifies delivery now.':
     'This workflow override replaces the project rules for future runs. Send test verifies delivery now.',
-  'This workflow override replaces workspace and Global rules for future runs. Send test verifies delivery now.':
-    'This workflow override replaces workspace and Global rules for future runs. Send test verifies delivery now.',
   'This DAG uses': 'This DAG uses',
   'This feature requires an active Dagu license or trial. Visit the':
     'This feature requires an active Dagu license or trial. Visit the',
@@ -2263,7 +2261,7 @@ export const baseEnglish = {
   Workflows: 'Workflows',
   'Workflows page': 'Workflows page',
   Workspace: 'Workspace',
-  'Workspace access': 'Workspace access',
+  'Project access': 'Project access',
   'Workspace Access': 'Workspace Access',
   'Workspace access is': 'Workspace access is',
   'Workspace default profile': 'Workspace default profile',
@@ -2558,8 +2556,8 @@ export const baseEnglish = {
   'View artifacts for {name} {runId}': 'View artifacts for {name} {runId}',
   'View {label}': 'View {label}',
   'Wiki pages': 'Wiki pages',
-  'Workspace access managed by {provider}':
-    'Workspace access managed by {provider}',
+  'Project access managed by {provider}':
+    'Project access managed by {provider}',
   'You have unsaved changes in {page}. Discard changes?':
     'You have unsaved changes in {page}. Discard changes?',
   '“{name}” will be removed for everyone with access to this workspace scope. Workflows are not affected.':

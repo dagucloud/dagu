@@ -176,7 +176,7 @@ func (b a2aBackend) enqueue(ctx context.Context, entry a2apub.Entry, dag *ir.DAG
 	if err := launchParamsError(adm.Params); err != nil {
 		return invalidParams(ctx, err)
 	}
-	profileName, err := a.runProfileForDAG(ctx, definitionName(entry.DAG), dagWorkspaceName(dag), nil)
+	profileName, err := a.runProfileForDAG(ctx, definitionName(entry.DAG), nil)
 	if err != nil {
 		return err
 	}

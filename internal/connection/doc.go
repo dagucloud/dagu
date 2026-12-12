@@ -15,5 +15,5 @@
 //	            compare-and-swap
 //	Catalog     the tools one MCP service of a connection lists
 //
-// A connection is identified by its [Key]: its workspace and its name.
+// A connection is identified by its [Key]: its project and its name.
 package connection

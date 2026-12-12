@@ -58,7 +58,7 @@ func (f *fakeDoer) count() int {
 	return len(f.requests)
 }
 
-var relayConnection = &connection.Connection{Name: "anthropic-main", Workspace: "ops"}
+var relayConnection = &connection.Connection{Name: "anthropic-main", Project: "ops"}
 
 // startRelay starts the relay of an attempt whose requests go to gateway.
 func startRelay(t *testing.T, ctx context.Context, gateway aigateway.Doer, log io.Writer) *aigateway.Relay {

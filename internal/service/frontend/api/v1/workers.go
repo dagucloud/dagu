@@ -120,8 +120,8 @@ func (a *API) GetWorkers(ctx context.Context, _ api.GetWorkersRequestObject) (ap
 }
 
 // runningTaskProjects returns the name of each project the caller can see,
-// by the project ID that a running task records for it, or nil while
-// projects are off.
+// by the project ID that a running task records for it, or nil when the API
+// serves no projects.
 func (a *API) runningTaskProjects(ctx context.Context) (map[string]string, error) {
 	if !a.ProjectsEnabled() {
 		return nil, nil

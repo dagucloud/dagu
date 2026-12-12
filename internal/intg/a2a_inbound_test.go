@@ -118,7 +118,7 @@ func (e *a2aEnv) publish(t *testing.T, id, body string) {
 
 func (e *a2aEnv) user(t *testing.T, name string, role api.UserRole) string {
 	t.Helper()
-	resp := e.server.Client().Post("/api/v1/users", api.CreateUserRequest{Username: name, Password: "password123", Role: role}).
+	resp := e.server.Client().Post("/api/v1/users", api.CreateUserRequest{Username: name, Password: "password123", Role: new(role)}).
 		WithBearerToken(e.admin).ExpectStatus(http.StatusCreated).Send(t)
 	var body api.UserResponse
 	resp.Unmarshal(t, &body)
@@ -128,7 +128,7 @@ func (e *a2aEnv) user(t *testing.T, name string, role api.UserRole) string {
 func (e *a2aEnv) key(t *testing.T, name string, role api.UserRole, ownerID string, surfaces ...api.CreateAPIKeyRequestAllowedSurfaces) a2aKey {
 	t.Helper()
 	req := api.CreateAPIKeyRequest{
-		Name: name, Role: role, AllowedSurfaces: surfaces,
+		Name: name, Role: new(role), AllowedSurfaces: surfaces,
 		AttributionClass: api.CreateAPIKeyRequestAttributionClassServiceAccount,
 	}
 	if ownerID != "" {
@@ -418,10 +418,10 @@ func TestA2ATaskLifecycle(t *testing.T) {
 	}
 }
 
-// With projects on, the audit entries of a message and of its cancellation
-// name the default project, as the entries of the REST routes do.
+// The audit entries of a message and of its cancellation name the default
+// project, as the entries of the REST routes do.
 func TestA2AAuditNamesProject(t *testing.T) {
-	env := newA2AEnv(t, true, func(cfg *config.Config) { cfg.ProjectsEnabled = true })
+	env := newA2AEnv(t, true)
 	alice := env.key(t, "alice", api.UserRoleOperator, "", api.CreateAPIKeyRequestAllowedSurfacesA2a)
 	task := taskFrom(t, env.rpc(t, "hello", alice.secret, "SendMessage", a2aMessage("p1", map[string]any{"PROMPT": "x"}, nil)))
 	taskFrom(t, env.rpc(t, "hello", alice.secret, "CancelTask", map[string]any{"id": task.ID}))

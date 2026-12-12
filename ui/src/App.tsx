@@ -53,20 +53,10 @@ import {
 import Layout from './layouts/Layout';
 import fetchJson from './lib/fetchJson';
 import { fetchWithTimeout, shouldRetryQueryError } from './lib/requestTimeout';
-import { useClient } from './hooks/api';
 import { useProjectState } from './hooks/useProjectState';
 import { LicenseProvider } from './components/LicenseProvider';
 import { addAuthSessionListener, getAuthToken } from './lib/authSession';
 import { isDesktopSession } from './lib/desktopSession';
-import {
-  getStoredWorkspaceSelection,
-  persistWorkspaceSelection,
-  sanitizeWorkspaceName,
-  sanitizeWorkspaceSelection,
-  WorkspaceKind,
-  workspaceNameForSelection,
-  type WorkspaceSelection,
-} from './lib/workspace';
 import { UserRole } from './api/v1/schema';
 import LoginPage from './pages/login';
 import SetupPage from './pages/setup';
@@ -190,14 +180,6 @@ const STATIC_PAGE_TITLES = new Set([
   'Workers',
   'Workflows',
 ]);
-// While projects are on, the project takes the place of the workspace: no
-// workspace is offered or filtered by.
-const NO_WORKSPACES: Config['initialWorkspaces'] = [];
-const ALL_WORKSPACES: WorkspaceSelection = { kind: WorkspaceKind.all };
-const WORKSPACE_SENSITIVE_TARGET_PATH_PREFIXES = [
-  '/dags/{fileName}',
-  '/dag-runs/{name}/{dagRunId}',
-] as const;
 
 function LegacyWikiRouteRedirect() {
   const location = useLocation();
@@ -215,34 +197,6 @@ function SettingsRedirect({ section }: { section?: string }) {
   const location = useLocation();
   const hash = section ? `#${section}` : location.hash;
   return <Navigate to={`/settings${location.search}${hash}`} replace />;
-}
-
-function isWorkspaceSensitiveTargetPath(path: unknown): boolean {
-  return (
-    typeof path === 'string' &&
-    WORKSPACE_SENSITIVE_TARGET_PATH_PREFIXES.some((prefix) =>
-      path.startsWith(prefix)
-    )
-  );
-}
-
-function isWorkspaceScopedSWRKey(key: unknown): boolean {
-  if (!Array.isArray(key) || key.length < 3) {
-    return false;
-  }
-
-  if (isWorkspaceSensitiveTargetPath(key[1])) {
-    return true;
-  }
-
-  const init = key[2];
-  if (!init || typeof init !== 'object') {
-    return false;
-  }
-
-  const query = (init as { params?: { query?: Record<string, unknown> } })
-    .params?.query;
-  return !!query && Object.prototype.hasOwnProperty.call(query, 'workspace');
 }
 
 function parseRemoteNodes(remoteNodesConfig: string): string[] {
@@ -275,40 +229,15 @@ function AdminElement({
   );
 }
 
-/**
- * Guards the pages that manage projects: admins only, and only while the
- * selected node serves projects.
- */
-function ProjectsAdminElement({
-  children,
-}: {
-  children: React.ReactElement;
-}): React.ReactElement {
-  const { enabled } = useProjects();
-  if (!enabled) return <NotFoundPage />;
-  return <AdminElement>{children}</AdminElement>;
-}
-
-/** Guards the pages that exist only while the selected node serves projects. */
-function ProjectsOnElement({
-  children,
-}: {
-  children: React.ReactElement;
-}): React.ReactElement {
-  const { enabled } = useProjects();
-  if (!enabled) return <NotFoundPage />;
-  return children;
-}
-
 function GitSyncElement({
   children,
 }: {
   children: React.ReactElement;
 }): React.ReactElement | null {
-  const { enabled: projectsOn, loaded } = useProjects();
+  const { loaded } = useProjects();
   const canAccess = useCanAccessGitSync();
   // The role in the selected project decides once the list answers.
-  if (projectsOn && !loaded) return null;
+  if (!loaded) return null;
   if (!canAccess) return <Navigate to="/" replace />;
   return children;
 }
@@ -360,19 +289,19 @@ function RemoteNodeNames(): null {
 }
 
 /**
- * Guards the API keys page: admins, and while projects are on, managers of
- * a project, who manage the keys limited to the projects they manage.
+ * Guards the API keys page: admins, and managers of a project, who manage
+ * the keys limited to the projects they manage.
  */
 function APIKeysElement({
   children,
 }: {
   children: React.ReactElement;
 }): React.ReactElement | null {
-  const { enabled: projectsOn, loaded } = useProjects();
+  const { loaded } = useProjects();
   const canManage = useCanManageAPIKeys();
   if (canManage) return children;
   // The roles in projects decide once the list answers.
-  if (projectsOn && !loaded) return null;
+  if (!loaded) return null;
   return <Navigate to="/" replace />;
 }
 
@@ -404,25 +333,6 @@ function DeveloperElement({
     <ProtectedRoute
       requiredRole={UserRole.developer}
       projectScoped={projectScoped}
-    >
-      {children}
-    </ProtectedRoute>
-  );
-}
-
-/**
- * Guards the notification channels page. Channels serve every project, so
- * while projects are on only admins change them.
- */
-function NotificationChannelsElement({
-  children,
-}: {
-  children: React.ReactElement;
-}): React.ReactElement {
-  const { enabled } = useProjects();
-  return (
-    <ProtectedRoute
-      requiredRole={enabled ? UserRole.admin : UserRole.developer}
     >
       {children}
     </ProtectedRoute>
@@ -814,13 +724,8 @@ function WorkflowOverlayHost(): React.ReactElement | null {
 }
 
 function AppInner({ config: initialConfig }: Props): React.ReactElement {
-  const client = useClient();
   const { locale } = useI18n();
-  const [config, setConfig] = React.useState(initialConfig);
-  const initialWorkspacesRef = React.useRef(initialConfig.initialWorkspaces);
-  const updateConfig = React.useCallback((patch: Partial<Config>) => {
-    setConfig((prev) => ({ ...prev, ...patch }));
-  }, []);
+  const [config] = React.useState(initialConfig);
 
   const [title, setTitle] = React.useState<string>('');
   const theme = useResolvedTheme();
@@ -836,49 +741,15 @@ function AppInner({ config: initialConfig }: Props): React.ReactElement {
   const [selectedRemoteNode, setSelectedRemoteNode] = React.useState<string>(
     () => getStoredRemoteNode(selectableRemoteNodes)
   );
-  const [workspaces, setWorkspaces] = React.useState(
-    () => config.initialWorkspaces ?? []
-  );
-  const [workspacesLoaded, setWorkspacesLoaded] = React.useState(false);
-  const [workspaceError, setWorkspaceError] = React.useState<Error | null>(
-    null
-  );
-  const [workspaceSelection, setWorkspaceSelection] =
-    React.useState<WorkspaceSelection>(() => getStoredWorkspaceSelection());
   const [authToken, setAuthToken] = React.useState<string | null>(() =>
     getAuthToken()
   );
-  const selectedWorkspaceName = workspaceNameForSelection(workspaceSelection);
   const canFetchAuthenticatedResources =
     config.authMode !== 'builtin' || desktopSession || authToken !== null;
   const projectState = useProjectState({
-    enabled: !!config.projectsEnabled,
     remoteNode: selectedRemoteNode,
     canFetch: canFetchAuthenticatedResources,
   });
-  const projectsOn = projectState.enabled;
-  const handleSelectWorkspace = React.useCallback(
-    (selection: WorkspaceSelection) => {
-      const sanitized = sanitizeWorkspaceSelection(selection);
-      setWorkspaceSelection(sanitized);
-      persistWorkspaceSelection(sanitized);
-
-      // Revalidate active workspace-scoped queries without blanking unrelated
-      // cache entries, such as system status or worker lists.
-      void globalMutate(isWorkspaceScopedSWRKey);
-    },
-    []
-  );
-  const workspaceFetchSeqRef = React.useRef(0);
-
-  const applyWorkspaces = React.useCallback(
-    (next: Config['initialWorkspaces']) => {
-      const sorted = [...next].sort((a, b) => a.name.localeCompare(b.name));
-      setWorkspaces(sorted);
-      updateConfig({ initialWorkspaces: sorted });
-    },
-    [updateConfig]
-  );
 
   const handleSelectRemoteNode = React.useCallback(
     (node: string) => {
@@ -892,122 +763,8 @@ function AppInner({ config: initialConfig }: Props): React.ReactElement {
         undefined,
         { revalidate: false }
       );
-      setWorkspacesLoaded(false);
     },
     [selectableRemoteNodes]
-  );
-
-  const fetchWorkspaces = React.useCallback(async () => {
-    if (!canFetchAuthenticatedResources) {
-      setWorkspaceError(null);
-      applyWorkspaces(initialWorkspacesRef.current ?? []);
-      setWorkspacesLoaded(true);
-      return;
-    }
-
-    const requestSeq = workspaceFetchSeqRef.current + 1;
-    workspaceFetchSeqRef.current = requestSeq;
-    setWorkspaceError(null);
-    try {
-      const response = await client.GET('/workspaces', {
-        params: { query: { remoteNode: selectedRemoteNode } },
-      });
-      if (workspaceFetchSeqRef.current !== requestSeq) {
-        return;
-      }
-      if (response.error) {
-        throw new Error(response.error.message || 'Failed to load workspaces');
-      }
-      applyWorkspaces(response.data?.workspaces || []);
-    } catch (error) {
-      if (workspaceFetchSeqRef.current !== requestSeq) {
-        return;
-      }
-      const nextError =
-        error instanceof Error ? error : new Error('Failed to load workspaces');
-      setWorkspaceError(nextError);
-      if (selectedRemoteNode === 'local') {
-        applyWorkspaces(initialWorkspacesRef.current ?? []);
-      }
-    } finally {
-      if (workspaceFetchSeqRef.current === requestSeq) {
-        setWorkspacesLoaded(true);
-      }
-    }
-  }, [
-    applyWorkspaces,
-    canFetchAuthenticatedResources,
-    client,
-    selectedRemoteNode,
-  ]);
-
-  const handleCreateWorkspace = React.useCallback(
-    async (name: string) => {
-      const sanitized = sanitizeWorkspaceName(name);
-      if (!sanitized) return;
-      setWorkspaceError(null);
-      const response = await client.POST('/workspaces', {
-        params: { query: { remoteNode: selectedRemoteNode } },
-        body: { name: sanitized },
-      });
-      if (response.error || !response.data) {
-        const nextError = new Error(
-          response.error?.message || 'Failed to create workspace'
-        );
-        setWorkspaceError(nextError);
-        throw nextError;
-      }
-      applyWorkspaces([
-        ...workspaces.filter((workspace) => workspace.id !== response.data.id),
-        response.data,
-      ]);
-      handleSelectWorkspace({
-        kind: WorkspaceKind.workspace,
-        workspace: response.data.name,
-      });
-    },
-    [
-      applyWorkspaces,
-      client,
-      handleSelectWorkspace,
-      selectedRemoteNode,
-      workspaces,
-    ]
-  );
-
-  const handleDeleteWorkspace = React.useCallback(
-    async (id: string) => {
-      setWorkspaceError(null);
-      const response = await client.DELETE('/workspaces/{workspaceId}', {
-        params: {
-          path: { workspaceId: id },
-          query: { remoteNode: selectedRemoteNode },
-        },
-      });
-      if (response.error) {
-        const nextError = new Error(
-          response.error.message || 'Failed to delete workspace'
-        );
-        setWorkspaceError(nextError);
-        throw nextError;
-      }
-      applyWorkspaces(workspaces.filter((workspace) => workspace.id !== id));
-      const deletedSelected = workspaces.some(
-        (workspace) =>
-          workspace.id === id && workspace.name === selectedWorkspaceName
-      );
-      if (deletedSelected) {
-        handleSelectWorkspace({ kind: WorkspaceKind.all });
-      }
-    },
-    [
-      applyWorkspaces,
-      client,
-      handleSelectWorkspace,
-      selectedRemoteNode,
-      selectedWorkspaceName,
-      workspaces,
-    ]
   );
 
   React.useEffect(() => {
@@ -1024,29 +781,6 @@ function AppInner({ config: initialConfig }: Props): React.ReactElement {
       handleSelectRemoteNode('local');
     }
   }, [selectableRemoteNodes, selectedRemoteNode, handleSelectRemoteNode]);
-
-  React.useEffect(() => {
-    if (projectsOn) return;
-    void fetchWorkspaces();
-  }, [fetchWorkspaces, projectsOn]);
-
-  React.useEffect(() => {
-    if (
-      !projectsOn &&
-      workspacesLoaded &&
-      workspaceSelection.kind === WorkspaceKind.workspace &&
-      !workspaces.some((workspace) => workspace.name === selectedWorkspaceName)
-    ) {
-      handleSelectWorkspace({ kind: WorkspaceKind.all });
-    }
-  }, [
-    handleSelectWorkspace,
-    projectsOn,
-    selectedWorkspaceName,
-    workspaceSelection.kind,
-    workspaces,
-    workspacesLoaded,
-  ]);
 
   React.useEffect(() => {
     if (!canFetchAuthenticatedResources) return;
@@ -1085,12 +819,6 @@ function AppInner({ config: initialConfig }: Props): React.ReactElement {
           setRemoteNodes,
           selectedRemoteNode,
           selectRemoteNode: handleSelectRemoteNode,
-          workspaces: projectsOn ? NO_WORKSPACES : workspaces,
-          workspaceError,
-          workspaceSelection: projectsOn ? ALL_WORKSPACES : workspaceSelection,
-          selectWorkspace: handleSelectWorkspace,
-          createWorkspace: handleCreateWorkspace,
-          deleteWorkspace: handleDeleteWorkspace,
         }}
       >
         <ProjectProvider value={projectState}>
@@ -1181,9 +909,9 @@ function AppInner({ config: initialConfig }: Props): React.ReactElement {
                                           <Route
                                             path="/notification-channels"
                                             element={
-                                              <NotificationChannelsElement>
+                                              <AdminElement>
                                                 <NotificationChannelsPage />
-                                              </NotificationChannelsElement>
+                                              </AdminElement>
                                             }
                                           />
                                           <Route
@@ -1256,19 +984,11 @@ function AppInner({ config: initialConfig }: Props): React.ReactElement {
                                           />
                                           <Route
                                             path="/library"
-                                            element={
-                                              <ProjectsOnElement>
-                                                <LibraryPage />
-                                              </ProjectsOnElement>
-                                            }
+                                            element={<LibraryPage />}
                                           />
                                           <Route
                                             path="/library/:fileName"
-                                            element={
-                                              <ProjectsOnElement>
-                                                <LibraryDAGPage />
-                                              </ProjectsOnElement>
-                                            }
+                                            element={<LibraryDAGPage />}
                                           />
                                           <Route
                                             path="/artifacts"
@@ -1325,17 +1045,17 @@ function AppInner({ config: initialConfig }: Props): React.ReactElement {
                                           <Route
                                             path="/projects"
                                             element={
-                                              <ProjectsAdminElement>
+                                              <AdminElement>
                                                 <ProjectsPage />
-                                              </ProjectsAdminElement>
+                                              </AdminElement>
                                             }
                                           />
                                           <Route
                                             path="/projects/migration-report"
                                             element={
-                                              <ProjectsAdminElement>
+                                              <AdminElement>
                                                 <MigrationReportPage />
-                                              </ProjectsAdminElement>
+                                              </AdminElement>
                                             }
                                           />
                                           <Route

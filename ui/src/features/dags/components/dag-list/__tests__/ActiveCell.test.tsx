@@ -20,8 +20,8 @@ type ServiceDAG = components['schemas']['ServiceDAG'];
 const mocks = vi.hoisted(() => ({
   canManageWebhooks: true,
   runDags: true,
-  // The workspaces that the user may run DAGs in; null for every workspace.
-  executeWorkspaces: null as string[] | null,
+  // Whether the user may run DAGs in the project.
+  canExecute: true,
   webhooks: [] as Array<{ dagName: string; enabled: boolean }>,
   post: vi.fn(),
   mutate: vi.fn(),
@@ -40,10 +40,7 @@ vi.mock('@/contexts/AuthContext', () => ({
   useCanManageWebhooks: () => mocks.canManageWebhooks,
   // It checks runDags as the app's hook does.
   useCanExecuteForWorkspace: () => mocks.runDags,
-  useWorkspaceExecuteCheck: () => (workspace?: string | null) =>
-    mocks.runDags &&
-    (mocks.executeWorkspaces === null ||
-      mocks.executeWorkspaces.includes(workspace ?? '')),
+  useCanExecute: () => mocks.runDags && mocks.canExecute,
 }));
 vi.mock('@/contexts/ConfigContext', () => ({
   useConfig: () => ({ tz: 'UTC', permissions: { runDags: mocks.runDags } }),
@@ -82,7 +79,7 @@ const cron = [{ kind: ScheduleKind.cron, expression: '0 * * * *' }];
 beforeEach(() => {
   mocks.canManageWebhooks = true;
   mocks.runDags = true;
-  mocks.executeWorkspaces = null;
+  mocks.canExecute = true;
   mocks.webhooks = [];
   mocks.post.mockReset().mockResolvedValue({ error: undefined });
   mocks.mutate.mockReset();
@@ -228,32 +225,27 @@ describe('GroupScheduleCell', () => {
     expect(refresh).toHaveBeenCalledOnce();
   });
 
-  // Suspending takes the operator role where each workflow belongs, so the
-  // switch is read-only unless the user may run every workflow of the group.
-  it('is read-only unless the user may run every workflow of the group', () => {
-    mocks.executeWorkspaces = ['ops'];
-    const member = (fileName: string, workspace: string) =>
+  // Suspending takes the operator role in the project, so the switch is
+  // read-only for a user who may not run its workflows.
+  it('is read-only unless the user may run the workflows', () => {
+    mocks.canExecute = false;
+    const member = (fileName: string) =>
       ({
         ...dagFile(cron),
         fileName,
-        dag: { name: fileName, schedule: cron, workspace },
+        dag: { name: fileName, schedule: cron },
       }) as unknown as DAGFile;
     const { rerender } = render(
-      <GroupScheduleCell
-        name="nightly"
-        members={[member('a', 'ops'), member('b', 'billing')]}
-      />,
+      <GroupScheduleCell name="nightly" members={[member('a'), member('b')]} />,
       { wrapper: Providers }
     );
     expect(
       screen.getByRole('switch', { name: 'Schedules of group nightly' })
     ).toBeDisabled();
 
+    mocks.canExecute = true;
     rerender(
-      <GroupScheduleCell
-        name="nightly"
-        members={[member('a', 'ops'), member('c', 'ops')]}
-      />
+      <GroupScheduleCell name="nightly" members={[member('a'), member('b')]} />
     );
     expect(
       screen.getByRole('switch', { name: 'Schedules of group nightly' })

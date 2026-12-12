@@ -91,7 +91,7 @@ const requestNames: Record<string, keyof Served> = {
 
 const noKeys = { apiKeys: [] };
 const mcpKey = { apiKeys: [{ id: 'k1', allowedSurfaces: ['mcp'] }] };
-const noneSignedIn = { needsReconnect: 0, workspaces: [], signedIn: [] };
+const noneSignedIn = { needsReconnect: 0, signedIn: 0 };
 
 // Answers each request from `served`, with no API keys or signed-in
 // connections unless
@@ -241,7 +241,7 @@ describe('useGettingStarted', () => {
 
     expect(requests()).toContainEqual([
       '/dags',
-      { active: true, perPage: 1, remoteNode: 'local', workspace: 'all' },
+      { active: true, perPage: 1, remoteNode: 'local' },
     ]);
     expect(result.current).toMatchObject({
       steps: [{}, { done: true }, { id: 'schedule', done: false }, {}, {}],
@@ -467,14 +467,9 @@ describe('useGettingStarted', () => {
       vi.mocked(useAuth).mockReturnValue({ user: { role: 'admin' } } as never);
     });
 
-    function signedIn(workspace: string) {
-      return { ...noneSignedIn, signedIn: [{ workspace, count: 1 }] };
-    }
-
     it.each([
       ['no signed-in connection', noneSignedIn, false],
-      ['one in another workspace', signedIn('ops'), false],
-      ['one in the workspace', signedIn('global'), true],
+      ['a signed-in connection', { ...noneSignedIn, signedIn: 1 }, true],
     ])('reads the badge count with %s', (_, attention, done) => {
       serve({ sample: list(examples), channels: { channels: [] }, attention });
 
@@ -484,25 +479,16 @@ describe('useGettingStarted', () => {
         requests().filter(([path]) => path === '/connection-attention')
       ).toEqual([['/connection-attention', { remoteNode: 'local' }]]);
       expect(result.current).toMatchObject({
-        steps: [
-          {},
-          {},
-          {},
-          {},
-          { id: 'account', done, workspace: 'global' },
-          {},
-        ],
+        steps: [{}, {}, {}, {}, { id: 'account', done }, {}],
       });
     });
 
-    it.each([
-      ['the count fails', { failing: 'attention' }],
-      [
-        'a server counts no signed-in connections',
-        { attention: { needsReconnect: 0, workspaces: [] } },
-      ],
-    ])('leaves the step out when %s', (_, served) => {
-      serve({ sample: list(examples), channels: { channels: [] }, ...served });
+    it('leaves the step out when the count fails', () => {
+      serve({
+        sample: list(examples),
+        channels: { channels: [] },
+        failing: 'attention',
+      });
 
       const { result } = renderGettingStarted({ connectionsEnabled: true });
 

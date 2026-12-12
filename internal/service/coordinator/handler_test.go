@@ -787,10 +787,6 @@ func TestCreateAttemptForTaskCarriesDAGLabels(t *testing.T) {
 	status, err := prepared.attempt.ReadStatus(context.Background())
 	require.NoError(t, err)
 	assert.Equal(t, []string{"workspace=ops", "team=platform"}, status.Labels)
-	dag, err := prepared.attempt.ReadDAG(context.Background())
-	require.NoError(t, err)
-	require.NotNil(t, dag.BaseConfigWorkspace)
-	assert.Equal(t, "ops", *dag.BaseConfigWorkspace)
 }
 
 // A task dispatched with its own selector is persisted with it, so a retry or

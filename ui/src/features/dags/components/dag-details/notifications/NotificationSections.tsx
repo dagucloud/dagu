@@ -77,7 +77,6 @@ import { I18nProps } from '@/i18n/I18nProps';
 import { useI18n } from '@/i18n/I18nProvider';
 import { I18nTemplate } from '@/i18n/I18nTemplate';
 import { useRemoteNode } from '@/contexts/RemoteNodeContext';
-import { useProjectLabel } from '@/contexts/ProjectContext';
 import {
   useCanManageCommandChannels,
   useCommandChannelsEnabled,
@@ -802,9 +801,6 @@ export function NotificationOverviewCard({
   onEnabledChange,
   onEventsChange,
 }: NotificationOverviewCardProps) {
-  // While projects are on, the project's rules stand in for workspace and
-  // Global ones.
-  const projectLabel = useProjectLabel();
   return (
     <Card>
       <CardHeader className="grid-cols-[minmax(0,1fr)_auto]">
@@ -894,9 +890,7 @@ export function NotificationOverviewCard({
             <div className="text-xs text-muted-foreground">
               <I18nText
                 text={
-                  projectLabel
-                    ? 'This workflow override replaces the project rules for future runs. Send test verifies delivery now.'
-                    : 'This workflow override replaces workspace and Global rules for future runs. Send test verifies delivery now.'
+                  "This workflow override replaces the project's rules for future runs. Send test verifies delivery now."
                 }
               />
             </div>
@@ -930,9 +924,7 @@ export function NotificationOverviewCard({
             <div className="mt-1 text-sm text-muted-foreground">
               <I18nText
                 text={
-                  projectLabel
-                    ? 'Create a workflow override only when this workflow needs different events or destinations. The effective order is workflow, then project.'
-                    : 'Create a workflow override only when this workflow needs different events or destinations. The effective order is workflow, then workspace, then Global.'
+                  'Create a workflow override only when this workflow needs different events or destinations. The effective order is workflow, then project.'
                 }
               />
             </div>

@@ -104,7 +104,6 @@ func runPs(ctx *Context, args []string) error {
 		}
 	}
 
-	withProject := ctx.Config.ProjectsEnabled
 	if format == "json" {
 		return renderPsJSON(ctx.Command.OutOrStdout(), matched)
 	}
@@ -112,7 +111,7 @@ func runPs(ctx *Context, args []string) error {
 	if len(matched) == 0 {
 		if !ctx.Quiet {
 			message := "No running processes"
-			if withProject && namedProject(ctx.Command) != "" {
+			if namedProject(ctx.Command) != "" {
 				message += " in project " + ctx.project.Name
 			}
 			if _, err := fmt.Fprintln(ctx.Command.OutOrStdout(), message); err != nil {
@@ -122,11 +121,11 @@ func runPs(ctx *Context, args []string) error {
 		return nil
 	}
 
-	return renderPsTable(ctx.Command.OutOrStdout(), matched, withProject)
+	return renderPsTable(ctx.Command.OutOrStdout(), matched)
 }
 
 // psSource is a process store that ps lists, and the project whose runs it
-// holds. project is empty while projects are off.
+// holds.
 type psSource struct {
 	procs   *persis.ProcRepository
 	project string
@@ -142,15 +141,12 @@ type psRow struct {
 	library bool
 }
 
-// psSources returns the process stores that ps lists. While projects are
-// on, ps covers the host: every project and the library DAGs that run in
-// each, unless --project or DAGU_PROJECT names one project. The current
+// psSources returns the process stores that ps lists. ps covers the host:
+// every project and the library DAGs that run in each, unless --project or
+// DAGU_PROJECT names one project. The current
 // directory does not narrow it. It opens only process stores, so listing
 // runs creates no directory and reads no DAG file.
 func psSources(ctx *Context) ([]psSource, error) {
-	if !ctx.Config.ProjectsEnabled {
-		return []psSource{{procs: ctx.Persistence.ProcRepository}}, nil
-	}
 	projects := []project.Project{ctx.project}
 	if namedProject(ctx.Command) == "" {
 		var err error
@@ -201,8 +197,8 @@ func validatePsFormat(format string) error {
 }
 
 // renderPsJSON writes live DAG processes as a list, which stays empty rather
-// than becoming a message when nothing is running. While projects are on,
-// each item names the project of its run and marks a library DAG's run.
+// than becoming a message when nothing is running. Each item names the
+// project of its run and marks a library DAG's run.
 func renderPsJSON(out io.Writer, entries []psRow) error {
 	type psEntry struct {
 		Project   string `json:"project,omitempty"`
@@ -235,15 +231,11 @@ func renderPsJSON(out io.Writer, entries []psRow) error {
 	return encoder.Encode(listed)
 }
 
-// renderPsTable writes live DAG processes as a table. withProject adds the
-// PROJECT column and names a library DAG's run "<DAG> (library)".
-func renderPsTable(out io.Writer, entries []psRow, withProject bool) error {
+// renderPsTable writes live DAG processes as a table, with the project of
+// each run, and names a library DAG's run "<DAG> (library)".
+func renderPsTable(out io.Writer, entries []psRow) error {
 	w := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
-	header := "DAG\tRUN_ID\tATTEMPT\tSTARTED\tGROUP\tFRESH"
-	if withProject {
-		header = "PROJECT\t" + header
-	}
-	if _, err := fmt.Fprintln(w, header); err != nil {
+	if _, err := fmt.Fprintln(w, "PROJECT\tDAG\tRUN_ID\tATTEMPT\tSTARTED\tGROUP\tFRESH"); err != nil {
 		return err
 	}
 
@@ -264,10 +256,7 @@ func renderPsTable(out io.Writer, entries []psRow, withProject bool) error {
 		if entry.library {
 			name += " (library)"
 		}
-		line := fmt.Sprintf("%s\t%s\t%s\t%s\t%s\t%s", name, entry.Meta.DAGRunID, attempt, started, entry.GroupName, fresh)
-		if withProject {
-			line = entry.project + "\t" + line
-		}
+		line := fmt.Sprintf("%s\t%s\t%s\t%s\t%s\t%s\t%s", entry.project, name, entry.Meta.DAGRunID, attempt, started, entry.GroupName, fresh)
 		if _, err := fmt.Fprintln(w, line); err != nil {
 			return err
 		}

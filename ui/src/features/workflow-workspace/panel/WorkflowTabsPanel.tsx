@@ -116,7 +116,6 @@ export function WorkflowTabsPanel({
     );
   };
 
-  const workspace = workspaceName ?? undefined;
   const canExecute = useCanExecuteForWorkspace(workspaceName);
 
   return (
@@ -148,26 +147,19 @@ export function WorkflowTabsPanel({
         {tab === 'overview' && (
           <>
             {overview}
-            <RuntimeProfileSection
-              fileName={fileName}
-              workspaceName={workspaceName}
-            />
+            <RuntimeProfileSection fileName={fileName} />
           </>
         )}
-        {tab === 'wiki' && (
-          <DAGWikiTab dagName={dag.name} workspaceName={workspace} />
-        )}
+        {tab === 'wiki' && <DAGWikiTab dagName={dag.name} />}
         {tab === 'incidents' && (
           <IncidentsTab
             fileName={fileName}
-            workspaceName={workspace}
             onDirtyChange={(dirty) => setDirty('incidents', dirty)}
           />
         )}
         {tab === 'notifications' && (
           <NotificationsTab
             fileName={fileName}
-            workspaceName={workspace}
             onDirtyChange={(dirty) => setDirty('notifications', dirty)}
           />
         )}

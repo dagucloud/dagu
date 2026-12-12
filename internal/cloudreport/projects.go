@@ -13,7 +13,7 @@ import (
 // whose runs name their project.
 const projectsProtocolVersion = 3
 
-// Project is a project as reports read it while projects are on.
+// Project is a project as reports read it.
 type Project struct {
 	ID          string
 	Name        string
@@ -46,10 +46,10 @@ type reportedProject struct {
 	DisplayName string `json:"display_name"`
 }
 
-// eventSource is an event store whose runs reports carry: the server's
-// while projects are off, or one project's.
+// eventSource is an event store whose runs reports carry: one project's,
+// or the server's in a report of protocol 2.
 type eventSource struct {
-	// project is zero while projects are off.
+	// project is zero for the server's store.
 	project reportedProject
 	// reader is nil while the store cannot be read.
 	reader   eventstore.DAGRunReader

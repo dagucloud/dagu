@@ -41,8 +41,10 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/persis"
 	"github.com/dagucloud/dagu/v2/internal/persis/file"
+	"github.com/dagucloud/dagu/v2/internal/persis/file/projectregistry"
 	"github.com/dagucloud/dagu/v2/internal/persis/store"
 	"github.com/dagucloud/dagu/v2/internal/persis/testutil"
+	"github.com/dagucloud/dagu/v2/internal/project"
 	"github.com/dagucloud/dagu/v2/internal/service/coordinator"
 	"github.com/dagucloud/dagu/v2/internal/serviceregistry"
 	runtestutil "github.com/dagucloud/dagu/v2/internal/testutil"
@@ -56,12 +58,12 @@ const (
 	relayCertificateHeader = "x-test-worker-certificate"
 )
 
-// relayRun is an attempt that worker-1 runs of chat-dag in workspace ops,
-// served by a coordinator over gRPC. Its step ask, and the step ask of its
-// local DAG child, use the model connection anthropic-main, whose provider
-// is fake; its step plain uses no connection, its step other uses the model
-// connection elsewhere of workspace eng, and its step oauth uses work, an
-// OAuth2 connection. Its harness.run steps use anthropic-main and
+// relayRun is an attempt that worker-1 runs of chat-dag in the default
+// project, served by a coordinator over gRPC. Its step ask, and the step
+// ask of its local DAG child, use the model connection anthropic-main,
+// whose provider is fake; its step plain uses no connection, its step other
+// uses the model connection elsewhere of project eng, and its step oauth
+// uses work, an OAuth2 connection. Its harness.run steps use anthropic-main and
 // openai-team, which serves openai-chat and openai-responses at the same
 // provider: review with claude, and pi in its fallback; draft with opencode;
 // code with codex; and reference, whose provider is a reference, takes
@@ -170,7 +172,10 @@ func newRelayRun(t *testing.T, opts relayOptions) *relayRun {
 	provider.server = httptest.NewServer(http.HandlerFunc(provider.serve))
 	t.Cleanup(provider.server.Close)
 
-	stores := file.NewServerStores(&config.Config{Paths: config.PathsConfig{DataDir: t.TempDir()}})
+	dataDir := t.TempDir()
+	_, err := projectregistry.New(dataDir).Create(ctx, project.CreateInput{Name: "eng"})
+	require.NoError(t, err)
+	stores := file.NewServerStores(&config.Config{Paths: config.PathsConfig{DataDir: dataDir}})
 	conns, err := stores.ConnectionStore()
 	require.NoError(t, err)
 	anthropic := map[connection.Protocol]connection.ModelEndpoint{
@@ -181,16 +186,16 @@ func newRelayRun(t *testing.T, opts relayOptions) *relayRun {
 		connection.ProtocolOpenAIResponses: {BaseURL: provider.server.URL, Auth: connection.AuthXAPIKey},
 	}
 	for key, endpoints := range map[connection.Key]map[connection.Protocol]connection.ModelEndpoint{
-		{Workspace: "ops", Name: "anthropic-main"}: anthropic,
-		{Workspace: "eng", Name: "elsewhere"}:      anthropic,
-		{Workspace: "ops", Name: "openai-team"}:    openAI,
-		{Workspace: "ops", Name: "mixed"}: {
+		{Project: project.DefaultName, Name: "anthropic-main"}: anthropic,
+		{Project: "eng", Name: "elsewhere"}:                    anthropic,
+		{Project: project.DefaultName, Name: "openai-team"}:    openAI,
+		{Project: project.DefaultName, Name: "mixed"}: {
 			connection.ProtocolAnthropicMessages: anthropic[connection.ProtocolAnthropicMessages],
 			connection.ProtocolOpenAIChat:        openAI[connection.ProtocolOpenAIChat],
 		},
 	} {
 		conn, err := conns.Create(ctx, &connection.Connection{
-			Workspace: key.Workspace, Name: key.Name, Provider: connection.ProviderModel, Grant: connection.GrantAPIKey,
+			Project: key.Project, Name: key.Name, Provider: connection.ProviderModel, Grant: connection.GrantAPIKey,
 			Model: &connection.ModelSettings{Preset: "custom", Protocols: connection.ModelProtocols(endpoints)},
 		})
 		require.NoError(t, err)
@@ -208,7 +213,7 @@ func newRelayRun(t *testing.T, opts relayOptions) *relayRun {
 	})
 	require.NoError(t, err)
 	_, err = conns.Create(ctx, &connection.Connection{
-		Workspace: "ops", Name: "work", Provider: connection.ProviderOAuth2, App: app.ID,
+		Project: project.DefaultName, Name: "work", Provider: connection.ProviderOAuth2, App: app.ID,
 		Grant: connection.GrantAuthorizationCode, BoundHosts: []string{"api.example.com"},
 	})
 	require.NoError(t, err)
@@ -221,11 +226,9 @@ func newRelayRun(t *testing.T, opts relayOptions) *relayRun {
 	harness := func(name string, untrusted bool, config map[string]any) ir.Step {
 		return ir.Step{Name: name, Untrusted: untrusted, ExecutorConfig: ir.ExecutorConfig{Type: "harness", Config: config}}
 	}
-	ops := ir.NewLabels([]string{"workspace=ops"})
 	dag := &ir.DAG{
-		Name:   "chat-dag",
-		Labels: ops,
-		LLM:    &ir.LLMConfig{Connection: "openai-team", Model: "gpt-5"},
+		Name: "chat-dag",
+		LLM:  &ir.LLMConfig{Connection: "openai-team", Model: "gpt-5"},
 		// The load declares the connection of each attempt of a CLI with an
 		// adapter, and none of a provider that is a reference.
 		Connections: []ir.ConnectionRef{
@@ -243,9 +246,9 @@ func newRelayRun(t *testing.T, opts relayOptions) *relayRun {
 			harness("reference", true, map[string]any{"provider": "${CLI}"}),
 		},
 		LocalDAGs: map[string]*ir.DAG{
-			"child": {Name: "child", Labels: ops, Steps: []ir.Step{chat("ask", "anthropic-main")}},
+			"child": {Name: "child", Steps: []ir.Step{chat("ask", "anthropic-main")}},
 			"handlers": {
-				Name: "handlers", Labels: ops,
+				Name:        "handlers",
 				LLM:         &ir.LLMConfig{Connection: "mixed", Model: "claude-sonnet-4-6"},
 				Connections: []ir.ConnectionRef{{Name: "mixed", Consumers: []string{connection.ConsumerClaude}}},
 				Steps:       []ir.Step{harness("onExit", false, map[string]any{"provider": "claude", "connection": "mixed"})},

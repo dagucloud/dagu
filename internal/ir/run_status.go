@@ -115,7 +115,7 @@ func NoConnectionWorkerConditions(checkedAt time.Time) []DAGRunCondition {
 
 // NoProjectWorkerConditions are the conditions a run of a project other
 // than the default one waits under when every matching worker runs a Dagu
-// version without projects, or has projects off. The scheduler's queue and
+// version without projects. The scheduler's queue and
 // the coordinator write the same pair.
 func NoProjectWorkerConditions(checkedAt time.Time) []DAGRunCondition {
 	return []DAGRunCondition{
@@ -146,8 +146,8 @@ const (
 
 // Messages of NoProjectWorkerConditions.
 const (
-	NoProjectWorkerRunnableMessage = "The DAG-run cannot start because it belongs to another project than the default one, and every healthy matching worker runs a Dagu version without projects, or has projects off. Upgrade the matching workers and turn projects on."
-	NoProjectWorkerReadyMessage    = "No healthy matching worker runs other projects' runs. Upgrade the matching workers and turn projects on."
+	NoProjectWorkerRunnableMessage = "The DAG-run cannot start because it belongs to another project than the default one, and every healthy matching worker runs a Dagu version without projects. Upgrade the matching workers."
+	NoProjectWorkerReadyMessage    = "No healthy matching worker runs other projects' runs. Upgrade the matching workers."
 )
 
 // Messages of NoConnectionWorkerConditions.

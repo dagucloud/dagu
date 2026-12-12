@@ -53,20 +53,23 @@ type RuntimeStores struct {
 	SecretStore          secret.Store
 	ProfileStore         profile.Store
 	MaterializationStore build.MaterializationStore
-	// OpenConnectionStore opens the store that local runs check their
-	// declared connections against. It is called once per run, on the
+	// OpenConnectionStore opens the connections that v2 keeps for workspace,
+	// secret.GlobalWorkspace for the DAGs without a workspace label, whose
+	// keys name the default project. A run checks its declared connections
+	// against the store of its DAG's workspace, opened once per run on the
 	// first check. When nil, runs do not check their connections.
-	OpenConnectionStore func() (connection.Store, error)
+	OpenConnectionStore func(workspace string) (connection.Store, error)
 	// ConnectionLocks are the locks that a run's broker refreshes tokens
 	// under. When nil, a run gets no connection token.
 	ConnectionLocks connection.Locks
 
-	// connectionChecker checks a run's connections against the store that
-	// OpenConnectionStore opens, or is nil without it. It refuses every
-	// connection while connections are off.
-	connectionChecker rtagent.ConnectionChecker
-	// secretResolver and profileResolver resolve in the project alone while
-	// projects are on, and are nil while they are off.
+	// connectionChecker returns the checker of a run of a DAG, which checks
+	// its connections against the store that OpenConnectionStore opens, or
+	// is nil without it. Each refuses every connection while connections
+	// are off.
+	connectionChecker func(*ir.DAG) rtagent.ConnectionChecker
+	// secretResolver and profileResolver resolve in the engine's settings
+	// alone, whatever workspace a DAG's label names, as in a project.
 	secretResolver  providers.ReferenceResolver
 	profileResolver profile.RuntimeResolver
 }
@@ -83,10 +86,16 @@ func (s RuntimeStores) subDAGSecretResolver() func(*ir.DAG) providers.ReferenceR
 // subDAGConnectionChecker returns the checker a sub-DAG run uses for its
 // connections, or nil when its connections are not checked.
 func (s RuntimeStores) subDAGConnectionChecker() func(*ir.DAG) rtagent.ConnectionChecker {
+	return s.connectionChecker
+}
+
+// connectionCheckerOf returns the checker of a run of dag, or nil when its
+// connections are not checked.
+func (s RuntimeStores) connectionCheckerOf(dag *ir.DAG) rtagent.ConnectionChecker {
 	if s.connectionChecker == nil {
 		return nil
 	}
-	return func(*ir.DAG) rtagent.ConnectionChecker { return s.connectionChecker }
+	return s.connectionChecker(dag)
 }
 
 // subDAGProfileResolver returns the resolver a sub-DAG run uses for its

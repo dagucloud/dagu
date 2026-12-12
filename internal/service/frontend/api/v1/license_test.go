@@ -561,7 +561,7 @@ func TestLicenseEndpoints_RequireAdmin(t *testing.T) {
 	server.Client().Post("/api/v1/users", api.CreateUserRequest{
 		Username: "viewer-connect",
 		Password: "viewerpass1",
-		Role:     api.UserRoleViewer,
+		Role:     new(api.UserRoleViewer),
 	}).WithBearerToken(adminToken).ExpectStatus(http.StatusCreated).Send(t)
 	var viewer api.LoginResponse
 	server.Client().Post("/api/v1/auth/login", api.LoginRequest{Username: "viewer-connect", Password: "viewerpass1"}).
@@ -675,7 +675,7 @@ func TestActivateLicense_RequiresAdmin_BuiltinMode(t *testing.T) {
 	server.Client().Post("/api/v1/users", api.CreateUserRequest{
 		Username: "viewer-user",
 		Password: "viewerpass1",
-		Role:     api.UserRoleViewer,
+		Role:     new(api.UserRoleViewer),
 	}).WithBearerToken(adminToken).ExpectStatus(http.StatusCreated).Send(t)
 
 	// Obtain a viewer token.
@@ -804,7 +804,7 @@ func TestDeactivateLicense_RequiresAdmin_BuiltinMode(t *testing.T) {
 	server.Client().Post("/api/v1/users", api.CreateUserRequest{
 		Username: "viewer-deactivate",
 		Password: "viewerpass1",
-		Role:     api.UserRoleViewer,
+		Role:     new(api.UserRoleViewer),
 	}).WithBearerToken(adminToken).ExpectStatus(http.StatusCreated).Send(t)
 
 	// Obtain a viewer token.

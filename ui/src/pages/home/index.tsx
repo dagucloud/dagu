@@ -13,10 +13,9 @@ import {
 } from '@/contexts/AuthContext';
 import { AppBarContext } from '@/contexts/AppBarContext';
 import { useConfig } from '@/contexts/ConfigContext';
-import { useProjects } from '@/contexts/ProjectContext';
 import { useHasFeature } from '@/hooks/useLicense';
 import { useI18n } from '@/i18n/I18nProvider';
-import { roleAtLeast } from '@/lib/workspaceAccess';
+import { roleAtLeast } from '@/lib/roles';
 import { UserRole } from '@/api/v1/schema';
 import React from 'react';
 import { Link } from 'react-router-dom';
@@ -66,7 +65,6 @@ export default function HomePage(): React.ReactElement {
   const { setTitle } = React.useContext(AppBarContext);
   const { t } = useI18n();
   const config = useConfig();
-  const { enabled: projectsOn } = useProjects();
   const { user } = useAuth();
   const isAdmin = useIsAdmin();
   const hasAudit = useHasFeature('audit');
@@ -132,7 +130,7 @@ export default function HomePage(): React.ReactElement {
               },
             ]
           : []),
-        ...(canWriteGitSync && (config.gitSyncEnabled || projectsOn)
+        ...(canWriteGitSync
           ? [
               {
                 to: '/git-sync',

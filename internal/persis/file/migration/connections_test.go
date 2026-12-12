@@ -5,6 +5,7 @@ package migration
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -13,9 +14,12 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/connection"
+	"github.com/dagucloud/dagu/v2/internal/persis"
 	persisfile "github.com/dagucloud/dagu/v2/internal/persis/file"
 	"github.com/dagucloud/dagu/v2/internal/persis/file/projectregistry"
+	"github.com/dagucloud/dagu/v2/internal/persis/store"
 	"github.com/dagucloud/dagu/v2/internal/project"
 	"github.com/dagucloud/dagu/v2/internal/secret"
 )
@@ -29,19 +33,16 @@ func TestConnectionsPlannerMovesConnections(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	cfg := v2Install(t.TempDir())
-	v2 := *cfg
-	v2.ProjectsEnabled = false
-	v2Conns, err := persisfile.NewServerStores(&v2).ConnectionStore()
-	require.NoError(t, err)
+	var v2Conns connection.Store
 	add := func(workspace, name string) *connection.Connection {
 		t.Helper()
+		v2Conns = v2ConnectionStore(t, cfg, workspace)
 		created, err := v2Conns.Create(ctx, &connection.Connection{
-			Workspace: workspace,
-			Name:      name,
-			Provider:  connection.ProviderGoogle,
-			App:       "app-1",
-			Grant:     connection.GrantAuthorizationCode,
-			Services:  []connection.Service{{Name: "gmail", Access: connection.AccessRead}},
+			Name:     name,
+			Provider: connection.ProviderGoogle,
+			App:      "app-1",
+			Grant:    connection.GrantAuthorizationCode,
+			Services: []connection.Service{{Name: "gmail", Access: connection.AccessRead}},
 		})
 		require.NoError(t, err)
 		_, err = v2Conns.UpdateTokenState(ctx, created, func(state *connection.TokenState) error {
@@ -53,9 +54,9 @@ func TestConnectionsPlannerMovesConnections(t *testing.T) {
 	}
 	shared := add(secret.GlobalWorkspace, "shared-google")
 	work := add("ops", "work-google")
-	add("", connection.NotificationName)
-	_, err = v2Conns.SaveCatalog(ctx, work, &connection.Catalog{Service: "gmail", Tools: []connection.Tool{{Name: "search"}}})
+	_, err := v2Conns.SaveCatalog(ctx, work, &connection.Catalog{Service: "gmail", Tools: []connection.Tool{{Name: "search"}}})
 	require.NoError(t, err)
+	add("", connection.NotificationName)
 
 	report := &Report{}
 	require.NoError(t, addConnectionMoves(cfg, workspacePlan{names: map[string]string{"ops": "ops"}}, report))
@@ -78,19 +79,17 @@ func TestConnectionsPlannerMovesConnections(t *testing.T) {
 	conns, err := persisfile.NewServerStores(cfg).ConnectionStore()
 	require.NoError(t, err)
 	for owner, v2Conn := range map[string]*connection.Connection{project.DefaultName: shared, "ops": work} {
-		got, err := conns.Get(ctx, connection.Key{Workspace: owner, Name: v2Conn.Name})
+		got, err := conns.Get(ctx, connection.Key{Project: owner, Name: v2Conn.Name})
 		require.NoError(t, err, owner)
 		assert.Equal(t, v2Conn.ID, got.ID, "the connection of %s moved with its ID", owner)
 		state, err := conns.TokenState(ctx, got)
 		require.NoError(t, err)
 		assert.Equal(t, "rt-"+v2Conn.Name, state.RefreshToken)
 	}
-	moved, err := conns.Get(ctx, connection.Key{Workspace: "ops", Name: work.Name})
+	moved, err := conns.Get(ctx, connection.Key{Project: "ops", Name: work.Name})
 	require.NoError(t, err)
 	_, err = conns.Catalog(ctx, moved, "gmail")
 	require.NoError(t, err)
-	_, err = conns.Get(ctx, connection.Key{Workspace: secret.GlobalWorkspace, Name: shared.Name})
-	require.ErrorIs(t, err, connection.ErrNotFound, ".global owns no connection while projects are on")
 	_, err = conns.Get(ctx, connection.NotificationKey())
 	require.NoError(t, err)
 	all, err := conns.ListAll(ctx)
@@ -113,12 +112,8 @@ func TestConnectionsPlannerReadsLinkedDir(t *testing.T) {
 	require.NoError(t, os.MkdirAll(elsewhere, 0o750))
 	require.NoError(t, os.MkdirAll(data, 0o750))
 	require.NoError(t, os.Symlink(elsewhere, filepath.Join(data, "connections")))
-	v2 := *cfg
-	v2.ProjectsEnabled = false
-	v2Conns, err := persisfile.NewServerStores(&v2).ConnectionStore()
-	require.NoError(t, err)
-	_, err = v2Conns.Create(ctx, &connection.Connection{
-		Workspace: "ops", Name: "work-google", Provider: connection.ProviderGoogle, App: "app-1",
+	_, err := v2ConnectionStore(t, cfg, "ops").Create(ctx, &connection.Connection{
+		Name: "work-google", Provider: connection.ProviderGoogle, App: "app-1",
 		Grant: connection.GrantAuthorizationCode, Services: []connection.Service{{Name: "gmail", Access: connection.AccessRead}},
 	})
 	require.NoError(t, err)
@@ -129,4 +124,64 @@ func TestConnectionsPlannerReadsLinkedDir(t *testing.T) {
 		From: filepath.Join(data, "connections", "ops"),
 		To:   filepath.Join(data, "projects", "ops", "settings", "connections"),
 	})
+}
+
+// v2ConnectionStore opens the connections of workspace as v2 keeps them:
+// below the workspace's name in each collection under <data_dir>, each
+// record naming the workspace. The empty workspace holds the notification
+// connection, which v3.0 keeps in the same place.
+func v2ConnectionStore(t *testing.T, cfg *config.Config, workspace string) connection.Store {
+	t.Helper()
+	enc, err := persisfile.NewServerStores(cfg).Encryptor()
+	require.NoError(t, err)
+	backend := persisfile.NewBackend(cfg.Paths)
+	apps, lock := backend.Collection(persis.CollectionOAuthApps), backend.Lock(persis.CollectionConnections)
+	if workspace == "" {
+		server, err := persisfile.NewConnectionStore(apps, backend.Collection(persis.CollectionConnections),
+			backend.Collection(persis.CollectionConnectionTokens), backend.Collection(persis.CollectionConnectionCatalogs), lock, enc)
+		require.NoError(t, err)
+		return server
+	}
+	under := func(dir string) persis.Collection {
+		return persisfile.NewCollection(filepath.Join(cfg.Paths.DataDir, dir, workspace))
+	}
+	// A project's store names records by name alone, as v2 does below the
+	// workspace. It takes a project name, which .global is not.
+	owner := workspace
+	if owner == secret.GlobalWorkspace {
+		owner = project.DefaultName
+	}
+	conns := under("connections")
+	s, err := store.NewProjectConnectionStore(owner, apps, conns, under("connection-tokens"), under("connection-catalogs"), lock, enc)
+	require.NoError(t, err)
+	return v2Store{Store: s, conns: conns, owner: owner, workspace: workspace}
+}
+
+// v2Store creates connections whose records name their v2 workspace.
+type v2Store struct {
+	connection.Store
+	conns            persis.Collection
+	owner, workspace string
+}
+
+func (s v2Store) Create(ctx context.Context, conn *connection.Connection) (*connection.Connection, error) {
+	in := *conn
+	in.Project = s.owner
+	created, err := s.Store.Create(ctx, &in)
+	if err != nil {
+		return nil, err
+	}
+	rec, err := s.conns.Get(ctx, created.Name)
+	if err != nil {
+		return nil, err
+	}
+	var fields map[string]any
+	if err := json.Unmarshal(rec.Data, &fields); err != nil {
+		return nil, err
+	}
+	fields["workspace"] = s.workspace
+	if rec.Data, err = json.Marshal(fields); err != nil {
+		return nil, err
+	}
+	return created, s.conns.Put(ctx, rec)
 }

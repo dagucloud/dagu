@@ -6,7 +6,7 @@ import { ConnectionProviderName, type components } from '@/api/v1/schema';
 
 type ConnectionToolServer = components['schemas']['ConnectionToolServer'];
 
-/** A connection of the DAG's workspace, as the editor completes it. */
+/** A connection of the DAG's project, as the editor completes it. */
 export interface EditorConnectionHint {
   name: string;
   provider: ConnectionProviderName;

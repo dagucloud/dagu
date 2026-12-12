@@ -183,7 +183,7 @@ func setUpStep(t *testing.T, name string, step ir.Step, allowedModels []string, 
 	gateway, err := aigateway.New(aigateway.Config{Keys: modelKeys{baseURL: provider.URL, cli: cli}})
 	require.NoError(t, err)
 	conn := &connection.Connection{
-		Workspace: "ops", Name: "anthropic-main", Provider: connection.ProviderModel, Grant: connection.GrantAPIKey,
+		Project: "ops", Name: "anthropic-main", Provider: connection.ProviderModel, Grant: connection.GrantAPIKey,
 		Model: &connection.ModelSettings{Preset: "custom", AllowedModels: allowedModels, Protocols: map[connection.Protocol]connection.ModelProtocol{
 			cli.protocol: {Origin: provider.URL, Auth: cli.auth},
 		}},

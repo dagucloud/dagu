@@ -36,11 +36,12 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/connection/mcpclient/mcpprobe"
 	"github.com/dagucloud/dagu/v2/internal/connection/toolcatalog"
 	persisfile "github.com/dagucloud/dagu/v2/internal/persis/file"
+	"github.com/dagucloud/dagu/v2/internal/persis/file/projectregistry"
+	"github.com/dagucloud/dagu/v2/internal/project"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
 	apiv1 "github.com/dagucloud/dagu/v2/internal/service/frontend/api/v1"
 	notificationservice "github.com/dagucloud/dagu/v2/internal/service/notification"
 	"github.com/dagucloud/dagu/v2/internal/test/oauth2test"
-	"github.com/dagucloud/dagu/v2/internal/workspace"
 )
 
 const (
@@ -59,10 +60,10 @@ func TestConnectionsHideSecrets(t *testing.T) {
 	admin := f.admin()
 	app := f.createApp(t, admin)
 	assert.True(t, app.ClientSecretConfigured)
-	conn := f.createConnection(t, admin, "ops", "work", app.Id)
+	conn := f.createConnection(t, admin, "work", app.Id)
 	assert.Equal(t, apigen.ConnectionStatusPending, conn.Status)
 	assert.False(t, conn.RefreshTokenConfigured)
-	f.connect(t, "ops", "work")
+	f.connect(t, "work")
 
 	blank := " "
 	appResp, err := f.api.UpdateOAuthApp(admin, apigen.UpdateOAuthAppRequestObject{
@@ -78,15 +79,14 @@ func TestConnectionsHideSecrets(t *testing.T) {
 	require.NoError(t, err)
 	appGet, err := f.api.GetOAuthApp(admin, apigen.GetOAuthAppRequestObject{AppId: app.Id})
 	require.NoError(t, err)
-	connList, err := f.api.ListConnections(admin, apigen.ListConnectionsRequestObject{Params: apigen.ListConnectionsParams{Workspace: new("ops")}})
+	connList, err := f.api.ListConnections(admin, apigen.ListConnectionsRequestObject{})
 	require.NoError(t, err)
-	connGet, err := f.api.GetConnection(admin, apigen.GetConnectionRequestObject{Name: "work", Params: apigen.GetConnectionParams{Workspace: new("ops")}})
+	connGet, err := f.api.GetConnection(admin, apigen.GetConnectionRequestObject{Name: "work"})
 	require.NoError(t, err)
 	readWrite := []apigen.ConnectionServiceRequest{{Name: "gmail", Access: apigen.ConnectionAccessWrite}}
 	connPatch, err := f.api.UpdateConnection(admin, apigen.UpdateConnectionRequestObject{
-		Name:   "work",
-		Params: apigen.UpdateConnectionParams{Workspace: new("ops")},
-		Body:   &apigen.UpdateConnectionRequest{Services: &readWrite},
+		Name: "work",
+		Body: &apigen.UpdateConnectionRequest{Services: &readWrite},
 	})
 	require.NoError(t, err)
 
@@ -111,24 +111,26 @@ func TestConnectionsHideSecrets(t *testing.T) {
 }
 
 // Each role can do what RFC 025's permissions list for apps and
-// connections, and nothing more. A user who cannot see a workspace finds
+// connections, and nothing more. A user who cannot see the project finds
 // no connection in it.
 func TestConnectionsRoles(t *testing.T) {
 	t.Parallel()
 	f := newConnectionsFixture(t)
 	admin := f.admin()
 	app := f.createApp(t, admin)
-	f.createConnection(t, admin, "ops", "work", app.Id)
-	f.createConnection(t, admin, "global", "work", app.Id)
-	opsRole := func(role auth.Role) context.Context {
-		return asConnectionUser(auth.RoleViewer, &auth.WorkspaceAccess{Grants: []auth.WorkspaceGrant{{Workspace: "ops", Role: role}}})
+	f.createConnection(t, admin, "work", app.Id)
+	grant := func(project string, role auth.Role) context.Context {
+		return asConnectionUser(auth.RoleViewer, &auth.WorkspaceAccess{Grants: []auth.WorkspaceGrant{{Workspace: project, Role: role}}})
 	}
-	viewer, developer, manager := opsRole(auth.RoleViewer), opsRole(auth.RoleDeveloper), opsRole(auth.RoleManager)
+	viewer, developer, manager := grant("ops", auth.RoleViewer), grant("ops", auth.RoleDeveloper), grant("ops", auth.RoleManager)
 	globalDeveloper := asConnectionUser(auth.RoleDeveloper, auth.AllWorkspaceAccess())
+	projectManager := auth.WithUser(context.Background(), &auth.User{
+		ID: "cloud:project-manager", Username: "project-manager", Role: auth.RoleViewer, AuthProvider: auth.AuthProviderCloud,
+		ProjectGrants: []auth.ProjectGrant{{ProjectID: "ops-id", Role: auth.RoleManager}},
+	})
 
-	create := func(ctx context.Context, ws, name string, export bool) error {
+	create := func(ctx context.Context, name string, export bool) error {
 		resp, err := f.api.CreateConnection(ctx, apigen.CreateConnectionRequestObject{
-			Params: apigen.CreateConnectionParams{Workspace: &ws},
 			Body: &apigen.CreateConnectionRequest{
 				Name: name, App: &app.Id, AllowTokenExport: &export,
 				Services: []apigen.ConnectionServiceRequest{{Name: "gmail", Access: apigen.ConnectionAccessRead}},
@@ -136,8 +138,8 @@ func TestConnectionsRoles(t *testing.T) {
 		})
 		return expectResponse[apigen.CreateConnection201JSONResponse](resp, err)
 	}
-	get := func(ctx context.Context, ws string) error {
-		resp, err := f.api.GetConnection(ctx, apigen.GetConnectionRequestObject{Name: "work", Params: apigen.GetConnectionParams{Workspace: &ws}})
+	get := func(ctx context.Context) error {
+		resp, err := f.api.GetConnection(ctx, apigen.GetConnectionRequestObject{Name: "work"})
 		return expectResponse[apigen.GetConnection200JSONResponse](resp, err)
 	}
 	listApps := func(ctx context.Context) error {
@@ -149,36 +151,30 @@ func TestConnectionsRoles(t *testing.T) {
 		return expectResponse[apigen.CreateOAuthApp201JSONResponse](resp, err)
 	}
 
-	require.NoError(t, get(viewer, "ops"))
-	requireForbidden(t, create(viewer, "ops", "viewer", false))
-	requireForbidden(t, create(developer, "ops", "developer", false))
-	require.NoError(t, create(manager, "ops", "manager", false))
-	requireForbidden(t, create(manager, "ops", "export", true), "token export needs admin")
-	require.NoError(t, create(admin, "ops", "export", true))
-	requireStatus(t, http.StatusNotFound, create(manager, "billing", "other", false))
-	requireStatus(t, http.StatusNotFound, get(viewerIn("billing"), "ops"))
-	// No grant names the global workspace, so a user scoped to workspaces
-	// never reaches its connections.
-	requireStatus(t, http.StatusNotFound, get(manager, "global"))
-	requireStatus(t, http.StatusNotFound, create(manager, "global", "scoped", false))
-	require.NoError(t, get(globalDeveloper, "global"))
+	require.NoError(t, get(viewer))
+	requireForbidden(t, create(viewer, "viewer", false))
+	requireForbidden(t, create(developer, "developer", false))
+	require.NoError(t, create(manager, "manager", false))
+	requireForbidden(t, create(manager, "export", true), "token export needs admin")
+	require.NoError(t, create(admin, "export", true))
+	requireStatus(t, http.StatusNotFound, create(grant("billing", auth.RoleManager), "other", false))
+	requireStatus(t, http.StatusNotFound, get(viewerIn("billing")))
 
 	requireForbidden(t, createApp(manager))
 	require.NoError(t, createApp(admin))
-	require.NoError(t, listApps(manager), "a manager in a workspace picks an app")
+	require.NoError(t, listApps(projectManager), "a manager in a project picks an app")
 	require.NoError(t, listApps(globalDeveloper), "a developer may change the notification settings")
 	requireForbidden(t, listApps(viewer))
 
 	export := false
 	resp, err := f.api.UpdateConnection(manager, apigen.UpdateConnectionRequestObject{
-		Name:   "export",
-		Params: apigen.UpdateConnectionParams{Workspace: new("ops")},
-		Body:   &apigen.UpdateConnectionRequest{AllowTokenExport: &export},
+		Name: "export",
+		Body: &apigen.UpdateConnectionRequest{AllowTokenExport: &export},
 	})
 	requireForbidden(t, expectResponse[apigen.UpdateConnection200JSONResponse](resp, err))
-	delResp, err := f.api.DeleteConnection(viewer, apigen.DeleteConnectionRequestObject{Name: "manager", Params: apigen.DeleteConnectionParams{Workspace: new("ops")}})
+	delResp, err := f.api.DeleteConnection(viewer, apigen.DeleteConnectionRequestObject{Name: "manager"})
 	requireForbidden(t, expectResponse[apigen.DeleteConnection204Response](delResp, err))
-	delResp, err = f.api.DeleteConnection(manager, apigen.DeleteConnectionRequestObject{Name: "manager", Params: apigen.DeleteConnectionParams{Workspace: new("ops")}})
+	delResp, err = f.api.DeleteConnection(manager, apigen.DeleteConnectionRequestObject{Name: "manager"})
 	require.NoError(t, expectResponse[apigen.DeleteConnection204Response](delResp, err))
 }
 
@@ -195,19 +191,19 @@ func TestConnectionsShowBrokenTokenState(t *testing.T) {
 			f := newConnectionsFixture(t)
 			admin := f.admin()
 			app := f.createApp(t, admin)
-			f.createConnection(t, admin, "ops", "work", app.Id)
+			f.createConnection(t, admin, "work", app.Id)
 			files := f.tokenFiles(t)
 			require.Len(t, files, 1)
 			require.NoError(t, damage(files[0]))
 
-			resp, err := f.api.ListConnections(admin, apigen.ListConnectionsRequestObject{Params: apigen.ListConnectionsParams{Workspace: new("ops")}})
+			resp, err := f.api.ListConnections(admin, apigen.ListConnectionsRequestObject{})
 			require.NoError(t, err)
 			listed := resp.(apigen.ListConnections200JSONResponse).Connections
 			require.Len(t, listed, 1)
 			assert.Equal(t, apigen.ConnectionStatusBroken, listed[0].Status)
 			assert.Contains(t, valueOf(listed[0].StatusReason), "Remove the connection")
 
-			delResp, err := f.api.DeleteConnection(admin, apigen.DeleteConnectionRequestObject{Name: "work", Params: apigen.DeleteConnectionParams{Workspace: new("ops")}})
+			delResp, err := f.api.DeleteConnection(admin, apigen.DeleteConnectionRequestObject{Name: "work"})
 			require.NoError(t, expectResponse[apigen.DeleteConnection204Response](delResp, err))
 		})
 	}
@@ -220,13 +216,13 @@ func TestDeleteConnectionRevokes(t *testing.T) {
 	f := newConnectionsFixture(t)
 	admin := f.admin()
 	app := f.createApp(t, admin)
-	f.createConnection(t, admin, "ops", "work", app.Id)
-	f.connect(t, "ops", "work")
+	f.createConnection(t, admin, "work", app.Id)
+	f.connect(t, "work")
 
-	resp, err := f.api.DeleteConnection(admin, apigen.DeleteConnectionRequestObject{Name: "work", Params: apigen.DeleteConnectionParams{Workspace: new("ops")}})
+	resp, err := f.api.DeleteConnection(admin, apigen.DeleteConnectionRequestObject{Name: "work"})
 	require.NoError(t, expectResponse[apigen.DeleteConnection204Response](resp, err))
 
-	_, err = f.store.Get(t.Context(), connection.Key{Workspace: "ops", Name: "work"})
+	_, err = f.store.Get(t.Context(), connection.Key{Project: "ops", Name: "work"})
 	require.ErrorIs(t, err, connection.ErrNotFound)
 	assert.Equal(t, []string{testRefreshToken}, f.provider.revoked)
 	actions := auditActions(f.audit)
@@ -237,13 +233,13 @@ func TestDeleteConnectionRevokes(t *testing.T) {
 
 // An app that a connection uses cannot be deleted, nor change the client
 // type its connections were created for. The refusal names the connection
-// with its workspace.
+// with its project.
 func TestOAuthAppInUse(t *testing.T) {
 	t.Parallel()
 	f := newConnectionsFixture(t)
 	admin := f.admin()
 	app := f.createApp(t, admin)
-	f.createConnection(t, admin, "ops", "work", app.Id)
+	f.createConnection(t, admin, "work", app.Id)
 	changeType := func() error {
 		resp, err := f.api.UpdateOAuthApp(admin, apigen.UpdateOAuthAppRequestObject{
 			AppId: app.Id,
@@ -261,7 +257,7 @@ func TestOAuthAppInUse(t *testing.T) {
 		assert.ErrorContains(t, err, "ops/work")
 	}
 
-	delResp, err := f.api.DeleteConnection(admin, apigen.DeleteConnectionRequestObject{Name: "work", Params: apigen.DeleteConnectionParams{Workspace: new("ops")}})
+	delResp, err := f.api.DeleteConnection(admin, apigen.DeleteConnectionRequestObject{Name: "work"})
 	require.NoError(t, expectResponse[apigen.DeleteConnection204Response](delResp, err))
 	require.NoError(t, changeType())
 	require.NoError(t, deleteApp())
@@ -373,90 +369,16 @@ func TestCreateOAuthAppRefusesRemovedValues(t *testing.T) {
 	post(map[string]any{"clientType": "service_account"}, http.StatusBadRequest)
 }
 
-// A workspace that owns connections cannot be deleted or renamed, since a
-// workspace created later under its name would inherit them.
-func TestWorkspaceWithConnections(t *testing.T) {
-	t.Parallel()
-	f := newConnectionsFixture(t)
-	admin := f.admin()
-	ws, err := f.workspaces.GetByName(t.Context(), "ops")
-	require.NoError(t, err)
-	app := f.createApp(t, admin)
-	f.createConnection(t, admin, "ops", "work", app.Id)
-
-	rename := "ops2"
-	updResp, err := f.api.UpdateWorkspace(admin, apigen.UpdateWorkspaceRequestObject{WorkspaceId: ws.ID, Body: &apigen.UpdateWorkspaceJSONRequestBody{Name: &rename}})
-	err = expectResponse[apigen.UpdateWorkspace200JSONResponse](updResp, err)
-	requireStatus(t, http.StatusConflict, err)
-	assert.ErrorContains(t, err, "work")
-	description := "kept"
-	updResp, err = f.api.UpdateWorkspace(admin, apigen.UpdateWorkspaceRequestObject{WorkspaceId: ws.ID, Body: &apigen.UpdateWorkspaceJSONRequestBody{Description: &description}})
-	require.NoError(t, expectResponse[apigen.UpdateWorkspace200JSONResponse](updResp, err))
-	delResp, err := f.api.DeleteWorkspace(admin, apigen.DeleteWorkspaceRequestObject{WorkspaceId: ws.ID})
-	err = expectResponse[apigen.DeleteWorkspace204Response](delResp, err)
-	requireStatus(t, http.StatusConflict, err)
-	assert.ErrorContains(t, err, "work")
-
-	connResp, err := f.api.DeleteConnection(admin, apigen.DeleteConnectionRequestObject{Name: "work", Params: apigen.DeleteConnectionParams{Workspace: new("ops")}})
-	require.NoError(t, expectResponse[apigen.DeleteConnection204Response](connResp, err))
-	delResp, err = f.api.DeleteWorkspace(admin, apigen.DeleteWorkspaceRequestObject{WorkspaceId: ws.ID})
-	require.NoError(t, expectResponse[apigen.DeleteWorkspace204Response](delResp, err))
-}
-
-// While connections are off, the API has no connection store, yet a
-// workspace that owns connections an earlier run stored still cannot be
-// deleted or renamed. Without stored connections, deleting a workspace
-// creates no connection directory.
-func TestWorkspaceWithStoredConnections(t *testing.T) {
-	t.Parallel()
-	f := newConnectionsFixture(t)
-	admin := f.admin()
-	app := f.createApp(t, admin)
-	f.createConnection(t, admin, "ops", "work", app.Id)
-
-	off := func(dataDir string) (*apiv1.API, workspace.Store) {
-		cfg := &config.Config{Paths: config.PathsConfig{DataDir: dataDir, WorkspacesDir: filepath.Join(dataDir, "workspaces")}}
-		stores := persisfile.NewServerStores(cfg)
-		workspaces, err := stores.WorkspaceStore()
-		require.NoError(t, err)
-		return apiv1.New(nil, nil, nil, nil, runtime.Manager{}, cfg, nil, nil, prometheus.NewRegistry(), nil,
-			apiv1.WithWorkspaceStore(workspaces),
-			apiv1.WithStoredConnections(stores.StoredConnectionStore),
-		), workspaces
-	}
-
-	stored, _ := off(f.dataDir)
-	ws, err := f.workspaces.GetByName(t.Context(), "ops")
-	require.NoError(t, err)
-	rename := "ops2"
-	updResp, err := stored.UpdateWorkspace(admin, apigen.UpdateWorkspaceRequestObject{WorkspaceId: ws.ID, Body: &apigen.UpdateWorkspaceJSONRequestBody{Name: &rename}})
-	requireStatus(t, http.StatusConflict, expectResponse[apigen.UpdateWorkspace200JSONResponse](updResp, err))
-	delResp, err := stored.DeleteWorkspace(admin, apigen.DeleteWorkspaceRequestObject{WorkspaceId: ws.ID})
-	requireStatus(t, http.StatusConflict, expectResponse[apigen.DeleteWorkspace204Response](delResp, err))
-
-	dataDir := t.TempDir()
-	fresh, workspaces := off(dataDir)
-	require.NoError(t, workspaces.Create(t.Context(), workspace.NewWorkspace("dev", "")))
-	dev, err := workspaces.GetByName(t.Context(), "dev")
-	require.NoError(t, err)
-	delResp, err = fresh.DeleteWorkspace(admin, apigen.DeleteWorkspaceRequestObject{WorkspaceId: dev.ID})
-	require.NoError(t, expectResponse[apigen.DeleteWorkspace204Response](delResp, err))
-	assert.NoDirExists(t, filepath.Join(dataDir, "connections"))
-}
-
 // A connection request is refused when no run could use the connection or
-// the store would hold a host it must not: a workspace name with uppercase
-// letters, a workspace that does not exist and whose later namesake would
-// inherit it, a service the provider lacks, or a bound host with a scheme.
-// Omitting the workspace selects the connections of DAGs without a label.
+// the store would hold a host it must not: a service the provider lacks,
+// or a bound host with a scheme.
 func TestCreateConnectionValidation(t *testing.T) {
 	t.Parallel()
 	f := newConnectionsFixture(t)
 	admin := f.admin()
 	app := f.createApp(t, admin)
-	create := func(ws *string, service string, hosts []string) error {
+	create := func(service string, hosts []string) error {
 		resp, err := f.api.CreateConnection(admin, apigen.CreateConnectionRequestObject{
-			Params: apigen.CreateConnectionParams{Workspace: ws},
 			Body: &apigen.CreateConnectionRequest{
 				Name: "work", App: &app.Id, BoundHosts: &hosts,
 				Services: []apigen.ConnectionServiceRequest{{Name: service, Access: apigen.ConnectionAccessRead}},
@@ -465,28 +387,24 @@ func TestCreateConnectionValidation(t *testing.T) {
 		return expectResponse[apigen.CreateConnection201JSONResponse](resp, err)
 	}
 
-	requireStatus(t, http.StatusBadRequest, create(new("Ops"), "gmail", nil))
-	requireStatus(t, http.StatusBadRequest, create(new("default"), "gmail", nil))
-	requireStatus(t, http.StatusNotFound, create(new("gone"), "gmail", nil))
-	requireStatus(t, http.StatusBadRequest, create(nil, "tasks", nil))
-	requireStatus(t, http.StatusBadRequest, create(nil, "gmail", []string{"https://api.example.com"}))
-	requireStatus(t, http.StatusBadRequest, create(nil, "gmail", []string{"*.example.com"}))
-	require.NoError(t, create(nil, "gmail", []string{"api.example.com:8443"}))
+	requireStatus(t, http.StatusBadRequest, create("tasks", nil))
+	requireStatus(t, http.StatusBadRequest, create("gmail", []string{"https://api.example.com"}))
+	requireStatus(t, http.StatusBadRequest, create("gmail", []string{"*.example.com"}))
+	require.NoError(t, create("gmail", []string{"api.example.com:8443"}))
 
-	resp, err := f.api.GetConnection(admin, apigen.GetConnectionRequestObject{Name: "work", Params: apigen.GetConnectionParams{Workspace: new("global")}})
+	resp, err := f.api.GetConnection(admin, apigen.GetConnectionRequestObject{Name: "work"})
 	require.NoError(t, err)
-	assert.Equal(t, "global", resp.(apigen.GetConnection200JSONResponse).Workspace)
-	requireStatus(t, http.StatusConflict, create(nil, "gmail", nil))
+	assert.Equal(t, "ops", resp.(apigen.GetConnection200JSONResponse).Project)
+	requireStatus(t, http.StatusConflict, create("gmail", nil))
 }
 
 type connectionsFixture struct {
-	api        *apiv1.API
-	store      connection.Store
-	workspaces workspace.Store
-	provider   *fakeGoogle
-	tokens     *failingTokens
-	audit      *recordingAuditStore
-	dataDir    string
+	api      *apiv1.API
+	store    connection.Store
+	provider *fakeGoogle
+	tokens   *failingTokens
+	audit    *recordingAuditStore
+	dataDir  string
 	// states is the connect engine's store.
 	states *failingStates
 }
@@ -495,14 +413,13 @@ func newConnectionsFixture(t *testing.T, opts ...apiv1.APIOption) *connectionsFi
 	t.Helper()
 	dataDir := t.TempDir()
 	cfg := &config.Config{
-		Paths: config.PathsConfig{DataDir: dataDir, WorkspacesDir: filepath.Join(dataDir, "workspaces")},
+		Paths: config.PathsConfig{DataDir: dataDir},
 		// The handlers run as they do behind experimental_connections.
 		ConnectionsEnabled: true,
 	}
+	registerProject(t, dataDir, "ops")
 	stores := persisfile.NewServerStores(cfg)
 	store, err := stores.ConnectionStore()
-	require.NoError(t, err)
-	workspaces, err := stores.WorkspaceStore()
 	require.NoError(t, err)
 	enc, err := stores.Encryptor()
 	require.NoError(t, err)
@@ -515,7 +432,7 @@ func newConnectionsFixture(t *testing.T, opts ...apiv1.APIOption) *connectionsFi
 	require.NoError(t, err)
 
 	f := &connectionsFixture{
-		store: store, workspaces: workspaces, provider: &fakeGoogle{Provider: googleProvider},
+		store: store, provider: &fakeGoogle{Provider: googleProvider},
 		tokens: &failingTokens{Source: tokens}, audit: &recordingAuditStore{}, dataDir: dataDir,
 		states: &failingStates{Store: store},
 	}
@@ -535,12 +452,19 @@ func newConnectionsFixture(t *testing.T, opts ...apiv1.APIOption) *connectionsFi
 	require.NoError(t, err)
 	opts = append([]apiv1.APIOption{
 		apiv1.WithConnections(store, engine, catalog),
-		apiv1.WithWorkspaceStore(workspaces),
 		apiv1.WithAuditService(audit.New(f.audit)),
 	}, opts...)
-	f.api = apiv1.New(nil, nil, nil, nil, runtime.Manager{}, cfg, nil, nil, prometheus.NewRegistry(), nil, opts...)
-	require.NoError(t, workspaces.Create(t.Context(), workspace.NewWorkspace("ops", "")))
+	runs := runtime.NewManager(nil, nil, cfg, runtime.WithManagerProject("ops"))
+	f.api = apiv1.New(nil, nil, nil, nil, runs, cfg, nil, nil, prometheus.NewRegistry(), nil, opts...)
 	return f
+}
+
+// registerProject registers the project name in dataDir, so the connection
+// store holds connections whose owner is name.
+func registerProject(t *testing.T, dataDir, name string) {
+	t.Helper()
+	_, err := projectregistry.New(dataDir).Create(t.Context(), project.CreateInput{Name: name})
+	require.NoError(t, err)
 }
 
 func (f *connectionsFixture) admin() context.Context {
@@ -554,10 +478,9 @@ func (f *connectionsFixture) createApp(t *testing.T, ctx context.Context) apigen
 	return apigen.OAuthApp(resp.(apigen.CreateOAuthApp201JSONResponse))
 }
 
-func (f *connectionsFixture) createConnection(t *testing.T, ctx context.Context, ws, name, app string) apigen.Connection {
+func (f *connectionsFixture) createConnection(t *testing.T, ctx context.Context, name, app string) apigen.Connection {
 	t.Helper()
 	resp, err := f.api.CreateConnection(ctx, apigen.CreateConnectionRequestObject{
-		Params: apigen.CreateConnectionParams{Workspace: &ws},
 		Body: &apigen.CreateConnectionRequest{
 			Name: name, App: &app,
 			Services: []apigen.ConnectionServiceRequest{{Name: "gmail", Access: apigen.ConnectionAccessRead}},
@@ -568,9 +491,9 @@ func (f *connectionsFixture) createConnection(t *testing.T, ctx context.Context,
 }
 
 // connect gives the connection the tokens a confirmed consent leaves.
-func (f *connectionsFixture) connect(t *testing.T, ws, name string) {
+func (f *connectionsFixture) connect(t *testing.T, name string) {
 	t.Helper()
-	conn, err := f.store.Get(t.Context(), connection.Key{Workspace: ws, Name: name})
+	conn, err := f.store.Get(t.Context(), connection.Key{Project: "ops", Name: name})
 	require.NoError(t, err)
 	_, err = f.store.UpdateTokenState(t.Context(), conn, func(st *connection.TokenState) error {
 		st.Status = connection.TokenStatusConnected
@@ -586,10 +509,12 @@ func (f *connectionsFixture) connect(t *testing.T, ws, name string) {
 	require.NoError(t, err)
 }
 
+// tokenFiles returns the token state files of the connections of project
+// ops.
 func (f *connectionsFixture) tokenFiles(t *testing.T) []string {
 	t.Helper()
 	var files []string
-	err := filepath.WalkDir(filepath.Join(f.dataDir, "connection-tokens"), func(path string, d fs.DirEntry, err error) error {
+	err := filepath.WalkDir(filepath.Join(f.dataDir, "projects", "ops", "settings", "connection-tokens"), func(path string, d fs.DirEntry, err error) error {
 		if err == nil && !d.IsDir() && strings.HasSuffix(path, ".json") {
 			files = append(files, path)
 		}
@@ -617,8 +542,8 @@ func asConnectionUser(role auth.Role, access *auth.WorkspaceAccess) context.Cont
 	})
 }
 
-func viewerIn(ws string) context.Context {
-	return asConnectionUser(auth.RoleViewer, &auth.WorkspaceAccess{Grants: []auth.WorkspaceGrant{{Workspace: ws, Role: auth.RoleViewer}}})
+func viewerIn(project string) context.Context {
+	return asConnectionUser(auth.RoleViewer, &auth.WorkspaceAccess{Grants: []auth.WorkspaceGrant{{Workspace: project, Role: auth.RoleViewer}}})
 }
 
 func requireStatus(t *testing.T, status int, err error) {
@@ -716,24 +641,23 @@ func auditActions(store *recordingAuditStore) []string {
 	return actions
 }
 
-// The attention count covers only the workspaces the caller can see, and
-// only the connections that need reconnecting; the signed-in counts leave
-// out a pending connection. A removal and a reported status change each
-// read the connections again.
+// The attention count covers the connections of the project for a caller
+// who can see it, and only those that need reconnecting; the signed-in
+// count leaves out a pending connection. A removal and a reported status
+// change each read the connections again.
 func TestConnectionAttention(t *testing.T) {
 	t.Parallel()
 	removed := 0
 	f := newConnectionsFixture(t, apiv1.WithConnectionChangedNotifier(func() { removed++ }))
 	admin := f.admin()
-	require.NoError(t, f.workspaces.Create(t.Context(), workspace.NewWorkspace("dev", "")))
 	app := f.createApp(t, admin)
-	for _, c := range []struct{ ws, name string }{{"ops", "work"}, {"ops", "fine"}, {"dev", "other"}} {
-		f.createConnection(t, admin, c.ws, c.name, app.Id)
-		f.connect(t, c.ws, c.name)
+	for _, name := range []string{"work", "fine", "other"} {
+		f.createConnection(t, admin, name, app.Id)
+		f.connect(t, name)
 	}
-	f.createConnection(t, admin, "dev", "pending", app.Id)
-	setStatus := func(ws, name string, status connection.TokenStatus) {
-		conn, err := f.store.Get(t.Context(), connection.Key{Workspace: ws, Name: name})
+	f.createConnection(t, admin, "pending", app.Id)
+	setStatus := func(name string, status connection.TokenStatus) {
+		conn, err := f.store.Get(t.Context(), connection.Key{Project: "ops", Name: name})
 		require.NoError(t, err)
 		_, err = f.store.UpdateTokenState(t.Context(), conn, func(st *connection.TokenState) error {
 			st.Status = status
@@ -741,40 +665,26 @@ func TestConnectionAttention(t *testing.T) {
 		})
 		require.NoError(t, err)
 	}
-	setStatus("ops", "work", connection.TokenStatusNeedsReconnect)
-	setStatus("dev", "other", connection.TokenStatusNeedsReconnect)
+	setStatus("work", connection.TokenStatusNeedsReconnect)
+	setStatus("other", connection.TokenStatusNeedsReconnect)
 	attention := func(ctx context.Context) apigen.ConnectionAttention {
 		resp, err := f.api.GetConnectionAttention(ctx, apigen.GetConnectionAttentionRequestObject{})
 		require.NoError(t, err)
 		return apigen.ConnectionAttention(resp.(apigen.GetConnectionAttention200JSONResponse))
 	}
 
-	signedIn := func(counts ...apigen.ConnectionWorkspaceCount) *[]apigen.ConnectionWorkspaceCount {
-		return &counts
-	}
-	assert.Equal(t, apigen.ConnectionAttention{
-		NeedsReconnect: 2, Workspaces: []string{"dev", "ops"},
-		SignedIn: signedIn(apigen.ConnectionWorkspaceCount{Workspace: "dev", Count: 1}, apigen.ConnectionWorkspaceCount{Workspace: "ops", Count: 2}),
-	}, attention(admin))
-	assert.Equal(t, apigen.ConnectionAttention{
-		NeedsReconnect: 1, Workspaces: []string{"ops"},
-		SignedIn: signedIn(apigen.ConnectionWorkspaceCount{Workspace: "ops", Count: 2}),
-	}, attention(viewerIn("ops")))
+	assert.Equal(t, apigen.ConnectionAttention{NeedsReconnect: 2, SignedIn: 3}, attention(admin))
+	assert.Equal(t, apigen.ConnectionAttention{NeedsReconnect: 2, SignedIn: 3}, attention(viewerIn("ops")))
+	assert.Equal(t, apigen.ConnectionAttention{}, attention(viewerIn("dev")))
 
-	delResp, err := f.api.DeleteConnection(admin, apigen.DeleteConnectionRequestObject{Name: "work", Params: apigen.DeleteConnectionParams{Workspace: new("ops")}})
+	delResp, err := f.api.DeleteConnection(admin, apigen.DeleteConnectionRequestObject{Name: "work"})
 	require.NoError(t, expectResponse[apigen.DeleteConnection204Response](delResp, err))
 	assert.Equal(t, 1, removed)
-	assert.Equal(t, apigen.ConnectionAttention{
-		NeedsReconnect: 1, Workspaces: []string{"dev"},
-		SignedIn: signedIn(apigen.ConnectionWorkspaceCount{Workspace: "dev", Count: 1}, apigen.ConnectionWorkspaceCount{Workspace: "ops", Count: 1}),
-	}, attention(admin))
+	assert.Equal(t, apigen.ConnectionAttention{NeedsReconnect: 1, SignedIn: 2}, attention(admin))
 
-	setStatus("dev", "other", connection.TokenStatusConnected)
+	setStatus("other", connection.TokenStatusConnected)
 	f.api.ConnectionsChanged()
-	assert.Equal(t, apigen.ConnectionAttention{
-		Workspaces: []string{},
-		SignedIn:   signedIn(apigen.ConnectionWorkspaceCount{Workspace: "dev", Count: 1}, apigen.ConnectionWorkspaceCount{Workspace: "ops", Count: 1}),
-	}, attention(admin))
+	assert.Equal(t, apigen.ConnectionAttention{SignedIn: 2}, attention(admin))
 }
 
 // A list with page or perPage returns that page in name order and its
@@ -784,12 +694,12 @@ func TestListConnectionsPages(t *testing.T) {
 	admin := f.admin()
 	app := f.createApp(t, admin)
 	for _, name := range []string{"c", "a", "b"} {
-		f.createConnection(t, admin, "ops", name, app.Id)
+		f.createConnection(t, admin, name, app.Id)
 	}
 	list := func(page, perPage *int) apigen.ListConnections200JSONResponse {
 		t.Helper()
 		resp, err := f.api.ListConnections(viewerIn("ops"), apigen.ListConnectionsRequestObject{
-			Params: apigen.ListConnectionsParams{Workspace: new("ops"), Page: page, PerPage: perPage},
+			Params: apigen.ListConnectionsParams{Page: page, PerPage: perPage},
 		})
 		require.NoError(t, err)
 		return resp.(apigen.ListConnections200JSONResponse)
@@ -815,30 +725,28 @@ func TestListConnectionsPages(t *testing.T) {
 
 // A connected connection counts from two days before its reported refresh
 // token expiry, the boundary included, and after the expiry too. A
-// connection in needs_reconnect counts once, as needing a reconnect. The
-// workspaces with such a connection come first. An expiry counts by the time
-// of each request, so a later request counts one that crossed the mark
-// without another read.
+// connection in needs_reconnect counts once, as needing a reconnect. An
+// expiry counts by the time of each request, so a later request counts one
+// that crossed the mark without another read.
 func TestConnectionAttentionExpiry(t *testing.T) {
 	start := time.Date(2026, 11, 29, 12, 0, 0, 0, time.UTC)
 	now := start
 	f := newConnectionsFixture(t, apiv1.WithConnectionAttentionClockForTest(func() time.Time { return now }))
 	admin := f.admin()
-	require.NoError(t, f.workspaces.Create(t.Context(), workspace.NewWorkspace("dev", "")))
 	app := f.createApp(t, admin)
 	for _, c := range []struct {
-		ws, name string
-		status   connection.TokenStatus
-		expiry   time.Duration
+		name   string
+		status connection.TokenStatus
+		expiry time.Duration
 	}{
-		{"dev", "boundary", connection.TokenStatusConnected, 48 * time.Hour},
-		{"dev", "later", connection.TokenStatusConnected, 48*time.Hour + time.Second},
-		{"dev", "ended", connection.TokenStatusConnected, -time.Hour},
-		{"ops", "broken", connection.TokenStatusNeedsReconnect, time.Hour},
+		{"boundary", connection.TokenStatusConnected, 48 * time.Hour},
+		{"later", connection.TokenStatusConnected, 48*time.Hour + time.Second},
+		{"ended", connection.TokenStatusConnected, -time.Hour},
+		{"broken", connection.TokenStatusNeedsReconnect, time.Hour},
 	} {
-		f.createConnection(t, admin, c.ws, c.name, app.Id)
-		f.connect(t, c.ws, c.name)
-		conn, err := f.store.Get(t.Context(), connection.Key{Workspace: c.ws, Name: c.name})
+		f.createConnection(t, admin, c.name, app.Id)
+		f.connect(t, c.name)
+		conn, err := f.store.Get(t.Context(), connection.Key{Project: "ops", Name: c.name})
 		require.NoError(t, err)
 		_, err = f.store.UpdateTokenState(t.Context(), conn, func(st *connection.TokenState) error {
 			st.Status = c.status
@@ -853,32 +761,20 @@ func TestConnectionAttentionExpiry(t *testing.T) {
 		require.NoError(t, err)
 		return apigen.ConnectionAttention(resp.(apigen.GetConnectionAttention200JSONResponse))
 	}
-	signedIn := []apigen.ConnectionWorkspaceCount{{Workspace: "dev", Count: 3}, {Workspace: "ops", Count: 1}}
-	assert.Equal(t, apigen.ConnectionAttention{
-		NeedsReconnect:       1,
-		RefreshTokenExpiring: 2,
-		Workspaces:           []string{"ops", "dev"},
-		SignedIn:             &signedIn,
-	}, attention())
+	assert.Equal(t, apigen.ConnectionAttention{NeedsReconnect: 1, RefreshTokenExpiring: 2, SignedIn: 4}, attention())
 
 	now = start.Add(time.Second)
-	assert.Equal(t, apigen.ConnectionAttention{
-		NeedsReconnect:       1,
-		RefreshTokenExpiring: 3,
-		Workspaces:           []string{"ops", "dev"},
-		SignedIn:             &signedIn,
-	}, attention())
+	assert.Equal(t, apigen.ConnectionAttention{NeedsReconnect: 1, RefreshTokenExpiring: 3, SignedIn: 4}, attention())
 }
 
 // Each connection endpoint admits the lowest role that RFC 025's
 // permissions list for it, and every role above, and refuses the roles
 // below with 403. A call names what does not exist or sends what is not
 // valid, so an admitted call fails past the check and changes little.
-// Roles here hold every workspace; TestConnectionsRoles covers grants in
-// one workspace.
+// Roles here hold every project; TestConnectionsRoles covers grants in
+// one project.
 func TestConnectionEndpointRoles(t *testing.T) {
 	t.Parallel()
-	ops := new("ops")
 	const missing = "missing"
 	type roleCase struct {
 		name string
@@ -908,27 +804,25 @@ func TestConnectionEndpointRoles(t *testing.T) {
 			return err
 		}},
 		{"ListConnections", auth.RoleViewer, func(f *connectionsFixture, ctx context.Context) error {
-			_, err := f.api.ListConnections(ctx, apigen.ListConnectionsRequestObject{Params: apigen.ListConnectionsParams{Workspace: ops}})
+			_, err := f.api.ListConnections(ctx, apigen.ListConnectionsRequestObject{})
 			return err
 		}},
 		{"GetConnection", auth.RoleViewer, func(f *connectionsFixture, ctx context.Context) error {
-			_, err := f.api.GetConnection(ctx, apigen.GetConnectionRequestObject{Name: missing, Params: apigen.GetConnectionParams{Workspace: ops}})
+			_, err := f.api.GetConnection(ctx, apigen.GetConnectionRequestObject{Name: missing})
 			return err
 		}},
 		{"CreateConnection", auth.RoleManager, func(f *connectionsFixture, ctx context.Context) error {
-			_, err := f.api.CreateConnection(ctx, apigen.CreateConnectionRequestObject{Params: apigen.CreateConnectionParams{Workspace: ops}})
+			_, err := f.api.CreateConnection(ctx, apigen.CreateConnectionRequestObject{})
 			return err
 		}},
 		{"CreateConnection/TokenExport", auth.RoleAdmin, func(f *connectionsFixture, ctx context.Context) error {
 			_, err := f.api.CreateConnection(ctx, apigen.CreateConnectionRequestObject{
-				Params: apigen.CreateConnectionParams{Workspace: ops},
-				Body:   &apigen.CreateConnectionRequest{Name: "export", App: new(missing), AllowTokenExport: new(true)},
+				Body: &apigen.CreateConnectionRequest{Name: "export", App: new(missing), AllowTokenExport: new(true)},
 			})
 			return err
 		}},
 		{"CreateConnection/ClientCredentials", auth.RoleAdmin, func(f *connectionsFixture, ctx context.Context) error {
 			_, err := f.api.CreateConnection(ctx, apigen.CreateConnectionRequestObject{
-				Params: apigen.CreateConnectionParams{Workspace: ops},
 				Body: &apigen.CreateConnectionRequest{
 					Name: "client", App: new(missing), Grant: new(apigen.CreateConnectionRequestGrantClientCredentials),
 				},
@@ -936,96 +830,96 @@ func TestConnectionEndpointRoles(t *testing.T) {
 			return err
 		}},
 		{"UpdateConnection", auth.RoleManager, func(f *connectionsFixture, ctx context.Context) error {
-			_, err := f.api.UpdateConnection(ctx, apigen.UpdateConnectionRequestObject{Name: "work", Params: apigen.UpdateConnectionParams{Workspace: ops}})
+			_, err := f.api.UpdateConnection(ctx, apigen.UpdateConnectionRequestObject{Name: "work"})
 			return err
 		}},
 		{"UpdateConnection/TokenExport", auth.RoleAdmin, func(f *connectionsFixture, ctx context.Context) error {
 			_, err := f.api.UpdateConnection(ctx, apigen.UpdateConnectionRequestObject{
-				Name: "work", Params: apigen.UpdateConnectionParams{Workspace: ops},
+				Name: "work",
 				Body: &apigen.UpdateConnectionRequest{AllowTokenExport: new(true)},
 			})
 			return err
 		}},
 		{"UpdateConnection/ClientCredentialsScopes", auth.RoleAdmin, func(f *connectionsFixture, ctx context.Context) error {
 			_, err := f.api.UpdateConnection(ctx, apigen.UpdateConnectionRequestObject{
-				Name: "robot", Params: apigen.UpdateConnectionParams{Workspace: ops},
+				Name: "robot",
 				Body: &apigen.UpdateConnectionRequest{Scopes: &[]string{"write"}},
 			})
 			return err
 		}},
 		{"UpdateConnection/ClientCredentialsBoundHosts", auth.RoleAdmin, func(f *connectionsFixture, ctx context.Context) error {
 			_, err := f.api.UpdateConnection(ctx, apigen.UpdateConnectionRequestObject{
-				Name: "robot", Params: apigen.UpdateConnectionParams{Workspace: ops},
+				Name: "robot",
 				Body: &apigen.UpdateConnectionRequest{BoundHosts: &[]string{"api2.example.com"}},
 			})
 			return err
 		}},
 		{"DeleteConnection", auth.RoleManager, func(f *connectionsFixture, ctx context.Context) error {
-			_, err := f.api.DeleteConnection(ctx, apigen.DeleteConnectionRequestObject{Name: missing, Params: apigen.DeleteConnectionParams{Workspace: ops}})
+			_, err := f.api.DeleteConnection(ctx, apigen.DeleteConnectionRequestObject{Name: missing})
 			return err
 		}},
 		{"StartConnectionAuthorization", auth.RoleManager, func(f *connectionsFixture, ctx context.Context) error {
 			_, err := f.api.StartConnectionAuthorization(ctx, apigen.StartConnectionAuthorizationRequestObject{
-				Name: missing, Params: apigen.StartConnectionAuthorizationParams{Workspace: ops},
+				Name: missing,
 			})
 			return err
 		}},
 		{"StartConnectionAuthorization/DeviceCode", auth.RoleManager, func(f *connectionsFixture, ctx context.Context) error {
 			_, err := f.api.StartConnectionAuthorization(ctx, apigen.StartConnectionAuthorizationRequestObject{
-				Name: missing, Params: apigen.StartConnectionAuthorizationParams{Workspace: ops},
+				Name: missing,
 				Body: &apigen.StartConnectionAuthorizationRequest{Mode: new(apigen.ConnectionRedirectModeDeviceCode)},
 			})
 			return err
 		}},
 		{"GetConnectionAuthorization", auth.RoleViewer, func(f *connectionsFixture, ctx context.Context) error {
 			_, err := f.api.GetConnectionAuthorization(ctx, apigen.GetConnectionAuthorizationRequestObject{
-				Name: "work", Params: apigen.GetConnectionAuthorizationParams{Workspace: ops, Session: missing},
+				Name: "work", Params: apigen.GetConnectionAuthorizationParams{Session: missing},
 			})
 			return err
 		}},
 		{"CompleteConnectionAuthorization", auth.RoleManager, func(f *connectionsFixture, ctx context.Context) error {
 			_, err := f.api.CompleteConnectionAuthorization(ctx, apigen.CompleteConnectionAuthorizationRequestObject{
-				Name: missing, Params: apigen.CompleteConnectionAuthorizationParams{Workspace: ops},
+				Name: missing,
 			})
 			return err
 		}},
 		{"ConfirmConnectionAuthorization", auth.RoleManager, func(f *connectionsFixture, ctx context.Context) error {
 			_, err := f.api.ConfirmConnectionAuthorization(ctx, apigen.ConfirmConnectionAuthorizationRequestObject{
-				Name: missing, Params: apigen.ConfirmConnectionAuthorizationParams{Workspace: ops},
+				Name: missing,
 			})
 			return err
 		}},
 		{"CancelConnectionAuthorization", auth.RoleManager, func(f *connectionsFixture, ctx context.Context) error {
 			_, err := f.api.CancelConnectionAuthorization(ctx, apigen.CancelConnectionAuthorizationRequestObject{
-				Name: missing, Params: apigen.CancelConnectionAuthorizationParams{Workspace: ops},
+				Name: missing,
 			})
 			return err
 		}},
 		{"FetchConnectionToken", auth.RoleManager, func(f *connectionsFixture, ctx context.Context) error {
-			_, err := f.api.FetchConnectionToken(ctx, apigen.FetchConnectionTokenRequestObject{Name: missing, Params: apigen.FetchConnectionTokenParams{Workspace: ops}})
+			_, err := f.api.FetchConnectionToken(ctx, apigen.FetchConnectionTokenRequestObject{Name: missing})
 			return err
 		}},
 		{"ImportConnection", auth.RoleManager, func(f *connectionsFixture, ctx context.Context) error {
-			_, err := f.api.ImportConnection(ctx, apigen.ImportConnectionRequestObject{Name: "imported", Params: apigen.ImportConnectionParams{Workspace: ops}})
+			_, err := f.api.ImportConnection(ctx, apigen.ImportConnectionRequestObject{Name: "imported"})
 			return err
 		}},
 		{"TestConnection", auth.RoleDeveloper, func(f *connectionsFixture, ctx context.Context) error {
-			_, err := f.api.TestConnection(ctx, apigen.TestConnectionRequestObject{Name: missing, Params: apigen.TestConnectionParams{Workspace: ops}})
+			_, err := f.api.TestConnection(ctx, apigen.TestConnectionRequestObject{Name: missing})
 			return err
 		}},
 		{"ListConnectionTools", auth.RoleDeveloper, func(f *connectionsFixture, ctx context.Context) error {
-			_, err := f.api.ListConnectionTools(ctx, apigen.ListConnectionToolsRequestObject{Name: missing, Params: apigen.ListConnectionToolsParams{Workspace: ops}})
+			_, err := f.api.ListConnectionTools(ctx, apigen.ListConnectionToolsRequestObject{Name: missing})
 			return err
 		}},
 		{"CallConnectionTool", auth.RoleDeveloper, func(f *connectionsFixture, ctx context.Context) error {
 			_, err := f.api.CallConnectionTool(ctx, apigen.CallConnectionToolRequestObject{
-				Name: missing, Tool: "whoami", Params: apigen.CallConnectionToolParams{Workspace: ops},
+				Name: missing, Tool: "whoami",
 			})
 			return err
 		}},
 		{"AnswerConnectionToolCall", auth.RoleDeveloper, func(f *connectionsFixture, ctx context.Context) error {
 			_, err := f.api.AnswerConnectionToolCall(ctx, apigen.AnswerConnectionToolCallRequestObject{
-				Name: missing, Call: missing, Params: apigen.AnswerConnectionToolCallParams{Workspace: ops},
+				Name: missing, Call: missing,
 			})
 			return err
 		}},
@@ -1041,11 +935,11 @@ func TestConnectionEndpointRoles(t *testing.T) {
 			_, err := f.api.ListConnectionTemplates(ctx, apigen.ListConnectionTemplatesRequestObject{})
 			return err
 		}},
-		{"GetNotificationConnection", auth.RoleDeveloper, func(f *connectionsFixture, ctx context.Context) error {
+		{"GetNotificationConnection", auth.RoleAdmin, func(f *connectionsFixture, ctx context.Context) error {
 			_, err := f.api.GetNotificationConnection(ctx, apigen.GetNotificationConnectionRequestObject{})
 			return err
 		}},
-		{"CreateNotificationConnection", auth.RoleDeveloper, func(f *connectionsFixture, ctx context.Context) error {
+		{"CreateNotificationConnection", auth.RoleAdmin, func(f *connectionsFixture, ctx context.Context) error {
 			_, err := f.api.CreateNotificationConnection(ctx, apigen.CreateNotificationConnectionRequestObject{})
 			return err
 		}},
@@ -1055,31 +949,31 @@ func TestConnectionEndpointRoles(t *testing.T) {
 			})
 			return err
 		}},
-		{"DeleteNotificationConnection", auth.RoleDeveloper, func(f *connectionsFixture, ctx context.Context) error {
+		{"DeleteNotificationConnection", auth.RoleAdmin, func(f *connectionsFixture, ctx context.Context) error {
 			_, err := f.api.DeleteNotificationConnection(ctx, apigen.DeleteNotificationConnectionRequestObject{})
 			return err
 		}},
-		{"StartNotificationConnectionAuthorization", auth.RoleDeveloper, func(f *connectionsFixture, ctx context.Context) error {
+		{"StartNotificationConnectionAuthorization", auth.RoleAdmin, func(f *connectionsFixture, ctx context.Context) error {
 			_, err := f.api.StartNotificationConnectionAuthorization(ctx, apigen.StartNotificationConnectionAuthorizationRequestObject{
 				Body: &apigen.StartConnectionAuthorizationRequest{Mode: new(apigen.ConnectionRedirectMode(""))},
 			})
 			return err
 		}},
-		{"GetNotificationConnectionAuthorization", auth.RoleDeveloper, func(f *connectionsFixture, ctx context.Context) error {
+		{"GetNotificationConnectionAuthorization", auth.RoleAdmin, func(f *connectionsFixture, ctx context.Context) error {
 			_, err := f.api.GetNotificationConnectionAuthorization(ctx, apigen.GetNotificationConnectionAuthorizationRequestObject{
 				Params: apigen.GetNotificationConnectionAuthorizationParams{Session: missing},
 			})
 			return err
 		}},
-		{"CompleteNotificationConnectionAuthorization", auth.RoleDeveloper, func(f *connectionsFixture, ctx context.Context) error {
+		{"CompleteNotificationConnectionAuthorization", auth.RoleAdmin, func(f *connectionsFixture, ctx context.Context) error {
 			_, err := f.api.CompleteNotificationConnectionAuthorization(ctx, apigen.CompleteNotificationConnectionAuthorizationRequestObject{})
 			return err
 		}},
-		{"ConfirmNotificationConnectionAuthorization", auth.RoleDeveloper, func(f *connectionsFixture, ctx context.Context) error {
+		{"ConfirmNotificationConnectionAuthorization", auth.RoleAdmin, func(f *connectionsFixture, ctx context.Context) error {
 			_, err := f.api.ConfirmNotificationConnectionAuthorization(ctx, apigen.ConfirmNotificationConnectionAuthorizationRequestObject{})
 			return err
 		}},
-		{"CancelNotificationConnectionAuthorization", auth.RoleDeveloper, func(f *connectionsFixture, ctx context.Context) error {
+		{"CancelNotificationConnectionAuthorization", auth.RoleAdmin, func(f *connectionsFixture, ctx context.Context) error {
 			_, err := f.api.CancelNotificationConnectionAuthorization(ctx, apigen.CancelNotificationConnectionAuthorizationRequestObject{
 				Params: apigen.CancelNotificationConnectionAuthorizationParams{Session: missing},
 			})
@@ -1122,7 +1016,7 @@ func TestConnectionEndpointRoles(t *testing.T) {
 	}
 }
 
-// newRolesFixture returns a fixture whose workspace ops holds work, an
+// newRolesFixture returns a fixture whose project ops holds work, an
 // authorization code connection, and robot, a client_credentials one whose
 // token endpoint is local, and whose notification connection waits to
 // connect.
@@ -1130,11 +1024,11 @@ func newRolesFixture(t *testing.T) *connectionsFixture {
 	t.Helper()
 	f := newConnectionsFixture(t, apiv1.WithNotificationService(notificationservice.New(nil, nil)))
 	admin := f.admin()
-	f.createConnection(t, admin, "ops", "work", f.createApp(t, admin).Id)
+	f.createConnection(t, admin, "work", f.createApp(t, admin).Id)
 	server := oauth2test.New(t, oauth2test.Options{ClientID: "client-id", ClientSecret: testClientSecret, ExpiresIn: 3600})
 	app := f.createOAuth2App(t, endpoints(server.URL), testClientSecret)
 	_, err := f.store.Create(t.Context(), &connection.Connection{
-		Workspace: "ops", Name: "robot", Provider: connection.ProviderOAuth2, App: app.Id,
+		Project: "ops", Name: "robot", Provider: connection.ProviderOAuth2, App: app.Id,
 		Grant: connection.GrantClientCredentials, Scopes: []string{"read"}, BoundHosts: []string{"api.example.com"},
 	})
 	require.NoError(t, err)

@@ -26,7 +26,7 @@ const anthropicURL = "https://api.anthropic.com"
 func (f *fixture) modelConnection(t *testing.T, grant connection.Grant, preset string, endpoints modelEndpoints) *connection.Connection {
 	t.Helper()
 	conn, err := f.store.Create(context.Background(), &connection.Connection{
-		Workspace: "ops", Name: "model", Provider: connection.ProviderModel, Grant: grant,
+		Project: "ops", Name: "model", Provider: connection.ProviderModel, Grant: grant,
 		Model: &connection.ModelSettings{Preset: preset, Protocols: connection.ModelProtocols(endpoints)},
 	})
 	require.NoError(t, err)
@@ -136,7 +136,7 @@ func TestUpdateModelRefuses(t *testing.T) {
 
 	endpoints := modelEndpoints{connection.ProtocolAnthropicMessages: {BaseURL: anthropicURL, Auth: connection.AuthXAPIKey}}
 	keyed, err := f.store.Create(ctx, &connection.Connection{
-		Workspace: "ops", Name: "keyed", Provider: connection.ProviderModel, Grant: connection.GrantAPIKey,
+		Project: "ops", Name: "keyed", Provider: connection.ProviderModel, Grant: connection.GrantAPIKey,
 		Model: &connection.ModelSettings{Preset: "anthropic", Protocols: connection.ModelProtocols(endpoints)},
 	})
 	require.NoError(t, err)

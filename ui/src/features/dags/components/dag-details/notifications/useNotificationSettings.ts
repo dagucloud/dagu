@@ -23,7 +23,6 @@ type UseNotificationSettingsArgs = {
   apiURL: string;
   fileName: string;
   query: string;
-  workspaceName?: string;
 };
 
 type NotificationRouteSet = components['schemas']['NotificationRouteSet'];
@@ -47,7 +46,6 @@ export function useNotificationSettings({
   apiURL,
   fileName,
   query,
-  workspaceName,
 }: UseNotificationSettingsArgs) {
   const [draft, setDraft] = useState<DraftSettings>(defaultDraft);
   const [hasDAGSettings, setHasDAGSettings] = useState(false);
@@ -55,8 +53,6 @@ export function useNotificationSettings({
   const [globalRoutes, setGlobalRoutes] = useState<NotificationRouteSet | null>(
     null
   );
-  const [workspaceRoutes, setWorkspaceRoutes] =
-    useState<NotificationRouteSet | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -77,28 +73,17 @@ export function useNotificationSettings({
         headers: authHeaders(),
       });
       const globalRoutesRequest = fetch(
-        `${apiURL}/notification-routes/global${query}`,
+        `${apiURL}/notification-routes/project${query}`,
         {
           headers: authHeaders(),
         }
       );
-      const workspaceRoutesRequest = workspaceName
-        ? fetch(
-            `${apiURL}/notification-routes/workspaces/${encodeURIComponent(workspaceName)}${query}`,
-            { headers: authHeaders() }
-          )
-        : Promise.resolve<Response | null>(null);
-      const [
-        settingsResponse,
-        channelsResponse,
-        globalRoutesResponse,
-        workspaceRoutesResponse,
-      ] = await Promise.all([
-        settingsRequest,
-        channelRequest,
-        globalRoutesRequest,
-        workspaceRoutesRequest,
-      ]);
+      const [settingsResponse, channelsResponse, globalRoutesResponse] =
+        await Promise.all([
+          settingsRequest,
+          channelRequest,
+          globalRoutesRequest,
+        ]);
 
       if (requestID !== requestSequence.current) {
         return;
@@ -146,25 +131,6 @@ export function useNotificationSettings({
         return;
       }
       setGlobalRoutes(nextGlobalRoutes);
-
-      if (workspaceRoutesResponse) {
-        if (!workspaceRoutesResponse.ok) {
-          throw new Error(
-            await readError(
-              workspaceRoutesResponse,
-              'Failed to load workspace notification rules'
-            )
-          );
-        }
-        const nextWorkspaceRoutes =
-          (await workspaceRoutesResponse.json()) as NotificationRouteSet;
-        if (requestID !== requestSequence.current) {
-          return;
-        }
-        setWorkspaceRoutes(nextWorkspaceRoutes);
-      } else {
-        setWorkspaceRoutes(null);
-      }
       setTestResults([]);
     } catch (err) {
       if (requestID !== requestSequence.current) {
@@ -179,22 +145,14 @@ export function useNotificationSettings({
         setIsLoading(false);
       }
     }
-  }, [apiURL, fileName, query, workspaceName]);
+  }, [apiURL, fileName, query]);
 
   useEffect(() => {
     fetchData();
   }, [fetchData]);
 
-  const effectiveRouteSet =
-    workspaceRoutes && !workspaceRoutes.inheritGlobal
-      ? workspaceRoutes
-      : globalRoutes;
-  const effectiveRouteSourceLabel =
-    workspaceRoutes && !workspaceRoutes.inheritGlobal
-      ? `${workspaceName} workspace rules`
-      : 'Global rules';
   const effectiveRoutes = useMemo<EffectiveNotificationRoute[]>(() => {
-    if (!effectiveRouteSet?.routes) {
+    if (!globalRoutes?.routes) {
       return [];
     }
     const channelsById = new Map(
@@ -202,7 +160,7 @@ export function useNotificationSettings({
         .filter((channel) => channel.id)
         .map((channel) => [channel.id as string, channel])
     );
-    return effectiveRouteSet.routes.map((route) => {
+    return globalRoutes.routes.map((route) => {
       const channel = channelsById.get(route.channelId);
       return {
         id: route.id,
@@ -223,7 +181,7 @@ export function useNotificationSettings({
             : DEFAULT_NOTIFICATION_EVENTS,
       };
     });
-  }, [channels, effectiveRouteSet]);
+  }, [channels, globalRoutes]);
 
   return {
     draft,
@@ -232,7 +190,6 @@ export function useNotificationSettings({
     setHasDAGSettings,
     channels,
     effectiveRoutes,
-    effectiveRouteSourceLabel,
     isLoading,
     error,
     loadError,

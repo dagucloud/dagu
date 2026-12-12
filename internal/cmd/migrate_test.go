@@ -20,7 +20,7 @@ import (
 func TestPreviewRunsKeepCorruptRecord(t *testing.T) {
 	t.Parallel()
 	data := t.TempDir()
-	cfg := &config.Config{ProjectsEnabled: true}
+	cfg := &config.Config{}
 	cfg.Paths.DataDir = data
 	cfg.Paths.DAGRunsDir = filepath.Join(data, "dag-runs")
 	cfg.Paths.ProcDir = filepath.Join(data, "proc")

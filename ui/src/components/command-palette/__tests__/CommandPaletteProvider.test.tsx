@@ -9,7 +9,6 @@ import { AppBarContext } from '@/contexts/AppBarContext';
 import { UserPreferencesProvider } from '@/contexts/UserPreference';
 import { useQuery } from '@/hooks/api';
 import { I18nProvider } from '@/i18n/I18nProvider';
-import { WorkspaceKind } from '@/lib/workspace';
 import { loadLazy } from '@/test/loadLazy';
 import {
   CommandPaletteProvider,
@@ -49,7 +48,6 @@ function renderPalette(commands: PaletteCommand[] | null) {
             value={
               {
                 selectedRemoteNode: 'local',
-                workspaceSelection: { kind: WorkspaceKind.all },
               } as never
             }
           >
@@ -179,7 +177,6 @@ describe('usePaletteCommands', () => {
               value={
                 {
                   selectedRemoteNode: 'local',
-                  workspaceSelection: { kind: WorkspaceKind.all },
                 } as never
               }
             >

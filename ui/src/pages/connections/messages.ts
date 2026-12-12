@@ -6,11 +6,8 @@ import { defineMessages } from '@/features/workflow-workspace/messages/define';
 /** The static messages of the Connections pages. */
 export const connectionMessages = defineMessages({
   en: {
-    'Accounts that DAGs in this workspace use by name. Dagu keeps and refreshes their tokens.':
-      'Accounts that DAGs in this workspace use by name. Dagu keeps and refreshes their tokens.',
     Account: 'Account',
     'Loading connections…': 'Loading connections…',
-    'No connections in this workspace.': 'No connections in this workspace.',
     'No connections in this project.': 'No connections in this project.',
     'Accounts that DAGs in this project use by name. Dagu keeps and refreshes their tokens.':
       'Accounts that DAGs in this project use by name. Dagu keeps and refreshes their tokens.',
@@ -21,8 +18,6 @@ export const connectionMessages = defineMessages({
     'The service lists no tools.': 'The service lists no tools.',
     'Read only': 'Read only',
     'Connection not found': 'Connection not found',
-    'No connection {name} in workspace {workspace}.':
-      'No connection {name} in workspace {workspace}.',
     'No connection {name} in this project.':
       'No connection {name} in this project.',
     'Back to connections': 'Back to connections',
@@ -86,8 +81,8 @@ export const connectionMessages = defineMessages({
     'Signed in as': 'Signed in as',
     'This is not {account}, the account the connection holds now. Confirming replaces it.':
       'This is not {account}, the account the connection holds now. Confirming replaces it.',
-    'Other connections in this workspace already hold this account through the same client: {names}.':
-      'Other connections in this workspace already hold this account through the same client: {names}.',
+    'Other connections in this project already hold this account through the same client: {names}.':
+      'Other connections in this project already hold this account through the same client: {names}.',
     'The sign-in ends {date}.': 'The sign-in ends {date}.',
     'Service checks': 'Service checks',
     'Needs reconnect': 'Needs reconnect',
@@ -97,8 +92,8 @@ export const connectionMessages = defineMessages({
       'Steps call Google’s REST APIs with http.request, such as the Gmail API to read and send mail.',
     'Use only lowercase letters, digits, and hyphens, and start with a letter or digit.':
       'Use only lowercase letters, digits, and hyphens, and start with a letter or digit.',
-    'This workspace already has a connection named {name}.':
-      'This workspace already has a connection named {name}.',
+    'This project already has a connection named {name}.':
+      'This project already has a connection named {name}.',
     'Open it': 'Open it',
     'This server has no public URL, so it cannot sign in through a web client. Create a Desktop app client and upload its JSON instead.':
       'This server has no public URL, so it cannot sign in through a web client. Create a Desktop app client and upload its JSON instead.',
@@ -108,8 +103,6 @@ export const connectionMessages = defineMessages({
       'The app was registered, but this server cannot sign in with it.',
     'Could not create the connection.': 'Could not create the connection.',
     'Connect Google Workspace': 'Connect Google Workspace',
-    'The connection belongs to workspace {workspace}.':
-      'The connection belongs to workspace {workspace}.',
     'The connection belongs to project {project}.':
       'The connection belongs to project {project}.',
     'Create and sign in': 'Create and sign in',
@@ -313,8 +306,8 @@ export const connectionMessages = defineMessages({
     'Add again with DCR': 'Add again with DCR',
     'MCP server': 'MCP server',
     'Notification connection': 'Notification connection',
-    'Email notifications sign in through this connection. It belongs to no workspace, and no DAG can name it.':
-      'Email notifications sign in through this connection. It belongs to no workspace, and no DAG can name it.',
+    'Email notifications sign in through this connection. It belongs to no project, and no DAG can name it.':
+      'Email notifications sign in through this connection. It belongs to no project, and no DAG can name it.',
     'No notification connection yet. Create one on an oauth2 app whose bound hosts include the SMTP host.':
       'No notification connection yet. Create one on an oauth2 app whose bound hosts include the SMTP host.',
     'No oauth2 app yet. An admin adds one on the Connections page.':
@@ -348,11 +341,8 @@ export const connectionMessages = defineMessages({
       'The code expired before anyone entered it. Try again for a new code.',
   },
   'zh-CN': {
-    'Accounts that DAGs in this workspace use by name. Dagu keeps and refreshes their tokens.':
-      '此工作区的 DAG 按名称使用的账号。Dagu 保存并刷新其令牌。',
     Account: '账号',
     'Loading connections…': '正在加载连接…',
-    'No connections in this workspace.': '此工作区没有连接。',
     'No connections in this project.': '此项目没有连接。',
     'Accounts that DAGs in this project use by name. Dagu keeps and refreshes their tokens.':
       '此项目的 DAG 按名称使用的账号。Dagu 保存并刷新其令牌。',
@@ -362,8 +352,6 @@ export const connectionMessages = defineMessages({
     'The service lists no tools.': '该服务未列出任何工具。',
     'Read only': '只读',
     'Connection not found': '未找到连接',
-    'No connection {name} in workspace {workspace}.':
-      '工作区 {workspace} 中没有连接 {name}。',
     'No connection {name} in this project.': '此项目中没有连接 {name}。',
     'Back to connections': '返回连接',
     "Couldn't load the connection.": '无法加载连接。',
@@ -424,8 +412,8 @@ export const connectionMessages = defineMessages({
     'Signed in as': '登录账号',
     'This is not {account}, the account the connection holds now. Confirming replaces it.':
       '这不是该连接当前持有的账号 {account}。确认后将替换它。',
-    'Other connections in this workspace already hold this account through the same client: {names}.':
-      '此工作区中已有其他连接通过同一客户端持有此账号：{names}。',
+    'Other connections in this project already hold this account through the same client: {names}.':
+      '此项目中已有其他连接通过同一客户端持有此账号：{names}。',
     'The sign-in ends {date}.': '登录于 {date} 到期。',
     'Service checks': '服务检查',
     'Needs reconnect': '需要重新连接',
@@ -435,8 +423,8 @@ export const connectionMessages = defineMessages({
       '步骤通过 http.request 调用 Google 的 REST API，例如用 Gmail API 读取和发送邮件。',
     'Use only lowercase letters, digits, and hyphens, and start with a letter or digit.':
       '只能使用小写字母、数字和连字符，并以字母或数字开头。',
-    'This workspace already has a connection named {name}.':
-      '此工作区已有名为 {name} 的连接。',
+    'This project already has a connection named {name}.':
+      '此项目已有名为 {name} 的连接。',
     'Open it': '打开',
     'This server has no public URL, so it cannot sign in through a web client. Create a Desktop app client and upload its JSON instead.':
       '此服务器没有公开 URL，无法通过 Web 客户端登录。请改为创建桌面应用客户端并上传其 JSON。',
@@ -446,8 +434,6 @@ export const connectionMessages = defineMessages({
       '应用已注册，但此服务器无法通过它登录。',
     'Could not create the connection.': '无法创建连接。',
     'Connect Google Workspace': '连接 Google Workspace',
-    'The connection belongs to workspace {workspace}.':
-      '该连接属于工作区 {workspace}。',
     'The connection belongs to project {project}.':
       '该连接属于项目 {project}。',
     'Create and sign in': '创建并登录',
@@ -644,8 +630,8 @@ export const connectionMessages = defineMessages({
     'Add again with DCR': '使用 DCR 重新添加',
     'MCP server': 'MCP 服务器',
     'Notification connection': '通知连接',
-    'Email notifications sign in through this connection. It belongs to no workspace, and no DAG can name it.':
-      '邮件通知通过此连接登录。它不属于任何工作区，DAG 也无法引用它。',
+    'Email notifications sign in through this connection. It belongs to no project, and no DAG can name it.':
+      '邮件通知通过此连接登录。它不属于任何项目，DAG 也无法引用它。',
     'No notification connection yet. Create one on an oauth2 app whose bound hosts include the SMTP host.':
       '尚无通知连接。请在 oauth2 应用上创建一个，其绑定主机需包含 SMTP 主机。',
     'No oauth2 app yet. An admin adds one on the Connections page.':
@@ -678,12 +664,8 @@ export const connectionMessages = defineMessages({
       '代码在输入前已过期。请重试以获取新代码。',
   },
   ja: {
-    'Accounts that DAGs in this workspace use by name. Dagu keeps and refreshes their tokens.':
-      'このワークスペースの DAG が名前で使うアカウントです。トークンは Dagu が保管し、更新します。',
     Account: 'アカウント',
     'Loading connections…': '接続を読み込んでいます…',
-    'No connections in this workspace.':
-      'このワークスペースに接続はありません。',
     'No connections in this project.': 'このプロジェクトに接続はありません。',
     'Accounts that DAGs in this project use by name. Dagu keeps and refreshes their tokens.':
       'このプロジェクトの DAG が名前で使うアカウントです。トークンは Dagu が保管し、更新します。',
@@ -694,8 +676,6 @@ export const connectionMessages = defineMessages({
     'The service lists no tools.': 'このサービスにはツールがありません。',
     'Read only': '読み取り専用',
     'Connection not found': '接続が見つかりません',
-    'No connection {name} in workspace {workspace}.':
-      'ワークスペース {workspace} に接続 {name} はありません。',
     'No connection {name} in this project.':
       'このプロジェクトに接続 {name} はありません。',
     'Back to connections': '接続一覧に戻る',
@@ -758,8 +738,8 @@ export const connectionMessages = defineMessages({
     'Signed in as': 'サインインしたアカウント',
     'This is not {account}, the account the connection holds now. Confirming replaces it.':
       'これは接続が現在使っているアカウント {account} ではありません。確認すると置き換わります。',
-    'Other connections in this workspace already hold this account through the same client: {names}.':
-      'このワークスペースの他の接続が、同じクライアントでこのアカウントを使っています: {names}。',
+    'Other connections in this project already hold this account through the same client: {names}.':
+      'このプロジェクトの他の接続が、同じクライアントでこのアカウントを使っています: {names}。',
     'The sign-in ends {date}.': 'サインインは {date} に期限切れになります。',
     'Service checks': 'サービスのチェック',
     'Needs reconnect': '再接続が必要',
@@ -769,8 +749,8 @@ export const connectionMessages = defineMessages({
       'ステップは http.request で Google の REST API を呼び出します。たとえば Gmail API でメールを読み書きします。',
     'Use only lowercase letters, digits, and hyphens, and start with a letter or digit.':
       '小文字・数字・ハイフンだけを使い、英字か数字で始めてください。',
-    'This workspace already has a connection named {name}.':
-      'このワークスペースには {name} という接続がすでにあります。',
+    'This project already has a connection named {name}.':
+      'このプロジェクトには {name} という接続がすでにあります。',
     'Open it': '開く',
     'This server has no public URL, so it cannot sign in through a web client. Create a Desktop app client and upload its JSON instead.':
       'このサーバーには公開 URL がないため、ウェブクライアントではサインインできません。代わりにデスクトップ アプリのクライアントを作成し、その JSON をアップロードしてください。',
@@ -780,8 +760,6 @@ export const connectionMessages = defineMessages({
       'アプリは登録されましたが、このサーバーはそのアプリでサインインできません。',
     'Could not create the connection.': '接続を作成できませんでした。',
     'Connect Google Workspace': 'Google Workspace を接続',
-    'The connection belongs to workspace {workspace}.':
-      'この接続はワークスペース {workspace} に属します。',
     'The connection belongs to project {project}.':
       'この接続はプロジェクト {project} に属します。',
     'Create and sign in': '作成してサインイン',
@@ -989,8 +967,8 @@ export const connectionMessages = defineMessages({
     'Add again with DCR': 'DCR で再追加',
     'MCP server': 'MCP サーバー',
     'Notification connection': '通知の接続',
-    'Email notifications sign in through this connection. It belongs to no workspace, and no DAG can name it.':
-      'メール通知はこの接続でサインインします。どのワークスペースにも属さず、DAG から名前で指定することはできません。',
+    'Email notifications sign in through this connection. It belongs to no project, and no DAG can name it.':
+      'メール通知はこの接続でサインインします。どのプロジェクトにも属さず、DAG から名前で指定することはできません。',
     'No notification connection yet. Create one on an oauth2 app whose bound hosts include the SMTP host.':
       '通知の接続はまだありません。SMTP ホストをバインド先ホストに含む oauth2 アプリで作成してください。',
     'No oauth2 app yet. An admin adds one on the Connections page.':
@@ -1024,12 +1002,8 @@ export const connectionMessages = defineMessages({
       'コードは入力される前に期限切れになりました。再試行して新しいコードを取得してください。',
   },
   de: {
-    'Accounts that DAGs in this workspace use by name. Dagu keeps and refreshes their tokens.':
-      'Konten, die DAGs in diesem Arbeitsbereich per Namen nutzen. Dagu speichert und erneuert ihre Tokens.',
     Account: 'Konto',
     'Loading connections…': 'Verbindungen werden geladen…',
-    'No connections in this workspace.':
-      'Keine Verbindungen in diesem Arbeitsbereich.',
     'No connections in this project.': 'Keine Verbindungen in diesem Projekt.',
     'Accounts that DAGs in this project use by name. Dagu keeps and refreshes their tokens.':
       'Konten, die DAGs in diesem Projekt per Namen nutzen. Dagu speichert und erneuert ihre Tokens.',
@@ -1040,8 +1014,6 @@ export const connectionMessages = defineMessages({
     'The service lists no tools.': 'Der Dienst bietet keine Tools an.',
     'Read only': 'Nur lesen',
     'Connection not found': 'Verbindung nicht gefunden',
-    'No connection {name} in workspace {workspace}.':
-      'Keine Verbindung {name} im Arbeitsbereich {workspace}.',
     'No connection {name} in this project.':
       'Keine Verbindung {name} in diesem Projekt.',
     'Back to connections': 'Zurück zu den Verbindungen',
@@ -1107,8 +1079,8 @@ export const connectionMessages = defineMessages({
     'Signed in as': 'Angemeldet als',
     'This is not {account}, the account the connection holds now. Confirming replaces it.':
       'Dies ist nicht {account}, das Konto der Verbindung. Bestätigen ersetzt es.',
-    'Other connections in this workspace already hold this account through the same client: {names}.':
-      'Andere Verbindungen in diesem Arbeitsbereich nutzen dieses Konto bereits über denselben Client: {names}.',
+    'Other connections in this project already hold this account through the same client: {names}.':
+      'Andere Verbindungen in diesem Projekt nutzen dieses Konto bereits über denselben Client: {names}.',
     'The sign-in ends {date}.': 'Die Anmeldung endet am {date}.',
     'Service checks': 'Dienstprüfungen',
     'Needs reconnect': 'Neu verbinden nötig',
@@ -1118,8 +1090,8 @@ export const connectionMessages = defineMessages({
       'Schritte rufen die REST-APIs von Google mit http.request auf, etwa die Gmail-API, um E-Mails zu lesen und zu senden.',
     'Use only lowercase letters, digits, and hyphens, and start with a letter or digit.':
       'Verwenden Sie nur Kleinbuchstaben, Ziffern und Bindestriche, und beginnen Sie mit einem Buchstaben oder einer Ziffer.',
-    'This workspace already has a connection named {name}.':
-      'Dieser Arbeitsbereich hat bereits eine Verbindung namens {name}.',
+    'This project already has a connection named {name}.':
+      'Dieses Projekt hat bereits eine Verbindung namens {name}.',
     'Open it': 'Öffnen',
     'This server has no public URL, so it cannot sign in through a web client. Create a Desktop app client and upload its JSON instead.':
       'Dieser Server hat keine öffentliche URL und kann sich daher nicht über einen Web-Client anmelden. Erstellen Sie stattdessen einen Desktop-App-Client und laden Sie dessen JSON hoch.',
@@ -1130,8 +1102,6 @@ export const connectionMessages = defineMessages({
     'Could not create the connection.':
       'Die Verbindung konnte nicht erstellt werden.',
     'Connect Google Workspace': 'Google Workspace verbinden',
-    'The connection belongs to workspace {workspace}.':
-      'Die Verbindung gehört zum Arbeitsbereich {workspace}.',
     'The connection belongs to project {project}.':
       'Die Verbindung gehört zum Projekt {project}.',
     'Create and sign in': 'Erstellen und anmelden',
@@ -1340,8 +1310,8 @@ export const connectionMessages = defineMessages({
     'Add again with DCR': 'Mit DCR erneut hinzufügen',
     'MCP server': 'MCP-Server',
     'Notification connection': 'Benachrichtigungsverbindung',
-    'Email notifications sign in through this connection. It belongs to no workspace, and no DAG can name it.':
-      'E-Mail-Benachrichtigungen melden sich über diese Verbindung an. Sie gehört zu keinem Workspace, und kein DAG kann sie benennen.',
+    'Email notifications sign in through this connection. It belongs to no project, and no DAG can name it.':
+      'E-Mail-Benachrichtigungen melden sich über diese Verbindung an. Sie gehört zu keinem Projekt, und kein DAG kann sie benennen.',
     'No notification connection yet. Create one on an oauth2 app whose bound hosts include the SMTP host.':
       'Noch keine Benachrichtigungsverbindung. Erstellen Sie eine mit einer oauth2-App, deren gebundene Hosts den SMTP-Host enthalten.',
     'No oauth2 app yet. An admin adds one on the Connections page.':
@@ -1376,12 +1346,8 @@ export const connectionMessages = defineMessages({
       'Der Code ist abgelaufen, bevor ihn jemand eingegeben hat. Versuchen Sie es erneut, um einen neuen Code zu erhalten.',
   },
   fr: {
-    'Accounts that DAGs in this workspace use by name. Dagu keeps and refreshes their tokens.':
-      'Comptes que les DAG de cet espace de travail utilisent par leur nom. Dagu conserve et renouvelle leurs jetons.',
     Account: 'Compte',
     'Loading connections…': 'Chargement des connexions…',
-    'No connections in this workspace.':
-      'Aucune connexion dans cet espace de travail.',
     'No connections in this project.': 'Aucune connexion dans ce projet.',
     'Accounts that DAGs in this project use by name. Dagu keeps and refreshes their tokens.':
       'Comptes que les DAG de ce projet utilisent par leur nom. Dagu conserve et renouvelle leurs jetons.',
@@ -1392,8 +1358,6 @@ export const connectionMessages = defineMessages({
     'The service lists no tools.': 'Le service ne liste aucun outil.',
     'Read only': 'Lecture seule',
     'Connection not found': 'Connexion introuvable',
-    'No connection {name} in workspace {workspace}.':
-      'Aucune connexion {name} dans l’espace de travail {workspace}.',
     'No connection {name} in this project.':
       'Aucune connexion {name} dans ce projet.',
     'Back to connections': 'Retour aux connexions',
@@ -1459,8 +1423,8 @@ export const connectionMessages = defineMessages({
     'Signed in as': 'Connecté en tant que',
     'This is not {account}, the account the connection holds now. Confirming replaces it.':
       'Ce n’est pas {account}, le compte actuel de la connexion. Confirmer le remplace.',
-    'Other connections in this workspace already hold this account through the same client: {names}.':
-      'D’autres connexions de cet espace de travail utilisent déjà ce compte avec le même client\u00a0: {names}.',
+    'Other connections in this project already hold this account through the same client: {names}.':
+      'D’autres connexions de ce projet utilisent déjà ce compte avec le même client : {names}.',
     'The sign-in ends {date}.': 'L’accès prend fin le {date}.',
     'Service checks': 'Vérifications des services',
     'Needs reconnect': 'À reconnecter',
@@ -1470,8 +1434,8 @@ export const connectionMessages = defineMessages({
       'Les étapes appellent les API REST de Google avec http.request, par exemple l’API Gmail pour lire et envoyer des e-mails.',
     'Use only lowercase letters, digits, and hyphens, and start with a letter or digit.':
       'Utilisez uniquement des lettres minuscules, des chiffres et des tirets, en commençant par une lettre ou un chiffre.',
-    'This workspace already has a connection named {name}.':
-      'Cet espace de travail a déjà une connexion nommée {name}.',
+    'This project already has a connection named {name}.':
+      'Ce projet a déjà une connexion nommée {name}.',
     'Open it': 'L’ouvrir',
     'This server has no public URL, so it cannot sign in through a web client. Create a Desktop app client and upload its JSON instead.':
       'Ce serveur n’a pas d’URL publique et ne peut donc pas se connecter avec un client web. Créez plutôt un client Application de bureau et téléversez son JSON.',
@@ -1481,8 +1445,6 @@ export const connectionMessages = defineMessages({
       'L’application a été enregistrée, mais ce serveur ne peut pas se connecter avec elle.',
     'Could not create the connection.': 'Impossible de créer la connexion.',
     'Connect Google Workspace': 'Connecter Google Workspace',
-    'The connection belongs to workspace {workspace}.':
-      'La connexion appartient à l’espace de travail {workspace}.',
     'The connection belongs to project {project}.':
       'La connexion appartient au projet {project}.',
     'Create and sign in': 'Créer et se connecter',
@@ -1693,8 +1655,8 @@ export const connectionMessages = defineMessages({
     'Add again with DCR': 'Ajouter à nouveau avec DCR',
     'MCP server': 'Serveur MCP',
     'Notification connection': 'Connexion des notifications',
-    'Email notifications sign in through this connection. It belongs to no workspace, and no DAG can name it.':
-      'Les notifications par e-mail se connectent par cette connexion. Elle n’appartient à aucun espace de travail, et aucun DAG ne peut la nommer.',
+    'Email notifications sign in through this connection. It belongs to no project, and no DAG can name it.':
+      'Les notifications par e-mail se connectent par cette connexion. Elle n’appartient à aucun projet, et aucun DAG ne peut la nommer.',
     'No notification connection yet. Create one on an oauth2 app whose bound hosts include the SMTP host.':
       'Pas encore de connexion des notifications. Créez-en une sur une application oauth2 dont les hôtes liés comprennent l’hôte SMTP.',
     'No oauth2 app yet. An admin adds one on the Connections page.':

@@ -26,8 +26,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/service/frontend/sse"
 )
 
-// While projects are on, each stream serves one project, as each REST
-// request does:
+// Each stream serves one project, as each REST request does:
 //
 //	stream ?project=infra ──▶ resolveStreamProject: the caller's access,
 //	                          the project's API, scope = project ID
@@ -48,7 +47,8 @@ type streamProjectKey struct{}
 // inStreamProject returns the API of the project of the stream of ctx and
 // ctx carrying the caller's access to it. The caller and its access are
 // read again for each call, so a fetch never reads with a grant the caller
-// has lost. While projects are off, it returns the API and ctx unchanged.
+// has lost. While the API's ProjectsEnabled is false, it returns the API and
+// ctx unchanged.
 func (srv *Server) inStreamProject(ctx context.Context) (*apiv1.API, context.Context, error) {
 	ctx, err := asStreamCaller(ctx)
 	if err != nil {
@@ -63,8 +63,8 @@ func (srv *Server) inStreamProject(ctx context.Context) (*apiv1.API, context.Con
 }
 
 // asStreamCaller returns ctx carrying the caller of its stream as the
-// stream's credentials authenticate it now. Without a stream caller, as
-// while projects are off, it returns ctx unchanged.
+// stream's credentials authenticate it now. Without a stream caller, it
+// returns ctx unchanged.
 func asStreamCaller(ctx context.Context) (context.Context, error) {
 	caller, ok := ctx.Value(streamCallerKey{}).(*streamCaller)
 	if !ok {
@@ -450,7 +450,7 @@ func (p *projectStreams) openAppStream(ctx context.Context, proj project.Project
 	}
 	paths := p.srv.config.Paths
 	paths.DAGsDir = stores.Paths.DAGsDir
-	paths.BaseConfig, _ = stores.BaseConfig()
+	paths.BaseConfig = stores.BaseConfig()
 	paths.WikiDir = ""
 	if p.wikiDir != nil {
 		dir, err := p.wikiDir(ctx, proj)
@@ -500,8 +500,8 @@ func (p *projectStreams) startRunEventWakes(ctx context.Context, proj project.Pr
 		feed := &runEventFeed{api: api}
 		changed, stop = feed.changed, feed.stop
 	}
-	// The project's connection events, which its store records while
-	// projects are on, change what the badge counts.
+	// The project's connection events, which its store records, change
+	// what the badge counts.
 	sse.StartDAGRunEventInvalidation(ctx, proj.ID, eventstore.New(events), p.srv.sseMultiplexer,
 		stores.DAGRepository.SavedServiceDAGNames, changed, p.srv.connectionsChanged, slog.Default(), time.Second)
 	return stop

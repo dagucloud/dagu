@@ -15,65 +15,8 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/runtimeenv"
 	"github.com/dagucloud/dagu/v2/internal/spec"
-	"github.com/dagucloud/dagu/v2/internal/workspace"
 	"github.com/stretchr/testify/require"
 )
-
-func TestDAGExecutorPrepareScheduledDAGUsesWorkspaceBaseConfig(t *testing.T) {
-	t.Parallel()
-
-	ctx := context.Background()
-	root := t.TempDir()
-	dagsDir := filepath.Join(root, "dags")
-	workspaceBaseConfigDir := workspace.BaseConfigDir(dagsDir)
-	require.NoError(t, os.MkdirAll(filepath.Join(workspaceBaseConfigDir, "ops"), 0o750))
-
-	baseConfigPath := filepath.Join(root, "base.yaml")
-	require.NoError(t, os.WriteFile(baseConfigPath, []byte(`
-env:
-  - GREETING: from-global
-`), 0o600))
-	require.NoError(t, os.WriteFile(filepath.Join(workspaceBaseConfigDir, "ops", "base.yaml"), []byte(`
-env:
-  - GREETING: from-workspace
-  - OPS_ONLY: only-in-workspace
-actions:
-  ops.hello:
-    input_schema:
-      type: object
-      additionalProperties: false
-    template:
-      run: echo hello
-`), 0o600))
-
-	dagPath := filepath.Join(dagsDir, "hello.yaml")
-	require.NoError(t, os.WriteFile(dagPath, []byte(`
-name: hello
-schedule: "* * * * *"
-labels:
-  - workspace=ops
-steps:
-  - id: hello
-    action: ops.hello
-`), 0o600))
-
-	dag, err := spec.Load(ctx, dagPath, spec.OnlyMetadata(), spec.WithoutEval(), spec.SkipSchemaValidation())
-	require.NoError(t, err)
-
-	executor := NewDAGExecutor(
-		nil,
-		nil,
-		config.ExecutionModeLocal,
-		baseConfigPath,
-		WithDAGExecutorWorkspaceBaseConfigDir(workspaceBaseConfigDir),
-	)
-	prepared, err := executor.prepareDAGForSubprocess(ctx, dag, "")
-	require.NoError(t, err)
-
-	env := buildenv.ToMap(prepared.Env)
-	require.Equal(t, "from-workspace", env["GREETING"])
-	require.Equal(t, "only-in-workspace", env["OPS_ONLY"])
-}
 
 // Scheduled runs must see dotenv values exactly as `dagu start` does (#2934).
 // Planner entries are metadata-only and carry no dotenv list.

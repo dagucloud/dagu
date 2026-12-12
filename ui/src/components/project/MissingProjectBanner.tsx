@@ -20,10 +20,10 @@ export function MissingProjectBanner(): React.ReactElement | null {
   const { ts } = useI18n();
   const isAdmin = useIsAdmin();
   const { pathname } = useLocation();
-  const { enabled, projects, project } = useProjects();
+  const { projects, project } = useProjects();
   const label = useProjectLabel();
   const missing =
-    enabled && findProject(projects, project)?.state === ProjectState.missing;
+    findProject(projects, project)?.state === ProjectState.missing;
   if (!missing || pathname === PROJECTS_PATH) return null;
 
   return (

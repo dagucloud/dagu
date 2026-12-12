@@ -8,12 +8,10 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
-	"strings"
 	"testing"
 	"time"
 
 	"github.com/dagucloud/dagu/v2/internal/cmd"
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/persis/file"
 	"github.com/dagucloud/dagu/v2/internal/profile"
@@ -64,52 +62,35 @@ steps:
 `, check)
 }
 
-// With projects on, a run reads its project's secret and profile defaults,
-// never those of the workspace its DAG's label names. With projects off, the
-// workspace's layers apply as in v2. Either way this holds for a started
-// run, its sub-DAG run, a step retry, a queued run, a restarted run, and a
-// dry run, and no secret value reaches the run's log.
+// A run reads its project's secret and profile defaults, never those of the
+// workspace its DAG's label names. This holds for a started run, its sub-DAG
+// run, a step retry, a queued run, a restarted run, and a dry run, and no
+// secret value reaches the run's log.
 func TestProjectSettingsSkipWorkspaceLabel(t *testing.T) {
 	t.Parallel()
 
-	for _, tc := range []struct {
-		name        string
-		projectsOn  bool
-		token, tier string
-	}{
-		{name: "ProjectsOn", projectsOn: true, token: "project-token", tier: "project"},
-		{name: "ProjectsOff", projectsOn: false, token: "workspace-token", tier: "workspace"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
+	th := test.SetupCommand(t)
+	seedProjectSettings(t, th)
+	check := projectSettingsCheck("project-token", "project")
+	dag := th.DAG(t, projectSettingsDAG(check))
 
-			th := test.SetupCommand(t, test.WithConfigMutator(func(cfg *config.Config) {
-				cfg.ProjectsEnabled = tc.projectsOn
-			}))
-			seedProjectSettings(t, th)
-			check := projectSettingsCheck(tc.token, tc.tier)
-			dag := th.DAG(t, projectSettingsDAG(check))
+	th.RunCommand(t, cmd.Start(), test.CmdTest{Args: []string{"start", "--profile=prod", dag.Location}})
+	started := requireProjectSettingsRun(t, th, dag, "")
 
-			th.RunCommand(t, cmd.Start(), test.CmdTest{Args: []string{"start", "--profile=prod", dag.Location}})
-			started := requireProjectSettingsRun(t, th, dag, "")
+	// A retry of a run that succeeded runs only the step it names.
+	th.RunCommand(t, cmd.Retry(), test.CmdTest{Args: []string{"retry", "--run-id=" + started.DAGRunID, "--step=check", dag.Location}})
+	requireProjectSettingsRun(t, th, dag, started.DAGRunID)
 
-			// A retry of a run that succeeded runs only the step it names.
-			th.RunCommand(t, cmd.Retry(), test.CmdTest{Args: []string{"retry", "--run-id=" + started.DAGRunID, "--step=check", dag.Location}})
-			requireProjectSettingsRun(t, th, dag, started.DAGRunID)
+	const queuedRunID = "queued-project-settings"
+	th.RunCommand(t, cmd.Enqueue(), test.CmdTest{Args: []string{"enqueue", "--run-id=" + queuedRunID, "--profile=prod", dag.Location}})
+	th.RunCommand(t, cmd.Retry(), test.CmdTest{Args: []string{"retry", "--run-id=" + queuedRunID, dag.Location}})
+	requireProjectSettingsRun(t, th, dag, queuedRunID)
 
-			// A run's control socket is named by its DAG and run ID and sits
-			// outside the test's directories, so each case needs its own ID.
-			queuedRunID := "queued-" + strings.ToLower(tc.name)
-			th.RunCommand(t, cmd.Enqueue(), test.CmdTest{Args: []string{"enqueue", "--run-id=" + queuedRunID, "--profile=prod", dag.Location}})
-			th.RunCommand(t, cmd.Retry(), test.CmdTest{Args: []string{"retry", "--run-id=" + queuedRunID, dag.Location}})
-			requireProjectSettingsRun(t, th, dag, queuedRunID)
+	requireProjectSettingsRestart(t, th, check)
 
-			requireProjectSettingsRestart(t, th, check)
-
-			// A dry run runs no command, but it resolves the DAG's secrets and
-			// lists each that does not resolve: with projects on, a ref that
-			// only the workspace holds.
-			dry := th.DAG(t, `name: project-settings-dry
+	// A dry run runs no command, but it resolves the DAG's secrets and lists
+	// each that does not resolve: here a ref that only the workspace holds.
+	dry := th.DAG(t, `name: project-settings-dry
 labels: [workspace=ops]
 secrets:
   - name: TOKEN
@@ -117,17 +98,11 @@ secrets:
 steps:
   - run: echo dry
 `)
-			var checks bytes.Buffer
-			dryCmd := cmd.Dry()
-			dryCmd.SetOut(&checks)
-			th.RunCommand(t, dryCmd, test.CmdTest{Args: []string{"dry", "--format=json", dry.Location}})
-			if tc.projectsOn {
-				assert.Contains(t, checks.String(), "api/ops-only")
-			} else {
-				assert.NotContains(t, checks.String(), "api/ops-only")
-			}
-		})
-	}
+	var checks bytes.Buffer
+	dryCmd := cmd.Dry()
+	dryCmd.SetOut(&checks)
+	th.RunCommand(t, dryCmd, test.CmdTest{Args: []string{"dry", "--format=json", dry.Location}})
+	assert.Contains(t, checks.String(), "api/ops-only")
 }
 
 // requireProjectSettingsRestart restarts a running DAG whose first step runs

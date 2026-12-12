@@ -5,70 +5,30 @@ import { describe, expect, it } from 'vitest';
 
 import {
   wikiPageMutationHasUnsavedTabs,
-  wikiPageMutationPathForTreeNode,
-  wikiPageMutationTargetForTreeNode,
-  isWorkspaceRootTreeNode,
   resolveWikiTreeMove,
 } from '../wiki-page-mutation';
 
 describe('page mutation path helpers', () => {
-  it('normalizes all-view workspace tree paths before mutation', () => {
-    expect(wikiPageMutationTargetForTreeNode('ops/docs/deploy', 'ops')).toEqual(
-      {
-        path: 'docs/deploy',
-        workspace: 'ops',
-      }
-    );
-    expect(wikiPageMutationPathForTreeNode('docs/deploy', null)).toBe(
-      'docs/deploy'
-    );
-  });
-
-  it('treats workspace root nodes as workspace targets, not Wiki page paths', () => {
-    expect(isWorkspaceRootTreeNode('ops', 'ops')).toBe(true);
-    expect(wikiPageMutationTargetForTreeNode('ops', 'ops')).toEqual({
-      path: '',
-      workspace: 'ops',
-    });
-  });
-
-  it('resolves drag-and-drop moves within the same workspace', () => {
+  it('resolves drag-and-drop moves by full page path', () => {
     expect(
       resolveWikiTreeMove({
         dragId: 'ops/docs/deploy',
-        dragWorkspace: 'ops',
         parentId: 'ops/archive',
-        parentWorkspace: 'ops',
       })
     ).toEqual({
-      oldPath: 'docs/deploy',
-      newPath: 'archive/deploy',
-      workspace: 'ops',
+      oldPath: 'ops/docs/deploy',
+      newPath: 'ops/archive/deploy',
     });
 
     expect(
       resolveWikiTreeMove({
         dragId: 'ops/docs/deploy',
-        dragWorkspace: 'ops',
-        parentId: 'ops',
-        parentWorkspace: 'ops',
-      })
-    ).toEqual({
-      oldPath: 'docs/deploy',
-      newPath: 'deploy',
-      workspace: 'ops',
-    });
-  });
-
-  it('rejects drag-and-drop moves across workspaces', () => {
-    expect(
-      resolveWikiTreeMove({
-        dragId: 'ops/docs/deploy',
-        dragWorkspace: 'ops',
         parentId: 'prod/archive',
-        parentWorkspace: 'prod',
       })
-    ).toBeNull();
+    ).toEqual({
+      oldPath: 'ops/docs/deploy',
+      newPath: 'prod/archive/deploy',
+    });
   });
 
   it('rejects directory moves into their own subtree', () => {
@@ -86,38 +46,28 @@ describe('page mutation path helpers', () => {
     ).toBeNull();
   });
 
-  it('resolves root drops inside the selected workspace', () => {
+  it('resolves root drops', () => {
     expect(
       resolveWikiTreeMove({
         dragId: 'docs/deploy',
-        dragWorkspace: 'ops',
         parentId: null,
-        rootWorkspace: 'ops',
       })
     ).toEqual({
       oldPath: 'docs/deploy',
       newPath: 'deploy',
-      workspace: 'ops',
     });
   });
 
   it('detects unsaved tabs affected by file and directory mutations', () => {
     const tabs = [
-      { id: 'default', wikiPagePath: 'runbook', workspace: null },
-      { id: 'ops-child', wikiPagePath: 'guides/deploy', workspace: 'ops' },
-      { id: 'ops-other', wikiPagePath: 'notes', workspace: 'ops' },
+      { id: 'runbook', wikiPagePath: 'runbook' },
+      { id: 'guide-child', wikiPagePath: 'guides/deploy' },
+      { id: 'notes', wikiPagePath: 'notes' },
     ];
-    const unsaved = new Set(['default', 'ops-child']);
+    const unsaved = new Set(['runbook', 'guide-child']);
 
     expect(wikiPageMutationHasUnsavedTabs(tabs, unsaved, 'runbook')).toBe(true);
-    expect(wikiPageMutationHasUnsavedTabs(tabs, unsaved, 'guides', 'ops')).toBe(
-      true
-    );
-    expect(wikiPageMutationHasUnsavedTabs(tabs, unsaved, 'notes', 'ops')).toBe(
-      false
-    );
-    expect(
-      wikiPageMutationHasUnsavedTabs(tabs, unsaved, 'guides', 'other')
-    ).toBe(false);
+    expect(wikiPageMutationHasUnsavedTabs(tabs, unsaved, 'guides')).toBe(true);
+    expect(wikiPageMutationHasUnsavedTabs(tabs, unsaved, 'notes')).toBe(false);
   });
 });

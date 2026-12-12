@@ -36,7 +36,6 @@ interface CreateWikiPageModalProps {
   onClose: () => void;
   onSubmit: (path: string, content: string) => Promise<void>;
   parentDir?: string;
-  workspace?: string | null;
   isLoading?: boolean;
   externalError?: string | null;
 }
@@ -46,7 +45,6 @@ export function CreateWikiPageModal({
   onClose,
   onSubmit,
   parentDir = '',
-  workspace = null,
   isLoading = false,
   externalError = null,
 }: CreateWikiPageModalProps) {
@@ -56,7 +54,7 @@ export function CreateWikiPageModal({
   const [templateError, setTemplateError] = useState<string | null>(null);
   const [resolvingTemplate, setResolvingTemplate] = useState(false);
 
-  const templates = useWikiPageTemplates(isOpen, workspace);
+  const templates = useWikiPageTemplates(isOpen);
   const resolveTemplateContent = useResolveTemplateContent();
   const selectedTemplate = useMemo(
     () => templates.find((t) => t.id === templateId) ?? null,

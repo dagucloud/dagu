@@ -33,8 +33,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/serviceregistry"
 )
 
-// deleteFixture is a data directory with projects on and the project
-// weather created.
+// deleteFixture is a data directory with the project weather created.
 type deleteFixture struct {
 	cfg      *config.Config
 	server   *persisfile.ServerStores
@@ -44,7 +43,7 @@ type deleteFixture struct {
 
 func newDeleteFixture(t *testing.T) *deleteFixture {
 	t.Helper()
-	cfg := projectStoresConfig(t, true)
+	cfg := projectStoresConfig(t)
 	cfg.Paths.UsersDir = filepath.Join(cfg.Paths.DataDir, "users")
 	cfg.Paths.APIKeysDir = filepath.Join(cfg.Paths.DataDir, "apikeys")
 	registry := projectregistry.New(cfg.Paths.DataDir)
@@ -534,7 +533,7 @@ func TestDeleteProjectRefusals(t *testing.T) {
 			require.NoError(t, err)
 			for _, name := range []string{"mail", "alerts"} {
 				_, err := conns.Create(ctx, &connection.Connection{
-					Workspace: "weather", Name: name, Provider: connection.ProviderGoogle, App: "app-1",
+					Project: "weather", Name: name, Provider: connection.ProviderGoogle, App: "app-1",
 					Grant: connection.GrantAuthorizationCode, Services: []connection.Service{{Name: "gmail", Access: connection.AccessRead}},
 				})
 				require.NoError(t, err)
@@ -561,7 +560,7 @@ func TestDeleteProjectRefusals(t *testing.T) {
 		conns, err := f.server.ConnectionStore()
 		require.NoError(t, err)
 		_, err = conns.Create(ctx, &connection.Connection{
-			Workspace: "weather", Name: "mail", Provider: connection.ProviderGoogle, App: "app-1",
+			Project: "weather", Name: "mail", Provider: connection.ProviderGoogle, App: "app-1",
 			Grant: connection.GrantAuthorizationCode, Services: []connection.Service{{Name: "gmail", Access: connection.AccessRead}},
 		})
 		require.ErrorIs(t, err, connection.ErrInvalid)

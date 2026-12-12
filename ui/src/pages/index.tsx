@@ -47,7 +47,6 @@ import { useQuery } from '../hooks/api';
 import { useClock } from '../hooks/useClock';
 import { useSchedulerPause } from '../hooks/useSchedulerPause';
 import dayjs from '../lib/dayjs';
-import { workspaceSelectionQuery } from '../lib/workspace';
 import { I18nText } from '@/i18n/I18nText';
 import { I18nTemplate } from '@/i18n/I18nTemplate';
 import { useI18n } from '@/i18n/I18nProvider';
@@ -189,10 +188,6 @@ function Dashboard(): React.ReactElement {
   const appBarContext = React.useContext(AppBarContext);
   const config = useConfig();
   const remoteNode = appBarContext.selectedRemoteNode || 'local';
-  const workspaceQuery = React.useMemo(
-    () => workspaceSelectionQuery(appBarContext.workspaceSelection),
-    [appBarContext.workspaceSelection]
-  );
   const tzOffset = config.tzOffsetInSec ?? 0;
   const [activityWindow, setActivityWindow] = React.useState<ActivityWindow>({
     kind: 'live',
@@ -218,7 +213,7 @@ function Dashboard(): React.ReactElement {
     loadMoreError,
     paused,
     resume,
-  } = useDAGRunActivity(activityWindow, workspaceQuery, remoteNode);
+  } = useDAGRunActivity(activityWindow, remoteNode);
   // A service DAG restarts all the time, so the lists leave its runs out
   // and a strip of cards shows it instead.
   const { serviceDAGs, error: serviceDAGsError } = useServiceDAGs();
@@ -301,7 +296,6 @@ function Dashboard(): React.ReactElement {
             query: {
               perPage: DAG_SAMPLE_SIZE,
               remoteNode,
-              ...workspaceQuery,
             },
           },
         }

@@ -9,18 +9,14 @@ import (
 	"time"
 
 	"github.com/dagucloud/dagu/v2/internal/project"
-	"github.com/dagucloud/dagu/v2/internal/secret"
-	"github.com/dagucloud/dagu/v2/internal/workspace"
 )
 
-// Key identifies a connection. A name is unique in its owner.
+// Key identifies a connection. A name is unique in its project.
 type Key struct {
-	// Workspace is the owner: a workspace name, or secret.GlobalWorkspace
-	// for the connections of DAGs without a workspace label, or, while
-	// projects are on, a project name as the registry spells it. It is
-	// empty for the notification connection.
-	Workspace string
-	Name      string
+	// Project is the project, as the registry spells it, that owns the
+	// connection. It is empty for the notification connection.
+	Project string
+	Name    string
 }
 
 // NotificationName is the name of the notification connection, the one
@@ -28,7 +24,7 @@ type Key struct {
 const NotificationName = "notifications"
 
 // NotificationKey returns the key of the notification connection, which
-// belongs to no workspace.
+// belongs to no project.
 func NotificationKey() Key {
 	return Key{Name: NotificationName}
 }
@@ -38,10 +34,12 @@ func NotificationKey() Key {
 type Connection struct {
 	// ID tells a connection apart from an earlier one with the same Key.
 	// The store assigns it when the connection is created.
-	ID        string
-	Workspace string
-	Name      string
-	Provider  Provider
+	ID string
+	// Project is the project, as the registry spells it, that owns the
+	// connection. It is empty for the notification connection.
+	Project  string
+	Name     string
+	Provider Provider
 	// App is the ID of the App that holds the client. It is empty for a
 	// model connection and a static mcp connection.
 	App      string
@@ -110,7 +108,7 @@ var namePattern = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,62}$`)
 
 // Key returns the key that identifies c.
 func (c *Connection) Key() Key {
-	return Key{Workspace: c.Workspace, Name: c.Name}
+	return Key{Project: c.Project, Name: c.Name}
 }
 
 // Validate reports whether the connection can be stored. A reserved holder
@@ -195,13 +193,11 @@ func (c *Connection) validateResource() error {
 }
 
 // Validate reports whether k names a connection, failing with ErrInvalid
-// when it does not.
+// when it does not. Its project is empty or a valid project name.
 func (k Key) Validate() error {
-	switch k.Workspace {
-	case "", secret.GlobalWorkspace, project.DefaultName:
-	default:
-		if err := workspace.ValidateName(k.Workspace); err != nil && project.ValidateName(k.Workspace) != nil {
-			return invalidf("workspace: %v", err)
+	if k.Project != "" && k.Project != project.DefaultName {
+		if err := project.ValidateName(k.Project); err != nil {
+			return invalidf("project: %v", err)
 		}
 	}
 	return ValidateName(k.Name)

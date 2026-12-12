@@ -129,7 +129,7 @@ unless --auth-param sets them.`,
 		connectionScopesFlag, connectionBoundHostFlag, connectionGrantFlag, connectionDeviceCodeFlag, connectionAppFlag,
 		connectionAuthorizeURLFlag, connectionTokenURLFlag, connectionRevokeURLFlag, connectionDeviceURLFlag, connectionClientIDFlag,
 		connectionClientSecretStdinFlag, connectionClientTypeFlag, connectionNoPKCEFlag, connectionTokenAuthFlag,
-		connectionAuthParamFlag, connectionNoBrowserFlag, connectionWorkspaceFlag,
+		connectionAuthParamFlag, connectionNoBrowserFlag,
 	}, func(ctx *Context, c *connectionCLI, args []string) error {
 		req, err := oauth2AddRequestOf(ctx, args)
 		if err != nil {

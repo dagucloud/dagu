@@ -1,14 +1,12 @@
 // Copyright (C) 2026 Yota Hamada
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-import { useContext, useMemo } from 'react';
+import { useMemo } from 'react';
 import { components, ServiceDAGState } from '@/api/v1/schema';
-import { AppBarContext } from '@/contexts/AppBarContext';
 import { useRemoteNode } from '@/contexts/RemoteNodeContext';
 import { useQuery } from '@/hooks/api';
 import { sseFallbackOptions, useSSECacheSync } from '@/hooks/useSSECacheSync';
 import { useServiceDAGsSSE } from '@/hooks/useServiceDAGsSSE';
-import { workspaceSelectionQuery } from '@/lib/workspace';
 
 type ServiceDAG = components['schemas']['ServiceDAG'];
 
@@ -36,17 +34,12 @@ export function useServiceDAGs({
   /** The error of the latest read, as the query reports it, or null. */
   error: unknown;
 } {
-  const appBarContext = useContext(AppBarContext);
   // The node of the live stream, so that both reads are of the same node.
   const remoteNode = useRemoteNode();
-  const workspaceQuery = useMemo(
-    () => workspaceSelectionQuery(appBarContext.workspaceSelection),
-    [appBarContext.workspaceSelection]
-  );
-  const sse = useServiceDAGsSSE(workspaceQuery, enabled);
+  const sse = useServiceDAGsSSE(enabled);
   const { data, error, mutate } = useQuery(
     '/service-dags',
-    enabled ? { params: { query: { remoteNode, ...workspaceQuery } } } : null,
+    enabled ? { params: { query: { remoteNode } } } : null,
     sseFallbackOptions(sse, 5000)
   );
   useSSECacheSync(sse, mutate);

@@ -3,9 +3,10 @@
 
 import { useCallback, useEffect, useMemo, type ReactNode } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { RuntimeProfileStatus } from '@/api/v1/schema';
+import { RuntimeProfileStatus, UserRole } from '@/api/v1/schema';
 import { Badge } from '@/components/ui/badge';
 import { useCanManageProfiles, useIsAdmin } from '@/contexts/AuthContext';
+import { useProjectRole, useRequestProject } from '@/contexts/ProjectContext';
 import { useRemoteNode } from '@/contexts/RemoteNodeContext';
 import DAGSettingsTab from '@/features/dags/components/dag-details/DAGSettingsTab';
 import { useProfiles } from '@/features/dags/hooks/useProfiles';
@@ -13,6 +14,8 @@ import { useQuery } from '@/hooks/api';
 import { whenEnabled } from '@/hooks/queryUtils';
 import { useI18n } from '@/i18n/I18nProvider';
 import { formatAbsoluteTime } from '@/lib/dagRunTiming';
+import { DEFAULT_PROJECT_NAME } from '@/lib/project';
+import { roleAtLeast } from '@/lib/roles';
 import { useSettingsLeaveGuard } from '../settings/useSettingsLeaveGuard';
 import { DotenvBlock } from './DotenvBlock';
 import {
@@ -52,21 +55,23 @@ function Fact({
  * variables that it sets as one .env block for each layer (secret values
  * masked, the first lines shown, the rest behind a button),
  * and the control that changes the default profile. An unsaved choice
- * counts as a draft of the leave guard. The global and workspace layers
- * show when the role can read them.
+ * counts as a draft of the leave guard. The defaults of the project show
+ * when the role can read them.
  */
-export function RuntimeProfileSection({
-  fileName,
-  workspaceName,
-}: {
-  fileName: string;
-  workspaceName: string | null;
-}) {
+export function RuntimeProfileSection({ fileName }: { fileName: string }) {
   const { ts } = useI18n();
   const navigate = useNavigate();
   const remoteNode = useRemoteNode();
   const canManage = useCanManageProfiles();
   const isAdmin = useIsAdmin();
+  const projectRole = useProjectRole();
+  const project = useRequestProject();
+  // The defaults of a project other than the default one take its developer
+  // role; otherwise those of the server take an admin.
+  const canReadDefaults =
+    projectRole !== undefined && project !== DEFAULT_PROJECT_NAME
+      ? roleAtLeast(projectRole, UserRole.developer)
+      : isAdmin;
   const { setDirty, guardLeave } = useSettingsLeaveGuard();
 
   const onDirtyChange = useCallback(
@@ -91,42 +96,32 @@ export function RuntimeProfileSection({
 
   const { profiles } = useProfiles({ enabled: canManage });
   const { data: globalLayer, error: globalError } = useQuery(
-    '/profiles/_global',
-    whenEnabled(isAdmin, { params: { query: { remoteNode } } })
-  );
-  const { data: workspaceLayer, error: workspaceError } = useQuery(
-    '/profiles/_workspaces/{workspaceName}',
-    workspaceName && canManage
-      ? { params: { path: { workspaceName }, query: { remoteNode } } }
-      : null
+    '/profiles/_defaults',
+    whenEnabled(canReadDefaults, { params: { query: { remoteNode } } })
   );
 
+  // The default profile of the project applies when the workflow has none.
   const selection = selectProfile(
     settings?.profile,
-    workspaceLayer?.defaultProfile
+    globalLayer?.defaultProfile
   );
   const record = profiles.find((profile) => profile.name === selection.name);
   const disabled = record?.status === RuntimeProfileStatus.disabled;
   const globalReadable = !!globalLayer && !globalError;
-  const workspaceReadable = !!workspaceLayer && !workspaceError;
 
   const rows = useMemo(
     () =>
       mergeProfileLayers([
         { kind: 'global', entries: globalReadable ? globalLayer.entries : [] },
-        {
-          kind: 'workspace',
-          entries: workspaceReadable ? workspaceLayer.entries : [],
-        },
         { kind: 'profile', entries: record?.entries ?? [] },
       ]),
-    [globalLayer, globalReadable, record, workspaceLayer, workspaceReadable]
+    [globalLayer, globalReadable, record]
   );
   // One .env block for each layer, in the order of the merge; a key is in
   // the block of the layer that gives its value.
   const groups = useMemo(
     () =>
-      (['global', 'workspace', 'profile'] as const)
+      (['global', 'profile'] as const)
         .map((layer) => ({
           layer,
           entries: rows.filter((row) => row.layer === layer),
@@ -148,9 +143,7 @@ export function RuntimeProfileSection({
   if (selection.source === 'workflow') {
     appliesText = ts('Yes: the default profile of this workflow');
   } else if (selection.source === 'workspace') {
-    appliesText = ts('Yes: the default profile of the workspace {workspace}', {
-      workspace: workspaceName ?? '',
-    });
+    appliesText = ts('Yes: the default profile of the project');
   } else {
     appliesText = ts('No profile applies to this workflow');
   }
@@ -252,14 +245,9 @@ export function RuntimeProfileSection({
           ))}
         </div>
       )}
-      {(!isAdmin || !!globalError) && (
+      {(!canReadDefaults || !!globalError) && (
         <p className="text-xs text-muted-foreground">
           {ts('Global variables are visible to administrators only.')}
-        </p>
-      )}
-      {!!workspaceName && (!canManage || !!workspaceError) && (
-        <p className="text-xs text-muted-foreground">
-          {ts('The defaults of the workspace are not available to your role.')}
         </p>
       )}
 

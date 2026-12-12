@@ -74,7 +74,6 @@ import { issueRows } from './issueRows';
 import { IssuesPopover } from './IssuesPopover';
 import { DraftRecoveryCard } from './DraftRecoveryCard';
 import { NoticeLine, type NoticeLineItem } from './NoticeLine';
-import { useCompletionWorkspace } from './useCompletionWorkspace';
 import { useEditorConnections } from './useEditorConnections';
 import { YamlTools } from './YamlTools';
 import { attributeIssues } from '@/features/visual-editor/doc/issues';
@@ -684,18 +683,7 @@ function DAGSpec({
     serverSpec,
   ]);
 
-  const completionWorkspace = useCompletionWorkspace(
-    data?.dag,
-    localHasUnsavedChanges && liveValidation && !isUnbuilt(liveValidation)
-      ? liveValidation.dag
-      : undefined,
-    localHasUnsavedChanges
-  );
-  const editorConnections = useEditorConnections(
-    completionWorkspace,
-    remoteNode,
-    currentValue
-  );
+  const editorConnections = useEditorConnections(remoteNode, currentValue);
 
   // The validation trails the text: after a `type` key is removed, the type
   // of the last built DAG is still the one that the key set.

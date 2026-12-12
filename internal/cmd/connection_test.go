@@ -123,13 +123,13 @@ func (b *syncBuffer) String() string {
 	return b.buf.String()
 }
 
-// testConnectionCLI returns a CLI in workspace ops whose person types
+// testConnectionCLI returns a CLI in project ops whose person types
 // input, and the output it prints.
 func testConnectionCLI(client *remoteClient, input io.Reader, browser func(string) error) (*connectionCLI, *syncBuffer) {
 	out := &syncBuffer{}
 	t := &connectionTerm{in: bufio.NewReader(input), out: out, openBrowser: browser}
 	t.readSecret = t.readAnswer
-	return &connectionCLI{client: client, owner: connectionOwner{workspace: "ops"}, term: t, sessionLifetime: sessionLifetime}, out
+	return &connectionCLI{client: client, owner: connectionOwner{project: "ops"}, term: t, sessionLifetime: sessionLifetime}, out
 }
 
 func testApp(clientType api.OAuthClientType) api.OAuthApp {
@@ -141,7 +141,7 @@ func testApp(clientType api.OAuthClientType) api.OAuthApp {
 
 func testConnection(status api.ConnectionStatus, account string) api.Connection {
 	return api.Connection{
-		Name: "work", Workspace: "ops", Provider: api.ConnectionProviderNameGoogle, App: "app-1",
+		Name: "work", Project: "ops", Provider: api.ConnectionProviderNameGoogle, App: "app-1",
 		Services: []api.ConnectionService{{Name: "gmail", Access: api.ConnectionAccessRead}},
 		Status:   status, Account: &account,
 	}
@@ -213,8 +213,8 @@ func TestConnectionAddPaste(t *testing.T) {
 	var confirm api.ConfirmConnectionAuthorizationRequest
 	fake.body(t, "POST /connections/work/authorization/confirm", &confirm)
 	assert.Equal(t, "s1", confirm.Session)
-	assert.Contains(t, fake.sent(), "POST /connections?workspace=ops")
-	assert.NotContains(t, fake.sent(), "DELETE /connections/work/authorization?session=s1&workspace=ops")
+	assert.Contains(t, fake.sent(), "POST /connections?project=ops")
+	assert.NotContains(t, fake.sent(), "DELETE /connections/work/authorization?project=ops&session=s1")
 
 	printed := out.String()
 	assert.Contains(t, printed, "Register this redirect URI in the client: http://127.0.0.1:1/oauth/callback")
@@ -224,37 +224,13 @@ func TestConnectionAddPaste(t *testing.T) {
 	assert.Contains(t, printed, "Signed in as ops@example.com. Is this the right account? [Y/n]")
 	assert.Contains(t, printed, "Warning: work-google in ops already holds ops@example.com on this client.")
 	assert.Contains(t, printed, "gmail  read  ok  (2 MCP tools)")
-	assert.Contains(t, printed, "Connection work is ready. Try: dagu connection tools work --workspace ops")
+	assert.Contains(t, printed, "Connection work is ready. Try: dagu connection tools work --project ops")
 	assert.NotContains(t, printed, fakeCode)
 	assert.NotContains(t, printed, fakeState)
 }
 
-// In a project, the API reports a connection under the workspace global,
-// so the duplicate warning names the project instead.
-func TestConnectionAddPasteInProject(t *testing.T) {
-	t.Parallel()
-	pasted := "http://127.0.0.1:1/oauth/callback?code=" + url.QueryEscape(fakeCode) + "&state=" + fakeState
-	replies := pasteReplies()
-	for _, key := range []string{"POST /connections", "POST /connections/work/authorization/confirm"} {
-		conn := replies[key].(api.Connection)
-		conn.Workspace = "global"
-		replies[key] = conn
-	}
-	fake, client := newFakeConnectionAPI(t, replies)
-	c, out := testConnectionCLI(client, strings.NewReader("\n"+pasted+"\ny\n"), nil)
-	c.owner = connectionOwner{project: "ops"}
-
-	err := c.addGoogle(context.Background(), googleAddRequest{
-		name: "work", services: testServices, agent: true, appRef: "google-agent", noBrowser: true,
-	})
-
-	require.NoError(t, err, out.String())
-	assert.Contains(t, fake.sent(), "POST /connections?project=ops")
-	assert.Contains(t, out.String(), "Warning: work-google in ops already holds ops@example.com on this client.")
-}
-
 // Declining the account cancels the session, and the new connection stays
-// pending, with commands for the same workspace.
+// pending, with commands for the same project.
 func TestConnectionAddDeclined(t *testing.T) {
 	t.Parallel()
 	fake, client := newFakeConnectionAPI(t, pasteReplies())
@@ -263,9 +239,9 @@ func TestConnectionAddDeclined(t *testing.T) {
 	err := c.addGoogle(context.Background(), googleAddRequest{name: "work", services: testServices, appRef: "app-1", noBrowser: true})
 
 	require.ErrorContains(t, err, "ops@example.com was not confirmed")
-	assert.ErrorContains(t, err, "Connection work stays pending. Sign in again with 'dagu connection reconnect work --workspace ops'")
-	assert.Contains(t, fake.sent(), "DELETE /connections/work/authorization?session=s1&workspace=ops")
-	assert.NotContains(t, fake.sent(), "POST /connections/work/authorization/confirm?workspace=ops")
+	assert.ErrorContains(t, err, "Connection work stays pending. Sign in again with 'dagu connection reconnect work --project ops'")
+	assert.Contains(t, fake.sent(), "DELETE /connections/work/authorization?project=ops&session=s1")
+	assert.NotContains(t, fake.sent(), "POST /connections/work/authorization/confirm?project=ops")
 }
 
 // An interrupt while the account question waits cancels the session, so
@@ -297,8 +273,8 @@ func TestConnectionInterruptCancels(t *testing.T) {
 	require.True(t, <-asked, out.String())
 	require.ErrorIs(t, err, context.Canceled)
 	assert.ErrorContains(t, err, "Connection work stays pending")
-	assert.Contains(t, fake.sent(), "DELETE /connections/work/authorization?session=s1&workspace=ops")
-	assert.NotContains(t, fake.sent(), "POST /connections/work/authorization/confirm?workspace=ops")
+	assert.Contains(t, fake.sent(), "DELETE /connections/work/authorization?project=ops&session=s1")
+	assert.NotContains(t, fake.sent(), "POST /connections/work/authorization/confirm?project=ops")
 }
 
 // A reconnect on this host listens on 127.0.0.1 for the browser's redirect
@@ -354,12 +330,12 @@ func TestConnectionReconnectLoopback(t *testing.T) {
 	var complete api.CompleteConnectionAuthorizationRequest
 	fake.body(t, "POST /connections/work/authorization/complete", &complete)
 	assert.Contains(t, *complete.RedirectUrl, "code="+url.QueryEscape(fakeCode))
-	assert.Contains(t, fake.sent(), "POST /connections/work/test?workspace=ops")
+	assert.Contains(t, fake.sent(), "POST /connections/work/test?project=ops")
 	assert.Contains(t, <-pages, "Signed in")
 
 	printed := out.String()
 	assert.Contains(t, printed, "Opening the sign-in page in your browser")
-	assert.Contains(t, printed, "dagu connection reconnect work --workspace ops --no-browser")
+	assert.Contains(t, printed, "dagu connection reconnect work --project ops --no-browser")
 	assert.Contains(t, printed, "Signed in as ops@example.com, the expected account.")
 	assert.NotContains(t, printed, "Is this the right account?")
 	assert.NotContains(t, printed, "Warning")
@@ -430,7 +406,7 @@ func TestConnectionUnsettledOutcome(t *testing.T) {
 		{name: "Ended", cancel: http.StatusConflict, want: "The sign-in may have completed", notWant: "stays pending"},
 		{
 			name: "Unreachable", cancel: http.StatusBadGateway,
-			want:    "To drop them, run 'dagu connection reconnect work --workspace ops', which replaces the session, or 'dagu connection remove work --workspace ops'",
+			want:    "To drop them, run 'dagu connection reconnect work --project ops', which replaces the session, or 'dagu connection remove work --project ops'",
 			notWant: "stays pending",
 		},
 	}
@@ -451,7 +427,7 @@ func TestConnectionUnsettledOutcome(t *testing.T) {
 				assert.NotContains(t, err.Error(), tt.notWant)
 			}
 			assert.Equal(t, 1, strings.Count(out.String(), "Could not reach the server"), out.String())
-			assert.Contains(t, fake.sent(), "DELETE /connections/work/authorization?session=s1&workspace=ops")
+			assert.Contains(t, fake.sent(), "DELETE /connections/work/authorization?project=ops&session=s1")
 		})
 	}
 }
@@ -572,11 +548,11 @@ func TestConnectionRemoveNeedsYes(t *testing.T) {
 	c, out := testConnectionCLI(client, strings.NewReader(""), nil)
 
 	require.ErrorContains(t, c.remove(context.Background(), "work", false), "pass --yes")
-	assert.NotContains(t, fake.sent(), "DELETE /connections/work?workspace=ops")
+	assert.NotContains(t, fake.sent(), "DELETE /connections/work?project=ops")
 	assert.Contains(t, out.String(), "Connections on other servers that use any OAuth client in the same Google Cloud project may lose access.")
 
 	require.NoError(t, c.remove(context.Background(), "work", true))
-	assert.Contains(t, fake.sent(), "DELETE /connections/work?workspace=ops")
+	assert.Contains(t, fake.sent(), "DELETE /connections/work?project=ops")
 }
 
 // remove says that a model connection's key is deleted here and stays
@@ -591,7 +567,7 @@ func TestConnectionRemoveModel(t *testing.T) {
 
 	require.NoError(t, c.remove(context.Background(), "anthropic-main", true))
 
-	assert.Contains(t, fake.sent(), "DELETE /connections/anthropic-main?workspace=ops")
+	assert.Contains(t, fake.sent(), "DELETE /connections/anthropic-main?project=ops")
 	assert.Contains(t, out.String(), "Removing anthropic-main deletes its key from this server. The key stays valid at the provider.\n")
 	assert.NotContains(t, out.String(), "refresh token")
 }
@@ -691,26 +667,22 @@ func TestLocalServerClientEveryAddress(t *testing.T) {
 	}
 }
 
-// While projects are on, a command in the local context acts on the
-// connections of the project it addresses, names that project, and
-// refuses --workspace.
+// A command in the local context acts on the connections of the project
+// it addresses and names that project.
 func TestConnectionCLIInProject(t *testing.T) {
 	t.Parallel()
 	conn := testModelConnection()
-	conn.Workspace = "global"
 	fake, client := newFakeConnectionAPI(t, map[string]any{
 		"GET /api/v1/connections":                api.ConnectionListResponse{Connections: []api.Connection{}},
 		"GET /api/v1/connections/anthropic-main": conn,
 	})
 	served, err := url.Parse(client.baseURL)
 	require.NoError(t, err)
-	cfg := &config.Config{ProjectsEnabled: true}
+	cfg := &config.Config{}
 	cfg.Server.Host = served.Hostname()
 	cfg.Server.Port, err = strconv.Atoi(served.Port())
 	require.NoError(t, err)
-	command := &cobra.Command{}
-	command.Flags().String(connectionWorkspaceFlag.name, "", "")
-	ctx := &Context{Context: context.Background(), Command: command, Config: cfg, project: project.Project{Name: "ops"}}
+	ctx := &Context{Context: context.Background(), Command: &cobra.Command{}, Config: cfg, project: project.Project{Name: "ops"}}
 
 	c, err := newConnectionCLI(ctx)
 	require.NoError(t, err)
@@ -724,9 +696,4 @@ func TestConnectionCLIInProject(t *testing.T) {
 	c.term = &connectionTerm{out: out}
 	require.NoError(t, c.show(ctx, "anthropic-main"))
 	assert.Regexp(t, `Project:\s+ops\n`, out.String())
-	assert.NotContains(t, out.String(), "Workspace:")
-
-	require.NoError(t, command.Flags().Set(connectionWorkspaceFlag.name, "ops"))
-	_, err = newConnectionCLI(ctx)
-	assert.ErrorIs(t, err, errConnectionWorkspaceInProjects)
 }

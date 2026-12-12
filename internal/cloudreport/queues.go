@@ -39,11 +39,11 @@ const (
 // tells. A report whose read of the queues or of the runs in progress
 // fails leaves the queues out, rather than send counts that are short.
 //
-// While projects are on, Store holds the queues config.yaml defines, which
-// every project shares, and Shared names them. Each project's own queues
-// and its runs on the server's processes come from the project
-// (Project.Queues and Project.Procs), and its queued runs are read through
-// Project.Runs; Procs and Runs are not used.
+// When the reporter lists projects, Store holds the queues config.yaml
+// defines, which every project shares, and Shared names them. Each
+// project's own queues and its runs on the server's processes come from the
+// project (Project.Queues and Project.Procs), and its queued runs are read
+// through Project.Runs; Procs and Runs are not used.
 type Queues struct {
 	// Store sums up the queues that hold queued runs, and reads a queue's
 	// next run in line.
@@ -57,11 +57,11 @@ type Queues struct {
 	// Capacity is how many runs of the queue may run at once; a queue runs
 	// at least one, as the scheduler does.
 	Capacity func(queue string) int
-	// Shared names the queues config.yaml defines while projects are on.
+	// Shared names the queues config.yaml defines.
 	Shared []string
 
-	// projects lists the projects while they are on, and is nil while they
-	// are off. Reports set it from the reporter.
+	// projects lists the projects, or is nil for reports of protocol 2.
+	// Reports set it from the reporter.
 	projects func() ([]Project, bool)
 }
 
@@ -93,7 +93,7 @@ type RunFinder interface {
 // when the server knows, why it cannot start.
 type queueHealth struct {
 	// Project is the project whose own queue it is, and zero for a queue
-	// config.yaml defines or while projects are off.
+	// config.yaml defines or in a report of protocol 2.
 	Project       reportedProject `json:"project,omitzero"`
 	Name          string          `json:"name"`
 	Queued        int             `json:"queued"`
@@ -194,14 +194,13 @@ func (q Queues) read(ctx context.Context, now time.Time, checks reasonChecks) (q
 	return queueRead{queues: queues[:min(total, maxQueues)], total: total, at: now, checks: checks}, true
 }
 
-// queueLines is what one read lists: the server's queues while projects are
-// off, and while they are on, the queues every project shares and each
-// project's own.
+// queueLines is what one read lists: the queues every project shares and
+// each project's own, or the server's queues when projects is nil.
 type queueLines struct {
 	Queues
 	// projects are the projects by ID, and scopes their IDs by the project
 	// ID their runs' leases and queued items carry. Both are nil while
-	// projects are off.
+	// Queues.projects is.
 	projects map[string]Project
 	scopes   map[string]string
 	shared   map[string]struct{}
@@ -296,8 +295,8 @@ func (l queueLines) procs() []procSource {
 }
 
 // owner returns the ID of the project whose own queue name is, for a run of
-// the project that scope names: empty while projects are off or for a
-// queue every project shares, and false for a project not listed.
+// the project that scope names: empty without projects or for a queue
+// every project shares, and false for a project not listed.
 func (l queueLines) owner(scope, name string) (string, bool) {
 	if l.projects == nil || l.shares(name) {
 		return "", true

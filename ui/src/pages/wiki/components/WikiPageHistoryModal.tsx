@@ -13,10 +13,9 @@ import {
 import { AppBarContext } from '@/contexts/AppBarContext';
 import { useClient, useQuery } from '@/hooks/api';
 import { KILN_DARK, KILN_LIGHT } from '@/lib/monaco-theme';
-import { workspaceWikiQueryForWorkspace } from '@/lib/workspace';
 import { DiffEditor } from '@monaco-editor/react';
 import { History, RotateCcw } from 'lucide-react';
-import { useContext, useMemo, useRef, useState } from 'react';
+import { useContext, useRef, useState } from 'react';
 import { I18nText } from '@/i18n/I18nText';
 
 type WikiPageRevision = components['schemas']['WikiPageRevisionResponse'];
@@ -25,7 +24,6 @@ type Props = {
   isOpen: boolean;
   onClose: () => void;
   wikiPagePath: string;
-  workspace: string | null;
   currentContent: string;
   onRestore: (content: string) => void;
 };
@@ -39,17 +37,12 @@ export function WikiPageHistoryModal({
   isOpen,
   onClose,
   wikiPagePath,
-  workspace,
   currentContent,
   onRestore,
 }: Props) {
   const client = useClient();
   const appBarContext = useContext(AppBarContext);
   const remoteNode = appBarContext.selectedRemoteNode || 'local';
-  const workspaceQuery = useMemo(
-    () => workspaceWikiQueryForWorkspace(workspace),
-    [workspace]
-  );
 
   const [selectedRev, setSelectedRev] = useState<string | null>(null);
   const selectedRevRef = useRef<string | null>(null);
@@ -61,7 +54,7 @@ export function WikiPageHistoryModal({
     isOpen
       ? {
           params: {
-            query: { remoteNode, path: wikiPagePath, ...workspaceQuery },
+            query: { remoteNode, path: wikiPagePath },
           },
         }
       : null
@@ -76,7 +69,7 @@ export function WikiPageHistoryModal({
     try {
       const { data: revData, error } = await client.GET('/wiki/page/revision', {
         params: {
-          query: { remoteNode, path: wikiPagePath, rev, ...workspaceQuery },
+          query: { remoteNode, path: wikiPagePath, rev },
         },
       });
       if (selectedRevRef.current !== rev) return;

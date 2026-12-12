@@ -42,13 +42,6 @@ export type UserRole =
   | 'developer'
   | 'operator'
   | 'viewer';
-type WorkspaceAccessPayload = {
-  all: boolean;
-  grants: Array<{
-    workspace: string;
-    role: UserRole;
-  }>;
-};
 export type RunStatusLabel =
   | 'not_started'
   | 'running'
@@ -295,15 +288,11 @@ export async function createUser(
     username: string;
     password: string;
     role: UserRole;
-    workspaceAccess?: WorkspaceAccessPayload;
   }
 ): Promise<void> {
   const response = await request.post('/api/v1/users?remoteNode=local', {
     headers: authHeaders(token),
-    data: {
-      ...user,
-      workspaceAccess: user.workspaceAccess ?? { all: true, grants: [] },
-    },
+    data: user,
   });
 
   const failureBody = response.ok() ? '' : await response.text();
@@ -345,7 +334,7 @@ export async function waitForSchedulerDAGRegistered(
   const stack = await loadStack();
   const schedulerStatePath = path.join(
     stack.stateDir,
-    'local/runtime/data/scheduler/state.json'
+    'local/runtime/data/projects/default/state/scheduler/state.json'
   );
 
   await expect
@@ -690,7 +679,7 @@ export async function getLatestLocalRunStatusRecord(
   const stack = await loadStack();
   const dagRunsDir = path.join(
     stack.stateDir,
-    'local/runtime/data/dag-runs',
+    'local/runtime/data/projects/default/runs',
     dagName
   );
 

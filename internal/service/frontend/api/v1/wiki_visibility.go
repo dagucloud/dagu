@@ -26,27 +26,6 @@ func validateWikiPagePath(path string) error {
 	return nil
 }
 
-func scopedWikiPagePath(workspaceName, path string) (string, error) {
-	if err := validateWikiPagePath(path); err != nil {
-		return "", err
-	}
-	if workspaceName == "" {
-		return path, nil
-	}
-	scoped := workspaceName + "/" + path
-	if err := validateWikiPagePath(scoped); err != nil {
-		return "", err
-	}
-	return scoped, nil
-}
-
-func scopedWikiPageListPrefix(workspaceName, prefix string) (string, error) {
-	if prefix == "" {
-		return workspaceName, nil
-	}
-	return scopedWikiPagePath(workspaceName, prefix)
-}
-
 func visibleWikiPageListPath(prefix, path string) string {
 	if prefix == "" {
 		return path
@@ -59,13 +38,6 @@ func restoreWikiTreePrefix(node *wiki.PageTreeNode, prefix string) {
 	for _, child := range node.Children {
 		restoreWikiTreePrefix(child, prefix)
 	}
-}
-
-func visibleWikiPagePath(workspaceName, path string) string {
-	if workspaceName == "" {
-		return path
-	}
-	return strings.TrimPrefix(path, workspaceName+"/")
 }
 
 type wikiWorkspaceVisibility struct {
@@ -143,101 +115,33 @@ func (a *API) noWorkspaceWikiVisibility(ctx context.Context) (wikiWorkspaceVisib
 	}, nil
 }
 
-func (a *API) wikiWorkspaceVisibilityForSelection(ctx context.Context, selection workspaceSelection) (wikiWorkspaceVisibility, error) {
-	switch selection.mode {
-	case workspaceSelectionAll:
-		return a.wikiWorkspaceVisibility(ctx)
-	case workspaceSelectionDefault:
-		return a.noWorkspaceWikiVisibility(ctx)
-	case workspaceSelectionNamed:
-		if err := a.requireWorkspaceVisible(ctx, selection.workspace); err != nil {
-			return wikiWorkspaceVisibility{}, err
-		}
+// wikiPointReadVisibility returns the pages a read of one page may return.
+// In a project, the caller's role in the project covers its whole wiki, so a
+// page of a v2 workspace reads by its path, as it lists.
+func (a *API) wikiPointReadVisibility(ctx context.Context) (wikiWorkspaceVisibility, error) {
+	if _, ok := projectScopeFrom(ctx); ok {
 		return wikiWorkspaceVisibility{all: true}, nil
-	default:
-		return wikiWorkspaceVisibility{}, badWorkspaceError("invalid workspace")
 	}
+	return a.noWorkspaceWikiVisibility(ctx)
 }
 
-func (a *API) wikiReadScopeForParams(
-	ctx context.Context,
-	workspaceParam *api.Workspace,
-) (string, wikiWorkspaceVisibility, error) {
-	selection, err := parseWorkspaceSelection(workspaceParam)
-	if err != nil {
-		return "", wikiWorkspaceVisibility{}, err
-	}
-	visibility, err := a.wikiWorkspaceVisibilityForSelection(ctx, selection)
-	if err != nil {
-		return "", wikiWorkspaceVisibility{}, err
-	}
-	if selection.mode == workspaceSelectionNamed {
-		return selection.workspace, visibility, nil
-	}
-	return "", visibility, nil
-}
-
-func wikiTargetWorkspaceForParam(workspaceParam *api.Workspace) (string, error) {
-	if workspaceParam == nil {
-		return "", nil
-	}
-	raw := string(*workspaceParam)
-	if raw == "" {
-		return "", badWorkspaceError("workspace must not be empty")
-	}
-	switch raw {
-	case "all":
-		return "", badWorkspaceError("workspace=all cannot target a single Wiki page")
-	case "default":
-		return "", nil
-	default:
-		return validateWorkspaceParam(raw)
-	}
-}
-
-func (a *API) wikiPointReadScopeForParams(
-	ctx context.Context,
-	workspaceParam *api.Workspace,
-) (string, wikiWorkspaceVisibility, error) {
-	workspaceName, err := wikiTargetWorkspaceForParam(workspaceParam)
-	if err != nil {
-		return "", wikiWorkspaceVisibility{}, err
-	}
-	if workspaceName == "" {
-		// In a project, the caller's role in the project covers its whole
-		// wiki, so a page of a v2 workspace reads by its path, as it lists.
-		if _, ok := projectScopeFrom(ctx); ok {
-			return "", wikiWorkspaceVisibility{all: true}, nil
-		}
-		visibility, err := a.noWorkspaceWikiVisibility(ctx)
-		if err != nil {
-			return "", wikiWorkspaceVisibility{}, err
-		}
-		return "", visibility, nil
-	}
-	if err := a.requireWorkspaceVisible(ctx, workspaceName); err != nil {
-		return "", wikiWorkspaceVisibility{}, err
-	}
-	return workspaceName, wikiWorkspaceVisibility{all: true}, nil
-}
-
-func wikiMutationScopeForParams(workspaceParam *api.Workspace) (string, error) {
-	return wikiTargetWorkspaceForParam(workspaceParam)
-}
-
-func (a *API) scopedWikiPageMutationPath(ctx context.Context, workspaceName, path string) (string, error) {
-	// In a project, the caller's role in the project covers its whole wiki,
-	// so a page of a v2 workspace is written by its path.
-	if _, inProject := projectScopeFrom(ctx); workspaceName == "" && !inProject {
+// wikiPageMutationPath validates the path of a page to write. In a project,
+// the caller's role in the project covers its whole wiki, so a page of a v2
+// workspace is written by its path.
+func (a *API) wikiPageMutationPath(ctx context.Context, path string) (string, error) {
+	if _, inProject := projectScopeFrom(ctx); !inProject {
 		known, err := a.knownWikiWorkspaceNames(ctx, a.workspaceStore != nil)
 		if err != nil {
 			return "", err
 		}
 		if wikiWorkspaceNameForPath(path, wikiWorkspaceVisibility{known: known}, true) != "" {
-			return "", badWorkspaceError("path targets a workspace; set workspace")
+			return "", badWorkspaceError("path targets a workspace")
 		}
 	}
-	return scopedWikiPagePath(workspaceName, path)
+	if err := validateWikiPagePath(path); err != nil {
+		return "", err
+	}
+	return path, nil
 }
 
 func (v wikiWorkspaceVisibility) knownWorkspace(name string) bool {
@@ -270,13 +174,6 @@ func wikiWorkspaceNameForPath(path string, visibility wikiWorkspaceVisibility, i
 		return workspaceName
 	}
 	return ""
-}
-
-func wikiWorkspaceValue(workspaceName, path string, visibility wikiWorkspaceVisibility, includeWorkspaceRoot bool) *string {
-	if workspaceName != "" {
-		return ptrOf(workspaceName)
-	}
-	return optionalString(wikiWorkspaceNameForPath(path, visibility, includeWorkspaceRoot))
 }
 
 func (v wikiWorkspaceVisibility) visible(path string) bool {

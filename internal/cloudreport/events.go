@@ -55,8 +55,8 @@ const (
 	// seen every event, so that a restart does not take idleness for a gap.
 	caughtUpSaveInterval = time.Hour
 	eventStateVersion    = 2
-	// projectsStateVersion is the version of the state while projects are
-	// on, which holds where each project's events stand.
+	// projectsStateVersion is the version of the state that holds where
+	// each project's events stand.
 	projectsStateVersion = 3
 )
 
@@ -79,8 +79,8 @@ const (
 // read from the event store, and the runs in progress.
 type Events struct {
 	// Reader is the event store. A nil Reader leaves runs out of reports.
-	// While projects are on, reports read each project's own events and
-	// runs in place of Reader, Statuses, and Runs.
+	// When Start is given projects, reports read each project's own events
+	// and runs in place of Reader, Statuses, and Runs.
 	Reader eventstore.DAGRunReader
 	// RetentionDays is how many days the event store keeps events; 0 keeps
 	// them forever.
@@ -147,7 +147,7 @@ var reportedEventTypes = map[eventstore.EventType]eventTraits{
 // finishedRun is a top-level DAG-run attempt that ended, as a report carries
 // it.
 type finishedRun struct {
-	// Project is zero while projects are off.
+	// Project is zero in a report of protocol 2.
 	Project     reportedProject `json:"project,omitzero"`
 	Workflow    string          `json:"workflow"`
 	DAGRunID    string          `json:"dag_run_id"`
@@ -408,7 +408,7 @@ type eventState struct {
 	Version int `json:"version"`
 	// ServerID is the server that the position is reported for.
 	ServerID string `json:"server_id"`
-	// stream is where the server's events stand while projects are off.
+	// stream is where the server's events stand in a state of version 2.
 	stream
 	// GapSince marks lost events that no accepted report has mentioned yet.
 	GapSince time.Time `json:"gap_since,omitzero"`
@@ -417,13 +417,13 @@ type eventState struct {
 	Active activeSet `json:"active,omitzero"`
 	// Services holds what the last accepted report sent of each service DAG.
 	Services map[string]serviceMark `json:"services,omitempty"`
-	// Projects holds where each project's events stand, by project ID,
-	// while projects are on.
+	// Projects holds where each project's events stand, by project ID, in
+	// a state of version 3.
 	Projects map[string]stream `json:"projects,omitempty"`
 }
 
 // streams returns where each event store stands: each project's by its ID
-// while projects are on, else the server's by "".
+// in a state of version 3, else the server's by "".
 func (s eventState) streams() map[string]stream {
 	if s.Version == projectsStateVersion {
 		return s.Projects
@@ -496,10 +496,9 @@ func (b *eventBatch) add(event *eventstore.Event, reported reportedEvent, size i
 // Console has acknowledged, and follows the runs in progress. The report loop
 // owns it.
 type eventFeed struct {
-	// server is the server's event store, read while projects are off.
+	// server is the server's event store, read when projects is nil.
 	server eventSource
-	// projects lists the projects while projects are on; nil while they
-	// are off.
+	// projects lists the projects whose event stores are read, or is nil.
 	projects      func() ([]Project, bool)
 	retentionDays int
 	store         StateStore
@@ -555,8 +554,8 @@ type eventFeed struct {
 	serviceUrgent map[string]time.Time
 }
 
-// newEventFeed returns nil when events has no Reader. While projects are
-// on, projects lists them; it is nil while they are off.
+// newEventFeed returns nil when events has no Reader. A nil projects makes
+// the feed read the server's events from Reader.
 func newEventFeed(events Events, projects func() ([]Project, bool)) *eventFeed {
 	if events.Reader == nil {
 		return nil
@@ -662,8 +661,8 @@ func (f *eventFeed) hold(ctx context.Context) bool {
 
 // load reads the persisted state of serverID and makes it follow the
 // sources. It moves to the newest events when there is no state, when the
-// state is marked stale, and when it was saved while projects were turned
-// the other way.
+// state is marked stale, and when its version is not the one the feed
+// saves.
 func (f *eventFeed) load(ctx context.Context, serverID string) bool {
 	if !f.loaded && f.isStale(ctx) {
 		if !f.restart(ctx, eventState{ServerID: serverID}) {
@@ -690,9 +689,9 @@ func (f *eventFeed) load(ctx context.Context, serverID string) bool {
 	case !f.loaded || f.state.ServerID != serverID:
 		return f.restart(ctx, eventState{ServerID: serverID})
 	case f.state.Version != f.stateVersion():
-		// Saved while projects were turned the other way, its positions are
-		// not those of the stores read now, so the runs that finished after
-		// its last report are lost.
+		// Saved at the other version, its positions are not those of the
+		// stores the feed reads, so the runs that finished after its last
+		// report are lost.
 		var since time.Time
 		for _, s := range f.state.streams() {
 			if gap := f.gapSince(s); since.IsZero() || gap.Before(since) {
@@ -758,8 +757,7 @@ func (f *eventFeed) readState(ctx context.Context) (*eventState, error) {
 	if err := json.Unmarshal(data, &state); err != nil {
 		return nil, err
 	}
-	// load moves past a state saved while projects were turned the other
-	// way.
+	// load moves past a state saved at the other version.
 	if state.Version != eventStateVersion && state.Version != projectsStateVersion {
 		return nil, fmt.Errorf("unsupported version %d", state.Version)
 	}
@@ -813,8 +811,7 @@ func (f *eventFeed) restart(ctx context.Context, next eventState) bool {
 }
 
 // head returns the position after the newest event in the store keyed id.
-// While projects are on, a project whose events cannot be read is left
-// unread until the next poll.
+// A project whose events cannot be read is left unread until the next poll.
 func (f *eventFeed) head(ctx context.Context, id string) (eventstore.DAGRunCursor, bool) {
 	source := f.sources[id]
 	cursor, err := source.reader.DAGRunHeadCursor(ctx)

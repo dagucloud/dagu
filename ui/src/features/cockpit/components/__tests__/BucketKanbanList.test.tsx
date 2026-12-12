@@ -54,7 +54,7 @@ describe('BucketKanbanList', () => {
       <MemoryRouter>
         <BucketKanbanList
           intervalDays={3}
-          filters={{ workspace: 'prod' }}
+          filters={{ labels: ['team=prod'] }}
           resetKey="v1"
         />
       </MemoryRouter>
@@ -62,7 +62,7 @@ describe('BucketKanbanList', () => {
 
     expect(screen.getAllByTestId('bucket')).toHaveLength(1);
     const first = sectionProps[0]!;
-    expect(first.filters).toEqual({ workspace: 'prod' });
+    expect(first.filters).toEqual({ labels: ['team=prod'] });
     expect(first.isLive).toBe(true);
     // A 3-day bucket: fromStr is 2 days before toStr.
     expect(dayjs(first.toStr).diff(dayjs(first.fromStr), 'day')).toBe(2);

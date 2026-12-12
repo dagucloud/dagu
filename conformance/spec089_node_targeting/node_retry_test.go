@@ -22,6 +22,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/persis"
 	"github.com/dagucloud/dagu/v2/internal/persis/file"
 	"github.com/dagucloud/dagu/v2/internal/persis/store"
+	"github.com/dagucloud/dagu/v2/internal/project"
 	"github.com/stretchr/testify/require"
 )
 
@@ -80,12 +81,16 @@ func (r *retriedRun) retry(t *testing.T, dag string, args ...string) *harness.Re
 	return r.dagu.RunWithEnv(r.env, append([]string{"retry", "--run-id=" + r.runID}, append(args, dag)...)...)
 }
 
-// replaceNodes replaces the nodes of the run's inventory.
+// replaceNodes replaces the nodes of the run's inventory, which the default
+// project keeps once the first command has migrated the data directory.
 func (r *retriedRun) replaceNodes(t *testing.T, nodes []inventory.Node) {
 	t.Helper()
 
 	ctx := context.Background()
-	backend := file.NewBackend(config.PathsConfig{DataDir: r.dataDir})
+	cfg := &config.Config{Paths: config.PathsConfig{DataDir: r.dataDir}}
+	paths, err := cfg.ProjectPaths(project.DefaultName)
+	require.NoError(t, err)
+	backend := file.NewProjectBackend(paths)
 	inventories, err := store.NewInventoryStore(
 		backend.Collection(persis.CollectionInventories),
 		backend.Lock(persis.CollectionInventories),
@@ -105,9 +110,9 @@ func (r *retriedRun) replaceNodes(t *testing.T, nodes []inventory.Node) {
 // process left can be taken over (Spec 089 §Retrying a step with nodes).
 const runLockStaleAge = 30 * time.Second
 
-// runLockPath returns the run lock of dag in dataDir.
+// runLockPath returns the run lock of dag in the default project of dataDir.
 func runLockPath(dataDir, dag string) string {
-	return filepath.Join(dataDir, "dag-runs", dag, "dag-runs", dirlock.LockDirectoryName)
+	return filepath.Join(dataDir, "projects", project.DefaultName, "runs", dag, "dag-runs", dirlock.LockDirectoryName)
 }
 
 // waitForStaleRunLock waits until the run lock at path is gone or older than

@@ -8,17 +8,16 @@ import { describe, expect, it, vi } from 'vitest';
 import { WikiPageTreeNodeResponseType } from '@/api/v1/schema';
 import WikiPageTreeNode from '../wiki/components/WikiPageTreeNode';
 
-function makeFileNode(workspace?: string | null) {
+function makeFileNode() {
   const select = vi.fn();
   const activate = vi.fn();
   return {
-    id: workspace ? `${workspace}/docs/deploy` : 'docs/deploy',
+    id: 'docs/deploy',
     data: {
-      id: workspace ? `${workspace}/docs/deploy` : 'docs/deploy',
+      id: 'docs/deploy',
       name: 'deploy',
       title: 'deploy',
       type: WikiPageTreeNodeResponseType.file,
-      workspace,
     },
     isEditing: false,
     isSelected: false,
@@ -66,9 +65,9 @@ describe('WikiPageTreeNode', () => {
     expect(node.activate).toHaveBeenCalledTimes(1);
   });
 
-  it('opens rename with the node workspace and visible Wiki page path', async () => {
+  it('opens rename with the full Wiki page path', async () => {
     const user = userEvent.setup();
-    const node = makeFileNode('ops');
+    const node = makeFileNode();
     const onContextAction = vi.fn();
 
     render(
@@ -90,7 +89,6 @@ describe('WikiPageTreeNode', () => {
       type: 'rename',
       wikiPagePath: 'docs/deploy',
       title: 'deploy',
-      workspace: 'ops',
     });
     expect(node.edit).not.toHaveBeenCalled();
   });

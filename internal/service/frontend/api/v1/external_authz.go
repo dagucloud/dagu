@@ -258,7 +258,7 @@ func externalWorkflow(ctx context.Context, name, runID string) extauthz.Resource
 }
 
 // externalProjectName returns the name of the project a request addresses:
-// the default project when it names none or projects are off.
+// the default project when it names none.
 func externalProjectName(ctx context.Context) string {
 	if scope, ok := projectScopeFrom(ctx); ok {
 		return scope.Project.Name
@@ -424,8 +424,8 @@ func (a *API) RecheckExternalStream(ctx context.Context) error {
 
 // externalStreamProject returns the name of the project called name, as the
 // API resolves the project of a request: the default project when name is
-// empty or projects are off. A name that resolves to no project is returned
-// as given, since the stream serves nothing for it.
+// empty. A name that resolves to no project is returned as given, since the
+// stream serves nothing for it.
 func (a *API) externalStreamProject(ctx context.Context, name string) string {
 	if name == "" || !a.ProjectsEnabled() {
 		return project.DefaultName

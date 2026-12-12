@@ -14,8 +14,8 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/workspace"
 )
 
-// Keys of the role mappings of OIDC and proxy authentication. While projects
-// are on, each workspace key is read as its project key until v3.1.
+// Keys of the role mappings of OIDC and proxy authentication. Each workspace
+// key is read as its project key until v3.1.
 const (
 	oidcRoleMappingKey        = "auth.oidc.role_mapping."
 	proxyRoleMappingKey       = "auth.proxy.role_mapping."
@@ -32,19 +32,11 @@ const (
 )
 
 // readProjectAccess sets the project mappings and default project access of
-// OIDC and proxy authentication. While projects are off, both stay empty.
-// While they are on, a workspace key that is set is read as its project
-// key, with a warning, and setting both keys is an error.
+// OIDC and proxy authentication. A workspace key that is set is read as its
+// project key, with a warning, and setting both keys is an error.
 func (l *ConfigLoader) readProjectAccess(cfg *Config) error {
 	oidc := &cfg.Server.Auth.OIDC.RoleMapping
 	proxy := &cfg.Server.Auth.Proxy.RoleMapping
-	if !cfg.ProjectsEnabled {
-		oidc.ProjectMappings, oidc.DefaultProjectAccess, oidc.DefaultAccessFromWorkspaceKey = nil, "", false
-		proxy.ProjectMappings, proxy.DefaultProjectAccess, proxy.DefaultAccessFromWorkspaceKey = nil, "", false
-		proxy.DefaultAccessBuiltIn = false
-		return nil
-	}
-
 	warnings, err := l.readOIDCProjectAccess(oidc)
 	if err != nil {
 		return err
@@ -92,7 +84,7 @@ func (l *ConfigLoader) readProjectAccess(cfg *Config) error {
 }
 
 // readOIDCProjectAccess sets the project mappings and default project access
-// of OIDC authentication while projects are on, and returns a warning for
+// of OIDC authentication, and returns a warning for
 // each workspace key read in place of its project key.
 func (l *ConfigLoader) readOIDCProjectAccess(mapping *OIDCRoleMapping) ([]string, error) {
 	aliases, err := workspaceAliases(oidcRoleMappingKey, l.v.IsSet)
@@ -239,16 +231,6 @@ func cloneProjectMappings(mappings map[string][]ProjectMappingGrant) map[string]
 		cloned[group] = slices.Clone(grants)
 	}
 	return cloned
-}
-
-// validateOIDCMappings checks the workspace mappings while projects are off,
-// and the project mappings, which hold any workspace mappings read in their
-// place, while projects are on.
-func validateOIDCMappings(mapping OIDCRoleMapping, projects bool) error {
-	if !projects {
-		return validateOIDCWorkspaceMappings(mapping)
-	}
-	return validateOIDCProjectMappings(mapping)
 }
 
 func validateOIDCProjectMappings(mapping OIDCRoleMapping) error {

@@ -14,13 +14,12 @@ import {
   useCanExecute,
   useCanExecuteForWorkspace,
   useCanManageAPIKeys,
+  useCanManageViews,
   useCanManageWebhooks,
   useCanTestNodes,
   useCanWrite,
   useCanWriteForWorkspace,
   useCanWriteGitSync,
-  useCanWriteWorkspaceSettings,
-  useWorkspaceWriteCheck,
 } from '../AuthContext';
 import { type Config, ConfigContext } from '../ConfigContext';
 import { ProjectContext, type ProjectContextValue } from '../ProjectContext';
@@ -93,7 +92,7 @@ describe('write permission hooks', () => {
 
   // The server refuses DAG and Wiki changes when the write_dags permission
   // is off, whatever the user's role, so write controls must follow it in
-  // builtin auth too. Workspace settings take the role alone.
+  // builtin auth too.
   it.each([
     { writeDags: true, expected: true },
     { writeDags: false, expected: false },
@@ -129,9 +128,7 @@ describe('write permission hooks', () => {
           user: useAuth().user,
           canWrite: useCanWrite(),
           canWriteForWorkspace: useCanWriteForWorkspace(''),
-          canWriteChecked: useWorkspaceWriteCheck()(''),
           canWriteGitSync: useCanWriteGitSync(),
-          canWriteWorkspaceSettings: useCanWriteWorkspaceSettings(''),
         }),
         { wrapper }
       );
@@ -139,9 +136,54 @@ describe('write permission hooks', () => {
       await waitFor(() => expect(result.current.user).not.toBeNull());
       expect(result.current.canWrite).toBe(expected);
       expect(result.current.canWriteForWorkspace).toBe(expected);
-      expect(result.current.canWriteChecked).toBe(expected);
       expect(result.current.canWriteGitSync).toBe(expected);
-      expect(result.current.canWriteWorkspaceSettings).toBe(true);
+    }
+  );
+
+  // Outside a project the server-wide role decides, and /auth/me leaves the
+  // role out for a user whose only roles are project grants.
+  it.each([
+    { role: UserRole.developer, expected: true },
+    { role: undefined, expected: false },
+  ])(
+    'lets a user with server-wide role $role use git sync: $expected',
+    async ({ role, expected }) => {
+      localStorage.setItem(TOKEN_KEY, 'token');
+      vi.stubGlobal(
+        'fetch',
+        vi
+          .fn()
+          .mockResolvedValue(
+            new Response(
+              JSON.stringify({ user: { id: 'user-1', username: 'u', role } }),
+              { status: 200 }
+            )
+          )
+      );
+      const config = {
+        apiURL: '/api/v1',
+        authMode: 'builtin',
+        setupRequired: false,
+        permissions: { writeDags: true, runDags: true },
+      } as unknown as Config;
+      const wrapper = ({ children }: { children: React.ReactNode }) => (
+        <ConfigContext.Provider value={config}>
+          <AuthProvider>{children}</AuthProvider>
+        </ConfigContext.Provider>
+      );
+
+      const { result } = renderHook(
+        () => ({
+          user: useAuth().user,
+          read: useCanAccessGitSync(),
+          write: useCanWriteGitSync(),
+        }),
+        { wrapper }
+      );
+
+      await waitFor(() => expect(result.current.user).not.toBeNull());
+      expect(result.current.read).toBe(expected);
+      expect(result.current.write).toBe(expected);
     }
   );
 });
@@ -174,7 +216,6 @@ describe('project-scoped permission hooks', () => {
       permissions: { writeDags: true, runDags: true },
     } as unknown as Config;
     const projects: ProjectContextValue = {
-      enabled: true,
       projects: [
         {
           name: 'ops',
@@ -214,8 +255,8 @@ describe('project-scoped permission hooks', () => {
     expect(result.current.nodes).toBe(true);
   });
 
-  // After migration, a user once limited to workspaces has only grants:
-  // the selected project's role decides git sync, as the server checks it.
+  // A user without a server-wide role has only grants: the selected
+  // project's role decides git sync, as the server checks it.
   it.each([
     { projectRole: UserRole.developer, write: true },
     { projectRole: UserRole.viewer, write: false },
@@ -223,12 +264,7 @@ describe('project-scoped permission hooks', () => {
     'let a $projectRole grant read git sync, and pull and push: $write',
     async ({ projectRole, write }) => {
       const { result } = renderInProject(
-        {
-          id: 'user-1',
-          username: 'grantee',
-          role: UserRole.viewer,
-          workspaceAccess: { all: false, grants: [] },
-        },
+        { id: 'user-1', username: 'grantee' },
         projectRole,
         () => ({
           read: useCanAccessGitSync(),
@@ -251,14 +287,28 @@ describe('project-scoped permission hooks', () => {
     'let a $projectRole grant manage API keys: $manage',
     async ({ projectRole, manage }) => {
       const { result } = renderInProject(
-        {
-          id: 'user-1',
-          username: 'grantee',
-          role: UserRole.viewer,
-          workspaceAccess: { all: false, grants: [] },
-        },
+        { id: 'user-1', username: 'grantee' },
         projectRole,
         () => ({ manage: useCanManageAPIKeys() })
+      );
+
+      await waitFor(() => expect(result.current.user).not.toBeNull());
+      expect(result.current.manage).toBe(manage);
+    }
+  );
+
+  // The server lets a developer of a project edit the saved views that its
+  // grants reach, such as those of a migrated v2 workspace.
+  it.each([
+    { projectRole: UserRole.developer, manage: true },
+    { projectRole: UserRole.operator, manage: false },
+  ])(
+    'let a $projectRole grant manage saved views: $manage',
+    async ({ projectRole, manage }) => {
+      const { result } = renderInProject(
+        { id: 'user-1', username: 'grantee' },
+        projectRole,
+        () => ({ manage: useCanManageViews() })
       );
 
       await waitFor(() => expect(result.current.user).not.toBeNull());

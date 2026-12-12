@@ -5,6 +5,8 @@ package spec102_projects_test
 
 import (
 	"bytes"
+	"encoding/base64"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"os"
@@ -14,6 +16,7 @@ import (
 	"time"
 
 	"github.com/dagucloud/dagu/v2/conformance/harness"
+	persisfile "github.com/dagucloud/dagu/v2/internal/persis/file"
 	"github.com/stretchr/testify/require"
 )
 
@@ -39,44 +42,27 @@ steps:
 `
 
 // TestRunUsesProjectSettings proves Spec 102 "Settings". The default
-// project and workspace ops hold a secret and a profile default of the same
-// names with different values. With projects on, a run of a DAG whose label
-// names ops reads the project's values, and its output masks the secret.
-// With projects off, the same run reads the workspace's, as on v2.
+// project holds a secret and a profile default. A run of a DAG whose label
+// names workspace ops reads the project's values, and its output masks the
+// secret.
 func TestRunUsesProjectSettings(t *testing.T) {
 	t.Parallel()
 
 	dagu := harness.NewRunner(t)
-	for _, tc := range []struct {
-		projectsOn bool
-		scope      string
-	}{
-		{projectsOn: true, scope: "project"},
-		{projectsOn: false, scope: "workspace"},
-	} {
-		// Each install keeps its settings where its first start leaves
-		// them, so each case seeds its own.
-		home := filepath.Join(t.TempDir(), "dagu")
-		env := []string{"DAGU_HOME=" + home}
-		if tc.projectsOn {
-			env = append(env, "DAGU_EXPERIMENTAL_PROJECTS=true")
-		}
-		seedSettings(t, dagu, env)
-		dagFile := filepath.Join(home, "dags", "settings.yaml")
-		require.NoError(t, os.WriteFile(dagFile, fmt.Appendf(nil, settingsDAG, tc.scope), 0o600))
-		result := dagu.RunWithEnv(env, "start", dagFile)
-		result.ExpectExitCode(0)
-		require.Contains(t, result.Stdout(), "token *******")
-		require.Contains(t, result.Stdout(), "tier "+tc.scope)
-		for _, value := range []string{"project-token", "workspace-token"} {
-			require.NotContains(t, result.Stdout()+result.Stderr(), value)
-		}
-	}
+	home := filepath.Join(t.TempDir(), "dagu")
+	env := []string{"DAGU_HOME=" + home}
+	seedSettings(t, dagu, env)
+	dagFile := filepath.Join(home, "dags", "settings.yaml")
+	require.NoError(t, os.WriteFile(dagFile, fmt.Appendf(nil, settingsDAG, "project"), 0o600))
+	result := dagu.RunWithEnv(env, "start", dagFile)
+	result.ExpectExitCode(0)
+	require.Contains(t, result.Stdout(), "token *******")
+	require.Contains(t, result.Stdout(), "tier project")
+	require.NotContains(t, result.Stdout()+result.Stderr(), "project-token")
 }
 
-// seedSettings gives the default project and workspace ops the secret
-// api/token and the profile default TIER through the API of a server that
-// runs with env.
+// seedSettings gives the default project the secret api/token and the
+// profile default TIER through the API of a server that runs with env.
 func seedSettings(t *testing.T, dagu *harness.Runner, env []string) {
 	t.Helper()
 	port := harness.FreePort(t)
@@ -87,16 +73,8 @@ func seedSettings(t *testing.T, dagu *harness.Runner, env []string) {
 		return strings.Contains(body, `"status":"healthy"`)
 	})
 
-	send(t, http.MethodPost, base+"/workspaces", `{"name":"ops"}`)
-	for _, scope := range []string{"project", "workspace"} {
-		workspace, defaults := "", "_global"
-		if scope == "workspace" {
-			workspace, defaults = "ops", "_workspaces/ops"
-		}
-		send(t, http.MethodPost, base+"/secrets", fmt.Sprintf(
-			`{"workspace":%q,"ref":"api/token","providerType":"dagu-managed","value":"%s-token"}`, workspace, scope))
-		send(t, http.MethodPut, base+"/profiles/"+defaults+"/variables/TIER", fmt.Sprintf(`{"value":%q}`, scope))
-	}
+	send(t, http.MethodPost, base+"/secrets", `{"ref":"api/token","providerType":"dagu-managed","value":"project-token"}`)
+	send(t, http.MethodPut, base+"/profiles/_defaults/variables/TIER", `{"value":"project"}`)
 }
 
 // send makes a request with a JSON body and requires a 2xx answer that
@@ -116,17 +94,16 @@ func send(t *testing.T, method, url, body string) {
 	require.NotContains(t, answer.String(), "-token")
 }
 
-// TestRunUsesProjectBaseConfig proves Spec 102 "Base Config". With projects
-// on, a run of weather reads base.yaml in its DAG directory, a run of
-// day-ahead, which has none, reads no base config, not even through a
-// library child, and a default-project DAG whose label names workspace ops
-// reads paths.base_config alone. With projects off, the label's workspace
-// base config layers over paths.base_config, as on v2.
+// TestRunUsesProjectBaseConfig proves Spec 102 "Base Config". A run of
+// weather reads base.yaml in its DAG directory, a run of day-ahead, which
+// has none, reads no base config, not even through a library child, and a
+// default-project DAG whose label names workspace ops reads
+// paths.base_config alone, not the workspace's base config.
 func TestRunUsesProjectBaseConfig(t *testing.T) {
 	t.Parallel()
 
 	in := newLibraryInstall(t)
-	in.run(true, nil, "project", "create", "day-ahead").ExpectExitCode(0)
+	in.run(nil, "project", "create", "day-ahead").ExpectExitCode(0)
 	out := t.TempDir()
 	// Each DAG records the base config values its run read.
 	record := func(name string) string {
@@ -147,12 +124,195 @@ func TestRunUsesProjectBaseConfig(t *testing.T) {
 		return string(data)
 	}
 
-	in.run(true, nil, "start", "--project", "weather", "forecast").ExpectExitCode(0)
+	in.run(nil, "start", "--project", "weather", "forecast").ExpectExitCode(0)
 	require.Equal(t, "weather", recorded("forecast"))
-	in.run(true, nil, "start", "--project", "day-ahead", "auction").ExpectExitCode(0)
+	in.run(nil, "start", "--project", "day-ahead", "auction").ExpectExitCode(0)
 	require.Empty(t, recorded("report"))
-	in.run(true, nil, "start", labelled).ExpectExitCode(0)
+	in.run(nil, "start", labelled).ExpectExitCode(0)
 	require.Equal(t, "default+server", recorded("labelled"))
-	in.run(false, nil, "start", labelled).ExpectExitCode(0)
-	require.Equal(t, "ops+server", recorded("labelled"))
+}
+
+// TestProjectSecretUsesServerKey proves RFC 003 criterion 18 and Spec 102
+// "Encryption". A secret saved through project weather's API decrypts for
+// weather's run with the server's key, and not with another key, though
+// the run starts with it. No directory of weather holds a key file.
+func TestProjectSecretUsesServerKey(t *testing.T) {
+	t.Parallel()
+
+	in := newLibraryInstall(t)
+	out := filepath.Join(t.TempDir(), "token")
+	in.write(t, "projects/weather/plain.yaml", "steps:\n  - run: \"true\"\n")
+	in.write(t, "projects/weather/reader.yaml", fmt.Sprintf(
+		"secrets:\n  - name: TOKEN\n    ref: api/token\nsteps:\n  - run: printf '%%s' \"$TOKEN\" > '%s'\n",
+		filepath.ToSlash(out)))
+	in.serve(t, nil, func(base string) {
+		// The server opens weather's stores after it reports healthy.
+		var code int
+		var body string
+		require.Eventually(t, func() bool {
+			code, body = post(t, base+"/secrets?project=weather", "",
+				`{"ref":"api/token","providerType":"dagu-managed","value":"weather-token"}`)
+			return code != http.StatusServiceUnavailable
+		}, harness.WaitTimeout(t), 100*time.Millisecond)
+		require.Equal(t, http.StatusCreated, code, body)
+	})
+
+	in.run(nil, "start", "--project", "weather", "reader").ExpectExitCode(0)
+	data, err := os.ReadFile(out)
+	require.NoError(t, err)
+	require.Equal(t, "weather-token", string(data))
+
+	require.NoError(t, os.Remove(out))
+	otherKey := []string{"DAGU_ENCRYPTION_KEY=" + base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{7}, 32))}
+	in.run(otherKey, "start", "--project", "weather", "plain").ExpectExitCode(0)
+	refused := in.run(otherKey, "start", "--project", "weather", "reader")
+	refused.ExpectNonZeroExitCode()
+	requireOutput(t, refused, `registry ref "api/token": secret store: decrypt`)
+	require.NoFileExists(t, out)
+
+	for _, dir := range []string{
+		filepath.Join(in.home, "projects", "weather"),
+		filepath.Join(in.home, "data", "projects", "weather"),
+	} {
+		require.NoError(t, filepath.WalkDir(dir, func(path string, entry os.DirEntry, err error) error {
+			if err != nil {
+				return err
+			}
+			require.NotEqual(t, "encryption_key", entry.Name(), path)
+			return nil
+		}))
+	}
+}
+
+// TestChannelsAreServerWide proves RFC 003 criterion 48 and Spec 102
+// "Settings" for notification channels and settings. Only an admin
+// creates or changes a channel or the SMTP settings. A manager of project
+// weather lists the channel through weather by its name and type alone,
+// sees no SMTP host, account, or sender, and names the channel in
+// weather's routes.
+func TestChannelsAreServerWide(t *testing.T) {
+	t.Parallel()
+
+	in := newLibraryInstall(t)
+	auth := []string{
+		"DAGU_AUTH_MODE=builtin",
+		"DAGU_AUTH_BUILTIN_INITIAL_ADMIN_USERNAME=admin",
+		"DAGU_AUTH_BUILTIN_INITIAL_ADMIN_PASSWORD=adminpass",
+	}
+	const (
+		channel = `{"name":"ops-hook","type":"webhook","enabled":true,` +
+			`"webhook":{"url":"https://hooks.example.com/services/hook-s3cret","hmacSecret":"hmac-s3cret"}}`
+		smtp = `{"smtp":{"host":"smtp.example.com","port":"587","username":"mailer",` +
+			`"password":"smtp-s3cret","from":"sender@example.com"}}`
+	)
+
+	in.serve(t, auth, func(base string) {
+		admin := login(t, base)
+		manager := createProjectAPIKey(t, base, admin, "weather", "manager")
+
+		code, body := post(t, base+"/notification-channels", manager, channel)
+		require.Equal(t, http.StatusForbidden, code, body)
+		code, body = post(t, base+"/notification-channels", admin, channel)
+		require.Equal(t, http.StatusCreated, code, body)
+		var created struct {
+			ID string `json:"id"`
+		}
+		require.NoError(t, json.Unmarshal([]byte(body), &created))
+		code, body = authorized(t, http.MethodPut, base+"/notification-channels/"+created.ID, manager, channel)
+		require.Equal(t, http.StatusForbidden, code, body)
+		code, body = authorized(t, http.MethodPut, base+"/notification-settings", manager, smtp)
+		require.Equal(t, http.StatusForbidden, code, body)
+		code, body = authorized(t, http.MethodPut, base+"/notification-settings", admin, smtp)
+		require.Equal(t, http.StatusOK, code, body)
+
+		code, body = authorized(t, http.MethodGet, base+"/notification-channels?project=weather", manager, "")
+		require.Equal(t, http.StatusOK, code, body)
+		require.Contains(t, body, `"name":"ops-hook"`)
+		require.Contains(t, body, `"type":"webhook"`)
+		code, settings := authorized(t, http.MethodGet, base+"/notification-settings?project=weather", manager, "")
+		require.Equal(t, http.StatusOK, code, settings)
+		for _, hidden := range []string{"hooks.example.com", "s3cret", "smtp.example.com", "mailer", "sender@example.com"} {
+			require.NotContains(t, body+settings, hidden)
+		}
+
+		code, body = authorized(t, http.MethodPut, base+"/notification-routes/project?project=weather", manager, fmt.Sprintf(
+			`{"enabled":true,"routes":[{"channelId":%q,"enabled":true,"events":["dag.run.failed"]}]}`,
+			created.ID))
+		require.Equal(t, http.StatusOK, code, body)
+		code, body = authorized(t, http.MethodGet, base+"/notification-routes/project", admin, "")
+		require.Equal(t, http.StatusOK, code, body)
+		require.NotContains(t, body, created.ID, "the default project's routes changed")
+	})
+}
+
+// TestV2SettingsPathsAreGone proves Spec 102 "API": the workspace paths and
+// the v2 paths of the routes, policies, and profile defaults answer 404,
+// and the project's paths serve. Incident policies need a license, so their
+// path answers 403 on this install.
+func TestV2SettingsPathsAreGone(t *testing.T) {
+	t.Parallel()
+
+	dagu := harness.NewRunner(t)
+	env := []string{"DAGU_HOME=" + filepath.Join(t.TempDir(), "dagu")}
+	port := harness.FreePort(t)
+	server := dagu.StartWithEnv(env, "server", "--host=127.0.0.1", fmt.Sprintf("--port=%d", port))
+	defer server.Stop()
+	base := fmt.Sprintf("http://127.0.0.1:%d/api/v1", port)
+	waitForHealth(t, server, base, func(body string) bool {
+		return strings.Contains(body, `"status":"healthy"`)
+	})
+
+	for _, path := range []string{
+		"/workspaces",
+		"/workspaces/ops",
+		"/settings/workspaces/ops/base-config",
+		"/notification-routes/global",
+		"/notification-routes/workspaces/ops",
+		"/incident-policies/global",
+		"/incident-policies/workspaces/ops",
+		"/profiles/_global",
+		"/profiles/_workspaces/ops",
+	} {
+		code, body := authorized(t, http.MethodGet, base+path, "", "")
+		require.Equal(t, http.StatusNotFound, code, "%s: %s", path, body)
+	}
+	code, body := authorized(t, http.MethodPut, base+"/profiles/_global/variables/TIER", "", `{"value":"v2"}`)
+	require.Equal(t, http.StatusNotFound, code, body)
+	for path, want := range map[string]int{
+		"/notification-routes/project": http.StatusOK,
+		"/incident-policies/project":   http.StatusForbidden,
+		"/profiles/_defaults":          http.StatusOK,
+	} {
+		code, body := authorized(t, http.MethodGet, base+path, "", "")
+		require.Equal(t, want, code, "%s: %s", path, body)
+	}
+}
+
+// TestPagesShowNoWorkspaces proves that a page of the web UI, the
+// anonymous login page included, shows none of the v2 workspaces that a
+// migrated install keeps on disk.
+func TestPagesShowNoWorkspaces(t *testing.T) {
+	t.Parallel()
+
+	dagu := harness.NewRunner(t)
+	home := filepath.Join(t.TempDir(), "dagu")
+	v2 := newV2Install(t, home)
+	v2.workspace(t, "billing")
+	workspaces, err := persisfile.NewServerStores(v2.cfg).WorkspaceStore()
+	require.NoError(t, err)
+	billing, err := workspaces.GetByName(t.Context(), "billing")
+	require.NoError(t, err)
+
+	port := harness.FreePort(t)
+	server := dagu.StartWithEnv([]string{"DAGU_HOME=" + home}, "server", "--host=127.0.0.1", fmt.Sprintf("--port=%d", port))
+	defer server.Stop()
+	base := fmt.Sprintf("http://127.0.0.1:%d", port)
+	waitForHealth(t, server, base+"/api/v1", func(body string) bool {
+		return strings.Contains(body, `"status":"healthy"`)
+	})
+
+	code, body := authorized(t, http.MethodGet, base+"/login", "", "")
+	require.Equal(t, http.StatusOK, code, body)
+	require.Contains(t, body, "apiURL", "the login page carries the UI's configuration")
+	require.NotContains(t, body, billing.ID)
 }

@@ -62,11 +62,8 @@ func openProject(
 }
 
 // newProjectStoreCache returns the cache of every registered project's
-// stores, which runProjectStores runs, or nil while projects are off.
+// stores, which runProjectStores runs.
 func (c *Context) newProjectStoreCache() *file.ProjectStoreCache {
-	if !c.Config.ProjectsEnabled {
-		return nil
-	}
 	return file.NewProjectStoreCache(
 		projectregistry.New(c.Config.Paths.DataDir),
 		c.projectStores,

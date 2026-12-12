@@ -17,8 +17,8 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// setupProjectsAuthServer starts a server with projects on and registers
-// the named projects. The default project gets no example DAGs.
+// setupProjectsAuthServer starts a server and registers the named
+// projects. The default project gets no example DAGs.
 func setupProjectsAuthServer(t *testing.T, projects ...string) test.Server {
 	t.Helper()
 	return setupProjectsAuthServerWith(t, func(*config.Config) {}, projects...)
@@ -31,13 +31,12 @@ func setupProjectsAuthServerWith(t *testing.T, mutate func(*config.Config), proj
 	return setupBuiltinAuthServerWith(t, projectsOn(t, mutate, projects...)...)
 }
 
-// projectsOn returns the options of a server with projects on, mutate
-// applied to its configuration, and projects registered before it starts.
+// projectsOn returns the options of a server with mutate applied to its
+// configuration and projects registered before it starts.
 func projectsOn(t *testing.T, mutate func(*config.Config), projects ...string) []test.HelperOption {
 	t.Helper()
 	return []test.HelperOption{
 		test.WithConfigMutator(func(cfg *config.Config) {
-			cfg.ProjectsEnabled = true
 			cfg.Core.SkipExamples = true
 			mutate(cfg)
 		}),
@@ -54,10 +53,10 @@ func projectsOn(t *testing.T, mutate func(*config.Config), projects ...string) [
 }
 
 // newProjectAPIKeyRequest returns a request for a key whose only roles are
-// grants on projects: viewer limited to no workspace, plus the grants.
+// grants on projects: no server-wide role, and the grants.
 func newProjectAPIKeyRequest(name string, grants ...api.ProjectGrant) api.CreateAPIKeyRequest {
 	request := newCreateAPIKeyRequest(name, api.UserRoleViewer)
-	request.WorkspaceAccess = &api.WorkspaceAccess{All: false, Grants: []api.WorkspaceGrant{}}
+	request.Role = nil
 	request.ProjectGrants = &grants
 	return request
 }
@@ -115,6 +114,7 @@ func TestAPIKeys_ProjectManagerCreatesProjectKeys(t *testing.T) {
 
 	created := createAPIKey(t, server, manager.Key,
 		newProjectAPIKeyRequest("payments-runner", api.ProjectGrant{Project: "Payments", Role: api.UserRoleOperator}))
+	assert.Nil(t, created.ApiKey.Role)
 	require.NotNil(t, created.ApiKey.ProjectGrants)
 	assert.Equal(t, api.ProjectGrants{{Project: "payments", Role: api.UserRoleOperator}}, *created.ApiKey.ProjectGrants)
 	// Grants go up to the manager role, which the caller already holds there.
@@ -194,9 +194,10 @@ func TestAPIKeys_ProjectManagerManagesOnlyItsKeys(t *testing.T) {
 		WithBearerToken(manager.Key).
 		ExpectStatus(http.StatusForbidden).
 		Send(t)
-	server.Client().Patch(runnerPath, api.UpdateAPIKeyRequest{
-		WorkspaceAccess: &api.WorkspaceAccess{All: true, Grants: []api.WorkspaceGrant{}},
-	}).WithBearerToken(manager.Key).ExpectStatus(http.StatusForbidden).Send(t)
+	server.Client().Patch(runnerPath, api.UpdateAPIKeyRequest{Role: new(api.UserRoleViewer)}).
+		WithBearerToken(manager.Key).
+		ExpectStatus(http.StatusForbidden).
+		Send(t)
 
 	serverWidePath := "/api/v1/api-keys/" + serverWide.ApiKey.Id
 	server.Client().Get(serverWidePath).WithBearerToken(manager.Key).ExpectStatus(http.StatusNotFound).Send(t)
@@ -256,25 +257,4 @@ func TestAPIKeys_ProjectRolesBelowManagerNeedAdmin(t *testing.T) {
 		WithBearerToken(developer.Key).
 		ExpectStatus(http.StatusForbidden).
 		Send(t)
-}
-
-// While projects are off, the API neither reads nor returns project grants.
-func TestAPIKeys_ProjectGrantsIgnoredWhileProjectsOff(t *testing.T) {
-	t.Parallel()
-	server := setupBuiltinAuthServer(t)
-	adminToken := getAdminToken(t, server)
-
-	request := newCreateAPIKeyRequest("plain", api.UserRoleOperator)
-	request.ProjectGrants = &api.ProjectGrants{{Project: "payments", Role: api.UserRoleManager}}
-	created := createAPIKey(t, server, adminToken, request)
-	assert.Nil(t, created.ApiKey.ProjectGrants)
-
-	resp := server.Client().Get("/api/v1/api-keys/" + created.ApiKey.Id).
-		WithBearerToken(adminToken).
-		ExpectStatus(http.StatusOK).
-		Send(t)
-	var got api.APIKeyResponse
-	resp.Unmarshal(t, &got)
-	assert.Nil(t, got.ApiKey.ProjectGrants)
-	assert.True(t, got.ApiKey.WorkspaceAccess.All)
 }

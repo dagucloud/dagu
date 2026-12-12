@@ -20,8 +20,9 @@ func (a *API) logWikiAudit(ctx context.Context, action string, details any) {
 
 // wikiAuditContext returns ctx with the project whose wiki the wiki
 // handlers address, the default project, as the project of the audit
-// entries logged with it. It returns ctx as it is while projects are off,
-// while audit logging is off, and when ctx already names a project.
+// entries logged with it. It returns ctx as it is while the API surface of
+// projects is off, while audit logging is off, and when ctx already names
+// a project.
 func (a *API) wikiAuditContext(ctx context.Context) context.Context {
 	if a.projectAccess == nil || !a.isAuditLicensed() {
 		return ctx

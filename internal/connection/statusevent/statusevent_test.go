@@ -22,7 +22,8 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/persis/file"
 	fileaudit "github.com/dagucloud/dagu/v2/internal/persis/file/audit"
 	fileeventstore "github.com/dagucloud/dagu/v2/internal/persis/file/eventstore"
-	"github.com/dagucloud/dagu/v2/internal/secret"
+	"github.com/dagucloud/dagu/v2/internal/persis/file/projectregistry"
+	"github.com/dagucloud/dagu/v2/internal/project"
 )
 
 // Each status change records one event and one audit entry. An app's
@@ -33,6 +34,8 @@ func TestRecord(t *testing.T) {
 	ctx := context.Background()
 	dir := t.TempDir()
 
+	_, err := projectregistry.New(dir).Create(ctx, project.CreateInput{Name: "ops"})
+	require.NoError(t, err)
 	store, err := file.NewServerStores(&config.Config{Paths: config.PathsConfig{DataDir: dir}}).ConnectionStore()
 	require.NoError(t, err)
 	newApp := func(name string) *connection.App {
@@ -48,20 +51,20 @@ func TestRecord(t *testing.T) {
 		require.NoError(t, err)
 		return app
 	}
-	newConnection := func(workspace, name, app string) *connection.Connection {
+	newConnection := func(owner, name, app string) *connection.Connection {
 		conn, err := store.Create(ctx, &connection.Connection{
-			Workspace: workspace,
-			Name:      name,
-			Provider:  connection.ProviderOAuth2,
-			App:       app,
-			Grant:     connection.GrantAuthorizationCode,
+			Project:  owner,
+			Name:     name,
+			Provider: connection.ProviderOAuth2,
+			App:      app,
+			Grant:    connection.GrantAuthorizationCode,
 		})
 		require.NoError(t, err)
 		return conn
 	}
 	google, other := newApp("Google"), newApp("Other")
 	work := newConnection("ops", "work", google.ID)
-	newConnection(secret.GlobalWorkspace, "shared", google.ID)
+	newConnection(project.DefaultName, "shared", google.ID)
 	newConnection("", connection.NotificationName, google.ID)
 	newConnection("ops", "unrelated", other.ID)
 
@@ -105,14 +108,14 @@ func TestRecord(t *testing.T) {
 	assert.Equal(t, "invalid", appChange.Status)
 	assert.Equal(t, "invalid_client", appChange.Reason)
 	assert.ElementsMatch(t, []eventstore.ConnectionName{
-		{Workspace: "ops", Name: "work"},
-		{Name: "shared"},
+		{Project: "ops", Name: "work"},
+		{Project: project.DefaultName, Name: "shared"},
 		{Name: connection.NotificationName, Notification: true},
 	}, appChange.Connections)
 
 	connChange, err := eventstore.ConnectionChangeFromEvent(byType[eventstore.TypeConnectionRestored])
 	require.NoError(t, err)
-	assert.Equal(t, []eventstore.ConnectionName{{Workspace: "ops", Name: "work"}}, connChange.Connections)
+	assert.Equal(t, []eventstore.ConnectionName{{Project: "ops", Name: "work"}}, connChange.Connections)
 	assert.Equal(t, "connected", connChange.Status)
 
 	entries, err := auditStore.Query(ctx, audit.QueryFilter{Category: audit.CategoryConnection})
@@ -149,7 +152,7 @@ func TestRecordWithoutStore(t *testing.T) {
 	})
 
 	recorder.Record(ctx, broker.StatusChange{
-		Connection: connection.Key{Workspace: "ops", Name: "work"}, ConnectionID: "conn-1", App: "app-1",
+		Connection: connection.Key{Project: "ops", Name: "work"}, ConnectionID: "conn-1", App: "app-1",
 		AppFrom: connection.AppStatusOK, AppTo: connection.AppStatusInvalid,
 	})
 
@@ -159,7 +162,7 @@ func TestRecordWithoutStore(t *testing.T) {
 	change, err := eventstore.ConnectionChangeFromEvent(recorded[0])
 	require.NoError(t, err)
 	assert.Equal(t, "app-1", change.AppName)
-	assert.Equal(t, []eventstore.ConnectionName{{Workspace: "ops", Name: "work"}}, change.Connections)
+	assert.Equal(t, []eventstore.ConnectionName{{Project: "ops", Name: "work"}}, change.Connections)
 	entries, err := auditStore.Query(ctx, audit.QueryFilter{Category: audit.CategoryConnection})
 	require.NoError(t, err)
 	assert.Len(t, entries.Entries, 1)
@@ -176,7 +179,7 @@ func TestRecordKeyRejected(t *testing.T) {
 	recorder := statusevent.New(statusevent.Config{Events: func(string) *eventstore.Service { return eventService }})
 
 	recorder.Record(ctx, broker.StatusChange{
-		Connection: connection.Key{Workspace: "ops", Name: "anthropic-main"}, ConnectionID: "conn-1",
+		Connection: connection.Key{Project: "ops", Name: "anthropic-main"}, ConnectionID: "conn-1",
 		ConnectionFrom: connection.TokenStatusConnected, ConnectionTo: connection.TokenStatusNeedsReconnect,
 		Reason: "the provider rejected the key (401)", KeyRejected: true,
 	})
@@ -188,7 +191,7 @@ func TestRecordKeyRejected(t *testing.T) {
 	change, err := eventstore.ConnectionChangeFromEvent(recorded[0])
 	require.NoError(t, err)
 	assert.Equal(t, &eventstore.ConnectionChange{
-		Connections: []eventstore.ConnectionName{{Workspace: "ops", Name: "anthropic-main"}},
+		Connections: []eventstore.ConnectionName{{Project: "ops", Name: "anthropic-main"}},
 		Status:      "needs_reconnect", Reason: "the provider rejected the key (401)", KeyRejected: true,
 	}, change)
 }
@@ -204,7 +207,7 @@ func TestRecordRestored(t *testing.T) {
 	recorder := statusevent.New(statusevent.Config{Events: func(string) *eventstore.Service { return eventService }})
 
 	recorder.Record(ctx, broker.StatusChange{
-		Connection: connection.Key{Workspace: "ops", Name: "docs"}, ConnectionID: "conn-1",
+		Connection: connection.Key{Project: "ops", Name: "docs"}, ConnectionID: "conn-1",
 		ConnectionFrom: connection.TokenStatusPending, ConnectionTo: connection.TokenStatusConnected, Restored: true,
 	})
 

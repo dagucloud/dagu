@@ -16,23 +16,21 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/test"
 )
 
-// While projects are on, the connections API addresses the connections of
-// the project a request names. A connection created in a project is listed
-// there alone, under the workspace global, and is kept in the project's
-// settings. A request that names a workspace is refused.
+// The connections API addresses the connections of the project a request
+// names. A connection created in a project is listed there alone, names
+// the project, and is kept in the project's settings. A workspace that a
+// request names is not read.
 func TestConnectionsInProjects(t *testing.T) {
 	t.Parallel()
 	server := setupProjectsAuthServerWith(t, func(cfg *config.Config) { cfg.ConnectionsEnabled = true }, "weather")
 	token := getAdminToken(t, server)
 	body := gmailConnectionRequest(t, server, token, "work")
 
-	server.Client().Post("/api/v1/connections?project=weather&workspace=ops", body).
-		WithBearerToken(token).ExpectStatus(http.StatusBadRequest).Send(t)
-	resp := server.Client().Post("/api/v1/connections?project=weather", body).
+	resp := server.Client().Post("/api/v1/connections?project=weather&workspace=ops", body).
 		WithBearerToken(token).ExpectStatus(http.StatusCreated).Send(t)
 	var created api.Connection
 	resp.Unmarshal(t, &created)
-	assert.Equal(t, "global", created.Workspace)
+	assert.Equal(t, "weather", created.Project)
 	assert.FileExists(t, filepath.Join(server.Config.Paths.DataDir, "projects", "weather", "settings", "connections", "work.json"))
 
 	list := func(project string) []string {
@@ -56,8 +54,9 @@ func TestConnectionsInProjects(t *testing.T) {
 		WithBearerToken(token).ExpectStatus(http.StatusOK).Send(t)
 }
 
-// While projects are on, dagu_read reads the connections of the project it
-// names, and refuses a workspace.
+// dagu_read reads the connections of the project it names, and refuses a
+// workspace.
+
 func TestMCPReadsProjectConnections(t *testing.T) {
 	t.Parallel()
 	server := setupProjectsAuthServerWith(t, func(cfg *config.Config) { cfg.ConnectionsEnabled = true }, "weather")
@@ -82,6 +81,7 @@ func TestMCPReadsProjectConnections(t *testing.T) {
 	output, failed := callMCP(t, session, "dagu_read", map[string]any{"target": "connections", "project": "weather", "workspace": "ops"})
 	assert.True(t, failed, output)
 	assert.Equal(t, "workspace", output["field"])
+	assert.Contains(t, output["message"], "name it with project")
 }
 
 // gmailConnectionRequest creates an OAuth app as the holder of token, and
@@ -98,8 +98,8 @@ func gmailConnectionRequest(t *testing.T, server test.Server, token, name string
 	}
 }
 
-// While projects are on, a manager of some project reads the OAuth apps
-// its connections use, and a viewer does not.
+// A manager of some project reads the OAuth apps its connections use, and
+// a viewer does not.
 func TestOAuthAppsReadByProjectManager(t *testing.T) {
 	t.Parallel()
 	server := setupProjectsAuthServerWith(t, func(cfg *config.Config) { cfg.ConnectionsEnabled = true }, "weather")

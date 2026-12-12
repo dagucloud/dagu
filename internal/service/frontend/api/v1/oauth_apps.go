@@ -233,7 +233,7 @@ func (a *API) requireAppUnused(ctx context.Context, app *connection.App, action 
 
 // requireOAuthAppRead allows those who may change the notification
 // settings, developer or above, and those who manage connections in some
-// workspace, or, while projects are on, in some project.
+// project.
 func (a *API) requireOAuthAppRead(ctx context.Context) error {
 	if a.connectionStore == nil || a.connectEngine == nil {
 		return errConnectionsUnavailable
@@ -242,15 +242,7 @@ func (a *API) requireOAuthAppRead(ctx context.Context) error {
 		return err
 	}
 	user, _ := auth.UserFromContext(ctx)
-	if a.config != nil && a.config.ProjectsEnabled {
-		for _, grant := range user.ProjectGrants {
-			if grant.Role.CanManageAudit() {
-				return nil
-			}
-		}
-		return errInsufficientPermissions
-	}
-	for _, grant := range auth.NormalizeWorkspaceAccess(user.WorkspaceAccess).Grants {
+	for _, grant := range user.ProjectGrants {
 		if grant.Role.CanManageAudit() {
 			return nil
 		}
@@ -349,13 +341,13 @@ func toAppEndpoints(e *connection.Endpoints) *api.OAuthAppEndpoints {
 	}
 }
 
-// connectionLabel names conn with its workspace, since names repeat across
-// workspaces.
+// connectionLabel names conn with its project, since names repeat across
+// projects.
 func connectionLabel(conn *connection.Connection) string {
-	if conn.Workspace == "" {
+	if conn.Project == "" {
 		return conn.Name + " (notifications)"
 	}
-	return connectionWorkspaceToAPI(conn.Workspace) + "/" + conn.Name
+	return conn.Project + "/" + conn.Name
 }
 
 func oauthAppAuditDetails(app *connection.App, secretChanged bool) map[string]any {

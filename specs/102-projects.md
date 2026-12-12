@@ -1365,6 +1365,8 @@ the default project's state moves too.
   run it waits for. A run on a worker is marked cancelled, and the
   coordinator stops it when the worker next connects.
 - A process killed during migration resumes it on its next start.
+- Migration logs at info level only when it moves something, so the first
+  command on a new install prints its own output alone.
 - While migration waits or runs, the health endpoint of every v3.0 process,
   one that waits for another to migrate included, answers `200` and reports
   progress. Every other request gets `503`.

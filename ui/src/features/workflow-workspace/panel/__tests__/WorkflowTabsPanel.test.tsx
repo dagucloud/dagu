@@ -17,7 +17,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AppBarContext } from '@/contexts/AppBarContext';
 import { ConfigContext, type Config } from '@/contexts/ConfigContext';
 import { RemoteNodeProvider } from '@/contexts/RemoteNodeContext';
-import { defaultWorkspaceSelection } from '@/lib/workspace';
 import type { ApiDAGDetails } from '../../contracts';
 import { SettingsLeaveGuardProvider } from '../../settings/useSettingsLeaveGuard';
 import { WebhookLauncherPanel } from '@/features/visual-editor/launchers/LauncherPanel';
@@ -43,6 +42,7 @@ vi.mock('@/contexts/AuthContext', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/contexts/AuthContext')>()),
   useIsAdmin: () => true,
   useCanManageProfiles: () => state.canManageProfiles,
+  useCanWrite: () => state.canWriteWiki,
   useCanWriteForWorkspace: () => state.canWriteWiki,
   useCanExecuteForWorkspace: () => true,
   useCanManageCommandChannels: () => true,
@@ -101,10 +101,8 @@ vi.mock('@/hooks/api', async () => {
             },
           ],
         };
-      case '/profiles/_global':
-        return { name: '_global', status: 'active', entries: [] };
-      case '/profiles/_workspaces/{workspaceName}':
-        return { name: '_workspaces/ops', status: 'active', entries: [] };
+      case '/profiles/_defaults':
+        return { name: '_defaults', status: 'active', entries: [] };
       case '/dags/{fileName}/webhook/public':
         return {
           state: 'active',
@@ -176,7 +174,6 @@ const config = (licensed: boolean): Config => ({
   version: 'test',
   maxDashboardPageLimit: 100,
   remoteNodes: 'local',
-  initialWorkspaces: [],
   authMode: 'builtin',
   setupRequired: false,
   oidcEnabled: false,
@@ -262,20 +259,9 @@ function routeFetch(input: RequestInfo | URL, init?: RequestInit) {
   if (url === `/api/v1/notification-channels${q}`) {
     return json({ channels: [] });
   }
-  if (url === `/api/v1/notification-routes/global${q}`) {
+  if (url === `/api/v1/notification-routes/project${q}`) {
     return json({
-      scope: 'global',
       enabled: true,
-      inheritGlobal: true,
-      routes: [],
-    });
-  }
-  if (url === `/api/v1/notification-routes/workspaces/ops${q}`) {
-    return json({
-      scope: 'workspace',
-      workspace: 'ops',
-      enabled: true,
-      inheritGlobal: false,
       routes: [],
     });
   }
@@ -323,12 +309,7 @@ function renderAt(
     <SWRConfig value={{ provider: () => new Map(), dedupingInterval: 0 }}>
       <ConfigContext.Provider value={config(licensed)}>
         <AppBarContext.Provider
-          value={
-            {
-              selectedRemoteNode: 'local',
-              workspaceSelection: defaultWorkspaceSelection(),
-            } as never
-          }
+          value={{ selectedRemoteNode: 'local' } as never}
         >
           <RemoteNodeProvider remoteNode="local">
             <MemoryRouter
@@ -434,7 +415,7 @@ describe('WorkflowTabsPanel', () => {
     await user.click(tab('Notifications'));
     expect(await screen.findByText('Workflow notifications')).toBeVisible();
     expect(
-      (await screen.findAllByText(/ops workspace rules/)).length
+      (await screen.findAllByText(/project rules/)).length
     ).toBeGreaterThan(0);
 
     await user.click(tab('Incidents'));
@@ -643,12 +624,7 @@ describe('Webhook launcher panel public URL polling', () => {
       <SWRConfig value={{ provider: () => new Map(), dedupingInterval: 0 }}>
         <ConfigContext.Provider value={config(true)}>
           <AppBarContext.Provider
-            value={
-              {
-                selectedRemoteNode: 'local',
-                workspaceSelection: defaultWorkspaceSelection(),
-              } as never
-            }
+            value={{ selectedRemoteNode: 'local' } as never}
           >
             <RemoteNodeProvider remoteNode="local">
               <MemoryRouter>

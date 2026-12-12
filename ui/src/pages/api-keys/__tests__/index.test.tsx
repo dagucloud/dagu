@@ -52,7 +52,6 @@ const appBarValue = {
   setRemoteNodes: () => undefined,
   selectedRemoteNode: 'local',
   selectRemoteNode: () => undefined,
-  workspaces: [],
 };
 
 function makeConfig(licenseOverrides: Partial<Config['license']> = {}): Config {
@@ -66,7 +65,6 @@ function makeConfig(licenseOverrides: Partial<Config['license']> = {}): Config {
     version: 'test',
     maxDashboardPageLimit: 100,
     remoteNodes: 'local',
-    initialWorkspaces: [],
     authMode: 'builtin',
     setupRequired: false,
     oidcEnabled: false,
@@ -122,7 +120,6 @@ function makeAPIKey(id: string): APIKey {
     id,
     name: `api-key-${id}`,
     role: UserRole.viewer,
-    workspaceAccess: { all: true, grants: [] },
     allowedSurfaces: [
       APIKeyAllowedSurfaces.rest_api,
       APIKeyAllowedSurfaces.mcp,
@@ -139,7 +136,6 @@ function makeAPIKey(id: string): APIKey {
 }
 
 const NO_PROJECTS: ProjectContextValue = {
-  enabled: false,
   projects: [],
   loaded: false,
   error: null,
@@ -206,13 +202,12 @@ describe('APIKeysPage', () => {
       apiKeys: [
         {
           ...makeAPIKey('1'),
-          workspaceAccess: { all: false, grants: [] },
+          role: undefined,
           projectGrants: [{ project: 'weather', role: UserRole.operator }],
         },
       ],
       projects: {
         ...NO_PROJECTS,
-        enabled: true,
         loaded: true,
         project: 'weather',
         projects: [
@@ -247,8 +242,8 @@ describe('APIKeysPage', () => {
     return JSON.parse(init.body as string);
   }
 
-  // While projects are on, a manager of a project who is not an admin
-  // manages the keys limited to the projects they manage.
+  // A manager of a project who is not an admin manages the keys limited
+  // to the projects they manage.
   it('lets a project manager create a key for the projects they manage', async () => {
     const { dialog, fetchMock } = await openCreateAsManager();
 
@@ -256,11 +251,11 @@ describe('APIKeysPage', () => {
     expect(
       within(dialog).queryByText('Infrastructure')
     ).not.toBeInTheDocument();
-    expect(await createKey(dialog, fetchMock)).toMatchObject({
-      role: UserRole.viewer,
-      workspaceAccess: { all: false, grants: [] },
+    const body = await createKey(dialog, fetchMock);
+    expect(body).toMatchObject({
       projectGrants: [{ project: 'weather', role: UserRole.viewer }],
     });
+    expect(body).not.toHaveProperty('role');
   });
 
   // The server lets a manager own only the user-owned keys they create, so

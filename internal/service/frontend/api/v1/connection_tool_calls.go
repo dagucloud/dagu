@@ -82,7 +82,7 @@ var (
 // returns its output, or the server's confirmation form while the call
 // waits for the person's answer.
 func (a *API) CallConnectionTool(ctx context.Context, request api.CallConnectionToolRequestObject) (api.CallConnectionToolResponseObject, error) {
-	conn, err := a.getConnection(ctx, request.Name, request.Params.Workspace, auth.Role.CanWrite)
+	conn, err := a.getConnection(ctx, request.Name, auth.Role.CanWrite)
 	if err != nil {
 		return nil, err
 	}
@@ -130,7 +130,7 @@ func (a *API) CallConnectionTool(ctx context.Context, request api.CallConnection
 // AnswerConnectionToolCall sends the person's answer to the form that the
 // ID names, of a call that this process holds.
 func (a *API) AnswerConnectionToolCall(ctx context.Context, request api.AnswerConnectionToolCallRequestObject) (api.AnswerConnectionToolCallResponseObject, error) {
-	conn, err := a.getConnection(ctx, request.Name, request.Params.Workspace, auth.Role.CanWrite)
+	conn, err := a.getConnection(ctx, request.Name, auth.Role.CanWrite)
 	if err != nil {
 		return nil, err
 	}

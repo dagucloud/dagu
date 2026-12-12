@@ -35,7 +35,7 @@ func TestConnectionRotate(t *testing.T) {
 
 	require.NoError(t, c.rotate(context.Background(), "anthropic-main", true), out.String())
 
-	assert.Contains(t, fake.sent(), "PATCH /connections/anthropic-main?workspace=ops")
+	assert.Contains(t, fake.sent(), "PATCH /connections/anthropic-main?project=ops")
 	var body map[string]any
 	fake.body(t, "PATCH /connections/anthropic-main", &body)
 	assert.Equal(t, map[string]any{"key": newKey}, body)
@@ -63,7 +63,7 @@ func TestConnectionRotateRefusals(t *testing.T) {
 			name:    "Google",
 			conn:    testConnection(api.ConnectionStatusConnected, "ops@example.com"),
 			run:     func(c *connectionCLI) error { return c.rotate(context.Background(), "work", true) },
-			wantErr: "connection work is a google connection, which holds no API key; sign its account in again with 'dagu connection reconnect work --workspace ops'",
+			wantErr: "connection work is a google connection, which holds no API key; sign its account in again with 'dagu connection reconnect work --project ops'",
 		},
 		{
 			name:    "NoKey",
@@ -75,7 +75,7 @@ func TestConnectionRotateRefusals(t *testing.T) {
 			name:    "Reconnect",
 			conn:    testModelConnection(),
 			run:     func(c *connectionCLI) error { return c.reconnect(context.Background(), "anthropic-main", true) },
-			wantErr: "replace its key with 'dagu connection rotate anthropic-main --workspace ops'",
+			wantErr: "replace its key with 'dagu connection rotate anthropic-main --project ops'",
 		},
 	}
 	for _, tt := range tests {
@@ -89,7 +89,7 @@ func TestConnectionRotateRefusals(t *testing.T) {
 			}
 
 			require.ErrorContains(t, tt.run(c), tt.wantErr)
-			assert.Equal(t, []string{"GET /connections/" + tt.conn.Name + "?workspace=ops"}, fake.sent())
+			assert.Equal(t, []string{"GET /connections/" + tt.conn.Name + "?project=ops"}, fake.sent())
 		})
 	}
 }

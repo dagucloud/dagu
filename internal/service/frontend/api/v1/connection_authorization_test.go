@@ -37,7 +37,7 @@ func TestConnectFlow(t *testing.T) {
 	f := newConnectionsFixture(t)
 	admin := f.admin()
 	app := f.createDesktopApp(t, admin)
-	f.createConnection(t, admin, "ops", "work", app.Id)
+	f.createConnection(t, admin, "work", app.Id)
 	starter, other := managerIn("ops", "starter"), managerIn("ops", "other")
 
 	start := f.startAuthorization(t, starter, nil)
@@ -51,9 +51,8 @@ func TestConnectFlow(t *testing.T) {
 	state := authURL.Query().Get("state")
 	pasted := start.RedirectUri + "?" + url.Values{"code": {testCode}, "state": {state}}.Encode()
 	complete, err := f.api.CompleteConnectionAuthorization(starter, apigen.CompleteConnectionAuthorizationRequestObject{
-		Name:   "work",
-		Params: apigen.CompleteConnectionAuthorizationParams{Workspace: new("ops")},
-		Body:   &apigen.CompleteConnectionAuthorizationRequest{RedirectUrl: &pasted},
+		Name: "work",
+		Body: &apigen.CompleteConnectionAuthorizationRequest{RedirectUrl: &pasted},
 	})
 	require.NoError(t, expectResponse[apigen.CompleteConnectionAuthorization204Response](complete, err))
 
@@ -64,9 +63,8 @@ func TestConnectFlow(t *testing.T) {
 
 	confirm := func(ctx context.Context) (apigen.ConfirmConnectionAuthorizationResponseObject, error) {
 		return f.api.ConfirmConnectionAuthorization(ctx, apigen.ConfirmConnectionAuthorizationRequestObject{
-			Name:   "work",
-			Params: apigen.ConfirmConnectionAuthorizationParams{Workspace: new("ops")},
-			Body:   &apigen.ConfirmConnectionAuthorizationRequest{Session: start.Session},
+			Name: "work",
+			Body: &apigen.ConfirmConnectionAuthorizationRequest{Session: start.Session},
 		})
 	}
 	_, err = confirm(other)
@@ -82,13 +80,13 @@ func TestConnectFlow(t *testing.T) {
 	again := f.startAuthorization(t, starter, nil)
 	cancel, err := f.api.CancelConnectionAuthorization(starter, apigen.CancelConnectionAuthorizationRequestObject{
 		Name:   "work",
-		Params: apigen.CancelConnectionAuthorizationParams{Workspace: new("ops"), Session: again.Session},
+		Params: apigen.CancelConnectionAuthorizationParams{Session: again.Session},
 	})
 	require.NoError(t, expectResponse[apigen.CancelConnectionAuthorization204Response](cancel, err))
 	cancelled := f.session(t, starter, again.Session)
 	assert.Equal(t, apigen.ConnectionAuthorizationPhaseFailed, cancelled.Phase)
 	assert.Equal(t, "cancelled", valueOf(cancelled.Reason))
-	live, err := f.api.GetConnection(starter, apigen.GetConnectionRequestObject{Name: "work", Params: apigen.GetConnectionParams{Workspace: new("ops")}})
+	live, err := f.api.GetConnection(starter, apigen.GetConnectionRequestObject{Name: "work"})
 	require.NoError(t, err)
 	assert.Equal(t, apigen.ConnectionStatusConnected, live.(apigen.GetConnection200JSONResponse).Status)
 
@@ -111,16 +109,15 @@ func TestCompleteConfirmsExpectedAccount(t *testing.T) {
 	t.Parallel()
 	f := newConnectionsFixture(t)
 	admin := f.admin()
-	f.createConnection(t, admin, "ops", "work", f.createDesktopApp(t, admin).Id)
+	f.createConnection(t, admin, "work", f.createDesktopApp(t, admin).Id)
 	start := f.startAuthorization(t, admin, &apigen.StartConnectionAuthorizationRequest{ExpectedAccount: new(testAccount)})
 	authURL, err := url.Parse(start.AuthorizationUrl)
 	require.NoError(t, err)
 	state := authURL.Query().Get("state")
 
 	resp, err := f.api.CompleteConnectionAuthorization(admin, apigen.CompleteConnectionAuthorizationRequestObject{
-		Name:   "work",
-		Params: apigen.CompleteConnectionAuthorizationParams{Workspace: new("ops")},
-		Body:   &apigen.CompleteConnectionAuthorizationRequest{State: &state, Code: new(testCode)},
+		Name: "work",
+		Body: &apigen.CompleteConnectionAuthorizationRequest{State: &state, Code: new(testCode)},
 	})
 	require.NoError(t, expectResponse[apigen.CompleteConnectionAuthorization204Response](resp, err))
 
@@ -137,9 +134,9 @@ func TestReconnectRefreshesAttention(t *testing.T) {
 	changed := 0
 	f := newConnectionsFixture(t, apiv1.WithConnectionChangedNotifier(func() { changed++ }))
 	admin := f.admin()
-	f.createConnection(t, admin, "ops", "work", f.createDesktopApp(t, admin).Id)
-	f.connect(t, "ops", "work")
-	conn, err := f.store.Get(t.Context(), connection.Key{Workspace: "ops", Name: "work"})
+	f.createConnection(t, admin, "work", f.createDesktopApp(t, admin).Id)
+	f.connect(t, "work")
+	conn, err := f.store.Get(t.Context(), connection.Key{Project: "ops", Name: "work"})
 	require.NoError(t, err)
 	_, err = f.store.UpdateTokenState(t.Context(), conn, func(st *connection.TokenState) error {
 		st.RefreshTokenExpiresAt = time.Now().Add(time.Hour)
@@ -158,15 +155,13 @@ func TestReconnectRefreshesAttention(t *testing.T) {
 	require.NoError(t, err)
 	state := authURL.Query().Get("state")
 	resp, err := f.api.CompleteConnectionAuthorization(admin, apigen.CompleteConnectionAuthorizationRequestObject{
-		Name:   "work",
-		Params: apigen.CompleteConnectionAuthorizationParams{Workspace: new("ops")},
-		Body:   &apigen.CompleteConnectionAuthorizationRequest{State: &state, Code: new(testCode)},
+		Name: "work",
+		Body: &apigen.CompleteConnectionAuthorizationRequest{State: &state, Code: new(testCode)},
 	})
 	require.NoError(t, expectResponse[apigen.CompleteConnectionAuthorization204Response](resp, err))
 
 	assert.Equal(t, 1, changed)
-	signedIn := []apigen.ConnectionWorkspaceCount{{Workspace: "ops", Count: 1}}
-	assert.Equal(t, apigen.ConnectionAttention{Workspaces: []string{}, SignedIn: &signedIn}, attention())
+	assert.Equal(t, apigen.ConnectionAttention{SignedIn: 1}, attention())
 }
 
 // A first sign-in records no connection event, so tokens that go live
@@ -185,36 +180,35 @@ func TestSignInWakesAttention(t *testing.T) {
 			woken := 0
 			f := newConnectionsFixture(t, apiv1.WithConnectionChangedNotifier(func() { woken++ }))
 			admin := f.admin()
-			f.createConnection(t, admin, "ops", "work", f.createDesktopApp(t, admin).Id)
-			signedIn := func() []apigen.ConnectionWorkspaceCount {
+			f.createConnection(t, admin, "work", f.createDesktopApp(t, admin).Id)
+			signedIn := func() int {
 				resp, err := f.api.GetConnectionAttention(admin, apigen.GetConnectionAttentionRequestObject{})
 				require.NoError(t, err)
-				return valueOf(resp.(apigen.GetConnectionAttention200JSONResponse).SignedIn)
+				return resp.(apigen.GetConnectionAttention200JSONResponse).SignedIn
 			}
-			require.Empty(t, signedIn())
+			require.Zero(t, signedIn())
 
 			start := f.startAuthorization(t, admin, &apigen.StartConnectionAuthorizationRequest{ExpectedAccount: tc.expected})
 			authURL, err := url.Parse(start.AuthorizationUrl)
 			require.NoError(t, err)
 			state := authURL.Query().Get("state")
 			resp, err := f.api.CompleteConnectionAuthorization(admin, apigen.CompleteConnectionAuthorizationRequestObject{
-				Name:   "work",
-				Params: apigen.CompleteConnectionAuthorizationParams{Workspace: new("ops")},
-				Body:   &apigen.CompleteConnectionAuthorizationRequest{State: &state, Code: new(testCode)},
+				Name: "work",
+				Body: &apigen.CompleteConnectionAuthorizationRequest{State: &state, Code: new(testCode)},
 			})
 			require.NoError(t, expectResponse[apigen.CompleteConnectionAuthorization204Response](resp, err))
 			if tc.expected == nil {
 				assert.Zero(t, woken, "a session waiting to be confirmed holds no live tokens")
 				_, err = f.api.ConfirmConnectionAuthorization(admin, apigen.ConfirmConnectionAuthorizationRequestObject{
-					Name:   "work",
-					Params: apigen.ConfirmConnectionAuthorizationParams{Workspace: new("ops")},
-					Body:   &apigen.ConfirmConnectionAuthorizationRequest{Session: start.Session},
+					Name: "work",
+					Body: &apigen.ConfirmConnectionAuthorizationRequest{Session: start.Session},
 				})
 				require.NoError(t, err)
 			}
 
 			assert.Equal(t, 1, woken)
-			assert.Equal(t, []apigen.ConnectionWorkspaceCount{{Workspace: "ops", Count: 1}}, signedIn())
+			assert.Equal(t, 1, signedIn())
+
 		})
 	}
 }
@@ -225,33 +219,32 @@ func TestConnectRoles(t *testing.T) {
 	t.Parallel()
 	f := newConnectionsFixture(t)
 	admin := f.admin()
-	f.createConnection(t, admin, "ops", "work", f.createDesktopApp(t, admin).Id)
+	f.createConnection(t, admin, "work", f.createDesktopApp(t, admin).Id)
 	developer := asConnectionUser(auth.RoleViewer, &auth.WorkspaceAccess{Grants: []auth.WorkspaceGrant{{Workspace: "ops", Role: auth.RoleDeveloper}}})
-	ws := new("ops")
 	for name, call := range map[string]func() error{
 		"Start": func() error {
 			_, err := f.api.StartConnectionAuthorization(developer, apigen.StartConnectionAuthorizationRequestObject{
-				Name: "work", Params: apigen.StartConnectionAuthorizationParams{Workspace: ws},
+				Name: "work",
 			})
 			return err
 		},
 		"Complete": func() error {
 			_, err := f.api.CompleteConnectionAuthorization(developer, apigen.CompleteConnectionAuthorizationRequestObject{
-				Name: "work", Params: apigen.CompleteConnectionAuthorizationParams{Workspace: ws},
+				Name: "work",
 				Body: &apigen.CompleteConnectionAuthorizationRequest{State: new("state"), Code: new(testCode)},
 			})
 			return err
 		},
 		"Confirm": func() error {
 			_, err := f.api.ConfirmConnectionAuthorization(developer, apigen.ConfirmConnectionAuthorizationRequestObject{
-				Name: "work", Params: apigen.ConfirmConnectionAuthorizationParams{Workspace: ws},
+				Name: "work",
 				Body: &apigen.ConfirmConnectionAuthorizationRequest{Session: "session"},
 			})
 			return err
 		},
 		"Cancel": func() error {
 			_, err := f.api.CancelConnectionAuthorization(developer, apigen.CancelConnectionAuthorizationRequestObject{
-				Name: "work", Params: apigen.CancelConnectionAuthorizationParams{Workspace: ws, Session: "session"},
+				Name: "work", Params: apigen.CancelConnectionAuthorizationParams{Session: "session"},
 			})
 			return err
 		},
@@ -294,10 +287,10 @@ func TestLocalhostCallback(t *testing.T) {
 	app := f.createApp(t, apiv1.WithLocalhostOrigin(f.admin(), "http://localhost:8080"))
 	require.NotNil(t, app.CallbackUri)
 	assert.Equal(t, callback, *app.CallbackUri)
-	f.createConnection(t, f.admin(), "ops", "work", app.Id)
+	f.createConnection(t, f.admin(), "work", app.Id)
 	start := func(ctx context.Context) (apigen.StartConnectionAuthorizationResponseObject, error) {
 		return f.api.StartConnectionAuthorization(ctx, apigen.StartConnectionAuthorizationRequestObject{
-			Name: "work", Params: apigen.StartConnectionAuthorizationParams{Workspace: new("ops")},
+			Name: "work",
 		})
 	}
 	resp, err := start(apiv1.WithLocalhostOrigin(f.admin(), "http://127.0.0.1:9090"))
@@ -319,19 +312,18 @@ func TestStartConnectionRedirect(t *testing.T) {
 	t.Parallel()
 	start := func(f *connectionsFixture, mode *apigen.ConnectionRedirectMode) (apigen.StartConnectionAuthorizationResponseObject, error) {
 		return f.api.StartConnectionAuthorization(f.admin(), apigen.StartConnectionAuthorizationRequestObject{
-			Name:   "work",
-			Params: apigen.StartConnectionAuthorizationParams{Workspace: new("ops")},
-			Body:   &apigen.StartConnectionAuthorizationRequest{Mode: mode},
+			Name: "work",
+			Body: &apigen.StartConnectionAuthorizationRequest{Mode: mode},
 		})
 	}
 	private := newConnectionsFixture(t)
-	private.createConnection(t, private.admin(), "ops", "work", private.createApp(t, private.admin()).Id)
+	private.createConnection(t, private.admin(), "work", private.createApp(t, private.admin()).Id)
 	// A web client needs a public URL.
 	_, err := start(private, nil)
 	requireStatus(t, http.StatusBadRequest, err)
 
 	public := newConnectionsFixture(t, apiv1.WithPublicURLResolver(func() string { return testPublicURL }))
-	public.createConnection(t, public.admin(), "ops", "work", public.createApp(t, public.admin()).Id)
+	public.createConnection(t, public.admin(), "work", public.createApp(t, public.admin()).Id)
 	resp, err := start(public, nil)
 	require.NoError(t, err)
 	started := resp.(apigen.StartConnectionAuthorization200JSONResponse)
@@ -405,20 +397,20 @@ func TestTestConnectionAndTools(t *testing.T) {
 	t.Parallel()
 	f := newConnectionsFixture(t)
 	admin := f.admin()
-	f.createConnection(t, admin, "ops", "work", f.createApp(t, admin).Id)
+	f.createConnection(t, admin, "work", f.createApp(t, admin).Id)
 	developer := asConnectionUser(auth.RoleViewer, &auth.WorkspaceAccess{Grants: []auth.WorkspaceGrant{{Workspace: "ops", Role: auth.RoleDeveloper}}})
 	viewer := viewerIn("ops")
 	test := func(ctx context.Context) (apigen.TestConnectionResponseObject, error) {
-		return f.api.TestConnection(ctx, apigen.TestConnectionRequestObject{Name: "work", Params: apigen.TestConnectionParams{Workspace: new("ops")}})
+		return f.api.TestConnection(ctx, apigen.TestConnectionRequestObject{Name: "work"})
 	}
 	tools := func(ctx context.Context, server *string) (apigen.ListConnectionToolsResponseObject, error) {
-		return f.api.ListConnectionTools(ctx, apigen.ListConnectionToolsRequestObject{Name: "work", Params: apigen.ListConnectionToolsParams{Workspace: new("ops"), Server: server}})
+		return f.api.ListConnectionTools(ctx, apigen.ListConnectionToolsRequestObject{Name: "work", Params: apigen.ListConnectionToolsParams{Server: server}})
 	}
 
 	// A pending connection has no token to test.
 	_, err := test(developer)
 	requireStatus(t, http.StatusConflict, err)
-	f.connect(t, "ops", "work")
+	f.connect(t, "work")
 	tested, err := test(developer)
 	require.NoError(t, err)
 	assert.Equal(t, []apigen.ConnectionProbe{{Service: "gmail", Ok: true}}, tested.(apigen.TestConnection200JSONResponse).Services)
@@ -432,7 +424,7 @@ func TestTestConnectionAndTools(t *testing.T) {
 	assert.ErrorContains(t, err, "HTTP 503")
 	f.tokens.err = nil
 
-	conn, err := f.store.Get(t.Context(), connection.Key{Workspace: "ops", Name: "work"})
+	conn, err := f.store.Get(t.Context(), connection.Key{Project: "ops", Name: "work"})
 	require.NoError(t, err)
 	_, err = f.store.SaveCatalog(t.Context(), conn, &connection.Catalog{
 		Service:  "gmail",
@@ -474,16 +466,16 @@ func TestTestConnectionAndTools(t *testing.T) {
 func TestStoredConnectionTools(t *testing.T) {
 	f := newConnectionsFixture(t)
 	admin := f.admin()
-	f.createConnection(t, admin, "ops", "work", f.createApp(t, admin).Id)
+	f.createConnection(t, admin, "work", f.createApp(t, admin).Id)
 	developer := asConnectionUser(auth.RoleViewer, &auth.WorkspaceAccess{Grants: []auth.WorkspaceGrant{{Workspace: "ops", Role: auth.RoleDeveloper}}})
 
-	servers, err := f.api.StoredConnectionTools(developer, "work", new("ops"))
+	servers, err := f.api.StoredConnectionTools(developer, "work")
 	require.NoError(t, err)
 	require.Len(t, servers, 1)
 	assert.Empty(t, servers[0].Tools)
 	assert.Contains(t, valueOf(servers[0].Error), "not listed yet")
 
-	conn, err := f.store.Get(t.Context(), connection.Key{Workspace: "ops", Name: "work"})
+	conn, err := f.store.Get(t.Context(), connection.Key{Project: "ops", Name: "work"})
 	require.NoError(t, err)
 	listedAt := time.Now().Add(-time.Hour).UTC().Truncate(time.Second)
 	_, err = f.store.SaveCatalog(t.Context(), conn, &connection.Catalog{
@@ -491,7 +483,7 @@ func TestStoredConnectionTools(t *testing.T) {
 		Tools: []connection.Tool{{Name: "search_threads", InputSchema: json.RawMessage(`{"type":"object"}`)}},
 	})
 	require.NoError(t, err)
-	servers, err = f.api.StoredConnectionTools(developer, "work", new("ops"))
+	servers, err = f.api.StoredConnectionTools(developer, "work")
 	require.NoError(t, err)
 	require.Len(t, servers, 1)
 	assert.Nil(t, servers[0].Error)
@@ -499,7 +491,7 @@ func TestStoredConnectionTools(t *testing.T) {
 	require.Len(t, servers[0].Tools, 1)
 	assert.Equal(t, "search_threads", servers[0].Tools[0].Name)
 
-	_, err = f.api.StoredConnectionTools(viewerIn("ops"), "work", new("ops"))
+	_, err = f.api.StoredConnectionTools(viewerIn("ops"), "work")
 	requireForbidden(t, err)
 }
 
@@ -537,9 +529,8 @@ func (f *connectionsFixture) createDesktopApp(t *testing.T, ctx context.Context)
 func (f *connectionsFixture) startAuthorization(t *testing.T, ctx context.Context, body *apigen.StartConnectionAuthorizationRequest) apigen.StartConnectionAuthorization200JSONResponse {
 	t.Helper()
 	resp, err := f.api.StartConnectionAuthorization(ctx, apigen.StartConnectionAuthorizationRequestObject{
-		Name:   "work",
-		Params: apigen.StartConnectionAuthorizationParams{Workspace: new("ops")},
-		Body:   body,
+		Name: "work",
+		Body: body,
 	})
 	require.NoError(t, err)
 	return resp.(apigen.StartConnectionAuthorization200JSONResponse)
@@ -549,17 +540,17 @@ func (f *connectionsFixture) session(t *testing.T, ctx context.Context, session 
 	t.Helper()
 	resp, err := f.api.GetConnectionAuthorization(ctx, apigen.GetConnectionAuthorizationRequestObject{
 		Name:   "work",
-		Params: apigen.GetConnectionAuthorizationParams{Workspace: new("ops"), Session: session},
+		Params: apigen.GetConnectionAuthorizationParams{Session: session},
 	})
 	require.NoError(t, err)
 	return resp.(apigen.GetConnectionAuthorization200JSONResponse)
 }
 
-// managerIn returns a user named id who manages ws alone.
-func managerIn(ws, id string) context.Context {
+// managerIn returns a user named id who manages project alone.
+func managerIn(project, id string) context.Context {
 	return auth.WithUser(context.Background(), &auth.User{
 		ID: id, Username: id, Role: auth.RoleViewer,
-		WorkspaceAccess: &auth.WorkspaceAccess{Grants: []auth.WorkspaceGrant{{Workspace: ws, Role: auth.RoleManager}}},
+		WorkspaceAccess: &auth.WorkspaceAccess{Grants: []auth.WorkspaceGrant{{Workspace: project, Role: auth.RoleManager}}},
 		AuthProvider:    auth.AuthProviderCloud,
 	})
 }
@@ -572,21 +563,19 @@ func managerIn(ws, id string) context.Context {
 func TestCallConnectionTool(t *testing.T) {
 	f := newConnectionsFixture(t)
 	admin := f.admin()
-	f.createConnection(t, admin, "ops", "work", f.createApp(t, admin).Id)
+	f.createConnection(t, admin, "work", f.createApp(t, admin).Id)
 	developer := asConnectionUser(auth.RoleViewer, &auth.WorkspaceAccess{Grants: []auth.WorkspaceGrant{{Workspace: "ops", Role: auth.RoleDeveloper}}})
 	args := json.RawMessage(`{"query":"typed-by-the-person"}`)
 	call := func(ctx context.Context, server string) (apigen.CallConnectionToolResponseObject, error) {
 		return f.api.CallConnectionTool(ctx, apigen.CallConnectionToolRequestObject{
 			Name: "work", Tool: "search_threads",
-			Params: apigen.CallConnectionToolParams{Workspace: new("ops")},
-			Body:   &apigen.ConnectionToolCallRequest{Server: &server, Arguments: &args},
+			Body: &apigen.ConnectionToolCallRequest{Server: &server, Arguments: &args},
 		})
 	}
 	answer := func(content json.RawMessage) error {
 		_, err := f.api.AnswerConnectionToolCall(developer, apigen.AnswerConnectionToolCallRequestObject{
 			Name: "work", Call: "unknown",
-			Params: apigen.AnswerConnectionToolCallParams{Workspace: new("ops")},
-			Body:   &apigen.ConnectionToolCallAnswer{Action: apigen.ConnectionToolCallAnswerActionAccept, Content: &content},
+			Body: &apigen.ConnectionToolCallAnswer{Action: apigen.ConnectionToolCallAnswerActionAccept, Content: &content},
 		})
 		return err
 	}
@@ -598,8 +587,7 @@ func TestCallConnectionTool(t *testing.T) {
 	requireStatus(t, http.StatusBadRequest, err)
 	_, err = f.api.CallConnectionTool(developer, apigen.CallConnectionToolRequestObject{
 		Name: "work", Tool: "search_threads",
-		Params: apigen.CallConnectionToolParams{Workspace: new("ops")},
-		Body:   &apigen.ConnectionToolCallRequest{Server: new("gmail"), Arguments: &oversized},
+		Body: &apigen.ConnectionToolCallRequest{Server: new("gmail"), Arguments: &oversized},
 	})
 	requireStatus(t, http.StatusRequestEntityTooLarge, err)
 	requireStatus(t, http.StatusRequestEntityTooLarge, answer(oversized))

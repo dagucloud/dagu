@@ -80,7 +80,7 @@ describe('WikiLiveProvider', () => {
   it('resolves refs by DAG name and file name from one shared feed', () => {
     sseCalls.length = 0;
     render(
-      <WikiLiveProvider workspace="ops">
+      <WikiLiveProvider>
         <Probe dagRef="daily-etl" />
         <Probe dagRef="etl.yaml" />
         <Probe dagRef="missing" />
@@ -91,42 +91,25 @@ describe('WikiLiveProvider', () => {
     expect(screen.getByText('etl.yaml:found:etl.yaml')).toBeInTheDocument();
     expect(screen.getByText('missing:not-found')).toBeInTheDocument();
 
-    // One shared subscription threads workspace and remoteNode; three
-    // mounted refs never add topics.
+    // One shared subscription threads remoteNode; three mounted refs never
+    // add topics.
     const enabledCalls = sseCalls.filter((c) => c.enabled);
     expect(enabledCalls.length).toBeGreaterThan(0);
     for (const call of sseCalls) {
-      expect(call.params).toMatchObject({
-        remoteNode: 'node-a',
-        workspace: 'ops',
-      });
+      expect(call.params).toMatchObject({ remoteNode: 'node-a' });
     }
   });
 
   it('keeps the feed disabled with no live elements mounted', () => {
     sseCalls.length = 0;
     render(
-      <WikiLiveProvider workspace={null}>
+      <WikiLiveProvider>
         <span>static content</span>
       </WikiLiveProvider>
     );
 
     expect(sseCalls.length).toBeGreaterThan(0);
     expect(sseCalls.every((c) => !c.enabled)).toBe(true);
-  });
-
-  it('scopes the default page scope to the default workspace, never all', () => {
-    sseCalls.length = 0;
-    render(
-      <WikiLiveProvider workspace={null}>
-        <Probe dagRef="daily-etl" />
-      </WikiLiveProvider>
-    );
-
-    expect(sseCalls.length).toBeGreaterThan(0);
-    for (const call of sseCalls) {
-      expect(call.params).toMatchObject({ workspace: 'default' });
-    }
   });
 
   it('renders a no-provider marker outside the provider', () => {

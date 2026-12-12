@@ -159,7 +159,8 @@ type clientImpl struct {
 	stateCoordinatorMu sync.Mutex
 	stateCoordinators  map[string]pinnedStateCoordinator
 
-	// older holds the coordinators a worker with projects on polls no more.
+	// older holds the coordinators that answer without projects, which the
+	// worker polls no more.
 	older olderCoordinators
 }
 
@@ -887,8 +888,8 @@ func (cli *clientImpl) ownerMembers(ctx context.Context, owner serviceregistry.H
 			add(member)
 		}
 	}
-	// A coordinator a worker with projects on refused would answer for its
-	// project runs as for default-project ones.
+	// A coordinator the worker refused would answer for its project runs as
+	// for default-project ones.
 	candidates = cli.older.serving(candidates, time.Now())
 	if len(candidates) > 0 {
 		if failedKey := cli.cachedOwnerFailure(owner); failedKey != "" && len(candidates) > 1 {
@@ -1368,7 +1369,7 @@ func fillWorkerMetadata(worker, other *coordinatorv1.WorkerInfo) {
 	if worker.Environment == coordinatorv1.HostEnvironment_HOST_ENVIRONMENT_UNSPECIFIED {
 		worker.Environment = other.Environment
 	}
-	// Only a coordinator with projects on reports it.
+	// Only a coordinator that serves projects reports it.
 	worker.DefaultProjectOnly = worker.DefaultProjectOnly || other.DefaultProjectOnly
 	// Certificate fields belong to a certificate heartbeat only, never to
 	// one a newer coordinator reports as on the peer token.

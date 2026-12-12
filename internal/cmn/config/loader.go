@@ -50,7 +50,8 @@ const (
 	ServiceWorker
 
 	// ServiceCoordinator is the coordinator gRPC server for distributed execution.
-	// Requires: Core, Paths, Coordinator
+	// Requires: Core, Paths, Coordinator, Queues (its first start may migrate
+	// queued runs)
 	ServiceCoordinator
 
 	// ServiceAgent is for the DAG runtime executor.
@@ -173,7 +174,7 @@ var serviceRequirements = map[Service]ConfigSection{
 	ServiceServer:      SectionServer | SectionScheduler | SectionCoordinator | SectionUI | SectionQueues | SectionMonitoring | SectionGitSync | SectionTunnel | SectionLicense | SectionProc,
 	ServiceScheduler:   SectionScheduler | SectionCoordinator | SectionQueues | SectionProc,
 	ServiceWorker:      SectionWorker | SectionCoordinator | SectionProc | SectionQueues,
-	ServiceCoordinator: SectionCoordinator | SectionProc,
+	ServiceCoordinator: SectionCoordinator | SectionProc | SectionQueues,
 	ServiceAgent:       SectionQueues | SectionProc | SectionLicense,
 }
 
@@ -476,21 +477,15 @@ func (l *ConfigLoader) Load() (*Config, error) {
 	if err := l.loadOIDCWorkspaceMappingsEnv(); err != nil {
 		return nil, err
 	}
-	// While projects are off, the project mapping variables are not read.
-	projects := l.v.GetBool(projectsSwitchKey)
-	if projects {
-		if err := l.loadOIDCProjectMappingsEnv(); err != nil {
-			return nil, err
-		}
+	if err := l.loadOIDCProjectMappingsEnv(); err != nil {
+		return nil, err
 	}
 	if l.requires(SectionServer) {
 		if err := l.loadTrustedProxyMappingsEnv(); err != nil {
 			return nil, err
 		}
-		if projects {
-			if err := l.loadTrustedProxyProjectMappingsEnv(); err != nil {
-				return nil, err
-			}
+		if err := l.loadTrustedProxyProjectMappingsEnv(); err != nil {
+			return nil, err
 		}
 		if err := l.validateTrustedProxyConfigKeys(); err != nil {
 			return nil, err
@@ -529,7 +524,6 @@ func (l *ConfigLoader) Load() (*Config, error) {
 	cfg.Notices = l.notices
 	cfg.Warnings = l.warnings
 	cfg.Sources = l.sources
-	cfg.WorkspaceAccessKeys = l.workspaceAccessKeys()
 	if !l.withoutDesktop {
 		if cfg.Desktop, err = l.desktopMode(cfg); err != nil {
 			return nil, err
@@ -538,24 +532,6 @@ func (l *ConfigLoader) Load() (*Config, error) {
 	l.warnIgnoredVariables(cfg)
 
 	return cfg, nil
-}
-
-// workspaceAccessKeys returns the workspace access keys set by a config
-// file or the environment.
-func (l *ConfigLoader) workspaceAccessKeys() []string {
-	const proxyWorkspaceMappings = "auth.proxy.role_mapping.workspace_mappings"
-	var keys []string
-	for _, key := range []string{
-		"auth.oidc.role_mapping.workspace_mappings",
-		"auth.oidc.role_mapping.default_workspace_access",
-		proxyWorkspaceMappings,
-		"auth.proxy.role_mapping.default_workspace_access",
-	} {
-		if l.v.IsSet(key) || key == proxyWorkspaceMappings && l.trustedProxyWorkspaceMappingsSet {
-			keys = append(keys, key)
-		}
-	}
-	return keys
 }
 
 // buildConfig transforms the Definition into a validated Config structure,
@@ -581,7 +557,6 @@ func (l *ConfigLoader) buildConfig(def Definition) (*Config, error) {
 	if err := l.loadPathsConfig(&cfg, def); err != nil {
 		return nil, err
 	}
-	cfg.ProjectsEnabled = l.v.GetBool(projectsSwitchKey)
 	cfg.ConnectionsEnabled = l.v.GetBool(connectionsSwitchKey)
 	if err := l.loadSecretFiles(&def); err != nil {
 		return nil, err
@@ -2800,9 +2775,6 @@ type envBinding struct {
 	// secret marks a setting that carries a credential, which workflow steps
 	// never inherit; see IsCredentialEnv.
 	secret bool
-	// projects marks a setting that Settings reports only while projects
-	// are on.
-	projects bool
 }
 
 var envBindings = []envBinding{
@@ -2934,7 +2906,7 @@ var envBindings = []envBinding{
 	{key: "auth.oidc.role_mapping.groups_claim", env: "AUTH_OIDC_GROUPS_CLAIM"},
 	{key: "auth.oidc.role_mapping.group_mappings", env: "AUTH_OIDC_GROUP_MAPPINGS"},
 	{key: "auth.oidc.role_mapping.default_workspace_access", env: "AUTH_OIDC_DEFAULT_WORKSPACE_ACCESS"},
-	{key: "auth.oidc.role_mapping.default_project_access", env: "AUTH_OIDC_DEFAULT_PROJECT_ACCESS", projects: true},
+	{key: "auth.oidc.role_mapping.default_project_access", env: "AUTH_OIDC_DEFAULT_PROJECT_ACCESS"},
 	{key: "auth.oidc.role_mapping.role_attribute_path", env: "AUTH_OIDC_ROLE_ATTRIBUTE_PATH"},
 	{key: "auth.oidc.role_mapping.role_attribute_strict", env: "AUTH_OIDC_ROLE_ATTRIBUTE_STRICT"},
 	{key: "auth.oidc.role_mapping.skip_org_role_sync", env: "AUTH_OIDC_SKIP_ORG_ROLE_SYNC"},
@@ -2947,7 +2919,7 @@ var envBindings = []envBinding{
 	{key: "auth.proxy.auto_signup", env: "AUTH_PROXY_AUTO_SIGNUP", requires: SectionServer},
 	{key: "auth.proxy.role_mapping.default_role", env: "AUTH_PROXY_DEFAULT_ROLE", requires: SectionServer},
 	{key: "auth.proxy.role_mapping.default_workspace_access", env: "AUTH_PROXY_DEFAULT_WORKSPACE_ACCESS", requires: SectionServer},
-	{key: "auth.proxy.role_mapping.default_project_access", env: "AUTH_PROXY_DEFAULT_PROJECT_ACCESS", requires: SectionServer, projects: true},
+	{key: "auth.proxy.role_mapping.default_project_access", env: "AUTH_PROXY_DEFAULT_PROJECT_ACCESS", requires: SectionServer},
 	{key: "auth.proxy.role_mapping.require_mapping", env: "AUTH_PROXY_REQUIRE_MAPPING", requires: SectionServer},
 	{key: "auth.proxy.role_mapping.skip_org_role_sync", env: "AUTH_PROXY_SKIP_ORG_ROLE_SYNC", requires: SectionServer},
 	// Auth (builtin)
@@ -2965,7 +2937,7 @@ var envBindings = []envBinding{
 	// Paths
 	{key: "paths.dags_dir", env: "DAGS", isPath: true},
 	{key: "paths.dags_dir", env: "DAGS_DIR", isPath: true},
-	{key: "paths.projects_dir", env: "PROJECTS_DIR", isPath: true, projects: true},
+	{key: "paths.projects_dir", env: "PROJECTS_DIR", isPath: true},
 	{key: "paths.alt_dags_dir", env: "ALT_DAGS_DIR", isPath: true},
 	{key: "paths.wiki_dir", env: "WIKI_DIR", isPath: true},
 	{key: "paths.docs_dir", env: "DOCS_DIR", isPath: true},

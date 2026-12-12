@@ -11,28 +11,24 @@ import (
 	"net/url"
 	"slices"
 	"strings"
-
-	"github.com/dagucloud/dagu/v2/internal/secret"
 )
 
 // ErrDisabled refuses a connection that a run declares while the
 // experimental_connections switch is off.
 var ErrDisabled = errors.New("connections are not enabled; set experimental_connections: true to use them")
 
-// Admit checks that a run of a DAG in workspace may use the connection
-// named name from consumers, calling servers through it as MCP servers and
-// sending its token to origins, each a URL or its scheme and host. It fails
-// with an error that names the connection when the workspace has no such
-// connection, or when Connection.Admit fails.
-//
-// An empty workspace is that of DAGs without a workspace label, whose
-// connections are in secret.GlobalWorkspace. No other workspace falls back
-// to it.
-func Admit(ctx context.Context, store Store, workspace, name string, consumers, servers, origins []string) error {
-	key := Key{Workspace: secret.NormalizeWorkspace(workspace), Name: name}
-	conn, err := store.Get(ctx, key)
+// Admit checks that a run in project may use the connection named name
+// from consumers, calling servers through it as MCP servers and sending its
+// token to origins, each a URL or its scheme and host. It fails with an
+// error that names the connection when the project has no such connection,
+// or when Connection.Admit fails. A run in no project has no connection.
+func Admit(ctx context.Context, store Store, project, name string, consumers, servers, origins []string) error {
+	if project == "" {
+		return fmt.Errorf("%w: %q", ErrNotFound, name)
+	}
+	conn, err := store.Get(ctx, Key{Project: project, Name: name})
 	if errors.Is(err, ErrNotFound) {
-		return fmt.Errorf("%w: %q in %s", ErrNotFound, name, describeWorkspace(key.Workspace))
+		return fmt.Errorf("%w: %q in project %q", ErrNotFound, name, project)
 	}
 	if err != nil {
 		return fmt.Errorf("connection %q: %w", name, err)
@@ -132,13 +128,6 @@ func (c *Connection) needsAgent(service string) bool {
 	}
 	p, ok := LookupPreset(c.Provider, service)
 	return ok && p.MCPURL != ""
-}
-
-func describeWorkspace(workspace string) string {
-	if workspace == secret.GlobalWorkspace {
-		return "the connections of DAGs without a workspace label"
-	}
-	return fmt.Sprintf("workspace %q", workspace)
 }
 
 func serviceNames(services []Service) string {

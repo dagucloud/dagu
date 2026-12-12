@@ -33,6 +33,7 @@ vi.mock('@/contexts/ConfigContext', () => ({
 }));
 vi.mock('@/contexts/AuthContext', () => ({
   // It checks runDags as the app's hook does.
+  useCanExecute: () => h.runDags,
   useCanExecuteForWorkspace: () => h.runDags,
 }));
 

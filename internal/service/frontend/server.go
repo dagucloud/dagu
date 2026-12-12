@@ -81,7 +81,6 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/tunnel"
 	"github.com/dagucloud/dagu/v2/internal/upgrade"
 	workspacepkg "github.com/dagucloud/dagu/v2/internal/workspace"
-	"github.com/dagucloud/dagu/v2/internal/workspace/deprecation"
 )
 
 const (
@@ -131,10 +130,10 @@ const (
 	// backfillMaxInterval bounds how stale a backfill gets when no run event
 	// wakes it, such as when the scheduler ends it or queues no run yet.
 	backfillMaxInterval = 30 * time.Second
-	// queuesMaxInterval bounds how stale a queue list gets while projects are
-	// on. A queue defined in config.yaml lists the runs of other projects,
-	// whose run events, such as a worker starting a run that holds a slot,
-	// wake only their own project's topics.
+	// queuesMaxInterval bounds how stale a queue list gets. A queue defined
+	// in config.yaml lists the runs of other projects, whose run events,
+	// such as a worker starting a run that holds a slot, wake only their own
+	// project's topics.
 	queuesMaxInterval = 30 * time.Second
 	// dagRunMaxInterval bounds how stale a run in progress gets when no run
 	// event wakes it: its steps change without an event, and a run event can
@@ -185,26 +184,25 @@ type Server struct {
 	notificationState    chatbridge.StateStore
 	newNotificationLease func() chatbridge.Lease
 	syncService          gitsync.Service
-	// projectSyncs runs the projects' git syncs while projects are on.
-	projectSyncs         *projectSyncs
-	listener             net.Listener
-	onReady              func(url string)
-	onStopped            func()
-	appStream            *sse.AppStreamService
-	sseMultiplexer       *sse.Multiplexer
-	terminalManager      *terminal.Manager
-	metricsRegistry      *prometheus.Registry
-	tunnelAPIOpts        []apiv1.APIOption
-	tunnelService        *tunnel.Service
-	dagRepository        *persis.DAGRepository
-	dagRunRepository     *persis.DAGRunRepository
-	ephemeralCleanup     ephemeralCleanupConfig
-	licenseManager       *license.Manager
-	remoteNodeResolver   *remotenode.Resolver
-	upgradeStore         upgrade.CacheStore
-	restartRequested     <-chan struct{} // Closes once an upgrade needs a restart
-	routeRegistrars      []RouteRegistrar
-	workspaceDeprecation deprecation.Sources
+	// projectSyncs runs the projects' git syncs.
+	projectSyncs       *projectSyncs
+	listener           net.Listener
+	onReady            func(url string)
+	onStopped          func()
+	appStream          *sse.AppStreamService
+	sseMultiplexer     *sse.Multiplexer
+	terminalManager    *terminal.Manager
+	metricsRegistry    *prometheus.Registry
+	tunnelAPIOpts      []apiv1.APIOption
+	tunnelService      *tunnel.Service
+	dagRepository      *persis.DAGRepository
+	dagRunRepository   *persis.DAGRunRepository
+	ephemeralCleanup   ephemeralCleanupConfig
+	licenseManager     *license.Manager
+	remoteNodeResolver *remotenode.Resolver
+	upgradeStore       upgrade.CacheStore
+	restartRequested   <-chan struct{} // Closes once an upgrade needs a restart
+	routeRegistrars    []RouteRegistrar
 
 	// notificationMonitorsDisabled leaves DAG-run notification and incident
 	// delivery to another service in the same process.
@@ -217,7 +215,7 @@ type Server struct {
 	socketUser auth.SocketUser
 
 	// projectAPIs serves the APIs of the projects other than the default
-	// one, and projectStreams their live updates, while projects are on.
+	// one, and projectStreams their live updates.
 	projectAPIs    *projectAPIs
 	projectStreams *projectStreams
 	// socketServer serves the local socket while it listens, and
@@ -324,8 +322,8 @@ func toOIDCWorkspaceMappings(mappings map[string][]config.OIDCWorkspaceGrant) ma
 	return result
 }
 
-// toOIDCPolicy converts policy. projects is the project registry, which is
-// nil while projects are off.
+// toOIDCPolicy converts policy. projects is the project registry; a nil one
+// maps no project grants.
 func toOIDCPolicy(policy config.OIDCPolicy, projects project.Registry) oidcprovision.Policy {
 	roleMapping := oidcprovision.RoleMapperConfig{
 		GroupsClaim:            policy.RoleMapping.GroupsClaim,
@@ -476,8 +474,8 @@ type ServerConfig struct {
 	LicenseManager       *license.Manager
 	ResourceService      *resource.Service
 	Stores               Stores
-	// ProjectStores holds the stores of every project while projects are
-	// on. It is nil while they are off.
+	// ProjectStores holds the stores of every project, which NewServer
+	// requires.
 	ProjectStores *persisfile.ProjectStoreCache
 }
 
@@ -546,9 +544,6 @@ func NewServer(setup ServerConfig, opts ...ServerOption) (*Server, error) {
 		return nil, err
 	}
 	apiOpts = append(apiOpts, apiv1.WithRunDirs(defaultPaths.LogDir, defaultPaths.ArtifactDir))
-	if stores.WorkspaceBaseConfig != nil {
-		apiOpts = append(apiOpts, apiv1.WithWorkspaceBaseConfigProvider(stores.WorkspaceBaseConfig))
-	}
 	if stores.PublicWebhooks != nil {
 		apiOpts = append(apiOpts, apiv1.WithPublicWebhookStore(stores.PublicWebhooks))
 	}
@@ -562,8 +557,8 @@ func NewServer(setup ServerConfig, opts ...ServerOption) (*Server, error) {
 		auditStore = closer
 	}
 	eventSvc := stores.Event
-	// While projects are on, git_sync leaves out what the projects sync,
-	// and starts once the projects are known.
+	// git_sync leaves out what the projects sync, and starts once the
+	// projects are known.
 	var projectGitSyncs *projectSyncs
 	if setup.ProjectStores != nil {
 		projectGitSyncs = newProjectSyncs(ctx, cfg, setup.ProjectStores)
@@ -606,12 +601,10 @@ func NewServer(setup ServerConfig, opts ...ServerOption) (*Server, error) {
 		}
 	}
 
-	if cfg.ProjectsEnabled && stores.Projects == nil {
+	if stores.Projects == nil {
 		return nil, errors.New("project registry is not configured")
 	}
-	if stores.Projects != nil {
-		apiOpts = append(apiOpts, apiv1.WithProjectAccess(projectaccess.New(stores.Projects)))
-	}
+	apiOpts = append(apiOpts, apiv1.WithProjectAccess(projectaccess.New(stores.Projects)))
 	if stores.ProjectLifecycle != nil {
 		lifecycle := stores.ProjectLifecycle
 		if setup.ProjectStores != nil {
@@ -657,17 +650,15 @@ func NewServer(setup ServerConfig, opts ...ServerOption) (*Server, error) {
 		trustedProxy := cfg.Server.Auth.Proxy
 		if trustedProxy.Enabled {
 			roleMapping := authmapping.Config{
-				DefaultRole:            authmodel.Role(trustedProxy.RoleMapping.DefaultRole),
-				GroupMappings:          toTrustedProxyGroupMappings(trustedProxy.RoleMapping.GroupMappings),
-				WorkspaceMappings:      toTrustedProxyWorkspaceMappings(trustedProxy.RoleMapping.WorkspaceMappings),
-				DefaultWorkspaceAccess: trustedProxy.RoleMapping.DefaultWorkspaceAccess,
-				Strict:                 trustedProxy.RoleMapping.RequireMapping,
-			}
-			if cfg.ProjectsEnabled {
-				roleMapping.Projects = stores.Projects
-				roleMapping.ProjectMappings = toProjectGrantConfigs(trustedProxy.RoleMapping.ProjectMappings)
-				roleMapping.DefaultProjectAccess = trustedProxy.RoleMapping.DefaultProjectAccess
-				roleMapping.DefaultAccessFromWorkspaceKey = trustedProxy.RoleMapping.DefaultAccessFromWorkspaceKey
+				DefaultRole:                   authmodel.Role(trustedProxy.RoleMapping.DefaultRole),
+				GroupMappings:                 toTrustedProxyGroupMappings(trustedProxy.RoleMapping.GroupMappings),
+				WorkspaceMappings:             toTrustedProxyWorkspaceMappings(trustedProxy.RoleMapping.WorkspaceMappings),
+				DefaultWorkspaceAccess:        trustedProxy.RoleMapping.DefaultWorkspaceAccess,
+				Strict:                        trustedProxy.RoleMapping.RequireMapping,
+				Projects:                      stores.Projects,
+				ProjectMappings:               toProjectGrantConfigs(trustedProxy.RoleMapping.ProjectMappings),
+				DefaultProjectAccess:          trustedProxy.RoleMapping.DefaultProjectAccess,
+				DefaultAccessFromWorkspaceKey: trustedProxy.RoleMapping.DefaultAccessFromWorkspaceKey,
 			}
 			trustedProvisionSvc, err := trustedproxyprovision.New(stores.UserStore, trustedproxyprovision.Config{
 				UsersDir:        cfg.Paths.UsersDir,
@@ -714,11 +705,7 @@ func NewServer(setup ServerConfig, opts ...ServerOption) (*Server, error) {
 			oidcButtonLabel = oidcCfg.ButtonLabel
 			configPolicy := oidcCfg.Policy()
 			policy := toOIDCPolicy(configPolicy, stores.Projects)
-			loader := config.NewOIDCPolicyLoader(
-				cfg.Paths.ConfigFilesUsed,
-				configPolicy,
-				cfg.ProjectsEnabled,
-			)
+			loader := config.NewOIDCPolicyLoader(cfg.Paths.ConfigFilesUsed, configPolicy)
 
 			provisionCfg := oidcprovision.Config{
 				Issuer:         oidcCfg.Issuer,
@@ -795,9 +782,6 @@ func NewServer(setup ServerConfig, opts ...ServerOption) (*Server, error) {
 			apiv1.WithConnectionStatusRecorder(stores.RecordConnectionStatus),
 		)
 	}
-	if stores.StoredConnections != nil {
-		apiOpts = append(apiOpts, apiv1.WithStoredConnections(stores.StoredConnections))
-	}
 	if stores.Profile != nil {
 		apiOpts = append(apiOpts, apiv1.WithProfileStore(stores.Profile))
 	}
@@ -838,7 +822,6 @@ func NewServer(setup ServerConfig, opts ...ServerOption) (*Server, error) {
 	) *notificationservice.Service {
 		notificationOpts := []notificationservice.Option{
 			notificationservice.WithPublicURL(cfg.Server.PublicURL),
-			notificationservice.WithProjectsEnabled(cfg.ProjectsEnabled),
 			notificationservice.WithConnections(stores.NotificationConnections),
 			notificationservice.WithProject(projectName),
 		}
@@ -866,7 +849,6 @@ func NewServer(setup ServerConfig, opts ...ServerOption) (*Server, error) {
 				return license.HasActiveLicense(licenseChecker)
 			}),
 			incidentservice.WithPublicURL(cfg.Server.PublicURL),
-			incidentservice.WithProjectsEnabled(cfg.ProjectsEnabled),
 			incidentservice.WithProject(projectID, projectName),
 		)
 	}
@@ -894,9 +876,6 @@ func NewServer(setup ServerConfig, opts ...ServerOption) (*Server, error) {
 	apiOpts = append(apiOpts, apiv1.WithSelfUpgrader(upgrader))
 	updateInfoChecker := newUpdateChecker(ctx, upgradeStore, upgrader.available)
 
-	workspaceDeprecation := workspaceDeprecationSources(cfg, dr, stores, authSvc)
-	apiOpts = append(apiOpts, apiv1.WithWorkspaceDeprecation(workspaceDeprecation))
-
 	// Note: SSO/OIDC gating is applied after opts are processed (see below)
 
 	srv := &Server{
@@ -923,7 +902,6 @@ func NewServer(setup ServerConfig, opts ...ServerOption) (*Server, error) {
 		remoteNodeResolver:   remoteNodeResolver,
 		upgradeStore:         upgradeStore,
 		restartRequested:     restartRequested,
-		workspaceDeprecation: workspaceDeprecation,
 		funcsConfig: funcsConfig{
 			NavbarColor:           cfg.UI.NavbarColor,
 			NavbarTitle:           cfg.UI.NavbarTitle,
@@ -943,8 +921,6 @@ func NewServer(setup ServerConfig, opts ...ServerOption) (*Server, error) {
 			TerminalEnabled:       cfg.Server.Terminal.Enabled && authSvc != nil,
 			GitSyncEnabled:        cfg.GitSync.Enabled,
 			ConnectionsEnabled:    cfg.ConnectionsEnabled,
-			ProjectsEnabled:       cfg.ProjectsEnabled,
-			WorkspaceStore:        wsStore,
 			SetupRequiredChecker:  &setupChecker{authSvc: authSvc, fallback: setupRequired},
 			UpdateChecker:         updateInfoChecker,
 		},
@@ -1177,10 +1153,9 @@ func (s *setupChecker) IsSetupRequired(ctx context.Context) bool {
 }
 
 // initSyncService creates and returns a Git sync service if enabled.
-// inventories are the default project's node inventories, or nil. While
-// projects are on, projects is not nil: the service leaves out what they
-// sync, and they start it. The service writes DAG files under the write
-// locks of dags.
+// inventories are the default project's node inventories, or nil. With
+// projects, the service leaves out what they sync, and they start it. The
+// service writes DAG files under the write locks of dags.
 func initSyncService(ctx context.Context, cfg *config.Config, inventories gitsync.InventoryStore, projects *projectSyncs, dags *persis.DAGRepository) gitsync.Service {
 	if !cfg.GitSync.Enabled {
 		return nil
@@ -1464,7 +1439,6 @@ func (srv *Server) Serve(ctx context.Context) error {
 	if srv.onReady != nil {
 		srv.onReady(webURL)
 	}
-	srv.warnWorkspaceDeprecation(ctx)
 	return srv.setupGracefulShutdown(ctx, serveErr)
 }
 
@@ -1891,17 +1865,17 @@ func (srv *Server) setupTerminalRoute(ctx context.Context, r *chi.Mux, apiV1Base
 }
 
 // newAppStream watches the default project's state where its stores keep it,
-// and, while projects are on, the queues that every project shares.
+// and the queues that every project shares.
 func newAppStream(cfg *config.Config) (*sse.AppStreamService, error) {
 	paths, err := persisfile.ProjectStorePaths(cfg, project.DefaultName)
 	if err != nil {
 		return nil, err
 	}
-	streamCfg := sse.AppStreamConfig{Paths: cfg.Paths, Project: paths}
-	if cfg.ProjectsEnabled {
-		streamCfg.SharedQueueDir = persisfile.SharedQueueDir(cfg.Paths)
-	}
-	return sse.NewAppStreamService(streamCfg)
+	return sse.NewAppStreamService(sse.AppStreamConfig{
+		Paths:          cfg.Paths,
+		Project:        paths,
+		SharedQueueDir: persisfile.SharedQueueDir(cfg.Paths),
+	})
 }
 
 func (srv *Server) setupSSERoute(ctx context.Context, r *chi.Mux, apiV1BasePath string) {
@@ -2252,9 +2226,7 @@ func (srv *Server) registerDedicatedSSEFetchers(registrar *sse.Multiplexer) {
 		}
 		registrar.SetPublishOnWake(sse.TopicTypeDAGRuns, true)
 		registrar.SetPublishOnWake(sse.TopicTypeQueues, true)
-		if srv.config != nil && srv.config.ProjectsEnabled {
-			registrar.SetMaxInterval(sse.TopicTypeQueues, queuesMaxInterval)
-		}
+		registrar.SetMaxInterval(sse.TopicTypeQueues, queuesMaxInterval)
 	}
 }
 
@@ -2269,8 +2241,9 @@ func externalAuthzLicensed(manager *license.Manager) bool {
 }
 
 // streamRecheck returns the check that an event stream runs at each
-// heartbeat, or nil when none applies: the project check while projects are
-// on, and the external check while the external authorization hook is on.
+// heartbeat, or nil when none applies: the project check when the server
+// serves projects, and the external check while the external authorization
+// hook is on.
 // A stream that the external policy no longer allows is closed rather than
 // emptied: its session then takes no new topics, and reopening it asks the
 // PDP again.

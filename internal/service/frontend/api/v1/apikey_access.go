@@ -17,13 +17,13 @@ import (
 
 // apiKeyManager is the caller of an API key route and the keys it manages.
 //
-// An admin manages every key. While projects are on, a manager of a project
-// also manages each key whose only roles are grants on projects in which the
-// caller is manager, up to the manager role, and that is a service account
-// or owned by the caller. A key with a server-wide role, a workspace grant,
-// or another user as owner needs an admin.
+// An admin manages every key. A manager of a project also manages each key
+// whose only roles are grants on projects in which the caller is manager,
+// up to the manager role, and that is a service account or owned by the
+// caller. A key with a server-wide role, a workspace grant, or another user
+// as owner needs an admin.
 type apiKeyManager struct {
-	// user is the caller while projects are on and roles apply to it.
+	// user is the caller while roles apply to it.
 	user  *auth.User
 	admin bool
 	// projectsOn reports that the API surface of projects is on.
@@ -33,7 +33,7 @@ type apiKeyManager struct {
 }
 
 // apiKeyManager returns what the caller of an API key route manages. While
-// projects are off, the caller must be an admin, as before projects.
+// the API surface of projects is off, the caller must be an admin.
 func (a *API) apiKeyManager(ctx context.Context) (*apiKeyManager, error) {
 	if a.projectAccess == nil {
 		if err := a.requireAdmin(ctx); err != nil {
@@ -149,7 +149,7 @@ func (a *API) refuseGrantsOnDeleting(ctx context.Context, grants []auth.ProjectG
 }
 
 // toAPIKey converts key, naming each project of its grants that the caller
-// can see. Grants are left out while projects are off.
+// can see. Grants are left out while the API surface of projects is off.
 func (m *apiKeyManager) toAPIKey(key *auth.APIKey) api.APIKey {
 	apiKey := toAPIKey(key)
 	apiKey.ProjectGrants = m.namedGrants(key.ProjectGrants)
@@ -157,7 +157,8 @@ func (m *apiKeyManager) toAPIKey(key *auth.APIKey) api.APIKey {
 }
 
 // namedGrants names the project of each of grants that the caller can see.
-// It returns nil while projects are off or when there are no grants.
+// It returns nil while the API surface of projects is off or when there are
+// no grants.
 func (m *apiKeyManager) namedGrants(projectGrants []auth.ProjectGrant) *api.ProjectGrants {
 	if m == nil || !m.projectsOn || len(projectGrants) == 0 {
 		return nil
@@ -171,19 +172,55 @@ func (m *apiKeyManager) namedGrants(projectGrants []auth.ProjectGrant) *api.Proj
 	return &grants
 }
 
-// parseAPIKeyWorkspaceAccess parses the workspace access of a key. A key
-// with project grants may be limited to no workspace, which leaves it no
-// server-wide role; the auth service checks the rest of that case.
-func (a *API) parseAPIKeyWorkspaceAccess(
-	ctx context.Context,
-	role auth.Role,
-	access *api.WorkspaceAccess,
-	hasProjectGrants bool,
-) (*auth.WorkspaceAccess, error) {
-	if hasProjectGrants && access != nil && !access.All && len(access.Grants) == 0 {
-		return &auth.WorkspaceAccess{Grants: []auth.WorkspaceGrant{}}, nil
+// storedAccess returns the role and workspace access that store the
+// server-wide role of a user or key. A nil role stores no server-wide role,
+// which leaves the account the roles of its project grants alone; the auth
+// service refuses such an account without grants.
+func storedAccess(role *api.UserRole) (auth.Role, *auth.WorkspaceAccess, error) {
+	if role == nil {
+		return auth.RoleViewer, &auth.WorkspaceAccess{Grants: []auth.WorkspaceGrant{}}, nil
 	}
-	return a.parseAndValidateWorkspaceAccess(ctx, role, access)
+	parsed, err := auth.ParseRole(string(*role))
+	if err != nil {
+		return auth.RoleNone, nil, &Error{
+			Code:       api.ErrorCodeBadRequest,
+			Message:    "Invalid role",
+			HTTPStatus: http.StatusBadRequest,
+		}
+	}
+	return parsed, auth.AllWorkspaceAccess(), nil
+}
+
+// updatedAccess returns the role and workspace access that an update with
+// role and clearRole stores, or nil ones when it leaves the server-wide role
+// as it is.
+func updatedAccess(role *api.UserRole, clearRole *bool) (*auth.Role, *auth.WorkspaceAccess, error) {
+	clearing := valueOf(clearRole)
+	if role != nil && clearing {
+		return nil, nil, &Error{
+			Code:       api.ErrorCodeBadRequest,
+			Message:    "role and clearRole cannot be sent together",
+			HTTPStatus: http.StatusBadRequest,
+		}
+	}
+	if role == nil && !clearing {
+		return nil, nil, nil
+	}
+	stored, access, err := storedAccess(role)
+	if err != nil {
+		return nil, nil, err
+	}
+	return &stored, access, nil
+}
+
+// apiServerRole returns the server-wide role of a user or key with the
+// stored role and workspace access, or nil when it has none.
+func apiServerRole(role auth.Role, access *auth.WorkspaceAccess) *api.UserRole {
+	serverRole := auth.ServerRole(role, access)
+	if !serverRole.IsSet() {
+		return nil
+	}
+	return ptrOf(api.UserRole(serverRole))
 }
 
 func badProjectGrantError(message string) *Error {
@@ -206,6 +243,6 @@ func apiKeyNotFoundError() *Error {
 // admin may create or change.
 var errAPIKeyNeedsAdmin = &Error{
 	Code:       api.ErrorCodeForbidden,
-	Message:    "Only an admin can manage an API key with a server-wide role, a workspace grant, a grant on a project the caller does not manage, or another user as owner",
+	Message:    "Only an admin can manage an API key with a server-wide role, a grant on a project the caller does not manage, or another user as owner",
 	HTTPStatus: http.StatusForbidden,
 }

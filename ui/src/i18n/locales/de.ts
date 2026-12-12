@@ -605,6 +605,8 @@ export const baseGerman = {
   'Default Layer': 'Standardebene',
   'Default only': 'Nur Standard',
   'Default profile': 'Standardprofil',
+  'Project defaults': 'Projektvorgaben',
+  Project: 'Projekt',
   'Default route for workflows without workflow overrides.':
     'Standardweg für Abläufe ohne eigene Abweichung.',
   'Default route for workflows without workspace or workflow overrides.':
@@ -856,8 +858,6 @@ export const baseGerman = {
   'Full view': 'Vollansicht',
   'Generate HMAC': 'HMAC erzeugen',
   'Git Sync': 'Git-Abgleich',
-  'Git sync allows you to synchronize workflow definitions and Wiki pages with a remote Git repository. Configure it in your server settings.':
-    'Der Git-Abgleich gleicht Ablauf-Definitionen und Wiki-Seiten mit einem entfernten Git-Repository ab. Einrichten in den Server-Einstellungen.',
   Global: 'Global',
   '{project} project defaults inherited by its workflows':
     'Vorgaben des Projekts {project}, die seine Abläufe erben',
@@ -1050,8 +1050,6 @@ export const baseGerman = {
   'Manage channels': 'Kanäle verwalten',
   'Manage connections to remote Dagu instances':
     'Verbindungen zu entfernten Dagu-Instanzen verwalten',
-  'Manage environment profiles and individual secret references used by runs.':
-    'Umgebungsprofile und einzelne Geheimnis-Verweise der Läufe verwalten.',
   'Manage rules': 'Regeln verwalten',
   'Manage user accounts and their roles': 'Benutzerkonten und Rollen verwalten',
   'Manage views…': 'Ansichten verwalten…',
@@ -2119,10 +2117,10 @@ export const baseGerman = {
     'Dieser Ablauf ist nicht im gewählten Arbeitsbereich.',
   'This workflow override has no destinations. Inherited rules are not used while the override exists.':
     'Diese Ablauf-Abweichung hat keine Ziele. Solange sie besteht, gelten geerbte Regeln nicht.',
+  "This workflow override replaces the project's rules for future runs. Send test verifies delivery now.":
+    'Diese Ablauf-Abweichung ersetzt die Regeln des Projekts für künftige Läufe. Test senden prüft die Zustellung jetzt.',
   'This workflow override replaces the project rules for future runs. Send test verifies delivery now.':
     'Diese Ablauf-Abweichung ersetzt die Regeln des Projekts für künftige Läufe. Test senden prüft die Zustellung jetzt.',
-  'This workflow override replaces workspace and Global rules for future runs. Send test verifies delivery now.':
-    'Diese Ablauf-Abweichung ersetzt die Regeln von Arbeitsbereich und Global für künftige Läufe. Test senden prüft die Zustellung jetzt.',
   'This DAG uses': 'Dieser DAG verwendet',
   'This feature requires an active Dagu license or trial. Visit the':
     'Diese Funktion braucht eine aktive Dagu-Lizenz oder Testphase. Siehe',
@@ -2289,7 +2287,7 @@ export const baseGerman = {
   Workflows: 'Abläufe',
   'Workflows page': 'Seite Abläufe',
   Workspace: 'Arbeitsbereich',
-  'Workspace access': 'Zugriff auf Arbeitsbereiche',
+  'Project access': 'Zugriff auf Projekte',
   'Workspace Access': 'Zugriff auf Arbeitsbereiche',
   'Workspace access is': 'Zugriff auf Arbeitsbereiche ist',
   'Workspace default profile': 'Standardprofil des Arbeitsbereichs',
@@ -2586,8 +2584,8 @@ export const baseGerman = {
   'View artifacts for {name} {runId}': 'Artefakte von {name} {runId} ansehen',
   'View {label}': '{label} ansehen',
   'Wiki pages': 'Wiki-Seiten',
-  'Workspace access managed by {provider}':
-    'Zugriff auf Arbeitsbereiche verwaltet von {provider}',
+  'Project access managed by {provider}':
+    'Zugriff auf Projekte verwaltet von {provider}',
   'You have unsaved changes in {page}. Discard changes?':
     '{page} hat ungespeicherte Änderungen. Verwerfen?',
   '“{name}” will be removed for everyone with access to this workspace scope. Workflows are not affected.':

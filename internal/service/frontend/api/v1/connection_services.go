@@ -66,12 +66,12 @@ func (a *API) ListConnectionTemplates(_ context.Context, request api.ListConnect
 // StoredConnectionTools returns the tools that each MCP service of the
 // named connection listed when its catalog was last saved, without
 // listing any server. A service without a saved catalog has an error and
-// no tools. It needs developer or above in the connection's workspace.
-func (a *API) StoredConnectionTools(ctx context.Context, name string, workspace *string) ([]api.ConnectionToolServer, error) {
+// no tools. It needs developer or above in the connection's project.
+func (a *API) StoredConnectionTools(ctx context.Context, name string) ([]api.ConnectionToolServer, error) {
 	if a.connectionStore == nil || a.toolCatalog == nil {
 		return nil, errConnectionsUnavailable
 	}
-	conn, err := a.getConnection(ctx, name, workspace, auth.Role.CanWrite)
+	conn, err := a.getConnection(ctx, name, auth.Role.CanWrite)
 	if err != nil {
 		return nil, err
 	}
@@ -90,7 +90,7 @@ func (a *API) StoredConnectionTools(ctx context.Context, name string, workspace 
 // TestConnection probes each of a connection's services with its live
 // token, or a static mcp connection's server with its stored credential.
 func (a *API) TestConnection(ctx context.Context, request api.TestConnectionRequestObject) (api.TestConnectionResponseObject, error) {
-	conn, err := a.getConnection(ctx, request.Name, request.Params.Workspace, auth.Role.CanWrite)
+	conn, err := a.getConnection(ctx, request.Name, auth.Role.CanWrite)
 	if err != nil {
 		return nil, err
 	}
@@ -104,7 +104,7 @@ func (a *API) TestConnection(ctx context.Context, request api.TestConnectionRequ
 // ListConnectionTools reads the tool catalog of each MCP service of a
 // connection, or of the one that the request names.
 func (a *API) ListConnectionTools(ctx context.Context, request api.ListConnectionToolsRequestObject) (api.ListConnectionToolsResponseObject, error) {
-	conn, err := a.getConnection(ctx, request.Name, request.Params.Workspace, auth.Role.CanWrite)
+	conn, err := a.getConnection(ctx, request.Name, auth.Role.CanWrite)
 	if err != nil {
 		return nil, err
 	}

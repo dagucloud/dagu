@@ -10,9 +10,7 @@ import (
 	"fmt"
 	"log/slog"
 	"slices"
-	"strings"
 	"time"
-	"unicode"
 
 	"github.com/google/uuid"
 
@@ -27,11 +25,9 @@ var _ connection.Store = (*ConnectionStore)(nil)
 
 const connectionStoreName = "connection store"
 
-// notificationSegment holds the notification connection's records. It is
-// not a valid workspace name, so no workspace shares it.
+// notificationSegment holds the records of the notification connection,
+// the one connection of the server's store.
 const notificationSegment = ".notification"
-
-const upperCaseEscape = '~'
 
 // ConnectionStore persists OAuth apps, connections, token state, and tool
 // catalogs in four collections.
@@ -44,15 +40,15 @@ type ConnectionStore struct {
 	// records, across every process that shares the collections.
 	lifecycle persis.Lock
 	codec     connectionCodec
-	// project, when set, is the one project whose connections the store
-	// keeps. See NewProjectConnectionStore.
+	// project is the project whose connections the store keeps, or empty
+	// for the server's store. See NewProjectConnectionStore.
 	project string
 }
 
-// NewConnectionStore creates a connection store that keeps apps,
-// connection metadata, token state, and catalogs in the given collections,
-// encrypting secrets with enc. lifecycle must be shared by every store of
-// the same collections.
+// NewConnectionStore creates the server's connection store, which keeps
+// the OAuth apps and the notification connection, with its token state and
+// catalogs, in the given collections, encrypting secrets with enc.
+// lifecycle must be shared by every store of the same collections.
 func NewConnectionStore(
 	apps, conns, tokens, catalogs persis.Collection,
 	lifecycle persis.Lock,
@@ -206,7 +202,7 @@ func (s *ConnectionStore) Create(ctx context.Context, conn *connection.Connectio
 		return nil, err
 	}
 	if !s.holds(stored.Key()) {
-		return nil, fmt.Errorf("%w: the connection belongs to %q, not to project %q", connection.ErrInvalid, stored.Workspace, s.project)
+		return nil, fmt.Errorf("%w: the connection belongs to %q, not to project %q", connection.ErrInvalid, stored.Project, s.project)
 	}
 	data, err := persis.Encode(connectionToRecord(&stored))
 	if err != nil {
@@ -273,15 +269,11 @@ func (s *ConnectionStore) Get(ctx context.Context, key connection.Key) (*connect
 	return s.decodeConnectionFor(rec, key)
 }
 
-func (s *ConnectionStore) List(ctx context.Context, workspace string) ([]*connection.Connection, error) {
-	prefix := workspaceSegment(workspace) + "/"
-	if s.project != "" {
-		if workspace != s.project {
-			return []*connection.Connection{}, nil
-		}
-		prefix = ""
+func (s *ConnectionStore) List(ctx context.Context, project string) ([]*connection.Connection, error) {
+	if project != s.project {
+		return []*connection.Connection{}, nil
 	}
-	recs, err := s.conns.listTolerant(ctx, prefix, "connection")
+	recs, err := s.conns.listTolerant(ctx, s.recordPrefix(), "connection")
 	if err != nil {
 		return nil, fmt.Errorf("connection store: list connections: %w", err)
 	}
@@ -292,9 +284,6 @@ func (s *ConnectionStore) List(ctx context.Context, workspace string) ([]*connec
 			logger.Warn(ctx, "connection store: failed to load connection", slog.String("record", rec.ID), tag.Error(err))
 			continue
 		}
-		if conn.Workspace != workspace {
-			continue
-		}
 		conns = append(conns, conn)
 	}
 	slices.SortFunc(conns, func(a, b *connection.Connection) int { return cmp.Compare(a.Name, b.Name) })
@@ -302,7 +291,7 @@ func (s *ConnectionStore) List(ctx context.Context, workspace string) ([]*connec
 }
 
 func (s *ConnectionStore) ListAll(ctx context.Context) ([]*connection.Connection, error) {
-	recs, err := listAllStrict(ctx, s.conns.col, persis.ListQuery{})
+	recs, err := listAllStrict(ctx, s.conns.col, persis.ListQuery{Prefix: s.recordPrefix()})
 	if err != nil {
 		return nil, fmt.Errorf("connection store: list connections: %w", err)
 	}
@@ -593,17 +582,15 @@ func (s *ConnectionStore) decodeConnectionFor(rec *persis.Record, key connection
 	return conn, nil
 }
 
-// decodeConnection decodes rec. A project's store owns each connection it
-// holds, whatever owner the record names.
+// decodeConnection decodes rec. The store owns each connection it holds,
+// whatever owner the record names.
 func (s *ConnectionStore) decodeConnection(rec *persis.Record) (*connection.Connection, error) {
 	var stored connectionRecord
 	if err := persis.Decode(rec, &stored); err != nil {
 		return nil, fmt.Errorf("connection store: decode connection: %w", err)
 	}
 	conn := connectionFromRecord(&stored)
-	if s.project != "" {
-		conn.Workspace = s.project
-	}
+	conn.Project = s.project
 	return conn, nil
 }
 
@@ -670,17 +657,22 @@ func swapRecord(
 
 // holds reports whether key names a connection the store may keep.
 func (s *ConnectionStore) holds(key connection.Key) bool {
-	return key.Validate() == nil && (s.project == "" || key.Workspace == s.project)
+	return key.Validate() == nil && key.Project == s.project
 }
 
 // recordID names the records of the connection with key in the connection
-// and token collections. Its catalogs are below it. A project's store,
-// which holds one owner's connections, names them by name alone.
+// and token collections. Its catalogs are below it.
 func (s *ConnectionStore) recordID(key connection.Key) string {
+	return s.recordPrefix() + key.Name
+}
+
+// recordPrefix starts the IDs of the store's connection and token records.
+// A project's store names them by name alone.
+func (s *ConnectionStore) recordPrefix() string {
 	if s.project != "" {
-		return key.Name
+		return ""
 	}
-	return workspaceSegment(key.Workspace) + "/" + key.Name
+	return notificationSegment + "/"
 }
 
 func (s *ConnectionStore) catalogRecordID(key connection.Key, service string) string {
@@ -702,23 +694,4 @@ func recordIDs(ctx context.Context, col persis.Collection, prefix string) ([]str
 		ids[i] = rec.ID
 	}
 	return ids, nil
-}
-
-// workspaceSegment writes each uppercase letter as upperCaseEscape and its
-// lowercase form. Workspace names differ in case, and a file system that
-// ignores case would otherwise give two workspaces one record. The escape
-// is not a workspace name character, so no two names share a segment.
-func workspaceSegment(workspace string) string {
-	if workspace == "" {
-		return notificationSegment
-	}
-	var b strings.Builder
-	for _, r := range workspace {
-		if unicode.IsUpper(r) {
-			b.WriteRune(upperCaseEscape)
-			r = unicode.ToLower(r)
-		}
-		b.WriteRune(r)
-	}
-	return b.String()
 }

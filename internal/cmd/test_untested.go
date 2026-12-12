@@ -41,7 +41,7 @@ func testedDAGFile(path string) string {
 // whose DAG file does not exist, or belongs to no project, stays in the
 // project of its own directory, which runs it or reports it as invalid.
 func (c *Context) projectFile(path string) (string, error) {
-	if !c.Config.ProjectsEnabled || c.projectStores == nil || !spec.IsTestFile(path) {
+	if c.projectStores == nil || !spec.IsTestFile(path) {
 		return path, nil
 	}
 	dag := testedDAGFile(path)

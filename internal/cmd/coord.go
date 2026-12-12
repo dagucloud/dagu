@@ -58,7 +58,7 @@ func CmdCoordinator() *cobra.Command {
 
 The coordinator server provides a central point for distributed workers to:
 - Poll for tasks to execute
-- Fetch DAG definitions and workspace bundles
+- Fetch DAG definitions and file-dependency bundles
 - Report task execution status, logs, artifacts, and persistent state
 - Send heartbeats, task-claim acknowledgements, and cancellation requests
 
@@ -156,7 +156,7 @@ func runCoordinator(ctx *Context, _ []string) error {
 
 // newCoordinator constructs the coordinator service and handler with peerCA,
 // from prepareCoordinatorPeerCA. The given stores are the default project's;
-// projects, nil while projects are off, holds the others'.
+// projects holds the others'.
 func newCoordinator(
 	ctx *Context,
 	peerCA preparedPeerCA,
@@ -304,7 +304,6 @@ func newCoordinator(
 		ConnectionsEnabled:        cfg.ConnectionsEnabled,
 		ModelGateway:              models,
 		Projects:                  coordinatorProjectSource(cfg, projects),
-		ProjectsEnabled:           cfg.ProjectsEnabled,
 		NodeInventory:             nodeInventory,
 		TrustedHostKeys:           hostKeys,
 		AgentSessionCleanupQueue:  persistence.AgentSessionCleanupQueue,

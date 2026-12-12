@@ -35,28 +35,23 @@ const useSSEMock = vi.mocked(useSSE);
 
 function renderAttention(
   connectionsEnabled: boolean,
-  projects?: Partial<ProjectContextValue>
+  projects: Partial<ProjectContextValue> = {}
 ) {
   const wrapper = ({ children }: { children: React.ReactNode }) => (
     <ConfigContext.Provider value={{ connectionsEnabled } as Config}>
-      {projects ? (
-        <ProjectContext.Provider
-          value={{
-            enabled: true,
-            projects: [{ name: 'ops', displayName: 'ops' } as Project],
-            loaded: true,
-            error: null,
-            project: 'ops',
-            selectProject: vi.fn(),
-            refresh: vi.fn(),
-            ...projects,
-          }}
-        >
-          {children}
-        </ProjectContext.Provider>
-      ) : (
-        children
-      )}
+      <ProjectContext.Provider
+        value={{
+          projects: [{ name: 'ops', displayName: 'ops' } as Project],
+          loaded: true,
+          error: null,
+          project: 'ops',
+          selectProject: vi.fn(),
+          refresh: vi.fn(),
+          ...projects,
+        }}
+      >
+        {children}
+      </ProjectContext.Provider>
     </ConfigContext.Provider>
   );
   return renderHook(() => useConnectionAttention(), { wrapper });
@@ -90,7 +85,7 @@ describe('useConnectionAttention', () => {
     expect(result.current).toEqual({
       needsReconnect: 0,
       refreshTokenExpiring: 0,
-      workspaces: [],
+      signedIn: 0,
     });
   });
 

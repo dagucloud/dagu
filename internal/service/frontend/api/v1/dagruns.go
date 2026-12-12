@@ -363,7 +363,7 @@ func (a *API) draftRunProfile(ctx context.Context, profile *api.RuntimeProfileOv
 	if err := a.requireDAGWriteForWorkspace(ctx, workspaceName); err != nil {
 		return "", err
 	}
-	return a.runProfileForDAG(ctx, fileName, workspaceName, profile)
+	return a.runProfileForDAG(ctx, fileName, profile)
 }
 
 // EnqueueDAGRunFromSpec implements api.StrictServerInterface.
@@ -712,7 +712,7 @@ func (a *API) loadInlineDAG(ctx context.Context, specContent string, name *strin
 }
 
 func (a *API) restoreDAGRunSnapshot(ctx context.Context, dag *ir.DAG, status *ir.DAGRunStatus) (*ir.DAG, string, error) {
-	dag, err := a.refreshBaseSMTP(ctx, dag, status)
+	dag, err := a.refreshBaseSMTP(dag)
 	if err != nil {
 		return nil, "", err
 	}
@@ -766,10 +766,7 @@ func (a *API) ListDAGRuns(ctx context.Context, request api.ListDAGRunsRequestObj
 	if err != nil {
 		return nil, err
 	}
-	workspaceFilter, err := a.workspaceFilterForParams(ctx, request.Params.Workspace)
-	if err != nil {
-		return nil, err
-	}
+	workspaceFilter := a.workspaceFilterForContext(ctx)
 	opts.query.WorkspaceFilter = workspaceFilter
 	if err := a.scopeToBackfill(ctx, &opts.query); err != nil {
 		return nil, err
@@ -816,10 +813,7 @@ func (a *API) ListDAGRunsByName(ctx context.Context, request api.ListDAGRunsByNa
 	if err != nil {
 		return nil, err
 	}
-	workspaceFilter, err := a.workspaceFilterForParams(ctx, request.Params.Workspace)
-	if err != nil {
-		return nil, err
-	}
+	workspaceFilter := a.workspaceFilterForContext(ctx)
 	opts.query.WorkspaceFilter = workspaceFilter
 	var dagRunID string
 	if request.Params.DagRunId != nil {
@@ -3517,7 +3511,7 @@ func (a *API) retryDAGRun(ctx context.Context, dagName, dagRunID, retryDagRunID,
 		if dag.Type == ir.TypeBuild {
 			return retryDAGRunResult{}, buildRequiresLocalAPIError()
 		}
-		dag, err = a.refreshBaseSMTP(ctx, dag, prevStatus)
+		dag, err = a.refreshBaseSMTP(dag)
 		if err != nil {
 			return retryDAGRunResult{}, err
 		}
@@ -3525,7 +3519,7 @@ func (a *API) retryDAGRun(ctx context.Context, dagName, dagRunID, retryDagRunID,
 		opts := []executor.TaskOption{
 			executor.WithWorkerSelector(dag.WorkerSelector),
 			executor.WithPreviousStatus(prevStatus),
-			executor.WithBaseConfig(executor.ResolveBaseConfig(dag.BaseConfigData, a.config.Paths.BaseConfig), dag.BaseConfigWorkspace),
+			executor.WithBaseConfig(executor.ResolveBaseConfig(dag.BaseConfigData, a.config.Paths.BaseConfig)),
 			executor.WithSkills(ir.SkillEntries(dag)),
 		}
 		// A retry that resumes agent sessions goes to the worker that holds them.
@@ -4119,7 +4113,6 @@ func (a *API) rescheduleDAGRun(ctx context.Context, dagName, dagRunID string, op
 			snapshotLoadOpts = append(snapshotLoadOpts,
 				spec.WithBaseConfig(a.config.Paths.BaseConfig),
 				spec.WithBaseConfigFallback(a.baseConfigFallback...),
-				spec.WithWorkspaceBaseConfigDir(a.config.WorkspaceBaseConfigDir()),
 			)
 		}
 
@@ -4873,14 +4866,14 @@ func (a *API) resumeManagedAttempt(ctx context.Context, dag *ir.DAG, status *ir.
 		}
 	}
 	if worker != "" || dispatch.ShouldDispatchToCoordinator(dag, a.coordinatorCli != nil, a.defaultExecMode) {
-		dag, err = a.refreshBaseSMTP(ctx, dag, status)
+		dag, err = a.refreshBaseSMTP(dag)
 		if err != nil {
 			return err
 		}
 		options := []executor.TaskOption{
 			executor.WithWorkerSelector(dag.WorkerSelector),
 			executor.WithPreviousStatus(status),
-			executor.WithBaseConfig(executor.ResolveBaseConfig(dag.BaseConfigData, a.config.Paths.BaseConfig), dag.BaseConfigWorkspace),
+			executor.WithBaseConfig(executor.ResolveBaseConfig(dag.BaseConfigData, a.config.Paths.BaseConfig)),
 			executor.WithSkills(ir.SkillEntries(dag)),
 		}
 		if worker != "" {
@@ -5949,11 +5942,7 @@ func (a *API) dagRunListOptionsFromQueryString(ctx context.Context, queryString 
 		return dagRunListOptions{}, err
 	}
 
-	workspaceParam := workspaceParamFromValues(params)
-	workspaceFilter, err := a.workspaceFilterForParams(ctx, workspaceParam)
-	if err != nil {
-		return dagRunListOptions{}, err
-	}
+	workspaceFilter := a.workspaceFilterForContext(ctx)
 	opts.query.WorkspaceFilter = workspaceFilter
 	if err := a.scopeToBackfill(ctx, &opts.query); err != nil {
 		return dagRunListOptions{}, err
@@ -6056,7 +6045,6 @@ func (a *API) loadCurrentRescheduleDAG(ctx context.Context, sourceFile, nameOver
 		spec.DeferQueue(),
 		spec.WithBaseConfig(a.config.Paths.BaseConfig),
 		spec.WithBaseConfigFallback(a.baseConfigFallback...),
-		spec.WithWorkspaceBaseConfigDir(a.config.WorkspaceBaseConfigDir()),
 		spec.WithDAGsDir(a.config.Paths.DAGsDir),
 	}
 	if nameOverride != "" {
@@ -6120,37 +6108,9 @@ func selectLogFile(node *ir.Node, stream api.Stream) string {
 	return node.Stdout
 }
 
-func (a *API) refreshBaseSMTP(ctx context.Context, dag *ir.DAG, status *ir.DAGRunStatus) (*ir.DAG, error) {
-	if dag.BaseConfigWorkspace == nil && !status.Parent.Zero() {
-		var attempt dagrun.Attempt
-		var err error
-		if status.Root.Zero() || status.Parent.ID == status.Root.ID {
-			attempt, err = a.dagRunRepository.FindAttempt(ctx, status.Parent)
-		} else {
-			attempt, err = a.dagRunRepository.FindSubAttempt(ctx, status.Root, status.Parent.ID)
-		}
-		if err != nil {
-			return nil, err
-		}
-		parent, err := attempt.ReadDAG(ctx)
-		if err != nil {
-			return nil, err
-		}
-		parentStatus, err := attempt.ReadStatus(ctx)
-		if err != nil {
-			return nil, err
-		}
-		parentCopy := *parent
-		parentCopy.LocalDAGs = map[string]*ir.DAG{dag.Name: dag}
-		parent, err = a.refreshBaseSMTP(ctx, &parentCopy, parentStatus)
-		if err != nil {
-			return nil, err
-		}
-		return parent.LocalDAGs[dag.Name], nil
-	}
+func (a *API) refreshBaseSMTP(dag *ir.DAG) (*ir.DAG, error) {
 	return spec.RefreshBaseSMTP(dag,
 		spec.WithBaseConfig(a.config.Paths.BaseConfig),
 		spec.WithBaseConfigFallback(a.baseConfigFallback...),
-		spec.WithWorkspaceBaseConfigDir(a.config.WorkspaceBaseConfigDir()),
 	)
 }

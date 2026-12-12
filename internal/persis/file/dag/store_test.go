@@ -46,9 +46,8 @@ func TestMain(m *testing.M) {
 func newRepository(baseDir string, opts ...Option) *persis.DAGRepository {
 	store := NewStore(baseDir, opts...)
 	return persis.NewDAGRepository(store, persis.DAGRepositoryOptions{
-		BaseConfigPath:         store.baseConfigPath,
-		WorkspaceBaseConfigDir: store.workspaceBaseConfigDir,
-		Calendars:              store.calendars,
+		BaseConfigPath: store.baseConfigPath,
+		Calendars:      store.calendars,
 	})
 }
 
@@ -1016,10 +1015,6 @@ steps:
 		result.Items[0].FileName,
 		result.Items[1].FileName,
 	})
-	assert.Equal(t, []string{"", "ops"}, []string{
-		result.Items[0].Workspace,
-		result.Items[1].Workspace,
-	})
 
 	result, errs, err = store.SearchCursor(ctx, persis.DAGSearchOptions{
 		Query:      "needle",
@@ -1034,7 +1029,6 @@ steps:
 	require.Empty(t, errs)
 	require.Len(t, result.Items, 1)
 	assert.Equal(t, "ops-dag", result.Items[0].FileName)
-	assert.Equal(t, "ops", result.Items[0].Workspace)
 }
 
 func TestSearchMatchesFiltersByLabels(t *testing.T) {
@@ -1636,48 +1630,6 @@ steps:
 	require.Equal(t, []string{"build"}, dag.Steps[1].Depends)
 }
 
-func TestLoadSpecWithWorkspaceBaseConfig(t *testing.T) {
-	rootDir := t.TempDir()
-	dagDir := filepath.Join(rootDir, "dags")
-	workspaceConfigDir := filepath.Join(rootDir, "workspaces")
-	require.NoError(t, os.MkdirAll(filepath.Join(workspaceConfigDir, "ops"), 0750))
-
-	baseConfig := filepath.Join(rootDir, "base.yaml")
-	require.NoError(t, os.WriteFile(baseConfig, []byte(`
-env:
-  GLOBAL_ONLY: "1"
-  SHARED: "global"
-log_dir: "/global/logs"
-`), 0600))
-	require.NoError(t, os.WriteFile(filepath.Join(workspaceConfigDir, "ops", "base.yaml"), []byte(`
-env:
-  WORKSPACE_ONLY: "1"
-  SHARED: "workspace"
-log_dir: "/workspace/logs"
-`), 0600))
-
-	store := newRepository(
-		dagDir,
-		WithBaseConfig(baseConfig),
-		WithWorkspaceBaseConfigDir(workspaceConfigDir),
-		WithSkipExamples(true),
-	)
-	ctx := context.Background()
-
-	dag, err := store.LoadSpec(ctx, []byte(`name: workspace-config-dag
-labels:
-  - workspace=ops
-steps:
-  - name: step1
-    run: echo "hello"
-`), "", persis.DAGLoadOptions{})
-	require.NoError(t, err)
-	assert.Contains(t, dag.Env, "GLOBAL_ONLY=1")
-	assert.Contains(t, dag.Env, "WORKSPACE_ONLY=1")
-	assert.Contains(t, dag.Env, "SHARED=workspace")
-	assert.Equal(t, "/workspace/logs", dag.LogDir)
-}
-
 func TestGetMetadataRefreshesCacheWhenBaseConfigChanges(t *testing.T) {
 	rootDir := t.TempDir()
 	dagDir := filepath.Join(rootDir, "dags")
@@ -1714,93 +1666,6 @@ steps:
 	require.NotSame(t, dag, reloaded)
 	require.Equal(t, ir.TypeChain, reloaded.Type)
 	require.Equal(t, 1, cache.Size())
-}
-
-func TestGetMetadataRefreshesCacheWhenWorkspaceBaseConfigChanges(t *testing.T) {
-	rootDir := t.TempDir()
-	dagDir := filepath.Join(rootDir, "dags")
-	workspaceConfigDir := filepath.Join(rootDir, "workspaces")
-	require.NoError(t, os.MkdirAll(filepath.Join(workspaceConfigDir, "ops"), 0750))
-	require.NoError(t, os.MkdirAll(dagDir, 0750))
-
-	baseConfig := filepath.Join(rootDir, "base.yaml")
-	require.NoError(t, os.WriteFile(baseConfig, []byte("type: graph\n"), 0600))
-	workspaceBaseConfig := filepath.Join(workspaceConfigDir, "ops", "base.yaml")
-	require.NoError(t, os.WriteFile(workspaceBaseConfig, []byte("max_active_steps: 1\n"), 0600))
-
-	cache := fileutil.NewCache[*ir.DAG]("dag_definition", 16, time.Hour)
-	store := newRepository(
-		dagDir,
-		WithBaseConfig(baseConfig),
-		WithWorkspaceBaseConfigDir(workspaceConfigDir),
-		WithFileCache(cache),
-		WithSkipExamples(true),
-	)
-	ctx := context.Background()
-
-	require.NoError(t, os.WriteFile(filepath.Join(dagDir, "workspace-cache-refresh.yaml"), []byte(`name: workspace-cache-refresh
-labels:
-  - workspace=ops
-steps:
-  - name: step1
-    run: echo "hello"
-`), 0600))
-
-	dag, err := store.GetMetadata(ctx, "workspace-cache-refresh")
-	require.NoError(t, err)
-	require.Equal(t, 1, cache.Size())
-	require.Equal(t, 1, dag.MaxActiveSteps)
-
-	time.Sleep(10 * time.Millisecond)
-	require.NoError(t, os.WriteFile(workspaceBaseConfig, []byte("max_active_steps: 2\n"), 0600))
-
-	reloaded, err := store.GetMetadata(ctx, "workspace-cache-refresh")
-	require.NoError(t, err)
-	require.NotSame(t, dag, reloaded)
-	require.Equal(t, 2, reloaded.MaxActiveSteps)
-	require.Equal(t, 1, cache.Size())
-}
-
-// A workspace directory reached through a symlink is read through the link,
-// so editing its base config must refresh cached metadata too.
-func TestGetMetadataRefreshesCacheWhenSymlinkedWorkspaceBaseConfigChanges(t *testing.T) {
-	rootDir := t.TempDir()
-	dagDir := filepath.Join(rootDir, "dags")
-	workspaceConfigDir := filepath.Join(rootDir, "workspaces")
-	targetDir := filepath.Join(rootDir, "ops-config")
-	require.NoError(t, os.MkdirAll(dagDir, 0750))
-	require.NoError(t, os.MkdirAll(workspaceConfigDir, 0750))
-	require.NoError(t, os.MkdirAll(targetDir, 0750))
-	if err := os.Symlink(targetDir, filepath.Join(workspaceConfigDir, "ops")); err != nil {
-		t.Skipf("symlink creation is unavailable: %v", err)
-	}
-	workspaceBaseConfig := filepath.Join(targetDir, "base.yaml")
-	require.NoError(t, os.WriteFile(workspaceBaseConfig, []byte("max_active_steps: 1\n"), 0600))
-
-	store := newRepository(
-		dagDir,
-		WithWorkspaceBaseConfigDir(workspaceConfigDir),
-		WithFileCache(fileutil.NewCache[*ir.DAG]("dag_definition", 16, time.Hour)),
-		WithSkipExamples(true),
-	)
-	ctx := context.Background()
-	require.NoError(t, os.WriteFile(filepath.Join(dagDir, "linked-workspace.yaml"), []byte(`labels:
-  - workspace=ops
-steps:
-  - name: step1
-    run: echo "hello"
-`), 0600))
-
-	dag, err := store.GetMetadata(ctx, "linked-workspace")
-	require.NoError(t, err)
-	require.Equal(t, 1, dag.MaxActiveSteps)
-
-	time.Sleep(10 * time.Millisecond)
-	require.NoError(t, os.WriteFile(workspaceBaseConfig, []byte("max_active_steps: 2\n"), 0600))
-
-	reloaded, err := store.GetMetadata(ctx, "linked-workspace")
-	require.NoError(t, err)
-	require.Equal(t, 2, reloaded.MaxActiveSteps)
 }
 
 func TestListRebuildsIndexWhenBaseConfigChanges(t *testing.T) {
@@ -1844,58 +1709,6 @@ steps:
 	require.True(t, indexInfoAfter.ModTime().After(indexInfoBefore.ModTime()))
 }
 
-func TestListRebuildsIndexWhenWorkspaceBaseConfigChanges(t *testing.T) {
-	rootDir := t.TempDir()
-	dagDir := filepath.Join(rootDir, "dags")
-	workspaceConfigDir := filepath.Join(rootDir, "workspaces")
-	require.NoError(t, os.MkdirAll(filepath.Join(workspaceConfigDir, "ops"), 0750))
-	require.NoError(t, os.MkdirAll(dagDir, 0750))
-
-	baseConfig := filepath.Join(rootDir, "base.yaml")
-	require.NoError(t, os.WriteFile(baseConfig, []byte("type: graph\n"), 0600))
-	workspaceBaseConfig := filepath.Join(workspaceConfigDir, "ops", "base.yaml")
-	require.NoError(t, os.WriteFile(workspaceBaseConfig, []byte("max_active_steps: 1\n"), 0600))
-
-	store := newRepository(
-		dagDir,
-		WithBaseConfig(baseConfig),
-		WithWorkspaceBaseConfigDir(workspaceConfigDir),
-		WithSkipExamples(true),
-	)
-	ctx := context.Background()
-
-	require.NoError(t, os.WriteFile(filepath.Join(dagDir, "workspace-index-refresh.yaml"), []byte(`name: workspace-index-refresh
-labels:
-  - workspace=ops
-steps:
-  - name: step1
-    run: echo "hello"
-`), 0600))
-
-	result, errList, err := store.List(ctx, persis.DAGListOptions{})
-	require.NoError(t, err)
-	require.Empty(t, errList)
-	require.Len(t, result.Items, 1)
-
-	indexPath := filepath.Join(dagDir, dagindex.IndexFileName)
-	indexInfoBefore, err := os.Stat(indexPath)
-	require.NoError(t, err)
-
-	time.Sleep(10 * time.Millisecond)
-	require.NoError(t, os.WriteFile(workspaceBaseConfig, []byte("max_active_steps: 2\n"), 0600))
-
-	result, errList, err = store.List(ctx, persis.DAGListOptions{})
-	require.NoError(t, err)
-	require.Empty(t, errList)
-	require.Len(t, result.Items, 1)
-
-	indexInfoAfter, err := os.Stat(indexPath)
-	require.NoError(t, err)
-	require.True(t, indexInfoAfter.ModTime().After(indexInfoBefore.ModTime()))
-}
-
-// The base config may live inside the DAG directory; it applies to every DAG
-// but must not be listed as one.
 func TestListExcludesBaseConfigInDAGDir(t *testing.T) {
 	baseConfigYAML := []byte(`actions:
   greet:
@@ -3146,51 +2959,41 @@ func TestLabelListUsesIndex(t *testing.T) {
 }
 
 func TestBaseConfigLifecycle(t *testing.T) {
-	for _, scope := range []string{"global", "workspace"} {
-		t.Run(scope, func(t *testing.T) {
-			root := t.TempDir()
-			dir := filepath.Join(root, "dags")
-			require.NoError(t, os.MkdirAll(dir, 0750))
-			require.NoError(t, os.WriteFile(filepath.Join(dir, "scheduled.yaml"), []byte("labels: [workspace=ops]\nsteps:\n  - run: echo tick\n"), 0600))
-			basePath := filepath.Join(root, "base.yaml")
-			opts := []Option{WithSkipExamples(true), WithBaseConfig(basePath)}
-			if scope == "workspace" {
-				workspaceDir := filepath.Join(root, "workspaces")
-				require.NoError(t, os.MkdirAll(filepath.Join(workspaceDir, "ops"), 0750))
-				basePath = filepath.Join(workspaceDir, "ops", "base.yaml")
-				opts = append(opts, WithWorkspaceBaseConfigDir(workspaceDir))
-			}
-			newStore := func() *persis.DAGRepository {
-				return newRepository(dir, append(opts, WithFileCache(fileutil.NewCache[*ir.DAG]("base-lifecycle", 16, 0)))...)
-			}
-			repo := newStore()
-			check := func(want string) {
-				// Listing first also checks an index left by another store instance.
-				result, issues, err := repo.List(t.Context(), persis.DAGListOptions{})
-				require.NoError(t, err)
-				require.Empty(t, issues)
-				require.Len(t, result.Items, 1)
-				metadata, err := repo.GetMetadata(t.Context(), "scheduled")
-				require.NoError(t, err)
-				for _, dag := range []*ir.DAG{result.Items[0].DAG, metadata} {
-					if want == "" {
-						require.Empty(t, dag.Schedule)
-					} else {
-						require.Len(t, dag.Schedule, 1)
-						require.Equal(t, want, dag.Schedule[0].Expression)
-					}
-				}
-			}
-			check("")
-			require.NoError(t, os.WriteFile(basePath, []byte("schedule: '0 * * * *'\n"), 0600))
-			check("0 * * * *")
-			require.NoError(t, os.WriteFile(basePath, []byte("schedule: '30 * * * *'\n"), 0600))
-			repo = newStore()
-			check("30 * * * *")
-			require.NoError(t, os.Remove(basePath))
-			check("")
-		})
+	root := t.TempDir()
+	dir := filepath.Join(root, "dags")
+	require.NoError(t, os.MkdirAll(dir, 0750))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "scheduled.yaml"), []byte("steps:\n  - run: echo tick\n"), 0600))
+	basePath := filepath.Join(root, "base.yaml")
+	opts := []Option{WithSkipExamples(true), WithBaseConfig(basePath)}
+	newStore := func() *persis.DAGRepository {
+		return newRepository(dir, append(opts, WithFileCache(fileutil.NewCache[*ir.DAG]("base-lifecycle", 16, 0)))...)
 	}
+	repo := newStore()
+	check := func(want string) {
+		// Listing first also checks an index left by another store instance.
+		result, issues, err := repo.List(t.Context(), persis.DAGListOptions{})
+		require.NoError(t, err)
+		require.Empty(t, issues)
+		require.Len(t, result.Items, 1)
+		metadata, err := repo.GetMetadata(t.Context(), "scheduled")
+		require.NoError(t, err)
+		for _, dag := range []*ir.DAG{result.Items[0].DAG, metadata} {
+			if want == "" {
+				require.Empty(t, dag.Schedule)
+			} else {
+				require.Len(t, dag.Schedule, 1)
+				require.Equal(t, want, dag.Schedule[0].Expression)
+			}
+		}
+	}
+	check("")
+	require.NoError(t, os.WriteFile(basePath, []byte("schedule: '0 * * * *'\n"), 0600))
+	check("0 * * * *")
+	require.NoError(t, os.WriteFile(basePath, []byte("schedule: '30 * * * *'\n"), 0600))
+	repo = newStore()
+	check("30 * * * *")
+	require.NoError(t, os.Remove(basePath))
+	check("")
 }
 
 func TestMetadataInFlightBaseChange(t *testing.T) {

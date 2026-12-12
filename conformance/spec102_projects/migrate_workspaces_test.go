@@ -4,25 +4,28 @@
 package spec102_projects_test
 
 import (
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/dagucloud/dagu/v2/conformance/harness"
+	"github.com/dagucloud/dagu/v2/internal/auth"
 	"github.com/stretchr/testify/require"
 )
 
 // TestFirstStartMakesWorkspacesProjects proves Spec 102 "What Moves",
 // "Files That Run in Place", and "Webhooks" for an install with a
 // workspace. On v2, workspace billing has the DAG invoices, which has run
-// once and has a webhook. After the first start with projects on, billing is
-// a project, invoices runs in place as billing's with its past run, and its
-// v2 webhook URL reaches it there with its v2 token, while the default
-// project no longer reaches it. The DAG file is not changed. It also proves
+// once and has a webhook. After the first start, billing is a project,
+// invoices runs in place as billing's with its past run, and its v2 webhook
+// URL reaches it there with its v2 token, while the default project no
+// longer reaches it. The DAG file is not changed. It also proves
 // "`workspace` Labels After Migration": a default-project DAG labelled
 // billing afterwards does not load, and the error names the project.
 func TestFirstStartMakesWorkspacesProjects(t *testing.T) {
@@ -38,19 +41,15 @@ func TestFirstStartMakesWorkspacesProjects(t *testing.T) {
 		"DAGU_AUTH_BUILTIN_INITIAL_ADMIN_PASSWORD=adminpass",
 	}
 
-	var tokens map[string]string
-	in.serve(t, false, auth, func(base string) {
-		session := login(t, base)
-		code, body := post(t, base+"/workspaces", session, `{"name":"billing"}`)
-		require.Equal(t, http.StatusCreated, code, body)
-		tokens = map[string]string{
-			"invoices": createWebhook(t, base, session, "invoices"),
-			"cleanup":  createWebhook(t, base, session, "cleanup"),
-		}
-	})
-	in.run(false, nil, "start", invoices).ExpectExitCode(0)
+	v2 := newV2Install(t, in.home)
+	v2.workspace(t, "billing")
+	tokens := map[string]string{
+		"invoices": v2.webhook(t, "invoices"),
+		"cleanup":  v2.webhook(t, "cleanup"),
+	}
+	v2.run(t, invoices)
 
-	in.serve(t, true, auth, func(base string) {
+	in.serve(t, auth, func(base string) {
 		// The v2 URL and the project URL both queue a run of billing's
 		// invoices with the token v2 gave the webhook. The server opens
 		// billing's stores after it reports healthy, and a request for
@@ -70,7 +69,7 @@ func TestFirstStartMakesWorkspacesProjects(t *testing.T) {
 		requireTrigger(t, base, "cleanup", tokens["cleanup"], http.StatusOK)
 	})
 
-	history := in.run(true, nil, "history", "--project", "billing", "invoices")
+	history := in.run(nil, "history", "--project", "billing", "invoices")
 	history.ExpectExitCode(0)
 	require.Contains(t, history.Stdout(), "Succeeded")
 	require.DirExists(t, filepath.Join(in.home, "data", "projects", "billing", "runs", "invoices"))
@@ -80,7 +79,7 @@ func TestFirstStartMakesWorkspacesProjects(t *testing.T) {
 	require.Equal(t, invoicesSpec, string(data))
 
 	in.write(t, "dags/late.yaml", "labels:\n  - workspace: billing\nsteps:\n  - run: echo late\n")
-	late := in.run(true, nil, "start", "late")
+	late := in.run(nil, "start", "late")
 	require.NotEqual(t, 0, late.ExitCode())
 	requireOutput(t, late, `its workspace label names project "billing"`)
 }
@@ -106,39 +105,188 @@ steps:
 // TestFirstStartGivesWorkspaceSettings proves Spec 102 "Settings of
 // Migrated Projects". On v2, workspace billing has its own secret db/pass
 // and profile default TIER, and inherits the global secret api/token and
-// profile default REGION. After the first start with projects on, billing's
-// DAG reads the same values in project billing, and its output masks the
-// secrets.
+// profile default REGION. After the first start, billing's DAG reads the
+// same values in project billing, and its output masks the secrets.
 func TestFirstStartGivesWorkspaceSettings(t *testing.T) {
 	t.Parallel()
 
 	dagu := harness.NewRunner(t)
 	home := filepath.Join(t.TempDir(), "dagu")
-	env := []string{"DAGU_HOME=" + home}
-	port := harness.FreePort(t)
-	server := dagu.StartWithEnv(env, "server", "--host=127.0.0.1", fmt.Sprintf("--port=%d", port))
-	base := fmt.Sprintf("http://127.0.0.1:%d/api/v1", port)
-	waitForHealth(t, server, base, func(body string) bool {
-		return strings.Contains(body, `"status":"healthy"`)
-	})
-	send(t, http.MethodPost, base+"/workspaces", `{"name":"billing"}`)
-	for _, secret := range []struct{ workspace, ref, value string }{
-		{"", "api/token", "global-token"},
-		{"", "db/pass", "global-pass-token"},
-		{"billing", "db/pass", "billing-token"},
-	} {
-		send(t, http.MethodPost, base+"/secrets", fmt.Sprintf(
-			`{"workspace":%q,"ref":%q,"providerType":"dagu-managed","value":%q}`, secret.workspace, secret.ref, secret.value))
-	}
-	send(t, http.MethodPut, base+"/profiles/_global/variables/TIER", `{"value":"global"}`)
-	send(t, http.MethodPut, base+"/profiles/_global/variables/REGION", `{"value":"eu"}`)
-	send(t, http.MethodPut, base+"/profiles/_workspaces/billing/variables/TIER", `{"value":"billing"}`)
-	server.Stop()
+	v2 := newV2Install(t, home)
+	v2.workspace(t, "billing")
+	v2.secret(t, "", "api/token", "global-token")
+	v2.secret(t, "", "db/pass", "global-pass-token")
+	v2.secret(t, "billing", "db/pass", "billing-token")
+	v2.profileDefault(t, "", "TIER", "global")
+	v2.profileDefault(t, "", "REGION", "eu")
+	v2.profileDefault(t, "billing", "TIER", "billing")
 
-	dagFile := filepath.Join(home, "dags", "invoices.yaml")
-	require.NoError(t, os.WriteFile(dagFile, []byte(migratedSettingsDAG), 0o600))
-	result := dagu.RunWithEnv(append(env, "DAGU_EXPERIMENTAL_PROJECTS=true"), "start", "--project", "billing", dagFile)
+	dagFile := writeDAGFile(t, filepath.Join(home, "dags", "invoices.yaml"), migratedSettingsDAG)
+	result := dagu.RunWithEnv([]string{"DAGU_HOME=" + home}, "start", "--project", "billing", dagFile)
 	result.ExpectExitCode(0)
 	require.Contains(t, result.Stdout(), "settings billing")
 	require.NotContains(t, result.Stdout()+result.Stderr(), "-token")
+}
+
+// TestFirstStartKeepsWorkspaceDefaultProfile proves Spec 102 "Settings of
+// Migrated Projects" for a default profile. On v2, workspace billing selects
+// profile prod as its default. After the first start, a run of billing's DAG
+// that selects no profile runs with prod in project billing.
+func TestFirstStartKeepsWorkspaceDefaultProfile(t *testing.T) {
+	t.Parallel()
+
+	in := newLibraryInstall(t)
+	v2 := newV2Install(t, in.home)
+	v2.workspace(t, "billing")
+	v2.profile(t, "prod", "STAGE", "prod")
+	v2.defaultProfile(t, "billing", "prod")
+	in.write(t, "dags/invoices.yaml", "labels: [workspace=billing]\nsteps:\n  - run: test \"${STAGE}\" = prod\n")
+
+	in.serve(t, nil, func(base string) {
+		code, body := post(t, base+"/dags/invoices/start?project=billing", "", "{}")
+		require.Equal(t, http.StatusOK, code, body)
+		var started struct {
+			DagRunID string `json:"dagRunId"`
+		}
+		require.NoError(t, json.Unmarshal([]byte(body), &started))
+		run := base + "/dag-runs/invoices/" + started.DagRunID + "?project=billing"
+		var final string
+		require.Eventually(t, func() bool {
+			code, final = get(t, run)
+			return code == http.StatusOK && (strings.Contains(final, `"statusLabel":"succeeded"`) ||
+				strings.Contains(final, `"statusLabel":"failed"`))
+		}, harness.WaitTimeout(t), 100*time.Millisecond)
+		require.Contains(t, final, `"statusLabel":"succeeded"`)
+	})
+}
+
+// TestFirstStartKeepsAccess proves RFC 003 criterion 3 and Spec 102 "Access
+// After Migration". On v2, an API key had operator in workspace billing and
+// a user had developer in workspace ops, and each saw the DAGs without a
+// workspace. After the first start, each reads and starts its project's
+// DAG, reads the default project's DAG but cannot start it, and gets 404
+// for the other project's DAG, which its project list omits.
+func TestFirstStartKeepsAccess(t *testing.T) {
+	t.Parallel()
+
+	in := newLibraryInstall(t)
+	in.write(t, "dags/invoices.yaml", "labels: [workspace=billing]\nsteps:\n  - run: echo invoices\n")
+	in.write(t, "dags/deploy.yaml", "labels: [workspace=ops]\nsteps:\n  - run: echo deploy\n")
+	in.write(t, "dags/cleanup.yaml", "steps:\n  - run: echo cleanup\n")
+	const password = "ops-dev-pass"
+	v2 := newV2Install(t, in.home)
+	v2.workspace(t, "billing")
+	v2.workspace(t, "ops")
+	key := v2.apiKey(t, "billing", auth.RoleOperator)
+	v2.user(t, "ops-dev", password, "ops", auth.RoleDeveloper)
+
+	in.serve(t, []string{"DAGU_AUTH_MODE=builtin"}, func(base string) {
+		user := loginAs(t, base, "ops-dev", password)
+		tests := []struct {
+			caller  string
+			project string
+			own     string
+			other   string
+		}{
+			{caller: key, project: "billing", own: "invoices", other: "ops/deploy"},
+			{caller: user, project: "ops", own: "deploy", other: "billing/invoices"},
+		}
+		for _, tt := range tests {
+			// The server opens the project's stores after it reports healthy.
+			require.Eventually(t, func() bool {
+				code, _ := authorized(t, http.MethodGet, base+"/dags/"+tt.own+"?project="+tt.project, tt.caller, "")
+				return code == http.StatusOK
+			}, harness.WaitTimeout(t), 100*time.Millisecond, "%s cannot read %s", tt.project, tt.own)
+			code, body := post(t, base+"/dags/"+tt.own+"/start?project="+tt.project, tt.caller, "{}")
+			require.Equal(t, http.StatusOK, code, body)
+
+			code, body = authorized(t, http.MethodGet, base+"/dags/cleanup", tt.caller, "")
+			require.Equal(t, http.StatusOK, code, body)
+			code, body = post(t, base+"/dags/cleanup/start", tt.caller, "{}")
+			require.Equal(t, http.StatusForbidden, code, body)
+
+			other, name, _ := strings.Cut(tt.other, "/")
+			code, body = authorized(t, http.MethodGet, base+"/dags/"+name+"?project="+other, tt.caller, "")
+			require.Equal(t, http.StatusNotFound, code, body)
+			require.ElementsMatch(t, []string{"default", tt.project}, projectNames(t, base, tt.caller))
+		}
+	})
+}
+
+// loginAs returns a session token of the builtin user name.
+func loginAs(t *testing.T, base, name, password string) string {
+	t.Helper()
+	code, body := post(t, base+"/auth/login", "", fmt.Sprintf(`{"username":%q,"password":%q}`, name, password))
+	require.Equal(t, http.StatusOK, code, body)
+	var answer struct {
+		Token string `json:"token"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(body), &answer))
+	return answer.Token
+}
+
+// projectNames returns the names of the projects that the caller with token
+// lists.
+func projectNames(t *testing.T, base, token string) []string {
+	t.Helper()
+	var names []string
+	for _, p := range listedProjects(t, base, token).Projects {
+		names = append(names, p.Name)
+	}
+	return names
+}
+
+// TestMovedInPlaceFileKeepsHistory proves RFC 003 criterion 35 and Spec 102
+// "Files That Run in Place". After the first start, workspace billing's DAG
+// invoices runs in place with its v2 run. Once the file is moved into
+// billing's DAG directory, billing lists it under the same name with that
+// run, and its record ends: the projects page no longer lists the file.
+func TestMovedInPlaceFileKeepsHistory(t *testing.T) {
+	t.Parallel()
+
+	in := newLibraryInstall(t)
+	invoices := in.write(t, "dags/invoices.yaml", "labels: [workspace=billing]\nsteps:\n  - run: echo invoices\n")
+	v2 := newV2Install(t, in.home)
+	v2.workspace(t, "billing")
+	v2.run(t, invoices)
+
+	in.serve(t, nil, func(base string) {
+		// The caller of a server without authentication is an admin, who
+		// sees the files that run in place.
+		inPlace := func() []string {
+			code, body := authorized(t, http.MethodGet, base+"/projects", "", "")
+			require.Equal(t, http.StatusOK, code, body)
+			var list struct {
+				Projects []struct {
+					Name         string   `json:"name"`
+					InPlaceFiles []string `json:"inPlaceFiles"`
+				} `json:"projects"`
+			}
+			require.NoError(t, json.Unmarshal([]byte(body), &list))
+			for _, p := range list.Projects {
+				if p.Name == "billing" {
+					return p.InPlaceFiles
+				}
+			}
+			return nil
+		}
+		recorded := inPlace()
+		require.Len(t, recorded, 1)
+		require.Equal(t, "invoices.yaml", filepath.Base(recorded[0]))
+
+		moved := filepath.Join(in.home, "projects", "billing", "invoices.yaml")
+		require.NoError(t, os.MkdirAll(filepath.Dir(moved), 0o750))
+		require.NoError(t, os.Rename(invoices, moved))
+		// A listing of billing's DAGs that finds the moved file ends the
+		// record.
+		require.Eventually(t, func() bool {
+			code, _ := get(t, base+"/dags?project=billing")
+			return code == http.StatusOK && slices.Equal([]string{"invoices"}, listedDAGs(t, base+"/dags?project=billing"))
+		}, harness.WaitTimeout(t), 100*time.Millisecond, "billing does not list the moved file")
+		require.Empty(t, inPlace())
+	})
+
+	history := in.run(nil, "history", "--project", "billing", "invoices")
+	history.ExpectExitCode(0)
+	require.Contains(t, history.Stdout(), "Succeeded")
 }

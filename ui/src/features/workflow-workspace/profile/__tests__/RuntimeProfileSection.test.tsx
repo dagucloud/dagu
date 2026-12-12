@@ -4,7 +4,13 @@
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { RuntimeProfileEntryKind, RuntimeProfileStatus } from '@/api/v1/schema';
+import {
+  ProjectState,
+  RuntimeProfileEntryKind,
+  RuntimeProfileStatus,
+  UserRole,
+} from '@/api/v1/schema';
+import { ProjectContext } from '@/contexts/ProjectContext';
 import { RuntimeProfileSection } from '../RuntimeProfileSection';
 
 const state = vi.hoisted(() => ({
@@ -14,8 +20,6 @@ const state = vi.hoisted(() => ({
   profiles: [] as unknown[],
   globalLayer: undefined as unknown,
   globalError: undefined as unknown,
-  workspaceLayer: undefined as unknown,
-  workspaceError: undefined as unknown,
   guardLeave: vi.fn(),
   setDirty: vi.fn(),
   dirtyCallback: undefined as undefined | ((dirty: boolean) => void),
@@ -32,11 +36,8 @@ vi.mock('@/hooks/api', () => ({
   useQuery: (path: string, init: unknown) => {
     if (init === null) return { data: undefined };
     if (path === '/dags/{fileName}/settings') return { data: state.settings };
-    if (path === '/profiles/_global') {
+    if (path === '/profiles/_defaults') {
       return { data: state.globalLayer, error: state.globalError };
-    }
-    if (path === '/profiles/_workspaces/{workspaceName}') {
-      return { data: state.workspaceLayer, error: state.workspaceError };
     }
     return { data: { profiles: state.profiles }, isLoading: false };
   },
@@ -95,13 +96,10 @@ function layer(entries: unknown[], extra: Record<string, unknown> = {}) {
   return { name: 'layer', status: 'active', entries, ...extra };
 }
 
-function renderSection(workspaceName: string | null = 'ops') {
+function renderSection() {
   return render(
     <MemoryRouter>
-      <RuntimeProfileSection
-        fileName="etl.yaml"
-        workspaceName={workspaceName}
-      />
+      <RuntimeProfileSection fileName="etl.yaml" />
     </MemoryRouter>
   );
 }
@@ -115,8 +113,6 @@ beforeEach(() => {
   state.profiles = [profile()];
   state.globalLayer = layer([entry('TZ', 'UTC'), entry('LANG', 'C')]);
   state.globalError = undefined;
-  state.workspaceLayer = layer([entry('REGION', 'us')], {});
-  state.workspaceError = undefined;
   state.guardLeave.mockReset().mockImplementation((next: () => void) => next());
   state.setDirty.mockReset();
   state.dirtyCallback = undefined;
@@ -157,7 +153,6 @@ describe('RuntimeProfileSection', () => {
       global.getAllByRole('listitem').map((r) => r.getAttribute('data-testid'))
     ).toEqual(['ww-rp-row-LANG']);
     expect(row('LANG')).toHaveTextContent('LANG=C');
-    expect(screen.queryByTestId('ww-rp-group-workspace')).toBeNull();
     const profileBlock = within(screen.getByTestId('ww-rp-group-profile'));
     expect(
       profileBlock
@@ -165,9 +160,6 @@ describe('RuntimeProfileSection', () => {
         .map((r) => r.getAttribute('data-testid'))
     ).toEqual(['ww-rp-row-API_KEY', 'ww-rp-row-REGION', 'ww-rp-row-TZ']);
     expect(row('REGION')).toHaveTextContent('REGION=eu');
-    expect(
-      within(row('REGION')).getByText('overrides Workspace defaults')
-    ).toBeVisible();
     expect(row('TZ')).toHaveTextContent('TZ=JST');
     expect(
       within(row('TZ')).getByText('overrides Global environment')
@@ -212,14 +204,14 @@ describe('RuntimeProfileSection', () => {
     expect(block.getAllByRole('listitem')).toHaveLength(8);
   });
 
-  it('uses the default profile of the workspace when the workflow has none', () => {
+  it('uses the default profile of the project when the workflow has none', () => {
     state.settings = {};
-    state.workspaceLayer = layer([entry('REGION', 'us')], {
+    state.globalLayer = layer([entry('LANG', 'C')], {
       defaultProfile: 'prod',
     });
     renderSection();
     expect(screen.getByTestId('ww-rp-applies')).toHaveTextContent(
-      'Yes: the default profile of the workspace ops'
+      'Yes: the default profile of the project'
     );
     expect(screen.getByTestId('ww-rp-name')).toHaveTextContent('prod');
   });
@@ -255,7 +247,6 @@ describe('RuntimeProfileSection', () => {
     state.isAdmin = false;
     state.profiles = [];
     state.globalLayer = undefined;
-    state.workspaceLayer = undefined;
     renderSection();
     expect(screen.getByTestId('ww-rp-name')).toHaveTextContent('prod');
     expect(screen.queryByTestId('ww-rp-list')).toBeNull();
@@ -263,19 +254,46 @@ describe('RuntimeProfileSection', () => {
     expect(
       screen.getByText('Global variables are visible to administrators only.')
     ).toBeVisible();
-    expect(
-      screen.getByText(
-        'The defaults of the workspace are not available to your role.'
-      )
-    ).toBeVisible();
     expect(screen.getByTestId('settings-tab')).toBeInTheDocument();
+  });
+
+  // The server lets a developer of a project other than the default one read
+  // the defaults of the project.
+  it('shows the defaults of a project to its developer', () => {
+    state.isAdmin = false;
+    render(
+      <MemoryRouter>
+        <ProjectContext.Provider
+          value={{
+            projects: [
+              {
+                name: 'payments',
+                displayName: 'Payments',
+                createdAt: at,
+                state: ProjectState.active,
+                role: UserRole.developer,
+              },
+            ],
+            loaded: true,
+            error: null,
+            project: 'payments',
+            selectProject: () => undefined,
+            refresh: () => undefined,
+          }}
+        >
+          <RuntimeProfileSection fileName="etl.yaml" />
+        </ProjectContext.Provider>
+      </MemoryRouter>
+    );
+    expect(row('LANG')).toHaveTextContent('LANG=C');
+    expect(
+      screen.queryByText('Global variables are visible to administrators only.')
+    ).toBeNull();
   });
 
   it('keeps the profile keys when a layer cannot be read', () => {
     state.globalLayer = undefined;
     state.globalError = new Error('forbidden');
-    state.workspaceLayer = undefined;
-    state.workspaceError = new Error('forbidden');
     renderSection();
     expect(row('TZ')).toHaveTextContent('TZ=JST');
     expect(screen.queryByTestId('ww-rp-row-LANG')).toBeNull();

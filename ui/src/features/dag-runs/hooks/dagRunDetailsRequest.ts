@@ -8,7 +8,7 @@ export type DAGRunDetails = components['schemas']['DAGRunDetails'];
 
 export type DAGRunDetailsRequestTarget = {
   remoteNode: string;
-  /** The project of the run while projects are on. */
+  /** The project of the run, when requests name one. */
   project?: string;
   name: string;
   dagRunId: string;

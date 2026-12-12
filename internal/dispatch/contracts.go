@@ -64,10 +64,9 @@ type DispatchTask struct {
 
 	PreviousStatus *ir.DAGRunStatus
 
-	BaseConfig          string
-	BaseConfigWorkspace *string
-	Labels              string
-	ScheduleTime        string
+	BaseConfig   string
+	Labels       string
+	ScheduleTime string
 	// ScheduleWindow is the window the slot at ScheduleTime owns.
 	ScheduleWindow ir.ScheduleWindow
 	// Dates are the run's dates, or nil when the run resolves them as it

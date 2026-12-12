@@ -4,6 +4,7 @@
 package spec110_desktop_mode
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -14,15 +15,16 @@ import (
 	"testing"
 	"time"
 
+	"github.com/dagucloud/dagu/v2"
 	"github.com/dagucloud/dagu/v2/conformance/harness"
 	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
-// projectsEnv turns projects on. The first start with projects on migrates
-// the state of the data folder.
-var projectsEnv = []string{"DAGU_HOME=", "DAGU_EXPERIMENTAL_PROJECTS=true"}
+// cliEnv is the environment of a desktop CLI command, which reads the
+// desktop profile.
+var cliEnv = []string{"DAGU_HOME="}
 
 // migrationHealth is the health answer while a migration waits.
 type migrationHealth struct {
@@ -61,11 +63,20 @@ func TestMigrationWaitsForRuns(t *testing.T) {
     run: touch %[1]q && until [ -e %[2]q ]; do sleep 0.05; done
 `, started, release))
 	t.Cleanup(func() { _ = os.WriteFile(release, nil, 0o600) })
-	// With projects off, the run keeps its state where the migration finds
-	// it.
-	run := install.dagu.StartWithEnv(append([]string{"DAGU_HOME="}, install.env...), "start", "--run-id=run-1", "long")
+	// No dagu command runs before the data folder is migrated, so the
+	// embedded engine, which keeps its runs where v2 does, runs the run.
+	engine, err := dagu.New(t.Context(), dagu.Options{
+		HomeDir: t.TempDir(),
+		DAGsDir: p.dagsDir,
+		DataDir: p.dataDir,
+		LogDir:  filepath.Join(install.folder, "store", "log_dir"),
+	})
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = engine.Close(context.Background()) })
+	run, err := engine.RunFile(t.Context(), filepath.Join(p.dagsDir, "long.yaml"), dagu.WithRunID("run-1"))
+	require.NoError(t, err)
 	require.Eventually(t, func() bool { return fileutil.FileExists(started) },
-		harness.WaitTimeout(t), 50*time.Millisecond, "the step did not start: %s", run.Output())
+		harness.WaitTimeout(t), 50*time.Millisecond, "the step did not start")
 	refused := "The data in " + p.dataDir + " needs an update that Dagu Desktop runs. Start Dagu in Dagu Desktop, then try again."
 	socket := socketClient(filepath.Join(install.folder, runtimeFolder, p.key(t)+".sock"))
 
@@ -87,7 +98,7 @@ func TestMigrationWaitsForRuns(t *testing.T) {
 	overTCP := pollHealth(t, service, http.DefaultClient, apiURL(port), waiting)
 	assert.Equal(t, migrationHealth{Status: overSocket.Status, Migration: overSocket.Migration}, overTCP)
 	assert.Equal(t, http.StatusServiceUnavailable, call(t, http.MethodGet, apiURL(port)+"/dags", nil, nil))
-	result := install.run(t, projectsEnv, "status", "--run-id=run-1", "long")
+	result := install.run(t, cliEnv, "status", "--run-id=run-1", "long")
 	result.ExpectExitCode(1)
 	result.ExpectStderrContains(refused)
 	private := filepath.Join(install.folder, runtimeFolder, webServersFolder, report.InstanceID+".json")
@@ -101,7 +112,7 @@ func TestMigrationWaitsForRuns(t *testing.T) {
 	require.NoError(t, lifeline.Close())
 	requireExit(t, service, 0)
 	assert.NoFileExists(t, private)
-	install.run(t, projectsEnv, "status", "--run-id=run-1", "long").ExpectStderrContains(refused)
+	install.run(t, cliEnv, "status", "--run-id=run-1", "long").ExpectStderrContains(refused)
 
 	service, lifeline, pipe = install.startReportingService(t, migrationEnv(0))
 	report = decodeLaunchReport(t, readPipe(t, pipe))
@@ -109,14 +120,29 @@ func TestMigrationWaitsForRuns(t *testing.T) {
 	api := *report.URL + "/api/v1"
 	pollHealth(t, service, http.DefaultClient, api, waiting)
 	require.NoError(t, os.WriteFile(release, nil, 0o600))
-	requireExit(t, run, 0)
+	status, err := run.Wait(t.Context())
+	require.NoError(t, err)
+	require.Equal(t, "succeeded", status.Status)
 	pollHealth(t, service, http.DefaultClient, api, func(h migrationHealth) bool { return h.Status == "healthy" })
 	private = filepath.Join(install.folder, runtimeFolder, webServersFolder, report.InstanceID+".json")
 	require.Eventually(t, func() bool { return fileutil.FileExists(private) },
 		harness.WaitTimeout(t), 50*time.Millisecond, "the service wrote no record once it migrated")
-	result = install.run(t, projectsEnv, "status", "--run-id=run-1", "long")
+	result = install.run(t, cliEnv, "status", "--run-id=run-1", "long")
 	result.ExpectExitCode(0)
 	assert.Contains(t, result.Stdout(), "Succeeded")
+	require.NoError(t, lifeline.Close())
+	requireExit(t, service, 0)
+}
+
+// launch runs the desktop service of the install until it is healthy, then
+// closes its lifeline, as Dagu Desktop does when it opens a profile. The
+// service migrates the data folder of the profile; in desktop mode no other
+// process does, and each refuses a data folder that needs a migration.
+func (d *desktopInstall) launch(t *testing.T) {
+	t.Helper()
+	port := harness.FreePort(t)
+	service, lifeline := d.startDesktopService(t, serverEnv(port))
+	pollHealth(t, service, http.DefaultClient, apiURL(port), func(h migrationHealth) bool { return h.Status == "healthy" })
 	require.NoError(t, lifeline.Close())
 	requireExit(t, service, 0)
 }
@@ -131,17 +157,17 @@ func TestDesktopCLIMigratesWhereDesktopCannotRun(t *testing.T) {
 	install.useFolder(t, filepath.Join(shortTempDir(t), strings.Repeat("d", 110)))
 	p := install.writeServerProfile(t)
 
-	result := install.run(t, projectsEnv, "history")
+	result := install.run(t, cliEnv, "history")
 
 	result.ExpectExitCode(0)
 	result.ExpectStderrNotContains("needs an update that Dagu Desktop runs")
 	assert.DirExists(t, filepath.Join(p.dataDir, "projects"))
 }
 
-// migrationEnv is the environment of a desktop service with projects on,
-// whose web server listens on port of 127.0.0.1.
+// migrationEnv is the environment of a desktop service whose web server
+// listens on port of 127.0.0.1.
 func migrationEnv(port int) []string {
-	return append(serverEnv(port), projectsEnv...)
+	return append(serverEnv(port), cliEnv...)
 }
 
 // pollHealth waits until the health of api, which client reaches, answers

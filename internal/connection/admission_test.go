@@ -14,10 +14,11 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/connection"
 	"github.com/dagucloud/dagu/v2/internal/persis/file"
-	"github.com/dagucloud/dagu/v2/internal/secret"
+	"github.com/dagucloud/dagu/v2/internal/persis/file/projectregistry"
+	"github.com/dagucloud/dagu/v2/internal/project"
 )
 
-// The fixture follows Spec 107's examples: workspaces ops and sales, a
+// The fixture follows Spec 107's examples: projects ops and sales, a
 // Google app with the agent flag and one without, and a connection that
 // signs in no user.
 func TestAdmit(t *testing.T) {
@@ -27,7 +28,7 @@ func TestAdmit(t *testing.T) {
 
 	tests := []struct {
 		name      string
-		workspace string
+		project   string
 		conn      string
 		consumers []string
 		servers   []string
@@ -36,57 +37,62 @@ func TestAdmit(t *testing.T) {
 		wantErr  string
 		notFound bool
 	}{
-		{name: "AgentApp", workspace: "ops", conn: "work-google", servers: []string{"gmail"}},
-		{name: "SameNameOtherWorkspace", workspace: "sales", conn: "work-google", servers: []string{"gmail"}},
-		{name: "NoServer", workspace: "ops", conn: "ops-mail"},
-		{name: "ClientCredentialsNeedsNoAgent", workspace: "ops", conn: "ops-robot", servers: []string{"gmail"}},
-		{name: "NoWorkspaceLabel", conn: "shared"},
+		{name: "AgentApp", project: "ops", conn: "work-google", servers: []string{"gmail"}},
+		{name: "SameNameOtherProject", project: "sales", conn: "work-google", servers: []string{"gmail"}},
+		{name: "NoServer", project: "ops", conn: "ops-mail"},
+		{name: "ClientCredentialsNeedsNoAgent", project: "ops", conn: "ops-robot", servers: []string{"gmail"}},
+		{name: "DefaultProject", project: project.DefaultName, conn: "shared"},
 		// Admission reads no token state, so a broken connection runs its
 		// other steps and fails only where a step asks for a token.
-		{name: "NeedsReconnectOnInvalidApp", workspace: "ops", conn: "broken", servers: []string{"gmail"}},
+		{name: "NeedsReconnectOnInvalidApp", project: "ops", conn: "broken", servers: []string{"gmail"}},
 		{
-			name: "Missing", workspace: "ops", conn: "missing", notFound: true,
-			wantErr: `connection not found: "missing" in workspace "ops"`,
+			name: "Missing", project: "ops", conn: "missing", notFound: true,
+			wantErr: `connection not found: "missing" in project "ops"`,
 		},
 		{
-			name: "GlobalIsNoFallback", workspace: "ops", conn: "shared", notFound: true,
-			wantErr: `"shared" in workspace "ops"`,
+			name: "DefaultIsNoFallback", project: "ops", conn: "shared", notFound: true,
+			wantErr: `connection not found: "shared"`,
 		},
 		{
-			name: "OtherWorkspaceIsNoFallback", conn: "work-google", notFound: true,
-			wantErr: `"work-google" in the connections of DAGs without a workspace label`,
+			name: "OtherProjectIsNoFallback", project: project.DefaultName, conn: "work-google", notFound: true,
+			wantErr: `connection not found: "work-google"`,
 		},
 		{
-			name: "ServerNotAService", workspace: "ops", conn: "work-google", servers: []string{"drive"},
+			// The notification connection's empty project serves no run.
+			name: "NoProject", conn: "shared", notFound: true,
+			wantErr: `connection not found: "shared"`,
+		},
+		{
+			name: "ServerNotAService", project: "ops", conn: "work-google", servers: []string{"drive"},
 			wantErr: `connection "work-google": server "drive" is not one of its services (gmail)`,
 		},
 		{
 			// mcp.call cannot call a service whose preset has no MCP server.
-			name: "ServiceWithoutMCPServer", workspace: "ops", conn: "ops-mail", servers: []string{"mailbox"},
+			name: "ServiceWithoutMCPServer", project: "ops", conn: "ops-mail", servers: []string{"mailbox"},
 			wantErr: `connection "ops-mail": service "mailbox" has no MCP server`,
 		},
 		{
-			name: "AppLacksAgent", workspace: "ops", conn: "ops-mail", servers: []string{"gmail"},
+			name: "AppLacksAgent", project: "ops", conn: "ops-mail", servers: []string{"gmail"},
 			wantErr: `connection "ops-mail": app "google-std" lacks the agent flag, which Google MCP server "gmail" needs`,
 		},
-		{name: "BoundURL", workspace: "ops", conn: "ops-mail", urls: []string{"https://gmail.googleapis.com/gmail/v1/users/me/messages"}},
+		{name: "BoundURL", project: "ops", conn: "ops-mail", urls: []string{"https://gmail.googleapis.com/gmail/v1/users/me/messages"}},
 		{
-			name: "URLNotHTTPS", workspace: "ops", conn: "ops-mail", urls: []string{"http://gmail.googleapis.com/gmail/v1/users/me/messages"},
+			name: "URLNotHTTPS", project: "ops", conn: "ops-mail", urls: []string{"http://gmail.googleapis.com/gmail/v1/users/me/messages"},
 			wantErr: `connection "ops-mail": http.request URL http://gmail.googleapis.com is not HTTPS`,
 		},
 		{
 			// A subdomain of a bound host is not bound.
-			name: "URLOffBoundHosts", workspace: "ops", conn: "ops-mail", urls: []string{"https://api.gmail.googleapis.com/v1"},
+			name: "URLOffBoundHosts", project: "ops", conn: "ops-mail", urls: []string{"https://api.gmail.googleapis.com/v1"},
 			wantErr: `connection "ops-mail": http.request URL host api.gmail.googleapis.com is not one of its bound hosts (`,
 		},
 		{
-			name: "ModelConsumer", workspace: "ops", conn: "work-google", consumers: []string{connection.ConsumerClaude},
+			name: "ModelConsumer", project: "ops", conn: "work-google", consumers: []string{connection.ConsumerClaude},
 			wantErr: `connection "work-google": a model step needs a model connection, not a google connection (claude)`,
 		},
 		{
 			// A model step beside another consumer fails on a connection of
 			// any provider.
-			name: "MixedConsumers", workspace: "ops", conn: "work-google", servers: []string{"gmail"},
+			name: "MixedConsumers", project: "ops", conn: "work-google", servers: []string{"gmail"},
 			consumers: []string{"mcp.call", connection.ConsumerCodex},
 			wantErr:   `connection "work-google": a model step needs a model connection, not a google connection (codex)`,
 		},
@@ -94,7 +100,7 @@ func TestAdmit(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			err := connection.Admit(ctx, store, tt.workspace, tt.conn, tt.consumers, tt.servers, tt.urls)
+			err := connection.Admit(ctx, store, tt.project, tt.conn, tt.consumers, tt.servers, tt.urls)
 			if tt.wantErr == "" {
 				assert.NoError(t, err)
 				return
@@ -110,6 +116,10 @@ func admissionStore(t *testing.T) connection.Store {
 	t.Helper()
 	ctx := context.Background()
 	cfg := &config.Config{Paths: config.PathsConfig{DataDir: t.TempDir()}}
+	for _, name := range []string{"ops", "sales"} {
+		_, err := projectregistry.New(cfg.Paths.DataDir).Create(ctx, project.CreateInput{Name: name})
+		require.NoError(t, err)
+	}
 	store, err := file.NewServerStores(cfg).ConnectionStore()
 	require.NoError(t, err)
 
@@ -132,18 +142,18 @@ func admissionStore(t *testing.T) connection.Store {
 
 	gmailRead := []connection.Service{{Name: "gmail", Access: connection.AccessRead}}
 	for _, conn := range []connection.Connection{
-		{Workspace: "ops", Name: "work-google", App: agentApp.ID, Services: gmailRead},
-		{Workspace: "sales", Name: "work-google", App: agentApp.ID, Services: gmailRead},
-		{Workspace: "ops", Name: "ops-mail", App: stdApp.ID, Services: []connection.Service{
+		{Project: "ops", Name: "work-google", App: agentApp.ID, Services: gmailRead},
+		{Project: "sales", Name: "work-google", App: agentApp.ID, Services: gmailRead},
+		{Project: "ops", Name: "ops-mail", App: stdApp.ID, Services: []connection.Service{
 			{Name: "gmail", Access: connection.AccessWrite},
 			{Name: "mailbox", Access: connection.AccessWrite},
 		}},
 		{
-			Workspace: "ops", Name: "ops-robot", App: stdApp.ID, Services: gmailRead,
+			Project: "ops", Name: "ops-robot", App: stdApp.ID, Services: gmailRead,
 			Grant: connection.GrantClientCredentials,
 		},
-		{Workspace: "ops", Name: "broken", App: invalidApp.ID, Services: gmailRead},
-		{Workspace: secret.GlobalWorkspace, Name: "shared", App: stdApp.ID, Services: gmailRead},
+		{Project: "ops", Name: "broken", App: invalidApp.ID, Services: gmailRead},
+		{Project: project.DefaultName, Name: "shared", App: stdApp.ID, Services: gmailRead},
 	} {
 		conn.Provider = connection.ProviderGoogle
 		if conn.Grant == "" {
@@ -175,7 +185,7 @@ func TestAdmitMCPConnection(t *testing.T) {
 	})
 	require.NoError(t, err)
 	_, err = store.Create(ctx, &connection.Connection{
-		Workspace: "ops", Name: "tracker", Provider: connection.ProviderMCP, App: app.ID,
+		Project: "ops", Name: "tracker", Provider: connection.ProviderMCP, App: app.ID,
 		Grant: connection.GrantAuthorizationCode, Resource: "https://mcp.example.com/mcp",
 	})
 	require.NoError(t, err)
@@ -195,7 +205,7 @@ func TestAdmitModelConnection(t *testing.T) {
 	ctx := context.Background()
 	store := admissionStore(t)
 	_, err := store.Create(ctx, &connection.Connection{
-		Workspace: "ops", Name: "anthropic-main", Provider: connection.ProviderModel, Grant: connection.GrantAPIKey,
+		Project: "ops", Name: "anthropic-main", Provider: connection.ProviderModel, Grant: connection.GrantAPIKey,
 		Model: &connection.ModelSettings{Preset: "anthropic", Protocols: map[connection.Protocol]connection.ModelProtocol{
 			connection.ProtocolAnthropicMessages: {Origin: "https://api.anthropic.com", Auth: connection.AuthXAPIKey},
 		}},

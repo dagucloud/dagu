@@ -31,14 +31,14 @@ const (
 	secondToken = "conformance-access-token-2"
 )
 
-// apiConnection stores work-api in ops: an oauth2 connection bound to host,
-// on an app that refreshes at tokenURL. A connected one holds firstToken,
-// valid for an hour; any other is pending.
+// apiConnection stores work-api in project ops: an oauth2 connection bound
+// to host, on an app that refreshes at tokenURL. A connected one holds
+// firstToken, valid for an hour; any other is pending.
 func apiConnection(t *testing.T, host, tokenURL string, connected bool) apiHome {
 	t.Helper()
 
 	ctx := context.Background()
-	home, env, store := newHome(t)
+	home, env, store := newHome(t, opsProject)
 	app, err := store.CreateApp(ctx, &connection.App{
 		Name: "api", Provider: connection.ProviderOAuth2, Kind: connection.AppKindBYO,
 		ClientID: "client", ClientSecret: "secret", ClientType: connection.ClientTypeWeb,
@@ -46,7 +46,7 @@ func apiConnection(t *testing.T, host, tokenURL string, connected bool) apiHome 
 	})
 	require.NoError(t, err)
 	conn, err := store.Create(ctx, &connection.Connection{
-		Workspace: "ops", Name: "work-api", Provider: connection.ProviderOAuth2,
+		Project: opsProject, Name: "work-api", Provider: connection.ProviderOAuth2,
 		App: app.ID, Grant: connection.GrantAuthorizationCode, BoundHosts: []string{host},
 	})
 	require.NoError(t, err)
@@ -130,7 +130,7 @@ func TestMCPCallWithConnection(t *testing.T) {
 	home := apiConnection(t, u.Host, tokens.URL, true)
 
 	dagu := harness.NewRunner(t)
-	result := dagu.RunWithEnv(append(home.env, mcpEnv...), "start", "mcp_call.yaml")
+	result := dagu.RunWithEnv(append(home.env, mcpEnv...), inOps("start", "mcp_call.yaml")...)
 	result.ExpectExitCode(0)
 	dagu.ExpectFileContains("whoami.out", `"is_error":false`, "tokens *** ***")
 	require.EqualValues(t, 1, refreshes.Load())
@@ -151,7 +151,7 @@ func TestMCPCallReconnectRequired(t *testing.T) {
 
 	home := apiConnection(t, "127.0.0.1:9", "https://auth.example.com/token", false)
 	dagu := harness.NewRunner(t)
-	result := dagu.RunWithEnv(home.env, "start", "mcp_call_pending.yaml")
+	result := dagu.RunWithEnv(home.env, inOps("start", "mcp_call_pending.yaml")...)
 	result.ExpectNonZeroExitCode()
 	dagu.ExpectFileContains("unread.out", `"kind":"auth"`, `"connection":"work-api"`, `"detail":"reconnect_required"`, "never connected")
 	dagu.ExpectFileContains("executed.txt", "executed")

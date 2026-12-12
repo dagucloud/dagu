@@ -63,23 +63,15 @@ func (a *API) CreateAPIKey(ctx context.Context, request api.CreateAPIKeyRequestO
 		}
 	}
 
-	role, err := auth.ParseRole(string(request.Body.Role))
+	role, workspaceAccess, err := storedAccess(request.Body.Role)
 	if err != nil {
-		return nil, &Error{
-			Code:       api.ErrorCodeBadRequest,
-			Message:    "Invalid role",
-			HTTPStatus: http.StatusBadRequest,
-		}
+		return nil, err
 	}
 	var projectGrants []auth.ProjectGrant
 	if manager.projectsOn && request.Body.ProjectGrants != nil {
 		if projectGrants, err = manager.projectGrants(*request.Body.ProjectGrants); err != nil {
 			return nil, err
 		}
-	}
-	workspaceAccess, err := a.parseAPIKeyWorkspaceAccess(ctx, role, request.Body.WorkspaceAccess, len(projectGrants) > 0)
-	if err != nil {
-		return nil, err
 	}
 	if len(request.Body.AllowedSurfaces) == 0 {
 		return nil, invalidAPIKeySurfaceError()
@@ -172,9 +164,11 @@ func (a *API) CreateAPIKey(ctx context.Context, request api.CreateAPIKeyRequestO
 	createDetails := map[string]any{
 		"key_id":            result.APIKey.ID,
 		"key_name":          result.APIKey.Name,
-		"role":              string(result.APIKey.Role),
 		"allowed_surfaces":  auth.APIKeySurfaceStrings(result.APIKey.AllowedSurfaces),
 		"attribution_class": string(result.APIKey.AttributionClass),
+	}
+	if role := apiServerRole(result.APIKey.Role, result.APIKey.WorkspaceAccess); role != nil {
+		createDetails["role"] = string(*role)
 	}
 	if len(projectGrants) > 0 {
 		createDetails["project_grants"] = projectGrants
@@ -227,9 +221,9 @@ func (a *API) UpdateAPIKey(ctx context.Context, request api.UpdateAPIKeyRequestO
 		}
 	}
 
-	// While projects are on, the key's current grants decide who may change
-	// it and how its workspace access is checked. The lock keeps the key as
-	// read here until the update writes it.
+	// While the API surface of projects is on, the key's current grants
+	// decide who may change it. The lock keeps the key as read here until
+	// the update writes it.
 	a.apiKeyWriteMu.Lock()
 	defer a.apiKeyWriteMu.Unlock()
 	var currentKey *auth.APIKey
@@ -246,16 +240,8 @@ func (a *API) UpdateAPIKey(ctx context.Context, request api.UpdateAPIKeyRequestO
 	if request.Body.Description != nil {
 		input.Description = request.Body.Description
 	}
-	if request.Body.Role != nil {
-		role, err := auth.ParseRole(string(*request.Body.Role))
-		if err != nil {
-			return nil, &Error{
-				Code:       api.ErrorCodeBadRequest,
-				Message:    "Invalid role",
-				HTTPStatus: http.StatusBadRequest,
-			}
-		}
-		input.Role = &role
+	if input.Role, input.WorkspaceAccess, err = updatedAccess(request.Body.Role, request.Body.ClearRole); err != nil {
+		return nil, err
 	}
 	if manager.projectsOn && request.Body.ProjectGrants != nil {
 		projectGrants, err := manager.projectGrants(*request.Body.ProjectGrants)
@@ -267,28 +253,6 @@ func (a *API) UpdateAPIKey(ctx context.Context, request api.UpdateAPIKeyRequestO
 		}
 		keepFallback(projectGrants, currentKey.ProjectGrants)
 		input.ProjectGrants = &projectGrants
-	}
-	if request.Body.WorkspaceAccess != nil {
-		var roleForAccess auth.Role
-		if input.Role != nil {
-			roleForAccess = *input.Role
-		} else {
-			if currentKey == nil {
-				if currentKey, err = a.managedAPIKey(ctx, manager, request.KeyId); err != nil {
-					return nil, err
-				}
-			}
-			roleForAccess = currentKey.Role
-		}
-		hasProjectGrants := currentKey != nil && len(currentKey.ProjectGrants) > 0
-		if input.ProjectGrants != nil {
-			hasProjectGrants = len(*input.ProjectGrants) > 0
-		}
-		workspaceAccess, err := a.parseAPIKeyWorkspaceAccess(ctx, roleForAccess, request.Body.WorkspaceAccess, hasProjectGrants)
-		if err != nil {
-			return nil, err
-		}
-		input.WorkspaceAccess = workspaceAccess
 	}
 	if request.Body.AllowedSurfaces != nil {
 		if len(*request.Body.AllowedSurfaces) == 0 {
@@ -371,11 +335,11 @@ func (a *API) UpdateAPIKey(ctx context.Context, request api.UpdateAPIKeyRequestO
 	if input.Description != nil {
 		updateDetails["description"] = *input.Description
 	}
-	if input.Role != nil {
+	if request.Body.Role != nil {
 		updateDetails["role"] = string(*input.Role)
 	}
-	if input.WorkspaceAccess != nil {
-		updateDetails["workspace_access"] = toAPIWorkspaceAccess(input.WorkspaceAccess)
+	if valueOf(request.Body.ClearRole) {
+		updateDetails["clear_role"] = true
 	}
 	if input.AllowedSurfaces != nil {
 		updateDetails["allowed_surfaces"] = auth.APIKeySurfaceStrings(*input.AllowedSurfaces)
@@ -526,8 +490,7 @@ func toAPIKey(key *auth.APIKey) api.APIKey {
 		Id:                       normalized.ID,
 		Name:                     normalized.Name,
 		Description:              ptrOf(normalized.Description),
-		Role:                     api.UserRole(normalized.Role),
-		WorkspaceAccess:          toAPIWorkspaceAccess(normalized.WorkspaceAccess),
+		Role:                     apiServerRole(normalized.Role, normalized.WorkspaceAccess),
 		AllowedSurfaces:          toAPIAPIKeySurfaces(normalized.AllowedSurfaces),
 		AttributionClass:         api.APIKeyAttributionClass(normalized.AttributionClass),
 		OwnerUserId:              ptrOf(normalized.OwnerUserID),

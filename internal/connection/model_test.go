@@ -149,10 +149,10 @@ func TestModelConnectionValidate(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			conn := &connection.Connection{
-				Workspace: "ops",
-				Name:      "anthropic-main",
-				Provider:  connection.ProviderModel,
-				Grant:     connection.GrantAPIKey,
+				Project:  "ops",
+				Name:     "anthropic-main",
+				Provider: connection.ProviderModel,
+				Grant:    connection.GrantAPIKey,
 				Model: &connection.ModelSettings{
 					Preset: "anthropic",
 					Protocols: map[connection.Protocol]connection.ModelProtocol{

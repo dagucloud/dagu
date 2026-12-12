@@ -734,8 +734,8 @@ func TestGetSubDAGRunDetailsResolvesQueuedHumanTaskResumePending(t *testing.T) {
 	t.Parallel()
 	repository := testutil.NewFileDAGRunRepository(t.TempDir(), persis.DAGRunRepositoryOptions{})
 	queueStore := store.NewQueueStore(file.NewCollection(t.TempDir()))
-	parentDAG := &ir.DAG{Name: "parent", BaseConfigWorkspace: new("")}
-	childDAG := &ir.DAG{Name: "child", BaseConfigWorkspace: new("")}
+	parentDAG := &ir.DAG{Name: "parent"}
+	childDAG := &ir.DAG{Name: "child"}
 	parentAttempt, err := repository.CreateAttempt(t.Context(), parentDAG, time.Now(), "parent-run", persis.DAGRunCreateAttemptOptions{})
 	require.NoError(t, err)
 	require.NoError(t, parentAttempt.Open(t.Context()))
@@ -799,8 +799,8 @@ func TestResolveHumanTaskResumePendingUsesSavedAttemptDAG(t *testing.T) {
 	t.Parallel()
 	repository := testutil.NewFileDAGRunRepository(t.TempDir(), persis.DAGRunRepositoryOptions{})
 	queueStore := store.NewQueueStore(file.NewCollection(t.TempDir()))
-	savedDAG := &ir.DAG{Name: "deploy", Queue: "old-queue", BaseConfigWorkspace: new("")}
-	editedDAG := &ir.DAG{Name: "deploy", Queue: "new-queue", BaseConfigWorkspace: new("")}
+	savedDAG := &ir.DAG{Name: "deploy", Queue: "old-queue"}
+	editedDAG := &ir.DAG{Name: "deploy", Queue: "new-queue"}
 
 	attempt, err := repository.CreateAttempt(t.Context(), savedDAG, time.Now(), "run-1", persis.DAGRunCreateAttemptOptions{})
 	require.NoError(t, err)
@@ -894,7 +894,7 @@ func TestManualResumeLaunchFailure(t *testing.T) {
 	for _, earlyExit := range []bool{false, true} {
 		t.Run(fmt.Sprintf("EarlyExit=%t", earlyExit), func(t *testing.T) {
 			repository := testutil.NewFileDAGRunRepository(t.TempDir(), persis.DAGRunRepositoryOptions{})
-			dag := &ir.DAG{Name: "manual", BaseConfigWorkspace: new("")}
+			dag := &ir.DAG{Name: "manual"}
 			attempt, err := repository.CreateAttempt(t.Context(), dag, time.Now(), "run", persis.DAGRunCreateAttemptOptions{})
 			require.NoError(t, err)
 			status := ir.DAGRunStatus{Name: dag.Name, DAGRunID: "run", AttemptID: attempt.ID(), Status: ir.Waiting,
@@ -1741,60 +1741,6 @@ func TestAPIListDAGRunsReturnsGatewayTimeoutWhenReadDeadlineExpires(t *testing.T
 	require.Equal(t, "dag-run list request timed out", timeoutResp.Body.Message)
 }
 
-func TestDAGRunListOptionsFromQueryStringIncludesWorkspaceFilter(t *testing.T) {
-	t.Parallel()
-
-	api := &API{}
-
-	t.Run("workspace scope", func(t *testing.T) {
-		t.Parallel()
-
-		opts, err := api.dagRunListOptionsFromQueryString(
-			context.Background(),
-			"workspace=ops",
-		)
-		require.NoError(t, err)
-
-		listOpts := statusQueryFromOptions(t, opts.query)
-
-		require.NotNil(t, listOpts.WorkspaceFilter)
-		assert.True(t, listOpts.WorkspaceFilter.Enabled)
-		assert.Equal(t, []string{"ops"}, listOpts.WorkspaceFilter.Workspaces)
-		assert.False(t, listOpts.WorkspaceFilter.IncludeUnlabelled)
-	})
-
-	t.Run("default scope", func(t *testing.T) {
-		t.Parallel()
-
-		opts, err := api.dagRunListOptionsFromQueryString(
-			context.Background(),
-			"workspace=default",
-		)
-		require.NoError(t, err)
-
-		listOpts := statusQueryFromOptions(t, opts.query)
-
-		require.NotNil(t, listOpts.WorkspaceFilter)
-		assert.True(t, listOpts.WorkspaceFilter.Enabled)
-		assert.Empty(t, listOpts.WorkspaceFilter.Workspaces)
-		assert.True(t, listOpts.WorkspaceFilter.IncludeUnlabelled)
-	})
-
-	t.Run("all scope without auth keeps aggregate unfiltered", func(t *testing.T) {
-		t.Parallel()
-
-		opts, err := api.dagRunListOptionsFromQueryString(
-			context.Background(),
-			"workspace=all",
-		)
-		require.NoError(t, err)
-
-		listOpts := statusQueryFromOptions(t, opts.query)
-
-		assert.Nil(t, listOpts.WorkspaceFilter)
-	})
-}
-
 type blockingLatestAttemptStore struct {
 	testutil.DAGRunStoreStub
 }
@@ -1996,7 +1942,7 @@ func newAgentResumeFixture(t *testing.T, child, queued bool) *agentResumeFixture
 		status.Root, status.Parent = root, root
 	}
 	backend := &manualCASStore{status: status, attempt: &manualStepAttempt{
-		dag:      &ir.DAG{Name: status.Name, BaseConfigWorkspace: new(""), WorkerSelector: map[string]string{"region": "apac"}},
+		dag:      &ir.DAG{Name: status.Name, WorkerSelector: map[string]string{"region": "apac"}},
 		statuses: []*ir.DAGRunStatus{status},
 	}}
 	repository := persis.NewDAGRunRepository(backend, nil, persis.DAGRunRepositoryOptions{})

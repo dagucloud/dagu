@@ -9,7 +9,6 @@ import (
 	"errors"
 	"fmt"
 	filedag "github.com/dagucloud/dagu/v2/internal/persis/file/dag"
-	"github.com/dagucloud/dagu/v2/internal/workspace"
 	"os"
 	"path/filepath"
 	goruntime "runtime"
@@ -29,7 +28,9 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/launcher"
 	"github.com/dagucloud/dagu/v2/internal/persis"
 	"github.com/dagucloud/dagu/v2/internal/persis/file"
+	"github.com/dagucloud/dagu/v2/internal/persis/file/projectregistry"
 	persiststore "github.com/dagucloud/dagu/v2/internal/persis/store"
+	"github.com/dagucloud/dagu/v2/internal/project"
 	"github.com/dagucloud/dagu/v2/internal/queue"
 	"github.com/dagucloud/dagu/v2/internal/schedulerstate"
 	"github.com/dagucloud/dagu/v2/internal/service/coordinator"
@@ -455,12 +456,12 @@ func (f *testFixture) startSchedulerWithOptions(
 ) {
 	f.t.Helper()
 
+	server := file.NewServerStores(f.coord.Config)
 	em := filedag.NewFileEntryReader(
 		f.coord.Config.Paths.DAGsDir,
 		f.coord.DAGRepository,
 		f.coord.Config.DAGDiscovery.Recursive,
 		f.coord.Config.Paths.BaseConfig,
-		workspace.BaseConfigDir(f.coord.Config.Paths.DAGsDir),
 	)
 
 	schedulerInst, err := scheduler.New(f.coord.Config, scheduler.Dependencies{
@@ -479,6 +480,11 @@ func (f *testFixture) startSchedulerWithOptions(
 		WorkerStaleAfter:     f.coord.StaleHeartbeatThreshold,
 		LeaseStaleAfter:      f.coord.StaleLeaseThreshold,
 		Nodes:                f.projectNodes(),
+		// As dagu scheduler does, the scheduler admits the runs of the
+		// queues config.yaml defines, which every project shares.
+		Projects:     f.projectStores(server),
+		OpenProject:  openNoOtherProject,
+		ServerQueues: server.QueueStore,
 	})
 	require.NoError(f.t, err)
 	if clock != nil {
@@ -551,16 +557,53 @@ func (f *testFixture) startSchedulerWithOptions(
 	require.NoError(f.t, startErr)
 }
 
+// projectStores follows the projects of the registry, which holds the
+// default project alone, until the test ends.
+func (f *testFixture) projectStores(server *file.ServerStores) *file.ProjectStoreCache {
+	f.t.Helper()
+	open := func(ctx context.Context, p project.Project) (*file.ProjectStores, error) {
+		return file.NewProjectStores(ctx, f.coord.Config, server, p, file.ProjectStoreOptions{})
+	}
+	defaults, err := open(f.coord.Context, project.Project{Name: project.DefaultName})
+	require.NoError(f.t, err)
+	cache := file.NewProjectStoreCache(projectregistry.New(f.coord.Config.Paths.DataDir), defaults, open, server.ProjectReleases)
+	ctx, cancel := context.WithCancel(f.coord.Context)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		cache.Run(ctx)
+	}()
+	f.t.Cleanup(func() {
+		cancel()
+		<-done
+	})
+	return cache
+}
+
+// openNoOtherProject refuses to schedule a project other than the default
+// one, which no test registers.
+func openNoOtherProject(context.Context, project.Project, *file.ProjectStores) (scheduler.Dependencies, error) {
+	return scheduler.Dependencies{}, errors.New("no project other than the default one is registered")
+}
+
 // projectNodes returns the nodes of the installation: those of its
 // inventories and its worker nodes.
 func (f *testFixture) projectNodes() inventory.ProjectNodes {
 	f.t.Helper()
-	inventories, err := persiststore.NewInventoryStore(f.coord.Backend.Collection(persis.CollectionInventories),
-		f.coord.Backend.Lock(persis.CollectionInventories), nil)
-	require.NoError(f.t, err)
 	workers, err := persiststore.NewWorkerNodeStore(f.coord.Backend.Collection(persis.CollectionWorkerNodes), f.coord.WorkerHeartbeatStore)
 	require.NoError(f.t, err)
-	return inventory.NewProjectNodes(inventories, workers)
+	return inventory.NewProjectNodes(f.inventories(), workers)
+}
+
+// inventories returns the node inventories of the default project, where
+// the test's dagu commands read them.
+func (f *testFixture) inventories() inventory.Store {
+	f.t.Helper()
+	settings, err := file.NewProjectSettings(f.coord.Config, file.NewServerStores(f.coord.Config), project.DefaultName)
+	require.NoError(f.t, err)
+	inventories, err := settings.InventoryStore()
+	require.NoError(f.t, err)
+	return inventories
 }
 
 func (f *testFixture) enqueue() error {
@@ -604,7 +647,7 @@ func (f *testFixture) enqueueDirect() error {
 		return err
 	}
 
-	logFile := filepath.Join(f.coord.Config.Paths.LogDir, dagCopy.Name, runID+".log")
+	logFile := filepath.Join(f.logDir(), dagCopy.Name, runID+".log")
 	if err := os.MkdirAll(filepath.Dir(logFile), 0755); err != nil {
 		return err
 	}
@@ -651,10 +694,9 @@ func (f *testFixture) enqueueCatchup(scheduleTime time.Time) (string, error) {
 		f.coord.Context,
 		f.coord.DAGRunRepository,
 		f.coord.QueueStore,
-		f.coord.Config.Paths.LogDir,
-		f.coord.Config.Paths.ArtifactDir,
+		f.logDir(),
+		f.artifactDir(),
 		f.coord.Config.Paths.BaseConfig,
-		"",
 		f.coord.Config.Paths.DAGsDir,
 		f.dagWrapper.FileName(),
 		f.dagWrapper.DAG,
@@ -898,12 +940,18 @@ func (f *testFixture) assertWorkerID(status ir.DAGRunStatus, expected string) {
 	require.Equal(f.t, expected, status.WorkerID, "unexpected worker ID")
 }
 
+// logDir returns the log directory of the default project, whose runs the
+// test starts.
 func (f *testFixture) logDir() string {
 	return f.coord.LogDir()
 }
 
+// artifactDir returns the artifact directory of the default project.
 func (f *testFixture) artifactDir() string {
-	return f.coord.Config.Paths.ArtifactDir
+	f.t.Helper()
+	paths, err := f.coord.Config.ProjectPaths(project.DefaultName)
+	require.NoError(f.t, err)
+	return paths.ArtifactDir
 }
 
 func findLogFiles(t *testing.T, logDir, dagName, dagRunID, stepName, suffix string) []string {

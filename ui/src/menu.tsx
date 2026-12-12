@@ -7,21 +7,13 @@ import {
   SelectValue,
 } from '@/components/ui/select';
 import { UserMenu } from '@/components/UserMenu';
-import { useAuth } from '@/contexts/AuthContext';
 import { useConfig } from '@/contexts/ConfigContext';
 import { cn } from '@/lib/utils';
 import { getResponsiveTitleClass } from '@/lib/text-utils';
-import { roleAtLeast } from '@/lib/workspaceAccess';
-import { defaultWorkspaceSelection } from '@/lib/workspace';
 import {
   ConnectionAttentionNotificationConnection,
-  UserRole,
   ViewSpecType,
 } from '@/api/v1/schema';
-import {
-  viewMatchesScope,
-  viewScopeForSelection,
-} from '@/features/views/viewScope';
 import {
   Globe,
   GripVertical,
@@ -36,11 +28,8 @@ import { AppBarContext } from './contexts/AppBarContext';
 import { useViews } from '@/hooks/useViews';
 import { useUserPreferences } from './contexts/UserPreference';
 import { ThemeSelector } from './components/ThemeSelector';
-import { WorkspaceSelector } from './components/workspace/WorkspaceSelector';
 import { ProjectSelector } from './components/project/ProjectSelector';
-import { useProjects } from './contexts/ProjectContext';
 import { LanguageSelector } from './components/LanguageSelector';
-import { WorkspaceDeprecationNotice } from './components/WorkspaceDeprecationNotice';
 import { useI18n } from './i18n/I18nProvider';
 import {
   type NavigationLink,
@@ -462,24 +451,16 @@ export const mainListItems = React.forwardRef<
   ref
 ) {
   const config = useConfig();
-  const { user } = useAuth();
   const appBar = React.useContext(AppBarContext);
   const location = useLocation();
   const { views: kanbanViews } = useViews();
   const { views: workflowViews } = useViews(ViewSpecType.workflow);
   const { views: runViews } = useViews(ViewSpecType.run);
   const { views: artifactViews } = useViews(ViewSpecType.artifact);
-  const workflowViewScope = viewScopeForSelection(appBar.workspaceSelection);
   const pinnedKanbanViews = kanbanViews.filter((view) => view.pinned);
-  const pinnedRunViews = runViews.filter(
-    (view) => view.pinned && viewMatchesScope(view, workflowViewScope)
-  );
-  const pinnedWorkflowViews = workflowViews.filter(
-    (view) => view.pinned && viewMatchesScope(view, workflowViewScope)
-  );
-  const pinnedArtifactViews = artifactViews.filter(
-    (view) => view.pinned && viewMatchesScope(view, workflowViewScope)
-  );
+  const pinnedRunViews = runViews.filter((view) => view.pinned);
+  const pinnedWorkflowViews = workflowViews.filter((view) => view.pinned);
+  const pinnedArtifactViews = artifactViews.filter((view) => view.pinned);
   const activeViewId = new URLSearchParams(location.search).get('view');
   const isPinnedWorkflowViewActive =
     location.pathname === '/dags' &&
@@ -490,11 +471,6 @@ export const mainListItems = React.forwardRef<
   const isPinnedArtifactViewActive =
     location.pathname === '/artifacts' &&
     pinnedArtifactViews.some((view) => view.id === activeViewId);
-  const canWrite =
-    config.authMode !== 'builtin'
-      ? config.permissions.writeDags
-      : roleAtLeast(user?.role ?? null, UserRole.developer);
-  const { enabled: projectsOn } = useProjects();
   const { t, ts } = useI18n();
   const navigation = useNavigationSections();
   const pinnedViewActive: Record<string, boolean> = {
@@ -507,8 +483,7 @@ export const mainListItems = React.forwardRef<
     suppressActive: pinnedViewActive[item.to] ?? false,
   }));
   const attention = useConnectionAttention();
-  // The badge names each reason with its count. The link opens the first
-  // workspace, which holds a connection to reconnect when there is one.
+  // The badge names each reason with its count.
   const attentionReasons = (
     [
       {
@@ -528,7 +503,7 @@ export const mainListItems = React.forwardRef<
   > =
     attentionReasons.length > 0
       ? {
-          to: `${CONNECTIONS_PATH}?${new URLSearchParams({ workspace: attention.workspaces[0] ?? '' })}`,
+          to: CONNECTIONS_PATH,
           navKey: INTEGRATIONS_PATH,
           badge: {
             title: attentionReasons
@@ -542,7 +517,7 @@ export const mainListItems = React.forwardRef<
           },
         }
       : {};
-  // The notification connection belongs to no workspace, so the
+  // The notification connection belongs to no project, so the
   // Notifications item carries its badge and opens the page that manages it.
   const notificationTitle =
     attention.notificationConnection ===
@@ -657,43 +632,13 @@ export const mainListItems = React.forwardRef<
       >
         <AppBarContext.Consumer>
           {(context) => {
-            const {
-              remoteNodes,
-              selectedRemoteNode,
-              selectRemoteNode,
-              workspaces,
-              workspaceSelection,
-              selectWorkspace,
-              createWorkspace,
-              deleteWorkspace,
-            } = context;
+            const { remoteNodes, selectedRemoteNode, selectRemoteNode } =
+              context;
             const selectableRemoteNodes = uniqueRemoteNodes(remoteNodes ?? []);
-            if (!projectsOn && selectableRemoteNodes.length === 0) return null;
 
             return (
               <div className="space-y-2 empty:hidden">
-                {projectsOn ? (
-                  <ProjectSelector collapsed={!isOpen} />
-                ) : (
-                  <WorkspaceSelector
-                    workspaces={workspaces ?? []}
-                    workspaceSelection={
-                      workspaceSelection ?? defaultWorkspaceSelection()
-                    }
-                    onSelectWorkspace={(selection) =>
-                      void selectWorkspace?.(selection)
-                    }
-                    onCreate={async (name) => {
-                      await createWorkspace?.(name);
-                    }}
-                    onDelete={async (id) => {
-                      await deleteWorkspace?.(id);
-                    }}
-                    canWrite={canWrite && isOpen}
-                    variant="sidebar"
-                    collapsed={!isOpen}
-                  />
-                )}
+                <ProjectSelector collapsed={!isOpen} />
                 {selectableRemoteNodes.length > 1 && (
                   <div className="px-1">
                     <Select
@@ -847,7 +792,6 @@ export const mainListItems = React.forwardRef<
           </div>
           <ThemeSelector compact />
           <LanguageSelector variant="sidebar" compact />
-          <WorkspaceDeprecationNotice />
         </div>
         <div
           className={cn(

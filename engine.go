@@ -465,8 +465,8 @@ func filePersistenceFactory(ctx context.Context, cfg *config.Config) (iengine.Pe
 				SecretStore:          file.NewSecretStore(ctx, cfg, backend.Collection(persis.CollectionSecrets)),
 				ProfileStore:         file.NewProfileStore(ctx, cfg, backend.Collection(persis.CollectionProfiles)),
 				MaterializationStore: filematerialization.New(filepath.Join(cfg.Paths.DataDir, "materializations")),
-				OpenConnectionStore: func() (connection.Store, error) {
-					return file.NewServerStores(cfg).ConnectionStore()
+				OpenConnectionStore: func(workspace string) (connection.Store, error) {
+					return file.V2ConnectionStore(cfg, workspace)
 				},
 				ConnectionLocks: file.NewServerStores(cfg).ConnectionLocks(),
 			}

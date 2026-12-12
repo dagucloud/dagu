@@ -24,6 +24,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 	"github.com/dagucloud/dagu/v2/internal/connection"
 	"github.com/dagucloud/dagu/v2/internal/persis/file"
+	"github.com/dagucloud/dagu/v2/internal/project"
 )
 
 const modelKey = "sk-ant-conformance-gateway-key"
@@ -69,10 +70,10 @@ func (p *provider) requests() []string {
 	return append([]string(nil), p.keys...)
 }
 
-// gatewayHome stores the model connection anthropic-main in workspace ops
-// of a new home, connected with its own key and served at baseURL, and
-// returns the environment that points dagu at that home with connections
-// on, and the connection store.
+// gatewayHome stores the model connection anthropic-main in the default
+// project of a new home, connected with its own key and served at baseURL,
+// and returns the environment that points dagu at that home with
+// connections on, and the connection store.
 func gatewayHome(t *testing.T, baseURL string, allowedModels ...string) ([]string, connection.Store, *connection.Connection) {
 	t.Helper()
 	return modelHome(t, "anthropic-main", map[connection.Protocol]connection.ModelEndpoint{
@@ -90,7 +91,7 @@ func modelHome(t *testing.T, name string, endpoints map[connection.Protocol]conn
 	store, err := file.NewServerStores(cfg).ConnectionStore()
 	require.NoError(t, err)
 	conn, err := store.Create(ctx, &connection.Connection{
-		Workspace: "ops", Name: name, Provider: connection.ProviderModel, Grant: connection.GrantAPIKey,
+		Project: project.DefaultName, Name: name, Provider: connection.ProviderModel, Grant: connection.GrantAPIKey,
 		Model: &connection.ModelSettings{Preset: "custom", Protocols: connection.ModelProtocols(endpoints), AllowedModels: allowedModels},
 	})
 	require.NoError(t, err)

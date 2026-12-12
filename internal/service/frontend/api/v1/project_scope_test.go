@@ -25,15 +25,24 @@ import (
 	authservice "github.com/dagucloud/dagu/v2/internal/service/auth"
 	"github.com/dagucloud/dagu/v2/internal/serviceregistry"
 	"github.com/dagucloud/dagu/v2/internal/test"
+	"github.com/dagucloud/dagu/v2/internal/workspace"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
 const projectTestDAG = "steps:\n  - id: hello\n    run: echo hello\n"
 
-// setupProjectDAGsServer starts a server with projects on and the projects
-// payments and infra. The default project has cleanup, payments has etl,
-// and infra has etl and report.
+// createWorkspace stores the v2 workspace name in server's data directory.
+func createWorkspace(t *testing.T, server test.Server, name string) {
+	t.Helper()
+	store, err := file.NewServerStores(server.Config).WorkspaceStore()
+	require.NoError(t, err)
+	require.NoError(t, store.Create(t.Context(), workspace.NewWorkspace(name, "")))
+}
+
+// setupProjectDAGsServer starts a server with the projects payments and
+// infra. The default project has cleanup, payments has etl, and infra has
+// etl and report.
 func setupProjectDAGsServer(t *testing.T) (test.Server, string) {
 	t.Helper()
 	return setupProjectDAGsServerWith(t, func(*config.Config) {})
@@ -476,19 +485,6 @@ func TestProjectParam_RefusedWhereNotTaken(t *testing.T) {
 	resp = server.Client().Get("/api/v1/health?project=payments").Send(t)
 	require.Equal(t, http.StatusBadRequest, resp.Response.StatusCode())
 	assert.Contains(t, errorMessage(t, resp), "does not take the project parameter")
-}
-
-// While projects are off, project and library select nothing, as on v2.
-func TestProjectParam_IgnoredWhileProjectsOff(t *testing.T) {
-	t.Parallel()
-	server := setupBuiltinAuthServer(t, func(cfg *config.Config) {
-		require.NoError(t, os.MkdirAll(cfg.Paths.DAGsDir, 0o750))
-		require.NoError(t, os.WriteFile(filepath.Join(cfg.Paths.DAGsDir, "cleanup.yaml"), []byte(projectTestDAG), 0o600))
-	})
-	token := getAdminToken(t, server)
-
-	assert.ElementsMatch(t, []string{"cleanup"}, listedDAGNames(t, server, token, "/api/v1/dags?project=missing"))
-	assert.ElementsMatch(t, []string{"cleanup"}, listedDAGNames(t, server, token, "/api/v1/dags?library=maybe"))
 }
 
 // A project's service DAG list reads the project's own restart backoff.

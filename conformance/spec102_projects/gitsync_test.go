@@ -108,13 +108,62 @@ func TestProjectGitSync(t *testing.T) {
 	}))
 }
 
+// TestGitSyncKeepsFilesInPlace proves RFC 003 criterion 45 and Spec 102
+// "Files That Run in Place". On v2, git_sync pulled workspace billing's
+// DAG invoices into dags_dir. After the first start, git_sync still pulls a
+// change of that file to its v2 path, where it runs in place as billing's.
+func TestGitSyncKeepsFilesInPlace(t *testing.T) {
+	t.Parallel()
+
+	marker := filepath.Join(t.TempDir(), "invoices")
+	invoices := func(version string) string {
+		return fmt.Sprintf("labels: [workspace=billing]\nsteps:\n  - run: printf %s > '%s'\n",
+			version, filepath.ToSlash(marker))
+	}
+	remote, repoURL := serveGitRepository(t, map[string]string{"invoices.yaml": invoices("v1")})
+	in := newLibraryInstall(t)
+	in.write(t, "config.yaml", fmt.Sprintf(
+		"git_sync:\n  enabled: true\n  repository: %q\n  branch: main\n  auth:\n    type: token\n    token: %q\n",
+		repoURL, gitSyncToken))
+	v2 := newV2Install(t, in.home)
+	v2.workspace(t, "billing")
+	v2.gitSyncPull(t)
+	inPlace := filepath.Join(in.home, "dags", "invoices.yaml")
+	require.FileExists(t, inPlace)
+
+	pushFile(t, remote, "invoices.yaml", invoices("v2"))
+	in.run(nil, "sync", "pull").ExpectExitCode(0)
+	data, err := os.ReadFile(inPlace)
+	require.NoError(t, err)
+	require.Equal(t, invoices("v2"), string(data))
+	require.NoFileExists(t, filepath.Join(in.home, "projects", "billing", "invoices.yaml"))
+
+	in.run(nil, "start", "--project", "billing", inPlace).ExpectExitCode(0)
+	ran, err := os.ReadFile(marker)
+	require.NoError(t, err)
+	require.Equal(t, "v2", string(ran))
+}
+
+// pushFile commits content as the file name on branch main of the bare
+// repository remote.
+func pushFile(t *testing.T, remote, name, content string) {
+	t.Helper()
+	work := t.TempDir()
+	runGitOutput(t, work, "clone", "-q", remote, ".")
+	require.NoError(t, os.WriteFile(filepath.Join(work, filepath.FromSlash(name)), []byte(content), 0o600))
+	runGitOutput(t, work, "add", "-A")
+	runGitOutput(t, work, "-c", "user.name=Test", "-c", "user.email=test@example.com",
+		"-c", "commit.gpgsign=false", "commit", "-q", "-m", "update "+name)
+	runGitOutput(t, work, "push", "-q", "origin", "main")
+}
+
 // createProjectAPIKey returns an API key whose only role is role in
 // project.
 func createProjectAPIKey(t *testing.T, base, admin, project, role string) string {
 	t.Helper()
 	code, body := post(t, base+"/api-keys", admin, fmt.Sprintf(
-		`{"name":"%[1]s-%[2]s","role":"viewer","allowedSurfaces":["rest_api"],"attributionClass":"service_account",`+
-			`"workspaceAccess":{"all":false,"grants":[]},"projectGrants":[{"project":%[1]q,"role":%[2]q}]}`,
+		`{"name":"%[1]s-%[2]s","allowedSurfaces":["rest_api"],"attributionClass":"service_account",`+
+			`"projectGrants":[{"project":%[1]q,"role":%[2]q}]}`,
 		project, role))
 	require.Equal(t, http.StatusCreated, code, body)
 	var created struct {

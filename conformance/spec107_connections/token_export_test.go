@@ -56,7 +56,7 @@ func TestTokenExport(t *testing.T) {
 			endpoint, refreshes := newRefreshEndpoint(t)
 			env := exportConnection(t, endpoint.URL, true, tt.lifetime)
 			dagu := harness.NewRunner(t)
-			result := dagu.RunWithEnv(env, "start", "token_export.yaml")
+			result := dagu.RunWithEnv(env, inOps("start", "token_export.yaml")...)
 			result.ExpectExitCode(0)
 
 			dagu.ExpectFileContent("token.hex", hex.EncodeToString([]byte(tt.want)))
@@ -82,28 +82,28 @@ func TestTokenExportNotAllowed(t *testing.T) {
 	endpoint, refreshes := newRefreshEndpoint(t)
 	env := exportConnection(t, endpoint.URL, false, time.Hour)
 	dagu := harness.NewRunner(t)
-	result := dagu.RunWithEnv(env, "start", "token_export.yaml")
+	result := dagu.RunWithEnv(env, inOps("start", "token_export.yaml")...)
 	result.ExpectNonZeroExitCode()
 	result.ExpectStderrContains(`connection "work-api" does not allow token export`)
 	dagu.ExpectNoFile("token.hex")
 	require.Zero(t, refreshes.Load())
 }
 
-// exportConnection adds work-api to ops in the home that connections
-// makes, as addExportConnection does. It returns the environment that
-// points dagu at the home.
+// exportConnection adds work-api to project ops in the home that
+// connections makes, as addExportConnection does. It returns the
+// environment that points dagu at the home.
 func exportConnection(t *testing.T, tokenURL string, allowExport bool, lifetime time.Duration) []string {
 	t.Helper()
 
 	env, store := connections(t)
-	addExportConnection(t, store, "ops", tokenURL, allowExport, lifetime)
+	addExportConnection(t, store, opsProject, tokenURL, allowExport, lifetime)
 	return env
 }
 
-// addExportConnection adds work-api to workspace in store: an oauth2
+// addExportConnection adds work-api to owner in store: an oauth2
 // connection that refreshes at tokenURL and holds storedToken, issued
 // lifetime minus 40 minutes ago.
-func addExportConnection(t *testing.T, store connection.Store, workspace, tokenURL string, allowExport bool, lifetime time.Duration) {
+func addExportConnection(t *testing.T, store connection.Store, owner, tokenURL string, allowExport bool, lifetime time.Duration) {
 	t.Helper()
 
 	ctx := context.Background()
@@ -114,7 +114,7 @@ func addExportConnection(t *testing.T, store connection.Store, workspace, tokenU
 	})
 	require.NoError(t, err)
 	conn, err := store.Create(ctx, &connection.Connection{
-		Workspace: workspace, Name: "work-api", Provider: connection.ProviderOAuth2,
+		Project: owner, Name: "work-api", Provider: connection.ProviderOAuth2,
 		App: app.ID, Grant: connection.GrantAuthorizationCode, BoundHosts: []string{"api.example.com"},
 		AllowTokenExport: allowExport,
 	})

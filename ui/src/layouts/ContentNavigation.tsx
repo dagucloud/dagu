@@ -10,7 +10,6 @@ import {
 import { Button } from '@/components/ui/button';
 import { useIsAdmin } from '@/contexts/AuthContext';
 import { useConfig } from '@/contexts/ConfigContext';
-import { useProjects } from '@/contexts/ProjectContext';
 import { cn } from '@/lib/utils';
 import { useI18n } from '@/i18n/I18nProvider';
 import { translate, type TranslationKey } from '@/i18n/messages';
@@ -109,7 +108,6 @@ export function getBreadcrumbItems(
   t: Translate = (key) => translate('en', key),
   search = '',
   connectionsEnabled = false,
-  projectsEnabled = false,
   isAdmin = true
 ): BreadcrumbItemData[] {
   const normalized = pathname.replace(/\/+$/, '') || '/';
@@ -166,15 +164,6 @@ export function getBreadcrumbItems(
     return items;
   }
 
-  // While projects are off, their pages do not exist.
-  if (
-    (segments[0] === 'projects' || segments[0] === 'library') &&
-    !projectsEnabled
-  ) {
-    items.push({ label: t('navigation.pageNotFound'), to: normalized });
-    return items;
-  }
-
   if (normalized === '/projects/migration-report') {
     items.push(
       { label: t('navigation.administration'), to: '/administration' },
@@ -196,19 +185,11 @@ export function getBreadcrumbItems(
   }
 
   if (segments[0] === 'connections') {
-    // A connection's name is unique only in its workspace.
-    const workspace = new URLSearchParams(search).get('workspace');
-    const query = workspace
-      ? `?workspace=${encodeURIComponent(workspace)}`
-      : '';
-    items.push({
-      label: t('navigation.connections'),
-      to: `/connections${query}`,
-    });
+    items.push({ label: t('navigation.connections'), to: '/connections' });
     if (segments[1]) {
       items.push({
         label: decodePathSegment(segments[1]),
-        to: `/connections/${segments[1]}${query}`,
+        to: `/connections/${segments[1]}`,
       });
     }
     return items;
@@ -402,14 +383,12 @@ export function ContentNavigation({
   const { t } = useI18n();
   const { search } = useLocation();
   const connectionsEnabled = useConfig().connectionsEnabled === true;
-  const { enabled: projectsEnabled } = useProjects();
   const isAdmin = useIsAdmin();
   const items = getBreadcrumbItems(
     pathname,
     t,
     search,
     connectionsEnabled,
-    projectsEnabled,
     isAdmin
   );
 

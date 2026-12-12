@@ -23,7 +23,6 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/connection"
 	"github.com/dagucloud/dagu/v2/internal/connection/broker"
 	"github.com/dagucloud/dagu/v2/internal/eventstore"
-	"github.com/dagucloud/dagu/v2/internal/secret"
 )
 
 // Audit actions of status changes.
@@ -32,10 +31,6 @@ const (
 	actionAppStatus        = "oauth_app_status_change"
 )
 
-// globalWorkspace names the connections of DAGs without a workspace label
-// in audit entries, as the REST API does.
-const globalWorkspace = "global"
-
 // Config is what a Recorder needs. Store and Audit open their stores on
 // each change, so a process that changes no status opens neither.
 type Config struct {
@@ -43,7 +38,7 @@ type Config struct {
 	// connections.
 	Store func() (connection.Store, error)
 	// Events returns the service that receives the event of a change made
-	// to the connections that owner holds: owner is the workspace of the
+	// to the connections that owner holds: owner is the project of the
 	// changed connection's key, or "" for the change of an app or of the
 	// notification connection. Nil, or a nil service, records no event.
 	Events func(owner string) *eventstore.Service
@@ -99,7 +94,7 @@ func (r *Recorder) events(change broker.StatusChange) *eventstore.Service {
 	if r.cfg.Events == nil {
 		return nil
 	}
-	owner := change.Connection.Workspace
+	owner := change.Connection.Project
 	if change.AppTo != "" {
 		owner = ""
 	}
@@ -180,7 +175,7 @@ func (r *Recorder) audit(ctx context.Context, change broker.StatusChange, appNam
 	details := map[string]any{"app": change.App}
 	// An app's change names the connection whose refresh found it, if any.
 	if change.ConnectionID != "" {
-		details["workspace"] = auditWorkspace(change.Connection.Workspace)
+		details["project"] = change.Connection.Project
 		details["name"] = change.Connection.Name
 		details["id"] = change.ConnectionID
 	}
@@ -206,22 +201,10 @@ func (r *Recorder) audit(ctx context.Context, change broker.StatusChange, appNam
 	return store.Append(ctx, entry)
 }
 
-// connectionName names key in an event, where a connection of DAGs
-// without a workspace label has no workspace.
+// connectionName names key in an event.
 func connectionName(key connection.Key) eventstore.ConnectionName {
-	if key.Workspace == "" {
+	if key.Project == "" {
 		return eventstore.ConnectionName{Name: key.Name, Notification: true}
 	}
-	ws := key.Workspace
-	if ws == secret.GlobalWorkspace {
-		ws = ""
-	}
-	return eventstore.ConnectionName{Workspace: ws, Name: key.Name}
-}
-
-func auditWorkspace(ws string) string {
-	if ws == secret.GlobalWorkspace {
-		return globalWorkspace
-	}
-	return ws
+	return eventstore.ConnectionName{Project: key.Project, Name: key.Name}
 }

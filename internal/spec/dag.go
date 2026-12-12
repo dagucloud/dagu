@@ -1348,7 +1348,6 @@ func (s *dagBuildState) validateResult() {
 		s.errs = append(s.errs, validateNodeCommandSteps(s.result)...)
 		s.errs = append(s.errs, validateStepTrust(s.result, s.spec.Env)...)
 		s.errs = append(s.errs, validateToolInputSecrets(s.result)...)
-		s.errs = append(s.errs, validateWorkspaceNodes(s.result)...)
 	}
 
 	if s.result.RestartPolicy.Enabled() && s.result.RestartWait < time.Second {

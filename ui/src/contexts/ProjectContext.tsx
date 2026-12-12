@@ -8,18 +8,19 @@ import {
   type LeaveGuard,
   type LeaveGuardHost,
 } from '@/contexts/LeaveGuardHostContext';
-import { findProject, type Project } from '@/lib/project';
+import { DEFAULT_PROJECT_NAME, findProject, type Project } from '@/lib/project';
 
 export type ProjectContextValue = {
-  /** Whether the selected node serves projects. */
-  enabled: boolean;
   /** The projects the user can see and select, the default project first. */
   projects: Project[];
   /** Whether the list answers for the selected node. */
   loaded: boolean;
   /** Why the list failed to load. */
   error: Error | null;
-  /** The name of the selected project, or '' while projects are off. */
+  /**
+   * The name of the selected project, or '' on a node that lists no
+   * projects for the user, where requests address its default project.
+   */
   project: string;
   selectProject(name: string): void;
   /** Reads the list again. */
@@ -27,7 +28,6 @@ export type ProjectContextValue = {
 };
 
 export const ProjectContext = createContext<ProjectContextValue>({
-  enabled: false,
   projects: [],
   loaded: false,
   error: null,
@@ -44,11 +44,17 @@ export function useProjects(): ProjectContextValue {
   return useContext(ProjectContext);
 }
 
-/** The display name of the selected project, or '' while projects are off. */
+/**
+ * The display name of the selected project, or the default project's name
+ * on a node that lists no projects for the user.
+ */
 export function useProjectLabel(): string {
-  const { enabled, projects, project } = useProjects();
-  if (!enabled) return '';
-  return findProject(projects, project)?.displayName || project;
+  const { projects, project } = useProjects();
+  return (
+    findProject(projects, project)?.displayName ||
+    project ||
+    DEFAULT_PROJECT_NAME
+  );
 }
 
 const PageLeaveGuardContext = createContext<LeaveGuard>((leave) => leave());
@@ -122,28 +128,28 @@ export function ProjectScopeProvider({
   );
 }
 
-/** The project that requests here address, or '' while projects are off. */
+/** The project that requests here address, or '' when they name none. */
 export function useRequestProject(): string {
   const scoped = useContext(ProjectScopeContext);
-  const { enabled, project } = useContext(ProjectContext);
-  if (!enabled) return '';
+  const { project } = useContext(ProjectContext);
   return scoped || project;
 }
 
 /**
  * The user's role in the project that requests here address: null without
- * one or until the list loads, and undefined while projects are off.
+ * one or until the list loads, and undefined while requests name no
+ * project, where the server-wide role decides.
  */
 export function useProjectRole(): UserRole | null | undefined {
-  const scoped = useContext(ProjectScopeContext);
-  const { enabled, project, projects } = useContext(ProjectContext);
-  if (!enabled) return undefined;
-  return findProject(projects, scoped || project)?.role ?? null;
+  const project = useRequestProject();
+  const { projects } = useContext(ProjectContext);
+  if (!project) return undefined;
+  return findProject(projects, project)?.role ?? null;
 }
 
 /**
  * The query that names the project of a request built by hand, for a path
- * that takes project; empty while projects are off.
+ * that takes project; empty when requests name no project.
  */
 export function useProjectQuery(): { project?: string } {
   const project = useRequestProject();

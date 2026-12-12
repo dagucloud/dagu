@@ -64,7 +64,6 @@ function renderSelector(
 ) {
   const selectProject = vi.fn();
   const value: ProjectContextValue = {
-    enabled: true,
     projects: [OPS, INFRA],
     loaded: true,
     error: null,
@@ -265,6 +264,12 @@ describe('ProjectSelector', () => {
     await choose('Infrastructure Team');
 
     await waitFor(() => expect(location()).toBe('/dag-runs?status=4'));
+  });
+
+  it('shows nothing on a node that lists no projects', () => {
+    renderSelector('/dags', { projects: [], project: '' });
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(screen.queryByRole('combobox')).not.toBeInTheDocument();
   });
 
   it('says why a user sees no project', () => {

@@ -46,7 +46,7 @@ mcp.call then calls the server with 'connection: <name>' and no server.`,
   dagu connection add mcp tracker --url https://mcp.example.com/mcp --app tracker-client --no-browser`,
 		Args: cobra.MaximumNArgs(1),
 	}, []commandLineFlag{
-		connectionURLFlag, connectionAppFlag, connectionClientFlag, connectionScopesFlag, connectionNoBrowserFlag, connectionWorkspaceFlag,
+		connectionURLFlag, connectionAppFlag, connectionClientFlag, connectionScopesFlag, connectionNoBrowserFlag,
 	}, func(ctx *Context, c *connectionCLI, args []string) error {
 		req := mcpAddRequest{}
 		if len(args) > 0 {

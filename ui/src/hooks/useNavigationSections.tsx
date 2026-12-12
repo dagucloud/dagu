@@ -42,10 +42,10 @@ import {
   useIsAdmin,
 } from '@/contexts/AuthContext';
 import { useConfig } from '@/contexts/ConfigContext';
-import { useProjectRole, useProjects } from '@/contexts/ProjectContext';
+import { useProjectRole } from '@/contexts/ProjectContext';
 import { useRemoteNode } from '@/contexts/RemoteNodeContext';
 import { useI18n } from '@/i18n/I18nProvider';
-import { roleAtLeast } from '@/lib/workspaceAccess';
+import { roleAtLeast } from '@/lib/roles';
 
 /** A page the current user can open from the app navigation. */
 export type NavigationLink = {
@@ -80,9 +80,8 @@ export function useNavigationSections(): {
   const isAdmin = useIsAdmin();
   const { user } = useAuth();
   const projectRole = useProjectRole();
-  const { enabled: projectsOn } = useProjects();
   const remoteNode = useRemoteNode();
-  // While projects are on, these pages work on the selected project.
+  // These pages work on the selected project.
   const projectScopedRole =
     projectRole !== undefined ? projectRole : (user?.role ?? null);
   const canWrite =
@@ -115,7 +114,7 @@ export function useNavigationSections(): {
       icon: <Network size={16} />,
     },
     // The server reads the library on this node alone.
-    ...(projectsOn && remoteNode === 'local'
+    ...(remoteNode === 'local'
       ? [
           {
             to: '/library',
@@ -227,13 +226,12 @@ export function useNavigationSections(): {
           text: t('navigation.nodes'),
           icon: <Server size={16} />,
         },
-        // While projects are on, each project can set up its own sync.
-        canAccessGitSync &&
-          (config.gitSyncEnabled || projectsOn) && {
-            to: '/git-sync',
-            text: t('navigation.gitSync'),
-            icon: <GitBranch size={16} />,
-          },
+        // Each project can set up its own sync.
+        canAccessGitSync && {
+          to: '/git-sync',
+          text: t('navigation.gitSync'),
+          icon: <GitBranch size={16} />,
+        },
         // Admins find API keys under Administration.
         !isAdmin &&
           canManageAPIKeys && {
@@ -249,7 +247,7 @@ export function useNavigationSections(): {
               icon: <Settings size={16} />,
             },
             [
-              projectsOn && {
+              {
                 to: '/projects',
                 text: t('navigation.projects'),
                 icon: <Folders size={16} />,

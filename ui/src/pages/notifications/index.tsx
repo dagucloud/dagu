@@ -8,10 +8,7 @@ import {
   Bell,
   MoreHorizontal,
   Send,
-  Building2,
   CheckCircle2,
-  Folders,
-  Globe2,
   Info,
   Loader2,
   Mail,
@@ -61,11 +58,9 @@ import { useCanChangeNotificationChannels } from '@/contexts/AuthContext';
 import { useConfig } from '@/contexts/ConfigContext';
 import { useProjectLabel } from '@/contexts/ProjectContext';
 import { useClient, useQuery } from '@/hooks/api';
-import { whenEnabled } from '@/hooks/queryUtils';
 import { useHoldUnsavedEdits } from '@/lib/unsavedEdits';
 import { useProjectSwitchGuard } from '@/components/project/useProjectSwitchGuard';
 import { cn } from '@/lib/utils';
-import { WorkspaceKind, workspaceNameForSelection } from '@/lib/workspace';
 import {
   NotificationChannelsSection,
   useCommandChannelLockReason,
@@ -177,11 +172,8 @@ type DraftRoute = {
 
 type DraftRouteSet = {
   enabled: boolean;
-  inheritGlobal: boolean;
   routes: DraftRoute[];
 };
-
-type RouteScopeKey = 'global' | 'workspace';
 
 type NotificationHomeLink = {
   to: string;
@@ -196,7 +188,6 @@ type NotificationHomeSection = {
 
 const blankRouteSet: DraftRouteSet = {
   enabled: true,
-  inheritGlobal: true,
   routes: [],
 };
 
@@ -271,7 +262,6 @@ function routeSetDraftFromAPI(routeSet?: NotificationRouteSet): DraftRouteSet {
   }
   return {
     enabled: routeSet.enabled,
-    inheritGlobal: routeSet.inheritGlobal,
     routes: (routeSet.routes || []).map((route) => ({
       id: route.id,
       channelId: route.channelId,
@@ -284,7 +274,6 @@ function routeSetDraftFromAPI(routeSet?: NotificationRouteSet): DraftRouteSet {
 function routeSetInput(draft: DraftRouteSet): NotificationRouteSetInput {
   return {
     enabled: draft.enabled,
-    inheritGlobal: draft.inheritGlobal,
     routes: draft.routes.map((route) => ({
       id: route.id,
       channelId: route.channelId,
@@ -409,7 +398,6 @@ function NotificationHomeSectionLinks({
 export default function NotificationsPage(): ReactElement {
   const { setTitle } = useContext(AppBarContext);
   const canChangeChannels = useCanChangeNotificationChannels();
-  const projectLabel = useProjectLabel();
 
   useEffect(() => {
     setTitle('Notifications');
@@ -422,9 +410,7 @@ export default function NotificationsPage(): ReactElement {
         {
           to: '/notification-rules',
           label: 'Rules',
-          description: projectLabel
-            ? 'Set the rules of the selected project.'
-            : 'Set Global defaults and workspace overrides.',
+          description: 'Set the rules of the selected project.',
         },
         ...(canChangeChannels
           ? [
@@ -465,7 +451,6 @@ function channelLabel(channel?: DraftChannel, fallback?: string): string {
 function sameRouteSet(left: DraftRouteSet, right: DraftRouteSet): boolean {
   return (
     left.enabled === right.enabled &&
-    left.inheritGlobal === right.inheritGlobal &&
     left.routes.length === right.routes.length &&
     left.routes.every((route, index) => {
       const other = right.routes[index];
@@ -486,8 +471,7 @@ function NotificationHeader({
   activeTab?: 'rules' | 'channels';
 }) {
   const canChangeChannels = useCanChangeNotificationChannels();
-  // Rules belong to the selected project while projects are on; channels
-  // serve every project.
+  // Rules belong to the selected project; channels serve every project.
   const projectLabel = useProjectLabel();
   return (
     <header className="flex flex-col gap-4">
@@ -497,7 +481,7 @@ function NotificationHeader({
             <I18nText text={'Notifications'} />
           </h1>
           <p className="text-sm text-muted-foreground">
-            {activeTab === 'rules' && projectLabel ? (
+            {activeTab === 'rules' ? (
               <I18nText
                 text="Choose where the {project} project sends workflow updates, and when."
                 values={{ project: projectLabel }}
@@ -553,75 +537,6 @@ function NotificationHeader({
         })}
       </nav>
     </header>
-  );
-}
-
-function ScopeSelector({
-  activeScope,
-  workspaceName,
-  projectLabel,
-  disabled,
-  onChange,
-}: {
-  activeScope: RouteScopeKey;
-  workspaceName: string;
-  // Names the selected project while projects are on, whose rules stand in
-  // for Global ones.
-  projectLabel: string;
-  disabled: boolean;
-  onChange: (scope: RouteScopeKey) => void;
-}) {
-  const { ts } = useI18n();
-  const scopeId = useId();
-  return (
-    <div className="grid gap-2 sm:grid-cols-[auto_1fr] sm:gap-x-6">
-      <label htmlFor={scopeId} className="text-sm font-medium sm:pt-3">
-        <I18nText text={'Applies to'} />
-      </label>
-      <div className="space-y-2">
-        <Select
-          value={activeScope}
-          disabled={disabled}
-          onValueChange={(value) => onChange(value as RouteScopeKey)}
-        >
-          <SelectTrigger id={scopeId} className="w-full max-w-sm">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value="global">
-              {projectLabel ? (
-                <>
-                  <Folders className="size-4" />
-                  {ts('{project} project', { project: projectLabel })}
-                </>
-              ) : (
-                <>
-                  <Globe2 className="size-4" />
-                  <I18nText text={'Global defaults'} />
-                </>
-              )}
-            </SelectItem>
-            {workspaceName && (
-              <SelectItem value="workspace">
-                <Building2 className="size-4" />
-                {ts('{workspace} workspace', { workspace: workspaceName })}
-              </SelectItem>
-            )}
-          </SelectContent>
-        </Select>
-        <p className="text-sm text-muted-foreground">
-          <I18nText
-            text={
-              activeScope === 'workspace'
-                ? 'Workspace rules apply unless a workflow has its own rules.'
-                : projectLabel
-                  ? 'Used unless a workflow has its own rules.'
-                  : 'Used unless a workspace or workflow has its own rules.'
-            }
-          />
-        </p>
-      </div>
-    </div>
   );
 }
 
@@ -731,7 +646,6 @@ function RouteRuleCard({
   routes,
   channels,
   disabled,
-  inherited,
   remoteNode,
   onUpdate,
   onDelete,
@@ -741,7 +655,6 @@ function RouteRuleCard({
   routes: DraftRoute[];
   channels: DraftChannel[];
   disabled: boolean;
-  inherited: boolean;
   remoteNode: string;
   onUpdate: (index: number, updater: (route: DraftRoute) => DraftRoute) => void;
   onDelete: (index: number) => void;
@@ -770,7 +683,6 @@ function RouteRuleCard({
     delivered: boolean;
     message: string;
   } | null>(null);
-  const readOnly = disabled || inherited;
 
   useEffect(() => {
     setTestResult(null);
@@ -829,7 +741,7 @@ function RouteRuleCard({
           </label>
           <Select
             value={route.channelId}
-            disabled={readOnly || testing}
+            disabled={disabled || testing}
             onValueChange={(channelId) =>
               onUpdate(index, (current) => ({ ...current, channelId }))
             }
@@ -876,7 +788,7 @@ function RouteRuleCard({
             <I18nText text={'Enabled'} />
             <Switch
               checked={route.enabled}
-              disabled={readOnly}
+              disabled={disabled}
               onCheckedChange={(enabled) =>
                 onUpdate(index, (current) => ({ ...current, enabled }))
               }
@@ -884,36 +796,34 @@ function RouteRuleCard({
               className="focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-card"
             />
           </label>
-          {!inherited && (
-            <DropdownMenu>
-              <DropdownMenuTrigger asChild>
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  disabled={disabled}
-                  aria-label={ts('Rule actions for {channel}', {
-                    channel: label,
-                  })}
-                >
-                  <MoreHorizontal className="size-4" />
-                </Button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="end">
-                <DropdownMenuItem
-                  className="gap-2 text-destructive"
-                  onSelect={() => onDelete(index)}
-                >
-                  <Trash2 className="size-4" />
-                  <I18nText text={'Delete rule'} />
-                </DropdownMenuItem>
-              </DropdownMenuContent>
-            </DropdownMenu>
-          )}
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button
+                variant="ghost"
+                size="icon"
+                disabled={disabled}
+                aria-label={ts('Rule actions for {channel}', {
+                  channel: label,
+                })}
+              >
+                <MoreHorizontal className="size-4" />
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end">
+              <DropdownMenuItem
+                className="gap-2 text-destructive"
+                onSelect={() => onDelete(index)}
+              >
+                <Trash2 className="size-4" />
+                <I18nText text={'Delete rule'} />
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
         </div>
       </div>
       <fieldset
         className="min-w-0 pt-5"
-        disabled={readOnly}
+        disabled={disabled}
         aria-describedby={`${fieldId}-events-help`}
       >
         <legend className="float-left mb-1 w-full text-sm font-semibold">
@@ -935,7 +845,7 @@ function RouteRuleCard({
                 key={event.value}
                 className={cn(
                   'flex min-h-9 items-center gap-3 rounded-md border px-4 py-3 text-sm transition-colors focus-within:ring-2 focus-within:ring-ring',
-                  readOnly
+                  disabled
                     ? 'cursor-default'
                     : 'cursor-pointer hover:border-primary/60',
                   checked
@@ -945,7 +855,7 @@ function RouteRuleCard({
               >
                 <Checkbox
                   checked={checked}
-                  disabled={readOnly}
+                  disabled={disabled}
                   className="size-4 border-muted-foreground/70 data-[state=checked]:bg-primary-fill data-[state=checked]:text-primary-foreground data-[state=checked]:border-primary"
                   onCheckedChange={(checked) =>
                     onUpdate(index, (current) => ({
@@ -1089,41 +999,24 @@ function apiErrorMessage(error: unknown, fallback: string): string | null {
 }
 
 export function NotificationRulesPage() {
-  const { selectedRemoteNode, workspaceSelection } = useContext(AppBarContext);
-  const scopeKey = JSON.stringify([
-    selectedRemoteNode || 'local',
-    workspaceSelection?.kind,
-    workspaceNameForSelection(workspaceSelection),
-  ]);
-  return <NotificationRulesContent key={scopeKey} />;
+  const { selectedRemoteNode } = useContext(AppBarContext);
+  return <NotificationRulesContent key={selectedRemoteNode || 'local'} />;
 }
 
 function NotificationRulesContent() {
   const { ts } = useI18n();
   const client = useClient();
   const appBarContext = useContext(AppBarContext);
-  const workspaceSelection = appBarContext.workspaceSelection;
-  const selectedWorkspaceName = workspaceNameForSelection(workspaceSelection);
-  const projectLabel = useProjectLabel();
-  const canConfigureWorkspaceRoutes =
-    workspaceSelection?.kind === WorkspaceKind.workspace &&
-    !!selectedWorkspaceName;
   const remoteNode = appBarContext.selectedRemoteNode || 'local';
   const { connectionsEnabled } = useConfig();
-  const [globalRoutes, setGlobalRoutes] = useState<DraftRouteSet>({
+  const [draft, setDraft] = useState<DraftRouteSet>({
     ...blankRouteSet,
     routes: [],
   });
-  const [workspaceRoutes, setWorkspaceRoutes] = useState<DraftRouteSet>({
-    ...blankRouteSet,
-    routes: [],
-  });
-  const [isSavingGlobalRoutes, setIsSavingGlobalRoutes] = useState(false);
-  const [isSavingWorkspaceRoutes, setIsSavingWorkspaceRoutes] = useState(false);
+  const [isSaving, setIsSaving] = useState(false);
   const [channels, setChannels] = useState<DraftChannel[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
-  const [activeScope, setActiveScope] = useState<RouteScopeKey>('global');
   const [addRuleOpen, setAddRuleOpen] = useState(false);
 
   const {
@@ -1144,12 +1037,12 @@ function NotificationRulesContent() {
   );
 
   const {
-    data: globalRoutesData,
-    error: globalRoutesLoadError,
-    isLoading: globalRoutesLoading,
-    mutate: mutateGlobalRoutes,
+    data: routesData,
+    error: routesLoadError,
+    isLoading: routesLoading,
+    mutate: mutateRoutes,
   } = useQuery(
-    '/notification-routes/global',
+    '/notification-routes/project',
     {
       params: {
         query: { remoteNode },
@@ -1161,43 +1054,14 @@ function NotificationRulesContent() {
     }
   );
 
-  const {
-    data: workspaceRoutesData,
-    error: workspaceRoutesLoadError,
-    isLoading: workspaceRoutesLoading,
-    mutate: mutateWorkspaceRoutes,
-  } = useQuery(
-    '/notification-routes/workspaces/{workspaceName}',
-    whenEnabled(canConfigureWorkspaceRoutes, {
-      params: {
-        path: { workspaceName: selectedWorkspaceName },
-        query: { remoteNode },
-      },
-    }),
-    {
-      revalidateOnFocus: false,
-      revalidateOnMount: true,
-    }
-  );
-
-  const isLoading =
-    channelsLoading ||
-    globalRoutesLoading ||
-    (canConfigureWorkspaceRoutes && workspaceRoutesLoading);
+  const isLoading = channelsLoading || routesLoading;
   const loadError =
     apiErrorMessage(channelsLoadError, 'Failed to load channels') ??
-    apiErrorMessage(globalRoutesLoadError, 'Failed to load Global rules') ??
-    apiErrorMessage(workspaceRoutesLoadError, 'Failed to load workspace rules');
+    apiErrorMessage(routesLoadError, 'Failed to load Global rules');
 
   useEffect(() => {
     appBarContext.setTitle('Notification Rules');
   }, [appBarContext]);
-
-  useEffect(() => {
-    if (!canConfigureWorkspaceRoutes && activeScope === 'workspace') {
-      setActiveScope('global');
-    }
-  }, [activeScope, canConfigureWorkspaceRoutes]);
 
   useEffect(() => {
     if (channelsData) {
@@ -1206,39 +1070,15 @@ function NotificationRulesContent() {
   }, [channelsData]);
 
   useEffect(() => {
-    if (globalRoutesData) {
-      setGlobalRoutes(routeSetDraftFromAPI(globalRoutesData));
+    if (routesData) {
+      setDraft(routeSetDraftFromAPI(routesData));
     }
-  }, [globalRoutesData]);
+  }, [routesData]);
 
-  useEffect(() => {
-    if (!canConfigureWorkspaceRoutes) {
-      setWorkspaceRoutes({ ...blankRouteSet, routes: [] });
-      return;
-    }
-    if (workspaceRoutesData) {
-      setWorkspaceRoutes(routeSetDraftFromAPI(workspaceRoutesData));
-    }
-  }, [canConfigureWorkspaceRoutes, workspaceRoutesData]);
-
-  // Each scope keeps its draft while the other is shown.
-  const draftUnsaved =
-    !sameRouteSet(globalRoutes, routeSetDraftFromAPI(globalRoutesData)) ||
-    (canConfigureWorkspaceRoutes &&
-      !sameRouteSet(
-        workspaceRoutes,
-        routeSetDraftFromAPI(workspaceRoutesData)
-      ));
-  useHoldUnsavedEdits(draftUnsaved);
-  const switchGuard = useProjectSwitchGuard(draftUnsaved);
-
-  const isWorkspaceScope =
-    activeScope === 'workspace' && canConfigureWorkspaceRoutes;
-  const activeDraft = isWorkspaceScope ? workspaceRoutes : globalRoutes;
-  const savedDraft = routeSetDraftFromAPI(
-    isWorkspaceScope ? workspaceRoutesData : globalRoutesData
-  );
-  const hasUnsavedChanges = !sameRouteSet(activeDraft, savedDraft);
+  const savedDraft = routeSetDraftFromAPI(routesData);
+  const hasUnsavedChanges = !sameRouteSet(draft, savedDraft);
+  useHoldUnsavedEdits(hasUnsavedChanges);
+  const switchGuard = useProjectSwitchGuard(hasUnsavedChanges);
   // The save bar appears with the first edit and then keeps reporting state.
   const [hasEdited, setHasEdited] = useState(false);
   useEffect(() => {
@@ -1256,114 +1096,64 @@ function NotificationRulesContent() {
     );
   }
 
-  const saveGlobalRoutes = async () => {
-    setIsSavingGlobalRoutes(true);
+  const saveRoutes = async () => {
+    setIsSaving(true);
     setError(null);
     setNotice(null);
     try {
       const { data: routeSet, error: apiError } = await client.PUT(
-        '/notification-routes/global',
+        '/notification-routes/project',
         {
           params: {
             query: { remoteNode },
           },
-          body: routeSetInput(globalRoutes),
+          body: routeSetInput(draft),
         }
       );
       if (apiError) {
         throw new Error(apiError.message || 'Failed to save Global rules');
       }
       if (routeSet) {
-        setGlobalRoutes(routeSetDraftFromAPI(routeSet));
-        mutateGlobalRoutes(routeSet, { revalidate: false });
+        setDraft(routeSetDraftFromAPI(routeSet));
+        mutateRoutes(routeSet, { revalidate: false });
       }
-      setNotice(projectLabel ? 'Project rules saved' : 'Global rules saved');
+      setNotice('Project rules saved');
     } catch (err) {
       setError(
         err instanceof Error ? err.message : 'Failed to save Global rules'
       );
     } finally {
-      setIsSavingGlobalRoutes(false);
+      setIsSaving(false);
     }
   };
 
-  const saveWorkspaceRoutes = async () => {
-    if (!canConfigureWorkspaceRoutes) {
-      return;
-    }
-    setIsSavingWorkspaceRoutes(true);
-    setError(null);
-    setNotice(null);
-    try {
-      const { data: routeSet, error: apiError } = await client.PUT(
-        '/notification-routes/workspaces/{workspaceName}',
-        {
-          params: {
-            path: { workspaceName: selectedWorkspaceName },
-            query: { remoteNode },
-          },
-          body: routeSetInput(workspaceRoutes),
-        }
-      );
-      if (apiError) {
-        throw new Error(apiError.message || 'Failed to save workspace rules');
-      }
-      if (routeSet) {
-        setWorkspaceRoutes(routeSetDraftFromAPI(routeSet));
-        mutateWorkspaceRoutes(routeSet, { revalidate: false });
-      }
-      setNotice(
-        routeSet?.inheritGlobal
-          ? 'Workspace now inherits Global rules'
-          : 'Workspace rules saved'
-      );
-    } catch (err) {
-      setError(
-        err instanceof Error
-          ? err.message
-          : 'Failed to save workspace notifications'
-      );
-    } finally {
-      setIsSavingWorkspaceRoutes(false);
-    }
-  };
-
-  const activeSaving = isSavingGlobalRoutes || isSavingWorkspaceRoutes;
-  const inherited = isWorkspaceScope && workspaceRoutes.inheritGlobal;
-  const displayedDraft = inherited ? globalRoutes : activeDraft;
   const canSave =
     hasUnsavedChanges &&
     !isLoading &&
-    !activeSaving &&
-    (inherited || activeDraft.routes.every((route) => route.events.length > 0));
-  const updateActiveRoutes = (
-    updater: (current: DraftRouteSet) => DraftRouteSet
-  ) => {
+    !isSaving &&
+    draft.routes.every((route) => route.events.length > 0);
+  const updateDraft = (updater: (current: DraftRouteSet) => DraftRouteSet) => {
     setError(null);
     setNotice(null);
-    if (isWorkspaceScope) {
-      setWorkspaceRoutes(updater);
-    } else {
-      setGlobalRoutes(updater);
-    }
+    setDraft(updater);
   };
   const updateRoute = (
     index: number,
     updater: (route: DraftRoute) => DraftRoute
   ) =>
-    updateActiveRoutes((current) => ({
+    updateDraft((current) => ({
       ...current,
       routes: current.routes.map((route, routeIndex) =>
         routeIndex === index ? updater(route) : route
       ),
     }));
   const deleteRoute = (index: number) =>
-    updateActiveRoutes((current) => ({
+    updateDraft((current) => ({
       ...current,
       routes: current.routes.filter((_, routeIndex) => routeIndex !== index),
     }));
   const addRoute = (channelId: string) => {
-    updateActiveRoutes((current) => ({
+    updateDraft((current) => ({
       ...current,
       routes: [
         ...current.routes,
@@ -1379,23 +1169,7 @@ function NotificationRulesContent() {
     }));
     setAddRuleOpen(false);
   };
-  const configureWorkspace = () => {
-    updateActiveRoutes((current) => ({
-      ...current,
-      inheritGlobal: false,
-      routes: current.routes.length
-        ? current.routes
-        : globalRoutes.routes.map(({ channelId, enabled, events }) => ({
-            channelId,
-            enabled,
-            events: [...events],
-          })),
-    }));
-  };
-  const cancelChanges = () => updateActiveRoutes(() => savedDraft);
-  const saveActiveRoutes = isWorkspaceScope
-    ? saveWorkspaceRoutes
-    : saveGlobalRoutes;
+  const cancelChanges = () => updateDraft(() => savedDraft);
 
   return (
     <div className="flex max-w-5xl flex-col gap-4">
@@ -1407,60 +1181,6 @@ function NotificationRulesContent() {
         </I18nProps>
       ) : (
         <>
-          <ScopeSelector
-            activeScope={activeScope}
-            workspaceName={selectedWorkspaceName}
-            projectLabel={projectLabel}
-            disabled={activeSaving}
-            onChange={(scope) => {
-              setActiveScope(scope);
-              setError(null);
-              setNotice(null);
-            }}
-          />
-
-          {isWorkspaceScope && (
-            <div className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-border bg-muted/30 p-4">
-              <div className="space-y-1">
-                <p className="font-medium">
-                  <I18nText
-                    text={
-                      inherited
-                        ? 'Inheriting Global rules'
-                        : 'Workspace override'
-                    }
-                  />
-                </p>
-                <p className="text-sm text-muted-foreground">
-                  <I18nText
-                    text={
-                      inherited
-                        ? 'Configure workspace rules to choose different events or destinations.'
-                        : 'These rules replace Global defaults for this workspace.'
-                    }
-                  />
-                </p>
-              </div>
-              <Button
-                variant="outline"
-                disabled={activeSaving}
-                onClick={
-                  inherited
-                    ? configureWorkspace
-                    : () =>
-                        updateActiveRoutes((current) => ({
-                          ...current,
-                          inheritGlobal: true,
-                        }))
-                }
-              >
-                <I18nText
-                  text={inherited ? 'Configure workspace' : 'Use Global rules'}
-                />
-              </Button>
-            </div>
-          )}
-
           <div className="space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div className="flex items-center gap-3">
@@ -1469,57 +1189,55 @@ function NotificationRulesContent() {
                 </h2>
                 <span className="text-sm text-muted-foreground">
                   {ts(
-                    displayedDraft.routes.length === 1
+                    draft.routes.length === 1
                       ? '{count} rule'
                       : '{count} rules',
-                    { count: displayedDraft.routes.length }
+                    { count: draft.routes.length }
                   )}
                 </span>
               </div>
-              {!inherited && (
-                <div className="flex items-center gap-2">
-                  <DropdownMenu>
-                    <DropdownMenuTrigger asChild>
-                      <Button
-                        variant="ghost"
-                        size="icon"
-                        disabled={activeSaving}
-                        aria-label={ts('Rule settings')}
-                      >
-                        <MoreHorizontal className="size-4" />
-                      </Button>
-                    </DropdownMenuTrigger>
-                    <DropdownMenuContent align="end">
-                      <DropdownMenuItem
-                        onSelect={() =>
-                          updateActiveRoutes((current) => ({
-                            ...current,
-                            enabled: !current.enabled,
-                          }))
+              <div className="flex items-center gap-2">
+                <DropdownMenu>
+                  <DropdownMenuTrigger asChild>
+                    <Button
+                      variant="ghost"
+                      size="icon"
+                      disabled={isSaving}
+                      aria-label={ts('Rule settings')}
+                    >
+                      <MoreHorizontal className="size-4" />
+                    </Button>
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent align="end">
+                    <DropdownMenuItem
+                      onSelect={() =>
+                        updateDraft((current) => ({
+                          ...current,
+                          enabled: !current.enabled,
+                        }))
+                      }
+                    >
+                      <I18nText
+                        text={
+                          draft.enabled
+                            ? 'Turn off all rules'
+                            : 'Turn on all rules'
                         }
-                      >
-                        <I18nText
-                          text={
-                            activeDraft.enabled
-                              ? 'Turn off all rules'
-                              : 'Turn on all rules'
-                          }
-                        />
-                      </DropdownMenuItem>
-                    </DropdownMenuContent>
-                  </DropdownMenu>
-                  <Button
-                    variant="primary"
-                    onClick={() => setAddRuleOpen(true)}
-                    disabled={activeSaving}
-                  >
-                    <Plus className="size-4" />
-                    <I18nText text={'Add rule'} />
-                  </Button>
-                </div>
-              )}
+                      />
+                    </DropdownMenuItem>
+                  </DropdownMenuContent>
+                </DropdownMenu>
+                <Button
+                  variant="primary"
+                  onClick={() => setAddRuleOpen(true)}
+                  disabled={isSaving}
+                >
+                  <Plus className="size-4" />
+                  <I18nText text={'Add rule'} />
+                </Button>
+              </div>
             </div>
-            {!displayedDraft.enabled && (
+            {!draft.enabled && (
               <p className="flex items-center gap-2 rounded-md border border-warning/30 bg-warning/10 p-4 text-sm text-warning">
                 <Info className="size-4 shrink-0" />
                 <I18nText
@@ -1529,16 +1247,15 @@ function NotificationRulesContent() {
                 />
               </p>
             )}
-            {displayedDraft.routes.length ? (
-              displayedDraft.routes.map((route, index) => (
+            {draft.routes.length ? (
+              draft.routes.map((route, index) => (
                 <RouteRuleCard
                   key={route.id || `${route.channelId}-${index}`}
                   route={route}
                   index={index}
-                  routes={displayedDraft.routes}
+                  routes={draft.routes}
                   channels={channels}
-                  disabled={activeSaving}
-                  inherited={inherited}
+                  disabled={isSaving}
                   remoteNode={remoteNode}
                   onUpdate={updateRoute}
                   onDelete={deleteRoute}
@@ -1553,11 +1270,7 @@ function NotificationRulesContent() {
                 <p className="mt-2 text-sm text-muted-foreground">
                   <I18nText
                     text={
-                      inherited
-                        ? 'Global has no routes. DAGs will not notify unless a workspace or DAG is configured.'
-                        : isWorkspaceScope
-                          ? 'This workspace override has no routes, so DAGs here will not notify unless a DAG is configured.'
-                          : 'Add a rule to choose a destination and the events to send.'
+                      'Add a rule to choose a destination and the events to send.'
                     }
                   />
                 </p>
@@ -1573,14 +1286,14 @@ function NotificationRulesContent() {
             </p>
           </div>
 
-          {(hasEdited || activeSaving) && (
+          {(hasEdited || isSaving) && (
             <div className="sticky bottom-0 z-10 flex flex-wrap items-center justify-between gap-4 rounded-lg border border-border-strong bg-card px-5 py-4 shadow-sm">
               <div className="flex items-start gap-3" role="status">
                 <div>
                   <p className="font-medium">
                     <I18nText
                       text={
-                        activeSaving
+                        isSaving
                           ? 'Saving...'
                           : hasUnsavedChanges
                             ? 'Unsaved changes'
@@ -1598,17 +1311,17 @@ function NotificationRulesContent() {
                   variant="outline"
                   className="px-5"
                   onClick={cancelChanges}
-                  disabled={!hasUnsavedChanges || activeSaving}
+                  disabled={!hasUnsavedChanges || isSaving}
                 >
                   <I18nText text={'Cancel'} />
                 </Button>
                 <Button
                   variant="primary"
                   className="px-5"
-                  onClick={saveActiveRoutes}
+                  onClick={saveRoutes}
                   disabled={!canSave}
                 >
-                  {activeSaving && <Loader2 className="size-4 animate-spin" />}
+                  {isSaving && <Loader2 className="size-4 animate-spin" />}
                   <I18nText text={'Save changes'} />
                 </Button>
               </div>
@@ -1620,7 +1333,7 @@ function NotificationRulesContent() {
         open={addRuleOpen}
         onOpenChange={setAddRuleOpen}
         channels={channels}
-        routes={activeDraft.routes}
+        routes={draft.routes}
         onAdd={addRoute}
       />
       {switchGuard}

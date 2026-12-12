@@ -69,7 +69,6 @@ function humanTaskRun(
     dagRunId: 'run-1',
     rootDAGRunName: '',
     rootDAGRunId: '',
-    workspace: 'production',
     status: Status.Waiting,
     statusLabel: StatusLabel.waiting,
     autoRetryCount: 0,
@@ -928,7 +927,7 @@ describe('HumanTasksTab step filter', () => {
     expect(onChanged).toHaveBeenCalledTimes(1);
   });
 
-  it('keeps the workspace execute gate', () => {
+  it('keeps the execute gate', () => {
     vi.mocked(useCanExecuteForWorkspace).mockReturnValue(false);
     render(
       <HumanTasksTab
@@ -938,7 +937,6 @@ describe('HumanTasksTab step filter', () => {
       />
     );
 
-    expect(useCanExecuteForWorkspace).toHaveBeenCalledWith('production');
     expect(
       screen.getByRole('button', { name: 'Complete task' })
     ).toBeDisabled();

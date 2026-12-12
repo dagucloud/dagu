@@ -53,12 +53,6 @@ type Config struct {
 	// found the value of each peer.* key, coordinator.enabled, and
 	// coordinator.host.
 	Sources map[string]ValueSource
-	// WorkspaceAccessKeys lists the workspace access keys the configuration
-	// sets. v3.0 reads them as their project equivalents until v3.1.
-	WorkspaceAccessKeys []string
-	// ProjectsEnabled turns projects on. It comes from the undocumented
-	// experimental_projects key and is off by default.
-	ProjectsEnabled bool
 	// ConnectionsEnabled turns connections on. It comes from the
 	// undocumented experimental_connections key and is off by default.
 	ConnectionsEnabled bool
@@ -623,7 +617,7 @@ type OIDCRoleMapping struct {
 	RoleAttributeStrict    bool                            // Deny login if no global or workspace mapping matches
 	SkipOrgRoleSync        bool                            // Keep first-login role and workspace access assignments
 	// ProjectMappings and DefaultProjectAccess apply in place of the
-	// workspace keys while projects are on, and are empty while they are off.
+	// workspace keys.
 	ProjectMappings      map[string][]ProjectMappingGrant // IdP group -> project grants
 	DefaultProjectAccess string                           // Default: "all"; required with project mappings
 	// DefaultAccessFromWorkspaceKey reports that DefaultProjectAccess was
@@ -652,9 +646,8 @@ const (
 	OIDCDefaultWorkspaceAccessNone = "none"
 )
 
-// WorkspaceAccessPolicyActive reports whether OIDC login manages workspace access.
-// While projects are on, it also reports whether login manages project
-// grants.
+// WorkspaceAccessPolicyActive reports whether OIDC login manages project
+// grants, set by the project keys or the workspace keys read in their place.
 func (m OIDCRoleMapping) WorkspaceAccessPolicyActive() bool {
 	return len(m.WorkspaceMappings) > 0 || m.DefaultWorkspaceAccess == OIDCDefaultWorkspaceAccessNone ||
 		len(m.ProjectMappings) > 0 || m.DefaultProjectAccess == projectAccessNone
@@ -685,7 +678,7 @@ type TrustedProxyRoleMapping struct {
 	RequireMapping         bool
 	SkipOrgRoleSync        bool
 	// ProjectMappings and DefaultProjectAccess apply in place of the
-	// workspace keys while projects are on, and are empty while they are off.
+	// workspace keys.
 	ProjectMappings      map[string][]ProjectMappingGrant
 	DefaultProjectAccess string
 	// DefaultAccessBuiltIn reports that no default access key and no
@@ -1421,7 +1414,7 @@ func (c *Config) validateBuiltinAuth() error {
 	if (ia.Username == "") != (ia.Password == "") {
 		return fmt.Errorf("auth.builtin.initial_admin requires both username and password to be set, or neither")
 	}
-	if err := validateOIDCMappings(c.Server.Auth.OIDC.RoleMapping, c.ProjectsEnabled); err != nil {
+	if err := validateOIDCProjectMappings(c.Server.Auth.OIDC.RoleMapping); err != nil {
 		return err
 	}
 
@@ -1444,73 +1437,6 @@ func (c *Config) validateOIDCForBuiltin() error {
 			return fmt.Errorf("OIDC scopes must include 'email' when whitelist or allowedDomains is configured")
 		}
 		c.Warnings = append(c.Warnings, "OIDC scopes do not include 'email'; access control features will not work if added later")
-	}
-
-	return nil
-}
-
-func validateOIDCWorkspaceMappings(mapping OIDCRoleMapping) error {
-	if mapping.DefaultWorkspaceAccess == "" && len(mapping.WorkspaceMappings) > 0 {
-		return fmt.Errorf(
-			"OIDC roleMapping.defaultWorkspaceAccess must be explicitly set to all or none when workspaceMappings is configured",
-		)
-	}
-
-	switch mapping.DefaultWorkspaceAccess {
-	case "", OIDCDefaultWorkspaceAccessAll, OIDCDefaultWorkspaceAccessNone:
-	default:
-		return fmt.Errorf(
-			"OIDC roleMapping.defaultWorkspaceAccess must be one of: all, none (got: %q)",
-			mapping.DefaultWorkspaceAccess,
-		)
-	}
-
-	groups := make([]string, 0, len(mapping.WorkspaceMappings))
-	for group := range mapping.WorkspaceMappings {
-		groups = append(groups, group)
-	}
-	slices.Sort(groups)
-
-	for _, group := range groups {
-		if strings.TrimSpace(group) == "" {
-			return fmt.Errorf("OIDC roleMapping.workspaceMappings contains a blank group name")
-		}
-
-		grants := mapping.WorkspaceMappings[group]
-		if len(grants) == 0 {
-			return fmt.Errorf("OIDC roleMapping.workspaceMappings[%q] must contain at least one grant", group)
-		}
-
-		seenWorkspaces := make(map[string]struct{}, len(grants))
-		for i, grant := range grants {
-			if err := workspace.ValidateName(grant.Workspace); err != nil {
-				return fmt.Errorf(
-					"OIDC roleMapping.workspaceMappings[%q][%d].workspace %q is invalid: %w",
-					group, i, grant.Workspace, err,
-				)
-			}
-			if _, exists := seenWorkspaces[grant.Workspace]; exists {
-				return fmt.Errorf(
-					"OIDC roleMapping.workspaceMappings[%q] contains duplicate workspace %q",
-					group, grant.Workspace,
-				)
-			}
-			seenWorkspaces[grant.Workspace] = struct{}{}
-
-			role, err := auth.ParseRole(grant.Role)
-			if err != nil {
-				return fmt.Errorf(
-					"OIDC roleMapping.workspaceMappings[%q][%d].role: %w",
-					group, i, err,
-				)
-			}
-			if role == auth.RoleAdmin {
-				return fmt.Errorf(
-					"OIDC roleMapping.workspaceMappings[%q][%d].role must not be admin",
-					group, i,
-				)
-			}
-		}
 	}
 
 	return nil
@@ -1560,10 +1486,7 @@ func (c *Config) validateTrustedProxyAuth() error {
 	if err := validateTrustedProxyRoleMapping(trustedProxy.RoleMapping); err != nil {
 		return err
 	}
-	if c.ProjectsEnabled {
-		return validateTrustedProxyProjectMappings(trustedProxy.RoleMapping)
-	}
-	return nil
+	return validateTrustedProxyProjectMappings(trustedProxy.RoleMapping)
 }
 
 func (c *Config) validateExternalAuth() error {

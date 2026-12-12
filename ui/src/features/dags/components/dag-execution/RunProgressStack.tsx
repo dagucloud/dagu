@@ -28,7 +28,7 @@ type RunProgressItem = {
   fileName?: string;
   dagRunId: string;
   remoteNode: string;
-  /** The project the run started in, or '' while projects are off. */
+  /** The project the run started in, or '' when requests name none. */
   project: string;
 };
 

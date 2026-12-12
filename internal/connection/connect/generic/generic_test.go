@@ -27,6 +27,8 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/connection/connect"
 	"github.com/dagucloud/dagu/v2/internal/connection/connect/generic"
 	"github.com/dagucloud/dagu/v2/internal/persis/file"
+	"github.com/dagucloud/dagu/v2/internal/persis/file/projectregistry"
+	"github.com/dagucloud/dagu/v2/internal/project"
 	"github.com/dagucloud/dagu/v2/internal/test/oauth2test"
 )
 
@@ -703,7 +705,7 @@ func TestImport(t *testing.T) {
 			require.ErrorIs(t, err, connect.ErrTokenHeld, name)
 		}
 		assert.NotContains(t, err.Error(), refreshToken)
-		_, err = f.store.Get(t.Context(), connection.Key{Workspace: "ops", Name: name})
+		_, err = f.store.Get(t.Context(), connection.Key{Project: "ops", Name: name})
 		require.ErrorIs(t, err, connection.ErrNotFound, name)
 	}
 }
@@ -749,7 +751,7 @@ func TestImportSameName(t *testing.T) {
 func (f *fixture) importAs(t *testing.T, app, name, refreshToken string) (*connect.ImportResult, error) {
 	t.Helper()
 	conn := &connection.Connection{
-		Workspace: "ops", Name: name, Provider: connection.ProviderOAuth2, App: app,
+		Project: "ops", Name: name, Provider: connection.ProviderOAuth2, App: app,
 		Grant: connection.GrantAuthorizationCode, Scopes: []string{"read", "write"}, BoundHosts: []string{"api.example.com"},
 	}
 	precheck := func(ctx context.Context) error {
@@ -776,12 +778,15 @@ type fixture struct {
 }
 
 // newFixture returns an engine with the generic provider and a server
-// with opts' auth style, ID claims, and lifetime. Each connection gets a
-// desktop app on that server, changed by appOpts.
+// with opts' auth style, ID claims, and lifetime. Each connection is in
+// project ops and gets a desktop app on that server, changed by appOpts.
 func newFixture(t *testing.T, opts oauth2test.Options, appOpts ...func(*connection.App)) *fixture {
 	t.Helper()
 	opts.ClientID, opts.ClientSecret = clientID, clientSecret
-	stores := file.NewServerStores(&config.Config{Paths: config.PathsConfig{DataDir: t.TempDir()}})
+	dataDir := t.TempDir()
+	_, err := projectregistry.New(dataDir).Create(t.Context(), project.CreateInput{Name: "ops"})
+	require.NoError(t, err)
+	stores := file.NewServerStores(&config.Config{Paths: config.PathsConfig{DataDir: dataDir}})
 	store, err := stores.ConnectionStore()
 	require.NoError(t, err)
 	enc, err := stores.Encryptor()
@@ -824,7 +829,7 @@ func (f *fixture) connection(t *testing.T, grant connection.Grant, appOpts ...fu
 	created, err := f.store.CreateApp(t.Context(), app)
 	require.NoError(t, err)
 	conn, err := f.store.Create(t.Context(), &connection.Connection{
-		Workspace: "ops", Name: "work-" + string(rune('a'+f.created)), Provider: connection.ProviderOAuth2,
+		Project: "ops", Name: "work-" + string(rune('a'+f.created)), Provider: connection.ProviderOAuth2,
 		App: created.ID, Grant: grant, Scopes: []string{"read", "write"}, BoundHosts: []string{"api.example.com"},
 	})
 	require.NoError(t, err)

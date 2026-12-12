@@ -593,7 +593,7 @@ export function HumanTasksTab({
   stepName,
   bare,
 }: HumanTasksTabProps) {
-  const canExecute = useCanExecuteForWorkspace(dagRun.workspace);
+  const canExecute = useCanExecuteForWorkspace();
   const { isWaiting, waitingHumanTaskNodes } = getManualActionState(dagRun);
   const waitingTasks =
     stepName === undefined

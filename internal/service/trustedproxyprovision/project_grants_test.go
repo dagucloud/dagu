@@ -47,8 +47,8 @@ func TestProcessLoginMapsProjectGrants(t *testing.T) {
 	assert.Empty(t, persisted.ProjectGrants)
 }
 
-// While projects are off, login leaves project grants as stored.
-func TestProcessLoginKeepsProjectGrantsWhileProjectsOff(t *testing.T) {
+// Without a project registry, login leaves project grants as stored.
+func TestProcessLoginKeepsProjectGrantsWithoutRegistry(t *testing.T) {
 	ctx := context.Background()
 	userStore := newTestUserStore(t)
 	grants := []auth.ProjectGrant{{ProjectID: "project-a", Role: auth.RoleManager}}

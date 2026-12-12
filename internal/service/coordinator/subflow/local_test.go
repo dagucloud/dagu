@@ -336,13 +336,11 @@ steps:
 
 	root := ir.NewDAGRunRef("parent", uuid.Must(uuid.NewV7()).String())
 	childRunID := uuid.Must(uuid.NewV7()).String()
-	parentWorkspace := "ops"
-	parent := &ir.DAG{Name: root.Name, BaseConfigWorkspace: &parentWorkspace}
+	parent := &ir.DAG{Name: root.Name}
 	rootAttempt, err := th.DAGRunRepository.CreateAttempt(th.Context, parent, time.Now(), root.ID, persis.DAGRunCreateAttemptOptions{})
 	require.NoError(t, err)
 	require.NoError(t, rootAttempt.Open(th.Context))
 	require.NoError(t, rootAttempt.Close(th.Context))
-	dag.BaseConfigWorkspace = nil
 	runner := subflow.NewLocal(th.DAGRunMgr, th.DAGRepository, subflow.WithLocalDAGRunRepository(th.DAGRunRepository))
 	result, err := runner.Run(th.Context, executor.SubWorkflowRequest{
 		DAG:          dag,
@@ -362,11 +360,6 @@ steps:
 	content, err := os.ReadFile(outputFile)
 	require.NoError(t, err)
 	require.Equal(t, "base", string(content))
-	attempt, err := th.DAGRunRepository.FindSubAttempt(th.Context, root, childRunID)
-	require.NoError(t, err)
-	snapshot, err := attempt.ReadDAG(th.Context)
-	require.NoError(t, err)
-	require.Equal(t, &parentWorkspace, snapshot.BaseConfigWorkspace)
 }
 
 func TestLocalRunPreservesBuildPathBaseFromCopiedDefinition(t *testing.T) {

@@ -228,8 +228,7 @@ func TestProjectParam_MCPWiki(t *testing.T) {
 func TestProjectParam_MCPWorkspaceWikiPage(t *testing.T) {
 	t.Parallel()
 	server, token := setupProjectDAGsServer(t)
-	server.Client().Post("/api/v1/workspaces", api.CreateWorkspaceRequest{Name: "ops"}).
-		WithBearerToken(token).ExpectStatus(http.StatusCreated).Send(t)
+	createWorkspace(t, server, "ops")
 	session := connectMCP(t, server, token)
 
 	output, failed := callMCP(t, session, "dagu_change", map[string]any{
@@ -341,17 +340,4 @@ func TestProjectParam_MCPLibraryWriteNeedsAdmin(t *testing.T) {
 	data, err := os.ReadFile(filepath.Join(server.Config.Paths.AltDAGsDir, "shared.yaml"))
 	require.NoError(t, err)
 	assert.Equal(t, libraryTestDAG, string(data))
-}
-
-// While projects are off, project is not a field of the tools.
-func TestProjectParam_MCPIgnoredWhileProjectsOff(t *testing.T) {
-	t.Parallel()
-	server := test.SetupServer(t)
-	dags := server.Config.Paths.DAGsDir
-	require.NoError(t, os.WriteFile(filepath.Join(dags, "cleanup.yaml"), []byte(projectTestDAG), 0o600))
-	session := connectMCP(t, server, "")
-
-	output, failed := callMCP(t, session, "dagu_read", map[string]any{"target": "dags", "project": "infra"})
-	require.True(t, failed)
-	assert.Equal(t, "Unknown field project.", output["message"])
 }

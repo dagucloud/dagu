@@ -11,9 +11,6 @@ import type { EditorConnectionHint } from './connectionSchema';
 type Connection = components['schemas']['Connection'];
 type ConnectionToolServer = components['schemas']['ConnectionToolServer'];
 
-/** How the API names the workspace of DAGs without a workspace label. */
-const GLOBAL_WORKSPACE = 'global';
-
 /** Each server keeps its own connections, so the editor reads this one's. */
 const LOCAL_NODE = 'local';
 
@@ -34,30 +31,23 @@ function hasTools(connection: Connection): boolean {
 }
 
 /**
- * Returns the connections of the DAG's workspace for the editor's
- * completion, with the tools of each one that spec names. The list is read
- * once, and the tools of each connection once, for the editor's session: a
- * keystroke reads nothing. It reads nothing and returns no connection
- * while connections are off, while workspace is null because the DAG is not
- * read yet, or for a DAG of a remote node, whose connections this server
- * does not serve.
+ * Returns the connections of the DAG's project for the editor's completion,
+ * with the tools of each one that spec names. The list is read once, and the
+ * tools of each connection once, for the editor's session: a keystroke reads
+ * nothing. It reads nothing and returns no connection while connections are
+ * off, or for a DAG of a remote node, whose connections this server does not
+ * serve.
  */
 export function useEditorConnections(
-  workspace: string | null,
   remoteNode: string,
   spec: string | null
 ): EditorConnectionHint[] {
   const enabled =
-    useConfig()?.connectionsEnabled === true &&
-    workspace !== null &&
-    remoteNode === LOCAL_NODE;
+    useConfig()?.connectionsEnabled === true && remoteNode === LOCAL_NODE;
   const client = useClient();
-  const scope = workspace || GLOBAL_WORKSPACE;
   const { data } = useQuery(
     '/connections',
-    whenEnabled(enabled, {
-      params: { query: { workspace: scope, remoteNode: LOCAL_NODE } },
-    }),
+    whenEnabled(enabled, { params: { query: { remoteNode: LOCAL_NODE } } }),
     // A failed list completes nothing, as a failed tools listing does.
     { ...PREFETCH_OPTIONS, shouldRetryOnError: false }
   );
@@ -81,51 +71,42 @@ export function useEditorConnections(
     return [...names].sort().join('\n');
   }, [connections, spec]);
 
-  // Tools by workspace and name: another DAG's workspace has its own
-  // connections.
+  // Tools by connection name.
   const [tools, setTools] = React.useState<
     Record<string, ConnectionToolServer[]>
   >({});
   const requested = React.useRef(new Set<string>());
-  const toolsKey = React.useCallback(
-    (name: string) => JSON.stringify([scope, name]),
-    [scope]
-  );
 
   React.useEffect(() => {
     if (!namedKey) {
       return;
     }
     for (const name of namedKey.split('\n')) {
-      const key = toolsKey(name);
-      if (requested.current.has(key)) {
+      if (requested.current.has(name)) {
         continue;
       }
-      requested.current.add(key);
+      requested.current.add(name);
       // A failed listing completes no tool, and is not asked again.
       void client
         .GET('/connections/{name}/tools', {
-          params: {
-            path: { name },
-            query: { workspace: scope, remoteNode: LOCAL_NODE },
-          },
+          params: { path: { name }, query: { remoteNode: LOCAL_NODE } },
         })
         .then(({ data: listed }) => {
           if (listed) {
-            setTools((prev) => ({ ...prev, [key]: listed.servers }));
+            setTools((prev) => ({ ...prev, [name]: listed.servers }));
           }
         })
         .catch(() => undefined);
     }
-  }, [client, namedKey, scope, toolsKey]);
+  }, [client, namedKey]);
 
   return React.useMemo(
     () =>
       (connections ?? []).map((connection) => ({
         name: connection.name,
         provider: connection.provider,
-        servers: tools[toolsKey(connection.name)],
+        servers: tools[connection.name],
       })),
-    [connections, tools, toolsKey]
+    [connections, tools]
   );
 }

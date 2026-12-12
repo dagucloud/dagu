@@ -9,7 +9,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ConfigContext, type Config } from '@/contexts/ConfigContext';
 import { AppBarContext } from '@/contexts/AppBarContext';
 import { RemoteNodeProvider } from '@/contexts/RemoteNodeContext';
-import { defaultWorkspaceSelection } from '@/lib/workspace';
 import { projectsOn, WithProjectsOn } from '@/test/projects';
 import NotificationsTab from '../NotificationsTab';
 
@@ -35,7 +34,6 @@ const config: Config = {
   version: 'test',
   maxDashboardPageLimit: 100,
   remoteNodes: 'local',
-  initialWorkspaces: [],
   authMode: 'builtin',
   setupRequired: false,
   oidcEnabled: false,
@@ -107,12 +105,7 @@ function renderTab(
     <MemoryRouter>
       <ConfigContext.Provider value={config}>
         <AppBarContext.Provider
-          value={
-            {
-              selectedRemoteNode: toolbarRemoteNode,
-              workspaceSelection: defaultWorkspaceSelection(),
-            } as never
-          }
+          value={{ selectedRemoteNode: toolbarRemoteNode } as never}
         >
           <RemoteNodeProvider remoteNode="local">
             <NotificationsTab
@@ -150,11 +143,9 @@ beforeEach(() => {
         ],
       });
     }
-    if (url === '/api/v1/notification-routes/global?remoteNode=local') {
+    if (url === '/api/v1/notification-routes/project?remoteNode=local') {
       return jsonResponse({
-        scope: 'global',
         enabled: true,
-        inheritGlobal: true,
         routes: [
           {
             id: 'route-1',
@@ -359,7 +350,7 @@ describe('NotificationsTab', () => {
 
     expect(await screen.findByText('Inherited')).toBeVisible();
     expect(
-      screen.getByText('This workflow inherits Global rules.')
+      screen.getByText('This workflow inherits default project rules.')
     ).toBeVisible();
     expect(screen.getByText('Effective Inherited Routes')).toBeVisible();
     expect(await screen.findByText('Slack Ops')).toBeVisible();
@@ -369,9 +360,7 @@ describe('NotificationsTab', () => {
     expect(screen.queryByText('Send to')).not.toBeInTheDocument();
   });
 
-  // While projects are on, the project's rules stand in for workspace and
-  // Global ones.
-  it('names the project whose rules it inherits while projects are on', async () => {
+  it('names the project whose rules it inherits', async () => {
     const answer = fetchMock.getMockImplementation()!;
     fetchMock.mockImplementation((input: RequestInfo | URL) =>
       answer(String(input).replace(`&project=${projectsOn.project}`, ''))

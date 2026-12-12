@@ -5,12 +5,11 @@ import { render, screen } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import LiveSwitch from '../LiveSwitch';
 
-// The workspaces that the user may run DAGs in.
-const execute = vi.hoisted(() => ({ workspaces: [''] }));
+// Whether the user may run DAGs in the project.
+const execute = vi.hoisted(() => ({ allowed: true }));
 
 vi.mock('@/contexts/AuthContext', () => ({
-  useCanExecuteForWorkspace: (workspace?: string | null) =>
-    execute.workspaces.includes(workspace ?? ''),
+  useCanExecute: () => execute.allowed,
 }));
 
 vi.mock('@/hooks/api', () => ({
@@ -22,20 +21,20 @@ vi.mock('@/components/ui/error-modal', () => ({
 }));
 
 beforeEach(() => {
-  execute.workspaces = [''];
+  execute.allowed = true;
 });
 
 describe('LiveSwitch', () => {
-  // Suspending a schedule takes the operator role where the DAG belongs.
+  // Suspending a schedule takes the operator role in the project.
   it('is read-only to a user who cannot run the DAG', () => {
-    execute.workspaces = ['ops'];
+    execute.allowed = false;
     render(
       <LiveSwitch
         dag={
           {
             fileName: 'nightly',
             suspended: false,
-            dag: { name: 'nightly', workspace: 'billing' },
+            dag: { name: 'nightly' },
           } as never
         }
       />

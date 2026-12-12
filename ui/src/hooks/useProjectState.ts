@@ -16,7 +16,8 @@ import { useClient } from './api';
 
 type Listing = {
   remoteNode: string;
-  enabled: boolean;
+  /** Whether the node lists its projects for the user. */
+  listed: boolean;
   projects: Project[];
   error: Error | null;
 };
@@ -24,8 +25,6 @@ type Listing = {
 const NO_PROJECTS: Project[] = [];
 
 type Options = {
-  /** Whether the server that serves the page has projects on. */
-  enabled: boolean;
   remoteNode: string;
   /** Whether the user is signed in, so the list can be read. */
   canFetch: boolean;
@@ -44,25 +43,22 @@ function initialProject(): string {
 
 /**
  * Reads the projects the user can see on the selected node and keeps the
- * selected one. A node that answers that projects are off turns them off
- * for the page, which then works with workspaces.
+ * selected one. On a node that lists no projects for the user, requests
+ * name none.
  */
 export function useProjectState({
-  enabled,
   remoteNode,
   canFetch,
 }: Options): ProjectContextValue {
   const client = useClient();
-  const [project, setProject] = React.useState(() =>
-    enabled ? initialProject() : ''
-  );
+  const [project, setProject] = React.useState(initialProject);
   // The project selected last, for a link to a project the user cannot see.
-  const [stored] = React.useState(() => (enabled ? getStoredProject() : ''));
+  const [stored] = React.useState(getStoredProject);
   const [listing, setListing] = React.useState<Listing | null>(null);
   const [generation, setGeneration] = React.useState(0);
 
   React.useEffect(() => {
-    if (!enabled || !canFetch) return;
+    if (!canFetch) return;
     let cancelled = false;
     const load = async () => {
       try {
@@ -70,13 +66,14 @@ export function useProjectState({
           params: { query: { remoteNode } },
         });
         if (cancelled) return;
-        // Only a local admin may list a remote node's projects. For anyone
-        // else the page works there as without projects: requests name none,
-        // which addresses the node's default project, and the server-wide
-        // role decides, as the server checks it for a remote node.
+        // Only a local admin may list a remote node's projects, and a node
+        // of an earlier version may list none. Requests there name no
+        // project, which addresses the node's default project, and the
+        // server-wide role decides, as the server checks it for a remote
+        // node.
         const status = response.response.status;
         if (status === 404 || (status === 403 && remoteNode !== 'local')) {
-          setListing({ remoteNode, enabled: false, projects: [], error: null });
+          setListing({ remoteNode, listed: false, projects: [], error: null });
           return;
         }
         if (response.error || !response.data) {
@@ -84,7 +81,7 @@ export function useProjectState({
         }
         setListing({
           remoteNode,
-          enabled: true,
+          listed: true,
           projects: selectableProjects(response.data.projects),
           error: null,
         });
@@ -93,7 +90,7 @@ export function useProjectState({
         // A failed reload keeps the projects read before for the node.
         setListing((previous) => ({
           remoteNode,
-          enabled: true,
+          listed: true,
           projects:
             previous?.remoteNode === remoteNode ? previous.projects : [],
           error:
@@ -107,7 +104,7 @@ export function useProjectState({
     return () => {
       cancelled = true;
     };
-  }, [canFetch, client, enabled, generation, remoteNode]);
+  }, [canFetch, client, generation, remoteNode]);
 
   // A sign-out drops the list, so the next user never sees it or its roles.
   if (!canFetch && listing !== null) setListing(null);
@@ -130,17 +127,16 @@ export function useProjectState({
     setGeneration((value) => value + 1);
   }, []);
 
-  const on = enabled && (current?.enabled ?? true);
+  const listed = current?.listed ?? true;
   return React.useMemo(
     () => ({
-      enabled: on,
       projects,
       loaded: !!current && !current.error,
       error: current?.error ?? null,
-      project: on ? selected : '',
+      project: listed ? selected : '',
       selectProject,
       refresh,
     }),
-    [current, on, projects, refresh, selectProject, selected]
+    [current, listed, projects, refresh, selectProject, selected]
   );
 }

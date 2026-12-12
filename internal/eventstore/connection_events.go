@@ -38,26 +38,26 @@ type ConnectionChange struct {
 
 // ConnectionName names a connection.
 type ConnectionName struct {
-	// Workspace is empty for a connection of DAGs without a workspace
-	// label, and for the notification connection.
-	Workspace string `json:"workspace,omitempty"`
-	Name      string `json:"name"`
+	// Project is the project that owns the connection, empty for the
+	// notification connection. It keeps the JSON name of earlier events.
+	Project string `json:"workspace,omitempty"`
+	Name    string `json:"name"`
 	// Notification marks the notification connection, which belongs to no
-	// workspace.
+	// project.
 	Notification bool `json:"notification,omitempty"`
 }
 
 // notificationKeyScope keys the notification connection. It is no
-// workspace name, so no other connection shares its keys.
+// project name, so no other connection shares its keys.
 const notificationKeyScope = ".notification"
 
-// Key identifies the connection among every connection: workspace/name, or
+// Key identifies the connection among every connection: project/name, or
 // .notification/name for the notification connection.
 func (n ConnectionName) Key() string {
 	if n.Notification {
 		return notificationKeyScope + "/" + n.Name
 	}
-	return n.Workspace + "/" + n.Name
+	return n.Project + "/" + n.Name
 }
 
 // NotificationReader reads the events that notifications report: DAG-run

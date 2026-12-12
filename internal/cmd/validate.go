@@ -324,7 +324,7 @@ func validateDAGFile(ctx *Context, report *validateReport, target validateFile, 
 // libraryScheduleWarning returns the warning for a library DAG that sets a
 // schedule, which no project runs, or "" for any other DAG.
 func libraryScheduleWarning(ctx *Context, dag *ir.DAG) (string, error) {
-	if !ctx.Config.ProjectsEnabled || len(dag.Schedule) == 0 || dag.Location == "" {
+	if len(dag.Schedule) == 0 || dag.Location == "" {
 		return "", nil
 	}
 	owner, err := ctx.serverStores.DAGOwners().Of(ctx, dag.Location)

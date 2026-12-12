@@ -17,7 +17,7 @@ import (
 )
 
 // connectionsPagePath is the UI page that lists connections. A
-// connection's page is below it, with its workspace as a query parameter.
+// connection's page is below it, with its project as a query parameter.
 const connectionsPagePath = "/connections"
 
 // notificationsPagePath is the UI page of the notification settings, which
@@ -25,12 +25,12 @@ const connectionsPagePath = "/connections"
 const notificationsPagePath = "/notifications"
 
 // notificationScope is the routing scope of the notification connection.
-// It is no workspace name, so no workspace shares it.
+// It is no project name, so no project shares it.
 const notificationScope = ".notification"
 
 // connectionRoute is a route destination of a connection event, its
-// channel, and the scopes whose routes reach that channel: workspace
-// names, or notificationScope.
+// channel, and the scopes whose routes reach that channel: project names,
+// or notificationScope.
 type connectionRoute struct {
 	destination string
 	channelID   string
@@ -38,10 +38,10 @@ type connectionRoute struct {
 }
 
 // connectionRoutes returns the routes of a connection event: the routes of
-// each workspace the event names, and the global routes for the
-// notification connection, with at most one route per channel, so that
-// each channel gets one message. Scopes are visited in name order, so a
-// channel keeps the same route from one call to the next.
+// each project the event names, and those of the notification connection,
+// with at most one route per channel, so that each channel gets one
+// message. Scopes are visited in name order, so a channel keeps the same
+// route from one call to the next.
 func (s *Service) connectionRoutes(event chatbridge.NotificationEvent) []connectionRoute {
 	if event.Connection == nil || !s.reusableChannelsAllowed() {
 		return nil
@@ -49,12 +49,8 @@ func (s *Service) connectionRoutes(event chatbridge.NotificationEvent) []connect
 	ctx := context.Background()
 	byChannel := map[string]int{}
 	var routes []connectionRoute
+	routeSet := s.effectiveRouteSet(ctx)
 	for _, scope := range connectionScopes(event.Connection) {
-		workspaceName := scope
-		if scope == notificationScope {
-			workspaceName = ""
-		}
-		routeSet := s.effectiveRouteSet(ctx, workspaceName)
 		for _, destination := range s.routeSetDestinationsForEvent(routeSet, event, map[string]struct{}{}) {
 			route, _ := findRoute(routeSet, parseRouteDestinationID(destination).RouteID)
 			// Email signs in through the notification connection, so it
@@ -82,7 +78,7 @@ func (s *Service) emailChannel(ctx context.Context, id string) bool {
 // connectionCauseChannels returns the channels that send no failure
 // message for event's run: for a run whose recorded cause is a broken
 // connection, each channel that receives connection.needs_attention
-// through the routes of the run's workspace, which the cause's connection
+// through the routes of the run's project, which the cause's connection
 // events also go through (Spec 107 §Events). The decision reads only the
 // run's record, so a run read after a reconnect is decided the same way.
 func (s *Service) connectionCauseChannels(ctx context.Context, event chatbridge.NotificationEvent) map[string]struct{} {
@@ -114,7 +110,7 @@ func (s *Service) connectionDestinations(event chatbridge.NotificationEvent) []s
 
 // connectionEventFor returns event as destination receives it on
 // channelID, naming only the connections of the scopes whose routes reach
-// that channel, so that no channel learns another workspace's
+// that channel, so that no channel learns another project's
 // connections. A destination whose route now names another channel
 // receives nothing.
 func (s *Service) connectionEventFor(event chatbridge.NotificationEvent, destination, channelID string) (chatbridge.NotificationEvent, bool) {
@@ -146,19 +142,6 @@ func sortOldestFirst(events []chatbridge.NotificationEvent) {
 	})
 }
 
-// connectionWorkspaces returns the workspaces of change's connections,
-// sorted and without repeats, leaving out the notification connection.
-func connectionWorkspaces(change *eventstore.ConnectionChange) []string {
-	workspaces := make([]string, 0, len(change.Connections))
-	for _, conn := range change.Connections {
-		if !conn.Notification {
-			workspaces = append(workspaces, conn.Workspace)
-		}
-	}
-	slices.Sort(workspaces)
-	return slices.Compact(workspaces)
-}
-
 // connectionScopes returns the routing scopes of change's connections,
 // sorted and without repeats.
 func connectionScopes(change *eventstore.ConnectionChange) []string {
@@ -170,13 +153,13 @@ func connectionScopes(change *eventstore.ConnectionChange) []string {
 	return slices.Compact(scopes)
 }
 
-// connectionScope returns the routing scope of conn: its workspace, or
+// connectionScope returns the routing scope of conn: its project, or
 // notificationScope for the notification connection.
 func connectionScope(conn eventstore.ConnectionName) string {
 	if conn.Notification {
 		return notificationScope
 	}
-	return conn.Workspace
+	return conn.Project
 }
 
 // plainTextTarget returns target without its message templates, so that a
@@ -270,51 +253,41 @@ func connectionAction(change *eventstore.ConnectionChange, links runLinks) strin
 		if base == "" {
 			return "Rotate the key on the Connections page."
 		}
-		return "Rotate the key: " + connectionURL(base, conn, links.projects)
+		return "Rotate the key: " + connectionURL(base, conn)
 	}
 	if change.CredentialRejected {
 		if base == "" {
 			return "Rotate the credentials on the Connections page."
 		}
-		return "Rotate the credentials: " + connectionURL(base, conn, links.projects)
+		return "Rotate the credentials: " + connectionURL(base, conn)
 	}
 	if conn.Notification && base == "" {
 		return "Reconnect it on the notification settings page."
 	}
 	if base == "" {
 		command := "dagu connection reconnect " + conn.Name
-		if conn.Workspace != "" {
-			command += " --" + ownerParam(links.projects) + " " + conn.Workspace
+		if conn.Project != "" {
+			command += " --project " + conn.Project
 		}
 		return "Reconnect it on the Connections page, or run: " + command
 	}
-	return "Reconnect: " + connectionURL(base, conn, links.projects)
+	return "Reconnect: " + connectionURL(base, conn)
 }
 
 // connectionURL returns the page of conn under base: the notification
-// settings for the notification connection. While projects are on, the
-// owner that a connection event names is a project.
-func connectionURL(base string, conn eventstore.ConnectionName, projects bool) string {
+// settings for the notification connection.
+func connectionURL(base string, conn eventstore.ConnectionName) string {
 	if conn.Notification {
 		return base + notificationsPagePath
 	}
 	link := base + connectionsPagePath + "/" + url.PathEscape(conn.Name)
-	if conn.Workspace != "" {
-		link += "?" + url.Values{ownerParam(projects): {conn.Workspace}}.Encode()
+	if conn.Project != "" {
+		link += "?" + url.Values{"project": {conn.Project}}.Encode()
 	}
 	return link
 }
 
-// ownerParam is the parameter, of a page or of the CLI, that names the
-// owner of a connection: its project while projects are on.
-func ownerParam(projects bool) string {
-	if projects {
-		return "project"
-	}
-	return "workspace"
-}
-
-// connectionNames lists connections as name, or name (workspace).
+// connectionNames lists connections as name, or name (project).
 func connectionNames(conns []eventstore.ConnectionName) string {
 	names := make([]string, 0, len(conns))
 	for _, conn := range conns {
@@ -322,11 +295,11 @@ func connectionNames(conns []eventstore.ConnectionName) string {
 			names = append(names, conn.Name+" (notification settings)")
 			continue
 		}
-		if conn.Workspace == "" {
+		if conn.Project == "" {
 			names = append(names, conn.Name)
 			continue
 		}
-		names = append(names, conn.Name+" ("+conn.Workspace+")")
+		names = append(names, conn.Name+" ("+conn.Project+")")
 	}
 	if len(names) == 0 {
 		return "none"
@@ -339,7 +312,7 @@ func connectionWebhookItem(event chatbridge.NotificationEvent, links runLinks) m
 	change := event.Connection
 	conns := make([]map[string]any, 0, len(change.Connections))
 	for _, conn := range change.Connections {
-		item := map[string]any{"workspace": conn.Workspace, "name": conn.Name}
+		item := map[string]any{"project": conn.Project, "name": conn.Name}
 		if conn.Notification {
 			item["notification"] = true
 		}
@@ -358,7 +331,7 @@ func connectionWebhookItem(event chatbridge.NotificationEvent, links runLinks) m
 		item["reason"] = change.Reason
 	}
 	if base := normalizeNotificationPublicURL(links.publicURL); base != "" && change.AppID == "" && len(change.Connections) == 1 {
-		item["connectionUrl"] = connectionURL(base, change.Connections[0], links.projects)
+		item["connectionUrl"] = connectionURL(base, change.Connections[0])
 	}
 	return item
 }
@@ -372,7 +345,4 @@ func connectionTemplateValues(event chatbridge.NotificationEvent, values map[str
 	values["status"] = change.Status
 	values["run.error"] = change.Reason
 	values["error"] = change.Reason
-	if workspaces := connectionWorkspaces(change); len(workspaces) == 1 {
-		values["workspace"] = workspaces[0]
-	}
 }

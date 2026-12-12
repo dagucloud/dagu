@@ -48,7 +48,6 @@ func TestWorkerChat(t *testing.T) {
 // startDistributed, in the directory %s, with the CLI %s on the model
 // connection %s and the model %s.
 const cliWorkerDAG = `working_dir: %q
-labels: [workspace=ops]
 worker_selector:
   spec094: "true"
 steps:

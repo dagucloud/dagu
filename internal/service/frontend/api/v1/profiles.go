@@ -16,7 +16,6 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/audit"
 	profilepkg "github.com/dagucloud/dagu/v2/internal/profile"
 	secretpkg "github.com/dagucloud/dagu/v2/internal/secret"
-	"github.com/dagucloud/dagu/v2/internal/workspace"
 )
 
 func profileStoreUnavailable() *Error {
@@ -45,19 +44,6 @@ func runtimeProfileConflict(message string) api.Error {
 	return api.Error{
 		Code:    api.ErrorCodeAlreadyExists,
 		Message: message,
-	}
-}
-
-func serviceAPIError(err error) *api.Error {
-	if serviceErr, ok := errors.AsType[*Error](err); ok {
-		return &api.Error{
-			Code:    serviceErr.Code,
-			Message: serviceErr.Message,
-		}
-	}
-	return &api.Error{
-		Code:    api.ErrorCodeBadRequest,
-		Message: err.Error(),
 	}
 }
 
@@ -152,10 +138,10 @@ func (a *API) CreateRuntimeProfile(ctx context.Context, request api.CreateRuntim
 	return api.CreateRuntimeProfile201JSONResponse(toRuntimeProfileResponse(item)), nil
 }
 
-func (a *API) GetGlobalRuntimeProfileDefaults(
+func (a *API) GetRuntimeProfileDefaults(
 	ctx context.Context,
-	_ api.GetGlobalRuntimeProfileDefaultsRequestObject,
-) (api.GetGlobalRuntimeProfileDefaultsResponseObject, error) {
+	_ api.GetRuntimeProfileDefaultsRequestObject,
+) (api.GetRuntimeProfileDefaultsResponseObject, error) {
 	if err := a.requireProfileDefaultsRole(ctx); err != nil {
 		return nil, err
 	}
@@ -164,206 +150,84 @@ func (a *API) GetGlobalRuntimeProfileDefaults(
 	if err != nil {
 		return nil, err
 	}
-	return api.GetGlobalRuntimeProfileDefaults200JSONResponse(
-		toInheritedRuntimeProfileResponse(ref, "", item),
+	return api.GetRuntimeProfileDefaults200JSONResponse(
+		toInheritedRuntimeProfileResponse(ref, item),
 	), nil
 }
 
-func (a *API) UpdateGlobalRuntimeProfileDefaults(
+func (a *API) UpdateRuntimeProfileDefaults(
 	ctx context.Context,
-	request api.UpdateGlobalRuntimeProfileDefaultsRequestObject,
-) (api.UpdateGlobalRuntimeProfileDefaultsResponseObject, error) {
+	request api.UpdateRuntimeProfileDefaultsRequestObject,
+) (api.UpdateRuntimeProfileDefaultsResponseObject, error) {
 	if err := a.requireProfileDefaultsRole(ctx); err != nil {
 		return nil, err
 	}
 	ref := profilepkg.GlobalInheritedRef()
-	updated, clientErr, err := a.updateInheritedRuntimeProfile(ctx, ref, "", request.Body)
+	updated, clientErr, err := a.updateInheritedRuntimeProfile(ctx, ref, request.Body)
 	if err != nil {
 		return nil, err
 	}
 	if clientErr != nil {
-		return api.UpdateGlobalRuntimeProfileDefaults400JSONResponse(*clientErr), nil
+		return api.UpdateRuntimeProfileDefaults400JSONResponse(*clientErr), nil
 	}
-	return api.UpdateGlobalRuntimeProfileDefaults200JSONResponse(updated), nil
+	return api.UpdateRuntimeProfileDefaults200JSONResponse(updated), nil
 }
 
-func (a *API) SetGlobalRuntimeProfileDefaultVariable(
+func (a *API) SetRuntimeProfileDefaultVariable(
 	ctx context.Context,
-	request api.SetGlobalRuntimeProfileDefaultVariableRequestObject,
-) (api.SetGlobalRuntimeProfileDefaultVariableResponseObject, error) {
+	request api.SetRuntimeProfileDefaultVariableRequestObject,
+) (api.SetRuntimeProfileDefaultVariableResponseObject, error) {
 	if err := a.requireProfileDefaultsRole(ctx); err != nil {
 		return nil, err
 	}
 	ref := profilepkg.GlobalInheritedRef()
-	updated, clientErr, err := a.setInheritedRuntimeProfileVariable(ctx, ref, "", request.Key, request.Body)
+	updated, clientErr, err := a.setInheritedRuntimeProfileVariable(ctx, ref, request.Key, request.Body)
 	if err != nil {
 		return nil, err
 	}
 	if clientErr != nil {
-		return api.SetGlobalRuntimeProfileDefaultVariable400JSONResponse(*clientErr), nil
+		return api.SetRuntimeProfileDefaultVariable400JSONResponse(*clientErr), nil
 	}
-	return api.SetGlobalRuntimeProfileDefaultVariable200JSONResponse(updated), nil
+	return api.SetRuntimeProfileDefaultVariable200JSONResponse(updated), nil
 }
 
-func (a *API) SetGlobalRuntimeProfileDefaultSecret(
+func (a *API) SetRuntimeProfileDefaultSecret(
 	ctx context.Context,
-	request api.SetGlobalRuntimeProfileDefaultSecretRequestObject,
-) (api.SetGlobalRuntimeProfileDefaultSecretResponseObject, error) {
+	request api.SetRuntimeProfileDefaultSecretRequestObject,
+) (api.SetRuntimeProfileDefaultSecretResponseObject, error) {
 	if err := a.requireProfileDefaultsRole(ctx); err != nil {
 		return nil, err
 	}
 	ref := profilepkg.GlobalInheritedRef()
-	updated, clientErr, err := a.setInheritedRuntimeProfileSecret(ctx, ref, "", request.Key, request.Body)
+	updated, clientErr, err := a.setInheritedRuntimeProfileSecret(ctx, ref, request.Key, request.Body)
 	if err != nil {
 		return nil, err
 	}
 	if clientErr != nil {
-		return api.SetGlobalRuntimeProfileDefaultSecret400JSONResponse(*clientErr), nil
+		return api.SetRuntimeProfileDefaultSecret400JSONResponse(*clientErr), nil
 	}
-	return api.SetGlobalRuntimeProfileDefaultSecret200JSONResponse(updated), nil
+	return api.SetRuntimeProfileDefaultSecret200JSONResponse(updated), nil
 }
 
-func (a *API) DeleteGlobalRuntimeProfileDefaultEntry(
+func (a *API) DeleteRuntimeProfileDefaultEntry(
 	ctx context.Context,
-	request api.DeleteGlobalRuntimeProfileDefaultEntryRequestObject,
-) (api.DeleteGlobalRuntimeProfileDefaultEntryResponseObject, error) {
+	request api.DeleteRuntimeProfileDefaultEntryRequestObject,
+) (api.DeleteRuntimeProfileDefaultEntryResponseObject, error) {
 	if err := a.requireProfileDefaultsRole(ctx); err != nil {
 		return nil, err
 	}
 	ref := profilepkg.GlobalInheritedRef()
-	clientErr, err := a.deleteInheritedRuntimeProfileEntry(ctx, ref, "", request.Key)
+	clientErr, err := a.deleteInheritedRuntimeProfileEntry(ctx, ref, request.Key)
 	if err != nil {
 		return nil, err
 	}
 	if clientErr != nil {
 		if clientErr.Code == api.ErrorCodeNotFound {
-			return api.DeleteGlobalRuntimeProfileDefaultEntry404JSONResponse(*clientErr), nil
+			return api.DeleteRuntimeProfileDefaultEntry404JSONResponse(*clientErr), nil
 		}
-		return api.DeleteGlobalRuntimeProfileDefaultEntry400JSONResponse(*clientErr), nil
+		return api.DeleteRuntimeProfileDefaultEntry400JSONResponse(*clientErr), nil
 	}
-	return api.DeleteGlobalRuntimeProfileDefaultEntry204Response{}, nil
-}
-
-func (a *API) GetWorkspaceRuntimeProfileDefaults(
-	ctx context.Context,
-	request api.GetWorkspaceRuntimeProfileDefaultsRequestObject,
-) (api.GetWorkspaceRuntimeProfileDefaultsResponseObject, error) {
-	target, clientErr, err := a.workspaceInheritedRuntimeProfileRef(ctx, request.WorkspaceName)
-	if err != nil {
-		return nil, err
-	}
-	if clientErr != nil {
-		if clientErr.Code == api.ErrorCodeNotFound {
-			return api.GetWorkspaceRuntimeProfileDefaults404JSONResponse(*clientErr), nil
-		}
-		return api.GetWorkspaceRuntimeProfileDefaults400JSONResponse(*clientErr), nil
-	}
-	item, err := a.getInheritedRuntimeProfileForView(ctx, target.ref)
-	if err != nil {
-		return nil, err
-	}
-	return api.GetWorkspaceRuntimeProfileDefaults200JSONResponse(
-		toInheritedRuntimeProfileResponse(target.ref, target.workspaceName, item),
-	), nil
-}
-
-func (a *API) UpdateWorkspaceRuntimeProfileDefaults(
-	ctx context.Context,
-	request api.UpdateWorkspaceRuntimeProfileDefaultsRequestObject,
-) (api.UpdateWorkspaceRuntimeProfileDefaultsResponseObject, error) {
-	target, clientErr, err := a.workspaceInheritedRuntimeProfileRef(ctx, request.WorkspaceName)
-	if err != nil {
-		return nil, err
-	}
-	if clientErr != nil {
-		if clientErr.Code == api.ErrorCodeNotFound {
-			return api.UpdateWorkspaceRuntimeProfileDefaults404JSONResponse(*clientErr), nil
-		}
-		return api.UpdateWorkspaceRuntimeProfileDefaults400JSONResponse(*clientErr), nil
-	}
-	updated, clientErr, err := a.updateInheritedRuntimeProfile(ctx, target.ref, target.workspaceName, request.Body)
-	if err != nil {
-		return nil, err
-	}
-	if clientErr != nil {
-		return api.UpdateWorkspaceRuntimeProfileDefaults400JSONResponse(*clientErr), nil
-	}
-	return api.UpdateWorkspaceRuntimeProfileDefaults200JSONResponse(updated), nil
-}
-
-func (a *API) SetWorkspaceRuntimeProfileDefaultVariable(
-	ctx context.Context,
-	request api.SetWorkspaceRuntimeProfileDefaultVariableRequestObject,
-) (api.SetWorkspaceRuntimeProfileDefaultVariableResponseObject, error) {
-	target, clientErr, err := a.workspaceInheritedRuntimeProfileRef(ctx, request.WorkspaceName)
-	if err != nil {
-		return nil, err
-	}
-	if clientErr != nil {
-		if clientErr.Code == api.ErrorCodeNotFound {
-			return api.SetWorkspaceRuntimeProfileDefaultVariable404JSONResponse(*clientErr), nil
-		}
-		return api.SetWorkspaceRuntimeProfileDefaultVariable400JSONResponse(*clientErr), nil
-	}
-	updated, clientErr, err := a.setInheritedRuntimeProfileVariable(ctx, target.ref, target.workspaceName, request.Key, request.Body)
-	if err != nil {
-		return nil, err
-	}
-	if clientErr != nil {
-		return api.SetWorkspaceRuntimeProfileDefaultVariable400JSONResponse(*clientErr), nil
-	}
-	return api.SetWorkspaceRuntimeProfileDefaultVariable200JSONResponse(updated), nil
-}
-
-func (a *API) SetWorkspaceRuntimeProfileDefaultSecret(
-	ctx context.Context,
-	request api.SetWorkspaceRuntimeProfileDefaultSecretRequestObject,
-) (api.SetWorkspaceRuntimeProfileDefaultSecretResponseObject, error) {
-	target, clientErr, err := a.workspaceInheritedRuntimeProfileRef(ctx, request.WorkspaceName)
-	if err != nil {
-		return nil, err
-	}
-	if clientErr != nil {
-		if clientErr.Code == api.ErrorCodeNotFound {
-			return api.SetWorkspaceRuntimeProfileDefaultSecret404JSONResponse(*clientErr), nil
-		}
-		return api.SetWorkspaceRuntimeProfileDefaultSecret400JSONResponse(*clientErr), nil
-	}
-	updated, clientErr, err := a.setInheritedRuntimeProfileSecret(ctx, target.ref, target.workspaceName, request.Key, request.Body)
-	if err != nil {
-		return nil, err
-	}
-	if clientErr != nil {
-		return api.SetWorkspaceRuntimeProfileDefaultSecret400JSONResponse(*clientErr), nil
-	}
-	return api.SetWorkspaceRuntimeProfileDefaultSecret200JSONResponse(updated), nil
-}
-
-func (a *API) DeleteWorkspaceRuntimeProfileDefaultEntry(
-	ctx context.Context,
-	request api.DeleteWorkspaceRuntimeProfileDefaultEntryRequestObject,
-) (api.DeleteWorkspaceRuntimeProfileDefaultEntryResponseObject, error) {
-	target, clientErr, err := a.workspaceInheritedRuntimeProfileRef(ctx, request.WorkspaceName)
-	if err != nil {
-		return nil, err
-	}
-	if clientErr != nil {
-		if clientErr.Code == api.ErrorCodeNotFound {
-			return api.DeleteWorkspaceRuntimeProfileDefaultEntry404JSONResponse(*clientErr), nil
-		}
-		return api.DeleteWorkspaceRuntimeProfileDefaultEntry400JSONResponse(*clientErr), nil
-	}
-	clientErr, err = a.deleteInheritedRuntimeProfileEntry(ctx, target.ref, target.workspaceName, request.Key)
-	if err != nil {
-		return nil, err
-	}
-	if clientErr != nil {
-		if clientErr.Code == api.ErrorCodeNotFound {
-			return api.DeleteWorkspaceRuntimeProfileDefaultEntry404JSONResponse(*clientErr), nil
-		}
-		return api.DeleteWorkspaceRuntimeProfileDefaultEntry400JSONResponse(*clientErr), nil
-	}
-	return api.DeleteWorkspaceRuntimeProfileDefaultEntry204Response{}, nil
+	return api.DeleteRuntimeProfileDefaultEntry204Response{}, nil
 }
 
 func (a *API) GetRuntimeProfile(ctx context.Context, request api.GetRuntimeProfileRequestObject) (api.GetRuntimeProfileResponseObject, error) {
@@ -592,13 +456,12 @@ func (a *API) getOrCreateInheritedRuntimeProfile(
 func (a *API) updateInheritedRuntimeProfile(
 	ctx context.Context,
 	ref profilepkg.InheritedRef,
-	workspaceName string,
 	body *api.UpdateInheritedRuntimeProfileRequest,
 ) (api.InheritedRuntimeProfileResponse, *api.Error, error) {
 	if body == nil {
 		return api.InheritedRuntimeProfileResponse{}, ptrOf(runtimeProfileBadRequest("Request body is required")), nil
 	}
-	defaultProfile, clientErr, err := a.resolveInheritedDefaultProfile(ctx, ref, body.DefaultProfile)
+	defaultProfile, clientErr, err := a.resolveInheritedDefaultProfile(ctx, body.DefaultProfile)
 	if clientErr != nil || err != nil {
 		return api.InheritedRuntimeProfileResponse{}, clientErr, err
 	}
@@ -629,21 +492,17 @@ func (a *API) updateInheritedRuntimeProfile(
 	}
 
 	a.logAudit(ctx, audit.CategorySecret, "runtime_profile_defaults_update",
-		inheritedRuntimeProfileAuditDetails(ref, workspaceName, item))
+		inheritedRuntimeProfileAuditDetails(ref, item))
 
-	return toInheritedRuntimeProfileResponse(ref, workspaceName, item), nil, nil
+	return toInheritedRuntimeProfileResponse(ref, item), nil, nil
 }
 
 func (a *API) resolveInheritedDefaultProfile(
 	ctx context.Context,
-	ref profilepkg.InheritedRef,
 	defaultProfile *string,
 ) (string, *api.Error, error) {
 	if defaultProfile == nil {
 		return "", nil, nil
-	}
-	if !profilepkg.IsWorkspaceInheritedStorageName(ref.StorageName()) {
-		return "", ptrOf(runtimeProfileBadRequest("defaultProfile is only supported for workspace defaults")), nil
 	}
 	profileName, err := a.ensureRunnableRuntimeProfile(ctx, *defaultProfile)
 	if err != nil {
@@ -655,7 +514,6 @@ func (a *API) resolveInheritedDefaultProfile(
 func (a *API) setInheritedRuntimeProfileVariable(
 	ctx context.Context,
 	ref profilepkg.InheritedRef,
-	workspaceName string,
 	key string,
 	body *api.SetRuntimeProfileVariableRequest,
 ) (api.InheritedRuntimeProfileResponse, *api.Error, error) {
@@ -681,15 +539,14 @@ func (a *API) setInheritedRuntimeProfileVariable(
 	}
 
 	a.logAudit(ctx, audit.CategorySecret, "runtime_profile_default_variable_set",
-		inheritedRuntimeProfileAuditDetails(ref, workspaceName, updated))
+		inheritedRuntimeProfileAuditDetails(ref, updated))
 
-	return toInheritedRuntimeProfileResponse(ref, workspaceName, updated), nil, nil
+	return toInheritedRuntimeProfileResponse(ref, updated), nil, nil
 }
 
 func (a *API) setInheritedRuntimeProfileSecret(
 	ctx context.Context,
 	ref profilepkg.InheritedRef,
-	workspaceName string,
 	key string,
 	body *api.SetRuntimeProfileSecretRequest,
 ) (api.InheritedRuntimeProfileResponse, *api.Error, error) {
@@ -718,15 +575,14 @@ func (a *API) setInheritedRuntimeProfileSecret(
 	}
 
 	a.logAudit(ctx, audit.CategorySecret, "runtime_profile_default_secret_set",
-		inheritedRuntimeProfileAuditDetails(ref, workspaceName, updated))
+		inheritedRuntimeProfileAuditDetails(ref, updated))
 
-	return toInheritedRuntimeProfileResponse(ref, workspaceName, updated), nil, nil
+	return toInheritedRuntimeProfileResponse(ref, updated), nil, nil
 }
 
 func (a *API) deleteInheritedRuntimeProfileEntry(
 	ctx context.Context,
 	ref profilepkg.InheritedRef,
-	workspaceName string,
 	key string,
 ) (*api.Error, error) {
 	if err := profilepkg.ValidateKey(key); err != nil {
@@ -754,54 +610,11 @@ func (a *API) deleteInheritedRuntimeProfileEntry(
 	}
 
 	a.logAudit(ctx, audit.CategorySecret, "runtime_profile_default_entry_delete", map[string]any{
-		"name":      ref.PublicName(),
-		"workspace": workspaceName,
-		"key":       key,
+		"name": ref.PublicName(),
+		"key":  key,
 	})
 
 	return nil, nil
-}
-
-type workspaceInheritedRuntimeProfileTarget struct {
-	ref           profilepkg.InheritedRef
-	workspaceName string
-}
-
-func (a *API) workspaceInheritedRuntimeProfileRef(
-	ctx context.Context,
-	name string,
-) (workspaceInheritedRuntimeProfileTarget, *api.Error, error) {
-	if a.workspaceStore == nil {
-		return workspaceInheritedRuntimeProfileTarget{}, nil, workspaceStoreUnavailable()
-	}
-	workspaceName, err := validateWorkspaceParam(strings.TrimSpace(name))
-	if err != nil {
-		return workspaceInheritedRuntimeProfileTarget{}, serviceAPIError(err), nil
-	}
-	if workspaceName == "" {
-		return workspaceInheritedRuntimeProfileTarget{}, ptrOf(runtimeProfileBadRequest("workspace name is required")), nil
-	}
-	if err := a.requireWorkspaceConfigWrite(ctx, workspaceName); err != nil {
-		return workspaceInheritedRuntimeProfileTarget{}, nil, err
-	}
-	ws, err := a.workspaceStore.GetByName(ctx, workspaceName)
-	if err != nil {
-		if errors.Is(err, workspace.ErrWorkspaceNotFound) {
-			return workspaceInheritedRuntimeProfileTarget{}, &api.Error{
-				Code:    api.ErrorCodeNotFound,
-				Message: "Resource not found",
-			}, nil
-		}
-		return workspaceInheritedRuntimeProfileTarget{}, nil, err
-	}
-	ref, err := profilepkg.WorkspaceInheritedRef(ws.Name)
-	if err != nil {
-		return workspaceInheritedRuntimeProfileTarget{}, ptrOf(runtimeProfileBadRequest(err.Error())), nil
-	}
-	return workspaceInheritedRuntimeProfileTarget{
-		ref:           ref,
-		workspaceName: ws.Name,
-	}, nil, nil
 }
 
 func (a *API) getRuntimeProfileForView(ctx context.Context, name string) (*profilepkg.Profile, error) {
@@ -812,6 +625,11 @@ func (a *API) getRuntimeProfileForView(ctx context.Context, name string) (*profi
 		return nil, err
 	}
 	trimmed := strings.TrimSpace(name)
+	// The stored name of the project's defaults is no runtime profile; its
+	// paths are under /profiles/_defaults.
+	if profilepkg.IsInheritedStorageName(trimmed) {
+		return nil, profilepkg.ErrNotFound
+	}
 	if err := profilepkg.ValidateName(trimmed); err != nil {
 		return nil, err
 	}
@@ -920,24 +738,13 @@ func toRuntimeProfileResponse(item *profilepkg.Profile) api.RuntimeProfileRespon
 
 func toInheritedRuntimeProfileResponse(
 	ref profilepkg.InheritedRef,
-	workspaceName string,
 	item *profilepkg.Profile,
 ) api.InheritedRuntimeProfileResponse {
-	scope := api.InheritedRuntimeProfileScopeGlobal
-	var workspaceValue *api.WorkspaceName
-	if workspaceName != "" {
-		scope = api.InheritedRuntimeProfileScopeWorkspace
-		workspace := api.WorkspaceName(workspaceName)
-		workspaceValue = &workspace
-	}
-
 	resp := api.InheritedRuntimeProfileResponse{
 		Entries:   runtimeProfileEntriesToAPI(item),
 		Name:      ref.PublicName(),
 		Protected: true,
-		Scope:     scope,
 		Status:    api.RuntimeProfileStatusActive,
-		Workspace: workspaceValue,
 	}
 	if item == nil {
 		return resp
@@ -992,17 +799,11 @@ func runtimeProfileAuditDetails(item *profilepkg.Profile) map[string]any {
 
 func inheritedRuntimeProfileAuditDetails(
 	ref profilepkg.InheritedRef,
-	workspaceName string,
 	item *profilepkg.Profile,
 ) map[string]any {
 	details := map[string]any{
 		"name":      ref.PublicName(),
-		"scope":     string(api.InheritedRuntimeProfileScopeGlobal),
 		"protected": true,
-	}
-	if workspaceName != "" {
-		details["scope"] = string(api.InheritedRuntimeProfileScopeWorkspace)
-		details["workspace"] = workspaceName
 	}
 	if item != nil {
 		details["id"] = item.ID

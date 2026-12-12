@@ -32,7 +32,6 @@ function projects(project: string): ProjectContextValue {
     role,
   });
   return {
-    enabled: true,
     projects: [
       entry('payments', UserRole.developer),
       entry('infra', UserRole.viewer),

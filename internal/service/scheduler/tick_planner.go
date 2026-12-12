@@ -335,15 +335,7 @@ func (tp *TickPlanner) resolveDAGProfile(ctx context.Context, definitionID strin
 		)
 		return "", false
 	}
-	workspaceName, err := dagWorkspaceName(dag)
-	if err != nil {
-		logger.Error(ctx, "Failed to resolve DAG profile",
-			tag.DAG(dag.Name),
-			tag.Error(err),
-		)
-		return "", false
-	}
-	profile, err := tp.cfg.ProfileResolver.ResolveProfile(ctx, definitionID, workspaceName)
+	profile, err := tp.cfg.ProfileResolver.ResolveProfile(ctx, definitionID)
 	if err != nil {
 		logger.Error(ctx, "Failed to resolve DAG profile",
 			tag.DAG(dag.Name),

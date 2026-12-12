@@ -45,7 +45,7 @@ func TestMailAccountCheckedAtUse(t *testing.T) {
 		{
 			name: "Missing",
 			home: func(t *testing.T) (string, []string) {
-				dir, env, _ := newHome(t)
+				dir, env, _ := newHome(t, opsProject)
 				return dir, env
 			},
 			want: "connection not found",
@@ -69,7 +69,7 @@ func TestMailAccountCheckedAtUse(t *testing.T) {
 				}
 				home, env := tt.home(t)
 				dagu := harness.NewRunner(t)
-				result := dagu.RunWithEnv(env, "start", file.name)
+				result := dagu.RunWithEnv(env, inOps("start", file.name)...)
 				result.ExpectNonZeroExitCode()
 				dagu.ExpectFileContains("executed.txt", "executed")
 				expectRecorded(t, want, home, dagu.ProjectPath("."))

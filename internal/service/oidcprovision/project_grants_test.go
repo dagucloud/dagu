@@ -95,8 +95,8 @@ func TestProcessLogin_RoleAttributePathKeepsProjectGrants(t *testing.T) {
 	assert.Equal(t, []auth.ProjectGrant{{ProjectID: payments.ID, Role: auth.RoleManager}}, user.ProjectGrants)
 }
 
-// While projects are off, login leaves project grants as stored.
-func TestProcessLogin_KeepsProjectGrantsWhileProjectsOff(t *testing.T) {
+// Without a project registry, login leaves project grants as stored.
+func TestProcessLogin_KeepsProjectGrantsWithoutRegistry(t *testing.T) {
 	ctx := context.Background()
 	store := newMockUserStore()
 	grants := []auth.ProjectGrant{{ProjectID: "project-a", Role: auth.RoleManager}}

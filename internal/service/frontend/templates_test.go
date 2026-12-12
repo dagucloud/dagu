@@ -6,47 +6,16 @@ package frontend
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"testing"
 	"text/template"
 	"time"
 
-	apiv1 "github.com/dagucloud/dagu/v2/api/v1"
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/license"
-	workspacepkg "github.com/dagucloud/dagu/v2/internal/workspace"
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
-
-type stubWorkspaceStore struct {
-	items []*workspacepkg.Workspace
-}
-
-func (s stubWorkspaceStore) Create(context.Context, *workspacepkg.Workspace) error {
-	return nil
-}
-
-func (s stubWorkspaceStore) GetByID(context.Context, string) (*workspacepkg.Workspace, error) {
-	return nil, nil
-}
-
-func (s stubWorkspaceStore) GetByName(context.Context, string) (*workspacepkg.Workspace, error) {
-	return nil, nil
-}
-
-func (s stubWorkspaceStore) List(context.Context) ([]*workspacepkg.Workspace, error) {
-	return s.items, nil
-}
-
-func (s stubWorkspaceStore) Update(context.Context, *workspacepkg.Workspace) error {
-	return nil
-}
-
-func (s stubWorkspaceStore) Delete(context.Context, string) error {
-	return nil
-}
 
 const testBundleHash = "0123456789abcdef"
 
@@ -81,42 +50,6 @@ func TestCurrentAssetVersionUsesReleaseVersionAndBundleHashWhenSet(t *testing.T)
 	}
 
 	assert.Equal(t, formatAssetVersion("1.2.3", hashBundle(data)), currentAssetVersion())
-}
-
-func TestDefaultFunctionsExposeInitialWorkspacesJSON(t *testing.T) {
-	t.Parallel()
-
-	createdAt := time.Date(2026, time.March, 1, 10, 0, 0, 0, time.UTC)
-	updatedAt := time.Date(2026, time.March, 2, 10, 0, 0, 0, time.UTC)
-	funcs := defaultFunctions(&funcsConfig{
-		WorkspaceStore: stubWorkspaceStore{
-			items: []*workspacepkg.Workspace{
-				{
-					ID:          "ws-1",
-					Name:        "ops",
-					Description: "Operations",
-					CreatedAt:   createdAt,
-					UpdatedAt:   updatedAt,
-				},
-			},
-		},
-	})
-
-	initialWorkspacesJSON, ok := funcs["initialWorkspacesJSON"].(func() string)
-	require.True(t, ok)
-
-	var workspaces []apiv1.WorkspaceResponse
-	err := json.Unmarshal([]byte(initialWorkspacesJSON()), &workspaces)
-	require.NoError(t, err)
-	require.Len(t, workspaces, 1)
-	assert.Equal(t, "ws-1", workspaces[0].Id)
-	assert.Equal(t, "ops", workspaces[0].Name)
-	require.NotNil(t, workspaces[0].Description)
-	assert.Equal(t, "Operations", *workspaces[0].Description)
-	require.NotNil(t, workspaces[0].CreatedAt)
-	assert.True(t, workspaces[0].CreatedAt.Equal(createdAt))
-	require.NotNil(t, workspaces[0].UpdatedAt)
-	assert.True(t, workspaces[0].UpdatedAt.Equal(updatedAt))
 }
 
 func TestDefaultFunctionsExposeLicensedTrustedProxyLogin(t *testing.T) {
@@ -297,15 +230,4 @@ func TestDefaultFunctionsExposeConfiguredLicenseFailure(t *testing.T) {
 	licenseError, ok := funcs["licenseError"].(func() string)
 	require.True(t, ok)
 	assert.Contains(t, licenseError(), "License token verification failed")
-}
-
-// The page tells the UI whether projects are on, so it chooses between the
-// project and workspace selectors before its first request.
-func TestBaseTemplateRendersProjectsSwitch(t *testing.T) {
-	t.Parallel()
-
-	assert.Contains(t, renderBaseTemplate(t, &funcsConfig{ProjectsEnabled: true}),
-		`projectsEnabled: "true" === "true"`)
-	assert.Contains(t, renderBaseTemplate(t, &funcsConfig{}),
-		`projectsEnabled: "false" === "true"`)
 }

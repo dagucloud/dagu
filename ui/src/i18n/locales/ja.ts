@@ -600,6 +600,8 @@ export const baseJapanese = {
   'Default Layer': 'デフォルトレイヤー',
   'Default only': 'デフォルトのみ',
   'Default profile': 'デフォルトプロファイル',
+  'Project defaults': 'プロジェクトの既定値',
+  Project: 'プロジェクト',
   'Default route for workflows without workflow overrides.':
     'ワークフローのオーバーライドがないワークフローのデフォルトルートです。',
   'Default route for workflows without workspace or workflow overrides.':
@@ -844,8 +846,6 @@ export const baseJapanese = {
   'Full view': '全画面表示',
   'Generate HMAC': 'HMAC を生成',
   'Git Sync': 'Git 同期',
-  'Git sync allows you to synchronize workflow definitions and Wiki pages with a remote Git repository. Configure it in your server settings.':
-    'Git 同期により、ワークフロー定義と Wiki ページをリモートの Git リポジトリと同期できます。サーバー設定で構成してください。',
   Global: 'グローバル',
   '{project} project defaults inherited by its workflows':
     '{project} プロジェクトのワークフローに継承されるデフォルト',
@@ -1038,8 +1038,6 @@ export const baseJapanese = {
   'Manage channels': 'チャネルを管理',
   'Manage connections to remote Dagu instances':
     'リモートのDaguインスタンスへの接続を管理',
-  'Manage environment profiles and individual secret references used by runs.':
-    '実行で使用される環境プロファイルと個別のシークレット参照を管理します。',
   'Manage rules': 'ルールの管理',
   'Manage user accounts and their roles':
     'ユーザーアカウントとそのロールを管理',
@@ -2120,10 +2118,10 @@ export const baseJapanese = {
     'このワークフローは選択されたワークスペースにはありません。',
   'This workflow override has no destinations. Inherited rules are not used while the override exists.':
     'このワークフローのオーバーライドには宛先がありません。オーバーライドが存在する間、継承されたルールは使用されません。',
+  "This workflow override replaces the project's rules for future runs. Send test verifies delivery now.":
+    'このワークフローのオーバーライドは、今後の実行でプロジェクトのルールを置き換えます。テスト送信で現在の配信を確認します。',
   'This workflow override replaces the project rules for future runs. Send test verifies delivery now.':
     'このワークフローのオーバーライドは、今後の実行でプロジェクトのルールを置き換えます。テスト送信で現在の配信を確認します。',
-  'This workflow override replaces workspace and Global rules for future runs. Send test verifies delivery now.':
-    'このワークフローのオーバーライドは、今後の実行でワークスペースおよびグローバルルールを置き換えます。テスト送信で現在の配信を確認します。',
   'This DAG uses': 'この DAG は',
   'This feature requires an active Dagu license or trial. Visit the':
     'この機能には有効な Dagu ライセンスまたはトライアルが必要です。',
@@ -2289,7 +2287,7 @@ export const baseJapanese = {
   Workflows: 'ワークフロー',
   'Workflows page': 'ワークフローページ',
   Workspace: 'ワークスペース',
-  'Workspace access': 'ワークスペースアクセス',
+  'Project access': 'プロジェクトアクセス',
   'Workspace Access': 'ワークスペースへのアクセス',
   'Workspace access is': 'ワークスペースアクセスは',
   'Workspace default profile': 'ワークスペースのデフォルトプロファイル',
@@ -2585,8 +2583,8 @@ export const baseJapanese = {
   'View artifacts for {name} {runId}': '{name} {runId} の成果物を表示',
   'View {label}': '{label}を表示',
   'Wiki pages': 'Wiki ページ',
-  'Workspace access managed by {provider}':
-    'ワークスペースアクセスは {provider} が管理',
+  'Project access managed by {provider}':
+    'プロジェクトアクセスは {provider} が管理',
   'You have unsaved changes in {page}. Discard changes?':
     '{page}に未保存の変更があります。変更を破棄しますか？',
   '“{name}” will be removed for everyone with access to this workspace scope. Workflows are not affected.':

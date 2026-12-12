@@ -279,10 +279,7 @@ export default function APIKeysPage() {
                     </div>
                   </TableCell>
                   <TableCell>
-                    <RoleBadge
-                      role={key.role}
-                      workspaceAccess={key.workspaceAccess}
-                    />
+                    <RoleBadge role={key.role} />
                   </TableCell>
                   <TableCell>
                     <div className="flex flex-wrap gap-1">

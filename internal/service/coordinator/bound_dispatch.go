@@ -143,7 +143,7 @@ func (h *Handler) boundWorkerCannotServe(ctx context.Context, task *dispatch.Dis
 	}
 	switch {
 	case task.Project != (dispatch.ProjectScope{}) && !record.Projects:
-		return fmt.Sprintf("worker node %q runs %s without projects on, so it cannot take a run of another project; upgrade it to %s and turn projects on",
+		return fmt.Sprintf("worker node %q runs %s without projects, so it cannot take a run of another project; upgrade it to %s",
 			node, daguVersion(record.Version), daguVersion(config.Version)), true, nil
 	case !record.RunsSandboxNeed(task.NeedsSandbox):
 		return fmt.Sprintf("worker node %q: %v", node, errNoSandboxWorkers), true, nil

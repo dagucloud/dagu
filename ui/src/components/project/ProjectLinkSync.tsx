@@ -16,7 +16,7 @@ import { findProject, PROJECT_PARAM } from '@/lib/project';
 export function ProjectLinkSync(): null {
   const [searchParams] = useSearchParams();
   const linked = searchParams.get(PROJECT_PARAM)?.trim() ?? '';
-  const { enabled, loaded, projects, selectProject } = useProjects();
+  const { project, loaded, projects, selectProject } = useProjects();
   const { showToast } = useSimpleToast();
   const { t } = useI18n();
   // The link handled last, so that each link selects or reports once.
@@ -27,7 +27,8 @@ export function ProjectLinkSync(): null {
       handled.current = '';
       return;
     }
-    if (!enabled || !loaded || handled.current === linked) return;
+    // A node that lists no projects for the user has none to select.
+    if (!project || !loaded || handled.current === linked) return;
     handled.current = linked;
     const match = findProject(projects, linked);
     if (match) {
@@ -38,7 +39,7 @@ export function ProjectLinkSync(): null {
     showToast(t('common.projectNotFound', { project: linked }), {
       variant: 'error',
     });
-  }, [enabled, linked, loaded, projects, selectProject, showToast, t]);
+  }, [linked, loaded, project, projects, selectProject, showToast, t]);
 
   return null;
 }

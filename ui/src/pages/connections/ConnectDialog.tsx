@@ -116,7 +116,7 @@ export function ConnectDialog({
   const startMode = deviceCode ? ConnectionRedirectMode.device_code : undefined;
   const flow = useConnectSession(
     connection.name,
-    connection.workspace,
+    connection.project,
     startMode
   );
   const predicted = usePredictedRedirect(connection, open);
@@ -145,9 +145,9 @@ export function ConnectDialog({
   // a connection with it set is not offered. Once removed, the create-only
   // retry stays until it succeeds.
   const offerDCR = (cimdFailed && !connection.allowTokenExport) || dcr.removed;
-  // The notification connection, which belongs to no workspace, has no
+  // The notification connection, which belongs to no project, has no
   // starter DAGs: no DAG can name it.
-  const notification = connection.workspace === '';
+  const notification = connection.project === '';
   const clientId = flow.session?.clientId ?? predicted.app?.clientId;
   const isPaste = mode === ConnectionRedirectMode.paste;
   const unavailable =
@@ -361,7 +361,7 @@ function useAddAgainWithDCR(connection: Connection, onChanged: () => void) {
     setBusy(true);
     setError(null);
     const failed = ts('Could not add the connection again.');
-    const query = { workspace: connection.workspace, remoteNode: LOCAL_NODE };
+    const query = { remoteNode: LOCAL_NODE };
     const params = { path: { name: connection.name }, query };
     try {
       if (!removed) {
@@ -604,7 +604,7 @@ function ConfirmAccount({
       {!!state.duplicates?.length && (
         <p className="rounded-md bg-warning/10 p-2">
           {ts(
-            'Other connections in this workspace already hold this account through the same client: {names}.',
+            'Other connections in this project already hold this account through the same client: {names}.',
             { names: state.duplicates.join(', ') }
           )}
         </p>

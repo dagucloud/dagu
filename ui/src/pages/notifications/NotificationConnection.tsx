@@ -176,7 +176,7 @@ export function NotificationConnectionPanel({
       </div>
       <p className="text-sm text-muted-foreground">
         {ts(
-          'Email notifications sign in through this connection. It belongs to no workspace, and no DAG can name it.'
+          'Email notifications sign in through this connection. It belongs to no project, and no DAG can name it.'
         )}
       </p>
       {actionError && (

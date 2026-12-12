@@ -89,7 +89,6 @@ export function mcpRequest(
  * pick the kind of client and the scopes in place of the server's choice.
  */
 export function MCPConnectionStep({
-  workspace,
   name,
   nameValid,
   taken,
@@ -101,7 +100,6 @@ export function MCPConnectionStep({
   onRetryApps,
   redirects,
 }: {
-  workspace: string;
   name: string;
   nameValid: boolean;
   taken: boolean;
@@ -173,7 +171,6 @@ export function MCPConnectionStep({
   return (
     <div className="space-y-3">
       <NameField
-        workspace={workspace}
         name={name}
         nameValid={nameValid}
         taken={taken}

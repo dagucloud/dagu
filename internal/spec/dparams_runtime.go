@@ -24,8 +24,7 @@ const maxSafeFloat64Integer = 1 << 53
 
 // ResolveRuntimeParamsOptions controls how a DAG is reloaded for runtime param validation.
 type ResolveRuntimeParamsOptions struct {
-	BaseConfig             string
-	WorkspaceBaseConfigDir string
+	BaseConfig string
 	// DAGsDir is the DAGs directory whose skills directory the steps read.
 	// Without it the steps take their skills from Skills.
 	DAGsDir string
@@ -95,9 +94,6 @@ func ResolveRuntimeParams(ctx context.Context, dag *ir.DAG, params any, opts Res
 		return nil, err
 	}
 	resolved.SourceFile = dag.SourceFile
-	if dag.BaseConfigWorkspace != nil {
-		resolved.BaseConfigWorkspace = dag.BaseConfigWorkspace
-	}
 	return resolved, nil
 }
 
@@ -157,9 +153,6 @@ func runtimeParamLoadOptions(dag *ir.DAG, params any, opts ResolveRuntimeParamsO
 	}
 	if opts.BaseConfig != "" {
 		loadOpts = append(loadOpts, WithBaseConfig(opts.BaseConfig))
-	}
-	if opts.WorkspaceBaseConfigDir != "" {
-		loadOpts = append(loadOpts, WithWorkspaceBaseConfigDir(opts.WorkspaceBaseConfigDir))
 	}
 	if opts.DAGsDir != "" {
 		loadOpts = append(loadOpts, WithDAGsDir(opts.DAGsDir))

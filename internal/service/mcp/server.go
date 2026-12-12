@@ -208,17 +208,16 @@ func newServer(api *frontendapi.API, remote *remoteCalls) *mcpsdk.Server {
 }
 
 type changeInput struct {
-	Mode      string `json:"mode,omitempty" jsonschema:"preview or apply. Defaults to preview."`
-	Type      string `json:"type,omitempty" jsonschema:"DAG definition, DAG profile, or Wiki change type."`
-	Name      string `json:"name,omitempty" jsonschema:"DAG name for DAG changes."`
-	NewName   string `json:"newName,omitempty" jsonschema:"Destination DAG name for rename_dag."`
-	Spec      string `json:"spec,omitempty" jsonschema:"DAG YAML specification for upsert_dag."`
-	Profile   string `json:"profile,omitempty" jsonschema:"Runtime profile name for set_dag_profile."`
-	Workspace string `json:"workspace,omitempty" jsonschema:"Wiki workspace for Wiki changes: default or a named workspace."`
-	Path      string `json:"path,omitempty" jsonschema:"Wiki page or directory path for Wiki changes."`
-	Content   string `json:"content,omitempty" jsonschema:"Markdown content for upsert_wiki_page."`
-	NewPath   string `json:"newPath,omitempty" jsonschema:"Destination Wiki page or directory path for rename_wiki_page."`
-	Project   string `json:"project,omitempty" jsonschema:"Project of the change while projects are on. Defaults to default."`
+	Mode    string `json:"mode,omitempty" jsonschema:"preview or apply. Defaults to preview."`
+	Type    string `json:"type,omitempty" jsonschema:"DAG definition, DAG profile, or Wiki change type."`
+	Name    string `json:"name,omitempty" jsonschema:"DAG name for DAG changes."`
+	NewName string `json:"newName,omitempty" jsonschema:"Destination DAG name for rename_dag."`
+	Spec    string `json:"spec,omitempty" jsonschema:"DAG YAML specification for upsert_dag."`
+	Profile string `json:"profile,omitempty" jsonschema:"Runtime profile name for set_dag_profile."`
+	Path    string `json:"path,omitempty" jsonschema:"Wiki page or directory path for Wiki changes."`
+	Content string `json:"content,omitempty" jsonschema:"Markdown content for upsert_wiki_page."`
+	NewPath string `json:"newPath,omitempty" jsonschema:"Destination Wiki page or directory path for rename_wiki_page."`
+	Project string `json:"project,omitempty" jsonschema:"Project of the change. Defaults to default."`
 	// space is the part of the wiki a Wiki change addresses.
 	space wikiSpace
 }
@@ -267,23 +266,19 @@ func registerTools(server *mcpsdk.Server, svc *Service) {
 	}, svc.executeTool)
 }
 
-// changeToolDescription describes the change tool. While projects are on,
-// a Wiki change addresses a project's wiki, which no workspace narrows.
+// changeToolDescription describes the change tool.
 func changeToolDescription(projects bool) string {
-	if projects {
-		return "Validate and optionally apply DAG definitions, DAG default profiles, or Markdown Wiki changes. Use mode=preview before mode=apply unless the user explicitly asked to write immediately." +
-			projectsToolDescription(projects, toolChange)
-	}
-	return "Validate and optionally apply DAG definitions, DAG default profiles, or Markdown Wiki changes. Wiki changes are workspace-aware. Use mode=preview before mode=apply unless the user explicitly asked to write immediately."
+	return "Validate and optionally apply DAG definitions, DAG default profiles, or Markdown Wiki changes. Use mode=preview before mode=apply unless the user explicitly asked to write immediately." +
+		projectsToolDescription(projects, toolChange)
 }
 
 // readToolDescription describes the read tool, naming connections only
 // while they are on.
 func readToolDescription(connections bool) string {
 	if connections {
-		return "Read DAG specs and default profiles, workspace-aware Wiki pages, DAG-run details, logs, list views, node inventories, connections, and Dagu MCP reference resources."
+		return "Read DAG specs and default profiles, Wiki pages, DAG-run details, logs, list views, node inventories, connections, and Dagu MCP reference resources."
 	}
-	return "Read DAG specs and default profiles, workspace-aware Wiki pages, DAG-run details, logs, list views, node inventories, and Dagu MCP reference resources."
+	return "Read DAG specs and default profiles, Wiki pages, DAG-run details, logs, list views, node inventories, and Dagu MCP reference resources."
 }
 
 func registerResources(server *mcpsdk.Server, svc *Service) {
@@ -340,10 +335,9 @@ func registerResources(server *mcpsdk.Server, svc *Service) {
 		MIMEType:    resourceMIMEYAML,
 	}, svc.readResource)
 
+	registerWikiResources(server, svc)
 	if svc.projectsEnabled() {
 		registerProjectResources(server, svc)
-	} else {
-		registerWorkspaceWikiResources(server, svc)
 	}
 
 	server.AddResource(&mcpsdk.Resource{
@@ -357,9 +351,9 @@ func registerResources(server *mcpsdk.Server, svc *Service) {
 	registerRunResources(server, svc)
 }
 
-// registerProjectResources registers the resources whose URIs name a
-// project while projects are on.
-func registerProjectResources(server *mcpsdk.Server, svc *Service) {
+// registerWikiResources registers the wiki resources, whose URIs name a
+// project.
+func registerWikiResources(server *mcpsdk.Server, svc *Service) {
 	server.AddResource(&mcpsdk.Resource{
 		URI:         readResourceWikiCollectionURI,
 		Name:        "wiki",
@@ -401,7 +395,11 @@ func registerProjectResources(server *mcpsdk.Server, svc *Service) {
 		Description: "Wiki pages of one project. query is a URL query string accepted by dagu_read target=wiki.",
 		MIMEType:    resourceMIMEJSON,
 	}, svc.readResource)
+}
 
+// registerProjectResources registers the DAG and run resources whose URIs
+// name a project.
+func registerProjectResources(server *mcpsdk.Server, svc *Service) {
 	// Reserved expansion matches the query, so a DAG or run URI that names
 	// its project with ?project= reaches the handler.
 	server.AddResourceTemplate(&mcpsdk.ResourceTemplate{
@@ -418,34 +416,6 @@ func registerProjectResources(server *mcpsdk.Server, svc *Service) {
 		Title:       "DAG-run resource of a project",
 		Description: "Any DAG-run resource URI, such as dagu://runs/{name}/{dagRunId}, with ?project=<name> for a project other than default, and library=true for a run of a library DAG.",
 		MIMEType:    resourceMIMEJSON,
-	}, svc.readResource)
-}
-
-// registerWorkspaceWikiResources registers the wiki resources whose URIs
-// name a workspace while projects are off.
-func registerWorkspaceWikiResources(server *mcpsdk.Server, svc *Service) {
-	server.AddResource(&mcpsdk.Resource{
-		URI:         readResourceWikiCollectionURI,
-		Name:        "wiki",
-		Title:       "Wiki",
-		Description: "Wiki pages visible across accessible workspaces.",
-		MIMEType:    resourceMIMEJSON,
-	}, svc.readResource)
-
-	server.AddResourceTemplate(&mcpsdk.ResourceTemplate{
-		URITemplate: "dagu://wiki/{workspace}",
-		Name:        "workspace_wiki",
-		Title:       "Workspace Wiki",
-		Description: "Wiki page tree for default or one named workspace.",
-		MIMEType:    resourceMIMEJSON,
-	}, svc.readResource)
-
-	server.AddResourceTemplate(&mcpsdk.ResourceTemplate{
-		URITemplate: "dagu://wiki/{workspace}/{path}",
-		Name:        "wiki_page",
-		Title:       "Wiki page",
-		Description: "Current Markdown content for a Wiki page in default or one named workspace. Nested paths are encoded as one URI segment.",
-		MIMEType:    resourceMIMEText,
 	}, svc.readResource)
 }
 
@@ -547,14 +517,10 @@ func registerRunResources(server *mcpsdk.Server, svc *Service) {
 	}
 }
 
-// registerPrompts registers the prompts. While projects are on, each takes
-// the project it addresses, and the Wiki prompts take no workspace.
+// registerPrompts registers the prompts. With projects, each takes the
+// project it addresses.
 func registerPrompts(server *mcpsdk.Server, projects bool) {
 	project := &mcpsdk.PromptArgument{Name: fieldProject, Description: "Project name. Defaults to default."}
-	space := &mcpsdk.PromptArgument{Name: "workspace", Description: "default or a workspace name.", Required: true}
-	if projects {
-		space = project
-	}
 	withProject := func(args ...*mcpsdk.PromptArgument) []*mcpsdk.PromptArgument {
 		if projects {
 			return append(args, project)
@@ -586,7 +552,7 @@ func registerPrompts(server *mcpsdk.Server, projects bool) {
 		),
 	}, handler(promptEditDAG))
 
-	wikiDescription := "Draft, preview, and create a workspace-aware Wiki page."
+	wikiDescription := "Draft, preview, and create a Wiki page."
 	if projects {
 		wikiDescription = "Draft, preview, and create a Wiki page of a project."
 	}
@@ -594,22 +560,20 @@ func registerPrompts(server *mcpsdk.Server, projects bool) {
 		Name:        "dagu_create_wiki_page",
 		Title:       "Create a Dagu Wiki page",
 		Description: wikiDescription,
-		Arguments: []*mcpsdk.PromptArgument{
-			space,
-			{Name: "path", Description: "Wiki page path without .md.", Required: true},
-			{Name: "goal", Description: "What the Wiki page should contain.", Required: true},
-		},
+		Arguments: withProject(
+			&mcpsdk.PromptArgument{Name: "path", Description: "Wiki page path without .md.", Required: true},
+			&mcpsdk.PromptArgument{Name: "goal", Description: "What the Wiki page should contain.", Required: true},
+		),
 	}, handler(promptCreateWikiPage))
 
 	server.AddPrompt(&mcpsdk.Prompt{
 		Name:        "dagu_edit_wiki_page",
 		Title:       "Edit a Dagu Wiki page",
 		Description: "Read an existing Wiki page, make a scoped edit, preview, then apply.",
-		Arguments: []*mcpsdk.PromptArgument{
-			space,
-			{Name: "path", Description: "Wiki page path without .md.", Required: true},
-			{Name: "change", Description: "Requested change.", Required: true},
-		},
+		Arguments: withProject(
+			&mcpsdk.PromptArgument{Name: "path", Description: "Wiki page path without .md.", Required: true},
+			&mcpsdk.PromptArgument{Name: "change", Description: "Requested change.", Required: true},
+		),
 	}, handler(promptEditWikiPage))
 
 	server.AddPrompt(&mcpsdk.Prompt{
@@ -623,11 +587,10 @@ func registerPrompts(server *mcpsdk.Server, projects bool) {
 	}, handler(promptDebugRun))
 }
 
-// listDAGs returns the normalized DAG collection model. While projects are
-// off, it includes the DAGs discovered under the alternate DAGs directory;
-// while they are on, it lists the DAGs of the project ctx addresses, and
-// the library DAGs only when ctx addresses the library, as the REST list
-// does.
+// listDAGs returns the normalized DAG collection model: the DAGs of the
+// project ctx addresses, and the library DAGs only when ctx addresses the
+// library, as the REST list does. While calls name no project, it includes
+// the DAGs discovered under the alternate DAGs directory.
 func (svc *Service) listDAGs(ctx context.Context, query string) (map[string]any, error) {
 	list := svc.apiIn(ctx).GetDAGsListDataIncludingAltDirs
 	if svc.projectsEnabled() {
@@ -658,12 +621,8 @@ func (svc *Service) getDAGSpec(ctx context.Context, name string) (map[string]any
 }
 
 func (svc *Service) searchDAGs(ctx context.Context, input readInput) (map[string]any, error) {
-	workspace, cursor, limit := input.Workspace, input.Cursor, input.Limit
+	cursor, limit := input.Cursor, input.Limit
 	params := daguapi.SearchDAGFeedParams{Q: input.Search}
-	if workspace != "" {
-		value := daguapi.Workspace(workspace)
-		params.Workspace = &value
-	}
 	if cursor != "" {
 		value := daguapi.SearchCursor(cursor)
 		params.Cursor = &value
@@ -698,9 +657,6 @@ func (svc *Service) searchDAGs(ctx context.Context, input readInput) (map[string
 			"uri":            dagSpecURI(name),
 			"matches":        item.Matches,
 			"hasMoreMatches": item.HasMoreMatches,
-		}
-		if item.Workspace != nil && *item.Workspace != "" {
-			entry["workspace"] = *item.Workspace
 		}
 		if item.Project != nil && *item.Project != "" {
 			entry[fieldProject] = *item.Project
@@ -1130,7 +1086,7 @@ func (svc *Service) readResourceText(ctx context.Context, rawURI string) (string
 			return "", "", err
 		}
 		if input.Target == readTargetWikiPage {
-			page, err := svc.getWikiPage(ctx, input.space, input.Path)
+			page, err := svc.getWikiPage(ctx, input.Path)
 			if err != nil {
 				return "", "", err
 			}

@@ -85,18 +85,10 @@ func TestSettingsAutomaticEnv(t *testing.T) {
 	assert.Equal(t, Setting{Key: "metrics", Value: "public", Source: "env:DAGU_METRICS"}, settings["metrics"])
 }
 
-// Keys for projects stay out of the report while projects are off, so the
-// report reads as it does without them.
+// The report lists the keys for projects with their sources.
 func TestSettingsProjectKeys(t *testing.T) {
-	t.Run("Off", func(t *testing.T) {
-		settings := loadSettings(t, "")
-		assert.NotContains(t, settings, "paths.projects_dir")
-	})
-
-	t.Run("On", func(t *testing.T) {
-		settings := loadSettings(t, "experimental_projects: true\npaths:\n  projects_dir: /srv/projects\n")
-		assert.Equal(t, Setting{Key: "paths.projects_dir", Value: "/srv/projects", Source: SourceFile}, settings["paths.projects_dir"])
-	})
+	settings := loadSettings(t, "paths:\n  projects_dir: /srv/projects\n")
+	assert.Equal(t, Setting{Key: "paths.projects_dir", Value: "/srv/projects", Source: SourceFile}, settings["paths.projects_dir"])
 }
 
 // A deprecated key that Load applies in place of a listed setting is

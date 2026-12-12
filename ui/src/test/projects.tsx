@@ -8,9 +8,8 @@ import {
 } from '@/contexts/ProjectContext';
 import type { Project } from '@/lib/project';
 
-/** Project state with projects on and payments, shown as Payments, selected. */
+/** Project state with payments, shown as Payments, selected. */
 export const projectsOn: ProjectContextValue = {
-  enabled: true,
   projects: [{ name: 'payments', displayName: 'Payments' } as Project],
   loaded: true,
   error: null,
