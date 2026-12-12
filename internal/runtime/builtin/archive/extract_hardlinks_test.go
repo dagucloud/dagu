@@ -116,6 +116,41 @@ func TestExtractHardlinkOverwrite(t *testing.T) {
 	}
 }
 
+// With overwrite, a later file entry replaces the name it extracts to instead
+// of writing into the data that name shares with a hard link, so the other
+// name keeps its contents.
+func TestExtractHardlinkReplacedByFile(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name    string
+		replace string
+		want    map[string]string
+	}{
+		{"link", "b", map[string]string{"a": "old", "b": "new"}},
+		{"target", "a", map[string]string{"a": "new", "b": "old"}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			tempDir := t.TempDir()
+			dest := filepath.Join(tempDir, "out")
+			source := filepath.Join(tempDir, "links.tar")
+			writeTestArchive(t, source, "tar", []archiveEntry{
+				{name: "a", body: "old"},
+				{name: "b", hardlink: "a"},
+				{name: tc.replace, body: "new"},
+			})
+
+			if _, err := extractTestArchiveWith(t, source, dest, map[string]any{"overwrite": true}); err != nil {
+				t.Fatalf("extract: %v", err)
+			}
+			for name, want := range tc.want {
+				requireContent(t, filepath.Join(dest, name), want)
+			}
+		})
+	}
+}
+
 // A hard link fails unless its target, after path options, names an earlier
 // entry inside the destination. The file already at its name stays.
 func TestExtractHardlinkInvalidTarget(t *testing.T) {

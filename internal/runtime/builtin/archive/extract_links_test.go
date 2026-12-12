@@ -390,3 +390,28 @@ func TestExtractLinksCannotBeRedirected(t *testing.T) {
 		})
 	}
 }
+
+// With overwrite, a file entry replaces a link of the same name instead of
+// writing through it into the file the link points to.
+func TestExtractOverwriteReplacesLink(t *testing.T) {
+	requireSymlinks(t)
+	entries := []archiveEntry{
+		{name: "a", body: "old"},
+		{name: "b", link: "a"},
+		{name: "b", body: "new"},
+	}
+	for _, format := range testArchiveFormats {
+		t.Run(format, func(t *testing.T) {
+			tempDir := t.TempDir()
+			dest := filepath.Join(tempDir, "out")
+			source := filepath.Join(tempDir, "replace."+format)
+			writeTestArchive(t, source, format, entries)
+
+			if _, err := extractTestArchiveWith(t, source, dest, map[string]any{"overwrite": true}); err != nil {
+				t.Fatalf("extract: %v", err)
+			}
+			requireContent(t, filepath.Join(dest, "a"), "old")
+			requireContent(t, filepath.Join(dest, "b"), "new")
+		})
+	}
+}

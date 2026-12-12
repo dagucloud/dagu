@@ -207,7 +207,14 @@ func (e *executorImpl) runExtract(ctx context.Context) error {
 			return nil
 		}
 
-		destFile, err := root.OpenFile(rel, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, fileModeFor(file))
+		// Replace an existing entry instead of writing into it: its data may
+		// belong to another name through a hard link or a symbolic link.
+		if e.cfg.Overwrite {
+			if err := removeInRoot(root, rel); err != nil {
+				return err
+			}
+		}
+		destFile, err := root.OpenFile(rel, os.O_CREATE|os.O_EXCL|os.O_WRONLY, fileModeFor(file))
 		if err != nil {
 			if errors.Is(err, fs.ErrPermission) {
 				return fmt.Errorf("%w: %v", ErrPermission, err)
@@ -273,19 +280,16 @@ func (e *executorImpl) extractHardlink(root *os.Root, name, target string) error
 	if !info.Mode().IsRegular() {
 		return fmt.Errorf("%w: hard link target %q is not a regular file", ErrCorrupted, target)
 	}
-	if existing, err := root.Lstat(name); err == nil {
-		if !e.cfg.Overwrite {
-			return fmt.Errorf("%w: destination %q exists (overwrite disabled)", ErrDestination, name)
-		}
-		// A repeated entry can already name the target inode. Keep its contents.
-		if os.SameFile(info, existing) {
+	if e.cfg.Overwrite {
+		// The name may already hold the target, as when path options or a
+		// linked parent directory lead both to one file. Removing the name
+		// would then remove the target.
+		if existing, err := root.Lstat(name); err == nil && os.SameFile(info, existing) {
 			return nil
 		}
-		if err := root.Remove(name); err != nil {
-			return wrapError(ErrDestination, err)
+		if err := removeInRoot(root, name); err != nil {
+			return err
 		}
-	} else if !errors.Is(err, fs.ErrNotExist) {
-		return wrapError(ErrDestination, err)
 	}
 	// Both operands remain beneath the opened extraction root, including when
 	// a parent directory is a symbolic link.
@@ -734,6 +738,19 @@ func mkdirInRoot(root *os.Root, dir string) error {
 		return fmt.Errorf("%w: %w", ErrDestination, err)
 	}
 	return nil
+}
+
+// removeInRoot removes the file, link, or empty directory at name, relative
+// to root. A missing name is not an error.
+func removeInRoot(root *os.Root, name string) error {
+	err := root.Remove(name)
+	if err == nil || errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if errors.Is(err, fs.ErrPermission) {
+		return fmt.Errorf("%w: %w", ErrPermission, err)
+	}
+	return fmt.Errorf("%w: %w", ErrDestination, err)
 }
 
 // linkTargetWithin returns linkTarget in clean form relative to linkDir, the
