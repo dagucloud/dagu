@@ -35,10 +35,9 @@ func codexEnv(t *testing.T, dagu *harness.Runner, env []string) []string {
 }
 
 // expectCodexCLI checks what the fake codex saw: the relay as the base URL
-// of the provider dagu of the config.toml in CODEX_HOME, the step's effort
-// in that file, the relay secret as its only key, a CODEX_HOME of the
-// attempt with no other file that is gone once it ends, no config flag,
-// and no route or key of the environment. It returns the relay secret.
+// of the provider dagu, the relay secret as its only key, an empty
+// CODEX_HOME of the attempt that is gone once it ends, and no route or key
+// of the environment. It returns the relay secret.
 func expectCodexCLI(t *testing.T, dagu *harness.Runner) string {
 	t.Helper()
 	cli := cliValues(t, dagu)
@@ -49,13 +48,10 @@ func expectCodexCLI(t *testing.T, dagu *harness.Runner) string {
 		require.Empty(t, cli[name], name)
 	}
 	require.NotEqual(t, dagu.ProjectPath("user-codex-home"), cli["CODEX_HOME"])
-	require.Equal(t, "config.toml", cli["home_entries"], "CODEX_HOME holds no login and no other config")
+	require.Equal(t, "0", cli["config_entries"], "CODEX_HOME holds no login and no config")
 	require.NoDirExists(t, cli["CODEX_HOME"], "CODEX_HOME ends with the attempt")
-	require.Equal(t, "dagu", cli["provider"])
-	require.Equal(t, "responses", cli["wire_api"])
-	require.Equal(t, "high", cli["effort"])
+	require.Contains(t, cli["args"], `--config model_reasoning_effort="high" --config model_provider="dagu" --config model_providers.dagu=`)
 	require.Contains(t, cli["args"], `--model gpt-5`)
-	require.NotContains(t, cli["args"], "--config")
 	require.NotContains(t, cli["args"], secret)
 	return secret
 }

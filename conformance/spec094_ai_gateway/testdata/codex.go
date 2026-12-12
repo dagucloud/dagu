@@ -5,49 +5,34 @@ import (
 	"io"
 	"net/http"
 	"os"
-	"path/filepath"
+	"regexp"
 	"strings"
-
-	"github.com/pelletier/go-toml/v2"
-
-	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 )
 
+// providerConfig reads base_url and env_key of the provider dagu.
+var providerConfig = regexp.MustCompile(`^model_providers\.dagu=\{.*base_url="([^"]*)".*env_key="([^"]*)"`)
+
 // codex is a fake Codex CLI. It writes the variables that the adapter sets
-// or removes, the selected provider and the effort of config.toml in
-// CODEX_HOME, the entries of that folder, and its arguments to cli.txt in
-// its working directory, and prints the relay secret to stderr. It sends
-// one Responses request with the model of --model to the base_url of the
-// selected provider, with the variable of its env_key as the bearer key.
-// It prints the answer to stdout, and exits 1 when the answer is not 200.
+// or removes, and its arguments, to cli.txt in its working directory, and
+// prints the relay secret to stderr. It sends one Responses request with
+// the model of --model to the base_url of the provider dagu that a
+// --config value defines, with the variable of its env_key as the bearer
+// key. It prints the answer to stdout, and exits 1 when the answer is not
+// 200.
 func main() {
-	home := os.Getenv("CODEX_HOME")
-	data, err := fileutil.ReadFile(filepath.Join(home, "config.toml"))
-	if err != nil {
-		fail(err)
-	}
-	var config struct {
-		ModelReasoningEffort string `toml:"model_reasoning_effort"`
-		ModelProvider        string `toml:"model_provider"`
-		ModelProviders       map[string]struct {
-			BaseURL string `toml:"base_url"`
-			EnvKey  string `toml:"env_key"`
-			WireAPI string `toml:"wire_api"`
-		} `toml:"model_providers"`
-	}
-	if err := toml.Unmarshal(data, &config); err != nil {
-		fail(fmt.Errorf("config.toml: %w", err))
-	}
-	provider, ok := config.ModelProviders[config.ModelProvider]
-	if !ok {
-		fail(fmt.Errorf("no provider %q in config.toml", config.ModelProvider))
-	}
-	baseURL, keyEnv := provider.BaseURL, provider.EnvKey
-	var model string
+	var baseURL, keyEnv, model string
 	for i := 1; i+1 < len(os.Args); i++ {
-		if os.Args[i] == "--model" {
+		switch os.Args[i] {
+		case "--config":
+			if m := providerConfig.FindStringSubmatch(os.Args[i+1]); m != nil {
+				baseURL, keyEnv = m[1], m[2]
+			}
+		case "--model":
 			model = os.Args[i+1]
 		}
+	}
+	if baseURL == "" {
+		fail(fmt.Errorf("no provider dagu in %q", os.Args[1:]))
 	}
 	secret := os.Getenv(keyEnv)
 
@@ -55,17 +40,12 @@ func main() {
 	for _, name := range []string{"OPENAI_API_KEY", "OPENAI_BASE_URL", "CODEX_API_KEY", "CODEX_HOME"} {
 		fmt.Fprintf(&report, "%s=%s\n", name, os.Getenv(name))
 	}
-	fmt.Fprintf(&report, "provider=%s\nwire_api=%s\neffort=%s\nbase_url=%s\nsecret=%s\n",
-		config.ModelProvider, provider.WireAPI, config.ModelReasoningEffort, baseURL, secret)
-	entries, err := fileutil.ReadDir(home)
+	fmt.Fprintf(&report, "base_url=%s\nsecret=%s\n", baseURL, secret)
+	entries, err := os.ReadDir(os.Getenv("CODEX_HOME"))
 	if err != nil {
 		fail(err)
 	}
-	names := make([]string, 0, len(entries))
-	for _, entry := range entries {
-		names = append(names, entry.Name())
-	}
-	fmt.Fprintf(&report, "home_entries=%s\n", strings.Join(names, ","))
+	fmt.Fprintf(&report, "config_entries=%d\n", len(entries))
 	fmt.Fprintf(&report, "args=%s\n", strings.Join(os.Args[1:], " "))
 	if err := os.WriteFile("cli.txt", []byte(report.String()), 0o600); err != nil {
 		fail(err)
