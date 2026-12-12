@@ -1,40 +1,33 @@
 // Copyright (C) 2026 Yota Hamada
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-import { fireEvent, screen, within } from '@testing-library/react';
+import { act, fireEvent, screen, within } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
+import type { ConnectionTool } from '@/features/dags/components/dag-editor/connectionSchema';
 import type { EditorConnections } from '../../contracts';
-import { github, ready, renderMcpCall, tracker, work } from './mcpFixtures';
+import {
+  github,
+  openTools,
+  ready,
+  readyOf,
+  renderMcpCall,
+  rowTexts,
+  serverTrigger,
+  toolTrigger,
+  tracker,
+  work,
+} from './mcpFixtures';
 
 vi.mock('@/pages/connections/shared', async (importOriginal) => ({
   ...(await importOriginal<object>()),
   useConnectionAccess: () => ({ canTest: true, canManage: true }),
 }));
 
-const toolTrigger = () => screen.getByRole('button', { name: /^tool/ });
-const serverTrigger = () => screen.getByRole('button', { name: /^server/ });
-
-function openTools() {
-  fireEvent.click(toolTrigger());
-  return screen.getByRole('listbox', { name: 'Tools' });
-}
-
-function rowTexts(listbox: HTMLElement): string[] {
-  return within(listbox)
-    .getAllByRole('option')
-    .map((option) => option.textContent ?? '');
-}
-
-const FIELD_IDS = ['url', 'connection', 'server', 'tool', 'arguments'].map(
-  (name) => `#root_${name}`
-);
-
-/** The fields of the form, in the order that it shows them. */
-function fieldOrder(): string[] {
-  return Array.from(document.querySelectorAll(FIELD_IDS.join(', '))).map(
-    (element) => element.id
-  );
-}
+// A tool that two services of one connection list.
+const search: ConnectionTool = {
+  name: 'search',
+  inputSchema: { type: 'object', properties: { q: { type: 'string' } } },
+};
 
 describe('McpToolField', () => {
   it('lists the tools of the connection, with what they do', () => {
@@ -169,9 +162,35 @@ describe('McpToolField', () => {
     ).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
-    expect(
-      (connections as Extract<EditorConnections, { state: 'ready' }>).refresh
-    ).toHaveBeenCalledTimes(1);
+    expect(readyOf(connections).refresh).toHaveBeenCalledTimes(1);
+  });
+
+  // Each failed server gives its error in one announcement, with one way to
+  // list them all again.
+  it('announces the servers that failed to list', () => {
+    const failed = (server: string) => ({ server, tools: [], error: 'off' });
+    renderMcpCall(
+      { connection: 'work' },
+      {
+        connections: ready([
+          work({
+            state: 'ready',
+            servers: [
+              { server: 'gmail', tools: [search] },
+              failed('drive'),
+              failed('sheets'),
+            ],
+          }),
+        ]),
+      }
+    );
+
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      "Couldn't list the tools of drive: offCouldn't list the tools of sheets: off"
+    );
+    expect(screen.getAllByRole('button', { name: 'Try again' })).toHaveLength(
+      1
+    );
   });
 
   it('shows the value of a read-only form', () => {
@@ -205,6 +224,12 @@ describe('McpToolField', () => {
       { connection: 'tracker' },
       ready([tracker({ state: 'unlisted' })]),
     ],
+    // The call goes to the url, whose tools the list does not hold.
+    [
+      'a url',
+      { connection: 'work', url: 'https://mcp.example.com/mcp' },
+      ready([work()]),
+    ],
   ])('takes text with %s', (_, formData, connections) => {
     const { onChange } = renderMcpCall(
       { ...formData, tool: 'create_issue' },
@@ -231,17 +256,81 @@ describe('McpToolField', () => {
     ).toBeInTheDocument();
   });
 
+  // The button stays under the focus while the list is read again, and
+  // hands the focus to the picker once the tools are listed.
   it('lists the tools again after their listing failed', () => {
     const connections = ready([tracker({ state: 'failed' })]);
+    const view = renderMcpCall({ connection: 'tracker' }, { connections });
+
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      "Couldn't list the tools of this connection."
+    );
+    const retry = screen.getByRole('button', { name: 'Try again' });
+    act(() => retry.focus());
+    fireEvent.click(retry);
+    expect(readyOf(connections).refresh).toHaveBeenCalledTimes(1);
+
+    view.setConnections(ready([tracker({ state: 'failed', retrying: true })]));
+    expect(screen.getByRole('button', { name: 'Retrying...' })).toHaveFocus();
+
+    view.setConnections(ready([tracker()]));
+    expect(toolTrigger()).toHaveFocus();
+  });
+
+  // A tool that the text names through a quoted key or an alias is not in
+  // the names that the editor scans: the field asks for its tools.
+  it('asks for the tools of the connection that it shows', () => {
+    const connections = ready([tracker({ state: 'unread' })]);
     renderMcpCall({ connection: 'tracker' }, { connections });
 
+    expect(readyOf(connections).readTools).toHaveBeenCalledWith('tracker');
+  });
+
+  // A reference resolves when the step runs, so no list holds it.
+  it('shows a tool that is a reference as text', () => {
+    renderMcpCall({ connection: 'tracker', tool: '${params.tool}' });
+
+    expect(screen.getByRole('textbox', { name: 'tool' })).toHaveValue(
+      '${params.tool}'
+    );
+    expect(screen.queryByText('Unknown tool')).toBeNull();
+  });
+
+  // Without a server the call names a tool that one server alone lists.
+  it('says that several servers list the tool', () => {
+    const { onChange } = renderMcpCall(
+      { connection: 'work', tool: 'search' },
+      {
+        connections: ready([
+          work({
+            state: 'ready',
+            servers: [
+              { server: 'gmail', tools: [search] },
+              { server: 'calendar', tools: [search] },
+            ],
+          }),
+        ]),
+      }
+    );
+
     expect(
-      screen.getByText("Couldn't list the tools of this connection.")
+      screen.getByText('Several servers list search. Choose a server.')
     ).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
-    expect(
-      (connections as Extract<EditorConnections, { state: 'ready' }>).refresh
-    ).toHaveBeenCalledTimes(1);
+    expect(toolTrigger()).not.toHaveTextContent('Unknown tool');
+    // The inputs of neither tool are taken for the call.
+    expect(screen.queryByRole('button', { name: 'Fields' })).toBeNull();
+
+    const rows = within(openTools()).getAllByRole('option');
+    expect(rows.map((row) => row.textContent)).toEqual([
+      'searchgmail',
+      'searchcalendar',
+    ]);
+    fireEvent.click(rows[1]!);
+    expect(onChange.mock.lastCall?.[0]).toEqual({
+      connection: 'work',
+      server: 'calendar',
+      tool: 'search',
+    });
   });
 
   // A connection that a step names for the first time has its tools read:
@@ -268,91 +357,13 @@ describe('McpToolField', () => {
       { connections: ready([tracker({ state: 'failed' })]) }
     );
     const input = screen.getByRole('textbox', { name: 'tool' });
-    fireEvent.focus(input);
+    act(() => input.focus());
 
     view.setConnections(ready([tracker()]));
     expect(screen.getByRole('textbox', { name: 'tool' })).toBe(input);
 
-    fireEvent.blur(input);
+    act(() => input.blur());
     expect(screen.queryByRole('textbox', { name: 'tool' })).toBeNull();
     expect(toolTrigger()).toHaveTextContent('Unknown tool');
-  });
-});
-
-describe('McpServerField', () => {
-  it('lists the servers of the connection', () => {
-    const { onChange } = renderMcpCall({ connection: 'work' });
-    fireEvent.click(serverTrigger());
-
-    expect(rowTexts(screen.getByRole('listbox', { name: 'Servers' }))).toEqual([
-      'gmail',
-      'calendar',
-      'driveTools not listed',
-    ]);
-    fireEvent.click(screen.getByRole('option', { name: 'gmail' }));
-    expect(onChange.mock.lastCall?.[0]).toEqual({
-      connection: 'work',
-      server: 'gmail',
-    });
-  });
-
-  it('clears the server', () => {
-    const { onChange } = renderMcpCall({ connection: 'work', server: 'gmail' });
-    fireEvent.click(screen.getByRole('button', { name: 'Clear the server' }));
-
-    expect(onChange.mock.lastCall?.[0]).toEqual({ connection: 'work' });
-    expect(serverTrigger()).toHaveTextContent('Choose a server');
-  });
-
-  it('keeps a server that the connection lacks, marked', () => {
-    renderMcpCall({ connection: 'work', server: 'sheets' });
-
-    expect(serverTrigger()).toHaveTextContent('sheetsUnknown server');
-  });
-
-  // An mcp connection calls its one MCP server, which takes no server.
-  it('leaves out the server of an mcp connection', () => {
-    renderMcpCall({ connection: 'tracker' });
-
-    expect(screen.queryByRole('button', { name: /^server/ })).toBeNull();
-    expect(screen.queryByText('server')).toBeNull();
-  });
-
-  it('shows a server that an mcp connection does not use, to clear it', () => {
-    const { onChange } = renderMcpCall({
-      connection: 'tracker',
-      server: 'gmail',
-    });
-
-    expect(serverTrigger()).toHaveTextContent(
-      'gmailNot used by this connection'
-    );
-    fireEvent.click(screen.getByRole('button', { name: 'Clear the server' }));
-    expect(onChange.mock.lastCall?.[0]).toEqual({ connection: 'tracker' });
-    expect(screen.queryByRole('button', { name: /^server/ })).toBeNull();
-  });
-
-  it('takes text without a list of tools', () => {
-    const { onChange } = renderMcpCall(
-      { connection: 'work', server: 'gmail' },
-      { connections: { state: 'unavailable' } }
-    );
-    const input = screen.getByRole('textbox', { name: 'server' });
-    fireEvent.change(input, { target: { value: '' } });
-
-    expect(onChange.mock.lastCall?.[0]).toEqual({ connection: 'work' });
-  });
-
-  // The fields follow the connection in the order they are chosen.
-  it('puts the server, the tool, and the arguments after the connection', () => {
-    renderMcpCall({ connection: 'work', arguments: '${params.args}' });
-
-    expect(fieldOrder()).toEqual([
-      'root_url',
-      'root_connection',
-      'root_server',
-      'root_tool',
-      'root_arguments',
-    ]);
   });
 });

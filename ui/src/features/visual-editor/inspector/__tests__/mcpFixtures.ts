@@ -1,6 +1,7 @@
 // Copyright (C) 2026 Yota Hamada
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+import { fireEvent, screen, within } from '@testing-library/react';
 import { vi } from 'vitest';
 import { ConnectionProviderName, ConnectionStatus } from '@/api/v1/schema';
 import type {
@@ -169,4 +170,26 @@ export function renderMcpCall(
     connections: options.connections ?? ready([tracker(), work(), github]),
     disabled: options.disabled,
   });
+}
+
+export const toolTrigger = () => screen.getByRole('button', { name: /^tool/ });
+export const serverTrigger = () =>
+  screen.getByRole('button', { name: /^server/ });
+
+/** Opens the tool list and returns it. */
+export function openTools() {
+  fireEvent.click(toolTrigger());
+  return screen.getByRole('listbox', { name: 'Tools' });
+}
+
+export function rowTexts(listbox: HTMLElement): string[] {
+  return within(listbox)
+    .getAllByRole('option')
+    .map((option) => option.textContent ?? '');
+}
+
+/** The connections of a ready list, to check what the fields ask of it. */
+export function readyOf(connections: EditorConnections) {
+  if (connections.state !== 'ready') throw new Error('not ready');
+  return connections;
 }

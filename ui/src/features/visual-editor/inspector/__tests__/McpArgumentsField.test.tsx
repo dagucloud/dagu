@@ -1,9 +1,16 @@
 // Copyright (C) 2026 Yota Hamada
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-import { fireEvent, screen, within } from '@testing-library/react';
+import { act, fireEvent, screen, within } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
-import { ready, renderMcpCall, tracker } from './mcpFixtures';
+import type { ConnectionTool } from '@/features/dags/components/dag-editor/connectionSchema';
+import {
+  createIssue,
+  openTools,
+  ready,
+  renderMcpCall,
+  tracker,
+} from './mcpFixtures';
 
 vi.mock('@/pages/connections/shared', async (importOriginal) => ({
   ...(await importOriginal<object>()),
@@ -18,6 +25,15 @@ const issue = (args?: unknown) => ({
 
 const lastArguments = (onChange: ReturnType<typeof vi.fn>) =>
   (onChange.mock.lastCall?.[0] as { arguments?: unknown }).arguments;
+
+/** A tracker whose one server lists tools. */
+const trackerWith = (...tools: ConnectionTool[]) =>
+  ready([tracker({ state: 'ready', servers: [{ server: '', tools }] })]);
+
+const pickTool = (name: string) =>
+  fireEvent.click(
+    within(openTools()).getByRole('option', { name: new RegExp(`^${name}`) })
+  );
 
 describe('McpArgumentsField', () => {
   it('takes each input of the tool in a field', () => {
@@ -70,11 +86,12 @@ describe('McpArgumentsField', () => {
     });
   });
 
-  // A reference resolves when the step runs, whatever the input's type.
+  // A reference resolves to text when the step runs, which the field says
+  // for an input of another type.
   it('takes a reference in a field of any type', () => {
     const { onChange } = renderMcpCall(issue());
     const estimate = screen.getByRole('spinbutton', { name: 'estimate' });
-    const group = estimate.parentElement!.parentElement!;
+    const group = estimate.parentElement!.parentElement!.parentElement!;
     fireEvent.click(within(group).getByRole('button', { name: 'Reference' }));
     fireEvent.change(within(group).getByRole('textbox'), {
       target: { value: '${steps.size.outputs.points}' },
@@ -83,6 +100,25 @@ describe('McpArgumentsField', () => {
     expect(lastArguments(onChange)).toEqual({
       estimate: '${steps.size.outputs.points}',
     });
+    expect(group).toHaveTextContent('A reference is sent as text.');
+  });
+
+  // A free-form input takes JSON of its type, not a string of it.
+  it('takes JSON in an input that has no fields', () => {
+    const { onChange } = renderMcpCall(issue());
+    const filter = screen.getByRole('textbox', { name: 'filter' });
+    const group = filter.parentElement!.parentElement!;
+    fireEvent.click(within(group).getByRole('button', { name: 'JSON' }));
+    const json = within(group).getByRole('textbox', { name: 'filter' });
+
+    fireEvent.change(json, { target: { value: '{"state": "open"' } });
+    expect(json).toHaveAttribute('aria-invalid', 'true');
+    expect(within(group).getByText('Not valid JSON')).toBeInTheDocument();
+    expect(onChange).not.toHaveBeenCalled();
+
+    fireEvent.change(json, { target: { value: '{"state": "open"}' } });
+    expect(lastArguments(onChange)).toEqual({ filter: { state: 'open' } });
+    expect(json).toHaveValue('{"state": "open"}');
   });
 
   it('takes the whole arguments as a reference', () => {
@@ -99,16 +135,99 @@ describe('McpArgumentsField', () => {
     expect(lastArguments(onChange)).toEqual({ title: 'Crash' });
   });
 
+  // The input schema takes other keys: they are edited in place.
   it('keeps the arguments that the tool does not list, to remove them', () => {
     const { onChange } = renderMcpCall(issue({ title: 'Crash', board: 7 }));
 
     expect(screen.getByText('Not in the inputs of create_issue')).toBeVisible();
-    expect(screen.getByText('board')).toBeInTheDocument();
-    expect(screen.getByText('7')).toBeInTheDocument();
+    expect(screen.getByRole('textbox', { name: 'board' })).toHaveValue('7');
 
     fireEvent.click(screen.getByRole('button', { name: 'Remove board' }));
     expect(lastArguments(onChange)).toEqual({ title: 'Crash' });
     expect(screen.queryByText('Not in the inputs of create_issue')).toBeNull();
+  });
+
+  it('adds an argument that the tool does not list', () => {
+    const { onChange } = renderMcpCall(issue());
+    fireEvent.click(screen.getByRole('button', { name: 'Add an argument' }));
+    const name = screen.getByRole('textbox', { name: 'Argument name' });
+    // An input of the tool has its own field.
+    fireEvent.change(name, { target: { value: 'title' } });
+    expect(screen.getByRole('button', { name: 'Add' })).toBeDisabled();
+
+    fireEvent.change(name, { target: { value: 'board' } });
+    fireEvent.keyDown(name, { key: 'Enter' });
+    const board = screen.getByRole('textbox', { name: 'board' });
+    expect(board).toHaveFocus();
+    fireEvent.change(board, { target: { value: 'core' } });
+    expect(lastArguments(onChange)).toEqual({ board: 'core' });
+  });
+
+  // additionalProperties: false allows no other key, which shows as it is.
+  it('adds no argument to an input that takes no other key', () => {
+    renderMcpCall(
+      { connection: 'tracker', tool: 'strict', arguments: { board: 7 } },
+      {
+        connections: trackerWith({
+          name: 'strict',
+          inputSchema: {
+            type: 'object',
+            properties: { title: { type: 'string' } },
+            additionalProperties: false,
+          },
+        }),
+      }
+    );
+
+    expect(screen.getByText('7')).toBeInTheDocument();
+    expect(screen.queryByRole('textbox', { name: 'board' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Remove board' })).toBeVisible();
+    expect(
+      screen.queryByRole('button', { name: 'Add an argument' })
+    ).toBeNull();
+  });
+
+  // The focus stays in the field when the entry under it goes.
+  it('moves the focus to the next argument after a removal', () => {
+    renderMcpCall(issue({ board: 7, lane: 2 }));
+    const board = screen.getByRole('button', { name: 'Remove board' });
+    act(() => board.focus());
+
+    fireEvent.click(board);
+    const lane = screen.getByRole('button', { name: 'Remove lane' });
+    expect(lane).toHaveFocus();
+
+    fireEvent.click(lane);
+    expect(screen.getByRole('group', { name: 'arguments' })).toContainElement(
+      document.activeElement as HTMLElement
+    );
+  });
+
+  // rjsf sets a value with lodash set, which refuses these keys.
+  it('leaves an input that the form cannot set to YAML', () => {
+    renderMcpCall(
+      { connection: 'tracker', tool: 'odd', arguments: { constructor: 'x' } },
+      {
+        connections: trackerWith({
+          name: 'odd',
+          inputSchema: {
+            type: 'object',
+            properties: {
+              constructor: { type: 'string' },
+              title: { type: 'string' },
+            },
+          },
+        }),
+      }
+    );
+
+    expect(screen.getByLabelText('title')).toBeInTheDocument();
+    expect(screen.queryByLabelText('constructor')).toBeNull();
+    expect(screen.getByText('"x"')).toBeInTheDocument();
+    expect(screen.getByText('Edit this field in YAML')).toBeInTheDocument();
+    expect(
+      screen.queryByRole('button', { name: 'Remove constructor' })
+    ).toBeNull();
   });
 
   // A tool change changes no argument: an input of the new tool shows its
@@ -134,19 +253,67 @@ describe('McpArgumentsField', () => {
     expect(screen.getByText('limit')).toBeInTheDocument();
   });
 
-  // A value of another shape than its input is shown as it is, never
-  // dropped: text stays editable, and anything else is edited in YAML.
-  it('shows a value that does not fit its input as it is', () => {
+  // A press on a button that then unmounts sends no blur: the next tool
+  // still shows its own inputs.
+  it('shows the inputs of the next tool after a focused control goes', () => {
+    renderMcpCall(issue({ title: 'Crash', board: 7 }));
+    const remove = screen.getByRole('button', { name: 'Remove board' });
+    act(() => remove.focus());
+    fireEvent.click(remove);
+
+    pickTool('list_issues');
+    expect(screen.getByRole('spinbutton', { name: 'limit' })).toBeVisible();
+    expect(screen.queryByRole('combobox', { name: 'priority' })).toBeNull();
+  });
+
+  // Tools that share an input of listed values: a value that the next tool
+  // does not list shows as it is.
+  it('shows a kept value that the next tool does not list', () => {
+    const format = (name: string, values: string[]): ConnectionTool => ({
+      name,
+      inputSchema: {
+        type: 'object',
+        properties: { format: { type: 'string', enum: values } },
+      },
+    });
     renderMcpCall(
+      {
+        connection: 'tracker',
+        tool: 'export',
+        arguments: { format: 'json' },
+      },
+      {
+        connections: trackerWith(
+          format('export', ['json', 'xml']),
+          format('render', ['text', 'html'])
+        ),
+      }
+    );
+    expect(screen.getByRole('combobox', { name: 'format' })).toHaveDisplayValue(
+      'json'
+    );
+
+    pickTool('render');
+    expect(screen.getByRole('textbox', { name: 'format' })).toHaveValue('json');
+  });
+
+  // A value of another shape than its input is shown as it is, never
+  // dropped: text stays editable as text, anything else as JSON.
+  it('shows a value that does not fit its input as it is', () => {
+    const { onChange } = renderMcpCall(
       issue({ labels: '${steps.tags.outputs.list}', owner: { id: 3 } })
     );
 
     expect(screen.getByRole('textbox', { name: 'labels' })).toHaveValue(
       '${steps.tags.outputs.list}'
     );
+    expect(screen.getAllByText('A reference is sent as text.')).toHaveLength(1);
     expect(screen.queryByLabelText('team')).toBeNull();
-    expect(screen.getByText(/"id": 3/)).toBeInTheDocument();
-    expect(screen.getByText('Edit this field in YAML')).toBeInTheDocument();
+    const owner = screen.getByRole('textbox', { name: 'owner' });
+    expect(owner).toHaveValue('{\n  "id": 3\n}');
+
+    fireEvent.change(owner, { target: { value: '{"id": 4}' } });
+    expect(lastArguments(onChange)).toMatchObject({ owner: { id: 4 } });
   });
 
   it('says that a tool without inputs lists none', () => {
@@ -185,13 +352,39 @@ describe('McpArgumentsField', () => {
       connections: ready([tracker({ state: 'loading' })]),
     });
     const input = screen.getByDisplayValue('Crash');
-    fireEvent.focus(input);
+    act(() => input.focus());
 
     view.setConnections(ready([tracker()]));
     expect(screen.getByDisplayValue('Crash')).toBe(input);
 
-    fireEvent.blur(input);
+    act(() => input.blur());
     expect(screen.getByLabelText(/^title/)).toHaveValue('Crash');
     expect(screen.getByRole('button', { name: 'Fields' })).toBeVisible();
+  });
+
+  // A listing read again, as after a reconnect, waits the same way.
+  it('keeps the inputs of a tool listed again while one has the focus', () => {
+    const view = renderMcpCall(issue({ title: 'Crash' }));
+    const title = screen.getByLabelText(/^title/);
+    act(() => title.focus());
+
+    // The server drops the estimate input.
+    const properties = Object.fromEntries(
+      Object.entries(
+        (createIssue.inputSchema as { properties: Record<string, unknown> })
+          .properties
+      ).filter(([key]) => key !== 'estimate')
+    );
+    view.setConnections(
+      trackerWith({
+        ...createIssue,
+        inputSchema: { type: 'object', properties },
+      })
+    );
+    expect(screen.getByLabelText(/^title/)).toBe(title);
+    expect(screen.getByRole('spinbutton', { name: 'estimate' })).toBeVisible();
+
+    act(() => title.blur());
+    expect(screen.queryByRole('spinbutton', { name: 'estimate' })).toBeNull();
   });
 });

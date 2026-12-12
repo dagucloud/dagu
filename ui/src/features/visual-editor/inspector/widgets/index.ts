@@ -9,10 +9,11 @@ import type {
 import { schemaFormWidgets } from '@/features/dags/components/dag-execution/schemaFormWidgets';
 import type { EditorConnections, ReferenceCandidate } from '../../contracts';
 import { ConnectionField } from './ConnectionField';
-import { JsonValueField } from './JsonValueField';
 import { KeyValueField } from './KeyValueWidget';
+import { JsonValueField } from './JsonValueField';
 import { McpArgumentsField } from './McpArgumentsField';
-import { McpServerField, McpToolField } from './McpToolFields';
+import { McpServerField } from './McpServerField';
+import { McpToolField } from './McpToolField';
 import { CollapsibleObjectFieldTemplate } from './ObjectTemplate';
 import {
   ReferenceTextareaWidget,
@@ -37,11 +38,6 @@ export interface InspectorFormContext {
   candidates: ReferenceCandidate[];
   /** The connections that the connection fields offer. */
   connections: EditorConnections;
-  /**
-   * The form's data, as the form shows it, from which a field reads the
-   * fields beside it, as the tool of an mcp.call reads its connection.
-   */
-  formData: unknown;
 }
 
 /** Widgets of the parameters form: the Dagu widgets with reference-aware text. */

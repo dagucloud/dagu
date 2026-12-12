@@ -5,7 +5,7 @@ import Form from '@rjsf/shadcn';
 import type { RJSFSchema, UiSchema } from '@rjsf/utils';
 import validator from '@rjsf/validator-ajv8';
 import { render } from '@testing-library/react';
-import { useState, type ReactNode } from 'react';
+import type { ReactNode } from 'react';
 import { MemoryRouter } from 'react-router-dom';
 import { vi } from 'vitest';
 import {
@@ -29,9 +29,8 @@ import {
 /**
  * Renders an rjsf form with the inspector widgets, fields and templates, in
  * a router for the links of the fields, and in project while one is given.
- * The form keeps its data and gives it to its fields in the form context,
- * as the parameters section does. `onChange` receives the form data of each
- * change; `setConnections` renders the form again with other connections.
+ * `onChange` receives the form data of each change; `setConnections`
+ * renders the form again with other connections.
  */
 export function renderInspectorForm(
   schema: JSONSchema,
@@ -68,39 +67,25 @@ export function renderInspectorForm(
       )}
     </MemoryRouter>
   );
-  const uiSchema = {
-    ...(options.uiSchema ?? buildUiSchema(schema)),
-    'ui:submitButtonOptions': { norender: true },
-  };
-  function InspectorForm({ connections }: { connections: EditorConnections }) {
-    const [data, setData] = useState(formData);
-    return (
-      <Form
-        tagName="div"
-        schema={schema as RJSFSchema}
-        formData={data}
-        validator={validator}
-        widgets={inspectorWidgets}
-        fields={inspectorFields}
-        templates={{ ...schemaFormTemplates, ...inspectorTemplates }}
-        uiSchema={uiSchema}
-        formContext={{
-          candidates: options.candidates ?? [],
-          connections,
-          formData: data,
-        }}
-        disabled={options.disabled}
-        noHtml5Validate
-        showErrorList={false}
-        onChange={(event) => {
-          setData(event.formData);
-          onChange(event.formData);
-        }}
-      />
-    );
-  }
   const form = (connections = options.connections ?? NO_CONNECTIONS) => (
-    <InspectorForm connections={connections} />
+    <Form
+      tagName="div"
+      schema={schema as RJSFSchema}
+      formData={formData}
+      validator={validator}
+      widgets={inspectorWidgets}
+      fields={inspectorFields}
+      templates={{ ...schemaFormTemplates, ...inspectorTemplates }}
+      uiSchema={{
+        ...(options.uiSchema ?? buildUiSchema(schema)),
+        'ui:submitButtonOptions': { norender: true },
+      }}
+      formContext={{ candidates: options.candidates ?? [], connections }}
+      disabled={options.disabled}
+      noHtml5Validate
+      showErrorList={false}
+      onChange={(event) => onChange(event.formData)}
+    />
   );
   const view = render(form(), { wrapper });
   return {

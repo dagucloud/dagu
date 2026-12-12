@@ -1,18 +1,25 @@
 // Copyright (C) 2026 Yota Hamada
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-import type { FieldPathList, UiSchema } from '@rjsf/utils';
+import type { FieldProps, UiSchema } from '@rjsf/utils';
+import { useEffect } from 'react';
 import { ConnectionProviderName } from '@/api/v1/schema';
 import {
   CONNECTION_PROPERTY,
   connectionFits,
-  type ConnectionTool,
+  resolveTool,
+  toolsInScope,
   type ConnectionToolServer,
   type EditorConnectionHint,
   type EditorConnections,
+  type ScopedTool,
 } from '@/features/dags/components/dag-editor/connectionSchema';
 import { contextConnections } from './ConnectionField';
-import { SHOWN_WHEN_OPTION, type ShownWhen } from './ObjectTemplate';
+import {
+  SHOWN_WHEN_OPTION,
+  useObjectData,
+  type ShownWhen,
+} from './ObjectTemplate';
 
 /** The fields of an mcp.call that its connection drives, in their order. */
 export const SERVER_PROPERTY = 'server';
@@ -23,20 +30,27 @@ const DRIVEN_PROPERTIES = [
   TOOL_PROPERTY,
   ARGUMENTS_PROPERTY,
 ] as const;
+const URL_PROPERTY = 'url';
 
 /**
  * What the tool listing of a call's connection gives its fields. `plain`
- * while the form has no list, the call names no connection, or the list
- * lacks the connection or it serves no mcp.call: the fields take text, as
- * without a list. `none` for a connection without MCP servers. `retry`
- * reads the list again, and the tools that failed to list.
+ * while the form has no list, the call names no connection or a `url`, or
+ * the list lacks the connection or it serves no mcp.call: the fields take
+ * text, as without a list. `none` for a connection without MCP servers.
+ * `retry` reads the list again, and the tools that failed to list;
+ * `retrying` holds while it runs.
  */
 export type McpCallTools =
   | { state: 'plain' }
   | { state: 'loading' }
   | { state: 'none' }
-  | { state: 'failed'; retry(): void }
-  | { state: 'ready'; servers: ConnectionToolServer[]; retry(): void };
+  | { state: 'failed'; retry(): void; retrying: boolean }
+  | {
+      state: 'ready';
+      servers: ConnectionToolServer[];
+      retry(): void;
+      retrying: boolean;
+    };
 
 /** An mcp.call as its fields read it: its values and its connection's tools. */
 export interface McpCall {
@@ -44,13 +58,9 @@ export interface McpCall {
   connection?: EditorConnectionHint;
   server: string;
   tool: string;
+  /** The endpoint that the call names in place of its connection's servers. */
+  url: string;
   tools: McpCallTools;
-}
-
-/** A listed tool and its server: empty for an mcp connection's one server. */
-export interface ListedTool {
-  server: string;
-  tool: ConnectionTool;
 }
 
 const PLAIN: McpCallTools = { state: 'plain' };
@@ -84,11 +94,16 @@ function toolsOf(
     case 'loading':
       return LOADING;
     case 'failed':
-      return { state: 'failed', retry };
+      return { state: 'failed', retry, retrying: Boolean(tools.retrying) };
     case 'ready':
       return tools.servers.length === 0
         ? NONE
-        : { state: 'ready', servers: tools.servers, retry };
+        : {
+            state: 'ready',
+            servers: tools.servers,
+            retry,
+            retrying: Boolean(tools.retrying),
+          };
   }
 }
 
@@ -102,6 +117,7 @@ export function mcpCallOf(
   const call = {
     server: nameOf(values[SERVER_PROPERTY]),
     tool: nameOf(values[TOOL_PROPERTY]),
+    url: nameOf(values[URL_PROPERTY]),
   };
   if (
     !name ||
@@ -120,23 +136,29 @@ export function mcpCallOf(
   return {
     ...call,
     connection,
-    tools: toolsOf(connection, connections.refresh),
+    // A call with a url calls that endpoint, which the list does not hold.
+    tools: call.url ? PLAIN : toolsOf(connection, connections.refresh),
   };
 }
 
 /**
- * The mcp.call of the field at path, from the form's data and connections
- * in formContext (`InspectorFormContext`).
+ * The mcp.call of an rjsf field of its config, from the data of the config
+ * and the connections of the form. A field that shows the call asks for
+ * the tools of its connection while they are unread.
  */
-export function mcpCallAt(formContext: unknown, path: FieldPathList): McpCall {
-  let data = (formContext as { formData?: unknown } | undefined)?.formData;
-  for (const key of path.slice(0, -1)) {
-    data =
-      isRecord(data) || Array.isArray(data)
-        ? (data as Record<string | number, unknown>)[key]
-        : undefined;
-  }
-  return mcpCallOf(data, contextConnections(formContext));
+export function useMcpCall(props: FieldProps): McpCall {
+  const connections = contextConnections(props.registry.formContext);
+  const call = mcpCallOf(useObjectData(), connections);
+  const unread =
+    connections.state === 'ready' && call.connection?.tools.state === 'unread'
+      ? call.connection.name
+      : '';
+  useEffect(() => {
+    if (unread && connections.state === 'ready') {
+      connections.readTools(unread);
+    }
+  }, [connections, unread]);
+  return call;
 }
 
 /**
@@ -151,6 +173,16 @@ export function takesNoServer(call: McpCall): boolean {
 }
 
 /**
+ * Whether the call must name a server: a connection with services calls
+ * the server of one, unless the call names a url.
+ */
+export function needsServer(call: McpCall): boolean {
+  return (
+    call.connection !== undefined && !takesNoServer(call) && call.url === ''
+  );
+}
+
+/**
  * Whether the server field shows: a call that takes no server shows it
  * only while it names one, so that it can be cleared.
  */
@@ -161,36 +193,28 @@ export function showsServer(call: McpCall): boolean {
 const serverShown: ShownWhen = (data, formContext) =>
   showsServer(mcpCallOf(data, contextConnections(formContext)));
 
+/** The listed tools that the call can name (`toolsInScope`). */
+export function callTools(call: McpCall): ScopedTool[] {
+  return call.tools.state === 'ready'
+    ? toolsInScope(call.tools.servers, call.server)
+    : [];
+}
+
+/** The listed tool that the call names (`resolveTool`). */
+export function namedTool(call: McpCall): ScopedTool | undefined {
+  return call.tools.state === 'ready' && call.tool
+    ? resolveTool(call.tools.servers, call.server, call.tool)
+    : undefined;
+}
+
 /**
- * The listed servers whose tools the call can name: the one that its server
- * names, an mcp connection's one server, or every server while the call
- * names none, since a tool's server comes with the tool.
+ * The servers in scope that list the call's tool. More than one leaves the
+ * tool unresolved until the call names its server.
  */
-export function serversInScope(
-  servers: ConnectionToolServer[],
-  server: string
-): ConnectionToolServer[] {
-  return servers.filter(
-    (listed) =>
-      listed.server === '' || server === '' || listed.server === server
-  );
-}
-
-/** The tools of servers, each with its server. */
-export function listedTools(servers: ConnectionToolServer[]): ListedTool[] {
-  return servers.flatMap((listed) =>
-    listed.tools.map((tool) => ({ server: listed.server, tool }))
-  );
-}
-
-/** The listed tool that the call names, if its servers list it. */
-export function namedTool(call: McpCall): ListedTool | undefined {
-  if (call.tools.state !== 'ready' || !call.tool) {
-    return undefined;
-  }
-  return listedTools(serversInScope(call.tools.servers, call.server)).find(
-    (listed) => listed.tool.name === call.tool
-  );
+export function toolServers(call: McpCall): string[] {
+  return callTools(call)
+    .filter((listed) => listed.tool.name === call.tool)
+    .map((listed) => listed.server);
 }
 
 /**

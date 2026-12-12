@@ -3,10 +3,26 @@
 
 import { Templates } from '@rjsf/shadcn';
 import { getUiOptions, type ObjectFieldTemplateProps } from '@rjsf/utils';
-import { useState, type ComponentType, type ReactElement } from 'react';
+import {
+  createContext,
+  useContext,
+  useState,
+  type ComponentType,
+  type ReactElement,
+} from 'react';
 
 const BaseObjectFieldTemplate =
   Templates.ObjectFieldTemplate as ComponentType<ObjectFieldTemplateProps>;
+
+const ObjectDataContext = createContext<unknown>(undefined);
+
+/**
+ * The data of the object whose template renders the calling field, as the
+ * form shows it, from which a field reads the fields beside it.
+ */
+export function useObjectData(): unknown {
+  return useContext(ObjectDataContext);
+}
 
 /**
  * The `ui:options` key of a field that shows only while its function, given
@@ -53,10 +69,15 @@ export function CollapsibleObjectFieldTemplate(
   props: ObjectFieldTemplateProps
 ): ReactElement {
   const shown = withShownFields(props);
-  if (props.fieldPathId.path.length === 0) {
-    return <BaseObjectFieldTemplate {...shown} />;
-  }
-  return <NestedObjectFieldTemplate {...shown} />;
+  return (
+    <ObjectDataContext.Provider value={props.formData}>
+      {props.fieldPathId.path.length === 0 ? (
+        <BaseObjectFieldTemplate {...shown} />
+      ) : (
+        <NestedObjectFieldTemplate {...shown} />
+      )}
+    </ObjectDataContext.Provider>
+  );
 }
 
 /**
@@ -67,7 +88,9 @@ export function PlainObjectFieldTemplate(
   props: ObjectFieldTemplateProps
 ): ReactElement {
   return (
-    <BaseObjectFieldTemplate {...props} title="" description={undefined} />
+    <ObjectDataContext.Provider value={props.formData}>
+      <BaseObjectFieldTemplate {...props} title="" description={undefined} />
+    </ObjectDataContext.Provider>
   );
 }
 
