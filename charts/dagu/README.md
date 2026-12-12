@@ -240,6 +240,12 @@ persistence:
 
 The chart sets `podSecurityContext.fsGroup: 1000` by default so `/data` remains writable after the image entrypoint switches to the default Dagu user. Match `fsGroup` to custom `PUID` or `PGID` values.
 
+### Projects
+
+The PVC holds the default project's DAG files in `/data/dags` and each other project's in `/data/dag-projects/<name>/`. After an upgrade from Dagu 2.x, a workspace's DAG files stay in `/data/dags` and run in place as its project's. Every project's runs, logs, and settings stay elsewhere under `/data`. Create a project in the UI or API. Back up the whole PVC. A backup that selects individual `/data` entries must include `dag-projects/`, `projects/`, `projects.json`, the list of projects, and `migration/`, the record of the upgrade from 2.x, too.
+
+`config.projectsDir` sets that directory, `paths.projects_dir`; keep it on the volume and apart from the directories that hold state, such as `/data/projects` and `/data/logs`. Charts before 2.1.0 do not set `paths.projects_dir`. Dagu 3.0 refuses to start with them, since the default, `/data/projects`, is where it keeps project state. `helm upgrade` to 2.1.0 or later sets it, `--reuse-values` included. The first start of Dagu 3.0 on a volume that Dagu 2.x used makes each workspace a project and moves state into the new layout; read the [upgrade guide](https://docs.dagu.sh/server-admin/upgrade-to-v3) before you upgrade from Dagu 2.x. In both modes, scale the Dagu pods that use the volume to zero and back up the PVC before `helm upgrade`, as the guide shows; in distributed mode, a rolling update would otherwise start Dagu 3.0 while 2.x pods still serve.
+
 ### Service Account
 
 The chart creates a release-scoped Kubernetes ServiceAccount and assigns it to every Dagu pod. Add provider-specific annotations when Dagu should use a workload identity:
@@ -562,14 +568,14 @@ auth:
       groupsClaim: groups
       groupMappings:
         dagu-org-admins: admin
-      workspaceMappings:
+      projectMappings:
         payments-team:
-          - workspace: payments
+          - project: payments
             role: developer
         sre-team:
-          - workspace: infra
+          - project: infra
             role: operator
-      defaultWorkspaceAccess: none
+      defaultProjectAccess: none
       roleAttributePath: ""
       roleAttributeStrict: false
       skipOrgRoleSync: false
@@ -577,7 +583,7 @@ auth:
 
 The chart renders the provider settings, access filters, and complete role mapping into `dagu.yaml` in the ConfigMap. Only the client secret stays in a Kubernetes Secret and is exposed to the server container as `DAGU_AUTH_OIDC_CLIENT_SECRET`.
 
-Global `groupMappings` take precedence over `workspaceMappings`. Workspace roles may be `manager`, `developer`, `operator`, or `viewer`; `admin` is available only for global mappings. Set `defaultWorkspaceAccess` to `none` to deny unmatched users access to named workspaces, or `all` to apply `defaultRole` across all workspaces. The chart retains Dagu's runtime-compatible `all` default, which gives every unmatched validated OIDC user viewer access to all named workspaces; set it explicitly to `none` when workspaces must be isolated by default.
+`groupMappings` give a server-wide role, which applies in every project. `projectMappings` give a role in a named project: `manager`, `developer`, `operator`, or `viewer`; `admin` is not a project role. In each project a user gets the higher of the two. `defaultProjectAccess` sets what a user that no group matches gets: `all` gives `defaultRole` server-wide, and `none` gives no role. It is required with `projectMappings`; left empty without them, Dagu applies `all`. Dagu before 3.0 reads only `workspaceMappings` and `defaultWorkspaceAccess`. Those values still render: Dagu 3.0 reads them as the project keys until 3.1 and warns at startup with how to convert them. Set `projectMappings` or `workspaceMappings`, not both; `defaultProjectAccess` wins over `defaultWorkspaceAccess`.
 
 #### Proxy
 
@@ -586,10 +592,12 @@ authenticating reverse proxy is the only network path to the UI. It requires
 builtin authentication, `auth.proxy.enabled: true`, and one UI replica. See
 [`PROXY_AUTH.md`](./PROXY_AUTH.md) for the trust contract,
 oauth2-proxy and ingress-nginx configuration, NetworkPolicy example, validation,
-and recovery guidance. By default, unmatched proxy users may log in and receive
-no named-workspace grants, while retaining the global viewer permission for
-unlabelled DAGs and their logs. Set `auth.proxy.roleMapping.requireMapping: true`
-to require a matching global or workspace mapping. Access is recalculated on
+and recovery guidance. By default, unmatched proxy users may log in with no
+role in any project; on an install upgraded from Dagu 2.x that sets no
+`projectMappings` or `defaultProjectAccess`, and leaves `defaultWorkspaceAccess`
+empty or `none`, they keep `viewer` in the default project, as on 2.x. Set
+`auth.proxy.roleMapping.requireMapping: true` to require a matching group or
+project mapping. Access is recalculated on
 every login for existing proxy users unless
 `auth.proxy.roleMapping.skipOrgRoleSync` is enabled.
 

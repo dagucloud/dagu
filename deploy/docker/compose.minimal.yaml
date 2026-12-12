@@ -28,6 +28,7 @@ services:
       - DAGU_DEBUG=true # More verbose logs during dev
       # Paths
       - DAGU_DAGS_DIR=/var/lib/dagu/dags
+      - DAGU_PROJECTS_DIR=/var/lib/dagu/projects
       # Builtin authentication (RBAC) - CHANGE TOKEN_SECRET IN PRODUCTION
       - DAGU_AUTH_MODE=builtin
       # Token secret: auto-generated if not set (persisted to {dataDir}/auth/token_secret)
@@ -41,10 +42,12 @@ services:
       # - PUID=1000 # optional. default is 1000
       # - PGID=1000 # optional. default is 1000
 
-    # Dev-friendly mounts (persistent data + writable DAGs)
+    # Dev-friendly mounts (persistent data + writable DAGs). ./dags holds the
+    # default project's DAGs and ./projects every other project's.
     volumes:
       - dagu-data:/var/lib/dagu
       - ./dags:/var/lib/dagu/dags
+      - ./projects:/var/lib/dagu/projects
       # For Docker in Docker (DinD) support, mount the host Docker socket:
       - /var/run/docker.sock:/var/run/docker.sock
 

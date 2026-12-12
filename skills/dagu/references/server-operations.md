@@ -31,6 +31,7 @@ Setting `DAGU_HOME` or `DAGU_DAGS_DIR` only points a local CLI at the server's f
 - **Credential:** check by name only, never print the value. MCP and REST take `Authorization: Bearer <key>`, or a username and password when the server uses `auth.mode: basic`. API keys can be limited to surfaces, so a REST-only key can be rejected by MCP.
 - **Reachability:** MCP `initialize` then `tools/list`; REST `GET /api/v1/health` (no auth) and `GET /api/v1/dags`. Close any MCP session you open with `DELETE` and the session id.
 - **Remote context:** `dagu context list`. Creating one changes CLI state, so ask first. Use `dagu context add <name> --server <url>/api/v1` and let the CLI prompt for the key instead of passing it in argv. The prompt needs an interactive terminal; without one the command fails with `--api-key is required`, so ask the user to run it.
+- **Project:** a server holds one or more projects, each with its own DAGs, runs, and settings. REST paths that address DAGs, runs, queues, secrets, profiles, notification routes, incident policies, base config, wiki pages, git sync, or connections, and MCP targets that address DAGs, runs, wiki pages, or connections, take `project`, a name matched without regard to case; without it they address the default project, except that DAG and Wiki search (REST `/search/dags` and `/search/wiki`, MCP `dag_search` and `wiki_search`) then cover every project the caller can see; DAG search with `library=true` searches the library in the default project, and Wiki search takes no `library`. `GET /api/v1/projects` lists the projects the caller can see, with the caller's role in each. A project the caller cannot see answers `404`, as a missing one does, and a `404` for a DAG the project lacks, other than a library DAG, names the projects the caller can see that have a DAG of that name, so retry with that `project`. MCP DAG and run URIs outside the default project carry `?project=<name>`. A CLI remote context has no `--project` and addresses the default project.
 - **Write permission:** a successful read does not prove writes are allowed, and `dagu_change` with `mode=preview` never writes. Write permission is known only when an apply succeeds; report an authorization error as is.
 - **No credential found:** follow the fallback in detection step 4. Never search files or shell history for keys.
 
@@ -38,6 +39,7 @@ Setting `DAGU_HOME` or `DAGU_DAGS_DIR` only points a local CLI at the server's f
 
 | Operation | MCP | REST | CLI remote context |
 |---|---|---|---|
+| List projects | not supported; `dag_search` without `project` covers every visible project | `GET /projects` | not supported (`dagu project list` is local-only) |
 | List or read DAGs | `dagu_read` (`dags`, `dag_spec`) | `GET /dags`, `GET /dags/{fileName}/spec` | not supported (`dagu ls` is local-only) |
 | Validate a spec | `dagu_change` `mode=preview` | `POST /dags/validate` | not supported (`dagu validate` is local-only) |
 | Create or update a DAG | `dagu_change` `upsert_dag`: preview, then apply | `POST /dags`, `PUT /dags/{fileName}/spec` | no |

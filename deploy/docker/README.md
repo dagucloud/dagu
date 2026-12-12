@@ -13,6 +13,7 @@ Run examples from the repository root:
 ```bash
 docker build -f Dockerfile.dev -t dagu:dev .
 docker build -f Dockerfile.alpine -t dagu:alpine .
+mkdir -p deploy/docker/dags deploy/docker/projects
 docker compose -f deploy/docker/compose.minimal.yaml up -d
 ```
 
@@ -20,7 +21,7 @@ The standard Ubuntu image includes CA certificates and common runtime utilities 
 
 Only the development image includes Chromium for browser steps, on amd64 and arm64; the arm/v7 development image has no browser. Chromium keeps its sandbox, which Docker's default seccomp profile blocks. Run `docker compose up -d` in `deploy/docker/browser/`: the Compose file applies `seccomp-chromium.json` and a 1 GB `/dev/shm`. The image also carries the profile at `/usr/share/dagu/seccomp-chromium.json`, for use with `docker run --security-opt seccomp=...`. The profile applies to every process in the container, not only Chromium: it lets DAG steps call `clone`, `setns`, and `unshare` without argument filters, so use it only when you trust the DAG steps in that container. Do not add `apparmor=unconfined`: on hosts that restrict unprivileged user namespaces, such as Ubuntu 24.04, it stops the sandbox from starting. Where the sandbox cannot start, `DAGU_BROWSER_SANDBOX=false` turns it off; use that only for trusted sites.
 
-The Compose stacks mount `deploy/docker/dags/` read-write on server-side Dagu services so Dagu can seed first-run examples and save DAG edits. Add `:ro` to that mount only when using immutable DAG sources.
+The minimal and production Compose stacks mount `deploy/docker/dags/` and `deploy/docker/projects/` read-write on server-side Dagu services so Dagu can seed first-run examples, save DAG edits, and create projects. `dags/` holds the default project's DAG files, and `projects/` holds one directory of DAG files for each other project. Create both directories before the first start; Docker creates a missing one owned by root. The minimal stack runs as root; for the production stack, make them owned by the container's `PUID`. Add `:ro` to a mount only when using immutable DAG sources.
 
 The production worker intentionally has no `dagu-data` or DAG-directory mount. It receives DAG definitions, runtime profiles, and Dagu-managed secrets from the coordinator, then returns status, logs, artifacts, and persistent-state operations over gRPC. Its TLS credential mount is not Dagu storage. Add only other mounts, credentials, and network access required by the workflow or direct secret providers.
 
