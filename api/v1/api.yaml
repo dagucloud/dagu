@@ -58,7 +58,7 @@ tags:
   - name: "remote-nodes"
     description: "Remote node management operations (admin only)"
   - name: "secrets"
-    description: "Workspace secret registry operations"
+    description: "Secret registry operations of a project"
   - name: "connections"
     description: "OAuth apps and connections: accounts that steps use by name"
   - name: "profiles"
@@ -1995,7 +1995,7 @@ paths:
   /dags/{fileName}/missed-slots/dismissal:
     post:
       summary: "Dismiss the slots a DAG missed"
-      description: "Hides the DAG's missed slots from every user until a period that ends after the dismissal adds missed slots. A user who may suspend the DAG may dismiss them: the server allows running DAGs, and the user has an operator role or above in the DAG's workspace."
+      description: "Hides the DAG's missed slots from every user until a period that ends after the dismissal adds missed slots. A user who may suspend the DAG may dismiss them: the server allows running DAGs, and the user has an operator role or above in the DAG's project."
       operationId: "dismissDAGMissedSlots"
       tags:
         - "backfills"
@@ -3481,7 +3481,7 @@ paths:
                 draftOf:
                   type: string
                   minLength: 1
-                  description: "File name of the DAG that the spec is an unsaved edit of, such as the web UI sends for a run from the editor. When profile is omitted, the run takes that DAG's default profile. The caller needs write permission for the workspace of that DAG; a DAG that does not exist returns 404."
+                  description: "File name of the DAG that the spec is an unsaved edit of, such as the web UI sends for a run from the editor. When profile is omitted, the run takes that DAG's default profile. The caller needs write permission in the project of that DAG; a DAG that does not exist returns 404."
                 workerSelector:
                   allOf:
                     - $ref: "#/components/schemas/WorkerSelectorOverride"
@@ -7414,7 +7414,7 @@ paths:
   /notification-settings:
     get:
       summary: "Get notification settings"
-      description: "Returns workspace-level notification settings such as email delivery transport. Developer, manager, or admin only."
+      description: "Returns the server-wide notification settings, such as email delivery transport. Developer, manager, or admin only."
       operationId: "getNotificationSettings"
       tags:
         - "notifications"
@@ -7423,7 +7423,7 @@ paths:
         - $ref: "#/components/parameters/ProjectSelector"
       responses:
         "200":
-          description: "Workspace notification settings"
+          description: "Server-wide notification settings"
           content:
             application/json:
               schema:
@@ -7438,7 +7438,7 @@ paths:
     put:
       summary: "Update notification settings"
       description: |
-        Updates workspace-level notification settings. SMTP passwords are accepted
+        Updates the server-wide notification settings. SMTP passwords are accepted
         in the request but are never returned. Omit password on updates to preserve
         the existing password, or set clearPassword to remove it. A new host or
         port drops the stored password unless the same request sets it again.
@@ -7456,7 +7456,7 @@ paths:
               $ref: "#/components/schemas/NotificationWorkspaceSettingsInput"
       responses:
         "200":
-          description: "Workspace notification settings updated"
+          description: "Server-wide notification settings updated"
           content:
             application/json:
               schema:
@@ -14937,7 +14937,7 @@ paths:
   /connection-templates:
     get:
       summary: "List starter DAGs"
-      description: "Lists the starter DAGs, which work with a connection of any provider, each naming the given connection. The DAGs carry no workspace label. A connection name that breaks the name rule is refused with 400. Needs a signed-in user."
+      description: "Lists the starter DAGs, which work with a connection of any provider, each naming the given connection. A connection name that breaks the name rule is refused with 400. Needs a signed-in user."
       operationId: "listConnectionTemplates"
       tags:
         - "connections"
@@ -18096,13 +18096,13 @@ components:
 
     NotificationEmailTarget:
       type: object
-      description: "Email notification target. SMTP transport is configured in workspace notification settings."
+      description: "Email notification target. SMTP transport is configured in the server-wide notification settings."
       required:
         - to
       properties:
         from:
           type: string
-          description: "Sender address. Defaults to the workspace SMTP sender."
+          description: "Sender address. Defaults to the sender of the SMTP settings."
         to:
           type: array
           items:
@@ -18190,7 +18190,7 @@ components:
 
     NotificationSMTPSettingsInput:
       type: object
-      description: "Workspace SMTP transport input for notification email delivery. Values are encrypted at rest where applicable."
+      description: "SMTP transport input for notification email delivery. Values are encrypted at rest where applicable."
       properties:
         host:
           type: string
@@ -18220,7 +18220,7 @@ components:
 
     NotificationSMTPSettings:
       type: object
-      description: "Public workspace SMTP transport settings. The SMTP password is never returned."
+      description: "Public SMTP transport settings. The SMTP password is never returned."
       required:
         - passwordConfigured
       properties:
@@ -18247,7 +18247,7 @@ components:
 
     NotificationWorkspaceSettingsInput:
       type: object
-      description: "Workspace-level notification settings input"
+      description: "Server-wide notification settings input"
       properties:
         smtp:
           nullable: true
@@ -18256,7 +18256,7 @@ components:
 
     NotificationWorkspaceSettings:
       type: object
-      description: "Workspace-level notification settings"
+      description: "Server-wide notification settings"
       properties:
         smtp:
           $ref: "#/components/schemas/NotificationSMTPSettings"
@@ -18268,7 +18268,7 @@ components:
           format: date-time
         updatedBy:
           type: string
-          description: "User ID that last updated the workspace notification settings"
+          description: "User ID that last updated the notification settings"
 
     NotificationRouteInput:
       type: object

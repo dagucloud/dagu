@@ -610,7 +610,7 @@ export interface paths {
         put?: never;
         /**
          * Dismiss the slots a DAG missed
-         * @description Hides the DAG's missed slots from every user until a period that ends after the dismissal adds missed slots. A user who may suspend the DAG may dismiss them: the server allows running DAGs, and the user has an operator role or above in the DAG's workspace.
+         * @description Hides the DAG's missed slots from every user until a period that ends after the dismissal adds missed slots. A user who may suspend the DAG may dismiss them: the server allows running DAGs, and the user has an operator role or above in the DAG's project.
          */
         post: operations["dismissDAGMissedSlots"];
         delete?: never;
@@ -2854,12 +2854,12 @@ export interface paths {
         };
         /**
          * Get notification settings
-         * @description Returns workspace-level notification settings such as email delivery transport. Developer, manager, or admin only.
+         * @description Returns the server-wide notification settings, such as email delivery transport. Developer, manager, or admin only.
          */
         get: operations["getNotificationSettings"];
         /**
          * Update notification settings
-         * @description Updates workspace-level notification settings. SMTP passwords are accepted
+         * @description Updates the server-wide notification settings. SMTP passwords are accepted
          *     in the request but are never returned. Omit password on updates to preserve
          *     the existing password, or set clearPassword to remove it. A new host or
          *     port drops the stored password unless the same request sets it again.
@@ -5441,7 +5441,7 @@ export interface paths {
         };
         /**
          * List starter DAGs
-         * @description Lists the starter DAGs, which work with a connection of any provider, each naming the given connection. The DAGs carry no workspace label. A connection name that breaks the name rule is refused with 400. Needs a signed-in user.
+         * @description Lists the starter DAGs, which work with a connection of any provider, each naming the given connection. A connection name that breaks the name rule is refused with 400. Needs a signed-in user.
          */
         get: operations["listConnectionTemplates"];
         put?: never;
@@ -6849,9 +6849,9 @@ export interface components {
          * @enum {string}
          */
         NotificationRouteEventType: NotificationRouteEventType;
-        /** @description Email notification target. SMTP transport is configured in workspace notification settings. */
+        /** @description Email notification target. SMTP transport is configured in the server-wide notification settings. */
         NotificationEmailTarget: {
-            /** @description Sender address. Defaults to the workspace SMTP sender. */
+            /** @description Sender address. Defaults to the sender of the SMTP settings. */
             from?: string;
             /** @description Primary recipients */
             to: string[];
@@ -6896,7 +6896,7 @@ export interface components {
             refreshTokenConfigured: boolean;
             serviceAccountJsonConfigured: boolean;
         };
-        /** @description Workspace SMTP transport input for notification email delivery. Values are encrypted at rest where applicable. */
+        /** @description SMTP transport input for notification email delivery. Values are encrypted at rest where applicable. */
         NotificationSMTPSettingsInput: {
             /** @description SMTP server host */
             host?: string;
@@ -6914,7 +6914,7 @@ export interface components {
             /** @description Default sender address for notification email channels */
             from?: string;
         };
-        /** @description Public workspace SMTP transport settings. The SMTP password is never returned. */
+        /** @description Public SMTP transport settings. The SMTP password is never returned. */
         NotificationSMTPSettings: {
             /** @description SMTP server host */
             host?: string;
@@ -6930,18 +6930,18 @@ export interface components {
             /** @description Whether an SMTP password is configured */
             passwordConfigured: boolean;
         };
-        /** @description Workspace-level notification settings input */
+        /** @description Server-wide notification settings input */
         NotificationWorkspaceSettingsInput: {
             smtp?: components["schemas"]["NotificationSMTPSettingsInput"] | null;
         };
-        /** @description Workspace-level notification settings */
+        /** @description Server-wide notification settings */
         NotificationWorkspaceSettings: {
             smtp?: components["schemas"]["NotificationSMTPSettings"];
             /** Format: date-time */
             createdAt?: string;
             /** Format: date-time */
             updatedAt?: string;
-            /** @description User ID that last updated the workspace notification settings */
+            /** @description User ID that last updated the notification settings */
             updatedBy?: string;
         };
         /** @description Route from notification events to a notification channel */
@@ -15981,7 +15981,7 @@ export interface operations {
                     name?: string;
                     /** @description Runtime profile to apply to this DAG-run. Set to an empty string to run without a profile. When omitted, the run takes the default profile of the DAG file that draftOf names, as a start of that file would, and runs without a profile when draftOf is omitted. */
                     profile?: components["schemas"]["RuntimeProfileOverride"];
-                    /** @description File name of the DAG that the spec is an unsaved edit of, such as the web UI sends for a run from the editor. When profile is omitted, the run takes that DAG's default profile. The caller needs write permission for the workspace of that DAG; a DAG that does not exist returns 404. */
+                    /** @description File name of the DAG that the spec is an unsaved edit of, such as the web UI sends for a run from the editor. When profile is omitted, the run takes that DAG's default profile. The caller needs write permission in the project of that DAG; a DAG that does not exist returns 404. */
                     draftOf?: string;
                     workerSelector?: components["schemas"]["WorkerSelectorOverride"];
                     targetNodes?: components["schemas"]["TargetNodes"];
@@ -20868,7 +20868,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Workspace notification settings */
+            /** @description Server-wide notification settings */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -20904,7 +20904,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Workspace notification settings updated */
+            /** @description Server-wide notification settings updated */
             200: {
                 headers: {
                     [name: string]: unknown;
