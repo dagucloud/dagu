@@ -856,7 +856,8 @@ func startServeTestServer(t *testing.T, cfg *config.Config, configure func(*Serv
 }
 
 // projectSetup places cfg's state in a test directory and returns the setup
-// of a server with cfg and stores, given the project registry and the
+// of a server with cfg and stores, given the project registry, with the
+// default project registered as the first start registers it, and the
 // project stores that NewServer requires.
 func projectSetup(t *testing.T, ctx context.Context, cfg *config.Config, stores Stores) ServerConfig {
 	t.Helper()
@@ -870,7 +871,10 @@ func projectSetup(t *testing.T, ctx context.Context, cfg *config.Config, stores 
 	}
 	defaults, err := open(ctx, project.Project{Name: project.DefaultName})
 	require.NoError(t, err)
-	stores.Projects = projectregistry.New(cfg.Paths.DataDir)
+	registry := projectregistry.New(cfg.Paths.DataDir)
+	_, err = registry.EnsureDefault(ctx)
+	require.NoError(t, err)
+	stores.Projects = registry
 	return ServerConfig{
 		Context:       ctx,
 		Config:        cfg,
