@@ -145,14 +145,16 @@ func TestCheckSandboxRefuses(t *testing.T) {
 	require.ErrorContains(t, err, reason.Error())
 }
 
-// testWorkDir makes a work directory of the mode 0755 below the system temp
-// folder, which any user can pass, with a repository: repo/.git/hooks,
-// repo/.git/config and repo/src/main.txt.
+// testWorkDir makes a work directory of the mode 0755 in a private folder of
+// the mode 0700 below the system temp folder, as a worker makes them, with a
+// repository: repo/.git/hooks, repo/.git/config and repo/src/main.txt.
 func testWorkDir(t *testing.T) string {
 	t.Helper()
-	dir, err := os.MkdirTemp("", "dagu-untrusted-test-")
+	private, err := os.MkdirTemp("", "dagu-untrusted-test-")
 	require.NoError(t, err)
-	t.Cleanup(func() { _ = os.RemoveAll(dir); _ = os.Remove(dir + handoffSuffix) })
+	t.Cleanup(func() { _ = os.RemoveAll(private) })
+	dir := filepath.Join(private, "work")
+	require.NoError(t, os.Mkdir(dir, 0o755))
 	require.NoError(t, os.Chmod(dir, 0o755))
 	require.NoError(t, os.MkdirAll(filepath.Join(dir, "repo", ".git", "hooks"), 0o755))
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "repo", ".git", "config"), []byte("[core]\n"), 0o644))
@@ -179,6 +181,7 @@ func testRequest(t *testing.T, workDir, workingDir string) Request {
 		StepName:    "verify",
 		Config:      config.SandboxConfig{Mode: config.SandboxModeUser, UID: testUID},
 		WorkDir:     workDir,
+		PrivateDir:  filepath.Dir(workDir),
 		WorkingDir:  workingDir,
 		OutputLimit: 1 << 20,
 		Log:         &bytes.Buffer{},
@@ -449,10 +452,10 @@ func TestIsolatedStepPlace(t *testing.T) {
 	assert.NoDirExists(t, filepath.Join(outside, "x"))
 }
 
-// runFolders makes root/dag/run as Dagu makes the work directory of a run
-// below paths.dag_run_work_dir (root), in a new folder with the mode 0755: each
-// folder from root down has the mode 0750, which the restricted user cannot
-// pass.
+// runFolders makes root/dag/tree/run as Dagu makes the work directory of a
+// run below paths.dag_run_work_dir (root), in a new folder with the mode 0755:
+// each folder from root down has the mode 0750, which the restricted user
+// cannot pass. tree is the private folder of the run.
 func runFolders(t *testing.T) (root, dag, run string) {
 	t.Helper()
 	base, err := os.MkdirTemp("", "dagu-untrusted-pass-")
@@ -461,13 +464,13 @@ func runFolders(t *testing.T) (root, dag, run string) {
 	require.NoError(t, os.Chmod(base, 0o755))
 	root = filepath.Join(base, "root")
 	dag = filepath.Join(root, "dag")
-	run = filepath.Join(dag, "run")
+	tree := filepath.Join(dag, "tree")
+	run = filepath.Join(tree, "run")
 	require.NoError(t, os.MkdirAll(run, 0o750))
 	// The umask must not decide the modes.
-	for _, dir := range []string{root, dag, run} {
+	for _, dir := range []string{root, dag, tree, run} {
 		require.NoError(t, os.Chmod(dir, 0o750))
 	}
-	t.Cleanup(func() { _ = os.Remove(run + handoffSuffix) })
 	return root, dag, run
 }
 
@@ -620,6 +623,106 @@ func TestIsolatedStepRefusesOtherFolders(t *testing.T) {
 			assert.Contains(t, err.Error(), fmt.Sprintf("the folder %s has the mode %04o: the restricted user cannot pass it", blocked, tc.mode))
 			assert.Equal(t, tc.mode, permOf(t, blocked))
 			assertRunFolders(t, fs.FileMode(0o750), unix.ENODATA, dag)
+		})
+	}
+}
+
+// enterAs reports whether the user uid with the only group gid can enter
+// the folder dir.
+func enterAs(dir string, uid, gid uint32) error {
+	probe := exec.Command("/bin/sh", "-c", `cd "$1"`, "sh", dir)
+	probe.SysProcAttr = &syscall.SysProcAttr{Credential: &syscall.Credential{Uid: uid, Gid: gid}}
+	return probe.Run()
+}
+
+// Spec 103, "Isolation", rule 3: during the step, only the restricted user
+// passes the private folder of the run and the folder of the step, although
+// the work directory has the mode 1777. After End, the private folder has the
+// group of the worker and the mode 0700.
+func TestIsolatedStepPrivateFolder(t *testing.T) {
+	requireIsolation(t)
+	ctx := context.Background()
+	workDir := testWorkDir(t)
+	private := filepath.Dir(workDir)
+	step, err := beginStep(t, ctx, testRequest(t, workDir, workDir))
+	require.NoError(t, err)
+
+	assert.Equal(t, fs.FileMode(0o710), permOf(t, private))
+	for _, dir := range []string{workDir, filepath.Dir(step.Home())} {
+		require.NoError(t, enterAs(dir, testUID, testGID), "the restricted user cannot pass to %s", dir)
+		assert.Error(t, enterAs(dir, testUID+1, testGID+1), "another user passed to %s", dir)
+	}
+
+	require.NoError(t, step.End(ctx))
+	info, err := os.Lstat(private)
+	require.NoError(t, err)
+	assert.Equal(t, fs.FileMode(0o700), info.Mode().Perm())
+	uid, gid := ownerOf(info)
+	assert.Equal(t, []int{os.Geteuid(), os.Getegid()}, []int{uid, gid})
+}
+
+// A worker extracts the workspace of a bundled run into a private folder of
+// the mode 0700 in the system temp folder, outside paths.dag_run_work_dir. The
+// restricted user reaches the workspace through it.
+func TestIsolatedStepBundledWorkspace(t *testing.T) {
+	requireIsolation(t)
+	ctx := context.Background()
+	private, err := os.MkdirTemp("", "dagu_etl_run-1-")
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = os.RemoveAll(private) })
+	workDir := filepath.Join(private, "workspace")
+	require.NoError(t, os.Mkdir(workDir, 0o750))
+	req := testRequest(t, workDir, workDir)
+	req.ManagedRoot = t.TempDir()
+
+	step, err := beginStep(t, ctx, req)
+	require.NoError(t, err)
+	assert.Equal(t, "reached\n", runAs(t, WithStep(ctx, step), workDir, `touch file && echo reached`))
+	require.NoError(t, step.End(ctx))
+}
+
+// A work directory that is not directly in the private folder of the run
+// fails the step before Dagu marks or changes anything.
+func TestIsolatedStepNeedsAPrivateFolder(t *testing.T) {
+	requireIsolation(t)
+	workDir := testWorkDir(t)
+	for name, private := range map[string]string{
+		"none":    "",
+		"other":   t.TempDir(),
+		"too far": filepath.Dir(filepath.Dir(workDir)),
+	} {
+		req := testRequest(t, workDir, workDir)
+		req.PrivateDir = private
+		_, err := beginStep(t, context.Background(), req)
+		assert.EqualError(t, err, fmt.Sprintf(`untrusted step "verify": the work directory %s is not in a private folder of the run`, workDir), name)
+		assert.NoFileExists(t, workDir+handoffSuffix, name)
+		assert.Equal(t, fs.FileMode(0o700), permOf(t, filepath.Dir(workDir)), name)
+	}
+}
+
+// A private folder of another owner, or with an ACL, could let another user
+// pass it: it fails the step and keeps its mode.
+func TestIsolatedStepRefusesAPrivateFolder(t *testing.T) {
+	requireIsolation(t)
+	for name, tc := range map[string]struct {
+		change func(t *testing.T, dir string)
+		want   string
+	}{
+		"of another user": {want: "does not belong to the user of the worker", change: func(t *testing.T, dir string) {
+			require.NoError(t, os.Chown(dir, testUID+1, testGID+1))
+		}},
+		"with a default ACL": {want: "has an ACL", change: func(t *testing.T, dir string) {
+			setACL(t, dir, aclNames[1], [3]uint32{0x01, 7, ^uint32(0)}, [3]uint32{0x04, 0, ^uint32(0)}, [3]uint32{0x20, 0, ^uint32(0)})
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			workDir := testWorkDir(t)
+			private := filepath.Dir(workDir)
+			tc.change(t, private)
+			_, err := beginStep(t, context.Background(), testRequest(t, workDir, workDir))
+			require.ErrorContains(t, err, tc.want)
+			assert.Equal(t, fs.FileMode(0o700), permOf(t, private))
+			assert.NoFileExists(t, workDir+handoffSuffix)
 		})
 	}
 }

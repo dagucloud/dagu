@@ -681,10 +681,10 @@ func (iso *isolation) checkGitRemoved() error {
 }
 
 // restoreModes gives each folder whose mode or ACL the isolation changed its
-// mode back and removes the ACL, through the descriptor that the isolation
-// kept.
+// mode back and removes the ACL, and takes back the access to the private
+// folder of the run, through the descriptors that the isolation kept.
 func (iso *isolation) restoreModes() error {
-	return errors.Join(iso.restoreDirModes(iso.protected), iso.restorePassDirs())
+	return errors.Join(iso.restoreDirModes(iso.protected), iso.restorePassDirs(), iso.closeRunFolder())
 }
 
 // restoreDirModes gives each folder of dirs its mode back and forgets it.

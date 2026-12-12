@@ -18,10 +18,12 @@ import (
 
 // setupScript creates a temporary executable script file containing the provided script.
 func setupScript(workDir, script, command string, shell []string) (string, error) {
-	return setupScriptForExecution(workDir, script, command, shell, false)
+	return setupScriptForExecution("", workDir, script, command, shell, false)
 }
 
-func setupScriptForExecution(workDir, script, command string, shell []string, userSpecifiedShell bool) (string, error) {
+// setupScriptForExecution writes the script to a new file in tempDir, or in
+// the system temp folder when tempDir is empty.
+func setupScriptForExecution(tempDir, workDir, script, command string, shell []string, userSpecifiedShell bool) (string, error) {
 	// Determine file extension based on the actual execution path. Scripts that
 	// are passed to an explicit command or directly to a shebang interpreter should
 	// preserve their original first line so the intended interpreter can handle them.
@@ -32,7 +34,7 @@ func setupScriptForExecution(workDir, script, command string, shell []string, us
 	ext := cmdutil.GetScriptExtension(shellCmd)
 	pattern := "dagu_script-*" + ext
 
-	file, err := createScriptTemp(workDir, pattern)
+	file, err := createScriptTemp(tempDir, workDir, pattern)
 	if err != nil {
 		return "", fmt.Errorf("failed to create script file: %w", err)
 	}
@@ -66,10 +68,10 @@ func setupScriptForExecution(workDir, script, command string, shell []string, us
 	return file.Name(), nil
 }
 
-func createScriptTemp(workDir, pattern string) (*os.File, error) {
-	file, err := os.CreateTemp("", pattern)
-	if err == nil {
-		return file, nil
+func createScriptTemp(tempDir, workDir, pattern string) (*os.File, error) {
+	file, err := os.CreateTemp(tempDir, pattern)
+	if err == nil || tempDir != "" {
+		return file, err
 	}
 	return createScriptTempFallback(workDir, pattern, err)
 }
