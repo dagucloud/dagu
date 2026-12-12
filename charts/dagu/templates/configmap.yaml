@@ -109,7 +109,7 @@
 {{- fail "auth.proxy.headers.user and auth.proxy.headers.groups must be different" }}
 {{- end }}
 {{- if and (not $groupsHeader) (or .Values.auth.proxy.roleMapping.groupMappings .Values.auth.proxy.roleMapping.projectMappings .Values.auth.proxy.roleMapping.workspaceMappings) }}
-{{- fail "auth.proxy.headers.groups is required when group or workspace mappings are configured" }}
+{{- fail "auth.proxy.headers.groups is required when group, project, or workspace mappings are configured" }}
 {{- end }}
 {{- end }}
 apiVersion: v1
