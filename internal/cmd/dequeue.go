@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
@@ -236,6 +237,9 @@ func isQueueLookupFallbackAllowed(err error) bool {
 		errors.Is(err, dagrun.ErrCorruptedStatusData)
 }
 
+// workerHoldReleaseTimeout bounds the coordinator call of releaseWorkerHold.
+const workerHoldReleaseTimeout = 3 * time.Second
+
 // releaseWorkerHold returns what a dequeue runs once it has aborted dagRun:
 // for a run of a distributed DAG, it asks the coordinator to cancel the run,
 // which drops the coordinator's hold on a run that waits for a worker. It
@@ -246,6 +250,10 @@ func releaseWorkerHold(ctx *Context, dagRun ir.DAGRunRef) func(context.Context) 
 		if !ctx.coordinatorEnabled() {
 			return nil
 		}
+		// The call runs under the queue's lock, which another process takes
+		// over once it is held for long.
+		callCtx, cancel := context.WithTimeout(callCtx, workerHoldReleaseTimeout)
+		defer cancel()
 		err := func() error {
 			attempt, err := ctx.Persistence.DAGRunRepository.FindAttempt(callCtx, dagRun)
 			if err != nil {

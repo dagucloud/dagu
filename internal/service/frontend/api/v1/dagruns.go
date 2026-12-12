@@ -3883,6 +3883,11 @@ func queuedForWorker(status *ir.DAGRunStatus) bool {
 	return status.Status == ir.Queued && status.WorkerID == ""
 }
 
+// workerHoldReleaseTimeout bounds the coordinator call that a dequeue makes
+// while it holds the queue's lock, which another process takes over once it
+// is held for long.
+const workerHoldReleaseTimeout = 3 * time.Second
+
 // releaseWorkerHold returns what a dequeue runs once it has aborted dagRun:
 // for a run of a distributed DAG, it asks the coordinator to cancel the run,
 // which drops the coordinator's hold on a run that waits for a worker. It
@@ -3893,6 +3898,8 @@ func (a *API) releaseWorkerHold(dagRun ir.DAGRunRef) func(context.Context) error
 		if a.coordinatorCli == nil {
 			return nil
 		}
+		ctx, cancel := context.WithTimeout(ctx, workerHoldReleaseTimeout)
+		defer cancel()
 		err := func() error {
 			attempt, err := a.dagRunRepository.FindAttempt(ctx, dagRun)
 			if err != nil {
