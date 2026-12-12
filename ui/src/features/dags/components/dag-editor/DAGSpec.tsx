@@ -6,7 +6,7 @@
  *
  * @module features/dags/components/dag-editor
  */
-import { useCanWriteForWorkspace } from '@/contexts/AuthContext';
+import { useCanWrite } from '@/contexts/AuthContext';
 import { useRightPanelClaim } from '@/contexts/RightPanelContext';
 import { useCopyFeedback } from '@/hooks/useCopyFeedback';
 import { StepDetailsDrawer } from '@/features/dags/components/step-details';
@@ -20,7 +20,6 @@ import {
 } from '@/features/dags/components/step-details/PanelShell';
 import { getStoredDrawerWidth } from '@/features/dags/components/step-details/StepSideDrawer';
 import { cn } from '@/lib/utils';
-import { workspaceNameFromLabels } from '@/lib/workspace';
 import { AlertTriangle, FileCode, Save } from 'lucide-react';
 import React, { useEffect } from 'react';
 import { flushSync } from 'react-dom';
@@ -442,15 +441,7 @@ function DAGSpec({
     [calendarsData]
   );
 
-  const dagWorkspaceName = React.useMemo(
-    () =>
-      workspaceNameFromLabels([
-        ...(data?.dag?.labels ?? []),
-        ...(data?.dag?.tags ?? []),
-      ]),
-    [data?.dag?.labels, data?.dag?.tags]
-  );
-  const editable = useCanWriteForWorkspace(dagWorkspaceName);
+  const editable = useCanWrite();
 
   // Server spec — SWR cache stays current via live invalidations or polling fallback
   const serverSpec = data?.spec ?? null;
@@ -2358,7 +2349,6 @@ function DAGSpec({
                         <VisualEditor
                           fileName={fileName}
                           dagName={data.dag.name}
-                          workspace={dagWorkspaceName}
                           text={
                             editable
                               ? (currentValue ?? serverSpec ?? '')

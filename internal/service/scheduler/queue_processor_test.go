@@ -1523,8 +1523,8 @@ func (m *mockDispatchTaskStore) HasOutstandingAttemptUncached(ctx context.Contex
 	return m.HasOutstandingAttempt(ctx, attemptKey, 0)
 }
 
-func (*mockDispatchTaskStore) HasProjectTask(context.Context, string) (bool, error) {
-	return false, nil
+func (*mockDispatchTaskStore) ProjectTask(context.Context, string) (*dispatch.DispatchTask, error) {
+	return nil, nil
 }
 
 func (m *mockDispatchTaskStore) ListExpiredHeld(context.Context, time.Time) ([]*dispatch.DispatchTask, error) {

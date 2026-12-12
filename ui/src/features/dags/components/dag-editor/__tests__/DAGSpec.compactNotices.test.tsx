@@ -48,7 +48,7 @@ vi.mock('@/hooks/api', () => ({
   useQuery: mocks.useQuery,
 }));
 vi.mock('@/contexts/AuthContext', () => ({
-  useCanWriteForWorkspace: () => true,
+  useCanWrite: () => true,
 }));
 vi.mock('@/components/ui/error-modal', () => ({
   useErrorModal: () => ({ showError: mocks.showError }),

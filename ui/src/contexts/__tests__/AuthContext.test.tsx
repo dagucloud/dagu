@@ -12,13 +12,11 @@ import {
   useAuth,
   useCanAccessGitSync,
   useCanExecute,
-  useCanExecuteForWorkspace,
   useCanManageAPIKeys,
   useCanManageViews,
   useCanManageWebhooks,
   useCanTestNodes,
   useCanWrite,
-  useCanWriteForWorkspace,
   useCanWriteGitSync,
 } from '../AuthContext';
 import { type Config, ConfigContext } from '../ConfigContext';
@@ -40,7 +38,6 @@ function renderExecuteChecks(runDags: boolean) {
     () => ({
       user: useAuth().user,
       canExecute: useCanExecute(),
-      canExecuteForWorkspace: useCanExecuteForWorkspace(''),
     }),
     { wrapper }
   );
@@ -77,7 +74,6 @@ describe('execute permission hooks', () => {
 
       await waitFor(() => expect(result.current.user).not.toBeNull());
       expect(result.current.canExecute).toBe(expected);
-      expect(result.current.canExecuteForWorkspace).toBe(expected);
     }
   );
 });
@@ -127,7 +123,6 @@ describe('write permission hooks', () => {
         () => ({
           user: useAuth().user,
           canWrite: useCanWrite(),
-          canWriteForWorkspace: useCanWriteForWorkspace(''),
           canWriteGitSync: useCanWriteGitSync(),
         }),
         { wrapper }
@@ -135,7 +130,6 @@ describe('write permission hooks', () => {
 
       await waitFor(() => expect(result.current.user).not.toBeNull());
       expect(result.current.canWrite).toBe(expected);
-      expect(result.current.canWriteForWorkspace).toBe(expected);
       expect(result.current.canWriteGitSync).toBe(expected);
     }
   );

@@ -25,8 +25,7 @@ import {
 } from './runtimeProfile';
 
 const LAYER_LABEL: Record<ProfileLayerKind, string> = {
-  global: 'Global environment',
-  workspace: 'Workspace defaults',
+  global: 'Project defaults',
   profile: 'Profile',
 };
 
@@ -142,7 +141,7 @@ export function RuntimeProfileSection({ fileName }: { fileName: string }) {
   let appliesText: string;
   if (selection.source === 'workflow') {
     appliesText = ts('Yes: the default profile of this workflow');
-  } else if (selection.source === 'workspace') {
+  } else if (selection.source === 'project') {
     appliesText = ts('Yes: the default profile of the project');
   } else {
     appliesText = ts('No profile applies to this workflow');
@@ -247,7 +246,7 @@ export function RuntimeProfileSection({ fileName }: { fileName: string }) {
       )}
       {(!canReadDefaults || !!globalError) && (
         <p className="text-xs text-muted-foreground">
-          {ts('Global variables are visible to administrators only.')}
+          {ts('Project defaults are hidden from your role.')}
         </p>
       )}
 

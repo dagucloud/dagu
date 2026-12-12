@@ -207,7 +207,6 @@ export const WorkflowWorkspace = memo(function WorkflowWorkspace({
                                 <WorkspaceCanvas
                                   fileName={fileName}
                                   dagData={dagData}
-                                  workspaceName={workspaceName}
                                 />
                               </StepLinksHost>
                             </div>

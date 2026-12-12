@@ -10,7 +10,7 @@ import {
   type LucideIcon,
 } from 'lucide-react';
 import { useEffect, useMemo, type ReactNode } from 'react';
-import { useCanExecuteForWorkspace } from '@/contexts/AuthContext';
+import { useCanExecute } from '@/contexts/AuthContext';
 import { DAGBackfillsTab } from '@/features/backfills/components/DAGBackfillsTab';
 import DAGWikiTab from '@/features/dags/components/dag-details/DAGWikiTab';
 import IncidentsTab from '@/features/dags/components/dag-details/IncidentsTab';
@@ -60,7 +60,6 @@ export interface WorkflowTabsPanelProps {
   overview: ReactNode;
   dag: ApiDAGDetails;
   fileName: string;
-  workspaceName: string | null;
 }
 
 /**
@@ -76,7 +75,6 @@ export function WorkflowTabsPanel({
   overview,
   dag,
   fileName,
-  workspaceName,
 }: WorkflowTabsPanelProps) {
   const { ts } = useI18n();
   const [url, setUrl] = useWorkspaceUrl();
@@ -116,7 +114,7 @@ export function WorkflowTabsPanel({
     );
   };
 
-  const canExecute = useCanExecuteForWorkspace(workspaceName);
+  const canExecute = useCanExecute();
 
   return (
     <div

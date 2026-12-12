@@ -1790,9 +1790,7 @@ func (h *Handler) prepareAttemptForDispatch(ctx context.Context, task *coordinat
 	held := h.runLocks.lock(h.runKey(ctx, task.DagRunId))
 	defer h.runLocks.unlock(h.runKey(ctx, task.DagRunId), held)
 
-	isRootRun := task.ParentDagRunId == "" &&
-		(task.RootDagRunId == "" || task.RootDagRunId == task.DagRunId)
-	if isRootRun {
+	if isRootTask(task) {
 		return h.createAttemptForTask(ctx, task)
 	}
 	if task.ParentDagRunId != "" {
@@ -2207,23 +2205,46 @@ func (h *Handler) dispatchOrphaned(ctx context.Context, task *dispatch.DispatchT
 	return runStatus.Status != ir.Queued && runStatus.Status != ir.NotStarted
 }
 
-// claimedAttemptMovedOn reports whether the run of a claimed task has a newer
-// attempt or has finished the claimed one. A run that cannot be read does not
-// count as moved on.
-func (h *Handler) claimedAttemptMovedOn(ctx context.Context, task *coordinatorv1.Task) bool {
+// claimedAttemptMovedOn reports whether the run of a claimed task no longer
+// waits for it: the run has a newer attempt, finished the claimed one, has a
+// stop request, or, for a task held for a worker, is gone, as a dequeue
+// removes a run that no worker took. A run with a stop request that no
+// worker started is cancelled here, as a cancel through the coordinator
+// ends it, since no claim of it remains. A run that cannot be read for
+// another reason does not count as moved on.
+func (h *Handler) claimedAttemptMovedOn(ctx context.Context, task *coordinatorv1.Task, held bool) bool {
 	ctx, err := h.inProjectOf(ctx, task.GetProject())
 	if err != nil {
 		return false
 	}
 	rootRef := ir.DAGRunRef{Name: task.RootDagRunName, ID: task.RootDagRunId}
 	attempt, runStatus, err := h.resolveLatestAttempt(ctx, task.Target, task.DagRunId, rootRef)
+	if errors.Is(err, dagrun.ErrDAGRunIDNotFound) || errors.Is(err, dagrun.ErrNoStatusData) {
+		// The coordinator wrote the attempt of a held root or child run when
+		// it took the dispatch, so only a removal can have taken it away.
+		return held && h.stores(ctx).DAGRunRepository != nil && (isRootTask(task) || task.ParentDagRunId != "")
+	}
 	if err != nil || runStatus == nil {
 		return false
 	}
 	if task.AttemptId != "" && attempt.ID() != task.AttemptId {
 		return true
 	}
-	return runStatus.Status.IsTerminal()
+	if runStatus.Status.IsTerminal() {
+		return true
+	}
+	if aborting, err := attempt.IsAborting(ctx); err != nil || !aborting {
+		return false
+	}
+	// A cancel that fails leaves the claim, so the worker starts the run
+	// and its first heartbeat stops it, rather than the run staying queued
+	// with no task.
+	return h.cancelAttempt(ctx, attempt).Accepted
+}
+
+// isRootTask reports whether task starts or retries a root run.
+func isRootTask(task *coordinatorv1.Task) bool {
+	return task.ParentDagRunId == "" && (task.RootDagRunId == "" || task.RootDagRunId == task.DagRunId)
 }
 
 // writeHeldAttemptStatus writes through the attempt handle kept open since the
@@ -2583,7 +2604,7 @@ func (h *Handler) AckTaskClaim(ctx context.Context, req *coordinatorv1.AckTaskCl
 	}
 	// A duplicate task of an attempt that finished or was replaced must not
 	// start it again under that attempt's lease.
-	if h.claimedAttemptMovedOn(ctx, task) {
+	if h.claimedAttemptMovedOn(ctx, task, !claimed.Task.HoldUntil.IsZero()) {
 		if err := h.dispatchTaskStore.DeleteClaim(ctx, req.ClaimToken); err != nil {
 			return nil, status.Error(codes.Internal, "failed to drop task claim: "+err.Error())
 		}
@@ -5159,7 +5180,8 @@ func (h *Handler) cancelAttempt(ctx context.Context, attempt dagrun.Attempt) *co
 }
 
 // dropHeldDispatch removes the pending task of a cancelled run that was
-// waiting for a worker, so a worker registering later does not run it.
+// waiting for a worker, so a worker registering later does not run it, and
+// closes the attempt held open for it since the dispatch.
 func (h *Handler) dropHeldDispatch(ctx context.Context, attempt dagrun.Attempt) {
 	if h.dispatchTaskStore == nil || attempt == nil {
 		return
@@ -5176,6 +5198,7 @@ func (h *Handler) dropHeldDispatch(ctx context.Context, attempt dagrun.Attempt) 
 		logger.Warn(ctx, "Failed to drop the pending task of a cancelled run",
 			tag.AttemptKey(attemptKey), tag.Error(err))
 	}
+	h.closeCachedAttemptForRun(ctx, context.WithoutCancel(ctx), runStatus.DAGRunID, attempt.ID())
 }
 
 // notStartedCancellationReason is the run error shown to users for a run

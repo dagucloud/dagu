@@ -5,7 +5,7 @@ import { Button } from '@/components/ui/button';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { RelativeTime } from '@/components/ui/relative-time';
 import { Tab, Tabs } from '@/components/ui/tabs';
-import { useCanExecuteForWorkspace } from '@/contexts/AuthContext';
+import { useCanExecute } from '@/contexts/AuthContext';
 import { useRemoteNode } from '@/contexts/RemoteNodeContext';
 import { useClient } from '@/hooks/api';
 import {
@@ -364,7 +364,7 @@ function AgentSessionCard({
 }) {
   const client = useClient();
   const remoteNode = useRemoteNode();
-  const canExecute = useCanExecuteForWorkspace();
+  const canExecute = useCanExecute();
   const [busy, setBusy] = React.useState(false);
   const [error, setError] = React.useState<string>();
   const [confirmRestart, setConfirmRestart] = React.useState(false);

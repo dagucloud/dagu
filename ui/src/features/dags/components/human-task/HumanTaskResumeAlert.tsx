@@ -6,7 +6,7 @@ import { useState } from 'react';
 import { components } from '@/api/v1/schema';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
-import { useCanExecuteForWorkspace } from '@/contexts/AuthContext';
+import { useCanExecute } from '@/contexts/AuthContext';
 import { useRemoteNode } from '@/contexts/RemoteNodeContext';
 import { useClient } from '@/hooks/api';
 import { I18nText } from '@/i18n/I18nText';
@@ -27,7 +27,7 @@ export function HumanTaskResumeAlert({
 }) {
   const client = useClient();
   const remoteNode = useRemoteNode();
-  const canExecute = useCanExecuteForWorkspace();
+  const canExecute = useCanExecute();
   const [resuming, setResuming] = useState(false);
   const [error, setError] = useState<string | null>(null);
 

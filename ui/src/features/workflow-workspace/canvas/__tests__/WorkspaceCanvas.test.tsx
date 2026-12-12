@@ -250,7 +250,7 @@ vi.mock('@/hooks/useSSECacheSync', () => ({
   useSSECacheSync: vi.fn(),
 }));
 vi.mock('@/contexts/AuthContext', () => ({
-  useCanWriteForWorkspace: () => true,
+  useCanWrite: () => true,
   useCanExecute: () => true,
   useCanManageWebhooks: () => false,
 }));
@@ -360,7 +360,6 @@ function makePermissions(canExecute: boolean): WorkspacePermissions {
     canWrite: true,
     canRunDags: true,
     canExecute,
-    canExecuteForWorkspace: true,
     isAdmin: false,
     canManageProfiles: false,
     canManageWebhooks: false,

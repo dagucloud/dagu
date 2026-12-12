@@ -5,7 +5,7 @@ import { useState } from 'react';
 
 import { components } from '@/api/v1/schema';
 import { Button } from '@/components/ui/button';
-import { useCanExecuteForWorkspace } from '@/contexts/AuthContext';
+import { useCanExecute } from '@/contexts/AuthContext';
 import { useConfig } from '@/contexts/ConfigContext';
 import { useRemoteNode } from '@/contexts/RemoteNodeContext';
 import { useClient } from '@/hooks/api';
@@ -19,7 +19,7 @@ export function ApprovalResumeAlert({
   const client = useClient();
   const remoteNode = useRemoteNode();
   const config = useConfig();
-  const canExecute = useCanExecuteForWorkspace();
+  const canExecute = useCanExecute();
   const [resuming, setResuming] = useState(false);
   const [error, setError] = useState<string | null>(null);
 

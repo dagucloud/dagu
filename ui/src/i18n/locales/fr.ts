@@ -235,8 +235,6 @@ export const baseFrench = {
     '. La réinitialisation du mot de passe est disponible pour tous les administrateurs.',
   '. Please': '. Veuillez',
   '· Run': '· Exécuter',
-  '” will be removed for everyone with access to this workspace scope. Workflows are not affected.':
-    '\u00a0» sera supprimé pour toutes les personnes ayant accès à la portée de cet espace de travail. Les workflows ne sont pas affectés.',
   '(empty message)': '(message vide)',
   '(empty)': '(vide)',
   '(estimated)': '(estimation)',
@@ -1893,12 +1891,12 @@ export const baseFrench = {
   'Save routing': 'Enregistrer le routage',
   'Save source DAG': 'Enregistrer le DAG source',
   'Save Source DAG:': 'Enregistrer le DAG source\u00a0:',
-  'Save the current name and label filters, plus the sort order, for this remote and workspace.':
-    'Enregistrez les filtres actuels de nom et d’étiquette, ainsi que l’ordre de tri, pour ce nœud et cet espace de travail.',
-  'Save the current DAG name, file name, and date filters for this remote and workspace.':
-    'Enregistrez les filtres actuels de nom de DAG, de nom de fichier et de date pour ce nœud et cet espace de travail.',
-  'Save the current name, run ID, status, label, and date filters for this remote and workspace.':
-    'Enregistrez les filtres actuels de nom, d’ID d’exécution, de statut, d’étiquette et de date pour ce nœud et cet espace de travail.',
+  'Save the current name and label filters, plus the sort order, for this remote and project.':
+    'Enregistrez les filtres actuels de nom et d’étiquette, ainsi que l’ordre de tri, pour ce nœud et ce projet.',
+  'Save the current DAG name, file name, and date filters for this remote and project.':
+    'Enregistrez les filtres actuels de nom de DAG, de nom de fichier et de date pour ce nœud et ce projet.',
+  'Save the current name, run ID, status, label, and date filters for this remote and project.':
+    'Enregistrez les filtres actuels de nom, d’ID d’exécution, de statut, d’étiquette et de date pour ce nœud et ce projet.',
   'Save view': 'Enregistrer la vue',
   'Save artifact view': 'Enregistrer une vue d’artefacts',
   'Save run view': 'Enregistrer une vue d’exécutions',
@@ -2022,8 +2020,8 @@ export const baseFrench = {
   'Standard Output Log': 'Journal de la sortie standard',
   'Star and add to the sidebar for everyone':
     'Marquer d’une étoile et ajouter à la barre latérale pour tous',
-  'Star shared sidebar shortcuts, choose the shared default, or remove views saved for this remote and workspace.':
-    'Marquez d’une étoile les raccourcis partagés de la barre latérale, choisissez la vue par défaut partagée ou supprimez les vues enregistrées pour ce nœud et cet espace de travail.',
+  'Star shared sidebar shortcuts, choose the shared default, or remove views saved for this remote and project.':
+    'Marquez d’une étoile les raccourcis partagés de la barre latérale, choisissez la vue par défaut partagée ou supprimez les vues enregistrées pour ce nœud et ce projet.',
   Start: 'Démarrer',
   'Start a clean OpenCode session?':
     'Démarrer une session OpenCode vierge\u00a0?',
@@ -2631,12 +2629,12 @@ export const baseFrench = {
     'Accès aux projets géré par {provider}',
   'You have unsaved changes in {page}. Discard changes?':
     'Vous avez des modifications non enregistrées dans {page}. Abandonner les modifications\u00a0?',
-  '“{name}” will be removed for everyone with access to this workspace scope. Workflows are not affected.':
-    'La vue «\u00a0{name}\u00a0» sera supprimée pour toutes les personnes ayant accès à la portée de cet espace de travail. Les workflows ne sont pas affectés.',
-  '“{name}” will be removed for everyone with access to this workspace scope. Artifacts are not affected.':
-    'La vue «\u00a0{name}\u00a0» sera supprimée pour toutes les personnes ayant accès à la portée de cet espace de travail. Les artefacts ne sont pas affectés.',
-  '“{name}” will be removed for everyone with access to this workspace scope. Runs are not affected.':
-    'La vue «\u00a0{name}\u00a0» sera supprimée pour toutes les personnes ayant accès à la portée de cet espace de travail. Les exécutions ne sont pas affectées.',
+  '“{name}” will be removed for everyone with access to this project. Workflows are not affected.':
+    'La vue «\u00a0{name}\u00a0» sera supprimée pour toutes les personnes ayant accès à ce projet. Les workflows ne sont pas affectés.',
+  '“{name}” will be removed for everyone with access to this project. Artifacts are not affected.':
+    'La vue «\u00a0{name}\u00a0» sera supprimée pour toutes les personnes ayant accès à ce projet. Les artefacts ne sont pas affectés.',
+  '“{name}” will be removed for everyone with access to this project. Runs are not affected.':
+    'La vue «\u00a0{name}\u00a0» sera supprimée pour toutes les personnes ayant accès à ce projet. Les exécutions ne sont pas affectées.',
   attachment: 'pièce jointe',
   attachments: 'pièces jointes',
   calendar: 'calendrier',

@@ -116,6 +116,53 @@ func (f *holdFixture) pollNoneWith(t *testing.T, req *coordinatorv1.PollRequest)
 	}
 }
 
+// ackFirstClaim has a matching worker poll for the held task and acknowledge
+// its claim, as a worker does before it starts the run, and returns the
+// coordinator's answer.
+func (f *holdFixture) ackFirstClaim(t *testing.T, workerID string, labels map[string]string) *coordinatorv1.AckTaskClaimResponse {
+	t.Helper()
+	f.heartbeat(t, workerID, labels)
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	polled, err := f.h.Poll(ctx, &coordinatorv1.PollRequest{WorkerId: workerID, PollerId: "p-ack", Labels: labels})
+	require.NoError(t, err)
+	require.NotNil(t, polled.Task)
+	ack, err := f.h.AckTaskClaim(t.Context(), &coordinatorv1.AckTaskClaimRequest{
+		ClaimToken: polled.Task.ClaimToken, WorkerId: workerID, AttemptKey: polled.Task.AttemptKey,
+	})
+	require.NoError(t, err)
+	return ack
+}
+
+// A held run that was dequeued before a worker took it, which removes the
+// run, or that has a stop request, is not started by a worker that registers
+// later: the coordinator refuses the claim, and ends a stopped run.
+func TestHeldRunThatNoLongerWaitsIsNotStarted(t *testing.T) {
+	t.Parallel()
+
+	cpu := map[string]string{"type": "cpu"}
+
+	dequeued := newHoldFixture(t, time.Hour)
+	_, err := dequeued.h.Dispatch(t.Context(), &coordinatorv1.DispatchRequest{Task: cpuTask("run-dequeued")})
+	require.NoError(t, err)
+	dequeued.runs.mu.Lock()
+	delete(dequeued.runs.attempts, "run-dequeued")
+	dequeued.runs.mu.Unlock()
+	ack := dequeued.ackFirstClaim(t, "worker-cpu", cpu)
+	assert.False(t, ack.Accepted)
+
+	stopped := newHoldFixture(t, time.Hour)
+	_, err = stopped.h.Dispatch(t.Context(), &coordinatorv1.DispatchRequest{Task: cpuTask("run-stopped")})
+	require.NoError(t, err)
+	require.NoError(t, stopped.runs.attempts["run-stopped"].Abort(t.Context()))
+	ack = stopped.ackFirstClaim(t, "worker-cpu", cpu)
+	assert.False(t, ack.Accepted)
+	// The stop ends the run, which no longer waits for a worker.
+	runStatus := stopped.status(t, "run-stopped")
+	assert.Equal(t, ir.Aborted, runStatus.Status)
+	assert.Equal(t, notStartedCancellationReason, runStatus.Error)
+}
+
 func conditionOf(conditions []ir.DAGRunCondition, conditionType string) (ir.DAGRunCondition, bool) {
 	for _, condition := range conditions {
 		if condition.Type == conditionType {
@@ -683,6 +730,10 @@ func TestRequestCancelAbortsHeldDispatch(t *testing.T) {
 	runStatus := f.status(t, "run-cancel")
 	assert.Equal(t, ir.Aborted, runStatus.Status)
 	assert.Equal(t, notStartedCancellationReason, runStatus.Error)
+	f.h.attemptsMu.RLock()
+	_, cached := f.h.openAttempts[f.h.runKey(ctx, "run-cancel")]
+	f.h.attemptsMu.RUnlock()
+	assert.False(t, cached, "the attempt held open since the dispatch is closed")
 
 	f.heartbeat(t, "worker-cpu", map[string]string{"type": "cpu"})
 	f.pollNone(t, "worker-cpu", map[string]string{"type": "cpu"})

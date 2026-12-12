@@ -21,7 +21,7 @@ const maxAccessWriteBodyBytes int64 = 1 << 20
 
 // workspaceAccessRefusal tells a client that sends the v2 field what
 // replaced it.
-const workspaceAccessRefusal = "workspaceAccess is no longer accepted: set the server-wide role with role, and the roles in single projects with projectGrants"
+const workspaceAccessRefusal = "workspaceAccess was removed in v3.0; send role and projectGrants"
 
 // refuseWorkspaceAccess refuses with 400 a create or change of a user or an
 // API key whose body has workspaceAccess. The request schemas no longer

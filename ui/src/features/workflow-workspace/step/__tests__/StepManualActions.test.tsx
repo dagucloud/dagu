@@ -35,7 +35,7 @@ import {
   StatusLabel,
   type components,
 } from '@/api/v1/schema';
-import { useCanExecuteForWorkspace } from '@/contexts/AuthContext';
+import { useCanExecute } from '@/contexts/AuthContext';
 import { RemoteNodeProvider } from '@/contexts/RemoteNodeContext';
 import { UserPreferencesProvider } from '@/contexts/UserPreference';
 import type { RunOverlay } from '@/features/visual-editor/contracts';
@@ -104,7 +104,7 @@ vi.mock('@/hooks/api', () => ({
 }));
 vi.mock('@/contexts/AuthContext', async (importOriginal) => ({
   ...(await importOriginal<object>()),
-  useCanExecuteForWorkspace: vi.fn(),
+  useCanExecute: vi.fn(),
 }));
 vi.mock('@/contexts/ConfigContext', () => ({
   useConfig: () => ({ apiURL: '/api/v1', permissions: { runDags: true } }),
@@ -338,12 +338,11 @@ beforeEach(() => {
   api.post.mockReset().mockResolvedValue({ error: undefined });
   api.messages = [];
   refresh.mockReset().mockResolvedValue(undefined);
-  vi.mocked(useCanExecuteForWorkspace).mockReturnValue(true);
+  vi.mocked(useCanExecute).mockReturnValue(true);
   perms.value = {
     canWrite: true,
     canRunDags: true,
     canExecute: true,
-    canExecuteForWorkspace: true,
     isAdmin: false,
     canManageProfiles: false,
     canManageWebhooks: false,
@@ -473,7 +472,7 @@ describe('StepManualActions', () => {
 
   // parity:human-task-card
   it('keeps the human task disabled without execute permission', () => {
-    vi.mocked(useCanExecuteForWorkspace).mockReturnValue(false);
+    vi.mocked(useCanExecute).mockReturnValue(false);
     renderFacts({ step: 'review' });
 
     const card = screen.getByTestId('ww-step-manual-actions');

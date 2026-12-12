@@ -219,8 +219,6 @@ export const baseChinese = {
   '. Password reset is available for all admins.': '。所有管理员均可重置密码。',
   '. Please': '。请',
   '· Run': '· 运行',
-  '” will be removed for everyone with access to this workspace scope. Workflows are not affected.':
-    '” 将对所有有权访问此工作区范围的用户移除。工作流不受影响。',
   '(empty message)': '(无消息)',
   '(empty)': '(空)',
   '(estimated)': '(预估)',
@@ -1793,12 +1791,12 @@ export const baseChinese = {
   'Save routing': '保存路由',
   'Save source DAG': '保存源 DAG',
   'Save Source DAG:': '保存源 DAG：',
-  'Save the current name and label filters, plus the sort order, for this remote and workspace.':
-    '保存此远程和工作区的当前名称和标签筛选条件以及排序顺序。',
-  'Save the current DAG name, file name, and date filters for this remote and workspace.':
-    '保存此远程和工作区的当前 DAG 名称、文件名和日期筛选条件。',
-  'Save the current name, run ID, status, label, and date filters for this remote and workspace.':
-    '保存此远程和工作区的当前名称、运行 ID、状态、标签和日期筛选条件。',
+  'Save the current name and label filters, plus the sort order, for this remote and project.':
+    '保存此远程和项目的当前名称和标签筛选条件以及排序顺序。',
+  'Save the current DAG name, file name, and date filters for this remote and project.':
+    '保存此远程和项目的当前 DAG 名称、文件名和日期筛选条件。',
+  'Save the current name, run ID, status, label, and date filters for this remote and project.':
+    '保存此远程和项目的当前名称、运行 ID、状态、标签和日期筛选条件。',
   'Save view': '保存视图',
   'Save artifact view': '保存产物视图',
   'Save run view': '保存运行视图',
@@ -1913,8 +1911,8 @@ export const baseChinese = {
   Split: '分屏',
   'Standard Output Log': '标准输出日志',
   'Star and add to the sidebar for everyone': '加星并添加到所有人的侧边栏',
-  'Star shared sidebar shortcuts, choose the shared default, or remove views saved for this remote and workspace.':
-    '为共享侧边栏快捷方式加星、选择共享默认项，或移除此远程和工作区保存的视图。',
+  'Star shared sidebar shortcuts, choose the shared default, or remove views saved for this remote and project.':
+    '为共享侧边栏快捷方式加星、选择共享默认项，或移除此远程和项目保存的视图。',
   Start: '开始',
   'Start a clean OpenCode session?': '开始新的 OpenCode 会话？',
   'Start a workflow from the ': '从 启动工作流',
@@ -2489,12 +2487,12 @@ export const baseChinese = {
   'Project access managed by {provider}': '项目访问权限由 {provider} 管理',
   'You have unsaved changes in {page}. Discard changes?':
     '{page}中有未保存的更改。要放弃更改吗？',
-  '“{name}” will be removed for everyone with access to this workspace scope. Workflows are not affected.':
-    '将为有权访问此工作区范围的所有人移除“{name}”。工作流不受影响。',
-  '“{name}” will be removed for everyone with access to this workspace scope. Artifacts are not affected.':
-    '将为有权访问此工作区范围的所有人移除“{name}”。产物不受影响。',
-  '“{name}” will be removed for everyone with access to this workspace scope. Runs are not affected.':
-    '将为有权访问此工作区范围的所有人移除“{name}”。运行不受影响。',
+  '“{name}” will be removed for everyone with access to this project. Workflows are not affected.':
+    '将为有权访问此项目的所有人移除“{name}”。工作流不受影响。',
+  '“{name}” will be removed for everyone with access to this project. Artifacts are not affected.':
+    '将为有权访问此项目的所有人移除“{name}”。产物不受影响。',
+  '“{name}” will be removed for everyone with access to this project. Runs are not affected.':
+    '将为有权访问此项目的所有人移除“{name}”。运行不受影响。',
   attachment: '附件',
   attachments: '附件',
   calendar: '日历',

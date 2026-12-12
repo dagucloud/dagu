@@ -14,13 +14,11 @@ const h = vi.hoisted(() => ({
     canWrite: false,
     canRunDags: false,
     canExecute: false,
-    canExecuteForWorkspace: false,
     isAdmin: false,
     canManageProfiles: false,
     canManageWebhooks: false,
     canManageNotifications: false,
   },
-  workspaceArgs: [] as unknown[],
   remoteNode: 'local',
 }));
 
@@ -36,15 +34,8 @@ vi.mock('@/contexts/RemoteNodeContext', () => ({
   useRemoteNode: () => h.remoteNode,
 }));
 vi.mock('@/contexts/AuthContext', () => ({
-  useCanWriteForWorkspace: (workspace: unknown) => {
-    h.workspaceArgs.push(['write', workspace]);
-    return h.gates.canWrite;
-  },
+  useCanWrite: () => h.gates.canWrite,
   useCanExecute: () => h.gates.canExecute,
-  useCanExecuteForWorkspace: (workspace: unknown) => {
-    h.workspaceArgs.push(['execute', workspace]);
-    return h.gates.canExecuteForWorkspace;
-  },
   useIsAdmin: () => h.gates.isAdmin,
   useCanManageProfiles: () => h.gates.canManageProfiles,
   useCanManageWebhooks: () => h.gates.canManageWebhooks,
@@ -55,7 +46,6 @@ const NONE: WorkspacePermissions = {
   canWrite: false,
   canRunDags: false,
   canExecute: false,
-  canExecuteForWorkspace: false,
   isAdmin: false,
   canManageProfiles: false,
   canManageWebhooks: false,
@@ -64,15 +54,13 @@ const NONE: WorkspacePermissions = {
 
 const GATES = Object.keys(NONE) as (keyof WorkspacePermissions)[];
 
-// canRunDags follows canExecuteForWorkspace; the other gates have a source
-// of their own.
+// canRunDags follows canExecute; the other gates have a source of their own.
 const OWN_SOURCE_GATES = GATES.filter(
-  (gate) => gate !== 'canRunDags' && gate !== 'canExecuteForWorkspace'
+  (gate) => gate !== 'canRunDags' && gate !== 'canExecute'
 );
 
 beforeEach(() => {
   Object.assign(h.gates, NONE);
-  h.workspaceArgs.length = 0;
   h.remoteNode = 'local';
   h.GET.mockReset();
   h.GET.mockImplementation(
@@ -91,39 +79,23 @@ describe('useWorkspacePermissions', () => {
     'reads %s from its own source only',
     async (gate) => {
       h.gates[gate] = true;
-      const view = renderWorkspace(() => useWorkspacePermissions(), {
-        workspaceName: 'team-a',
-      });
+      const view = renderWorkspace(() => useWorkspacePermissions());
       await waitFor(() => expect(view.result.current?.value).toBeDefined());
       expect(view.result.current.value).toEqual({ ...NONE, [gate]: true });
     }
   );
 
-  // The server lets the operator role where the workflow belongs start,
-  // stop, and retry its runs; the server setting alone does not.
-  it('runs the workflow with the execute role where it belongs', async () => {
-    h.gates.canExecuteForWorkspace = true;
-    const view = renderWorkspace(() => useWorkspacePermissions(), {
-      workspaceName: 'team-a',
-    });
+  // The server lets the operator role in the project start, stop, and retry
+  // the runs of the workflow; the server setting alone does not.
+  it('runs the workflow with the execute role in the project', async () => {
+    h.gates.canExecute = true;
+    const view = renderWorkspace(() => useWorkspacePermissions());
     await waitFor(() => expect(view.result.current?.value).toBeDefined());
     expect(view.result.current.value).toEqual({
       ...NONE,
       canRunDags: true,
-      canExecuteForWorkspace: true,
+      canExecute: true,
     });
-  });
-
-  it('gives the workspace name to the workspace gates', async () => {
-    const view = renderWorkspace(() => useWorkspacePermissions(), {
-      workspaceName: 'team-a',
-    });
-    await waitFor(() => expect(view.result.current?.value).toBeDefined());
-    expect(h.workspaceArgs).toContainEqual(['write', 'team-a']);
-    expect(h.workspaceArgs).toContainEqual(['execute', 'team-a']);
-    expect(
-      h.workspaceArgs.every((args) => (args as unknown[])[1] === 'team-a')
-    ).toBe(true);
   });
 
   // A run whose workflow file is gone can be retried or stopped; nothing that
@@ -138,7 +110,6 @@ describe('useWorkspacePermissions', () => {
       ...NONE,
       canRunDags: true,
       canExecute: true,
-      canExecuteForWorkspace: true,
       isAdmin: true,
     });
   });
@@ -151,9 +122,7 @@ describe('useWorkspacePermissions', () => {
       canManageProfiles: true,
     });
     h.remoteNode = 'node-b';
-    const view = renderWorkspace(() => useWorkspacePermissions(), {
-      workspaceName: 'team-a',
-    });
+    const view = renderWorkspace(() => useWorkspacePermissions());
     await waitFor(() => expect(view.result.current?.value).toBeDefined());
     expect(view.result.current.value).toEqual({
       ...NONE,

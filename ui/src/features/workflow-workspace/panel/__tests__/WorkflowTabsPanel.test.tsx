@@ -43,8 +43,7 @@ vi.mock('@/contexts/AuthContext', async (importOriginal) => ({
   useIsAdmin: () => true,
   useCanManageProfiles: () => state.canManageProfiles,
   useCanWrite: () => state.canWriteWiki,
-  useCanWriteForWorkspace: () => state.canWriteWiki,
-  useCanExecuteForWorkspace: () => true,
+  useCanExecute: () => true,
   useCanManageCommandChannels: () => true,
   useCommandChannelsEnabled: () => true,
   useCanChangeNotificationChannels: () => true,
@@ -294,7 +293,6 @@ function Page() {
           overview={<p>overview body</p>}
           dag={state.scheduled ? scheduledDAG : dag}
           fileName="nightly.yaml"
-          workspaceName="ops"
         />
       </div>
     </SettingsLeaveGuardProvider>

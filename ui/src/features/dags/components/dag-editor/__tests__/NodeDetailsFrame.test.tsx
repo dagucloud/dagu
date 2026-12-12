@@ -55,7 +55,7 @@ vi.mock('@/hooks/api', () => ({
 }));
 const auth = vi.hoisted(() => ({ canWrite: true }));
 vi.mock('@/contexts/AuthContext', () => ({
-  useCanWriteForWorkspace: () => auth.canWrite,
+  useCanWrite: () => auth.canWrite,
 }));
 vi.mock('@/components/ui/error-modal', () => ({
   useErrorModal: () => ({ showError: vi.fn() }),

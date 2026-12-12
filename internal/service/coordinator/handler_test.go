@@ -1962,8 +1962,8 @@ func (s *failingDispatchTaskStore) HasOutstandingAttemptUncached(context.Context
 	return false, s.outstandingErr
 }
 
-func (*failingDispatchTaskStore) HasProjectTask(context.Context, string) (bool, error) {
-	return false, nil
+func (*failingDispatchTaskStore) ProjectTask(context.Context, string) (*dispatch.DispatchTask, error) {
+	return nil, nil
 }
 
 func (s *failingDispatchTaskStore) ListExpiredHeld(context.Context, time.Time) ([]*dispatch.DispatchTask, error) {
