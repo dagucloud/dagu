@@ -6,6 +6,9 @@ import { defineMessages } from '@/features/workflow-workspace/messages/define';
 /** The static messages of the Projects pages. */
 export const projectMessages = defineMessages({
   en: {
+    '{project} has no workflow named {name}.':
+      '{project} has no workflow named {name}.',
+    'Open it in {project}': 'Open it in {project}',
     "Couldn't load the projects": "Couldn't load the projects",
     'Each project has its own DAGs, runs, settings, and access. Pages show its display name; links and the CLI use its name.':
       'Each project has its own DAGs, runs, settings, and access. Pages show its display name; links and the CLI use its name.',
@@ -115,6 +118,9 @@ export const projectMessages = defineMessages({
       'Ask an admin to restore its directory.',
   },
   'zh-CN': {
+    '{project} has no workflow named {name}.':
+      '{project} 中没有名为 {name} 的工作流。',
+    'Open it in {project}': '在 {project} 中打开',
     "Couldn't load the projects": '无法加载项目',
     'Each project has its own DAGs, runs, settings, and access. Pages show its display name; links and the CLI use its name.':
       '每个项目都有自己的 DAG、运行、设置和访问权限。页面显示其显示名称；链接和 CLI 使用其名称。',
@@ -216,6 +222,9 @@ export const projectMessages = defineMessages({
     'Ask an admin to restore its directory.': '请让管理员恢复其目录。',
   },
   ja: {
+    '{project} has no workflow named {name}.':
+      '{project} には {name} という名前のワークフローはありません。',
+    'Open it in {project}': '{project} で開く',
     "Couldn't load the projects": 'プロジェクトを読み込めませんでした',
     'Each project has its own DAGs, runs, settings, and access. Pages show its display name; links and the CLI use its name.':
       '各プロジェクトは独自の DAG、実行、設定、アクセス権を持ちます。ページには表示名が、リンクと CLI には名前が使われます。',
@@ -325,6 +334,9 @@ export const projectMessages = defineMessages({
       '管理者にディレクトリの復元を依頼してください。',
   },
   de: {
+    '{project} has no workflow named {name}.':
+      '{project} hat keinen Workflow namens {name}.',
+    'Open it in {project}': 'In {project} öffnen',
     "Couldn't load the projects": 'Die Projekte konnten nicht geladen werden',
     'Each project has its own DAGs, runs, settings, and access. Pages show its display name; links and the CLI use its name.':
       'Jedes Projekt hat eigene DAGs, Läufe, Einstellungen und Zugriffe. Seiten zeigen seinen Anzeigenamen; Links und die CLI verwenden seinen Namen.',
@@ -438,6 +450,9 @@ export const projectMessages = defineMessages({
       'Bitten Sie einen Administrator, sein Verzeichnis wiederherzustellen.',
   },
   fr: {
+    '{project} has no workflow named {name}.':
+      '{project} n’a pas de workflow nommé {name}.',
+    'Open it in {project}': 'Ouvrir dans {project}',
     "Couldn't load the projects": 'Impossible de charger les projets',
     'Each project has its own DAGs, runs, settings, and access. Pages show its display name; links and the CLI use its name.':
       'Chaque projet a ses propres DAG, exécutions, réglages et accès. Les pages affichent son nom d’affichage\u00a0; les liens et la CLI utilisent son nom.',

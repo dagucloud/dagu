@@ -129,7 +129,7 @@ describe('ProjectSelector', () => {
         query: { remoteNode: 'local', project: 'infra' },
       },
     });
-    expect(location()).toBe('/dags/etl/spec');
+    expect(location()).toBe('/dags/etl/spec?project=infra');
   });
 
   // The sidebar shows local; the page reads the workflow on edge.
@@ -137,7 +137,9 @@ describe('ProjectSelector', () => {
     renderSelector('/dags/etl?remoteNode=edge&run=r1');
     await choose('Infrastructure Team');
 
-    await waitFor(() => expect(location()).toBe('/dags/etl?remoteNode=edge'));
+    await waitFor(() =>
+      expect(location()).toBe('/dags/etl?remoteNode=edge&project=infra')
+    );
     expect(clientGET).toHaveBeenCalledWith('/dags/{fileName}', {
       params: {
         path: { fileName: 'etl' },
@@ -197,7 +199,7 @@ describe('ProjectSelector', () => {
     renderSelector('/dags/etl/dagRun-log');
     await choose('Infrastructure Team');
 
-    await waitFor(() => expect(location()).toBe('/dags/etl'));
+    await waitFor(() => expect(location()).toBe('/dags/etl?project=infra'));
   });
 
   // A wiki link may end in .md; the page is named without it.
@@ -211,7 +213,7 @@ describe('ProjectSelector', () => {
         query: { remoteNode: 'local', project: 'infra', path: 'ops/deploy' },
       },
     });
-    expect(location()).toBe('/wiki/ops/deploy.md');
+    expect(location()).toBe('/wiki/ops/deploy.md?project=infra');
   });
 
   it('shows the queue list when the other project lacks the queue', async () => {
@@ -235,7 +237,7 @@ describe('ProjectSelector', () => {
     await choose('Infrastructure Team');
 
     await waitFor(() => expect(selectProject).toHaveBeenCalledWith('infra'));
-    expect(location()).toBe('/queues/shared');
+    expect(location()).toBe('/queues/shared?project=infra');
   });
 
   it('shows the connection list when the other project lacks the connection', async () => {
@@ -260,11 +262,15 @@ describe('ProjectSelector', () => {
     expect(clientGET).not.toHaveBeenCalled();
   });
 
-  it('keeps a list page and its filters, but not the project of a link', async () => {
+  // A link's project names the new one: the one shown before would be
+  // selected again.
+  it('keeps a list page and its filters, and names the new project in a link', async () => {
     renderSelector('/dag-runs?status=4&project=ops');
     await choose('Infrastructure Team');
 
-    await waitFor(() => expect(location()).toBe('/dag-runs?status=4'));
+    await waitFor(() =>
+      expect(location()).toBe('/dag-runs?status=4&project=infra')
+    );
   });
 
   it('says why a user sees no project', () => {

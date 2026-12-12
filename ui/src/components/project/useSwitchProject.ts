@@ -6,7 +6,11 @@ import { useLocation, useNavigate } from 'react-router-dom';
 import { usePageLeaveGuard, useProjects } from '@/contexts/ProjectContext';
 import { useRemoteNode } from '@/contexts/RemoteNodeContext';
 import { useClient } from '@/hooks/api';
-import { PROJECT_PARAM } from '@/lib/project';
+import {
+  PROJECT_PARAM,
+  projectLink,
+  showsProjectResource,
+} from '@/lib/project';
 import { normalizeWikiPagePathFromURL } from '@/pages/wiki/lib/wiki-page-url';
 
 type Client = ReturnType<typeof useClient>;
@@ -43,9 +47,32 @@ async function found(read: Promise<{ response: Response }>): Promise<boolean> {
 
 /**
  * The page of project that matches the page at pathname and search in the
- * project shown before.
+ * project shown before. Its address names project where it names one: on a
+ * page of one resource, and where a link named the project shown before,
+ * which would otherwise select that project again.
  */
 export async function equivalentPage(
+  client: Client,
+  remoteNode: string,
+  project: string,
+  pathname: string,
+  search: string
+): Promise<string> {
+  const page = await matchingPage(
+    client,
+    remoteNode,
+    project,
+    pathname,
+    search
+  );
+  const path = page.split('?', 1)[0]!;
+  return showsProjectResource(path) ||
+    new URLSearchParams(search).has(PROJECT_PARAM)
+    ? projectLink(page, project)
+    : page;
+}
+
+async function matchingPage(
   client: Client,
   remoteNode: string,
   project: string,
@@ -115,12 +142,8 @@ export async function equivalentPage(
   if (RUN_PAGE.test(pathname)) {
     return '/dag-runs';
   }
-  // A list or settings page shows the same in every project. A link's
-  // project leaves the URL, which would select it again.
-  const query = new URLSearchParams(search);
-  query.delete(PROJECT_PARAM);
-  const rest = query.toString();
-  return rest ? `${pathname}?${rest}` : pathname;
+  // A list or settings page shows the same in every project.
+  return `${pathname}${search}`;
 }
 
 /**

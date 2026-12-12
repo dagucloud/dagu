@@ -407,8 +407,15 @@ func (a *API) dagNotFoundInProject(ctx context.Context, name string, err error) 
 			others = append(others, access.Project.Name)
 		}
 	}
-	message := project.DAGNotFoundMessage(name, scope.Project.Name, others)
-	return &Error{HTTPStatus: http.StatusNotFound, Code: api.ErrorCodeNotFound, Message: message}
+	notFound := &Error{
+		HTTPStatus: http.StatusNotFound,
+		Code:       api.ErrorCodeNotFound,
+		Message:    project.DAGNotFoundMessage(name, scope.Project.Name, others),
+	}
+	if len(others) > 0 {
+		notFound.Details = map[string]any{"projects": others}
+	}
+	return notFound
 }
 
 // errProjectSettingsUnreadable is what a check of checkProjects returns when
