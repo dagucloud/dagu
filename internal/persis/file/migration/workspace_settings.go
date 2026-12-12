@@ -25,6 +25,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/profile"
 	"github.com/dagucloud/dagu/v2/internal/project"
 	"github.com/dagucloud/dagu/v2/internal/secret"
+	"github.com/dagucloud/dagu/v2/internal/view"
 )
 
 // profileDefaultsRefPrefix starts the refs of the secrets of every
@@ -34,8 +35,8 @@ import (
 const profileDefaultsRefPrefix = "runtime-profile-defaults/"
 
 // workspaceSettingsPlanner returns the planner that gives each project made
-// from a v2 workspace the workspace's settings and the global ones it
-// inherited, gives users and API keys limited to workspaces grants on those
+// from a v2 workspace the workspace's settings and saved views and the global
+// settings it inherited, gives users and API keys limited to workspaces grants on those
 // projects, and returns the moves that put the logs and artifacts of sub-DAG
 // runs beside their records. The settings and grants are written while
 // planning, each step after held confirms this process still holds the
@@ -87,6 +88,8 @@ type projectSettings struct {
 	profileStore  profile.Store
 	notifications notification.Store
 	incidents     incident.Store
+	// views is the raw collection, so a view moves with its ID and times.
+	views persis.Collection
 	// runsDir is the directory of the project's run records.
 	runsDir string
 }
@@ -116,14 +119,15 @@ func openSettings(cfg *config.Config, server *persisfile.ServerStores, name stri
 		profileStore:  profileStore,
 		notifications: notifications,
 		incidents:     incidents,
+		views:         backend.Collection(persis.CollectionViews),
 		runsDir:       settings.Paths.DAGRunsDir,
 	}, nil
 }
 
-// moveWorkspaceSettings gives project p the settings of its workspace and
-// a copy of each global setting the workspace inherited, without replacing
-// an entry p has, and removes the workspace's settings from the default
-// project's stores.
+// moveWorkspaceSettings gives project p the settings and saved views of its
+// workspace and a copy of each global setting the workspace inherited,
+// without replacing an entry p has, and removes the workspace's settings and
+// views from the default project's stores.
 func moveWorkspaceSettings(ctx context.Context, from, to *projectSettings, p project.Project, held func() error) error {
 	ws := p.MigratedFrom
 	layers, err := profileSecrets(ctx, from.profiles)
@@ -147,7 +151,52 @@ func moveWorkspaceSettings(ctx context.Context, from, to *projectSettings, p pro
 	if err := movePolicies(ctx, from.incidents, to.incidents, ws, p.MigratedDAGs, from.runsDir, to.runsDir, held); err != nil {
 		return err
 	}
+	if err := moveViews(ctx, from.views, to.views, ws, held); err != nil {
+		return err
+	}
 	return removeWorkspaceSettings(ctx, from, ws, layers, secretIDs, held)
+}
+
+// moveViews moves each view saved for workspace ws into to as a view of the
+// whole project, keeping its ID and times, and removes it from from once to
+// has it. A view of every workspace, or of the DAGs without one, stays.
+func moveViews(ctx context.Context, from, to persis.Collection, ws string, held func() error) error {
+	records, err := listRecords(ctx, from)
+	if err != nil {
+		return err
+	}
+	for _, rec := range records {
+		var stored view.ViewForStorage
+		if err := persis.Decode(rec, &stored); err != nil {
+			continue
+		}
+		v := stored.ToView()
+		if strings.TrimSpace(v.Workspace) != ws {
+			continue
+		}
+		if err := held(); err != nil {
+			return err
+		}
+		v.Workspace = ""
+		// A kanban view has no scope; the others serve the whole project.
+		if v.WorkspaceScope != "" {
+			v.WorkspaceScope = view.WorkspaceScopeAll
+		}
+		data, err := persis.Encode(v.ToStorage())
+		if err != nil {
+			return err
+		}
+		copied := *rec
+		copied.Data = data
+		// An earlier attempt may have written the view already.
+		if err := to.Create(ctx, &copied); err != nil && !errors.Is(err, persis.ErrConflict) {
+			return fmt.Errorf("write view %s: %w", v.Name, err)
+		}
+		if err := from.Delete(ctx, rec.ID); err != nil && !errors.Is(err, persis.ErrNotFound) {
+			return err
+		}
+	}
+	return nil
 }
 
 // profileSecrets returns, by the ID of each secret that a profile in the
