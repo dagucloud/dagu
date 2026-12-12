@@ -1357,7 +1357,10 @@ the default project's state moves too.
 Rules:
 
 - Migration moves no DAG file, base config file, wiki page, or skill, and
-  edits none. It writes the registry and moves state.
+  edits none. It writes the registry and moves state, and makes each
+  project's DAG directory, `<projects_dir>/<name>/`, as
+  [Create](#create) does. The directory starts empty, so a workspace with
+  no DAG files becomes an active project, not a missing one.
 - A DAG outside the library that ran on v2 runs on v3.0 from the same file,
   in the same working directory, under the same name, with the same base
   config, secrets, profile, notification routes, and incident policies.

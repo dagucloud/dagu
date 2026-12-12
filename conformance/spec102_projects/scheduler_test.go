@@ -43,8 +43,8 @@ func TestSchedulerServesEveryProject(t *testing.T) {
 }
 
 // TestSchedulerServesMigratedProject proves Spec 102 "Changed on Disk" and
-// "Scheduling" for a v2 workspace: the project migration makes of it has no
-// DAG directory, since its DAG file runs in place, yet it is not missing,
+// "Scheduling" for a v2 workspace: the project migration makes of it has an
+// empty DAG directory, since its DAG file runs in place, it is not missing,
 // and the runs waiting in its queues start in it.
 func TestSchedulerServesMigratedProject(t *testing.T) {
 	t.Parallel()
