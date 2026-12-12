@@ -5,8 +5,9 @@ package config
 
 import (
 	"fmt"
+	"os"
+	"runtime"
 	"strconv"
-	"strings"
 )
 
 // Spec 103, "The restricted user". The block sandbox has a closed schema. An unknown
@@ -63,7 +64,7 @@ func (r SandboxRange) String() string {
 // the process. The error names the range, sandbox.uid and
 // worker.max_active_runs.
 func (c SandboxConfig) WorkerRange(maxActiveRuns int) (SandboxRange, error) {
-	process, err := CurrentProcessIDs()
+	process, err := currentProcessIDs()
 	if err != nil {
 		return SandboxRange{}, err
 	}
@@ -71,7 +72,7 @@ func (c SandboxConfig) WorkerRange(maxActiveRuns int) (SandboxRange, error) {
 }
 
 // workerRange is WorkerRange for the IDs of a process.
-func workerRange(first uint32, maxActiveRuns int, process ProcessIDs) (SandboxRange, error) {
+func workerRange(first uint32, maxActiveRuns int, process processIDs) (SandboxRange, error) {
 	size := uint64(1)
 	if maxActiveRuns > 1 {
 		size = uint64(maxActiveRuns) //nolint:gosec // positive
@@ -92,63 +93,36 @@ func describeUIDRange(first uint32, size uint64, worker bool) string {
 	return fmt.Sprintf("%d-%d (sandbox.uid %d)", first, last, first)
 }
 
-// ProcessIDs is the identity of a process, which no restricted user may
-// share. Each ID is the 32 bits that the kernel uses.
-type ProcessIDs struct {
-	// EUID and EGID are the effective user ID and group ID.
-	EUID, EGID uint32
-	// UIDs holds every user ID of the process and GIDs every group ID, its
-	// supplementary groups included. Groups holds the supplementary groups.
-	UIDs, GIDs, Groups []uint32
+// processIDs are the IDs that no restricted user may have: the real and
+// effective user IDs of the process, and its real, effective and
+// supplementary group IDs. Each is kept as the 32 bits that the kernel uses.
+type processIDs struct {
+	uids, gids []uint32
 }
 
-// parseStatusIDs reads the IDs of a process from the content of
-// /proc/<pid>/status: every user ID of the line Uid (real, effective, saved
-// and file system), every group ID of the line Gid, and the supplementary
-// groups of the line Groups. A missing line or a value that is not an ID is
-// an error, so that an ID of the process is never missed.
-func parseStatusIDs(content string) (ProcessIDs, error) {
-	var ids ProcessIDs
-	seen := map[string]bool{}
-	for line := range strings.Lines(content) {
-		key, value, ok := strings.Cut(strings.TrimSpace(line), ":")
-		if !ok || (key != "Uid" && key != "Gid" && key != "Groups") {
-			continue
-		}
-		fields := strings.Fields(value)
-		if key != "Groups" && len(fields) != 4 {
-			return ProcessIDs{}, fmt.Errorf("invalid line %q", strings.TrimSpace(line))
-		}
-		for i, field := range fields {
-			n, err := strconv.ParseUint(field, 10, 32)
-			if err != nil {
-				return ProcessIDs{}, fmt.Errorf("invalid line %q", strings.TrimSpace(line))
-			}
-			id := uint32(n)
-			switch {
-			case key == "Uid":
-				ids.UIDs = append(ids.UIDs, id)
-				if i == 1 {
-					ids.EUID = id
-				}
-			case key == "Gid":
-				ids.GIDs = append(ids.GIDs, id)
-				if i == 1 {
-					ids.EGID = id
-				}
-			default:
-				ids.GIDs = append(ids.GIDs, id)
-				ids.Groups = append(ids.Groups, id)
-			}
-		}
-		seen[key] = true
+// currentProcessIDs returns the IDs of this process. It fails when it cannot
+// read the supplementary groups, so that a group of the process is never
+// missed. On Windows, which has no such IDs, os gives -1, whose 32 bits lie
+// outside every range, and no group.
+func currentProcessIDs() (processIDs, error) {
+	groups, err := os.Getgroups()
+	if err != nil && runtime.GOOS != "windows" {
+		return processIDs{}, fmt.Errorf("read the groups of the process: %w", err)
 	}
-	for _, key := range []string{"Uid", "Gid", "Groups"} {
-		if !seen[key] {
-			return ProcessIDs{}, fmt.Errorf("no line %s", key)
-		}
+	var ids processIDs
+	for _, id := range []int{os.Getuid(), os.Geteuid()} {
+		ids.uids = append(ids.uids, idBits(id))
+	}
+	for _, id := range append([]int{os.Getgid(), os.Getegid()}, groups...) {
+		ids.gids = append(ids.gids, idBits(id))
 	}
 	return ids, nil
+}
+
+// idBits returns the 32 bits of an ID that os gives as an int, which is
+// negative for an ID above 2147483647 where int has 32 bits.
+func idBits(id int) uint32 {
+	return uint32(id) //nolint:gosec // keeps the 32 bits of the ID
 }
 
 // SandboxMode is a value of the key sandbox.mode.
@@ -239,7 +213,7 @@ func sandboxUID(value any) (uint32, error) {
 // checkSandboxRange checks that each of the size IDs from first lies within
 // the limits and is no ID of the process. worker names
 // worker.max_active_runs in the error.
-func checkSandboxRange(first uint32, size uint64, worker bool, process ProcessIDs) error {
+func checkSandboxRange(first uint32, size uint64, worker bool, process processIDs) error {
 	// first is at most 2^32 and size at most 2^63, so the sum fits uint64.
 	last := uint64(first) + size - 1
 	if first < sandboxIDMin || last > sandboxIDMax {
@@ -249,7 +223,7 @@ func checkSandboxRange(first uint32, size uint64, worker bool, process ProcessID
 	for _, taken := range []struct {
 		kind string
 		ids  []uint32
-	}{{"user", process.UIDs}, {"group", process.GIDs}} {
+	}{{"user", process.uids}, {"group", process.gids}} {
 		for _, id := range taken.ids {
 			if uint64(id) >= uint64(first) && uint64(id) <= last {
 				return fmt.Errorf("the range of restricted user IDs %s holds %d, a %s ID of the process: each restricted user needs its own ID",
@@ -269,7 +243,7 @@ func (l *ConfigLoader) loadSandboxConfig(cfg *Config) error {
 		return err
 	}
 	if parsed.Mode == SandboxModeUser && !l.workerSandboxCheck {
-		process, err := CurrentProcessIDs()
+		process, err := currentProcessIDs()
 		if err != nil {
 			return fmt.Errorf("config: check sandbox.uid: %w", err)
 		}

@@ -53,25 +53,29 @@ func requireIsolation(t *testing.T) {
 	}
 }
 
-// usableRange returns the first ID of a range of size IDs that both ID maps
-// of the process cover and that holds no real, effective or supplementary ID
-// of the process, from testUID on and else from 1. Without one, the test is
-// skipped, or fails when requireIsolationEnv is set.
+// usableRange returns the first ID of a range of size IDs that the ID maps
+// of the process cover, as checkIDMaps judges them, and that holds no real,
+// effective or supplementary ID of the process, from testUID on and else
+// from 1. Without one, the test is skipped, or fails when
+// requireIsolationEnv is set.
 func usableRange(t *testing.T, size uint32) uint32 {
 	t.Helper()
 	var maps [][]idExtent
 	for _, file := range []string{uidMapFile, gidMapFile} {
 		content, err := os.ReadFile(filepath.Join(procSelf, file))
+		if errors.Is(err, fs.ErrNotExist) {
+			continue // a kernel without user namespaces, as checkIDMaps reads it
+		}
 		require.NoError(t, err)
 		extents, err := parseIDMap(string(content))
 		require.NoError(t, err)
 		maps = append(maps, extents)
 	}
-	process, err := config.CurrentProcessIDs()
+	groups, err := os.Getgroups()
 	require.NoError(t, err)
 	var taken []uint64
-	for _, id := range append(process.UIDs, process.GIDs...) {
-		taken = append(taken, uint64(id))
+	for _, id := range append([]int{os.Getuid(), os.Geteuid(), os.Getgid(), os.Getegid()}, groups...) {
+		taken = append(taken, uint64(idBits(id)))
 	}
 	for _, from := range []uint64{testUID, 1} {
 		if first, ok := nextUsableRange(maps, taken, from, uint64(size)); ok {
@@ -824,15 +828,15 @@ func TestCheckPtraceScope(t *testing.T) {
 func TestProcHidePID(t *testing.T) {
 	t.Parallel()
 	line := "22 1 0:21 / /proc rw,nosuid,nodev,noexec,relatime shared:12 - proc proc rw,hidepid=invisible\n"
-	option, hidden := procHidePID(line, []uint32{0})
+	option, hidden := procHidePID(line, []int{0})
 	assert.True(t, hidden)
 	assert.Equal(t, "hidepid=invisible", option)
-	_, hidden = procHidePID(strings.Replace(line, ",hidepid=invisible", "", 1), []uint32{0})
+	_, hidden = procHidePID(strings.Replace(line, ",hidepid=invisible", "", 1), []int{0})
 	assert.False(t, hidden)
 	// The option gid of a group of the worker keeps each process visible to it.
-	_, hidden = procHidePID(strings.Replace(line, "hidepid=invisible", "hidepid=invisible,gid=0", 1), []uint32{0})
+	_, hidden = procHidePID(strings.Replace(line, "hidepid=invisible", "hidepid=invisible,gid=0", 1), []int{0})
 	assert.False(t, hidden)
-	_, hidden = procHidePID(strings.Replace(line, "hidepid=invisible", "hidepid=invisible,gid=5", 1), []uint32{0})
+	_, hidden = procHidePID(strings.Replace(line, "hidepid=invisible", "hidepid=invisible,gid=5", 1), []int{0})
 	assert.True(t, hidden)
 }
 

@@ -91,9 +91,6 @@ type Request struct {
 	LockDir string
 	// Log is the step log for the lines of this package.
 	Log io.Writer
-
-	// worker is the identity of the process, which Begin reads.
-	worker config.ProcessIDs
 }
 
 // Step is one untrusted step between Begin and End.
@@ -179,12 +176,7 @@ func Begin(ctx context.Context, req Request) (*Step, error) {
 		// would never end.
 		return nil, fmt.Errorf("untrusted step %q cannot run inside the untrusted step %q", req.StepName, parent)
 	}
-	worker, err := config.CurrentProcessIDs()
-	if err != nil {
-		return nil, fmt.Errorf("untrusted step %q: %w", req.StepName, err)
-	}
-	req.worker = worker
-	if !separateUser(req.Config, worker) {
+	if !separateUser(req.Config) {
 		// Begin stops each process of the restricted user: with these IDs, it
 		// would stop the processes of the worker.
 		return nil, fmt.Errorf("untrusted step %q: %w", req.StepName, errNotSeparateUser)
@@ -229,10 +221,16 @@ func CheckSandbox(cfg config.SandboxConfig, maxActiveRuns int) error {
 var errNotSeparateUser = errors.New("sandbox.uid must not be 0 or an ID of the worker user")
 
 // separateUser reports whether the restricted user of cfg, whose group ID is
-// its user ID, is neither the ID 0 nor the effective user ID or group ID of
-// the worker.
-func separateUser(cfg config.SandboxConfig, worker config.ProcessIDs) bool {
-	return cfg.UID != 0 && cfg.UID != worker.EUID && cfg.UID != worker.EGID
+// its user ID, is neither the ID 0 nor the user ID or the group ID of the
+// worker. The IDs compare as the 32 bits that the kernel uses.
+func separateUser(cfg config.SandboxConfig) bool {
+	return cfg.UID != 0 && cfg.UID != idBits(os.Geteuid()) && cfg.UID != idBits(os.Getegid())
+}
+
+// idBits returns the 32 bits of an ID that os gives as an int, which is
+// negative for an ID above 2147483647 where int has 32 bits.
+func idBits(id int) uint32 {
+	return uint32(id) //nolint:gosec // keeps the 32 bits of the ID
 }
 
 // Isolated reports whether the step runs as the restricted user.

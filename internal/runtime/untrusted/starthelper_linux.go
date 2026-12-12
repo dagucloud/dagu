@@ -17,8 +17,6 @@ import (
 	"syscall"
 
 	"golang.org/x/sys/unix"
-
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 )
 
 // startHelperArg is the argument that makes a Dagu binary the start helper of
@@ -84,34 +82,35 @@ func helperIDArgs(uid, gid uint32) []string {
 }
 
 // parseHelperIDs reads the user ID and the group ID of a helper: each from 1
-// to 4294967295, as helperIDArgs writes them.
-func parseHelperIDs(uidArg, gidArg string) (uid, gid uint32, err error) {
+// to 4294967295, as helperIDArgs writes them. The int of each keeps its 32
+// bits, also where int has 32: the kernel and os.Getuid read them back as the
+// same ID.
+func parseHelperIDs(uidArg, gidArg string) (uid, gid int, err error) {
 	u, uidErr := strconv.ParseUint(uidArg, 10, 32)
 	g, gidErr := strconv.ParseUint(gidArg, 10, 32)
 	if uidErr != nil || gidErr != nil || u == 0 || g == 0 {
 		return 0, 0, errors.New("invalid user or group ID")
 	}
-	return uint32(u), uint32(g), nil
+	return int(uint32(u)), int(uint32(g)), nil //nolint:gosec // keeps the 32 bits of each ID
 }
 
 // changeToUser changes the caller to the user and group, with no supplementary
 // group or capability. The caller stays on its OS thread until the helper
 // exits or replaces itself.
-func changeToUser(uid, gid uint32) error {
+func changeToUser(uid, gid int) error {
 	// Capabilities are per-thread; another runtime thread may retain them.
 	runtime.LockOSThread()
 	if err := syscall.Setgroups([]int{}); err != nil {
 		return err
 	}
-	// The int of an ID keeps its 32 bits, also where int has 32.
-	if err := syscall.Setgid(int(gid)); err != nil { //nolint:gosec // keeps the 32 bits
+	if err := syscall.Setgid(gid); err != nil {
 		return err
 	}
-	if err := syscall.Setuid(int(uid)); err != nil { //nolint:gosec // keeps the 32 bits
+	if err := syscall.Setuid(uid); err != nil {
 		return err
 	}
-	if err := checkChangedIDs(uid, gid); err != nil {
-		return err
+	if os.Getuid() != uid || os.Geteuid() != uid || os.Getgid() != gid || os.Getegid() != gid {
+		return errors.New("the IDs did not change")
 	}
 	// Securebits can preserve capabilities across setuid, including CAP_KILL.
 	header := unix.CapUserHeader{Version: unix.LINUX_CAPABILITY_VERSION_3}
@@ -120,30 +119,6 @@ func changeToUser(uid, gid uint32) error {
 		return fmt.Errorf("clear the capabilities: %w", err)
 	}
 	return nil
-}
-
-// checkChangedIDs checks, from a successful read of the identity of the
-// process, that each of its user IDs is uid, each of its group IDs is gid,
-// and it has no supplementary group.
-func checkChangedIDs(uid, gid uint32) error {
-	ids, err := config.CurrentProcessIDs()
-	if err != nil {
-		return err
-	}
-	if len(ids.Groups) != 0 || !allEqual(ids.UIDs, uid) || !allEqual(ids.GIDs, gid) {
-		return errors.New("the IDs did not change")
-	}
-	return nil
-}
-
-// allEqual reports whether ids is not empty and each of its IDs is id.
-func allEqual(ids []uint32, id uint32) bool {
-	for _, each := range ids {
-		if each != id {
-			return false
-		}
-	}
-	return len(ids) > 0
 }
 
 // readHelperEnv reads the variables of the command and closes their

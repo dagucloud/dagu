@@ -21,7 +21,7 @@ func TestParseHelperIDs(t *testing.T) {
 	args := helperIDArgs(2147483648, 4294967294)
 	uid, gid, err := parseHelperIDs(args[0], args[1])
 	require.NoError(t, err)
-	assert.Equal(t, []uint32{2147483648, 4294967294}, []uint32{uid, gid})
+	assert.Equal(t, []uint32{2147483648, 4294967294}, []uint32{idBits(uid), idBits(gid)})
 
 	for _, ids := range [][2]string{{"0", "10001"}, {"10001", "0"}, {"4294967296", "10001"}, {"-1", "10001"}} {
 		_, _, err := parseHelperIDs(ids[0], ids[1])
