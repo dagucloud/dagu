@@ -4,6 +4,9 @@
 package desktop
 
 import (
+	"slices"
+	"strings"
+
 	"golang.org/x/sys/windows"
 )
 
@@ -12,13 +15,34 @@ var (
 	procEnableWindow      = user32.NewProc("EnableWindow")
 )
 
+// foregroundClasses are the classes, or their beginnings, of the top-level
+// windows whose controls take the foreground for their window as they
+// perform a pattern: the hosts of XAML content and of Chromium.
+var foregroundClasses = []string{
+	"ApplicationFrameWindow", "WinUIDesktopWin32WindowClass", "Windows.UI.Core.CoreWindow",
+	"Microsoft.UI.Content.DesktopChildSiteBridge", "Chrome_WidgetWin_", "CefBrowser",
+}
+
+// takesForeground reports a window of one of foregroundClasses.
+func takesForeground(root windows.HWND) bool {
+	name := make([]uint16, 256)
+	n, err := windows.GetClassName(root, &name[0], int32(len(name))) //nolint:gosec // a fixed small length
+	if err != nil || n <= 0 {
+		return false
+	}
+	class := windows.UTF16ToString(name[:n])
+	return slices.ContainsFunc(foregroundClasses, func(prefix string) bool { return strings.HasPrefix(class, prefix) })
+}
+
 // keepBehind keeps a window from coming forward while one of its elements
-// performs a pattern, and returns what undoes it. A control's handler may
-// take the foreground for its window as it runs, which a window that is
-// disabled and not to be activated cannot do, while the pattern still
-// reaches the element: it travels to the application apart from the input
-// a disabled window refuses. The window already in front is left as it is,
-// since disabling it would cost it the foreground.
+// performs a pattern, and returns what undoes it. The window is marked not
+// to be activated, which holds back a control Windows focuses to perform
+// the pattern. A control of foregroundClasses takes the foreground itself,
+// which a disabled window cannot do, while the pattern still reaches the
+// element: it travels to the application apart from the input a disabled
+// window refuses. Other controls report themselves disabled in a disabled
+// window, so theirs stays enabled. The window already in front is left as
+// it is, since disabling it would cost it the foreground.
 func keepBehind(root windows.HWND) (release func()) {
 	hwnd := uintptr(root)
 	if root == 0 || windows.GetForegroundWindow() == root {
@@ -35,7 +59,7 @@ func keepBehind(root windows.HWND) (release func()) {
 			_, _, _ = procSetWindowLongPtrW.Call(hwnd, signedArg(gwlExStyle), now&^wsExNoActivate)
 		})
 	}
-	if enabled, _, _ := procIsWindowEnabled.Call(hwnd); enabled != 0 {
+	if enabled, _, _ := procIsWindowEnabled.Call(hwnd); enabled != 0 && takesForeground(root) {
 		_, _, _ = procEnableWindow.Call(hwnd, 0)
 		undo = append(undo, func() { _, _, _ = procEnableWindow.Call(hwnd, 1) })
 	}
