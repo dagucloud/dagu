@@ -2,7 +2,24 @@
 
 ## Status
 
-Not implemented.
+Partially implemented. Implemented:
+
+- A service-account key runs as its account: checks 1, 3, and 4 of
+  [Authentication](#authentication), and the service-account row of
+  [Subject](#subject).
+- The [Migration](#migration) of service-account keys, and the key copies
+  of [Downgrade](#downgrade).
+- Through [`/api-keys`](#api-keys): creating a service-account key creates
+  its account, a change of the key's access or `serviceAccountName`
+  changes the account, deleting the key keeps the account, and a change of
+  `attributionClass` answers 400.
+
+Not implemented: `expiresAt`, users' keys following their owner, the
+[Management API](#management-api), the 409 of `/api-keys` for an account
+with other keys, the 10-key limit, [Rotation](#rotation), the account
+entries of [Audit](#audit), [Project Delete](#project-delete), the
+conversion of an account's access by Spec 102, and the
+[User Interface](#user-interface).
 
 ## Scope
 
@@ -257,8 +274,10 @@ an account to every service-account key that has none:
 - Running the migration again changes nothing. Processes that start
   together create each account once.
 - The migration reads only keys and accounts.
-- If an account cannot be stored, the process logs the key and does not
-  start, so no working key turns into a 401.
+- If the accounts cannot be stored, the process logs the error and does
+  not start, so no working key turns into a 401.
+- A key whose stored access is invalid gets no account. The process logs
+  the key's name and ID, and the key fails as an unknown key.
 - Users' keys do not migrate. After the upgrade, a user's key has its
   `effectiveAccess`.
 - Where Spec 102 converts or removes a key's workspace access or grants,
@@ -277,7 +296,7 @@ an account to every service-account key that has none:
   grant a fallback grant, or delete it when that leaves it no role.
 - A change an older binary makes to a service-account key's access is not
   carried to its account. After upgrading again, the account's access
-  applies.
+  applies, and each start rewrites a copy that differs from its account.
 - An older binary that edits a service-account key sets its subject ID to
   `api_key:<key id>`. The next start with this spec gives that key an
   account of that ID if none exists.
