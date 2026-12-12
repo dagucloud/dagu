@@ -221,6 +221,23 @@ func CheckSandbox(cfg config.SandboxConfig, maxActiveRuns int) error {
 	return nil
 }
 
+// CheckTempDir fails, with sandbox.mode: user, when another user could rename
+// or replace the temp folder of the process or a folder above it, so that a
+// folder that Dagu makes there for a run could be swapped (Spec 103,
+// "Isolation", rule 3). Each such folder must belong to root or to the user
+// of the worker and let no other user write it, unless it is sticky, as /tmp
+// is. A worker checks it before it makes the private folder of a run in the
+// temp folder. Another mode, and another system, need no check.
+func CheckTempDir(cfg config.SandboxConfig) error {
+	if cfg.Mode != config.SandboxModeUser {
+		return nil
+	}
+	if err := checkTempDir(); err != nil {
+		return fmt.Errorf("sandbox.mode is %q: %w", cfg.Mode, err)
+	}
+	return nil
+}
+
 // errNotSeparateUser is the error of a restricted user that is the user ID 0
 // or has an ID of the worker user.
 var errNotSeparateUser = errors.New("sandbox.uid must not be 0 or an ID of the worker user")
@@ -404,15 +421,22 @@ func CheckWorkDir(workDir string) error {
 	if err != nil {
 		return fmt.Errorf("resolve the work directory %s: %w", workDir, err)
 	}
-	_, err = os.Lstat(marker)
-	switch {
-	case err == nil:
-		return notGivenBack(workDir, marker)
-	case errors.Is(err, fs.ErrNotExist):
-		return nil
-	default:
-		return fmt.Errorf("read %s: %w: %w", marker, err, ErrRunAborted)
+	// An earlier release made the marker next to the work directory as the
+	// path names it, also when that path is a link.
+	lexical, err := filepath.Abs(workDir)
+	if err != nil {
+		return fmt.Errorf("resolve the work directory %s: %w", workDir, err)
 	}
+	for _, path := range []string{marker, lexical + handoffSuffix} {
+		_, err = os.Lstat(path)
+		switch {
+		case err == nil:
+			return notGivenBack(workDir, path)
+		case !errors.Is(err, fs.ErrNotExist):
+			return fmt.Errorf("read %s: %w: %w", path, err, ErrRunAborted)
+		}
+	}
+	return nil
 }
 
 // TempDir makes a new empty folder that only the user of the step's processes

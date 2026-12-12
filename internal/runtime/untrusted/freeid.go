@@ -4,33 +4,72 @@
 package untrusted
 
 import (
+	"bufio"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os/user"
 	"strconv"
+	"strings"
 )
 
-// checkFreeID fails when the ID of the restricted user is a user account or a
-// group of the host (Spec 103, "The restricted user"): the private folders of
+// accountFiles reads the accounts and the groups of the host as os/user does
+// without cgo: from the files /etc/passwd and /etc/group.
+type accountFiles struct {
+	lookupUser  func(id string) (*user.User, error)
+	lookupGroup func(id string) (*user.Group, error)
+	// passwd opens the file of the accounts, for their primary group IDs.
+	passwd func() (io.ReadCloser, error)
+}
+
+// checkFreeID fails when the ID of the restricted user is the user ID, the
+// primary group ID or the group ID of an account or a group in the account
+// files of the host (Spec 103, "The restricted user"): the private folders of
 // an isolated step let the group of that ID pass them, so no other account may
-// hold it. lookupUser and lookupGroup look an ID up as os/user does. An ID that
-// they do not know is free, and any other error fails the check.
-func checkFreeID(id uint32, lookupUser func(string) (*user.User, error), lookupGroup func(string) (*user.Group, error)) error {
+// hold it. An ID that the files do not name is free, and any other error
+// fails the check. Other sources of accounts, such as NSS, are the duty of the
+// operator.
+func checkFreeID(id uint32, files accountFiles) error {
 	name := strconv.FormatUint(uint64(id), 10)
-	account, err := lookupUser(name)
+	account, err := files.lookupUser(name)
 	if err == nil {
 		return fmt.Errorf("the restricted user ID %s (sandbox.uid) is the user account %q of the host", name, account.Username)
 	}
 	if !unknownID(err) {
 		return fmt.Errorf("look up the restricted user ID %s (sandbox.uid): %w", name, err)
 	}
-	group, err := lookupGroup(name)
+	group, err := files.lookupGroup(name)
 	if err == nil {
 		return fmt.Errorf("the restricted user ID %s (sandbox.uid) is the group %q of the host", name, group.Name)
 	}
 	if !unknownID(err) {
 		return fmt.Errorf("look up the restricted group ID %s (sandbox.uid): %w", name, err)
+	}
+	return checkPrimaryGroup(name, files.passwd)
+}
+
+// checkPrimaryGroup fails when an account of the file of passwd has the
+// primary group ID id, which no line of the groups may name.
+func checkPrimaryGroup(id string, passwd func() (io.ReadCloser, error)) error {
+	file, err := passwd()
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("read the accounts of the host for the restricted group ID %s (sandbox.uid): %w", id, err)
+	}
+	defer func() { _ = file.Close() }()
+	scanner := bufio.NewScanner(file)
+	for scanner.Scan() {
+		// name:password:UID:GID:comment:home:shell
+		fields := strings.Split(scanner.Text(), ":")
+		if len(fields) >= 4 && !strings.HasPrefix(fields[0], "#") && fields[3] == id {
+			return fmt.Errorf("the restricted user ID %s (sandbox.uid) is the primary group of the user account %q of the host", id, fields[0])
+		}
+	}
+	if err := scanner.Err(); err != nil {
+		return fmt.Errorf("read the accounts of the host for the restricted group ID %s (sandbox.uid): %w", id, err)
 	}
 	return nil
 }

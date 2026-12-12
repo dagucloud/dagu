@@ -70,24 +70,65 @@ func TestBeginWithRestrictedUserFails(t *testing.T) {
 	}
 }
 
-// The ID of the restricted user must be neither a user account nor a group of
-// the host, whose members would pass the folders that the restricted group
-// passes (Spec 103, "The restricted user"). An ID that no account has is free;
-// a lookup that fails otherwise fails the check.
+// The ID of the restricted user must be neither the user ID, the primary
+// group ID nor the group ID of an account or a group of the host, whose
+// members would pass the folders that the restricted group passes (Spec 103,
+// "The restricted user"). An ID that no account has is free; a lookup that
+// fails otherwise fails the check.
 func TestCheckFreeID(t *testing.T) {
 	t.Parallel()
 
-	noUser := func(string) (*user.User, error) { return nil, user.UnknownUserIdError(61000) }
-	noGroup := func(id string) (*user.Group, error) { return nil, user.UnknownGroupIdError(id) }
-	assert.NoError(t, checkFreeID(61000, noUser, noGroup))
-	assert.NoError(t, checkFreeID(61000, func(string) (*user.User, error) { return nil, os.ErrNotExist }, noGroup), "a host without an accounts file")
+	passwd := func(text string) func() (io.ReadCloser, error) {
+		return func() (io.ReadCloser, error) { return io.NopCloser(strings.NewReader(text)), nil }
+	}
+	free := accountFiles{
+		lookupUser:  func(string) (*user.User, error) { return nil, user.UnknownUserIdError(61000) },
+		lookupGroup: func(id string) (*user.Group, error) { return nil, user.UnknownGroupIdError(id) },
+		passwd:      passwd("root:x:0:0:root:/root:/bin/sh\n"),
+	}
+	assert.NoError(t, checkFreeID(61000, free))
+	noFiles := free
+	noFiles.lookupUser = func(string) (*user.User, error) { return nil, os.ErrNotExist }
+	noFiles.passwd = func() (io.ReadCloser, error) { return nil, os.ErrNotExist }
+	assert.NoError(t, checkFreeID(61000, noFiles), "a host without the account files")
 
-	account := func(id string) (*user.User, error) { return &user.User{Uid: id, Username: "alice"}, nil }
-	assert.EqualError(t, checkFreeID(61000, account, noGroup), `the restricted user ID 61000 (sandbox.uid) is the user account "alice" of the host`)
-	group := func(id string) (*user.Group, error) { return &user.Group{Gid: id, Name: "staff"}, nil }
-	assert.EqualError(t, checkFreeID(61000, noUser, group), `the restricted user ID 61000 (sandbox.uid) is the group "staff" of the host`)
-	broken := func(string) (*user.Group, error) { return nil, errors.New("read /etc/group: input/output error") }
-	assert.ErrorContains(t, checkFreeID(61000, noUser, broken), "look up the restricted group ID 61000 (sandbox.uid)")
+	account := free
+	account.lookupUser = func(id string) (*user.User, error) { return &user.User{Uid: id, Username: "alice"}, nil }
+	assert.EqualError(t, checkFreeID(61000, account), `the restricted user ID 61000 (sandbox.uid) is the user account "alice" of the host`)
+	group := free
+	group.lookupGroup = func(id string) (*user.Group, error) { return &user.Group{Gid: id, Name: "staff"}, nil }
+	assert.EqualError(t, checkFreeID(61000, group), `the restricted user ID 61000 (sandbox.uid) is the group "staff" of the host`)
+	primary := free
+	primary.passwd = passwd("root:x:0:0:root:/root:/bin/sh\nbob:x:1001:61000::/home/bob:/bin/sh\n")
+	assert.EqualError(t, checkFreeID(61000, primary), `the restricted user ID 61000 (sandbox.uid) is the primary group of the user account "bob" of the host`)
+	broken := free
+	broken.lookupGroup = func(string) (*user.Group, error) { return nil, errors.New("read /etc/group: input/output error") }
+	assert.ErrorContains(t, checkFreeID(61000, broken), "look up the restricted group ID 61000 (sandbox.uid)")
+}
+
+// A marker next to the work directory fails CheckWorkDir, at the place where
+// a step makes it, beside the resolved work directory, and at the place where
+// an earlier release made it, beside a link that names the work directory.
+func TestCheckWorkDirFindsBothMarkers(t *testing.T) {
+	t.Parallel()
+	if goruntime.GOOS == "windows" {
+		t.Skip("a symbolic link needs a privilege on Windows")
+	}
+
+	base := t.TempDir()
+	work := filepath.Join(base, "private", "work")
+	require.NoError(t, os.MkdirAll(work, 0o700))
+	link := filepath.Join(base, "link")
+	require.NoError(t, os.Symlink(work, link))
+	require.NoError(t, CheckWorkDir(link))
+
+	for _, marker := range []string{work + handoffSuffix, link + handoffSuffix} {
+		require.NoError(t, os.WriteFile(marker, nil, 0o600))
+		err := CheckWorkDir(link)
+		require.ErrorIs(t, err, ErrRunAborted, marker)
+		assert.ErrorContains(t, err, "not given back safely", marker)
+		require.NoError(t, os.Remove(marker))
+	}
 }
 
 // A trusted step and a step without isolation get an empty private folder

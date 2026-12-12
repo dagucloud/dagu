@@ -157,7 +157,7 @@ func (iso *isolation) discoverGit() error {
 		}
 		return nil
 	}
-	return walkFD(iso.workDir, func(e *fsEntry) (bool, error) {
+	return iso.walkWork(func(e *fsEntry) (bool, error) {
 		if e.path == iso.workDir {
 			// A work directory that git opens as a repository stays with the
 			// worker as a whole.
@@ -230,7 +230,7 @@ func (iso *isolation) handoff() error {
 	}
 	protected := iso.protectedPaths()
 	iso.handedOff = true
-	return walkFD(iso.workDir, func(e *fsEntry) (bool, error) {
+	return iso.walkWork(func(e *fsEntry) (bool, error) {
 		switch {
 		case iso.gitDirs[e.path]:
 			return true, iso.protectGitTree(e)
@@ -340,7 +340,13 @@ func (iso *isolation) unmarkUnlessAborted(restoreErr error) error {
 	if iso.marker == "" || errors.Is(restoreErr, ErrRunAborted) {
 		return restoreErr
 	}
-	if err := os.Remove(iso.marker); err != nil && !errors.Is(err, fs.ErrNotExist) {
+	var err error
+	if iso.runFolder != nil {
+		err = unix.Unlinkat(iso.runFolder.fd, filepath.Base(iso.marker), 0)
+	} else {
+		err = os.Remove(iso.marker)
+	}
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return errors.Join(restoreErr, stepError(iso.step, "remove the file", iso.marker, err))
 	}
 	iso.marker = ""
@@ -439,7 +445,7 @@ func (iso *isolation) restore(verifyGit bool) error {
 	var errs []error
 	fail := func(err error) { errs = append(errs, err) }
 	if iso.workDir != "" {
-		walkErr := walkFD(iso.workDir, func(e *fsEntry) (bool, error) {
+		walkErr := iso.walkWork(func(e *fsEntry) (bool, error) {
 			switch {
 			case !verifyGit && (iso.gitDirs[e.path] || iso.gitEntries[e.path] || e.name == ".git"):
 				return true, iso.restoreGitModes(e, fail)

@@ -714,7 +714,7 @@ func TestIsolatedStepRefusesAPrivateFolder(t *testing.T) {
 		change func(t *testing.T, dir string)
 		want   string
 	}{
-		"of another user": {want: "does not belong to the user of the worker", change: func(t *testing.T, dir string) {
+		"of another user": {want: "must be a folder of root or of the user of the worker", change: func(t *testing.T, dir string) {
 			require.NoError(t, os.Chown(dir, testUID+1, testGID+1))
 		}},
 		"with a default ACL": {want: "has an ACL", change: func(t *testing.T, dir string) {
