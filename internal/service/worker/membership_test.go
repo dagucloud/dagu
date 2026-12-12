@@ -631,7 +631,7 @@ func TestEnrollRoundPrecedence(t *testing.T) {
 		{name: "H2COnlyBeforeUnreachable", a: roundH2COnly, b: roundUnreachable, wantRetry: noTLSA},
 		{name: "OwnTLSBeforeUnreachable", a: roundOwnTLS, b: roundUnreachable, wantRetry: ownA},
 		{name: "LastH2COnly", a: roundH2COnly, b: roundH2COnly, wantRetry: noTLSB},
-		{name: "LastUnreachable", a: roundUnreachable, b: roundUnreachable, wantRetry: unreachable},
+		{name: "BothUnreachable", a: roundUnreachable, b: roundUnreachable, wantRetry: unreachable},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			addrA, addrB := servers.address(tc.a), servers.address(tc.b)
