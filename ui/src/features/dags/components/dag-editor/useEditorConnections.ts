@@ -161,14 +161,10 @@ export function useEditorConnections(
       state: 'ready',
       workspace: scope,
       list: connections.map((connection) => ({
-        name: connection.name,
-        provider: connection.provider,
-        status: connection.status,
-        account: connection.account || undefined,
+        ...connection,
         tools: hasTools(connection)
           ? (tools[toolsKey(connection.name)] ?? UNREAD_TOOLS)
           : NO_TOOLS,
-        record: connection,
       })),
       refresh,
     };

@@ -150,7 +150,7 @@ export function useConnectionActions({
     }
   };
 
-  const connect = ({ record }: EditorConnectionHint, added: boolean) => {
+  const connect = (record: Connection, added: boolean) => {
     const route = connectRoute(record);
     if (route === 'sign-in') {
       start({ step: 'sign-in', record, added, done: false });
@@ -180,8 +180,7 @@ export function useConnectionActions({
     // The list's copy is the latest, as after the connection is added
     // again with another client.
     const latest =
-      list.find((connection) => connection.name === record.name)?.record ??
-      record;
+      list.find((connection) => connection.name === record.name) ?? record;
     signIn = (
       <ConnectDialog
         connection={latest}

@@ -2,11 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import type { JSONSchema } from '@/lib/schema-utils';
-import {
-  ConnectionProviderName,
-  type ConnectionStatus,
-  type components,
-} from '@/api/v1/schema';
+import { ConnectionProviderName, type components } from '@/api/v1/schema';
 
 type Connection = components['schemas']['Connection'];
 type ConnectionToolServer = components['schemas']['ConnectionToolServer'];
@@ -24,16 +20,12 @@ export type EditorConnectionTools =
   | { state: 'failed' }
   | { state: 'ready'; servers: ConnectionToolServer[] };
 
-/** A connection of the DAG's workspace, as the editor offers it. */
-export interface EditorConnectionHint {
-  name: string;
-  provider: ConnectionProviderName;
-  status: ConnectionStatus;
-  /** The account that the connection signed in as, when it names one. */
-  account?: string;
+/**
+ * A connection of the DAG's workspace as the server listed it, with the
+ * tools that the editor read for it.
+ */
+export interface EditorConnectionHint extends Connection {
   tools: EditorConnectionTools;
-  /** The connection as the server listed it, which its connect dialog takes. */
-  record: Connection;
 }
 
 /**

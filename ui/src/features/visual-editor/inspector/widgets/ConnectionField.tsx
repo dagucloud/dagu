@@ -228,7 +228,7 @@ function ConnectLine({
   const fetching = actions.fetching === connection.name;
   const problem =
     actions.problem?.name === connection.name ? actions.problem.message : null;
-  if (connectRoute(connection.record) === null) {
+  if (connectRoute(connection) === null) {
     // A broken connection is added again, and one that holds its own
     // credential changes its settings: both on its page.
     return (

@@ -142,23 +142,13 @@ const tracker = connectionHint({
   status: ConnectionStatus.connected,
   tools: { state: 'unread' },
 });
-const claude = connectionHint(
-  {
-    name: 'claude',
-    provider: ConnectionProviderName.model,
-    status: ConnectionStatus.connected,
-    tools: { state: 'none' },
-  },
-  { grant: ConnectionGrant.api_key }
-);
-
-/** connection as the server lists it once its status is status. */
-function withStatus(
-  connection: EditorConnectionHint,
-  status: ConnectionStatus
-): EditorConnectionHint {
-  return { ...connection, status, record: { ...connection.record, status } };
-}
+const claude = connectionHint({
+  name: 'claude',
+  provider: ConnectionProviderName.model,
+  status: ConnectionStatus.connected,
+  tools: { state: 'none' },
+  grant: ConnectionGrant.api_key,
+});
 
 function ready(list: EditorConnectionHint[]): EditorConnections {
   return {
@@ -300,15 +290,13 @@ async function signIn(
 
 /** The MCP connection linear, as the server lists it. */
 function linear(status: ConnectionStatus): EditorConnectionHint {
-  return connectionHint(
-    {
-      name: 'linear',
-      provider: ConnectionProviderName.mcp,
-      status,
-      tools: { state: 'unread' },
-    },
-    { resource: 'https://mcp.example.com/mcp' }
-  );
+  return connectionHint({
+    name: 'linear',
+    provider: ConnectionProviderName.mcp,
+    status,
+    tools: { state: 'unread' },
+    resource: 'https://mcp.example.com/mcp',
+  });
 }
 
 /** Adds linear through the MCP wizard, up to its connect dialog. */
@@ -319,7 +307,7 @@ async function addLinear(
   api.routes['POST /connections'] = () => {
     const added = linear(ConnectionStatus.pending);
     server.list = [...server.list, added];
-    return added.record;
+    return added;
   };
   openList();
   await user.click(screen.getByRole('button', { name: 'New connection' }));
@@ -427,7 +415,7 @@ describe('ConnectionField', () => {
     renderField(
       { connection: 'drive' },
       {
-        connections: ready([withStatus(drive, ConnectionStatus.broken)]),
+        connections: ready([{ ...drive, status: ConnectionStatus.broken }]),
       }
     );
 
@@ -659,7 +647,7 @@ describe('ConnectionField', () => {
     const user = userEvent.setup();
     const server = { list: [github, drive] };
     signInRoutes(() => {
-      server.list = [github, withStatus(drive, ConnectionStatus.connected)];
+      server.list = [github, { ...drive, status: ConnectionStatus.connected }];
     });
     const { onChange, refresh } = renderLive({ connection: 'drive' }, server);
 
@@ -685,15 +673,13 @@ describe('ConnectionField', () => {
   // the client's token again, in place.
   it('fetches the token of a client credentials connection', async () => {
     const user = userEvent.setup();
-    const reports = connectionHint(
-      {
-        name: 'reports',
-        provider: ConnectionProviderName.oauth2,
-        status: ConnectionStatus.pending,
-        tools: { state: 'none' },
-      },
-      { grant: ConnectionGrant.client_credentials }
-    );
+    const reports = connectionHint({
+      name: 'reports',
+      provider: ConnectionProviderName.oauth2,
+      status: ConnectionStatus.pending,
+      tools: { state: 'none' },
+      grant: ConnectionGrant.client_credentials,
+    });
     const server = { list: [reports] };
     api.routes['POST /connections/{name}/token'] = () =>
       new ApiFailure(502, {
@@ -710,7 +696,7 @@ describe('ConnectionField', () => {
     expect(trigger()).toHaveFocus();
 
     api.routes['POST /connections/{name}/token'] = () => {
-      server.list = [withStatus(reports, ConnectionStatus.connected)];
+      server.list = [{ ...reports, status: ConnectionStatus.connected }];
       return {};
     };
     await user.click(screen.getByRole('button', { name: 'Connect' }));

@@ -7,33 +7,26 @@ import type { EditorConnectionHint } from '../connectionSchema';
 type Connection = components['schemas']['Connection'];
 
 /**
- * A hint as the editor offers a listed connection: its record agrees with
- * the hint, in workspace ops and with the authorization code grant unless
- * record says otherwise.
+ * A connection as the editor offers it: the record that the server lists,
+ * in workspace ops and with the authorization code grant unless hint says
+ * otherwise, and its tools.
  */
 export function connectionHint(
-  hint: Omit<EditorConnectionHint, 'record'>,
-  record: Partial<Connection> = {}
+  hint: Pick<EditorConnectionHint, 'name' | 'provider' | 'status' | 'tools'> &
+    Partial<Connection>
 ): EditorConnectionHint {
   return {
+    workspace: 'ops',
+    app: 'app-1',
+    grant: ConnectionGrant.authorization_code,
+    services: [],
+    scopes: [],
+    boundHosts: [],
+    allowTokenExport: false,
+    grantedScopes: [],
+    refreshTokenConfigured: false,
+    createdAt: '2026-11-01T00:00:00Z',
+    updatedAt: '2026-11-01T00:00:00Z',
     ...hint,
-    record: {
-      name: hint.name,
-      workspace: 'ops',
-      provider: hint.provider,
-      app: 'app-1',
-      grant: ConnectionGrant.authorization_code,
-      services: [],
-      scopes: [],
-      boundHosts: [],
-      allowTokenExport: false,
-      status: hint.status,
-      account: hint.account,
-      grantedScopes: [],
-      refreshTokenConfigured: false,
-      createdAt: '2026-11-01T00:00:00Z',
-      updatedAt: '2026-11-01T00:00:00Z',
-      ...record,
-    },
   };
 }
