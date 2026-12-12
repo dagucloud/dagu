@@ -1,11 +1,14 @@
 // Copyright (C) 2026 Yota Hamada
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+//go:build windows && (amd64 || arm64)
+
 package desktop
 
 import (
 	"slices"
 	"strings"
+	"sync"
 
 	"golang.org/x/sys/windows"
 )
@@ -58,27 +61,55 @@ func keepBehind(w WindowID) (release func()) {
 	if root == 0 || !owned() || windows.GetForegroundWindow() == root {
 		return func() {}
 	}
-	var undo []func()
-	exStyle, _, _ := procGetWindowLongPtrW.Call(hwnd, signedArg(gwlExStyle))
-	if exStyle&wsExNoActivate == 0 {
-		_, _, _ = procSetWindowLongPtrW.Call(hwnd, signedArg(gwlExStyle), exStyle|wsExNoActivate)
-		undo = append(undo, func() {
-			// Only the bit set here is cleared, so a style the
-			// application changed meanwhile stays.
-			now, _, _ := procGetWindowLongPtrW.Call(hwnd, signedArg(gwlExStyle))
-			_, _, _ = procSetWindowLongPtrW.Call(hwnd, signedArg(gwlExStyle), now&^wsExNoActivate)
-		})
+	keptBehind.Lock()
+	defer keptBehind.Unlock()
+	kept := keptBehind.windows[root]
+	if kept == nil {
+		kept = &keptWindow{}
+		keptBehind.windows[root] = kept
+		exStyle, _, _ := procGetWindowLongPtrW.Call(hwnd, signedArg(gwlExStyle))
+		if exStyle&wsExNoActivate == 0 {
+			_, _, _ = procSetWindowLongPtrW.Call(hwnd, signedArg(gwlExStyle), exStyle|wsExNoActivate)
+			kept.undo = append(kept.undo, func() {
+				// Only the bit set here is cleared, so a style the
+				// application changed meanwhile stays.
+				now, _, _ := procGetWindowLongPtrW.Call(hwnd, signedArg(gwlExStyle))
+				_, _, _ = procSetWindowLongPtrW.Call(hwnd, signedArg(gwlExStyle), now&^wsExNoActivate)
+			})
+		}
+		if enabled, _, _ := procIsWindowEnabled.Call(hwnd); enabled != 0 && takesForeground(root) {
+			_, _, _ = procEnableWindow.Call(hwnd, 0)
+			kept.undo = append(kept.undo, func() { _, _, _ = procEnableWindow.Call(hwnd, 1) })
+		}
 	}
-	if enabled, _, _ := procIsWindowEnabled.Call(hwnd); enabled != 0 && takesForeground(root) {
-		_, _, _ = procEnableWindow.Call(hwnd, 0)
-		undo = append(undo, func() { _, _, _ = procEnableWindow.Call(hwnd, 1) })
-	}
+	kept.calls++
 	return func() {
+		keptBehind.Lock()
+		defer keptBehind.Unlock()
+		if kept.calls--; kept.calls > 0 {
+			return
+		}
+		delete(keptBehind.windows, root)
 		if !owned() {
 			return
 		}
-		for i := len(undo) - 1; i >= 0; i-- {
-			undo[i]()
+		for i := len(kept.undo) - 1; i >= 0; i-- {
+			kept.undo[i]()
 		}
 	}
+}
+
+// keptBehind is the windows calls keep behind now. A pattern may still run
+// after its caller stopped waiting, beside the next one on the same window,
+// so the window is put back only when the last of them ends.
+var keptBehind = struct {
+	sync.Mutex
+	windows map[windows.HWND]*keptWindow
+}{windows: map[windows.HWND]*keptWindow{}}
+
+// keptWindow is a window kept behind: how many calls keep it there, and
+// what puts it back as the first of them found it.
+type keptWindow struct {
+	calls int
+	undo  []func()
 }
