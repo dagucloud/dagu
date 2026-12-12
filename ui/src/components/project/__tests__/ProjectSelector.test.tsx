@@ -231,10 +231,11 @@ describe('ProjectSelector', () => {
 
   // A queue defined in config.yaml serves every project.
   it('keeps a queue page that the other project has', async () => {
-    renderSelector('/queues/shared');
+    const { selectProject } = renderSelector('/queues/shared');
     await choose('Infrastructure Team');
 
-    await waitFor(() => expect(location()).toBe('/queues/shared'));
+    await waitFor(() => expect(selectProject).toHaveBeenCalledWith('infra'));
+    expect(location()).toBe('/queues/shared');
   });
 
   it('shows the connection list when the other project lacks the connection', async () => {
