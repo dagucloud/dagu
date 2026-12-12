@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"slices"
 	"time"
 
 	"github.com/dagucloud/dagu/v2/api/v1"
@@ -116,7 +117,11 @@ func (a *API) GetServiceAccount(ctx context.Context, request api.GetServiceAccou
 		return nil, err
 	}
 
-	account, err := a.managedServiceAccount(ctx, manager, request.ServiceAccountId)
+	managed, err := a.managedServiceAccount(ctx, manager, request.ServiceAccountId)
+	if err != nil {
+		return nil, err
+	}
+	account, err := a.authService.ServiceAccountKeys(ctx, managed)
 	if err != nil {
 		return nil, err
 	}
@@ -152,6 +157,12 @@ func (a *API) UpdateServiceAccount(ctx context.Context, request api.UpdateServic
 	if err != nil {
 		return nil, err
 	}
+	// A change leaves the keys as they are. They are read before it, so a
+	// stored change is always answered with success.
+	keys, err := a.authService.ServiceAccountKeys(ctx, current)
+	if err != nil {
+		return nil, err
+	}
 
 	input := authservice.UpdateServiceAccountInput{
 		Name:        body.Name,
@@ -173,15 +184,15 @@ func (a *API) UpdateServiceAccount(ctx context.Context, request api.UpdateServic
 		if err := a.refuseGrantsOnDeleting(ctx, projectGrants); err != nil {
 			return nil, err
 		}
-		keepFallback(projectGrants, current.Account.ProjectGrants)
+		keepFallback(projectGrants, current.ProjectGrants)
 		input.ProjectGrants = &projectGrants
 	}
 	if body.WorkspaceAccess != nil {
-		role := current.Account.Role
+		role := current.Role
 		if input.Role != nil {
 			role = *input.Role
 		}
-		hasProjectGrants := len(current.Account.ProjectGrants) > 0
+		hasProjectGrants := len(current.ProjectGrants) > 0
 		if input.ProjectGrants != nil {
 			hasProjectGrants = len(*input.ProjectGrants) > 0
 		}
@@ -191,10 +202,10 @@ func (a *API) UpdateServiceAccount(ctx context.Context, request api.UpdateServic
 	}
 	// The rule applies to the account as stored when the change is written,
 	// which another process may have changed since the read above.
-	var wasDisabled bool
-	input.Check = func(before, after *auth.ServiceAccount) error {
-		wasDisabled = before.Disabled
-		if !manager.managesAccount(before) {
+	var before auth.ServiceAccount
+	input.Check = func(stored, after *auth.ServiceAccount) error {
+		before = *stored
+		if !manager.managesAccount(stored) {
 			return serviceAccountNotFoundError()
 		}
 		if !manager.managesAccount(after) {
@@ -208,16 +219,16 @@ func (a *API) UpdateServiceAccount(ctx context.Context, request api.UpdateServic
 		return nil, serviceAccountError(err)
 	}
 
-	a.logServiceAccountUpdate(ctx, account, input)
-	if input.Disabled != nil && *input.Disabled != wasDisabled {
+	a.logServiceAccountUpdate(ctx, &before, account)
+	if before.Disabled != account.Disabled {
 		action := "service_account_enable"
 		if account.Disabled {
 			action = "service_account_disable"
 		}
 		a.logAudit(ctx, audit.CategoryAPIKey, action, serviceAccountAuditDetails(account))
 	}
-	current.Account = account
-	return api.UpdateServiceAccount200JSONResponse{ServiceAccount: manager.toServiceAccount(current)}, nil
+	keys.Account = account
+	return api.UpdateServiceAccount200JSONResponse{ServiceAccount: manager.toServiceAccount(keys)}, nil
 }
 
 // DeleteServiceAccount deletes a service account the caller manages (see
@@ -241,16 +252,17 @@ func (a *API) DeleteServiceAccount(ctx context.Context, request api.DeleteServic
 		return nil, serviceAccountError(err)
 	}
 
-	a.logAudit(ctx, audit.CategoryAPIKey, "service_account_delete", serviceAccountAuditDetails(current.Account))
+	a.logAudit(ctx, audit.CategoryAPIKey, "service_account_delete", serviceAccountAuditDetails(current))
 	return api.DeleteServiceAccount204Response{}, nil
 }
 
 // managedServiceAccount returns the service account with the given ID when
 // the caller manages it, and the not-found error of a missing account
-// otherwise.
+// otherwise. It reads no key, so the answer for an account the caller may
+// not manage does not depend on the keys.
 func (a *API) managedServiceAccount(
 	ctx context.Context, manager *apiKeyManager, id string,
-) (*authservice.ServiceAccountWithKeys, error) {
+) (*auth.ServiceAccount, error) {
 	account, err := a.authService.GetServiceAccount(ctx, id)
 	if errors.Is(err, auth.ErrServiceAccountNotFound) {
 		return nil, serviceAccountNotFoundError()
@@ -258,7 +270,7 @@ func (a *API) managedServiceAccount(
 	if err != nil {
 		return nil, err
 	}
-	if !manager.managesAccount(account.Account) {
+	if !manager.managesAccount(account) {
 		return nil, serviceAccountNotFoundError()
 	}
 	return account, nil
@@ -275,29 +287,38 @@ func (a *API) logServiceAccountCreate(ctx context.Context, account *auth.Service
 }
 
 // logServiceAccountUpdate writes the audit entry of a change to an
-// account's name, description, or access, naming the fields input sets.
-// A change of the disabled state alone writes none.
-func (a *API) logServiceAccountUpdate(ctx context.Context, account *auth.ServiceAccount, input authservice.UpdateServiceAccountInput) {
-	details := serviceAccountAuditDetails(account)
-	changed := len(details)
-	if input.Name != nil {
-		details["name"] = *input.Name
+// account's name, description, or access, with the new value of each field
+// that changed. A request that resends current values, or changes only the
+// disabled state, writes none.
+func (a *API) logServiceAccountUpdate(ctx context.Context, before, after *auth.ServiceAccount) {
+	details := serviceAccountAuditDetails(after)
+	unchanged := len(details)
+	if before.Name != after.Name {
+		details["name"] = after.Name
 	}
-	if input.Description != nil {
-		details["description"] = *input.Description
+	if before.Description != after.Description {
+		details["description"] = after.Description
 	}
-	if input.Role != nil {
-		details["role"] = string(*input.Role)
+	if before.Role != after.Role {
+		details["role"] = string(after.Role)
 	}
-	if input.WorkspaceAccess != nil {
-		details["workspace_access"] = toAPIWorkspaceAccess(input.WorkspaceAccess)
+	if !auth.WorkspaceAccessEqual(before.WorkspaceAccess, after.WorkspaceAccess) {
+		details["workspace_access"] = toAPIWorkspaceAccess(after.WorkspaceAccess)
 	}
-	if input.ProjectGrants != nil {
-		details["project_grants"] = *input.ProjectGrants
+	if !sameProjectGrants(before.ProjectGrants, after.ProjectGrants) {
+		details["project_grants"] = after.ProjectGrants
 	}
-	if len(details) > changed {
+	if len(details) > unchanged {
 		a.logAudit(ctx, audit.CategoryAPIKey, "service_account_update", details)
 	}
+}
+
+// sameProjectGrants reports whether a and b hold the same grants, in any
+// order.
+func sameProjectGrants(a, b []auth.ProjectGrant) bool {
+	return len(a) == len(b) && !slices.ContainsFunc(a, func(grant auth.ProjectGrant) bool {
+		return !slices.Contains(b, grant)
+	})
 }
 
 // keyServiceAccount returns the account of a service-account key as the key

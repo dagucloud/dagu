@@ -5,6 +5,9 @@ package api_test
 
 import (
 	"net/http"
+	"os"
+	"runtime"
+	"strings"
 	"testing"
 
 	"github.com/dagucloud/dagu/v2/api/v1"
@@ -66,6 +69,11 @@ func TestServiceAccounts_Lifecycle(t *testing.T) {
 	server.Client().Post(serviceAccountsPath, api.CreateServiceAccountRequest{Name: "  ", Role: api.UserRoleViewer}).
 		WithBearerToken(admin).ExpectStatus(http.StatusBadRequest).Send(t)
 	server.Client().Post(serviceAccountsPath, api.CreateServiceAccountRequest{Name: "bad", Role: "root"}).
+		WithBearerToken(admin).ExpectStatus(http.StatusBadRequest).Send(t)
+	long := strings.Repeat("d", 501)
+	server.Client().Post(serviceAccountsPath, api.CreateServiceAccountRequest{Name: "long", Role: api.UserRoleViewer, Description: &long}).
+		WithBearerToken(admin).ExpectStatus(http.StatusBadRequest).Send(t)
+	server.Client().Patch(serviceAccountsPath+"/"+created.Id, api.UpdateServiceAccountRequest{Description: &long}).
 		WithBearerToken(admin).ExpectStatus(http.StatusBadRequest).Send(t)
 
 	key := createAccountKey(t, server, admin, "deploy-1", "deploy")
@@ -171,6 +179,42 @@ func TestServiceAccounts_ProjectManager(t *testing.T) {
 	server.Client().Get(serviceAccountsPath).WithBearerToken(developer.Key).ExpectStatus(http.StatusForbidden).Send(t)
 }
 
+// A caller who may not manage an account gets 404 for it even when the keys
+// cannot be read, since the account alone decides; reading an account the
+// caller manages does fail.
+func TestServiceAccounts_HiddenWithoutKeyRead(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("directory permissions do not stop reads on Windows")
+	}
+	t.Parallel()
+	server := setupProjectsAuthServer(t, "payments")
+	admin := getAdminToken(t, server)
+	createUser(t, server, admin, newProjectUserRequest("pm", api.ProjectGrant{Project: "payments", Role: api.UserRoleManager}))
+	var login api.LoginResponse
+	server.Client().Post("/api/v1/auth/login", api.LoginRequest{Username: "pm", Password: "testpass123"}).
+		ExpectStatus(http.StatusOK).Send(t).Unmarshal(t, &login)
+	hidden := createServiceAccount(t, server, admin, api.CreateServiceAccountRequest{Name: "server-wide", Role: api.UserRoleOperator})
+	managed := createServiceAccount(t, server, login.Token, api.CreateServiceAccountRequest{
+		Name: "payments-runner", Role: api.UserRoleViewer,
+		WorkspaceAccess: &api.WorkspaceAccess{All: false, Grants: []api.WorkspaceGrant{}},
+		ProjectGrants:   &api.ProjectGrants{{Project: "payments", Role: api.UserRoleOperator}},
+	})
+	createAccountKey(t, server, admin, "ci-1", "ci")
+
+	keysDir := server.Config.Paths.APIKeysDir
+	require.NoError(t, os.Chmod(keysDir, 0))
+	t.Cleanup(func() { _ = os.Chmod(keysDir, 0o750) })
+
+	hiddenPath := serviceAccountsPath + "/" + hidden.Id
+	description := "x"
+	server.Client().Get(hiddenPath).WithBearerToken(login.Token).ExpectStatus(http.StatusNotFound).Send(t)
+	server.Client().Patch(hiddenPath, api.UpdateServiceAccountRequest{Description: &description}).
+		WithBearerToken(login.Token).ExpectStatus(http.StatusNotFound).Send(t)
+	server.Client().Delete(hiddenPath).WithBearerToken(login.Token).ExpectStatus(http.StatusNotFound).Send(t)
+	server.Client().Get(serviceAccountsPath+"/"+managed.Id).WithBearerToken(login.Token).
+		ExpectStatus(http.StatusInternalServerError).Send(t)
+}
+
 func serviceAccountNames(accounts []api.ServiceAccount) []string {
 	names := make([]string, 0, len(accounts))
 	for _, account := range accounts {
@@ -189,6 +233,11 @@ func TestServiceAccounts_Audit(t *testing.T) {
 
 	key := createAccountKey(t, server, admin, "deploy-1", "deploy")
 	accountPath := serviceAccountsPath + "/" + *key.ApiKey.ServiceAccountId
+	// Resending the account's current role through /api-keys changes the
+	// key's record only.
+	operator := api.UserRoleOperator
+	server.Client().Patch("/api/v1/api-keys/"+key.ApiKey.Id, api.UpdateAPIKeyRequest{Role: &operator}).
+		WithBearerToken(admin).ExpectStatus(http.StatusOK).Send(t)
 	name, disabled, enabled := "deploy-bot", true, false
 	server.Client().Patch(accountPath, api.UpdateServiceAccountRequest{Name: &name, Disabled: &disabled}).
 		WithBearerToken(admin).ExpectStatus(http.StatusOK).Send(t)
@@ -208,7 +257,7 @@ func TestServiceAccounts_Audit(t *testing.T) {
 		actions = append(actions, entry.Action)
 	}
 	assert.ElementsMatch(t, []string{
-		"service_account_create", "api_key_create",
+		"service_account_create", "api_key_create", "api_key_update",
 		"service_account_update", "service_account_disable",
 		"service_account_enable",
 		"service_account_delete",

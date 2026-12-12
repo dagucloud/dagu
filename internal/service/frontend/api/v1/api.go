@@ -278,7 +278,8 @@ type AuthService interface {
 	HasAPIKeyStore() bool
 	// Service account management
 	ListServiceAccounts(ctx context.Context) ([]*authservice.ServiceAccountWithKeys, error)
-	GetServiceAccount(ctx context.Context, id string) (*authservice.ServiceAccountWithKeys, error)
+	GetServiceAccount(ctx context.Context, id string) (*auth.ServiceAccount, error)
+	ServiceAccountKeys(ctx context.Context, account *auth.ServiceAccount) (*authservice.ServiceAccountWithKeys, error)
 	CreateServiceAccount(ctx context.Context, input authservice.CreateServiceAccountInput, creatorID string) (*auth.ServiceAccount, error)
 	UpdateServiceAccount(ctx context.Context, id string, input authservice.UpdateServiceAccountInput) (*auth.ServiceAccount, error)
 	DeleteServiceAccount(ctx context.Context, id string) error

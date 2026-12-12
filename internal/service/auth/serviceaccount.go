@@ -112,15 +112,20 @@ func (s *Service) ListServiceAccounts(ctx context.Context) ([]*ServiceAccountWit
 	return out, nil
 }
 
-// GetServiceAccount returns the service account with the given ID and its
-// keys. Returns auth.ErrServiceAccountNotFound if the account does not exist.
-func (s *Service) GetServiceAccount(ctx context.Context, id string) (*ServiceAccountWithKeys, error) {
+// GetServiceAccount returns the service account with the given ID, without
+// reading its keys. Returns auth.ErrServiceAccountNotFound if the account
+// does not exist.
+func (s *Service) GetServiceAccount(ctx context.Context, id string) (*auth.ServiceAccount, error) {
 	if s.apiKeyStore == nil {
 		return nil, ErrAPIKeyNotConfigured
 	}
-	account, err := s.serviceAccountStore.GetByID(ctx, id)
-	if err != nil {
-		return nil, err
+	return s.serviceAccountStore.GetByID(ctx, id)
+}
+
+// ServiceAccountKeys returns account with its keys.
+func (s *Service) ServiceAccountKeys(ctx context.Context, account *auth.ServiceAccount) (*ServiceAccountWithKeys, error) {
+	if s.apiKeyStore == nil {
+		return nil, ErrAPIKeyNotConfigured
 	}
 	keys, err := s.keysByServiceAccount(ctx)
 	if err != nil {
@@ -241,11 +246,11 @@ func (s *Service) UpdateServiceAccount(
 	if input.Name == nil && input.Role == nil && input.WorkspaceAccess == nil && input.ProjectGrants == nil {
 		return account, nil
 	}
-	// The copies are written even when the request goes away, so the keys
-	// do not keep the account's former access.
-	if err := s.copyServiceAccount(context.WithoutCancel(ctx), account); err != nil {
-		return nil, err
-	}
+	// The account write is the change: the copies only serve older releases,
+	// and each start rewrites a copy that differs. They are written even
+	// when the request goes away, and a copy that fails does not fail the
+	// change.
+	s.copyServiceAccount(context.WithoutCancel(ctx), account)
 	return account, nil
 }
 
@@ -274,21 +279,24 @@ func (s *Service) DeleteServiceAccount(ctx context.Context, id string) error {
 }
 
 // copyServiceAccount rewrites the copy of account's access and name on each
-// of its keys whose copy differs.
-func (s *Service) copyServiceAccount(ctx context.Context, account *auth.ServiceAccount) error {
+// of its keys whose copy differs. It logs a copy it cannot write and goes on
+// with the other keys.
+func (s *Service) copyServiceAccount(ctx context.Context, account *auth.ServiceAccount) {
 	keys, err := s.keysByServiceAccount(ctx)
 	if err != nil {
-		return err
+		slog.Error("failed to read the keys of a changed service account; the next start copies its access to them",
+			"serviceAccountID", account.ID, "error", err)
+		return
 	}
 	for _, key := range keys[account.ID] {
 		if copiesServiceAccount(key, account) {
 			continue
 		}
 		if err := s.apiKeyStore.CopyServiceAccount(ctx, key.ID, account); err != nil && !errors.Is(err, auth.ErrAPIKeyNotFound) {
-			return fmt.Errorf("copy the service account to API key %s: %w", key.Name, err)
+			slog.Error("failed to copy a changed service account to its API key; the next start copies it",
+				"serviceAccountID", account.ID, "keyID", key.ID, "error", err)
 		}
 	}
-	return nil
 }
 
 // keysByServiceAccount reads the keys once and returns the service-account
@@ -322,23 +330,39 @@ func withKeys(account *auth.ServiceAccount, keys []*auth.APIKey) *ServiceAccount
 }
 
 // undoCreate removes what a refused create stored, key and then account
-// when set, and returns cause, joined with the error of the removal if it
-// fails. The removal runs even when the request went away, so nothing
-// stays behind.
+// when set, and returns cause. The removal runs even when the request went
+// away, so nothing stays behind. When the removal fails, what it left is
+// logged and the error returned is the removal's, which does not wrap cause:
+// the caller must not read it as a plain refusal.
 func (s *Service) undoCreate(ctx context.Context, cause error, key *auth.APIKey, account *auth.ServiceAccount) error {
 	ctx = context.WithoutCancel(ctx)
-	if key != nil {
-		if err := s.apiKeyStore.Delete(ctx, key.ID); err != nil && !errors.Is(err, auth.ErrAPIKeyNotFound) {
-			return errors.Join(cause, err)
+	err := func() error {
+		if key != nil {
+			if err := s.apiKeyStore.Delete(ctx, key.ID); err != nil && !errors.Is(err, auth.ErrAPIKeyNotFound) {
+				return err
+			}
 		}
+		if account != nil {
+			if err := s.serviceAccountStore.Delete(ctx, account.ID); err != nil &&
+				!errors.Is(err, auth.ErrServiceAccountNotFound) {
+				return err
+			}
+		}
+		return nil
+	}()
+	if err == nil {
+		return cause
+	}
+	var keyID, accountID string
+	if key != nil {
+		keyID = key.ID
 	}
 	if account != nil {
-		if err := s.serviceAccountStore.Delete(ctx, account.ID); err != nil &&
-			!errors.Is(err, auth.ErrServiceAccountNotFound) {
-			return errors.Join(cause, err)
-		}
+		accountID = account.ID
 	}
-	return cause
+	slog.Error("failed to remove what a refused create stored; delete the service account to remove it",
+		"serviceAccountID", accountID, "keyID", keyID, "refusal", cause.Error(), "error", err)
+	return fmt.Errorf("remove what a refused create stored: %w", err)
 }
 
 func (s *Service) serviceAccountsByID(ctx context.Context) (map[string]*auth.ServiceAccount, error) {

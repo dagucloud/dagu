@@ -437,6 +437,49 @@ func TestUpdateServiceAccountCopiesToKeys(t *testing.T) {
 	assert.Equal(t, auth.RoleOperator, data.storedKey(t, other.APIKey.ID).Role)
 }
 
+// The account write is the change: a key copy that fails does not fail it,
+// and the other keys still get their copies.
+func TestUpdateServiceAccountCopyFails(t *testing.T) {
+	ctx := context.Background()
+	data := newKeyData()
+	svc := data.start(t)
+	newest, err := svc.CreateAPIKey(ctx, CreateAPIKeyInput{
+		Name: "ci-3", Role: auth.RoleOperator, ServiceAccountName: "ci-bot",
+	}, "admin-id")
+	require.NoError(t, err)
+	accountID := newest.APIKey.ServiceAccountID
+	for i, id := range []string{"ci-1", "ci-2"} {
+		key := storedServiceAccountKey(id, id, "ci-bot", auth.RoleOperator, time.Now().UTC().Add(time.Duration(i-2)*time.Hour))
+		key.ServiceAccountID = accountID
+		data.write(t, key)
+	}
+
+	svc.apiKeyStore = &failSecondCopy{APIKeyStore: svc.apiKeyStore}
+	updated, err := svc.UpdateServiceAccount(ctx, accountID, UpdateServiceAccountInput{Role: new(auth.RoleViewer)})
+	require.NoError(t, err)
+	assert.Equal(t, auth.RoleViewer, updated.Role)
+
+	account, err := data.accounts().GetByID(ctx, accountID)
+	require.NoError(t, err)
+	assert.Equal(t, auth.RoleViewer, account.Role)
+	assert.Equal(t, auth.RoleViewer, data.storedKey(t, "ci-1").Role)
+	assert.Equal(t, auth.RoleOperator, data.storedKey(t, "ci-2").Role, "the failed copy")
+	assert.Equal(t, auth.RoleViewer, data.storedKey(t, newest.APIKey.ID).Role)
+}
+
+// failSecondCopy fails the second key copy it is asked for.
+type failSecondCopy struct {
+	auth.APIKeyStore
+	copies int
+}
+
+func (s *failSecondCopy) CopyServiceAccount(ctx context.Context, id string, account *auth.ServiceAccount) error {
+	if s.copies++; s.copies == 2 {
+		return errors.New("disk full")
+	}
+	return s.APIKeyStore.CopyServiceAccount(ctx, id, account)
+}
+
 // Check sees the account as stored when the change is written, not as the
 // caller read it: a change another process made meanwhile is kept, and a
 // refusal stores nothing.
@@ -548,6 +591,33 @@ func (s *failSecondDelete) Delete(ctx context.Context, id string) error {
 		return errors.New("disk full")
 	}
 	return s.APIKeyStore.Delete(ctx, id)
+}
+
+// A refused create whose removal fails answers that failure, not the
+// refusal, so the caller does not take it for a request that changed
+// nothing.
+func TestCreateAPIKeyUndoFails(t *testing.T) {
+	data := newKeyData()
+	svc := data.start(t)
+	refused := errors.New("refused")
+	svc.serviceAccountStore = &failDelete{ServiceAccountStore: svc.serviceAccountStore}
+	_, err := svc.CreateAPIKey(context.Background(), CreateAPIKeyInput{
+		Name: "ci-1", Role: auth.RoleViewer,
+		Admit: func(context.Context) error { return refused },
+	}, "admin-id")
+	require.Error(t, err)
+	assert.NotErrorIs(t, err, refused)
+	assert.Len(t, data.records(t, persis.CollectionServiceAccounts), 1, "the account is left to delete")
+	assert.Empty(t, data.records(t, persis.CollectionAPIKeys))
+}
+
+// failDelete fails every account delete.
+type failDelete struct {
+	auth.ServiceAccountStore
+}
+
+func (failDelete) Delete(context.Context, string) error {
+	return errors.New("disk full")
 }
 
 // cancelAfterCreate cancels the request once an account is stored, and

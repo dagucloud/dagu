@@ -322,6 +322,17 @@ func (a *API) UpdateAPIKey(ctx context.Context, request api.UpdateAPIKeyRequestO
 			return nil, errAPIKeyNeedsAdmin
 		}
 	}
+	// A service-account key's account, as it was, decides whether the
+	// request changed the account.
+	var accountBefore *auth.ServiceAccount
+	if input.Role != nil || input.WorkspaceAccess != nil || input.ProjectGrants != nil || input.ServiceAccountName != nil {
+		if currentKey == nil {
+			if currentKey, err = a.managedAPIKey(ctx, manager, request.KeyId); err != nil {
+				return nil, err
+			}
+		}
+		accountBefore = keyServiceAccount(currentKey)
+	}
 
 	key, err := a.authService.UpdateAPIKey(ctx, request.KeyId, input)
 	if err != nil {
@@ -390,13 +401,8 @@ func (a *API) UpdateAPIKey(ctx context.Context, request api.UpdateAPIKeyRequestO
 		updateDetails["project_grants"] = *input.ProjectGrants
 	}
 	a.logAudit(ctx, audit.CategoryAPIKey, "api_key_update", updateDetails)
-	if key.AttributionClass == auth.APIKeyAttributionServiceAccount {
-		a.logServiceAccountUpdate(ctx, keyServiceAccount(key), authservice.UpdateServiceAccountInput{
-			Name:            input.ServiceAccountName,
-			Role:            input.Role,
-			WorkspaceAccess: input.WorkspaceAccess,
-			ProjectGrants:   input.ProjectGrants,
-		})
+	if accountBefore != nil && key.AttributionClass == auth.APIKeyAttributionServiceAccount {
+		a.logServiceAccountUpdate(ctx, accountBefore, keyServiceAccount(key))
 	}
 
 	return api.UpdateAPIKey200JSONResponse{
