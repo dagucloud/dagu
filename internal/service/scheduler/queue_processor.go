@@ -146,6 +146,7 @@ type queue struct {
 	scanRetryNeeded bool
 	generationSet   bool
 	parked          bool
+	needsWorker     atomic.Bool
 	inflight        atomic.Int32
 	mu              sync.Mutex
 }
@@ -195,6 +196,10 @@ func (q *queue) scanPosition(generation queueScanGeneration, now time.Time) (str
 		q.scanRetryAt = time.Time{}
 		q.scanRetryNeeded = false
 		q.parked = false
+	}
+	// Keep a worker wait across pages and unrelated wakes until a fresh scan.
+	if !q.parked && q.scanCursor == "" {
+		q.needsWorker.Store(false)
 	}
 	return q.scanCursor, q.parked
 }
@@ -410,7 +415,16 @@ func (p *QueueProcessor) Stop() {
 }
 
 func (p *QueueProcessor) loop(ctx context.Context) {
+	var workers *workerEligibilityGeneration
+	var fallback <-chan time.Time
 	for {
+		if fallback == nil {
+			fallback = time.After(p.fallbackInterval)
+		}
+		var checkWorkers <-chan time.Time
+		if workers != nil {
+			checkWorkers = time.After(queueProcessMinInterval)
+		}
 		runEnded := false
 		select {
 		case <-ctx.Done():
@@ -420,9 +434,16 @@ func (p *QueueProcessor) loop(ctx context.Context) {
 		case <-p.wakeUpCh:
 		case <-p.runEndCh:
 			runEnded = true
-		case <-time.After(p.fallbackInterval):
-			// wake up the queue processor on interval in case event is missed
+		case <-fallback:
+		case <-checkWorkers:
+			// Worker registration changes no queue files. If eligibility
+			// hasn't changed, leave the queues and fallback deadline alone.
+			if p.loadWorkerHeartbeatSnapshot(ctx).generation(true, p.workerStaleAfter) == *workers {
+				continue
+			}
 		}
+		fallback = nil
+		workers = nil
 
 		// Prevent too frequent execution. A run's end frees a slot of its
 		// queue, so the pass it wakes is not held back.
@@ -460,14 +481,15 @@ func (p *QueueProcessor) loop(ctx context.Context) {
 		// Remove inactive non-global queues
 		p.removeInactiveQueues(activeQueues)
 
-		p.processActiveQueues(ctx, activeQueues)
+		workers = p.processActiveQueues(ctx, activeQueues)
 	}
 }
 
-func (p *QueueProcessor) processActiveQueues(ctx context.Context, activeQueues map[string]struct{}) {
+// processActiveQueues returns the worker generation to watch if a run needs a worker.
+func (p *QueueProcessor) processActiveQueues(ctx context.Context, activeQueues map[string]struct{}) *workerEligibilityGeneration {
 	workerCount := min(len(activeQueues), maxConcurrentQueueScans)
 	if workerCount == 0 {
-		return
+		return nil
 	}
 	workerSnapshot := p.loadWorkerHeartbeatSnapshot(ctx)
 	workerGeneration := workerSnapshot.generation(p.workerHeartbeatStore != nil, p.workerStaleAfter)
@@ -487,7 +509,7 @@ func (p *QueueProcessor) processActiveQueues(ctx context.Context, activeQueues m
 						}
 					}()
 					queueCtx := logger.WithValues(ctx, tag.Queue(queueName))
-					p.processQueueItems(queueCtx, queueName, workerSnapshot, workerGeneration)
+					p.processQueueItems(queueCtx, queueName, *workerSnapshot, workerGeneration)
 				}()
 			}
 		})
@@ -505,6 +527,14 @@ sendQueues:
 	}
 	close(queueNames)
 	wg.Wait()
+	if workerGeneration.enabled {
+		for name := range activeQueues {
+			if v, ok := p.queues.Load(name); ok && v.(*queue).needsWorker.Load() {
+				return &workerGeneration
+			}
+		}
+	}
+	return nil
 }
 
 // admissionClosed reports whether the service admits no run.
@@ -563,7 +593,7 @@ func (p *QueueProcessor) ProcessQueueItems(ctx context.Context, queueName string
 	p.processQueueItems(
 		ctx,
 		queueName,
-		workerSnapshot,
+		*workerSnapshot,
 		workerSnapshot.generation(p.workerHeartbeatStore != nil, p.workerStaleAfter),
 	)
 }
@@ -571,7 +601,7 @@ func (p *QueueProcessor) ProcessQueueItems(ctx context.Context, queueName string
 func (p *QueueProcessor) processQueueItems(
 	ctx context.Context,
 	queueName string,
-	workerSnapshot *workerHeartbeatSnapshot,
+	workerSnapshot workerHeartbeatSnapshot,
 	workerGeneration workerEligibilityGeneration,
 ) {
 	if p.isClosed() || p.admissionClosed() {
@@ -584,9 +614,10 @@ func (p *QueueProcessor) processQueueItems(
 		return
 	}
 	q := v.(*queue)
+	workerSnapshot.needsWorker = &q.needsWorker
 	logger.Debug(ctx, "Processing queue", tag.MaxConcurrency(q.getMaxConcurrency()))
 	if p.server != nil {
-		p.processServerQueue(ctx, queueName, q, workerSnapshot, workerGeneration)
+		p.processServerQueue(ctx, queueName, q, &workerSnapshot, workerGeneration)
 		return
 	}
 	dispatcher := p.newQueueDispatcher()
@@ -604,7 +635,6 @@ func (p *QueueProcessor) processQueueItems(
 	}
 	cursor, parked := q.scanPosition(generation, time.Now())
 	if parked {
-		p.wakeUp()
 		logger.Debug(ctx, "Queue scan parked until relevant state changes")
 		return
 	}
@@ -626,10 +656,10 @@ func (p *QueueProcessor) processQueueItems(
 		return
 	}
 
-	batch, err := dispatcher.selectDispatchBatch(ctx, queueName, items, capacity, workerSnapshot)
+	batch, err := dispatcher.selectDispatchBatch(ctx, queueName, items, capacity, &workerSnapshot)
 	if err != nil {
 		if capacity.err != nil {
-			p.parkQueueScan(q, generation)
+			q.parkScan(generation)
 		}
 		return
 	}
@@ -667,22 +697,17 @@ func (p *QueueProcessor) processQueueItems(
 		}(item)
 	}
 	wg.Wait()
-	retryAt := time.Now().Add(p.fallbackInterval)
 	if dispatcher.admissionLost.Load() {
-		retryAt = time.Now()
+		// A lost admission needs another pass even though the queue did not change.
+		q.deferScan(generation, time.Now())
+		p.wakeUp()
+		return
 	}
-	q.deferScan(generation, retryAt)
-	p.wakeUp()
-}
-
-func (p *QueueProcessor) parkQueueScan(q *queue, generation queueScanGeneration) {
-	q.parkScan(generation)
-	p.wakeUp()
+	q.deferScan(generation, time.Now().Add(p.fallbackInterval))
 }
 
 func (p *QueueProcessor) finishQueueScan(q *queue, generation queueScanGeneration, retryNeeded bool) {
 	q.finishScan(generation, retryNeeded, time.Now().Add(p.fallbackInterval))
-	p.wakeUp()
 }
 
 func (p *QueueProcessor) listQueueScanPage(

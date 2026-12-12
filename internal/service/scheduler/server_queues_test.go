@@ -161,6 +161,10 @@ func TestServerQueueAdmitsAcrossProjects(t *testing.T) {
 	f.supervisor.ProcessQueueItems(f.ctx, sharedQueue)
 	assert.Equal(t, ir.Queued, f.status("", waiting), "the other project's run holds the only slot")
 	require.Len(t, f.admitted(), 1)
+	assert.Empty(t, f.supervisor.wakeUpCh, "a full shared queue should wait for a free slot")
+
+	f.supervisor.ProcessQueueItems(f.ctx, sharedQueue)
+	assert.Empty(t, f.supervisor.wakeUpCh, "the shared queue should stay parked")
 
 	f.setStatus("weather", running, ir.Succeeded)
 	require.NoError(t, process.Stop(f.ctx))
@@ -168,6 +172,7 @@ func TestServerQueueAdmitsAcrossProjects(t *testing.T) {
 	// The executable cannot launch, so the admitted run fails at once and
 	// frees its slot.
 	assert.Equal(t, ir.Failed, f.status("", waiting), "the freed slot admits the waiting run")
+	assert.Empty(t, f.supervisor.wakeUpCh, "the batch itself should not schedule another pass")
 	require.Eventually(t, func() bool { return len(f.admitted()) == 0 }, 5*time.Second, 10*time.Millisecond,
 		"a run that ended frees its slot")
 }
