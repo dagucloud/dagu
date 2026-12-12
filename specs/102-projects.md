@@ -1123,6 +1123,9 @@ Rules:
 - A v3.0 coordinator gives a worker older than v3.0 only default-project
   tasks. A v3.0 worker does not connect to a coordinator older than v3.0.
   Each says why in its log, and the workers page shows it.
+- The workers page names the project of each run a worker runs, and opens
+  the run in that project. It leaves out the runs of the projects the
+  caller cannot see.
 - A project's runs wait in their queues until a worker that can take them
   connects. Default-project runs keep running on older workers.
 - Every coordinator that shares a data directory has the same projects
