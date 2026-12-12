@@ -1007,3 +1007,23 @@ func TestUnitStartFailsWithoutProcessLock(t *testing.T) {
 	require.False(t, unit.planner.started.Load(), "the planner started without the lock")
 	require.Zero(t, store.saveCount(), "state saved without the lock")
 }
+
+// A unit's notifications read their project's display name as the registry
+// was last heard, so a rename shows without restarting the unit, and the
+// project's name before the registry is heard.
+func TestProjectUnitsDisplayName(t *testing.T) {
+	t.Parallel()
+
+	var none *projectUnits
+	assert.Equal(t, "ops", none.displayNameOf("ops")())
+
+	u := &projectUnits{missing: map[string]bool{}}
+	ops := u.displayNameOf("ops")
+	assert.Equal(t, "ops", ops())
+	u.projects = []project.Project{{ID: "id-ops", Name: "Ops", DisplayName: "Ops Team"}}
+	u.publishRegistered()
+	assert.Equal(t, "Ops Team", ops())
+	u.projects[0].DisplayName = "Operations"
+	u.publishRegistered()
+	assert.Equal(t, "Operations", ops())
+}
