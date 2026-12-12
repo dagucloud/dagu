@@ -1,9 +1,11 @@
 // Copyright (C) 2026 Yota Hamada
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
+import { useCallback, useMemo, useState } from 'react';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { stringify } from 'yaml';
 import {
   ConnectionProviderName,
   ConnectionStatus,
@@ -11,13 +13,16 @@ import {
   ValidationIssueSource,
 } from '@/api/v1/schema';
 import { connectionHint } from '@/features/dags/components/dag-editor/__tests__/connectionHint';
+import type { ConnectionTool } from '@/features/dags/components/dag-editor/connectionSchema';
 import type {
+  DagEditOp,
   EditorConnections,
   EditorCustomActionHint,
   JSONSchema,
   StepView,
   ValidationIssue,
 } from '../../contracts';
+import { applyEdit, parseDagDoc, parseDagDocLenient } from '../../doc';
 import {
   FORM_CONTROLS,
   PARAMETERS_DEBOUNCE_MS,
@@ -64,6 +69,59 @@ function setup(
   // Another step value, as undo or an edit of the YAML gives it.
   const setStep = (next: StepView) => view.rerender(section(next));
   return { ...view, onEdit, setStep };
+}
+
+/**
+ * Renders the section for the first step of a DAG text, as the editor
+ * does: each edit goes through applyEdit, and the step is parsed back from
+ * the new text. `setText` replaces the text, as undo or an edit of the
+ * YAML does.
+ */
+function setupYaml(
+  initial: string,
+  options: {
+    schema?: JSONSchema;
+    connections?: EditorConnections;
+    customActions?: EditorCustomActionHint[];
+  } = {}
+) {
+  const doc = { text: initial, ops: [] as DagEditOp[] };
+  let show: (text: string) => void = () => undefined;
+  function Editor() {
+    const [text, setText] = useState(doc.text);
+    show = setText;
+    const step = useMemo(() => parseDagDocLenient(text).steps[0]!, [text]);
+    const onEdit = useCallback((op: DagEditOp) => {
+      doc.ops.push(op);
+      const result = applyEdit(doc.text, op);
+      if (!result.ok) throw new Error(result.message);
+      doc.text = result.text;
+      setText(result.text);
+    }, []);
+    return (
+      <ParametersSection
+        step={step}
+        readOnly={false}
+        onEdit={onEdit}
+        fieldIssues={{}}
+        schema={options.schema ?? schemaSample}
+        customActions={options.customActions ?? []}
+        connections={options.connections}
+        candidates={[]}
+      />
+    );
+  }
+  render(<Editor />, { wrapper: MemoryRouter });
+  return {
+    ops: doc.ops,
+    /** The `with` block of the step that the text holds. */
+    withValue: () => parseDagDoc(doc.text).steps[0]?.value.with,
+    setText: (text: string) =>
+      act(() => {
+        doc.text = text;
+        show(text);
+      }),
+  };
 }
 
 const wait = () =>
@@ -198,26 +256,26 @@ describe('ParametersSection', () => {
   // reference box through the write and its echo. A value from outside
   // that comes before the write wins, and gives the field its control.
   it('keeps a reference cleared in a list item until a value from outside', () => {
-    const at = (n: unknown) => rowsStep({ rows: [{ n, name: 'r' }] });
-    const { onEdit, setStep } = setup(at('${c.d}'), {
-      customActions: [ROWS_ACTION],
-    });
+    const at = (n: unknown) =>
+      stringify({
+        steps: [
+          { name: 'rows', action: ROWS_ACTION.name, with: { rows: [{ n }] } },
+        ],
+      });
+    const view = setupYaml(at('${c.d}'), { customActions: [ROWS_ACTION] });
     const n = screen.getByDisplayValue('${c.d}');
     act(() => n.focus());
     fireEvent.change(n, { target: { value: '' } });
     wait();
-    expect(onEdit).toHaveBeenCalledWith(
-      expect.objectContaining({ path: ['with', 'rows', 0, 'n'], value: null })
-    );
-    setStep(at(null));
+    expect(view.withValue()).toEqual({ rows: [{ n: null }] });
     expect(n).toBeInTheDocument();
     expect(n).toHaveFocus();
 
     fireEvent.change(n, { target: { value: '${e.f}' } });
-    setStep(at(5));
+    view.setText(at(5));
     wait();
     expect(screen.getByDisplayValue('5')).toHaveAttribute('type', 'number');
-    expect(onEdit).toHaveBeenCalledTimes(1);
+    expect(view.ops).toHaveLength(1);
   });
 
   it('emits nothing on mount and unmount', () => {
@@ -462,5 +520,96 @@ describe.skipIf(!realSchema)('ParametersSection mcp.call', () => {
       '${steps.tags.outputs.list}'
     );
     expect(screen.getByRole('switch', { name: 'urgent' })).toHaveFocus();
+  });
+
+  /** A tool with inputs of any value, an object, and lists. */
+  const query: ConnectionTool = {
+    name: 'query',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        filter: {},
+        data: { type: 'object' },
+        anys: { type: 'array', items: {} },
+        owner: { type: 'object', properties: { count: { type: 'integer' } } },
+      },
+    },
+  };
+  const queryText = (args: Record<string, unknown>) =>
+    stringify({
+      steps: [
+        {
+          name: 'q',
+          action: 'mcp.call',
+          with: { connection: 'tracker', tool: 'query', arguments: args },
+        },
+      ],
+    });
+  const onQuery = (args: Record<string, unknown>) => {
+    const view = setupYaml(queryText(args), {
+      schema: realSchema!,
+      connections: ready([
+        tracker({ state: 'ready', servers: [{ server: '', tools: [query] }] }),
+      ]),
+    });
+    const argumentsOf = () =>
+      (view.withValue() as { arguments?: unknown } | undefined)?.arguments;
+    return { ...view, argumentsOf };
+  };
+
+  const AND = { and: [{ status: 'open' }, { label: 'bug' }] };
+  const RENAMED = { and: [{ state: 'open' }, { label: 'bug' }] };
+  const LIST = { anys: [{ a: 1 }, { c: 3 }] };
+  // A JSON editor owns its value: the step takes it as one write at the
+  // editor's path, so it holds what the editor shows, {} included, and the
+  // editor keeps the text and the focus.
+  it.each([
+    ['an input', 'filter', { filter: { state: 'open' } }, {}, ['filter']],
+    ['an object input', 'data', { data: { state: 'open' } }, {}, ['data']],
+    ['a list item', 'anys-0', LIST, { b: 1 }, ['anys', 0]],
+    ['an emptied list item', 'anys-0', LIST, {}, ['anys', 0]],
+    ['a renamed key', 'filter', { filter: AND }, RENAMED, ['filter']],
+    ['an extra argument', 'extra', { extra: { a: 1 } }, {}, ['extra']],
+  ])('writes the JSON of %s whole', (_, name, args, value, path) => {
+    const view = onQuery(args);
+    const json = screen.getByRole('textbox', { name });
+    const typed = JSON.stringify(value);
+    act(() => json.focus());
+    fireEvent.change(json, { target: { value: typed } });
+    wait();
+
+    const [key, index] = path as [string, number?];
+    const items = (args as Record<string, unknown>)[key] as unknown[];
+    expect(view.argumentsOf()).toEqual({
+      ...args,
+      [key]:
+        index === undefined
+          ? value
+          : items.map((item, at) => (at === index ? value : item)),
+    });
+    expect(json).toBeInTheDocument();
+    expect(json).toHaveFocus();
+    expect(json).toHaveValue(typed);
+    expect(view.ops).toEqual([
+      expect.objectContaining({ path: ['with', 'arguments', ...path], value }),
+    ]);
+  });
+
+  // An emptied JSON editor stays empty, though the step stores null for an
+  // item of a list, and takes the next JSON as typed.
+  it('empties the JSON of an input and of a list item', () => {
+    const view = onQuery({ filter: { state: 'open' }, anys: [{ a: 1 }] });
+    for (const name of ['filter', 'anys-0']) {
+      const json = screen.getByRole('textbox', { name });
+      act(() => json.focus());
+      fireEvent.change(json, { target: { value: '' } });
+      wait();
+      expect(json).toHaveValue('');
+      expect(json).toHaveFocus();
+      expect(json).not.toHaveAttribute('aria-invalid');
+      fireEvent.change(json, { target: { value: '[1]' } });
+    }
+    wait();
+    expect(view.argumentsOf()).toEqual({ filter: [1], anys: [[1]] });
   });
 });

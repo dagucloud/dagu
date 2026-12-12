@@ -50,7 +50,6 @@ const batch: ConnectionTool = {
         },
       },
       anys: { type: 'array', items: {} },
-      filter: {},
     },
   },
 };
@@ -571,34 +570,6 @@ describe('McpArgumentsField', () => {
       expect(screen.getByDisplayValue('{}').tagName).toBe('TEXTAREA');
     }
   );
-
-  // An emptied JSON editor stays empty, though rjsf stores null for an
-  // item of a list, and takes the next JSON as typed.
-  it('empties the JSON of an input and of a list item', () => {
-    const view = renderMcpCall(
-      {
-        connection: 'tracker',
-        tool: 'batch',
-        arguments: { filter: { state: 'open' }, anys: [{ a: 1 }] },
-      },
-      { connections: trackerWith(batch) }
-    );
-    const filter = screen.getByRole('textbox', { name: 'filter' });
-    // The query reads the JSON with its whitespace collapsed.
-    const item = screen.getByDisplayValue('{ "a": 1 }');
-    for (const json of [filter, item]) {
-      act(() => json.focus());
-      fireEvent.change(json, { target: { value: '' } });
-      expect(json).toHaveValue('');
-      expect(json).toHaveFocus();
-      expect(json).not.toHaveAttribute('aria-invalid');
-      fireEvent.change(json, { target: { value: '[1]' } });
-    }
-    expect(lastArguments(view.onChange)).toEqual({
-      filter: [1],
-      anys: [[1]],
-    });
-  });
 
   // JSON of another type than the input's is sent as typed, and marked.
   it('marks JSON of another type than its input', () => {

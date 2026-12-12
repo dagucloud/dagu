@@ -18,7 +18,7 @@ import { useI18n } from '@/i18n/I18nProvider';
 import { I18nText } from '@/i18n/I18nText';
 import type { ReferenceCandidate } from '../../contracts';
 import { formRevision, useOutsideKeys } from './formRevision';
-import { JsonValueEditor } from './JsonValueField';
+import { JsonValueEditor, sendWhole } from './JsonValueField';
 import { namedTool, useMcpCall } from './mcpCall';
 import { useFocusWithin } from './mcpFieldParts';
 import { PlainObjectFieldTemplate } from './ObjectTemplate';
@@ -434,7 +434,9 @@ function ToolArguments({
             tool={tool}
             locked={locked}
             candidates={candidates}
-            onSet={(key, value) => onChange(value, [...fieldPathId.path, key])}
+            onSet={(key, value) =>
+              sendWhole(props, [...fieldPathId.path, key], value)
+            }
             fallback={() => {
               const controls =
                 fields.current?.querySelectorAll<HTMLElement>(FOCUSABLE);
@@ -536,7 +538,6 @@ function ArgumentsAsJson({
 }): ReactElement {
   const {
     formData,
-    onChange,
     fieldPathId,
     disabled,
     readonly,
@@ -563,7 +564,7 @@ function ArgumentsAsJson({
         candidates={contextCandidates(registry.formContext)}
         onChange={(value) => {
           wrote();
-          onChange(value, fieldPathId.path);
+          sendWhole(props, fieldPathId.path, value);
         }}
       />
     </div>

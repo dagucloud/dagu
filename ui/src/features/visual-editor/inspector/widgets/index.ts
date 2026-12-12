@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import type {
+  FieldPathList,
   RegistryFieldsType,
   RegistryWidgetsType,
   TemplatesType,
@@ -43,6 +44,12 @@ export interface InspectorFormContext {
    * from outside the form (`formRevision`).
    */
   revision: number;
+  /**
+   * Takes the path of a value that a field owns whole, such as the value of
+   * a JSON editor, before the field sends it (`sendWhole`): the value is
+   * written as one, not key by key.
+   */
+  writesWhole(path: FieldPathList): void;
 }
 
 /** Widgets of the parameters form: the Dagu widgets with reference-aware text. */

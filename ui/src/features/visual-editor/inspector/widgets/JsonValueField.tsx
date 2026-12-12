@@ -1,7 +1,7 @@
 // Copyright (C) 2026 Yota Hamada
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-import { getUiOptions, type FieldProps } from '@rjsf/utils';
+import { getUiOptions, type FieldPathList, type FieldProps } from '@rjsf/utils';
 import { useId, useState, type ReactElement } from 'react';
 import { Textarea } from '@/components/ui/textarea';
 import { ReferenceInput } from '@/features/visual-editor/references';
@@ -248,15 +248,32 @@ export function JsonValueEditor({
 }
 
 /**
+ * Sends value as the whole value at path of the form, as a JSON editor
+ * owns it: the owner of the form data writes it as one value, not key by
+ * key (`InspectorFormContext.writesWhole`), so that the step holds what
+ * the editor shows, an empty object included.
+ */
+export function sendWhole(
+  { onChange, registry }: Pick<FieldProps, 'onChange' | 'registry'>,
+  path: FieldPathList,
+  value: unknown
+): void {
+  const owner = registry.formContext as { writesWhole?: unknown } | undefined;
+  if (typeof owner?.writesWhole === 'function') {
+    owner.writesWhole(path);
+  }
+  onChange(value, path);
+}
+
+/**
  * rjsf field for a value that the form cannot show as fields, such as an
  * input of an MCP tool without properties or of a union: text or JSON
  * (`JsonValueEditor`), for the types in `JSON_TYPES_OPTION`, with a note
- * under `TOO_LARGE_OPTION`.
+ * under `TOO_LARGE_OPTION`. The value is sent whole (`sendWhole`).
  */
 export function JsonValueField(props: FieldProps): ReactElement {
   const {
     formData,
-    onChange,
     fieldPathId,
     disabled,
     readonly,
@@ -284,7 +301,7 @@ export function JsonValueField(props: FieldProps): ReactElement {
         locked={Boolean(disabled || readonly)}
         candidates={contextCandidates(registry.formContext)}
         tooLarge={options[TOO_LARGE_OPTION] as TooLarge | undefined}
-        onChange={(value) => onChange(value, fieldPathId.path)}
+        onChange={(value) => sendWhole(props, fieldPathId.path, value)}
       />
     </div>
   );
