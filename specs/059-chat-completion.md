@@ -109,7 +109,9 @@ saved session. Structured requests never stream, regardless of
 
 The answer is the arguments of the model's `respond` call. A reply without
 that call is accepted when its text is a JSON object, optionally inside a
-`json` code fence. Properties the schema does not list are dropped, and the
+`json` code fence. Text through a closing `</think>` tag, in any letter
+case, is ignored when the rest is valid JSON; the earliest such tag counts.
+Properties the schema does not list are dropped, and the
 remaining object is validated against the schema. The step writes the
 object to stdout as one line of JSON with keys in sorted order, and each
 listed property becomes `${steps.<id>.outputs.<name>}`. Because only listed
