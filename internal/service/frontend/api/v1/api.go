@@ -272,6 +272,7 @@ type AuthService interface {
 	CreateAPIKey(ctx context.Context, input authservice.CreateAPIKeyInput, creatorID string) (*authservice.CreateAPIKeyResult, error)
 	GetAPIKey(ctx context.Context, id string) (*auth.APIKey, error)
 	ListAPIKeys(ctx context.Context) ([]*auth.APIKey, error)
+	CountAPIKeys(ctx context.Context) (int, error)
 	UpdateAPIKey(ctx context.Context, id string, input authservice.UpdateAPIKeyInput) (*auth.APIKey, error)
 	DeleteAPIKey(ctx context.Context, id string) error
 	ValidateAPIKey(ctx context.Context, keySecret string) (*auth.APIKey, error)

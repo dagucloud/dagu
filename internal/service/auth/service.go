@@ -664,9 +664,7 @@ func (s *Service) GetAPIKey(ctx context.Context, id string) (*auth.APIKey, error
 	}
 	normalized := auth.NormalizeAPIKeyMetadata(key)
 	if normalized.AttributionClass != auth.APIKeyAttributionServiceAccount {
-		if err := s.applyEffectiveAccess(ctx, []*auth.APIKey{key}); err != nil {
-			return nil, err
-		}
+		s.applyEffectiveAccess(ctx, []*auth.APIKey{key})
 		return key, nil
 	}
 	account, err := s.serviceAccountStore.GetByID(ctx, normalized.ServiceAccountID)
@@ -702,10 +700,20 @@ func (s *Service) ListAPIKeys(ctx context.Context) ([]*auth.APIKey, error) {
 			applyServiceAccount(key, account)
 		}
 	}
-	if err := s.applyEffectiveAccess(ctx, keys); err != nil {
-		return nil, err
-	}
+	s.applyEffectiveAccess(ctx, keys)
 	return keys, nil
+}
+
+// CountAPIKeys returns the number of stored API keys.
+func (s *Service) CountAPIKeys(ctx context.Context) (int, error) {
+	if s.apiKeyStore == nil {
+		return 0, ErrAPIKeyNotConfigured
+	}
+	keys, err := s.apiKeyStore.List(ctx)
+	if err != nil {
+		return 0, err
+	}
+	return len(keys), nil
 }
 
 // UpdateAPIKeyInput contains the input for updating an API key.
