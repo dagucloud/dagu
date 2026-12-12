@@ -258,13 +258,11 @@ func storePathExists(path string) (bool, error) {
 	return false, fmt.Errorf("inspect %s: %w", path, err)
 }
 
+// newWorkspaceStore opens the v2 workspace records, which the server only
+// reads. It creates no directory, so a fresh install has none.
 func newWorkspaceStore(cfg *config.Config, server *persisfile.ServerStores) (*store.WorkspaceStore, error) {
-	dir := cfg.Paths.WorkspacesDir
-	if dir == "" {
+	if cfg.Paths.WorkspacesDir == "" {
 		return nil, fmt.Errorf("workspace store: WorkspacesDir cannot be empty")
-	}
-	if err := os.MkdirAll(dir, 0o750); err != nil {
-		return nil, fmt.Errorf("workspace store: create directory %s: %w", dir, err)
 	}
 	return server.WorkspaceStore()
 }
