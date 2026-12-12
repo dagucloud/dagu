@@ -8,6 +8,8 @@ import (
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
+	"github.com/dagucloud/dagu/v2/internal/dagrun"
+	"github.com/dagucloud/dagu/v2/internal/dispatch"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/spec"
 	"github.com/spf13/cobra"
@@ -76,6 +78,9 @@ func runStop(ctx *Context, args []string) error {
 			return fmt.Errorf("failed to read DAG from history record: %w", err)
 		}
 		dag = d
+		if stopHeldRun(ctx, dag, rec, dagRunID) {
+			return nil
+		}
 	} else {
 		if err := ctx.refuseBlocked(args[0]); err != nil {
 			return err
@@ -97,4 +102,31 @@ func runStop(ctx *Context, args []string) error {
 
 	logger.Info(ctx, "Dag-run stop/cancel completed", tag.DAG(dag.Name))
 	return nil
+}
+
+// stopHeldRun ends at the coordinator a queued run of a distributed DAG that
+// no worker has taken, as one held for a worker, which also drops the hold.
+// It reports false for any other run, and when the coordinator cannot be
+// reached, so the stop records its request as for any run; the coordinator
+// then ends the run when a worker claims it.
+func stopHeldRun(ctx *Context, dag *ir.DAG, attempt dagrun.Attempt, dagRunID string) bool {
+	if !dispatch.ShouldDispatchToCoordinator(dag, ctx.coordinatorEnabled(), ctx.Config.DefaultExecMode) {
+		return false
+	}
+	status, err := attempt.ReadStatus(ctx)
+	if err != nil || status.Status != ir.Queued || status.WorkerID != "" {
+		return false
+	}
+	client, err := ctx.coordinatorClient()
+	if err == nil {
+		err = client.RequestCancel(ctx, dag.Name, dagRunID, nil)
+		_ = client.Cleanup(ctx)
+	}
+	if err != nil {
+		logger.Warn(ctx, "Failed to cancel the queued dag-run at the coordinator; recording the stop request",
+			tag.DAG(dag.Name), tag.RunID(dagRunID), tag.Error(err))
+		return false
+	}
+	logger.Info(ctx, "Cancelled the queued dag-run before a worker took it", tag.DAG(dag.Name), tag.RunID(dagRunID))
+	return true
 }

@@ -310,12 +310,12 @@ func checkDeletable(
 // record runs, which create no DAG directory.
 func refuseUnfinishedRuns(ctx context.Context, cfg *config.Config, server *ServerStores, p project.Project) error {
 	// A dispatched run may record no status a worker has not started.
-	dispatched, err := server.DispatchTaskStore.HasProjectTask(ctx, p.ID)
+	dispatched, err := server.DispatchTaskStore.ProjectTask(ctx, p.ID)
 	if err != nil {
 		return fmt.Errorf("read the dispatched runs: %w", err)
 	}
-	if dispatched {
-		return fmt.Errorf("%w: a run of it is dispatched to a worker", project.ErrDeleteRefused)
+	if dispatched != nil {
+		return refuseRun(ir.DAGRunRef{Name: dispatched.Target, ID: dispatched.DAGRunID}, "dispatched to a worker")
 	}
 	// A worker that took a run holds its lease before it records a status.
 	leases, err := server.DAGRunLeaseStore.ListAll(ctx)
