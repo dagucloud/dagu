@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
+	"encoding/json"
 	"io"
 	"maps"
 	"net/http"
@@ -21,6 +22,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/auth"
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/remotenode"
+	"github.com/dagucloud/dagu/v2/internal/service/frontend/sse"
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/chi/v5/middleware"
 	"github.com/stretchr/testify/assert"
@@ -105,6 +107,212 @@ func recordingRemoteNode(called *atomic.Bool) http.Handler {
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`{}`))
 	})
+}
+
+// A remote details response follows the local caller's env policy, including
+// local DAGs, without dropping fields added by a newer remote node.
+func TestRemoteDAGDetailsRedaction(t *testing.T) {
+	t.Parallel()
+	const body = `{"dag":{"env":["DUMMY=example=value","EMPTY="],"futureDag":123},"localDags":[{"name":"child","dag":{"env":["CHILD=dummy"],"futureChild":true},"futureLocal":"kept"}],"futureResponse":{"kept":true}}`
+	for _, operation := range []struct{ name, method, path string }{
+		{"GetDAGDetails", http.MethodGet, "/dags/demo"},
+		{"GetDAGSpec", http.MethodGet, "/dags/demo/spec"},
+		{"ValidateDAGSpec", http.MethodPost, "/dags/validate"},
+	} {
+		for _, role := range []auth.Role{auth.RoleViewer, auth.RoleOperator, auth.RoleDeveloper, auth.RoleManager, auth.RoleAdmin} {
+			for _, compressed := range []bool{false, true} {
+				name := string(role) + "/plain"
+				if compressed {
+					name = string(role) + "/gzip"
+				}
+				t.Run(operation.name+"/"+name, func(t *testing.T) {
+					t.Parallel()
+					remote := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+						w.Header().Set("Content-Type", "application/json")
+						if compressed {
+							w.Header().Set("Content-Encoding", "gzip")
+							writer := gzip.NewWriter(w)
+							_, err := writer.Write([]byte(body))
+							assert.NoError(t, err)
+							assert.NoError(t, writer.Close())
+							return
+						}
+						_, _ = io.WriteString(w, body)
+					})
+					user := &auth.User{Role: role, WorkspaceAccess: auth.AllWorkspaceAccess()}
+					a := &API{
+						config: &config.Config{Server: config.Server{
+							BasePath: "/dagu", APIBasePath: "/api/v1", Auth: config.Auth{Mode: config.AuthModeBuiltin},
+						}},
+						authService: remoteSyncAuthService{user: user},
+					}
+					router := remoteNodeRouter(t, a, remote)
+					request := httptest.NewRequest(operation.method, "/dagu/api/v1"+operation.path+"?remoteNode=edge", strings.NewReader(`{"spec":"env: []"}`))
+					request.Header.Set("Content-Type", "application/json")
+					request.Header.Set("Authorization", "Bearer caller-token")
+					recorder := httptest.NewRecorder()
+					router.ServeHTTP(recorder, request)
+					require.Equal(t, http.StatusOK, recorder.Code)
+					assert.Empty(t, recorder.Header().Get("Content-Encoding"))
+					if role.CanWrite() {
+						assert.JSONEq(t, body, recorder.Body.String())
+						return
+					}
+					var response api.GetDAGDetails200JSONResponse
+					require.NoError(t, json.Unmarshal(recorder.Body.Bytes(), &response))
+					require.NotNil(t, response.Dag)
+					require.NotNil(t, response.Dag.Env)
+					assert.Equal(t, []string{"DUMMY=" + config.MaskedValue, "EMPTY=" + config.MaskedValue}, *response.Dag.Env)
+					require.Len(t, response.LocalDags, 1)
+					require.NotNil(t, response.LocalDags[0].Dag)
+					require.NotNil(t, response.LocalDags[0].Dag.Env)
+					assert.Equal(t, []string{"CHILD=" + config.MaskedValue}, *response.LocalDags[0].Dag.Env)
+					assert.JSONEq(t, `{"dag":{"env":["DUMMY=`+config.MaskedValue+`","EMPTY=`+config.MaskedValue+`"],"futureDag":123},"localDags":[{"name":"child","dag":{"env":["CHILD=`+config.MaskedValue+`"],"futureChild":true},"futureLocal":"kept"}],"futureResponse":{"kept":true}}`, recorder.Body.String())
+				})
+			}
+		}
+	}
+}
+
+func TestRemoteDAGStreamRedaction(t *testing.T) {
+	t.Parallel()
+	const envelope = `{"topic":"dag:demo","payload":{"dag":{"env":["DUMMY=example"],"futureDag":123},"localDags":[{"dag":{"env":["CHILD=dummy"]},"futureLocal":true}],"extra":{"kept":true}},"extraEnvelope":"kept"}`
+	const control = "event: control\ndata: {\"sessionID\":\"demo-session\"}\n\n"
+	const unrelated = "id: 42\nevent: message\ndata: {\"topic\":\"dagslist\",\"payload\":{\"items\":[]},\"extra\":true}\n\n"
+	for _, role := range []auth.Role{auth.RoleViewer, auth.RoleOperator, auth.RoleDeveloper, auth.RoleManager, auth.RoleAdmin} {
+		t.Run(string(role), func(t *testing.T) {
+			t.Parallel()
+			remote := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				assert.Equal(t, "/api/v1/events/stream", r.URL.Path)
+				assert.Equal(t, "dag:demo", r.URL.Query().Get("topic"))
+				w.Header().Set("Content-Type", "text/event-stream")
+				_, _ = io.WriteString(w, control+"id: 41\nevent: message\ndata: "+envelope+"\n\n"+unrelated)
+			}))
+			t.Cleanup(remote.Close)
+			user := &auth.User{Role: role, WorkspaceAccess: auth.AllWorkspaceAccess()}
+			a := &API{
+				config: &config.Config{Server: config.Server{
+					Auth: config.Auth{Mode: config.AuthModeBuiltin},
+				}},
+				authService: remoteSyncAuthService{user: user},
+			}
+			resolver := remotenode.NewResolver([]config.RemoteNode{{
+				Name: "edge", APIBaseURL: remote.URL + "/api/v1",
+			}}, nil)
+			mux := sse.NewMultiplexer(sse.StreamConfig{HeartbeatInterval: time.Hour}, nil)
+			t.Cleanup(mux.Shutdown)
+			stream := sse.NewMultiplexHandler(mux, resolver, nil, a.RedactDAGDetailsData)
+			handler := a.RemoteNodeStreamAuthorization(http.HandlerFunc(stream.HandleStream))
+			request := httptest.NewRequest(http.MethodGet, "/api/v1/events/stream?remoteNode=edge&topic=dag:demo", nil)
+			request = request.WithContext(auth.WithUser(t.Context(), user))
+			recorder := httptest.NewRecorder()
+			handler.ServeHTTP(recorder, request)
+			require.Equal(t, http.StatusOK, recorder.Code)
+			assert.Contains(t, recorder.Header().Get("Content-Type"), "text/event-stream")
+			frames := strings.Split(strings.TrimSuffix(recorder.Body.String(), "\n\n"), "\n\n")
+			require.Len(t, frames, 3)
+			assert.Equal(t, strings.TrimSuffix(control, "\n\n"), frames[0])
+			assert.Equal(t, strings.TrimSuffix(unrelated, "\n\n"), frames[2])
+			const prefix = "id: 41\nevent: message\ndata: "
+			require.True(t, strings.HasPrefix(frames[1], prefix), "DAG event ID and type must be preserved")
+			want := envelope
+			if role == auth.RoleViewer || role == auth.RoleOperator {
+				want = strings.ReplaceAll(want, "DUMMY=example", "DUMMY="+config.MaskedValue)
+				want = strings.ReplaceAll(want, "CHILD=dummy", "CHILD="+config.MaskedValue)
+			}
+			assert.JSONEq(t, want, strings.TrimPrefix(frames[1], prefix))
+		})
+	}
+}
+
+func TestRedactRemoteDAGDetails(t *testing.T) {
+	t.Parallel()
+	for _, test := range []struct {
+		name       string
+		body       string
+		operation  string
+		rolesApply bool
+		wantError  bool
+	}{
+		{name: "missing env", body: `{"dag":{},"localDags":[]}`, rolesApply: true},
+		{name: "null env", body: `{"dag":{"env":null},"localDags":null}`, rolesApply: true},
+		{name: "null DAGs", body: `{"dag":null,"localDags":[null,{"dag":null}]}`, rolesApply: true},
+		{name: "invalid JSON", body: `{`, rolesApply: true, wantError: true},
+		{name: "null response", body: `null`, rolesApply: true, wantError: true},
+		{name: "invalid env", body: `{"dag":{"env":"dummy"}}`, rolesApply: true, wantError: true},
+		{name: "invalid child env", body: `{"localDags":[{"dag":{"env":[123]}}]}`, rolesApply: true, wantError: true},
+		{name: "other operation", body: `{"dag":{"env":["DUMMY=example"]}}`, operation: "ListDAGs", rolesApply: true},
+		{name: "roles disabled", body: `{"dag":{"env":["DUMMY=example"]}}`},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+			a := &API{}
+			if test.rolesApply {
+				a.authService = remoteSyncAuthService{}
+			}
+			operation := test.operation
+			if operation == "" {
+				operation = "GetDAGDetails"
+			}
+			ctx := auth.WithUser(t.Context(), &auth.User{Role: auth.RoleViewer})
+			ctx = context.WithValue(ctx, remoteNodeOperationKey{}, operation)
+			request := httptest.NewRequest(http.MethodGet, "/", nil).WithContext(ctx)
+			got, err := a.redactRemoteDAGDetails(request, []byte(test.body))
+			if operation == "GetDAGDetails" {
+				data, dataErr := a.RedactDAGDetailsData(ctx, []byte(test.body))
+				require.Equal(t, err, dataErr)
+				assert.Equal(t, got, data)
+			}
+			if test.wantError {
+				require.Error(t, err)
+				assert.Empty(t, got)
+				return
+			}
+			require.NoError(t, err)
+			assert.JSONEq(t, test.body, string(got))
+		})
+	}
+}
+
+func TestRemoteDAGDetailsResponsePolicy(t *testing.T) {
+	t.Parallel()
+	for _, test := range []struct {
+		name       string
+		path       string
+		status     int
+		body       string
+		wantStatus int
+	}{
+		{name: "invalid details", path: "/api/v1/dags/demo", status: http.StatusOK, body: `{"dag":{"env":"invalid-dummy"}}`, wantStatus: http.StatusBadGateway},
+		{name: "structured error", path: "/api/v1/dags/demo", status: http.StatusNotFound, body: `{"code":"not_found","message":"dummy not found"}`, wantStatus: http.StatusNotFound},
+		{name: "unrelated response", path: "/api/v1/dags", status: http.StatusOK, body: `{"dags":[],"future":"kept"}`, wantStatus: http.StatusOK},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+			remote := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(test.status)
+				_, _ = io.WriteString(w, test.body)
+			})
+			user := &auth.User{Role: auth.RoleViewer, WorkspaceAccess: auth.AllWorkspaceAccess()}
+			a := &API{
+				config:      &config.Config{Server: config.Server{APIBasePath: "/api/v1", Auth: config.Auth{Mode: config.AuthModeBuiltin}}},
+				authService: remoteSyncAuthService{user: user},
+			}
+			router := remoteNodeRouter(t, a, remote)
+			request := httptest.NewRequest(http.MethodGet, test.path+"?remoteNode=edge", nil)
+			request.Header.Set("Authorization", "Bearer caller-token")
+			recorder := httptest.NewRecorder()
+			router.ServeHTTP(recorder, request)
+			require.Equal(t, test.wantStatus, recorder.Code)
+			if test.wantStatus == http.StatusBadGateway {
+				assert.NotContains(t, recorder.Body.String(), "invalid-dummy")
+				assert.Contains(t, recorder.Body.String(), "failed to process remote node response")
+				return
+			}
+			assert.JSONEq(t, test.body, recorder.Body.String())
+		})
+	}
 }
 
 // A remote node runs proxied requests with its stored credential, so the
@@ -776,6 +984,126 @@ func TestLegacyWikiProxyPath(t *testing.T) {
 			actual, ok := legacyWikiProxyPath(requestPath, "/api/v1")
 			require.True(t, ok)
 			assert.Equal(t, expected, actual)
+		})
+	}
+}
+
+// mountedRemoteNodeRouter follows Server.setupAPIRoutes, including its nested
+// mount, with strict validation and the production response filter enabled.
+func mountedRemoteNodeRouter(t *testing.T, remote http.Handler) http.Handler {
+	t.Helper()
+	remoteServer := httptest.NewServer(remote)
+	t.Cleanup(remoteServer.Close)
+	a := &API{
+		config: &config.Config{Server: config.Server{
+			BasePath: "/dagu", APIBasePath: "/api/v1", StrictValidation: true,
+			Auth: config.Auth{Mode: config.AuthModeBuiltin},
+		}},
+		authService: remoteSyncAuthService{user: &auth.User{
+			Role: auth.RoleViewer, WorkspaceAccess: auth.AllWorkspaceAccess(),
+		}},
+		remoteNodeResolver: remotenode.NewResolver([]config.RemoteNode{{
+			Name: "edge", APIBaseURL: remoteServer.URL + "/api/v1",
+		}}, nil),
+	}
+	router := chi.NewRouter()
+	router.Route("/dagu/api/v1", func(r chi.Router) {
+		require.NoError(t, a.ConfigureRoutes(t.Context(), r, time.Second))
+	})
+	return router
+}
+
+func TestRemoteMountedFileHeaders(t *testing.T) {
+	t.Parallel()
+	want := []byte{0, 255, 1, '\n', 128}
+	remote := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		assert.Equal(t, "/api/v1/skills/demo/files", r.URL.Path)
+		assert.Equal(t, "a.bin", r.URL.Query().Get("path"))
+		assert.Equal(t, "ops", r.URL.Query().Get("project"))
+		assert.Empty(t, r.URL.Query().Get("remoteNode"))
+		w.Header().Set("Content-Type", "application/octet-stream")
+		w.Header().Set("Content-Disposition", `attachment; filename="a.bin"`)
+		w.Header().Set("ETag", `"abc123"`)
+		_, _ = w.Write(want)
+	})
+	router := mountedRemoteNodeRouter(t, remote)
+	request := httptest.NewRequest(http.MethodGet, "/dagu/api/v1/skills/demo/files?path=a.bin&remoteNode=edge&project=ops", nil)
+	request.Header.Set("Authorization", "Bearer caller-token")
+	recorder := httptest.NewRecorder()
+	router.ServeHTTP(recorder, request)
+	require.Equal(t, http.StatusOK, recorder.Code, recorder.Body.String())
+	assert.Equal(t, "application/octet-stream", recorder.Header().Get("Content-Type"))
+	assert.Equal(t, `attachment; filename="a.bin"`, recorder.Header().Get("Content-Disposition"))
+	assert.Equal(t, `"abc123"`, recorder.Header().Get("ETag"))
+	assert.Equal(t, want, recorder.Body.Bytes())
+}
+
+// The first bytes must arrive before the remote finishes the response. This
+// guards against buffering a download in the production response filter.
+func TestRemoteMountedDownloadStreams(t *testing.T) {
+	t.Parallel()
+	for _, test := range []struct {
+		name, method, path, body, contentType string
+	}{
+		{name: "log", method: http.MethodGet, path: "/dag-runs/example/run/steps/build/log/download", contentType: "text/plain"},
+		{name: "skill", method: http.MethodGet, path: "/skills/demo/download", contentType: "application/zip"},
+		{name: "skills", method: http.MethodPost, path: "/skills-download", body: `{"names":["demo"]}`, contentType: "application/zip"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+			first := bytes.Repeat([]byte{0, 255, 'x', '\n'}, 2048)
+			tail := []byte{128, 0, 'z'}
+			release := make(chan struct{})
+			remote := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				assert.Equal(t, test.method, r.Method)
+				assert.Equal(t, "/api/v1"+test.path, r.URL.Path)
+				assert.Equal(t, "ops", r.URL.Query().Get("project"))
+				assert.Empty(t, r.URL.Query().Get("remoteNode"))
+				body, err := io.ReadAll(r.Body)
+				assert.NoError(t, err)
+				assert.Equal(t, test.body, string(body))
+				w.Header().Set("Content-Type", test.contentType)
+				w.Header().Set("Content-Disposition", `attachment; filename="download.bin"`)
+				w.Header().Set("Cache-Control", "no-store")
+				_, _ = w.Write(first)
+				assert.NoError(t, http.NewResponseController(w).Flush())
+				select {
+				case <-release:
+					_, _ = w.Write(tail)
+				case <-r.Context().Done():
+				}
+			})
+			router := mountedRemoteNodeRouter(t, remote)
+			proxy := httptest.NewServer(router)
+			t.Cleanup(proxy.Close)
+			// Release the remote before either server closes, including on failure.
+			t.Cleanup(func() { close(release) })
+			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+			defer cancel()
+			request, err := http.NewRequestWithContext(ctx, test.method,
+				proxy.URL+"/dagu/api/v1"+test.path+"?remoteNode=edge&project=ops", strings.NewReader(test.body))
+			require.NoError(t, err)
+			request.Header.Set("Authorization", "Bearer caller-token")
+			request.Header.Set("Content-Type", "application/json")
+			response, err := proxy.Client().Do(request)
+			require.NoError(t, err)
+			defer func() { _ = response.Body.Close() }()
+			require.Equal(t, http.StatusOK, response.StatusCode)
+			assert.Equal(t, test.contentType, response.Header.Get("Content-Type"))
+			assert.Equal(t, `attachment; filename="download.bin"`, response.Header.Get("Content-Disposition"))
+			assert.Equal(t, "no-store", response.Header.Get("Cache-Control"))
+			got := make([]byte, len(first))
+			_, err = io.ReadFull(response.Body, got)
+			require.NoError(t, err)
+			require.Equal(t, first, got)
+			select {
+			case release <- struct{}{}:
+			case <-ctx.Done():
+				t.Fatal("remote did not finish the download")
+			}
+			rest, err := io.ReadAll(response.Body)
+			require.NoError(t, err)
+			assert.Equal(t, tail, rest)
 		})
 	}
 }

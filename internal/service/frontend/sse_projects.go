@@ -63,8 +63,8 @@ func (srv *Server) inStreamProject(ctx context.Context) (*apiv1.API, context.Con
 }
 
 // asStreamCaller returns ctx carrying the caller of its stream as the
-// stream's credentials authenticate it now. Without a stream caller, as
-// while projects are off, it returns ctx unchanged.
+// stream's credentials authenticate it now. Outside a stream request, it
+// returns ctx unchanged.
 func asStreamCaller(ctx context.Context) (context.Context, error) {
 	caller, ok := ctx.Value(streamCallerKey{}).(*streamCaller)
 	if !ok {
@@ -87,6 +87,16 @@ func (srv *Server) streamFetch(fetch func(*apiv1.API, context.Context, string) (
 		}
 		return fetch(target, scoped, identifier)
 	}
+}
+
+// redactRemoteStreamDAG uses the current local caller, not the remote node's
+// credential or a local project's grants, for remote DAG visibility.
+func (srv *Server) redactRemoteStreamDAG(ctx context.Context, body []byte) ([]byte, error) {
+	ctx, err := asStreamCaller(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return srv.apiV1.RedactDAGDetailsData(ctx, body)
 }
 
 // streamValidate returns a validator that checks with the API of the

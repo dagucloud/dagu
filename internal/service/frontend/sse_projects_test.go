@@ -4,22 +4,224 @@
 package frontend
 
 import (
+	"bufio"
 	"context"
 	"fmt"
+	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	authmodel "github.com/dagucloud/dagu/v2/internal/auth"
+	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	persisfile "github.com/dagucloud/dagu/v2/internal/persis/file"
 	"github.com/dagucloud/dagu/v2/internal/project"
+	"github.com/dagucloud/dagu/v2/internal/remotenode"
+	"github.com/dagucloud/dagu/v2/internal/runtime"
+	authservice "github.com/dagucloud/dagu/v2/internal/service/auth"
+	apiv1 "github.com/dagucloud/dagu/v2/internal/service/frontend/api/v1"
 	"github.com/dagucloud/dagu/v2/internal/service/frontend/sse"
+	"github.com/go-chi/chi/v5"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+// Production routes must refresh the local caller even without projects. The
+// remote credential's access must not keep DAG environment visible after a
+// local role downgrade, or keep an idle stream alive after revocation.
+func TestSetupSSERouteRefreshesRemoteCallerWithoutProjects(t *testing.T) {
+	t.Parallel()
+	frames := make(chan string, 1)
+	frame := "event: message\ndata: {\"topic\":\"dag:demo\",\"payload\":{\"dag\":{\"env\":[\"DUMMY=example\"]}}}\n\n"
+	frames <- frame
+	remote := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		_ = http.NewResponseController(w).Flush()
+		for {
+			select {
+			case frame := <-frames:
+				_, _ = io.WriteString(w, frame)
+				_ = http.NewResponseController(w).Flush()
+			case <-r.Context().Done():
+				return
+			}
+		}
+	}))
+	t.Cleanup(remote.Close)
+	var role atomic.Value
+	role.Store(authmodel.RoleDeveloper)
+	var revoked atomic.Bool
+	var checks atomic.Int64
+	cfg := &config.Config{}
+	cfg.Server.Auth.Mode = config.AuthModeBuiltin
+	cfg.Server.SSE.HeartbeatInterval = 10 * time.Millisecond
+	srv := &Server{
+		config:             cfg,
+		apiV1:              apiv1.New(nil, nil, nil, nil, runtime.Manager{}, cfg, nil, nil, nil, nil),
+		authService:        authservice.New(nil, authservice.Config{}),
+		remoteNodeResolver: remotenode.NewResolver([]config.RemoteNode{{Name: "edge", APIBaseURL: remote.URL}}, nil),
+		socketUser: func(context.Context, string) (*authmodel.User, string, error) {
+			user := &authmodel.User{ID: "u1", Role: role.Load().(authmodel.Role), AuthProvider: authmodel.AuthProviderCloud, WorkspaceAccess: authmodel.AllWorkspaceAccess()}
+			gone := revoked.Load()
+			checks.Add(1)
+			if gone {
+				return nil, "", authservice.ErrNotBound
+			}
+			return user, "generation", nil
+		},
+	}
+	router := chi.NewMux()
+	srv.setupSSERoute(testContext(t), router, "/api/v1")
+	t.Cleanup(srv.sseMultiplexer.Shutdown)
+	if srv.appStream != nil {
+		t.Cleanup(srv.appStream.Shutdown)
+	}
+	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ctx := context.WithValue(r.Context(), http.LocalAddrContextKey, &net.UnixAddr{Name: "test", Net: "unix"})
+		router.ServeHTTP(w, r.WithContext(ctx))
+	}))
+	t.Cleanup(proxy.Close)
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, proxy.URL+"/api/v1/events/stream?remoteNode=edge&topic=dag:demo", nil)
+	require.NoError(t, err)
+	resp, err := proxy.Client().Do(req)
+	require.NoError(t, err)
+	defer func() { _ = resp.Body.Close() }()
+	require.Equal(t, http.StatusOK, resp.StatusCode)
+	reader := bufio.NewReader(resp.Body)
+	readFrame := func() string {
+		t.Helper()
+		var frame strings.Builder
+		for {
+			line, err := reader.ReadString('\n')
+			require.NoError(t, err)
+			frame.WriteString(line)
+			if line == "\n" {
+				return frame.String()
+			}
+		}
+	}
+	send := func(frame string) {
+		t.Helper()
+		select {
+		case frames <- frame:
+		case <-ctx.Done():
+			t.Fatal("remote stream stopped accepting frames")
+		}
+	}
+	assert.Contains(t, readFrame(), "DUMMY=example")
+	role.Store(authmodel.RoleViewer)
+	before := checks.Load()
+	require.Eventually(t, func() bool { return checks.Load() > before }, time.Second, time.Millisecond)
+	send(frame)
+	got := readFrame()
+	assert.Contains(t, got, `"topic":"dag:demo"`)
+	assert.NotContains(t, got, "example")
+	revoked.Store(true)
+	tail, err := io.ReadAll(reader)
+	require.NoError(t, err, "heartbeat recheck must close an idle revoked stream")
+	assert.Empty(t, tail)
+}
+
+func TestSetupSSERouteAnonymousAndBasicCallerWithoutProjects(t *testing.T) {
+	t.Parallel()
+	for _, mode := range []config.AuthMode{config.AuthModeNone, config.AuthModeBasic} {
+		t.Run(string(mode), func(t *testing.T) {
+			cfg := &config.Config{}
+			cfg.Server.Auth.Mode = mode
+			cfg.Server.Auth.Basic.Username = "test-user"
+			cfg.Server.Auth.Basic.Password = "test-password"
+			cfg.Server.SSE.HeartbeatInterval = 10 * time.Millisecond
+			srv := &Server{config: cfg, apiV1: &apiv1.API{}}
+			router := chi.NewMux()
+			srv.setupSSERoute(testContext(t), router, "/api/v1")
+			t.Cleanup(srv.sseMultiplexer.Shutdown)
+			if srv.appStream != nil {
+				t.Cleanup(srv.appStream.Shutdown)
+			}
+			users := make(chan *authmodel.User, 1)
+			srv.sseMultiplexer.RegisterFetcher(sse.TopicTypeQueues, func(ctx context.Context, _ string) (any, error) {
+				ctx, err := asStreamCaller(ctx)
+				if err != nil {
+					return nil, err
+				}
+				user, _ := authmodel.UserFromContext(ctx)
+				select {
+				case users <- user:
+				default:
+				}
+				return map[string]any{}, nil
+			})
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			req := httptest.NewRequest(http.MethodGet, "/api/v1/events/stream?topic=queues:", nil).WithContext(ctx)
+			if mode == config.AuthModeBasic {
+				denied := httptest.NewRecorder()
+				router.ServeHTTP(denied, req)
+				require.Equal(t, http.StatusUnauthorized, denied.Code)
+				req.SetBasicAuth("test-user", "test-password")
+			}
+			done := make(chan struct{})
+			go func() {
+				defer close(done)
+				router.ServeHTTP(httptest.NewRecorder(), req)
+			}()
+			select {
+			case user := <-users:
+				require.NotNil(t, user)
+				assert.Equal(t, authmodel.RoleAdmin, user.Role)
+			case <-time.After(time.Second):
+				t.Fatal("admitted stream failed to refresh its caller")
+			}
+			cancel()
+			select {
+			case <-done:
+			case <-time.After(time.Second):
+				t.Fatal("stream did not stop")
+			}
+		})
+	}
+}
+
+// A remote event applies the current caller's role even after the stream
+// opened with a higher role. Lost authentication must not forward its payload.
+func TestRemoteStreamRedactionRefreshesCaller(t *testing.T) {
+	t.Parallel()
+	var role atomic.Value
+	role.Store(authmodel.RoleDeveloper)
+	var revoked atomic.Bool
+	caller, opened := openStreamCaller(t, func() *authmodel.User {
+		if revoked.Load() {
+			return nil
+		}
+		return &authmodel.User{ID: "u1", Role: role.Load().(authmodel.Role), AuthProvider: authmodel.AuthProviderCloud}
+	})
+	srv := &Server{apiV1: &apiv1.API{}}
+	body := []byte(`{"dag":{"env":["DUMMY=example"]}}`)
+	got, err := srv.redactRemoteStreamDAG(opened, body)
+	require.NoError(t, err)
+	assert.JSONEq(t, string(body), string(got))
+	role.Store(authmodel.RoleViewer)
+	caller.mu.Lock()
+	caller.checkedAt = time.Now().Add(-streamCallerRecheck)
+	caller.mu.Unlock()
+	got, err = srv.redactRemoteStreamDAG(opened, body)
+	require.NoError(t, err)
+	assert.NotContains(t, string(got), "example")
+	revoked.Store(true)
+	caller.mu.Lock()
+	caller.checkedAt = time.Now().Add(-streamCallerRecheck)
+	caller.mu.Unlock()
+	got, err = srv.redactRemoteStreamDAG(opened, body)
+	require.Error(t, err)
+	assert.Empty(t, got)
+}
 
 // A stream authenticates its caller again with the credentials it opened
 // with, so a revoked credential stops its project topics once the last

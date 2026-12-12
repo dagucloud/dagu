@@ -44,9 +44,10 @@ var projectQueryParams = []string{"project", "library"}
 
 // MultiplexHandler serves the multiplexed SSE stream and topic mutation API.
 type MultiplexHandler struct {
-	mux          *Multiplexer
-	nodeResolver *remotenode.Resolver
-	resolveScope func(ctx context.Context, query url.Values) (string, context.Context, error)
+	mux             *Multiplexer
+	nodeResolver    *remotenode.Resolver
+	resolveScope    func(ctx context.Context, query url.Values) (string, context.Context, error)
+	redactRemoteDAG func(context.Context, []byte) ([]byte, error)
 }
 
 // NewMultiplexHandler creates a handler for multiplexed SSE endpoints.
@@ -56,16 +57,23 @@ type MultiplexHandler struct {
 // of the stream fetch with. Its error closes the stream's project topics
 // to that caller. A nil resolveScope serves every stream the default
 // scope.
+// redactRemoteDAG, when provided, filters each remote DAG message payload with
+// the local caller's context before the complete event is forwarded.
 func NewMultiplexHandler(
 	mux *Multiplexer,
 	nodeResolver *remotenode.Resolver,
 	resolveScope func(ctx context.Context, query url.Values) (string, context.Context, error),
+	redactRemoteDAG ...func(context.Context, []byte) ([]byte, error),
 ) *MultiplexHandler {
-	return &MultiplexHandler{
+	h := &MultiplexHandler{
 		mux:          mux,
 		nodeResolver: nodeResolver,
 		resolveScope: resolveScope,
 	}
+	if len(redactRemoteDAG) > 0 {
+		h.redactRemoteDAG = redactRemoteDAG[0]
+	}
+	return h
 }
 
 // scopeOf resolves the project that query names for the caller of ctx.
@@ -348,6 +356,11 @@ func (h *MultiplexHandler) proxyStreamToRemoteNode(w http.ResponseWriter, r *htt
 	flusher, ok := w.(http.Flusher)
 	if !ok {
 		http.Error(w, "streaming not supported", http.StatusInternalServerError)
+		return
+	}
+	if h.redactRemoteDAG != nil {
+		// A malformed or oversized event ends the stream before it is forwarded.
+		_ = streamRemoteDAGResponse(ctx, w, flusher, resp.Body, h.redactRemoteDAG)
 		return
 	}
 	streamResponse(w, flusher, resp.Body)

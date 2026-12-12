@@ -819,7 +819,7 @@ func (a *API) ConfigureRoutes(ctx context.Context, r chi.Router, writeTimeout ti
 		if a.projectAPIs != nil {
 			r.Use(refuseRemoteLibrary)
 		}
-		r.Use(WithRemoteNode(a.remoteNodeResolver, mountedAPIPath))
+		r.Use(withRemoteNode(a.remoteNodeResolver, mountedAPIPath, a.redactRemoteDAGDetails))
 		// A remote node checks the body of a request that it serves.
 		r.Use(closedBodyMiddleware(swagger, mountedAPIPath))
 		r.Use(WebhookRequestContextMiddleware(a.webhookMaxPayloadSize()))

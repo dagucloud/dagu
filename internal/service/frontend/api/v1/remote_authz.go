@@ -323,6 +323,8 @@ var remoteNodeProfileOperations = map[string]bool{
 // to find the runtime profile it names.
 const maxRemoteNodeProfileProbeBody = 10 << 20
 
+type remoteNodeOperationKey struct{}
+
 // remoteNodeAuthorization rejects remote node requests the caller could not
 // make locally.
 func (a *API) remoteNodeAuthorization(swagger *openapi3.T, apiBasePath string) (func(http.Handler) http.Handler, error) {
@@ -347,7 +349,8 @@ func (a *API) remoteNodeAuthorization(swagger *openapi3.T, apiBasePath string) (
 					return
 				}
 			}
-			next.ServeHTTP(w, r)
+			ctx := context.WithValue(r.Context(), remoteNodeOperationKey{}, operationID)
+			next.ServeHTTP(w, r.WithContext(ctx))
 		})
 	}, nil
 }
