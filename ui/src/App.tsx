@@ -35,6 +35,7 @@ import {
   useProjects,
   useRequestProject,
 } from './contexts/ProjectContext';
+import { ProjectLinkGate } from './components/project/ProjectLinkGate';
 import { ProjectLinkSync } from './components/project/ProjectLinkSync';
 import {
   AuthProvider,
@@ -580,7 +581,7 @@ function LazyRoutes({
     <LazyRouteErrorBoundary>
       <React.Suspense fallback={<RouteFallback />}>
         <div className="contents" inert={overlay?.isOpen || undefined}>
-          {routes}
+          <ProjectLinkGate location={shown}>{routes}</ProjectLinkGate>
         </div>
       </React.Suspense>
     </LazyRouteErrorBoundary>
@@ -787,21 +788,23 @@ function WorkflowOverlayHost(): React.ReactElement | null {
             <LayoutChromeContext.Provider value={null}>
               <LazyRouteErrorBoundary>
                 <React.Suspense fallback={<RouteFallback />}>
-                  <Routes
-                    key={project}
-                    location={isOpen ? location : shown.panel}
-                  >
-                    <Route
-                      path="/dags/:fileName/:tab"
-                      element={<DAGDetails />}
-                    />
-                    <Route path="/dags/:fileName/" element={<DAGDetails />} />
-                    {/* From the click until the URL names the workflow. */}
-                    <Route
-                      path="*"
-                      element={<OverlayLoading target={overlay.target} />}
-                    />
-                  </Routes>
+                  <ProjectLinkGate location={isOpen ? location : shown.panel}>
+                    <Routes
+                      key={project}
+                      location={isOpen ? location : shown.panel}
+                    >
+                      <Route
+                        path="/dags/:fileName/:tab"
+                        element={<DAGDetails />}
+                      />
+                      <Route path="/dags/:fileName/" element={<DAGDetails />} />
+                      {/* From the click until the URL names the workflow. */}
+                      <Route
+                        path="*"
+                        element={<OverlayLoading target={overlay.target} />}
+                      />
+                    </Routes>
+                  </ProjectLinkGate>
                 </React.Suspense>
               </LazyRouteErrorBoundary>
             </LayoutChromeContext.Provider>

@@ -18457,7 +18457,7 @@ components:
           description: "Short error message"
         details:
           type: object
-          description: "Additional error details"
+          description: "Additional error details. A 404 on a DAG path for a DAG that the addressed project lacks has projects, the names of the projects the caller can see that have a DAG of that name, when there is one."
       required:
         - code
         - message
