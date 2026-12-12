@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { fireEvent, screen, within } from '@testing-library/react';
-import { describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ConnectionProviderName, ConnectionStatus } from '@/api/v1/schema';
 import type {
   EditorConnectionHint,
@@ -13,6 +13,17 @@ import { buildUiSchema } from '../widgets';
 import { renderInspectorForm } from './formHarness';
 
 const PATTERN = '^[a-z0-9][a-z0-9-]{0,62}$';
+
+// Whether the user manages the connections, as a manager does.
+const access = vi.hoisted(() => ({ manages: true }));
+vi.mock('@/pages/connections/shared', async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  useConnectionAccess: () => ({ canTest: true, canManage: access.manages }),
+}));
+
+beforeEach(() => {
+  access.manages = true;
+});
 
 const connectionProperty: JSONSchema = {
   type: 'string',
@@ -68,6 +79,7 @@ function renderField(
     schema?: JSONSchema;
     connections?: EditorConnections;
     disabled?: boolean;
+    project?: string;
   } = {}
 ) {
   const schema = options.schema ?? httpSchema;
@@ -75,6 +87,7 @@ function renderField(
     uiSchema: buildUiSchema(schema, PATTERN),
     connections: options.connections ?? ready([github, drive, tracker, claude]),
     disabled: options.disabled,
+    project: options.project,
   });
 }
 
@@ -176,6 +189,55 @@ describe('ConnectionField', () => {
     ).toHaveAttribute('href', '/connections/drive?workspace=ops');
   });
 
+  // A new tab takes the project that the link names, not the one that
+  // another tab selected last.
+  it("links to the connection pages of the editor's project", () => {
+    renderField({ connection: 'drive' }, { project: 'alpha' });
+    expect(
+      screen.getByRole('link', { name: 'Open the connection to fix it' })
+    ).toHaveAttribute('href', '/connections/drive?workspace=ops&project=alpha');
+  });
+
+  it("links the empty list to the Connections page of the editor's project", () => {
+    renderField(
+      {},
+      { connections: ready([tracker, claude]), project: 'alpha' }
+    );
+    openList();
+    expect(
+      screen.getByRole('link', { name: 'Open Connections' })
+    ).toHaveAttribute('href', '/connections?workspace=ops&project=alpha');
+  });
+
+  // Connecting needs a manager: a developer reads the list but cannot fix
+  // a connection or add one.
+  it('offers no fix to a user who cannot manage connections', () => {
+    access.manages = false;
+    const view = renderField({ connection: 'drive' });
+    expect(trigger()).toHaveTextContent('Needs reconnect');
+    expect(
+      screen.queryByRole('link', { name: 'Open the connection to fix it' })
+    ).toBeNull();
+
+    view.unmount();
+    renderField({}, { connections: ready([tracker, claude]) });
+    openList();
+    expect(
+      screen.getByText('No connection that this field can use yet.')
+    ).toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'Open Connections' })).toBeNull();
+  });
+
+  it('cuts a long name short and shows it whole on hover', () => {
+    const name = `${'very-long-name-'.repeat(4)}api`;
+    renderField(
+      { connection: name },
+      { connections: ready([{ ...github, name }]) }
+    );
+
+    expect(within(trigger()).getByTitle(name)).toHaveTextContent(name);
+  });
+
   it.each([
     ['a name that the list lacks', 'gone', 'Unknown connection'],
     ['a connection of another provider', 'tracker', 'Not for this field'],
@@ -243,7 +305,6 @@ describe('ConnectionField', () => {
   // Without the list, the field takes any name as text, as before.
   it.each<EditorConnections>([
     { state: 'unavailable' },
-    { state: 'loading' },
     { state: 'failed', refresh: vi.fn() },
   ])('takes text while the list is $state', (connections) => {
     const { onChange } = renderField({ connection: 'github' }, { connections });
@@ -259,9 +320,41 @@ describe('ConnectionField', () => {
   it('shows the text of a read-only form without the list', () => {
     renderField(
       { connection: 'github' },
-      { connections: { state: 'loading' }, disabled: true }
+      { connections: { state: 'unavailable' }, disabled: true }
     );
 
     expect(screen.getByRole('textbox', { name: 'connection' })).toBeDisabled();
+  });
+
+  // A loading list ends ready or failed: a text box in the meantime would
+  // be replaced under the cursor.
+  it('waits while the list loads', () => {
+    const view = renderField(
+      { connection: 'github' },
+      { connections: { state: 'loading' } }
+    );
+    expect(trigger()).toBeDisabled();
+    expect(trigger()).toHaveTextContent('github');
+    expect(screen.queryByRole('textbox', { name: 'connection' })).toBeNull();
+
+    view.setConnections(ready([github]));
+    expect(trigger()).toBeEnabled();
+    expect(trigger()).toHaveTextContent('Connected');
+  });
+
+  it('keeps the text box while it has the focus', () => {
+    const view = renderField(
+      { connection: 'git' },
+      { connections: { state: 'failed', refresh: vi.fn() } }
+    );
+    const input = screen.getByRole('textbox', { name: 'connection' });
+    fireEvent.focus(input);
+
+    view.setConnections(ready([github]));
+    expect(screen.getByRole('textbox', { name: 'connection' })).toBe(input);
+
+    fireEvent.blur(input);
+    expect(screen.queryByRole('textbox', { name: 'connection' })).toBeNull();
+    expect(trigger()).toHaveTextContent('Unknown connection');
   });
 });

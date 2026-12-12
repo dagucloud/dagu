@@ -58,6 +58,10 @@ vi.mock('@/hooks/useDAGRunSSE', () => ({
 vi.mock('@/contexts/AuthContext', () => ({
   useCanExecuteForWorkspace: () => true,
 }));
+vi.mock('@/pages/connections/shared', async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  useConnectionAccess: () => ({ canTest: true, canManage: true }),
+}));
 vi.mock('@/contexts/RemoteNodeContext', () => ({
   useRemoteNode: () => 'local',
 }));

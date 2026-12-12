@@ -5,8 +5,13 @@ import Form from '@rjsf/shadcn';
 import type { RJSFSchema, UiSchema } from '@rjsf/utils';
 import validator from '@rjsf/validator-ajv8';
 import { render } from '@testing-library/react';
+import type { ReactNode } from 'react';
 import { MemoryRouter } from 'react-router-dom';
 import { vi } from 'vitest';
+import {
+  ProjectContext,
+  type ProjectContextValue,
+} from '@/contexts/ProjectContext';
 import { NO_CONNECTIONS } from '@/features/dags/components/dag-editor/connectionSchema';
 import { schemaFormTemplates } from '@/features/dags/components/dag-execution/schemaFormTemplates';
 import type {
@@ -23,8 +28,9 @@ import {
 
 /**
  * Renders an rjsf form with the inspector widgets, fields and templates, in
- * a router for the links of the fields. `onChange` receives the form data
- * of each change.
+ * a router for the links of the fields, and in project while one is given.
+ * `onChange` receives the form data of each change; `setConnections`
+ * renders the form again with other connections.
  */
 export function renderInspectorForm(
   schema: JSONSchema,
@@ -34,10 +40,34 @@ export function renderInspectorForm(
     uiSchema?: UiSchema;
     candidates?: ReferenceCandidate[];
     connections?: EditorConnections;
+    project?: string;
   } = {}
 ) {
   const onChange = vi.fn();
-  const view = render(
+  const { project } = options;
+  const projects: ProjectContextValue | null = project
+    ? {
+        enabled: true,
+        projects: [],
+        loaded: true,
+        error: null,
+        project,
+        selectProject: () => undefined,
+        refresh: () => undefined,
+      }
+    : null;
+  const wrapper = ({ children }: { children: ReactNode }) => (
+    <MemoryRouter>
+      {projects ? (
+        <ProjectContext.Provider value={projects}>
+          {children}
+        </ProjectContext.Provider>
+      ) : (
+        children
+      )}
+    </MemoryRouter>
+  );
+  const form = (connections = options.connections ?? NO_CONNECTIONS) => (
     <Form
       tagName="div"
       schema={schema as RJSFSchema}
@@ -50,16 +80,18 @@ export function renderInspectorForm(
         ...(options.uiSchema ?? buildUiSchema(schema)),
         'ui:submitButtonOptions': { norender: true },
       }}
-      formContext={{
-        candidates: options.candidates ?? [],
-        connections: options.connections ?? NO_CONNECTIONS,
-      }}
+      formContext={{ candidates: options.candidates ?? [], connections }}
       disabled={options.disabled}
       noHtml5Validate
       showErrorList={false}
       onChange={(event) => onChange(event.formData)}
-    />,
-    { wrapper: MemoryRouter }
+    />
   );
-  return { ...view, onChange };
+  const view = render(form(), { wrapper });
+  return {
+    ...view,
+    onChange,
+    setConnections: (connections: EditorConnections) =>
+      view.rerender(form(connections)),
+  };
 }

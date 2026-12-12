@@ -2,20 +2,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { getUiOptions, type FieldProps, type UiSchema } from '@rjsf/utils';
-import { Check, ChevronDown, X } from 'lucide-react';
-import {
-  useId,
-  useMemo,
-  useRef,
-  useState,
-  type FocusEvent,
-  type KeyboardEvent,
-  type ReactElement,
-} from 'react';
+import { ChevronDown } from 'lucide-react';
+import { useId, useMemo, useState, type ReactElement } from 'react';
 import { Link } from 'react-router-dom';
 import { ConnectionStatus } from '@/api/v1/schema';
 import { Badge } from '@/components/ui/badge';
 import { Input } from '@/components/ui/input';
+import { useRequestProject } from '@/contexts/ProjectContext';
 import {
   connectionFits,
   NO_CONNECTIONS,
@@ -25,13 +18,16 @@ import {
 } from '@/features/dags/components/dag-editor/connectionSchema';
 import { useI18n } from '@/i18n/I18nProvider';
 import { I18nText } from '@/i18n/I18nText';
-import { cn } from '@/lib/utils';
+import { projectLink } from '@/lib/project';
 import {
   ConnectionStatusBadge,
   connectionPath,
   connectionsPath,
   PROVIDER_LABELS,
+  useConnectionAccess,
 } from '@/pages/connections/shared';
+import { PICKER_TRIGGER_CLASS, SearchPicker } from '../SearchPicker';
+import { FieldLabel } from './ValueOrReference';
 
 const USE_OPTION = 'connectionUse';
 
@@ -107,59 +103,68 @@ function choicesFor(
   return choices;
 }
 
-/** A connection that the field can use: name, provider, account, status. */
-function ConnectionLine({
-  connection,
-}: {
-  connection: EditorConnectionHint;
-}): ReactElement {
-  return (
-    <>
-      <span className="shrink-0 font-medium text-foreground">
-        {connection.name}
-      </span>
-      <span className="min-w-0 flex-1 truncate text-muted-foreground">
-        {[providerLabel(connection), connection.account]
-          .filter(Boolean)
-          .join(' · ')}
-      </span>
-      <ConnectionStatusBadge status={connection.status} />
-    </>
-  );
-}
-
 /**
- * A value that the field cannot use: a connection of another provider, or
- * a name that the list does not have.
+ * A line's name and what describes it. Every line keeps one height, so a
+ * long name or account is cut short and shows whole on hover.
  */
-function OtherLine({
+function NameLine({
   name,
-  connection,
+  detail,
 }: {
   name: string;
-  connection?: EditorConnectionHint;
+  detail?: string;
 }): ReactElement {
   return (
     <>
-      <span className="shrink-0 font-medium text-foreground">{name}</span>
-      <span className="min-w-0 flex-1 truncate text-muted-foreground">
-        {connection ? providerLabel(connection) : null}
+      <span
+        className="min-w-0 truncate font-medium text-foreground"
+        title={name}
+      >
+        {name}
       </span>
-      <Badge variant="warning">
-        <I18nText
-          text={connection ? 'Not for this field' : 'Unknown connection'}
-        />
-      </Badge>
+      <span
+        className="min-w-0 flex-1 truncate text-muted-foreground"
+        title={detail}
+      >
+        {detail}
+      </span>
     </>
   );
 }
 
 function ChoiceLine({ choice }: { choice: Choice }): ReactElement {
   switch (choice.kind) {
-    case 'listed':
-      return <ConnectionLine connection={choice.connection} />;
+    case 'listed': {
+      const { connection } = choice;
+      return (
+        <>
+          <NameLine
+            name={connection.name}
+            detail={[providerLabel(connection), connection.account]
+              .filter(Boolean)
+              .join(' · ')}
+          />
+          <ConnectionStatusBadge status={connection.status} />
+        </>
+      );
+    }
     case 'current':
-      return <OtherLine name={choice.name} connection={choice.connection} />;
+      // A connection of another provider, or a name that the list lacks.
+      return (
+        <>
+          <NameLine
+            name={choice.name}
+            detail={choice.connection && providerLabel(choice.connection)}
+          />
+          <Badge variant="warning">
+            <I18nText
+              text={
+                choice.connection ? 'Not for this field' : 'Unknown connection'
+              }
+            />
+          </Badge>
+        </>
+      );
     case 'typed':
       return (
         <span className="min-w-0 flex-1 truncate text-foreground">
@@ -183,10 +188,11 @@ interface ConnectionPickerProps {
 }
 
 /**
- * Button with the current connection; it opens a search box and the list
- * of the connections that the field can use. Arrow keys move in the list,
- * Enter picks the active line and Escape closes the list. A value that the
- * field cannot use stays first in the list until another one is picked.
+ * The connections that the field can use, each with its provider, account
+ * and status. A value that the field cannot use stays first in the list
+ * until another one is picked. The links to the connection pages, for a
+ * user who can manage connections, open in a new tab of the editor's
+ * project, so that the draft stays open.
  */
 function ConnectionPicker({
   id,
@@ -200,12 +206,9 @@ function ConnectionPicker({
   onChange,
 }: ConnectionPickerProps): ReactElement {
   const { ts } = useI18n();
-  const listId = useId();
   const valueId = useId();
-  const [open, setOpen] = useState(false);
-  const [query, setQuery] = useState('');
-  const [active, setActive] = useState(0);
-  const button = useRef<HTMLButtonElement>(null);
+  const project = useRequestProject();
+  const { canManage } = useConnectionAccess(workspace);
 
   const usable = list.filter((connection) =>
     connectionFits(use, connection.provider)
@@ -216,82 +219,17 @@ function ConnectionPicker({
     : named && connectionFits(use, named.provider)
       ? { kind: 'listed', connection: named }
       : { kind: 'current', name: value, connection: named };
-  const choices = choicesFor(current, usable, list, query, pattern);
-
-  const show = () => {
-    const index = choices.findIndex((choice) => choiceName(choice) === value);
-    setActive(Math.max(index, 0));
-    setOpen(true);
-  };
-  const hide = () => {
-    setOpen(false);
-    setQuery('');
-  };
-  const close = () => {
-    hide();
-    button.current?.focus();
-  };
-  const pick = (choice: Choice | undefined) => {
-    if (!choice) {
-      return;
-    }
-    close();
-    if (choiceName(choice) !== value) {
-      onChange(choiceName(choice));
-    }
-  };
-
-  const onKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
-    if (event.nativeEvent.isComposing) return;
-    if (event.key === 'ArrowDown') {
-      event.preventDefault();
-      setActive((index) => Math.min(index + 1, choices.length - 1));
-    } else if (event.key === 'ArrowUp') {
-      event.preventDefault();
-      setActive((index) => Math.max(index - 1, 0));
-    } else if (event.key === 'Enter') {
-      event.preventDefault();
-      pick(choices[active]);
-    } else if (event.key === 'Escape') {
-      event.preventDefault();
-      close();
-    }
-  };
-
-  // The list closes when the focus leaves the field, as by a click outside.
-  const onBlur = (event: FocusEvent<HTMLDivElement>) => {
-    if (open && !event.currentTarget.contains(event.relatedTarget as Node)) {
-      hide();
-    }
-  };
-
   const attention =
+    canManage &&
     current?.kind === 'listed' &&
     current.connection.status !== ConnectionStatus.connected;
 
   return (
-    <div className="space-y-1" onBlur={onBlur}>
-      <div className="flex items-center gap-1">
-        <button
-          ref={button}
-          id={id}
-          type="button"
-          disabled={locked}
-          aria-haspopup="listbox"
-          aria-expanded={open}
-          aria-labelledby={`${labelId} ${valueId}`}
-          onClick={() => (open ? close() : show())}
-          onKeyDown={(event) => {
-            if (
-              !open &&
-              (event.key === 'ArrowDown' || event.key === 'ArrowUp')
-            ) {
-              event.preventDefault();
-              show();
-            }
-          }}
-          className="flex h-7 min-w-0 flex-1 items-center gap-2 rounded-md border border-input bg-card px-2 text-left text-xs disabled:cursor-not-allowed disabled:opacity-50"
-        >
+    <div className="space-y-1">
+      <SearchPicker<Choice>
+        id={id}
+        label={{ by: `${labelId} ${valueId}` }}
+        value={
           <span id={valueId} className="flex min-w-0 flex-1 items-center gap-2">
             {current ? (
               <ChoiceLine choice={current} />
@@ -301,26 +239,55 @@ function ConnectionPicker({
               </span>
             )}
           </span>
-          <ChevronDown className="size-3.5 shrink-0" aria-hidden />
-        </button>
-        {value && !locked && (
-          <button
-            type="button"
-            aria-label={ts('Clear the connection')}
-            title={ts('Clear the connection')}
-            onClick={() => {
-              onChange(undefined);
-              close();
-            }}
-            className="flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground"
-          >
-            <X className="size-3.5" aria-hidden />
-          </button>
-        )}
-      </div>
+        }
+        disabled={locked}
+        searchLabel={ts('Search connections')}
+        listLabel={ts('Connections')}
+        search={(query) => choicesFor(current, usable, list, query, pattern)}
+        rowKey={(choice) => `${choice.kind}:${choiceName(choice)}`}
+        renderRow={(choice) => <ChoiceLine choice={choice} />}
+        isCurrent={(choice) => choiceName(choice) === value}
+        onPick={(choice) => {
+          if (choiceName(choice) !== value) {
+            onChange(choiceName(choice));
+          }
+        }}
+        rowClassName="h-7"
+        noMatch={
+          usable.length > 0 ? <I18nText text="No matching connections" /> : null
+        }
+        footer={
+          usable.length === 0 ? (
+            <p className="px-2 py-1 text-xs text-muted-foreground">
+              <I18nText text="No connection that this field can use yet." />
+              {canManage && (
+                <>
+                  {' '}
+                  <Link
+                    to={projectLink(connectionsPath(workspace), project)}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="text-primary hover:underline"
+                  >
+                    <I18nText text="Open Connections" />
+                  </Link>
+                </>
+              )}
+            </p>
+          ) : null
+        }
+        clear={
+          value
+            ? {
+                label: ts('Clear the connection'),
+                onClear: () => onChange(undefined),
+              }
+            : undefined
+        }
+      />
       {attention && (
         <Link
-          to={connectionPath(value, workspace)}
+          to={projectLink(connectionPath(value, workspace), project)}
           target="_blank"
           rel="noreferrer"
           className="block text-xs text-primary hover:underline"
@@ -328,90 +295,47 @@ function ConnectionPicker({
           <I18nText text="Open the connection to fix it" />
         </Link>
       )}
-      {open && (
-        <div className="rounded-md border border-border bg-card p-1 shadow-sm">
-          <Input
-            autoFocus
-            className="h-7 px-2 text-xs"
-            role="combobox"
-            aria-label={ts('Search connections')}
-            aria-controls={listId}
-            aria-expanded
-            aria-autocomplete="list"
-            aria-activedescendant={
-              choices[active] ? `${listId}-${active}` : undefined
-            }
-            placeholder={ts('Search connections')}
-            value={query}
-            onChange={(event) => {
-              setQuery(event.target.value);
-              setActive(0);
-            }}
-            onKeyDown={onKeyDown}
-          />
-          <ul
-            id={listId}
-            role="listbox"
-            aria-label={ts('Connections')}
-            className="mt-1 max-h-64 overflow-auto"
-          >
-            {choices.map((choice, index) => (
-              <li
-                key={`${choice.kind}:${choiceName(choice)}`}
-                id={`${listId}-${index}`}
-                role="option"
-                aria-selected={index === active}
-                onMouseDown={(event) => event.preventDefault()}
-                onMouseEnter={() => setActive(index)}
-                onClick={() => pick(choice)}
-                className={cn(
-                  'flex h-7 cursor-pointer items-center gap-2 rounded px-2 text-xs',
-                  index === active && 'bg-muted'
-                )}
-              >
-                <Check
-                  className={cn(
-                    'size-3 shrink-0',
-                    choiceName(choice) !== value && 'invisible'
-                  )}
-                  aria-hidden
-                />
-                <ChoiceLine choice={choice} />
-              </li>
-            ))}
-          </ul>
-          {usable.length === 0 ? (
-            <p className="px-2 py-1 text-xs text-muted-foreground">
-              <I18nText text="No connection that this field can use yet." />{' '}
-              <Link
-                to={connectionsPath(workspace)}
-                target="_blank"
-                rel="noreferrer"
-                className="text-primary hover:underline"
-              >
-                <I18nText text="Open Connections" />
-              </Link>
-            </p>
-          ) : (
-            choices.length === 0 && (
-              <p className="px-2 py-1 text-xs text-muted-foreground">
-                <I18nText text="No matching connections" />
-              </p>
-            )
-          )}
-        </div>
-      )}
     </div>
+  );
+}
+
+/** The picker's trigger while the list loads: it shows the value and waits. */
+function LoadingTrigger({
+  id,
+  labelId,
+  value,
+}: {
+  id: string;
+  labelId: string;
+  value: string;
+}): ReactElement {
+  const valueId = useId();
+  return (
+    <button
+      id={id}
+      type="button"
+      disabled
+      aria-busy
+      aria-haspopup="listbox"
+      aria-labelledby={`${labelId} ${valueId}`}
+      className={PICKER_TRIGGER_CLASS}
+    >
+      <span id={valueId} className="truncate text-muted-foreground">
+        {value || <I18nText text="Loading connections…" />}
+      </span>
+      <ChevronDown className="ml-auto size-3.5 shrink-0" aria-hidden />
+    </button>
   );
 }
 
 /**
  * rjsf field for a field that names a connection: a picker of the listed
- * connections that the field can use (`connectionUiSchema`), each with its
- * provider, account and status. While the editor has no list, because
- * connections are off, the DAG is on a remote node, or the list is loading
- * or failed, the field takes the name as text. A cleared field sends no
- * value, so the key leaves the step.
+ * connections that the field can use (`connectionUiSchema`). While the list
+ * loads, the picker shows the value and waits. While the editor has no
+ * list, because connections are off, the DAG is on a remote node, or the
+ * list failed, the field takes the name as text, and keeps the text box
+ * while it has the focus. A cleared field sends no value, so the key leaves
+ * the step.
  */
 export function ConnectionField(props: FieldProps): ReactElement {
   const {
@@ -442,40 +366,55 @@ export function ConnectionField(props: FieldProps): ReactElement {
     () => (schema.pattern ? new RegExp(schema.pattern) : null),
     [schema.pattern]
   );
+  // A list that arrives while the text box has the focus waits until the
+  // focus leaves, so the control does not change under the cursor.
+  const [typing, setTyping] = useState(false);
+
+  let control: ReactElement;
+  if (connections.state === 'ready' && !typing) {
+    control = (
+      <ConnectionPicker
+        id={fieldPathId.$id}
+        labelId={labelId}
+        value={value}
+        use={use}
+        pattern={pattern}
+        workspace={connections.workspace}
+        list={connections.list}
+        locked={locked}
+        onChange={send}
+      />
+    );
+  } else if (connections.state === 'loading' && !typing) {
+    control = (
+      <LoadingTrigger id={fieldPathId.$id} labelId={labelId} value={value} />
+    );
+  } else {
+    control = (
+      <Input
+        id={fieldPathId.$id}
+        aria-labelledby={labelId}
+        className="h-7 px-2 text-xs"
+        value={value}
+        disabled={locked}
+        onFocus={() => setTyping(true)}
+        onBlur={() => setTyping(false)}
+        onChange={(event) =>
+          send(event.target.value === '' ? undefined : event.target.value)
+        }
+      />
+    );
+  }
 
   return (
     <div className="space-y-1">
-      <div className="text-xs font-medium text-foreground">
-        <span id={labelId}>{label}</span>
-        {required ? <span className="text-destructive"> *</span> : null}
-      </div>
-      {schema.description ? (
-        <p className="text-xs text-muted-foreground">{schema.description}</p>
-      ) : null}
-      {connections.state === 'ready' ? (
-        <ConnectionPicker
-          id={fieldPathId.$id}
-          labelId={labelId}
-          value={value}
-          use={use}
-          pattern={pattern}
-          workspace={connections.workspace}
-          list={connections.list}
-          locked={locked}
-          onChange={send}
-        />
-      ) : (
-        <Input
-          id={fieldPathId.$id}
-          aria-label={label}
-          className="h-7 px-2 text-xs"
-          value={value}
-          disabled={locked}
-          onChange={(event) =>
-            send(event.target.value === '' ? undefined : event.target.value)
-          }
-        />
-      )}
+      <FieldLabel
+        id={labelId}
+        label={label}
+        required={required}
+        description={schema.description}
+      />
+      {control}
     </div>
   );
 }

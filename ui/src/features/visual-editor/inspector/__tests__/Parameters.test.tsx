@@ -29,6 +29,11 @@ import {
 } from './fixtures';
 import { realSchema } from './realSchema';
 
+vi.mock('@/pages/connections/shared', async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  useConnectionAccess: () => ({ canTest: true, canManage: true }),
+}));
+
 function setup(
   step: StepView,
   options: {
