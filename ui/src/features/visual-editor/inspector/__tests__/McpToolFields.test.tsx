@@ -199,6 +199,12 @@ describe('McpToolField', () => {
       { connection: 'tracker' },
       { state: 'failed', refresh: vi.fn() },
     ],
+    // The step check reports that mcp.call cannot use a static connection.
+    [
+      'a static connection',
+      { connection: 'tracker' },
+      ready([tracker({ state: 'unlisted' })]),
+    ],
   ])('takes text with %s', (_, formData, connections) => {
     const { onChange } = renderMcpCall(
       { ...formData, tool: 'create_issue' },

@@ -76,6 +76,10 @@ function toolsOf(
   switch (tools.state) {
     case 'none':
       return NONE;
+    case 'unlisted':
+      // A static mcp connection serves no mcp.call, which the step check
+      // reports at the connection.
+      return PLAIN;
     case 'unread':
     case 'loading':
       return LOADING;

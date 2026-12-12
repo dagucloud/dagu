@@ -1,7 +1,11 @@
 // Copyright (C) 2026 Yota Hamada
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-import { ConnectionProviderName, type components } from '@/api/v1/schema';
+import {
+  ConnectionGrant,
+  ConnectionProviderName,
+  type components,
+} from '@/api/v1/schema';
 import { useConfig } from '@/contexts/ConfigContext';
 import { useClient, useQuery } from '@/hooks/api';
 import { PREFETCH_OPTIONS, whenEnabled } from '@/hooks/queryUtils';
@@ -18,6 +22,7 @@ type Connection = components['schemas']['Connection'];
 
 const LOADING: EditorConnections = { state: 'loading' };
 const NO_TOOLS: EditorConnectionTools = { state: 'none' };
+const UNLISTED_TOOLS: EditorConnectionTools = { state: 'unlisted' };
 const UNREAD_TOOLS: EditorConnectionTools = { state: 'unread' };
 const LOADING_TOOLS: EditorConnectionTools = { state: 'loading' };
 const FAILED_TOOLS: EditorConnectionTools = { state: 'failed' };
@@ -41,11 +46,18 @@ function listingFailed(tools: EditorConnectionTools): boolean {
   );
 }
 
+// The server keeps no tools of a static mcp connection, and refuses to
+// list them.
+function isUnlisted(connection: Connection): boolean {
+  return connection.grant === ConnectionGrant.static;
+}
+
 /** Whether the connection has MCP tools to list. */
 function hasTools(connection: Connection): boolean {
   return (
-    connection.provider === ConnectionProviderName.mcp ||
-    connection.services.length > 0
+    !isUnlisted(connection) &&
+    (connection.provider === ConnectionProviderName.mcp ||
+      connection.services.length > 0)
   );
 }
 
@@ -176,9 +188,11 @@ export function useEditorConnections(
         provider: connection.provider,
         status: connection.status,
         account: connection.account || undefined,
-        tools: hasTools(connection)
-          ? (tools[toolsKey(connection.name)] ?? UNREAD_TOOLS)
-          : NO_TOOLS,
+        tools: isUnlisted(connection)
+          ? UNLISTED_TOOLS
+          : hasTools(connection)
+            ? (tools[toolsKey(connection.name)] ?? UNREAD_TOOLS)
+            : NO_TOOLS,
       })),
       refresh,
     };
