@@ -212,10 +212,10 @@ func TestEvaluateReusesConnections(t *testing.T) {
 	const concurrent = 8
 	var hits, dials atomic.Int32
 	releases := [2]chan struct{}{make(chan struct{}), make(chan struct{})}
-	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		// Hold each burst until all of its requests are in flight, so each
-		// request needs a connection of its own. A request that ends early
-		// frees its handler, so a failed request cannot hang srv.Close.
+		// request needs a connection of its own. The test context ends
+		// before srv.Close, so a failed request cannot hang cleanup.
 		n := hits.Add(1)
 		release := releases[(n-1)/concurrent]
 		if n%concurrent == 0 {
@@ -223,7 +223,7 @@ func TestEvaluateReusesConnections(t *testing.T) {
 		}
 		select {
 		case <-release:
-		case <-r.Context().Done():
+		case <-t.Context().Done():
 			return
 		}
 		_, _ = w.Write([]byte(`{"decision":true}`))
