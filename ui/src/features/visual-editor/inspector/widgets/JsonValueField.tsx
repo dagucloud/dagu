@@ -110,8 +110,9 @@ function JsonInput({
  * A value of any JSON type: text, which takes a `${...}` reference, or
  * JSON, which is sent as the value that it parses to. types limits the
  * modes to the ones that hold its types, beside the one that holds the
- * current value. The start mode follows the value. A mode change sends
- * nothing until the user enters a value.
+ * current value and the one in use, so that clearing a value keeps its
+ * control. The start mode follows the value. A mode change sends nothing
+ * until the user enters a value.
  */
 export function JsonValueEditor({
   id,
@@ -133,16 +134,19 @@ export function JsonValueEditor({
   const takesText = !types || types.includes('string');
   const takesJson = !types || types.some((type) => type !== 'string');
   const isText = typeof value === 'string';
-  const modes = [
-    ...(takesText || isText ? [TEXT_MODE] : []),
-    ...(takesJson || (value !== undefined && !isText) ? [JSON_MODE] : []),
-  ];
-  const [chosen, setMode] = useState<JsonMode>(() =>
+  const [mode, setMode] = useState<JsonMode>(() =>
     isText || (value === undefined && takesText) ? 'text' : 'json'
   );
-  const mode = modes.some(([target]) => target === chosen)
-    ? chosen
-    : (modes[0]?.[0] ?? 'json');
+  // Text shows no other value: one that comes from outside shows as JSON.
+  if (mode === 'text' && value !== undefined && !isText) {
+    setMode('json');
+  }
+  const modes = [
+    ...(takesText || isText || mode === 'text' ? [TEXT_MODE] : []),
+    ...(takesJson || (value !== undefined && !isText) || mode === 'json'
+      ? [JSON_MODE]
+      : []),
+  ];
 
   return (
     <div className="space-y-1">
@@ -199,6 +203,7 @@ export function JsonValueField(props: FieldProps): ReactElement {
     registry,
   } = props;
   const label = schema.title ?? name;
+  const options = getUiOptions(uiSchema);
   return (
     <div className="space-y-1">
       <FieldLabel
@@ -210,9 +215,7 @@ export function JsonValueField(props: FieldProps): ReactElement {
         id={fieldPathId.$id}
         label={label}
         value={formData}
-        types={
-          getUiOptions(uiSchema)[JSON_TYPES_OPTION] as JsonType[] | undefined
-        }
+        types={options[JSON_TYPES_OPTION] as JsonType[] | undefined}
         locked={Boolean(disabled || readonly)}
         candidates={contextCandidates(registry.formContext)}
         onChange={(value) => onChange(value, fieldPathId.path)}

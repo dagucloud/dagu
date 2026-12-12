@@ -163,6 +163,41 @@ describe('McpArgumentsField', () => {
     expect(lastArguments(onChange)).toEqual({ board: 'core' });
   });
 
+  it('moves the focus back to its button when a new name is dropped', () => {
+    renderMcpCall(issue());
+    fireEvent.click(screen.getByRole('button', { name: 'Add an argument' }));
+    const name = screen.getByRole('textbox', { name: 'Argument name' });
+    expect(name).toHaveFocus();
+
+    fireEvent.keyDown(name, { key: 'Escape' });
+    expect(
+      screen.getByRole('button', { name: 'Add an argument' })
+    ).toHaveFocus();
+  });
+
+  // rjsf keeps a cleared key without a value: the row stays under the
+  // cursor, so that another value can be typed in it.
+  it('keeps the row of an argument whose value is cleared', () => {
+    const { onChange } = renderMcpCall(issue({ board: 7 }));
+    const board = screen.getByRole('textbox', { name: 'board' });
+    act(() => board.focus());
+    fireEvent.change(board, { target: { value: '' } });
+    expect(screen.getByRole('textbox', { name: 'board' })).toBe(board);
+    expect(board).toHaveFocus();
+    fireEvent.change(board, { target: { value: '8' } });
+    expect(lastArguments(onChange)).toEqual({ board: 8 });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Add an argument' }));
+    const name = screen.getByRole('textbox', { name: 'Argument name' });
+    fireEvent.change(name, { target: { value: 'lane' } });
+    fireEvent.keyDown(name, { key: 'Enter' });
+    const lane = screen.getByRole('textbox', { name: 'lane' });
+    fireEvent.change(lane, { target: { value: 'c' } });
+    fireEvent.change(lane, { target: { value: '' } });
+    expect(screen.getByRole('textbox', { name: 'lane' })).toBe(lane);
+    expect(lane).toHaveFocus();
+  });
+
   // additionalProperties: false allows no other key, which shows as it is.
   it('adds no argument to an input that takes no other key', () => {
     renderMcpCall(
@@ -314,6 +349,32 @@ describe('McpArgumentsField', () => {
 
     fireEvent.change(owner, { target: { value: '{"id": 4}' } });
     expect(lastArguments(onChange)).toMatchObject({ owner: { id: 4 } });
+  });
+
+  // The kinds of the fields follow the values once the focus leaves the
+  // arguments, so a value that starts to fit keeps its control meanwhile.
+  it('keeps a control while its value starts to fit its input', () => {
+    const { onChange } = renderMcpCall(
+      issue({ labels: '${steps.tags.outputs.list}', owner: { id: 3 } })
+    );
+    const labels = screen.getByRole('textbox', { name: 'labels' });
+    act(() => labels.focus());
+    fireEvent.change(labels, { target: { value: '' } });
+    expect(screen.getByRole('textbox', { name: 'labels' })).toBe(labels);
+    expect(labels).toHaveFocus();
+    fireEvent.change(labels, { target: { value: '${steps.b.outputs.list}' } });
+    expect(lastArguments(onChange)).toMatchObject({
+      labels: '${steps.b.outputs.list}',
+    });
+
+    const owner = screen.getByRole('textbox', { name: 'owner' });
+    act(() => owner.focus());
+    fireEvent.change(owner, { target: { value: '{}' } });
+    expect(screen.getByRole('textbox', { name: 'owner' })).toBe(owner);
+    expect(owner).toHaveFocus();
+
+    act(() => owner.blur());
+    expect(screen.getByLabelText('team')).toBeInTheDocument();
   });
 
   it('says that a tool without inputs lists none', () => {

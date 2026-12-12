@@ -60,8 +60,9 @@ interface OtherArgument {
  * that the inputs do not list, and inputs that the form cannot set. A key
  * that the schema takes is edited in place, others show as they are; each
  * can be removed, but one that the form cannot set is left to YAML. While
- * the schema takes other keys, one can be added. A removal moves the focus
- * to the next entry, or the one before; the last one moves it to fallback.
+ * the schema takes other keys, one can be added. An entry leaves only by
+ * its removal, which moves the focus to the next entry, or the one before;
+ * the last one moves it to fallback.
  */
 function OtherArguments({
   shape,
@@ -83,19 +84,23 @@ function OtherArguments({
   const { ts } = useI18n();
   const idBase = useId();
   const box = useRef<HTMLDivElement>(null);
-  // Keys added here that have no value yet.
+  const addButton = useRef<HTMLButtonElement>(null);
+  // Keys that the user added or cleared here, whose entries stay without a
+  // value. rjsf keeps a cleared key, without a value, in its place.
   const [pending, setPending] = useState<string[]>([]);
   const [adding, setAdding] = useState(false);
   const [newKey, setNewKey] = useState('');
   const focusAt = useRef<number | null>(null);
   const focusKey = useRef<string | null>(null);
+  const focusAdd = useRef(false);
 
   const takes = (key: string) =>
     shape.extra !== null && settable(key) && !hasOwn(shape.properties, key);
   const entries: OtherArgument[] = Object.entries(values)
     .filter(
       ([key, value]) =>
-        value !== undefined && !(hasOwn(shape.properties, key) && settable(key))
+        (value !== undefined || pending.includes(key)) &&
+        !(hasOwn(shape.properties, key) && settable(key))
     )
     .map(([key, value]) => ({ key, value, editable: takes(key) }));
   for (const key of pending) {
@@ -106,6 +111,10 @@ function OtherArguments({
   const rowId = (index: number) => `${idBase}-${index}`;
 
   useEffect(() => {
+    if (focusAdd.current) {
+      focusAdd.current = false;
+      addButton.current?.focus();
+    }
     if (focusKey.current !== null) {
       const index = entries.findIndex(
         (entry) => entry.key === focusKey.current
@@ -191,7 +200,14 @@ function OtherArguments({
                   types={shape.extra ? shapeTypes(shape.extra) : undefined}
                   locked={locked}
                   candidates={candidates}
-                  onChange={(next) => onSet(key, next)}
+                  onChange={(next) => {
+                    if (next === undefined) {
+                      setPending((keys) =>
+                        keys.includes(key) ? keys : [...keys, key]
+                      );
+                    }
+                    onSet(key, next);
+                  }}
                 />
               </li>
             );
@@ -233,6 +249,7 @@ function OtherArguments({
                   add();
                 } else if (event.key === 'Escape') {
                   event.preventDefault();
+                  focusAdd.current = true;
                   setAdding(false);
                   setNewKey('');
                 }
@@ -250,6 +267,7 @@ function OtherArguments({
           </div>
         ) : (
           <Button
+            ref={addButton}
             type="button"
             variant="ghost"
             size="xs"
@@ -268,16 +286,20 @@ function OtherArguments({
  * The arguments of a tool with a listed input: a field for each input, or
  * a reference that resolves to the whole object. The start mode follows
  * the value: a string is a reference. A mode change sends nothing until the
- * user enters a value.
+ * user enters a value. The kind of each field follows its value while the
+ * arguments do not have the focus, so a value that starts or stops fitting
+ * its input keeps its control under the cursor.
  */
 function ToolArguments({
   props,
   shape,
   tool,
+  focused,
 }: {
   props: FieldProps;
   shape: ObjectShape;
   tool: string;
+  focused: boolean;
 }): ReactElement {
   const {
     formData,
@@ -297,7 +319,14 @@ function ToolArguments({
   const locked = Boolean(disabled || readonly);
   const label = schema.title ?? name;
   const values = isRecord(formData) ? formData : NO_VALUES;
-  const form = useMemo(() => objectForm(shape, values), [shape, values]);
+  const [formValues, setFormValues] = useState(values);
+  if (formValues !== values && !focused) {
+    setFormValues(values);
+  }
+  const form = useMemo(
+    () => objectForm(shape, formValues),
+    [shape, formValues]
+  );
   const uiSchema = useMemo(
     () => ({
       ...form.uiSchema,
@@ -401,6 +430,7 @@ export function McpArgumentsField(props: FieldProps): ReactElement {
           props={props}
           shape={shown.input}
           tool={shown.tool.name}
+          focused={focus.focused}
         />
       ) : (
         <ArgumentsAsJson props={props} />
