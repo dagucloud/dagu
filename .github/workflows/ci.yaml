@@ -531,7 +531,9 @@ jobs:
       needs.changes.outputs.windows_specific == 'true' ||
       contains(github.event.pull_request.labels.*.name, 'full-ci'))))
     runs-on: windows-latest
-    timeout-minutes: 30
+    # The slower Windows runners take about 30 minutes with the Go cache, and
+    # a few minutes more without it.
+    timeout-minutes: 40
     steps:
       # Defender scans each file the job writes and each program it starts,
       # which slows the cache restore, the builds, and the processes that the
