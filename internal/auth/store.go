@@ -231,9 +231,11 @@ type APIKeyStore interface {
 
 	// RemoveProjectGrants removes every key's grant on the project with the
 	// given ID, and deletes each key left with no role: no project grant
-	// and no server-wide role. Each key changes only as read last, so a
-	// change made meanwhile is kept, and a key it gave another role stays.
-	RemoveProjectGrants(ctx context.Context, projectID string) error
+	// and no server-wide role. A service-account key for whose account
+	// hasAccount reports true is not deleted, since its account decides its
+	// access. Each key changes only as read last, so a change made
+	// meanwhile is kept, and a key it gave another role stays.
+	RemoveProjectGrants(ctx context.Context, projectID string, hasAccount func(accountID string) bool) error
 }
 
 // ServiceAccountStore defines the interface for service account persistence

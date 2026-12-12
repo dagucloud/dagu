@@ -394,9 +394,10 @@ func (s *APIKeyStore) UpdateLastUsed(ctx context.Context, id string) error {
 
 // RemoveProjectGrants removes every key's grant on the project with the
 // given ID, and deletes each key left with no project grant and no
-// server-wide role. A key is written or deleted only if no write changed it
-// since it was read, and is read again otherwise.
-func (s *APIKeyStore) RemoveProjectGrants(ctx context.Context, projectID string) error {
+// server-wide role, unless it is a service-account key for whose account
+// hasAccount reports true. A key is written or deleted only if no write
+// changed it since it was read, and is read again otherwise.
+func (s *APIKeyStore) RemoveProjectGrants(ctx context.Context, projectID string, hasAccount func(accountID string) bool) error {
 	recs, err := listAll(ctx, s.col, persis.ListQuery{})
 	if err != nil {
 		return err
@@ -407,7 +408,7 @@ func (s *APIKeyStore) RemoveProjectGrants(ctx context.Context, projectID string)
 			continue
 		}
 		if err := retryConflict(ctx, func(ctx context.Context) error {
-			return s.removeProjectGrant(ctx, rec.ID, projectID)
+			return s.removeProjectGrant(ctx, rec.ID, projectID, hasAccount)
 		}); err != nil {
 			return fmt.Errorf("apikey store: remove the project grant of %s: %w", stored.Name, err)
 		}
@@ -416,9 +417,9 @@ func (s *APIKeyStore) RemoveProjectGrants(ctx context.Context, projectID string)
 }
 
 // removeProjectGrant removes key id's grant on projectID, or the key when
-// that leaves it no role, and returns [persis.ErrConflict] when the key
-// changed before the write.
-func (s *APIKeyStore) removeProjectGrant(ctx context.Context, id, projectID string) error {
+// that leaves it no role and no account that hasAccount reports, and
+// returns [persis.ErrConflict] when the key changed before the write.
+func (s *APIKeyStore) removeProjectGrant(ctx context.Context, id, projectID string, hasAccount func(string) bool) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
@@ -437,7 +438,9 @@ func (s *APIKeyStore) removeProjectGrant(ctx context.Context, id, projectID stri
 		return nil
 	}
 	stored.ProjectGrants = withoutProjectGrant(stored.ProjectGrants, projectID)
-	if hasNoRole(stored.Role, stored.WorkspaceAccess, stored.ProjectGrants) {
+	key := auth.NormalizeAPIKeyMetadata(stored.ToAPIKey())
+	hasOwnAccount := key.AttributionClass == auth.APIKeyAttributionServiceAccount && hasAccount(key.ServiceAccountID)
+	if !hasOwnAccount && hasNoRole(stored.Role, stored.WorkspaceAccess, stored.ProjectGrants) {
 		err := s.col.CompareAndDelete(ctx, rec)
 		switch {
 		case errors.Is(err, persis.ErrNotFound):

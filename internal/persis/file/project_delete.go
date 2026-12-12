@@ -620,10 +620,21 @@ func removeGrants(ctx context.Context, server *ServerStores, id string, opts Del
 	if err := users.RemoveProjectGrants(ctx, id); err != nil {
 		return fmt.Errorf("remove the user grants: %w", err)
 	}
-	if err := server.ServiceAccountStore().RemoveProjectGrants(ctx, id, accountKeysDeleter(keys)); err != nil {
+	accounts := server.ServiceAccountStore()
+	if err := accounts.RemoveProjectGrants(ctx, id, accountKeysDeleter(keys)); err != nil {
 		return fmt.Errorf("remove the service account grants: %w", err)
 	}
-	if err := keys.RemoveProjectGrants(ctx, id); err != nil {
+	// An account that survives keeps its keys, whatever their copies hold.
+	survivors, err := accounts.List(ctx)
+	if err != nil {
+		return fmt.Errorf("read the service accounts: %w", err)
+	}
+	surviving := make(map[string]bool, len(survivors))
+	for _, account := range survivors {
+		surviving[account.ID] = true
+	}
+	hasAccount := func(accountID string) bool { return surviving[accountID] }
+	if err := keys.RemoveProjectGrants(ctx, id, hasAccount); err != nil {
 		return fmt.Errorf("remove the API key grants: %w", err)
 	}
 	return nil
