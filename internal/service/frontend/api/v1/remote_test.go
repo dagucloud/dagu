@@ -22,6 +22,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/auth"
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/remotenode"
+	"github.com/dagucloud/dagu/v2/internal/service/frontend/sse"
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/chi/v5/middleware"
 	"github.com/stretchr/testify/assert"
@@ -113,56 +114,114 @@ func recordingRemoteNode(called *atomic.Bool) http.Handler {
 func TestRemoteDAGDetailsRedaction(t *testing.T) {
 	t.Parallel()
 	const body = `{"dag":{"env":["DUMMY=example=value","EMPTY="],"futureDag":123},"localDags":[{"name":"child","dag":{"env":["CHILD=dummy"],"futureChild":true},"futureLocal":"kept"}],"futureResponse":{"kept":true}}`
-	for _, role := range []auth.Role{auth.RoleViewer, auth.RoleOperator, auth.RoleDeveloper, auth.RoleManager, auth.RoleAdmin} {
-		for _, compressed := range []bool{false, true} {
-			name := string(role) + "/plain"
-			if compressed {
-				name = string(role) + "/gzip"
-			}
-			t.Run(name, func(t *testing.T) {
-				t.Parallel()
-				remote := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-					w.Header().Set("Content-Type", "application/json")
-					if compressed {
-						w.Header().Set("Content-Encoding", "gzip")
-						writer := gzip.NewWriter(w)
-						_, err := writer.Write([]byte(body))
-						assert.NoError(t, err)
-						assert.NoError(t, writer.Close())
+	for _, operation := range []struct{ name, method, path string }{
+		{"GetDAGDetails", http.MethodGet, "/dags/demo"},
+		{"GetDAGSpec", http.MethodGet, "/dags/demo/spec"},
+		{"ValidateDAGSpec", http.MethodPost, "/dags/validate"},
+	} {
+		for _, role := range []auth.Role{auth.RoleViewer, auth.RoleOperator, auth.RoleDeveloper, auth.RoleManager, auth.RoleAdmin} {
+			for _, compressed := range []bool{false, true} {
+				name := string(role) + "/plain"
+				if compressed {
+					name = string(role) + "/gzip"
+				}
+				t.Run(operation.name+"/"+name, func(t *testing.T) {
+					t.Parallel()
+					remote := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+						w.Header().Set("Content-Type", "application/json")
+						if compressed {
+							w.Header().Set("Content-Encoding", "gzip")
+							writer := gzip.NewWriter(w)
+							_, err := writer.Write([]byte(body))
+							assert.NoError(t, err)
+							assert.NoError(t, writer.Close())
+							return
+						}
+						_, _ = io.WriteString(w, body)
+					})
+					user := &auth.User{Role: role, WorkspaceAccess: auth.AllWorkspaceAccess()}
+					a := &API{
+						config: &config.Config{Server: config.Server{
+							BasePath: "/dagu", APIBasePath: "/api/v1", Auth: config.Auth{Mode: config.AuthModeBuiltin},
+						}},
+						authService: remoteSyncAuthService{user: user},
+					}
+					router := remoteNodeRouter(t, a, remote)
+					request := httptest.NewRequest(operation.method, "/dagu/api/v1"+operation.path+"?remoteNode=edge", strings.NewReader(`{"spec":"env: []"}`))
+					request.Header.Set("Content-Type", "application/json")
+					request.Header.Set("Authorization", "Bearer caller-token")
+					recorder := httptest.NewRecorder()
+					router.ServeHTTP(recorder, request)
+					require.Equal(t, http.StatusOK, recorder.Code)
+					assert.Empty(t, recorder.Header().Get("Content-Encoding"))
+					if role.CanWrite() {
+						assert.JSONEq(t, body, recorder.Body.String())
 						return
 					}
-					_, _ = io.WriteString(w, body)
+					var response api.GetDAGDetails200JSONResponse
+					require.NoError(t, json.Unmarshal(recorder.Body.Bytes(), &response))
+					require.NotNil(t, response.Dag)
+					require.NotNil(t, response.Dag.Env)
+					assert.Equal(t, []string{"DUMMY=" + config.MaskedValue, "EMPTY=" + config.MaskedValue}, *response.Dag.Env)
+					require.Len(t, response.LocalDags, 1)
+					require.NotNil(t, response.LocalDags[0].Dag)
+					require.NotNil(t, response.LocalDags[0].Dag.Env)
+					assert.Equal(t, []string{"CHILD=" + config.MaskedValue}, *response.LocalDags[0].Dag.Env)
+					assert.JSONEq(t, `{"dag":{"env":["DUMMY=`+config.MaskedValue+`","EMPTY=`+config.MaskedValue+`"],"futureDag":123},"localDags":[{"name":"child","dag":{"env":["CHILD=`+config.MaskedValue+`"],"futureChild":true},"futureLocal":"kept"}],"futureResponse":{"kept":true}}`, recorder.Body.String())
 				})
-				user := &auth.User{Role: role, WorkspaceAccess: auth.AllWorkspaceAccess()}
-				a := &API{
-					config: &config.Config{Server: config.Server{
-						BasePath: "/dagu", APIBasePath: "/api/v1", Auth: config.Auth{Mode: config.AuthModeBuiltin},
-					}},
-					authService: remoteSyncAuthService{user: user},
-				}
-				router := remoteNodeRouter(t, a, remote)
-				request := httptest.NewRequest(http.MethodGet, "/dagu/api/v1/dags/demo?remoteNode=edge", nil)
-				request.Header.Set("Authorization", "Bearer caller-token")
-				recorder := httptest.NewRecorder()
-				router.ServeHTTP(recorder, request)
-				require.Equal(t, http.StatusOK, recorder.Code)
-				assert.Empty(t, recorder.Header().Get("Content-Encoding"))
-				if role.CanWrite() {
-					assert.JSONEq(t, body, recorder.Body.String())
-					return
-				}
-				var response api.GetDAGDetails200JSONResponse
-				require.NoError(t, json.Unmarshal(recorder.Body.Bytes(), &response))
-				require.NotNil(t, response.Dag)
-				require.NotNil(t, response.Dag.Env)
-				assert.Equal(t, []string{"DUMMY=" + config.MaskedValue, "EMPTY=" + config.MaskedValue}, *response.Dag.Env)
-				require.Len(t, response.LocalDags, 1)
-				require.NotNil(t, response.LocalDags[0].Dag)
-				require.NotNil(t, response.LocalDags[0].Dag.Env)
-				assert.Equal(t, []string{"CHILD=" + config.MaskedValue}, *response.LocalDags[0].Dag.Env)
-				assert.JSONEq(t, `{"dag":{"env":["DUMMY=`+config.MaskedValue+`","EMPTY=`+config.MaskedValue+`"],"futureDag":123},"localDags":[{"name":"child","dag":{"env":["CHILD=`+config.MaskedValue+`"],"futureChild":true},"futureLocal":"kept"}],"futureResponse":{"kept":true}}`, recorder.Body.String())
-			})
+			}
 		}
+	}
+}
+
+func TestRemoteDAGStreamRedaction(t *testing.T) {
+	t.Parallel()
+	const envelope = `{"topic":"dag:demo","payload":{"dag":{"env":["DUMMY=example"],"futureDag":123},"localDags":[{"dag":{"env":["CHILD=dummy"]},"futureLocal":true}],"extra":{"kept":true}},"extraEnvelope":"kept"}`
+	const control = "event: control\ndata: {\"sessionID\":\"demo-session\"}\n\n"
+	const unrelated = "id: 42\nevent: message\ndata: {\"topic\":\"dagslist\",\"payload\":{\"items\":[]},\"extra\":true}\n\n"
+	for _, role := range []auth.Role{auth.RoleViewer, auth.RoleOperator, auth.RoleDeveloper, auth.RoleManager, auth.RoleAdmin} {
+		t.Run(string(role), func(t *testing.T) {
+			t.Parallel()
+			remote := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				assert.Equal(t, "/api/v1/events/stream", r.URL.Path)
+				assert.Equal(t, "dag:demo", r.URL.Query().Get("topic"))
+				w.Header().Set("Content-Type", "text/event-stream")
+				_, _ = io.WriteString(w, control+"id: 41\nevent: message\ndata: "+envelope+"\n\n"+unrelated)
+			}))
+			t.Cleanup(remote.Close)
+			user := &auth.User{Role: role, WorkspaceAccess: auth.AllWorkspaceAccess()}
+			a := &API{
+				config: &config.Config{Server: config.Server{
+					Auth: config.Auth{Mode: config.AuthModeBuiltin},
+				}},
+				authService: remoteSyncAuthService{user: user},
+			}
+			resolver := remotenode.NewResolver([]config.RemoteNode{{
+				Name: "edge", APIBaseURL: remote.URL + "/api/v1",
+			}}, nil)
+			mux := sse.NewMultiplexer(sse.StreamConfig{HeartbeatInterval: time.Hour}, nil)
+			t.Cleanup(mux.Shutdown)
+			stream := sse.NewMultiplexHandler(mux, resolver, nil, a.RedactDAGDetailsData)
+			handler := a.RemoteNodeStreamAuthorization(http.HandlerFunc(stream.HandleStream))
+			request := httptest.NewRequest(http.MethodGet, "/api/v1/events/stream?remoteNode=edge&topic=dag:demo", nil)
+			request = request.WithContext(auth.WithUser(t.Context(), user))
+			recorder := httptest.NewRecorder()
+			handler.ServeHTTP(recorder, request)
+			require.Equal(t, http.StatusOK, recorder.Code)
+			assert.Contains(t, recorder.Header().Get("Content-Type"), "text/event-stream")
+			frames := strings.Split(strings.TrimSuffix(recorder.Body.String(), "\n\n"), "\n\n")
+			require.Len(t, frames, 3)
+			assert.Equal(t, strings.TrimSuffix(control, "\n\n"), frames[0])
+			assert.Equal(t, strings.TrimSuffix(unrelated, "\n\n"), frames[2])
+			const prefix = "id: 41\nevent: message\ndata: "
+			require.True(t, strings.HasPrefix(frames[1], prefix), "DAG event ID and type must be preserved")
+			want := envelope
+			if role == auth.RoleViewer || role == auth.RoleOperator {
+				want = strings.ReplaceAll(want, "DUMMY=example", "DUMMY="+config.MaskedValue)
+				want = strings.ReplaceAll(want, "CHILD=dummy", "CHILD="+config.MaskedValue)
+			}
+			assert.JSONEq(t, want, strings.TrimPrefix(frames[1], prefix))
+		})
 	}
 }
 
@@ -199,6 +258,11 @@ func TestRedactRemoteDAGDetails(t *testing.T) {
 			ctx = context.WithValue(ctx, remoteNodeOperationKey{}, operation)
 			request := httptest.NewRequest(http.MethodGet, "/", nil).WithContext(ctx)
 			got, err := a.redactRemoteDAGDetails(request, []byte(test.body))
+			if operation == "GetDAGDetails" {
+				data, dataErr := a.RedactDAGDetailsData(ctx, []byte(test.body))
+				require.Equal(t, err, dataErr)
+				assert.Equal(t, got, data)
+			}
 			if test.wantError {
 				require.Error(t, err)
 				assert.Empty(t, got)

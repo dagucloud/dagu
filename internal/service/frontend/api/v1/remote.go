@@ -211,7 +211,18 @@ func withRemoteNode(resolver *remotenode.Resolver, apiBasePath string, filter fu
 // fields returned by a newer remote node.
 func (a *API) redactRemoteDAGDetails(r *http.Request, body []byte) ([]byte, error) {
 	operation, _ := r.Context().Value(remoteNodeOperationKey{}).(string)
-	if operation != "GetDAGDetails" || a.requireDeveloperInScope(r.Context()) == nil {
+	switch operation {
+	case "GetDAGDetails", "GetDAGSpec", "ValidateDAGSpec":
+		return a.RedactDAGDetailsData(r.Context(), body)
+	default:
+		return body, nil
+	}
+}
+
+// RedactDAGDetailsData applies the local caller's env policy to DAG response data,
+// preserving unknown fields in the response, dag, and localDags.
+func (a *API) RedactDAGDetailsData(ctx context.Context, body []byte) ([]byte, error) {
+	if a.requireDeveloperInScope(ctx) == nil {
 		return body, nil
 	}
 	var response map[string]json.RawMessage
@@ -237,7 +248,7 @@ func (a *API) redactRemoteDAGDetails(r *http.Request, body []byte) ([]byte, erro
 			if err := json.Unmarshal(env, &details.Env); err != nil {
 				return nil, err
 			}
-			a.redactDAGEnvValues(r.Context(), &details)
+			a.redactDAGEnvValues(ctx, &details)
 			masked, err := json.Marshal(details.Env)
 			if err != nil {
 				return nil, err

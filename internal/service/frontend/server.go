@@ -1887,11 +1887,11 @@ func (srv *Server) setupSSERoute(ctx context.Context, r *chi.Mux, apiV1BasePath 
 		HeartbeatInterval:      srv.config.Server.SSE.HeartbeatInterval,
 		WriteBufferSize:        srv.config.Server.SSE.WriteBufferSize,
 		SlowClientTimeout:      srv.config.Server.SSE.SlowClientTimeout,
+		RecheckStream:          srv.recheckStream,
 	}
 	var resolveProject func(context.Context, url.Values) (string, context.Context, error)
 	if srv.projectStreams != nil {
 		streamConfig.WatchScope = srv.projectStreams.watch
-		streamConfig.RecheckStream = srv.recheckStream
 		resolveProject = srv.resolveStreamProject
 	}
 	srv.sseMultiplexer = sse.NewMultiplexer(streamConfig, sseMetrics)
@@ -1905,7 +1905,7 @@ func (srv *Server) setupSSERoute(ctx context.Context, r *chi.Mux, apiV1BasePath 
 		sse.StartDAGRunEventInvalidation(srv.sseMultiplexer.Context(), "", srv.eventService, srv.sseMultiplexer, serviceDAGs, srv.apiV1.DAGRunsChanged, srv.connectionsChanged, slog.Default(), time.Second)
 	}
 
-	multiplexHandler := sse.NewMultiplexHandler(srv.sseMultiplexer, srv.remoteNodeResolver, resolveProject)
+	multiplexHandler := sse.NewMultiplexHandler(srv.sseMultiplexer, srv.remoteNodeResolver, resolveProject, srv.redactRemoteStreamDAG)
 
 	authOpts := srv.buildStreamAuthOptions("restricted")
 
@@ -1917,13 +1917,9 @@ func (srv *Server) setupSSERoute(ctx context.Context, r *chi.Mux, apiV1BasePath 
 		srv.apiV1.RemoteNodeStreamAuthorization,
 	}
 	r.Route(path.Join(apiV1BasePath, "events"), func(r chi.Router) {
-		if srv.projectStreams != nil {
-			// A stream admits its caller again at each heartbeat, and a
-			// project topic as it fetches, so a revoked credential or
-			// remote-node access closes the stream and a revoked grant
-			// ends its topics.
-			r.Use(streamCallerMiddleware(admission...))
-		}
+		// Recheck credentials and remote-node access for every stream;
+		// project access is checked only when a project was resolved.
+		r.Use(streamCallerMiddleware(admission...))
 		r.Use(admission...)
 
 		r.Get("/stream", multiplexHandler.HandleStream)
@@ -2242,8 +2238,6 @@ func (srv *Server) injectDefaultStreamUserMiddleware() func(http.Handler) http.H
 }
 
 // buildStreamAuthOptions builds auth options for streaming endpoints.
-// In basic auth mode, auth is disabled because EventSource/WebSocket cannot send
-// Basic auth headers. This matches the pre-existing behavior.
 func (srv *Server) buildStreamAuthOptions(realm string) auth.Options {
 	authCfg := srv.config.Server.Auth
 
