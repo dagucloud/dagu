@@ -7,6 +7,7 @@ import validator from '@rjsf/validator-ajv8';
 import { render } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { MemoryRouter } from 'react-router-dom';
+import { SWRConfig } from 'swr';
 import { vi } from 'vitest';
 import {
   ProjectContext,
@@ -28,9 +29,10 @@ import {
 
 /**
  * Renders an rjsf form with the inspector widgets, fields and templates, in
- * a router for the links of the fields, and in project while one is given.
- * `onChange` receives the form data of each change; `setConnections`
- * renders the form again with other connections.
+ * a router for the links of the fields, an empty request cache for their
+ * dialogs, and in project while one is given. `onChange` receives the form
+ * data of each change; `setConnections` renders the form again with other
+ * connections.
  */
 export function renderInspectorForm(
   schema: JSONSchema,
@@ -56,16 +58,19 @@ export function renderInspectorForm(
         refresh: () => undefined,
       }
     : null;
+  const cache = new Map();
   const wrapper = ({ children }: { children: ReactNode }) => (
-    <MemoryRouter>
-      {projects ? (
-        <ProjectContext.Provider value={projects}>
-          {children}
-        </ProjectContext.Provider>
-      ) : (
-        children
-      )}
-    </MemoryRouter>
+    <SWRConfig value={{ provider: () => cache, dedupingInterval: 0 }}>
+      <MemoryRouter>
+        {projects ? (
+          <ProjectContext.Provider value={projects}>
+            {children}
+          </ProjectContext.Provider>
+        ) : (
+          children
+        )}
+      </MemoryRouter>
+    </SWRConfig>
   );
   const form = (connections = options.connections ?? NO_CONNECTIONS) => (
     <Form

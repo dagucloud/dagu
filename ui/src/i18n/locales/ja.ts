@@ -1526,6 +1526,16 @@ export const baseJapanese = {
   'Use the name {name}': '名前 {name} を使う',
   'Clear the connection': '接続をクリア',
   'Open the connection to fix it': '接続を開いて修正する',
+  'Open connection': '接続を開く',
+  '{name} was added but is not connected yet.':
+    '{name} を追加しましたが、まだ接続していません。',
+  'Only a manager of this workspace adds or reconnects connections.':
+    '接続の追加と再接続は、このワークスペースのマネージャーだけが行えます。',
+  'Only a manager of this project adds or reconnects connections.':
+    '接続の追加と再接続は、このプロジェクトのマネージャーだけが行えます。',
+  'Add a model connection with {command}.':
+    'モデル接続は {command} で追加します。',
+  "Couldn't load the connections.": '接続を読み込めませんでした。',
   'Edit the other fields in YAML':
     'その他のフィールドは YAML で編集してください',
   Routes: 'ルート',

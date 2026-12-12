@@ -1,9 +1,18 @@
 // Copyright (C) 2026 Yota Hamada
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-import { fireEvent, screen, within } from '@testing-library/react';
+import { act, fireEvent, screen, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { ConnectionProviderName, ConnectionStatus } from '@/api/v1/schema';
+import {
+  ConnectionAuthorizationPhase,
+  ConnectionGrant,
+  ConnectionProviderName,
+  ConnectionRedirectMode,
+  ConnectionStatus,
+  OAuthClientType,
+} from '@/api/v1/schema';
+import { connectionHint } from '@/features/dags/components/dag-editor/__tests__/connectionHint';
+import userEvent from '@/test/userEvent';
 import type {
   EditorConnectionHint,
   EditorConnections,
@@ -11,6 +20,8 @@ import type {
 } from '../../contracts';
 import { buildUiSchema } from '../widgets';
 import { renderInspectorForm } from './formHarness';
+
+type Handler = (init: { params?: unknown; body?: unknown }) => unknown;
 
 const PATTERN = '^[a-z0-9][a-z0-9-]{0,62}$';
 
@@ -21,8 +32,72 @@ vi.mock('@/pages/connections/shared', async (importOriginal) => ({
   useConnectionAccess: () => ({ canTest: true, canManage: access.manages }),
 }));
 
+// The API that the field's dialogs call, by method and path.
+const api = vi.hoisted(() => ({
+  routes: {} as Record<string, Handler>,
+  calls: [] as string[],
+}));
+
+/** A handler's answer that the client reports as an API error. */
+class ApiFailure {
+  constructor(
+    readonly status: number,
+    readonly error: { code: string; message: string }
+  ) {}
+}
+
+vi.mock('@/hooks/api', async () => {
+  const { default: useSWR } = await import('swr');
+  const call =
+    (method: string) =>
+    async (path: string, init: { params?: unknown; body?: unknown }) => {
+      const key = `${method} ${path}`;
+      api.calls.push(key);
+      const handler = api.routes[key];
+      if (!handler) {
+        return {
+          error: { message: `no route ${key}` },
+          response: { status: 404 },
+        };
+      }
+      const data = await handler(init ?? {});
+      if (data instanceof ApiFailure) {
+        return { error: data.error, response: { status: data.status } };
+      }
+      return { data, response: { status: 200 } };
+    };
+  const client = {
+    GET: call('GET'),
+    POST: call('POST'),
+    DELETE: call('DELETE'),
+  };
+  return {
+    useClient: () => client,
+    // As in swr-openapi, null params skip the request.
+    useQuery: (path: string, params: unknown, options: object) =>
+      useSWR(
+        params === null ? null : [path, params],
+        async () => {
+          const result = await client.GET(path, params as never);
+          if (result.error) throw result.error;
+          return result.data;
+        },
+        options
+      ),
+  };
+});
+vi.mock('@/contexts/AuthContext', () => ({
+  useAuth: () => ({ user: { role: 'manager' } }),
+  useIsAdmin: () => false,
+}));
+vi.mock('@/contexts/ConfigContext', () => ({
+  useConfig: () => ({ authMode: 'builtin' }),
+}));
+
 beforeEach(() => {
   access.manages = true;
+  api.routes = {};
+  api.calls = [];
 });
 
 const connectionProperty: JSONSchema = {
@@ -31,8 +106,9 @@ const connectionProperty: JSONSchema = {
   description: 'Name of the connection whose token the request carries.',
 };
 
-// The with blocks of an http.request and of an mcp.call, as the form gets
-// them: the tool of an mcp.call tells the two apart.
+// The with blocks of an http.request, of an mcp.call and of a model step,
+// as the form gets them: the tool of an mcp.call and the model of a model
+// step tell them apart.
 const httpSchema: JSONSchema = {
   type: 'object',
   properties: { url: { type: 'string' }, connection: connectionProperty },
@@ -41,36 +117,56 @@ const mcpSchema: JSONSchema = {
   type: 'object',
   properties: { tool: { type: 'string' }, connection: connectionProperty },
 };
+const modelSchema: JSONSchema = {
+  type: 'object',
+  properties: { model: { type: 'string' }, connection: connectionProperty },
+};
 
-const github: EditorConnectionHint = {
+const github = connectionHint({
   name: 'github',
   provider: ConnectionProviderName.oauth2,
   status: ConnectionStatus.connected,
   account: 'octocat',
   tools: { state: 'none' },
-};
-const drive: EditorConnectionHint = {
+});
+const drive = connectionHint({
   name: 'drive',
   provider: ConnectionProviderName.google,
   status: ConnectionStatus.needs_reconnect,
   account: 'ops@example.com',
   tools: { state: 'unread' },
-};
-const tracker: EditorConnectionHint = {
+});
+const tracker = connectionHint({
   name: 'tracker',
   provider: ConnectionProviderName.mcp,
   status: ConnectionStatus.connected,
   tools: { state: 'unread' },
-};
-const claude: EditorConnectionHint = {
-  name: 'claude',
-  provider: ConnectionProviderName.model,
-  status: ConnectionStatus.connected,
-  tools: { state: 'none' },
-};
+});
+const claude = connectionHint(
+  {
+    name: 'claude',
+    provider: ConnectionProviderName.model,
+    status: ConnectionStatus.connected,
+    tools: { state: 'none' },
+  },
+  { grant: ConnectionGrant.api_key }
+);
+
+/** connection as the server lists it once its status is status. */
+function withStatus(
+  connection: EditorConnectionHint,
+  status: ConnectionStatus
+): EditorConnectionHint {
+  return { ...connection, status, record: { ...connection.record, status } };
+}
 
 function ready(list: EditorConnectionHint[]): EditorConnections {
-  return { state: 'ready', workspace: 'ops', list, refresh: vi.fn() };
+  return {
+    state: 'ready',
+    workspace: 'ops',
+    list,
+    refresh: vi.fn(async () => undefined),
+  };
 }
 
 function renderField(
@@ -91,6 +187,26 @@ function renderField(
   });
 }
 
+/**
+ * Renders the field over the connections of server, which the editor's
+ * refresh reads again, as it reads the list of the workspace.
+ */
+function renderLive(
+  formData: Record<string, unknown>,
+  server: { list: EditorConnectionHint[] },
+  schema = httpSchema
+) {
+  const refresh = vi.fn(async () => view.setConnections(listed()));
+  const listed = (): EditorConnections => ({
+    state: 'ready',
+    workspace: 'ops',
+    list: server.list,
+    refresh,
+  });
+  const view = renderField(formData, { schema, connections: listed() });
+  return { ...view, refresh };
+}
+
 function trigger() {
   return screen.getByRole('button', { name: /^connection/ });
 }
@@ -104,6 +220,122 @@ function optionNames(listbox: HTMLElement): string[] {
   return within(listbox)
     .getAllByRole('option')
     .map((option) => option.textContent ?? '');
+}
+
+/** Lets the dialogs give the focus back, which they do on a later task. */
+async function settle() {
+  await act(() => new Promise((resolve) => setTimeout(resolve, 0)));
+}
+
+const REDIRECT_URI = 'http://127.0.0.1:1/oauth/callback';
+
+/**
+ * Routes of the wizard and of a sign-in through a pasted redirect, whose
+ * confirm calls confirmed. The consent popup opens as the page asks.
+ */
+function signInRoutes(confirmed: () => void) {
+  vi.spyOn(window, 'open').mockReturnValue({
+    opener: {},
+    location: { href: '' },
+    close: vi.fn(),
+  } as unknown as Window);
+  api.routes['GET /connection-providers'] = () => ({
+    redirects: [
+      {
+        mode: ConnectionRedirectMode.paste,
+        clientType: OAuthClientType.desktop,
+        redirectUri: REDIRECT_URI,
+      },
+    ],
+    providers: [
+      ConnectionProviderName.google,
+      ConnectionProviderName.mcp,
+      ConnectionProviderName.oauth2,
+    ].map((name) => ({ name, available: true, userScopes: [], services: [] })),
+  });
+  api.routes['GET /oauth-apps'] = () => ({ apps: [] });
+  api.routes['GET /oauth-apps/{appId}'] = () => ({
+    id: 'app-1',
+    clientId: 'dagu',
+    clientType: OAuthClientType.desktop,
+  });
+  api.routes['POST /connections/{name}/authorization'] = () => ({
+    session: 's1',
+    authorizationUrl: 'https://auth.example.com/authorize',
+    mode: ConnectionRedirectMode.paste,
+    redirectUri: REDIRECT_URI,
+    clientId: 'dagu',
+    expiresAt: '2026-11-28T10:10:00Z',
+  });
+  api.routes['POST /connections/{name}/authorization/complete'] = () =>
+    undefined;
+  api.routes['GET /connections/{name}/authorization'] = () => ({
+    phase: ConnectionAuthorizationPhase.confirm,
+    account: 'ops@example.com',
+    probes: [],
+  });
+  api.routes['POST /connections/{name}/authorization/confirm'] = () => {
+    confirmed();
+    return {};
+  };
+}
+
+/** Signs in through the open connect dialog and confirms the account. */
+async function signIn(
+  user: ReturnType<typeof userEvent.setup>,
+  dialog: HTMLElement
+) {
+  await user.click(
+    within(dialog).getByRole('button', { name: 'Open sign-in' })
+  );
+  await user.type(
+    await within(dialog).findByLabelText('Address the popup ended on'),
+    `${REDIRECT_URI}?code=c&state=s`
+  );
+  await user.click(within(dialog).getByRole('button', { name: 'Continue' }));
+  await user.click(
+    await within(dialog).findByRole('button', { name: 'Confirm account' })
+  );
+}
+
+/** The MCP connection linear, as the server lists it. */
+function linear(status: ConnectionStatus): EditorConnectionHint {
+  return connectionHint(
+    {
+      name: 'linear',
+      provider: ConnectionProviderName.mcp,
+      status,
+      tools: { state: 'unread' },
+    },
+    { resource: 'https://mcp.example.com/mcp' }
+  );
+}
+
+/** Adds linear through the MCP wizard, up to its connect dialog. */
+async function addLinear(
+  user: ReturnType<typeof userEvent.setup>,
+  server: { list: EditorConnectionHint[] }
+) {
+  api.routes['POST /connections'] = () => {
+    const added = linear(ConnectionStatus.pending);
+    server.list = [...server.list, added];
+    return added.record;
+  };
+  openList();
+  await user.click(screen.getByRole('button', { name: 'New connection' }));
+  const wizard = await screen.findByRole('dialog');
+  await user.click(
+    await within(wizard).findByRole('button', { name: /Any MCP server/ })
+  );
+  await user.type(within(wizard).getByLabelText('Name'), 'linear');
+  await user.type(
+    within(wizard).getByLabelText('MCP server URL'),
+    'https://mcp.example.com/mcp'
+  );
+  await user.click(
+    within(wizard).getByRole('button', { name: 'Create and sign in' })
+  );
+  return screen.findByRole('dialog', { name: 'Connect linear' });
 }
 
 describe('ConnectionField', () => {
@@ -180,30 +412,45 @@ describe('ConnectionField', () => {
     expect(trigger()).toHaveFocus();
   });
 
-  it('shows the status of a connection that needs a reconnect', () => {
+  it('offers to reconnect a connection that needs it', () => {
     renderField({ connection: 'drive' });
 
     expect(trigger()).toHaveTextContent('Needs reconnect');
+    expect(screen.getByRole('button', { name: 'Reconnect' })).toBeEnabled();
+    expect(
+      screen.getByRole('link', { name: 'Open connection' })
+    ).toHaveAttribute('href', '/connections/drive?workspace=ops');
+  });
+
+  // A broken connection is removed and added again on its page.
+  it('links a broken connection to its page alone', () => {
+    renderField(
+      { connection: 'drive' },
+      {
+        connections: ready([withStatus(drive, ConnectionStatus.broken)]),
+      }
+    );
+
+    expect(screen.queryByRole('button', { name: 'Reconnect' })).toBeNull();
     expect(
       screen.getByRole('link', { name: 'Open the connection to fix it' })
     ).toHaveAttribute('href', '/connections/drive?workspace=ops');
   });
 
-  // The link belongs to the picker: a press on it while the list is open
-  // keeps the focus, so the list stays and the link does not move under the
-  // click.
-  it('keeps the fix link above the open list and its click', () => {
+  // The actions belong to the picker: a press on one while the list is
+  // open keeps the focus, so the list stays and the action does not move
+  // under the click.
+  it('keeps the actions above the open list and its click', () => {
     renderField({ connection: 'drive' });
     openList();
-    const link = screen.getByRole('link', {
-      name: 'Open the connection to fix it',
-    });
+    const reconnect = screen.getByRole('button', { name: 'Reconnect' });
     const search = screen.getByRole('combobox', { name: 'Search connections' });
 
-    expect(fireEvent.mouseDown(link)).toBe(false);
+    expect(fireEvent.mouseDown(reconnect)).toBe(false);
     expect(search).toHaveFocus();
     expect(
-      link.compareDocumentPosition(search) & Node.DOCUMENT_POSITION_FOLLOWING
+      reconnect.compareDocumentPosition(search) &
+        Node.DOCUMENT_POSITION_FOLLOWING
     ).toBeTruthy();
   });
 
@@ -212,38 +459,33 @@ describe('ConnectionField', () => {
   it("links to the connection pages of the editor's project", () => {
     renderField({ connection: 'drive' }, { project: 'alpha' });
     expect(
-      screen.getByRole('link', { name: 'Open the connection to fix it' })
+      screen.getByRole('link', { name: 'Open connection' })
     ).toHaveAttribute('href', '/connections/drive?workspace=ops&project=alpha');
   });
 
-  it("links the empty list to the Connections page of the editor's project", () => {
-    renderField(
-      {},
-      { connections: ready([tracker, claude]), project: 'alpha' }
-    );
-    openList();
-    expect(
-      screen.getByRole('link', { name: 'Open Connections' })
-    ).toHaveAttribute('href', '/connections?workspace=ops&project=alpha');
-  });
-
   // Connecting needs a manager: a developer reads the list but cannot fix
-  // a connection or add one.
-  it('offers no fix to a user who cannot manage connections', () => {
+  // a connection or add one, and is told who can.
+  it('offers no action to a user who cannot manage connections', () => {
     access.manages = false;
     const view = renderField({ connection: 'drive' });
     expect(trigger()).toHaveTextContent('Needs reconnect');
+    expect(screen.queryByRole('button', { name: 'Reconnect' })).toBeNull();
+    expect(screen.queryByRole('link')).toBeNull();
     expect(
-      screen.queryByRole('link', { name: 'Open the connection to fix it' })
-    ).toBeNull();
+      screen.getByText(
+        'Only a manager of this workspace adds or reconnects connections.'
+      )
+    ).toBeInTheDocument();
 
     view.unmount();
     renderField({}, { connections: ready([tracker, claude]) });
     openList();
     expect(
-      screen.getByText('No connection that this field can use yet.')
-    ).toBeInTheDocument();
-    expect(screen.queryByRole('link', { name: 'Open Connections' })).toBeNull();
+      screen.getByText(/No connection that this field can use yet\./)
+    ).toHaveTextContent(
+      'Only a manager of this workspace adds or reconnects connections.'
+    );
+    expect(screen.queryByRole('button', { name: 'New connection' })).toBeNull();
   });
 
   it('cuts a long name short and shows it whole on hover', () => {
@@ -298,32 +540,207 @@ describe('ConnectionField', () => {
     expect(trigger()).toHaveFocus();
   });
 
-  it('says when no connection fits and links to the Connections page', () => {
+  it('says when no connection fits and offers to add one', () => {
     renderField({}, { connections: ready([tracker, claude]) });
     openList();
 
     expect(
-      screen.getByText(/No connection that this field can use yet\./)
+      screen.getByText('No connection that this field can use yet.')
     ).toBeInTheDocument();
     expect(
-      screen.getByRole('link', { name: 'Open Connections' })
-    ).toHaveAttribute('href', '/connections?workspace=ops');
+      screen.getByRole('button', { name: 'New connection' })
+    ).toBeEnabled();
   });
 
-  it('shows the value of a read-only form', () => {
-    renderField({ connection: 'github' }, { disabled: true });
+  // No wizard adds a model connection: the CLI does.
+  it('tells how to add a model connection', () => {
+    renderField(
+      {},
+      { schema: modelSchema, connections: ready([github, tracker]) }
+    );
+    openList();
+
+    expect(
+      screen.getByText(/No connection that this field can use yet\./)
+    ).toHaveTextContent(
+      'Add a model connection with dagu connection add model.'
+    );
+    expect(screen.queryByRole('button', { name: 'New connection' })).toBeNull();
+  });
+
+  // The wizard offers only the providers whose connections the field can
+  // use, so a new connection is never one that the field refuses.
+  it.each([
+    [httpSchema, ['Google Workspace', 'Custom OAuth2']],
+    [mcpSchema, ['Google Workspace', 'Any MCP server', 'Custom OAuth2']],
+  ])('offers the providers that the field can use', async (schema, tiles) => {
+    const user = userEvent.setup();
+    signInRoutes(() => undefined);
+    renderField({}, { schema });
+    openList();
+    await user.click(screen.getByRole('button', { name: 'New connection' }));
+    const wizard = await screen.findByRole('dialog');
+
+    const offered = await within(wizard).findAllByRole('button', {
+      name: /Google Workspace|Any MCP server|Custom OAuth2/,
+    });
+    expect(
+      offered.map((tile) =>
+        ['Google Workspace', 'Any MCP server', 'Custom OAuth2'].find((name) =>
+          tile.textContent?.startsWith(name)
+        )
+      )
+    ).toEqual(tiles);
+  });
+
+  // The wizard and the sign-in run over the editor. Once signed in, the
+  // list is read again once and the field takes the new connection.
+  it('adds a connection, signs it in and sets it', async () => {
+    const user = userEvent.setup();
+    const server = { list: [github, tracker] };
+    signInRoutes(() => {
+      server.list = [github, tracker, linear(ConnectionStatus.connected)];
+    });
+    const { onChange, refresh } = renderLive({}, server, mcpSchema);
+
+    const connect = await addLinear(user, server);
+    await signIn(user, connect);
+
+    expect(
+      await within(connect).findByText('linear is connected.')
+    ).toBeVisible();
+    expect(refresh).toHaveBeenCalledTimes(1);
+    expect(onChange.mock.lastCall?.[0]).toEqual({ connection: 'linear' });
+    // The starter DAGs, which open another DAG, are not offered.
+    expect(api.calls).not.toContain('GET /connection-templates');
+
+    await user.keyboard('{Escape}');
+    await settle();
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(trigger()).toHaveTextContent('linear');
+    expect(trigger()).toHaveTextContent('Connected');
+    expect(trigger()).toHaveFocus();
+    expect(refresh).toHaveBeenCalledTimes(1);
+  });
+
+  // A sign-in that is cancelled keeps the connection, pending: the field
+  // stays as it was, and says how to finish.
+  it('keeps a connection whose sign-in is cancelled unset', async () => {
+    const user = userEvent.setup();
+    const server = { list: [github, tracker] };
+    signInRoutes(() => undefined);
+    const { onChange, refresh } = renderLive(
+      { connection: 'tracker' },
+      server,
+      mcpSchema
+    );
+
+    const connect = await addLinear(user, server);
+    await user.click(within(connect).getByRole('button', { name: 'Cancel' }));
+    await settle();
+
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(refresh).toHaveBeenCalledTimes(1);
+    expect(onChange).not.toHaveBeenCalled();
+    expect(trigger()).toHaveTextContent('tracker');
+    expect(trigger()).toHaveFocus();
+    expect(
+      screen.getByText('linear was added but is not connected yet.')
+    ).toBeVisible();
+    expect(optionNames(openList())).toContain('linearMCP serverNot connected');
+
+    await user.click(screen.getByRole('button', { name: 'Connect' }));
+    expect(
+      await screen.findByRole('dialog', { name: 'Connect linear' })
+    ).toBeVisible();
+  });
+
+  it('reconnects a connection and reads its status again', async () => {
+    const user = userEvent.setup();
+    const server = { list: [github, drive] };
+    signInRoutes(() => {
+      server.list = [github, withStatus(drive, ConnectionStatus.connected)];
+    });
+    const { onChange, refresh } = renderLive({ connection: 'drive' }, server);
+
+    await user.click(screen.getByRole('button', { name: 'Reconnect' }));
+    const dialog = await screen.findByRole('dialog', {
+      name: 'Reconnect drive',
+    });
+    await signIn(user, dialog);
+    expect(
+      await within(dialog).findByText('drive is connected.')
+    ).toBeVisible();
+    await user.keyboard('{Escape}');
+    await settle();
+
+    expect(refresh).toHaveBeenCalledTimes(1);
+    expect(onChange).not.toHaveBeenCalled();
+    expect(trigger()).toHaveTextContent('Connected');
+    expect(screen.queryByRole('button', { name: 'Reconnect' })).toBeNull();
+    expect(trigger()).toHaveFocus();
+  });
+
+  // A client credentials connection has no account to sign in: it fetches
+  // the client's token again, in place.
+  it('fetches the token of a client credentials connection', async () => {
+    const user = userEvent.setup();
+    const reports = connectionHint(
+      {
+        name: 'reports',
+        provider: ConnectionProviderName.oauth2,
+        status: ConnectionStatus.pending,
+        tools: { state: 'none' },
+      },
+      { grant: ConnectionGrant.client_credentials }
+    );
+    const server = { list: [reports] };
+    api.routes['POST /connections/{name}/token'] = () =>
+      new ApiFailure(502, {
+        code: 'bad_gateway',
+        message: 'The token endpoint refused the client.',
+      });
+    const { refresh } = renderLive({ connection: 'reports' }, server);
+
+    await user.click(screen.getByRole('button', { name: 'Connect' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'The token endpoint refused the client.'
+    );
+    expect(refresh).not.toHaveBeenCalled();
+    expect(trigger()).toHaveFocus();
+
+    api.routes['POST /connections/{name}/token'] = () => {
+      server.list = [withStatus(reports, ConnectionStatus.connected)];
+      return {};
+    };
+    await user.click(screen.getByRole('button', { name: 'Connect' }));
+
+    expect(await within(trigger()).findByText('Connected')).toBeVisible();
+    expect(refresh).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('shows the value of a read-only form without actions', () => {
+    const view = renderField({ connection: 'github' }, { disabled: true });
 
     expect(trigger()).toBeDisabled();
     expect(trigger()).toHaveTextContent('github');
     expect(
       screen.queryByRole('button', { name: 'Clear the connection' })
     ).toBeNull();
+
+    view.unmount();
+    renderField({ connection: 'drive' }, { disabled: true });
+    expect(screen.queryByRole('button', { name: 'Reconnect' })).toBeNull();
+    expect(
+      screen.getByRole('link', { name: 'Open the connection to fix it' })
+    ).toHaveAttribute('href', '/connections/drive?workspace=ops');
   });
 
   // Without the list, the field takes any name as text, as before.
   it.each<EditorConnections>([
     { state: 'unavailable' },
-    { state: 'failed', refresh: vi.fn() },
+    { state: 'failed', refresh: vi.fn(async () => undefined) },
   ])('takes text while the list is $state', (connections) => {
     const { onChange } = renderField({ connection: 'github' }, { connections });
     const input = screen.getByRole('textbox', { name: 'connection' });
@@ -333,6 +750,27 @@ describe('ConnectionField', () => {
     expect(onChange.mock.lastCall?.[0]).toEqual({ connection: 'other' });
     fireEvent.change(input, { target: { value: '' } });
     expect(onChange.mock.lastCall?.[0]).toEqual({});
+  });
+
+  it('reads a list that failed again', async () => {
+    let read: () => void = () => undefined;
+    const refresh = vi.fn(
+      () => new Promise<void>((resolve) => (read = resolve))
+    );
+    renderField(
+      { connection: 'github' },
+      { connections: { state: 'failed', refresh } }
+    );
+    expect(
+      screen.getByText("Couldn't load the connections.")
+    ).toBeInTheDocument();
+
+    const again = screen.getByRole('button', { name: 'Try again' });
+    fireEvent.click(again);
+    expect(refresh).toHaveBeenCalledTimes(1);
+    expect(again).toBeDisabled();
+    await act(async () => read());
+    expect(again).toBeEnabled();
   });
 
   it('shows the text of a read-only form without the list', () => {

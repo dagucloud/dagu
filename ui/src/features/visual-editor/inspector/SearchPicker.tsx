@@ -5,6 +5,7 @@ import { Check, ChevronDown, X } from 'lucide-react';
 import {
   useEffect,
   useId,
+  useImperativeHandle,
   useRef,
   useState,
   type FocusEvent,
@@ -12,11 +13,23 @@ import {
   type MouseEvent,
   type ReactElement,
   type ReactNode,
+  type Ref,
 } from 'react';
 import { Input } from '@/components/ui/input';
 import { cn } from '@/lib/utils';
 
+/** What the owner of a picker asks of it. */
+export interface SearchPickerHandle {
+  /**
+   * Closes the list, when it is open, and gives the trigger the focus. An
+   * action of the picker that opens a dialog calls it first, so that the
+   * dialog gives the focus back to the trigger.
+   */
+  close(): void;
+}
+
 export interface SearchPickerProps<T> {
+  ref?: Ref<SearchPickerHandle>;
   /** The id of the trigger, for a label's `htmlFor`. */
   id?: string;
   /** The trigger's name: its own text, or the ids of the elements that name it. */
@@ -73,6 +86,7 @@ function composing(event: KeyboardEvent): boolean {
  * part of the page, and stays while another window has the focus.
  */
 export function SearchPicker<T>({
+  ref,
   id,
   label,
   value,
@@ -123,6 +137,7 @@ export function SearchPicker<T>({
     hide();
     button.current?.focus();
   };
+  useImperativeHandle(ref, () => ({ close }));
   const pick = (row: T | undefined) => {
     if (row === undefined) {
       return;

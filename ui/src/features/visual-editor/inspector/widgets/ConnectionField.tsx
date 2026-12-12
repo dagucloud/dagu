@@ -2,13 +2,19 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { getUiOptions, type FieldProps, type UiSchema } from '@rjsf/utils';
-import { ChevronDown } from 'lucide-react';
-import { useId, useMemo, useState, type ReactElement } from 'react';
+import {
+  ChevronDown,
+  ExternalLink,
+  Loader2,
+  Plus,
+  PlugZap,
+} from 'lucide-react';
+import { useId, useMemo, useRef, useState, type ReactElement } from 'react';
 import { Link } from 'react-router-dom';
 import { ConnectionStatus } from '@/api/v1/schema';
 import { Badge } from '@/components/ui/badge';
 import { Input } from '@/components/ui/input';
-import { useRequestProject } from '@/contexts/ProjectContext';
+import { useProjects, useRequestProject } from '@/contexts/ProjectContext';
 import {
   connectionFits,
   NO_CONNECTIONS,
@@ -17,16 +23,27 @@ import {
   type EditorConnections,
 } from '@/features/dags/components/dag-editor/connectionSchema';
 import { useI18n } from '@/i18n/I18nProvider';
+import { I18nTemplate } from '@/i18n/I18nTemplate';
 import { I18nText } from '@/i18n/I18nText';
 import { projectLink } from '@/lib/project';
+import { cn } from '@/lib/utils';
 import {
   ConnectionStatusBadge,
   connectionPath,
-  connectionsPath,
+  connectRoute,
   PROVIDER_LABELS,
   useConnectionAccess,
 } from '@/pages/connections/shared';
-import { PICKER_TRIGGER_CLASS, SearchPicker } from '../SearchPicker';
+import {
+  PICKER_TRIGGER_CLASS,
+  SearchPicker,
+  type SearchPickerHandle,
+} from '../SearchPicker';
+import {
+  useConnectionActions,
+  type ConnectionActions,
+  type ReadyConnections,
+} from './ConnectionActions';
 import { FieldLabel } from './ValueOrReference';
 
 const USE_OPTION = 'connectionUse';
@@ -174,6 +191,104 @@ function ChoiceLine({ choice }: { choice: Choice }): ReactElement {
   }
 }
 
+const LINK_CLASS = 'text-primary hover:underline';
+const LINE_CLASS = 'flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs';
+const ACTION_CLASS =
+  'inline-flex items-center gap-1 text-primary hover:underline disabled:pointer-events-none disabled:opacity-50';
+
+/** Why a user who cannot manage the connections has no action on them. */
+function ManagersOnly(): ReactElement {
+  const { enabled: projects } = useProjects();
+  return (
+    <I18nText
+      text={
+        projects
+          ? 'Only a manager of this project adds or reconnects connections.'
+          : 'Only a manager of this workspace adds or reconnects connections.'
+      }
+    />
+  );
+}
+
+/**
+ * The line under the trigger for a connection that is not connected: the
+ * action that connects it, while it has one, and a link to its page. Every
+ * action closes the list first, so the trigger gets the focus back.
+ */
+function ConnectLine({
+  connection,
+  message,
+  added,
+  actions,
+  page,
+}: {
+  connection: EditorConnectionHint;
+  /** What precedes the action, if anything. */
+  message?: ReactElement;
+  /** Whether the wizard added the connection for this field. */
+  added: boolean;
+  actions: ConnectionActions;
+  page: string;
+}): ReactElement {
+  const fetching = actions.fetching === connection.name;
+  const problem =
+    actions.problem?.name === connection.name ? actions.problem.message : null;
+  if (connectRoute(connection.record) === null) {
+    // A broken connection is added again, and one that holds its own
+    // credential changes its settings: both on its page.
+    return (
+      <p className={LINE_CLASS}>
+        {message}
+        <Link to={page} target="_blank" rel="noreferrer" className={LINK_CLASS}>
+          <I18nText text="Open the connection to fix it" />
+        </Link>
+      </p>
+    );
+  }
+  return (
+    <div className="space-y-0.5 text-xs">
+      <p className={LINE_CLASS}>
+        {message}
+        <button
+          type="button"
+          disabled={fetching}
+          onClick={() =>
+            added ? actions.finish(connection) : actions.connect(connection)
+          }
+          className={ACTION_CLASS}
+        >
+          {fetching ? (
+            <Loader2 className="size-3 animate-spin" aria-hidden />
+          ) : (
+            <PlugZap className="size-3" aria-hidden />
+          )}
+          <I18nText
+            text={
+              connection.status === ConnectionStatus.pending
+                ? 'Connect'
+                : 'Reconnect'
+            }
+          />
+        </button>
+        <Link
+          to={page}
+          target="_blank"
+          rel="noreferrer"
+          className={cn(ACTION_CLASS, 'text-muted-foreground')}
+        >
+          <ExternalLink className="size-3" aria-hidden />
+          <I18nText text="Open connection" />
+        </Link>
+      </p>
+      {problem && (
+        <p role="alert" className="text-destructive">
+          {problem}
+        </p>
+      )}
+    </div>
+  );
+}
+
 interface ConnectionPickerProps {
   id: string;
   labelId: string;
@@ -181,8 +296,7 @@ interface ConnectionPickerProps {
   use: ConnectionUse;
   /** The pattern of a connection name, for a name that the list lacks. */
   pattern: RegExp | null;
-  workspace: string;
-  list: EditorConnectionHint[];
+  connections: ReadyConnections;
   locked: boolean;
   onChange(value: string | undefined): void;
 }
@@ -190,9 +304,10 @@ interface ConnectionPickerProps {
 /**
  * The connections that the field can use, each with its provider, account
  * and status. A value that the field cannot use stays first in the list
- * until another one is picked. The links to the connection pages, for a
- * user who can manage connections, open in a new tab of the editor's
- * project, so that the draft stays open.
+ * until another one is picked. A user who can manage the connections adds
+ * one from the list, and connects or reconnects the value under the
+ * trigger, in dialogs over the editor. Links to the connection pages open
+ * in a new tab of the editor's project. Either way the draft stays open.
  */
 function ConnectionPicker({
   id,
@@ -200,15 +315,26 @@ function ConnectionPicker({
   value,
   use,
   pattern,
-  workspace,
-  list,
+  connections,
   locked,
   onChange,
 }: ConnectionPickerProps): ReactElement {
   const { ts } = useI18n();
   const valueId = useId();
   const project = useRequestProject();
+  const { workspace, list } = connections;
   const { canManage } = useConnectionAccess(workspace);
+  const manages = canManage && !locked;
+  const picker = useRef<SearchPickerHandle>(null);
+  const actions = useConnectionActions({
+    use,
+    connections,
+    value,
+    picker,
+    select: onChange,
+  });
+  const page = (name: string) =>
+    projectLink(connectionPath(name, workspace), project);
 
   const usable = list.filter((connection) =>
     connectionFits(use, connection.provider)
@@ -220,82 +346,159 @@ function ConnectionPicker({
       ? { kind: 'listed', connection: named }
       : { kind: 'current', name: value, connection: named };
   const attention =
-    canManage &&
     current?.kind === 'listed' &&
-    current.connection.status !== ConnectionStatus.connected;
+    current.connection.status !== ConnectionStatus.connected
+      ? current.connection
+      : null;
+  // A connection that the wizard added and that did not sign in, while the
+  // field still has the value it had then.
+  const unconnected =
+    manages && actions.unconnected?.value === value
+      ? list.find(
+          (connection) =>
+            connection.name === actions.unconnected?.name &&
+            connection.status !== ConnectionStatus.connected
+        )
+      : undefined;
+
+  let fix: ReactElement | null = null;
+  if (attention && manages) {
+    fix = (
+      <ConnectLine
+        connection={attention}
+        added={false}
+        actions={actions}
+        page={page(attention.name)}
+      />
+    );
+  } else if (attention && canManage) {
+    fix = (
+      <Link
+        to={page(attention.name)}
+        target="_blank"
+        rel="noreferrer"
+        className={cn(LINK_CLASS, 'block text-xs')}
+      >
+        <I18nText text="Open the connection to fix it" />
+      </Link>
+    );
+  } else if (attention && !locked) {
+    fix = (
+      <p className="text-xs text-muted-foreground">
+        <ManagersOnly />
+      </p>
+    );
+  }
 
   return (
-    <SearchPicker<Choice>
-      id={id}
-      label={{ by: `${labelId} ${valueId}` }}
-      value={
-        <span id={valueId} className="flex min-w-0 flex-1 items-center gap-2">
-          {current ? (
-            <ChoiceLine choice={current} />
-          ) : (
-            <span className="truncate text-muted-foreground">
-              <I18nText text="Choose a connection" />
-            </span>
-          )}
-        </span>
-      }
-      disabled={locked}
-      searchLabel={ts('Search connections')}
-      listLabel={ts('Connections')}
-      search={(query) => choicesFor(current, usable, list, query, pattern)}
-      rowKey={(choice) => `${choice.kind}:${choiceName(choice)}`}
-      renderRow={(choice) => <ChoiceLine choice={choice} />}
-      isCurrent={(choice) => choiceName(choice) === value}
-      onPick={(choice) => {
-        if (choiceName(choice) !== value) {
-          onChange(choiceName(choice));
-        }
-      }}
-      rowClassName="h-7"
-      noMatch={
-        usable.length > 0 ? <I18nText text="No matching connections" /> : null
-      }
-      footer={
-        usable.length === 0 ? (
-          <p className="px-2 py-1 text-xs text-muted-foreground">
-            <I18nText text="No connection that this field can use yet." />
-            {canManage && (
-              <>
-                {' '}
-                <Link
-                  to={projectLink(connectionsPath(workspace), project)}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="text-primary hover:underline"
-                >
-                  <I18nText text="Open Connections" />
-                </Link>
-              </>
+    <>
+      <SearchPicker<Choice>
+        ref={picker}
+        id={id}
+        label={{ by: `${labelId} ${valueId}` }}
+        value={
+          <span id={valueId} className="flex min-w-0 flex-1 items-center gap-2">
+            {current ? (
+              <ChoiceLine choice={current} />
+            ) : (
+              <span className="truncate text-muted-foreground">
+                <I18nText text="Choose a connection" />
+              </span>
             )}
-          </p>
-        ) : null
-      }
-      belowTrigger={
-        attention ? (
-          <Link
-            to={projectLink(connectionPath(value, workspace), project)}
-            target="_blank"
-            rel="noreferrer"
-            className="block text-xs text-primary hover:underline"
-          >
-            <I18nText text="Open the connection to fix it" />
-          </Link>
-        ) : null
-      }
-      clear={
-        value
-          ? {
-              label: ts('Clear the connection'),
-              onClear: () => onChange(undefined),
-            }
-          : undefined
-      }
-    />
+          </span>
+        }
+        disabled={locked}
+        searchLabel={ts('Search connections')}
+        listLabel={ts('Connections')}
+        search={(query) => choicesFor(current, usable, list, query, pattern)}
+        rowKey={(choice) => `${choice.kind}:${choiceName(choice)}`}
+        renderRow={(choice) => <ChoiceLine choice={choice} />}
+        isCurrent={(choice) => choiceName(choice) === value}
+        onPick={(choice) => {
+          if (choiceName(choice) !== value) {
+            onChange(choiceName(choice));
+          }
+        }}
+        rowClassName="h-7"
+        noMatch={
+          usable.length > 0 ? <I18nText text="No matching connections" /> : null
+        }
+        footer={
+          <>
+            {usable.length === 0 && (
+              <p className="px-2 py-1 text-xs text-muted-foreground">
+                <I18nText text="No connection that this field can use yet." />
+                {!canManage && (
+                  <>
+                    {' '}
+                    <ManagersOnly />
+                  </>
+                )}
+                {canManage && !actions.canAdd && (
+                  // The wizard adds no model connection; the CLI does.
+                  <>
+                    {' '}
+                    <I18nTemplate
+                      text="Add a model connection with {command}."
+                      values={{
+                        command: <code>dagu connection add model</code>,
+                      }}
+                    />
+                  </>
+                )}
+              </p>
+            )}
+            {canManage && actions.canAdd && (
+              <div
+                className={cn(
+                  'mt-1',
+                  usable.length > 0 && 'border-t border-border pt-1'
+                )}
+              >
+                <button
+                  type="button"
+                  onClick={actions.add}
+                  className="flex h-7 w-full items-center gap-2 rounded px-2 text-xs text-primary hover:bg-muted"
+                >
+                  <Plus className="size-3" aria-hidden />
+                  <I18nText text="New connection" />
+                </button>
+              </div>
+            )}
+          </>
+        }
+        belowTrigger={
+          <>
+            {fix}
+            {unconnected && (
+              <ConnectLine
+                connection={unconnected}
+                message={
+                  <span className="text-muted-foreground">
+                    <I18nText
+                      text="{name} was added but is not connected yet."
+                      values={{ name: unconnected.name }}
+                    />
+                  </span>
+                }
+                added
+                actions={actions}
+                page={page(unconnected.name)}
+              />
+            )}
+          </>
+        }
+        clear={
+          value
+            ? {
+                label: ts('Clear the connection'),
+                onClear: () => onChange(undefined),
+              }
+            : undefined
+        }
+      />
+      {actions.dialogs}
+    </>
   );
 }
 
@@ -334,8 +537,8 @@ function LoadingTrigger({
  * loads, the picker shows the value and waits. While the editor has no
  * list, because connections are off, the DAG is on a remote node, or the
  * list failed, the field takes the name as text, and keeps the text box
- * while it has the focus. A cleared field sends no value, so the key leaves
- * the step.
+ * while it has the focus; a failed list can be read again. A cleared field
+ * sends no value, so the key leaves the step.
  */
 export function ConnectionField(props: FieldProps): ReactElement {
   const {
@@ -379,8 +582,7 @@ export function ConnectionField(props: FieldProps): ReactElement {
         value={value}
         use={use}
         pattern={pattern}
-        workspace={connections.workspace}
-        list={connections.list}
+        connections={connections}
         locked={locked}
         onChange={send}
       />
@@ -415,6 +617,31 @@ export function ConnectionField(props: FieldProps): ReactElement {
         description={schema.description}
       />
       {control}
+      {connections.state === 'failed' && (
+        <ReadAgain refresh={connections.refresh} />
+      )}
     </div>
+  );
+}
+
+/** Says that the list failed to load, and reads it again on request. */
+function ReadAgain({ refresh }: { refresh(): Promise<void> }): ReactElement {
+  const [reading, setReading] = useState(false);
+  return (
+    <p className={cn(LINE_CLASS, 'text-muted-foreground')}>
+      <I18nText text="Couldn't load the connections." />
+      <button
+        type="button"
+        disabled={reading}
+        onClick={() => {
+          setReading(true);
+          void refresh().finally(() => setReading(false));
+        }}
+        className={ACTION_CLASS}
+      >
+        {reading && <Loader2 className="size-3 animate-spin" aria-hidden />}
+        <I18nText text="Try again" />
+      </button>
+    </p>
   );
 }
