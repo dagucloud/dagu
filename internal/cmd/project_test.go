@@ -21,6 +21,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/persis"
 	"github.com/dagucloud/dagu/v2/internal/persis/file/projectregistry"
+	"github.com/dagucloud/dagu/v2/internal/proc"
 	"github.com/dagucloud/dagu/v2/internal/project"
 	"github.com/dagucloud/dagu/v2/internal/service/coordinator"
 	"github.com/dagucloud/dagu/v2/internal/test"
@@ -134,6 +135,69 @@ func TestAddressedProject(t *testing.T) {
 			require.ErrorContains(t, err, `project "nowhere" does not exist`)
 		}
 	})
+}
+
+// TestPsEveryProject proves that dagu ps covers the host while projects are
+// on: the runs of every project and of the library DAGs that run in each,
+// whatever the current directory. --project or DAGU_PROJECT narrows it to
+// one project. It sets the environment and the working directory, so it
+// does not run in parallel.
+func TestPsEveryProject(t *testing.T) {
+	h := newProjectsHome(t, true)
+	t.Setenv(runenv.EnvKeyProject, "")
+	acquire := func(projectName string, library bool, dagName string) {
+		t.Helper()
+		c, err := NewContext(h.command(t, "ps", projectName), nil)
+		require.NoError(t, err)
+		procs := c.projectStores.ProcRepository
+		if library {
+			_, procs = c.projectStores.LibraryRuns()
+		}
+		handle, err := procs.Acquire(context.Background(), dagName, proc.ProcMeta{
+			Name: dagName, DAGRunID: dagName + "-run", AttemptID: "attempt-1",
+		})
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = handle.Stop(context.Background()) })
+	}
+	acquire("default", false, "cleanup")
+	acquire("weather", false, "forecast")
+	acquire("intraday", true, "score")
+	ps := func(args ...string) string {
+		t.Helper()
+		stdout, _, err := h.runDagu(t, []*cobra.Command{Ps()}, append([]string{"ps"}, args...)...)
+		require.NoError(t, err)
+		return stdout
+	}
+
+	t.Chdir(filepath.Join(h.dags, "projects", "weather"))
+	all := ps()
+	assert.Regexp(t, `(?m)^PROJECT +DAG +RUN_ID `, all)
+	assert.Regexp(t, `(?m)^default +cleanup +cleanup-run `, all)
+	assert.Regexp(t, `(?m)^weather +forecast +forecast-run `, all)
+	assert.Regexp(t, `(?m)^intraday +score \(library\) +score-run `, all)
+
+	var listed []struct {
+		Project string `json:"project"`
+		Library bool   `json:"library"`
+		Name    string `json:"name"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(ps("--format", "json")), &listed))
+	var rows []string
+	for _, l := range listed {
+		rows = append(rows, l.Project+"/"+l.Name+"/"+strconv.FormatBool(l.Library))
+	}
+	assert.ElementsMatch(t, []string{"default/cleanup/false", "intraday/score/true", "weather/forecast/false"}, rows)
+
+	weather := ps("--project", "weather")
+	assert.Contains(t, weather, "forecast-run")
+	assert.NotContains(t, weather, "score-run")
+	assert.NotContains(t, weather, "cleanup-run")
+	t.Setenv(runenv.EnvKeyProject, "intraday")
+	intraday := ps()
+	assert.Contains(t, intraday, "score-run")
+	assert.NotContains(t, intraday, "forecast-run")
+	t.Setenv(runenv.EnvKeyProject, "")
+	assert.Equal(t, "No running processes in project weather\n", ps("--project", "weather", "--dag", "nowhere"))
 }
 
 // TestProjectsOff proves the dark rule: with projects off, --project is the
