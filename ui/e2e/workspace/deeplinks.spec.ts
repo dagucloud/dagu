@@ -18,14 +18,14 @@ import {
 
 // Old and new workflow URLs in a browser: each link lands on the URL and the
 // zone that the legacy table (state/legacyLinks.ts, rules R1-R11) gives, and
-// every redirect keeps remoteNode and workspace. The workspace is one tab:
+// every redirect keeps remoteNode and drops the v2 workspace that an old
+// link carries. The workspace is one tab:
 // the old Executions route redirects to the workflow route, and a link to a
 // run opens the Run panel.
 // parity:test-details-content-tabs parity:test-e2e-run-page-links
 // parity:shell-remote-node
 
-// The workspace label lets the page show the workflow while ?workspace names
-// that workspace.
+// Old links name a v2 workspace in ?workspace, which v3.0 drops.
 const WORKSPACE = 'e2elinks';
 
 function labelledSpec(marker: string): string {
@@ -191,7 +191,7 @@ test.describe('workspace deep links', () => {
       await expectAt(page, base, {
         step: 'hello',
         remoteNode: 'local',
-        workspace: WORKSPACE,
+        workspace: null,
       });
       await expectZone(page, 'editor');
       await page.goBack();
@@ -274,7 +274,7 @@ test.describe('workspace deep links', () => {
         await expectAt(page, `${base}${row.to}`, {
           ...row.query,
           remoteNode: 'local',
-          workspace: WORKSPACE,
+          workspace: null,
         });
         await expectZone(page, row.zone);
       });
@@ -350,7 +350,7 @@ test.describe('workspace deep links', () => {
       run: rootId,
       subDAGRunId: null,
       remoteNode: 'local',
-      workspace: WORKSPACE,
+      workspace: null,
     });
     await expect(
       page
@@ -409,7 +409,7 @@ test.describe('workspace deep links', () => {
       test.setTimeout(150_000);
       const [, older, latest] = linkDAG.runs;
       const base = `/dags/${encodeURIComponent(linkDAG.fileName)}`;
-      const carried = { remoteNode: 'local', workspace: WORKSPACE };
+      const carried = { remoteNode: 'local', workspace: null };
 
       await test.step('/executions?run', async () => {
         await gotoWorkspace(page, withCarry(`${base}/executions?run=${older}`));
@@ -463,7 +463,7 @@ test.describe('workspace deep links to runs', { tag: '@desktop' }, () => {
     const base = `/dags/${encodeURIComponent(dag.fileName)}`;
     const carried = {
       remoteNode: 'local',
-      workspace: WORKSPACE,
+      workspace: null,
     };
     // The cell of the step in the column of a run on the History grid; ?run
     // selects the column.
@@ -575,7 +575,7 @@ test.describe('workspace deep links to runs', { tag: '@desktop' }, () => {
       step: 'hello',
       dock: 'log',
       remoteNode: 'local',
-      workspace: WORKSPACE,
+      workspace: null,
     });
   });
 
@@ -590,7 +590,7 @@ test.describe('workspace deep links to runs', { tag: '@desktop' }, () => {
     test.setTimeout(150_000);
     const runId = linkDAG.runs[1];
     const base = `/dags/${encodeURIComponent(linkDAG.fileName)}`;
-    const carried = { remoteNode: 'local', workspace: WORKSPACE };
+    const carried = { remoteNode: 'local', workspace: null };
 
     await gotoWorkspace(
       page,
@@ -637,7 +637,7 @@ test.describe('workspace deep links to runs', { tag: '@desktop' }, () => {
       step: 'hello',
       ndv: 'expanded',
       remoteNode: 'local',
-      workspace: WORKSPACE,
+      workspace: null,
     });
   });
 
