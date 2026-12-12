@@ -726,6 +726,10 @@ func TestRequestCancelAbortsHeldDispatch(t *testing.T) {
 	runStatus := f.status(t, "run-cancel")
 	assert.Equal(t, ir.Aborted, runStatus.Status)
 	assert.Equal(t, notStartedCancellationReason, runStatus.Error)
+	f.h.attemptsMu.RLock()
+	_, cached := f.h.openAttempts[f.h.runKey(ctx, "run-cancel")]
+	f.h.attemptsMu.RUnlock()
+	assert.False(t, cached, "the attempt held open since the dispatch is closed")
 
 	f.heartbeat(t, "worker-cpu", map[string]string{"type": "cpu"})
 	f.pollNone(t, "worker-cpu", map[string]string{"type": "cpu"})
