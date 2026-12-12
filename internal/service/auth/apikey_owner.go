@@ -20,7 +20,7 @@ func (s *Service) applyEffectiveAccess(ctx context.Context, keys []*auth.APIKey)
 	owners := make(map[string]*auth.User)
 	for _, key := range keys {
 		normalized := auth.NormalizeAPIKeyMetadata(key)
-		if normalized.AttributionClass != auth.APIKeyAttributionUserOwned {
+		if normalized.AttributionClass != auth.APIKeyAttributionUserOwned || normalized.OwnerUserID == "" {
 			continue
 		}
 		owner, read := owners[normalized.OwnerUserID]
