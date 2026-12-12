@@ -2687,9 +2687,18 @@ func TestNotificationsNameTheProject(t *testing.T) {
 			values := notificationTemplateValues(events[0], links)
 			assert.Equal(t, tc.tokenName, values["project.name"])
 			assert.Equal(t, tc.tokenDisplay, values["project.displayName"])
-			env := commandEnvironment(nil, values, "")
-			assert.Contains(t, env, "PROJECT_NAME="+tc.tokenName)
-			assert.Contains(t, env, "PROJECT_DISPLAY_NAME="+tc.tokenDisplay)
+			// A command keeps the variables of the server's environment
+			// that no project replaces, as it did before projects.
+			base := []string{"PROJECT_NAME=build", "PROJECT_DISPLAY_NAME=Build"}
+			env := commandEnvironment(base, values, "")
+			if tc.tokenName == "" {
+				assert.Contains(t, env, "PROJECT_NAME=build")
+				assert.Contains(t, env, "PROJECT_DISPLAY_NAME=Build")
+			} else {
+				assert.Contains(t, env, "PROJECT_NAME="+tc.tokenName)
+				assert.Contains(t, env, "PROJECT_DISPLAY_NAME="+tc.tokenDisplay)
+				assert.NotContains(t, env, "PROJECT_NAME=build")
+			}
 		})
 	}
 }
