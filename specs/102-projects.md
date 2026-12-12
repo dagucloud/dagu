@@ -1742,8 +1742,8 @@ moved and each item that needs attention:
 - each project's files that run in place, and whether the project reads its
   base config in v2's order
 - the number of each kind of setting that moved into each project from its
-  workspace: secrets, profile defaults, notification routes, and incident
-  policies
+  workspace: secrets, profile defaults, notification routes, incident
+  policies, and saved views
 - each global entry copied into a workspace's project
 - each workspace whose name broke the name rules, with its project's name
 - each `dag.run` target that lands in another project
