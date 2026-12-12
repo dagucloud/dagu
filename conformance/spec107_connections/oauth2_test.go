@@ -23,7 +23,7 @@ import (
 
 	"github.com/dagucloud/dagu/v2/conformance/harness"
 	"github.com/dagucloud/dagu/v2/internal/connection"
-	"github.com/dagucloud/dagu/v2/internal/secret"
+	"github.com/dagucloud/dagu/v2/internal/project"
 	"github.com/dagucloud/dagu/v2/internal/test/oauth2test"
 )
 
@@ -173,7 +173,7 @@ func TestOAuth2ClientCredentials(t *testing.T) {
 	add.ExpectStdoutNotContains(oauth2ClientSecret)
 
 	ctx := context.Background()
-	key := connection.Key{Workspace: secret.GlobalWorkspace, Name: "work-api"}
+	key := connection.Key{Workspace: project.DefaultName, Name: "work-api"}
 	_, err := store.Update(ctx, key, func(c *connection.Connection) error {
 		c.AllowTokenExport = true
 		return nil
@@ -235,7 +235,7 @@ func TestOAuth2Import(t *testing.T) {
 	again.ExpectNonZeroExitCode()
 	again.ExpectStderrContains("another connection holds this refresh token")
 	again.ExpectStderrNotContains(refreshToken)
-	_, err := store.Get(context.Background(), connection.Key{Workspace: secret.GlobalWorkspace, Name: "copy"})
+	_, err := store.Get(context.Background(), connection.Key{Workspace: project.DefaultName, Name: "copy"})
 	require.ErrorIs(t, err, connection.ErrNotFound)
 }
 
@@ -267,14 +267,14 @@ func serveHome(t *testing.T, home []string, store connection.Store, extra ...str
 	env = append(env, extra...)
 	server := dagu.StartWithEnv(env, "server")
 	t.Cleanup(server.Stop)
-	waitForListener(t, server, fmt.Sprintf("127.0.0.1:%d", port))
+	waitForHealthy(t, server, fmt.Sprintf("127.0.0.1:%d", port))
 	return serverHome{dagu: dagu, server: server, env: env, store: store, api: restAPI(fmt.Sprintf("http://127.0.0.1:%d/api/v1", port))}
 }
 
 // liveToken returns the access token that work-api holds.
 func liveToken(t *testing.T, store connection.Store) string {
 	t.Helper()
-	conn, err := store.Get(context.Background(), connection.Key{Workspace: secret.GlobalWorkspace, Name: "work-api"})
+	conn, err := store.Get(context.Background(), connection.Key{Workspace: project.DefaultName, Name: "work-api"})
 	require.NoError(t, err)
 	st, err := store.TokenState(context.Background(), conn)
 	require.NoError(t, err)

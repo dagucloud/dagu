@@ -45,11 +45,11 @@ func openProject(t *testing.T, cfg *config.Config, server *persisfile.ServerStor
 	return stores
 }
 
-// With projects on, each project's DAG repository finds the library DAGs
-// it lacks, and an explicit start of a library DAG is refused only in a
-// project that has a DAG of the same name.
+// Each project's DAG repository finds the library DAGs it lacks, and an
+// explicit start of a library DAG is refused only in a project that has a
+// DAG of the same name.
 func TestProjectStoresLibraryDAGs(t *testing.T) {
-	cfg := projectStoresConfig(t, true)
+	cfg := projectStoresConfig(t)
 	cfg.Paths.AltDAGsDir = filepath.Join(filepath.Dir(cfg.Paths.DAGsDir), "library")
 	server := persisfile.NewServerStores(cfg)
 	shared := writeDAGFile(t, filepath.Join(cfg.Paths.AltDAGsDir, "ABC.yaml"))
@@ -81,7 +81,7 @@ func TestProjectStoresLibraryDAGs(t *testing.T) {
 // git_sync reaches files of other projects, holds the lock of the file.
 func TestProjectStoresShareDAGFileLocks(t *testing.T) {
 	ctx := context.Background()
-	cfg := projectStoresConfig(t, true)
+	cfg := projectStoresConfig(t)
 	server := persisfile.NewServerStores(cfg)
 	weather := openProject(t, cfg, server, "weather")
 	defaultProject := openProject(t, cfg, server, project.DefaultName)
@@ -116,7 +116,7 @@ func TestProjectStoresShareDAGFileLocks(t *testing.T) {
 // made with no user.
 func TestProjectStoresCheckStartUnsettled(t *testing.T) {
 	ctx := context.Background()
-	cfg := projectStoresConfig(t, true)
+	cfg := projectStoresConfig(t)
 	cfg.Paths.AltDAGsDir = filepath.Join(filepath.Dir(cfg.Paths.DAGsDir), "library")
 	library := writeDAGFile(t, filepath.Join(cfg.Paths.AltDAGsDir, "typo.yaml"))
 	server := persisfile.NewServerStores(cfg)
@@ -151,79 +151,64 @@ func TestProjectStoresCheckStartUnsettled(t *testing.T) {
 	assert.ErrorContains(t, defaultProject.CheckStart(ctx, pay), `its workspace label names project "payments"`)
 }
 
-// A file symlink out of the DAG directory loads as before while projects
-// are off, and never while they are on.
+// A file symlink out of the DAG directory never loads.
 func TestProjectStoresExternalSymlinks(t *testing.T) {
-	for _, projectsOn := range []bool{false, true} {
-		cfg := projectStoresConfig(t, projectsOn)
-		cfg.DAGDiscovery.Symlinks = true
-		target := writeDAGFile(t, filepath.Join(t.TempDir(), "outside.yaml"))
-		require.NoError(t, os.MkdirAll(cfg.Paths.DAGsDir, 0o750))
-		if err := os.Symlink(target, filepath.Join(cfg.Paths.DAGsDir, "linked.yaml")); err != nil {
-			t.Skipf("symlinks are unavailable: %v", err)
-		}
-		stores, err := persisfile.NewProjectStores(context.Background(), cfg, persisfile.NewServerStores(cfg),
-			project.Project{Name: project.DefaultName}, persisfile.ProjectStoreOptions{})
-		require.NoError(t, err)
-
-		_, err = stores.DAGRepository.GetMetadata(context.Background(), "linked")
-		if projectsOn {
-			assert.ErrorIs(t, err, persis.ErrDAGNotFound)
-			continue
-		}
-		assert.NoError(t, err)
-		assert.NoError(t, stores.CheckStart(context.Background(), target))
+	cfg := projectStoresConfig(t)
+	cfg.DAGDiscovery.Symlinks = true
+	target := writeDAGFile(t, filepath.Join(t.TempDir(), "outside.yaml"))
+	require.NoError(t, os.MkdirAll(cfg.Paths.DAGsDir, 0o750))
+	if err := os.Symlink(target, filepath.Join(cfg.Paths.DAGsDir, "linked.yaml")); err != nil {
+		t.Skipf("symlinks are unavailable: %v", err)
 	}
+	stores, err := persisfile.NewProjectStores(context.Background(), cfg, persisfile.NewServerStores(cfg),
+		project.Project{Name: project.DefaultName}, persisfile.ProjectStoreOptions{})
+	require.NoError(t, err)
+
+	_, err = stores.DAGRepository.GetMetadata(context.Background(), "linked")
+	assert.ErrorIs(t, err, persis.ErrDAGNotFound)
 }
 
-// With projects on, a DAG's base config is its project's alone: base.yaml in
-// the DAG directory of a project other than the default one, which is no
-// DAG, and paths.base_config for the default project, which a workspace
-// label adds no layer to. With projects off, the label's workspace base
-// config layers over paths.base_config as on v2.
+// A DAG's base config is its project's alone: base.yaml in the DAG directory
+// of a project other than the default one, which is no DAG, and
+// paths.base_config for the default project, which a workspace label adds no
+// layer to.
 func TestProjectStoresBaseConfig(t *testing.T) {
-	for _, projectsOn := range []bool{true, false} {
-		cfg := projectStoresConfig(t, projectsOn)
-		cfg.Paths.BaseConfig = filepath.Join(filepath.Dir(cfg.Paths.DAGsDir), "base.yaml")
-		writeBaseConfig(t, cfg.Paths.BaseConfig, "default")
-		writeBaseConfig(t, filepath.Join(cfg.Paths.DAGsDir, "workspaces", "ops", "base.yaml"), "ops")
-		require.NoError(t, os.WriteFile(filepath.Join(cfg.Paths.DAGsDir, "labelled.yaml"),
-			[]byte("labels: [workspace=ops]\n"+libraryTestDAG), 0o600))
-		server := persisfile.NewServerStores(cfg)
+	cfg := projectStoresConfig(t)
+	cfg.Paths.BaseConfig = filepath.Join(filepath.Dir(cfg.Paths.DAGsDir), "base.yaml")
+	writeBaseConfig(t, cfg.Paths.BaseConfig, "default")
+	writeBaseConfig(t, filepath.Join(cfg.Paths.DAGsDir, "workspaces", "ops", "base.yaml"), "ops")
+	require.NoError(t, os.WriteFile(filepath.Join(cfg.Paths.DAGsDir, "labelled.yaml"),
+		[]byte("labels: [workspace=ops]\n"+libraryTestDAG), 0o600))
+	server := persisfile.NewServerStores(cfg)
 
-		labelled, err := openProject(t, cfg, server, project.DefaultName).DAGRepository.GetMetadata(context.Background(), "labelled")
-		require.NoError(t, err)
-		assert.Contains(t, labelled.Env, "FROM_DEFAULT=yes")
-		if !projectsOn {
-			assert.Contains(t, labelled.Env, "FROM_OPS=yes")
-			continue
-		}
-		assert.NotContains(t, labelled.Env, "FROM_OPS=yes")
+	labelled, err := openProject(t, cfg, server, project.DefaultName).DAGRepository.GetMetadata(context.Background(), "labelled")
+	require.NoError(t, err)
+	assert.Contains(t, labelled.Env, "FROM_DEFAULT=yes")
+	assert.NotContains(t, labelled.Env, "FROM_OPS=yes")
 
-		weather := openProject(t, cfg, server, "weather")
-		writeBaseConfig(t, filepath.Join(weather.Paths.DAGsDir, "base.yaml"), "weather")
-		writeDAGFile(t, filepath.Join(weather.Paths.DAGsDir, "forecast.yaml"))
-		forecast, err := weather.DAGRepository.GetMetadata(context.Background(), "forecast")
-		require.NoError(t, err)
-		assert.Equal(t, []string{"FROM_WEATHER=yes"}, forecast.Env)
-		_, err = weather.DAGRepository.GetMetadata(context.Background(), "base")
-		assert.ErrorIs(t, err, persis.ErrDAGNotFound)
-		basePath := filepath.Join(weather.Paths.DAGsDir, "base.yaml")
-		_, err = weather.DAGRepository.GetMetadata(context.Background(), basePath)
-		assert.ErrorIs(t, err, persis.ErrDAGNotFound)
-		assert.ErrorContains(t, err, basePath+` is the base config of project "weather", not a DAG`)
-		listed, _, err := weather.DAGRepository.List(context.Background(), persis.DAGListOptions{})
-		require.NoError(t, err)
-		require.Len(t, listed.Items, 1)
-		assert.Equal(t, "forecast", listed.Items[0].ID)
+	weather := openProject(t, cfg, server, "weather")
+	writeBaseConfig(t, filepath.Join(weather.Paths.DAGsDir, "base.yaml"), "weather")
+	writeDAGFile(t, filepath.Join(weather.Paths.DAGsDir, "forecast.yaml"))
+	forecast, err := weather.DAGRepository.GetMetadata(context.Background(), "forecast")
+	require.NoError(t, err)
+	assert.Equal(t, []string{"FROM_WEATHER=yes"}, forecast.Env)
+	_, err = weather.DAGRepository.GetMetadata(context.Background(), "base")
+	assert.ErrorIs(t, err, persis.ErrDAGNotFound)
+	basePath := filepath.Join(weather.Paths.DAGsDir, "base.yaml")
+	_, err = weather.DAGRepository.GetMetadata(context.Background(), basePath)
+	assert.ErrorIs(t, err, persis.ErrDAGNotFound)
+	assert.ErrorContains(t, err, basePath+` is the base config of project "weather", not a DAG`)
+	listed, _, err := weather.DAGRepository.List(context.Background(), persis.DAGListOptions{})
+	require.NoError(t, err)
+	require.Len(t, listed.Items, 1)
+	assert.Equal(t, "forecast", listed.Items[0].ID)
 
-		// A project without base.yaml has no base config.
-		dayAhead := openProject(t, cfg, server, "day-ahead")
-		writeDAGFile(t, filepath.Join(dayAhead.Paths.DAGsDir, "auction.yaml"))
-		auction, err := dayAhead.DAGRepository.GetMetadata(context.Background(), "auction")
-		require.NoError(t, err)
-		assert.Empty(t, auction.BaseConfigData)
-	}
+	// A project without base.yaml has no base config.
+	dayAhead := openProject(t, cfg, server, "day-ahead")
+	writeDAGFile(t, filepath.Join(dayAhead.Paths.DAGsDir, "auction.yaml"))
+	auction, err := dayAhead.DAGRepository.GetMetadata(context.Background(), "auction")
+	require.NoError(t, err)
+	assert.Empty(t, auction.BaseConfigData)
 }
 
 // A project made from a v2 workspace reads its base config in v2's order,
@@ -232,7 +217,7 @@ func TestProjectStoresBaseConfig(t *testing.T) {
 // the stores again.
 func TestProjectStoresMigratedBaseConfig(t *testing.T) {
 	ctx := context.Background()
-	cfg := projectStoresConfig(t, true)
+	cfg := projectStoresConfig(t)
 	cfg.Paths.BaseConfig = filepath.Join(filepath.Dir(cfg.Paths.DAGsDir), "base.yaml")
 	writeBaseConfigWith(t, cfg.Paths.BaseConfig, "default", "max_active_runs: 3\n")
 	writeBaseConfigWith(t, filepath.Join(cfg.Paths.DAGsDir, "workspaces", "accounts", "base.yaml"), "accounts",
@@ -270,7 +255,7 @@ func TestProjectStoresMigratedBaseConfig(t *testing.T) {
 // rules, as default does, reads paths.base_config alone, as v2 did.
 func TestProjectStoresMigratedReservedName(t *testing.T) {
 	ctx := context.Background()
-	cfg := projectStoresConfig(t, true)
+	cfg := projectStoresConfig(t)
 	cfg.Paths.BaseConfig = filepath.Join(filepath.Dir(cfg.Paths.DAGsDir), "base.yaml")
 	writeBaseConfig(t, cfg.Paths.BaseConfig, "default")
 	legacy, err := projectregistry.New(cfg.Paths.DataDir).RegisterMigrated(ctx,
@@ -288,7 +273,7 @@ func TestProjectStoresMigratedReservedName(t *testing.T) {
 // Where the file system ignores case, a project's base config is no DAG by
 // any spelling of its name or path.
 func TestProjectStoresBaseConfigIgnoresCase(t *testing.T) {
-	cfg := projectStoresConfig(t, true)
+	cfg := projectStoresConfig(t)
 	weather := openProject(t, cfg, persisfile.NewServerStores(cfg), "weather")
 	writeBaseConfig(t, filepath.Join(weather.Paths.DAGsDir, "base.yaml"), "weather")
 	// On a case-sensitive file system BASE.yaml is another file, which no

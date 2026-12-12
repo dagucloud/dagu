@@ -182,7 +182,7 @@ func TestRestartCommand_NotRunningWithoutSnapshot(t *testing.T) {
 `)
 	th.RunCommand(t, cmd.Start(), test.CmdTest{Args: []string{"start", dag.Location}})
 
-	snapshots, err := filepath.Glob(filepath.Join(th.Config.Paths.DAGRunsDir, "*", "dag-runs", "*", "*", "*", "*", "*", "dag.json"))
+	snapshots, err := filepath.Glob(filepath.Join(th.ProjectPaths.DAGRunsDir, "*", "dag-runs", "*", "*", "*", "*", "*", "dag.json"))
 	require.NoError(t, err)
 	require.Len(t, snapshots, 1)
 	require.NoError(t, os.Remove(snapshots[0]))

@@ -96,7 +96,7 @@ type QueuedItemData interface {
 }
 
 // ProjectItem is a queued item of a store that holds the runs of every
-// project: the queues defined in config.yaml while projects are on.
+// project: the queues defined in config.yaml.
 type ProjectItem interface {
 	// ProjectID returns the ID of the project whose run the item queues, or
 	// "" for the default project.
@@ -118,8 +118,7 @@ type AdmittedRun struct {
 }
 
 // SharedQueues reads the queues defined in config.yaml, which every project
-// shares while projects are on, for a caller who may see the runs of only
-// some projects.
+// shares, for a caller who may see the runs of only some projects.
 type SharedQueues interface {
 	// ReadShared reads the line of runs that wait in the named queue, as it
 	// stands now. A run that holds one of the queue's slots is starting and

@@ -418,10 +418,10 @@ func TestA2ATaskLifecycle(t *testing.T) {
 	}
 }
 
-// With projects on, the audit entries of a message and of its cancellation
-// name the default project, as the entries of the REST routes do.
+// The audit entries of a message and of its cancellation name the default
+// project, as the entries of the REST routes do.
 func TestA2AAuditNamesProject(t *testing.T) {
-	env := newA2AEnv(t, true, func(cfg *config.Config) { cfg.ProjectsEnabled = true })
+	env := newA2AEnv(t, true)
 	alice := env.key(t, "alice", api.UserRoleOperator, "", api.CreateAPIKeyRequestAllowedSurfacesA2a)
 	task := taskFrom(t, env.rpc(t, "hello", alice.secret, "SendMessage", a2aMessage("p1", map[string]any{"PROMPT": "x"}, nil)))
 	taskFrom(t, env.rpc(t, "hello", alice.secret, "CancelTask", map[string]any{"id": task.ID}))

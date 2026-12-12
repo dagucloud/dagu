@@ -33,26 +33,11 @@ const sampleDAG = "etl"
 
 var sampleState = dagrun.StateRef{Scope: dagrun.StateScopeGlobal, Namespace: sampleDAG, Key: "cursor"}
 
-// With projects off, the default project's stores write each record where
-// v2 does, and the v2 stores read it back. Nothing is written for projects.
-func TestProjectStoresOffKeepV2Layout(t *testing.T) {
+// Each project, the default one included, keeps the same DAG's records apart
+// from the others, in its own state directory.
+func TestProjectStoresKeepProjectsApart(t *testing.T) {
 	ctx := context.Background()
-	cfg := projectStoresConfig(t, false)
-	server := persisfile.NewServerStores(cfg)
-	stores, err := persisfile.NewProjectStores(ctx, cfg, server, project.Project{Name: project.DefaultName}, persisfile.ProjectStoreOptions{})
-	require.NoError(t, err)
-	secretID := writeSample(t, stores, "v2")
-
-	assertSample(t, v2Readers(ctx, cfg), secretID, "v2")
-	assert.NoDirExists(t, filepath.Join(cfg.Paths.DataDir, "projects"))
-	assert.NoFileExists(t, filepath.Join(cfg.Paths.DataDir, "projects.json"))
-}
-
-// With projects on, each project, the default one included, keeps the same
-// DAG's records apart from the others, in its own state directory.
-func TestProjectStoresOnKeepProjectsApart(t *testing.T) {
-	ctx := context.Background()
-	cfg := projectStoresConfig(t, true)
+	cfg := projectStoresConfig(t)
 	server := persisfile.NewServerStores(cfg)
 
 	secretIDs := map[string]string{}
@@ -82,7 +67,7 @@ func TestProjectStoresOnKeepProjectsApart(t *testing.T) {
 // Only the default project's DAG directory gets them.
 func TestProjectStoresOnSeedNoExamples(t *testing.T) {
 	ctx := context.Background()
-	cfg := projectStoresConfig(t, true)
+	cfg := projectStoresConfig(t)
 	cfg.Core.SkipExamples = false
 	stores, err := persisfile.NewProjectStores(ctx, cfg, persisfile.NewServerStores(cfg), project.Project{Name: "weather"}, persisfile.ProjectStoreOptions{})
 	require.NoError(t, err)
@@ -99,11 +84,11 @@ func TestProjectStoresOnSeedNoExamples(t *testing.T) {
 	assert.Empty(t, entries)
 }
 
-// While projects are on, a project's own queues leave out the queues
-// config.yaml defines, which every project shares.
+// A project's own queues leave out the queues config.yaml defines, which
+// every project shares.
 func TestProjectStoresOnOwnQueues(t *testing.T) {
 	ctx := context.Background()
-	cfg := projectStoresConfig(t, true)
+	cfg := projectStoresConfig(t)
 	cfg.Queues = config.Queues{Enabled: true, Config: []config.QueueConfig{{Name: "shared", MaxActiveRuns: 1}}}
 	server := persisfile.NewServerStores(cfg)
 	stores, err := persisfile.NewProjectStores(ctx, cfg, server, project.Project{ID: "id-weather", Name: "weather"},
@@ -123,7 +108,7 @@ func TestProjectStoresOnOwnQueues(t *testing.T) {
 // of its own, so its secrets decrypt on any server with that key.
 func TestProjectStoresEncryptWithServerKey(t *testing.T) {
 	ctx := context.Background()
-	cfg := projectStoresConfig(t, true)
+	cfg := projectStoresConfig(t)
 	stores, err := persisfile.NewProjectStores(ctx, cfg, persisfile.NewServerStores(cfg), project.Project{Name: "weather"}, persisfile.ProjectStoreOptions{})
 	require.NoError(t, err)
 	secretID := writeSample(t, stores, "hunter2")
@@ -155,7 +140,7 @@ func TestProjectStoresEncryptWithServerKey(t *testing.T) {
 // project had no runs on v2, so it reads the path as stored.
 func TestProjectStoresMapV2RunPaths(t *testing.T) {
 	ctx := context.Background()
-	cfg := projectStoresConfig(t, true)
+	cfg := projectStoresConfig(t)
 	server := persisfile.NewServerStores(cfg)
 	v2Log := filepath.Join(cfg.Paths.LogDir, sampleDAG, "run.log")
 
@@ -180,11 +165,11 @@ func TestProjectStoresMapV2RunPaths(t *testing.T) {
 	}
 }
 
-// With projects on, a run of the default project writes its log in the
-// project's log directory, and its record reads that file back.
+// A run of the default project writes its log in the project's log
+// directory, and its record reads that file back.
 func TestProjectStoresOnDefaultRunLog(t *testing.T) {
 	ctx := context.Background()
-	cfg := projectStoresConfig(t, true)
+	cfg := projectStoresConfig(t)
 	stores, err := persisfile.NewProjectStores(ctx, cfg, persisfile.NewServerStores(cfg), project.Project{Name: project.DefaultName}, persisfile.ProjectStoreOptions{})
 	require.NoError(t, err)
 
@@ -197,11 +182,11 @@ func TestProjectStoresOnDefaultRunLog(t *testing.T) {
 	assert.FileExists(t, readRun(t, stores.DAGRunRepository).Log)
 }
 
-// With projects on, a DAG edit in the default project bumps the change
-// marker that the scheduler polls.
+// A DAG edit in the default project bumps the change marker that the
+// scheduler polls.
 func TestProjectStoresOnDAGChangeMarker(t *testing.T) {
 	ctx := context.Background()
-	cfg := projectStoresConfig(t, true)
+	cfg := projectStoresConfig(t)
 	stores, err := persisfile.NewProjectStores(ctx, cfg, persisfile.NewServerStores(cfg), project.Project{Name: project.DefaultName}, persisfile.ProjectStoreOptions{})
 	require.NoError(t, err)
 	marker := defaultDAGChangeMarkerPath(t, cfg)
@@ -212,12 +197,11 @@ func TestProjectStoresOnDAGChangeMarker(t *testing.T) {
 	assert.FileExists(t, marker)
 }
 
-// With projects on, each project, the default one included, keeps its run
-// events, the state of its notification and incident monitors, and its DAG
-// change marker in its own state directory, whatever
-// paths.event_store_dir says.
+// Each project, the default one included, keeps its run events, the state
+// of its notification and incident monitors, and its DAG change marker in
+// its own state directory, whatever paths.event_store_dir says.
 func TestProjectSettingsOnKeepProjectState(t *testing.T) {
-	cfg := projectStoresConfig(t, true)
+	cfg := projectStoresConfig(t)
 	cfg.Paths.EventStoreDir = filepath.Join(t.TempDir(), "events")
 	server := persisfile.NewServerStores(cfg)
 	for _, name := range []string{project.DefaultName, "weather"} {
@@ -231,11 +215,11 @@ func TestProjectSettingsOnKeepProjectState(t *testing.T) {
 	}
 }
 
-// With projects on, the default project and another project each hold a
-// webhook for a DAG of the same name, each in its own settings.
+// The default project and another project each hold a webhook for a DAG of
+// the same name, each in its own settings.
 func TestProjectSettingsOnKeepWebhooksApart(t *testing.T) {
 	ctx := context.Background()
-	cfg := projectStoresConfig(t, true)
+	cfg := projectStoresConfig(t)
 	server := persisfile.NewServerStores(cfg)
 
 	ids := map[string]string{}
@@ -261,12 +245,12 @@ func TestProjectSettingsOnKeepWebhooksApart(t *testing.T) {
 
 // projectStoresConfig sets apart every path that places a project store, as
 // an operator may, so a store that ignores the project's paths shows.
-func projectStoresConfig(t *testing.T, projectsOn bool) *config.Config {
+func projectStoresConfig(t *testing.T) *config.Config {
 	t.Helper()
 	t.Setenv("DAGU_ENCRYPTION_KEY", "")
 	root := t.TempDir()
 	data := filepath.Join(root, "data")
-	cfg := &config.Config{ProjectsEnabled: projectsOn}
+	cfg := &config.Config{}
 	cfg.Core.SkipExamples = true
 	cfg.Paths = config.PathsConfig{
 		DAGsDir:            filepath.Join(root, "dags"),
@@ -319,18 +303,6 @@ type sampleReaders struct {
 	state   dagrun.StateStore
 	queue   queue.QueueStore
 	secrets secret.Store
-}
-
-// v2Readers reads through the stores that open where v2 keeps the records,
-// as the server and the scheduler do.
-func v2Readers(ctx context.Context, cfg *config.Config) sampleReaders {
-	v2 := persisfile.NewBackend(cfg.Paths)
-	return sampleReaders{
-		runs:    persisfile.NewDAGRunRepository(cfg),
-		state:   store.NewDAGStateStore(v2.Collection(persis.CollectionDAGState)),
-		queue:   store.NewQueueStore(v2.Collection(persis.CollectionQueue)),
-		secrets: persisfile.NewSecretStore(ctx, cfg, v2.Collection(persis.CollectionSecrets)),
-	}
 }
 
 func readersOf(ctx context.Context, stores *persisfile.ProjectStores) sampleReaders {

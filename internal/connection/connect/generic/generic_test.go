@@ -27,6 +27,8 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/connection/connect"
 	"github.com/dagucloud/dagu/v2/internal/connection/connect/generic"
 	"github.com/dagucloud/dagu/v2/internal/persis/file"
+	"github.com/dagucloud/dagu/v2/internal/persis/file/projectregistry"
+	"github.com/dagucloud/dagu/v2/internal/project"
 	"github.com/dagucloud/dagu/v2/internal/test/oauth2test"
 )
 
@@ -776,12 +778,15 @@ type fixture struct {
 }
 
 // newFixture returns an engine with the generic provider and a server
-// with opts' auth style, ID claims, and lifetime. Each connection gets a
-// desktop app on that server, changed by appOpts.
+// with opts' auth style, ID claims, and lifetime. Each connection is in
+// project ops and gets a desktop app on that server, changed by appOpts.
 func newFixture(t *testing.T, opts oauth2test.Options, appOpts ...func(*connection.App)) *fixture {
 	t.Helper()
 	opts.ClientID, opts.ClientSecret = clientID, clientSecret
-	stores := file.NewServerStores(&config.Config{Paths: config.PathsConfig{DataDir: t.TempDir()}})
+	dataDir := t.TempDir()
+	_, err := projectregistry.New(dataDir).Create(t.Context(), project.CreateInput{Name: "ops"})
+	require.NoError(t, err)
+	stores := file.NewServerStores(&config.Config{Paths: config.PathsConfig{DataDir: dataDir}})
 	store, err := stores.ConnectionStore()
 	require.NoError(t, err)
 	enc, err := stores.Encryptor()

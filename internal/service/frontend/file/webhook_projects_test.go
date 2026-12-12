@@ -25,7 +25,7 @@ func TestWebhookProjectsGet(t *testing.T) {
 
 	ctx := context.Background()
 	root := t.TempDir()
-	cfg := &config.Config{ProjectsEnabled: true}
+	cfg := &config.Config{}
 	cfg.Paths.DataDir = filepath.Join(root, "data")
 	cfg.Paths.ProjectsDir = filepath.Join(root, "projects")
 	registry := projectregistry.New(cfg.Paths.DataDir)

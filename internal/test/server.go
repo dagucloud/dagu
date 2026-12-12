@@ -22,6 +22,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/persis/file/projectregistry"
 	"github.com/dagucloud/dagu/v2/internal/persis/store"
 	"github.com/dagucloud/dagu/v2/internal/project"
+	runtimepkg "github.com/dagucloud/dagu/v2/internal/runtime"
 	"github.com/dagucloud/dagu/v2/internal/service/coordinator"
 	"github.com/dagucloud/dagu/v2/internal/service/frontend"
 	"github.com/dagucloud/dagu/v2/internal/service/frontend/api/pathutil"
@@ -165,14 +166,16 @@ func (srv *Server) newFrontendServer(t *testing.T, listener net.Listener) (*fron
 		pauses,
 	)
 	server, err := frontend.NewServer(frontend.ServerConfig{
-		Context:              srv.Context,
-		Config:               srv.Config,
-		DAGRepository:        srv.DAGRepository,
-		DAGRunRepository:     srv.DAGRunRepository,
-		ArtifactRepository:   srv.ArtifactRepository,
-		ProcRepository:       srv.ProcRepository,
-		QueueStore:           srv.QueueStore,
-		DAGRunManager:        srv.DAGRunMgr,
+		Context:            srv.Context,
+		Config:             srv.Config,
+		DAGRepository:      srv.DAGRepository,
+		DAGRunRepository:   srv.DAGRunRepository,
+		ArtifactRepository: srv.ArtifactRepository,
+		ProcRepository:     srv.ProcRepository,
+		QueueStore:         srv.QueueStore,
+		// The server's API serves the default project, as a dagu server's
+		// does.
+		DAGRunManager:        runtimepkg.NewManager(srv.DAGRunRepository, srv.ProcRepository, srv.Config, runtimepkg.WithManagerProject(project.DefaultName)),
 		CoordinatorClient:    cc,
 		ServiceRegistry:      srv.ServiceRegistry,
 		DAGRunLeaseStore:     srv.DAGRunLeaseStore,
@@ -191,13 +194,9 @@ func (srv *Server) newFrontendServer(t *testing.T, listener net.Listener) (*fron
 	return server, nil
 }
 
-// followProjects keeps the stores of every registered project open while
-// projects are on, and returns them. It returns nil while projects are off.
-// The cache stops before the test's directories are removed.
+// followProjects keeps the stores of every registered project open and
+// returns them. The cache stops before the test's directories are removed.
 func (srv *Server) followProjects(t *testing.T, server *file.ServerStores) (*file.ProjectStoreCache, error) {
-	if !srv.Config.ProjectsEnabled {
-		return nil, nil
-	}
 	open := func(ctx context.Context, p project.Project) (*file.ProjectStores, error) {
 		return file.NewProjectStores(ctx, srv.Config, server, p, file.ProjectStoreOptions{})
 	}

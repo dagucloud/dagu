@@ -363,7 +363,7 @@ func (a *API) draftRunProfile(ctx context.Context, profile *api.RuntimeProfileOv
 	if err := a.requireDAGWriteForWorkspace(ctx, workspaceName); err != nil {
 		return "", err
 	}
-	return a.runProfileForDAG(ctx, fileName, workspaceName, profile)
+	return a.runProfileForDAG(ctx, fileName, profile)
 }
 
 // EnqueueDAGRunFromSpec implements api.StrictServerInterface.
@@ -4119,7 +4119,6 @@ func (a *API) rescheduleDAGRun(ctx context.Context, dagName, dagRunID string, op
 			snapshotLoadOpts = append(snapshotLoadOpts,
 				spec.WithBaseConfig(a.config.Paths.BaseConfig),
 				spec.WithBaseConfigFallback(a.baseConfigFallback...),
-				spec.WithWorkspaceBaseConfigDir(a.config.WorkspaceBaseConfigDir()),
 			)
 		}
 
@@ -6056,7 +6055,6 @@ func (a *API) loadCurrentRescheduleDAG(ctx context.Context, sourceFile, nameOver
 		spec.DeferQueue(),
 		spec.WithBaseConfig(a.config.Paths.BaseConfig),
 		spec.WithBaseConfigFallback(a.baseConfigFallback...),
-		spec.WithWorkspaceBaseConfigDir(a.config.WorkspaceBaseConfigDir()),
 		spec.WithDAGsDir(a.config.Paths.DAGsDir),
 	}
 	if nameOverride != "" {
@@ -6151,6 +6149,5 @@ func (a *API) refreshBaseSMTP(ctx context.Context, dag *ir.DAG, status *ir.DAGRu
 	return spec.RefreshBaseSMTP(dag,
 		spec.WithBaseConfig(a.config.Paths.BaseConfig),
 		spec.WithBaseConfigFallback(a.baseConfigFallback...),
-		spec.WithWorkspaceBaseConfigDir(a.config.WorkspaceBaseConfigDir()),
 	)
 }

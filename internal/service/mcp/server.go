@@ -267,8 +267,8 @@ func registerTools(server *mcpsdk.Server, svc *Service) {
 	}, svc.executeTool)
 }
 
-// changeToolDescription describes the change tool. While projects are on,
-// a Wiki change addresses a project's wiki, which no workspace narrows.
+// changeToolDescription describes the change tool. With projects, a Wiki
+// change addresses a project's wiki, which no workspace narrows.
 func changeToolDescription(projects bool) string {
 	if projects {
 		return "Validate and optionally apply DAG definitions, DAG default profiles, or Markdown Wiki changes. Use mode=preview before mode=apply unless the user explicitly asked to write immediately." +
@@ -358,7 +358,7 @@ func registerResources(server *mcpsdk.Server, svc *Service) {
 }
 
 // registerProjectResources registers the resources whose URIs name a
-// project while projects are on.
+// project.
 func registerProjectResources(server *mcpsdk.Server, svc *Service) {
 	server.AddResource(&mcpsdk.Resource{
 		URI:         readResourceWikiCollectionURI,
@@ -422,7 +422,7 @@ func registerProjectResources(server *mcpsdk.Server, svc *Service) {
 }
 
 // registerWorkspaceWikiResources registers the wiki resources whose URIs
-// name a workspace while projects are off.
+// name a workspace, while calls name no project.
 func registerWorkspaceWikiResources(server *mcpsdk.Server, svc *Service) {
 	server.AddResource(&mcpsdk.Resource{
 		URI:         readResourceWikiCollectionURI,
@@ -547,8 +547,8 @@ func registerRunResources(server *mcpsdk.Server, svc *Service) {
 	}
 }
 
-// registerPrompts registers the prompts. While projects are on, each takes
-// the project it addresses, and the Wiki prompts take no workspace.
+// registerPrompts registers the prompts. With projects, each takes the
+// project it addresses, and the Wiki prompts take no workspace.
 func registerPrompts(server *mcpsdk.Server, projects bool) {
 	project := &mcpsdk.PromptArgument{Name: fieldProject, Description: "Project name. Defaults to default."}
 	space := &mcpsdk.PromptArgument{Name: "workspace", Description: "default or a workspace name.", Required: true}
@@ -623,11 +623,10 @@ func registerPrompts(server *mcpsdk.Server, projects bool) {
 	}, handler(promptDebugRun))
 }
 
-// listDAGs returns the normalized DAG collection model. While projects are
-// off, it includes the DAGs discovered under the alternate DAGs directory;
-// while they are on, it lists the DAGs of the project ctx addresses, and
-// the library DAGs only when ctx addresses the library, as the REST list
-// does.
+// listDAGs returns the normalized DAG collection model: the DAGs of the
+// project ctx addresses, and the library DAGs only when ctx addresses the
+// library, as the REST list does. While calls name no project, it includes
+// the DAGs discovered under the alternate DAGs directory.
 func (svc *Service) listDAGs(ctx context.Context, query string) (map[string]any, error) {
 	list := svc.apiIn(ctx).GetDAGsListDataIncludingAltDirs
 	if svc.projectsEnabled() {

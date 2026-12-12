@@ -55,7 +55,7 @@ func TestProjectSyncs(t *testing.T) {
 		require.NoError(t, err)
 	}
 
-	cfg := &config.Config{ProjectsEnabled: true}
+	cfg := &config.Config{}
 	cfg.Paths.DataDir = filepath.Join(root, "data")
 	cfg.Paths.DAGsDir = filepath.Join(root, "dags")
 	cfg.Paths.ProjectsDir = filepath.Join(root, "dags", "projects")
@@ -147,7 +147,7 @@ func TestProjectSyncs(t *testing.T) {
 // a project marked deleting has settings this process never read, as after
 // a restart during a delete.
 func TestProjectSyncsUnknownSettings(t *testing.T) {
-	cfg := &config.Config{ProjectsEnabled: true}
+	cfg := &config.Config{}
 	cache := persisfile.NewProjectStoreCache(projectregistry.New(t.TempDir()), &persisfile.ProjectStores{}, nil, nil)
 	syncs := newProjectSyncs(context.Background(), cfg, cache)
 	t.Cleanup(syncs.stop)
@@ -636,7 +636,6 @@ func startProjectSyncs(t *testing.T, cfg *config.Config, settings map[string]*gi
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
 	root := t.TempDir()
-	cfg.ProjectsEnabled = true
 	cfg.Paths.DataDir = filepath.Join(root, "data")
 	cfg.Paths.DAGsDir = filepath.Join(root, "dags")
 	cfg.Paths.ProjectsDir = filepath.Join(root, "dags", "projects")

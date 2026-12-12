@@ -416,8 +416,8 @@ func referenceByTopic(topic string) (referenceResource, bool) {
 	return referenceResource{}, false
 }
 
-// promptProject returns the project a prompt names while projects are on,
-// and the text that passes it to a tool call.
+// promptProject returns the project a prompt names and the text that passes
+// it to a tool call; without projects, it returns neither.
 func promptProject(req *mcpsdk.GetPromptRequest, projects bool) (projectRef, string) {
 	if !projects {
 		return projectRef{}, ""

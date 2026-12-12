@@ -27,7 +27,8 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/dispatch"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/persis"
-	"github.com/dagucloud/dagu/v2/internal/project"
+	filedagrun "github.com/dagucloud/dagu/v2/internal/persis/file/dagrun"
+	"github.com/dagucloud/dagu/v2/internal/persis/file/runpath"
 	"github.com/dagucloud/dagu/v2/internal/service/scheduler"
 	"github.com/dagucloud/dagu/v2/internal/test"
 	"github.com/dagucloud/dagu/v2/internal/testutil"
@@ -136,6 +137,21 @@ func describeRun(status *ir.DAGRunStatus, readErr error) string {
 	return text
 }
 
+// storedRunRepository returns a function that opens the default project's
+// run records afresh, with the paths of logs and artifacts resolved as the
+// server resolves them.
+func storedRunRepository(t *testing.T, server test.Server) func() *persis.DAGRunRepository {
+	t.Helper()
+	paths := server.ProjectPaths
+	runPaths := filedagrun.WithRunPaths(runpath.New(runpath.Dirs{Log: paths.LogDir, Artifact: paths.ArtifactDir}, runpath.Dirs{}, true))
+	return func() *persis.DAGRunRepository {
+		return testutil.NewFileDAGRunRepository(paths.DAGRunsDir, persis.DAGRunRepositoryOptions{
+			LatestStatusToday: server.Config.Server.LatestStatusToday,
+			Location:          server.Config.Core.Location,
+		}, runPaths)
+	}
+}
+
 func waitForStoredDAGRunStatus(
 	t *testing.T,
 	server test.Server,
@@ -147,20 +163,12 @@ func waitForStoredDAGRunStatus(
 	t.Helper()
 
 	ref := ir.NewDAGRunRef(dagName, dagRunID)
-	paths, err := server.Config.ProjectPaths(project.DefaultName)
-	require.NoError(t, err)
+	openRepository := storedRunRepository(t, server)
 	var status *ir.DAGRunStatus
 	require.Eventually(t, func() bool {
 		// Create the repository inside the poll so attempt discovery can observe a
 		// retry/resume attempt created after polling starts.
-		repository := testutil.NewFileDAGRunRepository(
-			paths.DAGRunsDir,
-			persis.DAGRunRepositoryOptions{
-				LatestStatusToday: server.Config.Server.LatestStatusToday,
-				Location:          server.Config.Core.Location,
-			},
-		)
-		attempt, err := repository.FindAttempt(server.Context, ref)
+		attempt, err := openRepository().FindAttempt(server.Context, ref)
 		if err != nil {
 			return false
 		}
@@ -185,16 +193,10 @@ func waitForStoredSubDAGRunStatus(
 ) *ir.DAGRunStatus {
 	t.Helper()
 
+	openRepository := storedRunRepository(t, server)
 	var status *ir.DAGRunStatus
 	require.Eventually(t, func() bool {
-		repository := testutil.NewFileDAGRunRepository(
-			server.Config.Paths.DAGRunsDir,
-			persis.DAGRunRepositoryOptions{
-				LatestStatusToday: server.Config.Server.LatestStatusToday,
-				Location:          server.Config.Core.Location,
-			},
-		)
-		attempt, err := repository.FindSubAttempt(server.Context, root, subDAGRunID)
+		attempt, err := openRepository().FindSubAttempt(server.Context, root, subDAGRunID)
 		if err != nil {
 			return false
 		}
@@ -1634,8 +1636,10 @@ func TestPushBackRemoteResumeStaysQueued(t *testing.T) {
 // queues the human-task resume, even while another task keeps waiting.
 func TestApproveQueuesUnblockedHumanTaskJoin(t *testing.T) {
 	t.Parallel()
+	// The resume goes to the DAG's own queue, which startResumeQueue serves;
+	// a queue that config.yaml defines is the shared queues' supervisor's.
 	server := test.SetupServer(t, test.WithConfigMutator(func(cfg *config.Config) {
-		cfg.Queues = config.Queues{Enabled: true, Config: []config.QueueConfig{{Name: "human_task_approval_join", MaxActiveRuns: 1}}}
+		cfg.Queues = config.Queues{Enabled: true}
 	}))
 
 	dagSpec := `type: graph

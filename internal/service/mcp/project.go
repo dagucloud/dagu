@@ -17,9 +17,8 @@ import (
 	mcpsdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
-// While projects are on, a call that addresses DAGs, runs, or wiki pages
-// names its project, the default project when it names none, as a REST
-// request does:
+// A call that addresses DAGs, runs, or wiki pages names its project, the
+// default project when it names none, as a REST request does:
 //
 //	call {project, library} ──▶ API.InProject ──▶ that project's API and
 //	                                              the caller's access there
@@ -35,7 +34,7 @@ const (
 	childRunLogTail = 500
 )
 
-// projectRef names the project a call addresses while projects are on.
+// projectRef names the project a call addresses.
 type projectRef struct {
 	// name is the project the call names. Empty addresses the default
 	// project.
@@ -183,7 +182,7 @@ func (svc *Service) projectsEnabled() bool {
 }
 
 // inProject returns ctx addressing the project of ref, with the caller's
-// access to it. While projects are off, it returns ctx.
+// access to it. While calls name no project, it returns ctx.
 func (svc *Service) inProject(ctx context.Context, ref projectRef) (context.Context, error) {
 	if !svc.projectsEnabled() {
 		return ctx, nil
@@ -196,7 +195,7 @@ func (svc *Service) inProject(ctx context.Context, ref projectRef) (context.Cont
 }
 
 // resourceScope takes the project and library query parameters out of
-// parsed, a DAG or run resource URI, while projects are on, and returns
+// parsed, a DAG or run resource URI, while calls name projects, and returns
 // them with ctx addressing their project. Any other URI is left as it is.
 func (svc *Service) resourceScope(ctx context.Context, parsed *url.URL) (projectRef, context.Context, error) {
 	if !svc.projectsEnabled() || (parsed.Host != readTargetDAGs && parsed.Host != readTargetRuns) {
@@ -334,8 +333,8 @@ func projectFieldHint(field, what string) string {
 
 const projectFieldDescription = "Project, by name, matched without regard to case. Defaults to default. A project you cannot see is not found."
 
-// readProjectFields are the read tool's schema changes while projects are
-// on.
+// readProjectFields are the read tool's schema changes while calls name
+// projects.
 var readProjectFields = map[string]any{
 	fieldProject: map[string]any{
 		"type": "string",
@@ -352,8 +351,8 @@ var readProjectFields = map[string]any{
 	},
 }
 
-// changeProjectFields are the change tool's schema changes while projects
-// are on.
+// changeProjectFields are the change tool's schema changes while calls
+// name projects.
 var changeProjectFields = map[string]any{
 	fieldProject: map[string]any{
 		"type":        "string",
@@ -367,8 +366,8 @@ var changeProjectFields = map[string]any{
 	},
 }
 
-// executeProjectFields are the execute tool's schema changes while projects
-// are on.
+// executeProjectFields are the execute tool's schema changes while calls
+// name projects.
 var executeProjectFields = map[string]any{
 	fieldProject: map[string]any{
 		"type":        "string",
@@ -380,8 +379,8 @@ var executeProjectFields = map[string]any{
 	},
 }
 
-// withProjectFields returns schema with fields set as its properties while
-// projects are on; a nil field removes the property.
+// withProjectFields returns schema with fields set as its properties when
+// projects is set; a nil field removes the property.
 func withProjectFields(schema json.RawMessage, projects bool, fields map[string]any) json.RawMessage {
 	if !projects {
 		return schema
@@ -405,8 +404,8 @@ func withProjectFields(schema json.RawMessage, projects bool, fields map[string]
 	return out
 }
 
-// projectsToolDescription is what a tool's description adds while projects
-// are on.
+// projectsToolDescription is what a tool's description adds when projects
+// is set.
 func projectsToolDescription(projects bool, tool string) string {
 	if !projects {
 		return ""
@@ -433,7 +432,7 @@ func referencesTools(topic string) bool {
 	}
 }
 
-// projectsReferenceText ends the tool references while projects are on.
+// projectsReferenceText ends the tool references while calls name projects.
 const projectsReferenceText = `
 
 Projects:

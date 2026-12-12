@@ -198,11 +198,12 @@ func TestResolveTokenSecret(t *testing.T) {
 func TestNewStoresFailsWhenEventStorageIsUnavailable(t *testing.T) {
 	t.Parallel()
 
+	// The default project's event store is under paths.data_dir.
 	blocker := filepath.Join(t.TempDir(), "blocker")
 	require.NoError(t, os.WriteFile(blocker, []byte("not a directory"), 0o600))
 	cfg := &config.Config{
 		EventStore: config.EventStoreConfig{Enabled: true},
-		Paths:      config.PathsConfig{EventStoreDir: filepath.Join(blocker, "events")},
+		Paths:      config.PathsConfig{DataDir: blocker},
 	}
 
 	_, err := newStores(t, cfg)
@@ -268,10 +269,9 @@ func TestNewStoresConnections(t *testing.T) {
 	}
 }
 
-// While projects are on, the server records the status change of a
-// project's connection in that project's event store, where the project's
-// notification monitor reads it, and the notification connection's in the
-// default project's.
+// The server records the status change of a project's connection in that
+// project's event store, where the project's notification monitor reads
+// it, and the notification connection's in the default project's.
 func TestNewStoresRecordConnectionEventsInProject(t *testing.T) {
 	t.Parallel()
 
@@ -283,7 +283,6 @@ func TestNewStoresRecordConnectionEventsInProject(t *testing.T) {
 			DataDir:     filepath.Join(root, "data"),
 		},
 		Server:             config.Server{Auth: config.Auth{Mode: config.AuthModeNone}},
-		ProjectsEnabled:    true,
 		ConnectionsEnabled: true,
 	}
 	cfg.EventStore.Enabled = true

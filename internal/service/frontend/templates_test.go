@@ -298,14 +298,3 @@ func TestDefaultFunctionsExposeConfiguredLicenseFailure(t *testing.T) {
 	require.True(t, ok)
 	assert.Contains(t, licenseError(), "License token verification failed")
 }
-
-// The page tells the UI whether projects are on, so it chooses between the
-// project and workspace selectors before its first request.
-func TestBaseTemplateRendersProjectsSwitch(t *testing.T) {
-	t.Parallel()
-
-	assert.Contains(t, renderBaseTemplate(t, &funcsConfig{ProjectsEnabled: true}),
-		`projectsEnabled: "true" === "true"`)
-	assert.Contains(t, renderBaseTemplate(t, &funcsConfig{}),
-		`projectsEnabled: "false" === "true"`)
-}

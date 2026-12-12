@@ -40,8 +40,8 @@ type Context struct {
 	BypassPreconditions bool
 	AttemptID           string
 	WorkerID            string
-	// Project names the run's project while projects are on. It is empty
-	// for a run on a worker.
+	// Project names the run's project. It is empty for a run on a worker or
+	// in the embedded engine.
 	Project string
 	// Library reports that the run is a run of a library DAG of Project.
 	Library      bool

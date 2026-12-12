@@ -73,7 +73,7 @@ type DAGExecutor struct {
 }
 
 type DAGProfileResolver interface {
-	ResolveProfile(ctx context.Context, dagName string, workspaceName string) (string, error)
+	ResolveProfile(ctx context.Context, dagName string) (string, error)
 }
 
 type DAGExecutorOption func(*DAGExecutor)
@@ -375,11 +375,7 @@ func (e *DAGExecutor) defaultProfileName(ctx context.Context, definitionID strin
 	if definitionID == "" {
 		return "", fmt.Errorf("DAG definition ID is required to resolve default profile")
 	}
-	workspaceName, err := dagWorkspaceName(dag)
-	if err != nil {
-		return "", err
-	}
-	return e.profileResolver.ResolveProfile(ctx, definitionID, workspaceName)
+	return e.profileResolver.ResolveProfile(ctx, definitionID)
 }
 
 func profileNameFromStatus(status *ir.DAGRunStatus) string {

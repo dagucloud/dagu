@@ -206,8 +206,7 @@ func (s projectSyncService) GetSyncItemDiff(ctx context.Context, itemID string) 
 }
 
 // checkedGitSync is git_sync's service, whose settings changes are refused
-// while projects are on when the git sync of a project would conflict with
-// them.
+// when the git sync of a project would conflict with them.
 type checkedGitSync struct {
 	gitsync.Service
 	projects *projectSyncs
@@ -219,8 +218,8 @@ func (g checkedGitSync) UpdateConfig(ctx context.Context, update func(*gitsync.C
 	})
 }
 
-// gitSyncAPI is git_sync's service as the API takes it while projects are
-// off.
+// gitSyncAPI is git_sync's service as the API takes it without project git
+// syncs.
 type gitSyncAPI struct {
 	gitsync.Service
 }

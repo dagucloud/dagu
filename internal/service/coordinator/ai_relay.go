@@ -140,7 +140,7 @@ func (h *Handler) authorizeRelay(ctx context.Context, id relayIdentity, connName
 
 	// 6. The connection resolves in the run's project and is a model
 	// connection.
-	owner, ok := h.connectionOwner(ctx, dag)
+	owner, ok := h.connectionOwner(ctx)
 	if !ok {
 		return nil, refuse(aigateway.ReasonConnectionUnknown, "connection %q: the DAG's workspace labels name no single valid workspace", connName)
 	}

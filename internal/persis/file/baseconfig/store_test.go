@@ -139,6 +139,22 @@ func TestInitialize(t *testing.T) {
 		assert.Nil(t, config.RetryPolicy)
 	})
 
+	// The file is the default project's base config alone, so its header
+	// must not promise its settings to the DAGs of other projects.
+	t.Run("header names the DAGs that inherit it", func(t *testing.T) {
+		filePath := filepath.Join(t.TempDir(), "base.yaml")
+		store, err := New(filePath)
+		require.NoError(t, err)
+
+		require.NoError(t, store.Initialize())
+
+		data, err := os.ReadFile(filePath)
+		require.NoError(t, err)
+		assert.Contains(t, string(data), "inherited by the default project's DAGs")
+		assert.Contains(t, string(data), "Every other project reads base.yaml in its own DAG directory")
+		assert.Contains(t, string(data), "Precedence: base config -> DAG.")
+	})
+
 	t.Run("skips when file already exists", func(t *testing.T) {
 		filePath := filepath.Join(t.TempDir(), "base.yaml")
 		existing := []byte("env:\n  - MY_VAR: custom\n")

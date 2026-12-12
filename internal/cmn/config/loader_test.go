@@ -320,6 +320,7 @@ func TestLoad_Env(t *testing.T) {
 					RoleMapping: OIDCRoleMapping{
 						DefaultRole:            "viewer",
 						DefaultWorkspaceAccess: OIDCDefaultWorkspaceAccessAll,
+						DefaultProjectAccess:   projectAccessAll,
 					},
 				},
 				Proxy: AuthTrustedProxy{
@@ -330,6 +331,8 @@ func TestLoad_Env(t *testing.T) {
 						DefaultWorkspaceAccess: TrustedProxyDefaultWorkspaceAccessNone,
 						RequireMapping:         false,
 						SkipOrgRoleSync:        false,
+						DefaultProjectAccess:   projectAccessNone,
+						DefaultAccessBuiltIn:   true,
 					},
 				},
 				Builtin: AuthBuiltin{
@@ -1278,6 +1281,7 @@ scheduler:
 					RoleMapping: OIDCRoleMapping{
 						DefaultRole:            "viewer",
 						DefaultWorkspaceAccess: OIDCDefaultWorkspaceAccessAll,
+						DefaultProjectAccess:   projectAccessAll,
 					},
 				},
 				Proxy: AuthTrustedProxy{
@@ -1288,6 +1292,8 @@ scheduler:
 						DefaultWorkspaceAccess: TrustedProxyDefaultWorkspaceAccessNone,
 						RequireMapping:         false,
 						SkipOrgRoleSync:        false,
+						DefaultProjectAccess:   projectAccessNone,
+						DefaultAccessBuiltIn:   true,
 					},
 				},
 				Builtin: AuthBuiltin{
@@ -1548,21 +1554,6 @@ paths:
 		})
 
 		assert.Equal(t, resolvedTestPath(t, "/env/dag-run-work"), cfg.Paths.DAGRunWorkDir)
-	})
-}
-
-func TestLoad_ProjectsSwitch(t *testing.T) {
-	t.Run("OffByDefault", func(t *testing.T) {
-		assert.False(t, loadFromYAML(t, "# empty").ProjectsEnabled)
-	})
-
-	t.Run("Config", func(t *testing.T) {
-		assert.True(t, loadFromYAML(t, "experimental_projects: true\n").ProjectsEnabled)
-	})
-
-	t.Run("Environment", func(t *testing.T) {
-		cfg := loadWithEnv(t, "# empty", map[string]string{"DAGU_EXPERIMENTAL_PROJECTS": "true"})
-		assert.True(t, cfg.ProjectsEnabled)
 	})
 }
 
@@ -2126,33 +2117,6 @@ auth:
 	}, cfg.Server.Auth.OIDC.RoleMapping.WorkspaceMappings)
 	require.Equal(t, OIDCDefaultWorkspaceAccessNone, cfg.Server.Auth.OIDC.RoleMapping.DefaultWorkspaceAccess)
 	require.True(t, cfg.Server.Auth.OIDC.RoleMapping.WorkspaceAccessPolicyActive())
-}
-
-func TestLoad_OIDCWorkspaceMappingsRequiresExplicitDefaultFromYAML(t *testing.T) {
-	err := loadWithErrorFromYAML(t, `
-auth:
-  mode: builtin
-  oidc:
-    role_mapping:
-      workspace_mappings:
-        sre-team:
-          - workspace: payments
-            role: viewer
-`)
-
-	require.Error(t, err)
-	require.Contains(t, err.Error(), "defaultWorkspaceAccess must be explicitly set")
-}
-
-func TestLoad_OIDCWorkspaceMappingsRequiresExplicitDefaultFromEnvironment(t *testing.T) {
-	t.Setenv(
-		"DAGU_AUTH_OIDC_WORKSPACE_MAPPINGS",
-		`{"sre-team":[{"workspace":"payments","role":"viewer"}]}`,
-	)
-
-	err := loadWithErrorFromYAML(t, "# minimal config")
-	require.Error(t, err)
-	require.Contains(t, err.Error(), "defaultWorkspaceAccess must be explicitly set")
 }
 
 func TestLoad_OIDCWorkspaceMappingsEnvironmentOverridesYAML(t *testing.T) {
@@ -2995,6 +2959,22 @@ queues:
 			}
 		})
 	}
+}
+
+// A coordinator started first migrates v2 state, which keeps the runs
+// queued in each configured queue where the scheduler reads them.
+func TestLoad_CoordinatorQueueConfig(t *testing.T) {
+	configFile := filepath.Join(t.TempDir(), "config.yaml")
+	require.NoError(t, os.WriteFile(configFile, []byte(`
+queues:
+  config:
+    - name: batch
+      max_active_runs: 2
+`), 0o600))
+
+	cfg := testLoad(t, WithConfigFile(configFile), WithService(ServiceCoordinator))
+	assert.True(t, cfg.Queues.Enabled)
+	assert.Equal(t, []QueueConfig{{Name: "batch", MaxActiveRuns: 2}}, cfg.Queues.Config)
 }
 
 // A scheduler running on its own delivers notifications, so it sees the

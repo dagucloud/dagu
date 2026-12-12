@@ -61,8 +61,7 @@ type ProjectLifecycle interface {
 }
 
 // WithProjectLifecycle sets what creates and deletes projects. The
-// /projects paths answer only with it and project access set, while
-// projects are on.
+// /projects paths answer only with it and project access set.
 func WithProjectLifecycle(l ProjectLifecycle) APIOption {
 	return func(a *API) {
 		a.projectLifecycle = l
@@ -227,9 +226,9 @@ func (a *API) DeleteUnattachedStateDirs(ctx context.Context, request api.DeleteU
 
 // projectsCaller returns the user whose access the /projects paths check:
 // the caller, or an admin when roles do not apply to the caller. The paths
-// are not found while projects are off.
+// are not found on an API given no project registry.
 func (a *API) projectsCaller(ctx context.Context) (*auth.User, error) {
-	if a.config == nil || !a.config.ProjectsEnabled || a.projectAccess == nil || a.projectLifecycle == nil {
+	if a.projectAccess == nil || a.projectLifecycle == nil {
 		return nil, &Error{HTTPStatus: http.StatusNotFound, Code: api.ErrorCodeNotFound, Message: "not found"}
 	}
 	if !a.rolesApply(ctx) {
@@ -266,22 +265,6 @@ func (a *API) toAPIProject(ctx context.Context, access projectaccess.Access) (ap
 		State:       state,
 		Role:        api.UserRole(access.Role),
 	}, nil
-}
-
-// projectsOffMiddleware answers every /projects request while projects are
-// off as the router answers a path that does not exist, before the body is
-// read.
-func (a *API) projectsOffMiddleware(mountedAPIPath string) func(http.Handler) http.Handler {
-	base := strings.TrimRight(mountedAPIPath, "/") + "/projects"
-	return func(next http.Handler) http.Handler {
-		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if !a.config.ProjectsEnabled && (r.URL.Path == base || strings.HasPrefix(r.URL.Path, base+"/")) {
-				http.NotFound(w, r)
-				return
-			}
-			next.ServeHTTP(w, r)
-		})
-	}
 }
 
 // isProjectDelete reports whether r deletes a project.

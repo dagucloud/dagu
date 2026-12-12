@@ -35,7 +35,7 @@ const (
 	libraryParam = "library"
 )
 
-// While projects are on, a request reaches the API of the project it names:
+// A request reaches the API of the project it names:
 //
 //	request ──▶ dispatch: names a project?
 //	              no  ──▶ default project's API; an operation that takes
@@ -73,12 +73,12 @@ func projectScopeFrom(ctx context.Context) (projectaccess.Access, bool) {
 	return access, ok
 }
 
-// WithProjectAPIs sets what serves the DAGs and runs of each project while
-// projects are on. projects holds the projects a request may name. lookup
-// returns the API of a registered project, the default one included, dags
-// returns its DAG store, and library returns the API of the library DAGs
-// that run in it. Each reports false while the project's stores are not
-// open, as while the project is being deleted.
+// WithProjectAPIs sets what serves the DAGs and runs of each project.
+// projects holds the projects a request may name. lookup returns the API of
+// a registered project, the default one included, dags returns its DAG
+// store, and library returns the API of the library DAGs that run in it.
+// Each reports false while the project's stores are not open, as while the
+// project is being deleted.
 func WithProjectAPIs(
 	projects project.Registry,
 	lookup func(project.Project) (*API, bool),
@@ -415,13 +415,13 @@ func (a *API) dagNotFoundInProject(ctx context.Context, name string, err error) 
 // a project's settings it needs did not open.
 var errProjectSettingsUnreadable = errors.New("the project's settings cannot be read")
 
-// checkProjects calls check with the API of each registered project while
-// projects are on, the default project's included, under strict reads. It
-// returns the first error that wraps inUse, naming its project. Any other
-// failure, as a record or a project's settings that cannot be read, fails
-// the check with 503 naming the project, since the check cannot tell that
-// the project does not use what it checks. A project being deleted counts,
-// since a refused delete keeps its settings.
+// checkProjects calls check with the API of each registered project, the
+// default project's included, under strict reads. It returns the first
+// error that wraps inUse, naming its project. Any other failure, as a
+// record or a project's settings that cannot be read, fails the check with
+// 503 naming the project, since the check cannot tell that the project does
+// not use what it checks. A project being deleted counts, since a refused
+// delete keeps its settings.
 func (a *API) checkProjects(ctx context.Context, inUse error, check func(context.Context, *API) error) error {
 	if a.projectRequests == nil || a.projectAPIs == nil {
 		return nil

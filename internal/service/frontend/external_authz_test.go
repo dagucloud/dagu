@@ -92,7 +92,7 @@ func TestServerExternalAuthzGatesSurfaces(t *testing.T) {
 	require.NoError(t, err)
 	cfg := externalAuthzServerConfig(keysFile, pdp.URL)
 	cfg.Server.SSE.HeartbeatInterval = 50 * time.Millisecond
-	srv, err := NewServer(ServerConfig{Context: ctx, Config: cfg}, WithListener(listener),
+	srv, err := NewServer(projectSetup(t, ctx, cfg, Stores{}), WithListener(listener),
 		WithLicenseManager(license.NewTestManager(license.FeatureSSO, license.FeatureRBAC)))
 	require.NoError(t, err)
 	serveDone := make(chan error, 1)
@@ -193,6 +193,6 @@ func TestServerExternalAuthzGatesSurfaces(t *testing.T) {
 
 func TestServerExternalAuthzFailsAtStart(t *testing.T) {
 	cfg := externalAuthzServerConfig(filepath.Join(t.TempDir(), "missing.pem"), "http://127.0.0.1:1")
-	_, err := NewServer(ServerConfig{Context: context.Background(), Config: cfg})
+	_, err := NewServer(projectSetup(t, context.Background(), cfg, Stores{}))
 	require.ErrorContains(t, err, "auth.external.token.public_keys_file")
 }

@@ -23,6 +23,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/persis"
 	filebackfill "github.com/dagucloud/dagu/v2/internal/persis/file/backfill"
+	"github.com/dagucloud/dagu/v2/internal/project"
 	"github.com/dagucloud/dagu/v2/internal/test"
 	"github.com/google/uuid"
 	"github.com/spf13/cobra"
@@ -671,8 +672,10 @@ func TestStatusJSON(t *testing.T) {
 	})
 
 	// Record an open backfill so we can verify text mode prints the backfill
-	// note while JSON mode omits it.
-	bfStore := filebackfill.New(filebackfill.Dir(th.Config.Paths.DataDir))
+	// note while JSON mode omits it. The DAG's backfills are its project's.
+	paths, err := th.Config.ProjectPaths(project.DefaultName)
+	require.NoError(t, err)
+	bfStore := filebackfill.New(filebackfill.Dir(paths.OtherStateDir))
 	require.NoError(t, bfStore.Create(th.Context, &backfill.Record{
 		ID:        "bf-status-json",
 		DAGName:   dag.Name,

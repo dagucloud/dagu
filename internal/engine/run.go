@@ -346,7 +346,6 @@ func (e *Engine) loadYAML(ctx context.Context, data []byte, opts RunOptions) (*i
 func (e *Engine) loadOptions(opts RunOptions) []spec.LoadOption {
 	loadOpts := []spec.LoadOption{
 		spec.WithBaseConfig(e.cfg.Paths.BaseConfig),
-		spec.WithWorkspaceBaseConfigDir(e.cfg.WorkspaceBaseConfigDir()),
 		spec.WithDAGsDir(e.cfg.Paths.DAGsDir),
 	}
 	if opts.Name != "" {
@@ -732,13 +731,11 @@ func (e *Engine) runtimeStores(ctx context.Context) RuntimeStores {
 		// record no event, as its runs record none.
 		stores.connectionChecker = rtagent.NewStoreConnectionChecker(stores.OpenConnectionStore, stores.ConnectionLocks, nil)
 	}
-	if e.cfg.ProjectsEnabled {
-		if stores.SecretStore != nil {
-			stores.secretResolver = secret.NewProjectReferenceResolver(stores.SecretStore)
-		}
-		if stores.ProfileStore != nil {
-			stores.profileResolver = profile.NewProjectResolver(stores.ProfileStore, stores.SecretStore)
-		}
+	if stores.SecretStore != nil {
+		stores.secretResolver = secret.NewProjectReferenceResolver(stores.SecretStore)
+	}
+	if stores.ProfileStore != nil {
+		stores.profileResolver = profile.NewProjectResolver(stores.ProfileStore, stores.SecretStore)
 	}
 	return stores
 }

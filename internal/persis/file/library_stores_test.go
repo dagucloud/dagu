@@ -25,19 +25,19 @@ import (
 )
 
 // libraryConfig is projectStoresConfig with a library holding etl.yaml.
-func libraryConfig(t *testing.T, projectsOn bool) (*config.Config, string) {
+func libraryConfig(t *testing.T) (*config.Config, string) {
 	t.Helper()
-	cfg := projectStoresConfig(t, projectsOn)
+	cfg := projectStoresConfig(t)
 	cfg.Paths.AltDAGsDir = filepath.Join(filepath.Dir(cfg.Paths.DAGsDir), "library")
 	return cfg, writeDAGFile(t, filepath.Join(cfg.Paths.AltDAGsDir, sampleDAG+".yaml"))
 }
 
-// With projects on, a project records the runs, queue items, and DAG state
-// of the library DAG etl in its library, so its own DAG etl reads none of
-// them. Each project's library is in its state directory.
+// A project records the runs, queue items, and DAG state of the library DAG
+// etl in its library, so its own DAG etl reads none of them. Each project's
+// library is in its state directory.
 func TestLibraryStoresKeepRunsApart(t *testing.T) {
 	ctx := context.Background()
-	cfg, libraryDAG := libraryConfig(t, true)
+	cfg, libraryDAG := libraryConfig(t)
 	server := persisfile.NewServerStores(cfg)
 
 	for _, name := range []string{project.DefaultName, "weather"} {
@@ -80,7 +80,7 @@ func TestLibraryStoresKeepRunsApart(t *testing.T) {
 // that path in .projects/<name>.library/.
 func TestLibraryStoresSetApart(t *testing.T) {
 	ctx := context.Background()
-	cfg, libraryDAG := libraryConfig(t, true)
+	cfg, libraryDAG := libraryConfig(t)
 	cfg.Paths.Explicit = config.ExplicitPaths{LogDir: true, DAGRunsDir: true}
 	stores := openProject(t, cfg, persisfile.NewServerStores(cfg), "weather")
 	library, err := stores.RunStores(ctx, libraryDAG)
@@ -96,7 +96,7 @@ func TestLibraryStoresSetApart(t *testing.T) {
 // state is the project's whichever DAG writes it.
 func TestLibraryStoresStateFor(t *testing.T) {
 	ctx := context.Background()
-	cfg, libraryDAG := libraryConfig(t, true)
+	cfg, libraryDAG := libraryConfig(t)
 	stores := openProject(t, cfg, persisfile.NewServerStores(cfg), "weather")
 	projectDAG := writeDAGFile(t, filepath.Join(stores.Paths.DAGsDir, sampleDAG+".yaml"))
 	library, err := stores.RunStores(ctx, libraryDAG)
@@ -137,29 +137,6 @@ func TestLibraryStoresStateFor(t *testing.T) {
 	}
 }
 
-// With projects off, a library DAG's run is the default project's, as on
-// v2, and nothing is written for a library.
-func TestLibraryStoresOff(t *testing.T) {
-	ctx := context.Background()
-	cfg, libraryDAG := libraryConfig(t, false)
-	stores, err := persisfile.NewProjectStores(ctx, cfg, persisfile.NewServerStores(cfg),
-		project.Project{Name: project.DefaultName}, persisfile.ProjectStoreOptions{})
-	require.NoError(t, err)
-	libraryRuns, libraryProcs := stores.LibraryRuns()
-	require.Nil(t, libraryRuns)
-	require.Nil(t, libraryProcs)
-
-	runs, err := stores.RunStores(ctx, libraryDAG)
-	require.NoError(t, err)
-	assert.Same(t, stores, runs)
-	state, err := stores.StateStoreFor(ctx, libraryDAG)
-	require.NoError(t, err)
-	assert.Equal(t, stores.StateStore, state)
-	writeRunState(t, runs, "v2")
-	assertRunState(t, readersOf(ctx, stores), "v2")
-	assert.NoDirExists(t, filepath.Join(cfg.Paths.DataDir, "projects"))
-}
-
 // writeRunState writes a run, a queue item, and a DAG state entry with
 // scope dag of the DAG etl, each carrying value.
 func writeRunState(t *testing.T, stores *persisfile.ProjectStores, value string) {
@@ -197,7 +174,7 @@ func assertRunState(t *testing.T, readers sampleReaders, value string) {
 // project's skills, as a library run in the project does.
 func TestLibraryDAGRepository(t *testing.T) {
 	ctx := context.Background()
-	cfg, _ := libraryConfig(t, true)
+	cfg, _ := libraryConfig(t)
 	stores := openProject(t, cfg, persisfile.NewServerStores(cfg), "weather")
 	writeDAGFile(t, filepath.Join(stores.Paths.DAGsDir, sampleDAG+".yaml"))
 	writeDAGFile(t, filepath.Join(stores.Paths.DAGsDir, "own.yaml"))
@@ -237,7 +214,7 @@ func TestLibraryDAGRepository(t *testing.T) {
 // listing reports that link instead.
 func TestLibraryDAGRepositorySymlinks(t *testing.T) {
 	ctx := context.Background()
-	cfg, _ := libraryConfig(t, true)
+	cfg, _ := libraryConfig(t)
 	cfg.DAGDiscovery.Symlinks = true
 	stores := openProject(t, cfg, persisfile.NewServerStores(cfg), "weather")
 	if err := os.Symlink(filepath.Join(cfg.Paths.AltDAGsDir, sampleDAG+".yaml"),
@@ -270,7 +247,7 @@ func TestLibraryDAGRepositorySymlinks(t *testing.T) {
 // library it is an ordinary folder.
 func TestA2AFolderSkippedOnlyInProjects(t *testing.T) {
 	ctx := context.Background()
-	cfg, _ := libraryConfig(t, true)
+	cfg, _ := libraryConfig(t)
 	cfg.DAGDiscovery.Recursive = true
 	stores := openProject(t, cfg, persisfile.NewServerStores(cfg), "weather")
 	writeDAGFile(t, filepath.Join(stores.Paths.DAGsDir, "a2a", "agent.yaml"))

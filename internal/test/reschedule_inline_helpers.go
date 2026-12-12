@@ -13,7 +13,6 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/persis/file"
 	"github.com/dagucloud/dagu/v2/internal/service/coordinator"
 	"github.com/dagucloud/dagu/v2/internal/service/scheduler"
 	"github.com/stretchr/testify/require"
@@ -105,9 +104,7 @@ func AssertInlineRescheduledRunParams(t *testing.T, server Server, dagName, dagR
 }
 
 func latestStoredAttemptStatus(server Server, dagName, dagRunID string) (*ir.DAGRunStatus, error) {
-	repository := file.NewDAGRunRepository(server.Config)
-
-	attempt, err := repository.FindAttempt(server.Context, ir.NewDAGRunRef(dagName, dagRunID))
+	attempt, err := server.DAGRunRepository.FindAttempt(server.Context, ir.NewDAGRunRef(dagName, dagRunID))
 	if err != nil {
 		return nil, err
 	}
@@ -118,12 +115,10 @@ func latestStoredAttemptStatus(server Server, dagName, dagRunID string) (*ir.DAG
 func WaitForAttemptSnapshot(t *testing.T, server Server, dagName, dagRunID string) dagrun.Attempt {
 	t.Helper()
 
-	repository := file.NewDAGRunRepository(server.Config)
-
 	var attempt dagrun.Attempt
 	require.Eventually(t, func() bool {
 		var err error
-		attempt, err = repository.FindAttempt(server.Context, ir.NewDAGRunRef(dagName, dagRunID))
+		attempt, err = server.DAGRunRepository.FindAttempt(server.Context, ir.NewDAGRunRef(dagName, dagRunID))
 		return err == nil
 	}, rescheduleEventuallyTimeout(10*time.Second), 50*time.Millisecond)
 

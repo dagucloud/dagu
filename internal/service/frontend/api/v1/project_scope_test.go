@@ -31,9 +31,9 @@ import (
 
 const projectTestDAG = "steps:\n  - id: hello\n    run: echo hello\n"
 
-// setupProjectDAGsServer starts a server with projects on and the projects
-// payments and infra. The default project has cleanup, payments has etl,
-// and infra has etl and report.
+// setupProjectDAGsServer starts a server with the projects payments and
+// infra. The default project has cleanup, payments has etl, and infra has
+// etl and report.
 func setupProjectDAGsServer(t *testing.T) (test.Server, string) {
 	t.Helper()
 	return setupProjectDAGsServerWith(t, func(*config.Config) {})
@@ -476,19 +476,6 @@ func TestProjectParam_RefusedWhereNotTaken(t *testing.T) {
 	resp = server.Client().Get("/api/v1/health?project=payments").Send(t)
 	require.Equal(t, http.StatusBadRequest, resp.Response.StatusCode())
 	assert.Contains(t, errorMessage(t, resp), "does not take the project parameter")
-}
-
-// While projects are off, project and library select nothing, as on v2.
-func TestProjectParam_IgnoredWhileProjectsOff(t *testing.T) {
-	t.Parallel()
-	server := setupBuiltinAuthServer(t, func(cfg *config.Config) {
-		require.NoError(t, os.MkdirAll(cfg.Paths.DAGsDir, 0o750))
-		require.NoError(t, os.WriteFile(filepath.Join(cfg.Paths.DAGsDir, "cleanup.yaml"), []byte(projectTestDAG), 0o600))
-	})
-	token := getAdminToken(t, server)
-
-	assert.ElementsMatch(t, []string{"cleanup"}, listedDAGNames(t, server, token, "/api/v1/dags?project=missing"))
-	assert.ElementsMatch(t, []string{"cleanup"}, listedDAGNames(t, server, token, "/api/v1/dags?library=maybe"))
 }
 
 // A project's service DAG list reads the project's own restart backoff.

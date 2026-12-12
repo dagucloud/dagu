@@ -49,8 +49,7 @@ type WebhookProject struct {
 }
 
 // WebhookProjects finds the projects other than the default one that webhook
-// requests reach while projects are on. Implementations are safe for
-// concurrent use.
+// requests reach. Implementations are safe for concurrent use.
 type WebhookProjects interface {
 	// Get returns the registered project called name, given in any case. It
 	// returns an error wrapping project.ErrNotFound when no such project is
@@ -73,15 +72,8 @@ func WithWebhookProjects(projects WebhookProjects) APIOption {
 }
 
 // TriggerProjectWebhook triggers a run of the named project's DAG via its
-// webhook. It is not found while projects are off.
+// webhook.
 func (a *API) TriggerProjectWebhook(ctx context.Context, request api.TriggerProjectWebhookRequestObject) (api.TriggerProjectWebhookResponseObject, error) {
-	if !a.config.ProjectsEnabled {
-		return nil, &Error{
-			HTTPStatus: http.StatusNotFound,
-			Code:       api.ErrorCodeNotFound,
-			Message:    "not found",
-		}
-	}
 	if err := a.requireWebhookTriggering(); err != nil {
 		return nil, err
 	}
@@ -142,7 +134,7 @@ func (a *API) namedWebhookProject(ctx context.Context, name string) (*WebhookPro
 // reaches: the one migration placed the DAG in while that DAG exists, and
 // otherwise the default project.
 func (a *API) legacyWebhookProject(ctx context.Context, dagName string) (*WebhookProject, error) {
-	if !a.config.ProjectsEnabled || a.webhookProjects == nil {
+	if a.webhookProjects == nil {
 		return a.defaultWebhookProject(), nil
 	}
 	target, err := a.webhookProjects.Migrated(ctx, dagName)
@@ -162,10 +154,10 @@ func (a *API) legacyWebhookProject(ctx context.Context, dagName string) (*Webhoo
 	return target, nil
 }
 
-// refuseLibraryDAG reports a library DAG as not found while projects are
-// on, since no webhook URL addresses a library DAG's runs in a project.
+// refuseLibraryDAG reports a library DAG as not found, since no webhook URL
+// addresses a library DAG's runs in a project.
 func (a *API) refuseLibraryDAG(ctx context.Context, dag *ir.DAG) error {
-	if !a.config.ProjectsEnabled || a.webhookProjects == nil {
+	if a.webhookProjects == nil {
 		return nil
 	}
 	library, err := a.webhookProjects.Library(ctx, dag.Location)

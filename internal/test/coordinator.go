@@ -111,11 +111,9 @@ func SetupCoordinator(t *testing.T, opts ...HelperOption) *Coordinator {
 	cfg.WorkerHeartbeatStore = helper.WorkerHeartbeatStore
 	cfg.DAGRunLeaseStore = helper.DAGRunLeaseStore
 	cfg.ActiveDistributedRunStore = helper.ActiveDistributedRunStore
-	if helper.Config.ProjectsEnabled {
-		// A coordinator with projects on serves every project, as the
-		// command's does; this one has no project other than the default.
-		cfg.Projects = defaultProjectOnly{}
-	}
+	// A coordinator serves every project, as the command's does; this one
+	// has no project other than the default.
+	cfg.Projects = defaultProjectOnly{}
 
 	coord := &Coordinator{
 		Helper:        helper,
@@ -285,9 +283,10 @@ func (c *Coordinator) Handler() *coordinator.Handler {
 	return c.handler
 }
 
-// LogDir returns the log directory path for verifying log persistence
+// LogDir returns the log directory path for verifying log persistence: the
+// default project's, where the coordinator writes the logs of its runs.
 func (c *Coordinator) LogDir() string {
-	return c.Config.Paths.LogDir
+	return c.ProjectPaths.LogDir
 }
 
 // WithCoordinatorConfig creates a coordinator configuration option

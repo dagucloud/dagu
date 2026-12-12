@@ -728,7 +728,8 @@ describe('sidebar menu', () => {
     });
   });
 
-  it('renders starred workflow views for the current scope in the sidebar', () => {
+  // A view saved with a v2 workspace scope stays listed with projects.
+  it('renders starred workflow views of every scope in the sidebar', () => {
     useViewsMock.mockImplementation((type?: ViewSpecType) => ({
       views:
         type === ViewSpecType.workflow
@@ -764,8 +765,8 @@ describe('sidebar menu', () => {
     expect(workflowsLink).not.toHaveAttribute('aria-current');
     expect(workflowsLink.querySelector('svg')).toHaveClass('lucide-network');
     expect(
-      screen.queryByRole('link', { name: 'Default workspace workflows' })
-    ).not.toBeInTheDocument();
+      screen.getByRole('link', { name: 'Default workspace workflows' })
+    ).toHaveAttribute('href', '/dags?view=other-scope');
   });
 
   it('renders starred run views for the current scope in the sidebar', () => {

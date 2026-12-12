@@ -288,17 +288,16 @@ func TestQueuesListAtMostTheLimit(t *testing.T) {
 	assert.Equal(t, "q000", read.queues[0].Name, "the longest wait first")
 }
 
-// listedProjects lists projects, as while projects are on.
+// listedProjects lists projects as a reporter reads them.
 func listedProjects(projects ...Project) func() ([]Project, bool) {
 	return func() ([]Project, bool) { return projects, true }
 }
 
-// While projects are on, a queue config.yaml defines is listed once with
-// what waits and runs in it in every project, and each project's own queues
-// carry the project. Runs count once per project; the default project's
-// leases and queued runs carry no project ID, and a lease of a project not
-// listed counts in no project's own queue. A shared queue's next run is read
-// in its project.
+// A queue config.yaml defines is listed once with what waits and runs in it
+// in every project, and each project's own queues carry the project. Runs
+// count once per project; the default project's leases and queued runs
+// carry no project ID, and a lease of a project not listed counts in no
+// project's own queue. A shared queue's next run is read in its project.
 func TestQueuesAcrossProjects(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -369,8 +368,8 @@ func TestQueuesAcrossProjects(t *testing.T) {
 	assert.Equal(t, []string{"s1"}, salesRuns.openedRuns())
 }
 
-// While projects are on, the limit applies to every project's queues in
-// one order, and the total counts them all.
+// The limit applies to every project's queues in one order, and the total
+// counts them all.
 func TestQueuesListAtMostTheLimitAcrossProjects(t *testing.T) {
 	t.Parallel()
 	own := []*store.QueueStore{newTestQueueStore(t), newTestQueueStore(t)}

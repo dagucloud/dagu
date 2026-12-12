@@ -498,8 +498,8 @@ func wikiPageChangeOutput(input changeInput) map[string]any {
 	return output
 }
 
-// parseChangeToolInput parses the change tool's arguments. While projects
-// are on, it takes project, and Wiki changes take no workspace.
+// parseChangeToolInput parses the change tool's arguments. With projects,
+// it takes project, and Wiki changes take no workspace.
 func parseChangeToolInput(raw json.RawMessage, projects bool) (changeInput, *changeToolError) {
 	if len(raw) == 0 {
 		raw = json.RawMessage(`{}`)
@@ -777,7 +777,7 @@ func isWikiChangeType(changeType string) bool {
 }
 
 // wikiChangeRequired returns the required fields of a Wiki change: fields,
-// and workspace while projects are off.
+// and workspace without projects.
 func wikiChangeRequired(projects bool, fields ...string) []string {
 	if projects {
 		return fields

@@ -45,7 +45,7 @@ type openedProjectStores struct {
 }
 
 // coordinatorProjectSource returns the coordinator's source of the stores
-// that cache holds, or nil while projects are off and there is no cache.
+// that cache holds, or nil on a nil cache.
 func coordinatorProjectSource(cfg *config.Config, cache *file.ProjectStoreCache) coordinator.ProjectSource {
 	if cache == nil {
 		return nil

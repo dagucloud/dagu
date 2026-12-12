@@ -119,7 +119,7 @@ func (w *webhookProjects) target(ctx context.Context, p project.Project) (*apiv1
 	if err != nil {
 		return nil, fmt.Errorf("open the DAG settings of project %s: %w", p.Name, err)
 	}
-	baseConfig, _ := stores.BaseConfig()
+	baseConfig := stores.BaseConfig()
 	target := &apiv1.WebhookProject{
 		Name:             p.Name,
 		Webhooks:         webhooks,

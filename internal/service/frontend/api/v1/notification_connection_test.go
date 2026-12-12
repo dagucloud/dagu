@@ -56,17 +56,17 @@ func TestNotificationConnectionClientCredentials(t *testing.T) {
 	assert.Equal(t, apigen.ConnectionStatusConnected, fetched.Status)
 }
 
-// The notification connection belongs to no workspace. Whoever may change
-// the notification settings creates, reads, and removes it, on an oauth2
-// app only, and only they see it in the attention count, which leaves it
-// out of the workspace counts.
+// The notification connection belongs to no workspace. Only an admin, who
+// changes the notification settings, creates, reads, and removes it, on an
+// oauth2 app only, and only admins see it in the attention count, which
+// leaves it out of the workspace counts.
 func TestNotificationConnection(t *testing.T) {
 	t.Parallel()
 	f := newConnectionsFixture(t, apiv1.WithNotificationService(notificationservice.New(nil, nil)))
+	admin := f.admin()
 	developer := asConnectionUser(auth.RoleDeveloper, auth.AllWorkspaceAccess())
-	viewer := asConnectionUser(auth.RoleViewer, auth.AllWorkspaceAccess())
 	oauth2App := f.createOAuth2App(t, endpoints("https://auth.example.com"), testClientSecret)
-	googleApp := f.createApp(t, f.admin())
+	googleApp := f.createApp(t, admin)
 
 	create := func(ctx context.Context, app string) (apigen.Connection, error) {
 		resp, err := f.api.CreateNotificationConnection(ctx, apigen.CreateNotificationConnectionRequestObject{
@@ -90,28 +90,28 @@ func TestNotificationConnection(t *testing.T) {
 		return apigen.ConnectionAttention(resp.(apigen.GetConnectionAttention200JSONResponse))
 	}
 
-	_, err := create(viewer, oauth2App.Id)
+	_, err := create(developer, oauth2App.Id)
 	requireStatus(t, http.StatusForbidden, err)
-	_, err = create(developer, googleApp.Id)
+	_, err = create(admin, googleApp.Id)
 	requireStatus(t, http.StatusBadRequest, err)
 	// The contract leaves device_code out, also without request validation.
-	deviceCode, err := f.api.CreateNotificationConnection(developer, apigen.CreateNotificationConnectionRequestObject{
+	deviceCode, err := f.api.CreateNotificationConnection(admin, apigen.CreateNotificationConnectionRequestObject{
 		Body: &apigen.CreateNotificationConnectionRequest{
 			App: oauth2App.Id, Grant: new(apigen.CreateNotificationConnectionRequestGrant("device_code")),
 			Scopes: []string{"mail"}, BoundHosts: []string{"smtp.example.com"},
 		},
 	})
 	requireStatus(t, http.StatusBadRequest, expectResponse[apigen.CreateNotificationConnection201JSONResponse](deviceCode, err))
-	created, err := create(developer, oauth2App.Id)
+	created, err := create(admin, oauth2App.Id)
 	require.NoError(t, err)
 	assert.Equal(t, connection.NotificationName, created.Name)
 	assert.Empty(t, created.Workspace)
 	assert.Equal(t, apigen.ConnectionStatusPending, created.Status)
-	_, err = create(developer, oauth2App.Id)
+	_, err = create(admin, oauth2App.Id)
 	requireStatus(t, http.StatusConflict, err)
-	_, err = get(viewer)
+	_, err = get(developer)
 	requireStatus(t, http.StatusForbidden, err)
-	read, err := get(developer)
+	read, err := get(admin)
 	require.NoError(t, err)
 	assert.Equal(t, []string{"smtp.example.com"}, read.BoundHosts)
 
@@ -123,14 +123,14 @@ func TestNotificationConnection(t *testing.T) {
 	})
 	require.NoError(t, err)
 	f.api.ConnectionsChanged()
-	found := attention(developer)
+	found := attention(admin)
 	assert.Equal(t, new(apigen.ConnectionAttentionNotificationConnectionNeedsReconnect), found.NotificationConnection)
 	assert.Zero(t, found.NeedsReconnect)
-	assert.Nil(t, attention(viewer).NotificationConnection)
+	assert.Nil(t, attention(developer).NotificationConnection)
 
-	resp, err := f.api.DeleteNotificationConnection(developer, apigen.DeleteNotificationConnectionRequestObject{})
+	resp, err := f.api.DeleteNotificationConnection(admin, apigen.DeleteNotificationConnectionRequestObject{})
 	require.NoError(t, expectResponse[apigen.DeleteNotificationConnection204Response](resp, err))
-	_, err = get(developer)
+	_, err = get(admin)
 	requireStatus(t, http.StatusNotFound, err)
 }
 

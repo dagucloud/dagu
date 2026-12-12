@@ -418,7 +418,7 @@ func TestCleanupCommandRepository(t *testing.T) {
 		require.NoError(t, recentAttempt.Close(th.Context))
 
 		// Manually set old file modification time
-		setOldModTime(t, th.Config.Paths.DAGRunsDir, dagName, "", oldTime)
+		setOldModTime(t, th.ProjectPaths.DAGRunsDir, dagName, "", oldTime)
 
 		// Verify both runs exist
 		statuses, err := th.DAGRunRepository.RecentStatuses(th.Context, dagName, 10)

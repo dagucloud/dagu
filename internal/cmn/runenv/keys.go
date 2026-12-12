@@ -92,8 +92,7 @@ const (
 	EnvKeyParallelItem = "DAGU_PARALLEL_ITEM"
 
 	// EnvKeyProject names the project a dagu command addresses when it has
-	// no --project flag. Dagu sets it for each step of a run on the server
-	// while projects are on.
+	// no --project flag. Dagu sets it for each step of a run on the server.
 	EnvKeyProject = "DAGU_PROJECT"
 )
 

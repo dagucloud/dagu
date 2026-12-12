@@ -137,15 +137,12 @@ func newConnectionCLI(ctx *Context) (*connectionCLI, error) {
 		c.client, c.remoteContext = ctx.Remote, ctx.ContextName
 		return c, nil
 	}
-	// While projects are on, a project owns connections, and a command acts
-	// in the project that --project, $DAGU_PROJECT, or the current
-	// directory addresses.
-	if ctx.Config.ProjectsEnabled {
-		if c.owner.workspace != "" {
-			return nil, errConnectionWorkspaceInProjects
-		}
-		c.owner.project = ctx.project.Name
+	// A project owns connections, and a command acts in the project that
+	// --project, $DAGU_PROJECT, or the current directory addresses.
+	if c.owner.workspace != "" {
+		return nil, errConnectionWorkspaceInProjects
 	}
+	c.owner.project = ctx.project.Name
 	client, base, err := localServerClient(ctx, ctx.Config)
 	if err != nil {
 		return nil, err

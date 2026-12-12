@@ -559,7 +559,6 @@ func (a *API) specValueReferenceNotices(ctx context.Context, name, source string
 		spec.WithName(name),
 		spec.WithAllowBuildErrors(),
 		spec.WithoutEval(),
-		spec.WithWorkspaceBaseConfigDir(a.config.WorkspaceBaseConfigDir()),
 	}
 	opts = append(opts, a.dagsDirLoadOptions()...)
 	if a.config.Paths.BaseConfig != "" {

@@ -691,9 +691,8 @@ func TestLocalServerClientEveryAddress(t *testing.T) {
 	}
 }
 
-// While projects are on, a command in the local context acts on the
-// connections of the project it addresses, names that project, and
-// refuses --workspace.
+// A command in the local context acts on the connections of the project
+// it addresses, names that project, and refuses --workspace.
 func TestConnectionCLIInProject(t *testing.T) {
 	t.Parallel()
 	conn := testModelConnection()
@@ -704,7 +703,7 @@ func TestConnectionCLIInProject(t *testing.T) {
 	})
 	served, err := url.Parse(client.baseURL)
 	require.NoError(t, err)
-	cfg := &config.Config{ProjectsEnabled: true}
+	cfg := &config.Config{}
 	cfg.Server.Host = served.Hostname()
 	cfg.Server.Port, err = strconv.Atoi(served.Port())
 	require.NoError(t, err)

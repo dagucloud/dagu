@@ -1,5 +1,4 @@
 working_dir: .
-labels: [workspace=ops]
 env:
   - LLM_BASE_URL: ${LLM_BASE_URL}
 llm:

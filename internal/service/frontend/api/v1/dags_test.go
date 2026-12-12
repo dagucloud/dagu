@@ -1532,57 +1532,6 @@ steps:
 	}, dagRunEventuallyTimeout(5*time.Second), 50*time.Millisecond)
 }
 
-func TestExternalDAGFileSymlinkAPI(t *testing.T) {
-	t.Parallel()
-	server := test.SetupServer(t, test.WithConfigMutator(func(cfg *config.Config) {
-		cfg.DAGDiscovery.Symlinks = true
-	}))
-
-	targetDir := t.TempDir()
-	targetPath := filepath.Join(targetDir, "resolved-target-name-that-is-not-the-entry.yaml")
-	dagSpec := fmt.Sprintf(`
-steps:
-  - %s
-`, test.ShellQuote("exit 0"))
-	require.NoError(t, os.WriteFile(targetPath, []byte(dagSpec), 0600))
-	if err := os.Symlink(targetPath, filepath.Join(server.Config.Paths.DAGsDir, "external-link.yaml")); err != nil {
-		t.Skipf("symlink creation is unavailable: %v", err)
-	}
-
-	resp := server.Client().Get("/api/v1/dags?name=external-link").
-		ExpectStatus(http.StatusOK).Send(t)
-	var listBody api.ListDAGs200JSONResponse
-	resp.Unmarshal(t, &listBody)
-	require.Len(t, listBody.Dags, 1)
-	assert.Equal(t, "external-link", listBody.Dags[0].Dag.Name)
-
-	resp = server.Client().Get("/api/v1/dags/external-link").
-		ExpectStatus(http.StatusOK).Send(t)
-	var details api.GetDAGDetails200JSONResponse
-	resp.Unmarshal(t, &details)
-	require.NotNil(t, details.Dag)
-	assert.Equal(t, "external-link", details.Dag.Name)
-
-	resp = server.Client().Post(
-		"/api/v1/dags/external-link/enqueue",
-		api.EnqueueDAGDAGRunJSONRequestBody{},
-	).ExpectStatus(http.StatusOK).Send(t)
-	var enqueueBody api.EnqueueDAGDAGRun200JSONResponse
-	resp.Unmarshal(t, &enqueueBody)
-	require.NotEmpty(t, enqueueBody.DagRunId)
-
-	resp = server.Client().Put("/api/v1/dags/external-link/spec", api.UpdateDAGSpecJSONRequestBody{
-		Spec: dagSpec,
-	}).ExpectStatus(http.StatusForbidden).Send(t)
-	var errorBody api.Error
-	resp.Unmarshal(t, &errorBody)
-	assert.Equal(t, api.ErrorCodeForbidden, errorBody.Code)
-	assert.Contains(t, errorBody.Message, "external file symlink")
-
-	server.Client().Delete("/api/v1/dags/external-link").
-		ExpectStatus(http.StatusForbidden).Send(t)
-}
-
 type stubSchedulerStateStore struct {
 	state *schedulerstate.State
 }
@@ -2336,43 +2285,6 @@ func TestUpdateDAGSuspensionState_RecordsPeriodBeforeResume(t *testing.T) {
 	require.Len(t, ended, 1, "the retry records no second period")
 	assert.True(t, since.Equal(ended[0].From), "from %s", ended[0].From)
 	assert.False(t, ended[0].To.Before(retried), "the period ends at %s, before the retry", ended[0].To)
-}
-
-func TestLegacySuspensionViaAPI(t *testing.T) {
-	t.Parallel()
-	helper := test.Setup(t, test.WithStatusPersistence())
-	dag := helper.DAG(t, "name: legacy-suspended\nsteps: []\n")
-	legacy := helper.Config.Paths.SuspendFlagsDirLegacy
-	require.NoError(t, os.MkdirAll(legacy, 0o750))
-	flag := filepath.Join(legacy, dag.FileName()+".suspend")
-	require.NoError(t, os.WriteFile(flag, nil, 0o600))
-	apiImpl := localapi.New(
-		helper.DAGRepository, helper.DAGRunRepository, helper.QueueStore,
-		helper.ProcRepository, helper.DAGRunMgr, helper.Config,
-		nil, helper.ServiceRegistry, nil, nil,
-	)
-	ctx := context.Background()
-	for _, suspended := range []bool{true, false} {
-		if !suspended {
-			resp, err := apiImpl.UpdateDAGSuspensionState(ctx, api.UpdateDAGSuspensionStateRequestObject{
-				FileName: dag.FileName(),
-				Body:     &api.UpdateDAGSuspensionStateJSONRequestBody{Suspend: false},
-			})
-			require.NoError(t, err)
-			require.IsType(t, api.UpdateDAGSuspensionState200Response{}, resp)
-		}
-		resp, err := apiImpl.ListDAGs(ctx, api.ListDAGsRequestObject{})
-		require.NoError(t, err)
-		list, ok := resp.(*api.ListDAGs200JSONResponse)
-		require.True(t, ok)
-		require.Len(t, list.Dags, 1)
-		assert.Equal(t, suspended, list.Dags[0].Suspended)
-	}
-	require.NoFileExists(t, flag)
-	require.NoError(t, helper.DAGRepository.MigrateSuspensionState(ctx))
-	suspended, err := helper.DAGRepository.IsSuspended(ctx, dag.FileName())
-	require.NoError(t, err)
-	assert.False(t, suspended)
 }
 
 func TestGetDAGDetails_EditorHintsIncludeInheritedLegacyDefinitions(t *testing.T) {

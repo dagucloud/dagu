@@ -165,9 +165,9 @@ func TestAPIGetWorkers_ReturnsWorkerVersion(t *testing.T) {
 	require.Equal(t, openapiv1.WorkerVersionDriftUnknown, okResp.Workers[1].VersionDrift)
 }
 
-// While projects are on, each running task names the project of its run, so
-// the page opens the run there, and the tasks of the projects the caller
-// cannot see are left out.
+// Each running task names the project of its run, so the page opens the
+// run there, and the tasks of the projects the caller cannot see are left
+// out.
 func TestAPIGetWorkers_NamesTaskProjects(t *testing.T) {
 	t.Parallel()
 

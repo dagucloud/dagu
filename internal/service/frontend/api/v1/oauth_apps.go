@@ -233,7 +233,7 @@ func (a *API) requireAppUnused(ctx context.Context, app *connection.App, action 
 
 // requireOAuthAppRead allows those who may change the notification
 // settings, developer or above, and those who manage connections in some
-// workspace, or, while projects are on, in some project.
+// project.
 func (a *API) requireOAuthAppRead(ctx context.Context) error {
 	if a.connectionStore == nil || a.connectEngine == nil {
 		return errConnectionsUnavailable
@@ -242,15 +242,7 @@ func (a *API) requireOAuthAppRead(ctx context.Context) error {
 		return err
 	}
 	user, _ := auth.UserFromContext(ctx)
-	if a.config != nil && a.config.ProjectsEnabled {
-		for _, grant := range user.ProjectGrants {
-			if grant.Role.CanManageAudit() {
-				return nil
-			}
-		}
-		return errInsufficientPermissions
-	}
-	for _, grant := range auth.NormalizeWorkspaceAccess(user.WorkspaceAccess).Grants {
+	for _, grant := range user.ProjectGrants {
 		if grant.Role.CanManageAudit() {
 			return nil
 		}

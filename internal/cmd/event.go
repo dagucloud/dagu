@@ -44,13 +44,13 @@ func newRunEventServices(ctx context.Context, cfg *config.Config, dir, defaultDi
 }
 
 // connectionEventsOf returns the service that receives the status changes
-// of the connections that owner holds. While projects are on, those of a
-// project other than the default one go to that project's store, where
-// its notification monitor sends them through its routes. The rest, and
-// the changes of apps and of the notification connection, are server-wide.
+// of the connections that owner holds. Those of a project other than the
+// default one go to that project's store, where its notification monitor
+// sends them through its routes. The rest, and the changes of apps and of
+// the notification connection, are server-wide.
 func (c *Context) connectionEventsOf(owner string) *eventstore.Service {
 	switch {
-	case !c.Config.ProjectsEnabled || owner == "" || strings.EqualFold(owner, project.DefaultName):
+	case owner == "" || strings.EqualFold(owner, project.DefaultName):
 		return c.connectionEvents
 	case owner == c.project.Name:
 		return c.event

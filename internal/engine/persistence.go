@@ -65,8 +65,8 @@ type RuntimeStores struct {
 	// OpenConnectionStore opens, or is nil without it. It refuses every
 	// connection while connections are off.
 	connectionChecker rtagent.ConnectionChecker
-	// secretResolver and profileResolver resolve in the project alone while
-	// projects are on, and are nil while they are off.
+	// secretResolver and profileResolver resolve in the engine's settings
+	// alone, whatever workspace a DAG's label names, as in a project.
 	secretResolver  providers.ReferenceResolver
 	profileResolver profile.RuntimeResolver
 }

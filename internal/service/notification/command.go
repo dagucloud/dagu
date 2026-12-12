@@ -58,9 +58,8 @@ var commandEnvFields = []commandEnvField{
 	{"SUCCEEDED_STEPS", "run.succeeded_steps"},
 }
 
-// projectCommandEnvFields name a run's project. A run has one only while
-// projects are on; otherwise the variables stay as the server's
-// environment has them.
+// projectCommandEnvFields name a run's project. A run without one leaves
+// the variables as the server's environment has them.
 var projectCommandEnvFields = []commandEnvField{
 	{"PROJECT_NAME", "project.name"},
 	{"PROJECT_DISPLAY_NAME", "project.displayName"},

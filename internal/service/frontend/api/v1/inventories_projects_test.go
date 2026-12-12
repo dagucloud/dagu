@@ -26,9 +26,9 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/test"
 )
 
-// setupProjectNodesServer starts a server with projects on, audit on, and
-// the project weather. Both projects have a node web01 on the returned SSH
-// server, and the default project also has default-only.
+// setupProjectNodesServer starts a server with audit on and the project
+// weather. Both projects have a node web01 on the returned SSH server, and
+// the default project also has default-only.
 func setupProjectNodesServer(t *testing.T) (test.Server, string, *harness.SSHServer) {
 	t.Helper()
 	server := setupProjectsAuthServerWith(t, func(cfg *config.Config) {

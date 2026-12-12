@@ -58,7 +58,7 @@ type scope struct {
 	workspaceBaseConfigDir string
 	slotSeed               string
 	// displayName reads the project's display name as the registry holds
-	// it now, or is nil while projects are off.
+	// it now, or is nil.
 	displayName func() string
 }
 
@@ -66,28 +66,25 @@ type scope struct {
 func configScope(cfg *config.Config) scope {
 	logDir, artifactDir := runDirs(cfg)
 	return scope{
-		dagsDir:                cfg.Paths.DAGsDir,
-		logDir:                 logDir,
-		artifactDir:            artifactDir,
-		baseConfig:             cfg.Paths.BaseConfig,
-		workspaceBaseConfigDir: cfg.WorkspaceBaseConfigDir(),
-		slotSeed:               cfg.Paths.DataDir,
+		dagsDir:     cfg.Paths.DAGsDir,
+		logDir:      logDir,
+		artifactDir: artifactDir,
+		baseConfig:  cfg.Paths.BaseConfig,
+		slotSeed:    cfg.Paths.DataDir,
 	}
 }
 
 // projectScope is the scope of project p, whose stores are given.
 func projectScope(p project.Project, stores *persisfile.ProjectStores) scope {
-	baseConfig, workspaceDir := stores.BaseConfig()
 	return scope{
-		project:                p.Name,
-		projectID:              p.ID,
-		dagsDir:                stores.Paths.DAGsDir,
-		logDir:                 stores.Paths.LogDir,
-		artifactDir:            stores.Paths.ArtifactDir,
-		baseConfig:             baseConfig,
-		baseConfigFallback:     stores.BaseConfigFallback(),
-		workspaceBaseConfigDir: workspaceDir,
-		slotSeed:               p.SlotSeed,
+		project:            p.Name,
+		projectID:          p.ID,
+		dagsDir:            stores.Paths.DAGsDir,
+		logDir:             stores.Paths.LogDir,
+		artifactDir:        stores.Paths.ArtifactDir,
+		baseConfig:         stores.BaseConfig(),
+		baseConfigFallback: stores.BaseConfigFallback(),
+		slotSeed:           p.SlotSeed,
 	}
 }
 

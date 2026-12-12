@@ -59,8 +59,8 @@ This process runs continuously in the foreground until terminated.
 var schedulerFlags = []commandLineFlag{dagsFlag, projectsDirFlag}
 
 // newScheduler builds the scheduler of every project: the default one from
-// the command's stores and deps, and, while projects are on, each other
-// project that projects holds from its own stores.
+// the command's stores and deps, and each other project that projects
+// holds from its own stores.
 func newScheduler(ctx *Context, deps scheduler.Dependencies, projects *persisfile.ProjectStoreCache) (*scheduler.Scheduler, error) {
 	if deps.DAGSettingsStore == nil {
 		return nil, errors.New("DAG settings store is not configured")
@@ -78,16 +78,16 @@ func newScheduler(ctx *Context, deps scheduler.Dependencies, projects *persisfil
 		ctx.Config,
 		runtime.WithLatestStatusAllHistory(),
 	)
-	// While projects are on, the entry readers of every project share one
-	// file watcher, so the number of projects does not count against the
-	// host's limit on inotify instances.
+	// The entry readers of every project share one file watcher, so the
+	// number of projects does not count against the host's limit on
+	// inotify instances.
 	var watchers *filenotify.Shared
 	if projects != nil {
 		watchers = filenotify.NewShared(newFileWatcher)
 	}
 	if deps.EntryReader == nil {
 		deps.EntryReader = newEntryReader(ctx, ctx.Config.Paths.DAGsDir, ctx.Persistence.DAGRepository,
-			ctx.Config.Paths.BaseConfig, ctx.Config.WorkspaceBaseConfigDir(),
+			ctx.Config.Paths.BaseConfig, "",
 			ctx.settings.DAGChangeMarkerPath(), watchers)
 	}
 	deps.DAGRepository = ctx.Persistence.DAGRepository
@@ -146,7 +146,7 @@ func unitDependencies(ctx *Context, p project.Project, stores *persisfile.Projec
 	if err != nil {
 		return scheduler.Dependencies{}, err
 	}
-	baseConfig, workspaceDir := stores.BaseConfig()
+	baseConfig := stores.BaseConfig()
 	server := ctx.serverStores
 	readerOpts := []filedag.EntryReaderOption{filedag.CheckBaseConfigFallback(stores.BaseConfigFallback()...)}
 	// Only migration records files that run in place.
@@ -154,7 +154,7 @@ func unitDependencies(ctx *Context, p project.Project, stores *persisfile.Projec
 		readerOpts = append(readerOpts, filedag.IncludeFilesInPlace())
 	}
 	deps.EntryReader = newEntryReader(ctx, stores.Paths.DAGsDir, stores.DAGRepository,
-		baseConfig, workspaceDir, stores.DAGChangeMarkerPath(), watchers, readerOpts...)
+		baseConfig, "", stores.DAGChangeMarkerPath(), watchers, readerOpts...)
 	managerOpts, err := projectManagerOptions(ctx.Config, p)
 	if err != nil {
 		return scheduler.Dependencies{}, err

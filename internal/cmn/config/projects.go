@@ -10,13 +10,9 @@ import (
 	"strings"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
-	"github.com/dagucloud/dagu/v2/internal/workspace"
 )
 
-// projectsSwitchKey is the undocumented key that turns projects on.
-const projectsSwitchKey = "experimental_projects"
-
-// Project layout with projects on:
+// Project layout:
 //
 //	<projects_dir>/<name>/          DAG directory (paths.dags_dir for default)
 //	  base.yaml                     base config (paths.base_config for default)
@@ -80,47 +76,21 @@ type ProjectPaths struct {
 	ProcDir         string
 	SuspendFlagsDir string
 	// LegacySuspendFlagsDir is where an older version kept suspend flags.
-	// It is empty while projects are on.
+	// Only the v2 directories that migration reads set it.
 	LegacySuspendFlagsDir string
 	ViewsDir              string
 	// WebhooksDir holds the project's DAG webhooks.
 	WebhooksDir string
 	// RecordDirs lists the state directories that record the project's ID
 	// and name: StateDir, then each directory above that a set path places
-	// outside it. It is empty while projects are off.
+	// outside it.
 	RecordDirs []string
 }
 
 // ProjectPaths returns the directories of the project called name, spelled
-// as the registry stores it. While projects are off, only the default
-// project exists; its directories are the ones v2 uses, and its state
-// directory is paths.data_dir.
+// as the registry stores it.
 func (c *Config) ProjectPaths(name string) (ProjectPaths, error) {
 	isDefault := strings.EqualFold(name, defaultProjectName)
-	if !c.ProjectsEnabled {
-		if !isDefault {
-			return ProjectPaths{}, fmt.Errorf("project %q: projects are off", name)
-		}
-		return ProjectPaths{
-			DAGsDir:               c.Paths.DAGsDir,
-			StateDir:              c.Paths.DataDir,
-			LogDir:                c.Paths.LogDir,
-			ArtifactDir:           c.Paths.ArtifactDir,
-			DAGRunsDir:            c.Paths.DAGRunsDir,
-			DAGRunWorkDir:         c.Paths.DAGRunWorkDir,
-			EventStoreDir:         c.Paths.EventStoreDir,
-			SettingsDir:           c.Paths.DataDir,
-			OtherStateDir:         c.Paths.DataDir,
-			DAGStateDir:           c.Paths.DAGStateDir,
-			QueueDir:              c.Paths.QueueDir,
-			ProcDir:               c.Paths.ProcDir,
-			SuspendFlagsDir:       c.Paths.SuspendFlagsDir,
-			LegacySuspendFlagsDir: c.Paths.SuspendFlagsDirLegacy,
-			ViewsDir:              c.Paths.ViewsDir,
-			WebhooksDir:           c.Paths.WebhooksDir,
-		}, nil
-	}
-
 	name, err := projectDirName(name)
 	if err != nil {
 		return ProjectPaths{}, err
@@ -150,12 +120,8 @@ func (c *Config) ProjectPaths(name string) (ProjectPaths, error) {
 // the runs, logs, artifacts, queues, and DAG state of the library DAGs it
 // runs: library/ in its state directory, and .projects/<name>.library/ under
 // each path set apart. DAGsDir, SettingsDir, WebhooksDir, and EventStoreDir
-// are the project's, and RecordDirs is empty. It fails while projects are
-// off.
+// are the project's, and RecordDirs is empty.
 func (c *Config) LibraryPaths(name string) (ProjectPaths, error) {
-	if !c.ProjectsEnabled {
-		return ProjectPaths{}, fmt.Errorf("project %q: projects are off", name)
-	}
 	project, err := c.ProjectPaths(name)
 	if err != nil {
 		return ProjectPaths{}, err
@@ -261,32 +227,16 @@ func (c *Config) ProjectBaseConfig(name string) (string, error) {
 	return filepath.Join(paths.DAGsDir, projectBaseConfigFileName), nil
 }
 
-// WorkspaceBaseConfigDir returns the directory of the workspace base
-// configs that a DAG's workspace label layers over its base config. It is
-// empty while projects are on: a label then adds no layer.
-func (c *Config) WorkspaceBaseConfigDir() string {
-	if c.ProjectsEnabled {
-		return ""
-	}
-	return workspace.BaseConfigDir(c.Paths.DAGsDir)
-}
-
 // DiscoverySkipRoots returns the directories that DAG discovery skips when it
-// finds them below the directory it scans: paths.a2a_dir, which holds
-// publishing files rather than DAGs, and, while projects are on,
-// paths.dags_dir, paths.projects_dir, and paths.alt_dags_dir, so each DAG file
-// belongs to one project or to the library.
+// finds them below the directory it scans: paths.dags_dir, paths.projects_dir,
+// and paths.alt_dags_dir, so each DAG file belongs to one project or to the
+// library, and paths.a2a_dir, which holds publishing files rather than DAGs.
 func (c *Config) DiscoverySkipRoots() []string {
 	var roots []string
-	if c.ProjectsEnabled {
-		for _, dir := range []string{c.Paths.DAGsDir, c.Paths.ProjectsDir, c.Paths.AltDAGsDir} {
-			if dir != "" {
-				roots = append(roots, dir)
-			}
+	for _, dir := range []string{c.Paths.DAGsDir, c.Paths.ProjectsDir, c.Paths.AltDAGsDir, c.Paths.A2ADir} {
+		if dir != "" {
+			roots = append(roots, dir)
 		}
-	}
-	if c.Paths.A2ADir != "" {
-		roots = append(roots, c.Paths.A2ADir)
 	}
 	return roots
 }
@@ -303,12 +253,8 @@ func (c *Config) DiscoverySkipRootsFor(dagsDir string) []string {
 }
 
 // ProjectWarnings returns the warnings that a process serving projects logs
-// at startup. It is empty while projects are off.
+// at startup.
 func (c *Config) ProjectWarnings() []string {
-	if !c.ProjectsEnabled {
-		return nil
-	}
-
 	var warnings []string
 	if c.Paths.ProjectsDir != "" && c.Paths.DAGsDir != "" {
 		same, err := fileutil.SameFileSystem(c.Paths.ProjectsDir, c.Paths.DAGsDir)

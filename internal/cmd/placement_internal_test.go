@@ -102,7 +102,6 @@ func TestPlaceRunOtherProject(t *testing.T) {
 	t.Parallel()
 
 	ctx := placementContext(t, true, config.ExecutionModeLocal, false)
-	ctx.Config.ProjectsEnabled = true
 	ctx.project = project.Project{Name: "weather"}
 
 	placement, err := placeRun(ctx, &ir.DAG{WorkerSelector: map[string]string{"gpu": "true"}}, nil, "")

@@ -38,7 +38,7 @@ func TestPruneArtifactsCommand(t *testing.T) {
 		t.Parallel()
 
 		th := test.SetupCommand(t)
-		dir := pruneArtifactRunDir(t, th.Config.Paths.ArtifactDir, "gone-dag", "gone-run")
+		dir := pruneArtifactRunDir(t, th.ProjectPaths.ArtifactDir, "gone-dag", "gone-run")
 
 		th.RunCommand(t, cmd.PruneArtifacts(), test.CmdTest{
 			Args: []string{"prune-artifacts", "--yes"},
@@ -64,8 +64,8 @@ func TestPruneArtifactsCommand(t *testing.T) {
 		}))
 		require.NoError(t, attempt.Close(th.Context))
 
-		live := pruneArtifactRunDir(t, th.Config.Paths.ArtifactDir, dag.Name, "live-run")
-		stale := pruneArtifactRunDir(t, th.Config.Paths.ArtifactDir, "gone-dag", "gone-run")
+		live := pruneArtifactRunDir(t, th.ProjectPaths.ArtifactDir, dag.Name, "live-run")
+		stale := pruneArtifactRunDir(t, th.ProjectPaths.ArtifactDir, "gone-dag", "gone-run")
 
 		th.RunCommand(t, cmd.PruneArtifacts(), test.CmdTest{
 			Args: []string{"prune-artifacts", "--yes"},
@@ -79,7 +79,7 @@ func TestPruneArtifactsCommand(t *testing.T) {
 		t.Parallel()
 
 		th := test.SetupCommand(t)
-		dir := pruneArtifactRunDir(t, th.Config.Paths.ArtifactDir, "gone-dag", "gone-run")
+		dir := pruneArtifactRunDir(t, th.ProjectPaths.ArtifactDir, "gone-dag", "gone-run")
 
 		th.RunCommand(t, cmd.PruneArtifacts(), test.CmdTest{
 			Args: []string{"prune-artifacts", "--dry-run"},
@@ -144,7 +144,7 @@ func TestPruneArtifactsCommand(t *testing.T) {
 // os.Stdin to answer the prompt, so it does not run in parallel.
 func TestPruneArtifactsQuietConfirmation(t *testing.T) {
 	th := test.SetupCommand(t)
-	dir := pruneArtifactRunDir(t, th.Config.Paths.ArtifactDir, "gone-dag", "gone-run")
+	dir := pruneArtifactRunDir(t, th.ProjectPaths.ArtifactDir, "gone-dag", "gone-run")
 
 	stdin, input, err := os.Pipe()
 	require.NoError(t, err)

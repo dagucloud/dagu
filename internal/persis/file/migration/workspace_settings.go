@@ -340,7 +340,8 @@ func decodeSecret(rec *persis.Record) (storedSecret, error) {
 
 // copyProfiles gives to a copy of each global profile it has none of the
 // name of, and each profile default it has no key of, made of the global
-// ones with workspace ws's over them, key by key, as v2 layered them. Secret
+// ones with workspace ws's over them, key by key, as v2 layered them. It
+// also gives to workspace ws's default profile when it selects none. Secret
 // entries of global layers point at the secrets secretIDs maps them to.
 func copyProfiles(ctx context.Context, from, to profile.Store, ws string, secretIDs map[string]string, held func() error) error {
 	named, err := from.List(ctx)
@@ -373,7 +374,11 @@ func copyProfiles(ctx context.Context, from, to profile.Store, ws string, secret
 	}
 	defaults = defaults.Clone()
 	defaults.Name = profile.GlobalInheritedRef().StorageName()
+	// v2 selected a default profile on a workspace's own defaults alone.
 	defaults.DefaultProfile = ""
+	if own != nil {
+		defaults.DefaultProfile = own.DefaultProfile
+	}
 	if own != nil && global != nil {
 		for _, entry := range own.Entries {
 			if i := slices.IndexFunc(defaults.Entries, func(e profile.Entry) bool { return e.Key == entry.Key }); i >= 0 {
@@ -394,15 +399,20 @@ func copyProfiles(ctx context.Context, from, to profile.Store, ws string, secret
 	if present == nil {
 		return createProfile(ctx, to, defaults)
 	}
-	// A key the project set after an earlier release stays as it is.
-	added := false
+	// A key or default profile the project set after an earlier release
+	// stays as it is.
+	changed := false
 	for _, entry := range defaults.Entries {
 		if !slices.ContainsFunc(present.Entries, func(e profile.Entry) bool { return e.Key == entry.Key }) {
 			present.Entries = append(present.Entries, entry)
-			added = true
+			changed = true
 		}
 	}
-	if !added {
+	if present.DefaultProfile == "" && defaults.DefaultProfile != "" {
+		present.DefaultProfile = defaults.DefaultProfile
+		changed = true
+	}
+	if !changed {
 		return nil
 	}
 	if err := to.Update(ctx, present); err != nil {

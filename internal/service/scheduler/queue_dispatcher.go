@@ -1805,7 +1805,7 @@ func isNoMatchingWorker(err error) bool {
 // isNoProjectWorker reports the coordinator's refusal of another project's
 // run when every matching worker lacks projects.
 func isNoProjectWorker(err error) bool {
-	return strings.Contains(errorMessage(err), "no matching worker has projects on")
+	return strings.Contains(errorMessage(err), "no matching worker supports projects")
 }
 
 // isNoConnectionWorker reports the coordinator's refusal of a DAG that

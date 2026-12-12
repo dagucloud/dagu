@@ -317,7 +317,7 @@ func projectConfig(cfg *config.Config, stores *persisfile.ProjectStores) *config
 	projectCfg := *cfg
 	paths := &projectCfg.Paths
 	paths.DAGsDir = stores.Paths.DAGsDir
-	paths.BaseConfig, _ = stores.BaseConfig()
+	paths.BaseConfig = stores.BaseConfig()
 	paths.DAGRunsDir = stores.Paths.DAGRunsDir
 	paths.DAGRunWorkDir = stores.Paths.DAGRunWorkDir
 	paths.LogDir = stores.Paths.LogDir
@@ -486,7 +486,7 @@ func projectBaseConfigStore(
 	stores *persisfile.ProjectStores,
 	missing func(context.Context, project.Project) (bool, error),
 ) dagsettings.BaseConfigStore {
-	file, _ := stores.BaseConfig()
+	file := stores.BaseConfig()
 	if file == "" {
 		return nil
 	}

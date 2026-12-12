@@ -22,7 +22,8 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/persis/file"
 	fileaudit "github.com/dagucloud/dagu/v2/internal/persis/file/audit"
 	fileeventstore "github.com/dagucloud/dagu/v2/internal/persis/file/eventstore"
-	"github.com/dagucloud/dagu/v2/internal/secret"
+	"github.com/dagucloud/dagu/v2/internal/persis/file/projectregistry"
+	"github.com/dagucloud/dagu/v2/internal/project"
 )
 
 // Each status change records one event and one audit entry. An app's
@@ -33,6 +34,8 @@ func TestRecord(t *testing.T) {
 	ctx := context.Background()
 	dir := t.TempDir()
 
+	_, err := projectregistry.New(dir).Create(ctx, project.CreateInput{Name: "ops"})
+	require.NoError(t, err)
 	store, err := file.NewServerStores(&config.Config{Paths: config.PathsConfig{DataDir: dir}}).ConnectionStore()
 	require.NoError(t, err)
 	newApp := func(name string) *connection.App {
@@ -48,9 +51,9 @@ func TestRecord(t *testing.T) {
 		require.NoError(t, err)
 		return app
 	}
-	newConnection := func(workspace, name, app string) *connection.Connection {
+	newConnection := func(owner, name, app string) *connection.Connection {
 		conn, err := store.Create(ctx, &connection.Connection{
-			Workspace: workspace,
+			Workspace: owner,
 			Name:      name,
 			Provider:  connection.ProviderOAuth2,
 			App:       app,
@@ -61,7 +64,7 @@ func TestRecord(t *testing.T) {
 	}
 	google, other := newApp("Google"), newApp("Other")
 	work := newConnection("ops", "work", google.ID)
-	newConnection(secret.GlobalWorkspace, "shared", google.ID)
+	newConnection(project.DefaultName, "shared", google.ID)
 	newConnection("", connection.NotificationName, google.ID)
 	newConnection("ops", "unrelated", other.ID)
 
@@ -106,7 +109,7 @@ func TestRecord(t *testing.T) {
 	assert.Equal(t, "invalid_client", appChange.Reason)
 	assert.ElementsMatch(t, []eventstore.ConnectionName{
 		{Workspace: "ops", Name: "work"},
-		{Name: "shared"},
+		{Workspace: project.DefaultName, Name: "shared"},
 		{Name: connection.NotificationName, Notification: true},
 	}, appChange.Connections)
 

@@ -69,7 +69,8 @@ type Reporter struct {
 	monitoring  *Monitoring
 	// events is nil when reports carry no runs.
 	events *eventFeed
-	// projects is set while projects are on; reports then speak protocol 3.
+	// projects lists the projects; reports speak protocol 3 while it is
+	// set and protocol 2 while it is nil.
 	projects  func() ([]Project, bool)
 	scheduler Scheduler
 	queues    Queues
@@ -151,9 +152,9 @@ type Reporter struct {
 // after a restart. When Dagu Console answers that the server's license
 // changed, refresh checks in for it, at most every five minutes.
 //
-// While projects are on, projects lists them, and false until they are
-// known: reports then speak protocol 3, read each project's run events, and
-// name each run's project. projects is nil while projects are off. A report
+// projects lists the projects, and false until they are known: reports
+// then speak protocol 3, read each project's run events, and name each
+// run's project. A nil projects makes reports speak protocol 2. A report
 // that Dagu Console refuses is logged once, and monitoring shows why until a
 // report is accepted.
 //
@@ -887,7 +888,7 @@ func gzipped(data []byte) (*bytes.Buffer, error) {
 }
 
 // readSchedules lists the scheduled DAGs for a report: those of state, as
-// read, while projects are off, and else those of every project, read at
+// read, when projects is nil, and else those of every project, read at
 // most every projectSchedulesEvery. It returns nil while they cannot be
 // read.
 func (r *Reporter) readSchedules(ctx context.Context, state *schedulerstate.State, read bool, now time.Time) ([]schedule, *int) {

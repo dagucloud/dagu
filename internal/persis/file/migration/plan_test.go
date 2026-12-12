@@ -24,7 +24,7 @@ func v2Install(root string) *config.Config {
 	data := filepath.Join(root, "data")
 	logs := filepath.Join(root, "logs")
 	admin := filepath.Join(logs, "admin")
-	cfg := &config.Config{ProjectsEnabled: true}
+	cfg := &config.Config{}
 	cfg.Queues.Config = []config.QueueConfig{{Name: "shared"}}
 	cfg.Paths = config.PathsConfig{
 		DAGsDir:               filepath.Join(root, "dags"),

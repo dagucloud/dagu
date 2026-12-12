@@ -115,9 +115,7 @@ func initStores(
 		}
 	}
 
-	if cfg.ProjectsEnabled {
-		stores.Projects = projectregistry.New(cfg.Paths.DataDir)
-	}
+	stores.Projects = projectregistry.New(cfg.Paths.DataDir)
 
 	var apiKeyStore authmodel.APIKeyStore
 	if cfg.Server.Auth.Mode == config.AuthModeBuiltin {
@@ -141,18 +139,16 @@ func initStores(
 	}
 	stores.Wiki = wikiStore
 	var wikis *projectWikis
-	if cfg.ProjectsEnabled && wikiStore != nil {
+	if wikiStore != nil {
 		// The API addresses the default project's wiki.
 		wikis = newProjectWikis(cfg, stores.Projects, wikiStore)
 		stores.Wiki = wikis.defaults
 		stores.ProjectWiki = wikis.projectStore
 		stores.ProjectWikiDir = wikis.dirOf
 	}
-	if cfg.ProjectsEnabled {
-		// A delete edits the grants through the stores the API serves, so
-		// their indexes stay current.
-		stores.ProjectLifecycle = newProjectLifecycle(cfg, server, stores.Projects, wikis, stores.UserStore, apiKeyStore)
-	}
+	// A delete edits the grants through the stores the API serves, so their
+	// indexes stay current.
+	stores.ProjectLifecycle = newProjectLifecycle(cfg, server, stores.Projects, wikis, stores.UserStore, apiKeyStore)
 
 	workspaceStore, err := newWorkspaceStore(cfg, server)
 	if err != nil {
@@ -340,13 +336,12 @@ func initEncryptedStores(
 }
 
 // connectionEventsOf returns the service that receives the status changes
-// of the connections that owner holds. While projects are on, those of a
-// project other than the default one go to that project's store, where
-// its notification monitor sends them through its routes. The rest, and
-// the changes of apps and of the notification connection, go to server,
-// the default project's.
+// of the connections that owner holds. Those of a project other than the
+// default one go to that project's store, where its notification monitor
+// sends them through its routes. The rest, and the changes of apps and of
+// the notification connection, go to server, the default project's.
 func connectionEventsOf(cfg *config.Config, server *eventstore.Service, owner string) *eventstore.Service {
-	if server == nil || !cfg.ProjectsEnabled || owner == "" || strings.EqualFold(owner, project.DefaultName) {
+	if server == nil || owner == "" || strings.EqualFold(owner, project.DefaultName) {
 		return server
 	}
 	paths, err := persisfile.ProjectStorePaths(cfg, owner)

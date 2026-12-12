@@ -18,10 +18,8 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/dispatch"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/project"
-	secretpkg "github.com/dagucloud/dagu/v2/internal/secret"
 	"github.com/dagucloud/dagu/v2/internal/serviceregistry"
 	"github.com/dagucloud/dagu/v2/internal/spec"
-	"github.com/dagucloud/dagu/v2/internal/workspace"
 	coordinatorv1 "github.com/dagucloud/dagu/v2/proto/coordinator/v1"
 	"google.golang.org/genproto/googleapis/rpc/errdetails"
 	"google.golang.org/grpc/codes"
@@ -114,7 +112,7 @@ func (h *Handler) ResolveConnectionToken(ctx context.Context, req *coordinatorv1
 	if byReference {
 		ref = ir.ConnectionRef{Name: req.GetConnection()}
 	}
-	owner, ok := h.connectionOwner(ctx, dag)
+	owner, ok := h.connectionOwner(ctx)
 	if !ok {
 		return nil, status.Errorf(codes.InvalidArgument, "connection %q: the DAG's workspace labels name no single valid workspace", ref.Name)
 	}
@@ -182,28 +180,22 @@ func (h *Handler) ResolveConnectionToken(ctx context.Context, req *coordinatorv1
 	return resp, nil
 }
 
-// connectionOwner returns the owner of the connections of a run of dag in
-// the project ctx addresses: the project while projects are on, and
-// otherwise the DAG's workspace, secretpkg.GlobalWorkspace for a DAG without
-// the label. It reports false when the run has no owner, as for a DAG whose
-// workspace labels name no single valid workspace.
-func (h *Handler) connectionOwner(ctx context.Context, dag *ir.DAG) (string, bool) {
-	if h.projectsEnabled {
-		name := h.stores(ctx).Name
-		if scopeOf(ctx) == (dispatch.ProjectScope{}) {
-			name = project.DefaultName
-		}
-		return name, name != ""
+// connectionOwner returns the owner of the connections of a run in the
+// project ctx addresses: that project. It reports false when the run has no
+// owner.
+func (h *Handler) connectionOwner(ctx context.Context) (string, bool) {
+	name := h.stores(ctx).Name
+	if scopeOf(ctx) == (dispatch.ProjectScope{}) {
+		name = project.DefaultName
 	}
-	ws, state := workspace.WorkspaceLabelFromLabels(dag.Labels)
-	return secretpkg.NormalizeWorkspace(ws), state != workspace.WorkspaceLabelInvalid
+	return name, name != ""
 }
 
 // admitConnection admits ref among the connections of owner, as
 // connectionOwner returns it.
 func (h *Handler) admitConnection(ctx context.Context, owner string, ref ir.ConnectionRef) error {
 	err := connection.Admit(ctx, h.connectionStore, owner, ref.Name, ref.Consumers, ref.Servers, ref.Origins)
-	if h.projectsEnabled && errors.Is(err, connection.ErrNotFound) {
+	if errors.Is(err, connection.ErrNotFound) {
 		return fmt.Errorf("%w: %q in project %q", connection.ErrNotFound, ref.Name, owner)
 	}
 	return err

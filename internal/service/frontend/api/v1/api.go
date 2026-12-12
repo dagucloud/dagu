@@ -90,7 +90,7 @@ type API struct {
 	artifactRepository   *persis.ArtifactRepository
 	dagRunMgr            runtime.Manager
 	queueStore           queue.QueueStore
-	sharedQueues         queue.SharedQueues // Queues defined in config.yaml, while projects are on
+	sharedQueues         queue.SharedQueues // Queues defined in config.yaml
 	procRepository       processRepository
 	dagRunLeaseStore     dispatch.DAGRunLeaseStore
 	workerHeartbeatStore dispatch.WorkerHeartbeatStore
@@ -151,7 +151,7 @@ type API struct {
 	projectAPIs          func(project.Project) (*API, bool)
 	libraryAPIs          func(project.Project) (*API, bool)
 	projectDAGs          func(project.Project) (*persis.DAGRepository, bool)
-	routesOnce           sync.Once // Builds routes, which serve the API while projects are on
+	routesOnce           sync.Once // Builds routes, which serve the requests dispatched to the API
 	routes               http.Handler
 	leaseStaleThreshold  time.Duration
 	runSortDAGLimit      int
@@ -567,7 +567,7 @@ func WithRunDirs(logDir, artifactDir string) APIOption {
 }
 
 // WithProjectAccess sets the project access checker. Setting it turns on the
-// API surface of projects, which stays off while projects are off.
+// API surface of projects, which stays off without it.
 func WithProjectAccess(c *projectaccess.Checker) APIOption {
 	return func(a *API) {
 		a.projectAccess = c
@@ -651,8 +651,8 @@ func WithDAGRunLeaseStore(store dispatch.DAGRunLeaseStore) APIOption {
 }
 
 // WithSharedQueues sets the store of the queues defined in config.yaml,
-// which every project shares while projects are on. The queue paths read
-// those queues' runs of every project the caller can see from it.
+// which every project shares. The queue paths read those queues' runs of
+// every project the caller can see from it.
 func WithSharedQueues(store queue.SharedQueues) APIOption {
 	return func(a *API) {
 		a.sharedQueues = store
@@ -801,7 +801,6 @@ func (a *API) ConfigureRoutes(ctx context.Context, r chi.Router, writeTimeout ti
 		r.Use(frontendauth.Middleware(authOptions))
 		r.Use(a.externalIdentityMiddleware(frontendauth.PublicPathMatcher(authOptions)))
 		r.Use(a.restAuditSubjectMiddleware())
-		r.Use(a.projectsOffMiddleware(mountedAPIPath))
 		r.Use(a.hideDesktopRoutes(mountedAPIPath))
 		r.Use(remoteNodeAuthorization)
 		r.Use(workerAccessAuthorization)

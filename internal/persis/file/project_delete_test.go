@@ -33,8 +33,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/serviceregistry"
 )
 
-// deleteFixture is a data directory with projects on and the project
-// weather created.
+// deleteFixture is a data directory with the project weather created.
 type deleteFixture struct {
 	cfg      *config.Config
 	server   *persisfile.ServerStores
@@ -44,7 +43,7 @@ type deleteFixture struct {
 
 func newDeleteFixture(t *testing.T) *deleteFixture {
 	t.Helper()
-	cfg := projectStoresConfig(t, true)
+	cfg := projectStoresConfig(t)
 	cfg.Paths.UsersDir = filepath.Join(cfg.Paths.DataDir, "users")
 	cfg.Paths.APIKeysDir = filepath.Join(cfg.Paths.DataDir, "apikeys")
 	registry := projectregistry.New(cfg.Paths.DataDir)

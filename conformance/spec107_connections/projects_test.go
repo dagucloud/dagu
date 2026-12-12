@@ -8,7 +8,6 @@ import (
 	"encoding/hex"
 	"path/filepath"
 	"runtime"
-	"slices"
 	"testing"
 	"time"
 
@@ -16,14 +15,16 @@ import (
 
 	"github.com/dagucloud/dagu/v2/conformance/harness"
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
+	"github.com/dagucloud/dagu/v2/internal/connection"
+	"github.com/dagucloud/dagu/v2/internal/persis"
 	"github.com/dagucloud/dagu/v2/internal/persis/file"
 	"github.com/dagucloud/dagu/v2/internal/secret"
 	"github.com/dagucloud/dagu/v2/internal/workspace"
 )
 
-// unlabeledExport is token_export.yaml without the workspace label, a DAG
-// of the default project.
-const unlabeledExport = `working_dir: .
+// defaultExport is token_export.yaml writing default.hex, for the run in
+// the default project.
+const defaultExport = `working_dir: .
 secrets:
   - name: API_TOKEN
     provider: connection
@@ -36,35 +37,34 @@ steps:
 // TestConnectionsMoveIntoProjects proves RFC 025 criterion 10 and Spec 107
 // "v3.0". On v2, workspace ops and the DAGs without a workspace label each
 // have a connection work-api whose token needs a refresh. After the first
-// start with projects on, ops's is project ops's, and the other is the
-// default project's. Each exists once, in its project's settings, and a run
-// in its project refreshes its token.
+// start, ops's is project ops's, and the other is the default project's.
+// Each exists once, in its project's settings, and a run in its project
+// refreshes its token.
 func TestConnectionsMoveIntoProjects(t *testing.T) {
 	t.Parallel()
 	if runtime.GOOS == "windows" {
 		t.Skip("fixture uses POSIX shell snippets")
 	}
 
-	env, store := connections(t)
+	_, env, _ := newHome(t)
 	data := dataDir(env)
-	workspaces, err := file.NewServerStores(&config.Config{Paths: config.PathsConfig{
-		DataDir: data, WorkspacesDir: filepath.Join(data, "workspaces"),
-	}}).WorkspaceStore()
+	cfg := &config.Config{Paths: config.PathsConfig{DataDir: data, WorkspacesDir: filepath.Join(data, "workspaces")}}
+	workspaces, err := file.NewServerStores(cfg).WorkspaceStore()
 	require.NoError(t, err)
 	require.NoError(t, workspaces.Create(context.Background(), workspace.NewWorkspace("ops", "")))
+	store := v2ConnectionStore(t, cfg)
 	endpoint, refreshes := newRefreshEndpoint(t)
 	for _, owner := range []string{"ops", secret.GlobalWorkspace} {
 		addExportConnection(t, store, owner, endpoint.URL, true, 2*time.Hour)
 	}
 
 	dagu := harness.NewRunner(t)
-	env = append(slices.Clone(env), "DAGU_EXPERIMENTAL_PROJECTS=true")
-	dagu.RunWithEnv(env, "start", "--project", "ops", "token_export.yaml").ExpectExitCode(0)
+	dagu.RunWithEnv(env, inOps("start", "token_export.yaml")...).ExpectExitCode(0)
 	dagu.ExpectFileContent("token.hex", hex.EncodeToString([]byte(refreshedToken)))
 	require.EqualValues(t, 1, refreshes.Load())
 
-	dagu.WriteFile("unlabeled_export.yaml", unlabeledExport)
-	dagu.RunWithEnv(env, "start", "unlabeled_export.yaml").ExpectExitCode(0)
+	dagu.WriteFile("default_export.yaml", defaultExport)
+	dagu.RunWithEnv(env, "start", "default_export.yaml").ExpectExitCode(0)
 	dagu.ExpectFileContent("default.hex", hex.EncodeToString([]byte(refreshedToken)))
 	require.EqualValues(t, 2, refreshes.Load())
 
@@ -76,4 +76,24 @@ func TestConnectionsMoveIntoProjects(t *testing.T) {
 			require.NoDirExists(t, filepath.Join(data, v2, workspace), "no connection stays in v2's place")
 		}
 	}
+}
+
+// v2ConnectionStore opens the connection store of the home that cfg
+// describes as v2 keeps it, with every workspace's connections under
+// <data_dir>/connections.
+func v2ConnectionStore(t *testing.T, cfg *config.Config) connection.Store {
+	t.Helper()
+	enc, err := file.NewServerStores(cfg).Encryptor()
+	require.NoError(t, err)
+	backend := file.NewBackend(cfg.Paths)
+	store, err := file.NewConnectionStore(
+		backend.Collection(persis.CollectionOAuthApps),
+		backend.Collection(persis.CollectionConnections),
+		backend.Collection(persis.CollectionConnectionTokens),
+		backend.Collection(persis.CollectionConnectionCatalogs),
+		backend.Lock(persis.CollectionConnections),
+		enc,
+	)
+	require.NoError(t, err)
+	return store
 }

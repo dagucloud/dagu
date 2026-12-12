@@ -342,16 +342,3 @@ func TestProjectParam_MCPLibraryWriteNeedsAdmin(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, libraryTestDAG, string(data))
 }
-
-// While projects are off, project is not a field of the tools.
-func TestProjectParam_MCPIgnoredWhileProjectsOff(t *testing.T) {
-	t.Parallel()
-	server := test.SetupServer(t)
-	dags := server.Config.Paths.DAGsDir
-	require.NoError(t, os.WriteFile(filepath.Join(dags, "cleanup.yaml"), []byte(projectTestDAG), 0o600))
-	session := connectMCP(t, server, "")
-
-	output, failed := callMCP(t, session, "dagu_read", map[string]any{"target": "dags", "project": "infra"})
-	require.True(t, failed)
-	assert.Equal(t, "Unknown field project.", output["message"])
-}

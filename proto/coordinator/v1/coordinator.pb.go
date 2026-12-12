@@ -552,9 +552,8 @@ type PollRequest struct {
 	// "http.request", and "secret". The worker claims only a task whose
 	// connection_consumers it all runs.
 	ConnectionConsumers []string `protobuf:"bytes,5,rep,name=connection_consumers,json=connectionConsumers,proto3" json:"connection_consumers,omitempty"`
-	// The worker has projects on and runs the tasks of every project. A
-	// worker that sends none claims only tasks of the default project's own
-	// DAGs.
+	// The worker runs the tasks of every project. A worker that sends none
+	// claims only tasks of the default project's own DAGs.
 	Projects bool `protobuf:"varint,6,opt,name=projects,proto3" json:"projects,omitempty"`
 	// The worker's sandbox.mode: "user", "off", or empty when it sets none.
 	// Only a worker with "user" or "off" claims a task that needs_sandbox.
@@ -679,9 +678,8 @@ type PollRequest_builder struct {
 	// "http.request", and "secret". The worker claims only a task whose
 	// connection_consumers it all runs.
 	ConnectionConsumers []string
-	// The worker has projects on and runs the tasks of every project. A
-	// worker that sends none claims only tasks of the default project's own
-	// DAGs.
+	// The worker runs the tasks of every project. A worker that sends none
+	// claims only tasks of the default project's own DAGs.
 	Projects bool
 	// The worker's sandbox.mode: "user", "off", or empty when it sets none.
 	// Only a worker with "user" or "off" claims a task that needs_sandbox.
@@ -706,8 +704,8 @@ func (b0 PollRequest_builder) Build() *PollRequest {
 type PollResponse struct {
 	state protoimpl.MessageState `protogen:"hybrid.v1"`
 	Task  *Task                  `protobuf:"bytes,1,opt,name=task,proto3" json:"task,omitempty"` // The task to process.
-	// The coordinator has projects on and serves the tasks of every project.
-	// A worker with projects on takes no task from a coordinator that sends
+	// The coordinator serves the tasks of every project. A worker that runs
+	// the tasks of every project takes no task from a coordinator that sends
 	// none.
 	Projects      bool `protobuf:"varint,2,opt,name=projects,proto3" json:"projects,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -776,8 +774,8 @@ type PollResponse_builder struct {
 	_ [0]func() // Prevents comparability and use of unkeyed literals for the builder.
 
 	Task *Task
-	// The coordinator has projects on and serves the tasks of every project.
-	// A worker with projects on takes no task from a coordinator that sends
+	// The coordinator serves the tasks of every project. A worker that runs
+	// the tasks of every project takes no task from a coordinator that sends
 	// none.
 	Projects bool
 }
@@ -2128,9 +2126,9 @@ type WorkerInfo struct {
 	InviteId      string `protobuf:"bytes,15,opt,name=invite_id,json=inviteId,proto3" json:"invite_id,omitempty"`
 	// True while the worker's certificate is removing.
 	Removing bool `protobuf:"varint,16,opt,name=removing,proto3" json:"removing,omitempty"`
-	// True when the coordinator has projects on and the worker's last
-	// heartbeat did not say it has, so it gets only tasks of the default
-	// project's own DAGs.
+	// True when the coordinator serves every project and the worker's last
+	// heartbeat did not say it runs every project's tasks, so it gets only
+	// tasks of the default project's own DAGs.
 	DefaultProjectOnly bool `protobuf:"varint,17,opt,name=default_project_only,json=defaultProjectOnly,proto3" json:"default_project_only,omitempty"`
 	unknownFields      protoimpl.UnknownFields
 	sizeCache          protoimpl.SizeCache
@@ -2375,9 +2373,9 @@ type WorkerInfo_builder struct {
 	InviteId      string
 	// True while the worker's certificate is removing.
 	Removing bool
-	// True when the coordinator has projects on and the worker's last
-	// heartbeat did not say it has, so it gets only tasks of the default
-	// project's own DAGs.
+	// True when the coordinator serves every project and the worker's last
+	// heartbeat did not say it runs every project's tasks, so it gets only
+	// tasks of the default project's own DAGs.
 	DefaultProjectOnly bool
 }
 
