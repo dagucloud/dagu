@@ -5,6 +5,12 @@
 
 const element = (id) => document.getElementById(id);
 
+function showValue(id, value, placeholder) {
+  const field = element(id);
+  field.textContent = value ?? placeholder;
+  field.nextElementSibling.hidden = !value;
+}
+
 // Each panel reads its own view. Commands that restart Dagu can fail after
 // saving, so read back the actual state even when the command fails.
 function desktopPanel(read, render) {
@@ -13,6 +19,7 @@ function desktopPanel(read, render) {
   const controls = element('controls');
   const retry = element('retry');
   const status = element('status');
+  const close = element('done');
   let revision = 0;
   let busy = false;
 
@@ -44,6 +51,7 @@ function desktopPanel(read, render) {
     revision++;
     const focused = document.activeElement;
     controls.disabled = true;
+    if (close) close.disabled = true;
     say(pending, 'pending');
     try {
       const result = await invoke(command, args);
@@ -53,14 +61,34 @@ function desktopPanel(read, render) {
     } finally {
       await refresh();
       busy = false;
-      if (document.activeElement === document.body)
+      if (close) close.disabled = false;
+      if (document.activeElement === document.body) {
         focused.focus({ preventScroll: true });
+      }
     }
   }
 
   element('install-cli').addEventListener('click', () =>
     run('install_cli', {}, 'Installing the command line tool…'),
   );
+  for (const button of document.querySelectorAll('.copy')) {
+    button.addEventListener('click', async () => {
+      const field = button.previousElementSibling;
+      try {
+        await navigator.clipboard.writeText(field.textContent);
+      } catch {
+        // Some WebViews do not expose the Clipboard API on app URLs.
+        const selection = window.getSelection();
+        selection.selectAllChildren(field);
+        if (!document.execCommand?.('copy')) {
+          say('Use the Copy shortcut to copy the selected text.', 'error');
+          return;
+        }
+        selection.removeAllRanges();
+      }
+      say('Copied to clipboard.', 'success');
+    });
+  }
   retry.addEventListener('click', refresh);
   window.addEventListener('focus', () => {
     if (!busy) refresh();

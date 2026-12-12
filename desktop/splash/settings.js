@@ -15,6 +15,12 @@
     port.value !== savedPort && port.valueAsNumber !== Number(savedPort);
 
   function updateSave() {
+    const hint = element('port-hint');
+    hint.hidden = !edited();
+    hint.classList.toggle('invalid', !port.validity.valid);
+    hint.textContent = port.validity.valid
+      ? 'Enter to save · Esc to undo'
+      : 'Enter a port from 1 to 65535.';
     element('save-port').disabled = !port.validity.valid || !edited();
   }
 
@@ -24,11 +30,18 @@
     savedPort = String(view.port ?? '');
     updateSave();
 
-    element('url').textContent = view.url ?? 'Browser access unavailable';
+    const availability = element('availability');
+    availability.hidden = false;
+    availability.classList.toggle('online', Boolean(view.url));
+    availability.textContent = view.url
+      ? 'Browser available'
+      : 'Browser unavailable';
+    showValue('url', view.url, 'Check the Dagu menu for details.');
     coordinator.checked = view.coordinator;
-    element('coordinator-address').textContent =
-      view.coordinatorAddress ?? 'Not running';
-    element('ca-file').textContent = view.caFile ?? 'Not created yet';
+    element('worker-details').hidden =
+      !view.coordinator && !view.coordinatorAddress && !view.caFile;
+    showValue('coordinator-address', view.coordinatorAddress, 'Not running');
+    showValue('ca-file', view.caFile, 'Not created yet');
 
     const user = view.username ?? 'the desktop user';
     element('sign-in').textContent = view.browserPassword
@@ -45,7 +58,9 @@
       ...clients.map(({ id, name }) => new Option(name, id)),
     );
     if (clients.some(({ id }) => id === chosen)) client.value = chosen;
-    element('mcp-section').hidden = clients.length === 0;
+    element('mcp-form').hidden = clients.length === 0;
+    element('tools').hidden = !view.commandLineTool && clients.length === 0;
+    element('maintenance').hidden = !view.notices && !view.removable;
     element('notices-section').hidden = !view.notices;
     element('remove').hidden = !view.removable;
     element('remove-app').textContent = view.removeLabel;

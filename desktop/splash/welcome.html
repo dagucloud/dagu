@@ -14,55 +14,62 @@ SPDX-License-Identifier: GPL-3.0-or-later
   </head>
   <body>
     <main>
+      <header>
+        <h1>Welcome to Dagu</h1>
+        <p>Dagu starts at login and keeps schedules running when you close the window. To stop it until you reopen the app, choose Quit Dagu Desktop from the menu bar or tray.</p>
+      </header>
       <fieldset id="controls" disabled>
         <section>
-          <h2>Dagu keeps running</h2>
-          <p>
-            Dagu runs in the background from login to logout and keeps your
-            schedules, also when you close this window. The icon in the menu
-            bar or tray shows how Dagu is and lets you stop it. Choosing Quit
-            Dagu Desktop there stops Dagu until the app opens again.
-          </p>
-        </section>
-
-        <section>
-          <h2>Where Dagu is</h2>
-          <dl>
-            <dt>Data folder</dt>
-            <dd id="data-dir"></dd>
-            <dt>Web address</dt>
-            <dd id="url"></dd>
-          </dl>
-          <p class="hint" id="sign-in"></p>
-        </section>
-
-        <section id="cli-section" hidden>
-          <h2>Command line tool</h2>
-          <p class="hint">Run dagu in a terminal with the same workflows and data.</p>
-          <button type="button" id="install-cli">Install the Command Line Tool…</button>
+          <h2>Local profile</h2>
+          <div class="group">
+            <div>
+              <dl>
+                <dt>Data folder</dt>
+                <dd class="value">
+                  <code id="data-dir"></code>
+                  <button type="button" class="copy" title="Copy data folder path" hidden></button>
+                </dd>
+                <dt>Web address</dt>
+                <dd class="value">
+                  <code id="url"></code>
+                  <button type="button" class="copy" title="Copy web address" hidden></button>
+                </dd>
+              </dl>
+              <p class="hint" id="sign-in"></p>
+            </div>
+            <div class="row" id="cli-section" hidden>
+              <div>
+                <h3>Command line</h3>
+                <p class="hint">Use <code>dagu</code> in a terminal with this profile.</p>
+              </div>
+              <button type="button" id="install-cli">Install CLI…</button>
+            </div>
+          </div>
         </section>
 
         <section id="credentials-section" hidden>
           <h2>Shell credentials</h2>
-          <p class="hint">
-            Your shell sets these. Dagu Desktop can keep them in the keychain so
-            that Dagu gets them in the background. Keeping them restarts Dagu;
-            runs in progress keep running.
-          </p>
-          <div id="credentials"></div>
-          <button type="button" id="keep">Keep in Keychain</button>
+          <div class="group">
+            <div>
+              <p class="hint">Choose which credentials to store in the system keychain for background runs. Saving restarts Dagu. Active runs continue.</p>
+              <div id="credentials"></div>
+              <button type="button" id="keep">Keep in Keychain</button>
+            </div>
+          </div>
         </section>
 
         <section id="unsupported-section" hidden>
-          <h2>Not carried over</h2>
-          <p class="hint">Dagu Desktop does not pass these settings of your shell to Dagu:</p>
-          <p id="unsupported"></p>
+          <h2>Skipped shell settings</h2>
+          <p class="hint">Dagu Desktop cannot import these variables.</p>
+          <code id="unsupported"></code>
         </section>
       </fieldset>
     </main>
     <footer>
       <p id="status" role="status"></p>
       <button type="button" id="retry" hidden>Retry</button>
+      <span class="shortcut">Command palette <kbd id="shortcut"></kbd></span>
+      <button type="button" class="primary" id="done">Done</button>
     </footer>
   </body>
 </html>

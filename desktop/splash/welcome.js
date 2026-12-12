@@ -14,8 +14,8 @@
   }
 
   function render(view) {
-    element('data-dir').textContent = view.dataDir ?? 'Not known yet';
-    element('url').textContent = view.url ?? 'Shown once Dagu runs';
+    showValue('data-dir', view.dataDir, 'Not known yet');
+    showValue('url', view.url, 'Browser access unavailable');
     const password = view.browserPassword
       ? 'the browser password from Settings'
       : 'your existing password';
@@ -46,6 +46,17 @@
   }
 
   const run = desktopPanel('read_welcome', render);
+  element('shortcut').textContent = /mac/i.test(navigator.platform)
+    ? '⌘ K'
+    : 'Ctrl K';
+  element('done').addEventListener('click', () =>
+    window.__TAURI_INTERNALS__.invoke('plugin:window|close').catch((err) => {
+      element('status').textContent = String(err);
+    }),
+  );
+  window.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape') element('done').click();
+  });
   list.addEventListener('change', updateKeep);
   element('keep').addEventListener('click', () =>
     run(

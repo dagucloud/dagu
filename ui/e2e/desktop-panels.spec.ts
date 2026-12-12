@@ -146,3 +146,40 @@ test('welcome keeps only the selected credentials across refocus @webkit', async
   await keep.click();
   await expect.poll(() => kept).toEqual([{ names: ['SECOND'] }]);
 });
+
+test('desktop copies the full certificate path from settings @webkit', async ({
+  page,
+}) => {
+  const caFile = '/Users/ada/' + 'long path/'.repeat(12) + 'peer-ca.crt';
+  const copied: string[] = [];
+  await page.exposeFunction('copyText', (text: string) => copied.push(text));
+  await page.addInitScript(
+    'Object.defineProperty(navigator, "clipboard", { value: { writeText: window.copyText } })'
+  );
+  await openPanel(page, 'settings', () => ({
+    ...settings,
+    coordinator: true,
+    caFile,
+  }));
+  await page.getByRole('button', { name: 'Copy certificate path' }).click();
+  await expect(page.getByRole('status')).toHaveText('Copied to clipboard.');
+  expect(copied).toEqual([caFile]);
+});
+
+test('welcome recovers from a failed read and closes on Escape @webkit', async ({
+  page,
+}) => {
+  let ready = false;
+  const calls: string[] = [];
+  await openPanel(page, 'welcome', (command) => {
+    if (command !== 'read_welcome') return calls.push(command);
+    if (!ready) throw new Error('Profile unavailable');
+    return { dataDir: '/data', credentials: [], unsupported: [] };
+  });
+  await expect(page.getByRole('status')).toContainText('Profile unavailable');
+  ready = true;
+  await page.getByRole('button', { name: 'Retry' }).click();
+  await expect(page.getByText('/data')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect.poll(() => calls).toEqual(['plugin:window|close']);
+});

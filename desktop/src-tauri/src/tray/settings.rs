@@ -29,7 +29,8 @@ use crate::window::{self, Locator};
 const LABEL: &str = "settings";
 const PAGE: &str = "settings.html";
 const TITLE: &str = "Dagu Desktop Settings";
-const SIZE: (f64, f64) = (560.0, 760.0);
+// Windows has no developer tools or maintenance sections.
+const SIZE: (f64, f64) = (560.0, if cfg!(windows) { 460.0 } else { 760.0 });
 /// The variable of the peer token, which the keychain keeps when the
 /// profile sets it (Spec 108).
 const PEER_TOKEN: &str = "DAGU_PEER_TOKEN";
@@ -103,6 +104,7 @@ pub(super) fn open(app: &AppHandle) {
         let builder = WebviewWindowBuilder::new(app, LABEL, WebviewUrl::App(PAGE.into()))
             .title(TITLE)
             .inner_size(SIZE.0, SIZE.1)
+            .prevent_overflow()
             .resizable(false)
             .center()
             .devtools(cfg!(debug_assertions))

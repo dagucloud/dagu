@@ -20,7 +20,7 @@ use crate::window::Locator;
 const LABEL: &str = "welcome";
 const PAGE: &str = "welcome.html";
 const TITLE: &str = "Welcome to Dagu Desktop";
-const SIZE: (f64, f64) = (560.0, 640.0);
+const WIDTH: f64 = 560.0;
 
 /// What the first start found for the welcome panel.
 pub(crate) struct Welcome {
@@ -55,6 +55,11 @@ pub(crate) struct View {
 
 /// Opens the welcome panel with what the first start found.
 pub(super) fn open(app: &AppHandle, welcome: Welcome) {
+    let height = if welcome.credentials.is_empty() && welcome.unsupported.is_empty() {
+        420.0
+    } else {
+        640.0
+    };
     match app.try_state::<Mutex<Welcome>>() {
         Some(state) => *state.lock().unwrap() = welcome,
         None => {
@@ -64,7 +69,8 @@ pub(super) fn open(app: &AppHandle, welcome: Welcome) {
     let shown = crate::window::present(app.get_webview_window(LABEL), || {
         let builder = WebviewWindowBuilder::new(app, LABEL, WebviewUrl::App(PAGE.into()))
             .title(TITLE)
-            .inner_size(SIZE.0, SIZE.1)
+            .inner_size(WIDTH, height)
+            .prevent_overflow()
             .resizable(false)
             .center()
             .devtools(cfg!(debug_assertions))
