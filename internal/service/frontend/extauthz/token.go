@@ -99,6 +99,12 @@ func (v *TokenVerifier) Verify(raw string) (string, error) {
 	if claims.IssuedAt == nil {
 		return "", errors.New("invalid identity token: iat claim is required")
 	}
+	// The leeway applies to each claim on its own, so a token whose exp is
+	// not after its iat or nbf must be rejected explicitly.
+	if !claims.ExpiresAt.After(claims.IssuedAt.Time) ||
+		(claims.NotBefore != nil && !claims.ExpiresAt.After(claims.NotBefore.Time)) {
+		return "", errors.New("invalid identity token: exp is not after iat or nbf")
+	}
 	if age := v.cfg.Now().Sub(claims.IssuedAt.Time); age > v.cfg.MaxAge {
 		return "", fmt.Errorf("invalid identity token: token is older than %s", v.cfg.MaxAge)
 	}

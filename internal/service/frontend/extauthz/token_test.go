@@ -149,6 +149,7 @@ func TestVerifyRejectsInvalidTokens(t *testing.T) {
 		{name: "TooOld", token: withClaim("iat", testNow.Add(-time.Minute-time.Second).Unix())},
 		{name: "IssuedInFuture", token: withClaim("iat", testNow.Add(clockSkewLeeway+time.Second).Unix())},
 		{name: "NotYetValid", token: withClaim("nbf", testNow.Add(clockSkewLeeway+time.Second).Unix())},
+		{name: "ExpiresAtIssue", token: withClaim("exp", testNow.Add(-10*time.Second).Unix())},
 		{name: "MissingSub", token: withClaim("sub", nil)},
 		{name: "ControlInSub", token: withClaim("sub", "alice\nadmin")},
 		{name: "TooLarge", token: strings.Repeat("a", maxTokenBytes+1)},
@@ -180,6 +181,7 @@ func TestVerifyToleratesClockSkew(t *testing.T) {
 			"exp": testNow.Add(skew + time.Minute).Unix(),
 		}},
 		{name: "GatewayBehind", claims: jwt.MapClaims{
+			"iat": testNow.Add(-skew - 10*time.Second).Unix(),
 			"exp": testNow.Add(-skew).Unix(),
 		}},
 	}
