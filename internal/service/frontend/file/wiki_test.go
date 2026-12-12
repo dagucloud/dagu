@@ -410,15 +410,29 @@ func TestProjectWikiInDAGDirectory(t *testing.T) {
 	assert.Equal(t, []string{"home"}, flatIDs(t, f.defaultWiki(t)))
 }
 
+// A project without its DAG directory, such as a missing one, has a wiki
+// with no pages, so its wiki page and searches of every project answer. A
+// write fails rather than make the directory again.
 func TestProjectWikiNeedsDAGDirectory(t *testing.T) {
 	t.Parallel()
 
 	f := newWikiFixture(t)
 	weather, err := f.registry.Create(t.Context(), project.CreateInput{Name: "weather"})
 	require.NoError(t, err)
+	store := f.wikis.projectStore(weather)
+	ctx := t.Context()
 
-	_, err = f.wikis.storeOf(t.Context(), weather)
-	require.ErrorIs(t, err, os.ErrNotExist)
+	assert.Empty(t, flatIDs(t, store))
+	tree, err := store.List(ctx, wiki.ListPagesOptions{Page: 1, PerPage: 100})
+	require.NoError(t, err)
+	assert.Empty(t, tree.Items)
+	found, err := store.SearchCursor(ctx, wiki.SearchPagesOptions{Query: "needle", Limit: 10})
+	require.NoError(t, err)
+	assert.Empty(t, found.Items)
+	_, err = store.Get(ctx, "home")
+	assert.ErrorIs(t, err, wiki.ErrPageNotFound)
+
+	require.ErrorIs(t, store.Create(ctx, "home", "text"), os.ErrNotExist)
 	assert.NoDirExists(t, filepath.Join(f.cfg.Paths.ProjectsDir, "weather"))
 }
 
