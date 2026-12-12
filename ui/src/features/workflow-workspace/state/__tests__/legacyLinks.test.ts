@@ -449,4 +449,20 @@ describe('legacyToWorkspaceUrl', () => {
       to: '/dags/flow.yaml?dock=history&remoteNode=edge&project=payments',
     });
   });
+
+  // R3, R5 and R11 keep every other key of the old link.
+  it.each([
+    ['status', '/dags/flow.yaml?step=s&remoteNode=edge'],
+    ['spec', '/dags/flow.yaml?step=s&remoteNode=edge&yaml=1'],
+    ['executions', '/dags/flow.yaml?step=s&remoteNode=edge'],
+  ])('drops ?workspace from the /%s redirect', (tab, to) => {
+    expect(
+      legacyToWorkspaceUrl(
+        FILE,
+        tab,
+        new URLSearchParams('step=s&remoteNode=edge&workspace=ops'),
+        { dagName: 'flow' }
+      )
+    ).toEqual({ kind: 'redirect', to });
+  });
 });

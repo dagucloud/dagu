@@ -149,9 +149,12 @@ function runPage(
 export function resolveLegacyLink(
   fileName: string,
   tab: string | undefined,
-  search: URLSearchParams,
+  linked: URLSearchParams,
   ctx: { dagName: string | null }
 ): LegacyResolution {
+  // ?workspace, the v2 scope that projects replace, names nothing now.
+  const search = new URLSearchParams(linked);
+  search.delete('workspace');
   const dagRunId = text(search, 'dagRunId');
   const subDAGRunId = text(search, 'subDAGRunId');
   const rootName = text(search, 'dagRunName') ?? ctx.dagName;
