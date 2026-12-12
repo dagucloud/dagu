@@ -536,6 +536,9 @@ type CreateAPIKeyInput struct {
 	// ProjectGrants limit the key to projects. With them, workspace access
 	// limited to no workspace leaves the key no server-wide role.
 	ProjectGrants []auth.ProjectGrant
+	// Admit, when set, runs once the key is stored. An error from it removes
+	// the key and its account, and is returned.
+	Admit func(ctx context.Context) error
 }
 
 // CreateAPIKeyResult contains the result of creating an API key.
@@ -592,12 +595,12 @@ func (s *Service) CreateAPIKey(ctx context.Context, input CreateAPIKeyInput, cre
 		applyServiceAccount(apiKey, account)
 	}
 	if err := s.apiKeyStore.Create(ctx, apiKey); err != nil {
-		if account != nil {
-			if deleteErr := s.serviceAccountStore.Delete(ctx, account.ID); deleteErr != nil {
-				return nil, errors.Join(err, deleteErr)
-			}
+		return nil, s.undoCreate(ctx, err, nil, account)
+	}
+	if input.Admit != nil {
+		if err := input.Admit(ctx); err != nil {
+			return nil, s.undoCreate(ctx, err, apiKey, account)
 		}
-		return nil, err
 	}
 
 	return &CreateAPIKeyResult{

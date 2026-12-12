@@ -11,8 +11,10 @@ import (
 	"log/slog"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/dagucloud/dagu/v2/internal/auth"
+	"github.com/google/uuid"
 )
 
 // SyncServiceAccounts gives an account to each service-account key whose
@@ -74,6 +76,259 @@ func (s *Service) SyncServiceAccounts(ctx context.Context) error {
 		}
 	}
 	return nil
+}
+
+// ServiceAccountWithKeys is a service account and its keys, oldest first.
+// Each key has the account's access and name.
+type ServiceAccountWithKeys struct {
+	Account *auth.ServiceAccount
+	Keys    []*auth.APIKey
+}
+
+// ListServiceAccounts returns every service account with its keys, by name
+// ignoring case.
+func (s *Service) ListServiceAccounts(ctx context.Context) ([]*ServiceAccountWithKeys, error) {
+	if s.apiKeyStore == nil {
+		return nil, ErrAPIKeyNotConfigured
+	}
+	accounts, err := s.serviceAccountStore.List(ctx)
+	if err != nil {
+		return nil, err
+	}
+	keys, err := s.keysByServiceAccount(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]*ServiceAccountWithKeys, 0, len(accounts))
+	for _, account := range accounts {
+		out = append(out, withKeys(account, keys[account.ID]))
+	}
+	slices.SortFunc(out, func(a, b *ServiceAccountWithKeys) int {
+		return cmp.Or(
+			strings.Compare(strings.ToLower(a.Account.Name), strings.ToLower(b.Account.Name)),
+			strings.Compare(a.Account.ID, b.Account.ID),
+		)
+	})
+	return out, nil
+}
+
+// GetServiceAccount returns the service account with the given ID and its
+// keys. Returns auth.ErrServiceAccountNotFound if the account does not exist.
+func (s *Service) GetServiceAccount(ctx context.Context, id string) (*ServiceAccountWithKeys, error) {
+	if s.apiKeyStore == nil {
+		return nil, ErrAPIKeyNotConfigured
+	}
+	account, err := s.serviceAccountStore.GetByID(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	keys, err := s.keysByServiceAccount(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return withKeys(account, keys[account.ID]), nil
+}
+
+// CreateServiceAccountInput contains the input for creating a service account.
+type CreateServiceAccountInput struct {
+	Name            string
+	Description     string
+	Role            auth.Role
+	WorkspaceAccess *auth.WorkspaceAccess
+	// ProjectGrants give roles in single projects. With them, workspace
+	// access limited to no workspace leaves the account no server-wide role.
+	ProjectGrants []auth.ProjectGrant
+	// Admit, when set, runs once the account is stored. An error from it
+	// removes the account, and is returned.
+	Admit func(ctx context.Context) error
+}
+
+// CreateServiceAccount creates an enabled service account with no keys.
+// Returns auth.ErrServiceAccountNameTaken if another account has the name,
+// ignoring case.
+func (s *Service) CreateServiceAccount(
+	ctx context.Context, input CreateServiceAccountInput, creatorID string,
+) (*auth.ServiceAccount, error) {
+	if s.apiKeyStore == nil {
+		return nil, ErrAPIKeyNotConfigured
+	}
+	if creatorID == "" {
+		return nil, ErrInvalidCreatorID
+	}
+	now := time.Now().UTC()
+	account := &auth.ServiceAccount{
+		ID:              uuid.NewString(),
+		Name:            input.Name,
+		Description:     input.Description,
+		Role:            input.Role,
+		WorkspaceAccess: auth.CloneWorkspaceAccess(input.WorkspaceAccess),
+		ProjectGrants:   slices.Clone(input.ProjectGrants),
+		CreatedAt:       now,
+		CreatedBy:       creatorID,
+		UpdatedAt:       now,
+	}
+	if err := s.serviceAccountStore.Create(ctx, account); err != nil {
+		return nil, err
+	}
+	if input.Admit != nil {
+		if err := input.Admit(ctx); err != nil {
+			return nil, s.undoCreate(ctx, err, nil, account)
+		}
+	}
+	return account, nil
+}
+
+// UpdateServiceAccountInput contains the input for updating a service
+// account. Nil fields stay as they are.
+type UpdateServiceAccountInput struct {
+	Name            *string
+	Description     *string
+	Role            *auth.Role
+	WorkspaceAccess *auth.WorkspaceAccess
+	// ProjectGrants, when non-nil, replaces the account's project grants.
+	ProjectGrants *[]auth.ProjectGrant
+	Disabled      *bool
+}
+
+// UpdateServiceAccount changes the service account with the given ID. A new
+// name or access applies to the next request with any of its keys. Returns
+// auth.ErrServiceAccountNotFound if the account does not exist, and
+// auth.ErrServiceAccountNameTaken if another account has the new name.
+func (s *Service) UpdateServiceAccount(
+	ctx context.Context, id string, input UpdateServiceAccountInput,
+) (*auth.ServiceAccount, error) {
+	if s.apiKeyStore == nil {
+		return nil, ErrAPIKeyNotConfigured
+	}
+	account, err := s.serviceAccountStore.GetByID(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	if input.Name != nil {
+		account.Name = *input.Name
+	}
+	if input.Description != nil {
+		account.Description = *input.Description
+	}
+	if input.Role != nil {
+		account.Role = *input.Role
+	}
+	if input.WorkspaceAccess != nil {
+		account.WorkspaceAccess = auth.CloneWorkspaceAccess(input.WorkspaceAccess)
+	}
+	if input.ProjectGrants != nil {
+		account.ProjectGrants = slices.Clone(*input.ProjectGrants)
+	}
+	if input.Disabled != nil {
+		account.Disabled = *input.Disabled
+	}
+	account.UpdatedAt = time.Now().UTC()
+	// The account is written first: it decides what its keys may do, and
+	// each key keeps a copy of its access and name for older releases.
+	if err := s.serviceAccountStore.Update(ctx, account); err != nil {
+		return nil, err
+	}
+	if input.Name == nil && input.Role == nil && input.WorkspaceAccess == nil && input.ProjectGrants == nil {
+		return account, nil
+	}
+	// The copies are written even when the request goes away, so the keys
+	// do not keep the account's former access.
+	if err := s.copyServiceAccount(context.WithoutCancel(ctx), account); err != nil {
+		return nil, err
+	}
+	return account, nil
+}
+
+// DeleteServiceAccount deletes the service account with the given ID and its
+// keys. A delete stopped part way can be repeated. Returns
+// auth.ErrServiceAccountNotFound if the account does not exist.
+func (s *Service) DeleteServiceAccount(ctx context.Context, id string) error {
+	if s.apiKeyStore == nil {
+		return ErrAPIKeyNotConfigured
+	}
+	if _, err := s.serviceAccountStore.GetByID(ctx, id); err != nil {
+		return err
+	}
+	keys, err := s.keysByServiceAccount(ctx)
+	if err != nil {
+		return err
+	}
+	// The keys go first. A start gives a key whose account is missing a new
+	// account, so the account is deleted only once no key names it.
+	for _, key := range keys[id] {
+		if err := s.apiKeyStore.Delete(ctx, key.ID); err != nil && !errors.Is(err, auth.ErrAPIKeyNotFound) {
+			return fmt.Errorf("delete API key %s: %w", key.Name, err)
+		}
+	}
+	return s.serviceAccountStore.Delete(ctx, id)
+}
+
+// copyServiceAccount rewrites the copy of account's access and name on each
+// of its keys whose copy differs.
+func (s *Service) copyServiceAccount(ctx context.Context, account *auth.ServiceAccount) error {
+	keys, err := s.keysByServiceAccount(ctx)
+	if err != nil {
+		return err
+	}
+	for _, key := range keys[account.ID] {
+		if copiesServiceAccount(key, account) {
+			continue
+		}
+		if err := s.apiKeyStore.CopyServiceAccount(ctx, key.ID, account); err != nil && !errors.Is(err, auth.ErrAPIKeyNotFound) {
+			return fmt.Errorf("copy the service account to API key %s: %w", key.Name, err)
+		}
+	}
+	return nil
+}
+
+// keysByServiceAccount reads the keys once and returns the service-account
+// keys by account ID, oldest first, as stored.
+func (s *Service) keysByServiceAccount(ctx context.Context) (map[string][]*auth.APIKey, error) {
+	stored, err := s.apiKeyStore.List(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("read the API keys: %w", err)
+	}
+	byAccount := make(map[string][]*auth.APIKey)
+	for _, key := range stored {
+		if key = auth.NormalizeAPIKeyMetadata(key); key.AttributionClass == auth.APIKeyAttributionServiceAccount {
+			byAccount[key.ServiceAccountID] = append(byAccount[key.ServiceAccountID], key)
+		}
+	}
+	for _, keys := range byAccount {
+		slices.SortFunc(keys, func(a, b *auth.APIKey) int {
+			return cmp.Or(a.CreatedAt.Compare(b.CreatedAt), strings.Compare(a.ID, b.ID))
+		})
+	}
+	return byAccount, nil
+}
+
+// withKeys returns account with keys, giving each key the account's access
+// and name.
+func withKeys(account *auth.ServiceAccount, keys []*auth.APIKey) *ServiceAccountWithKeys {
+	for _, key := range keys {
+		applyServiceAccount(key, account)
+	}
+	return &ServiceAccountWithKeys{Account: account, Keys: keys}
+}
+
+// undoCreate removes what a refused create stored, key and then account
+// when set, and returns cause, joined with the error of the removal if it
+// fails. The removal runs even when the request went away, so nothing
+// stays behind.
+func (s *Service) undoCreate(ctx context.Context, cause error, key *auth.APIKey, account *auth.ServiceAccount) error {
+	ctx = context.WithoutCancel(ctx)
+	if key != nil {
+		if err := s.apiKeyStore.Delete(ctx, key.ID); err != nil && !errors.Is(err, auth.ErrAPIKeyNotFound) {
+			return errors.Join(cause, err)
+		}
+	}
+	if account != nil {
+		if err := s.serviceAccountStore.Delete(ctx, account.ID); err != nil &&
+			!errors.Is(err, auth.ErrServiceAccountNotFound) {
+			return errors.Join(cause, err)
+		}
+	}
+	return cause
 }
 
 func (s *Service) serviceAccountsByID(ctx context.Context) (map[string]*auth.ServiceAccount, error) {

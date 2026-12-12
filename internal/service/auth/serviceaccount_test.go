@@ -6,6 +6,9 @@ package auth
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"maps"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -355,6 +358,169 @@ func (s *cancelAfterUpdate) Update(ctx context.Context, account *auth.ServiceAcc
 	err := s.ServiceAccountStore.Update(ctx, account)
 	s.cancel()
 	return err
+}
+
+// A create refused after its account was stored, by the key store for a
+// taken key name or by the caller's Admit, leaves neither the key nor the
+// account, also when the request went away in between.
+func TestCreateAPIKeyRefusedLeavesNothing(t *testing.T) {
+	refused := errors.New("refused")
+	tests := []struct {
+		name    string
+		keyName string
+		admit   func(context.Context) error
+		wantErr error
+	}{
+		{name: "KeyNameTaken", keyName: "taken", wantErr: auth.ErrAPIKeyAlreadyExists},
+		{name: "AdmitRefuses", keyName: "ci-1", admit: func(context.Context) error { return refused }, wantErr: refused},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			data := newKeyData()
+			svc := data.start(t)
+			_, err := svc.CreateAPIKey(context.Background(), CreateAPIKeyInput{Name: "taken", Role: auth.RoleViewer}, "admin-id")
+			require.NoError(t, err)
+			accounts := data.records(t, persis.CollectionServiceAccounts)
+			keys := data.records(t, persis.CollectionAPIKeys)
+
+			ctx, cancel := context.WithCancel(context.Background())
+			svc.serviceAccountStore = &cancelAfterCreate{ServiceAccountStore: svc.serviceAccountStore, cancel: cancel}
+			_, err = svc.CreateAPIKey(ctx, CreateAPIKeyInput{
+				Name: tt.keyName, Role: auth.RoleViewer, ServiceAccountName: "ci-bot", Admit: tt.admit,
+			}, "admin-id")
+			require.ErrorIs(t, err, tt.wantErr)
+
+			assert.Equal(t, accounts, data.records(t, persis.CollectionServiceAccounts))
+			assert.Equal(t, keys, data.records(t, persis.CollectionAPIKeys))
+		})
+	}
+}
+
+// A new name or access is copied onto every key of the account, also when
+// the request goes away after the account write. Keys of other accounts
+// keep theirs.
+func TestUpdateServiceAccountCopiesToKeys(t *testing.T) {
+	data := newKeyData()
+	svc := data.start(t)
+	first, err := svc.CreateAPIKey(context.Background(), CreateAPIKeyInput{
+		Name: "ci-1", Role: auth.RoleOperator, ServiceAccountName: "ci-bot",
+	}, "admin-id")
+	require.NoError(t, err)
+	accountID := first.APIKey.ServiceAccountID
+	second := storedServiceAccountKey("ci-2", "ci-2", "ci-bot", auth.RoleOperator, time.Now().UTC())
+	second.ServiceAccountID = accountID
+	data.write(t, second)
+	other, err := svc.CreateAPIKey(context.Background(), CreateAPIKeyInput{Name: "other", Role: auth.RoleOperator}, "admin-id")
+	require.NoError(t, err)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	svc.serviceAccountStore = &cancelAfterUpdate{ServiceAccountStore: svc.serviceAccountStore, cancel: cancel}
+	updated, err := svc.UpdateServiceAccount(ctx, accountID, UpdateServiceAccountInput{
+		Name: new("deploy-bot"), Role: new(auth.RoleViewer),
+	})
+	require.NoError(t, err)
+	assert.Equal(t, "deploy-bot", updated.Name)
+
+	for _, id := range []string{first.APIKey.ID, "ci-2"} {
+		stored := data.storedKey(t, id)
+		assert.Equal(t, auth.RoleViewer, stored.Role, id)
+		assert.Equal(t, "deploy-bot", stored.ServiceAccountName, id)
+	}
+	assert.Equal(t, auth.RoleOperator, data.storedKey(t, other.APIKey.ID).Role)
+}
+
+// The list carries each account's keys, oldest first, with the account's
+// access, and an account without keys.
+func TestListServiceAccounts(t *testing.T) {
+	ctx := context.Background()
+	data := newKeyData()
+	svc := data.start(t)
+	first, err := svc.CreateAPIKey(ctx, CreateAPIKeyInput{
+		Name: "ci-1", Role: auth.RoleOperator, ServiceAccountName: "ci-bot",
+	}, "admin-id")
+	require.NoError(t, err)
+	older := storedServiceAccountKey("ci-0", "ci-0", "stale", auth.RoleAdmin, time.Now().UTC().Add(-time.Hour))
+	older.ServiceAccountID = first.APIKey.ServiceAccountID
+	data.write(t, older)
+	_, err = svc.CreateServiceAccount(ctx, CreateServiceAccountInput{Name: "Alpha", Role: auth.RoleViewer}, "admin-id")
+	require.NoError(t, err)
+
+	list, err := svc.ListServiceAccounts(ctx)
+	require.NoError(t, err)
+	require.Len(t, list, 2)
+	assert.Equal(t, "Alpha", list[0].Account.Name)
+	assert.Empty(t, list[0].Keys)
+	assert.Equal(t, "ci-bot", list[1].Account.Name)
+	require.Len(t, list[1].Keys, 2)
+	assert.Equal(t, "ci-0", list[1].Keys[0].ID)
+	assert.Equal(t, first.APIKey.ID, list[1].Keys[1].ID)
+	assert.Equal(t, auth.RoleOperator, list[1].Keys[0].Role, "a key shows its account's access")
+	assert.Equal(t, "ci-bot", list[1].Keys[0].ServiceAccountName)
+}
+
+// Deleting an account deletes its keys first, so a delete stopped part way
+// leaves the account to delete again, and a start does not bring the
+// account back.
+func TestDeleteServiceAccount(t *testing.T) {
+	ctx := context.Background()
+	data := newKeyData()
+	svc := data.start(t)
+	first, err := svc.CreateAPIKey(ctx, CreateAPIKeyInput{
+		Name: "ci-1", Role: auth.RoleOperator, ServiceAccountName: "ci-bot",
+	}, "admin-id")
+	require.NoError(t, err)
+	accountID := first.APIKey.ServiceAccountID
+	second := storedServiceAccountKey("ci-2", "ci-2", "ci-bot", auth.RoleOperator, time.Now().UTC())
+	second.ServiceAccountID = accountID
+	data.write(t, second)
+	other, err := svc.CreateAPIKey(ctx, CreateAPIKeyInput{Name: "other", Role: auth.RoleOperator}, "admin-id")
+	require.NoError(t, err)
+
+	failing := &failSecondDelete{APIKeyStore: svc.apiKeyStore}
+	svc.apiKeyStore = failing
+	require.Error(t, svc.DeleteServiceAccount(ctx, accountID))
+	_, err = data.accounts().GetByID(ctx, accountID)
+	require.NoError(t, err, "the account stays while a key is left")
+
+	require.NoError(t, svc.DeleteServiceAccount(ctx, accountID))
+	assert.Equal(t, []string{other.APIKey.ID}, slices.Collect(maps.Keys(data.records(t, persis.CollectionAPIKeys))))
+	require.NoError(t, data.start(t).SyncServiceAccounts(ctx))
+	_, err = data.accounts().GetByID(ctx, accountID)
+	assert.ErrorIs(t, err, auth.ErrServiceAccountNotFound)
+	assert.ErrorIs(t, svc.DeleteServiceAccount(ctx, accountID), auth.ErrServiceAccountNotFound)
+}
+
+// failSecondDelete fails the second key delete it is asked for.
+type failSecondDelete struct {
+	auth.APIKeyStore
+	deletes int
+}
+
+func (s *failSecondDelete) Delete(ctx context.Context, id string) error {
+	if s.deletes++; s.deletes == 2 {
+		return errors.New("disk full")
+	}
+	return s.APIKeyStore.Delete(ctx, id)
+}
+
+// cancelAfterCreate cancels the request once an account is stored, and
+// refuses a delete for a request that went away, as a store on disk does.
+type cancelAfterCreate struct {
+	auth.ServiceAccountStore
+	cancel context.CancelFunc
+}
+
+func (s *cancelAfterCreate) CreateMissing(ctx context.Context, accounts []*auth.ServiceAccount) error {
+	err := s.ServiceAccountStore.CreateMissing(ctx, accounts)
+	s.cancel()
+	return err
+}
+
+func (s *cancelAfterCreate) Delete(ctx context.Context, id string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	return s.ServiceAccountStore.Delete(ctx, id)
 }
 
 // The read paths give a service-account key its account's access, also
