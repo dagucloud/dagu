@@ -14,7 +14,7 @@ import {
 const mocks = vi.hoisted(() => ({ canWrite: true }));
 
 vi.mock('@/contexts/AuthContext', () => ({
-  useCanWriteForWorkspace: () => mocks.canWrite,
+  useCanWrite: () => mocks.canWrite,
 }));
 vi.mock('@/hooks/api', () => ({
   useClient: () => ({ POST: vi.fn(), PUT: vi.fn(), DELETE: vi.fn() }),
@@ -27,8 +27,8 @@ function renderButtons() {
   return render(
     <MemoryRouter initialEntries={['/dags/etl']}>
       <RemoteNodeProvider remoteNode="remote-a">
-        <WorkflowRenameButton fileName="etl" workspaceName="ops" />
-        <WorkflowDeleteButton fileName="etl" workspaceName="ops" />
+        <WorkflowRenameButton fileName="etl" />
+        <WorkflowDeleteButton fileName="etl" />
       </RemoteNodeProvider>
     </MemoryRouter>
   );

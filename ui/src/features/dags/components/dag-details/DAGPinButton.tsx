@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { useErrorModal } from '@/components/ui/error-modal';
-import { useCanWriteForWorkspace } from '@/contexts/AuthContext';
+import { useCanWrite } from '@/contexts/AuthContext';
 import { useRemoteNode } from '@/contexts/RemoteNodeContext';
 import { useClient } from '@/hooks/api';
 import React from 'react';
@@ -14,17 +14,15 @@ type Props = {
   /** Workflow name used in the accessible label. */
   name: string;
   pinned: boolean;
-  /** Workspace that decides whether the user may pin. */
-  workspace: string;
   /** Called after the pin changes on the server. */
   onChanged?: () => void;
 };
 
 /** Pins the workflow for all users from its header. */
-function DAGPinButton({ fileName, name, pinned, workspace, onChanged }: Props) {
+function DAGPinButton({ fileName, name, pinned, onChanged }: Props) {
   const client = useClient();
   const remoteNode = useRemoteNode();
-  const canPin = useCanWriteForWorkspace(workspace);
+  const canPin = useCanWrite();
   const { showError } = useErrorModal();
   // Reflects the click right away; the parent's refresh confirms it.
   const [shownPinned, setShownPinned] = React.useState(pinned);

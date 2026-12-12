@@ -79,8 +79,6 @@ export interface WorkspacePermissions {
   canRunDags: boolean;
   /** Run unsaved draft, Run step. */
   canExecute: boolean;
-  /** Approve, reject and submit of manual actions (together with canRunDags). */
-  canExecuteForWorkspace: boolean;
   isAdmin: boolean;
   canManageProfiles: boolean;
   /** False on a remote node: the gate describes the local server only. */

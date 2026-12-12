@@ -6,7 +6,7 @@
  *
  * @module features/dags/components/dag-editor
  */
-import { useCanWriteForWorkspace } from '@/contexts/AuthContext';
+import { useCanWrite } from '@/contexts/AuthContext';
 import { Button } from '@/components/ui/button';
 import ConfirmModal from '@/components/ui/confirm-dialog';
 import { useErrorModal } from '@/components/ui/error-modal';
@@ -25,13 +25,11 @@ import { useI18n } from '@/i18n/I18nProvider';
 type Props = {
   /** DAG file name */
   fileName: string;
-  /** Workspace label value for the DAG; empty/null means default. */
-  workspace?: string | null;
 };
 
 /** Rename and Delete of a DAG file, for any trigger (buttons or a menu). */
 export interface DAGEditActions {
-  /** The user may rename and delete the DAG in its workspace. */
+  /** The user may rename and delete the DAG in its project. */
   canWrite: boolean;
   openRename(): void;
   openDelete(): void;
@@ -43,12 +41,9 @@ export interface DAGEditActions {
  * Holds the rename and delete dialogs of a DAG and the requests that they
  * send. After a success, the page loads the renamed DAG or the DAG list.
  */
-export function useDAGEditActions(
-  fileName: string,
-  workspace?: string | null
-): DAGEditActions {
+export function useDAGEditActions(fileName: string): DAGEditActions {
   const remoteNode = useRemoteNode();
-  const canWrite = useCanWriteForWorkspace(workspace);
+  const canWrite = useCanWrite();
   const client = useClient();
   const { showError } = useErrorModal();
   const { ts } = useI18n();
@@ -195,12 +190,10 @@ export function useDAGEditActions(
 /**
  * DAGEditButtons provides icon buttons for renaming and deleting a DAG
  */
-function DAGEditButtons({ fileName, workspace }: Props) {
+function DAGEditButtons({ fileName }: Props) {
   const { ts } = useI18n();
-  const { canWrite, openRename, openDelete, dialogs } = useDAGEditActions(
-    fileName,
-    workspace
-  );
+  const { canWrite, openRename, openDelete, dialogs } =
+    useDAGEditActions(fileName);
 
   if (!canWrite) {
     return null;

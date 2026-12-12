@@ -54,7 +54,7 @@ vi.mock('@/hooks/api', () => ({
 }));
 
 vi.mock('@/contexts/AuthContext', () => ({
-  useCanWriteForWorkspace: () => mocks.canWrite,
+  useCanWrite: () => mocks.canWrite,
 }));
 
 vi.mock('@/components/ui/error-modal', () => ({

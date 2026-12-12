@@ -17,7 +17,7 @@ import {
   Status,
   StatusLabel,
 } from '@/api/v1/schema';
-import { useCanExecuteForWorkspace } from '@/contexts/AuthContext';
+import { useCanExecute } from '@/contexts/AuthContext';
 import { useClient } from '@/hooks/api';
 import { HumanTasksTab } from '../HumanTasksTab';
 
@@ -31,7 +31,7 @@ vi.mock('@/hooks/api', () => ({
 }));
 
 vi.mock('@/contexts/AuthContext', () => ({
-  useCanExecuteForWorkspace: vi.fn(),
+  useCanExecute: vi.fn(),
 }));
 
 vi.mock('@/contexts/RemoteNodeContext', () => ({
@@ -126,7 +126,7 @@ function pushBackRun(
 }
 
 beforeEach(() => {
-  vi.mocked(useCanExecuteForWorkspace).mockReturnValue(true);
+  vi.mocked(useCanExecute).mockReturnValue(true);
   vi.mocked(useClient).mockReturnValue({
     POST: postMock.mockResolvedValue({ error: undefined }),
   } as unknown as ReturnType<typeof useClient>);
@@ -490,8 +490,8 @@ describe('HumanTasksTab', () => {
     expect(screen.queryByText(/is not waiting/)).not.toBeInTheDocument();
   });
 
-  it('disables mutations without workspace execute permission', () => {
-    vi.mocked(useCanExecuteForWorkspace).mockReturnValue(false);
+  it('disables mutations without project execute permission', () => {
+    vi.mocked(useCanExecute).mockReturnValue(false);
     render(<HumanTasksTab dagRun={humanTaskRun()} onChanged={vi.fn()} />);
 
     expect(
@@ -609,8 +609,8 @@ describe('HumanTasksTab choice form', () => {
     ).toEqual(['Merge', 'Skip']);
   });
 
-  it('disables the choices without workspace execute permission', () => {
-    vi.mocked(useCanExecuteForWorkspace).mockReturnValue(false);
+  it('disables the choices without project execute permission', () => {
+    vi.mocked(useCanExecute).mockReturnValue(false);
     render(
       <HumanTasksTab dagRun={humanTaskRun(decisionForm)} onChanged={vi.fn()} />
     );
@@ -803,7 +803,7 @@ describe('HumanTasksTab push-back', () => {
       status: Status.Running,
     },
   ])('disables push-back $name', ({ canExecute, status }) => {
-    vi.mocked(useCanExecuteForWorkspace).mockReturnValue(canExecute);
+    vi.mocked(useCanExecute).mockReturnValue(canExecute);
     render(
       <HumanTasksTab
         dagRun={{ ...pushBackRun(), status }}
@@ -928,7 +928,7 @@ describe('HumanTasksTab step filter', () => {
   });
 
   it('keeps the execute gate', () => {
-    vi.mocked(useCanExecuteForWorkspace).mockReturnValue(false);
+    vi.mocked(useCanExecute).mockReturnValue(false);
     render(
       <HumanTasksTab
         dagRun={twoTaskRun()}

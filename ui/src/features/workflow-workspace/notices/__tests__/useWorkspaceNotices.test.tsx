@@ -26,7 +26,7 @@ import { useWorkspaceNotices } from '../useWorkspaceNotices';
 
 vi.mock('@/contexts/AuthContext', () => ({
   useIsAdmin: vi.fn(),
-  useCanExecuteForWorkspace: () => true,
+  useCanExecute: () => true,
 }));
 
 const ws = vi.hoisted(() => ({ dock: null as unknown }));

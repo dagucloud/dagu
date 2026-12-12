@@ -371,7 +371,6 @@ beforeEach(() => {
     canWrite: true,
     canRunDags: true,
     canExecute: true,
-    canExecuteForWorkspace: true,
     isAdmin: false,
     canManageProfiles: false,
     canManageWebhooks: false,

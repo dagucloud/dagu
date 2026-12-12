@@ -294,13 +294,6 @@ export function useCanWriteCalendars(): boolean {
 }
 
 /**
- * Whether the user can change a DAG. Its `workspace` label no longer narrows
- * the role, so the workspace is not read.
- */
-export const useCanWriteForWorkspace: (workspace?: string | null) => boolean =
-  useCanWrite;
-
-/**
  * Whether the user can change saved views, which takes the developer role
  * server-wide or in the selected project. The server checks each view.
  */
@@ -356,13 +349,6 @@ export function useCanExecute(): boolean {
   if (!user) return false;
   return roleAtLeast(role, UserRole.operator);
 }
-
-/**
- * Whether the user can run a DAG. Its `workspace` label no longer narrows
- * the role, so the workspace is not read.
- */
-export const useCanExecuteForWorkspace: (workspace?: string | null) => boolean =
-  useCanExecute;
 
 export function useCanAccessSystemStatus(): boolean {
   const { user } = useAuth();

@@ -112,7 +112,7 @@ vi.mock('../../data/useWorkspacePermissions', () => ({
 // The human task card checks execute permission through the auth context.
 vi.mock('@/contexts/AuthContext', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/contexts/AuthContext')>()),
-  useCanExecuteForWorkspace: () => true,
+  useCanExecute: () => true,
 }));
 vi.mock('../../dock/DockContext', () => ({
   useDock: () => ({ openStep: dock.openStep }),
@@ -284,7 +284,6 @@ beforeEach(() => {
     canWrite: true,
     canRunDags: true,
     canExecute: true,
-    canExecuteForWorkspace: true,
     isAdmin: false,
     canManageProfiles: false,
     canManageWebhooks: false,

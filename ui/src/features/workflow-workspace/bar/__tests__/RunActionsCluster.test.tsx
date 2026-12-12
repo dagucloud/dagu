@@ -47,10 +47,9 @@ vi.mock('@/contexts/ConfigContext', () => ({
   useConfig: () => ({ permissions: { runDags: h.runDags } }),
 }));
 vi.mock('@/contexts/AuthContext', () => ({
-  useCanWriteForWorkspace: () => h.canWrite,
-  useCanExecute: () => true,
+  useCanWrite: () => h.canWrite,
   // It checks runDags as the app's hook does.
-  useCanExecuteForWorkspace: () => h.runDags,
+  useCanExecute: () => h.runDags,
   useIsAdmin: () => false,
   useCanManageProfiles: () => false,
   useCanManageWebhooks: () => false,

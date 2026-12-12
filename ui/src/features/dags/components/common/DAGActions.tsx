@@ -26,7 +26,7 @@ import { CircleStop, Play, RotateCcw, X } from 'lucide-react';
 import React from 'react';
 import { components, Status } from '../../../../api/v1/schema';
 import {
-  useCanExecuteForWorkspace,
+  useCanExecute,
   useCanManageProfiles,
 } from '../../../../contexts/AuthContext';
 import { useRemoteNode } from '../../../../contexts/RemoteNodeContext';
@@ -35,7 +35,6 @@ import { useUnsavedChanges } from '../../../../contexts/UnsavedChangesContext';
 import { useClient, useQuery } from '../../../../hooks/api';
 import { whenEnabled } from '../../../../hooks/queryUtils';
 import ConfirmModal from '@/components/ui/confirm-dialog';
-import { workspaceNameFromLabels } from '@/lib/workspace';
 import LabeledItem from '@/components/ui/labeled-item';
 import { getManualActionState } from '@/features/dag-runs/lib/manualActionState';
 import { getDAGRunTerminateActionDetails } from '../../../dag-runs/components/common/terminateAction';
@@ -138,10 +137,8 @@ function DAGActions({
     markActions ? action : undefined;
   const { ts } = useI18n();
   const dagContext = React.useContext(DAGContext);
-  // Start, Stop, and Retry take the operator role where the DAG belongs.
-  const canExecute = useCanExecuteForWorkspace(
-    workspaceNameFromLabels([...(dag?.labels ?? []), ...(dag?.tags ?? [])])
-  );
+  // Start, Stop, and Retry take the operator role in the project.
+  const canExecute = useCanExecute();
   const { hasUnsavedChanges, canSave, save } = useUnsavedChanges();
   const { showError } = useErrorModal();
   const { showToast } = useSimpleToast();

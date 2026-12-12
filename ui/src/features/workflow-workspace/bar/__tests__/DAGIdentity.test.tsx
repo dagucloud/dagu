@@ -20,7 +20,7 @@ vi.mock('@/contexts/ConfigContext', () => ({
   useConfig: () => ({ basePath: '/base' }),
 }));
 vi.mock('@/contexts/AuthContext', () => ({
-  useCanWriteForWorkspace: () => mocks.canWrite,
+  useCanWrite: () => mocks.canWrite,
 }));
 vi.mock('@/hooks/api', () => ({
   useClient: () => ({ PUT: mocks.put, DELETE: mocks.put }),

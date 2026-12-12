@@ -65,14 +65,21 @@ vi.mock('@/contexts/ConfigContext', () => ({
   useConfig: () => ({ permissions: { runDags: h.runDags } }),
 }));
 vi.mock('@/contexts/AuthContext', () => ({
-  useCanWriteForWorkspace: () => true,
   useCanExecute: () => h.canExecute,
-  // It checks runDags as the app's hook does.
-  useCanExecuteForWorkspace: () => h.runDags,
-  useIsAdmin: () => false,
   useCanManageProfiles: () => false,
-  useCanManageWebhooks: () => false,
-  useCanManageNotifications: () => false,
+}));
+// One role gives both gates; they are set apart here to cover each branch
+// of the button.
+vi.mock('../../data/useWorkspacePermissions', () => ({
+  useWorkspacePermissions: () => ({
+    canWrite: true,
+    canRunDags: h.runDags,
+    canExecute: h.canExecute,
+    isAdmin: false,
+    canManageProfiles: false,
+    canManageWebhooks: false,
+    canManageNotifications: false,
+  }),
 }));
 vi.mock('@/hooks/api', () => ({
   useClient: () => h.client,
