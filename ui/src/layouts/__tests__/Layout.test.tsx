@@ -47,6 +47,11 @@ vi.mock('@/components/project/MissingProjectBanner', () => ({
   MissingProjectBanner: () => null,
 }));
 
+vi.mock('@/contexts/AuthContext', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/contexts/AuthContext')>()),
+  useIsAdmin: () => true,
+}));
+
 vi.mock('../../menu', () => ({
   mainListItems: () => <div data-testid="sidebar-menu" />,
 }));
