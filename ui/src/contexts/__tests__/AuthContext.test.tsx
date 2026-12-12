@@ -14,6 +14,7 @@ import {
   useCanExecute,
   useCanExecuteForWorkspace,
   useCanManageAPIKeys,
+  useCanManageViews,
   useCanManageWebhooks,
   useCanTestNodes,
   useCanWrite,
@@ -259,6 +260,29 @@ describe('project-scoped permission hooks', () => {
         },
         projectRole,
         () => ({ manage: useCanManageAPIKeys() })
+      );
+
+      await waitFor(() => expect(result.current.user).not.toBeNull());
+      expect(result.current.manage).toBe(manage);
+    }
+  );
+
+  // Saved views belong to the project, so its developers change them.
+  it.each([
+    { projectRole: UserRole.developer, manage: true },
+    { projectRole: UserRole.operator, manage: false },
+  ])(
+    'let a $projectRole grant manage saved views: $manage',
+    async ({ projectRole, manage }) => {
+      const { result } = renderInProject(
+        {
+          id: 'user-1',
+          username: 'grantee',
+          role: UserRole.viewer,
+          workspaceAccess: { all: false, grants: [] },
+        },
+        projectRole,
+        () => ({ manage: useCanManageViews() })
       );
 
       await waitFor(() => expect(result.current.user).not.toBeNull());

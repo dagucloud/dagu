@@ -365,19 +365,16 @@ export function useCanWriteWorkspaceSettings(
 }
 
 /**
- * Whether the user can change saved views of a workspace. Views are kept for
- * the whole server, so the role for the workspace decides, whatever the
- * project.
+ * Whether the user can change saved views of a workspace: while projects are
+ * on, the role in the project of the page decides, as views belong to it.
  */
 export function useCanManageViews(workspace?: string | null): boolean {
   const { user } = useAuth();
   const config = useConfig();
+  const roleIn = useWorkspaceRole();
   if (config.authMode !== 'builtin') return config.permissions.writeDags;
   if (!user) return false;
-  return roleAtLeast(
-    effectiveWorkspaceRole(user, workspace ?? ''),
-    UserRole.developer
-  );
+  return roleAtLeast(roleIn(user, workspace ?? ''), UserRole.developer);
 }
 
 /**
