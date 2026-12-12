@@ -89,8 +89,8 @@ func TestTaskNeedsSandboxOfNodeStep(t *testing.T) {
 
 // The needs load accepts what admission accepts, with no I/O: a queue
 // override in place of a queue field that names an undeclared param, a
-// params schema that a URL names, which is not fetched, and repeated values
-// of a schema-backed param.
+// params schema that a URL or a file names, which is not read, repeated
+// values of a schema-backed param, and schedule overrides of such params.
 func TestTaskNeedsLoadsWhatAdmissionAccepts(t *testing.T) {
 	t.Parallel()
 
@@ -99,6 +99,10 @@ func TestTaskNeedsLoadsWhatAdmissionAccepts(t *testing.T) {
 	}{
 		"queue override": {"agents", "params:\n  - name: other\n    default: x\nqueue: ${params.lane}\n"},
 		"schema URL":     {"", "params:\n  schema: http://127.0.0.1:1/schema.json\n  values: 'lane=first lane=last'\n"},
+		// The schedule's overrides are checked against the schema, which the
+		// load does not read, so the check is left to admission.
+		"schema file with schedule params": {"", "params:\n  schema: ./params.schema.json\n" +
+			"schedule:\n  - expression: \"0 5 * * *\"\n    params:\n      lane: fast\n"},
 	} {
 		for steps, want := range map[string]bool{
 			"steps:\n  - id: verify\n    untrusted: true\n    run: make test\n": true,

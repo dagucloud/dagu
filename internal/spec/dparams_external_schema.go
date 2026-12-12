@@ -108,7 +108,14 @@ func deriveExternalSchemaParamDefs(root *jsonschema.Schema, defaults map[string]
 	return paramDefs, true
 }
 
+// errParamSchemaUnread is the error of params resolved against a schema that
+// the load did not read, as with WithoutSchemaFetch.
+var errParamSchemaUnread = errors.New("the params schema was not read, so params cannot be resolved against it")
+
 func resolveExternalSchemaEntries(plan *dagParamPlan, rawParams string, paramsList []string) ([]dagParamEntry, error) {
+	if plan.schema == nil {
+		return nil, errParamSchemaUnread
+	}
 	overridePairs, err := parseOverridePairs(rawParams, paramsList)
 	if err != nil {
 		return nil, err

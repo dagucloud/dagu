@@ -861,6 +861,9 @@ func (s *dagBuildState) validateScheduleParams() {
 	if err != nil {
 		return // The params transformer reports an invalid declaration.
 	}
+	if plan.kind == dagParamKindExternalSchema && plan.schema == nil {
+		return // A schema the load did not read checks nothing; admission does.
+	}
 	plan.inheritedNames = inheritedParamNames(s.ctx.baseDAG, plan)
 	opts := s.ctx.opts
 	opts.Flags |= buildFlagNoEval
