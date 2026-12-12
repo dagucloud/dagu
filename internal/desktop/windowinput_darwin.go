@@ -288,9 +288,12 @@ func keyWindowNumber(app uintptr) (number uint32, focused, known bool) {
 	var window uintptr
 	switch axUIElementCopyAttributeValue(app, cfName("AXFocusedWindow"), &window) {
 	case axErrorSuccess:
-		known = true
+		known = window == 0
 		if window != 0 {
+			// A window whose number cannot be read cannot be given the
+			// keyboard back either.
 			number = axWindowNumber(window)
+			known = number != 0
 			cfRelease(window)
 		}
 	case axErrorNoValue:
