@@ -9,10 +9,14 @@ import (
 	"testing"
 
 	openapiv1 "github.com/dagucloud/dagu/v2/api/v1"
+	"github.com/dagucloud/dagu/v2/internal/auth"
 	"github.com/dagucloud/dagu/v2/internal/cmn/backoff"
 	"github.com/dagucloud/dagu/v2/internal/dispatch"
 	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v2/internal/persis/file/projectregistry"
+	"github.com/dagucloud/dagu/v2/internal/project"
 	"github.com/dagucloud/dagu/v2/internal/service/coordinator"
+	"github.com/dagucloud/dagu/v2/internal/service/projectaccess"
 	"github.com/dagucloud/dagu/v2/internal/serviceregistry"
 	coordinatorv1 "github.com/dagucloud/dagu/v2/proto/coordinator/v1"
 	"github.com/stretchr/testify/assert"
@@ -96,6 +100,16 @@ func (s *stubCoordinatorClient) GetDAG(_ context.Context, _ string) (string, err
 	return "", errors.New("not implemented")
 }
 
+// serveDefaultProject gives api the project access of a server whose only
+// project is the default one.
+func serveDefaultProject(t *testing.T, api *API) {
+	t.Helper()
+	registry := projectregistry.New(t.TempDir())
+	_, err := registry.EnsureDefault(t.Context())
+	require.NoError(t, err)
+	api.projectRequests = projectaccess.New(registry)
+}
+
 func TestAPIGetWorkers_ReturnsPartialResultsWithErrors(t *testing.T) {
 	t.Parallel()
 
@@ -111,6 +125,7 @@ func TestAPIGetWorkers_ReturnsPartialResultsWithErrors(t *testing.T) {
 		},
 	}
 
+	serveDefaultProject(t, api)
 	resp, err := api.GetWorkers(context.Background(), openapiv1.GetWorkersRequestObject{})
 	require.NoError(t, err)
 
@@ -130,6 +145,7 @@ func TestAPIGetWorkers_ReturnsUnavailableWhenNoResults(t *testing.T) {
 		},
 	}
 
+	serveDefaultProject(t, api)
 	resp, err := api.GetWorkers(context.Background(), openapiv1.GetWorkersRequestObject{})
 	require.NoError(t, err)
 
@@ -149,6 +165,7 @@ func TestAPIGetWorkers_ReturnsWorkerVersion(t *testing.T) {
 		},
 	}
 
+	serveDefaultProject(t, api)
 	resp, err := api.GetWorkers(context.Background(), openapiv1.GetWorkersRequestObject{})
 	require.NoError(t, err)
 
@@ -159,6 +176,59 @@ func TestAPIGetWorkers_ReturnsWorkerVersion(t *testing.T) {
 	require.Equal(t, "2.27.0", *okResp.Workers[0].Version)
 	require.Nil(t, okResp.Workers[1].Version)
 	require.Equal(t, openapiv1.WorkerVersionDriftUnknown, okResp.Workers[1].VersionDrift)
+}
+
+// Each running task names the project of its run, so the page opens the
+// run there, and the tasks of the projects the caller cannot see are left
+// out.
+func TestAPIGetWorkers_NamesTaskProjects(t *testing.T) {
+	t.Parallel()
+
+	registry := projectregistry.New(t.TempDir())
+	_, err := registry.EnsureDefault(t.Context())
+	require.NoError(t, err)
+	weather, err := registry.Create(t.Context(), project.CreateInput{Name: "weather"})
+	require.NoError(t, err)
+	hidden, err := registry.Create(t.Context(), project.CreateInput{Name: "hidden"})
+	require.NoError(t, err)
+
+	api := &API{coordinatorCli: &stubCoordinatorClient{workers: []*coordinatorv1.WorkerInfo{{
+		WorkerId: "worker-1", LastHeartbeatAt: 1710000000,
+		RunningTasks: []*coordinatorv1.RunningTask{
+			{DagRunId: "run-default", DagName: "etl"},
+			{DagRunId: "run-weather", DagName: "etl", Project: &coordinatorv1.ProjectScope{ProjectId: weather.ID}},
+			{DagRunId: "run-hidden", DagName: "etl", Project: &coordinatorv1.ProjectScope{ProjectId: hidden.ID}},
+		},
+	}}}}
+	api.projectRequests = projectaccess.New(registry)
+	api.projectAPIs = func(project.Project) (*API, bool) { return api, true }
+
+	tasks := func(ctx context.Context) map[string]string {
+		t.Helper()
+		resp, err := api.GetWorkers(ctx, openapiv1.GetWorkersRequestObject{})
+		require.NoError(t, err)
+		okResp, ok := resp.(openapiv1.GetWorkers200JSONResponse)
+		require.True(t, ok)
+		require.Len(t, okResp.Workers, 1)
+		projects := map[string]string{}
+		for _, task := range okResp.Workers[0].RunningTasks {
+			require.NotNil(t, task.Project, task.DagRunId)
+			projects[task.DagRunId] = *task.Project
+		}
+		return projects
+	}
+
+	assert.Equal(t, map[string]string{
+		"run-default": "default", "run-weather": "weather", "run-hidden": "hidden",
+	}, tasks(t.Context()))
+
+	limited := auth.WithUser(t.Context(), &auth.User{
+		Role:            auth.RoleDeveloper,
+		WorkspaceAccess: &auth.WorkspaceAccess{},
+		ProjectGrants:   []auth.ProjectGrant{{ProjectID: weather.ID, Role: auth.RoleDeveloper}},
+		AuthProvider:    auth.AuthProviderCloud,
+	})
+	assert.Equal(t, map[string]string{"run-weather": "weather"}, tasks(limited))
 }
 
 func TestWorkerVersionDrift(t *testing.T) {
@@ -198,6 +268,7 @@ func TestAPIGetWorkers_ReturnsConnection(t *testing.T) {
 		},
 	}
 
+	serveDefaultProject(t, api)
 	resp, err := api.GetWorkers(context.Background(), openapiv1.GetWorkersRequestObject{})
 	require.NoError(t, err)
 	okResp, ok := resp.(openapiv1.GetWorkers200JSONResponse)
@@ -244,6 +315,7 @@ func TestAPIGetWorkers_ReturnsCertificate(t *testing.T) {
 		},
 	}
 
+	serveDefaultProject(t, api)
 	resp, err := api.GetWorkers(context.Background(), openapiv1.GetWorkersRequestObject{})
 	require.NoError(t, err)
 	okResp, ok := resp.(openapiv1.GetWorkers200JSONResponse)

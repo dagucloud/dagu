@@ -585,6 +585,31 @@ func TestSandboxShortfallAmongProjectWorkers(t *testing.T) {
 	}
 }
 
+// A held run of another project, or of a library DAG, whose only matching
+// worker lacks projects fails saying the matching workers need them, not
+// only that no worker matched its selector.
+func TestHeldProjectDispatchFailsSayingWorkersLackProjects(t *testing.T) {
+	t.Parallel()
+
+	for _, scope := range []dispatch.ProjectScope{{ID: "weather-id"}, {Library: true}} {
+		f := newHoldFixture(t, holdWait)
+		f.h.projects = stubProjects{scope: scope, stores: &ProjectStores{DAGRunRepository: f.runs.repository}}
+		require.NoError(t, f.heartbeats.Upsert(t.Context(), dispatch.WorkerHeartbeatRecord{
+			WorkerID: "worker-old", Labels: map[string]string{"type": "cpu"}, Version: "2.28.0",
+			LastHeartbeatAt: time.Now().UnixMilli(), SandboxMode: new(""),
+		}))
+		task := cpuTask("run-project")
+		task.Project = convert.ProjectScopeToProto(scope)
+		_, err := f.h.Dispatch(t.Context(), &coordinatorv1.DispatchRequest{Task: task})
+		require.NoError(t, err)
+
+		ExpireHeldDispatchesForTest(f.h, time.Now().Add(2*holdWait))
+		runStatus := f.status(t, "run-project")
+		assert.Equal(t, ir.Failed, runStatus.Status)
+		assert.Equal(t, "no worker matched the selector {type: cpu} within 1m0s; the run needs a worker that supports projects, and the matching workers do not: upgrade them", runStatus.Error)
+	}
+}
+
 // A retry admitted to a queue that overrides a queue field naming an
 // undeclared param is refused for want of a sandbox, as its first
 // admission is, not with an internal error.

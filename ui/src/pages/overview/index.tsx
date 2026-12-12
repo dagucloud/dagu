@@ -92,7 +92,6 @@ export default function OverviewPage({
   const activeView = activeViewId
     ? views.find((v) => v.id === activeViewId)
     : undefined;
-  const canEditActiveView = useCanManageViews(activeView?.workspace ?? '');
 
   // If the active view tab references a view that no longer exists once views
   // have loaded, fall back to the default tab instead of a blank panel.
@@ -119,7 +118,7 @@ export default function OverviewPage({
           <h2 className="truncate text-sm font-semibold text-foreground">
             {activeView.name}
           </h2>
-          {canEditActiveView && (
+          {canWrite && (
             <button
               type="button"
               onClick={() => openEdit(activeView)}

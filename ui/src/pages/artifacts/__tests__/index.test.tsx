@@ -7,12 +7,7 @@ import dayjs from 'dayjs';
 import React from 'react';
 import { MemoryRouter, useLocation } from 'react-router-dom';
 import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest';
-import {
-  RunDateMode,
-  RunDatePreset,
-  ViewSpecType,
-  ViewWorkspaceScope,
-} from '@/api/v1/schema';
+import { RunDateMode, RunDatePreset, ViewSpecType } from '@/api/v1/schema';
 import type { ArtifactListItem } from '@/features/artifacts/hooks/artifactListPagination';
 import type { View } from '@/hooks/useViews';
 import { AppBarContext } from '@/contexts/AppBarContext';
@@ -154,8 +149,6 @@ function makeArtifactView(overrides: Partial<View> = {}): View {
     dateMode: RunDateMode.preset,
     datePreset: RunDatePreset.all,
     pinned: false,
-    workspace: '',
-    workspaceScope: ViewWorkspaceScope.all,
     createdAt: '2026-09-15T00:00:00Z',
     updatedAt: '2026-09-15T00:00:00Z',
     ...overrides,

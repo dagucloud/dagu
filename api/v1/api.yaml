@@ -58,7 +58,7 @@ tags:
   - name: "remote-nodes"
     description: "Remote node management operations (admin only)"
   - name: "secrets"
-    description: "Workspace secret registry operations"
+    description: "Secret registry operations of a project"
   - name: "connections"
     description: "OAuth apps and connections: accounts that steps use by name"
   - name: "profiles"
@@ -1995,7 +1995,7 @@ paths:
   /dags/{fileName}/missed-slots/dismissal:
     post:
       summary: "Dismiss the slots a DAG missed"
-      description: "Hides the DAG's missed slots from every user until a period that ends after the dismissal adds missed slots. A user who may suspend the DAG may dismiss them: the server allows running DAGs, and the user has an operator role or above in the DAG's workspace."
+      description: "Hides the DAG's missed slots from every user until a period that ends after the dismissal adds missed slots. A user who may suspend the DAG may dismiss them: the server allows running DAGs, and the user has an operator role or above in the DAG's project."
       operationId: "dismissDAGMissedSlots"
       tags:
         - "backfills"
@@ -3481,7 +3481,7 @@ paths:
                 draftOf:
                   type: string
                   minLength: 1
-                  description: "File name of the DAG that the spec is an unsaved edit of, such as the web UI sends for a run from the editor. When profile is omitted, the run takes that DAG's default profile. The caller needs write permission for the workspace of that DAG; a DAG that does not exist returns 404."
+                  description: "File name of the DAG that the spec is an unsaved edit of, such as the web UI sends for a run from the editor. When profile is omitted, the run takes that DAG's default profile. The caller needs write permission in the project of that DAG; a DAG that does not exist returns 404."
                 workerSelector:
                   allOf:
                     - $ref: "#/components/schemas/WorkerSelectorOverride"
@@ -7414,7 +7414,7 @@ paths:
   /notification-settings:
     get:
       summary: "Get notification settings"
-      description: "Returns workspace-level notification settings such as email delivery transport. Developer, manager, or admin only."
+      description: "Returns the server-wide notification settings, such as email delivery transport. Developer, manager, or admin only."
       operationId: "getNotificationSettings"
       tags:
         - "notifications"
@@ -7423,7 +7423,7 @@ paths:
         - $ref: "#/components/parameters/ProjectSelector"
       responses:
         "200":
-          description: "Workspace notification settings"
+          description: "Server-wide notification settings"
           content:
             application/json:
               schema:
@@ -7438,7 +7438,7 @@ paths:
     put:
       summary: "Update notification settings"
       description: |
-        Updates workspace-level notification settings. SMTP passwords are accepted
+        Updates the server-wide notification settings. SMTP passwords are accepted
         in the request but are never returned. Omit password on updates to preserve
         the existing password, or set clearPassword to remove it. A new host or
         port drops the stored password unless the same request sets it again.
@@ -7456,7 +7456,7 @@ paths:
               $ref: "#/components/schemas/NotificationWorkspaceSettingsInput"
       responses:
         "200":
-          description: "Workspace notification settings updated"
+          description: "Server-wide notification settings updated"
           content:
             application/json:
               schema:
@@ -10181,12 +10181,13 @@ paths:
   /skills:
     get:
       summary: "List skills"
-      description: "Lists the skill folders of the DAGs directory, sorted by name: at most the first 1000. A skill that is not in the Agent Skills format is listed too, with its errors: Dagu refuses to load it."
+      description: "Lists the skill folders of the project's DAG directory, sorted by name: at most the first 1000. A skill that is not in the Agent Skills format is listed too, with its errors: Dagu refuses to load it."
       operationId: "listSkills"
       tags:
         - "skills"
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
       responses:
         "200":
           description: "Skills"
@@ -10227,6 +10228,7 @@ paths:
         - "skills"
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
       requestBody:
         required: true
         content:
@@ -10302,6 +10304,7 @@ paths:
         - "skills"
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
         - $ref: "#/components/parameters/SkillName"
       responses:
         "200":
@@ -10349,6 +10352,7 @@ paths:
         - "skills"
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
         - $ref: "#/components/parameters/SkillName"
         - name: If-Match
           in: header
@@ -10439,6 +10443,7 @@ paths:
         - "skills"
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
         - $ref: "#/components/parameters/SkillName"
         - name: If-Match
           in: header
@@ -10507,6 +10512,7 @@ paths:
         - "skills"
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
         - $ref: "#/components/parameters/SkillName"
       responses:
         "200":
@@ -10565,6 +10571,7 @@ paths:
         - "skills"
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
         - $ref: "#/components/parameters/SkillName"
         - $ref: "#/components/parameters/SkillFilePath"
       responses:
@@ -10629,6 +10636,7 @@ paths:
         - "skills"
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
         - $ref: "#/components/parameters/SkillName"
         - $ref: "#/components/parameters/SkillFilePath"
         - name: If-Match
@@ -10716,6 +10724,7 @@ paths:
         - "skills"
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
         - $ref: "#/components/parameters/SkillName"
         - $ref: "#/components/parameters/SkillFilePath"
         - name: If-Match
@@ -13093,7 +13102,7 @@ paths:
                 $ref: "#/components/schemas/Error"
     post:
       summary: "Create a view"
-      description: "Creates a saved view configuration. Views are shared across users with access to their workspace scope."
+      description: "Creates a saved view configuration, which every user can see."
       operationId: "createView"
       tags:
         - "views"
@@ -14937,7 +14946,7 @@ paths:
   /connection-templates:
     get:
       summary: "List starter DAGs"
-      description: "Lists the starter DAGs, which work with a connection of any provider, each naming the given connection. The DAGs carry no workspace label. A connection name that breaks the name rule is refused with 400. Needs a signed-in user."
+      description: "Lists the starter DAGs, which work with a connection of any provider, each naming the given connection. A connection name that breaks the name rule is refused with 400. Needs a signed-in user."
       operationId: "listConnectionTemplates"
       tags:
         - "connections"
@@ -16178,7 +16187,7 @@ components:
           description: "Affected resource ID"
         workspace:
           type: string
-          description: "Canonical workspace for filtering"
+          description: "The v2 workspace that an entry written before v3.0 records"
         projectId:
           type: string
           description: "ID of the project the action was in, for an action in a project"
@@ -18096,13 +18105,13 @@ components:
 
     NotificationEmailTarget:
       type: object
-      description: "Email notification target. SMTP transport is configured in workspace notification settings."
+      description: "Email notification target. SMTP transport is configured in the server-wide notification settings."
       required:
         - to
       properties:
         from:
           type: string
-          description: "Sender address. Defaults to the workspace SMTP sender."
+          description: "Sender address. Defaults to the sender of the SMTP settings."
         to:
           type: array
           items:
@@ -18190,7 +18199,7 @@ components:
 
     NotificationSMTPSettingsInput:
       type: object
-      description: "Workspace SMTP transport input for notification email delivery. Values are encrypted at rest where applicable."
+      description: "SMTP transport input for notification email delivery. Values are encrypted at rest where applicable."
       properties:
         host:
           type: string
@@ -18220,7 +18229,7 @@ components:
 
     NotificationSMTPSettings:
       type: object
-      description: "Public workspace SMTP transport settings. The SMTP password is never returned."
+      description: "Public SMTP transport settings. The SMTP password is never returned."
       required:
         - passwordConfigured
       properties:
@@ -18247,7 +18256,7 @@ components:
 
     NotificationWorkspaceSettingsInput:
       type: object
-      description: "Workspace-level notification settings input"
+      description: "Server-wide notification settings input"
       properties:
         smtp:
           nullable: true
@@ -18256,7 +18265,7 @@ components:
 
     NotificationWorkspaceSettings:
       type: object
-      description: "Workspace-level notification settings"
+      description: "Server-wide notification settings"
       properties:
         smtp:
           $ref: "#/components/schemas/NotificationSMTPSettings"
@@ -18268,7 +18277,7 @@ components:
           format: date-time
         updatedBy:
           type: string
-          description: "User ID that last updated the workspace notification settings"
+          description: "User ID that last updated the notification settings"
 
     NotificationRouteInput:
       type: object
@@ -19395,9 +19404,6 @@ components:
         name:
           type: string
           description: "Logical name of the DAG"
-        workspace:
-          type: string
-          description: "Workspace label value for the DAG. Omitted for default DAGs and invalid workspace labels."
         schedule:
           type: array
           description: "List of scheduling expressions defining when DAG-runs should be created from this DAG"
@@ -20984,9 +20990,6 @@ components:
           $ref: "#/components/schemas/DAGRunId"
         name:
           $ref: "#/components/schemas/DAGName"
-        workspace:
-          type: string
-          description: "Workspace label value for the DAG-run. Omitted for default DAG-runs and invalid workspace labels."
         project:
           type: string
           description: "Name of the project the DAG-run belongs to. Set only on the DAG-runs that the queue paths list for a queue defined in config.yaml, which lists the runs of several projects."
@@ -22326,9 +22329,6 @@ components:
         name:
           type: string
           description: "Display label for the DAG result; file-backed search currently mirrors fileName"
-        workspace:
-          type: string
-          description: "Workspace label value for the matching DAG. Omitted for default DAGs and invalid workspace labels."
         project:
           type: string
           description: "Project the result belongs to."
@@ -22384,9 +22384,6 @@ components:
           items:
             type: string
           description: "Wiki page tags from YAML frontmatter"
-        workspace:
-          type: string
-          description: "Workspace that owns this Wiki page. Omitted for default Wiki pages."
         project:
           type: string
           description: "Project the result belongs to."
@@ -22483,9 +22480,6 @@ components:
           items:
             type: string
           description: "Wiki page tags from YAML frontmatter"
-        workspace:
-          type: string
-          description: "Workspace that owns this Wiki page. Omitted for default Wiki pages."
         content:
           type: string
           description: "Full file content including YAML frontmatter"
@@ -22518,9 +22512,6 @@ components:
           items:
             type: string
           description: "Wiki page tags from YAML frontmatter"
-        workspace:
-          type: string
-          description: "Workspace that owns this Wiki page. Omitted for default Wiki pages."
         modifiedAt:
           type: string
           format: date-time
@@ -22545,9 +22536,6 @@ components:
           items:
             type: string
           description: "Wiki page tags from YAML frontmatter. Only present on file nodes."
-        workspace:
-          type: string
-          description: "Workspace that owns this node. Omitted for default nodes."
         type:
           type: string
           enum:
@@ -22599,9 +22587,6 @@ components:
           items:
             type: string
           description: "Wiki page tags from YAML frontmatter"
-        workspace:
-          type: string
-          description: "Workspace that owns this Wiki page. Omitted for default Wiki pages."
         modifiedAt:
           type: string
           format: date-time
@@ -23860,6 +23845,9 @@ components:
           $ref: "#/components/schemas/DAGName"
         parentDagRunId:
           $ref: "#/components/schemas/DAGRunId"
+        project:
+          type: string
+          description: "The name of the project whose run the task runs. The list leaves out the tasks of the projects the caller cannot see."
       required:
         - dagRunId
         - dagName
@@ -24166,46 +24154,6 @@ components:
         - oidc
         - proxy
 
-    WorkspaceName:
-      type: string
-      description: "Workspace name. The reserved names all, default, and global are not allowed."
-      minLength: 1
-      maxLength: 64
-      pattern: "^[A-Za-z0-9_-]+$"
-      not:
-        enum:
-          - all
-          - default
-          - global
-
-    WorkspaceGrant:
-      type: object
-      description: "Role granted for a specific workspace"
-      properties:
-        workspace:
-          $ref: "#/components/schemas/WorkspaceName"
-        role:
-          $ref: "#/components/schemas/UserRole"
-      required:
-        - workspace
-        - role
-
-    WorkspaceAccess:
-      type: object
-      description: "Workspace access policy. all=true grants the top-level role in every workspace. all=false requires explicit workspace grants and a top-level viewer role."
-      properties:
-        all:
-          type: boolean
-          description: "Whether this identity can access all workspaces"
-        grants:
-          type: array
-          description: "Workspace-specific grants used when all=false"
-          items:
-            $ref: "#/components/schemas/WorkspaceGrant"
-      required:
-        - all
-        - grants
-
     ProjectGrant:
       type: object
       description: "Role granted in one project."
@@ -24221,7 +24169,7 @@ components:
 
     ProjectGrants:
       type: array
-      description: "Roles in single projects. A user or key whose workspaceAccess has all=false and no grants has no role outside these grants."
+      description: "Roles in single projects. An account without a server-wide role has only these roles."
       items:
         $ref: "#/components/schemas/ProjectGrant"
 
@@ -24547,15 +24495,14 @@ components:
           description: "User's password"
           minLength: 8
         role:
-          $ref: "#/components/schemas/UserRole"
-        workspaceAccess:
-          $ref: "#/components/schemas/WorkspaceAccess"
+          allOf:
+            - $ref: "#/components/schemas/UserRole"
+          description: "Server-wide role, which applies in every project. Omit it for a user whose only roles are its project grants."
         projectGrants:
           $ref: "#/components/schemas/ProjectGrants"
       required:
         - username
         - password
-        - role
 
     UpdateUserRequest:
       type: object
@@ -24567,9 +24514,12 @@ components:
           minLength: 1
           maxLength: 64
         role:
-          $ref: "#/components/schemas/UserRole"
-        workspaceAccess:
-          $ref: "#/components/schemas/WorkspaceAccess"
+          allOf:
+            - $ref: "#/components/schemas/UserRole"
+          description: "Server-wide role to set, which applies in every project. Cannot be sent with clearRole."
+        clearRole:
+          type: boolean
+          description: "Remove the server-wide role, leaving only the roles of the project grants. Cannot be sent with role."
         projectGrants:
           $ref: "#/components/schemas/ProjectGrants"
         isDisabled:
@@ -24587,9 +24537,9 @@ components:
           type: string
           description: "User's username"
         role:
-          $ref: "#/components/schemas/UserRole"
-        workspaceAccess:
-          $ref: "#/components/schemas/WorkspaceAccess"
+          allOf:
+            - $ref: "#/components/schemas/UserRole"
+          description: "Server-wide role, which applies in every project. Absent for a user whose only roles are its project grants."
         projectGrants:
           $ref: "#/components/schemas/ProjectGrants"
         authProvider:
@@ -24608,8 +24558,6 @@ components:
       required:
         - id
         - username
-        - role
-        - workspaceAccess
         - createdAt
         - updatedAt
 
@@ -24630,25 +24578,25 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/User"
-        oidcWorkspaceAccessSyncEnabled:
+        oidcProjectAccessSyncEnabled:
           type: boolean
-          description: "Whether OIDC workspace access is synchronized by this node"
+          description: "Whether this node synchronizes the project access of OIDC users at login"
         managedRoleProviders:
           type: array
           description: "Authentication providers that synchronize user roles at login on this node"
           uniqueItems: true
           items:
             $ref: "#/components/schemas/UserAuthProvider"
-        managedWorkspaceAccessProviders:
+        managedProjectAccessProviders:
           type: array
-          description: "Authentication providers that synchronize workspace access at login on this node"
+          description: "Authentication providers that synchronize project access at login on this node"
           uniqueItems: true
           items:
             $ref: "#/components/schemas/UserAuthProvider"
       required:
         - users
         - managedRoleProviders
-        - managedWorkspaceAccessProviders
+        - managedProjectAccessProviders
 
     APIKey:
       type: object
@@ -24664,9 +24612,9 @@ components:
           type: string
           description: "Purpose description"
         role:
-          $ref: "#/components/schemas/UserRole"
-        workspaceAccess:
-          $ref: "#/components/schemas/WorkspaceAccess"
+          allOf:
+            - $ref: "#/components/schemas/UserRole"
+          description: "Server-wide role, which applies in every project. Absent for a key whose only roles are its project grants."
         projectGrants:
           $ref: "#/components/schemas/ProjectGrants"
         allowedSurfaces:
@@ -24718,8 +24666,6 @@ components:
       required:
         - id
         - name
-        - role
-        - workspaceAccess
         - allowedSurfaces
         - attributionClass
         - keyPrefix
@@ -24761,9 +24707,9 @@ components:
           maxLength: 500
           description: "Purpose description"
         role:
-          $ref: "#/components/schemas/UserRole"
-        workspaceAccess:
-          $ref: "#/components/schemas/WorkspaceAccess"
+          allOf:
+            - $ref: "#/components/schemas/UserRole"
+          description: "Server-wide role, which applies in every project. Omit it for a key whose only roles are its project grants."
         projectGrants:
           $ref: "#/components/schemas/ProjectGrants"
         allowedSurfaces:
@@ -24786,7 +24732,6 @@ components:
           description: "Service-account display name when attributionClass is service_account"
       required:
         - name
-        - role
         - allowedSurfaces
         - attributionClass
 
@@ -24817,9 +24762,12 @@ components:
           maxLength: 500
           description: "New description"
         role:
-          $ref: "#/components/schemas/UserRole"
-        workspaceAccess:
-          $ref: "#/components/schemas/WorkspaceAccess"
+          allOf:
+            - $ref: "#/components/schemas/UserRole"
+          description: "Server-wide role to set, which applies in every project. Cannot be sent with clearRole."
+        clearRole:
+          type: boolean
+          description: "Remove the server-wide role, leaving only the roles of the project grants. Cannot be sent with role."
         projectGrants:
           $ref: "#/components/schemas/ProjectGrants"
         allowedSurfaces:
@@ -26789,14 +26737,6 @@ components:
         - failed
       description: "A status column available in a Kanban view."
 
-    ViewWorkspaceScope:
-      type: string
-      enum:
-        - all
-        - default
-        - workspace
-      description: "Workflows page workspace selection represented by the view."
-
     ViewSortField:
       type: string
       enum:
@@ -26869,16 +26809,6 @@ components:
             - artifact
           default: kanban
           description: "Saved view type."
-        workspace:
-          type: string
-          maxLength: 64
-          pattern: "^$|^[A-Za-z0-9_-]+$"
-          not:
-            enum:
-              - all
-              - default
-              - global
-          description: "Workspace filter. Empty string means all workspaces; otherwise use a workspace name."
         labels:
           type: array
           maxItems: 50
@@ -26939,8 +26869,6 @@ components:
           type: boolean
           default: false
           description: "Whether the view is pinned to the left sidebar."
-        workspaceScope:
-          $ref: "#/components/schemas/ViewWorkspaceScope"
         sortField:
           $ref: "#/components/schemas/ViewSortField"
         sortOrder:
@@ -26950,7 +26878,7 @@ components:
           description: "Whether the view only includes workflows that are scheduled or kept running by a restart policy of always or unless-stopped, and not suspended."
         isDefault:
           type: boolean
-          description: "Whether this is the default workflow view for its workspace scope."
+          description: "Whether the page of the view's type opens it by default. Each type has at most one default view."
 
     View:
       type: object
@@ -26967,8 +26895,6 @@ components:
         name:
           type: string
         type:
-          type: string
-        workspace:
           type: string
         labels:
           type: array
@@ -26988,8 +26914,6 @@ components:
           description: "Visible status columns in left-to-right display order."
         pinned:
           type: boolean
-        workspaceScope:
-          $ref: "#/components/schemas/ViewWorkspaceScope"
         sortField:
           $ref: "#/components/schemas/ViewSortField"
         sortOrder:

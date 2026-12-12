@@ -351,14 +351,14 @@ describe('AuditLogsPage', () => {
     ).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: 'Filters' }));
-    const workspaceInput = screen.getByPlaceholderText('Workspace');
-    fireEvent.change(workspaceInput, { target: { value: 'platform-team' } });
+    const credentialInput = screen.getByPlaceholderText('Credential ID');
+    fireEvent.change(credentialInput, { target: { value: 'credential-001' } });
 
     expect(
       screen.getByRole('button', { name: 'Filters (1)' })
     ).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Clear all filters' }));
-    expect(workspaceInput).toHaveValue('');
+    expect(credentialInput).toHaveValue('');
   });
 
   it('shows malformed detail payloads verbatim', async () => {

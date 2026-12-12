@@ -102,7 +102,7 @@ describe('SearchResult', () => {
     expect(link.getAttribute('href')).toBe('/dags/build/spec?project=team-a');
   });
 
-  // The informational workspace of a result never shortens the page path.
+  // A page under a directory loads more matches by its full path.
   it('loads more Wiki page matches by the full page path', async () => {
     render(
       <MemoryRouter>
@@ -114,7 +114,6 @@ describe('SearchResult', () => {
               id: 'team-a/runbooks/deploy',
               title: 'deploy',
               description: '',
-              workspace: 'team-a',
               matches: [
                 {
                   line: 'needle',

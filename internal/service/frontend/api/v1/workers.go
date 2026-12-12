@@ -58,6 +58,11 @@ func (a *API) GetWorkers(ctx context.Context, _ api.GetWorkersRequestObject) (ap
 		errors = append(errors, err.Error())
 	}
 
+	projects, err := a.runningTaskProjects(ctx)
+	if err != nil {
+		return nil, err
+	}
+
 	// Transform the response
 	for _, w := range workerInfos {
 		// Transform protobuf health status to API health status
@@ -80,7 +85,7 @@ func (a *API) GetWorkers(ctx context.Context, _ api.GetWorkersRequestObject) (ap
 			Labels:          w.Labels,
 			TotalPollers:    int(w.TotalPollers),
 			BusyPollers:     int(w.BusyPollers),
-			RunningTasks:    transformRunningTasks(w.RunningTasks),
+			RunningTasks:    transformRunningTasks(w.RunningTasks, projects),
 			LastHeartbeatAt: time.Unix(w.LastHeartbeatAt, 0).Format(time.RFC3339),
 			HealthStatus:    healthStatus,
 			VersionDrift:    workerVersionDrift(w.Version, config.Version),
@@ -114,11 +119,31 @@ func (a *API) GetWorkers(ctx context.Context, _ api.GetWorkersRequestObject) (ap
 	}, nil
 }
 
-// transformRunningTasks converts proto running tasks to API running tasks
-func transformRunningTasks(tasks []*coordinatorv1.RunningTask) []api.RunningTask {
-	result := make([]api.RunningTask, len(tasks))
-	for i, task := range tasks {
-		result[i] = api.RunningTask{
+// runningTaskProjects returns the name of each project the caller can see,
+// by the project ID that a running task records for it.
+func (a *API) runningTaskProjects(ctx context.Context) (map[string]string, error) {
+	user, err := a.projectCaller(ctx)
+	if err != nil {
+		return nil, err
+	}
+	visible, err := a.projectRequests.List(ctx, user)
+	if err != nil {
+		return nil, err
+	}
+	names := make(map[string]string, len(visible))
+	for _, access := range visible {
+		names[queuedProjectID(access.Project)] = access.Project.Name
+	}
+	return names, nil
+}
+
+// transformRunningTasks converts proto running tasks to API running tasks.
+// With projects, the name of each task's project, it names that project and
+// leaves out the tasks of the projects missing from it.
+func transformRunningTasks(tasks []*coordinatorv1.RunningTask, projects map[string]string) []api.RunningTask {
+	result := make([]api.RunningTask, 0, len(tasks))
+	for _, task := range tasks {
+		item := api.RunningTask{
 			DagRunId:         task.DagRunId,
 			DagName:          task.DagName,
 			StartedAt:        time.Unix(task.StartedAt, 0).Format(time.RFC3339),
@@ -127,6 +152,12 @@ func transformRunningTasks(tasks []*coordinatorv1.RunningTask) []api.RunningTask
 			ParentDagRunName: &task.ParentDagRunName,
 			ParentDagRunId:   &task.ParentDagRunId,
 		}
+		name, ok := projects[task.GetProject().GetProjectId()]
+		if !ok {
+			continue
+		}
+		item.Project = &name
+		result = append(result, item)
 	}
 	return result
 }

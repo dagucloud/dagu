@@ -14,11 +14,7 @@ import {
 import { Button } from '@/components/ui/button';
 import { useErrorModal } from '@/components/ui/error-modal';
 import { AppBarContext } from '../../contexts/AppBarContext';
-import {
-  useCanManageViews,
-  useCanWrite,
-  useWorkspaceWriteCheck,
-} from '../../contexts/AuthContext';
+import { useCanManageViews, useCanWrite } from '../../contexts/AuthContext';
 import { useSearchState } from '../../contexts/SearchStateContext';
 import { useUserPreferences } from '../../contexts/UserPreference';
 import DAGErrors from '../../features/dags/components/dag-editor/DAGErrors';
@@ -34,12 +30,6 @@ import {
   type WorkflowFilterSet,
   type WorkflowFilterView,
 } from '../../features/dags/components/dag-list/workflowViews';
-import {
-  findDefaultView,
-  savedScopeOf,
-  VIEW_SCOPE,
-  type ViewScope,
-} from '../../features/views/viewScope';
 import { buildDAGPageURL } from '../../features/dag-runs/lib/dagRunUrls';
 import { useDAGListActivity } from '../../features/dags/hooks/useDAGListActivity';
 import { setDAGPinned } from '../../features/dags/lib/dagPins';
@@ -279,14 +269,7 @@ function DAGsContent() {
   const canManageWorkflowViews = useCanManageViews();
   // Saved views are kept for the whole server; workflows, per project.
   const canDeleteDAGs = useCanWrite();
-  const canWriteWorkspace = useWorkspaceWriteCheck();
-  // The server authorizes a pin or an edit against the workflow's own
-  // workspace.
-  const canWriteDAG = React.useCallback(
-    (dag: components['schemas']['DAGFile']) =>
-      canWriteWorkspace(dag.dag.workspace),
-    [canWriteWorkspace]
-  );
+  const canWriteDAG = React.useCallback(() => canDeleteDAGs, [canDeleteDAGs]);
   const {
     views: sharedWorkflowViews,
     isLoading: workflowViewsLoading,
@@ -298,7 +281,9 @@ function DAGsContent() {
     () => sharedWorkflowViews.map(workflowFilterViewFromView),
     [sharedWorkflowViews]
   );
-  const defaultWorkflowViewId = findDefaultView(sharedWorkflowViews)?.id;
+  const defaultWorkflowViewId = sharedWorkflowViews.find(
+    (view) => view.isDefault
+  )?.id;
   const [olderDAGFiles, setOlderDAGFiles] = React.useState<
     components['schemas']['DAGFile'][]
   >([]);
@@ -664,13 +649,10 @@ function DAGsContent() {
       name: string,
       filters: DAGDefinitionsFilters,
       isDefault: boolean,
-      pinned: boolean,
-      scope: ViewScope
+      pinned: boolean
     ): ViewSpec => ({
       name,
       type: ViewSpecType.workflow,
-      workspace: scope.workspace,
-      workspaceScope: scope.workspaceScope,
       labels: [...filters.searchLabels],
       dagName: filters.searchText,
       activeOnly: filters.activeOnly,
@@ -879,7 +861,7 @@ function DAGsContent() {
     setWorkflowViewError(null);
     try {
       const view = await createView(
-        buildWorkflowViewSpec(name, filters, makeDefault, pinned, VIEW_SCOPE)
+        buildWorkflowViewSpec(name, filters, makeDefault, pinned)
       );
       applyFilters(workflowFilterViewFromView(view).filters, view.id, true);
     } catch (error) {
@@ -906,8 +888,7 @@ function DAGsContent() {
           view.name,
           filters,
           view.isDefault ?? false,
-          view.pinned ?? false,
-          savedScopeOf(view)
+          view.pinned ?? false
         )
       );
       applyFilters(
@@ -942,8 +923,7 @@ function DAGsContent() {
           target.name,
           workflowFilterViewFromView(target).filters,
           viewId !== undefined,
-          target.pinned ?? false,
-          savedScopeOf(target)
+          target.pinned ?? false
         )
       );
     } catch (error) {
@@ -972,8 +952,7 @@ function DAGsContent() {
           target.name,
           workflowFilterViewFromView(target).filters,
           target.isDefault ?? false,
-          pinned,
-          savedScopeOf(target)
+          pinned
         )
       );
     } catch (error) {
@@ -1003,8 +982,7 @@ function DAGsContent() {
           name,
           workflowFilterViewFromView(target).filters,
           target.isDefault ?? false,
-          target.pinned ?? false,
-          savedScopeOf(target)
+          target.pinned ?? false
         )
       );
     } catch (error) {

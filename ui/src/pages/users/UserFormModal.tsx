@@ -35,7 +35,7 @@ type UserFormModalProps = {
   open: boolean;
   user?: User;
   managedRoleProviders?: UserAuthProvider[];
-  managedWorkspaceAccessProviders?: UserAuthProvider[];
+  managedProjectAccessProviders?: UserAuthProvider[];
   onClose: () => void;
   onSuccess: () => void;
 };
@@ -53,7 +53,7 @@ export function UserFormModal({
   open,
   user,
   managedRoleProviders = [],
-  managedWorkspaceAccessProviders = [],
+  managedProjectAccessProviders = [],
   onClose,
   onSuccess,
 }: UserFormModalProps) {
@@ -66,21 +66,24 @@ export function UserFormModal({
     isEditing &&
     !!user.authProvider &&
     managedRoleProviders.includes(user.authProvider);
-  const workspaceAccessManaged =
+  const projectAccessManaged =
     isEditing &&
     !!user.authProvider &&
-    managedWorkspaceAccessProviders.includes(user.authProvider);
-  const authorizationManaged = roleManaged || workspaceAccessManaged;
+    managedProjectAccessProviders.includes(user.authProvider);
+  const authorizationManaged = roleManaged || projectAccessManaged;
   const managedProviderLabel =
     user?.authProvider === UserAuthProvider.proxy ? 'Proxy' : 'SSO';
   let managedBadgeLabel = ts('Project access managed by {provider}', {
     provider: managedProviderLabel,
   });
   if (roleManaged) {
-    managedBadgeLabel = workspaceAccessManaged
+    managedBadgeLabel = projectAccessManaged
       ? ts('Managed by {provider}', { provider: managedProviderLabel })
       : ts('Role managed by {provider}', { provider: managedProviderLabel });
   }
+  // While a provider manages roles, an admin may turn only viewer on or off
+  // server-wide, so a user without a server-wide role is offered viewer.
+  const managedRole = user?.role ?? UserRole.viewer;
 
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
@@ -94,9 +97,7 @@ export function UserFormModal({
   useEffect(() => {
     if (user) {
       setUsername(user.username);
-      setProjectAccess(
-        projectAccessOf(user.role, user.workspaceAccess, user.projectGrants)
-      );
+      setProjectAccess(projectAccessOf(user.role, user.projectGrants));
       setPassword('');
     } else {
       setUsername('');
@@ -117,11 +118,7 @@ export function UserFormModal({
     // An edit that leaves access as saved sends none, so needs no check.
     const changed =
       Object.keys(projectAccessPayload(projectAccess, user)).length > 0;
-    if (
-      !workspaceAccessManaged &&
-      changed &&
-      !hasProjectAccess(projectAccess)
-    ) {
+    if (!projectAccessManaged && changed && !hasProjectAccess(projectAccess)) {
       setError(t('common.needRole'));
       return;
     }
@@ -132,14 +129,11 @@ export function UserFormModal({
       const remoteNode = encodeURIComponent(
         appBarContext.selectedRemoteNode || 'local'
       );
-      const access = projectAccessPayload(projectAccess, user);
+      // Whether the user has a server-wide role is part of its project
+      // access, which a provider that manages only roles leaves to admins.
       const payload = {
         username,
-        ...(!roleManaged && { role: access.role }),
-        ...(!workspaceAccessManaged && {
-          workspaceAccess: access.workspaceAccess,
-          projectGrants: access.projectGrants,
-        }),
+        ...(!projectAccessManaged && projectAccessPayload(projectAccess, user)),
       };
       const endpoint = user
         ? `${config.apiURL}/users/${user.id}?remoteNode=${remoteNode}`
@@ -233,12 +227,12 @@ export function UserFormModal({
             value={projectAccess}
             onChange={setProjectAccess}
             projects={projects.projects}
-            managedRole={roleManaged ? user.role : undefined}
+            managedRole={roleManaged ? managedRole : undefined}
             roleDisabled={
               roleManaged &&
-              (workspaceAccessManaged || user.role !== UserRole.viewer)
+              (projectAccessManaged || managedRole !== UserRole.viewer)
             }
-            grantsDisabled={workspaceAccessManaged}
+            grantsDisabled={projectAccessManaged}
           />
 
           <div className="flex justify-end gap-2 pt-2">

@@ -153,7 +153,6 @@ function waitingRun(): Details {
     dagRunId: 'run-1',
     rootDAGRunName: 'example',
     rootDAGRunId: 'run-1',
-    workspace: 'production',
     status: Status.Waiting,
     statusLabel: StatusLabel.waiting,
     startedAt: '',
@@ -473,12 +472,11 @@ describe('StepManualActions', () => {
   });
 
   // parity:human-task-card
-  it('keeps the human task disabled without workspace execute permission', () => {
+  it('keeps the human task disabled without execute permission', () => {
     vi.mocked(useCanExecuteForWorkspace).mockReturnValue(false);
     renderFacts({ step: 'review' });
 
     const card = screen.getByTestId('ww-step-manual-actions');
-    expect(useCanExecuteForWorkspace).toHaveBeenCalledWith('production');
     expect(
       within(card).getByRole('button', { name: 'Complete task' })
     ).toBeDisabled();

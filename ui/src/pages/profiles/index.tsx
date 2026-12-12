@@ -50,7 +50,7 @@ import { useProjectRole, useRequestProject } from '@/contexts/ProjectContext';
 import { useClient, useQuery } from '@/hooks/api';
 import { whenEnabled } from '@/hooks/queryUtils';
 import dayjs from '@/lib/dayjs';
-import { roleAtLeast } from '@/lib/workspaceAccess';
+import { roleAtLeast } from '@/lib/roles';
 import { SecretRefsSection } from '@/pages/secrets';
 import {
   Globe2,

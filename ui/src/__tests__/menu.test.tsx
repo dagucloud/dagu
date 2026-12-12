@@ -12,12 +12,7 @@ import userEvent from '@/test/userEvent';
 import React from 'react';
 import { MemoryRouter } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import {
-  ProjectState,
-  UserRole,
-  ViewSpecType,
-  ViewWorkspaceScope,
-} from '@/api/v1/schema';
+import { ProjectState, UserRole, ViewSpecType } from '@/api/v1/schema';
 import { AppBarContext } from '@/contexts/AppBarContext';
 import { ConfigContext, type Config } from '@/contexts/ConfigContext';
 import {
@@ -463,13 +458,12 @@ describe('sidebar menu', () => {
     ).toBeNull();
   });
 
-  it('shows Git Sync to all-workspace viewers', () => {
+  it('shows Git Sync to server-wide viewers', () => {
     useAuthMock.mockReturnValue({
       user: {
         id: 'viewer-1',
         username: 'viewer',
         role: UserRole.viewer,
-        workspaceAccess: { all: true, grants: [] },
       },
     });
 
@@ -550,7 +544,6 @@ describe('sidebar menu', () => {
               ].indexOf(type)
             ],
             pinned: true,
-            workspaceScope: ViewWorkspaceScope.all,
           },
         ],
       }));
@@ -694,8 +687,7 @@ describe('sidebar menu', () => {
     });
   });
 
-  // A view saved with a v2 workspace scope stays listed with projects.
-  it('renders starred workflow views of every scope in the sidebar', () => {
+  it('renders starred workflow views in the sidebar', () => {
     useViewsMock.mockImplementation((type?: ViewSpecType) => ({
       views:
         type === ViewSpecType.workflow
@@ -704,14 +696,11 @@ describe('sidebar menu', () => {
                 id: 'workflow-1',
                 name: 'Production workflows',
                 pinned: true,
-                workspace: '',
               },
               {
                 id: 'other-scope',
                 name: 'Default workspace workflows',
                 pinned: true,
-                workspace: '',
-                workspaceScope: ViewWorkspaceScope.default,
               },
             ]
           : [],
@@ -744,8 +733,6 @@ describe('sidebar menu', () => {
                 id: 'run-1',
                 name: 'Failed runs',
                 pinned: true,
-                workspace: '',
-                workspaceScope: ViewWorkspaceScope.all,
               },
             ]
           : [],
@@ -770,8 +757,6 @@ describe('sidebar menu', () => {
                 id: 'artifact-1',
                 name: 'Nightly reports',
                 pinned: true,
-                workspace: '',
-                workspaceScope: ViewWorkspaceScope.all,
               },
             ]
           : [],
@@ -801,8 +786,6 @@ describe('sidebar menu', () => {
                 id: 'workflow-1',
                 name: 'Production workflows',
                 pinned: false,
-                workspace: '',
-                workspaceScope: ViewWorkspaceScope.all,
               },
             ]
           : [],

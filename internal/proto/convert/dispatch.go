@@ -320,6 +320,7 @@ func RunningTaskToProto(task *dispatch.RunningTask) *coordinatorv1.RunningTask {
 		ParentDagRunName: task.ParentDAGRunName,
 		ParentDagRunId:   task.ParentDAGRunID,
 		AttemptKey:       task.AttemptKey,
+		Project:          ProjectScopeToProto(task.Project),
 	}
 }
 
@@ -337,6 +338,7 @@ func ProtoToRunningTask(task *coordinatorv1.RunningTask) *dispatch.RunningTask {
 		ParentDAGRunName: task.ParentDagRunName,
 		ParentDAGRunID:   task.ParentDagRunId,
 		AttemptKey:       task.AttemptKey,
+		Project:          ProtoToProjectScope(task.GetProject()),
 	}
 }
 

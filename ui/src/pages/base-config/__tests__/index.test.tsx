@@ -1,13 +1,15 @@
 // Copyright (C) 2026 Yota Hamada
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-import { fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { AppBarContext } from '@/contexts/AppBarContext';
+import type { LeaveGuard } from '@/contexts/LeaveGuardHostContext';
+import { ProjectProvider, usePageLeaveGuard } from '@/contexts/ProjectContext';
 import { useQuery } from '@/hooks/api';
 import { hasUnsavedEdits } from '@/lib/unsavedEdits';
-import { WithProjectsOn } from '@/test/projects';
+import { projectsOn, WithProjectsOn } from '@/test/projects';
 import BaseConfigPage from '..';
 
 vi.mock('@/hooks/api', () => ({
@@ -148,5 +150,42 @@ describe('BaseConfigPage', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Revert' }));
     expect(hasUnsavedEdits()).toBe(false);
+  });
+
+  // A project switch shows another project's base config, so it asks before
+  // it drops an unsaved edit.
+  it('asks before a project switch drops an unsaved edit', () => {
+    useQueryMock.mockReturnValue({
+      data: { spec: 'env: []\n' },
+      error: undefined,
+      mutate: vi.fn(),
+    } as never);
+    let guardLeave: LeaveGuard = () => undefined;
+    function Switcher(): null {
+      guardLeave = usePageLeaveGuard();
+      return null;
+    }
+    renderPage(({ children }) => (
+      <ProjectProvider value={projectsOn}>
+        {children}
+        <Switcher />
+      </ProjectProvider>
+    ));
+    const leave = vi.fn();
+
+    act(() => guardLeave(leave));
+    expect(leave).toHaveBeenCalledTimes(1);
+
+    fireEvent.change(screen.getByLabelText('Base config'), {
+      target: { value: 'env:\n  - TZ: UTC\n' },
+    });
+    act(() => guardLeave(leave));
+    expect(leave).toHaveBeenCalledTimes(1);
+
+    const dialog = screen.getByRole('dialog', {
+      name: 'Leave without saving?',
+    });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Leave' }));
+    expect(leave).toHaveBeenCalledTimes(2);
   });
 });

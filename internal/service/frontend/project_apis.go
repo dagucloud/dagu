@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"time"
 
 	"golang.org/x/sync/singleflight"
 
@@ -247,6 +248,66 @@ func (s projectSnapshot) Get(ctx context.Context, name string) (project.Project,
 		}
 	}
 	return project.Project{}, fmt.Errorf("%w: %q", project.ErrNotFound, name)
+}
+
+// followingLifecycle has the server's project stores follow each change
+// that the lifecycle makes to the registry before it returns. The server
+// then serves a project it creates or restores, and again one whose delete
+// it refused after marking it, from the next request on, rather than from
+// its next check of the registry.
+type followingLifecycle struct {
+	apiv1.ProjectLifecycle
+	stores *persisfile.ProjectStoreCache
+	// wait bounds how long a change waits for the stores to follow it.
+	wait time.Duration
+}
+
+// followWait is the wait of followingLifecycle. The stores follow the
+// registry at its next check anyway, every 5 seconds, so a change made
+// while they are busy, as while a project's git sync stops for a delete,
+// answers without them.
+const followWait = 5 * time.Second
+
+func (l followingLifecycle) Create(ctx context.Context, in project.CreateInput) (project.Project, error) {
+	defer l.follow(ctx)
+	return l.ProjectLifecycle.Create(ctx, in)
+}
+
+func (l followingLifecycle) SetDisplayName(ctx context.Context, id, displayName string) (project.Project, error) {
+	defer l.follow(ctx)
+	return l.ProjectLifecycle.SetDisplayName(ctx, id, displayName)
+}
+
+func (l followingLifecycle) Delete(ctx context.Context, name string, grantsLock sync.Locker) (project.Project, error) {
+	defer l.follow(ctx)
+	return l.ProjectLifecycle.Delete(ctx, name, grantsLock)
+}
+
+func (l followingLifecycle) RestoreUnattached(ctx context.Context, name string) (project.Project, error) {
+	defer l.follow(ctx)
+	return l.ProjectLifecycle.RestoreUnattached(ctx, name)
+}
+
+// follow reads the registry into the stores, waiting at most l.wait. A
+// refused or failed change may have written it too, as a refused delete
+// removes its mark. The stores follow a registry they fail to read at its
+// next check.
+func (l followingLifecycle) follow(ctx context.Context) {
+	// The read goes on after the request or the wait ends, so that opening
+	// a project's stores never stops halfway.
+	ctx = context.WithoutCancel(ctx)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		if err := l.stores.Refresh(ctx); err != nil {
+			logger.Warn(ctx, "Failed to read the project registry after changing it; the server follows it at its next check",
+				tag.Error(err))
+		}
+	}()
+	select {
+	case <-done:
+	case <-time.After(l.wait):
+	}
 }
 
 // projectConfig returns cfg with the project's DAG directory, base config,

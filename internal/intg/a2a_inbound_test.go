@@ -118,7 +118,7 @@ func (e *a2aEnv) publish(t *testing.T, id, body string) {
 
 func (e *a2aEnv) user(t *testing.T, name string, role api.UserRole) string {
 	t.Helper()
-	resp := e.server.Client().Post("/api/v1/users", api.CreateUserRequest{Username: name, Password: "password123", Role: role}).
+	resp := e.server.Client().Post("/api/v1/users", api.CreateUserRequest{Username: name, Password: "password123", Role: new(role)}).
 		WithBearerToken(e.admin).ExpectStatus(http.StatusCreated).Send(t)
 	var body api.UserResponse
 	resp.Unmarshal(t, &body)
@@ -128,7 +128,7 @@ func (e *a2aEnv) user(t *testing.T, name string, role api.UserRole) string {
 func (e *a2aEnv) key(t *testing.T, name string, role api.UserRole, ownerID string, surfaces ...api.CreateAPIKeyRequestAllowedSurfaces) a2aKey {
 	t.Helper()
 	req := api.CreateAPIKeyRequest{
-		Name: name, Role: role, AllowedSurfaces: surfaces,
+		Name: name, Role: new(role), AllowedSurfaces: surfaces,
 		AttributionClass: api.CreateAPIKeyRequestAttributionClassServiceAccount,
 	}
 	if ownerID != "" {

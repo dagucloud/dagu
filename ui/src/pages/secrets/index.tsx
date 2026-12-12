@@ -89,7 +89,6 @@ const PROVIDER_LABELS: Record<SecretProviderType, string> = {
 
 const PROVIDERS = Object.values(SecretProviderType);
 const EXTERNAL_SECRET_REQUEST_URL = 'https://dagu.sh/contact';
-const SECRET_GLOBAL_SCOPE = 'global';
 
 function isRequestBasedProvider(provider: SecretProviderType): boolean {
   return provider !== SecretProviderType.dagu_managed;
@@ -160,7 +159,7 @@ export function SecretRefsSection(): React.ReactNode {
   const client = useClient();
   const appBarContext = useContext(AppBarContext);
   const remoteNode = appBarContext.selectedRemoteNode || 'local';
-  const canManageSecrets = useCanManageSecrets(SECRET_GLOBAL_SCOPE);
+  const canManageSecrets = useCanManageSecrets();
 
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);

@@ -477,7 +477,11 @@ type mockAttempt struct {
 	// sharedReads makes ReadStatus hand every caller the stored status
 	// itself, as the file store's cache does.
 	sharedReads bool
-	mu          sync.Mutex
+	// outputs holds the outputs written last, and statusAtOutputs the
+	// status the attempt held when they were written.
+	outputs         *ir.DAGRunOutputs
+	statusAtOutputs ir.Status
+	mu              sync.Mutex
 }
 
 func (m *mockAttempt) ID() string {
@@ -587,11 +591,19 @@ func (m *mockAttempt) IsAborting(_ context.Context) (bool, error) {
 }
 func (m *mockAttempt) Hide(_ context.Context) error { return nil }
 func (m *mockAttempt) Hidden() bool                 { return false }
-func (m *mockAttempt) WriteOutputs(_ context.Context, _ *ir.DAGRunOutputs) error {
+func (m *mockAttempt) WriteOutputs(_ context.Context, outputs *ir.DAGRunOutputs) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.outputs = outputs
+	if m.status != nil {
+		m.statusAtOutputs = m.status.Status
+	}
 	return nil
 }
 func (m *mockAttempt) ReadOutputs(_ context.Context) (*ir.DAGRunOutputs, error) {
-	return nil, nil
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.outputs, nil
 }
 func (m *mockAttempt) WriteStepMessages(_ context.Context, stepName string, messages []ir.LLMMessage) error {
 	m.mu.Lock()
@@ -4420,6 +4432,53 @@ func TestHandler_ZombieDetection(t *testing.T) {
 		require.NoError(t, err)
 		assert.Empty(t, resp.CancelledRuns)
 	})
+}
+
+// A run on a worker records its outputs where a local run does, from the
+// nodes of its final status, before that status is written. A status that is
+// not final records none, and a node reported as null is passed over.
+func TestReportStatusRecordsRunOutputs(t *testing.T) {
+	t.Parallel()
+
+	store := newMockDAGRunStore()
+	h := NewHandler(HandlerConfig{DAGRunRepository: store.repository})
+	ref := ir.DAGRunRef{Name: "etl", ID: "run-1"}
+	attempt := store.addAttempt(ref, &ir.DAGRunStatus{
+		Name: ref.Name, DAGRunID: ref.ID, AttemptID: "attempt-1", Status: ir.Running,
+	})
+	report := func(status ir.Status) {
+		t.Helper()
+		result, published := "hello", `{"count":2}`
+		protoStatus, err := convert.DAGRunStatusToProto(&ir.DAGRunStatus{
+			Name: ref.Name, DAGRunID: ref.ID, AttemptID: "attempt-1", Status: status,
+			FinishedAt: "2026-12-12T09:00:00Z", ParamsList: []string{"day=mon"},
+			Nodes: []*ir.Node{
+				{Step: ir.Step{Name: "fetch", Output: "RESULT"}, Status: ir.NodeSucceeded, OutputValue: &result},
+				{Step: ir.Step{Name: "count"}, Status: ir.NodeSucceeded, OutputsValue: &published},
+				nil,
+			},
+		})
+		require.NoError(t, err)
+		resp, err := h.ReportStatus(t.Context(), &coordinatorv1.ReportStatusRequest{Status: protoStatus})
+		require.NoError(t, err)
+		require.True(t, resp.Accepted, resp.Error)
+	}
+
+	report(ir.Running)
+	outputs, err := attempt.ReadOutputs(t.Context())
+	require.NoError(t, err)
+	assert.Nil(t, outputs)
+
+	report(ir.Succeeded)
+	outputs, err = attempt.ReadOutputs(t.Context())
+	require.NoError(t, err)
+	require.NotNil(t, outputs)
+	assert.Equal(t, map[string]string{"result": "hello", "count": "2"}, outputs.Outputs)
+	assert.Equal(t, ir.OutputsMetadata{
+		DAGName: "etl", DAGRunID: "run-1", AttemptID: "attempt-1", Status: "succeeded",
+		CompletedAt: "2026-12-12T09:00:00Z", Params: `["day=mon"]`,
+	}, outputs.Metadata)
+	assert.Equal(t, ir.Running, attempt.statusAtOutputs, "outputs come before the final status")
 }
 
 func TestHandler_ReportStatus(t *testing.T) {

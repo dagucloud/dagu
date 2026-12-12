@@ -48,11 +48,6 @@ import {
 } from '../../features/dag-runs/lib/runViews';
 import { ViewSelector } from '../../features/views/ViewSelector';
 import { BackfillRunsFilter } from '../../features/backfills/components/BackfillRunsFilter';
-import {
-  findDefaultView,
-  savedScopeOf,
-  VIEW_SCOPE,
-} from '../../features/views/viewScope';
 import { useViews, type View } from '../../hooks/useViews';
 import { useQuery } from '../../hooks/api';
 import { useDebouncedValue } from '../../hooks/useDebouncedValue';
@@ -236,7 +231,7 @@ function DAGRuns() {
     () => sharedRunViews.map(dagRunsFilterViewFromView),
     [sharedRunViews]
   );
-  const defaultRunViewId = findDefaultView(sharedRunViews)?.id;
+  const defaultRunViewId = sharedRunViews.find((view) => view.isDefault)?.id;
   const [activeRunViewId, setActiveRunViewId] = React.useState<string | null>(
     null
   );
@@ -1122,7 +1117,7 @@ function DAGRuns() {
     setRunViewError(null);
     try {
       const view = await createView(
-        buildRunViewSpec(name, filters, makeDefault, pinned, VIEW_SCOPE)
+        buildRunViewSpec(name, filters, makeDefault, pinned)
       );
       applyRunView(dagRunsFilterViewFromView(view));
     } catch (error) {
@@ -1147,8 +1142,7 @@ function DAGRuns() {
           view.name,
           filters,
           view.isDefault ?? false,
-          view.pinned ?? false,
-          savedScopeOf(view)
+          view.pinned ?? false
         )
       );
       applyRunView(dagRunsFilterViewFromView(updated));
@@ -1177,8 +1171,7 @@ function DAGRuns() {
           target.name,
           dagRunsFilterSetFromView(target),
           viewId !== undefined,
-          target.pinned ?? false,
-          savedScopeOf(target)
+          target.pinned ?? false
         )
       );
     } catch (error) {
@@ -1207,8 +1200,7 @@ function DAGRuns() {
           target.name,
           dagRunsFilterSetFromView(target),
           target.isDefault ?? false,
-          pinned,
-          savedScopeOf(target)
+          pinned
         )
       );
     } catch (error) {
@@ -1237,8 +1229,7 @@ function DAGRuns() {
           name,
           dagRunsFilterSetFromView(target),
           target.isDefault ?? false,
-          target.pinned ?? false,
-          savedScopeOf(target)
+          target.pinned ?? false
         )
       );
     } catch (error) {

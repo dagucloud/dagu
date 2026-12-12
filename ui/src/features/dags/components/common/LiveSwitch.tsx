@@ -12,7 +12,7 @@ import { useRemoteNode } from '@/contexts/RemoteNodeContext';
 import ConfirmModal from '@/components/ui/confirm-dialog';
 import { useCallback, useState } from 'react';
 import { components } from '../../../../api/v1/schema';
-import { useConfig } from '../../../../contexts/ConfigContext';
+import { useCanExecute } from '../../../../contexts/AuthContext';
 import { useClient } from '../../../../hooks/api';
 import { I18nProps } from '@/i18n/I18nProps';
 import { useI18n } from '@/i18n/I18nProvider';
@@ -43,7 +43,8 @@ type Props = {
 function LiveSwitch({ dag, refresh, 'aria-label': ariaLabel }: Props) {
   const { ts } = useI18n();
   const client = useClient();
-  const config = useConfig();
+  // Suspending a schedule takes the operator role where the DAG belongs.
+  const canToggle = useCanExecute();
   const { showError } = useErrorModal();
   const [checked, setChecked] = useState(!dag.suspended);
   const [showConfirm, setShowConfirm] = useState(false);
@@ -103,10 +104,8 @@ function LiveSwitch({ dag, refresh, 'aria-label': ariaLabel }: Props) {
     <>
       <Switch
         checked={checked}
-        onCheckedChange={
-          config.permissions.runDags ? handleCheckedChange : undefined
-        }
-        disabled={!config.permissions.runDags}
+        onCheckedChange={canToggle ? handleCheckedChange : undefined}
+        disabled={!canToggle}
         aria-label={
           ariaLabel ??
           ts(isService ? 'Restarts for {name}' : 'Schedule for {name}', {

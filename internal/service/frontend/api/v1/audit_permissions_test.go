@@ -51,7 +51,7 @@ func TestAudit_RequiresManagerOrAbove(t *testing.T) {
 		server.Client().Post("/api/v1/users", api.CreateUserRequest{
 			Username: u.username,
 			Password: u.password,
-			Role:     u.role,
+			Role:     new(u.role),
 		}).WithBearerToken(adminToken).ExpectStatus(http.StatusCreated).Send(t)
 	}
 
@@ -147,7 +147,7 @@ func TestCommunityMode_ListUsersAndResetPassword(t *testing.T) {
 	server.Client().Post("/api/v1/users", api.CreateUserRequest{
 		Username: "should-fail",
 		Password: "password123",
-		Role:     api.UserRoleViewer,
+		Role:     new(api.UserRoleViewer),
 	}).WithBearerToken(freshToken).ExpectStatus(http.StatusForbidden).Send(t)
 }
 

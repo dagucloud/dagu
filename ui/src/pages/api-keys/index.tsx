@@ -277,9 +277,15 @@ export default function APIKeysPage() {
                     </div>
                   </TableCell>
                   <TableCell>
-                    <span className="text-xs px-1.5 py-0.5 rounded bg-muted text-muted-foreground capitalize">
-                      {key.role}
-                    </span>
+                    {key.role ? (
+                      <span className="text-xs px-1.5 py-0.5 rounded bg-muted text-muted-foreground capitalize">
+                        {key.role}
+                      </span>
+                    ) : (
+                      <span className="text-xs text-muted-foreground">
+                        <I18nText text={'None'} />
+                      </span>
+                    )}
                   </TableCell>
                   <TableCell>
                     <div className="flex flex-wrap gap-1">

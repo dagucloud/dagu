@@ -87,11 +87,6 @@ function makeUser(overrides: Partial<User> = {}): User {
   return {
     id: 'oidc-user',
     username: 'oidc-user@example.com',
-    role: UserRole.viewer,
-    workspaceAccess: {
-      all: false,
-      grants: [{ workspace: 'payments', role: UserRole.operator }],
-    },
     authProvider: UserAuthProvider.oidc,
     isDisabled: false,
     createdAt: '2026-07-20T00:00:00Z',
@@ -150,9 +145,9 @@ describe('UsersPage', () => {
           authProvider: UserAuthProvider.builtin,
         }),
       ],
-      oidcWorkspaceAccessSyncEnabled: true,
+      oidcProjectAccessSyncEnabled: true,
       managedRoleProviders: [UserAuthProvider.oidc],
-      managedWorkspaceAccessProviders: [UserAuthProvider.oidc],
+      managedProjectAccessProviders: [UserAuthProvider.oidc],
     });
 
     expect(await screen.findByText('Managed by SSO')).toBeVisible();
@@ -162,9 +157,9 @@ describe('UsersPage', () => {
   it('marks only the OIDC role as managed for role-only sync', async () => {
     renderPage({
       users: [makeUser()],
-      oidcWorkspaceAccessSyncEnabled: false,
+      oidcProjectAccessSyncEnabled: false,
       managedRoleProviders: [UserAuthProvider.oidc],
-      managedWorkspaceAccessProviders: [],
+      managedProjectAccessProviders: [],
     });
 
     expect(await screen.findByText('Role managed by SSO')).toBeVisible();
@@ -175,17 +170,17 @@ describe('UsersPage', () => {
     renderPage({
       users: [makeUser()],
       managedRoleProviders: [],
-      managedWorkspaceAccessProviders: [],
+      managedProjectAccessProviders: [],
     });
 
     expect(await screen.findByText('SSO')).toBeVisible();
     expect(screen.queryByText('Managed by SSO')).not.toBeInTheDocument();
   });
 
-  it('supports older nodes that only report the OIDC sync flag', async () => {
+  it('falls back to the OIDC sync flag without provider lists', async () => {
     renderPage({
       users: [makeUser()],
-      oidcWorkspaceAccessSyncEnabled: true,
+      oidcProjectAccessSyncEnabled: true,
     } as UsersListResponse);
 
     expect(await screen.findByText('Managed by SSO')).toBeVisible();
@@ -195,9 +190,9 @@ describe('UsersPage', () => {
     const user = userEvent.setup();
     renderPage({
       users: [makeUser()],
-      oidcWorkspaceAccessSyncEnabled: true,
+      oidcProjectAccessSyncEnabled: true,
       managedRoleProviders: [UserAuthProvider.oidc],
-      managedWorkspaceAccessProviders: [UserAuthProvider.oidc],
+      managedProjectAccessProviders: [UserAuthProvider.oidc],
     });
 
     await user.click(
@@ -222,7 +217,7 @@ describe('UsersPage', () => {
         }),
       ],
       managedRoleProviders: [UserAuthProvider.proxy],
-      managedWorkspaceAccessProviders: [UserAuthProvider.proxy],
+      managedProjectAccessProviders: [UserAuthProvider.proxy],
     });
 
     expect(await screen.findByText('Managed by Proxy')).toBeVisible();
@@ -245,7 +240,7 @@ describe('UsersPage', () => {
         }),
       ],
       managedRoleProviders: [],
-      managedWorkspaceAccessProviders: [],
+      managedProjectAccessProviders: [],
     });
 
     await user.click(
@@ -264,9 +259,9 @@ describe('UsersPage', () => {
         ok: true,
         json: async () => ({
           users: [makeUser()],
-          oidcWorkspaceAccessSyncEnabled: true,
+          oidcProjectAccessSyncEnabled: true,
           managedRoleProviders: [UserAuthProvider.oidc],
-          managedWorkspaceAccessProviders: [UserAuthProvider.oidc],
+          managedProjectAccessProviders: [UserAuthProvider.oidc],
         }),
       })
       .mockResolvedValueOnce({ ok: false });
@@ -314,7 +309,7 @@ describe('UsersPage', () => {
             open
             user={makeUser()}
             managedRoleProviders={[UserAuthProvider.oidc]}
-            managedWorkspaceAccessProviders={[UserAuthProvider.oidc]}
+            managedProjectAccessProviders={[UserAuthProvider.oidc]}
             onClose={() => undefined}
             onSuccess={onSuccess}
           />
@@ -401,14 +396,12 @@ describe('UsersPage', () => {
     expect(JSON.parse(request.body as string)).toEqual({
       username: 'alice',
       password: 'password123',
-      role: UserRole.viewer,
-      workspaceAccess: { all: false, grants: [] },
       projectGrants: [{ project: 'payments', role: UserRole.developer }],
     });
   });
 
   // An edit leaves out the access it did not change, so a revocation made
-  // since the form opened stays, and so do the workspace grants it hides.
+  // since the form opened stays.
   it('keeps the access of a user it edits', async () => {
     const fetchMock = vi.fn().mockResolvedValue({ ok: true });
     vi.stubGlobal('fetch', fetchMock);
@@ -452,9 +445,9 @@ describe('UsersPage', () => {
     });
   });
 
-  // A user limited to workspaces has no role the editor shows, but an edit
-  // that leaves access alone is still saved.
-  it('saves a rename of a user limited to workspaces', async () => {
+  // A user with no role the editor shows is still saved by an edit that
+  // leaves access alone.
+  it('saves a rename of a user without roles', async () => {
     const fetchMock = vi.fn().mockResolvedValue({ ok: true });
     vi.stubGlobal('fetch', fetchMock);
     const user = userEvent.setup();
@@ -515,13 +508,13 @@ describe('UsersPage', () => {
             <UserFormModal
               open
               user={makeUser({
-                workspaceAccess: { all: true, grants: [] },
+                role: UserRole.viewer,
                 projectGrants: [
                   { project: 'payments', role: UserRole.operator },
                 ],
               })}
               managedRoleProviders={[UserAuthProvider.oidc]}
-              managedWorkspaceAccessProviders={[]}
+              managedProjectAccessProviders={[]}
               onClose={() => undefined}
               onSuccess={() => undefined}
             />
@@ -545,7 +538,7 @@ describe('UsersPage', () => {
     const request = fetchMock.mock.calls[0]?.[1] as RequestInit;
     const body = JSON.parse(request.body as string);
     expect(body).not.toHaveProperty('role');
-    expect(body.workspaceAccess).toEqual({ all: false, grants: [] });
+    expect(body.clearRole).toBe(true);
   });
 
   it('renders proxy authorization as read-only when managed', () => {
@@ -559,7 +552,7 @@ describe('UsersPage', () => {
               username: 'proxy-user',
             })}
             managedRoleProviders={[UserAuthProvider.proxy]}
-            managedWorkspaceAccessProviders={[UserAuthProvider.proxy]}
+            managedProjectAccessProviders={[UserAuthProvider.proxy]}
             onClose={() => undefined}
             onSuccess={() => undefined}
           />

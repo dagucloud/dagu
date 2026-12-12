@@ -28,11 +28,6 @@ import {
   type ArtifactsFilterView,
 } from '@/features/artifacts/lib/artifactViews';
 import { ViewSelector } from '@/features/views/ViewSelector';
-import {
-  findDefaultView,
-  savedScopeOf,
-  VIEW_SCOPE,
-} from '@/features/views/viewScope';
 import { useViews, type View } from '@/hooks/useViews';
 import { ViewSpecType } from '@/api/v1/schema';
 import { ArtifactFilePreview } from '@/features/dags/components/artifacts/ArtifactFilePreview';
@@ -252,7 +247,9 @@ function Artifacts() {
     () => sharedArtifactViews.map(artifactsFilterViewFromView),
     [sharedArtifactViews]
   );
-  const defaultArtifactViewId = findDefaultView(sharedArtifactViews)?.id;
+  const defaultArtifactViewId = sharedArtifactViews.find(
+    (view) => view.isDefault
+  )?.id;
   const [activeArtifactViewId, setActiveArtifactViewId] = React.useState<
     string | null
   >(null);
@@ -658,8 +655,7 @@ function Artifacts() {
           name,
           currentFiltersRef.current,
           makeDefault,
-          pinned,
-          VIEW_SCOPE
+          pinned
         )
       );
       applyArtifactView(artifactsFilterViewFromView(view));
@@ -686,8 +682,7 @@ function Artifacts() {
           view.name,
           currentFiltersRef.current,
           view.isDefault ?? false,
-          view.pinned ?? false,
-          savedScopeOf(view)
+          view.pinned ?? false
         )
       );
       applyArtifactView(artifactsFilterViewFromView(updated));
@@ -718,8 +713,7 @@ function Artifacts() {
           target.name,
           artifactsFilterSetFromView(target),
           viewId !== undefined,
-          target.pinned ?? false,
-          savedScopeOf(target)
+          target.pinned ?? false
         )
       );
     } catch (error) {
@@ -748,8 +742,7 @@ function Artifacts() {
           target.name,
           artifactsFilterSetFromView(target),
           target.isDefault ?? false,
-          pinned,
-          savedScopeOf(target)
+          pinned
         )
       );
     } catch (error) {

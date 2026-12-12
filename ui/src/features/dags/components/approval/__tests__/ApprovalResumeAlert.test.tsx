@@ -23,7 +23,6 @@ const post = vi.fn();
 const dagRun = {
   name: 'release',
   dagRunId: 'run-1',
-  workspace: 'production',
 } as components['schemas']['DAGRunDetails'];
 
 beforeEach(() => {
@@ -50,7 +49,6 @@ describe('ApprovalResumeAlert', () => {
         },
       })
     );
-    expect(useCanExecuteForWorkspace).toHaveBeenCalledWith('production');
   });
 
   it('keeps failed recovery available after remount', async () => {

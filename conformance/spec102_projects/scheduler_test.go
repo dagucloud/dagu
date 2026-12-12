@@ -42,8 +42,8 @@ func TestSchedulerServesEveryProject(t *testing.T) {
 }
 
 // TestSchedulerServesMigratedProject proves Spec 102 "Changed on Disk" and
-// "Scheduling" for a v2 workspace: the project migration makes of it has no
-// DAG directory, since its DAG file runs in place, yet it is not missing,
+// "Scheduling" for a v2 workspace: the project migration makes of it has an
+// empty DAG directory, since its DAG file runs in place, it is not missing,
 // and the runs waiting in its queues start in it.
 func TestSchedulerServesMigratedProject(t *testing.T) {
 	t.Parallel()
@@ -65,7 +65,10 @@ func TestSchedulerServesMigratedProject(t *testing.T) {
 		list := in.run(nil, "project", "list")
 		return list.ExitCode() == 0 && regexp.MustCompile(`(?m)^billing\s+billing\s+active\s`).MatchString(list.Stdout())
 	}, harness.WaitTimeout(t), 200*time.Millisecond, "billing is not listed as active")
-	require.NoDirExists(t, filepath.Join(in.home, "projects", "billing"))
+	entries, err := os.ReadDir(filepath.Join(in.home, "projects", "billing"))
+	require.NoError(t, err)
+	require.Empty(t, entries)
+	require.FileExists(t, invoices)
 
 	in.run(nil, "enqueue", "--project", "billing", invoices).ExpectExitCode(0)
 	require.Eventually(t, func() bool {

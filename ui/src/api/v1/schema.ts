@@ -610,7 +610,7 @@ export interface paths {
         put?: never;
         /**
          * Dismiss the slots a DAG missed
-         * @description Hides the DAG's missed slots from every user until a period that ends after the dismissal adds missed slots. A user who may suspend the DAG may dismiss them: the server allows running DAGs, and the user has an operator role or above in the DAG's workspace.
+         * @description Hides the DAG's missed slots from every user until a period that ends after the dismissal adds missed slots. A user who may suspend the DAG may dismiss them: the server allows running DAGs, and the user has an operator role or above in the DAG's project.
          */
         post: operations["dismissDAGMissedSlots"];
         delete?: never;
@@ -2854,12 +2854,12 @@ export interface paths {
         };
         /**
          * Get notification settings
-         * @description Returns workspace-level notification settings such as email delivery transport. Developer, manager, or admin only.
+         * @description Returns the server-wide notification settings, such as email delivery transport. Developer, manager, or admin only.
          */
         get: operations["getNotificationSettings"];
         /**
          * Update notification settings
-         * @description Updates workspace-level notification settings. SMTP passwords are accepted
+         * @description Updates the server-wide notification settings. SMTP passwords are accepted
          *     in the request but are never returned. Omit password on updates to preserve
          *     the existing password, or set clearPassword to remove it. A new host or
          *     port drops the stored password unless the same request sets it again.
@@ -3916,7 +3916,7 @@ export interface paths {
         };
         /**
          * List skills
-         * @description Lists the skill folders of the DAGs directory, sorted by name: at most the first 1000. A skill that is not in the Agent Skills format is listed too, with its errors: Dagu refuses to load it.
+         * @description Lists the skill folders of the project's DAG directory, sorted by name: at most the first 1000. A skill that is not in the Agent Skills format is listed too, with its errors: Dagu refuses to load it.
          */
         get: operations["listSkills"];
         put?: never;
@@ -4782,7 +4782,7 @@ export interface paths {
         put?: never;
         /**
          * Create a view
-         * @description Creates a saved view configuration. Views are shared across users with access to their workspace scope.
+         * @description Creates a saved view configuration, which every user can see.
          */
         post: operations["createView"];
         delete?: never;
@@ -5441,7 +5441,7 @@ export interface paths {
         };
         /**
          * List starter DAGs
-         * @description Lists the starter DAGs, which work with a connection of any provider, each naming the given connection. The DAGs carry no workspace label. A connection name that breaks the name rule is refused with 400. Needs a signed-in user.
+         * @description Lists the starter DAGs, which work with a connection of any provider, each naming the given connection. A connection name that breaks the name rule is refused with 400. Needs a signed-in user.
          */
         get: operations["listConnectionTemplates"];
         put?: never;
@@ -5831,7 +5831,7 @@ export interface components {
             resourceType?: string;
             /** @description Affected resource ID */
             resourceId?: string;
-            /** @description Canonical workspace for filtering */
+            /** @description The v2 workspace that an entry written before v3.0 records */
             workspace?: string;
             /** @description ID of the project the action was in, for an action in a project */
             projectId?: string;
@@ -6849,9 +6849,9 @@ export interface components {
          * @enum {string}
          */
         NotificationRouteEventType: NotificationRouteEventType;
-        /** @description Email notification target. SMTP transport is configured in workspace notification settings. */
+        /** @description Email notification target. SMTP transport is configured in the server-wide notification settings. */
         NotificationEmailTarget: {
-            /** @description Sender address. Defaults to the workspace SMTP sender. */
+            /** @description Sender address. Defaults to the sender of the SMTP settings. */
             from?: string;
             /** @description Primary recipients */
             to: string[];
@@ -6896,7 +6896,7 @@ export interface components {
             refreshTokenConfigured: boolean;
             serviceAccountJsonConfigured: boolean;
         };
-        /** @description Workspace SMTP transport input for notification email delivery. Values are encrypted at rest where applicable. */
+        /** @description SMTP transport input for notification email delivery. Values are encrypted at rest where applicable. */
         NotificationSMTPSettingsInput: {
             /** @description SMTP server host */
             host?: string;
@@ -6914,7 +6914,7 @@ export interface components {
             /** @description Default sender address for notification email channels */
             from?: string;
         };
-        /** @description Public workspace SMTP transport settings. The SMTP password is never returned. */
+        /** @description Public SMTP transport settings. The SMTP password is never returned. */
         NotificationSMTPSettings: {
             /** @description SMTP server host */
             host?: string;
@@ -6930,18 +6930,18 @@ export interface components {
             /** @description Whether an SMTP password is configured */
             passwordConfigured: boolean;
         };
-        /** @description Workspace-level notification settings input */
+        /** @description Server-wide notification settings input */
         NotificationWorkspaceSettingsInput: {
             smtp?: components["schemas"]["NotificationSMTPSettingsInput"] | null;
         };
-        /** @description Workspace-level notification settings */
+        /** @description Server-wide notification settings */
         NotificationWorkspaceSettings: {
             smtp?: components["schemas"]["NotificationSMTPSettings"];
             /** Format: date-time */
             createdAt?: string;
             /** Format: date-time */
             updatedAt?: string;
-            /** @description User ID that last updated the workspace notification settings */
+            /** @description User ID that last updated the notification settings */
             updatedBy?: string;
         };
         /** @description Route from notification events to a notification channel */
@@ -7550,8 +7550,6 @@ export interface components {
             group?: string;
             /** @description Logical name of the DAG */
             name: string;
-            /** @description Workspace label value for the DAG. Omitted for default DAGs and invalid workspace labels. */
-            workspace?: string;
             /** @description List of scheduling expressions defining when DAG-runs should be created from this DAG */
             schedule?: components["schemas"]["Schedule"][];
             restartPolicy?: components["schemas"]["RestartPolicy"];
@@ -8402,8 +8400,6 @@ export interface components {
         DAGRunSummary: {
             dagRunId: components["schemas"]["DAGRunId"];
             name: components["schemas"]["DAGName"];
-            /** @description Workspace label value for the DAG-run. Omitted for default DAG-runs and invalid workspace labels. */
-            workspace?: string;
             /** @description Name of the project the DAG-run belongs to. Set only on the DAG-runs that the queue paths list for a queue defined in config.yaml, which lists the runs of several projects. */
             project?: string;
             status: components["schemas"]["Status"];
@@ -9116,8 +9112,6 @@ export interface components {
             fileName: string;
             /** @description Display label for the DAG result; file-backed search currently mirrors fileName */
             name: string;
-            /** @description Workspace label value for the matching DAG. Omitted for default DAGs and invalid workspace labels. */
-            workspace?: string;
             /** @description Project the result belongs to. */
             project?: string;
             /** @description True when the result is a library DAG, from a search with library=true. Pass library=true with project to open it. */
@@ -9143,8 +9137,6 @@ export interface components {
             description: string;
             /** @description Wiki page tags from YAML frontmatter */
             tags?: string[];
-            /** @description Workspace that owns this Wiki page. Omitted for default Wiki pages. */
-            workspace?: string;
             /** @description Project the result belongs to. */
             project?: string;
             /**
@@ -9188,8 +9180,6 @@ export interface components {
             description: string;
             /** @description Wiki page tags from YAML frontmatter */
             tags?: string[];
-            /** @description Workspace that owns this Wiki page. Omitted for default Wiki pages. */
-            workspace?: string;
             /** @description Full file content including YAML frontmatter */
             content: string;
             /**
@@ -9211,8 +9201,6 @@ export interface components {
             description: string;
             /** @description Wiki page tags from YAML frontmatter */
             tags?: string[];
-            /** @description Workspace that owns this Wiki page. Omitted for default Wiki pages. */
-            workspace?: string;
             /**
              * Format: date-time
              * @description Last modification time of the Wiki page file
@@ -9226,8 +9214,6 @@ export interface components {
             title?: string;
             /** @description Wiki page tags from YAML frontmatter. Only present on file nodes. */
             tags?: string[];
-            /** @description Workspace that owns this node. Omitted for default nodes. */
-            workspace?: string;
             /** @enum {string} */
             type: WikiPageTreeNodeResponseType;
             children?: components["schemas"]["WikiPageTreeNodeResponse"][];
@@ -9251,8 +9237,6 @@ export interface components {
             description: string;
             /** @description Wiki page tags from YAML frontmatter */
             tags?: string[];
-            /** @description Workspace that owns this Wiki page. Omitted for default Wiki pages. */
-            workspace?: string;
             /**
              * Format: date-time
              * @description Last modification time of the Wiki page file
@@ -9934,6 +9918,8 @@ export interface components {
             rootDagRunId?: components["schemas"]["DAGRunId"];
             parentDagRunName?: components["schemas"]["DAGName"];
             parentDagRunId?: components["schemas"]["DAGRunId"];
+            /** @description The name of the project whose run the task runs. The list leaves out the tasks of the projects the caller cannot see. */
+            project?: string;
         };
         /**
          * @description What a service DAG does, as its latest run shows it:
@@ -10110,27 +10096,13 @@ export interface components {
          * @enum {string}
          */
         UserAuthProvider: UserAuthProvider;
-        /** @description Workspace name. The reserved names all, default, and global are not allowed. */
-        WorkspaceName: string;
-        /** @description Role granted for a specific workspace */
-        WorkspaceGrant: {
-            workspace: components["schemas"]["WorkspaceName"];
-            role: components["schemas"]["UserRole"];
-        };
-        /** @description Workspace access policy. all=true grants the top-level role in every workspace. all=false requires explicit workspace grants and a top-level viewer role. */
-        WorkspaceAccess: {
-            /** @description Whether this identity can access all workspaces */
-            all: boolean;
-            /** @description Workspace-specific grants used when all=false */
-            grants: components["schemas"]["WorkspaceGrant"][];
-        };
         /** @description Role granted in one project. */
         ProjectGrant: {
             /** @description Project name */
             project: string;
             role: components["schemas"]["UserRole"];
         };
-        /** @description Roles in single projects. A user or key whose workspaceAccess has all=false and no grants has no role outside these grants. */
+        /** @description Roles in single projects. An account without a server-wide role has only these roles. */
         ProjectGrants: components["schemas"]["ProjectGrant"][];
         /** @description Request body for initial admin account setup */
         SetupRequest: {
@@ -10318,16 +10290,18 @@ export interface components {
             username: string;
             /** @description User's password */
             password: string;
-            role: components["schemas"]["UserRole"];
-            workspaceAccess?: components["schemas"]["WorkspaceAccess"];
+            /** @description Server-wide role, which applies in every project. Omit it for a user whose only roles are its project grants. */
+            role?: components["schemas"]["UserRole"];
             projectGrants?: components["schemas"]["ProjectGrants"];
         };
         /** @description Request body for updating a user */
         UpdateUserRequest: {
             /** @description New username (must be unique) */
             username?: string;
+            /** @description Server-wide role to set, which applies in every project. Cannot be sent with clearRole. */
             role?: components["schemas"]["UserRole"];
-            workspaceAccess?: components["schemas"]["WorkspaceAccess"];
+            /** @description Remove the server-wide role, leaving only the roles of the project grants. Cannot be sent with role. */
+            clearRole?: boolean;
             projectGrants?: components["schemas"]["ProjectGrants"];
             /** @description Whether to disable the user account */
             isDisabled?: boolean;
@@ -10338,8 +10312,8 @@ export interface components {
             id: string;
             /** @description User's username */
             username: string;
-            role: components["schemas"]["UserRole"];
-            workspaceAccess: components["schemas"]["WorkspaceAccess"];
+            /** @description Server-wide role, which applies in every project. Absent for a user whose only roles are its project grants. */
+            role?: components["schemas"]["UserRole"];
             projectGrants?: components["schemas"]["ProjectGrants"];
             authProvider?: components["schemas"]["UserAuthProvider"];
             /** @description Whether the user account is disabled */
@@ -10362,12 +10336,12 @@ export interface components {
         /** @description Response containing list of users */
         UsersListResponse: {
             users: components["schemas"]["User"][];
-            /** @description Whether OIDC workspace access is synchronized by this node */
-            oidcWorkspaceAccessSyncEnabled?: boolean;
+            /** @description Whether this node synchronizes the project access of OIDC users at login */
+            oidcProjectAccessSyncEnabled?: boolean;
             /** @description Authentication providers that synchronize user roles at login on this node */
             managedRoleProviders: components["schemas"]["UserAuthProvider"][];
-            /** @description Authentication providers that synchronize workspace access at login on this node */
-            managedWorkspaceAccessProviders: components["schemas"]["UserAuthProvider"][];
+            /** @description Authentication providers that synchronize project access at login on this node */
+            managedProjectAccessProviders: components["schemas"]["UserAuthProvider"][];
         };
         /** @description API key information */
         APIKey: {
@@ -10377,8 +10351,8 @@ export interface components {
             name: string;
             /** @description Purpose description */
             description?: string;
-            role: components["schemas"]["UserRole"];
-            workspaceAccess: components["schemas"]["WorkspaceAccess"];
+            /** @description Server-wide role, which applies in every project. Absent for a key whose only roles are its project grants. */
+            role?: components["schemas"]["UserRole"];
             projectGrants?: components["schemas"]["ProjectGrants"];
             /** @description Interfaces where this API key may be accepted */
             allowedSurfaces: APIKeyAllowedSurfaces[];
@@ -10431,8 +10405,8 @@ export interface components {
             name: string;
             /** @description Purpose description */
             description?: string;
-            role: components["schemas"]["UserRole"];
-            workspaceAccess?: components["schemas"]["WorkspaceAccess"];
+            /** @description Server-wide role, which applies in every project. Omit it for a key whose only roles are its project grants. */
+            role?: components["schemas"]["UserRole"];
             projectGrants?: components["schemas"]["ProjectGrants"];
             /** @description Interfaces where this API key may be accepted */
             allowedSurfaces: CreateAPIKeyRequestAllowedSurfaces[];
@@ -10458,8 +10432,10 @@ export interface components {
             name?: string;
             /** @description New description */
             description?: string;
+            /** @description Server-wide role to set, which applies in every project. Cannot be sent with clearRole. */
             role?: components["schemas"]["UserRole"];
-            workspaceAccess?: components["schemas"]["WorkspaceAccess"];
+            /** @description Remove the server-wide role, leaving only the roles of the project grants. Cannot be sent with role. */
+            clearRole?: boolean;
             projectGrants?: components["schemas"]["ProjectGrants"];
             /** @description Interfaces where this API key may be accepted */
             allowedSurfaces?: UpdateAPIKeyRequestAllowedSurfaces[];
@@ -11431,11 +11407,6 @@ export interface components {
          */
         ViewColumn: ViewColumn;
         /**
-         * @description Workflows page workspace selection represented by the view.
-         * @enum {string}
-         */
-        ViewWorkspaceScope: ViewWorkspaceScope;
-        /**
          * @description Field used to sort workflows.
          * @enum {string}
          */
@@ -11474,8 +11445,6 @@ export interface components {
              * @enum {string}
              */
             type: ViewSpecType;
-            /** @description Workspace filter. Empty string means all workspaces; otherwise use a workspace name. */
-            workspace?: string;
             /** @description Label filter (AND logic), each item key or key=value. */
             labels?: string[];
             /** @description DAG name substring filter. Empty matches any. */
@@ -11505,19 +11474,17 @@ export interface components {
              * @default false
              */
             pinned: boolean;
-            workspaceScope?: components["schemas"]["ViewWorkspaceScope"];
             sortField?: components["schemas"]["ViewSortField"];
             sortOrder?: components["schemas"]["ViewSortOrder"];
             /** @description Whether the view only includes workflows that are scheduled or kept running by a restart policy of always or unless-stopped, and not suspended. */
             activeOnly?: boolean;
-            /** @description Whether this is the default workflow view for its workspace scope. */
+            /** @description Whether the page of the view's type opens it by default. Each type has at most one default view. */
             isDefault?: boolean;
         };
         View: {
             id: string;
             name: string;
             type: string;
-            workspace?: string;
             labels?: string[];
             dagName?: string;
             /** @description Artifact file name filter. Empty matches any. */
@@ -11526,7 +11493,6 @@ export interface components {
             /** @description Visible status columns in left-to-right display order. */
             columns?: components["schemas"]["ViewColumn"][];
             pinned?: boolean;
-            workspaceScope?: components["schemas"]["ViewWorkspaceScope"];
             sortField?: components["schemas"]["ViewSortField"];
             sortOrder?: components["schemas"]["ViewSortOrder"];
             /** @description Whether the view only includes workflows that are scheduled or kept running by a restart policy of always or unless-stopped, and not suspended. */
@@ -16017,7 +15983,7 @@ export interface operations {
                     name?: string;
                     /** @description Runtime profile to apply to this DAG-run. Set to an empty string to run without a profile. When omitted, the run takes the default profile of the DAG file that draftOf names, as a start of that file would, and runs without a profile when draftOf is omitted. */
                     profile?: components["schemas"]["RuntimeProfileOverride"];
-                    /** @description File name of the DAG that the spec is an unsaved edit of, such as the web UI sends for a run from the editor. When profile is omitted, the run takes that DAG's default profile. The caller needs write permission for the workspace of that DAG; a DAG that does not exist returns 404. */
+                    /** @description File name of the DAG that the spec is an unsaved edit of, such as the web UI sends for a run from the editor. When profile is omitted, the run takes that DAG's default profile. The caller needs write permission in the project of that DAG; a DAG that does not exist returns 404. */
                     draftOf?: string;
                     workerSelector?: components["schemas"]["WorkerSelectorOverride"];
                     targetNodes?: components["schemas"]["TargetNodes"];
@@ -20904,7 +20870,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Workspace notification settings */
+            /** @description Server-wide notification settings */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -20940,7 +20906,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Workspace notification settings updated */
+            /** @description Server-wide notification settings updated */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -24491,6 +24457,8 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
+                project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
             path?: never;
@@ -24536,6 +24504,8 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
+                project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
             path?: never;
@@ -24615,6 +24585,8 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
+                project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
             path: {
@@ -24686,6 +24658,8 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
+                project?: components["parameters"]["ProjectSelector"];
             };
             header?: {
                 /** @description The hash of the skill that the client read (the field hash). The write applies only when the skill still has this hash. Every write needs this header, or If-None-Match: * to create. */
@@ -24796,6 +24770,8 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
+                project?: components["parameters"]["ProjectSelector"];
             };
             header?: {
                 /** @description The hash of the skill that the client read (the field hash). The request applies only when the skill still has this hash. The request needs this header. */
@@ -24888,6 +24864,8 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
+                project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
             path: {
@@ -24963,6 +24941,8 @@ export interface operations {
             query: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
+                project?: components["parameters"]["ProjectSelector"];
                 /** @description Path of a file of the skill, relative to its folder, with / separators, for example references/guide.md */
                 path: components["parameters"]["SkillFilePath"];
             };
@@ -25049,6 +25029,8 @@ export interface operations {
             query: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
+                project?: components["parameters"]["ProjectSelector"];
                 /** @description Path of a file of the skill, relative to its folder, with / separators, for example references/guide.md */
                 path: components["parameters"]["SkillFilePath"];
             };
@@ -25158,6 +25140,8 @@ export interface operations {
             query: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
+                project?: components["parameters"]["ProjectSelector"];
                 /** @description Path of a file of the skill, relative to its folder, with / separators, for example references/guide.md */
                 path: components["parameters"]["SkillFilePath"];
             };
@@ -32266,11 +32250,6 @@ export enum ViewColumn {
     review = "review",
     done = "done",
     failed = "failed"
-}
-export enum ViewWorkspaceScope {
-    all = "all",
-    default = "default",
-    workspace = "workspace"
 }
 export enum ViewSortField {
     name = "name",

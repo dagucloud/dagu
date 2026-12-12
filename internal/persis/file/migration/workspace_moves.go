@@ -8,18 +8,22 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
+	"time"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
 	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v2/internal/persis"
 	persisfile "github.com/dagucloud/dagu/v2/internal/persis/file"
 	"github.com/dagucloud/dagu/v2/internal/persis/file/dag/dagindex"
 	filedagrun "github.com/dagucloud/dagu/v2/internal/persis/file/dagrun"
+	"github.com/dagucloud/dagu/v2/internal/persis/store"
 	"github.com/dagucloud/dagu/v2/internal/project"
 	"github.com/dagucloud/dagu/v2/internal/workspace"
 )
@@ -52,6 +56,11 @@ type attentionItem struct {
 // Names whose runs share a directory, as cleanup and cleanup.yaml, split
 // that directory's runs the same way, and each name's other state goes as
 // that name alone decides.
+//
+// Each workspace's project gets a copy of v2's last scheduler tick, and the
+// project of a name that only its DAGs have a copy of the name's scheduler
+// watermark and saved catch-up slots, which v2 keeps for every DAG
+// together; see copySchedulerState.
 //
 // v2 keeps the suspend flag, DAG settings, scheduler record, and webhook of
 // a DAG by its file's name, which follows its file's project; see
@@ -103,6 +112,9 @@ func planWorkspaceMoves(
 	}
 	planned := make(map[string]bool)
 	split := make(map[string]bool)
+	// watermarks holds, by workspace, the DAG names whose scheduler
+	// watermarks its project gets.
+	watermarks := make(map[string][]string)
 	for _, dag := range dags {
 		dirKey := planKey(runDir(dag.name))
 		shared := len(dirOwners[dirKey]) > 1
@@ -133,8 +145,12 @@ func planWorkspaceMoves(
 				return nil, err
 			}
 			found = append(found, state...)
+			watermarks[dag.workspace] = append(watermarks[dag.workspace], dag.name)
 		}
 		moves = appendMoves(moves, found)
+	}
+	if err := copySchedulerState(ctx, from, paths, watermarks); err != nil {
+		return nil, fmt.Errorf("plan the migration: %w", err)
 	}
 
 	fileOwner := fileStateOwners(dags)
@@ -275,6 +291,70 @@ func copySuspendFlag(from, to config.ProjectPaths, flag string) error {
 		return err
 	}
 	return fileutil.WriteFileAtomic(target, data, filePerm)
+}
+
+// copySchedulerState gives the project of each workspace in to from's last
+// tick, and the scheduler watermarks and saved catch-up slots that the stores
+// on from keep for the DAG names names gives it, so its schedules go on from
+// where v2 left them instead of replaying their catch-up windows. v2 keeps
+// them for every DAG in shared records, so they are copied; the default
+// project drops its copies once it has no DAG of the name. What the project
+// has already, as from an earlier attempt, is kept.
+func copySchedulerState(ctx context.Context, from config.ProjectPaths, to map[string]config.ProjectPaths, names map[string][]string) error {
+	src := schedulerStateStore(from)
+	state, err := src.Load(ctx)
+	if err != nil {
+		return err
+	}
+	slots, err := src.LoadCatchup(ctx)
+	if err != nil {
+		return err
+	}
+	for _, ws := range slices.Sorted(maps.Keys(to)) {
+		got, err := schedulerStateStore(to[ws]).Load(ctx)
+		if err != nil {
+			return err
+		}
+		// A store that has read no record writes the state record too, since
+		// the scheduler reads the last tick only beside one.
+		dst := schedulerStateStore(to[ws])
+		gotSlots, err := dst.LoadCatchup(ctx)
+		if err != nil {
+			return err
+		}
+		if gotSlots == nil {
+			gotSlots = make(map[string][]time.Time)
+		}
+		if got.LastTick.IsZero() {
+			got.LastTick = state.LastTick
+		}
+		for _, name := range names[ws] {
+			if wm, ok := state.DAGs[name]; ok {
+				if _, has := got.DAGs[name]; !has {
+					got.DAGs[name] = wm
+				}
+			}
+			if saved, ok := slots[name]; ok {
+				if _, has := gotSlots[name]; !has {
+					gotSlots[name] = saved
+				}
+			}
+		}
+		if err := dst.Save(ctx, got); err != nil {
+			return err
+		}
+		if len(gotSlots) > 0 {
+			if err := dst.SaveCatchup(ctx, gotSlots); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// schedulerStateStore returns the scheduler state of the stores on p.
+func schedulerStateStore(p config.ProjectPaths) *store.SchedulerStateStore {
+	return store.NewSchedulerStateStore(persisfile.NewProjectBackend(p).Collection(persis.CollectionSchedulerState))
 }
 
 func appendMoves(moves []move, paths []persisfile.DAGStatePath) []move {

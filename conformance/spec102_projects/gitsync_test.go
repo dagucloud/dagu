@@ -162,8 +162,8 @@ func pushFile(t *testing.T, remote, name, content string) {
 func createProjectAPIKey(t *testing.T, base, admin, project, role string) string {
 	t.Helper()
 	code, body := post(t, base+"/api-keys", admin, fmt.Sprintf(
-		`{"name":"%[1]s-%[2]s","role":"viewer","allowedSurfaces":["rest_api"],"attributionClass":"service_account",`+
-			`"workspaceAccess":{"all":false,"grants":[]},"projectGrants":[{"project":%[1]q,"role":%[2]q}]}`,
+		`{"name":"%[1]s-%[2]s","allowedSurfaces":["rest_api"],"attributionClass":"service_account",`+
+			`"projectGrants":[{"project":%[1]q,"role":%[2]q}]}`,
 		project, role))
 	require.Equal(t, http.StatusCreated, code, body)
 	var created struct {
