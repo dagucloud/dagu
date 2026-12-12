@@ -12,7 +12,7 @@ API, `/api-keys` compatibility, project delete, and the migration of
 existing keys. [RFC 036](../rfcs/036-service-accounts.md) holds the
 rationale.
 
-It does not define roles, workspace access, or project grants
+It does not define roles, server-wide roles, or project grants
 ([Spec 102](102-projects.md)), the `a2a` surface and A2A tasks
 ([Spec 111](111-a2a-agents.md)), or the key limit of a server without a
 license. That limit counts every key, whichever API created it.
@@ -35,8 +35,8 @@ key of an account runs as the same account, so rotating a key keeps the
 subject. A user's key keeps its own role and grants, but never gets more
 than its owner has now.
 
-"Access" below means a role, workspace access, and, while projects are on,
-project grants, as Spec 102 defines them.
+"Access" below means a server-wide role and project grants, as Spec 102
+defines them.
 
 ### Service Accounts
 
@@ -47,7 +47,7 @@ An account is an identity with access and keys. It never signs in to the UI.
 | `id` | A UUID for a new account. Never changes. |
 | `name` | 1 to 64 characters after trimming spaces. Unique, ignoring case. Can be renamed. |
 | `description` | Optional, at most 500 characters. |
-| `role`, `workspaceAccess`, `projectGrants` | The account's access, checked as a key's access is. An invalid value answers 400. As in Spec 102, `role` is server-wide only while `workspaceAccess.all` is true. |
+| `role`, `projectGrants` | The account's access, checked as a key's access is. An invalid value answers 400. `role` is the server-wide role; an account without one has only the roles of its `projectGrants`. |
 | `disabled` | `true` stops every key of the account. New accounts are enabled. |
 | `createdAt`, `createdBy`, `updatedAt` | Bookkeeping. |
 
@@ -68,7 +68,7 @@ across all keys. These fields are new or change meaning:
 | --- | --- |
 | `serviceAccountId` | The key's account. Set at creation, never changed. Absent on a user's key. |
 | `expiresAt` | Optional on any key. The key fails from this time on. Absent means no expiry. |
-| `effectiveAccess` | User's keys only: the key's access after the [owner cap](#a-users-key-follows-its-owner), in the shape of `role`, `workspaceAccess`, and `projectGrants`. |
+| `effectiveAccess` | User's keys only: the key's access after the [owner cap](#a-users-key-follows-its-owner), in the shape of `role` and `projectGrants`. |
 
 - A service-account key has no access of its own. Answers show its
   account's access, and `serviceAccountName` shows the account's current
@@ -159,13 +159,11 @@ keys can still be managed.
 Who may manage an account, and its keys:
 
 - An admin manages every account.
-- While projects are on, a user who is `manager` in a project manages an
-  account whose only roles are grants on projects where that user is
-  `manager`. An account with a server-wide role or a workspace grant needs
-  an admin.
-- While projects are off, only admins manage accounts.
-- A caller who is neither an admin nor, while projects are on, `manager`
-  in some project gets 403 on every path.
+- A user who is `manager` in a project manages an account whose only roles
+  are grants on projects where that user is `manager`. An account with a
+  server-wide role needs an admin.
+- A caller who is neither an admin nor `manager` in some project gets 403
+  on every path.
 - An account the caller cannot manage is not listed, and its paths answer
   404.
 - A grant on a project the caller cannot see gets the same answer, status
@@ -187,7 +185,7 @@ and create and change accept `expiresAt`.
   the request creates nothing.
 - A change to a service-account key's `name`, `description`,
   `allowedSurfaces`, or `expiresAt` changes the key.
-- A change to its `role`, `workspaceAccess`, `projectGrants`, or
+- A change to its `role`, `clearRole`, `projectGrants`, or
   `serviceAccountName` changes the account, if the account has one key.
   A new name follows the same naming rule. `/api-keys` never refuses a
   request because of the account's name.
@@ -261,9 +259,9 @@ an account to every service-account key that has none:
   start, so no working key turns into a 401.
 - Users' keys do not migrate. After the upgrade, a user's key has its
   `effectiveAccess`.
-- Where Spec 102 converts or removes a key's workspace access or grants,
-  as when projects are turned on, it does so on a service-account key's
-  account, fallback grant included.
+- Where Spec 102's migration converts a key's v2 workspace access into
+  project grants, it does so on a service-account key's account, fallback
+  grant included.
 
 ### Downgrade
 
@@ -302,7 +300,8 @@ A refused request changes nothing.
 | Key of a missing or disabled account, or of a missing or disabled owner | 401 |
 | Key without the request's surface | 403 on REST and MCP, 401 on A2A |
 | Account name empty or over 64 characters, on `/service-accounts` | 400 |
-| Invalid role, workspace access, grant, or surface, or a grant on a project the caller cannot see | 400 |
+| Invalid role, grant, or surface, or a grant on a project the caller cannot see | 400 |
+| A request that sends `workspaceAccess`, which v3.0 removed | 400, saying to send `role` and `projectGrants` |
 | `expiresAt` on create that is not in the future | 400 |
 | `attributionClass` change through `/api-keys` | 400 |
 | Account name taken, ignoring case, on `/service-accounts` | 409 |

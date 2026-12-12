@@ -1,6 +1,6 @@
 # RFC 003: Replace Workspaces with Projects
 
-- **Status:** Accepted
+- **Status:** Implemented
 - **Date:** 2026-10-09, revised 2026-10-24, 2026-11-14, and 2026-11-23
 - **Affected areas:** `workspace`, `auth`, `spec` (base config), `runtime`
   (`dag.run` resolution), `secret`, `profile`, notification routes, incident

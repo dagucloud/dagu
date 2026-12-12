@@ -212,13 +212,14 @@ coordinator.
 
 ### Records
 
-Records in four collections under the data directory, each
-created with mode `0o700` as the license store's is
-(`internal/persis/file/shared_stores.go:110`). Secret fields are encrypted
-with `internal/cmn/crypto`, using the key from `DAGU_ENCRYPTION_KEY` or
-`<data_dir>/auth/encryption_key`. Before v3.0 every connection lives here,
-keyed by its project and name. From v3.0, connections move into their
-project's state directory, as [Ownership](#ownership) describes.
+Records in four collections, each created with mode `0o700` as the
+license store's is (`internal/persis/file/shared_stores.go:110`). Secret
+fields are encrypted with `internal/cmn/crypto`, using the key from
+`DAGU_ENCRYPTION_KEY` or `<data_dir>/auth/encryption_key`. The OAuth apps
+and the notification connection live under the data directory. A
+project's connections, their token state, and their catalogs live in the
+same collections under its `settings/` directory, keyed by name, as
+[Ownership](#ownership) describes.
 
 **OAuth app** (`<data_dir>/oauth-apps/`): a client registration that several
 connections share.
@@ -238,8 +239,7 @@ connections share.
 **Connection**: one authorized account, stored as two records in two
 collections with different writers.
 
-The metadata record (`<data_dir>/connections/`) is written by managers and
-admins:
+The metadata record (`connections/`) is written by managers and admins:
 
 | Field | Notes |
 | --- | --- |
@@ -254,8 +254,8 @@ admins:
 | `allow_token_export` | Admin opt-in for the `connection` secret provider. Off by default |
 | `holder` | Who keeps the tokens: `local`, this server. `cloud` is reserved for a connection Dagu Cloud keeps, which this server reads but does not change. The app's `kind` says who owns the client; `holder` says who keeps the tokens |
 
-The token state record (`<data_dir>/connection-tokens/`) is written only by
-the `connection` package: the connect flow and the token broker.
+The token state record (`connection-tokens/`) is written only by the
+`connection` package: the connect flow and the token broker.
 
 | Field | Notes |
 | --- | --- |
@@ -284,7 +284,7 @@ refresh. Neither
 record is stored in the secret store; [Alternatives
 considered](#alternatives-considered) gives the reasons.
 
-**Tool catalog** (`<data_dir>/connection-catalogs/`): for each connection
+**Tool catalog** (`connection-catalogs/`): for each connection
 and MCP service, the tools it lists: names, descriptions, input schemas,
 annotations, a hash of each, and when it was listed. It holds no secret.
 It is the one copy of a tool list: the UI, the editor, and the AI steps of
@@ -301,12 +301,12 @@ RFC 026 all read it.
 
 ### Ownership
 
-A connection belongs to one project. Its managers manage it, and only that
-project's DAGs use it. This RFC says project for the boundary. Before v3.0
-that is a workspace, and a connection in `.global` serves DAGs without a
-workspace label. Unlike a `.global` secret, which every workspace falls
-back to (`internal/secret/resolver.go:82`), a `.global` connection serves
-no other workspace.
+A connection belongs to one project of Spec 102. Its managers manage it,
+and only that project's runs use it, locally and on a worker. A DAG's
+`workspace` label chooses none, and no project falls back to another's
+connections, the default project's included. v2 kept connections per
+workspace, with `.global` for DAGs without a workspace label; the v3.0
+migration below moves them.
 
 - **No sharing.** A project that needs an account another project already
   connected connects it again, with its own consent and refresh token. A
@@ -325,23 +325,18 @@ no other workspace.
 - **The notification connection.** The notification SMTP settings are
   server-wide, so they own one connection that belongs to no project. No
   DAG can name it. It is managed by whoever may change the notification
-  settings: `developer` or above before v3.0, as an SMTP password is today
-  (`internal/service/frontend/api/v1/notifications.go:458`), and `admin`
-  from v3.0, as Spec 102 rules. A DAG's `smtp` uses its project's
+  settings, `admin`, as Spec 102 rules. A DAG's `smtp` uses its project's
   connections, as a step does.
 - **Deleting a project.** A project that owns connections cannot be
-  deleted until they are removed, as a workspace with wiki pages cannot
-  today (`internal/service/frontend/api/v1/workspaces.go:246`). Before v3.0
-  a name is the key, so a project created later under a deleted one's name
-  would otherwise inherit its connections.
-- **v3.0.** RFC 003's migration moves each connection, with its token state
-  and catalogs, into its project's `settings/` directory, and a `.global`
-  one into the default project. The notification connection and the OAuth
-  apps stay server-wide. Nothing is copied, unlike global secrets, which
-  the migration copies into each project (`rfcs/003-projects.md:737`).
-  While `experimental_projects` is on, these rules hold before v3.0: the
-  API, the UI, the CLI, and a run address a connection by its project, and
-  `.global` is the default project's.
+  deleted until they are removed, since removing a connection revokes its
+  tokens and deleting the project's directories would not.
+- **v3.0.** On the first v3.0 start, RFC 003's migration moves each v2
+  workspace's connections, with their token state and catalogs, into the
+  `settings/` directory of the project made from the workspace, and the
+  `.global` ones into the default project's. The notification connection
+  and the OAuth apps stay server-wide. Nothing is copied, unlike global
+  secrets, which the migration copies into each project
+  (`rfcs/003-projects.md:737`).
 
 This follows Spec 102: a project owns its connections as it owns its
 secrets, and the notification connection is server-wide infrastructure, as
@@ -694,12 +689,11 @@ new channels. A failure produces one message per channel, however
 many runs then fail on it.
 
 The notification connection belongs to no project, so its events go
-through the global routes. From v3.0 they go through the default project's
-routes, where RFC 003 moves the global routes
-(`specs/102-projects.md:885`). Email cannot report this connection's own
-failure, so the message reaches only the routes' other channels, such as
-chat. The navigation badge and the notification settings page also show
-its status.
+through the default project's routes, where RFC 003 moves v2's global
+routes (`specs/102-projects.md:885`). Email cannot report this
+connection's own failure, so the message reaches only the routes' other
+channels, such as chat. The navigation badge and the notification
+settings page also show its status.
 
 Runs that fail on a broken connection would still send their own
 `dag.run.failed` messages, one per run. Such a run records the connection
@@ -1018,7 +1012,7 @@ scopes also needs Google's verification and a yearly security assessment.
 ```sh
 dagu connection providers
 dagu connection add google [NAME] --services gmail,calendar:write --agent \
-    [--app APP | --client-file client_secret.json] [--no-browser] [--workspace ops | --notifications]
+    [--app APP | --client-file client_secret.json] [--no-browser] [--notifications]
 dagu connection add mcp NAME --url https://mcp.example.com/mcp
 dagu connection add oauth2 NAME --authorize-url URL --token-url URL \
     --scopes a,b --bound-host api.example.com
@@ -1033,10 +1027,11 @@ dagu connection call NAME --server gmail --tool search_threads --args '{"query":
 dagu connection apps list | remove APP
 ```
 
-- A command acts in the context's workspace, or in the one `--workspace`
-  names. `--notifications` acts on the notification connection instead,
-  with the role that changes the notification settings. Client credentials
-  connections need `admin`.
+- A command acts in the project that `--project`, `DAGU_PROJECT`, or the
+  current directory addresses, as other commands do, and a remote context
+  passes that project to its server. `--notifications` acts on the
+  notification connection instead, with the role that changes the
+  notification settings. Client credentials connections need `admin`.
 - `--client-file` registers an OAuth app, which needs `admin`. A manager
   names an app an admin registered with `--app`.
 - `connections` is an alias. The group follows
@@ -1099,9 +1094,10 @@ Connection work-google is ready. Try: dagu connection tools work-google --server
 
 - `GET /oauth/callback` and `GET /oauth/client-metadata.json` sit outside
   the generated API, as `oidc-callback` does.
-- A `workspace` parameter qualifies `{name}` in these paths, since a name
-  is unique only in its project. The notification connection has the same
-  paths under `/notification-settings/connection` in place of
+- A `project` parameter qualifies `{name}` in these paths, as on a
+  project's other paths, since a name is unique only in its project. The
+  caller's role in that project applies. The notification connection has
+  the same paths under `/notification-settings/connection` in place of
   `/connections/{name}`.
 - The notification settings API's SMTP block gains `connection`. It needs
   the role the rest of the settings need, as an SMTP password does today.
@@ -1256,7 +1252,7 @@ and the tiers are new. Instead, the docs:
 | Set `allow_token_export` | `admin` |
 | Create, connect, reconnect, change, or remove a connection | `manager` or above in its project |
 | Add a client credentials connection | `admin` |
-| Create, connect, reconnect, or remove the notification connection | Whoever may change the notification settings: `developer` or above before v3.0, `admin` from v3.0 |
+| Create, connect, reconnect, or remove the notification connection | `admin`, who changes the notification settings |
 | Test a connection, list its tools | `developer` or above in its project |
 | Try a tool | `developer` or above in its project, audited |
 | Use a connection in a DAG | Whoever may edit the DAG, if the name resolves in the DAG's project |
@@ -1267,10 +1263,10 @@ secret, or register a client through RFC 7591. The resulting `dcr` app
 belongs to that connection alone: it is created and deleted with it, and no
 other connection may use it.
 
-Connections follow the secret store, where managers manage a workspace's
-secrets (`requireSecretManageForWorkspace`, `secrets.go:414`). OAuth apps
-follow notification channels, which stay server-wide and admin-only under
-RFC 003. The notification connection follows the notification settings.
+Connections follow the secret store, where managers manage a project's
+secrets (Spec 102). OAuth apps follow notification channels, which stay
+server-wide and admin-only under RFC 003. The notification connection
+follows the notification settings.
 
 ## Security
 
@@ -1345,7 +1341,7 @@ RFC 003. The notification connection follows the notification settings.
 | One provider's token endpoint hangs | Only that connection's callers wait, for one token call's timeout, and then fail with its error. Other connections are unaffected |
 | A DAG names a connection its project does not have | The editor reports it. A run fails before its first step, naming the connection |
 | A base config's mail account or `smtp` names a connection that a project does not have | That project's DAGs that never use the account run as before. A step or notification that uses it fails, naming the connection |
-| The notification connection breaks | Email notifications fail, and each failure is logged. One message goes to the global routes' other channels, and the badge and the notification settings page show it |
+| The notification connection breaks | Email notifications fail, and each failure is logged. One message goes to the default project's routes' other channels, and the badge and the notification settings page show it |
 | An admin deletes a project that owns connections | Refused, naming them |
 | A reconnect is confirmed, or a session expires unconfirmed | The unused refresh token is revoked where that leaves the rest of the grant, and left unused otherwise |
 | The notification connection is removed | The confirmation names the settings. Email notifications then fail until one is connected again |

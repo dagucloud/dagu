@@ -162,7 +162,7 @@ may act as it.
 1. The Connections page shows **Add from Dagu Cloud** when the server has an
    online license. The CLI has the same flow:
    `dagu connection add cloud [NAME] --account me@example.com --services
-   calendar:write,drive:write [--workspace ops]`.
+   calendar:write,drive:write [--project ops]`.
 2. The server lists the workspace's connections from Dagu Cloud: address,
    granted services, status, and who connected it.
 3. The admin picks an account, a project, a name (the address's local part

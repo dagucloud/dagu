@@ -2,13 +2,7 @@
 
 ## Status
 
-Not implemented.
-
-Until v3.0, the behavior of this spec sits behind an undocumented switch
-that is off by default ([Decisions](#decisions)). With the switch off, Dagu
-reads and writes the same files, and serves the same API, CLI, and UI, as it
-does without this spec. Conformance tests for this spec turn the switch on.
-From v3.0, projects are always on and the switch is gone.
+Implemented.
 
 ## Scope
 
@@ -84,7 +78,9 @@ Some cases need a step, and the preview lists each before the upgrade:
 | ID | Closed | Decision |
 | --- | --- | --- |
 | GI | 2026-11-24 | Incident providers stay server-wide, and only admins change them, as with notification channels. A project's incident policies name providers. See [Settings](#settings). |
-| GL | 2026-11-24 | The behavior of this spec lands on `main` behind an undocumented switch that is off by default. v3.0 turns projects on and removes the switch. See [Status](#status). |
+| GL | 2026-11-24 | The behavior of this spec landed on `main` behind an undocumented switch that was off by default. v3.0 turned projects on and removed the switch. |
+| GP | 2026-12-09 | A project's profile defaults keep v2's default profile, so a migrated DAG runs with the profile it ran with on v2. See [Settings](#settings). |
+| GR | 2026-12-09 | The project's routes, policies, and profile defaults move to `/notification-routes/project`, `/incident-policies/project`, and `/profiles/_defaults`. The v2 paths answer `404`, with no aliases. See [API](#api). |
 
 ## Related Specs
 
@@ -441,6 +437,8 @@ Rules:
   incident policies in its project, whether it is started, retried, queued,
   or a sub-DAG run. A DAG's `workspace` label adds no layer of any of them,
   and chooses no default profile for its runs.
+- A project's profile defaults may select a default profile. A run that
+  selects no profile uses its DAG's default profile, else the project's.
 - A change to one project's settings never changes what another project's
   DAGs run with, except as
   [Base Config of Migrated Projects](#base-config-of-migrated-projects)
@@ -453,8 +451,7 @@ Rules:
 - The dedup key that Dagu sends a provider for a DAG's incident names the
   DAG's project by ID, unless that is the default project, so DAGs of one
   name in two projects open two incidents, and renaming a project keeps
-  its keys. The default project's keys are those that the DAG had while
-  projects were off.
+  its keys. The default project's keys are those that the DAG had in v2.
 - A project's users see a channel's or a provider's name and type, never its
   URL, secret, or credentials. Of the notification settings they see whether
   SMTP and its secrets are set and the OAuth provider, never the SMTP host,
@@ -605,6 +602,14 @@ Rules:
   notification routes, or incident policies addresses one project. No path
   addresses them outside a project, so a client that writes v2's global
   entries gets an error and writes nothing.
+- A project's notification routes are at `/notification-routes/project`,
+  its incident policies at `/incident-policies/project`, and its profile
+  defaults at `/profiles/_defaults`. They replace
+  `/notification-routes/global`, `/incident-policies/global`, and
+  `/profiles/_global`. These v2 paths, `/workspaces*`,
+  `/settings/workspaces/*`, `/notification-routes/workspaces/*`,
+  `/incident-policies/workspaces/*`, and `/profiles/_workspaces/*` answer
+  `404`, and the `workspace` parameter is not read.
 - `/projects` lists the projects the caller can see, the default project
   first, then by name, each with the caller's role in it and its state:
   `active`, `missing`, or `deleting`. For an admin, it also lists the
@@ -613,7 +618,6 @@ Rules:
   which only admins make.
 - `/projects/migration-report` returns the [migration report](#report) to
   admins, and `404` when the install has none.
-- While projects are off, `/projects` answers `404` to every request.
 
 #### MCP
 
@@ -635,8 +639,7 @@ Rules:
 
 - The event stream `/events/stream` takes `project`, as the API does, with
   the default project as the default. Every topic of a stream belongs to
-  its project, except the connection attention topic, which shows
-  server-wide state.
+  its project.
 - `/events/stream/topics` adds and removes topics in the project of the
   session's stream. A request that names another project gets `400`.
 - A stream whose project the caller cannot see, or that does not exist,
@@ -974,10 +977,10 @@ Rules:
 - Delete is refused when a live process has not released the project
   within 45 seconds. A process that ended without leaving the service
   registry stops counting as live within 30 seconds.
-- Each server, scheduler, and coordinator process, while projects are on,
-  is listed in the service registry, where it records the projects it has
-  released. One that cannot be listed does not start. Each mark is new, so a release recorded for an earlier delete
-  does not count.
+- Each server, scheduler, and coordinator process is listed in the service
+  registry, where it records the projects it has released. One that cannot
+  be listed does not start. Each mark is new, so a release recorded for an
+  earlier delete does not count.
 - The checks above run again once every process has released the project,
   right before anything is removed.
 - One create or delete of a project runs at a time, across every process
@@ -1155,11 +1158,10 @@ Rules:
   caller cannot see.
 - A project's runs wait in their queues until a worker that can take them
   connects. Default-project runs keep running on older workers.
-- Every coordinator that shares a data directory has the same projects
-  setting, and while projects are on, every one of them is v3.0 or later.
-  A coordinator older than v3.0 sharing the data directory of one with
-  projects on is not supported: migration waits for such coordinators to
-  stop, and afterwards they read a layout that no longer exists.
+- Every coordinator that shares a data directory is v3.0 or later. A
+  coordinator older than v3.0 sharing the data directory of a v3.0 one is
+  not supported: migration waits for such coordinators to stop, and
+  afterwards they read a layout that no longer exists.
 - The scheduler sends a project's scheduled and queued runs to workers as
   that project's. Queue limits count the runs on workers of each project's
   queue apart from another project's queue of the same name.
@@ -1372,6 +1374,9 @@ the default project's state moves too.
   checks free space there. When there is not enough, it moves nothing and
   waits: the health endpoint names the path and the space it needs, and
   migration starts once there is room. The process does not exit.
+- The embedded engine of the root Go package has no projects and does not
+  migrate. It refuses a data directory whose migration has finished, since
+  a server would not see the runs it records there.
 - Downgrading after migration is not supported. Going back to v2 means
   restoring `<data_dir>` and the DAG directories from a backup taken before
   the upgrade.
@@ -1541,6 +1546,8 @@ Rules:
 - An entry of `X`'s own with the same name stays as it is: a secret of the
   same ref, a profile of the same name, or a profile default of the same
   key.
+- `X`'s profile defaults select the default profile that workspace `X`
+  selected on v2.
 - v2 chose a whole route set and a whole policy set. When `X`'s set
   inherited the global one, or `X` had none, `X` gets the global routes or
   policies; `X`'s own routes and policies, which v2 never applied, are
@@ -1628,7 +1635,7 @@ Rules:
   authentication keeps v2's meaning, `viewer` on the default project,
   beside `workspace_mappings`, and, when no mappings are set, on a data
   directory migrated from v2. Beside `project_mappings`, and on a data
-  directory created with projects on, it gives no role. OIDC
+  directory created by v3.0 or later, it gives no role. OIDC
   authentication's built-in default is `all` either way.
 - The server warns at startup for each workspace key it reads, and names
   the project key and value to use instead. It does not suggest renaming
@@ -1807,7 +1814,6 @@ needs attention:
   recorded, or says that the install is migrated when it has none, and
   changes nothing. While a migration that has moved state has not
   finished, it refuses, since the next start finishes that migration.
-- While projects are off, the command does not exist.
 - Like every local command, it refuses a context other than the local one,
   whether `--context` or the current context selects it.
 - It shows the names and display names of the projects, the moves, each
@@ -1987,8 +1993,6 @@ The error names the conflict and how to fix it.
 
 ### Migration
 
-- A process with projects off on a `<data_dir>` that migration finished
-  logs a warning at startup: it does not see the migrated state.
 - While migration waits or runs, the health endpoint answers `200` with
   progress, and every other request gets `503`.
 - When free space is short, migration moves nothing and waits, and the

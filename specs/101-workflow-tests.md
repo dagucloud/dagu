@@ -167,9 +167,9 @@ Rules:
 - A directory argument selects every test file under it, at any depth.
   Directories whose names start with `.` are skipped, and so are the
   directories `skills` and `workspaces` directly under it, which hold skill
-  files (Spec 096) and workspace base configs. A directory argument may be
-  a symbolic link to a directory, but symbolic links under it are not
-  followed.
+  files (Spec 096) and the v2 workspace base configs that migrated projects
+  read (Spec 102). A directory argument may be a symbolic link to a
+  directory, but symbolic links under it are not followed.
 - A directory argument is read as a DAGs directory. It selects the DAG
   files that DAG discovery finds in it with the `dag_discovery` settings of
   the loaded configuration, the files the server loads as DAGs:

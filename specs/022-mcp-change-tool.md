@@ -11,7 +11,7 @@ effects, and tool-level errors.
 This spec does not define the MCP endpoint, authentication, API-key surfaces,
 `dagu://` URI grammar, DAG YAML language semantics, `dagu_read`,
 `dagu_execute`, prompts, subscriptions, Web UI behavior, storage internals,
-workspace selection, or MCP SDK internals.
+or MCP SDK internals.
 
 Related specs:
 
@@ -42,8 +42,8 @@ Rules:
 
 ### Input
 
-Tool input is a JSON object. Fields outside this table fail with
-`invalid_tool_input`.
+Tool input is a JSON object. Fields that neither this table nor
+[Projects](#projects) names fail with `invalid_tool_input`.
 
 | Field | Type | Required rule | Meaning |
 | --- | --- | --- | --- |
@@ -175,7 +175,8 @@ URI path segments in returned URIs follow Spec 020 escaping.
 
 ### Projects
 
-While `experimental_projects` is on ([Spec 102](102-projects.md)):
+DAGs, DAG settings, and Wiki pages belong to a project
+([Spec 102](102-projects.md)), and changes address them as the API does:
 
 - Every change type takes the optional string field `project`, a project
   name matched without regard to case, defaulting to `default`. The change
@@ -193,8 +194,6 @@ While `experimental_projects` is on ([Spec 102](102-projects.md)):
   name.
 - `dagUri`, `newDagUri`, and the resource links carry `?project=<name>` when
   the change names a project.
-
-While `experimental_projects` is off, `project` is an unknown field.
 
 ## Errors
 

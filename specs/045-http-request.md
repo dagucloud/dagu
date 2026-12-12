@@ -80,7 +80,6 @@ steps:
 ```
 
 ```yaml
-labels: [workspace=ops]
 steps:
   - action: http.request
     with:

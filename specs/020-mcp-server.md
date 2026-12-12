@@ -147,8 +147,8 @@ Supported resource families:
 | Foreach item | `dagu://runs/{name}/{dagRunId}/steps/{stepName}/foreach/{item}` | `application/json` | One foreach item with the status of each body step. |
 | Foreach step log | `dagu://runs/{name}/{dagRunId}/steps/{stepName}/foreach/{item}/steps/{bodyStepName}/logs` | `application/json` | Current stdout and stderr data for one body step of a foreach item. |
 | Child foreach items, item, and step log | The three foreach shapes under `dagu://runs/{name}/{dagRunId}/sub/{subRunId}` | `application/json` | The same for a foreach step of a child run. |
-| Wiki collection | `dagu://wiki` and `dagu://wiki/{workspace}` | `application/json` | Wiki pages visible to the caller. |
-| Wiki page | `dagu://wiki/{workspace}/{path}` | `text/markdown` | Current Markdown content for the named Wiki page. |
+| Wiki collection | `dagu://wiki` and `dagu://wiki/{project}` | `application/json` | Wiki pages visible to the caller. |
+| Wiki page | `dagu://wiki/{project}/{path}` | `text/markdown` | Current Markdown content for the named Wiki page. |
 
 ### Resource Content
 
@@ -174,9 +174,8 @@ Rules:
 
 ### Projects
 
-While `experimental_projects` is on ([Spec 102](102-projects.md)), DAGs,
-runs, and Wiki pages belong to a project, and MCP addresses them as the
-API does:
+DAGs, runs, and Wiki pages belong to a project
+([Spec 102](102-projects.md)), and MCP addresses them as the API does:
 
 - Every DAG and run resource takes the `project` query parameter, a project
   name matched without regard to case, and `library=true` for the library
@@ -198,9 +197,6 @@ API does:
 - Reference resources and skills belong to no project.
 - The tool descriptions, the tool reference topics, and the prompts state
   these rules.
-
-While `experimental_projects` is off, no URI takes `project` or `library`,
-and the first segment of a Wiki URI names a workspace.
 
 ### Skills
 

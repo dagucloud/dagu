@@ -62,8 +62,8 @@ reading logs, which instance is active and how long a failover takes.
 
 - Each slot of a recurring schedule has one run ID, derived from a seed, the
   DAG name, and the slot's time, in the form `sched-<hash>-<UTC time>`. The
-  seed is the data directory while projects are off, and the slot seed of the
-  DAG's project while they are on ([Spec 102](102-projects.md)). A live run
+  seed is the slot seed of the DAG's project
+  ([Spec 102](102-projects.md#registry)). A live run
   and a catch-up of the same slot share it, so a slot has at most one run,
   including around a failover. Installations with different data directories
   never share an ID.

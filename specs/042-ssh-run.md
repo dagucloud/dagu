@@ -38,8 +38,8 @@ These rules apply to `ssh.run`, `sftp.upload`, `sftp.download`, and DAG-level
 - `password` and `passphrase` are a string or `{ secret: <ref> }`.
 - `<ref>` names a Dagu-managed secret in the registry and follows the ref
   grammar of [Spec 069: Secrets Providers](069-secrets-providers.md). It
-  resolves in the DAG's workspace, then in the global workspace. It is
-  literal: Dagu never resolves references inside it.
+  resolves in the run's project only ([Spec 102](102-projects.md#settings)).
+  It is literal: Dagu never resolves references inside it.
 - Each hop authenticates with one method. A set `key` is used with its
   `passphrase`. Otherwise a set `password` is used. Otherwise the first
   existing default key (`~/.ssh/id_rsa`, `id_ecdsa`, `id_ed25519`,

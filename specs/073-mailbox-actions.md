@@ -100,7 +100,7 @@ logs, outputs, or run status. The action does not store a refresh token that the
 provider returns; the configured token stays in effect.
 
 `connection` names a connection ([Spec 107](107-connections.md)) in the run's
-workspace, whose access token signs in with SASL `XOAUTH2` to the account's IMAP
+project, whose access token signs in with SASL `XOAUTH2` to the account's IMAP
 and SMTP servers. It needs `experimental_connections: true`; otherwise a step
 that uses the account fails, saying connections are not enabled. Such an account:
 
@@ -111,7 +111,7 @@ that uses the account fails, saying connections are not enabled. Such an account
   IMAP and 465 or 587 for SMTP. A server block takes no `skip_tls_verify` or
   `tls_cert_sha256`.
 - Is checked when a step uses it, so a DAG that never does runs even when its
-  workspace lacks the connection.
+  project lacks the connection.
 - On a server that refuses the token, refreshes it once, when the refused token is
   still the stored one, and signs in again.
 
@@ -311,7 +311,7 @@ At step start, before connecting:
 - `in_reply_to` with a malformed email ID, or naming more than one email.
 - `move: folder` with no `with.folder` while an item has no `move_to`.
 - A malformed email ID.
-- An account whose `connection` is not in the run's workspace, or whose IMAP or
+- An account whose `connection` is not in the run's project, or whose IMAP or
   SMTP server is not on the connection's bound hosts: the error names the account
   and the connection.
 

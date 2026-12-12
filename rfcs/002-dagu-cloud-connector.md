@@ -635,9 +635,9 @@ projects:
   minute and listed together, in protocol 2's order and limits, with a
   count of all. A queue defined in `config.yaml` is listed once, with the
   runs of every project.
-- A server that turns projects on starts each project at its newest event
-  and reports a gap from its last protocol 2 report. A project created later
-  is read from its oldest event.
+- On its first v3.0 start, a server starts each project at its newest
+  event and reports a gap from its last protocol 2 report. A project
+  created later is read from its oldest event.
 - A Dagu Cloud that does not speak protocol 3 refuses the report. The server
   keeps its schedule and cursors, logs the refusal once, and its license
   settings page shows why until Dagu Cloud accepts a report. It does not
