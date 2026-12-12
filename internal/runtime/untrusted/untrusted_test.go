@@ -106,6 +106,31 @@ func TestFilterEnv(t *testing.T) {
 	assert.NotNil(t, filterEnv(nil))
 }
 
+// freeRange returns the first ID of a range of size IDs from from on that
+// holds no real, effective or supplementary ID of the test process, so that
+// the start check does not refuse it for the IDs of the machine.
+func freeRange(t *testing.T, from uint32, size uint32) uint32 {
+	t.Helper()
+	groups, err := os.Getgroups()
+	if err != nil && goruntime.GOOS != "windows" {
+		require.NoError(t, err)
+	}
+	var taken []uint32
+	for _, id := range append([]int{os.Getuid(), os.Geteuid(), os.Getgid(), os.Getegid()}, groups...) {
+		taken = append(taken, idBits(id))
+	}
+	first := from
+	for moved := true; moved; {
+		moved = false
+		for _, id := range taken {
+			if id >= first && id-first < size {
+				first, moved = id+1, true
+			}
+		}
+	}
+	return first
+}
+
 // The start check needs nothing without a mode or with off. With user, a
 // process outside Linux fails it with the error each of its isolated steps
 // would get.
@@ -117,6 +142,6 @@ func TestCheckSandbox(t *testing.T) {
 	if goruntime.GOOS == "linux" {
 		return
 	}
-	err := CheckSandbox(config.SandboxConfig{Mode: config.SandboxModeUser, UID: 10001}, 1)
+	err := CheckSandbox(config.SandboxConfig{Mode: config.SandboxModeUser, UID: freeRange(t, 10001, 1)}, 1)
 	require.EqualError(t, err, `sandbox.mode is "user", but an untrusted step cannot run as the restricted user: the change to the restricted user needs Linux`)
 }

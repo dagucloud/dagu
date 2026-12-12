@@ -168,9 +168,8 @@ func newWorkerContext(t *testing.T, args ...string) *cmd.Context {
 func TestWorkerStopsWithUnusableSandbox(t *testing.T) {
 	t.Parallel()
 
-	home := t.TempDir()
+	home := sandboxHome(t)
 	configPath := filepath.Join(home, "config.yaml")
-	require.NoError(t, os.WriteFile(configPath, []byte("sandbox:\n  mode: user\n  uid: 64011\n"), 0o600))
 	startErr := workerSandboxCheck(t, home)
 	if startErr == nil {
 		t.Skip("the process can switch to the restricted user")

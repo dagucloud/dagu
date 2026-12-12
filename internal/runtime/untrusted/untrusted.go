@@ -201,7 +201,7 @@ func CheckSandbox(cfg config.SandboxConfig, maxActiveRuns int) error {
 		err = checkIsolationSupport()
 	}
 	if err == nil {
-		err = checkIDMaps(os.ReadFile, ids)
+		err = checkIDMaps(os.DirFS(procSelf), ids)
 	}
 	if err == nil {
 		// The process uses the first ID of the range as its restricted user,

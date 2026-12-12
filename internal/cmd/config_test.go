@@ -6,6 +6,7 @@ package cmd_test
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -82,10 +83,11 @@ func TestConfigCommand(t *testing.T) {
 		assert.Regexp(t, `(?m)^\s+sandbox\.mode:\s+off\s+file$`, out)
 		assert.Regexp(t, `(?m)^\s+sandbox\.uid:\s+\(61000\)\s+not set$`, out)
 
-		require.NoError(t, os.WriteFile(file, []byte("sandbox:\n  mode: user\n  uid: 64011\n"), 0o600))
+		uid := freeSandboxUID(t, 1)
+		require.NoError(t, os.WriteFile(file, fmt.Appendf(nil, "sandbox:\n  mode: user\n  uid: %d\n", uid), 0o600))
 		out = runConfigCmd(t, "--config", file)
 		assert.Regexp(t, `(?m)^\s+sandbox\.mode:\s+user\s+file$`, out)
-		assert.Regexp(t, `(?m)^\s+sandbox\.uid:\s+64011\s+file$`, out)
+		assert.Regexp(t, fmt.Sprintf(`(?m)^\s+sandbox\.uid:\s+%d\s+file$`, uid), out)
 	})
 
 	t.Run("ValuesTable", func(t *testing.T) {

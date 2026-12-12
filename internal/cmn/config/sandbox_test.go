@@ -67,7 +67,7 @@ func TestSandboxMode(t *testing.T) {
 func TestSandboxDefaultUID(t *testing.T) {
 	t.Parallel()
 
-	parsed, err := parseSandboxConfig(map[string]any{"mode": "user"}, processIDs{uids: []uint32{0}, gids: []uint32{0}})
+	parsed, err := parseSandboxConfig(map[string]any{"mode": "user"})
 	require.NoError(t, err)
 	assert.Equal(t, SandboxConfig{Mode: SandboxModeUser, UID: 61000}, parsed)
 	assert.False(t, parsed.UIDSet())
@@ -147,30 +147,42 @@ func TestSandboxErrors(t *testing.T) {
 	})
 }
 
-// Each process checks at load its one-ID range: the first ID is no ID of the
-// process, its supplementary groups included. The IDs compare as 32 bits.
+// A process checks its one-ID range: the first ID is no ID of the process,
+// its supplementary groups included. The IDs compare as 32 bits.
 func TestSandboxFirstID(t *testing.T) {
 	t.Parallel()
 
-	user := func(uid any) map[string]any { return map[string]any{"mode": "user", "uid": uid} }
+	err := checkSandboxRange(1000, 1, false, processIDs{uids: []uint32{1000}})
+	require.EqualError(t, err, "the range of restricted user IDs 1000-1000 (sandbox.uid 1000) holds 1000, a user ID of the process: each restricted user needs its own ID")
 
-	_, err := parseSandboxConfig(user(1000), processIDs{uids: []uint32{1000}})
-	require.EqualError(t, err, "config: the range of restricted user IDs 1000-1000 (sandbox.uid 1000) holds 1000, a user ID of the process: each restricted user needs its own ID")
-
-	_, err = parseSandboxConfig(user(1000), processIDs{uids: []uint32{0}, gids: []uint32{0, 27, 1000}})
-	require.EqualError(t, err, "config: the range of restricted user IDs 1000-1000 (sandbox.uid 1000) holds 1000, a group ID of the process: each restricted user needs its own ID")
+	err = checkSandboxRange(1000, 1, false, processIDs{uids: []uint32{0}, gids: []uint32{0, 27, 1000}})
+	require.EqualError(t, err, "the range of restricted user IDs 1000-1000 (sandbox.uid 1000) holds 1000, a group ID of the process: each restricted user needs its own ID")
 
 	// A group ID above 2147483647, which os gives as a negative int where
 	// int has 32 bits.
 	high := idBits(-2147483648)
 	assert.Equal(t, uint32(2147483648), high)
-	_, err = parseSandboxConfig(user(int64(2147483648)), processIDs{gids: []uint32{high}})
-	require.ErrorContains(t, err, "holds 2147483648, a group ID of the process")
+	require.ErrorContains(t, checkSandboxRange(2147483648, 1, false, processIDs{gids: []uint32{high}}), "holds 2147483648, a group ID of the process")
 
-	// The maximum ID is a valid first ID outside a worker.
-	parsed, err := parseSandboxConfig(user(uint64(4294967294)), processIDs{})
-	require.NoError(t, err)
-	assert.Equal(t, uint32(4294967294), parsed.UID)
+	require.NoError(t, checkSandboxRange(sandboxIDMax, 1, false, processIDs{}), "the maximum ID is a valid first ID")
+}
+
+// The loader checks the one-ID range against the IDs of the process, except
+// for a worker, which checks its whole range when it starts and names it in
+// the error.
+func TestSandboxLoadChecksFirstID(t *testing.T) {
+	own := os.Getuid()
+	if own < 1 {
+		t.Skip("the test needs a process whose user ID can be a sandbox.uid")
+	}
+	file := filepath.Join(t.TempDir(), "config.yaml")
+	require.NoError(t, os.WriteFile(file, fmt.Appendf(nil, "sandbox:\n  mode: user\n  uid: %d\n", own), 0o600))
+
+	err := testLoadWithError(t, WithConfigFile(file))
+	require.ErrorContains(t, err, fmt.Sprintf("config: the range of restricted user IDs %d-%d (sandbox.uid %d) holds %d, a user ID of the process", own, own, own, own))
+
+	cfg := testLoad(t, WithConfigFile(file), WithWorkerSandboxCheck())
+	assert.Equal(t, uint32(own), cfg.Sandbox.UID) //nolint:gosec // a positive user ID
 }
 
 // A worker's range holds worker.max_active_runs IDs, at least one, from
@@ -186,8 +198,9 @@ func TestSandboxWorkerRange(t *testing.T) {
 	_, err = workerRange(4294967200, 100, processIDs{})
 	require.EqualError(t, err, "the range of restricted user IDs 4294967200-4294967299 (sandbox.uid 4294967200, worker.max_active_runs 100) lies outside 1-4294967294")
 
-	// A size that does not fit 32 bits is an error, not a truncated range.
-	_, err = workerRange(61000, math.MaxInt, processIDs{})
+	// The largest worker.max_active_runs is an error, not a wrapped or
+	// truncated range, where int has 32 or 64 bits.
+	_, err = workerRange(sandboxIDMax, math.MaxInt, processIDs{})
 	require.ErrorContains(t, err, "lies outside 1-4294967294")
 
 	_, err = workerRange(1000, 100, processIDs{uids: []uint32{0}, gids: []uint32{0, 1050}})

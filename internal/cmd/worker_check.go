@@ -75,11 +75,15 @@ func checkWorkerSandbox(out io.Writer, sandbox config.SandboxConfig, maxActiveRu
 	if sandbox.Mode != config.SandboxModeUser {
 		return nil
 	}
-	if err := untrusted.CheckSandbox(sandbox, maxActiveRuns); err != nil {
+	err := untrusted.CheckSandbox(sandbox, maxActiveRuns)
+	var ids config.SandboxRange
+	if err == nil {
+		ids, err = sandbox.WorkerRange(maxActiveRuns)
+	}
+	if err != nil {
 		_, _ = fmt.Fprintf(out, "Sandbox: user, check failed (%v)\n", err)
 		return err
 	}
-	ids, _ := sandbox.WorkerRange(maxActiveRuns) // CheckSandbox checked it
 	_, _ = fmt.Fprintf(out, "Sandbox: user, can use the restricted user IDs %s\n", ids)
 	return nil
 }

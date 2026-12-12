@@ -602,6 +602,11 @@ func loadCommandConfig(cmd *cobra.Command, flags []commandLineFlag, opts ...conf
 
 	// Set service type based on command to load only necessary config sections
 	configLoaderOpts = append(configLoaderOpts, config.WithService(serviceForCommand(commandFamilyName(cmd))))
+	if commandFamilyName(cmd) == "worker" {
+		// dagu worker and dagu worker --check check the whole range of
+		// restricted users before anything else, and name it in the error.
+		configLoaderOpts = append(configLoaderOpts, config.WithWorkerSandboxCheck())
+	}
 	configLoaderOpts = append(configLoaderOpts, opts...)
 
 	loader := config.NewConfigLoader(v, configLoaderOpts...)

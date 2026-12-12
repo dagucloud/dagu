@@ -4,18 +4,20 @@
 package config
 
 import (
-	"errors"
 	"fmt"
 	"os"
+	"runtime"
 	"strconv"
 )
 
 // Spec 103, "The restricted user". The block sandbox has a closed schema. An unknown
 // key, a value of the wrong type, a value out of the range, mode: off with
-// sandbox.uid, sandbox.uid without a mode, or a first user ID that is an ID
-// of the process stops Dagu at start. The error names the key, the expected
-// range and the value. The block is file only: no environment variable sets
-// it or a key of it. A worker checks its whole range when it starts.
+// sandbox.uid, or sandbox.uid without a mode stops Dagu at start. The error
+// names the key, the expected range and the value. With mode: user, a
+// process stops at start when its range of restricted users holds an ID of
+// the process: the loader checks the one-ID range of most processes, and a
+// worker checks its whole range when it starts. The block is file only: no
+// environment variable sets it or a key of it.
 
 // Limits of the user IDs of the restricted users.
 const (
@@ -98,12 +100,14 @@ type processIDs struct {
 	uids, gids []uint32
 }
 
-// currentProcessIDs returns the IDs of this process. On Windows, which has
-// no such IDs, os gives -1, whose 32 bits lie outside every range.
+// currentProcessIDs returns the IDs of this process. It fails when it cannot
+// read the supplementary groups, so that a group of the process is never
+// missed. On Windows, which has no such IDs, os gives -1, whose 32 bits lie
+// outside every range, and no group.
 func currentProcessIDs() (processIDs, error) {
 	groups, err := os.Getgroups()
-	if err != nil && !errors.Is(err, errors.ErrUnsupported) {
-		return processIDs{}, fmt.Errorf("config: read the groups of the process: %w", err)
+	if err != nil && runtime.GOOS != "windows" {
+		return processIDs{}, fmt.Errorf("read the groups of the process: %w", err)
 	}
 	var ids processIDs
 	for _, id := range []int{os.Getuid(), os.Geteuid()} {
@@ -145,11 +149,10 @@ type SandboxKeyDoc struct {
 	Default string
 }
 
-// parseSandboxConfig checks the raw block and returns the typed configuration.
-// raw is the value of the key sandbox, or nil when the file has none. Every
-// process checks the range of one ID that it uses; a worker checks its whole
-// range at start.
-func parseSandboxConfig(raw any, process processIDs) (SandboxConfig, error) {
+// parseSandboxConfig checks the shape of the raw block and returns the typed
+// configuration. raw is the value of the key sandbox, or nil when the file has
+// none.
+func parseSandboxConfig(raw any) (SandboxConfig, error) {
 	if raw == nil {
 		return SandboxConfig{}, nil
 	}
@@ -193,9 +196,6 @@ func parseSandboxConfig(raw any, process processIDs) (SandboxConfig, error) {
 			return SandboxConfig{}, err
 		}
 	}
-	if err := checkSandboxRange(uid, 1, false, process); err != nil {
-		return SandboxConfig{}, fmt.Errorf("config: %w", err)
-	}
 	return SandboxConfig{Mode: SandboxModeUser, UID: uid, uidSet: hasUID}, nil
 }
 
@@ -234,15 +234,22 @@ func checkSandboxRange(first uint32, size uint64, worker bool, process processID
 	return nil
 }
 
-// loadSandboxConfig reads the block sandbox of the file.
+// loadSandboxConfig reads the block sandbox of the file. With mode: user, a
+// process other than a worker checks its one-ID range against the IDs of
+// the process; a worker checks its whole range when it starts.
 func (l *ConfigLoader) loadSandboxConfig(cfg *Config) error {
-	process, err := currentProcessIDs()
+	parsed, err := parseSandboxConfig(l.v.Get("sandbox"))
 	if err != nil {
 		return err
 	}
-	parsed, err := parseSandboxConfig(l.v.Get("sandbox"), process)
-	if err != nil {
-		return err
+	if parsed.Mode == SandboxModeUser && !l.workerSandboxCheck {
+		process, err := currentProcessIDs()
+		if err != nil {
+			return fmt.Errorf("config: check sandbox.uid: %w", err)
+		}
+		if err := checkSandboxRange(parsed.UID, 1, false, process); err != nil {
+			return fmt.Errorf("config: %w", err)
+		}
 	}
 	cfg.Sandbox = parsed
 	if parsed.Mode == SandboxModeOff {
