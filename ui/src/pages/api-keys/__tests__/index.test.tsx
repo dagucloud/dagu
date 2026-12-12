@@ -356,9 +356,10 @@ describe('APIKeysPage', () => {
     ).toBeVisible();
   });
 
-  // A user's key whose owner has less access shows, for each scope that
-  // differs, its own role and the role it runs with; a key its owner does
-  // not limit shows only its own access.
+  // When a user's key's effective access differs from its own, the row
+  // shows the whole effective access: the server-wide role and every
+  // workspace and project the key reaches, each with the key's own role
+  // beside it where the owner lowers it. Equal access is not marked.
   const OWNER_LIMIT = "Limited by the owner's access";
   const userKey = (
     access: Pick<APIKey, 'role' | 'workspaceAccess' | 'projectGrants'>,
@@ -372,6 +373,11 @@ describe('APIKeysPage', () => {
   });
   const noWorkspace = { all: false, grants: [] };
   const allWorkspaces = { all: true, grants: [] };
+  const projectsEnabled: ProjectContextValue = {
+    ...NO_PROJECTS,
+    enabled: true,
+    loaded: true,
+  };
 
   it.each([
     {
@@ -380,7 +386,7 @@ describe('APIKeysPage', () => {
         { role: UserRole.developer, workspaceAccess: allWorkspaces },
         { role: UserRole.viewer, workspaceAccess: allWorkspaces }
       ),
-      shown: ['viewer'],
+      shown: ['Server-wide role: developer → viewer'],
     },
     {
       name: 'project grant',
@@ -396,7 +402,7 @@ describe('APIKeysPage', () => {
           projectGrants: [{ project: 'intraday', role: UserRole.viewer }],
         }
       ),
-      shown: ['intraday: developer → viewer'],
+      shown: ['Project intraday: developer → viewer'],
     },
     {
       name: 'project grant the owner lacks',
@@ -408,7 +414,8 @@ describe('APIKeysPage', () => {
         },
         { role: UserRole.viewer, workspaceAccess: noWorkspace }
       ),
-      shown: ['intraday: operator → No role'],
+      projects: projectsEnabled,
+      shown: ['No project roles'],
     },
     {
       name: 'workspace grant',
@@ -428,24 +435,53 @@ describe('APIKeysPage', () => {
           },
         }
       ),
-      shown: ['ops: developer → viewer'],
+      shown: ['Workspace ops: developer → viewer'],
     },
     {
-      name: 'every workspace limited to some',
+      // The server-wide role becomes a grant on one project with the same
+      // role, which the row still names.
+      name: 'server-wide role kept in one project',
       key: userKey(
         { role: UserRole.viewer, workspaceAccess: allWorkspaces },
         {
           role: UserRole.viewer,
-          workspaceAccess: {
-            all: false,
-            grants: [{ workspace: 'prod', role: UserRole.viewer }],
-          },
+          workspaceAccess: noWorkspace,
+          projectGrants: [{ project: 'intraday', role: UserRole.viewer }],
         }
       ),
-      shown: ['prod: viewer'],
+      projects: projectsEnabled,
+      shown: ['Project intraday: viewer'],
     },
-  ])('shows an owner limit of a $name', async ({ key, shown }) => {
-    renderPage({ apiKeys: [key] });
+    {
+      // A workspace and a project of the same name, as migration can
+      // leave them, are told apart by type.
+      name: 'workspace and project of the same name',
+      key: userKey(
+        { role: UserRole.developer, workspaceAccess: allWorkspaces },
+        {
+          role: UserRole.viewer,
+          workspaceAccess: {
+            all: false,
+            grants: [{ workspace: 'ops', role: UserRole.developer }],
+          },
+          projectGrants: [{ project: 'ops', role: UserRole.viewer }],
+        }
+      ),
+      projects: projectsEnabled,
+      shown: ['Workspace ops: developer', 'Project ops: developer → viewer'],
+    },
+    {
+      // While projects are off, a key for every workspace whose owner
+      // has no named workspace reaches none.
+      name: 'key left with no workspace',
+      key: userKey(
+        { role: UserRole.viewer, workspaceAccess: allWorkspaces },
+        { role: UserRole.viewer, workspaceAccess: noWorkspace }
+      ),
+      shown: ['No workspace roles'],
+    },
+  ])('shows an owner limit of a $name', async ({ key, projects, shown }) => {
+    renderPage({ apiKeys: [key], projects });
 
     const row = (await screen.findByText('api-key-user')).closest('tr');
     expect(within(row!).getByText(OWNER_LIMIT)).toBeVisible();

@@ -1190,7 +1190,8 @@ export const baseFrench = {
   'No path information available': 'Aucune information de chemin disponible',
   'No profile': 'Aucun profil',
   'No profiles found.': 'Aucun profil trouvé.',
-  'No role': 'Aucun rôle',
+  'No project roles': 'Aucun rôle de projet',
+  'No workspace roles': 'Aucun rôle d’espace de travail',
   'No queued items in this queue.': 'Aucun élément en file d’attente.',
   'No remote nodes configured': 'Aucun nœud distant configuré',
   'No running, retrying, or failed steps at the moment.':

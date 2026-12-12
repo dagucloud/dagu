@@ -1120,7 +1120,8 @@ export const baseChinese = {
   'No path information available': '无可用路径信息',
   'No profile': '无配置',
   'No profiles found.': '未找到配置文件。',
-  'No role': '无角色',
+  'No project roles': '无项目角色',
+  'No workspace roles': '无工作区角色',
   'No queued items in this queue.': '此队列中没有排队项。',
   'No remote nodes configured': '未配置远程节点',
   'No running, retrying, or failed steps at the moment.':

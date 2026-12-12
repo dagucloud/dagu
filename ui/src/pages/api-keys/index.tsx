@@ -39,6 +39,8 @@ import {
 import { useCallback, useContext, useEffect, useState } from 'react';
 import { APIKeyFormModal } from './APIKeyFormModal';
 import { I18nText } from '@/i18n/I18nText';
+import { useI18n } from '@/i18n/I18nProvider';
+import { useProjects } from '@/contexts/ProjectContext';
 import { I18nProps } from '@/i18n/I18nProps';
 import { I18nTemplate } from '@/i18n/I18nTemplate';
 
@@ -89,93 +91,113 @@ function projectRole(
     : server;
 }
 
-/** A workspace or project where the owner's access lowers a key. */
-type ScopeLimit = {
-  scope: string;
-  own?: UserRole;
-  effective?: UserRole;
-};
-
-/** Lists the workspaces and projects where effective differs from own. */
-function scopeLimits(own: APIKeyAccess, effective: APIKeyAccess): ScopeLimit[] {
-  const limits: ScopeLimit[] = [];
-  const workspaces = new Set(
-    [...own.workspaceAccess.grants, ...effective.workspaceAccess.grants].map(
-      (grant) => grant.workspace
-    )
-  );
-  for (const scope of workspaces) {
-    const limit = {
-      scope,
-      own: workspaceRole(own, scope),
-      effective: workspaceRole(effective, scope),
-    };
-    if (limit.own !== limit.effective) limits.push(limit);
-  }
-  const projects = new Set(
-    [...(own.projectGrants ?? []), ...(effective.projectGrants ?? [])].map(
-      (grant) => grant.project
-    )
-  );
-  for (const scope of projects) {
-    const limit = {
-      scope,
-      own: projectRole(own, scope),
-      effective: projectRole(effective, scope),
-    };
-    if (limit.own !== limit.effective) limits.push(limit);
-  }
-  return limits;
+/** Reports whether role ranks below other. */
+function ranksBelow(role: UserRole, other: UserRole): boolean {
+  return ROLE_RANK.indexOf(role) < ROLE_RANK.indexOf(other);
 }
 
 /**
- * Shows where a user's key runs with less than its own access because of
- * its owner's current access, with the key's own role and the role it runs
- * with, and nothing when the owner does not limit it.
+ * Describes access, each scope keyed by its type and name, so that equal
+ * access in any order compares equal.
+ */
+function accessSignature(access: APIKeyAccess): string {
+  const scopes = [
+    ...access.workspaceAccess.grants.map(
+      (grant) => `workspace:${grant.workspace}=${grant.role}`
+    ),
+    ...(access.projectGrants ?? []).map(
+      (grant) => `project:${grant.project}=${grant.role}`
+    ),
+  ].sort();
+  return [access.role, String(access.workspaceAccess.all), ...scopes].join('|');
+}
+
+/** A scope a key reaches, with the role it runs with and its own role there. */
+type ScopeAccess = {
+  key: string;
+  label: string;
+  role: UserRole;
+  own?: UserRole;
+};
+
+/**
+ * Lists the scopes that effective reaches: the server, then each workspace
+ * and project, each with the key's own role there.
+ */
+function scopesOf(own: APIKeyAccess, effective: APIKeyAccess): ScopeAccess[] {
+  const scopes: ScopeAccess[] = [];
+  const server = serverRole(effective);
+  if (server) {
+    scopes.push({
+      key: 'server',
+      label: '',
+      role: server,
+      own: serverRole(own),
+    });
+  }
+  for (const grant of effective.workspaceAccess.grants) {
+    scopes.push({
+      key: `workspace:${grant.workspace}`,
+      label: grant.workspace,
+      role: grant.role,
+      own: workspaceRole(own, grant.workspace),
+    });
+  }
+  for (const grant of effective.projectGrants ?? []) {
+    scopes.push({
+      key: `project:${grant.project}`,
+      label: grant.project,
+      role: projectRole(effective, grant.project) ?? grant.role,
+      own: projectRole(own, grant.project),
+    });
+  }
+  return scopes;
+}
+
+/**
+ * Shows, when a user's key's effective access differs from its own, the
+ * whole effective access: the server-wide role and every workspace and
+ * project the key reaches, with its own role beside each one the owner
+ * lowers. Shows nothing when the two are equal.
  */
 function OwnerLimit({ apiKey }: { apiKey: APIKey }): React.ReactElement | null {
+  const { t } = useI18n();
+  const { enabled: projectsOn } = useProjects();
   const effective = apiKey.effectiveAccess;
-  if (!effective) {
+  if (!effective || accessSignature(effective) === accessSignature(apiKey)) {
     return null;
   }
-  const serverLimited =
-    effective.role !== apiKey.role ||
-    effective.workspaceAccess.all !== apiKey.workspaceAccess.all;
-  const limits = scopeLimits(apiKey, effective);
-  if (!serverLimited && limits.length === 0) {
-    return null;
-  }
-  // A key for every workspace that its owner limits to some keeps only
-  // those; the ones not listed below as lowered are named here.
-  const keptWorkspaces =
-    apiKey.workspaceAccess.all && !effective.workspaceAccess.all
-      ? effective.workspaceAccess.grants.filter(
-          (grant) => !limits.some((limit) => limit.scope === grant.workspace)
-        )
-      : [];
-  const role = (value?: UserRole) => value ?? <I18nText text="No role" />;
+  const scopes = scopesOf(apiKey, effective);
+  const typeOf = (scope: ScopeAccess) =>
+    scope.key === 'server' ? (
+      t('common.serverWideRole')
+    ) : (
+      <>
+        <I18nText
+          text={scope.key.startsWith('project:') ? 'Project' : 'Workspace'}
+        />{' '}
+        {scope.label}
+      </>
+    );
   return (
     <div className="mt-1 flex max-w-[200px] flex-col items-start gap-0.5 whitespace-normal break-words text-xs text-muted-foreground">
       <span className="flex items-center gap-1">
         <AlertTriangle className="h-3 w-3 shrink-0 text-warning" />
         <I18nText text="Limited by the owner's access" />
       </span>
-      {serverLimited && (
-        <RoleBadge
-          role={effective.role}
-          workspaceAccess={effective.workspaceAccess}
-        />
-      )}
-      {keptWorkspaces.length > 0 && (
+      {scopes.length === 0 && (
         <span>
-          {keptWorkspaces
-            .map((grant) => `${grant.workspace}: ${grant.role}`)
-            .join(', ')}
+          <I18nText
+            text={projectsOn ? 'No project roles' : 'No workspace roles'}
+          />
         </span>
       )}
-      {limits.map((limit) => (
-        <span key={limit.scope}>
-          {limit.scope}: {role(limit.own)} → {role(limit.effective)}
+      {scopes.map((scope) => (
+        <span key={scope.key}>
+          {typeOf(scope)}:{' '}
+          {scope.own && ranksBelow(scope.role, scope.own)
+            ? `${scope.own} → ${scope.role}`
+            : scope.role}
         </span>
       ))}
     </div>

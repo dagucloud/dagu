@@ -1168,7 +1168,8 @@ export const baseJapanese = {
   'No path information available': 'パス情報が利用できません',
   'No profile': 'プロファイルなし',
   'No profiles found.': 'プロファイルが見つかりません。',
-  'No role': 'ロールなし',
+  'No project roles': 'プロジェクトのロールなし',
+  'No workspace roles': 'ワークスペースのロールなし',
   'No queued items in this queue.':
     'このキューにキューイングされた項目はありません。',
   'No remote nodes configured': 'リモートノードが設定されていません',
