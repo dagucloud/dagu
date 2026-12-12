@@ -590,6 +590,80 @@ func TestModelActTakesTheDesktopForInput(t *testing.T) {
 	}
 }
 
+// On a desktop that sends input to one window where it is, an act's click
+// at a position, typing and keys go to its own window behind the person's:
+// the act waits for nobody, takes no desktop and brings no window forward.
+// A chord with the command key, which an application runs only while it is
+// active, still takes the desktop.
+func TestModelActSendsInputToItsOwnWindow(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name    string
+		actions []computeruse.Action
+		want    []string
+		// desktop reports an act that takes the desktop.
+		desktop bool
+	}{
+		{
+			name: "a click, typing and a key",
+			actions: []computeruse.Action{
+				clickAt(30, 40),
+				{CallID: "t", Kind: computeruse.KindType, Text: "1200"},
+				{CallID: "k", Kind: computeruse.KindKey, Keys: []string{"shift", "tab"}},
+			},
+			want: []string{"click in expense #1", "type in expense 1200", "key in expense shift+tab"},
+		},
+		{
+			name:    "a chord with the command key",
+			actions: []computeruse.Action{{CallID: "k", Kind: computeruse.KindKey, Keys: []string{"cmd", "s"}}},
+			want:    []string{"key meta", "key s"},
+			desktop: true,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			synctest.Test(t, func(t *testing.T) {
+				run, form := actsIn(t, "expense")
+				run.backend.sendsToWindows = true
+				run.backend.onRaise = func(desktop.WindowID) { run.elements.show(form.window, form.elements) }
+				run.backend.personUses()
+				run.sessions = []*scriptedSession{{turns: []*computeruse.Turn{actions(tc.actions...), done("Saved")}}}
+				execution := run.execute(`{"cache": false, "idle": "100ms", "do": [{"act": "Save the invoice"}]}`, nil)
+				require.NoError(t, execution.err)
+				progress := execution.exec.GetAgentSession()
+				assert.Equal(t, tc.want, run.backend.inputs())
+				if tc.desktop {
+					assert.NotEmpty(t, run.backend.raisedWindows(), "the act holds the desktop for the chord")
+					return
+				}
+				assert.Empty(t, waitReasons(progress), "the act waits for no person and no other step")
+				assert.Empty(t, run.backend.raisedWindows(), "no window is brought forward")
+			})
+		})
+	}
+}
+
+// A window that cannot take input where it is gets it once the act holds
+// the desktop, the action having sent nothing before.
+func TestModelActFallsBackToTheDesktop(t *testing.T) {
+	t.Parallel()
+
+	synctest.Test(t, func(t *testing.T) {
+		run, form := actsIn(t, "expense")
+		run.backend.sendsToWindows, run.backend.windowRefuses = true, true
+		run.backend.onRaise = func(desktop.WindowID) { run.elements.show(form.window, form.elements) }
+		run.sessions = []*scriptedSession{{turns: []*computeruse.Turn{actions(clickAt(30, 40)), done("Saved")}}}
+		execution := run.execute(`{"cache": false, "idle": "100ms", "do": [{"act": "Save the invoice"}]}`, nil)
+		require.NoError(t, execution.err)
+		raised := run.backend.raisedWindows()
+		require.NotEmpty(t, raised)
+		assert.Equal(t, "expense", raised[0].App)
+		assert.Contains(t, strings.Join(run.backend.inputs(), "\n"), "left down #1")
+	})
+}
+
 // An action that had to wait for the desktop is not run when its window
 // changed meanwhile, as when the person worked in it: the model is told,
 // and looks at the window as it is now.
