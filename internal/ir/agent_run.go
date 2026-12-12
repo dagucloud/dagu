@@ -11,7 +11,7 @@ const AgentToolCallsOutput = "tool_calls"
 // keeps it with the step, next to the harness.run configuration that the step
 // runs as.
 type AgentRun struct {
-	// Provider is the literal provider of the step. It is a CLI provider.
+	// Provider is the literal provider of the step. It is an agent provider.
 	Provider string `json:"provider,omitempty"`
 	// Connection is the model connection of the step (Spec 093). It is empty
 	// when the step names none.

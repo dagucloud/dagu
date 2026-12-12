@@ -7,12 +7,12 @@ import (
 	"fmt"
 	"math"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/value"
 	"github.com/dagucloud/dagu/v2/internal/connection"
 	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/llm"
 )
 
 // Spec 091 defines the action agent.run. The loader checks a step with this
@@ -29,9 +29,6 @@ var agentRunWithKeys = []string{
 	"dags", "tools", "skills", "max_tool_iterations", "max_tool_calls",
 }
 
-// agentRunClaudeKeys lists the keys that only the provider claude runs.
-var agentRunClaudeKeys = []string{"system", "dags", "tools", "skills", "max_tool_iterations", "max_tool_calls"}
-
 // agentRunPendingKeys lists the keys of Spec 091 that this version does not
 // read yet. A step with one fails with an error that names the key.
 var agentRunPendingKeys = []string{"mcp_servers"}
@@ -39,7 +36,7 @@ var agentRunPendingKeys = []string{"mcp_servers"}
 // agentRunAction is the name of the action.
 const agentRunAction = "agent.run"
 
-// claudeProvider is the only CLI provider whose flags Spec 091 defines.
+// claudeProvider is the agent provider that this version runs.
 const claudeProvider = "claude"
 
 // effortLevels are the values of the key effort of agent.run and
@@ -128,13 +125,6 @@ func (a agentRunSource) integer(key string, minimum int) (int, bool, error) {
 	return number, true, nil
 }
 
-// agentRunNotSupported builds the error of a key that the provider cannot run.
-// The form is fixed by Spec 091.
-func agentRunNotSupported(field, key, provider, reason string) error {
-	return ir.NewValidationError(field, nil,
-		fmt.Errorf("key %q is not supported by the provider %q: %s", key, provider, reason))
-}
-
 // agentRunNotYet builds the error of a key of Spec 091 that this version does
 // not read yet.
 func agentRunNotYet(field, key string) error {
@@ -170,7 +160,7 @@ func compileAgentRun(ctx stepBuildContext, s *step) (*step, *ir.AgentRun, error)
 	src := agentRunSource{label: "with", raw: draft.with}
 	run, errs := readAgentRun(ctx, src, s)
 	if len(errs) > 0 {
-		return nil, nil, append(errs, agentRunRefusals("", run, agentRunHarnesses(ctx))...)
+		return nil, nil, append(errs, agentRunRefusals("", run)...)
 	}
 
 	compiled := *s
@@ -188,10 +178,10 @@ func compileAgentRun(ctx stepBuildContext, s *step) (*step, *ir.AgentRun, error)
 }
 
 // agentRunRefusals returns the errors that refuse the parts of an agent.run
-// step that this version checks and does not run yet: a provider other than
-// the built-in claude. The field of each error starts with at.
-func agentRunRefusals(at string, run *ir.AgentRun, defs ir.HarnessDefinitions) ir.ErrorList {
-	if run.Provider == "" || isAgentRunClaude(run.Provider, defs) {
+// step that this version checks and does not run yet: an agent provider other
+// than claude. The field of each error starts with at.
+func agentRunRefusals(at string, run *ir.AgentRun) ir.ErrorList {
+	if run.Provider == "" || run.Provider == claudeProvider {
 		return nil
 	}
 	return ir.ErrorList{ir.NewValidationError(at+"with.provider", nil, fmt.Errorf(
@@ -202,11 +192,11 @@ func agentRunRefusals(at string, run *ir.AgentRun, defs ir.HarnessDefinitions) i
 // refuseFailedAgentRun appends the refusals of a compiled agent.run step that
 // fails a later check of the step. The errors of another step stay as they
 // are.
-func refuseFailedAgentRun(ctx stepBuildContext, errs ir.ErrorList, run *ir.AgentRun) ir.ErrorList {
+func refuseFailedAgentRun(errs ir.ErrorList, run *ir.AgentRun) ir.ErrorList {
 	if run == nil {
 		return errs
 	}
-	return append(errs, agentRunRefusals("", run, agentRunHarnesses(ctx))...)
+	return append(errs, agentRunRefusals("", run)...)
 }
 
 // validateAgentRunSteps refuses each agent.run step of the DAG, at any depth,
@@ -216,7 +206,7 @@ func validateAgentRunSteps(dag *ir.DAG) ir.ErrorList {
 	var errs ir.ErrorList
 	walkSteps(dag, func(step ir.Step, path string) {
 		if step.AgentRun != nil {
-			errs = append(errs, agentRunRefusals(path+".", step.AgentRun, dag.Harnesses)...)
+			errs = append(errs, agentRunRefusals(path+".", step.AgentRun)...)
 			if declaresToolCalls(step) {
 				errs = append(errs, ir.NewValidationError(path+".outputs", nil, fmt.Errorf(
 					"the output %q of an agent.run step lists the tool calls of its agent; the step cannot declare it, and its stdout.outputs must name each output", ir.AgentToolCallsOutput)))
@@ -307,22 +297,13 @@ func readAgentRun(ctx stepBuildContext, src agentRunSource, s *step) (*ir.AgentR
 	}
 	add(inheritAgentRunModel(ctx, src, run))
 
-	// A key that the provider can never run gets that error, not the one of a
-	// later version.
-	otherProvider := false
-	if provider != "" {
-		otherProvider = !isAgentRunClaude(provider, agentRunHarnesses(ctx))
-		errs = append(errs, checkAgentRunProviderKeys(ctx, src, s, run, otherProvider)...)
-	}
-	if !otherProvider {
-		errs = append(errs, compileAgentRunClaudeKeys(ctx, src, run)...)
-	}
+	errs = append(errs, compileAgentRunToolKeys(ctx, src, run)...)
 	for _, key := range agentRunPendingKeys {
-		if src.has(key) && (!otherProvider || !slices.Contains(agentRunClaudeKeys, key)) {
+		if src.has(key) {
 			add(agentRunNotYet(src.field(key), key))
 		}
 	}
-	if s.OutputSchema != nil && !otherProvider {
+	if s.OutputSchema != nil {
 		schema, ok := s.OutputSchema.(map[string]any)
 		if !ok {
 			add(ir.NewValidationError("output_schema", nil,
@@ -337,10 +318,10 @@ func readAgentRun(ctx stepBuildContext, src agentRunSource, s *step) (*ir.AgentR
 	return run, errs
 }
 
-// compileAgentRunClaudeKeys checks the keys dags, tools and skills of a step
-// with the provider claude, and fills the compiled form. It reports the error
-// of each key.
-func compileAgentRunClaudeKeys(ctx stepBuildContext, src agentRunSource, run *ir.AgentRun) ir.ErrorList {
+// compileAgentRunToolKeys checks the keys dags, tools and skills of a step,
+// and fills the compiled form. It reports the error of each key, and of each
+// built-in tool that the provider of the step does not have.
+func compileAgentRunToolKeys(ctx stepBuildContext, src agentRunSource, run *ir.AgentRun) ir.ErrorList {
 	var errs ir.ErrorList
 	cli := &ir.AgentCLIConfig{}
 	if raw, present := src.raw["dags"]; present {
@@ -357,6 +338,7 @@ func compileAgentRunClaudeKeys(ctx stepBuildContext, src agentRunSource, run *ir
 		if err != nil {
 			errs = append(errs, err)
 		}
+		errs = append(errs, checkAgentRunBuiltinTools(src, run.Provider, builtin)...)
 		cli.Builtin = builtin
 	}
 	skills, err := parseSkillEntries(ctx.buildContext, src.raw["skills"], src.field("skills"))
@@ -368,8 +350,29 @@ func compileAgentRunClaudeKeys(ctx stepBuildContext, src agentRunSource, run *ir
 	return errs
 }
 
-// readAgentRunProvider reads the provider. It must be a literal name of a CLI
-// provider (Spec 091, "Provider"). It returns "" with an error otherwise.
+// checkAgentRunBuiltinTools reports each built-in tool of builtin that the
+// agent provider does not have (Spec 091, "Built-in tools"). A step with no
+// valid provider gets no such error.
+func checkAgentRunBuiltinTools(src agentRunSource, provider string, builtin *ir.BuiltinTools) ir.ErrorList {
+	if provider == "" || builtin == nil {
+		return nil
+	}
+	selected := map[string]bool{
+		"read": builtin.Read, "write": builtin.Write, "edit": builtin.Edit,
+		"search": builtin.Search, "shell": builtin.Shell != nil,
+	}
+	var errs ir.ErrorList
+	for _, name := range builtinToolKeys {
+		if selected[name] && !ir.HasAgentBuiltinTool(provider, name) {
+			errs = append(errs, ir.NewValidationError(src.field("tools."+toolCategoryBuiltin+"."+name), nil,
+				fmt.Errorf("the provider %q has no built-in tool %q", provider, name)))
+		}
+	}
+	return errs
+}
+
+// readAgentRunProvider reads the provider. It must be a literal name of an
+// agent provider (Spec 091, "Provider"). It returns "" with an error otherwise.
 func readAgentRunProvider(ctx stepBuildContext, src agentRunSource) (string, error) {
 	provider, present, err := src.str("provider")
 	switch {
@@ -436,57 +439,19 @@ func readAgentRunConnection(src agentRunSource) (string, error) {
 	return name, nil
 }
 
-// checkAgentRunProvider checks that the provider is a CLI provider (Spec 091,
-// "Provider"): a harnesses entry of the DAG, except an ACP entry, or a built-in
-// CLI provider that is not also a chat provider.
+// checkAgentRunProvider checks that the provider is an agent provider and
+// that no harnesses entry of the DAG takes its name (Spec 091, "Provider").
+// The error does not print the value, which can hold a secret.
 func checkAgentRunProvider(ctx stepBuildContext, provider string) error {
-	if def, ok := agentRunHarnesses(ctx)[provider]; ok && def != nil {
-		if def.Protocol == ir.HarnessProtocolACP {
-			return fmt.Errorf("the provider %q is an ACP harness, which agent.run does not run", provider)
-		}
+	names := ir.AgentProviderNames()
+	if slices.Contains(names, provider) && ir.IsEffectiveBuiltinCLIHarnessProvider(provider, agentRunHarnesses(ctx)) {
 		return nil
 	}
-	if isAgentRunCLIProvider(provider) {
-		return nil
+	quoted := make([]string, len(names))
+	for i, name := range names {
+		quoted[i] = strconv.Quote(name)
 	}
-	if _, err := llm.ParseProviderType(provider); err == nil {
-		return fmt.Errorf("the provider %q is a chat provider, and agent.run runs a CLI provider; use chat.completion to call a model API", provider)
-	}
-	return fmt.Errorf("the provider is not a CLI provider or a harnesses entry; the CLI providers are %s",
-		strings.Join(agentRunCLIProviderNames(), ", "))
-}
-
-// checkAgentRunProviderKeys checks the keys against the provider: a provider
-// other than claude runs only prompt and the keys of Spec 093 (Spec 091, "Keys
-// of the other providers"), a built-in CLI with no adapter cannot use a
-// connection, and the CLI must accept the effort level (Spec 093, "CLIs").
-func checkAgentRunProviderKeys(ctx stepBuildContext, src agentRunSource, s *step, run *ir.AgentRun, otherProvider bool) ir.ErrorList {
-	var errs ir.ErrorList
-	builtin := ir.IsEffectiveBuiltinCLIHarnessProvider(run.Provider, agentRunHarnesses(ctx))
-	if otherProvider {
-		reason := fmt.Sprintf("the provider %q supports only prompt, connection, model, effort and timeout_sec; Spec 091 defines the flags of claude only", run.Provider)
-		for _, key := range agentRunClaudeKeys {
-			if src.has(key) {
-				errs = append(errs, agentRunNotSupported(src.field(key), key, run.Provider, reason))
-			}
-		}
-		if s.OutputSchema != nil {
-			errs = append(errs, agentRunNotSupported("output_schema", "output_schema", run.Provider, reason))
-		}
-	}
-	if run.Connection != "" && builtin && !ir.HasHarnessAdapter(run.Provider, agentRunHarnesses(ctx)) {
-		errs = append(errs, ir.NewValidationError(src.field("connection"), nil, adapterMissing(run.Provider)))
-	}
-	if levels, ok := cliEffortLevels[run.Provider]; ok && builtin && run.Effort != "" && !slices.Contains(levels, run.Effort) {
-		errs = append(errs, ir.NewValidationError(src.field("effort"), nil, effortUnsupported(run.Provider, levels)))
-	}
-	return errs
-}
-
-// isAgentRunClaude reports whether the provider is the built-in CLI claude
-// under the harnesses entries defs.
-func isAgentRunClaude(provider string, defs ir.HarnessDefinitions) bool {
-	return provider == claudeProvider && ir.IsEffectiveBuiltinCLIHarnessProvider(provider, defs)
+	return fmt.Errorf("agent.run runs the agent providers %s", strings.Join(quoted, " and "))
 }
 
 // agentRunHarnesses returns the harnesses entries of the DAG.
@@ -495,28 +460,6 @@ func agentRunHarnesses(ctx stepBuildContext) ir.HarnessDefinitions {
 		return nil
 	}
 	return ctx.dag.Harnesses
-}
-
-// isAgentRunCLIProvider reports whether the name is a built-in CLI provider of
-// Spec 091: a built-in CLI harness provider that is not also a chat provider.
-func isAgentRunCLIProvider(name string) bool {
-	if !ir.IsBuiltinCLIHarnessProvider(name) {
-		return false
-	}
-	_, err := llm.ParseProviderType(name)
-	return err != nil
-}
-
-// agentRunCLIProviderNames returns the built-in CLI providers of Spec 091,
-// sorted.
-func agentRunCLIProviderNames() []string {
-	var names []string
-	for _, name := range ir.BuiltinCLIHarnessProviderNames() {
-		if isAgentRunCLIProvider(name) {
-			names = append(names, name)
-		}
-	}
-	return names
 }
 
 func asInt(value any) (int, bool) {
