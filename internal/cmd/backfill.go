@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/dagucloud/dagu/v2/internal/backfill"
+	"github.com/dagucloud/dagu/v2/internal/dagsettings"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/persis"
 	"github.com/dagucloud/dagu/v2/internal/serviceregistry"
@@ -561,6 +562,16 @@ func runBackfillStart(ctx *Context, args []string) error {
 	if err != nil {
 		return err
 	}
+	// An omitted --profile is the DAG's default, the profile the scheduler
+	// runs that schedule under. An explicit flag still overrides it. The
+	// request records the resolved name so the dispatcher uses it.
+	if strings.TrimSpace(opts.request.Profile) == "" {
+		profileName, err := backfillDefaultProfile(ctx, dag)
+		if err != nil {
+			return err
+		}
+		opts.request.Profile = profileName
+	}
 	sched := backfill.SlotSchedule{Schedules: dag.Schedule, Profile: strings.TrimSpace(opts.request.Profile), Location: ctx.Config.Core.Location}
 	planReq, options, err := opts.request.Resolve(dag, sched, ctx.Config.Scheduler.BackfillMaxSlots, time.Now())
 	if err != nil {
@@ -651,6 +662,37 @@ func parseBackfillStartFlags(ctx *Context) (backfillStartOptions, error) {
 		return opts, fmt.Errorf("invalid --format %q: use text or json", opts.format)
 	}
 	return opts, nil
+}
+
+// backfillDefaultProfile resolves the profile a backfill uses when
+// --profile is omitted, the same way the scheduler chooses a DAG's default.
+func backfillDefaultProfile(ctx *Context, dag *ir.DAG) (string, error) {
+	if ctx == nil || ctx.settings == nil || dag == nil {
+		return "", nil
+	}
+	settings, err := ctx.settings.DAGSettingsStore()
+	if err != nil {
+		return "", fmt.Errorf("resolve the DAG's profile: %w", err)
+	}
+	profileName, err := dagsettings.ResolveProfile(
+		ctx, settings, ctx.settings.ProfileStore(ctx), backfillDefinitionID(dag),
+	)
+	if err != nil {
+		return "", fmt.Errorf("resolve the DAG's profile: %w", err)
+	}
+	return profileName, nil
+}
+
+// backfillDefinitionID is the identity the scheduler stores a DAG's settings
+// under: the file name without its extension.
+func backfillDefinitionID(dag *ir.DAG) string {
+	if dag == nil {
+		return ""
+	}
+	if id := dag.FileName(); id != "" {
+		return id
+	}
+	return dag.Name
 }
 
 func loadBackfillDAG(ctx *Context, name string) (*ir.DAG, error) {

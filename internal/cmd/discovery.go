@@ -64,8 +64,8 @@ func (i serverInstance) apiOption() frontend.ServerOption {
 }
 
 // openServerRecords returns the records of a server of instance, with a
-// private record when hold has a runtime folder, and removes the records of
-// its host whose process no longer runs from their folders.
+// private record when hold has a runtime folder, and removes stale records
+// from their folders.
 func openServerRecords(ctx context.Context, cfg *config.Config, instance serverInstance, hold *profileHold) (*serverRecords, error) {
 	basePath, err := frontend.BasePath(ctx, cfg)
 	if err != nil {
@@ -136,6 +136,23 @@ func (r *serverRecords) withdraw(ctx context.Context) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.withdrawn = true
+	r.remove(ctx)
+}
+
+// unpublish removes the records of the server, which a later publish writes
+// again, as when the migration gate closes before the server's own
+// listeners open.
+func (r *serverRecords) unpublish(ctx context.Context) {
+	if r == nil {
+		return
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.remove(ctx)
+}
+
+// remove removes the records from their folders. The caller holds r.mu.
+func (r *serverRecords) remove(ctx context.Context) {
 	for _, folder := range r.folders {
 		if err := folder.Remove(r.record.InstanceID); err != nil {
 			logger.Warn(ctx, "Failed to remove a discovery record", tag.Error(err))

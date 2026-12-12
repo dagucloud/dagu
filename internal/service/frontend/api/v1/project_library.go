@@ -210,8 +210,10 @@ func (a *API) inLibraryDir(path string) bool {
 }
 
 // requireLibraryWrite requires an admin to change, rename, or delete dag,
-// called name, when its file is in the library. A library DAG is shared by
-// every project, so a role in one project does not cover it.
+// called name, when its file is in the library, and the external policy to
+// allow the change when the external authorization hook is on. A library
+// DAG is shared by every project, so a role or grant in one project does
+// not cover it.
 func (a *API) requireLibraryWrite(ctx context.Context, name string, dag *ir.DAG) error {
 	if dag == nil || dag.Location == "" || !a.inLibraryDir(dag.Location) {
 		return nil
@@ -224,7 +226,7 @@ func (a *API) requireLibraryWrite(ctx context.Context, name string, dag *ir.DAG)
 				"to change it for this project alone, create a DAG of that name in the project", name),
 		}
 	}
-	return nil
+	return a.requireExternalLibraryWrite(ctx, name)
 }
 
 // errLibraryRename refuses a start of the library DAG called name under
@@ -268,7 +270,7 @@ func (a *API) libraryDAGByLink(ctx context.Context, name string, dag *ir.DAG) (*
 		return nil, fmt.Errorf("find the link of library DAG %s: %w", name, err)
 	}
 	isLink := func(path string) bool {
-		info, err := os.Lstat(path)
+		info, err := os.Lstat(path) // #nosec G703 -- path is an entry found under the library directory.
 		return err == nil && info.Mode()&os.ModeSymlink != 0 && sameDAGFile(path, dag.Location)
 	}
 	// A name resolves at the top of the library first, then, with
@@ -326,7 +328,7 @@ func sameDAGFile(a, b string) bool {
 	if a == b {
 		return true
 	}
-	ai, err := os.Stat(a)
+	ai, err := os.Stat(a) // #nosec G703 -- callers pass DAG file paths found on disk, not request input.
 	if err != nil {
 		return false
 	}

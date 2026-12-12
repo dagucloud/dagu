@@ -48,10 +48,24 @@ func (a *API) ResumeDAGRun(ctx context.Context, request api.ResumeDAGRunRequestO
 	if !hasRootApproval(status) {
 		return &api.ResumeDAGRun409JSONResponse{Code: api.ErrorCodeConflict, Message: "DAG-run has no saved root approval to resume"}, nil
 	}
-	if status.Status == ir.Queued || status.Status == ir.Running {
+	if status.Status == ir.Running {
 		return &api.ResumeDAGRun200JSONResponse{DagRunId: request.DagRunId, Resumed: true}, nil
 	}
-	if !approvalResumePending(status) {
+	queuedUnpublished := false
+	if status.Status == ir.Queued {
+		if !queue.ResumeAdmissionPending(status) {
+			return &api.ResumeDAGRun200JSONResponse{DagRunId: request.DagRunId, Resumed: true}, nil
+		}
+		var dag *ir.DAG
+		if status.ProcGroup == "" {
+			dag, _ = attempt.ReadDAG(ctx)
+		}
+		if unpublished, err := queue.ResumeAdmissionUnpublished(ctx, a.queueStore, dag, status); err == nil && !unpublished {
+			return &api.ResumeDAGRun200JSONResponse{DagRunId: request.DagRunId, Resumed: true}, nil
+		}
+		queuedUnpublished = true
+	}
+	if !queuedUnpublished && !approvalResumePending(status) {
 		return &api.ResumeDAGRun409JSONResponse{Code: api.ErrorCodeConflict, Message: "DAG-run has no approved work ready to resume"}, nil
 	}
 	if err := a.resumeWaitingDAGRun(ctx, ref, status); err != nil {

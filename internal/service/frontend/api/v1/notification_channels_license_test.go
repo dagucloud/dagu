@@ -444,7 +444,7 @@ func TestNotificationRoutes_AvailableWithoutLicense(t *testing.T) {
 
 	var result api.NotificationRouteSet
 	resp.Unmarshal(t, &result)
-	assert.Equal(t, api.NotificationRouteScopeGlobal, result.Scope)
+	assert.True(t, result.Enabled)
 }
 
 func TestNotificationRoutes_ProjectRouteSet(t *testing.T) {
@@ -464,8 +464,7 @@ func TestNotificationRoutes_ProjectRouteSet(t *testing.T) {
 	channelResp.Unmarshal(t, &channel)
 
 	globalResp := server.Client().Put("/api/v1/notification-routes/project", api.NotificationRouteSetInput{
-		Enabled:       true,
-		InheritGlobal: true,
+		Enabled: true,
 		Routes: []api.NotificationRouteInput{{
 			Id:        new("global-route"),
 			ChannelId: channel.Id,
@@ -478,8 +477,11 @@ func TestNotificationRoutes_ProjectRouteSet(t *testing.T) {
 	}).ExpectStatus(http.StatusOK).Send(t)
 	var globalRoutes api.NotificationRouteSet
 	globalResp.Unmarshal(t, &globalRoutes)
-	assert.Equal(t, api.NotificationRouteScopeGlobal, globalRoutes.Scope)
-	assert.True(t, globalRoutes.InheritGlobal)
+	// The project's routes have no scope and nothing to inherit.
+	var globalJSON map[string]any
+	globalResp.Unmarshal(t, &globalJSON)
+	assert.NotContains(t, globalJSON, "scope")
+	assert.NotContains(t, globalJSON, "inheritGlobal")
 	require.Len(t, globalRoutes.Routes, 1)
 	assert.Equal(t, "global-route", globalRoutes.Routes[0].Id)
 	require.NotNil(t, globalRoutes.Routes[0].Events)

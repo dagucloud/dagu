@@ -131,7 +131,7 @@ var (
 
 	labelsFlag = commandLineFlag{
 		name:  "labels",
-		usage: "Additional labels (comma-separated key=value or key-only, e.g., workspace=foo,env=prod)",
+		usage: "Additional labels (comma-separated key=value or key-only, e.g., team=data,env=prod)",
 	}
 
 	tagsFlag = commandLineFlag{
@@ -187,6 +187,13 @@ var (
 		name:      "sub-run-id",
 		shorthand: "s",
 		usage:     "Sub dag-run ID for checking the status of a nested dag-run (requires --run-id)",
+	}
+
+	statusFormatFlag = commandLineFlag{
+		name:         "format",
+		shorthand:    "f",
+		defaultValue: "text",
+		usage:        "Output format: text (default) or json",
 	}
 
 	dagRunFlagDequeue = commandLineFlag{

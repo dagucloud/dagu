@@ -49,11 +49,16 @@ func TestProjectParam_SettingsStayInProject(t *testing.T) {
 	assert.Empty(t, baseConfigSpec(t, server, token, "/api/v1/settings/base-config?project=payments"))
 
 	value := "s3cret"
-	server.Client().Post("/api/v1/secrets?project=infra", api.CreateSecretJSONRequestBody{
+	created := server.Client().Post("/api/v1/secrets?project=infra", api.CreateSecretJSONRequestBody{
 		Ref:          "db-password",
 		ProviderType: api.CreateSecretRequestProviderTypeDaguManaged,
 		Value:        &value,
 	}).WithBearerToken(token).ExpectStatus(http.StatusCreated).Send(t)
+	// A secret belongs to the project the request addresses, not to a
+	// workspace.
+	var createdJSON map[string]any
+	created.Unmarshal(t, &createdJSON)
+	assert.NotContains(t, createdJSON, "workspace")
 	assert.Equal(t, []string{"db-password"}, secretRefs(t, server, token, "/api/v1/secrets?project=infra"))
 	assert.Empty(t, secretRefs(t, server, token, "/api/v1/secrets"))
 

@@ -119,7 +119,7 @@ func (c *connectionCLI) connect(ctx context.Context, conn *api.Connection, app *
 			body.LoopbackRedirectUri = &l.uri
 		}
 		body.Mode = &mode
-	case api.OAuthClientTypeWeb, api.OAuthClientTypeServiceAccount:
+	case api.OAuthClientTypeWeb:
 		// The server picks the mode.
 	}
 	begun := time.Now()

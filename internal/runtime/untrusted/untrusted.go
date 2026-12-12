@@ -35,20 +35,20 @@ import (
 // cannot give a safe work directory to a later step.
 var ErrRunAborted = errors.New("the run stops")
 
-// IsolationOffLine is the line of the step log when the configuration sets
-// untrusted.isolation to off.
-const IsolationOffLine = "untrusted: isolation is off: the key untrusted.isolation is off"
+// SandboxOffLine is the line of the step log when the configuration sets
+// sandbox.mode to off.
+const SandboxOffLine = "sandbox: off (this step runs as the Dagu user)"
 
-// reasonIsolationRequired is the failure reason of an untrusted step that finds
-// no restricted user in the configuration, while untrusted.isolation is on.
-const reasonIsolationRequired = "isolation_required"
+// reasonSandboxRequired is the failure reason of an untrusted step when the
+// configuration sets no sandbox.mode.
+const reasonSandboxRequired = "sandbox_required"
 
-// ErrIsolationRequired is the error of an untrusted step that cannot start
-// because the configuration has no restricted user and does not turn the
-// isolation off. The step fails before it starts.
-var ErrIsolationRequired = errors.New(reasonIsolationRequired +
-	": the configuration sets no untrusted.uid and no untrusted.gid, and untrusted.isolation is on:" +
-	" set untrusted.uid and untrusted.gid, or set untrusted.isolation to off for development")
+// ErrSandboxRequired is the error of an untrusted step that cannot start
+// because the configuration sets no sandbox.mode. The step fails before it
+// starts.
+var ErrSandboxRequired = errors.New(reasonSandboxRequired +
+	": this step needs a sandbox: run Dagu in a container with sandbox.mode: user," +
+	" or set sandbox.mode: off to run without one")
 
 // WaitingLine is the line of the step log while the step waits for the end of
 // another untrusted step.
@@ -73,8 +73,8 @@ const systemVarPrefix = "DAGU_"
 type Request struct {
 	// StepName names the step in the errors.
 	StepName string
-	// Config is the block untrusted of the configuration.
-	Config config.UntrustedConfig
+	// Config is the block sandbox of the configuration.
+	Config config.SandboxConfig
 	// WorkDir is the work directory of the run (DAG_RUN_WORK_DIR).
 	WorkDir string
 	// ManagedRoot is the root of the work directories that Dagu makes for
@@ -117,6 +117,36 @@ func WithStep(ctx context.Context, step *Step) context.Context {
 	return ctx
 }
 
+// childRunKey holds the work directory of the run of the untrusted step that
+// started a child run.
+type childRunKey struct{}
+
+// ForChildRun returns ctx for a child run that an untrusted step starts, such
+// as a DAG tool of the tool bridge. workDir is the work directory of the run
+// of the untrusted step. The child run is trusted: its processes do not get
+// the rules of the untrusted step. An untrusted step of the child run still
+// cannot get isolation, because the parent step holds the restricted user.
+func ForChildRun(ctx context.Context, workDir string) context.Context {
+	if FromContext(ctx) == nil {
+		return ctx
+	}
+	ctx = context.WithValue(ctx, childRunKey{}, workDir)
+	return context.WithValue(ctx, stepKey{}, (*Step)(nil))
+}
+
+// ParentWorkDir returns the work directory of the run of the untrusted step
+// that started the child run of ctx, and false outside such a child run. The
+// untrusted step can change that directory while the child run runs, so its
+// trusted steps get the protections of a trusted step of a run with an
+// untrusted step.
+func ParentWorkDir(ctx context.Context) (string, bool) {
+	if ctx == nil {
+		return "", false
+	}
+	workDir, ok := ctx.Value(childRunKey{}).(string)
+	return workDir, ok
+}
+
 // FromContext returns the untrusted step of ctx, or nil for a trusted step.
 func FromContext(ctx context.Context) *Step {
 	if ctx == nil {
@@ -126,19 +156,20 @@ func FromContext(ctx context.Context) *Step {
 	return step
 }
 
-// Begin prepares an untrusted step. Without a restricted user in the
-// configuration, it fails the step with ErrIsolationRequired, unless the
-// configuration sets untrusted.isolation to off: then it writes IsolationOffLine
-// to the step log and the step runs without isolation. With a restricted user,
-// the step runs with isolation, and a failure of the isolation fails the step.
+// Begin prepares an untrusted step. Without sandbox.mode in the configuration,
+// it fails the step with ErrSandboxRequired. With sandbox.mode: off, it writes
+// SandboxOffLine to the step log and the step runs without isolation. With
+// sandbox.mode: user, the step runs with isolation as the restricted user, and
+// a failure of the isolation fails the step.
 func Begin(ctx context.Context, req Request) (*Step, error) {
 	step := &Step{name: req.StepName}
-	if !req.Config.Enabled {
-		if !req.Config.IsolationOff {
-			return nil, fmt.Errorf("untrusted step %q: %w", req.StepName, ErrIsolationRequired)
-		}
-		writeLine(req.Log, IsolationOffLine)
+	switch req.Config.Mode {
+	case config.SandboxModeUser:
+	case config.SandboxModeOff:
+		writeLine(req.Log, SandboxOffLine)
 		return step, nil
+	default:
+		return nil, fmt.Errorf("untrusted step %q: %w", req.StepName, ErrSandboxRequired)
 	}
 	if parent, ok := ctx.Value(ancestorKey{}).(string); ok {
 		// The parent step holds the restricted user until it ends: a wait for it
@@ -148,15 +179,37 @@ func Begin(ctx context.Context, req Request) (*Step, error) {
 	if !separateUser(req.Config) {
 		// Begin stops each process of the restricted user: with these IDs, it
 		// would stop the processes of the worker.
-		return nil, fmt.Errorf("untrusted step %q: untrusted.uid and untrusted.gid must not be 0 or the IDs of the worker user", req.StepName)
+		return nil, fmt.Errorf("untrusted step %q: sandbox.uid and sandbox.gid must not be 0 or the IDs of the worker user", req.StepName)
 	}
 	return isolate(ctx, req, step)
+}
+
+// CheckSandbox checks, when a process starts, that it can run an untrusted
+// step with the sandbox of cfg, as the first such step would check. With
+// sandbox.mode: user, the process must meet the prerequisites of isolation
+// and switch to sandbox.uid and sandbox.gid, which needs Linux. Another mode
+// needs no check. The error names the failed check.
+func CheckSandbox(cfg config.SandboxConfig) error {
+	if cfg.Mode != config.SandboxModeUser {
+		return nil
+	}
+	err := checkIsolationSupport()
+	if err == nil && !separateUser(cfg) {
+		err = errors.New("sandbox.uid and sandbox.gid must not be 0 or the IDs of the worker user")
+	}
+	if err == nil {
+		err = checkSwitch(cfg.UID, cfg.GID)
+	}
+	if err != nil {
+		return fmt.Errorf("sandbox.mode is %q, but an untrusted step cannot run as the restricted user: %w", cfg.Mode, err)
+	}
+	return nil
 }
 
 // separateUser reports whether the restricted user of cfg is neither the user
 // ID 0 nor the worker user, and its group neither 0 nor the group of the
 // worker.
-func separateUser(cfg config.UntrustedConfig) bool {
+func separateUser(cfg config.SandboxConfig) bool {
 	return cfg.UID != 0 && cfg.GID != 0 && int64(cfg.UID) != int64(os.Geteuid()) && int64(cfg.GID) != int64(os.Getegid())
 }
 
@@ -387,6 +440,18 @@ func (s *Step) ShareReadOnly(path string) error {
 		return nil
 	}
 	return s.iso.shareReadOnly(path)
+}
+
+// ShareReadOnlyTree lets the restricted user read each folder and regular file
+// of the tree at dir, a folder that ReadOnlyDir made, and change none of them;
+// only the worker and the members of the restricted group can read them. No
+// file gets the execute permission. The end of ctx stops the share with its
+// error. Without isolation, it does nothing.
+func (s *Step) ShareReadOnlyTree(ctx context.Context, dir string) error {
+	if !s.Isolated() {
+		return nil
+	}
+	return s.iso.shareReadOnlyTree(ctx, dir)
 }
 
 func writeLine(w io.Writer, line string) {

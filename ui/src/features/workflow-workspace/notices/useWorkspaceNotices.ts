@@ -48,7 +48,8 @@ export function useWorkspaceNotices(): WorkspaceNotice[] {
   const { notFound, hasRun, waiting, select } = run;
   const status = run.details?.status;
   const resumePending =
-    status === Status.Waiting && !!run.details?.approvalResumePending;
+    (status === Status.Waiting || status === Status.Queued) &&
+    !!run.details?.approvalResumePending;
   const taskResumePending =
     status === Status.Waiting && !!run.details?.humanTaskResumePending;
   const actionCount = waiting.approvals + waiting.humanTasks;

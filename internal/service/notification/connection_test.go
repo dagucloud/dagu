@@ -401,6 +401,20 @@ Rotate the key: https://dagu.example.com/connections/work-google?project=ops`,
 		want: `Connection work-google (ops): Key rejected. Its model steps fail until a manager rotates the key.
 Rotate the key on the Connections page.`,
 	}, {
+		name:      "CredentialRejected",
+		eventType: eventstore.TypeConnectionNeedsAttention,
+		change:    eventstore.ConnectionChange{Connections: ops, Status: "needs_reconnect", Reason: "the server rejected the credential (401)", CredentialRejected: true},
+		publicURL: "https://dagu.example.com",
+		want: `Connection work-google (ops): Credential rejected. Its MCP steps fail until a manager rotates the credentials.
+Reason: the server rejected the credential (401)
+Rotate the credentials: https://dagu.example.com/connections/work-google?project=ops`,
+	}, {
+		name:      "CredentialRejectedNoPublicURL",
+		eventType: eventstore.TypeConnectionNeedsAttention,
+		change:    eventstore.ConnectionChange{Connections: ops, Status: "needs_reconnect", CredentialRejected: true},
+		want: `Connection work-google (ops): Credential rejected. Its MCP steps fail until a manager rotates the credentials.
+Rotate the credentials on the Connections page.`,
+	}, {
 		name:      "Restored",
 		eventType: eventstore.TypeConnectionRestored,
 		change:    eventstore.ConnectionChange{Connections: ops, Status: "connected"},

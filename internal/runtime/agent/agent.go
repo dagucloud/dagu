@@ -158,6 +158,9 @@ type Agent struct {
 	// artifactDir is the per-run artifact directory when artifact storage is enabled.
 	artifactDir string
 
+	// skillsDir is the skills directory of the run's project.
+	skillsDir string
+
 	// dagRunLogDir is the base log directory for newly persisted child DAG runs.
 	dagRunLogDir string
 
@@ -333,8 +336,8 @@ type Agent struct {
 	redirectRoot runtime.RedirectRoot
 	// runSecrets holds the registry secrets that a step fetches when it
 	// starts (Spec 103). statusSecrets are the values that the run resolved
-	// at its start. secretMasker covers them and the first maskedFetched
-	// values of runSecrets.
+	// or inherited at its start. secretMasker covers them and the first
+	// maskedFetched values of runSecrets.
 	runSecrets     *runctx.RunSecrets
 	statusSecrets  []string
 	maskedFetched  int
@@ -534,6 +537,9 @@ type Options struct {
 	DefaultSlot bool
 	// ArtifactDir is the per-run artifact directory when artifact storage is enabled.
 	ArtifactDir string
+	// SkillsDir is the skills directory of the run's project, from which an
+	// agent.run step mounts its skills. When empty, such a step fails.
+	SkillsDir string
 	// DAGRunLogDir is the base log directory used for child DAG runs created by executors.
 	DAGRunLogDir string
 	// DAGRunArtifactDir is the base artifact directory used for child DAG runs created by executors.
@@ -603,6 +609,7 @@ func New(
 		logDir:                   logDir,
 		logFile:                  logFile,
 		artifactDir:              opts.ArtifactDir,
+		skillsDir:                opts.SkillsDir,
 		artifactFinalizer:        opts.ArtifactFinalizer,
 		dagRunMgr:                drm,
 		dagLoader:                dagLoader,
@@ -707,6 +714,9 @@ func (v secretValuesResolver) CheckReferenceAccessibility(ctx context.Context, r
 
 // Run setups the runner and runs the DAG.
 func (a *Agent) Run(ctx context.Context) (runErr error) {
+	// The caller logs the error or stores it as the error of a parent step,
+	// so it is masked as the stored status is. Registered first, it runs last.
+	defer func() { runErr = a.maskRunError(runErr) }()
 	ctx, cancel := context.WithCancel(ctx)
 	startupCtx, cancelStartup := context.WithCancel(ctx)
 	defer cancelStartup()
@@ -798,6 +808,7 @@ func (a *Agent) Run(ctx context.Context) (runErr error) {
 	a.profileResolvedAt = startup.profileResolvedAt
 	a.profileEntries = startup.profileEntries
 	statusSecrets := append(profileValues.allSecrets(), secretEnvs...)
+	statusSecrets = append(statusSecrets, inheritedSecrets(a.inheritedEnvs)...)
 	for label, value := range masks {
 		statusSecrets = append(statusSecrets, label+"="+value)
 	}
@@ -808,6 +819,8 @@ func (a *Agent) Run(ctx context.Context) (runErr error) {
 	a.runSecrets = runctx.NewRunSecrets(deferredSecrets, stepResolver)
 	a.secretMaskerMu.Unlock()
 	a.lock.Unlock()
+	// The run log is run output, so it holds each secret only masked.
+	ctx = logger.WithMasking(ctx, a.maskSecrets)
 	for _, warning := range resolvedEnv.Warnings {
 		logger.Warn(ctx, warning)
 	}
@@ -960,6 +973,7 @@ func (a *Agent) Run(ctx context.Context) (runErr error) {
 		runtime.WithAttemptID(a.dagRunAttemptID),
 		runtime.WithWorkerID(a.workerID),
 		runtime.WithProject(a.dagRunMgr.Project()),
+		runtime.WithLibrary(a.dagRunMgr.Library()),
 		runtime.WithWikiDir(a.dagRunMgr.WikiDir()),
 		runtime.WithTriggerType(a.triggerType),
 		runtime.WithTriggerActor(a.triggerActor),
@@ -1008,6 +1022,9 @@ func (a *Agent) Run(ctx context.Context) (runErr error) {
 	}
 	if a.artifactDir != "" {
 		contextOpts = append(contextOpts, runtime.WithArtifactDir(a.artifactDir))
+	}
+	if a.skillsDir != "" {
+		contextOpts = append(contextOpts, runtime.WithSkillsDir(a.skillsDir))
 	}
 	if a.stateStore != nil {
 		contextOpts = append(contextOpts, runtime.WithStateStore(a.stateStore))
@@ -1060,6 +1077,7 @@ func (a *Agent) Run(ctx context.Context) (runErr error) {
 	defer closeSubDAGRunSchedulerLog()
 
 	if replacedLogger {
+		ctx = logger.WithMasking(ctx, a.maskSecrets)
 		ctx = logger.WithValues(ctx, centralLogFields...)
 	}
 	if a.isSubDAGRun.Load() {
@@ -3089,6 +3107,7 @@ func (a *Agent) dryRun(ctx context.Context) error {
 		runtime.WithAttemptID(a.dagRunAttemptID),
 		runtime.WithWorkerID(a.workerID),
 		runtime.WithProject(a.dagRunMgr.Project()),
+		runtime.WithLibrary(a.dagRunMgr.Library()),
 		runtime.WithWikiDir(a.dagRunMgr.WikiDir()),
 		runtime.WithTriggerType(a.triggerType),
 		runtime.WithTriggerActor(a.triggerActor),

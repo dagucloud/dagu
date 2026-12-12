@@ -754,7 +754,9 @@ property as an A1 address, with or without a sheet, or `null` for a field
 the sheet lacks, and `labels`, the addresses of the cells that are labels
 or headings rather than values, which the cache watches; a property named
 `labels` is refused at validation. A reply without a `respond` call is
-accepted when its text is valid JSON. Any other reply without usable
+accepted when its text is valid JSON. Text through a closing `</think>`
+tag, in any letter case, is ignored when the rest is valid JSON; the
+earliest such tag counts. Any other reply without usable
 `respond` arguments gets one correction: the next request to the same model
 carries the rejected reply as an assistant message, followed by a user
 message stating why it was rejected, and the step log shows the rejected

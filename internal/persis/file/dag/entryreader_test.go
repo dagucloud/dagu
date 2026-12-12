@@ -2104,3 +2104,142 @@ func TestEntryReaderFilesInPlace(t *testing.T) {
 	expectEvent(t, er.Events(), persis.DAGChangeAdded, "invoices")
 	assert.NoDirExists(t, l.dir("weather"))
 }
+
+// heldLoadStore holds the first metadata load until release closes. It
+// reports when that load begins and when the context of the load ends.
+type heldLoadStore struct {
+	*Store
+	began    chan struct{}
+	canceled chan struct{}
+	release  chan struct{}
+	once     sync.Once
+	// completes makes the held load succeed though its context ended.
+	completes bool
+}
+
+func newHeldLoadStore(dir string, recursive, completes bool) *heldLoadStore {
+	return &heldLoadStore{
+		Store:     NewStore(dir, WithSkipExamples(true), WithRecursiveDiscovery(recursive)),
+		began:     make(chan struct{}),
+		canceled:  make(chan struct{}),
+		release:   make(chan struct{}),
+		completes: completes,
+	}
+}
+
+func (s *heldLoadStore) GetMetadata(ctx context.Context, name string) (*ir.DAG, error) {
+	held := false
+	s.once.Do(func() {
+		held = true
+		close(s.began)
+		<-ctx.Done()
+		close(s.canceled)
+		<-s.release
+	})
+	if held && !s.completes {
+		return nil, ctx.Err()
+	}
+	return s.Store.GetMetadata(context.WithoutCancel(ctx), name)
+}
+
+// addCountingWatcher counts the watches added to it.
+type addCountingWatcher struct {
+	*removeHoldingWatcher
+	adds atomic.Int32
+}
+
+func (w *addCountingWatcher) Add(path string) error {
+	w.adds.Add(1)
+	return w.removeHoldingWatcher.Add(path)
+}
+
+func waitClosed(t *testing.T, ch <-chan struct{}, what string) {
+	t.Helper()
+	select {
+	case <-ch:
+	case <-time.After(5 * time.Second):
+		require.FailNow(t, "timed out waiting for "+what)
+	}
+}
+
+// Stop ends the context of an Init in progress and returns only once that
+// Init has returned and closed its watcher, whether the load ends with the
+// context or completes regardless.
+func TestEntryReaderStopEndsInit(t *testing.T) {
+	for _, recursive := range []bool{false, true} {
+		for _, completes := range []bool{false, true} {
+			t.Run(fmt.Sprintf("recursive=%v/completes=%v", recursive, completes), func(t *testing.T) {
+				dir := t.TempDir()
+				writeDAGFile(t, dir, "alpha.yaml", "alpha")
+
+				watcher := newRemoveHoldingWatcher()
+				store := newHeldLoadStore(dir, recursive, completes)
+				er := NewFileEntryReader(dir, persis.NewDAGRepository(store, persis.DAGRepositoryOptions{}), recursive, "",
+					WithWatcher(func() filenotify.FileWatcher { return watcher }))
+
+				initErr := make(chan error, 1)
+				go func() { initErr <- er.Init(context.Background()) }()
+				waitClosed(t, store.began, "Init to load")
+
+				stopped := make(chan struct{})
+				go func() {
+					defer close(stopped)
+					er.Stop()
+				}()
+				waitClosed(t, store.canceled, "Stop to end the context of Init")
+
+				select {
+				case <-stopped:
+					require.FailNow(t, "Stop returned while Init was loading")
+				case <-time.After(30 * time.Millisecond):
+				}
+
+				close(store.release)
+				waitClosed(t, stopped, "Stop to return")
+				// Stop waited for Init, so its result is ready.
+				err := <-initErr
+				if completes {
+					require.NoError(t, err)
+				} else {
+					require.ErrorIs(t, err, context.Canceled)
+				}
+				assert.Equal(t, int32(1), watcher.closes.Load(), "the watcher is closed once")
+			})
+		}
+	}
+}
+
+// An Init that runs again after one whose context ended watches the DAG
+// directory with its new watcher.
+func TestEntryReaderWatchesAfterCanceledInit(t *testing.T) {
+	dir := t.TempDir()
+	writeDAGFile(t, dir, "alpha.yaml", "alpha")
+
+	var watchers []*addCountingWatcher
+	store := newHeldLoadStore(dir, false, false)
+	er := NewFileEntryReader(dir, persis.NewDAGRepository(store, persis.DAGRepositoryOptions{}), false, "",
+		WithWatcher(func() filenotify.FileWatcher {
+			w := &addCountingWatcher{removeHoldingWatcher: newRemoveHoldingWatcher()}
+			watchers = append(watchers, w)
+			return w
+		}))
+	t.Cleanup(er.Stop)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	initErr := make(chan error, 1)
+	go func() { initErr <- er.Init(ctx) }()
+	waitClosed(t, store.began, "Init to load")
+	cancel()
+	close(store.release)
+	select {
+	case err := <-initErr:
+		require.ErrorIs(t, err, context.Canceled)
+	case <-time.After(5 * time.Second):
+		require.FailNow(t, "timed out waiting for the canceled Init to return")
+	}
+
+	require.NoError(t, er.Init(context.Background()))
+	require.Len(t, watchers, 2)
+	assert.Equal(t, int32(1), watchers[0].closes.Load(), "the watcher of the canceled Init is closed")
+	assert.Equal(t, int32(1), watchers[1].adds.Load(), "the later watcher watches the DAG directory")
+}

@@ -272,7 +272,7 @@ function targetFromGlobalDefaults(
   return {
     kind: 'global',
     name: '_defaults',
-    title: 'Global environment',
+    title: 'Project defaults',
     description: defaults?.description,
     protected: true,
     entries: defaults?.entries || [],
@@ -677,7 +677,7 @@ export default function ProfilesPage(): React.ReactNode {
                           <div className="flex min-w-0 items-center gap-2">
                             <Globe2 className="h-3.5 w-3.5 flex-shrink-0 text-muted-foreground" />
                             <span className="font-medium">
-                              {globalTarget.title}
+                              <I18nText text={globalTarget.title} />
                             </span>
                             <code className="whitespace-normal break-words text-xs text-muted-foreground">
                               {globalTarget.name}
@@ -692,7 +692,7 @@ export default function ProfilesPage(): React.ReactNode {
                       </TableCell>
                       <TableCell>
                         <Badge variant="outline">
-                          <I18nText text={'Global'} />
+                          <I18nText text={'Project'} />
                         </Badge>
                       </TableCell>
                       <TableCell>
@@ -735,7 +735,7 @@ export default function ProfilesPage(): React.ReactNode {
                       </TableCell>
                       <TableCell>
                         <Badge variant="outline">
-                          <I18nText text={'Global'} />
+                          <I18nText text={'Project'} />
                         </Badge>
                       </TableCell>
                       <TableCell>

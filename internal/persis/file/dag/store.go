@@ -4,6 +4,7 @@
 package dag
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -57,6 +58,7 @@ type Options struct {
 	SkipDirectoryCreation bool                     // Skip creating base directory for execution-scoped stores
 	legacyFlagsBaseDir    string
 	indexDir              string
+	specLockDir           string
 	dagRecords            persis.Collection
 	project               *projectScope
 	confineSymlinks       bool
@@ -154,6 +156,21 @@ func WithIndexDir(dir string) Option {
 	}
 }
 
+// SpecLockDir returns the directory of the locks that order the writes of
+// DAG files, for a store with the index directory indexDir.
+func SpecLockDir(indexDir string) string {
+	return filepath.Join(indexDir, specLockDirName)
+}
+
+// WithSpecLockDir sets the directory of the locks that order the writes of
+// DAG files, which defaults to the one of the store's index directory.
+// Stores that reach the same files share it.
+func WithSpecLockDir(dir string) Option {
+	return func(o *Options) {
+		o.specLockDir = dir
+	}
+}
+
 // WithSearchPaths sets additional search paths for DAG files.
 func WithSearchPaths(paths []string) Option {
 	return func(o *Options) {
@@ -217,9 +234,11 @@ func NewStore(baseDir string, opts ...Option) *Store {
 		searchPaths = append(searchPaths, p)
 	}
 
+	indexPath := resolveIndexPath(baseDir, options.indexDir)
 	return &Store{
 		baseDir:               baseDir,
-		indexPath:             resolveIndexPath(baseDir, options.indexDir),
+		indexPath:             indexPath,
+		specLockDir:           cmp.Or(options.specLockDir, SpecLockDir(filepath.Dir(indexPath))),
 		changeMarker:          NewChangeMarker(ChangeMarkerPath(options.indexDir, baseDir)),
 		flagsBaseDir:          options.FlagsBaseDir,
 		legacyFlagsBaseDir:    options.legacyFlagsBaseDir,
@@ -244,6 +263,7 @@ func NewStore(baseDir string, opts ...Option) *Store {
 type Store struct {
 	baseDir               string        // Base directory for DAG storage
 	indexPath             string        // DAG definition index file
+	specLockDir           string        // Directory of the locks that order the writes of DAG files
 	changeMarker          *ChangeMarker // Signals DAG definition changes to other hosts
 	flagsBaseDir          string        // Base directory for flag store
 	legacyFlagsBaseDir    string
@@ -722,38 +742,19 @@ func (store *Store) metadataCacheKey(resolved ResolvedFile, baseState string) st
 const defaultPerm os.FileMode = 0600
 
 func (store *Store) Update(ctx context.Context, name string, yamlSpec []byte) error {
-	resolved, err := store.locateDAG(ctx, name)
+	resolved, unlock, err := store.locateLocked(ctx, name, store.lockSpecsIfAvailable, nil)
 	if err != nil {
-		return fmt.Errorf("failed to locate DAG %s: %w", name, err)
-	}
-	if resolved.ExternalSymlink {
-		return fmt.Errorf("%w: external DAG file symlink", persis.ErrDAGReadOnly)
-	}
-	switch unlock, err := store.lockSpec(ctx, name, resolved); {
-	case err == nil:
-		defer unlock()
-	case ctx.Err() != nil:
 		return err
-	default:
-		// A lock directory that cannot hold the lock fails every conditional
-		// write as well, so no write can race with this one.
-		logger.Warn(ctx, "Writing DAG file without the spec lock", tag.Name(name), tag.Error(err))
 	}
+	defer unlock()
 	return store.write(ctx, resolved, yamlSpec)
 }
 
 // UpdateIfMatch replaces the DAG file when it still has the SHA-256
 // expectedSHA256. The check and the write hold the lock of the file that
-// Update takes too, so no other write lands between them.
+// every other write of it takes too, so none lands between them.
 func (store *Store) UpdateIfMatch(ctx context.Context, name, expectedSHA256 string, yamlSpec []byte) error {
-	resolved, err := store.locateDAG(ctx, name)
-	if err != nil {
-		return fmt.Errorf("failed to locate DAG %s: %w", name, err)
-	}
-	if resolved.ExternalSymlink {
-		return fmt.Errorf("%w: external DAG file symlink", persis.ErrDAGReadOnly)
-	}
-	unlock, err := store.lockSpec(ctx, name, resolved)
+	resolved, unlock, err := store.locateLocked(ctx, name, store.lockSpecs, nil)
 	if err != nil {
 		return err
 	}
@@ -770,19 +771,145 @@ func (store *Store) UpdateIfMatch(ctx context.Context, name, expectedSHA256 stri
 	return store.write(ctx, resolved, yamlSpec)
 }
 
-// lockSpec takes the lock that orders the writes of a located DAG file. The
-// lock lives in the directory of the index, which every process that shares
-// the store uses. The returned function releases it.
-func (store *Store) lockSpec(ctx context.Context, name string, resolved ResolvedFile) (func(), error) {
-	key := sha256.Sum256([]byte(resolved.ResolvedPath))
-	lock := dirlock.New(filepath.Join(filepath.Dir(store.indexPath), specLockDirName, hex.EncodeToString(key[:8])), &dirlock.LockOptions{
-		StaleThreshold: specLockStaleThreshold,
-		RetryInterval:  specLockRetryInterval,
-	})
-	if err := lock.Lock(ctx); err != nil {
-		return nil, fmt.Errorf("failed to lock DAG %s: %w", name, err)
+// WithFileLocks runs fn while holding the lock of each DAG file at paths,
+// which a file that does not exist yet has too. Create, Update,
+// UpdateIfMatch, Delete and Rename hold the lock of each file they write, so
+// none of them lands between a check and a write that fn makes of the files
+// itself. fn returns soon: a lock held too long is taken over, as one left
+// by a process that died is.
+func (store *Store) WithFileLocks(ctx context.Context, paths []string, fn func() error) error {
+	lockPaths := make([]string, 0, len(paths))
+	for _, path := range paths {
+		lockPath, err := specLockPath(path)
+		if err != nil {
+			return fmt.Errorf("failed to resolve DAG file %s: %w", path, err)
+		}
+		lockPaths = append(lockPaths, lockPath)
 	}
-	return func() { _ = lock.Unlock() }, nil
+	unlock, err := store.lockSpecs(ctx, lockPaths...)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	return fn()
+}
+
+// specLockFunc takes the locks of the DAG files at paths, each as
+// specLockPath returns it, and returns the function that releases them.
+type specLockFunc func(ctx context.Context, paths ...string) (func(), error)
+
+// relocateAttempts bounds how often a write locates its DAG file again
+// because the file moved while the write waited for the lock.
+const relocateAttempts = 3
+
+// locateLocked locates the file of the DAG called name for a write and takes
+// its lock with lock. When target is not nil, it names a second file that the
+// write makes, whose lock is taken too. A rename or a Git sync pull may move
+// the file while the write waits for the lock, so the file is located again
+// under the lock, and the write starts over when it is elsewhere. The
+// returned function releases the locks.
+func (store *Store) locateLocked(
+	ctx context.Context,
+	name string,
+	lock specLockFunc,
+	target func(ResolvedFile) (string, error),
+) (ResolvedFile, func(), error) {
+	for range relocateAttempts {
+		resolved, err := store.locateWritable(ctx, name)
+		if err != nil {
+			return ResolvedFile{}, nil, err
+		}
+		paths := []string{resolved.ResolvedPath}
+		if target != nil {
+			targetPath, err := target(resolved)
+			if err != nil {
+				return ResolvedFile{}, nil, err
+			}
+			paths = append(paths, targetPath)
+		}
+		unlock, err := lock(ctx, paths...)
+		if err != nil {
+			return ResolvedFile{}, nil, err
+		}
+		current, err := store.locateWritable(ctx, name)
+		if err != nil {
+			unlock()
+			return ResolvedFile{}, nil, err
+		}
+		if current.EntryPath == resolved.EntryPath && current.ResolvedPath == resolved.ResolvedPath {
+			return current, unlock, nil
+		}
+		unlock()
+	}
+	return ResolvedFile{}, nil, fmt.Errorf("%w: DAG %s moved while a write waited for its lock", persis.ErrConflict, name)
+}
+
+// locateWritable locates the file of the DAG called name, which a write
+// replaces or removes.
+func (store *Store) locateWritable(ctx context.Context, name string) (ResolvedFile, error) {
+	resolved, err := store.locateDAG(ctx, name)
+	if err != nil {
+		return ResolvedFile{}, fmt.Errorf("failed to locate DAG %s: %w", name, err)
+	}
+	if resolved.ExternalSymlink {
+		return ResolvedFile{}, fmt.Errorf("%w: external DAG file symlink", persis.ErrDAGReadOnly)
+	}
+	return resolved, nil
+}
+
+// specLockPath returns the path that keys the lock of the DAG file at path:
+// the one locateDAG resolves the file to, or will once the file exists.
+func specLockPath(path string) (string, error) {
+	absPath, err := filepath.Abs(path)
+	if err != nil {
+		return "", err
+	}
+	return fileutil.ResolveExistingAncestor(absPath)
+}
+
+// lockSpecs takes the locks that order the writes of the DAG files at paths,
+// each as specLockPath returns it. It takes them in one order, so two writers
+// of the same files never wait for each other. The locks live in one
+// directory, which every process and store that reaches the files uses. The
+// returned function releases them.
+func (store *Store) lockSpecs(ctx context.Context, paths ...string) (func(), error) {
+	paths = slices.Compact(slices.Sorted(slices.Values(paths)))
+	locks := make([]dirlock.DirLock, 0, len(paths))
+	unlock := func() {
+		for _, lock := range slices.Backward(locks) {
+			_ = lock.Unlock()
+		}
+	}
+	for _, path := range paths {
+		key := sha256.Sum256([]byte(path))
+		lock := dirlock.New(filepath.Join(store.specLockDir, hex.EncodeToString(key[:8])), &dirlock.LockOptions{
+			StaleThreshold: specLockStaleThreshold,
+			RetryInterval:  specLockRetryInterval,
+		})
+		if err := lock.Lock(ctx); err != nil {
+			unlock()
+			return nil, fmt.Errorf("failed to lock DAG file %s: %w", path, err)
+		}
+		locks = append(locks, lock)
+	}
+	return unlock, nil
+}
+
+// lockSpecsIfAvailable is lockSpecs for a write that checks nothing first. It
+// goes on without the locks when they cannot be taken: a lock directory that
+// cannot hold a lock fails every write that checks a file first, so no such
+// write can race with this one.
+func (store *Store) lockSpecsIfAvailable(ctx context.Context, paths ...string) (func(), error) {
+	unlock, err := store.lockSpecs(ctx, paths...)
+	switch {
+	case err == nil:
+		return unlock, nil
+	case ctx.Err() != nil:
+		return nil, err
+	default:
+		logger.Warn(ctx, "Writing DAG file without the spec lock", tag.Error(err))
+		return func() {}, nil
+	}
 }
 
 // write replaces a located DAG file and announces the change.
@@ -807,6 +934,15 @@ func (store *Store) Create(ctx context.Context, name string, spec []byte) error 
 		return fmt.Errorf("failed to create DAGs directory %s: %w", store.baseDir, err)
 	}
 	filePath := store.generateFilePath(name)
+	lockPath, err := specLockPath(filePath)
+	if err != nil {
+		return fmt.Errorf("failed to resolve DAG file %s: %w", filePath, err)
+	}
+	unlock, err := store.lockSpecsIfAvailable(ctx, lockPath)
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	if fileExists(filePath) || store.recursive && store.stemExists(name, "") {
 		return persis.ErrDAGAlreadyExists
 	}
@@ -820,16 +956,14 @@ func (store *Store) Create(ctx context.Context, name string, spec []byte) error 
 
 // Delete deletes a DAG by its name.
 func (store *Store) Delete(ctx context.Context, name string) error {
-	resolved, err := store.locateDAG(ctx, name)
+	resolved, unlock, err := store.locateLocked(ctx, name, store.lockSpecsIfAvailable, nil)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			return nil
 		}
-		return fmt.Errorf("failed to locate DAG %s: %w", name, err)
+		return err
 	}
-	if resolved.ExternalSymlink {
-		return fmt.Errorf("%w: external DAG file symlink", persis.ErrDAGReadOnly)
-	}
+	defer unlock()
 	if err := fileutil.Remove(resolved.EntryPath); err != nil {
 		return err
 	}
@@ -977,32 +1111,37 @@ func (store *Store) Rename(ctx context.Context, oldID, newID string) error {
 	if err := persis.ValidateNewDAGName(newID); err != nil {
 		return err
 	}
-	resolved, err := store.locateDAG(ctx, oldID)
+	resolved, unlock, err := store.locateLocked(ctx, oldID, store.lockSpecsIfAvailable, func(located ResolvedFile) (string, error) {
+		newFilePath, _ := store.renameTarget(located, newID)
+		return specLockPath(newFilePath)
+	})
 	if err != nil {
-		return fmt.Errorf("failed to locate DAG %s: %w", oldID, err)
+		return err
 	}
-	if resolved.ExternalSymlink {
-		return fmt.Errorf("%w: external DAG file symlink", persis.ErrDAGReadOnly)
-	}
-	oldFilePath := resolved.EntryPath
-	newFilePath := store.generateFilePath(newID)
-	exceptPath := ""
-	if store.recursive {
-		if relPath, ok := relativeToBase(store.baseDir, oldFilePath); ok {
-			newFilePath = fileutil.EnsureYAMLExtension(filepath.Join(filepath.Dir(oldFilePath), filepath.Base(newID)))
-			exceptPath = relPath
-		}
-	}
+	defer unlock()
+	newFilePath, exceptPath := store.renameTarget(resolved, newID)
 	if fileExists(newFilePath) || store.recursive && store.stemExists(newID, exceptPath) {
 		return persis.ErrDAGAlreadyExists
 	}
-	if err := fileutil.Rename(oldFilePath, newFilePath); err != nil {
+	if err := fileutil.Rename(resolved.EntryPath, newFilePath); err != nil {
 		return err
 	}
 	store.moveDAGRecord(ctx, oldID, newID)
 	store.invalidateIndex()
 	store.changeMarker.Bump(ctx)
 	return nil
+}
+
+// renameTarget returns the path that a rename to newID moves the located
+// file to, and the file's path below the base directory, which a lookup of
+// newID among the store's DAGs leaves out, or "" when it is not below it.
+func (store *Store) renameTarget(located ResolvedFile, newID string) (newFilePath, exceptPath string) {
+	if store.recursive {
+		if relPath, ok := relativeToBase(store.baseDir, located.EntryPath); ok {
+			return fileutil.EnsureYAMLExtension(filepath.Join(filepath.Dir(located.EntryPath), filepath.Base(newID))), relPath
+		}
+	}
+	return store.generateFilePath(newID), ""
 }
 
 // moveDAGRecord moves a renamed DAG's record to its new name, replacing one

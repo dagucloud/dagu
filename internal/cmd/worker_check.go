@@ -11,6 +11,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/dagucloud/dagu/v2/internal/cmn/config"
+	"github.com/dagucloud/dagu/v2/internal/runtime/untrusted"
 	"github.com/dagucloud/dagu/v2/internal/service/coordinator"
 	"github.com/dagucloud/dagu/v2/internal/service/worker"
 	"github.com/dagucloud/dagu/v2/internal/serviceregistry"
@@ -26,16 +28,23 @@ func isWorkerCheck(cmd *cobra.Command) bool {
 	return check
 }
 
-// runWorkerCheck prints the worker's transport, then what each coordinator
-// it would use showed. It fails when a coordinator does not pass. Without
-// worker.coordinators it checks the coordinators in the service registry,
-// and fails since the worker does not start without them.
+// runWorkerCheck checks the sandbox of the worker, then prints the worker's
+// transport and what each coordinator it would use showed. It fails when the
+// sandbox check fails or a coordinator does not pass, and reports both.
+// Without worker.coordinators it checks the coordinators in the service
+// registry, and fails since the worker does not start without them.
 func runWorkerCheck(ctx *Context) error {
+	out := ctx.Command.OutOrStdout()
+	return errors.Join(checkWorkerSandbox(out, ctx.Config.Sandbox), checkWorkerLink(ctx, out))
+}
+
+// checkWorkerLink prints the worker's transport, then what each coordinator
+// it would use showed, and fails when a coordinator does not pass.
+func checkWorkerLink(ctx *Context, out io.Writer) error {
 	start, err := worker.CoordinatorClientConfig(ctx.Config, ctx.serverStores.ServiceRegistry)
 	if err != nil {
 		return err
 	}
-	out := ctx.Command.OutOrStdout()
 	line, ignored := peerTransport(ctx.Config, start.Config.StartTransport)
 	for _, setting := range ignored {
 		_, _ = fmt.Fprintln(out, ignoredSettingWarning(setting))
@@ -58,6 +67,20 @@ func runWorkerCheck(ctx *Context) error {
 		}
 	}
 	return workerCheckVerdict(out, start.Removed, failed, len(members), len(ctx.Config.Worker.Coordinators) == 0)
+}
+
+// checkWorkerSandbox runs, for sandbox.mode: user, the check of a worker at
+// start (Spec 092) and prints its result. Another mode needs no check.
+func checkWorkerSandbox(out io.Writer, sandbox config.SandboxConfig) error {
+	if sandbox.Mode != config.SandboxModeUser {
+		return nil
+	}
+	if err := untrusted.CheckSandbox(sandbox); err != nil {
+		_, _ = fmt.Fprintf(out, "Sandbox: user, check failed (%v)\n", err)
+		return err
+	}
+	_, _ = fmt.Fprintf(out, "Sandbox: user, can switch to user ID %d and group ID %d\n", sandbox.UID, sandbox.GID)
+	return nil
 }
 
 // workerCheckVerdict returns how the check ends after failed of total

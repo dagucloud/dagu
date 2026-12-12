@@ -90,7 +90,7 @@ It must not be treated as product behavior until implementation catches up.
 | [089: Node Targeting](089-node-targeting.md) | Partially implemented |
 | [090: Agent Tools](090-agent-tools.md) | Partially implemented |
 | [091: Agent Node](091-agent-node.md) | Not implemented |
-| [092: Agent Workers](092-agent-workers.md) | Not implemented |
+| [092: Agent Runs on Workers](092-agent-workers.md) | Not implemented |
 | [093: Model Connections](093-model-connections.md) | Not implemented |
 | [094: Model Gateway](094-ai-gateway.md) | Not implemented |
 | [095: MCP Servers](095-mcp-servers.md) | Not implemented |
@@ -110,6 +110,7 @@ It must not be treated as product behavior until implementation catches up.
 | [109: Login Shell PATH](109-login-shell-path.md) | Implemented |
 | [110: Desktop Mode](110-desktop-mode.md) | Partially implemented |
 | [111: A2A Agents (Inbound)](111-a2a-agents.md) | Partially implemented |
+| [112: API Keys and Service Accounts](112-api-keys-and-service-accounts.md) | Not implemented |
 
 **Writing guidelines:**
 

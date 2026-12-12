@@ -238,7 +238,7 @@ export const baseJapanese = {
   '(more available)': '(さらに表示可能)',
   '(optional) can be used as an idempotency key.':
     '（任意）は、冪等性キーとして使用できます。',
-  '(Parent)': '(親)',
+  main: 'メイン DAG',
   '(Running)': '(実行中)',
   '(sha256=<hex>)': '(sha256=<hex>)',
   '(ungrouped)': '(未グループ化)',
@@ -600,6 +600,8 @@ export const baseJapanese = {
   'Default Layer': 'デフォルトレイヤー',
   'Default only': 'デフォルトのみ',
   'Default profile': 'デフォルトプロファイル',
+  'Project defaults': 'プロジェクトの既定値',
+  Project: 'プロジェクト',
   'Default route for workflows without workflow overrides.':
     'ワークフローのオーバーライドがないワークフローのデフォルトルートです。',
   'Default route for workflows without workspace or workflow overrides.':
@@ -951,6 +953,7 @@ export const baseJapanese = {
   'items? This cannot be undone.': '項目？これは元に戻せません。',
   Iteration: 'イテレーション',
   'Jump to line:': '行へジャンプ:',
+  'DAG list': 'DAG 一覧',
   'Keep Token and Add HMAC': 'トークンを保持し HMAC を追加',
   'Keep your changes (you may overwrite external changes when saving)':
     '変更を保持する（保存時に外部の変更を上書きする可能性があります）',
@@ -1685,7 +1688,6 @@ export const baseJapanese = {
     'どのステップを実行するかはエージェントが選ぶため、ステップに順序はありません。',
   'Hide YAML': 'YAML を隠す',
   Handlers: 'ハンドラー',
-  Document: 'ドキュメント',
   'Export graph': 'グラフをエクスポート',
   'Convert steps': 'ステップを変換',
   'Run only the step {name} now? Its command runs for real.':
@@ -2283,7 +2285,7 @@ export const baseJapanese = {
   Workflows: 'ワークフロー',
   'Workflows page': 'ワークフローページ',
   Workspace: 'ワークスペース',
-  'Workspace access': 'ワークスペースアクセス',
+  'Project access': 'プロジェクトアクセス',
   'Workspace Access': 'ワークスペースへのアクセス',
   'Workspace access is': 'ワークスペースアクセスは',
   'Workspace default profile': 'ワークスペースのデフォルトプロファイル',
@@ -2579,8 +2581,8 @@ export const baseJapanese = {
   'View artifacts for {name} {runId}': '{name} {runId} の成果物を表示',
   'View {label}': '{label}を表示',
   'Wiki pages': 'Wiki ページ',
-  'Workspace access managed by {provider}':
-    'ワークスペースアクセスは {provider} が管理',
+  'Project access managed by {provider}':
+    'プロジェクトアクセスは {provider} が管理',
   'You have unsaved changes in {page}. Discard changes?':
     '{page}に未保存の変更があります。変更を破棄しますか？',
   '“{name}” will be removed for everyone with access to this workspace scope. Workflows are not affected.':

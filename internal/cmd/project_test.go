@@ -647,6 +647,39 @@ func TestProjectDispatch(t *testing.T) {
 	}
 }
 
+// dagu config prints the paths of the project it addresses beside the
+// server's: a project's base config, DAG and wiki directories, and run
+// state are its own, not the default project's.
+func TestConfigPrintsAddressedProject(t *testing.T) {
+	t.Parallel()
+	h := newProjectsHome(t)
+
+	stdout, _, err := h.runDagu(t, []*cobra.Command{Config()}, "config", "--project", "weather")
+	require.NoError(t, err)
+
+	got := make(map[string]string)
+	for line := range strings.SplitSeq(stdout, "\n") {
+		// A label has no colon, so the first one ends it.
+		if label, value, ok := strings.Cut(line, ":"); ok {
+			got[label] = strings.TrimSpace(value)
+		}
+	}
+	weather := filepath.Join(h.dags, "projects", "weather")
+	state := filepath.Join(h.home, "data", "projects", "weather")
+	for label, want := range map[string]string{
+		"Project":            "weather",
+		"Base config":        filepath.Join(weather, "base.yaml"),
+		"DAGs directory":     weather,
+		"Projects directory": filepath.Join(h.dags, "projects"),
+		"Library":            filepath.Join(h.dags, "library"),
+		"Wiki directory":     filepath.Join(weather, "wiki"),
+		"DAG runs":           filepath.Join(state, "runs"),
+		"Log directory":      filepath.Join(state, "logs"),
+	} {
+		assert.Equal(t, want, got[label], "%s; output:\n%s", label, stdout)
+	}
+}
+
 // A retry, a restart, or a start from a past run refreshes SMTP from the
 // base config of the run's project: base.yaml in a project's DAG directory,
 // and paths.base_config only in the default project.

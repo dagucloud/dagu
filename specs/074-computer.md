@@ -110,15 +110,12 @@ One computer step at a time holds a user's desktop, across every Dagu
 process that user runs on the host, whatever their data directories, and
 only a step that holds it sends pointer or key input or moves a window or
 the focus. An operation holds the desktop from the look at the screen its
-input is based on until it ends: a `launch`, an `act` the model drives, a
-replayed action other than an element performing a pattern itself, a
-model-read `extract`, a statement check, a `screenshot`, and the capture of
+input is based on until it ends: a `launch`, an `act` the model drives from
+its first action that needs the pointer or the keyboard, a replayed action
+other than an element performing a pattern itself, a model-read `extract`, a statement check, a `screenshot`, and the capture of
 a screenshot the step's `screenshots` policy takes. Focusing an element,
 which on Windows brings its window forward, bringing a window forward, and
-restoring a minimized one count as input too, and so does every element
-pattern on Windows, where UI Automation brings the element's window forward
-to perform one: it focuses a Win32 or Windows Forms control first, and
-Chromium takes the foreground to set a field's value. A step that finds the
+restoring a minimized one count as input too. A step that finds the
 desktop in use waits for it and logs that it is waiting; the waiting event
 on the timeline is named `desktop`. A failing step captures the screen
 only when no other step holds the desktop. A step paused by `ask` does not
@@ -127,7 +124,7 @@ system stay awake, as far as the operating system allows.
 
 Any other operation runs without the desktop, beside a person and beside
 steps working in other applications, and waits for no person: an element
-performing a pattern on macOS, an exact or value check, an `extract` read from its
+performing a pattern, an exact or value check, an `extract` read from its
 bindings, an `outline`, and a `wait`. It reads a window of the application
 its selector names or the step works in, where that window is, behind
 another application's or covered by one, and never the window in front: a
@@ -135,6 +132,39 @@ dialog of the application that holds the window is read in its place. When
 the step works in no application yet, or that application's window is not
 open or is minimized, the operation holds the desktop and reads the window
 in front, as one holding the desktop always does.
+
+An `act` the model drives starts without the desktop when the step works in
+an application whose window is open and the host reads elements. The model
+is shown that application's windows alone, wherever they are, and never the
+window a person has in front; when they cannot be captured there, the act
+holds the desktop from that look. An element the model names by its id
+performs its pattern, or takes a field's value, in the window where it is.
+The act takes the desktop, waiting for a person using it to pause, and
+brings its window forward for the first action that needs more: an action
+at a position on the screen, keys, choosing an option, focusing a field,
+and an element with no pattern for the action. It then holds the desktop
+until it ends. On Windows a control may bring its window forward as it
+performs a pattern, so the window is kept from activating for the call.
+On macOS a left click or double click without modifiers inside the act's
+window, typing, keys without the command key, and focusing a field go to
+the window where it is: they move neither the pointer nor the application
+in front, wait for no person, and the keyboard goes back to the window of
+the application that had it. The act takes the desktop for such an action
+only when the window cannot take it there, and for every other one.
+Without the desktop an
+act maximizes no window.
+
+An element's pattern that fails once the element may have acted, as when
+the application does not answer in time, leaves the operation unsettled. A
+step that fails while an operation is unsettled says which element it was,
+and neither its `retry_policy` nor its `repeat_policy` runs it again, since
+a second attempt could do the action twice. A pattern the element refused,
+one that only opens a control, and one the operation ended before sending
+leave nothing unsettled. A DAG-level `retry_policy` skips the run too; a
+manual retry still runs the step again once a person has checked the
+application. A step that ran the DAG as a child run fails unsettled with
+it, so neither that step's policies nor its run's `retry_policy` run the
+child again.
 
 Two steps working in one application take turns, since they share its
 windows. A step holds the application it works in from its first operation
@@ -144,9 +174,9 @@ the application before the desktop and never waits for one while holding
 the desktop: before a look its next input is based on, a step that holds
 the desktop and needs an application another step holds lets the desktop
 go, waits for the application, and takes the desktop again, unless a button
-it pressed is still down. An `act` the model drives holds the desktop
-across its turns, so an application its actions move into is taken at the
-step's next operation.
+it pressed is still down. An `act` the model drives that holds the desktop
+holds it across its turns, so an application its actions move into is taken
+at the step's next operation.
 
 On Windows, a step cannot operate an application whose process runs at a
 higher integrity level than Dagu, such as one run as administrator when Dagu
@@ -218,7 +248,9 @@ order for every request.
 
 `extract` and conditions ask for a `respond` tool call whose parameters are
 the answer schema. A reply without a tool call is accepted when its text is
-valid JSON. Any other reply gets one correction: the next request to the same
+valid JSON. Text through a closing `</think>` tag, in any letter case, is
+ignored when the rest is valid JSON; the earliest such tag counts.
+Any other reply gets one correction: the next request to the same
 model carries the rejected reply as an assistant message, followed by a user
 message stating why it was rejected, and the step log shows the rejected reply
 after `warning: <provider>/<model> answer rejected: <reason>`. When the
@@ -352,6 +384,22 @@ not count toward `max_actions`. The waiting does not count toward the
 operation timeout, which bounds what the step does, not what it waits for;
 a person who keeps using the desktop for an hour fails the operation.
 `idle: 0` turns the waiting and the skipping off.
+
+`screen` sets how a step comes to take the desktop. Under `when_away`, the
+default, it takes it once nobody has used the desktop for `idle`. Under
+`ask` it takes it only once a person lets it: the first operation that
+needs the desktop puts the step in Waiting with a permission named
+`computer.screen`, holding neither the desktop nor its application, and
+nothing that needs the desktop runs meanwhile, a screenshot of a failure
+included. A person who allows it resumes the step at that operation, which
+then holds the desktop as under `when_away` for the rest of the attempt; one
+who refuses fails the step. An operation that pauses before any of its
+elements acted runs from its start. An `act` the model drives that pauses
+after elements acted in its window goes on with the model from what it
+carried out, which is neither repeated nor left out of its recording. Any
+other operation in which an element already acted takes the desktop as
+under `when_away`, since it cannot start over. The step waits up to 24
+hours for the answer.
 
 A step that runs in a remote desktop session rather than the one attached
 to the physical console does not wait for a person unless `with.idle` is
@@ -545,13 +593,12 @@ click at the element's centre may not reach what the pattern did. A click
 the model aims at a combo box lands on it as a person's click does, opening
 one that only offers a list and putting the caret in one that takes typing.
 `direct` has the element act itself through its
-automation pattern, which moves no pointer. On macOS such an action needs
-no window in front and runs without the desktop, except focusing a field
-and choosing a list box's option, which may press keys; on Windows, where
-UI Automation brings the window forward to perform a pattern, it holds the
-desktop while the call runs, though a call the application holds past five
-seconds is abandoned and may still finish after the step lets the desktop
-go (see above): a
+automation pattern, which moves no pointer. Such an action needs no
+window in front and runs without the desktop, except focusing a field and
+choosing a list box's option, which may press keys; on Windows, where a
+control may bring its window forward to perform a pattern, the window is
+kept from activating while the call runs, and a call the application holds
+past five seconds is abandoned and may still finish later (see above): a
 plain click on a `button`, `menu_item`, `link`, or a control of role
 `other` invokes it, on a `checkbox` toggles it, on a `radio`, `list_item`,
 `tab`, or `cell` selects it, on a `combo_box` opens it, and on a

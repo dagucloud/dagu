@@ -168,8 +168,8 @@ or rescheduled run does. It never runs on the Dagu host or on another
 worker:
 
 - It goes to its worker whatever the default execution mode, through a
-  coordinator. Where `coordinator.enabled` is false
-  ([Spec 092](092-agent-workers.md)), the command or the request (503)
+  coordinator. Where `coordinator.enabled` is false, the command or the
+  request (503)
   fails it before any attempt exists, and the scheduler fails the queued
   run (`node "tokyo-gw" is a worker node: a run bound to a worker node
   reaches its worker through a coordinator, and none is configured`).

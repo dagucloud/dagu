@@ -243,7 +243,7 @@ export const baseFrench = {
   '(more available)': '(autres lignes disponibles)',
   '(optional) can be used as an idempotency key.':
     '(facultatif) peut servir de clé d’idempotence.',
-  '(Parent)': '(Parent)',
+  main: 'DAG principal',
   '(Running)': '(En cours)',
   '(sha256=<hex>)': '(sha256=<hex>)',
   '(ungrouped)': '(sans groupe)',
@@ -608,6 +608,8 @@ export const baseFrench = {
   'Default Layer': 'Couche par défaut',
   'Default only': 'Par défaut uniquement',
   'Default profile': 'Profil par défaut',
+  'Project defaults': 'Valeurs par défaut du projet',
+  Project: 'Projet',
   'Default route for workflows without workflow overrides.':
     'Route par défaut des workflows sans surcharge de workflow.',
   'Default route for workflows without workspace or workflow overrides.':
@@ -972,6 +974,7 @@ export const baseFrench = {
     'éléments\u00a0? Cette action est irréversible.',
   Iteration: 'Itération',
   'Jump to line:': 'Aller à la ligne\u00a0:',
+  'DAG list': 'Liste des DAG',
   'Keep Token and Add HMAC': 'Conserver le jeton et ajouter HMAC',
   'Keep your changes (you may overwrite external changes when saving)':
     'Conserver vos modifications (l’enregistrement risque d’écraser les modifications externes)',
@@ -1711,7 +1714,6 @@ export const baseFrench = {
     'L’agent choisit l’étape à exécuter\u00a0: les étapes n’ont donc pas d’ordre.',
   'Hide YAML': 'Masquer le YAML',
   Handlers: 'Gestionnaires',
-  Document: 'Document',
   'Export graph': 'Exporter le graphe',
   'Convert steps': 'Convertir les étapes',
   'Run only the step {name} now? Its command runs for real.':
@@ -2318,7 +2320,7 @@ export const baseFrench = {
   Workflows: 'Workflows',
   'Workflows page': 'page Workflows',
   Workspace: 'Espace de travail',
-  'Workspace access': 'Accès aux espaces de travail',
+  'Project access': 'Accès aux projets',
   'Workspace Access': 'Accès aux espaces de travail',
   'Workspace access is': 'L’accès aux espaces de travail est',
   'Workspace default profile': 'Profil par défaut de l’espace de travail',
@@ -2530,7 +2532,7 @@ export const baseFrench = {
   'DAG execution only': 'Exécution des DAG uniquement',
   'Delete {channel}?': 'Supprimer {channel}\u00a0?',
   'Delete {count} Run': 'Supprimer {count} exécution',
-  'Delete {count} Runs': 'Supprimer les exécutions ({count})',
+  'Delete {count} Runs': 'Supprimer {count} exécutions',
   'Delete {count} item': 'Supprimer {count} élément',
   'Delete {count} items': 'Supprimer les éléments ({count})',
   'Delete {name}?': 'Supprimer {name}\u00a0?',
@@ -2579,12 +2581,12 @@ export const baseFrench = {
     'Retirer {item} du suivi de synchronisation\u00a0? Le fichier n’est pas supprimé du dépôt distant.',
   'Rename {item} to a new path.': 'Donnez un nouveau chemin à {item}.',
   'Reschedule {count} Run': 'Replanifier {count} exécution',
-  'Reschedule {count} Runs': 'Replanifier les exécutions ({count})',
+  'Reschedule {count} Runs': 'Replanifier {count} exécutions',
   'Reset Password for {username}':
     'Réinitialiser le mot de passe de {username}',
   'Resolved during a run ({count})': 'Résolu pendant une exécution ({count})',
   'Retry {count} Run': 'Réessayer {count} exécution',
-  'Retry {count} Runs': 'Réessayer les exécutions ({count})',
+  'Retry {count} Runs': 'Réessayer {count} exécutions',
   'Reuse previous output for {step}':
     'Réutiliser la sortie précédente de l’étape {step}',
   'Role managed by {provider}': 'Rôle géré par {provider}',
@@ -2623,8 +2625,8 @@ export const baseFrench = {
   'View artifacts for {name} {runId}': 'Voir les artefacts de {name} {runId}',
   'View {label}': 'Voir les {label}',
   'Wiki pages': 'Pages du wiki',
-  'Workspace access managed by {provider}':
-    'Accès aux espaces de travail géré par {provider}',
+  'Project access managed by {provider}':
+    'Accès aux projets géré par {provider}',
   'You have unsaved changes in {page}. Discard changes?':
     'Vous avez des modifications non enregistrées dans {page}. Abandonner les modifications\u00a0?',
   '“{name}” will be removed for everyone with access to this workspace scope. Workflows are not affected.':
@@ -3002,7 +3004,7 @@ export const baseFrench = {
   'Email, Slack, Teams, PagerDuty, and webhooks':
     'E-mail, Slack, Teams, PagerDuty et webhooks',
   "Alerts the emails and channels set in Dagu Console, such as Slack, Teams, PagerDuty, and webhooks, when this server goes down, a workflow fails, or a scheduled run doesn't start.":
-    'Alerte les e-mails et les canaux définis dans Dagu Console, comme Slack, Teams, PagerDuty et les webhooks, quand ce serveur tombe, qu’un workflow échoue ou qu’une exécution planifiée ne démarre pas.',
+    'Envoie une alerte aux e-mails et aux canaux définis dans Dagu Console, comme Slack, Teams, PagerDuty et les webhooks, quand ce serveur tombe, qu’un workflow échoue ou qu’une exécution planifiée ne démarre pas.',
   "A paid plan or a trial adds alerts when a scheduled run doesn't start or runs too long, and shows all your servers in one place.":
     'Une offre payante ou un essai ajoute des alertes quand une exécution planifiée ne démarre pas ou dure trop longtemps, et affiche tous vos serveurs au même endroit.',
   'Health, run status, and error messages':
@@ -3498,7 +3500,7 @@ export const baseFrench = {
   '{count} nodes': 'Nœuds\u00a0: {count}',
   '1 node': '1 nœud',
   Node: 'Nœud',
-  'Narrowed to': 'Nœuds ciblés',
+  'Narrowed to': 'Cible',
   'This workflow runs bound to one node.':
     'Chaque exécution de ce workflow est liée à un seul nœud.',
   '{succeeded} succeeded, {failed} failed, {active} running of {total} nodes':

@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/dagucloud/dagu/v2/conformance/harness"
+	persisfile "github.com/dagucloud/dagu/v2/internal/persis/file"
 	"github.com/stretchr/testify/require"
 )
 
@@ -235,7 +236,7 @@ func TestChannelsAreServerWide(t *testing.T) {
 		}
 
 		code, body = authorized(t, http.MethodPut, base+"/notification-routes/project?project=weather", manager, fmt.Sprintf(
-			`{"enabled":true,"inheritGlobal":false,"routes":[{"channelId":%q,"enabled":true,"events":["dag.run.failed"]}]}`,
+			`{"enabled":true,"routes":[{"channelId":%q,"enabled":true,"events":["dag.run.failed"]}]}`,
 			created.ID))
 		require.Equal(t, http.StatusOK, code, body)
 		code, body = authorized(t, http.MethodGet, base+"/notification-routes/project", admin, "")
@@ -285,4 +286,33 @@ func TestV2SettingsPathsAreGone(t *testing.T) {
 		code, body := authorized(t, http.MethodGet, base+path, "", "")
 		require.Equal(t, want, code, "%s: %s", path, body)
 	}
+}
+
+// TestPagesShowNoWorkspaces proves that a page of the web UI, the
+// anonymous login page included, shows none of the v2 workspaces that a
+// migrated install keeps on disk.
+func TestPagesShowNoWorkspaces(t *testing.T) {
+	t.Parallel()
+
+	dagu := harness.NewRunner(t)
+	home := filepath.Join(t.TempDir(), "dagu")
+	v2 := newV2Install(t, home)
+	v2.workspace(t, "billing")
+	workspaces, err := persisfile.NewServerStores(v2.cfg).WorkspaceStore()
+	require.NoError(t, err)
+	billing, err := workspaces.GetByName(t.Context(), "billing")
+	require.NoError(t, err)
+
+	port := harness.FreePort(t)
+	server := dagu.StartWithEnv([]string{"DAGU_HOME=" + home}, "server", "--host=127.0.0.1", fmt.Sprintf("--port=%d", port))
+	defer server.Stop()
+	base := fmt.Sprintf("http://127.0.0.1:%d", port)
+	waitForHealth(t, server, base+"/api/v1", func(body string) bool {
+		return strings.Contains(body, `"status":"healthy"`)
+	})
+
+	code, body := authorized(t, http.MethodGet, base+"/login", "", "")
+	require.Equal(t, http.StatusOK, code, body)
+	require.Contains(t, body, "apiURL", "the login page carries the UI's configuration")
+	require.NotContains(t, body, billing.ID)
 }

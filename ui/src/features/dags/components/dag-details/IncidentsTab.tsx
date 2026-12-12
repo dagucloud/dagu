@@ -59,12 +59,7 @@ export default function IncidentsTab({
   const client = useClient();
   const { showToast } = useSimpleToast();
   const [draft, setDraft] = useState<DraftIncidentPolicySet>(() =>
-    policySetDraftFromAPI(
-      undefined,
-      IncidentPolicyScope.dag,
-      undefined,
-      fileName
-    )
+    policySetDraftFromAPI(undefined, IncidentPolicyScope.dag, fileName)
   );
   const [saving, setSaving] = useState(false);
   const [resetting, setResetting] = useState(false);
@@ -120,14 +115,7 @@ export default function IncidentsTab({
 
   useEffect(() => {
     if (data) {
-      setDraft(
-        policySetDraftFromAPI(
-          data,
-          IncidentPolicyScope.dag,
-          undefined,
-          fileName
-        )
-      );
+      setDraft(policySetDraftFromAPI(data, IncidentPolicyScope.dag, fileName));
       setLocalOverrideStarted(false);
       setDirty(false);
     }

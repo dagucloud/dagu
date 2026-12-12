@@ -203,6 +203,15 @@ func (r *DAGRunRepository) recordSlotRemoval(ctx context.Context, ref ir.DAGRunR
 	if err != nil {
 		return fmt.Errorf("read dag-run %s before removing it from its slot: %w", ref.ID, err)
 	}
+	return r.recordSlotRemovalOf(ctx, status, drop, rejectActive)
+}
+
+// recordSlotRemovalOf is recordSlotRemoval for a run whose latest status is
+// status.
+func (r *DAGRunRepository) recordSlotRemovalOf(ctx context.Context, status *ir.DAGRunStatus, drop, rejectActive bool) error {
+	if r.slotIndex == nil {
+		return nil
+	}
 	slot, ok := slotOfStatus(status)
 	// An active run that the removal will refuse keeps counting as it is.
 	if !ok || (rejectActive && status.Status.IsActive()) {
@@ -220,7 +229,7 @@ func (r *DAGRunRepository) recordSlotRemoval(ctx context.Context, ref ir.DAGRunR
 		event.Status = status.Status
 	}
 	if err := r.slotIndex.Record(ctx, event); err != nil {
-		return fmt.Errorf("record dag-run %s in its slot before removing it: %w", ref.ID, err)
+		return fmt.Errorf("record dag-run %s in its slot before removing it: %w", status.DAGRunID, err)
 	}
 	return nil
 }

@@ -7,9 +7,11 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"strings"
 	"text/tabwriter"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
+	"github.com/dagucloud/dagu/v2/internal/persis/file"
 	"github.com/dagucloud/dagu/v2/internal/project"
 	"github.com/spf13/cobra"
 )
@@ -88,12 +90,28 @@ func runConfig(ctx *Context, _ []string) error {
 	return renderSettingsTable(out, settings)
 }
 
+// renderConfigPaths prints the server's paths and those of the project the
+// command addresses.
 func renderConfigPaths(ctx *Context) error {
-	paths := ctx.Config.Paths
-	// Runs, logs, and the other run state are the default project's.
-	state, err := ctx.Config.ProjectPaths(project.DefaultName)
+	cfg := ctx.Config
+	paths := cfg.Paths
+	addressed, err := addressedProject(ctx, ctx.Command, cfg, file.NewServerStores(cfg).DAGOwners())
 	if err != nil {
 		return err
+	}
+	state, err := cfg.ProjectPaths(addressed.Name)
+	if err != nil {
+		return err
+	}
+	baseConfig, err := cfg.ProjectBaseConfig(addressed.Name)
+	if err != nil {
+		return err
+	}
+	wikiDir := paths.WikiDir
+	if !strings.EqualFold(addressed.Name, project.DefaultName) {
+		if wikiDir, _, err = file.ProjectWikiDir(cfg, addressed); err != nil {
+			return err
+		}
 	}
 
 	w := tabwriter.NewWriter(ctx.Command.OutOrStdout(), 0, 0, 3, ' ', 0)
@@ -103,9 +121,12 @@ func renderConfigPaths(ctx *Context) error {
 		value string
 	}{
 		{"Config file", paths.ConfigFileUsed},
-		{"Base config", paths.BaseConfig},
-		{"DAGs directory", paths.DAGsDir},
-		{"Wiki directory", paths.WikiDir},
+		{"Project", addressed.Name},
+		{"Base config", baseConfig},
+		{"DAGs directory", state.DAGsDir},
+		{"Projects directory", paths.ProjectsDir},
+		{"Library", paths.AltDAGsDir},
+		{"Wiki directory", wikiDir},
 		{"DAG runs", state.DAGRunsDir},
 		{"DAG-run work directory", state.DAGRunWorkDir},
 		{"Data directory", paths.DataDir},
@@ -131,7 +152,7 @@ func renderConfigPaths(ctx *Context) error {
 	if err := w.Flush(); err != nil {
 		return err
 	}
-	return printUntrusted(ctx)
+	return printSandbox(ctx)
 }
 
 func renderSettingsTable(out io.Writer, settings []config.Setting) error {

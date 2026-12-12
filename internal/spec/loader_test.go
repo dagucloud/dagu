@@ -254,9 +254,29 @@ steps:
 		// Non-metadata fields from YAML should NOT be populated in metadata-only mode
 		assert.Empty(t, dag.LogDir, "LogDir should be empty in metadata-only mode")
 		assert.Nil(t, dag.MailOn, "MailOn should be nil in metadata-only mode")
+		// The scheduler reads the retention to remove the runs past it.
+		assert.Equal(t, 90, dag.HistRetentionDays)
 		// Defaults are still applied by InitializeDefaults (not from YAML)
-		assert.Equal(t, 30, dag.HistRetentionDays, "HistRetentionDays should be default (30), not YAML value (90)")
 		assert.Equal(t, 5*time.Second, dag.MaxCleanUpTime, "MaxCleanUpTime should be default (5s), not YAML value (60s)")
+	})
+	t.Run("MetadataOnlyRetentionOverBase", func(t *testing.T) {
+		t.Parallel()
+
+		base := createTempYAMLFile(t, "hist_retention_days: 30\n")
+		opts := []spec.LoadOption{spec.WithBaseConfig(base), spec.OnlyMetadata(), spec.WithoutEval(), spec.SkipSchemaValidation()}
+
+		inherited, err := spec.Load(context.Background(), createTempYAMLFile(t, "steps:\n  - run: \"true\"\n"), opts...)
+		require.NoError(t, err)
+		assert.Equal(t, 30, inherited.HistRetentionDays)
+
+		days, err := spec.Load(context.Background(), createTempYAMLFile(t, "hist_retention_days: 365\nsteps:\n  - run: \"true\"\n"), opts...)
+		require.NoError(t, err)
+		assert.Equal(t, 365, days.HistRetentionDays)
+
+		runs, err := spec.Load(context.Background(), createTempYAMLFile(t, "hist_retention_runs: 3\nsteps:\n  - run: \"true\"\n"), opts...)
+		require.NoError(t, err)
+		assert.Zero(t, runs.HistRetentionDays)
+		assert.Equal(t, 3, runs.HistRetentionRuns)
 	})
 	t.Run("MetadataOnlySkipsExecutionValidation", func(t *testing.T) {
 		t.Parallel()

@@ -221,7 +221,6 @@ func runStartAll(ctx *Context, _ []string) (err error) {
 
 	openCodeHost := opencodehost.New(signalCtx, ctx.Config.OpenCode)
 	cleanupCancel, cleanupDone := startLocalAgentSessionCleanup(signalCtx, ctx.Persistence, openCodeHost)
-	startBrowserReaper(signalCtx, ctx.Config.Paths.DataDir, ctx.Persistence.DAGRunRepository)
 	defer func() {
 		stop()
 		shutdownCtx, shutdownCancel := localAgentSessionShutdownContext(ctx)
@@ -258,6 +257,7 @@ func runStartAll(ctx *Context, _ []string) (err error) {
 	// Initialize all services using the signal-aware context
 	projects := serviceCtx.newProjectStoreCache()
 	serviceCtx.Persistence.ServiceRegistry = sharedRegistration{serviceCtx.Persistence.ServiceRegistry}
+	startBrowserReaper(signalCtx, ctx.Config.Paths.DataDir, runRepositoryOf(ctx.Persistence.DAGRunRepository, projects))
 	scheduler, err := newScheduler(serviceCtx, schedulerDeps, projects)
 	if err != nil {
 		return fmt.Errorf("failed to initialize scheduler: %w", err)

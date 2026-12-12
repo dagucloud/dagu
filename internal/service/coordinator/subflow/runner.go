@@ -687,6 +687,7 @@ func statusToRunStatus(status *ir.DAGRunStatus, runID string) *ir.RunStatus {
 		Steps:              stepProgress(status),
 		StartedAt:          status.StartedAt,
 		FinishedAt:         status.FinishedAt,
+		Unsettled:          status.HasUnsettledFailure(),
 	}
 	if failed := lastFailedNode(status); failed != nil {
 		result.FailedStep = failed.Step.Name

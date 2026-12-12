@@ -62,6 +62,8 @@ var (
 	WithWorkerID = runctx.WithWorkerID
 	// WithProject sets the name of the run's project.
 	WithProject = runctx.WithProject
+	// WithLibrary records that the run is a run of a library DAG.
+	WithLibrary = runctx.WithLibrary
 	// WithWikiDir sets the wiki directory of the run's project.
 	WithWikiDir = runctx.WithWikiDir
 	// WithTriggerType sets the DAG-run trigger type.
@@ -122,6 +124,8 @@ var (
 	WithConnections = runctx.WithConnections
 	// WithModelGateway sets the gateway of the run's model requests.
 	WithModelGateway = runctx.WithModelGateway
+	// WithSkillsDir sets the skills directory of the run's project.
+	WithSkillsDir = runctx.WithSkillsDir
 	// WithNoReuse records that manifest hits are disabled for the run.
 	WithNoReuse = runctx.WithNoReuse
 	// WithRedirectRoot sets where the run writes step redirect files.

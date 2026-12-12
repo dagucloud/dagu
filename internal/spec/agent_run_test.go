@@ -609,19 +609,25 @@ steps:
 }
 
 // A claude step reads its skills from the skills directory at load, as a chat
-// step does, and the errors of the key are those of chat.completion. A step of
-// another provider reads no skill.
+// step does, and the errors of the key are those of chat.completion. The step
+// loads with its skills, or with an empty list. A step of another provider
+// reads no skill.
 func TestAgentRunSkills(t *testing.T) {
 	t.Parallel()
 
 	dir := t.TempDir()
 	writeSkill(t, dir, "tone", skillFile("tone", "Voice", "Be kind.\n"))
 	dag, err := loadAgentRunStep(t, dir, "prompt: hello\n      provider: claude\n      skills: [tone, tone]")
-	requireRefusedOnly(t, err)
+	require.NoError(t, err)
 	skills := dag.Steps[0].AgentRun.CLI.Skills
 	require.Len(t, skills, 1)
 	assert.Equal(t, "tone", skills[0].Name)
 	assert.Equal(t, "Be kind.\n", skills[0].Body)
+	assert.NotEmpty(t, skills[0].Hash, "the run names the version of the skill")
+
+	dag, err = loadAgentRunStep(t, dir, "prompt: hello\n      provider: claude\n      skills: []")
+	require.NoError(t, err)
+	assert.Empty(t, dag.Steps[0].AgentRun.CLI.Skills)
 
 	for _, tc := range []struct{ skills, want string }{
 		{"code-style", "field 'with.skills': skills must be a list of skill names, got a string"},
@@ -820,10 +826,9 @@ steps:
 }
 
 // A step of the built-in claude loads, in the steps and in a handler, also
-// with builtin tools. A step
-// with another provider, or with a key whose runtime comes later, is refused
-// with an error that names the provider or the key, in the steps and in a
-// handler. A step with other errors gets its refusals after them.
+// with builtin tools, DAG tools and max_tool_calls. A step with another
+// provider is refused with an error that names the provider, in the steps
+// and in a handler. A step with other errors gets its refusals after them.
 func TestAgentRunIsRefused(t *testing.T) {
 	t.Parallel()
 
@@ -841,7 +846,12 @@ steps:
       system: be brief
       effort: high
       max_tool_iterations: 3
+      max_tool_calls: 10
       tools: { builtin: { read: true, shell: { allow: ['git diff *'] } } }
+      dags: [{ name: lookup }]
+  - id: empty
+    action: agent.run
+    with: { provider: claude, prompt: review, dags: [] }
 `)
 	require.NoError(t, err)
 	assert.Equal(t, "agent.run", spec.ActionName(&dag.Steps[0]))
@@ -849,21 +859,10 @@ steps:
 	for _, tc := range []struct{ head, with, want string }{
 		{"", "provider: codex", `field 'steps.s.with.provider': the provider "codex" of agent.run is not supported by this version of Dagu yet; it runs only the built-in provider "claude"`},
 		{"harnesses:\n  claude:\n    binary: my-claude\n", "provider: claude", `field 'steps.s.with.provider': the provider "claude" ` + agentRunNotYet + `; it runs only the built-in provider "claude"`},
-		{"", "provider: claude\n      dags: [{ name: lookup }]", `field 'steps.s.with.dags': key "dags" ` + agentRunNotYet},
-		{"", "provider: claude\n      max_tool_calls: 100", `field 'steps.s.with.max_tool_calls': key "max_tool_calls" ` + agentRunNotYet},
 	} {
 		dag, err := loadAgentRun(t, t.TempDir(), tc.head+"steps:\n  - id: s\n    action: agent.run\n    with:\n      prompt: hello\n      "+tc.with+"\n")
 		require.EqualError(t, err, tc.want, tc.with)
 		require.NotNil(t, dag.Steps[0].AgentRun, "the compiled form stays for dagu validate")
-	}
-
-	// A key refuses by its presence, also with a value that compiles to
-	// nothing.
-	for _, tc := range []struct{ with, key string }{
-		{"dags: []", "dags"}, {"skills: []", "skills"},
-	} {
-		_, err := loadAgentRunStep(t, t.TempDir(), "{ provider: claude, prompt: hello, "+tc.with+" }")
-		require.ErrorContains(t, err, `field 'with.`+tc.key+`': key "`+tc.key+`" `+agentRunNotYet, tc.with)
 	}
 
 	_, err = loadAgentRun(t, t.TempDir(), "handler_on:\n  exit:\n    action: agent.run\n    with: { provider: codex, prompt: report }\n")

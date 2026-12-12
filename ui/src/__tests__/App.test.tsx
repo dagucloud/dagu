@@ -7,6 +7,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { Config } from '@/contexts/ConfigContext';
 import { AppBarContext } from '@/contexts/AppBarContext';
+import { ProjectState, UserRole } from '@/api/v1/schema';
+import { ProjectSelector } from '@/components/project/ProjectSelector';
+import { useProjects } from '@/contexts/ProjectContext';
 import App from '../App';
 import { useLicense } from '@/hooks/useLicense';
 import { useWorkflowOverlay } from '@/features/peek/WorkflowOverlay';
@@ -56,8 +59,10 @@ vi.mock('../layouts/Layout', () => ({
     const license = useLicense();
     const { selectRemoteNode } = React.useContext(AppBarContext);
     const overlay = useWorkflowOverlay();
+    const { enabled: projectsEnabled } = useProjects();
     return (
       <main>
+        {projectsEnabled && <ProjectSelector />}
         <output aria-label="Current license">
           {license.valid ? license.plan : 'unavailable'}
         </output>
@@ -137,7 +142,6 @@ vi.mock('../pages/license', () => ({
     </>
   ),
 }));
-vi.mock('../pages/login', () => ({ default: () => <h1>Login</h1> }));
 vi.mock('../pages/notification-channels', () => ({
   default: () => <h1>Notification Channels</h1>,
 }));
@@ -289,6 +293,48 @@ beforeEach(() => {
       })
     )
   );
+});
+
+it('loads the project picker on the first external login return', async () => {
+  clientGetMock.mockResolvedValue({
+    response: { status: 200 },
+    data: {
+      projects: ['default', 'ops'].map((name) => ({
+        name,
+        displayName: name,
+        createdAt: '2026-01-01T00:00:00Z',
+        state: ProjectState.active,
+        role: UserRole.admin,
+      })),
+    },
+  });
+  vi.mocked(fetch).mockImplementation(async (input) =>
+    Response.json(
+      String(input).endsWith('/auth/me')
+        ? { user: { username: 'oidc-admin', role: UserRole.admin } }
+        : { remoteNodes: [], type: 'object', properties: {} }
+    )
+  );
+
+  window.history.pushState(
+    { usr: { from: { pathname: '/home' } } },
+    '',
+    '/login#token=callback-token'
+  );
+  render(
+    <App
+      config={makeConfig({
+        authMode: 'builtin',
+        oidcEnabled: true,
+        projectsEnabled: true,
+      })}
+    />
+  );
+
+  const picker = await screen.findByRole('combobox', { name: 'Project' });
+  await userEvent.click(picker);
+  expect(screen.getByRole('option', { name: 'ops' })).toBeVisible();
+  expect(window.location.hash).toBe('');
 });
 
 describe('App document title', () => {

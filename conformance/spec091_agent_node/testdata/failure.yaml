@@ -1,0 +1,21 @@
+working_dir: .
+labels: [workspace=ops]
+params: [SCENARIO]
+steps:
+  - id: review
+    action: agent.run
+    stderr: review.err
+    continue_on: { failure: true }
+    with:
+      provider: claude
+      connection: anthropic-main
+      model: claude-sonnet-4-6
+      prompt: ${SCENARIO}
+  - id: after
+    depends: [review]
+    untrusted: false
+    env:
+      - CODE: ${review.exit_code}
+    with: { shell: bash }
+    run: printf '%s\n' "$CODE"
+    stdout: code.txt

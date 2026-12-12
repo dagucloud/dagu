@@ -157,6 +157,11 @@ func TestRouteValidation(t *testing.T) {
 			stderrParts: []string{"with.routes is required"},
 		},
 		{
+			name:        "unknown with key",
+			file:        "unknown_with_key.yaml",
+			stderrParts: []string{"unexpected additional properties", `did you mean "routes"`},
+		},
+		{
 			name:        "empty routes",
 			file:        "empty_routes.yaml",
 			stderrParts: []string{"requires at least one route"},

@@ -82,7 +82,7 @@ func ValidateAccess(role Role, workspaceAccess *WorkspaceAccess, projectGrants [
 	access := NormalizeWorkspaceAccess(workspaceAccess)
 	if len(projectGrants) > 0 && !access.All && len(access.Grants) == 0 {
 		if role != RoleViewer {
-			return fmt.Errorf("%w: scoped workspace access requires global role viewer", ErrInvalidWorkspaceAccess)
+			return fmt.Errorf("%w: an account without server-wide access has the role viewer, and its grants give its roles", ErrInvalidWorkspaceAccess)
 		}
 		return nil
 	}

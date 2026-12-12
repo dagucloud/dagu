@@ -97,3 +97,50 @@ func TestNew_TrimsTrailingSlashFromBaseURL(t *testing.T) {
 	assert.Equal(t, "ok", resp.Content)
 	assert.Equal(t, "/v1/chat/completions", gotPath)
 }
+
+func TestStreamResponse_PreservesFinishReason(t *testing.T) {
+	t.Parallel()
+
+	stream := "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"\"},\"finish_reason\":\"length\"}]}\n\n" +
+		"data: {\"choices\":[],\"usage\":{\"prompt_tokens\":10,\"completion_tokens\":32,\"total_tokens\":42}}\n\n" +
+		"data: [DONE]\n\n"
+
+	provider := &Provider{}
+	events := make(chan llm.StreamEvent)
+	go provider.streamResponse(context.Background(), io.NopCloser(strings.NewReader(stream)), events)
+
+	var doneEvent *llm.StreamEvent
+	for event := range events {
+		require.NoError(t, event.Error)
+		if event.Done {
+			e := event
+			doneEvent = &e
+		}
+	}
+	require.NotNil(t, doneEvent)
+	assert.Equal(t, "length", doneEvent.FinishReason)
+}
+
+// SSE allows "data:" without a following space. The chunk after the marker
+// must not be emitted, which proves "data:[DONE]" ends the stream.
+func TestStreamResponse_NoSpaceAfterColon(t *testing.T) {
+	t.Parallel()
+
+	stream := `data:{"choices":[{"delta":{"content":"hi"}}]}` + "\n\n" +
+		"data:[DONE]\n\n" +
+		`data:{"choices":[{"delta":{"content":"after done"}}]}` + "\n\n"
+
+	provider := &Provider{}
+	events := make(chan llm.StreamEvent)
+	go provider.streamResponse(context.Background(), io.NopCloser(strings.NewReader(stream)), events)
+
+	var got []llm.StreamEvent
+	for event := range events {
+		got = append(got, event)
+	}
+
+	require.Len(t, got, 2)
+	assert.Equal(t, "hi", got[0].Delta)
+	assert.True(t, got[1].Done)
+	assert.NoError(t, got[1].Error)
+}

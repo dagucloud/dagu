@@ -261,9 +261,7 @@ function routeFetch(input: RequestInfo | URL, init?: RequestInit) {
   }
   if (url === `/api/v1/notification-routes/project${q}`) {
     return json({
-      scope: 'global',
       enabled: true,
-      inheritGlobal: true,
       routes: [],
     });
   }

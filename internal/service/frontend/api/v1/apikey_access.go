@@ -196,6 +196,6 @@ func apiKeyNotFoundError() *Error {
 // admin may create or change.
 var errAPIKeyNeedsAdmin = &Error{
 	Code:       api.ErrorCodeForbidden,
-	Message:    "Only an admin can manage an API key with a server-wide role, a workspace grant, a grant on a project the caller does not manage, or another user as owner",
+	Message:    "Only an admin can manage an API key with a server-wide role, a grant on a project the caller does not manage, or another user as owner",
 	HTTPStatus: http.StatusForbidden,
 }

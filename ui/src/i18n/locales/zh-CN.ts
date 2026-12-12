@@ -226,7 +226,7 @@ export const baseChinese = {
   '(estimated)': '(预估)',
   '(more available)': '(还有更多)',
   '(optional) can be used as an idempotency key.': '（可选）可用作幂等性键。',
-  '(Parent)': '(父级)',
+  main: '主 DAG',
   '(Running)': '(运行中)',
   '(sha256=<hex>)': '(sha256=<hex>)',
   '(ungrouped)': '(未分组)',
@@ -582,6 +582,8 @@ export const baseChinese = {
   'Default Layer': '默认层',
   'Default only': '仅默认',
   'Default profile': '默认配置文件',
+  'Project defaults': '项目默认值',
+  Project: '项目',
   'Default route for workflows without workflow overrides.':
     '没有工作流覆盖的工作流的默认路由。',
   'Default route for workflows without workspace or workflow overrides.':
@@ -921,6 +923,7 @@ export const baseChinese = {
   'items? This cannot be undone.': '项？此操作无法撤销。',
   Iteration: '迭代',
   'Jump to line:': '跳转到行：',
+  'DAG list': 'DAG 列表',
   'Keep Token and Add HMAC': '保留令牌并添加 HMAC',
   'Keep your changes (you may overwrite external changes when saving)':
     '保留更改（保存时可能会覆盖外部更改）',
@@ -1624,7 +1627,6 @@ export const baseChinese = {
     '由智能体选择运行哪个步骤，因此步骤没有顺序。',
   'Hide YAML': '隐藏 YAML',
   Handlers: '处理器',
-  Document: '文档',
   'Export graph': '导出图',
   'Convert steps': '转换步骤',
   'Run only the step {name} now? Its command runs for real.':
@@ -2196,7 +2198,7 @@ export const baseChinese = {
   Workflows: '工作流',
   'Workflows page': '工作流页面',
   Workspace: '工作区',
-  'Workspace access': '工作区访问权限',
+  'Project access': '项目访问权限',
   'Workspace Access': '工作区访问权限',
   'Workspace access is': '工作区访问权限是',
   'Workspace default profile': '工作区默认配置',
@@ -2482,7 +2484,7 @@ export const baseChinese = {
   'View artifacts for {name} {runId}': '查看 {name} {runId} 的制品',
   'View {label}': '查看{label}',
   'Wiki pages': 'Wiki 页面',
-  'Workspace access managed by {provider}': '工作区访问权限由 {provider} 管理',
+  'Project access managed by {provider}': '项目访问权限由 {provider} 管理',
   'You have unsaved changes in {page}. Discard changes?':
     '{page}中有未保存的更改。要放弃更改吗？',
   '“{name}” will be removed for everyone with access to this workspace scope. Workflows are not affected.':

@@ -43,6 +43,9 @@ type appLogger struct {
 	guardedHandler *guardedHandler
 	quiet          bool
 	debug          bool
+	// mask, when set, rewrites each message and attribute value before it
+	// is written.
+	mask func(string) string
 }
 
 type Config struct {
@@ -375,6 +378,7 @@ func (a *appLogger) With(attrs ...slog.Attr) Logger {
 		guardedHandler: a.guardedHandler,
 		quiet:          a.quiet,
 		debug:          a.debug,
+		mask:           a.mask,
 	}
 }
 
@@ -385,10 +389,14 @@ func (a *appLogger) WithGroup(name string) Logger {
 		guardedHandler: a.guardedHandler,
 		quiet:          a.quiet,
 		debug:          a.debug,
+		mask:           a.mask,
 	}
 }
 
 func (a *appLogger) Write(msg string) {
+	if a.mask != nil {
+		msg = a.mask(msg)
+	}
 	// write to the standard output
 	if !a.quiet {
 		_, _ = fmt.Fprintf(os.Stdout, "%s\n", msg)

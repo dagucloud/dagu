@@ -146,6 +146,12 @@ func (m Manager) Project() string {
 	return m.project
 }
 
+// Library reports whether the Manager handles the runs of the library DAGs
+// of its project.
+func (m Manager) Library() bool {
+	return m.library
+}
+
 // WikiDir returns the wiki directory of the project whose runs the Manager
 // handles, or "" when its runs use the configured one.
 func (m Manager) WikiDir() string {

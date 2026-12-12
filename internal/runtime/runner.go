@@ -358,6 +358,7 @@ func (r *Runner) Run(ctx context.Context, plan *Plan, progressCh chan ProgressUp
 	}
 
 	var eventHandlers []ir.HandlerType
+	deferredFailureHandler := false
 	finalStatus := r.Status(ctx, plan)
 	switch finalStatus {
 	case ir.Succeeded:
@@ -369,9 +370,10 @@ func (r *Runner) Run(ctx context.Context, plan *Plan, progressCh chan ProgressUp
 		eventHandlers = append(eventHandlers, ir.HandlerOnSuccess)
 
 	case ir.Failed:
-		if r.shouldRunFailureHandler(finalStatus) {
+		if r.shouldRunFailureHandler(plan, finalStatus) {
 			eventHandlers = append(eventHandlers, ir.HandlerOnFailure)
 		} else {
+			deferredFailureHandler = true
 			logger.Info(ctx, "Skipping failure handler while effective DAG retry policy is pending",
 				slog.Int("autoRetryCount", r.dagRunAutoRetryCount),
 				slog.Int("autoRetryLimit", r.dagRunAutoRetryLimit),
@@ -446,6 +448,24 @@ func (r *Runner) Run(ctx context.Context, plan *Plan, progressCh chan ProgressUp
 		}
 
 		r.report(handlerCtx, progressCh, handlerNode)
+	}
+	// If onFailure was deferred pending an automatic DAG retry and onExit then
+	// recorded an unsettled failure, automatic retries will now be skipped so
+	// run the deferred failure handler before finishing.
+	if deferredFailureHandler && r.shouldRunFailureHandler(plan, r.Status(handlerCtx, plan)) {
+		r.handlerMu.RLock()
+		failureHandler := r.handlers[ir.HandlerOnFailure]
+		r.handlerMu.RUnlock()
+		if failureHandler != nil {
+			logger.Debug(handlerCtx, "Handler execution started",
+				tag.Handler(failureHandler.Name()),
+			)
+			if err := r.runEventHandler(handlerCtx, plan, failureHandler, nil); err != nil {
+				r.setLastError(err)
+			}
+
+			r.report(handlerCtx, progressCh, failureHandler)
+		}
 	}
 	// A handler with nodes counts too, and runs after the check above.
 	if !r.isError() && r.noListedNode(ctx) {
@@ -651,7 +671,7 @@ func (r *Runner) recordDeadline(ctx context.Context) {
 	}
 }
 
-func (r *Runner) shouldRunFailureHandler(status ir.Status) bool {
+func (r *Runner) shouldRunFailureHandler(plan *Plan, status ir.Status) bool {
 	if status != ir.Failed {
 		return true
 	}
@@ -661,7 +681,36 @@ func (r *Runner) shouldRunFailureHandler(status ir.Status) bool {
 	if r.dagRunAutoRetryLimit <= 0 {
 		return true
 	}
+	if r.hasUnsettledFailure(plan) {
+		return true
+	}
 	return r.dagRunAutoRetryCount >= r.dagRunAutoRetryLimit
+}
+
+func (r *Runner) hasUnsettledFailure(plan *Plan) bool {
+	if plan != nil {
+		for _, node := range plan.Nodes() {
+			if isUnsettledFailureState(node.State()) {
+				return true
+			}
+		}
+	}
+	r.handlerMu.RLock()
+	defer r.handlerMu.RUnlock()
+	for _, node := range r.handlers {
+		if node == nil {
+			continue
+		}
+		if isUnsettledFailureState(node.State()) {
+			return true
+		}
+	}
+	return false
+}
+
+func isUnsettledFailureState(state NodeState) bool {
+	return (state.Status == ir.NodeFailed || state.Status == ir.NodeAborted) &&
+		(state.Unsettled || executor.IsUnsettled(state.Error))
 }
 
 func (r *Runner) processCompletedNode(ctx context.Context, plan *Plan, node *Node, readyCh chan *Node) {
@@ -2069,6 +2118,11 @@ func (r *Runner) shouldRetryNode(ctx context.Context, node *Node, execErr error)
 	if agentErr, ok := executor.AsAgentError(execErr); ok && agentErr.Kind == executor.AgentKindAuthRequired {
 		shouldRetry = false
 	}
+	// An attempt that may have changed something it could not confirm is
+	// never retried: a new attempt could make the change twice.
+	if executor.IsUnsettled(execErr) || node.State().Unsettled {
+		shouldRetry = false
+	}
 	logger.Debug(ctx, "Checking retry policy",
 		tag.ExitCode(exitCode),
 		slog.Any("allowed-codes", node.retryPolicy.ExitCodes),
@@ -2401,6 +2455,10 @@ func (r *Runner) finalizeFailedNode(ctx context.Context, node *Node, execErr err
 // shouldRepeatNode determines if a node should be repeated based on its repeat policy
 func (r *Runner) shouldRepeatNode(ctx context.Context, node *Node, execErr error) bool {
 	if r.isCanceled() || node.State().Status == ir.NodeAborted || errors.Is(execErr, context.DeadlineExceeded) || isMaskedRead(execErr) {
+		return false
+	}
+	// A repeat is another attempt, which an unsettled failure never gets.
+	if executor.IsUnsettled(execErr) || node.State().Unsettled {
 		return false
 	}
 

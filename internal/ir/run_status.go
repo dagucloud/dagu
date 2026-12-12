@@ -126,6 +126,24 @@ func NoProjectWorkerConditions(checkedAt time.Time) []DAGRunCondition {
 	}
 }
 
+// NoSandboxWorkerConditions are the conditions a run of a DAG with an
+// untrusted step waits under when no healthy matching worker has a sandbox
+// mode. The scheduler's queue and the coordinator write the same pair.
+func NoSandboxWorkerConditions(checkedAt time.Time) []DAGRunCondition {
+	return []DAGRunCondition{
+		NewDAGRunCondition(DAGRunConditionRunnable, DAGRunConditionStatusFalse, DAGRunReasonNoMatchingWorker,
+			NoSandboxWorkerRunnableMessage, checkedAt),
+		NewDAGRunCondition(DAGRunConditionWorkerReady, DAGRunConditionStatusFalse, DAGRunReasonNoMatchingWorker,
+			NoSandboxWorkerReadyMessage, checkedAt),
+	}
+}
+
+// Messages of NoSandboxWorkerConditions.
+const (
+	NoSandboxWorkerRunnableMessage = "The DAG-run cannot start because it has an untrusted step, and no healthy matching worker reports sandbox.mode user or off. Set sandbox.mode in the configuration of a worker that runs in a container."
+	NoSandboxWorkerReadyMessage    = "No healthy matching worker reports sandbox.mode user or off. Set sandbox.mode in the configuration of a worker that runs in a container."
+)
+
 // Messages of NoProjectWorkerConditions.
 const (
 	NoProjectWorkerRunnableMessage = "The DAG-run cannot start because it belongs to another project than the default one, and every healthy matching worker runs a Dagu version without projects. Upgrade the matching workers."
@@ -391,10 +409,13 @@ type ReusedInput struct {
 	Changes []StepChange `json:"changes,omitempty"`
 }
 
-// ResumeAdmission identifies one checkpoint's queue publication. Admitted
-// means its item was durably published, not that execution has started or
-// succeeded. It is retained after dequeue so a repeated completion cannot
-// recreate an item already accepted by a dispatcher.
+// ResumeAdmission identifies one checkpoint's queue publication. The publisher
+// records ID when marking the run Queued, before the queue item becomes
+// visible, and writes nothing further to the run's status after hand-off.
+// Admitted is set by the dispatcher before dispatching or removing the item
+// (or by older publishers before this change); it records acknowledgement, not
+// that execution has started or succeeded, and is retained after dequeue so a
+// repeated completion cannot recreate an item already accepted by a dispatcher.
 type ResumeAdmission struct {
 	ID       string `json:"id"`
 	Admitted bool   `json:"admitted,omitempty"`
@@ -719,6 +740,36 @@ func (st *DAGRunStatus) handlerNodes() []handlerNode {
 		{canonicalAbortHandlerName, st.OnAbort},
 		{"onWait", st.OnWait},
 	}
+}
+
+// HasUnsettledFailure reports whether any failed or aborted node in the run
+// recorded an unsettled failure. Automatic DAG-level retries skip such runs so
+// an unconfirmed action is not repeated without a person checking first.
+func (st *DAGRunStatus) HasUnsettledFailure() bool {
+	if st == nil {
+		return false
+	}
+	if slices.ContainsFunc(st.Nodes, isUnsettledFailureNode) {
+		return true
+	}
+	for _, h := range st.handlerNodes() {
+		if isUnsettledFailureNode(h.node) {
+			return true
+		}
+	}
+	return false
+}
+
+// AwaitsAutoRetry reports whether the failed run has DAG-level automatic
+// retries left that will still run: a run with an unsettled failure has
+// none, whatever its retry count.
+func (st *DAGRunStatus) AwaitsAutoRetry() bool {
+	return st != nil && st.Status == Failed &&
+		st.AutoRetryCount < st.AutoRetryLimit && !st.HasUnsettledFailure()
+}
+
+func isUnsettledFailureNode(node *Node) bool {
+	return node != nil && node.Unsettled && (node.Status == NodeFailed || node.Status == NodeAborted)
 }
 
 func normalizeAbortHandlerLookup(name string) string {

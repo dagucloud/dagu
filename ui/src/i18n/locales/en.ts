@@ -233,7 +233,7 @@ export const baseEnglish = {
   '(more available)': '(more available)',
   '(optional) can be used as an idempotency key.':
     '(optional) can be used as an idempotency key.',
-  '(Parent)': '(Parent)',
+  main: 'main',
   '(Running)': '(Running)',
   '(sha256=<hex>)': '(sha256=<hex>)',
   '(ungrouped)': '(ungrouped)',
@@ -590,6 +590,8 @@ export const baseEnglish = {
   'Default Layer': 'Default Layer',
   'Default only': 'Default only',
   'Default profile': 'Default profile',
+  'Project defaults': 'Project defaults',
+  Project: 'Project',
   'Default route for workflows without workflow overrides.':
     'Default route for workflows without workflow overrides.',
   'Default route for workflows without workspace or workflow overrides.':
@@ -940,6 +942,7 @@ export const baseEnglish = {
   'items? This cannot be undone.': 'items? This cannot be undone.',
   Iteration: 'Iteration',
   'Jump to line:': 'Jump to line:',
+  'DAG list': 'DAG list',
   'Keep Token and Add HMAC': 'Keep Token and Add HMAC',
   'Keep your changes (you may overwrite external changes when saving)':
     'Keep your changes (you may overwrite external changes when saving)',
@@ -1666,7 +1669,6 @@ export const baseEnglish = {
     'The agent chooses which step to run, so the steps have no order.',
   'Hide YAML': 'Hide YAML',
   Handlers: 'Handlers',
-  Document: 'Document',
   'Export graph': 'Export graph',
   'Convert steps': 'Convert steps',
   'Run only the step {name} now? Its command runs for real.':
@@ -2257,7 +2259,7 @@ export const baseEnglish = {
   Workflows: 'Workflows',
   'Workflows page': 'Workflows page',
   Workspace: 'Workspace',
-  'Workspace access': 'Workspace access',
+  'Project access': 'Project access',
   'Workspace Access': 'Workspace Access',
   'Workspace access is': 'Workspace access is',
   'Workspace default profile': 'Workspace default profile',
@@ -2552,8 +2554,8 @@ export const baseEnglish = {
   'View artifacts for {name} {runId}': 'View artifacts for {name} {runId}',
   'View {label}': 'View {label}',
   'Wiki pages': 'Wiki pages',
-  'Workspace access managed by {provider}':
-    'Workspace access managed by {provider}',
+  'Project access managed by {provider}':
+    'Project access managed by {provider}',
   'You have unsaved changes in {page}. Discard changes?':
     'You have unsaved changes in {page}. Discard changes?',
   '“{name}” will be removed for everyone with access to this workspace scope. Workflows are not affected.':

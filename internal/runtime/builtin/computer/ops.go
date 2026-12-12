@@ -24,6 +24,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/llm/computeruse"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
 	"github.com/dagucloud/dagu/v2/internal/runtime/builtin/internal/agentstep"
+	"github.com/dagucloud/dagu/v2/internal/runtime/executor"
 )
 
 const (
@@ -95,6 +96,25 @@ type run struct {
 	app     *desktopLease
 	appName string
 	own     *desktop.WindowID
+	// ownInputOff is set once the step's own window could not take input
+	// where it is, so the rest of the step sends its input to the desktop.
+	// ownInputLost marks the action that found it out, which sent nothing.
+	ownInputOff, ownInputLost bool
+	// granted records that a person let the step use the screen, acted
+	// that an element acted in the operation running now, and driving that
+	// a model drives it; see wantsScreen. paused is what an act carried
+	// out before the step paused to ask, and resumed what the act at
+	// resumedAt carried out before a resumed step paused.
+	granted   bool
+	acted     bool
+	driving   bool
+	paused    *actPause
+	resumed   *actPause
+	resumedAt int
+	// unsettled names the element whose action the application did not
+	// confirm in the operation running now, which may have taken effect;
+	// see applyPattern.
+	unsettled string
 	// clock is the working-time bound of the operation running, paused
 	// while the step waits for a person.
 	clock *activeContext
@@ -211,6 +231,10 @@ func (r *run) execute(ctx context.Context) error {
 		// step's own window only once it chooses one.
 		r.releaseDesktop()
 		r.own = nil
+		// The operation before this one finished, so what its actions did
+		// is known.
+		r.unsettled = ""
+		r.acted = false
 		op := r.cfg.Do[i]
 		r.maximize = r.cfg.maximizes(op.maximize())
 		// A screenshot shows whatever is in front, so an operation that
@@ -245,8 +269,10 @@ func (r *run) execute(ctx context.Context) error {
 				holds, reason, err = r.await(ctx, i, c, c.window(fallback), op.timeout())
 			}
 			if err != nil {
-				err = fmt.Errorf("evaluate when: %w", err)
-				r.reportFailure(i, op.kind(), op.When.String(), err, began, before)
+				if !errors.Is(err, errScreenWanted) {
+					err = fmt.Errorf("evaluate when: %w", err)
+					r.reportFailure(i, op.kind(), op.When.String(), err, began, before)
+				}
 				return r.fail(ctx, i, op.kind(), err)
 			}
 			if !holds {
@@ -268,7 +294,9 @@ func (r *run) execute(ctx context.Context) error {
 		}
 		began, before := time.Now(), r.usage
 		if err := r.runOperation(ctx, i, op); err != nil {
-			r.reportFailure(i, op.kind(), op.subject(), err, began, before)
+			if !errors.Is(err, errScreenWanted) {
+				r.reportFailure(i, op.kind(), op.subject(), err, began, before)
+			}
 			return r.fail(ctx, i, op.kind(), err)
 		}
 	}
@@ -934,6 +962,10 @@ func (r *run) fail(ctx context.Context, index int, kind string, cause error) err
 	if ctx.Err() != nil && errors.Is(cause, context.Canceled) {
 		cause = ctx.Err()
 	}
+	// An operation that stopped to be let use the screen has not failed.
+	if errors.Is(cause, errScreenWanted) && ctx.Err() == nil {
+		return r.waitForScreen(index, kind)
+	}
 	var files []string
 	// A window an outline refused to read is not captured either, nor is
 	// the screen while another step holds the desktop, which a failure does
@@ -950,13 +982,23 @@ func (r *run) fail(ctx context.Context, index int, kind string, cause error) err
 	if index >= 0 {
 		message = fmt.Sprintf("do[%d] %s failed: %s", index, kind, message)
 	}
+	// Running the step again would repeat an action that may have taken
+	// effect, so the failure says so and is not retried.
+	unsettled := r.unsettled != ""
+	if unsettled {
+		message += fmt.Sprintf(". The application did not confirm the action on %s, which may have taken effect, so the step is not retried; check the application before running it again", r.masker.MaskString(r.unsettled))
+	}
 	r.timeline.AppendEvent(ir.AgentSessionEvent{Type: agentstep.EventLifecycle, Status: agentstep.StatusFailed, Content: message, Files: files})
 	r.exec.updateSession(func(s *ir.AgentSession) {
 		s.State = ir.AgentSessionFailed
 		s.LastError = message
 		s.Usage = r.agentUsage()
 	})
-	return errors.New("computer: " + message)
+	failure := errors.New("computer: " + message)
+	if unsettled {
+		return executor.Unsettled(failure)
+	}
+	return failure
 }
 
 // errDesktopInUse reports a person who kept using the desktop for the

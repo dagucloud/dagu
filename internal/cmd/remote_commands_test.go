@@ -531,7 +531,7 @@ func TestRemoteRestartSendsScheduledAt(t *testing.T) {
 				if stopped.Load() {
 					status = ir.Aborted
 				}
-				_, _ = fmt.Fprintf(w, `{"dagRunId":"run-1","status":%d}`, status)
+				_, _ = fmt.Fprintf(w, `{"dagRunDetails":{"dagRunId":"run-1","status":%d}}`, status)
 			default:
 				_, _ = w.Write([]byte(`{"dag":{"name":"etl"}}`))
 			}
@@ -956,4 +956,240 @@ func TestRemoteClientPreservesExactLimitErrorResponseBody(t *testing.T) {
 	var rerr *remoteError
 	require.ErrorAs(t, err, &rerr)
 	assert.Equal(t, body, rerr.Message)
+}
+
+// TestRemoteStatusJSON verifies remote `dagu status --format json` produces the
+// same explicit JSON shape as local status for root runs, selects the requested
+// run ID, treats failed runs as successful lookups, and preserves remote flag
+// rejections without issuing unnecessary requests.
+func TestRemoteStatusJSON(t *testing.T) {
+	t.Parallel()
+
+	runs := map[string]*api.DAGRunDetails{
+		"run-ok": {
+			Name:           "etl",
+			DagRunId:       "run-ok",
+			RootDAGRunName: "etl",
+			RootDAGRunId:   "run-ok",
+			Status:         api.Status(ir.Succeeded),
+			Params:         new("SECRET=remote-secret-1"),
+			WorkerId:       new("worker-1"),
+			Nodes: []api.Node{
+				{
+					Step:   api.Step{Name: "extract"},
+					Status: api.NodeStatus(ir.NodeSucceeded),
+					Stdout: "/var/log/dagu/run-ok/extract.out",
+					Stderr: "/var/log/dagu/run-ok/extract.err",
+				},
+			},
+		},
+		"run-fail": {
+			Name:           "etl",
+			DagRunId:       "run-fail",
+			RootDAGRunName: "etl",
+			RootDAGRunId:   "run-fail",
+			Status:         api.Status(ir.Failed),
+			Params:         new("SECRET=remote-secret-2"),
+			WorkerId:       new("worker-2"),
+			Nodes: []api.Node{
+				{
+					Step:   api.Step{Name: "extract"},
+					Status: api.NodeStatus(ir.NodeSucceeded),
+					Stdout: "/var/log/dagu/run-fail/extract.out",
+					Stderr: "/var/log/dagu/run-fail/extract.err",
+				},
+				{
+					Step:   api.Step{Name: "load"},
+					Status: api.NodeStatus(ir.NodeFailed),
+					Error:  new("\x1b[31mexit status 2\x1b[0m"),
+					Stdout: "/var/log/dagu/run-fail/load.out",
+					Stderr: "/var/log/dagu/run-fail/load.err",
+				},
+			},
+			OnExit: &api.Node{
+				Step:   api.Step{Name: "onExit"},
+				Status: api.NodeStatus(ir.NodeFailed),
+				Error:  new("cleanup failed"),
+				Stdout: "/var/log/dagu/run-fail/onExit.out",
+				Stderr: "/var/log/dagu/run-fail/onExit.err",
+			},
+		},
+	}
+
+	var requests atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/dags/etl":
+			assert.NoError(t, json.NewEncoder(w).Encode(api.GetDAGDetails200JSONResponse{
+				Dag: &api.DAGDetails{Name: "etl"},
+			}))
+		case "/dag-runs/etl/run-ok":
+			assert.NoError(t, json.NewEncoder(w).Encode(api.GetDAGRunDetails200JSONResponse{
+				DagRunDetails: *runs["run-ok"],
+			}))
+		case "/dag-runs/etl/run-fail", "/dag-runs/etl/latest":
+			assert.NoError(t, json.NewEncoder(w).Encode(api.GetDAGRunDetails200JSONResponse{
+				DagRunDetails: *runs["run-fail"],
+			}))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = w.Write([]byte(`{"message":"dag run not found"}`))
+		}
+	}))
+	defer server.Close()
+
+	runRemoteStatus := func(t *testing.T, flags map[string]string) (string, error) {
+		t.Helper()
+		command := &cobra.Command{Use: "status"}
+		initFlags(command, statusFlags...)
+		var stdout bytes.Buffer
+		command.SetOut(&stdout)
+		for name, val := range flags {
+			if err := command.Flags().Set(name, val); err != nil {
+				return "", err
+			}
+		}
+		ctx := &Context{
+			Context: context.Background(),
+			Command: command,
+			Remote:  &remoteClient{baseURL: server.URL, client: server.Client()},
+		}
+		err := runStatus(ctx, []string{"etl"})
+		return stdout.String(), err
+	}
+
+	decodeSingle := func(t *testing.T, raw string) map[string]any {
+		t.Helper()
+		dec := json.NewDecoder(strings.NewReader(raw))
+		var obj map[string]any
+		require.NoError(t, dec.Decode(&obj))
+		var extra any
+		require.ErrorIs(t, dec.Decode(&extra), io.EOF)
+		return obj
+	}
+
+	t.Run("SelectsRequestedRun", func(t *testing.T) {
+		out, err := runRemoteStatus(t, map[string]string{
+			"format": "json",
+			"run-id": "run-ok",
+		})
+		require.NoError(t, err)
+
+		obj := decodeSingle(t, out)
+		assert.Equal(t, map[string]any{
+			"name":     "etl",
+			"dagRunId": "run-ok",
+			"status":   "succeeded",
+			"steps": []any{
+				map[string]any{
+					"name":   "extract",
+					"status": "succeeded",
+					"stdout": "/var/log/dagu/run-ok/extract.out",
+					"stderr": "/var/log/dagu/run-ok/extract.err",
+				},
+			},
+		}, obj)
+		assert.NotContains(t, out, "remote-secret-1")
+		assert.NotContains(t, out, "worker-1")
+	})
+
+	t.Run("FailedRunAndLatestParity", func(t *testing.T) {
+		byID, err := runRemoteStatus(t, map[string]string{
+			"format": "json",
+			"run-id": "run-fail",
+		})
+		require.NoError(t, err)
+
+		latest, err := runRemoteStatus(t, map[string]string{
+			"format": "json",
+		})
+		require.NoError(t, err)
+		assert.Equal(t, byID, latest)
+
+		obj := decodeSingle(t, byID)
+		assert.Equal(t, map[string]any{
+			"name":     "etl",
+			"dagRunId": "run-fail",
+			"status":   "failed",
+			"steps": []any{
+				map[string]any{
+					"name":   "extract",
+					"status": "succeeded",
+					"stdout": "/var/log/dagu/run-fail/extract.out",
+					"stderr": "/var/log/dagu/run-fail/extract.err",
+				},
+				map[string]any{
+					"name":   "load",
+					"status": "failed",
+					"error":  "exit status 2",
+					"stdout": "/var/log/dagu/run-fail/load.out",
+					"stderr": "/var/log/dagu/run-fail/load.err",
+				},
+				map[string]any{
+					"name":   "onExit",
+					"status": "failed",
+					"error":  "cleanup failed",
+					"stdout": "/var/log/dagu/run-fail/onExit.out",
+					"stderr": "/var/log/dagu/run-fail/onExit.err",
+				},
+			},
+		}, obj)
+
+		// Verify byte-for-byte parity with the shared local JSON renderer.
+		localStatus, err := toExecStatus(runs["run-fail"])
+		require.NoError(t, err)
+		var localBuf bytes.Buffer
+		require.NoError(t, renderStatusJSON(&localBuf, toCoreDAG("etl"), localStatus))
+		assert.Equal(t, localBuf.String(), byID)
+	})
+
+	t.Run("MissingRunReturnsError", func(t *testing.T) {
+		out, err := runRemoteStatus(t, map[string]string{
+			"format": "json",
+			"run-id": "no-such-run",
+		})
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "dag run not found")
+		assert.Empty(t, out)
+	})
+
+	t.Run("RejectsSubRunIDInJSONMode", func(t *testing.T) {
+		before := requests.Load()
+		out, err := runRemoteStatus(t, map[string]string{
+			"format":     "json",
+			"run-id":     "run-ok",
+			"sub-run-id": "child-1",
+		})
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "--sub-run-id is not supported for remote contexts")
+		assert.Empty(t, out)
+		assert.Equal(t, before, requests.Load())
+	})
+
+	t.Run("RejectsRecursiveOutputInJSONMode", func(t *testing.T) {
+		before := requests.Load()
+		out, err := runRemoteStatus(t, map[string]string{
+			"format":           "json",
+			"recursive-output": "true",
+		})
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "--recursive-output")
+		assert.Contains(t, err.Error(), "--format json")
+		assert.Empty(t, out)
+		assert.Equal(t, before, requests.Load())
+	})
+
+	t.Run("RejectsInvalidFormat", func(t *testing.T) {
+		before := requests.Load()
+		out, err := runRemoteStatus(t, map[string]string{
+			"format": "yaml",
+		})
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "--format")
+		assert.Contains(t, err.Error(), "use text or json")
+		assert.Empty(t, out)
+		assert.Equal(t, before, requests.Load())
+	})
 }

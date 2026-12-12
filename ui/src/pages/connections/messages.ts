@@ -1368,7 +1368,7 @@ export const connectionMessages = defineMessages({
     Reconnect: 'Reconnecter',
     'Test results': 'Résultats du test',
     'Last refreshed': 'Dernier renouvellement',
-    'Sign-in ends': 'Fin de la connexion',
+    'Sign-in ends': 'Fin de l’accès',
     'Read and write': 'Lecture et écriture',
     Read: 'Lecture',
     'Not granted. Reconnect to ask for the missing scopes:':
@@ -1389,7 +1389,8 @@ export const connectionMessages = defineMessages({
       'Les connexions sont conservées sur chaque serveur',
     'Remote nodes do not serve their connections. Select the local server to see its connections.':
       'Les nœuds distants ne servent pas leurs connexions. Sélectionnez le serveur local pour voir ses connexions.',
-    'Could not start signing in.': 'Impossible de démarrer la connexion.',
+    'Could not start signing in.':
+      'Impossible de démarrer la connexion au compte.',
     'Could not sign in.': 'Impossible de se connecter.',
     'Could not confirm.': 'Impossible de confirmer.',
     'Connect {name}': 'Connecter {name}',
@@ -1423,11 +1424,11 @@ export const connectionMessages = defineMessages({
     'This is not {account}, the account the connection holds now. Confirming replaces it.':
       'Ce n’est pas {account}, le compte actuel de la connexion. Confirmer le remplace.',
     'Other connections in this project already hold this account through the same client: {names}.':
-      'D’autres connexions de ce projet utilisent déjà ce compte avec le même client\u00a0: {names}.',
-    'The sign-in ends {date}.': 'La connexion prend fin le {date}.',
+      'D’autres connexions de ce projet utilisent déjà ce compte avec le même client : {names}.',
+    'The sign-in ends {date}.': 'L’accès prend fin le {date}.',
     'Service checks': 'Vérifications des services',
     'Needs reconnect': 'À reconnecter',
-    Broken: 'Endommagée',
+    Broken: 'En erreur',
     'Other automation and mail': 'Autres automatisations et e-mail',
     'Steps call Google’s REST APIs with http.request, such as the Gmail API to read and send mail.':
       'Les étapes appellent les API REST de Google avec http.request, par exemple l’API Gmail pour lire et envoyer des e-mails.',
@@ -1437,7 +1438,7 @@ export const connectionMessages = defineMessages({
       'Ce projet a déjà une connexion nommée {name}.',
     'Open it': 'L’ouvrir',
     'This server has no public URL, so it cannot sign in through a web client. Create a Desktop app client and upload its JSON instead.':
-      'Ce serveur n’a pas d’URL publique et ne peut donc pas se connecter avec un client Web. Créez plutôt un client Application de bureau et téléversez son JSON.',
+      'Ce serveur n’a pas d’URL publique et ne peut donc pas se connecter avec un client web. Créez plutôt un client Application de bureau et téléversez son JSON.',
     'This server cannot sign in through a desktop client.':
       'Ce serveur ne peut pas se connecter avec un client de bureau.',
     'The app was registered, but this server cannot sign in with it.':
@@ -1637,7 +1638,7 @@ export const connectionMessages = defineMessages({
     'MCP server URL': 'URL du serveur MCP',
     'Dagu reads the server’s authorization metadata when the connection is created, and sends its token only to this URL.':
       'Dagu lit les métadonnées d’autorisation du serveur à la création de la connexion, et n’envoie son jeton qu’à cette URL.',
-    'Advanced settings': 'Paramètres avancés',
+    'Advanced settings': 'Réglages avancés',
     'OAuth client': 'Client OAuth',
     'No MCP app fits this server yet.':
       'Aucune application MCP ne convient encore à ce serveur.',
@@ -1670,7 +1671,7 @@ export const connectionMessages = defineMessages({
     'The notification connection needs reconnecting.':
       'La connexion des notifications doit être reconnectée.',
     'The notification connection’s sign-in ends within two days or has ended.':
-      'L’authentification de la connexion des notifications prend fin dans moins de deux jours ou a pris fin.',
+      'L’accès de la connexion des notifications prend fin dans moins de deux jours ou a pris fin.',
     'Public client (device code)': 'Client public (code d’appareil)',
     'A public client needs a device authorization URL, where an account signs in with a code.':
       'Un client public a besoin d’une URL d’autorisation d’appareil, où un compte se connecte avec un code.',

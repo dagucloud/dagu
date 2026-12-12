@@ -6944,11 +6944,6 @@ export interface components {
             /** @description User ID that last updated the workspace notification settings */
             updatedBy?: string;
         };
-        /**
-         * @description Notification route scope
-         * @enum {string}
-         */
-        NotificationRouteScope: NotificationRouteScope;
         /** @description Route from notification events to a notification channel */
         NotificationRouteInput: {
             /** @description Stable route ID. Omit when adding a route. */
@@ -6971,25 +6966,18 @@ export interface components {
             /** @description Events delivered by this route. Empty is treated as operational defaults for backward compatibility. */
             events?: components["schemas"]["NotificationRouteEventType"][];
         };
-        /** @description Replacement route set for a global or workspace notification scope */
+        /** @description Replacement route set of the project */
         NotificationRouteSetInput: {
             /** @description Whether this route set can deliver notifications */
             enabled: boolean;
-            /** @description For workspace route sets, true means inherit Global instead of using workspace routes. Ignored for global route sets. */
-            inheritGlobal: boolean;
             routes: components["schemas"]["NotificationRouteInput"][];
         };
-        /** @description Notification routes for a global or workspace scope */
+        /** @description Notification routes of the project */
         NotificationRouteSet: {
             /** @description Stable route set ID, present after the route set is saved */
             id?: string;
-            scope: components["schemas"]["NotificationRouteScope"];
-            /** @description Workspace name for workspace-scoped route sets */
-            workspace?: string;
             /** @description Whether this route set can deliver notifications */
             enabled: boolean;
-            /** @description For workspace route sets, true means inherit Global instead of using workspace routes */
-            inheritGlobal: boolean;
             routes: components["schemas"]["NotificationRoute"][];
             /** Format: date-time */
             createdAt?: string;
@@ -7291,7 +7279,7 @@ export interface components {
          */
         IncidentSeverity: IncidentSeverity;
         /**
-         * @description Incident routing scope
+         * @description Incident routing scope: the project's routing, or a DAG's
          * @enum {string}
          */
         IncidentPolicyScope: IncidentPolicyScope;
@@ -7413,34 +7401,29 @@ export interface components {
             severity: components["schemas"]["IncidentSeverity"];
             /** @description Deprecated. Dagu resolves saved open incidents on recovery. */
             resolveOnRecovery: boolean;
-            /** @description Deprecated and ignored. Dagu generates stable provider incident keys. */
-            dedupKeyTemplate: string;
             /** @description Template for the provider incident summary/message */
             messageTemplate: string;
             /** @description Template for the provider incident description/details */
             descriptionTemplate: string;
         };
-        /** @description Replacement incident routing for a global, workspace, or DAG scope */
+        /** @description Replacement incident routing of the project or of a DAG */
         IncidentPolicySetInput: {
-            /** @description Whether this scope can open new incidents */
+            /** @description Whether this routing can open new incidents */
             enabled: boolean;
-            /** @description For workspace and DAG routing, true means inherit the parent scope instead of using local routes. Ignored for global routing. */
-            inheritParent: boolean;
+            /** @description For a DAG's routing, true means the DAG uses its project's routing instead of its own routes. The project's routing reads none. */
+            inheritParent?: boolean;
             policies: components["schemas"]["IncidentPolicyInput"][];
         };
-        /** @description Incident routing for a global, workspace, or DAG scope */
+        /** @description Incident routing of the project or of a DAG */
         IncidentPolicySet: {
             /** @description Stable routing ID, present after routing is saved */
             id?: string;
-            scope: components["schemas"]["IncidentPolicyScope"];
-            /** @description Workspace name for workspace-scoped routing */
-            workspace?: string;
-            /** @description DAG name for DAG-scoped routing */
+            /** @description DAG name, present for a DAG's routing */
             dagName?: string;
-            /** @description Whether this scope can open new incidents */
+            /** @description Whether this routing can open new incidents */
             enabled: boolean;
-            /** @description For workspace and DAG routing, true means inherit the parent scope instead of using local routes */
-            inheritParent: boolean;
+            /** @description Present for a DAG's routing: true means the DAG uses its project's routing instead of its own routes */
+            inheritParent?: boolean;
             policies: components["schemas"]["IncidentPolicy"][];
             /** Format: date-time */
             createdAt?: string;
@@ -7510,7 +7493,7 @@ export interface components {
          * @example 20240101_120000
          */
         DAGRunCreateId: string;
-        /** @description Response object for the health check endpoint */
+        /** @description Response object for the health check endpoint. instanceId, profileId, scheduler, activeScheduler, admission, and admissionReason describe the server process, and only a request on the local socket of the server, which the OS limits to its user, gets them */
         HealthResponse: {
             /**
              * @description Overall health status of the server
@@ -8195,6 +8178,8 @@ export interface components {
         StepOutputValue: {
             name: string;
             value: string;
+            /** @description True when the executed declaration opts into link display and the complete value is a validated absolute HTTP(S) URL without credentials or known masking. Clients should still validate before navigation. */
+            link?: boolean;
             /** @description True when the value was cut. */
             truncated: boolean;
             /** @description Size of the value in bytes before the cut. */
@@ -9033,6 +9018,11 @@ export interface components {
              * @enum {string}
              */
             type?: StepOutputDeclarationType;
+            /**
+             * @description Optional presentation hint for string value outputs only, not JSON or path outputs.
+             * @enum {string}
+             */
+            display?: StepOutputDeclarationDisplay;
             /** @description Regular-file path published atomically by a build step */
             path?: string;
         };
@@ -10908,8 +10898,6 @@ export interface components {
         };
         SecretResponse: {
             id: string;
-            /** @description global for workspace-less secrets, otherwise the workspace name. */
-            workspace: string;
             /** @description Secret ref used from DAG YAML, for example prod/db-password. */
             ref: string;
             description?: string;
@@ -10938,7 +10926,7 @@ export interface components {
         /** @enum {string} */
         ConnectionProviderName: ConnectionProviderName;
         /**
-         * @description web for the server callback, desktop for loopback and paste, public for a client without a secret, and service_account for a service account key.
+         * @description web for the server callback, desktop for loopback and paste, and public for a client without a secret.
          * @enum {string}
          */
         OAuthClientType: OAuthClientType;
@@ -10957,7 +10945,6 @@ export interface components {
             callbackUri?: string;
             /** @description True when an admin attests that the client is set up for use by an AI-powered agent. */
             agent: boolean;
-            tenant?: string;
             endpoints?: components["schemas"]["OAuthAppEndpoints"];
             /** @description False only for an oauth2 app whose admin turned PKCE off for a server that rejects it. */
             pkce: boolean;
@@ -11008,7 +10995,6 @@ export interface components {
             clientSecret?: string;
             clientType?: components["schemas"]["OAuthClientType"];
             agent?: boolean;
-            tenant?: string;
             endpoints?: components["schemas"]["OAuthAppEndpoints"];
             /** @description oauth2 only. Defaults to true. False turns PKCE off for a server that rejects it. */
             pkce?: boolean;
@@ -11022,7 +11008,6 @@ export interface components {
             clientSecret?: string;
             clientType?: components["schemas"]["OAuthClientType"];
             agent?: boolean;
-            tenant?: string;
             endpoints?: components["schemas"]["OAuthAppEndpoints"];
             pkce?: boolean;
             tokenAuth?: components["schemas"]["OAuthTokenAuth"];
@@ -11045,13 +11030,19 @@ export interface components {
             /** @description The project that owns the connection. Empty for the notification connection. */
             project: string;
             provider: components["schemas"]["ConnectionProviderName"];
-            /** @description The ID of the OAuth app. Empty for a model connection. */
+            /** @description The ID of the OAuth app. Empty for a model connection and a static mcp connection. */
             app: string;
             /**
-             * @description api_key and none are the grants of a model connection: its own key, or no key for a local model.
+             * @description api_key and none are the grants of a model connection: its own key, or no key for a local model. static is an mcp connection with a fixed token or headers.
              * @enum {string}
              */
             grant: ConnectionGrant;
+            /** @description static mcp only: the host of the MCP server's URL, with its port when not 443. The rest of the URL can hold a secret, so no response shows it. */
+            host?: string;
+            /** @description static mcp only: whether the connection holds a token. No response holds the token or a value derived from it. */
+            tokenSet?: boolean;
+            /** @description static mcp only: the name of each header the connection sends. No response holds a value or a value derived from it. */
+            headers?: components["schemas"]["ConnectionHeader"][];
             /** @description model only: the preset ID, or custom. */
             preset?: string;
             /** @description model only: each protocol the connection serves, keyed by its name, with the origin of its base URL. The rest of the URL can hold a secret, so no response shows it. */
@@ -11072,7 +11063,7 @@ export interface components {
             scopes: string[];
             /** @description Hosts that may receive the token beyond those of the services. */
             boundHosts: string[];
-            /** @description mcp only: the canonical URL of the MCP server, which mcp.call calls and which receives the token. It never changes, so no tool catalog outlives it. */
+            /** @description mcp only, and absent for a static mcp connection: the canonical URL of the MCP server, which mcp.call calls and which receives the token. It never changes, so no tool catalog outlives it. */
             resource?: string;
             allowTokenExport: boolean;
             /**
@@ -11091,6 +11082,15 @@ export interface components {
             /** Format: date-time */
             createdAt: string;
             /** Format: date-time */
+            updatedAt: string;
+        };
+        ConnectionHeader: {
+            /** @description The header's name, in lower case. */
+            name: string;
+            /**
+             * Format: date-time
+             * @description When the connection's values were last set.
+             */
             updatedAt: string;
         };
         /**
@@ -11141,7 +11141,7 @@ export interface components {
             /** @description Up to 63 lowercase letters, digits, and hyphens, starting with a letter or digit. */
             name: string;
             /**
-             * @description Only model, which makes a model connection with no app. Other connections take the provider of their app.
+             * @description model, which makes a model connection with no app, or mcp, only with the grant static. Other connections take the provider of their app.
              * @enum {string}
              */
             provider?: CreateConnectionRequestProvider;
@@ -11157,15 +11157,21 @@ export interface components {
             key?: string;
             /** @description The ID of the OAuth app. The connection takes its provider. Required without resource or provider. With resource, it names an mcp app that a user registered, which skips discovery; without it, the server discovers the MCP server's authorization server and uses its cimd app, or registers a dcr app for this connection alone. */
             app?: string;
-            /** @description The URL of an MCP server, which makes an mcp connection. It must be HTTPS and is stored in canonical form. Discovery runs only here, and its fetches are HTTPS and bounded. Without app, the scopes default to those the server names; with app, which skips discovery, give the scopes the server needs. */
+            /** @description The URL of an MCP server, which makes an mcp connection. It must be HTTPS and is stored in canonical form. Discovery runs only here, and its fetches are HTTPS and bounded. Without app, the scopes default to those the server names; with app, which skips discovery, give the scopes the server needs. With the grant static, it may have a query, and it is stored encrypted, since past its host it can hold a secret; no response shows more than its host. */
             resource?: string;
+            /** @description static mcp only: a token sent as authorization Bearer, stored encrypted and never returned. Blank is no token. Not taken with a header authorization. At most 8192 bytes of UTF-8 with no control character. */
+            token?: string;
+            /** @description static mcp only: at most 16 headers, each a name and a write-only value, stored encrypted and never returned. A name matches ^[A-Za-z][A-Za-z0-9-]{0,63}$, is kept in lower case, differs from the others by more than case, and is not host, content-length, content-type, accept, accept-encoding, content-encoding, mcp-session-id, mcp-protocol-version, or a hop-by-hop header. A value is not empty, has no control character, and has at most 8192 bytes. */
+            headers?: {
+                [key: string]: string;
+            };
             /**
              * @description With resource and without app: the kind of client to use. cimd uses this server's Client ID Metadata Document, which the authorization server must be able to fetch from this server's public URL. dcr registers a client for this connection alone (RFC 7591). Omitted, the server picks cimd when the authorization server takes it and this server has a public HTTPS URL, else dcr.
              * @enum {string}
              */
             client?: CreateConnectionRequestClient;
             /**
-             * @description Defaults to authorization_code, or api_key for a model connection. device_code, for an oauth2 app with a public client and a device authorization URL, signs in with a code entered on another device. client_credentials, for an oauth2 app with a client secret, fetches the client's own token at once and needs admin. none, for a model connection on a local-model preset, holds no key.
+             * @description Defaults to authorization_code, or api_key for a model connection. device_code, for an oauth2 app with a public client and a device authorization URL, signs in with a code entered on another device. client_credentials, for an oauth2 app with a client secret, fetches the client's own token at once and needs admin. none, for a model connection on a local-model preset, holds no key. static makes an mcp connection with resource and a fixed token, headers, or neither, and no app; the create lists its tools at once, which sets connected, or pending with the error.
              * @enum {string}
              */
             grant?: CreateConnectionRequestGrant;
@@ -11205,6 +11211,14 @@ export interface components {
             allowedModels?: string[];
             /** @description model only: a new API key, which replaces the stored one and sets the status connected. Blank keeps the stored key. */
             key?: string;
+            /** @description static mcp only: a new URL of the MCP server. On a connection that holds a token or headers, a new URL needs token or headers in the same request. */
+            resource?: string;
+            /** @description static mcp only: with headers, the whole new set of values, which replaces the stored set and lists the tools again; a value the new set lacks is deleted. A blank token alone keeps the stored values, as a blank secret does on every PATCH; to remove the token, send headers, or an empty headers object for no values. Rules as on create. */
+            token?: string;
+            /** @description static mcp only: with token, the whole new set of values; an empty object, without token, removes every value. Rules as on create. */
+            headers?: {
+                [key: string]: string;
+            };
             services?: components["schemas"]["ConnectionServiceRequest"][];
             scopes?: string[];
             boundHosts?: string[];
@@ -31586,10 +31600,6 @@ export enum NotificationSMTPOAuthProvider {
     google_service_account = "google_service_account",
     google_refresh = "google_refresh"
 }
-export enum NotificationRouteScope {
-    global = "global",
-    workspace = "workspace"
-}
 export enum IncidentProviderType {
     pagerduty = "pagerduty",
     solarwinds_incident_response = "solarwinds_incident_response"
@@ -31602,7 +31612,6 @@ export enum IncidentSeverity {
 }
 export enum IncidentPolicyScope {
     global = "global",
-    workspace = "workspace",
     dag = "dag"
 }
 export enum IncidentPagerDutyProviderInputEnvelopeType {
@@ -31890,6 +31899,9 @@ export enum StepOutputDeclarationType {
     string = "string",
     json = "json"
 }
+export enum StepOutputDeclarationDisplay {
+    link = "link"
+}
 export enum WikiPageTreeNodeResponseType {
     file = "file",
     directory = "directory"
@@ -32150,7 +32162,6 @@ export enum CreateSecretRequestProviderType {
 }
 export enum ConnectionProviderName {
     google = "google",
-    microsoft = "microsoft",
     oauth2 = "oauth2",
     mcp = "mcp",
     model = "model"
@@ -32158,8 +32169,7 @@ export enum ConnectionProviderName {
 export enum OAuthClientType {
     web = "web",
     desktop = "desktop",
-    public = "public",
-    service_account = "service_account"
+    public = "public"
 }
 export enum OAuthAppKind {
     byo = "byo",
@@ -32176,7 +32186,6 @@ export enum OAuthTokenAuth {
 }
 export enum CreateOAuthAppRequestProvider {
     google = "google",
-    microsoft = "microsoft",
     oauth2 = "oauth2",
     mcp = "mcp"
 }
@@ -32188,9 +32197,9 @@ export enum ConnectionGrant {
     authorization_code = "authorization_code",
     device_code = "device_code",
     client_credentials = "client_credentials",
-    service_account = "service_account",
     api_key = "api_key",
-    none = "none"
+    none = "none",
+    static = "static"
 }
 export enum ConnectionStatus {
     pending = "pending",
@@ -32211,7 +32220,8 @@ export enum CreateNotificationConnectionRequestGrant {
     client_credentials = "client_credentials"
 }
 export enum CreateConnectionRequestProvider {
-    model = "model"
+    model = "model",
+    mcp = "mcp"
 }
 export enum CreateConnectionRequestClient {
     cimd = "cimd",
@@ -32222,7 +32232,8 @@ export enum CreateConnectionRequestGrant {
     device_code = "device_code",
     client_credentials = "client_credentials",
     api_key = "api_key",
-    none = "none"
+    none = "none",
+    static = "static"
 }
 export enum ImportConnectionRequestGrant {
     authorization_code = "authorization_code",

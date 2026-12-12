@@ -103,6 +103,7 @@ func newDAGRunRepository(
 	return persis.NewDAGRunRepository(store, workDirs, persis.DAGRunRepositoryOptions{
 		LatestStatusToday: options.LatestStatusToday,
 		Location:          cfg.Core.Location,
+		RetentionDays:     cfg.DAGRuns.RetentionDays,
 		RemovalEnqueuer:   options.RemovalEnqueuer,
 		EphemeralStore:    ephemeralStore,
 		SlotIndex:         slots,

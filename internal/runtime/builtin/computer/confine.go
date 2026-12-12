@@ -42,6 +42,15 @@ func (r *run) worksIn(app string) bool {
 	return slices.ContainsFunc(r.workApps, func(a string) bool { return strings.EqualFold(a, app) })
 }
 
+// runsIn reports whether app is the application that runs the step, which
+// it never works in. An application that only shows one of its pages, such
+// as a browser, is not.
+func (r *run) runsIn(app string) bool {
+	return slices.ContainsFunc(r.driver.Windows(), func(w desktop.WindowID) bool {
+		return strings.EqualFold(w.App, app) && r.driver.Owned(w) && !r.driver.OwnedPage(w)
+	})
+}
+
 // foreign reports a window of an application the step does not work in,
 // which was on the screen when the step began. Until the step works in an
 // application, no window is, nor is one whose application the host does not
@@ -69,11 +78,16 @@ func (r *run) offLimitsMessage(w desktop.WindowID) string {
 
 // lookApps names the applications whose windows a look captures: those
 // the step works in, and the one in front when the step may operate its
-// window, such as a browser a link opened. It is empty until the step
+// window, such as a browser a link opened. A step that does not hold the
+// desktop looks only at the application it works in now, whose window it
+// reads: a person put the one in front there. It is empty until the step
 // works in an application, when a look captures the whole screen.
 func (r *run) lookApps() []string {
 	if len(r.workApps) == 0 {
 		return nil
+	}
+	if r.lease == nil {
+		return []string{r.homeApp()}
 	}
 	apps := slices.Clone(r.workApps)
 	if r.workApp != "" && !hasApp(apps, r.workApp) {

@@ -635,10 +635,9 @@ export const mainListItems = React.forwardRef<
             const { remoteNodes, selectedRemoteNode, selectRemoteNode } =
               context;
             const selectableRemoteNodes = uniqueRemoteNodes(remoteNodes ?? []);
-            if (selectableRemoteNodes.length === 0) return null;
 
             return (
-              <div className="space-y-2">
+              <div className="space-y-2 empty:hidden">
                 <ProjectSelector collapsed={!isOpen} />
                 {selectableRemoteNodes.length > 1 && (
                   <div className="px-1">

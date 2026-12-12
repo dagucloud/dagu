@@ -32,7 +32,6 @@ type appRecord struct {
 	ClientType      connection.ClientType `json:"client_type"`
 	CallbackURI     string                `json:"callback_uri,omitempty"`
 	Agent           bool                  `json:"agent,omitempty"`
-	Tenant          string                `json:"tenant,omitempty"`
 	Endpoints       *endpointsRecord      `json:"endpoints,omitempty"`
 	DisablePKCE     bool                  `json:"pkce_disabled,omitempty"`
 	AuthParams      map[string]string     `json:"authorization_params,omitempty"`
@@ -64,7 +63,6 @@ type connectionRecord struct {
 	Grant            connection.Grant    `json:"grant"`
 	Services         []serviceRecord     `json:"services,omitempty"`
 	Scopes           []string            `json:"scopes,omitempty"`
-	Subject          string              `json:"subject,omitempty"`
 	BoundHosts       []string            `json:"bound_hosts,omitempty"`
 	Resource         string              `json:"resource,omitempty"`
 	AllowTokenExport bool                `json:"allow_token_export,omitempty"`
@@ -110,6 +108,19 @@ type tokenStateRecord struct {
 	// ModelCredentialEnc is a modelCredentialRecord, encrypted as a whole:
 	// each base URL past its origin can hold a secret, as the key does.
 	ModelCredentialEnc string `json:"model_credential_enc,omitempty"`
+	// StaticCredentialEnc is a staticCredentialRecord, encrypted as a
+	// whole: the resource past its host can hold a secret, as the values
+	// do.
+	StaticCredentialEnc string `json:"static_credential_enc,omitempty"`
+}
+
+type staticCredentialRecord struct {
+	Resource  string            `json:"resource"`
+	Token     string            `json:"token,omitempty"`
+	Headers   map[string]string `json:"headers,omitempty"`
+	UpdatedAt time.Time         `json:"updated_at,omitzero"`
+	// ReplacesRejected is absent for a credential of an older version.
+	ReplacesRejected bool `json:"replaces_rejected,omitempty"`
 }
 
 type modelCredentialRecord struct {
@@ -192,7 +203,6 @@ func (c connectionCodec) appToRecord(app *connection.App) (*appRecord, error) {
 		ClientType:      app.ClientType,
 		CallbackURI:     app.CallbackURI,
 		Agent:           app.Agent,
-		Tenant:          app.Tenant,
 		DisablePKCE:     app.DisablePKCE,
 		AuthParams:      maps.Clone(app.AuthorizationParams),
 		TokenAuth:       app.TokenAuth,
@@ -225,7 +235,6 @@ func (c connectionCodec) appFromRecord(rec *appRecord) (*connection.App, error) 
 		ClientType:          rec.ClientType,
 		CallbackURI:         rec.CallbackURI,
 		Agent:               rec.Agent,
-		Tenant:              rec.Tenant,
 		DisablePKCE:         rec.DisablePKCE,
 		TokenAuth:           rec.TokenAuth,
 		AuthorizationParams: maps.Clone(rec.AuthParams),
@@ -252,7 +261,6 @@ func connectionToRecord(conn *connection.Connection) *connectionRecord {
 		App:              conn.App,
 		Grant:            conn.Grant,
 		Scopes:           conn.Scopes,
-		Subject:          conn.Subject,
 		BoundHosts:       conn.BoundHosts,
 		Resource:         conn.Resource,
 		AllowTokenExport: conn.AllowTokenExport,
@@ -282,7 +290,6 @@ func connectionFromRecord(rec *connectionRecord) *connection.Connection {
 		App:              rec.App,
 		Grant:            rec.Grant,
 		Scopes:           rec.Scopes,
-		Subject:          rec.Subject,
 		BoundHosts:       rec.BoundHosts,
 		Resource:         rec.Resource,
 		AllowTokenExport: rec.AllowTokenExport,
@@ -312,16 +319,21 @@ func (c connectionCodec) tokenStateToRecord(state *connection.TokenState) (*toke
 	if err != nil {
 		return nil, err
 	}
+	static, err := c.staticCredentialToRecord(state.StaticCredential)
+	if err != nil {
+		return nil, err
+	}
 	rec := &tokenStateRecord{
-		ConnectionID:       state.ConnectionID,
-		tokensRecord:       tokens,
-		Status:             state.Status,
-		StatusReason:       state.StatusReason,
-		Generation:         state.Generation,
-		RefreshedAt:        state.RefreshedAt,
-		ConfirmedSession:   state.ConfirmedSession,
-		ImportHash:         state.ImportHash,
-		ModelCredentialEnc: credential,
+		ConnectionID:        state.ConnectionID,
+		tokensRecord:        tokens,
+		Status:              state.Status,
+		StatusReason:        state.StatusReason,
+		Generation:          state.Generation,
+		RefreshedAt:         state.RefreshedAt,
+		ConfirmedSession:    state.ConfirmedSession,
+		ImportHash:          state.ImportHash,
+		ModelCredentialEnc:  credential,
+		StaticCredentialEnc: static,
 	}
 	for resource, e := range state.RefreshErrors {
 		if rec.RefreshErrors == nil {
@@ -360,6 +372,10 @@ func (c connectionCodec) tokenStateFromRecord(rec *tokenStateRecord) (*connectio
 	if err != nil {
 		return nil, err
 	}
+	static, err := c.staticCredentialFromRecord(rec.StaticCredentialEnc)
+	if err != nil {
+		return nil, err
+	}
 	state := &connection.TokenState{
 		ConnectionID:     rec.ConnectionID,
 		Tokens:           tokens,
@@ -370,6 +386,7 @@ func (c connectionCodec) tokenStateFromRecord(rec *tokenStateRecord) (*connectio
 		ConfirmedSession: rec.ConfirmedSession,
 		ImportHash:       rec.ImportHash,
 		ModelCredential:  credential,
+		StaticCredential: static,
 	}
 	for resource, e := range rec.RefreshErrors {
 		if state.RefreshErrors == nil {
@@ -486,6 +503,41 @@ func (c connectionCodec) modelCredentialFromRecord(encoded string) (*connection.
 		cred.Endpoints[protocol] = connection.ModelEndpoint(e)
 	}
 	return cred, nil
+}
+
+func (c connectionCodec) staticCredentialToRecord(cred *connection.StaticCredential) (string, error) {
+	if cred == nil {
+		return "", nil
+	}
+	plain, err := json.Marshal(staticCredentialRecord{
+		Resource:         cred.Resource,
+		Token:            cred.Token,
+		Headers:          cred.Headers,
+		UpdatedAt:        cred.UpdatedAt,
+		ReplacesRejected: cred.ReplacesRejected,
+	})
+	if err != nil {
+		return "", fmt.Errorf("connection store: encode static credential: %w", err)
+	}
+	return c.encrypt(string(plain))
+}
+
+func (c connectionCodec) staticCredentialFromRecord(encoded string) (*connection.StaticCredential, error) {
+	plain, err := c.decrypt(encoded)
+	if err != nil || plain == "" {
+		return nil, err
+	}
+	var rec staticCredentialRecord
+	if err := json.Unmarshal([]byte(plain), &rec); err != nil {
+		return nil, fmt.Errorf("connection store: decode static credential: %w", err)
+	}
+	return &connection.StaticCredential{
+		Resource:         rec.Resource,
+		Token:            rec.Token,
+		Headers:          rec.Headers,
+		UpdatedAt:        rec.UpdatedAt,
+		ReplacesRejected: rec.ReplacesRejected,
+	}, nil
 }
 
 func catalogToRecord(connectionID string, catalog *connection.Catalog) *catalogRecord {

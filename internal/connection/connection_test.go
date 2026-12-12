@@ -83,14 +83,6 @@ func TestAppValidate(t *testing.T) {
 		// be a shared key.
 		{name: "ModelProvider", modify: func(a *connection.App) { a.Provider = connection.ProviderModel }, want: connection.ErrInvalid},
 		{name: "PublicWithSecret", modify: func(a *connection.App) { a.ClientType = connection.ClientTypePublic }, want: connection.ErrInvalid},
-		{
-			name: "ServiceAccountWithoutKey",
-			modify: func(a *connection.App) {
-				a.ClientType, a.ClientSecret = connection.ClientTypeServiceAccount, ""
-			},
-			want: connection.ErrInvalid,
-		},
-		{name: "TenantOutsideMicrosoft", modify: func(a *connection.App) { a.Tenant = "common" }, want: connection.ErrInvalid},
 		{name: "UnknownStatus", modify: func(a *connection.App) { a.Status = "" }, want: connection.ErrInvalid},
 		{name: "LocalhostCallback", modify: func(a *connection.App) { a.CallbackURI = "http://localhost:8080/dagu/oauth/callback" }},
 		{name: "LoopbackCallbackWithoutPort", modify: func(a *connection.App) { a.CallbackURI = "http://[::1]/oauth/callback" }},
@@ -128,8 +120,8 @@ func TestAppValidate(t *testing.T) {
 	}
 }
 
-// A Google or Microsoft app uses its provider's token endpoint, Microsoft's
-// for the app's tenant; an oauth2 app uses the one it names.
+// A Google app uses its provider's token endpoint; an oauth2 app uses the
+// one it names.
 func TestTokenEndpoint(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
@@ -138,11 +130,6 @@ func TestTokenEndpoint(t *testing.T) {
 		want string
 	}{
 		{name: "Google", app: connection.App{Provider: connection.ProviderGoogle}, want: "https://oauth2.googleapis.com/token"},
-		{
-			name: "MicrosoftTenant", app: connection.App{Provider: connection.ProviderMicrosoft, Tenant: "contoso.onmicrosoft.com"},
-			want: "https://login.microsoftonline.com/contoso.onmicrosoft.com/oauth2/v2.0/token",
-		},
-		{name: "MicrosoftCommon", app: connection.App{Provider: connection.ProviderMicrosoft}, want: "https://login.microsoftonline.com/common/oauth2/v2.0/token"},
 		{
 			name: "OAuth2", app: connection.App{Provider: connection.ProviderOAuth2, Endpoints: &connection.Endpoints{Token: "https://auth.example.com/token"}},
 			want: "https://auth.example.com/token",

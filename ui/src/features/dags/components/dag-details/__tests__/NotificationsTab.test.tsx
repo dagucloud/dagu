@@ -145,9 +145,7 @@ beforeEach(() => {
     }
     if (url === '/api/v1/notification-routes/project?remoteNode=local') {
       return jsonResponse({
-        scope: 'global',
         enabled: true,
-        inheritGlobal: true,
         routes: [
           {
             id: 'route-1',

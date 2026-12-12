@@ -108,6 +108,7 @@ func eventTypeOf(change broker.StatusChange) (eventstore.EventType, bool) {
 		change.AppTo == connection.AppStatusInvalid:
 		return eventstore.TypeConnectionNeedsAttention, true
 	case change.ConnectionFrom == connection.TokenStatusNeedsReconnect && change.ConnectionTo == connection.TokenStatusConnected,
+		change.Restored && change.ConnectionTo == connection.TokenStatusConnected,
 		change.AppFrom == connection.AppStatusInvalid && change.AppTo == connection.AppStatusOK:
 		return eventstore.TypeConnectionRestored, true
 	default:
@@ -125,6 +126,8 @@ func (r *Recorder) eventChange(ctx context.Context, change broker.StatusChange, 
 			Status:      string(change.ConnectionTo),
 			Reason:      change.Reason,
 			KeyRejected: change.KeyRejected,
+			// A static connection's rejected credential is rotated.
+			CredentialRejected: change.CredentialRejected,
 		}
 	}
 	result := &eventstore.ConnectionChange{

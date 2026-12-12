@@ -5,6 +5,7 @@ package cmd
 
 import (
 	"context"
+	"time"
 
 	"github.com/dagucloud/dagu/v2/internal/cloudreport"
 	"github.com/dagucloud/dagu/v2/internal/persis"
@@ -12,6 +13,11 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/schedulerstate"
 	"github.com/dagucloud/dagu/v2/internal/service/scheduler"
 )
+
+// cloudReportServicesDirectoryReadInterval bounds how long reports go without
+// reading the DAG directory. It spans several reports at the default interval
+// of one minute, and a DAG file changed outside Dagu waits this long at most.
+const cloudReportServicesDirectoryReadInterval = 5 * time.Minute
 
 // cloudReportServices reads the service DAGs that reports to Dagu Console
 // list as services, as GET /service-dags reads them.
@@ -21,14 +27,21 @@ type cloudReportServices struct {
 	history runtime.Manager
 	backoff schedulerstate.RestartBackoffStore
 	pause   schedulerstate.PauseStore
+
+	// now stands in for time.Now in tests.
+	now func() time.Time
+	// readAt is when List last read the DAG directory. It needs no lock, as
+	// the reporter builds one report at a time.
+	readAt time.Time
 }
 
-var _ cloudreport.ServiceDAGs = cloudReportServices{}
+var _ cloudreport.ServiceDAGs = (*cloudReportServices)(nil)
 
 // List returns the service DAGs by name with their state. What cannot be
 // read of the restart backoff or of a pause only leaves out when the next
-// restart is.
-func (s cloudReportServices) List(ctx context.Context) ([]cloudreport.ServiceDAG, error) {
+// restart is. Between reads of the DAG directory it reads the listing that the
+// DAG store saved last, which a write through Dagu clears.
+func (s *cloudReportServices) List(ctx context.Context) ([]cloudreport.ServiceDAG, error) {
 	var backoff map[string]schedulerstate.RestartBackoff
 	if s.backoff != nil {
 		backoff, _ = s.backoff.Load(ctx)
@@ -39,11 +52,21 @@ func (s cloudReportServices) List(ctx context.Context) ([]cloudreport.ServiceDAG
 			held = true
 		}
 	}
+	now := time.Now
+	if s.now != nil {
+		now = s.now
+	}
+	readAt := now()
+	saved := !s.readAt.IsZero() && readAt.Sub(s.readAt) < cloudReportServicesDirectoryReadInterval
 	views, _, err := scheduler.ListServiceDAGs(ctx, scheduler.ServiceDAGSources{
 		DAGs: s.dags, Runs: s.runs, History: s.history, Backoff: backoff, Held: held,
+		Saved: saved,
 	})
 	if err != nil {
 		return nil, err
+	}
+	if !saved {
+		s.readAt = readAt
 	}
 	out := make([]cloudreport.ServiceDAG, 0, len(views))
 	for _, v := range views {
@@ -61,6 +84,6 @@ func (s cloudReportServices) List(ctx context.Context) ([]cloudreport.ServiceDAG
 }
 
 // HistoryDir returns the directory of a service DAG's run history.
-func (s cloudReportServices) HistoryDir(name string) (string, bool) {
+func (s *cloudReportServices) HistoryDir(name string) (string, bool) {
 	return s.runs.RunHistoryDir(name)
 }

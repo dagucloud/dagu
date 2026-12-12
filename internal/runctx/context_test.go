@@ -6,9 +6,11 @@ package runctx_test
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"testing"
 	"time"
 
@@ -18,6 +20,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/runctx"
+	"github.com/dagucloud/dagu/v2/internal/runtime/untrusted"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -746,4 +749,27 @@ func TestInferredSkillToolsStayOutOfSharedDAGEnvironment(t *testing.T) {
 	require.Equal(t, "/worker/bin", rCtx.HarnessSkillToolEnvs["PATH"])
 	require.Equal(t, "/worker/manifest.json", rCtx.HarnessSkillToolEnvs["DAGU_TOOLS_MANIFEST"])
 	require.NotContains(t, rCtx.PassableEnvs(), "PATH=/worker/bin")
+}
+
+// A child run that an untrusted step started has the git setting of a run with
+// an untrusted step, also when it has no untrusted step of its own (Spec 103).
+func TestNewContextChildOfUntrustedGetsGitSafety(t *testing.T) {
+	t.Parallel()
+
+	parent := runctx.NewContext(context.Background(), &ir.DAG{Name: "agent"}, "run-1", "")
+	step, err := untrusted.Begin(parent, untrusted.Request{StepName: "ask", Config: config.SandboxConfig{Mode: config.SandboxModeOff}, Log: io.Discard})
+	require.NoError(t, err)
+	gitSafety := func(ctx context.Context) bool {
+		scope := runctx.GetContext(runctx.NewContext(ctx, &ir.DAG{Name: "tool"}, "child-1", "")).EnvScope
+		count, _ := scope.Get("GIT_CONFIG_COUNT")
+		n, err := strconv.Atoi(count)
+		if err != nil || n < 1 {
+			return false
+		}
+		key, _ := scope.Get("GIT_CONFIG_KEY_" + strconv.Itoa(n-1))
+		return key == "safe.bareRepository"
+	}
+
+	assert.True(t, gitSafety(untrusted.ForChildRun(untrusted.WithStep(parent, step), t.TempDir())))
+	assert.False(t, gitSafety(context.Background()), "a run with no untrusted step keeps git as it is")
 }

@@ -38,8 +38,8 @@ pub(super) fn remove_if_starts(executable: &std::path::Path) -> io::Result<()> {
 /// not the copy it mounts; otherwise the running executable.
 pub(super) fn executable() -> io::Result<PathBuf> {
     #[cfg(target_os = "linux")]
-    if let Some(image) = std::env::var_os("APPIMAGE").filter(|image| !image.is_empty()) {
-        return Ok(crate::service::systemd::launcher().unwrap_or_else(|| PathBuf::from(image)));
+    if let Some(launcher) = crate::service::systemd::launcher() {
+        return Ok(launcher);
     }
     std::env::current_exe()
 }

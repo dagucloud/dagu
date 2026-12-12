@@ -362,22 +362,21 @@ func TestListConnectionProviders(t *testing.T) {
 		loopback, paste,
 	}, public.Redirects)
 
-	// Every provider comes in the order people are offered them, and one
-	// the server cannot connect yet is unavailable. The mcp and oauth2
-	// providers have no presets: an mcp connection names its MCP server,
-	// and an oauth2 app its endpoints and its connections their scopes.
+	// Every provider comes in the order people are offered them, and each
+	// one the server connects is available. The mcp and oauth2 providers
+	// have no presets: an mcp connection names its MCP server, and an
+	// oauth2 app its endpoints and its connections their scopes.
 	var names []apigen.ConnectionProviderName
 	var available []bool
 	for _, p := range public.Providers {
 		names, available = append(names, p.Name), append(available, valueOf(p.Available))
 	}
 	assert.Equal(t, []apigen.ConnectionProviderName{
-		apigen.ConnectionProviderNameGoogle, apigen.ConnectionProviderNameMicrosoft,
-		apigen.ConnectionProviderNameMcp, apigen.ConnectionProviderNameOauth2,
+		apigen.ConnectionProviderNameGoogle, apigen.ConnectionProviderNameMcp, apigen.ConnectionProviderNameOauth2,
 	}, names)
-	assert.Equal(t, []bool{true, false, true, true}, available)
+	assert.Equal(t, []bool{true, true, true}, available)
+	assert.Empty(t, public.Providers[1].Services)
 	assert.Empty(t, public.Providers[2].Services)
-	assert.Empty(t, public.Providers[3].Services)
 	google := public.Providers[0]
 	assert.Equal(t, apigen.ConnectionProviderNameGoogle, google.Name)
 	assert.Equal(t, []string{"openid", "email"}, google.UserScopes)
