@@ -27,12 +27,14 @@ import {
 import APIKeysPage from '..';
 import { APIKeyFormModal } from '../APIKeyFormModal';
 import { buildMCPServerURL } from '../mcpSetupPrompt';
+import userEvent from '@/test/userEvent';
 
 const auth = vi.hoisted(() => ({ admin: true }));
 
 vi.mock('@/contexts/AuthContext', () => ({
   TOKEN_KEY: 'daguToken',
   useIsAdmin: () => auth.admin,
+  useAuth: () => ({ user: { id: 'user-mgr1', username: 'mgr1' } }),
   useCanManageAPIKeys: () => true,
 }));
 
@@ -187,9 +189,11 @@ describe('APIKeysPage', () => {
     auth.admin = true;
   });
 
-  // While projects are on, a manager of a project who is not an admin
-  // manages the keys limited to the projects they manage.
-  it('lets a project manager create a key for the projects they manage', async () => {
+  /**
+   * Opens the create dialog as a manager of weather, and a developer of
+   * infra, who is not an admin, with one key of weather listed.
+   */
+  async function openCreateAsManager() {
     auth.admin = false;
     const project = (name: string, displayName: string, role: UserRole) => ({
       name,
@@ -217,15 +221,9 @@ describe('APIKeysPage', () => {
         ],
       },
     });
-
     expect(await screen.findByText('Project roles only')).toBeVisible();
-
     fireEvent.click(screen.getByRole('button', { name: /create api key/i }));
     const dialog = await screen.findByRole('dialog');
-    expect(within(dialog).getByLabelText('Server-wide role')).toBeDisabled();
-    expect(
-      within(dialog).queryByText('Infrastructure')
-    ).not.toBeInTheDocument();
     fireEvent.change(within(dialog).getByLabelText('Name'), {
       target: { value: 'ci' },
     });
@@ -234,15 +232,51 @@ describe('APIKeysPage', () => {
       ok: true,
       json: async () => ({ key: 'dagu_secret' }),
     });
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Create key' }));
+    return { dialog, fetchMock };
+  }
 
+  /** Creates the key in dialog and returns the body of the request. */
+  async function createKey(
+    dialog: HTMLElement,
+    fetchMock: ReturnType<typeof vi.fn>
+  ) {
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Create key' }));
     await screen.findByText('API Key Created');
     const calls = fetchMock.mock.calls;
     const [, init] = calls[calls.length - 1] as [string, RequestInit];
-    expect(JSON.parse(init.body as string)).toMatchObject({
+    return JSON.parse(init.body as string);
+  }
+
+  // While projects are on, a manager of a project who is not an admin
+  // manages the keys limited to the projects they manage.
+  it('lets a project manager create a key for the projects they manage', async () => {
+    const { dialog, fetchMock } = await openCreateAsManager();
+
+    expect(within(dialog).getByLabelText('Server-wide role')).toBeDisabled();
+    expect(
+      within(dialog).queryByText('Infrastructure')
+    ).not.toBeInTheDocument();
+    expect(await createKey(dialog, fetchMock)).toMatchObject({
       role: UserRole.viewer,
       workspaceAccess: { all: false, grants: [] },
       projectGrants: [{ project: 'weather', role: UserRole.viewer }],
+    });
+  });
+
+  // The server lets a manager own only the user-owned keys they create, so
+  // the dialog fills in the manager rather than ask for a user ID.
+  it('makes a project manager the owner of a user-owned key', async () => {
+    const user = userEvent.setup();
+    const { dialog, fetchMock } = await openCreateAsManager();
+
+    await user.click(within(dialog).getByLabelText('Attribution'));
+    await user.click(screen.getByRole('option', { name: 'User owned' }));
+    const owner = within(dialog).getByLabelText('Owner User ID');
+    expect(owner).toHaveValue('user-mgr1');
+    expect(owner).toHaveAttribute('readonly');
+    expect(await createKey(dialog, fetchMock)).toMatchObject({
+      attributionClass: APIKeyAttributionClass.user_owned,
+      ownerUserId: 'user-mgr1',
     });
   });
 
