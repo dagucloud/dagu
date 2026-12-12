@@ -3319,11 +3319,7 @@ func (h *Handler) ReportStatus(ctx context.Context, req *coordinatorv1.ReportSta
 
 			h.persistChatMessages(ctx, bootstrappedAttempt, dagRunStatus)
 
-			ownership := h.attemptOwnership()
-			// Live tracking must complete after the status write even if the
-			// reporting worker disconnects.
-			ownership.syncFromStatus(context.WithoutCancel(ctx), req.WorkerId, dagRunStatus, bootstrappedAttempt.ID())
-			h.finalizeAdmissionForStatus(ctx, dagRunStatus, bootstrappedAttempt.ID())
+			h.syncReportedStatus(ctx, h.attemptOwnership(), req.WorkerId, dagRunStatus, bootstrappedAttempt.ID())
 			h.closeCachedInactiveAttempt(ctx, dagRunStatus, bootstrappedAttempt)
 
 			return &coordinatorv1.ReportStatusResponse{Accepted: true}, nil
@@ -3454,13 +3450,19 @@ func (h *Handler) ReportStatus(ctx context.Context, req *coordinatorv1.ReportSta
 	// Persist chat messages for each node.
 	h.persistChatMessages(ctx, attempt, dagRunStatus)
 
-	// Live tracking must complete after the status write even if the reporting
-	// worker disconnects.
-	ownership.syncFromStatus(context.WithoutCancel(ctx), req.WorkerId, dagRunStatus, attempt.ID())
-	h.finalizeAdmissionForStatus(ctx, dagRunStatus, attempt.ID())
+	h.syncReportedStatus(ctx, ownership, req.WorkerId, dagRunStatus, attempt.ID())
 	h.closeCachedInactiveAttempt(ctx, dagRunStatus, attempt)
 
 	return &coordinatorv1.ReportStatusResponse{Accepted: true}, nil
+}
+
+// Once the status is persisted, finish tracking even if the worker disconnects.
+// Removing the lease wakes the scheduler, so the admission slot must be free first.
+func (h *Handler) syncReportedStatus(
+	ctx context.Context, ownership *attemptOwnership, workerID string, status *ir.DAGRunStatus, attemptID string,
+) {
+	h.finalizeAdmissionForStatus(ctx, status, attemptID)
+	ownership.syncFromStatus(context.WithoutCancel(ctx), workerID, status, attemptID)
 }
 
 // sameTimestamp reports whether two recorded times are the same instant. A
@@ -4889,10 +4891,6 @@ func (h *Handler) failCurrentRemoteAttempt(
 		return
 	}
 
-	h.attemptOwnership().deleteTracking(ctx, storeCtx, dagRun, attemptKey,
-		"Failed to delete stale distributed lease after failure",
-		"Failed to delete active distributed run after failure",
-	)
 	if h.dispatchAdmissionStore != nil && attemptKey != "" {
 		if err := h.dispatchAdmissionStore.FinalizeAdmissionAttempt(storeCtx, attemptKey); err != nil {
 			logger.Warn(ctx, "Failed to finalize dispatch admission after stale-run failure",
@@ -4901,6 +4899,10 @@ func (h *Handler) failCurrentRemoteAttempt(
 			)
 		}
 	}
+	h.attemptOwnership().deleteTracking(ctx, storeCtx, dagRun, attemptKey,
+		"Failed to delete stale distributed lease after failure",
+		"Failed to delete active distributed run after failure",
+	)
 
 	logger.Warn(ctx, "Marked stale distributed run as FAILED",
 		tag.DAG(dagRun.Name),
