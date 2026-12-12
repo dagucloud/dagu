@@ -313,10 +313,8 @@ func TestWindowsDirectInput(t *testing.T) {
 
 // A reader of one window reads it while another application's window has
 // the foreground, and leaves the foreground where it is: it finds the
-// window's elements, outlines it, and reads a table. Windows performs every
-// pattern of a Windows Forms control by focusing it, so the reader refuses
-// them rather than bring the window forward. A window that is gone reads as
-// no window.
+// window's elements, presses a button, sets a field's value, outlines it,
+// and reads a table. A window that is gone reads as no window.
 func TestWindowsElementsInWindowBehindAnother(t *testing.T) {
 	driver := e2eDesktop(t)
 	els := e2eElements(t)
@@ -395,8 +393,8 @@ const webPage = `data:text/html,<title>Dagu web test</title><input id="amount" a
 
 // A reader of one window reads a web page in a browser window while another
 // application's window has the foreground, and leaves the foreground where
-// it is. Chromium takes the foreground to set a field's value, so the
-// reader refuses the page's patterns as it does every other.
+// it is, as it does when it sets a field's value and presses a button
+// there.
 func TestWindowsElementsInWindowReadsAPageBehindAnother(t *testing.T) {
 	driver := e2eDesktop(t)
 	els := e2eElements(t)
@@ -444,7 +442,7 @@ func TestWindowsElementsInWindowReadsAPageBehindAnother(t *testing.T) {
 	assert.NoError(t, in.Apply(amount[0], PatternSetValue, "3400"))
 	assert.Equal(t, inFront, foreground(), "a value leaves the foreground where it was")
 	assert.NoError(t, in.Apply(save[0], PatternInvoke, ""))
-	saved := assert.Eventually(t, func() bool {
+	assert.Eventually(t, func() bool {
 		for _, w := range driver.Windows() {
 			if strings.HasPrefix(w.Title, "Dagu web saved") {
 				return true
@@ -452,7 +450,6 @@ func TestWindowsElementsInWindowReadsAPageBehindAnother(t *testing.T) {
 		}
 		return false
 	}, 5*time.Second, 200*time.Millisecond, "the page's button was not pressed")
-	t.Logf("page saved in the background: %v", saved)
 	assert.Equal(t, inFront, foreground(), "an invoke leaves the foreground where it was")
 }
 
