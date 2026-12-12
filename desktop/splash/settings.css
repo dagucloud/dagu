@@ -68,3 +68,33 @@ dd {
   overflow-wrap: anywhere;
   user-select: text;
 }
+
+body {
+  box-sizing: border-box;
+  height: 100vh;
+  display: flex;
+  flex-direction: column;
+}
+
+main {
+  overflow: auto;
+  flex: 1;
+}
+
+fieldset {
+  min-width: 0;
+  margin: 0;
+  border: 0;
+  padding: 0;
+}
+
+footer {
+  display: flex;
+  align-items: center;
+  max-height: 30vh;
+  overflow: auto;
+}
+
+#status {
+  overflow-wrap: anywhere;
+}

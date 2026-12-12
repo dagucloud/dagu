@@ -1,122 +1,92 @@
 // Copyright (C) 2026 Yota Hamada
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// The Settings page. It may call only the commands that
-// capabilities/settings.json grants, and receives no credential: the app
-// shows the peer token and the browser password in native dialogs, and
-// writes an MCP client's API key to the client's settings.
+// Passwords and peer tokens stay in native dialogs. The app writes MCP
+// keys directly to the client's settings.
 'use strict';
 
 (() => {
-  const invoke = (command, args) =>
-    window.__TAURI_INTERNALS__.invoke(command, args);
-  const element = (id) => document.getElementById(id);
-  const say = (text) => {
-    element('status').textContent = text;
-  };
+  const port = element('port');
+  const coordinator = element('coordinator');
+  const client = element('mcp-client');
+  let savedPort = '';
 
-  // Whether the port field holds an edit that is not saved yet.
-  let portEdited = false;
+  const edited = () =>
+    port.value !== savedPort && port.valueAsNumber !== Number(savedPort);
 
-  async function load() {
-    const view = await invoke('read_settings');
-    if (!portEdited) {
-      element('port').value = view.port ?? '';
-    }
-    element('url').textContent = view.url
-      ? `Browsers open Dagu at ${view.url}.`
-      : 'Browsers cannot reach Dagu now.';
-    element('coordinator').checked = view.coordinator;
+  function updateSave() {
+    element('save-port').disabled = !port.validity.valid || !edited();
+  }
+
+  function render(view) {
+    // Preserve an unfinished edit across window switches and other saves.
+    if (!edited()) port.value = view.port ?? '';
+    savedPort = String(view.port ?? '');
+    updateSave();
+
+    element('url').textContent = view.url ?? 'Browser access unavailable';
+    coordinator.checked = view.coordinator;
     element('coordinator-address').textContent =
       view.coordinatorAddress ?? 'Not running';
     element('ca-file').textContent = view.caFile ?? 'Not created yet';
-    // Only a desktop user that the app created has a browser password; the
-    // app never changes the password of an account that the user brought.
+
     const user = view.username ?? 'the desktop user';
     element('sign-in').textContent = view.browserPassword
-      ? `Browsers sign in as ${user} with the browser password.`
-      : `Browsers sign in as ${user} with the password of that user. ` +
-        'Dagu Desktop does not keep or change it.';
+      ? `Sign in as ${user}.`
+      : `Use the existing password for ${user}. Dagu Desktop does not store it.`;
     element('sign-in-section').hidden = !view.browserPassword && !view.username;
     element('show-browser-password').hidden = !view.browserPassword;
     element('change-browser-password').hidden = !view.browserPassword;
     element('cli-section').hidden = !view.commandLineTool;
+
     const clients = view.mcpClients ?? [];
-    const client = element('mcp-client');
     const chosen = client.value;
     client.replaceChildren(
-      ...clients.map(({ id, name }) => {
-        const option = document.createElement('option');
-        option.value = id;
-        option.textContent = name;
-        return option;
-      }),
+      ...clients.map(({ id, name }) => new Option(name, id)),
     );
-    if (clients.some(({ id }) => id === chosen)) {
-      client.value = chosen;
-    }
+    if (clients.some(({ id }) => id === chosen)) client.value = chosen;
     element('mcp-section').hidden = clients.length === 0;
     element('notices-section').hidden = !view.notices;
     element('remove').hidden = !view.removable;
     element('remove-app').textContent = view.removeLabel;
   }
 
-  // Runs command, then says done and shows the settings again, or says
-  // why it failed. A save that restarts Dagu returns once Dagu runs again.
-  async function run(command, args, done = '') {
-    say(done ? 'Saving…' : '');
-    try {
-      await invoke(command, args);
-      say(done);
-      await load();
-    } catch (err) {
-      say(String(err));
+  const run = desktopPanel('read_settings', render);
+  port.addEventListener('input', updateSave);
+  port.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape') {
+      port.value = savedPort;
+      updateSave();
+      port.select();
     }
-  }
-
-  element('port').addEventListener('input', () => {
-    portEdited = true;
   });
   element('port-form').addEventListener('submit', (event) => {
     event.preventDefault();
-    portEdited = false;
-    const port = Number(element('port').value);
-    run('save_port', { port }, 'Saved.');
+    if (element('save-port').disabled) return;
+    run(
+      'save_port',
+      { port: port.valueAsNumber },
+      'Saving port…',
+      'Port saved.',
+    );
   });
-  element('coordinator').addEventListener('change', (event) =>
+  coordinator.addEventListener('change', () =>
     run(
       'save_coordinator',
-      { enabled: event.target.checked },
-      'Saved.',
+      { enabled: coordinator.checked },
+      'Saving coordinator settings…',
+      'Coordinator settings saved.',
     ),
-  );
-  // Runs command, which returns what to tell the user, with button off
-  // until it returns, so that it runs once at a time.
-  async function tell(button, command, args, pending) {
-    button.disabled = true;
-    say(pending);
-    try {
-      say(await invoke(command, args));
-    } catch (err) {
-      say(String(err));
-    } finally {
-      button.disabled = false;
-    }
-  }
-
-  element('install-cli').addEventListener('click', (event) =>
-    tell(event.target, 'install_cli', {}, 'Installing…'),
   );
   element('mcp-form').addEventListener('submit', (event) => {
     event.preventDefault();
-    tell(
-      element('set-up-mcp'),
+    run(
       'set_up_mcp_client',
-      { client: element('mcp-client').value, role: element('mcp-role').value },
-      'Setting up…',
+      { client: client.value, role: element('mcp-role').value },
+      'Setting up MCP client…',
     );
   });
-  // Each button's ID is its command's name, with hyphens.
+
   for (const command of [
     'show_peer_token',
     'show_browser_password',
@@ -125,12 +95,7 @@
     'show_notices',
   ]) {
     element(command.replaceAll('_', '-')).addEventListener('click', () =>
-      run(command),
+      run(command, {}, ''),
     );
   }
-
-  // Dagu may have changed since the page last read it, as when the tray
-  // started it.
-  window.addEventListener('focus', () => load().catch(() => {}));
-  load().catch((err) => say(String(err)));
 })();
