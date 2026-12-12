@@ -66,8 +66,7 @@ func (s *Service) SyncServiceAccounts(ctx context.Context) error {
 		if !ok || copiesServiceAccount(key, account) {
 			continue
 		}
-		applyServiceAccount(key, account)
-		if err := s.apiKeyStore.Update(ctx, key); err != nil && !errors.Is(err, auth.ErrAPIKeyNotFound) {
+		if err := s.apiKeyStore.CopyServiceAccount(ctx, key.ID, account); err != nil && !errors.Is(err, auth.ErrAPIKeyNotFound) {
 			return fmt.Errorf("copy the service account of API key %s: %w", key.Name, err)
 		}
 	}

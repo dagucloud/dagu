@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"sync"
 	"time"
 
@@ -458,6 +459,49 @@ func (s *APIKeyStore) removeProjectGrant(ctx context.Context, id, projectID stri
 	err = s.col.CompareAndSwap(ctx, id, rec.Data, data)
 	if errors.Is(err, persis.ErrNotFound) {
 		return nil
+	}
+	return err
+}
+
+// CopyServiceAccount sets the role, workspace access, project grants, and
+// service account name of key id to those of account, keeping its other
+// fields as stored. The key is written only if no write changed it since it
+// was read, and is read again otherwise.
+// Returns [auth.ErrAPIKeyNotFound] if the key does not exist.
+func (s *APIKeyStore) CopyServiceAccount(ctx context.Context, id string, account *auth.ServiceAccount) error {
+	return retryConflict(ctx, func(ctx context.Context) error {
+		return s.copyServiceAccount(ctx, id, account)
+	})
+}
+
+// copyServiceAccount writes account's copy over key id as read, and returns
+// [persis.ErrConflict] when the key changed before the write.
+func (s *APIKeyStore) copyServiceAccount(ctx context.Context, id string, account *auth.ServiceAccount) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	rec, err := s.col.Get(ctx, id)
+	if errors.Is(err, persis.ErrNotFound) {
+		return auth.ErrAPIKeyNotFound
+	}
+	if err != nil {
+		return err
+	}
+	var stored auth.APIKeyForStorage
+	if err := persis.Decode(rec, &stored); err != nil {
+		return err
+	}
+	stored.Role = account.Role
+	stored.WorkspaceAccess = auth.CloneWorkspaceAccess(account.WorkspaceAccess)
+	stored.ProjectGrants = slices.Clone(account.ProjectGrants)
+	stored.ServiceAccountName = account.Name
+	data, err := persis.Encode(&stored)
+	if err != nil {
+		return err
+	}
+	err = s.col.CompareAndSwap(ctx, id, rec.Data, data)
+	if errors.Is(err, persis.ErrNotFound) {
+		return auth.ErrAPIKeyNotFound
 	}
 	return err
 }

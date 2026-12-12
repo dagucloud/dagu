@@ -223,6 +223,12 @@ type APIKeyStore interface {
 	// UpdateLastUsed records recent API key use without persisting more than once per minute.
 	UpdateLastUsed(ctx context.Context, id string) error
 
+	// CopyServiceAccount sets the role, workspace access, project grants,
+	// and service account name of key id to those of account, keeping its
+	// other fields as stored. A write by another process meanwhile is kept.
+	// Returns ErrAPIKeyNotFound if the API key does not exist.
+	CopyServiceAccount(ctx context.Context, id string, account *ServiceAccount) error
+
 	// RemoveProjectGrants removes every key's grant on the project with the
 	// given ID, and deletes each key left with no role: no project grant
 	// and no server-wide role. Each key changes only as read last, so a

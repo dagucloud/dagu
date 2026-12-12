@@ -237,22 +237,130 @@ func TestSyncServiceAccountsRewritesCopies(t *testing.T) {
 	assert.Equal(t, auth.RoleAdmin, data.storedKey(t, "narrower").Role)
 
 	before := data.records(t, persis.CollectionAPIKeys)
-	counting := &countingAPIKeyStore{APIKeyStore: keys}
+	counting := &hookedAPIKeyStore{APIKeyStore: keys}
 	svc := data.start(t)
 	svc.apiKeyStore = counting
 	require.NoError(t, svc.SyncServiceAccounts(ctx))
-	assert.Zero(t, counting.updates)
+	assert.Zero(t, counting.writes)
 	assert.Equal(t, before, data.records(t, persis.CollectionAPIKeys))
 }
 
-type countingAPIKeyStore struct {
-	auth.APIKeyStore
-	updates int
+// A change another process makes to a key after the start read the keys,
+// such as a removed surface or a new name, outlives the rewrite of its copy.
+func TestSyncServiceAccountsKeepsConcurrentEdit(t *testing.T) {
+	ctx := context.Background()
+	data := newKeyData()
+	stale := storedServiceAccountKey("k", "deploy", "ci", auth.RoleViewer, time.Now().UTC())
+	stale.AllowedSurfaces = []auth.APIKeySurface{auth.APIKeySurfaceREST, auth.APIKeySurfaceA2A}
+	data.write(t, stale)
+	require.NoError(t, data.start(t).SyncServiceAccounts(ctx))
+	keys, err := persiststore.NewAPIKeyStore(data.backend.Collection(persis.CollectionAPIKeys))
+	require.NoError(t, err)
+	key, err := keys.GetByID(ctx, "k")
+	require.NoError(t, err)
+	key.Role = auth.RoleAdmin
+	require.NoError(t, keys.Update(ctx, key))
+
+	svc := data.start(t)
+	svc.apiKeyStore = &hookedAPIKeyStore{APIKeyStore: svc.apiKeyStore, afterList: func() {
+		key, err := keys.GetByID(ctx, "k")
+		require.NoError(t, err)
+		key.Name = "deploy-renamed"
+		key.AllowedSurfaces = []auth.APIKeySurface{auth.APIKeySurfaceREST}
+		require.NoError(t, keys.Update(ctx, key))
+	}}
+	require.NoError(t, svc.SyncServiceAccounts(ctx))
+
+	stored := data.storedKey(t, "k")
+	assert.Equal(t, auth.RoleViewer, stored.Role, "the copy is rewritten")
+	assert.Equal(t, "deploy-renamed", stored.Name)
+	assert.Equal(t, []auth.APIKeySurface{auth.APIKeySurfaceREST}, stored.AllowedSurfaces)
 }
 
-func (s *countingAPIKeyStore) Update(ctx context.Context, key *auth.APIKey) error {
-	s.updates++
+// hookedAPIKeyStore counts key writes and runs afterList once the keys are
+// listed.
+type hookedAPIKeyStore struct {
+	auth.APIKeyStore
+	writes    int
+	afterList func()
+}
+
+func (s *hookedAPIKeyStore) List(ctx context.Context) ([]*auth.APIKey, error) {
+	keys, err := s.APIKeyStore.List(ctx)
+	if s.afterList != nil {
+		s.afterList()
+	}
+	return keys, err
+}
+
+func (s *hookedAPIKeyStore) Update(ctx context.Context, key *auth.APIKey) error {
+	s.writes++
 	return s.APIKeyStore.Update(ctx, key)
+}
+
+func (s *hookedAPIKeyStore) CopyServiceAccount(ctx context.Context, id string, account *auth.ServiceAccount) error {
+	s.writes++
+	return s.APIKeyStore.CopyServiceAccount(ctx, id, account)
+}
+
+// A request that goes away after its account write still writes the key's
+// copy, so the account and the key agree.
+func TestUpdateAPIKeyCanceledAfterAccountWrite(t *testing.T) {
+	data := newKeyData()
+	svc := data.start(t)
+	created, err := svc.CreateAPIKey(context.Background(), CreateAPIKeyInput{Name: "ci", Role: auth.RoleViewer}, "admin-id")
+	require.NoError(t, err)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	svc.serviceAccountStore = &cancelAfterUpdate{ServiceAccountStore: svc.serviceAccountStore, cancel: cancel}
+	role := auth.RoleAdmin
+	_, err = svc.UpdateAPIKey(ctx, created.APIKey.ID, UpdateAPIKeyInput{Role: &role})
+	require.NoError(t, err)
+
+	account, err := data.accounts().GetByID(context.Background(), created.APIKey.ServiceAccountID)
+	require.NoError(t, err)
+	assert.Equal(t, auth.RoleAdmin, account.Role)
+	assert.Equal(t, auth.RoleAdmin, data.storedKey(t, created.APIKey.ID).Role)
+}
+
+type cancelAfterUpdate struct {
+	auth.ServiceAccountStore
+	cancel context.CancelFunc
+}
+
+func (s *cancelAfterUpdate) Update(ctx context.Context, account *auth.ServiceAccount) error {
+	err := s.ServiceAccountStore.Update(ctx, account)
+	s.cancel()
+	return err
+}
+
+// The read paths give a service-account key its account's access, also
+// when the key's stored copy is narrower.
+func TestGetAPIKeyHasAccountAccess(t *testing.T) {
+	ctx := context.Background()
+	data := newKeyData()
+	svc := data.start(t)
+	created, err := svc.CreateAPIKey(ctx, CreateAPIKeyInput{Name: "ci", Role: auth.RoleViewer}, "admin-id")
+	require.NoError(t, err)
+	account, err := data.accounts().GetByID(ctx, created.APIKey.ServiceAccountID)
+	require.NoError(t, err)
+	account.Role = auth.RoleAdmin
+	account.Name = "renamed"
+	require.NoError(t, data.accounts().Update(ctx, account))
+
+	got, err := svc.GetAPIKey(ctx, created.APIKey.ID)
+	require.NoError(t, err)
+	assert.Equal(t, auth.RoleAdmin, got.Role)
+	assert.Equal(t, "renamed", got.ServiceAccountName)
+	list, err := svc.ListAPIKeys(ctx)
+	require.NoError(t, err)
+	require.Len(t, list, 1)
+	assert.Equal(t, auth.RoleAdmin, list[0].Role)
+
+	require.NoError(t, data.accounts().Delete(ctx, account.ID))
+	got, err = svc.GetAPIKey(ctx, created.APIKey.ID)
+	require.NoError(t, err)
+	assert.Equal(t, auth.RoleViewer, got.Role, "a key without an account is as stored")
 }
 
 // Every key of an account runs as the account, and an account change applies

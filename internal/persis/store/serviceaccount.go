@@ -104,14 +104,18 @@ func (s *ServiceAccountStore) CreateMissing(ctx context.Context, accounts []*aut
 			ids[rec.ID] = struct{}{}
 			names[foldName(stored.Name)] = struct{}{}
 		}
+		// next holds, per name, the first number not yet tried, so keys
+		// sharing a name do not try the same numbers again.
+		next := make(map[string]int)
 		for _, account := range accounts {
 			if _, taken := ids[account.ID]; taken {
 				continue
 			}
 			base := account.Name
-			for n := 1; ; n++ {
+			for n := max(next[base], 1); ; n++ {
 				account.Name = auth.NumberedServiceAccountName(base, n)
 				if _, taken := names[foldName(account.Name)]; !taken {
+					next[base] = n + 1
 					break
 				}
 			}

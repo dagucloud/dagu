@@ -651,20 +651,53 @@ func apiKeyDigest(fullKey string) string {
 	return apiKeyDigestPrefix + hex.EncodeToString(sum[:])
 }
 
-// GetAPIKey retrieves an API key by ID.
+// GetAPIKey retrieves an API key by ID. A service-account key has its
+// account's access and name; one whose account is missing is as stored.
 func (s *Service) GetAPIKey(ctx context.Context, id string) (*auth.APIKey, error) {
 	if s.apiKeyStore == nil {
 		return nil, ErrAPIKeyNotConfigured
 	}
-	return s.apiKeyStore.GetByID(ctx, id)
+	key, err := s.apiKeyStore.GetByID(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	normalized := auth.NormalizeAPIKeyMetadata(key)
+	if normalized.AttributionClass != auth.APIKeyAttributionServiceAccount {
+		return key, nil
+	}
+	account, err := s.serviceAccountStore.GetByID(ctx, normalized.ServiceAccountID)
+	switch {
+	case errors.Is(err, auth.ErrServiceAccountNotFound):
+	case err != nil:
+		return nil, err
+	default:
+		applyServiceAccount(key, account)
+	}
+	return key, nil
 }
 
-// ListAPIKeys returns all API keys.
+// ListAPIKeys returns all API keys. A service-account key has its account's
+// access and name; one whose account is missing is as stored.
 func (s *Service) ListAPIKeys(ctx context.Context) ([]*auth.APIKey, error) {
 	if s.apiKeyStore == nil {
 		return nil, ErrAPIKeyNotConfigured
 	}
-	return s.apiKeyStore.List(ctx)
+	keys, err := s.apiKeyStore.List(ctx)
+	if err != nil {
+		return nil, err
+	}
+	accounts, err := s.serviceAccountsByID(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for _, key := range keys {
+		normalized := auth.NormalizeAPIKeyMetadata(key)
+		if account, ok := accounts[normalized.ServiceAccountID]; ok &&
+			normalized.AttributionClass == auth.APIKeyAttributionServiceAccount {
+			applyServiceAccount(key, account)
+		}
+	}
+	return keys, nil
 }
 
 // UpdateAPIKeyInput contains the input for updating an API key.
@@ -760,6 +793,9 @@ func (s *Service) UpdateAPIKey(ctx context.Context, id string, input UpdateAPIKe
 		if err := s.updateServiceAccount(ctx, account, apiKey, input.ServiceAccountName); err != nil {
 			return nil, err
 		}
+		// The key write and a restore finish even when the request goes away,
+		// so the account and the key's copy do not stay apart.
+		ctx = context.WithoutCancel(ctx)
 		applyServiceAccount(apiKey, account)
 		restoreAccount = func() error { return s.serviceAccountStore.Update(ctx, &previous) }
 	}
