@@ -4,15 +4,13 @@
 
 Partly implemented.
 
-Until the generic `oauth2` provider ships, this spec's behavior sits behind
-the undocumented `experimental_connections` switch, off by default (decided
-2026-11-29). With the switch
+This spec's behavior is on by default. `experimental_connections: false` in
+the Dagu configuration turns it off. With the switch
 off, no connection endpoint, SSE topic, UI page, CLI help, `dagu_read`
 connection target, starter DAG in `dagu example`, or getting started item
 exists; stored
 records stay untouched; DAGs that declare connections still load, and a run
 of one fails before its first step, saying connections are not enabled.
-Conformance tests for this spec turn the switch on.
 
 Behavior lands in parts. Each part that implements a
 section of this spec updates this status, adds conformance tests for what

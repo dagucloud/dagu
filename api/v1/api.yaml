@@ -15283,7 +15283,7 @@ paths:
       - $ref: "#/components/parameters/RemoteNode"
     get:
       summary: "Get the notification connection"
-      description: "Experimental: needs experimental_connections. Returns the connection that the notification SMTP settings sign in with, which belongs to no workspace and that no DAG can name. Needs the role that changes the notification settings."
+      description: "Returns the connection that the notification SMTP settings sign in with, which belongs to no workspace and that no DAG can name. Needs the role that changes the notification settings."
       operationId: "getNotificationConnection"
       tags:
         - "notifications"
@@ -19098,7 +19098,7 @@ components:
             - $ref: "#/components/schemas/NotificationSMTPOAuthSettingsInput"
         connection:
           type: boolean
-          description: "Experimental: needs experimental_connections. Sign in with XOAUTH2 through the notification connection, in place of password or oauth. Needs host, port, and username; the host must be one of the connection's bound hosts."
+          description: "Sign in with XOAUTH2 through the notification connection, in place of password or oauth. Needs host, port, and username; the host must be one of the connection's bound hosts."
         from:
           type: string
           description: "Default sender address for notification email channels"

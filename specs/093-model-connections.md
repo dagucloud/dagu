@@ -2,8 +2,8 @@
 
 ## Status
 
-Partly implemented, behind the `experimental_connections` switch of
-Spec 107.
+Partly implemented. The `experimental_connections` switch of Spec 107,
+on by default, turns it off with connections.
 
 Implemented so far:
 
