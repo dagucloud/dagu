@@ -481,7 +481,7 @@ func (b *windowBackend) ClickIn(w desktop.WindowID, x, y, clicks int) error {
 	return nil
 }
 
-func (b *windowBackend) TypeIn(w desktop.WindowID, text string) error {
+func (b *windowBackend) TypeIn(_ context.Context, w desktop.WindowID, text string) error {
 	b.events = append(b.events, fmt.Sprintf("type in %d %q", w.Handle, text))
 	return nil
 }
@@ -505,7 +505,7 @@ func TestInputToOneWindow(t *testing.T) {
 		before := time.Now()
 		time.Sleep(time.Second)
 		require.NoError(t, driver.ClickIn(w, image.Pt(10, 20), 2))
-		require.NoError(t, driver.TypeIn(w, "hello"))
+		require.NoError(t, driver.TypeIn(t.Context(), w, "hello"))
 		require.NoError(t, driver.PressKeysIn(t.Context(), w, []desktop.Key{desktop.KeyShift, desktop.KeyTab}, 2))
 		assert.Equal(t, []string{
 			"click in 7 at 10,20 #2", `type in 7 "hello"`, "key in 7 [shift]+tab", "key in 7 [shift]+tab",
@@ -516,7 +516,7 @@ func TestInputToOneWindow(t *testing.T) {
 			driver := desktop.New(without)
 			assert.False(t, driver.SendsToWindows())
 			assert.ErrorIs(t, driver.ClickIn(w, image.Pt(1, 1), 1), desktop.ErrWindowInput)
-			assert.ErrorIs(t, driver.TypeIn(w, "x"), desktop.ErrWindowInput)
+			assert.ErrorIs(t, driver.TypeIn(t.Context(), w, "x"), desktop.ErrWindowInput)
 			assert.ErrorIs(t, driver.PressKeysIn(t.Context(), w, []desktop.Key{desktop.KeyEnter}, 1), desktop.ErrWindowInput)
 		}
 	})

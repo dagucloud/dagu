@@ -145,6 +145,12 @@ at a position on the screen, keys, choosing an option, focusing a field,
 and an element with no pattern for the action. It then holds the desktop
 until it ends. On Windows a control may bring its window forward as it
 performs a pattern, so the window is kept from activating for the call.
+On macOS a left click or double click without modifiers inside the act's
+window, typing, keys without the command key, and focusing a field go to
+the window where it is: they move neither the pointer nor the application
+in front, wait for no person, and the keyboard goes back to the window of
+the application that had it. The act takes the desktop for such an action
+only when the window cannot take it there, and for every other one.
 Without the desktop an
 act maximizes no window.
 

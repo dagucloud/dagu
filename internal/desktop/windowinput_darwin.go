@@ -4,6 +4,7 @@
 package desktop
 
 import (
+	"context"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -416,7 +417,7 @@ func (b *darwinBackend) takeKeys(w WindowID) (giveBack func() error, err error) 
 // TypeIn types text into a window where the window is; see ClickIn. An
 // error other than ErrWindowInput comes once some of the text may have
 // been sent.
-func (b *darwinBackend) TypeIn(w WindowID, text string) (err error) {
+func (b *darwinBackend) TypeIn(ctx context.Context, w WindowID, text string) (err error) {
 	giveBack, err := b.takeKeys(w)
 	if err != nil {
 		return err
@@ -437,6 +438,10 @@ func (b *darwinBackend) TypeIn(w WindowID, text string) (err error) {
 		return err
 	}
 	for _, r := range strings.ReplaceAll(text, "\r\n", "\n") {
+		// A step that ends stops typing; what was sent stays sent.
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		var err error
 		switch r {
 		case '\n', '\r':
