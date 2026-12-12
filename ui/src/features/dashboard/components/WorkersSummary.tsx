@@ -321,10 +321,9 @@ function TaskRow({ task }: { task: RunningTask }) {
       onClick={handleClick}
     >
       <Clock className="h-3 w-3 text-muted-foreground flex-shrink-0" />
-      <span className="font-medium truncate">
-        {task.dagName}
-        <RunProjectLabel dagRun={task} />
-      </span>
+      <span className="font-medium truncate">{task.dagName}</span>
+      {/* Outside the name, so a long name does not cut it off. */}
+      <RunProjectLabel dagRun={task} />
       <span className="text-muted-foreground font-mono truncate">
         {task.dagRunId}
       </span>
