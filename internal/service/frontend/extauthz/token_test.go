@@ -127,6 +127,10 @@ func TestVerifyRejectsInvalidTokens(t *testing.T) {
 		}
 		return signEd(t, keys.edPriv, claims, "")
 	}
+	// exp equals nbf, both within the leeway, so only the window check rejects it.
+	emptyWindow := validClaims()
+	emptyWindow["nbf"] = testNow.Add(-5 * time.Second).Unix()
+	emptyWindow["exp"] = testNow.Add(-5 * time.Second).Unix()
 	hs256, err := jwt.NewWithClaims(jwt.SigningMethodHS256, validClaims()).SignedString([]byte("shared-secret"))
 	require.NoError(t, err)
 	unsigned, err := jwt.NewWithClaims(jwt.SigningMethodNone, validClaims()).SignedString(jwt.UnsafeAllowNoneSignatureType)
@@ -150,6 +154,7 @@ func TestVerifyRejectsInvalidTokens(t *testing.T) {
 		{name: "IssuedInFuture", token: withClaim("iat", testNow.Add(clockSkewLeeway+time.Second).Unix())},
 		{name: "NotYetValid", token: withClaim("nbf", testNow.Add(clockSkewLeeway+time.Second).Unix())},
 		{name: "ExpiresAtIssue", token: withClaim("exp", testNow.Add(-10*time.Second).Unix())},
+		{name: "ExpiresAtNotBefore", token: signEd(t, keys.edPriv, emptyWindow, "")},
 		{name: "MissingSub", token: withClaim("sub", nil)},
 		{name: "ControlInSub", token: withClaim("sub", "alice\nadmin")},
 		{name: "TooLarge", token: strings.Repeat("a", maxTokenBytes+1)},
