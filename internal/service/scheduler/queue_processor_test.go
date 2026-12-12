@@ -422,6 +422,12 @@ func TestQueueProcessor_RechecksDistributedCapacityAfterLeaseRelease(t *testing.
 }
 
 func TestSchedulerWakesOnLeaseRelease(t *testing.T) {
+	t.Run("Leased", func(t *testing.T) { testLeaseRelease(t, false) })
+	t.Run("CachedPending", func(t *testing.T) { testLeaseRelease(t, true) })
+}
+
+func testLeaseRelease(t *testing.T, pending bool) {
+	t.Helper()
 	f := newQueueFixture(t).withDAG("distributed-wake", 1).enqueueRuns(1).
 		withProcessor(config.Queues{}, WithLeaseStaleThreshold(freshDistributedTestThreshold)).
 		simulateQueue(1, false)
@@ -432,10 +438,18 @@ func TestSchedulerWakesOnLeaseRelease(t *testing.T) {
 	fixture := newHASchedulerFixture(t)
 	fixture.cfg.Paths.DataDir = filepath.Dir(f.distributedDir)
 	fixture.queueStore = f.queueStore
-	coordinator := file.NewServerStores(fixture.cfg).DAGRunLeaseStore
-	require.NoError(t, coordinator.Upsert(f.ctx, dispatch.DAGRunLease{
+	coordinator := file.NewServerStores(fixture.cfg)
+	lease := dispatch.DAGRunLease{
 		AttemptKey: "active", QueueName: f.dag.Name, WorkerID: "worker-1",
-	}))
+	}
+	if pending {
+		require.NoError(t, coordinator.DispatchTaskStore.Enqueue(f.ctx, &dispatch.DispatchTask{
+			AttemptKey: lease.AttemptKey, AttemptID: "a", QueueName: lease.QueueName,
+			DAGRunID: "running", Target: f.dag.Name, Operation: dispatch.DispatchOperationStart,
+		}))
+	} else {
+		require.NoError(t, coordinator.DAGRunLeaseStore.Upsert(f.ctx, lease))
+	}
 	sc := newHASchedulerForTest(t, fixture, TestHooks{})
 	sc.queueProcessor = f.processor
 	done := startSchedulerForTest(t, sc, f.ctx)
@@ -444,15 +458,26 @@ func TestSchedulerWakesOnLeaseRelease(t *testing.T) {
 		waitSchedulerStopForTest(t, done, "scheduler")
 	}()
 
-	// Wait until the first pass has counted the lease against the only slot.
+	// The first pass counts either a pending task or its lease against the only slot.
 	q := f.getQueue(f.dag.Name)
 	require.Eventually(t, func() bool {
 		q.mu.Lock()
 		defer q.mu.Unlock()
-		return q.parked && q.scanGeneration.capacity.distributedAliveCount == 1
+		capacity := q.scanGeneration.capacity
+		return q.parked && capacity.distributedAliveCount+capacity.outstandingDispatchCount == 1
 	}, 5*time.Second, 10*time.Millisecond)
 	require.Zero(t, dispatcher.callCount.Load())
-	require.NoError(t, coordinator.Delete(f.ctx, "active"))
+	if pending {
+		// The coordinator can claim and finish the task between scheduler passes.
+		claim, err := coordinator.DispatchTaskStore.ClaimNext(f.ctx, dispatch.DispatchTaskClaim{
+			WorkerID: lease.WorkerID, PollerID: "poller-1",
+		})
+		require.NoError(t, err)
+		require.NotNil(t, claim)
+		require.NoError(t, coordinator.DAGRunLeaseStore.Upsert(f.ctx, lease))
+		require.NoError(t, coordinator.DispatchTaskStore.DeleteClaim(f.ctx, claim.ClaimToken))
+	}
+	require.NoError(t, coordinator.DAGRunLeaseStore.Delete(f.ctx, lease.AttemptKey))
 	require.Eventually(t, func() bool {
 		return dispatcher.callCount.Load() == 1
 	}, queueProcessMinInterval/2, 10*time.Millisecond, "the next run waited for the periodic pass")
