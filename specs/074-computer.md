@@ -157,7 +157,9 @@ a second attempt could do the action twice. A pattern the element refused,
 one that only opens a control, and one the operation ended before sending
 leave nothing unsettled. A DAG-level `retry_policy` skips the run too; a
 manual retry still runs the step again once a person has checked the
-application.
+application. A step that ran the DAG as a child run fails unsettled with
+it, so neither that step's policies nor its run's `retry_policy` run the
+child again.
 
 Two steps working in one application take turns, since they share its
 windows. A step holds the application it works in from its first operation
