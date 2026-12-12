@@ -136,10 +136,22 @@ describe('ProjectSelector', () => {
     await waitFor(() => expect(selectProject).toHaveBeenCalledWith('ops'));
   });
 
-  it('takes two letters of a one-word name for the icon rail', () => {
-    renderSelector('/dags', {}, undefined, true);
-    expect(screen.getByRole('combobox', { name: 'Project' })).toHaveTextContent(
-      /^OP$/
+  // A vowel sign or a separate accent stays with its letter, and a letter
+  // that is two in upper case still gives two.
+  it.each([
+    ['Operations', 'OP'],
+    ['किरण', 'किर'],
+    ['ßeta', 'SS'],
+    ['E\u0301quipe Production', 'E\u0301P'],
+  ])('shows %s as %s in the icon rail', (name, letters) => {
+    renderSelector(
+      '/dags',
+      { projects: [project('ops', name), INFRA] },
+      undefined,
+      true
+    );
+    expect(screen.getByRole('combobox', { name: 'Project' }).textContent).toBe(
+      letters
     );
   });
 

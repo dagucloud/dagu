@@ -21,17 +21,24 @@ type Props = {
   variant?: 'sidebar' | 'header';
 };
 
+// A letter with the marks that follow it, such as an accent or a vowel sign.
+const LETTER = /\P{M}\p{M}*/gu;
+
 /**
  * Up to two letters that stand for a project name in the icon rail: the
  * first letters of its first two words, or the first two of a single word.
  */
 function initials(name: string): string {
-  const words = name.split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+  // Upper case first, since a letter such as ß becomes two.
+  const words = name
+    .toLocaleUpperCase()
+    .split(/[^\p{L}\p{M}\p{N}]+/u)
+    .filter(Boolean);
   const letters =
     words.length > 1
-      ? words.slice(0, 2).map((word) => Array.from(word)[0])
-      : Array.from(words[0] ?? '').slice(0, 2);
-  return letters.join('').toLocaleUpperCase();
+      ? words.slice(0, 2).map((word) => word.match(LETTER)?.[0] ?? '')
+      : (words[0]?.match(LETTER) ?? []).slice(0, 2);
+  return letters.join('');
 }
 
 /**
