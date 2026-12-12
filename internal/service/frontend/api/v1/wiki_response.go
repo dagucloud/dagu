@@ -51,17 +51,13 @@ func wikiPageTagsValue(tags []string) *[]string {
 	return &tags
 }
 
-func toWikiPageTreeResponseWithWorkspace(
-	node *wiki.PageTreeNode,
-	visibility wikiWorkspaceVisibility,
-) api.WikiPageTreeNodeResponse {
+func toWikiPageTreeResponse(node *wiki.PageTreeNode) api.WikiPageTreeNodeResponse {
 	resp := api.WikiPageTreeNodeResponse{
-		Id:        node.ID,
-		Name:      node.Name,
-		Title:     ptrOf(node.Title),
-		Tags:      wikiPageTagsValue(node.Tags),
-		Type:      api.WikiPageTreeNodeResponseType(node.Type),
-		Workspace: wikiWorkspaceValue(node.ID, visibility, node.Type == "directory"),
+		Id:    node.ID,
+		Name:  node.Name,
+		Title: ptrOf(node.Title),
+		Tags:  wikiPageTagsValue(node.Tags),
+		Type:  api.WikiPageTreeNodeResponseType(node.Type),
 	}
 	if !node.ModTime.IsZero() {
 		t := node.ModTime
@@ -70,7 +66,7 @@ func toWikiPageTreeResponseWithWorkspace(
 	if len(node.Children) > 0 {
 		children := make([]api.WikiPageTreeNodeResponse, 0, len(node.Children))
 		for _, child := range node.Children {
-			children = append(children, toWikiPageTreeResponseWithWorkspace(child, visibility))
+			children = append(children, toWikiPageTreeResponse(child))
 		}
 		resp.Children = &children
 	}

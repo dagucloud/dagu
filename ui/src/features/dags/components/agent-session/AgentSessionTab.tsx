@@ -364,7 +364,7 @@ function AgentSessionCard({
 }) {
   const client = useClient();
   const remoteNode = useRemoteNode();
-  const canExecute = useCanExecuteForWorkspace(dagRun.workspace);
+  const canExecute = useCanExecuteForWorkspace();
   const [busy, setBusy] = React.useState(false);
   const [error, setError] = React.useState<string>();
   const [confirmRestart, setConfirmRestart] = React.useState(false);

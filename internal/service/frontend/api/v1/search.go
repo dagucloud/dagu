@@ -96,7 +96,6 @@ func toDAGSearchPageItem(item persis.DAGSearchResult) api.DAGSearchPageItem {
 	return api.DAGSearchPageItem{
 		FileName:          item.FileName,
 		Name:              name,
-		Workspace:         optionalString(item.Workspace),
 		HasMoreMatches:    item.HasMoreMatches,
 		NextMatchesCursor: optionalString(item.NextMatchesCursor),
 		Matches:           toSearchMatchItems(item.Matches),
@@ -112,16 +111,12 @@ func toDAGSearchFeedResponse(result *pagination.CursorResult[persis.DAGSearchRes
 	}
 }
 
-func toWikiPageSearchPageItem(
-	item wiki.PageSearchResult,
-	visibility wikiWorkspaceVisibility,
-) api.WikiPageSearchPageItem {
+func toWikiPageSearchPageItem(item wiki.PageSearchResult) api.WikiPageSearchPageItem {
 	result := api.WikiPageSearchPageItem{
 		Id:                item.ID,
 		Title:             item.Title,
 		Description:       item.Description,
 		Tags:              wikiPageTagsValue(item.Tags),
-		Workspace:         wikiWorkspaceValue(item.ID, visibility, false),
 		HasMoreMatches:    item.HasMoreMatches,
 		NextMatchesCursor: optionalString(item.NextMatchesCursor),
 		Matches:           toSearchMatchItems(item.Matches),
@@ -132,13 +127,8 @@ func toWikiPageSearchPageItem(
 	return result
 }
 
-func toWikiPageSearchFeedResponse(
-	result *pagination.CursorResult[wiki.PageSearchResult],
-	visibility wikiWorkspaceVisibility,
-) api.WikiPageSearchFeedResponse {
-	items, hasMore, nextCursor := mapCursorItems(result, func(item wiki.PageSearchResult) api.WikiPageSearchPageItem {
-		return toWikiPageSearchPageItem(item, visibility)
-	})
+func toWikiPageSearchFeedResponse(result *pagination.CursorResult[wiki.PageSearchResult]) api.WikiPageSearchFeedResponse {
+	items, hasMore, nextCursor := mapCursorItems(result, toWikiPageSearchPageItem)
 	return api.WikiPageSearchFeedResponse{
 		Results:    items,
 		HasMore:    hasMore,
@@ -295,7 +285,7 @@ func (a *API) SearchWikiPageFeed(ctx context.Context, request api.SearchWikiPage
 		result.Items = items
 	}
 
-	response := toWikiPageSearchFeedResponse(result, visibility)
+	response := toWikiPageSearchFeedResponse(result)
 	response.NextCursor = bind(response.NextCursor)
 	if scope, ok := projectScopeFrom(ctx); ok {
 		for i := range response.Results {

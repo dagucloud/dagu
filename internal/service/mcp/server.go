@@ -658,9 +658,6 @@ func (svc *Service) searchDAGs(ctx context.Context, input readInput) (map[string
 			"matches":        item.Matches,
 			"hasMoreMatches": item.HasMoreMatches,
 		}
-		if item.Workspace != nil && *item.Workspace != "" {
-			entry["workspace"] = *item.Workspace
-		}
 		if item.Project != nil && *item.Project != "" {
 			entry[fieldProject] = *item.Project
 			if input.acrossProjects {

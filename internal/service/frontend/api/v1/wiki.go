@@ -114,9 +114,7 @@ func (a *API) ListWikiPages(ctx context.Context, request api.ListWikiPagesReques
 		items := make([]api.WikiPageMetadataResponse, 0, len(result.Items))
 		for _, m := range result.Items {
 			m.ID = visibleWikiPageListPath(visiblePrefix, m.ID)
-			item := toWikiPageMetadataResponse(m)
-			item.Workspace = wikiWorkspaceValue(m.ID, visibility, false)
-			items = append(items, item)
+			items = append(items, toWikiPageMetadataResponse(m))
 		}
 
 		return api.ListWikiPages200JSONResponse{
@@ -134,7 +132,7 @@ func (a *API) ListWikiPages(ctx context.Context, request api.ListWikiPagesReques
 	tree := make([]api.WikiPageTreeNodeResponse, 0, len(result.Items))
 	for _, node := range result.Items {
 		restoreWikiTreePrefix(node, visiblePrefix)
-		tree = append(tree, toWikiPageTreeResponseWithWorkspace(node, visibility))
+		tree = append(tree, toWikiPageTreeResponse(node))
 	}
 
 	return api.ListWikiPages200JSONResponse{
@@ -207,10 +205,7 @@ func (a *API) GetWikiPage(ctx context.Context, request api.GetWikiPageRequestObj
 	if !visibility.visible(page.ID) {
 		return nil, errWikiPageNotFound
 	}
-	resp := toWikiPageResponse(page)
-	resp.Workspace = wikiWorkspaceValue(page.ID, visibility, false)
-
-	return api.GetWikiPage200JSONResponse(resp), nil
+	return api.GetWikiPage200JSONResponse(toWikiPageResponse(page)), nil
 }
 
 // wikiPointReadScopedID resolves and authorizes a page path for point reads,
@@ -421,9 +416,7 @@ func (a *API) ListWikiPageBacklinks(ctx context.Context, request api.ListWikiPag
 		if !visibility.visible(m.ID) {
 			continue
 		}
-		item := toWikiPageMetadataResponse(m)
-		item.Workspace = wikiWorkspaceValue(m.ID, visibility, false)
-		items = append(items, item)
+		items = append(items, toWikiPageMetadataResponse(m))
 	}
 	return api.ListWikiPageBacklinks200JSONResponse{Items: items}, nil
 }
@@ -461,7 +454,6 @@ func (a *API) SearchWikiPages(ctx context.Context, request api.SearchWikiPagesRe
 			Title:       r.Title,
 			Description: r.Description,
 			Tags:        wikiPageTagsValue(r.Tags),
-			Workspace:   wikiWorkspaceValue(r.ID, visibility, false),
 		}
 		if r.MatchCount > 0 {
 			item.MatchCount = ptrOf(r.MatchCount)
@@ -719,7 +711,7 @@ func (a *API) GetWikiPageTreeData(ctx context.Context, queryString string) (any,
 		tree := make([]api.WikiPageTreeNodeResponse, 0, len(result.Items))
 		for _, node := range result.Items {
 			restoreWikiTreePrefix(node, visiblePrefix)
-			tree = append(tree, toWikiPageTreeResponseWithWorkspace(node, visibility))
+			tree = append(tree, toWikiPageTreeResponse(node))
 		}
 
 		return api.ListWikiPages200JSONResponse{
@@ -757,8 +749,6 @@ func (a *API) GetWikiPageContentData(ctx context.Context, pageID string) (any, e
 		if !visibility.visible(page.ID) {
 			return nil, errWikiPageNotFound
 		}
-		resp := toWikiPageResponse(page)
-		resp.Workspace = wikiWorkspaceValue(page.ID, visibility, false)
-		return resp, nil
+		return toWikiPageResponse(page), nil
 	})
 }

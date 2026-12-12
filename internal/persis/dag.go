@@ -182,7 +182,6 @@ type DAGGrepResult struct {
 type DAGSearchResult struct {
 	Name              string
 	FileName          string
-	Workspace         string
 	Matches           []*textsearch.Match
 	HasMoreMatches    bool
 	NextMatchesCursor string

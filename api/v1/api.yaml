@@ -16178,7 +16178,7 @@ components:
           description: "Affected resource ID"
         workspace:
           type: string
-          description: "Canonical workspace for filtering"
+          description: "The v2 workspace that an entry written before v3.0 records"
         projectId:
           type: string
           description: "ID of the project the action was in, for an action in a project"
@@ -19395,9 +19395,6 @@ components:
         name:
           type: string
           description: "Logical name of the DAG"
-        workspace:
-          type: string
-          description: "Workspace label value for the DAG. Omitted for default DAGs and invalid workspace labels."
         schedule:
           type: array
           description: "List of scheduling expressions defining when DAG-runs should be created from this DAG"
@@ -19592,9 +19589,6 @@ components:
         name:
           type: string
           description: "Name of the DAG"
-        workspace:
-          type: string
-          description: "Workspace the DAG belongs to, if any"
         project:
           type: string
           description: "Project the DAG belongs to, while projects are on"
@@ -20987,9 +20981,6 @@ components:
           $ref: "#/components/schemas/DAGRunId"
         name:
           $ref: "#/components/schemas/DAGName"
-        workspace:
-          type: string
-          description: "Workspace label value for the DAG-run. Omitted for default DAG-runs and invalid workspace labels."
         project:
           type: string
           description: "Name of the project the DAG-run belongs to. Set only on the DAG-runs that the queue paths list for a queue defined in config.yaml, which lists the runs of several projects."
@@ -22329,9 +22320,6 @@ components:
         name:
           type: string
           description: "Display label for the DAG result; file-backed search currently mirrors fileName"
-        workspace:
-          type: string
-          description: "Workspace label value for the matching DAG. Omitted for default DAGs and invalid workspace labels."
         project:
           type: string
           description: "Project the result belongs to."
@@ -22387,9 +22375,6 @@ components:
           items:
             type: string
           description: "Wiki page tags from YAML frontmatter"
-        workspace:
-          type: string
-          description: "Workspace that owns this Wiki page. Omitted for default Wiki pages."
         project:
           type: string
           description: "Project the result belongs to."
@@ -22486,9 +22471,6 @@ components:
           items:
             type: string
           description: "Wiki page tags from YAML frontmatter"
-        workspace:
-          type: string
-          description: "Workspace that owns this Wiki page. Omitted for default Wiki pages."
         content:
           type: string
           description: "Full file content including YAML frontmatter"
@@ -22521,9 +22503,6 @@ components:
           items:
             type: string
           description: "Wiki page tags from YAML frontmatter"
-        workspace:
-          type: string
-          description: "Workspace that owns this Wiki page. Omitted for default Wiki pages."
         modifiedAt:
           type: string
           format: date-time
@@ -22548,9 +22527,6 @@ components:
           items:
             type: string
           description: "Wiki page tags from YAML frontmatter. Only present on file nodes."
-        workspace:
-          type: string
-          description: "Workspace that owns this node. Omitted for default nodes."
         type:
           type: string
           enum:
@@ -22602,9 +22578,6 @@ components:
           items:
             type: string
           description: "Wiki page tags from YAML frontmatter"
-        workspace:
-          type: string
-          description: "Workspace that owns this Wiki page. Omitted for default Wiki pages."
         modifiedAt:
           type: string
           format: date-time

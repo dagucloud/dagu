@@ -176,10 +176,6 @@ func wikiWorkspaceNameForPath(path string, visibility wikiWorkspaceVisibility, i
 	return ""
 }
 
-func wikiWorkspaceValue(path string, visibility wikiWorkspaceVisibility, includeWorkspaceRoot bool) *string {
-	return optionalString(wikiWorkspaceNameForPath(path, visibility, includeWorkspaceRoot))
-}
-
 func (v wikiWorkspaceVisibility) visible(path string) bool {
 	if v.all {
 		return true

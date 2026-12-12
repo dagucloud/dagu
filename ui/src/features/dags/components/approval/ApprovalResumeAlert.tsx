@@ -19,7 +19,7 @@ export function ApprovalResumeAlert({
   const client = useClient();
   const remoteNode = useRemoteNode();
   const config = useConfig();
-  const canExecute = useCanExecuteForWorkspace(dagRun.workspace);
+  const canExecute = useCanExecuteForWorkspace();
   const [resuming, setResuming] = useState(false);
   const [error, setError] = useState<string | null>(null);
 

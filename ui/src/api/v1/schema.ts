@@ -5831,7 +5831,7 @@ export interface components {
             resourceType?: string;
             /** @description Affected resource ID */
             resourceId?: string;
-            /** @description Canonical workspace for filtering */
+            /** @description The v2 workspace that an entry written before v3.0 records */
             workspace?: string;
             /** @description ID of the project the action was in, for an action in a project */
             projectId?: string;
@@ -7550,8 +7550,6 @@ export interface components {
             group?: string;
             /** @description Logical name of the DAG */
             name: string;
-            /** @description Workspace label value for the DAG. Omitted for default DAGs and invalid workspace labels. */
-            workspace?: string;
             /** @description List of scheduling expressions defining when DAG-runs should be created from this DAG */
             schedule?: components["schemas"]["Schedule"][];
             restartPolicy?: components["schemas"]["RestartPolicy"];
@@ -7657,8 +7655,6 @@ export interface components {
             fileName: components["schemas"]["DAGFileName"];
             /** @description Name of the DAG */
             name: string;
-            /** @description Workspace the DAG belongs to, if any */
-            workspace?: string;
             /** @description Project the DAG belongs to, while projects are on */
             project?: string;
             /** @description The calendar the DAG names, when it uses this calendar through includes */
@@ -8404,8 +8400,6 @@ export interface components {
         DAGRunSummary: {
             dagRunId: components["schemas"]["DAGRunId"];
             name: components["schemas"]["DAGName"];
-            /** @description Workspace label value for the DAG-run. Omitted for default DAG-runs and invalid workspace labels. */
-            workspace?: string;
             /** @description Name of the project the DAG-run belongs to. Set only on the DAG-runs that the queue paths list for a queue defined in config.yaml, which lists the runs of several projects. */
             project?: string;
             status: components["schemas"]["Status"];
@@ -9118,8 +9112,6 @@ export interface components {
             fileName: string;
             /** @description Display label for the DAG result; file-backed search currently mirrors fileName */
             name: string;
-            /** @description Workspace label value for the matching DAG. Omitted for default DAGs and invalid workspace labels. */
-            workspace?: string;
             /** @description Project the result belongs to. */
             project?: string;
             /** @description True when the result is a library DAG, from a search with library=true. Pass library=true with project to open it. */
@@ -9145,8 +9137,6 @@ export interface components {
             description: string;
             /** @description Wiki page tags from YAML frontmatter */
             tags?: string[];
-            /** @description Workspace that owns this Wiki page. Omitted for default Wiki pages. */
-            workspace?: string;
             /** @description Project the result belongs to. */
             project?: string;
             /**
@@ -9190,8 +9180,6 @@ export interface components {
             description: string;
             /** @description Wiki page tags from YAML frontmatter */
             tags?: string[];
-            /** @description Workspace that owns this Wiki page. Omitted for default Wiki pages. */
-            workspace?: string;
             /** @description Full file content including YAML frontmatter */
             content: string;
             /**
@@ -9213,8 +9201,6 @@ export interface components {
             description: string;
             /** @description Wiki page tags from YAML frontmatter */
             tags?: string[];
-            /** @description Workspace that owns this Wiki page. Omitted for default Wiki pages. */
-            workspace?: string;
             /**
              * Format: date-time
              * @description Last modification time of the Wiki page file
@@ -9228,8 +9214,6 @@ export interface components {
             title?: string;
             /** @description Wiki page tags from YAML frontmatter. Only present on file nodes. */
             tags?: string[];
-            /** @description Workspace that owns this node. Omitted for default nodes. */
-            workspace?: string;
             /** @enum {string} */
             type: WikiPageTreeNodeResponseType;
             children?: components["schemas"]["WikiPageTreeNodeResponse"][];
@@ -9253,8 +9237,6 @@ export interface components {
             description: string;
             /** @description Wiki page tags from YAML frontmatter */
             tags?: string[];
-            /** @description Workspace that owns this Wiki page. Omitted for default Wiki pages. */
-            workspace?: string;
             /**
              * Format: date-time
              * @description Last modification time of the Wiki page file
