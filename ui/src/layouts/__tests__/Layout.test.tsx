@@ -9,16 +9,23 @@ import {
   waitFor,
   within,
 } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import React from 'react';
 import { MemoryRouter } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { ProjectState, UserRole } from '@/api/v1/schema';
 import { ConfigContext, type Config } from '@/contexts/ConfigContext';
 import {
   useFullBleed,
   useHideBreadcrumb,
 } from '@/contexts/LayoutChromeContext';
+import {
+  ProjectProvider,
+  type ProjectContextValue,
+} from '@/contexts/ProjectContext';
 import { UserPreferencesProvider } from '@/contexts/UserPreference';
 import { I18nProvider } from '@/i18n/I18nProvider';
+import type { Project } from '@/lib/project';
 import { dispatchHandledEscape } from '@/test/keyboard';
 import Layout from '../Layout';
 import { preloadStaticCatalogs } from '@/test/catalogs';
@@ -71,17 +78,49 @@ function HideBreadcrumbPage({ on }: { on: boolean }) {
   return <div>Page Content</div>;
 }
 
+function project(name: string, displayName: string): Project {
+  return {
+    name,
+    displayName,
+    createdAt: '2026-01-01T00:00:00Z',
+    state: ProjectState.active,
+    role: UserRole.developer,
+  };
+}
+
+const OPS = project('ops', 'Operations');
+const INFRA = project('infra', 'Infrastructure Team');
+
 function renderLayout(
   path: string,
   configOverride?: Partial<Config>,
-  page: React.ReactElement = <div>Page Content</div>
+  page: React.ReactElement = <div>Page Content</div>,
+  projects?: Partial<ProjectContextValue>
 ) {
+  const layout = <Layout>{page}</Layout>;
   return render(
     <UserPreferencesProvider>
       <I18nProvider>
         <MemoryRouter initialEntries={[path]}>
           <ConfigContext.Provider value={{ ...config, ...configOverride }}>
-            <Layout>{page}</Layout>
+            {projects ? (
+              <ProjectProvider
+                value={{
+                  enabled: true,
+                  projects: [OPS, INFRA],
+                  loaded: true,
+                  error: null,
+                  project: 'ops',
+                  selectProject: vi.fn(),
+                  refresh: vi.fn(),
+                  ...projects,
+                }}
+              >
+                {layout}
+              </ProjectProvider>
+            ) : (
+              layout
+            )}
           </ConfigContext.Provider>
         </MemoryRouter>
       </I18nProvider>
@@ -169,6 +208,33 @@ describe('Layout', () => {
     dispatchHandledEscape();
 
     expect(screen.getByRole('dialog', { name: 'Dagu' })).toBeInTheDocument();
+  });
+
+  // On a narrow window the menu, and the selector in it, is closed, so the
+  // top bar names the project of the page and switches it.
+  it('names the selected project in the top bar and switches it', async () => {
+    const selectProject = vi.fn();
+    renderLayout('/dags', undefined, undefined, { selectProject });
+
+    const selector = within(screen.getByRole('banner')).getByRole('combobox', {
+      name: 'Project',
+    });
+    expect(selector).toHaveTextContent('Operations');
+    const user = userEvent.setup();
+    await user.click(selector);
+    await user.click(
+      screen.getByRole('option', { name: 'Infrastructure Team' })
+    );
+    await waitFor(() => expect(selectProject).toHaveBeenCalledWith('infra'));
+  });
+
+  // As in the sidebar, a user who sees one project has none to tell apart.
+  it('names no project in the top bar to a user who sees one', () => {
+    renderLayout('/dags', undefined, undefined, { projects: [OPS] });
+
+    expect(
+      within(screen.getByRole('banner')).queryByRole('combobox')
+    ).not.toBeInTheDocument();
   });
 
   it('localizes mobile navigation controls', () => {
