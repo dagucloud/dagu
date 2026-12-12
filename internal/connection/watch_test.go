@@ -16,9 +16,10 @@ import (
 )
 
 // A write that changes a connection's status or refresh token expiry, and
-// a removal, each report once. A write that changes neither, a failed
-// write, and a failed removal report nothing. A write whose update ran
-// again on a newer state is judged against the state it replaced.
+// a removal, each report once, also a removal that failed after removing
+// part of the connection. A write that changes neither, a failed write,
+// and a removal that found nothing report nothing. A write whose update
+// ran again on a newer state is judged against the state it replaced.
 func TestWatchStatus(t *testing.T) {
 	t.Parallel()
 	expiry := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
@@ -74,15 +75,24 @@ func TestWatchStatus(t *testing.T) {
 		})
 	}
 
-	t.Run("Delete", func(t *testing.T) {
-		t.Parallel()
-		reports := 0
-		store := connection.WatchStatus(&tokenStore{}, func() { reports++ })
-		require.NoError(t, store.Delete(t.Context(), connection.Key{Workspace: "ops", Name: "work"}))
-		assert.Equal(t, 1, reports)
-		require.ErrorIs(t, store.Delete(t.Context(), connection.Key{Workspace: "ops", Name: "work"}), connection.ErrNotFound)
-		assert.Equal(t, 1, reports)
-	})
+	for _, tc := range []struct {
+		name    string
+		err     error
+		changed bool
+	}{
+		{name: "Delete", changed: true},
+		{name: "DeletePart", err: errors.New("delete catalog: disk full"), changed: true},
+		{name: "DeleteMissing", err: connection.ErrNotFound},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			reports := 0
+			store := connection.WatchStatus(&tokenStore{deleteErr: tc.err}, func() { reports++ })
+			err := store.Delete(t.Context(), connection.Key{Workspace: "ops", Name: "work"})
+			require.ErrorIs(t, err, tc.err)
+			assert.Equal(t, tc.changed, reports == 1, "reports: %d", reports)
+		})
+	}
 }
 
 func setStatus(status connection.TokenStatus) func(*connection.TokenState) error {
@@ -94,12 +104,12 @@ func setStatus(status connection.TokenStatus) func(*connection.TokenState) error
 
 // tokenStore holds the token state of one connection. When stale is set,
 // the first update runs on it and loses its write, as one that raced
-// another writer does.
+// another writer does. Delete returns deleteErr.
 type tokenStore struct {
 	connection.Store
-	state   connection.TokenState
-	stale   *connection.TokenState
-	deleted bool
+	state     connection.TokenState
+	stale     *connection.TokenState
+	deleteErr error
 }
 
 func (s *tokenStore) UpdateTokenState(_ context.Context, _ *connection.Connection, fn func(*connection.TokenState) error) (*connection.TokenState, error) {
@@ -118,9 +128,5 @@ func (s *tokenStore) UpdateTokenState(_ context.Context, _ *connection.Connectio
 }
 
 func (s *tokenStore) Delete(context.Context, connection.Key) error {
-	if s.deleted {
-		return connection.ErrNotFound
-	}
-	s.deleted = true
-	return nil
+	return s.deleteErr
 }
