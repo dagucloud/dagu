@@ -538,6 +538,9 @@ Rules:
   <name>` deletes one, and `dagu project list` lists the registered
   projects with each one's display name, DAG directory, and state:
   `active`, `missing`, or `deleting`. See [Lifecycle](#lifecycle).
+- `dagu project delete` names what it removes and asks before it removes
+  anything. `--yes` deletes without asking. Without a terminal and without
+  `--yes`, it fails, says to pass `--yes`, and changes nothing.
 - `dagu test` with no argument selects the addressed project's DAG files,
   in its DAG directory and running in place as its, and the test files that
   test them, under its DAG directory and beside its files that run in
@@ -1817,7 +1820,8 @@ delete of a project runs for more than 10 seconds.
 ### Choosing a Project
 
 - A CLI command whose `--project` or `DAGU_PROJECT` names no registered
-  project fails and changes nothing.
+  project fails and changes nothing. The error says which of the two named
+  it and that `dagu project list` lists the projects.
 - A CLI command given by path a DAG file of a project other than the
   addressed one refuses it, and the error names the file's project.
 - A command that serves every project fails when given `--project`.
