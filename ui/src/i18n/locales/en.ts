@@ -1517,6 +1517,8 @@ export const baseEnglish = {
   'Expected type: {types}': 'Expected type: {types}',
   'The schema of this input is too large to show as fields.':
     'The schema of this input is too large to show as fields.',
+  'This tool has too many inputs to show all of them as fields.':
+    'This tool has too many inputs to show all of them as fields.',
   'A reference is sent as text.': 'A reference is sent as text.',
   'Add an argument': 'Add an argument',
   'Argument name': 'Argument name',

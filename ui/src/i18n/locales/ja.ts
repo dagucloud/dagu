@@ -1535,6 +1535,8 @@ export const baseJapanese = {
   'Expected type: {types}': '想定される型: {types}',
   'The schema of this input is too large to show as fields.':
     'この入力のスキーマは大きすぎるため、フィールドとして表示できません。',
+  'This tool has too many inputs to show all of them as fields.':
+    'このツールは入力が多すぎるため、すべてをフィールドとして表示できません。',
   'A reference is sent as text.': '参照はテキストとして送られます。',
   'Add an argument': '引数を追加',
   'Argument name': '引数名',

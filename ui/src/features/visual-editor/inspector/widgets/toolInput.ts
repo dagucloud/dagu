@@ -7,6 +7,7 @@ import {
   JSON_TYPES_OPTION,
   TOO_LARGE_OPTION,
   type JsonType,
+  type TooLarge,
 } from './JsonValueField';
 import { isLongText } from './uiSchema';
 import { REFERENCE_AS_TEXT_OPTION, type ScalarKind } from './ValueOrReference';
@@ -19,7 +20,7 @@ type Scalar = string | number | boolean;
  * beside a value of their type or one of their values, and `map` in its
  * values. `free` stands for a schema that the form cannot show as fields,
  * whose value is edited as text or JSON of the types that it names; `cut`
- * marks one that it could show, past the bounds of the form.
+ * marks one that it could show, past the bounds of the form, and says why.
  */
 export type InputShape = { description?: string } & (
   | { kind: 'text' }
@@ -35,7 +36,7 @@ export type InputShape = { description?: string } & (
 interface FreeShape {
   kind: 'free';
   types?: JsonType[];
-  cut?: boolean;
+  cut?: TooLarge;
 }
 
 /**
@@ -58,9 +59,10 @@ export interface ValueForm {
 }
 
 /**
- * The most schemas that the form of a tool's input reads. A definition
- * that several properties refer to is read at each of them, so a small
- * schema can stand for a large form.
+ * The most schemas that the form reads for one input, and for all inputs
+ * of a tool together as far as their levels can be cut. A definition that
+ * several properties refer to is read at each of them, so a small schema
+ * can stand for a large form.
  */
 const MAX_SHAPES = 500;
 /**
@@ -68,6 +70,8 @@ const MAX_SHAPES = 500;
  * the form shows as fields.
  */
 const MAX_LEVELS = 8;
+/** The most schemas that the reader reads to choose the levels of inputs. */
+const MAX_READS = MAX_SHAPES * MAX_LEVELS;
 
 const COMBINATORS = ['allOf', 'anyOf', 'oneOf'] as const;
 
@@ -181,8 +185,12 @@ function free(
 }
 
 /** A value of node that the bounds of the form keep from its fields. */
-function cut(node: Record<string, unknown>, description?: string): InputShape {
-  return { ...free(node, description), cut: true };
+function cut(
+  node: Record<string, unknown>,
+  description: string | undefined,
+  why: TooLarge
+): InputShape {
+  return { ...free(node, description), cut: why };
 }
 
 /** The JSON types that the form of shape writes, or none for any. */
@@ -255,14 +263,42 @@ function described(
 }
 
 /**
- * A read of an input schema: the root, for local references; the levels of
- * objects and arrays that it shows as fields; and the schemas that it can
- * still read, below zero once it read too many.
+ * A read of an input: the root, for local references; the levels of
+ * objects and arrays that it shows as fields; the most schemas that it
+ * reads; and why the levels cut a value. It counts the schemas that it
+ * reads, and notes whether the levels cut a value, so that another level
+ * would show more.
  */
 interface Reading {
   root: unknown;
   levels: number;
-  left: number;
+  limit: number;
+  cut: TooLarge;
+  read: number;
+  deeper: boolean;
+}
+
+/** A value of node past the levels of reading, which notes the cut. */
+function pastLevels(
+  node: Record<string, unknown>,
+  description: string | undefined,
+  reading: Reading
+): InputShape {
+  reading.deeper = true;
+  return cut(node, description, reading.cut);
+}
+
+/** The keys that node requires among properties. */
+function requiredOf(
+  node: Record<string, unknown>,
+  properties: Record<string, InputShape>
+): string[] {
+  return Array.isArray(node.required)
+    ? node.required.filter(
+        (key): key is string =>
+          typeof key === 'string' && hasOwn(properties, key)
+      )
+    : [];
 }
 
 function readShape(
@@ -271,8 +307,8 @@ function readShape(
   refs: ReadonlySet<string>,
   depth: number
 ): InputShape {
-  reading.left--;
-  if (reading.left < 0 || !isRecord(node)) {
+  reading.read++;
+  if (reading.read > reading.limit || !isRecord(node)) {
     return { kind: 'free' };
   }
   const description =
@@ -284,7 +320,7 @@ function readShape(
     }
     // A schema that refers to itself would read forever.
     const shape = refs.has(node.$ref)
-      ? cut(target)
+      ? cut(target, undefined, 'input')
       : readShape(target, reading, new Set(refs).add(node.$ref), depth);
     return described(shape, description);
   }
@@ -313,7 +349,7 @@ function readShape(
       return free(node, description);
     }
     if (depth >= reading.levels) {
-      return cut(node, description);
+      return pastLevels(node, description, reading);
     }
     return {
       kind: 'array',
@@ -327,23 +363,18 @@ function readShape(
     Object.keys(node.properties).length > 0
   ) {
     if (depth >= reading.levels) {
-      return cut(node, description);
+      return pastLevels(node, description, reading);
     }
     const entries: [string, InputShape][] = [];
     for (const [key, property] of Object.entries(node.properties)) {
-      // A read past its budget is dropped: it stops here.
-      if (reading.left < 0) {
+      // A read past its limit is dropped: it stops here.
+      if (reading.read > reading.limit) {
         break;
       }
       entries.push([key, readShape(property, reading, refs, depth + 1)]);
     }
     const properties = Object.fromEntries(entries);
-    const required = Array.isArray(node.required)
-      ? node.required.filter(
-          (key): key is string =>
-            typeof key === 'string' && hasOwn(properties, key)
-        )
-      : [];
+    const required = requiredOf(node, properties);
     // A schema without additionalProperties allows any other key.
     const extra =
       node.additionalProperties === false
@@ -363,33 +394,203 @@ function readShape(
   return free(node, description);
 }
 
+/** The object of a tool's input schema whose properties are the inputs. */
+interface Arguments {
+  root: unknown;
+  node: Record<string, unknown>;
+  // The references that lead from the root to node.
+  refs: ReadonlySet<string>;
+  description?: string;
+}
+
+/**
+ * The object whose properties are the inputs of schema: the schema itself,
+ * or the one that its references and sole branches lead to, with the
+ * description nearest the root; null for a schema that lists no input.
+ */
+function argumentsOf(schema: unknown): Arguments | null {
+  const refs = new Set<string>();
+  let node = schema;
+  let description: string | undefined;
+  while (isRecord(node)) {
+    if (!description && typeof node.description === 'string') {
+      description = node.description;
+    }
+    let next: unknown;
+    if (typeof node.$ref === 'string') {
+      if (refs.has(node.$ref)) {
+        return null;
+      }
+      refs.add(node.$ref);
+      next = pointerTarget(schema, node.$ref);
+    } else {
+      next = soleBranch(node);
+    }
+    if (next === undefined) {
+      break;
+    }
+    node = next;
+  }
+  if (!isRecord(node)) {
+    return null;
+  }
+  const object = node;
+  if (
+    COMBINATORS.some((key) => object[key] !== undefined) ||
+    object.not ||
+    object.if ||
+    Array.isArray(object.enum)
+  ) {
+    return null;
+  }
+  const type = soleType(object.type);
+  return (type === 'object' || type === undefined) &&
+    isRecord(object.properties) &&
+    Object.keys(object.properties).length > 0
+    ? { root: schema, node: object, refs, description }
+    : null;
+}
+
+/** How the form shows an input while the reader chooses its levels. */
+interface Fit {
+  levels: number;
+  // The schemas read at each level, from the first.
+  sizes: number[];
+  // Whether another level would show more of the input.
+  growing: boolean;
+  // Whether the input was cut past its own bound, or for the others.
+  own: boolean;
+  others: boolean;
+}
+
+/**
+ * The shapes of the inputs of a tool, each read as deep as the bounds let
+ * it. Every input shows one level. Then each input whose values the levels
+ * cut shows a level more, all inputs at one level before any at the next,
+ * while its own schema reads at most MAX_SHAPES and the reader at most
+ * MAX_READS. Last, while the inputs together read more than MAX_SHAPES,
+ * the largest one, the latest of equals, shows a level less. So one large
+ * input costs only itself, and an input cut for the others says so.
+ */
+function readInputs(inputs: readonly unknown[], args: Arguments): InputShape[] {
+  const read = (
+    input: unknown,
+    levels: number,
+    limit: number,
+    why: TooLarge = 'input'
+  ) => {
+    const reading: Reading = {
+      root: args.root,
+      levels,
+      limit,
+      cut: why,
+      read: 0,
+      deeper: false,
+    };
+    return { shape: readShape(input, reading, args.refs, 1), reading };
+  };
+  let reads = MAX_READS;
+  // One level reads each input once, with its references: it needs no
+  // limit.
+  const fits: Fit[] = inputs.map((input) => {
+    const { reading } = read(input, 1, Number.POSITIVE_INFINITY);
+    reads -= reading.read;
+    return {
+      levels: 1,
+      sizes: [reading.read],
+      growing: reading.deeper,
+      own: false,
+      others: false,
+    };
+  });
+  for (let levels = 2; levels <= MAX_LEVELS; levels++) {
+    fits.forEach((fit, index) => {
+      if (!fit.growing) {
+        return;
+      }
+      const limit = Math.min(MAX_SHAPES, Math.max(reads, 0));
+      const { reading } = read(inputs[index], levels, limit);
+      reads -= reading.read;
+      if (reading.read > limit) {
+        fit.growing = false;
+        fit.own = limit === MAX_SHAPES;
+        fit.others = !fit.own;
+      } else {
+        fit.levels = levels;
+        fit.sizes.push(reading.read);
+        fit.growing = reading.deeper;
+      }
+    });
+  }
+  const size = (fit: Fit) => fit.sizes[fit.levels - 1]!;
+  let total = fits.reduce((sum, fit) => sum + size(fit), 0);
+  while (total > MAX_SHAPES) {
+    let largest: Fit | undefined;
+    for (const fit of fits) {
+      if (fit.levels > 1 && (!largest || size(fit) >= size(largest))) {
+        largest = fit;
+      }
+    }
+    if (!largest) {
+      break;
+    }
+    total -= size(largest);
+    largest.levels--;
+    largest.others = true;
+    total += size(largest);
+  }
+  return fits.map(
+    (fit, index) =>
+      read(
+        inputs[index],
+        fit.levels,
+        Number.POSITIVE_INFINITY,
+        fit.others && !fit.own ? 'tool' : 'input'
+      ).shape
+  );
+}
+
 /**
  * The object of a tool's input schema that the form edits, or null when the
  * schema lists no input. Local `$ref`s are read in place; a schema of
  * another dialect, such as MCP's default draft 2020-12, is read for the
- * keywords that draft-07 shares with it. The form shows as many levels of
- * objects and arrays as fit in its bounds, and the objects and arrays past
- * them as cut free values, so a schema from a server cannot stall the
- * editor; other values keep their kinds at every level.
+ * keywords that draft-07 shares with it. Each input shows as many levels of
+ * objects and arrays as fit in its bounds (`readInputs`), and the objects
+ * and arrays past them as cut free values, so a schema from a server cannot
+ * stall the editor; other values keep their kinds at every level.
  */
 export function readToolInput(inputSchema: unknown): ObjectShape | null {
-  let shape: InputShape = { kind: 'free' };
-  for (let levels = MAX_LEVELS; levels > 0; levels--) {
-    // One level reads each input once, with its references: it needs no
-    // budget.
-    const reading: Reading = {
-      root: inputSchema,
-      levels,
-      left: levels > 1 ? MAX_SHAPES : Number.POSITIVE_INFINITY,
-    };
-    shape = readShape(inputSchema, reading, new Set(), 0);
-    if (reading.left >= 0) {
-      break;
-    }
+  const args = argumentsOf(inputSchema);
+  if (!args) {
+    return null;
   }
-  return shape.kind === 'object' && Object.keys(shape.properties).length > 0
-    ? shape
-    : null;
+  const { node } = args;
+  const entries = Object.entries(node.properties as Record<string, unknown>);
+  const others = node.additionalProperties;
+  const shapes = readInputs(
+    [
+      ...entries.map(([, schema]) => schema),
+      ...(isRecord(others) ? [others] : []),
+    ],
+    args
+  );
+  const properties = Object.fromEntries(
+    entries.map(([key], index) => [key, shapes[index]!])
+  );
+  // A schema without additionalProperties allows any other key.
+  const extra =
+    others === false
+      ? null
+      : isRecord(others)
+        ? shapes[entries.length]!
+        : ({ kind: 'free' } as const);
+  return {
+    kind: 'object',
+    properties,
+    required: requiredOf(node, properties),
+    extra,
+    description: args.description,
+  };
 }
 
 /**
@@ -446,7 +647,7 @@ export function editsAsJson(uiSchema: UiSchema | undefined): boolean {
 function freeForm(
   types: JsonType[] | undefined,
   description: string | undefined,
-  tooLarge = false
+  tooLarge?: TooLarge
 ): ValueForm {
   return {
     schema: { description },

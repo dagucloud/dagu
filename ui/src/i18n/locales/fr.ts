@@ -1568,6 +1568,8 @@ export const baseFrench = {
   'Expected type: {types}': 'Type attendu\u00a0: {types}',
   'The schema of this input is too large to show as fields.':
     'Le schéma de cette entrée est trop grand pour être affiché sous forme de champs.',
+  'This tool has too many inputs to show all of them as fields.':
+    'Cet outil a trop d’entrées pour les afficher toutes sous forme de champs.',
   'A reference is sent as text.':
     'Une référence est envoyée sous forme de texte.',
   'Add an argument': 'Ajouter un argument',

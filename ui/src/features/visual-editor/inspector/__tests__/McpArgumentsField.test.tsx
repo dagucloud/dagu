@@ -524,6 +524,7 @@ describe('McpArgumentsField', () => {
                 type: 'object',
                 properties: Object.fromEntries(keys),
               },
+              labels: { type: 'array', items: { type: 'string' } },
               limit: { type: 'integer' },
             },
           },
@@ -536,6 +537,12 @@ describe('McpArgumentsField', () => {
       'The schema of this input is too large to show as fields.'
     );
     expect(screen.getByRole('spinbutton', { name: 'limit' })).toBeVisible();
+    expect(screen.queryByRole('textbox', { name: 'labels' })).toBeNull();
+    expect(
+      screen.getAllByText(
+        'The schema of this input is too large to show as fields.'
+      )
+    ).toHaveLength(1);
   });
 
   it('says that a tool without inputs lists none', () => {

@@ -234,7 +234,9 @@ function OtherArguments({
                   types={shape.extra ? shapeTypes(shape.extra) : undefined}
                   locked={locked}
                   candidates={candidates}
-                  tooLarge={shape.extra?.kind === 'free' && shape.extra.cut}
+                  tooLarge={
+                    shape.extra?.kind === 'free' ? shape.extra.cut : undefined
+                  }
                   onChange={(next) => {
                     if (next === undefined) {
                       setPending((keys) =>

@@ -151,7 +151,7 @@ describe('readToolInput', () => {
 
     expect(input?.properties.tree).toEqual({
       kind: 'object',
-      properties: { child: { kind: 'free', types: ['object'], cut: true } },
+      properties: { child: { kind: 'free', types: ['object'], cut: 'input' } },
       required: [],
       extra: { kind: 'free' },
     });
@@ -218,7 +218,63 @@ describe('readToolInput', () => {
     while (node.kind === 'object') {
       node = node.properties.left!;
     }
-    expect(node).toEqual({ kind: 'free', types: ['object'], cut: true });
+    expect(node).toEqual({ kind: 'free', types: ['object'], cut: 'input' });
+  });
+
+  // An input whose own schema is too large is cut alone: the small inputs
+  // beside it keep their fields.
+  it('cuts a large input alone', () => {
+    const keys = Array.from({ length: 600 }, (_, i) => [
+      `k${i}`,
+      { type: 'string' },
+    ]);
+    const input = readToolInput({
+      type: 'object',
+      properties: {
+        record: { type: 'object', properties: Object.fromEntries(keys) },
+        labels: { type: 'array', items: { type: 'string' } },
+        where: { type: 'object', properties: { state: { type: 'string' } } },
+      },
+    })!;
+
+    expect(input.properties.record).toEqual({
+      kind: 'free',
+      types: ['object'],
+      cut: 'input',
+    });
+    expect(input.properties.labels).toEqual({
+      kind: 'array',
+      items: { kind: 'text' },
+    });
+    expect(input.properties.where).toMatchObject({
+      kind: 'object',
+      properties: { state: { kind: 'text' } },
+    });
+  });
+
+  // Inputs that are too many together give up their levels one at a time,
+  // the latest first, and say that the tool has too many.
+  it('cuts the inputs of a tool with too many one at a time', () => {
+    const fields = Object.fromEntries(
+      Array.from({ length: 20 }, (_, i) => [`f${i}`, { type: 'string' }])
+    );
+    const input = readToolInput({
+      type: 'object',
+      properties: Object.fromEntries(
+        Array.from({ length: 24 }, (_, i) => [
+          `i${i}`,
+          { type: 'object', properties: fields },
+        ])
+      ),
+    })!;
+
+    const kinds = Object.values(input.properties).map((shape) => shape.kind);
+    expect(kinds.filter((kind) => kind === 'object')).toHaveLength(23);
+    expect(input.properties.i23).toEqual({
+      kind: 'free',
+      types: ['object'],
+      cut: 'tool',
+    });
   });
 
   // A key such as __proto__ is a key of the input, not of the prototype.

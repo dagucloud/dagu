@@ -1479,6 +1479,8 @@ export const baseChinese = {
   'Expected type: {types}': '预期类型：{types}',
   'The schema of this input is too large to show as fields.':
     '此输入的模式过大，无法显示为字段。',
+  'This tool has too many inputs to show all of them as fields.':
+    '此工具的输入过多，无法全部显示为字段。',
   'A reference is sent as text.': '引用以文本形式发送。',
   'Add an argument': '添加参数',
   'Argument name': '参数名',
