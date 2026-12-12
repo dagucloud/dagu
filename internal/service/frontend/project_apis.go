@@ -249,6 +249,48 @@ func (s projectSnapshot) Get(ctx context.Context, name string) (project.Project,
 	return project.Project{}, fmt.Errorf("%w: %q", project.ErrNotFound, name)
 }
 
+// followingLifecycle has the server's project stores follow each change
+// that the lifecycle makes to the registry before it returns. The server
+// then serves a project it creates or restores, and again one whose delete
+// it refused after marking it, from the next request on, rather than from
+// its next check of the registry.
+type followingLifecycle struct {
+	apiv1.ProjectLifecycle
+	stores *persisfile.ProjectStoreCache
+}
+
+func (l followingLifecycle) Create(ctx context.Context, in project.CreateInput) (project.Project, error) {
+	defer l.follow(ctx)
+	return l.ProjectLifecycle.Create(ctx, in)
+}
+
+func (l followingLifecycle) SetDisplayName(ctx context.Context, id, displayName string) (project.Project, error) {
+	defer l.follow(ctx)
+	return l.ProjectLifecycle.SetDisplayName(ctx, id, displayName)
+}
+
+func (l followingLifecycle) Delete(ctx context.Context, name string, grantsLock sync.Locker) (project.Project, error) {
+	defer l.follow(ctx)
+	return l.ProjectLifecycle.Delete(ctx, name, grantsLock)
+}
+
+func (l followingLifecycle) RestoreUnattached(ctx context.Context, name string) (project.Project, error) {
+	defer l.follow(ctx)
+	return l.ProjectLifecycle.RestoreUnattached(ctx, name)
+}
+
+// follow reads the registry into the stores. A refused or failed change
+// may have written it too, as a refused delete removes its mark. The
+// stores follow a registry they fail to read at its next check.
+func (l followingLifecycle) follow(ctx context.Context) {
+	// The request may end first; opening a project's stores must not stop
+	// halfway.
+	if err := l.stores.Refresh(context.WithoutCancel(ctx)); err != nil {
+		logger.Warn(ctx, "Failed to read the project registry after changing it; the server follows it at its next check",
+			tag.Error(err))
+	}
+}
+
 // projectConfig returns cfg with the project's DAG directory, base config,
 // and run, log, and artifact directories in place of the default
 // project's, since handlers read these paths beside the stores.
