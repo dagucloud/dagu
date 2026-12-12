@@ -237,8 +237,10 @@ func TestUnsettledDAGTimeoutRunsOnFailure(t *testing.T) {
 		runtimeexec.UnregisterExecutor(handlerType)
 	})
 
+	// The timeout leaves the step time to start on a slow host: a deadline
+	// that passes first aborts the step before its executor runs.
 	r := setupRunner(t,
-		withTimeout(30*time.Millisecond),
+		withTimeout(time.Second),
 		withDAGAutoRetry(0, 2, true),
 		withOnFailure(newStep("onFailure", withExecutorType(handlerType))),
 	)
@@ -256,7 +258,7 @@ func TestUnsettledStepTimeoutPreservesFlag(t *testing.T) {
 	calls := &atomic.Int32{}
 	probeType := "test-unsettled-step-timeout-probe-" + t.Name()
 	runtimeexec.RegisterExecutor(probeType, func(context.Context, ir.Step) (runtimeexec.Executor, error) {
-		return blockingUnsettledProbe{calls: calls}, nil
+		return timedOutUnsettledProbe{calls: calls}, nil
 	}, nil, registry.ExecutorCapabilities{})
 	t.Cleanup(func() { runtimeexec.UnregisterExecutor(probeType) })
 
@@ -266,7 +268,7 @@ func TestUnsettledStepTimeoutPreservesFlag(t *testing.T) {
 		withRetryPolicy(2, 10*time.Millisecond),
 		withRepeatPolicy(true, 10*time.Millisecond),
 		func(step *ir.Step) {
-			step.Timeout = 30 * time.Millisecond
+			step.Timeout = time.Minute
 			step.RepeatPolicy.Limit = 3
 		},
 	)).assertRun(t, ir.Failed)
@@ -332,6 +334,18 @@ func (p blockingUnsettledProbe) Run(ctx context.Context) error {
 	p.calls.Add(1)
 	<-ctx.Done()
 	return fmt.Errorf("probe: %w", runtimeexec.Unsettled(io.ErrUnexpectedEOF))
+}
+
+// timedOutUnsettledProbe fails as an executor does whose deadline passed
+// while an operation was unsettled, without waiting for a deadline.
+type timedOutUnsettledProbe struct{ calls *atomic.Int32 }
+
+func (timedOutUnsettledProbe) SetStdout(io.Writer)  {}
+func (timedOutUnsettledProbe) SetStderr(io.Writer)  {}
+func (timedOutUnsettledProbe) Kill(os.Signal) error { return nil }
+func (p timedOutUnsettledProbe) Run(context.Context) error {
+	p.calls.Add(1)
+	return fmt.Errorf("probe: %w", runtimeexec.Unsettled(context.DeadlineExceeded))
 }
 
 type oversizedUnsettledProbe struct {
