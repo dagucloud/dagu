@@ -211,15 +211,20 @@ func TestEvaluateReusesConnections(t *testing.T) {
 	t.Parallel()
 	const concurrent = 8
 	var hits, dials atomic.Int32
-	var arrived sync.WaitGroup
-	arrived.Add(concurrent)
-	release := make(chan struct{})
-	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		// Hold the first burst until all of its requests are in flight, so
-		// each one opens its own connection.
-		if hits.Add(1) <= concurrent {
-			arrived.Done()
-			<-release
+	releases := [2]chan struct{}{make(chan struct{}), make(chan struct{})}
+	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// Hold each burst until all of its requests are in flight, so each
+		// request needs a connection of its own. A request that ends early
+		// frees its handler, so a failed request cannot hang srv.Close.
+		n := hits.Add(1)
+		release := releases[(n-1)/concurrent]
+		if n%concurrent == 0 {
+			close(release)
+		}
+		select {
+		case <-release:
+		case <-r.Context().Done():
+			return
 		}
 		_, _ = w.Write([]byte(`{"decision":true}`))
 	}))
@@ -242,7 +247,6 @@ func TestEvaluateReusesConnections(t *testing.T) {
 		}
 		wg.Wait()
 	}
-	go func() { arrived.Wait(); close(release) }()
 	burst()
 	require.Equal(t, int32(concurrent), dials.Load())
 	burst()
