@@ -783,7 +783,10 @@ func checkStable(fd int, dir, path string, workerUID int, sticky bool) error {
 		return &fs.PathError{Op: "getxattr", Path: dir, Err: err}
 	}
 	owned := st.Uid == 0 || int(st.Uid) == workerUID
-	open := othersCanWrite(&st, acl) && !(sticky && st.Mode&unix.S_ISVTX != 0)
+	// Only the owner of an entry and of the folder can rename the entry of a
+	// sticky folder.
+	keepsEntries := sticky && st.Mode&unix.S_ISVTX != 0
+	open := othersCanWrite(&st, acl) && !keepsEntries
 	if st.Mode&unix.S_IFMT != unix.S_IFDIR || !owned || open {
 		return fmt.Errorf("another user could rename or replace the folder %s: %s must be a folder of root or of the user of the worker that no other user can write, or a sticky folder", path, dir)
 	}
