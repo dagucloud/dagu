@@ -4,7 +4,10 @@
 package desktop
 
 import (
+	"errors"
 	"fmt"
+	"os"
+	"strings"
 	"sync"
 	"time"
 	"unicode/utf16"
@@ -120,7 +123,7 @@ func loadWindowInput() bool {
 		if symbol, err := purego.Dlsym(purego.RTLD_DEFAULT, "SLEventSetAuthenticationMessage"); err == nil && symbol != 0 {
 			purego.RegisterFunc(&slEventSetAuthenticationMessage, symbol)
 		}
-		windowInputOK = true
+		windowInputOK = marksEvents()
 	})
 	return windowInputOK
 }
@@ -191,23 +194,36 @@ func (b *darwinBackend) ClickIn(w WindowID, x, y, clicks int) error {
 	}
 	click.source = source
 
-	click.post(eventMouseMoved, at, local, 2, 0)
-	time.Sleep(moveSettle)
 	// A press away from every control opens the gate applications keep on
 	// input they did not see a person start.
-	click.post(eventLeftMouseDown, away, away, 1, 1)
-	time.Sleep(pressGap)
-	click.post(eventLeftMouseUp, away, away, 2, 1)
-	time.Sleep(primerSettle)
+	steps := []windowClickStep{
+		{eventMouseMoved, at, local, 2, 0, moveSettle},
+		{eventLeftMouseDown, away, away, 1, 1, pressGap},
+		{eventLeftMouseUp, away, away, 2, 1, primerSettle},
+	}
 	for n := 1; n <= max(clicks, 1); n++ {
-		click.post(eventLeftMouseDown, at, local, 3, int64(n))
-		time.Sleep(pressGap)
-		click.post(eventLeftMouseUp, at, local, 3, int64(n))
-		if n < clicks {
-			time.Sleep(multiClickGap)
+		steps = append(steps,
+			windowClickStep{eventLeftMouseDown, at, local, 3, int64(n), pressGap},
+			windowClickStep{eventLeftMouseUp, at, local, 3, int64(n), multiClickGap})
+	}
+	for i, step := range steps {
+		if err := click.post(step.eventType, step.at, step.local, step.number, step.state); err != nil {
+			return err
+		}
+		if i < len(steps)-1 {
+			time.Sleep(step.pause)
 		}
 	}
 	return nil
+}
+
+// windowClickStep is one event of a click and the pause after it.
+type windowClickStep struct {
+	eventType uint32
+	at, local cgPoint
+	// number is the event's place in the gesture and state its click count.
+	number, state int64
+	pause         time.Duration
 }
 
 // windowClick posts the events of one click to a window's process.
@@ -219,10 +235,10 @@ type windowClick struct {
 	group int64
 }
 
-func (c windowClick) post(eventType uint32, at, local cgPoint, number, state int64) {
+func (c windowClick) post(eventType uint32, at, local cgPoint, number, state int64) error {
 	event := cgEventCreateMouseEvent(c.source, eventType, at, mouseButtonLeft)
 	if event == 0 {
-		return
+		return errors.New("create a pointer event for the window")
 	}
 	defer cfRelease(event)
 	for field, value := range map[uint32]int64{
@@ -237,6 +253,7 @@ func (c windowClick) post(eventType uint32, at, local cgPoint, number, state int
 	// person holds.
 	cgEventSetFlags(event, 0)
 	slEventPostToPid(c.pid, event)
+	return nil
 }
 
 // Pauses of keys sent to a window. An application drops a key record that
@@ -323,7 +340,7 @@ func awaitKeyWindow(app uintptr, window uint32) bool {
 // window is, and returns what gives the keys back to the window that had
 // them. Keys posted to a process go to its key window, so one that cannot
 // be made key gets none.
-func (b *darwinBackend) takeKeys(w WindowID) (giveBack func(), err error) {
+func (b *darwinBackend) takeKeys(w WindowID) (giveBack func() error, err error) {
 	if !loadWindowInput() || !w.Known() || w.PID == 0 || w.Minimized {
 		return nil, ErrWindowInput
 	}
@@ -339,65 +356,83 @@ func (b *darwinBackend) takeKeys(w WindowID) (giveBack func(), err error) {
 	before, focused := keyWindowNumber(app)
 	if before == target && focused {
 		cfRelease(app)
-		return func() {}, nil
+		return func() error { return nil }, nil
+	}
+	// giveKeysBack returns the keyboard to the window that had it. The
+	// application moves it a moment after it is told to, and keys sent
+	// before then would follow it.
+	giveKeysBack := func() error {
+		if before == 0 || before == target {
+			return nil
+		}
+		if !moveKeyWindow(&serial, target, before) || !awaitKeyWindow(app, before) {
+			return errors.New("the application's keyboard did not go back to the window that had it")
+		}
+		return nil
 	}
 	for range 2 {
 		if !moveKeyWindow(&serial, before, target) {
 			break
 		}
 		if awaitKeyWindow(app, target) {
-			return func() {
+			return func() error {
 				defer cfRelease(app)
-				// The application moves the keyboard a moment after it is
-				// told to, and keys sent before then would follow it.
-				if before != 0 && before != target && moveKeyWindow(&serial, target, before) {
-					awaitKeyWindow(app, before)
-				}
+				return giveKeysBack()
 			}, nil
 		}
 	}
-	cfRelease(app)
-	return nil, fmt.Errorf("%w: the window did not take the keyboard", ErrWindowInput)
+	// The application may have been told to move the keyboard, so it is
+	// told to move it back.
+	defer cfRelease(app)
+	return nil, errors.Join(fmt.Errorf("%w: the window did not take the keyboard", ErrWindowInput), giveKeysBack())
 }
 
-// TypeIn types text into a window where the window is; see ClickIn.
-func (b *darwinBackend) TypeIn(w WindowID, text string) error {
+// TypeIn types text into a window where the window is; see ClickIn. An
+// error other than ErrWindowInput comes once some of the text may have
+// been sent.
+func (b *darwinBackend) TypeIn(w WindowID, text string) (err error) {
 	giveBack, err := b.takeKeys(w)
 	if err != nil {
 		return err
 	}
-	defer giveBack()
+	defer func() { err = errors.Join(err, giveBack()) }()
 	keys := windowKeys{pid: int32(w.PID), source: cgEventSourceCreate(eventSourceHIDSystemState)} //nolint:gosec // process ids fit 32 bits
 	if keys.source != 0 {
 		defer cfRelease(keys.source)
 	}
 	var units []uint16
+	// sent is the first event that could not be made, after which no more
+	// are sent.
+	var sent error
 	flush := func() {
-		for start := 0; start < len(units); start += windowTextChunk {
-			keys.press(0, 0, units[start:min(start+windowTextChunk, len(units))])
+		for start := 0; start < len(units) && sent == nil; start += windowTextChunk {
+			sent = keys.press(0, 0, units[start:min(start+windowTextChunk, len(units))])
 		}
 		units = units[:0]
 	}
-	for _, r := range text {
+	for _, r := range strings.ReplaceAll(text, "\r\n", "\n") {
 		switch r {
 		case '\n', '\r':
 			flush()
-			keys.press(keyCodeReturn, 0, nil)
+			sent = errors.Join(sent, keys.press(keyCodeReturn, 0, nil))
 		case '\t':
 			flush()
-			keys.press(keyCodeTab, 0, nil)
+			sent = errors.Join(sent, keys.press(keyCodeTab, 0, nil))
 		default:
 			units = utf16.AppendRune(units, r)
+		}
+		if sent != nil {
+			return sent
 		}
 	}
 	flush()
 	time.Sleep(keyRecordSettle)
-	return nil
+	return sent
 }
 
 // KeyIn presses a key with modifiers held in a window where the window
 // is; see ClickIn.
-func (b *darwinBackend) KeyIn(w WindowID, key Key, modifiers ...Key) error {
+func (b *darwinBackend) KeyIn(w WindowID, key Key, modifiers ...Key) (err error) {
 	code, shift, err := keyCode(key)
 	if err != nil {
 		return err
@@ -407,20 +442,25 @@ func (b *darwinBackend) KeyIn(w WindowID, key Key, modifiers ...Key) error {
 		flags |= flagShift
 	}
 	for _, m := range modifiers {
-		flags |= modifierFlags[m]
+		flag, ok := modifierFlags[m]
+		if !ok {
+			// A held key that is no modifier rides on no flag.
+			return fmt.Errorf("%w: %s cannot be held", ErrWindowInput, m)
+		}
+		flags |= flag
 	}
 	giveBack, err := b.takeKeys(w)
 	if err != nil {
 		return err
 	}
-	defer giveBack()
+	defer func() { err = errors.Join(err, giveBack()) }()
 	keys := windowKeys{pid: int32(w.PID), source: cgEventSourceCreate(eventSourceHIDSystemState)} //nolint:gosec // process ids fit 32 bits
 	if keys.source != 0 {
 		defer cfRelease(keys.source)
 	}
-	keys.press(code, flags, nil)
+	err = keys.press(code, flags, nil)
 	time.Sleep(keyRecordSettle)
-	return nil
+	return err
 }
 
 // windowKeys posts key events to a window's process.
@@ -432,11 +472,11 @@ type windowKeys struct {
 // press sends a key down and up. The modifiers ride on the key's own
 // events as flags, and the release carries no Command: an application that
 // sees Command on it repeats the key.
-func (k windowKeys) press(code uint16, flags uint64, text []uint16) {
+func (k windowKeys) press(code uint16, flags uint64, text []uint16) error {
 	for _, down := range []bool{true, false} {
 		event := cgEventCreateKeyboardEvent(k.source, code, down)
 		if event == 0 {
-			return
+			return errors.New("create a key event for the window")
 		}
 		if len(text) > 0 {
 			cgEventKeyboardSetUnicodeString(event, uintptr(len(text)), &text[0])
@@ -451,6 +491,7 @@ func (k windowKeys) press(code uint16, flags uint64, text []uint16) {
 		cfRelease(event)
 		time.Sleep(keyGap)
 	}
+	return nil
 }
 
 // authenticate marks an event as one the window server may deliver to a
@@ -473,13 +514,33 @@ func authenticate(event uintptr, pid int32) {
 	}
 }
 
-// eventRecord is the window server's record inside an event, which follows
-// the object's header at an offset that differs between releases.
+// eventRecordOffset is where an event holds the window server's record:
+// after the object's header and a 32-bit field, aligned to a pointer.
+const eventRecordOffset = 24
+
+// eventRecord is the window server's record inside an event.
 func eventRecord(event uintptr) uintptr {
-	for _, offset := range []uintptr{24, 32, 16} {
-		if record := *(*uintptr)(unsafe.Add(unsafe.Pointer(nil), event+offset)); record != 0 { //nolint:gosec,govet // reads a field of a system object
-			return record
-		}
+	return *(*uintptr)(unsafe.Add(unsafe.Pointer(nil), event+eventRecordOffset)) //nolint:gosec,govet // reads a field of a system object
+}
+
+// marksEvents reports whether events can be marked as the releases that
+// ask for the mark need: a release that asks for none passes, and one that
+// asks for it passes only when a mark can be made for an event, so keys
+// are never sent unmarked to be dropped.
+func marksEvents() bool {
+	if slEventSetAuthenticationMessage == nil {
+		return true
 	}
-	return 0
+	class := objc.GetClass("SLSEventAuthenticationMessage")
+	selector := objc.RegisterName("messageWithEventRecord:pid:version:")
+	if class == 0 || !objc.Send[bool](objc.ID(class), objc.RegisterName("respondsToSelector:"), selector) {
+		return true
+	}
+	event := cgEventCreateKeyboardEvent(0, 0, true)
+	if event == 0 {
+		return false
+	}
+	defer cfRelease(event)
+	record := eventRecord(event)
+	return record != 0 && objc.ID(class).Send(selector, record, int32(os.Getpid()), uint32(0)) != 0 //nolint:gosec // process ids fit 32 bits
 }
