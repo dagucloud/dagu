@@ -32,7 +32,8 @@ const (
 	algES256           = "ES256"
 	p256CoordinateSize = 32
 	// clockSkewLeeway tolerates a gateway clock that runs ahead of or behind
-	// this server when checking exp, nbf, iat, and the maximum token age.
+	// this server when checking exp, nbf, and iat. The configured maximum
+	// token age is enforced exactly.
 	clockSkewLeeway = 30 * time.Second
 )
 
@@ -98,7 +99,7 @@ func (v *TokenVerifier) Verify(raw string) (string, error) {
 	if claims.IssuedAt == nil {
 		return "", errors.New("invalid identity token: iat claim is required")
 	}
-	if age := v.cfg.Now().Sub(claims.IssuedAt.Time); age > v.cfg.MaxAge+clockSkewLeeway {
+	if age := v.cfg.Now().Sub(claims.IssuedAt.Time); age > v.cfg.MaxAge {
 		return "", fmt.Errorf("invalid identity token: token is older than %s", v.cfg.MaxAge)
 	}
 	if err := validateSubject(claims.Subject); err != nil {
