@@ -7,9 +7,12 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -200,6 +203,50 @@ func TestEvaluateRefusesRedirect(t *testing.T) {
 	require.ErrorContains(t, err, "HTTP 307")
 	require.False(t, allowed)
 	require.Zero(t, target.callCount(), "the redirect target never receives the PDP token")
+}
+
+// Every API request asks the PDP, so a burst of concurrent evaluations must
+// reuse the connections of the previous burst instead of dialing again.
+func TestEvaluateReusesConnections(t *testing.T) {
+	t.Parallel()
+	const concurrent = 8
+	var hits, dials atomic.Int32
+	var arrived sync.WaitGroup
+	arrived.Add(concurrent)
+	release := make(chan struct{})
+	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		// Hold the first burst until all of its requests are in flight, so
+		// each one opens its own connection.
+		if hits.Add(1) <= concurrent {
+			arrived.Done()
+			<-release
+		}
+		_, _ = w.Write([]byte(`{"decision":true}`))
+	}))
+	srv.Config.ConnState = func(_ net.Conn, state http.ConnState) {
+		if state == http.StateNew {
+			dials.Add(1)
+		}
+	}
+	srv.Start()
+	t.Cleanup(srv.Close)
+	client := NewPDPClient(PDPConfig{BaseURL: srv.URL, Timeout: 10 * time.Second})
+
+	burst := func() {
+		var wg sync.WaitGroup
+		for i := range concurrent {
+			wg.Go(func() {
+				_, err := client.Evaluate(context.Background(), alice, ActionWorkflowsRead, workflow(strconv.Itoa(i)))
+				assert.NoError(t, err)
+			})
+		}
+		wg.Wait()
+	}
+	go func() { arrived.Wait(); close(release) }()
+	burst()
+	require.Equal(t, int32(concurrent), dials.Load())
+	burst()
+	require.Equal(t, int32(concurrent), dials.Load(), "the second burst reuses idle connections")
 }
 
 func TestEvaluateCache(t *testing.T) {
