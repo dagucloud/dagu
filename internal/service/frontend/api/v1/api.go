@@ -786,6 +786,7 @@ func (a *API) ConfigureRoutes(ctx context.Context, r chi.Router, writeTimeout ti
 		r.Use(WithRemoteNode(a.remoteNodeResolver, mountedAPIPath))
 		// A remote node checks the body of a request that it serves.
 		r.Use(closedBodyMiddleware(swagger, mountedAPIPath))
+		r.Use(refuseWorkspaceAccess(mountedAPIPath))
 		r.Use(WebhookRequestContextMiddleware(a.webhookMaxPayloadSize()))
 
 		// The last middleware runs first, so the external check runs before

@@ -104,8 +104,7 @@ func TestUsers_ProjectGrants(t *testing.T) {
 
 // A user's server-wide role is set with role and removed with clearRole; a
 // user without one has only the roles of its grants, and the API leaves its
-// role out. workspaceAccess, which v3.0 removed, is ignored as any unknown
-// field is, so it grants nothing.
+// role out.
 func TestUsers_ServerWideRole(t *testing.T) {
 	t.Parallel()
 	server := setupProjectsAuthServer(t, "payments")
@@ -149,18 +148,65 @@ func TestUsers_ServerWideRole(t *testing.T) {
 	require.NotNil(t, updated.ProjectGrants)
 	assert.Equal(t, grants, *updated.ProjectGrants)
 
-	resp := server.Client().Post("/api/v1/users", map[string]any{
-		"username":        "bob",
-		"password":        "testpass123",
-		"workspaceAccess": map[string]any{"all": true, "grants": []any{}},
-		"projectGrants":   grants,
-	}).WithBearerToken(adminToken).ExpectStatus(http.StatusCreated).Send(t)
-	var bob api.UserResponse
-	resp.Unmarshal(t, &bob)
-	assert.Nil(t, bob.User.Role)
-
 	server.Client().Post("/api/v1/users", api.CreateUserRequest{
 		Username: "carol",
 		Password: "testpass123",
 	}).WithBearerToken(adminToken).ExpectStatus(http.StatusBadRequest).Send(t)
+}
+
+// A v2 client limits a user or an API key to some workspaces with
+// workspaceAccess, which v3.0 removed. Dropping the field would give the
+// role it sends in every project, so a create or change of either that
+// sends it is refused, and the account keeps the access it had.
+func TestUsers_RefuseWorkspaceAccess(t *testing.T) {
+	t.Parallel()
+	server := setupProjectsAuthServer(t, "payments")
+	adminToken := getAdminToken(t, server)
+
+	grant := api.ProjectGrant{Project: "payments", Role: api.UserRoleDeveloper}
+	user := createUser(t, server, adminToken, newProjectUserRequest("alice", grant))
+	key := createAPIKey(t, server, adminToken, newProjectAPIKeyRequest("ci", grant)).ApiKey
+	// withLegacyAccess adds the access of a v2 viewer limited to no
+	// workspace, with a grant on payments.
+	withLegacyAccess := func(fields map[string]any) map[string]any {
+		fields["role"] = "viewer"
+		fields["workspaceAccess"] = map[string]any{"all": false, "grants": []any{}}
+		fields["projectGrants"] = []api.ProjectGrant{grant}
+		return fields
+	}
+
+	for name, request := range map[string]*test.Request{
+		"CreateUser": server.Client().Post("/api/v1/users", withLegacyAccess(map[string]any{
+			"username": "bob",
+			"password": "testpass123",
+		})),
+		"UpdateUser": server.Client().Patch("/api/v1/users/"+user.Id, withLegacyAccess(map[string]any{})),
+		"CreateAPIKey": server.Client().Post("/api/v1/api-keys", withLegacyAccess(map[string]any{
+			"name":             "deploy",
+			"allowedSurfaces":  []string{"rest_api"},
+			"attributionClass": "service_account",
+		})),
+		"UpdateAPIKey": server.Client().Patch("/api/v1/api-keys/"+key.Id, withLegacyAccess(map[string]any{})),
+	} {
+		resp := request.WithBearerToken(adminToken).ExpectStatus(http.StatusBadRequest).Send(t)
+		var refused api.Error
+		resp.Unmarshal(t, &refused)
+		assert.Contains(t, refused.Message, "role", name)
+		assert.Contains(t, refused.Message, "projectGrants", name)
+	}
+
+	resp := server.Client().Get("/api/v1/users/" + user.Id).
+		WithBearerToken(adminToken).
+		ExpectStatus(http.StatusOK).
+		Send(t)
+	var stored api.UserResponse
+	resp.Unmarshal(t, &stored)
+	assert.Nil(t, stored.User.Role)
+	resp = server.Client().Get("/api/v1/api-keys/" + key.Id).
+		WithBearerToken(adminToken).
+		ExpectStatus(http.StatusOK).
+		Send(t)
+	var storedKey api.APIKeyResponse
+	resp.Unmarshal(t, &storedKey)
+	assert.Nil(t, storedKey.ApiKey.Role)
 }
