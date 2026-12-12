@@ -28,6 +28,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/dagucloud/dagu/v2/internal/connection"
+	"github.com/dagucloud/dagu/v2/internal/test/nettest"
 )
 
 const (
@@ -468,9 +469,11 @@ func TestProbeConnectFailures(t *testing.T) {
 	assert.Equal(t, Result{Outcome: TLSFailure}, f.probe(t))
 	assert.Empty(t, f.requests())
 
-	closed := newFixture(t, serveMCP)
-	closed.srv.Close()
-	assert.Equal(t, Result{Outcome: Unreachable}, closed.probe(t))
+	refused := f.credential()
+	refused.Resource = "https://" + nettest.RefusedAddr + testPath
+	r, err := f.client.Probe(context.Background(), refused, nil)
+	require.NoError(t, err)
+	assert.Equal(t, Result{Outcome: Unreachable}, r)
 }
 
 // A server that sends bytes right after the handshake, before any

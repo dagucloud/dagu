@@ -27,6 +27,7 @@ import (
 	api "github.com/dagucloud/dagu/v2/api/v1"
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/project"
+	"github.com/dagucloud/dagu/v2/internal/test/nettest"
 )
 
 // The authorization code and state that the fake provider redirects with.
@@ -651,7 +652,12 @@ func TestLocalServerClient(t *testing.T) {
 	assert.Equal(t, "/dagu/api/v1/oauth-apps", gotPath)
 	assert.Equal(t, "admin", gotUser)
 
-	server.Close()
+	cfg.Server.Host, port, err = net.SplitHostPort(nettest.RefusedAddr)
+	require.NoError(t, err)
+	cfg.Server.Port, err = strconv.Atoi(port)
+	require.NoError(t, err)
+	client, base, err = localServerClient(context.Background(), cfg)
+	require.NoError(t, err)
 	c := &connectionCLI{client: client, localServer: base}
 	_, err = client.oauthApps(context.Background())
 	assert.ErrorContains(t, c.explain(err), "No Dagu server answers at http://"+cfg.Server.Host+":"+port+"/dagu/api/v1")
