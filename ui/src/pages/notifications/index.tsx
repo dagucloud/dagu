@@ -1238,7 +1238,12 @@ function NotificationRulesContent() {
   }, [hasUnsavedChanges]);
 
   if (loadError && !isLoading) {
-    return <StatusCard error={loadError} notice={null} />;
+    return (
+      <>
+        <StatusCard error={loadError} notice={null} />
+        {switchGuard}
+      </>
+    );
   }
 
   const saveGlobalRoutes = async () => {

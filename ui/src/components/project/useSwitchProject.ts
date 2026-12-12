@@ -17,8 +17,8 @@ type Client = ReturnType<typeof useClient>;
 const DAG_PAGE = /^\/dags\/([^/]+)/;
 const LOG_TABS = new Set(['log', 'dagRun-log']);
 const WIKI_PAGE = /^\/wiki\/(.+)$/;
-const QUEUE_PAGE = /^\/queues\/([^/]+)$/;
-const CONNECTION_PAGE = /^\/connections\/([^/]+)$/;
+const QUEUE_PAGE = /^\/queues\/([^/]+)\/?$/;
+const CONNECTION_PAGE = /^\/connections\/([^/]+)\/?$/;
 const RUN_PAGE = /^\/(dag-runs\/[^/]+\/[^/]+|backfills\/[^/]+)/;
 
 function decoded(segment: string): string {
