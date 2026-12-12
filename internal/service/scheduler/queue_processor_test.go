@@ -1531,6 +1531,10 @@ func (m *mockDispatchTaskStore) ListExpiredHeld(context.Context, time.Time) ([]*
 	return nil, nil
 }
 
+func (m *mockDispatchTaskStore) ListHeld(context.Context, time.Time) ([]*dispatch.DispatchTask, error) {
+	return nil, nil
+}
+
 func (m *mockDispatchTaskStore) ListStalePending(context.Context, time.Time) ([]*dispatch.DispatchTask, error) {
 	return nil, nil
 }

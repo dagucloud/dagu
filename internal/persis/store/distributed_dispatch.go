@@ -1117,6 +1117,42 @@ func (s *DispatchTaskStore) ListExpiredHeld(ctx context.Context, now time.Time) 
 	return expired, nil
 }
 
+// ListHeld returns the pending tasks held for a worker whose wait has not
+// passed at now. The index picks them, so only their records are read.
+func (s *DispatchTaskStore) ListHeld(ctx context.Context, now time.Time) ([]*dispatch.DispatchTask, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	if err := s.ensureDispatchIndex(ctx); err != nil {
+		return nil, err
+	}
+	var held []*dispatch.DispatchTask
+	for _, id := range append([]string(nil), s.index.pendingIDs...) {
+		entry, ok := s.index.pending[id]
+		if !ok || entry.holdUntil == 0 || entry.expired || now.UnixMilli() >= entry.holdUntil {
+			continue
+		}
+		rec, err := s.col.Get(ctx, id)
+		if err != nil {
+			if errors.Is(err, persis.ErrNotFound) {
+				s.index.removePending(id)
+				continue
+			}
+			return nil, err
+		}
+		payload, err := dispatchTaskPayloadFromRecord(rec)
+		if err != nil {
+			return nil, err
+		}
+		if payload.Task == nil || payload.Task.HoldUntil.IsZero() || taskExpired(payload.Task, now) {
+			s.index.addPending(rec, payload)
+			continue
+		}
+		held = append(held, cloneDispatchTask(payload.Task))
+	}
+	return held, nil
+}
+
 // ListStalePending returns the pending tasks, held ones aside, enqueued before
 // cutoff. They stay claimable until the coordinator drops the ones whose runs
 // no longer await them.

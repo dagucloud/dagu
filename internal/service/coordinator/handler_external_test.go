@@ -385,6 +385,10 @@ func (s *claimReleaseStore) ListExpiredHeld(context.Context, time.Time) ([]*disp
 	return nil, nil
 }
 
+func (s *claimReleaseStore) ListHeld(context.Context, time.Time) ([]*dispatch.DispatchTask, error) {
+	return nil, nil
+}
+
 func (s *claimReleaseStore) ListStalePending(context.Context, time.Time) ([]*dispatch.DispatchTask, error) {
 	return nil, nil
 }
@@ -452,6 +456,10 @@ func (*pollingDispatchStore) HasProjectTask(context.Context, string) (bool, erro
 }
 
 func (s *pollingDispatchStore) ListExpiredHeld(context.Context, time.Time) ([]*dispatch.DispatchTask, error) {
+	return nil, nil
+}
+
+func (s *pollingDispatchStore) ListHeld(context.Context, time.Time) ([]*dispatch.DispatchTask, error) {
 	return nil, nil
 }
 

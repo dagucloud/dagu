@@ -516,10 +516,11 @@ func TestHeldDispatchFailureNamesConnections(t *testing.T) {
 		heldDispatchFailure(task, time.Minute))
 }
 
-// A held run that needs a sandbox fails, once its wait passes, with the
-// error of Spec 092 when only the sandbox mode is missing then, also when it
-// was held for want of any matching worker and one without a mode came
-// later. A run that still has no matching worker gets the generic error.
+// A held run that needs a sandbox shows, from the pass after a matching
+// worker without a mode registers, the conditions of a run that waits only
+// for a sandbox mode, and fails, once its wait passes, with the error of Spec
+// 092. A run that still has no matching worker keeps its conditions and gets
+// the generic error.
 func TestHeldSandboxDispatchFailsWithSpecError(t *testing.T) {
 	t.Parallel()
 
@@ -533,12 +534,32 @@ func TestHeldSandboxDispatchFailsWithSpecError(t *testing.T) {
 	unmatched.Definition = task.Definition
 	_, err = f.h.Dispatch(t.Context(), &coordinatorv1.DispatchRequest{Task: unmatched})
 	require.NoError(t, err)
+	workerReady := func(runID string) string {
+		condition, ok := conditionOf(f.status(t, runID).Conditions, ir.DAGRunConditionWorkerReady)
+		require.True(t, ok)
+		return condition.Message
+	}
+	runnable := func(runID string) string {
+		condition, ok := conditionOf(f.status(t, runID).Conditions, ir.DAGRunConditionRunnable)
+		require.True(t, ok)
+		return condition.Message
+	}
+	assert.NotEqual(t, ir.NoSandboxWorkerReadyMessage, workerReady("run-sandbox"), "held for want of any matching worker")
 	f.heartbeat(t, "worker-cpu", map[string]string{"type": "cpu"})
+
+	// The pass before the deadline shows that the run now waits only for a
+	// sandbox mode.
+	ExpireHeldDispatchesForTest(f.h, time.Now())
+	assert.Equal(t, ir.Queued, f.status(t, "run-sandbox").Status)
+	assert.Equal(t, ir.NoSandboxWorkerReadyMessage, workerReady("run-sandbox"))
+	assert.Equal(t, ir.NoSandboxWorkerRunnableMessage, runnable("run-sandbox"))
+	assert.NotEqual(t, ir.NoSandboxWorkerReadyMessage, workerReady("run-unmatched"))
 
 	ExpireHeldDispatchesForTest(f.h, time.Now().Add(2*holdWait))
 	runStatus := f.status(t, "run-sandbox")
 	assert.Equal(t, ir.Failed, runStatus.Status)
 	assert.Equal(t, "no worker has a sandbox: set sandbox.mode in the configuration of a worker that runs in a container", runStatus.Error)
+	assert.Equal(t, ir.NoSandboxWorkerReadyMessage, workerReady("run-sandbox"))
 	assert.Equal(t, "no worker matched the selector {type: tpu} within 1m0s", f.status(t, "run-unmatched").Error)
 }
 

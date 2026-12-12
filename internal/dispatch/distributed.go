@@ -143,6 +143,9 @@ type DispatchTaskStore interface {
 	// now. They are no longer claimable; the coordinator fails their runs and
 	// removes them with DeletePending.
 	ListExpiredHeld(ctx context.Context, now time.Time) ([]*DispatchTask, error)
+	// ListHeld returns the pending tasks held for a worker whose HoldUntil
+	// has not passed at now. They stay claimable.
+	ListHeld(ctx context.Context, now time.Time) ([]*DispatchTask, error)
 	// ListStalePending returns the pending tasks, held ones aside, enqueued
 	// before cutoff. They stay claimable; the coordinator removes, with
 	// DeletePending, the ones whose runs no longer await them.

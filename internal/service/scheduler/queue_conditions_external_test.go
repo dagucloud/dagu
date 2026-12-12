@@ -1711,6 +1711,10 @@ func (s *queueConditionDispatchTaskStore) ListExpiredHeld(context.Context, time.
 	return nil, nil
 }
 
+func (s *queueConditionDispatchTaskStore) ListHeld(context.Context, time.Time) ([]*dispatch.DispatchTask, error) {
+	return nil, nil
+}
+
 func (s *queueConditionDispatchTaskStore) ListStalePending(context.Context, time.Time) ([]*dispatch.DispatchTask, error) {
 	return nil, nil
 }

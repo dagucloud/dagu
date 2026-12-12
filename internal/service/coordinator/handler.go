@@ -5,7 +5,6 @@ package coordinator
 
 import (
 	"bytes"
-	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -14,6 +13,7 @@ import (
 	"os"
 	"reflect"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -2050,20 +2050,7 @@ func (h *Handler) markPreparedAttemptHeld(ctx context.Context, task *coordinator
 	default:
 		return nil
 	}
-	var conditions []ir.DAGRunCondition
-	switch {
-	case errors.Is(shortfall, errNoProjectWorkers):
-		conditions = ir.NoProjectWorkerConditions(now)
-	case errors.Is(shortfall, errNoConnectionWorkers):
-		conditions = ir.NoConnectionWorkerConditions(now)
-	case errors.Is(shortfall, errNoSandboxWorkers):
-		conditions = ir.NoSandboxWorkerConditions(now)
-	case errors.Is(shortfall, errNoAvailableWorkers):
-		conditions = ir.NoAvailableWorkerConditions(now)
-	default:
-		conditions = ir.NoMatchingWorkerConditions(now)
-	}
-	runStatus.Conditions = ir.MergeDAGRunConditions(runStatus.Conditions, conditions...)
+	runStatus.Conditions = ir.MergeDAGRunConditions(runStatus.Conditions, heldConditions(shortfall, now)...)
 	if err := prepared.attempt.Write(ctx, *runStatus); err != nil {
 		return fmt.Errorf("write queued status: %w", err)
 	}
@@ -2076,6 +2063,99 @@ func (h *Handler) markPreparedAttemptHeld(ctx context.Context, task *coordinator
 	return nil
 }
 
+// heldConditions are the conditions a held run waits under for shortfall,
+// as the scheduler's queue writes them for the same situation.
+func heldConditions(shortfall error, now time.Time) []ir.DAGRunCondition {
+	switch {
+	case errors.Is(shortfall, errNoProjectWorkers):
+		return ir.NoProjectWorkerConditions(now)
+	case errors.Is(shortfall, errNoConnectionWorkers):
+		return ir.NoConnectionWorkerConditions(now)
+	case errors.Is(shortfall, errNoSandboxWorkers):
+		return ir.NoSandboxWorkerConditions(now)
+	case errors.Is(shortfall, errNoAvailableWorkers):
+		return ir.NoAvailableWorkerConditions(now)
+	default:
+		return ir.NoMatchingWorkerConditions(now)
+	}
+}
+
+// heldShortfall reports why no healthy worker can take the held task now, as
+// workerShortfall does for a dispatch; nil when one can.
+func heldShortfall(workers []dispatch.WorkerHeartbeatRecord, task *dispatch.DispatchTask) error {
+	current := &coordinatorv1.Task{WorkerSelector: task.WorkerSelector, TargetWorkerId: task.TargetWorkerID, Project: convert.ProjectScopeToProto(task.Project)}
+	return workerShortfall(workers, current, func() taskNeeds {
+		return taskNeeds{connectionConsumers: task.ConnectionConsumers, sandbox: task.NeedsSandbox}
+	})
+}
+
+// refreshHeldSandboxConditions rewrites the conditions of each held run that
+// needs a sandbox when the shortfall of its task changed since it was held,
+// as when a matching worker without a mode registered, so a run that waits
+// only for a sandbox mode says so. It runs with the expiry of held tasks and
+// writes a run only when its conditions change.
+func (h *Handler) refreshHeldSandboxConditions(ctx context.Context, now time.Time) {
+	tasks, err := h.dispatchTaskStore.ListHeld(ctx, now)
+	if err != nil {
+		logger.Warn(ctx, "Failed to list held dispatches", tag.Error(err))
+		return
+	}
+	var workers []dispatch.WorkerHeartbeatRecord
+	loaded := false
+	for _, task := range tasks {
+		if !task.NeedsSandbox {
+			continue
+		}
+		if !loaded {
+			if workers, err = h.listHealthyWorkers(ctx); err != nil {
+				logger.Warn(ctx, "Failed to list workers for held dispatches", tag.Error(err))
+				return
+			}
+			loaded = true
+		}
+		if shortfall := heldShortfall(workers, task); shortfall != nil {
+			h.rewriteHeldConditions(ctx, task, heldConditions(shortfall, now))
+		}
+	}
+}
+
+// rewriteHeldConditions writes conditions on the waiting run of a held task
+// when they differ from the ones it shows.
+func (h *Handler) rewriteHeldConditions(ctx context.Context, task *dispatch.DispatchTask, conditions []ir.DAGRunCondition) {
+	ctx, err := h.inProject(ctx, task.Project)
+	if err != nil {
+		return
+	}
+	held := h.runLocks.lock(h.runKey(ctx, task.DAGRunID))
+	defer h.runLocks.unlock(h.runKey(ctx, task.DAGRunID), held)
+
+	storeCtx := context.WithoutCancel(ctx)
+	attempt, runStatus, err := h.resolveLatestAttempt(storeCtx, task.Target, task.DAGRunID, ir.DAGRunRef{Name: task.RootDAGRunName, ID: task.RootDAGRunID})
+	if err != nil || runStatus == nil || runStatus.Status != ir.Queued || runStatus.WorkerID != "" ||
+		(task.AttemptID != "" && runStatus.AttemptID != task.AttemptID) || showsConditions(runStatus.Conditions, conditions) {
+		return
+	}
+	// runStatus may be the cached status other readers share.
+	updated := *runStatus
+	updated.Conditions = ir.MergeDAGRunConditions(slices.Clone(runStatus.Conditions), conditions...)
+	if err := h.writeHeldAttemptStatus(storeCtx, task.DAGRunID, attempt, updated); err != nil {
+		logger.Warn(ctx, "Failed to refresh the conditions of a held run", tag.RunID(task.DAGRunID), tag.Error(err))
+	}
+}
+
+// showsConditions reports whether current holds each of want, by type,
+// status, reason and message.
+func showsConditions(current, want []ir.DAGRunCondition) bool {
+	for _, w := range want {
+		if !slices.ContainsFunc(current, func(c ir.DAGRunCondition) bool {
+			return c.Type == w.Type && c.Status == w.Status && c.Reason == w.Reason && c.Message == w.Message
+		}) {
+			return false
+		}
+	}
+	return true
+}
+
 // expireHeldDispatches fails the runs of held tasks whose wait has passed.
 // It runs with the zombie detector, so the failure follows the deadline by
 // at most one detection interval.
@@ -2083,6 +2163,7 @@ func (h *Handler) expireHeldDispatches(ctx context.Context, now time.Time) {
 	if h.dispatchTaskStore == nil || h.stores(ctx).DAGRunRepository == nil {
 		return
 	}
+	h.refreshHeldSandboxConditions(ctx, now)
 	expired, err := h.dispatchTaskStore.ListExpiredHeld(ctx, now)
 	if err != nil {
 		logger.Warn(ctx, "Failed to list held dispatches past their wait", tag.Error(err))
@@ -2127,7 +2208,10 @@ func (h *Handler) failHeldDispatch(ctx context.Context, task *dispatch.DispatchT
 		failed := *runStatus
 		failed.Status = ir.Failed
 		failed.FinishedAt = stringutil.FormatTime(now)
-		failed.Error = cmp.Or(task.ExpiredReason, h.heldDispatchError(ctx, task))
+		failed.Error = task.ExpiredReason
+		if failed.Error == "" {
+			failed.Error = h.heldDispatchError(ctx, task, &failed, now)
+		}
 		if writeErr := h.writeHeldAttemptStatus(storeCtx, task.DAGRunID, attempt, failed); writeErr != nil {
 			logger.Warn(ctx, "Failed to fail the run of a held dispatch past its wait",
 				tag.RunID(task.DAGRunID), tag.Error(writeErr))
@@ -2244,15 +2328,18 @@ func (h *Handler) writeHeldAttemptStatus(ctx context.Context, dagRunID string, a
 }
 
 // heldDispatchError is the run error for a held dispatch no worker took. A
-// run that needs a sandbox, and that only a worker with a sandbox mode could
-// take now, gets the error of Spec 092.
-func (h *Handler) heldDispatchError(ctx context.Context, task *dispatch.DispatchTask) string {
+// run that needs a sandbox gets the conditions of its shortfall now on
+// failed, and the error of Spec 092 when only a worker with a sandbox mode
+// could take it.
+func (h *Handler) heldDispatchError(ctx context.Context, task *dispatch.DispatchTask, failed *ir.DAGRunStatus, now time.Time) string {
 	if task.NeedsSandbox {
-		workers, err := h.listHealthyWorkers(ctx)
-		current := &coordinatorv1.Task{WorkerSelector: task.WorkerSelector, TargetWorkerId: task.TargetWorkerID, Project: convert.ProjectScopeToProto(task.Project)}
-		needs := func() taskNeeds { return taskNeeds{connectionConsumers: task.ConnectionConsumers, sandbox: true} }
-		if err == nil && errors.Is(workerShortfall(workers, current, needs), errNoSandboxWorkers) {
-			return errNoSandboxWorkers.Error()
+		if workers, err := h.listHealthyWorkers(ctx); err == nil {
+			if shortfall := heldShortfall(workers, task); shortfall != nil {
+				failed.Conditions = ir.MergeDAGRunConditions(slices.Clone(failed.Conditions), heldConditions(shortfall, now)...)
+				if errors.Is(shortfall, errNoSandboxWorkers) {
+					return errNoSandboxWorkers.Error()
+				}
+			}
 		}
 	}
 	return heldDispatchFailure(task, h.workerWaitTimeout)
