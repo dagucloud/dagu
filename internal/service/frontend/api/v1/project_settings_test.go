@@ -155,25 +155,32 @@ func TestProjectParam_ViewsInProject(t *testing.T) {
 	assert.Empty(t, viewNames(t, server, developer, "/api/v1/views?project=infra"))
 }
 
-// A view saved for a workspace stays hidden in the default project from a
-// caller that workspace did not let see it, such as one with only the
-// default project's viewer grant that migration gives.
+// A view saved for a workspace, which migration keeps in the default
+// project, keeps the access that workspace gives: a caller with only the
+// default project's viewer grant that migration adds does not see it, and
+// the workspace's developer still changes it.
 func TestProjectParam_WorkspaceViewStaysScoped(t *testing.T) {
 	t.Parallel()
 	server, adminToken := setupProjectDAGsServer(t)
+	server.Client().Post("/api/v1/workspaces", api.CreateWorkspaceRequest{Name: "ops"}).
+		WithBearerToken(adminToken).ExpectStatus(http.StatusCreated).Send(t)
 	workspace := "ops"
-	for _, spec := range []api.ViewSpec{
-		{Name: "Ops", IntervalDays: 1, Workspace: &workspace},
-		{Name: "All", IntervalDays: 1},
-	} {
-		server.Client().Post("/api/v1/views", spec).
-			WithBearerToken(adminToken).ExpectStatus(http.StatusCreated).Send(t)
-	}
+	var scoped api.View
+	server.Client().Post("/api/v1/views", api.ViewSpec{Name: "Ops", IntervalDays: 1, Workspace: &workspace}).
+		WithBearerToken(adminToken).ExpectStatus(http.StatusCreated).Send(t).Unmarshal(t, &scoped)
+	server.Client().Post("/api/v1/views", api.ViewSpec{Name: "All", IntervalDays: 1}).
+		WithBearerToken(adminToken).ExpectStatus(http.StatusCreated).Send(t)
 	fallback := createAPIKey(t, server, adminToken, newProjectAPIKeyRequest("default-viewer",
 		api.ProjectGrant{Project: "default", Role: api.UserRoleViewer})).Key
+	request := newProjectAPIKeyRequest("ops-developer",
+		api.ProjectGrant{Project: "default", Role: api.UserRoleViewer})
+	request.WorkspaceAccess.Grants = []api.WorkspaceGrant{{Workspace: "ops", Role: api.UserRoleDeveloper}}
+	developer := createAPIKey(t, server, adminToken, request).Key
 
-	assert.ElementsMatch(t, []string{"Ops", "All"}, viewNames(t, server, adminToken, "/api/v1/views"))
 	assert.Equal(t, []string{"All"}, viewNames(t, server, fallback, "/api/v1/views"))
+	assert.ElementsMatch(t, []string{"Ops", "All"}, viewNames(t, server, developer, "/api/v1/views"))
+	server.Client().Put("/api/v1/views/"+scoped.Id, api.ViewSpec{Name: "Ops nightly", IntervalDays: 1, Workspace: &workspace}).
+		WithBearerToken(developer).ExpectStatus(http.StatusOK).Send(t)
 }
 
 func viewNames(t *testing.T, server test.Server, token, path string) []string {

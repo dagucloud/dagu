@@ -298,29 +298,19 @@ func (a *API) requireViewWriteForWorkspace(ctx context.Context, workspace string
 
 // viewRole returns the caller's role for a view scoped to workspace, and
 // false when the caller may not see it. In a project, the role there
-// applies; a view scoped to a workspace also stays with the callers that
-// workspace lets see it, with no more than the role it gives them, as
-// migration keeps such views in the default project.
+// applies to a view without a workspace. A view scoped to a workspace keeps
+// the role that workspace gives, in a project too, as migration keeps such
+// views in the default project with their scope.
 func (a *API) viewRole(ctx context.Context, workspace string) (auth.Role, bool, error) {
-	role, ok, err := a.effectiveRoleForWorkspace(ctx, workspace)
-	if err != nil || !ok || workspace == "" || !a.rolesApply(ctx) {
-		return role, ok, err
+	if workspace == "" || !a.rolesApply(ctx) {
+		return a.effectiveRoleForWorkspace(ctx, workspace)
 	}
-	if _, scoped := projectScopeFrom(ctx); !scoped {
-		return role, true, nil
-	}
-	user, found := auth.UserFromContext(ctx)
-	if !found {
+	user, ok := auth.UserFromContext(ctx)
+	if !ok {
 		return auth.RoleNone, false, errAuthRequired
 	}
-	granted, ok := auth.EffectiveRole(user.Role, user.WorkspaceAccess, workspace)
-	if !ok {
-		return auth.RoleNone, false, nil
-	}
-	if role.Outranks(granted) {
-		return granted, true, nil
-	}
-	return role, true, nil
+	role, ok := auth.EffectiveRole(user.Role, user.WorkspaceAccess, canonicalWorkspaceForAuth(ctx, workspace))
+	return role, ok, nil
 }
 
 func viewFromSpec(spec api.ViewSpec) *view.View {
