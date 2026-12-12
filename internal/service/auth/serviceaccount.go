@@ -380,21 +380,48 @@ func (s *Service) serviceAccountsByID(ctx context.Context) (map[string]*auth.Ser
 // updateServiceAccount gives account the access of key and, when name is
 // set and is not the account's name, a name by the naming rule. A taken name
 // gets a number, since /api-keys never refuses a request for a name.
+// Only the access and name are written, over the account as stored, so a
+// change another process made to its other fields, such as a disable, stays.
+// account is set to the stored result.
 func (s *Service) updateServiceAccount(ctx context.Context, account *auth.ServiceAccount, key *auth.APIKey, name *string) error {
-	account.Role = key.Role
-	account.WorkspaceAccess = auth.CloneWorkspaceAccess(key.WorkspaceAccess)
-	account.ProjectGrants = slices.Clone(key.ProjectGrants)
-	account.UpdatedAt = key.UpdatedAt
-	if name == nil || *name == account.Name {
-		return s.serviceAccountStore.Update(ctx, account)
+	base := ""
+	if name != nil && *name != account.Name {
+		base = serviceAccountName(*name, key.Name, key.ID)
 	}
-	base := serviceAccountName(*name, key.Name, key.ID)
 	for n := 1; ; n++ {
-		account.Name = auth.NumberedServiceAccountName(base, n)
-		if err := s.serviceAccountStore.Update(ctx, account); !errors.Is(err, auth.ErrServiceAccountNameTaken) {
+		stored, err := s.serviceAccountStore.Modify(ctx, account.ID, func(stored *auth.ServiceAccount) error {
+			stored.Role = key.Role
+			stored.WorkspaceAccess = auth.CloneWorkspaceAccess(key.WorkspaceAccess)
+			stored.ProjectGrants = slices.Clone(key.ProjectGrants)
+			stored.UpdatedAt = key.UpdatedAt
+			if base != "" {
+				stored.Name = auth.NumberedServiceAccountName(base, n)
+			}
+			return nil
+		})
+		if base != "" && errors.Is(err, auth.ErrServiceAccountNameTaken) {
+			continue
+		}
+		if err != nil {
 			return err
 		}
+		*account = *stored
+		return nil
 	}
+}
+
+// restoreServiceAccount gives the stored account the access and name of
+// previous, keeping its other fields as stored.
+func (s *Service) restoreServiceAccount(ctx context.Context, previous *auth.ServiceAccount) error {
+	_, err := s.serviceAccountStore.Modify(ctx, previous.ID, func(stored *auth.ServiceAccount) error {
+		stored.Name = previous.Name
+		stored.Role = previous.Role
+		stored.WorkspaceAccess = auth.CloneWorkspaceAccess(previous.WorkspaceAccess)
+		stored.ProjectGrants = slices.Clone(previous.ProjectGrants)
+		stored.UpdatedAt = previous.UpdatedAt
+		return nil
+	})
+	return err
 }
 
 // serviceAccountForKey returns the account with ID id that key is given:

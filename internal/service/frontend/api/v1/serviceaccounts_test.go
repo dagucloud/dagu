@@ -183,10 +183,13 @@ func TestServiceAccounts_ProjectManager(t *testing.T) {
 // cannot be read, since the account alone decides; reading an account the
 // caller manages does fail.
 func TestServiceAccounts_HiddenWithoutKeyRead(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("directory permissions do not stop reads on Windows")
-	}
 	t.Parallel()
+	if os.Geteuid() == 0 {
+		t.Skip("root reads a folder of mode 0000")
+	}
+	if runtime.GOOS == "windows" {
+		t.Skip("a folder mode of 0 does not stop a read on Windows")
+	}
 	server := setupProjectsAuthServer(t, "payments")
 	admin := getAdminToken(t, server)
 	createUser(t, server, admin, newProjectUserRequest("pm", api.ProjectGrant{Project: "payments", Role: api.UserRoleManager}))
@@ -211,7 +214,8 @@ func TestServiceAccounts_HiddenWithoutKeyRead(t *testing.T) {
 	server.Client().Patch(hiddenPath, api.UpdateServiceAccountRequest{Description: &description}).
 		WithBearerToken(login.Token).ExpectStatus(http.StatusNotFound).Send(t)
 	server.Client().Delete(hiddenPath).WithBearerToken(login.Token).ExpectStatus(http.StatusNotFound).Send(t)
-	server.Client().Get(serviceAccountsPath+"/"+managed.Id).WithBearerToken(login.Token).
+	managedPath := serviceAccountsPath + "/" + managed.Id
+	server.Client().Get(managedPath).WithBearerToken(login.Token).
 		ExpectStatus(http.StatusInternalServerError).Send(t)
 }
 

@@ -800,7 +800,7 @@ func (s *Service) UpdateAPIKey(ctx context.Context, id string, input UpdateAPIKe
 		// so the account and the key's copy do not stay apart.
 		ctx = context.WithoutCancel(ctx)
 		applyServiceAccount(apiKey, account)
-		restoreAccount = func() error { return s.serviceAccountStore.Update(ctx, &previous) }
+		restoreAccount = func() error { return s.restoreServiceAccount(ctx, &previous) }
 	}
 
 	if err := s.apiKeyStore.Update(ctx, apiKey); err != nil {

@@ -349,6 +349,75 @@ func TestUpdateAPIKeyCanceledAfterAccountWrite(t *testing.T) {
 	}
 }
 
+// A change of a key's access through /api-keys writes only the account's
+// access and name, so a disable another process wrote after the change read
+// the account stays, also when a refused key write restores the account.
+func TestUpdateAPIKeyKeepsConcurrentDisable(t *testing.T) {
+	tests := []struct {
+		name     string
+		keyName  string
+		wantRole auth.Role
+	}{
+		{name: "KeyWritten", wantRole: auth.RoleAdmin},
+		{name: "KeyRefused", keyName: "taken", wantRole: auth.RoleViewer},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ctx := context.Background()
+			data := newKeyData()
+			svc := data.start(t)
+			created, err := svc.CreateAPIKey(ctx, CreateAPIKeyInput{Name: "ci", Role: auth.RoleViewer}, "admin-id")
+			require.NoError(t, err)
+			_, err = svc.CreateAPIKey(ctx, CreateAPIKeyInput{Name: "taken", Role: auth.RoleViewer}, "admin-id")
+			require.NoError(t, err)
+			accountID := created.APIKey.ServiceAccountID
+
+			// Another process disables the account just before this one writes it.
+			svc.serviceAccountStore = &beforeAccountWrite{ServiceAccountStore: svc.serviceAccountStore, hook: func() {
+				account, err := data.accounts().GetByID(ctx, accountID)
+				require.NoError(t, err)
+				account.Disabled = true
+				require.NoError(t, data.accounts().Update(ctx, account))
+			}}
+			input := UpdateAPIKeyInput{Role: new(auth.RoleAdmin)}
+			if tt.keyName != "" {
+				input.Name = &tt.keyName
+			}
+			_, _ = svc.UpdateAPIKey(ctx, created.APIKey.ID, input)
+
+			account, err := data.accounts().GetByID(ctx, accountID)
+			require.NoError(t, err)
+			assert.True(t, account.Disabled)
+			assert.Equal(t, tt.wantRole, account.Role)
+		})
+	}
+}
+
+// beforeAccountWrite runs hook once, before the first account write.
+type beforeAccountWrite struct {
+	auth.ServiceAccountStore
+	hook func()
+}
+
+func (s *beforeAccountWrite) run() {
+	if s.hook != nil {
+		s.hook()
+		s.hook = nil
+	}
+}
+
+func (s *beforeAccountWrite) Update(ctx context.Context, account *auth.ServiceAccount) error {
+	s.run()
+	return s.ServiceAccountStore.Update(ctx, account)
+}
+
+func (s *beforeAccountWrite) Modify(
+	ctx context.Context, id string, mutate func(*auth.ServiceAccount) error,
+) (*auth.ServiceAccount, error) {
+	s.run()
+	return s.ServiceAccountStore.Modify(ctx, id, mutate)
+}
+
 type cancelAfterUpdate struct {
 	auth.ServiceAccountStore
 	cancel context.CancelFunc
