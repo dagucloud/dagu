@@ -265,7 +265,6 @@ function setup({
           value={{
             fileName: FILE,
             dagData,
-            workspaceName: null,
             remoteNode: 'local',
             run,
             refresh,
@@ -287,10 +286,8 @@ function setup({
 
   const page = (
     <Tree>
-      {cluster && (
-        <RunActionsCluster fileName={FILE} dag={shown} workspaceName={null} />
-      )}
-      <RunSplitButton fileName={FILE} dag={shown} workspaceName={null} />
+      {cluster && <RunActionsCluster fileName={FILE} dag={shown} />}
+      <RunSplitButton fileName={FILE} dag={shown} />
     </Tree>
   );
   const view = render(

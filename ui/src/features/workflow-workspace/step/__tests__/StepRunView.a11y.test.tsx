@@ -139,7 +139,6 @@ function renderView(d: Details, view: ReactNode) {
             value={{
               fileName: 'example.yaml',
               dagData: { dag: { name: 'example' } } as DAGPageData,
-              workspaceName: null,
               remoteNode: 'local',
               run: runValue(d),
               refresh: vi.fn(),

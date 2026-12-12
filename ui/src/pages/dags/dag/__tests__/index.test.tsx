@@ -218,7 +218,6 @@ describe('DAGDetails page', () => {
         fileName: 'release-notes',
         tab: undefined,
         dagData,
-        workspaceName: null,
         legacyHistoryIdx: null,
       });
       expect(props?.refreshDag).toBe(mutateDag);

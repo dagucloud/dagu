@@ -57,14 +57,7 @@ function renderIdentity({
         <Routes>
           <Route
             path="/dags/:fileName/:tab?"
-            element={
-              <DAGIdentity
-                fileName="etl"
-                dag={dag}
-                workspaceName="ops"
-                pinned={pinned}
-              />
-            }
+            element={<DAGIdentity fileName="etl" dag={dag} pinned={pinned} />}
           />
         </Routes>
       </RemoteNodeProvider>

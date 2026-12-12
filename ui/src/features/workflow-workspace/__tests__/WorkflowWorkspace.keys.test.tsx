@@ -121,7 +121,6 @@ function Page() {
         tab={tab}
         dagData={dagData}
         refreshDag={async () => undefined}
-        workspaceName={null}
         legacyHistoryIdx={null}
       />
     </>

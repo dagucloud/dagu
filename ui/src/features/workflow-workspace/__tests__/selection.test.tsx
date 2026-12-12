@@ -217,7 +217,6 @@ function renderWorkspace(
   const value = {
     fileName: 'f',
     dagData,
-    workspaceName: null,
     remoteNode: 'local',
     run: runValue(details),
     refresh: async () => {},

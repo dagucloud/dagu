@@ -169,7 +169,6 @@ function renderNotices(setup: Setup = {}) {
   const value = {
     fileName: 'example.yaml',
     dagData,
-    workspaceName: null,
     remoteNode: 'local',
     run,
     refresh: vi.fn(async () => undefined),

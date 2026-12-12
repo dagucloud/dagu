@@ -335,7 +335,6 @@ function DAGDetails() {
                 tab={params.tab}
                 dagData={standalonePage}
                 refreshDag={mutateLinkedRun}
-                workspaceName={null}
                 legacyHistoryIdx={null}
                 standaloneRun={ownRun}
               />
@@ -412,7 +411,6 @@ function DAGDetails() {
                 tab={legacyHistoryIdx === null ? params.tab : 'executions'}
                 dagData={dagData}
                 refreshDag={mutateDag}
-                workspaceName={null}
                 legacyHistoryIdx={legacyHistoryIdx}
               />
             )}
