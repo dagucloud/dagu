@@ -2977,6 +2977,50 @@ queues:
 	assert.Equal(t, []QueueConfig{{Name: "batch", MaxActiveRuns: 2}}, cfg.Queues.Config)
 }
 
+// A scheduler running on its own delivers notifications, so it sees the
+// public_url their links use and the permissions command channels need,
+// just as the server does for the same config.
+func TestLoad_SchedulerNotificationSettings(t *testing.T) {
+	tests := []struct {
+		name            string
+		yaml            string
+		env             string
+		wantPublicURL   string
+		wantPermissions map[Permission]bool
+	}{
+		{
+			name:            "Defaults",
+			wantPermissions: map[Permission]bool{PermissionWriteDAGs: true, PermissionRunDAGs: true},
+		},
+		{
+			name:            "YAML",
+			yaml:            "public_url: https://dagu.example.com/\npermissions:\n  run_dags: false\n",
+			wantPublicURL:   "https://dagu.example.com",
+			wantPermissions: map[Permission]bool{PermissionWriteDAGs: true, PermissionRunDAGs: false},
+		},
+		{
+			name:            "Env",
+			env:             "https://env.example.com",
+			wantPublicURL:   "https://env.example.com",
+			wantPermissions: map[Permission]bool{PermissionWriteDAGs: true, PermissionRunDAGs: true},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Setenv("DAGU_PUBLIC_URL", tt.env)
+			configFile := filepath.Join(t.TempDir(), "config.yaml")
+			require.NoError(t, os.WriteFile(configFile, []byte(tt.yaml), 0o600))
+
+			for _, service := range []Service{ServiceScheduler, ServiceServer} {
+				cfg := testLoad(t, WithConfigFile(configFile), WithService(service))
+				assert.Equal(t, tt.wantPublicURL, cfg.Server.PublicURL, "service %d", service)
+				assert.Equal(t, tt.wantPermissions, cfg.Server.Permissions, "service %d", service)
+			}
+		})
+	}
+}
+
 func TestLoad_MetricsAccess(t *testing.T) {
 	t.Run("MetricsAccessPublic", func(t *testing.T) {
 		cfg := loadFromYAML(t, `
