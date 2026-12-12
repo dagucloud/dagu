@@ -43,6 +43,10 @@ vi.mock('@/components/SchedulerPauseBanner', () => ({
   SchedulerPauseBanner: () => <div data-testid="scheduler-pause-banner" />,
 }));
 
+vi.mock('@/components/project/MissingProjectBanner', () => ({
+  MissingProjectBanner: () => null,
+}));
+
 vi.mock('../../menu', () => ({
   mainListItems: () => <div data-testid="sidebar-menu" />,
 }));
