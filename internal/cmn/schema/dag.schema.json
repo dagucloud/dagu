@@ -7403,7 +7403,7 @@
         "provider": {
           "anyOf": [
             { "type": "string", "enum": ["claude", "codex"] },
-            { "type": "string", "pattern": "^[\u0009-\u000d \u0085   -     　]*(claude|codex)[\u0009-\u000d \u0085   -     　]*$" }
+            { "type": "string", "pattern": "^[\u0009-\u000d\u0020\u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]*(claude|codex)[\u0009-\u000d\u0020\u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]*$" }
           ],
           "description": "The agent provider: the CLI agent that runs the step. The value is a name, not a reference, and no harnesses entry of the DAG may take it. This version runs claude; dagu validate checks a codex step, then refuses it. The step needs a provider."
         },
@@ -7443,7 +7443,7 @@
         },
         {
           "if": {
-            "properties": { "provider": { "type": "string", "pattern": "^[\u0009-\u000d \u0085   -     　]*codex[\u0009-\u000d \u0085   -     　]*$" } },
+            "properties": { "provider": { "type": "string", "pattern": "^[\u0009-\u000d\u0020\u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]*codex[\u0009-\u000d\u0020\u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]*$" } },
             "required": ["provider"]
           },
           "then": {
