@@ -18,6 +18,7 @@ import (
 	persisfile "github.com/dagucloud/dagu/v2/internal/persis/file"
 	"github.com/dagucloud/dagu/v2/internal/persis/store"
 	"github.com/dagucloud/dagu/v2/internal/profile"
+	"github.com/dagucloud/dagu/v2/internal/view"
 )
 
 // The kinds of global settings that the report lists as copied, in the
@@ -162,10 +163,11 @@ func copiedSettings(ctx context.Context, cfg *config.Config, projects []ReportPr
 	return items, nil
 }
 
-// countOwnSettings counts, in each of projects, the settings of its
-// workspace that move into it, by the rules that the migration of the
-// workspaces' settings follows: its secrets, its profile defaults, and the
-// routes and policies of its own sets that did not inherit the global ones.
+// countOwnSettings counts, in each of projects, the settings and saved views
+// of its workspace that move into it, by the rules that the migration of the
+// workspaces' settings follows: its secrets, its profile defaults, the
+// routes and policies of its own sets that did not inherit the global ones,
+// and the views saved for it.
 func countOwnSettings(ctx context.Context, cfg *config.Config, projects []ReportProject) error {
 	if len(projects) == 0 {
 		return nil
@@ -179,6 +181,10 @@ func countOwnSettings(ctx context.Context, cfg *config.Config, projects []Report
 		return err
 	}
 	layers, err := profileSecrets(ctx, v2.profiles)
+	if err != nil {
+		return err
+	}
+	views, err := listRecords(ctx, v2.views)
 	if err != nil {
 		return err
 	}
@@ -215,8 +221,23 @@ func countOwnSettings(ctx context.Context, cfg *config.Config, projects []Report
 		if !inheritsPolicies(policies) {
 			p.IncidentPolicies = len(policies.Policies)
 		}
+		for _, rec := range views {
+			if workspace, ok := viewWorkspace(rec); ok && workspace == ws {
+				p.Views++
+			}
+		}
 	}
 	return nil
+}
+
+// viewWorkspace returns the workspace a stored view was saved for, "" for
+// one saved for no workspace, and false when the record does not decode.
+func viewWorkspace(rec *persis.Record) (string, bool) {
+	var stored view.ViewForStorage
+	if err := persis.Decode(rec, &stored); err != nil {
+		return "", false
+	}
+	return strings.TrimSpace(stored.ToView().Workspace), true
 }
 
 // openV2Settings opens the stores of the settings v2 keeps for the whole
@@ -253,5 +274,6 @@ func openV2Settings(cfg *config.Config) (*projectSettings, error) {
 		profileStore:  profileStore,
 		notifications: notifications,
 		incidents:     incidents,
+		views:         backend.Collection(persis.CollectionViews),
 	}, nil
 }

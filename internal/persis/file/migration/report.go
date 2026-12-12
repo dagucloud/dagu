@@ -49,13 +49,15 @@ type ReportProject struct {
 	// BaseConfigV2Order reports that the project reads its base config in
 	// v2's order, until its own base.yaml exists.
 	BaseConfigV2Order bool `json:"baseConfigV2Order"`
-	// Secrets, ProfileDefaults, NotificationRoutes, and IncidentPolicies
-	// count the workspace's own settings that move into the project. The
-	// global settings the project gets a copy of are listed apart.
+	// Secrets, ProfileDefaults, NotificationRoutes, IncidentPolicies, and
+	// Views count the workspace's own settings and saved views that move
+	// into the project. The global settings the project gets a copy of are
+	// listed apart.
 	Secrets            int `json:"secrets"`
 	ProfileDefaults    int `json:"profileDefaults"`
 	NotificationRoutes int `json:"notificationRoutes"`
 	IncidentPolicies   int `json:"incidentPolicies"`
+	Views              int `json:"views"`
 	// StateDir holds the project's state. RunsDir, LogDir, ArtifactDir, and
 	// RunWorkDir hold its runs, their logs, their artifacts, and their
 	// working directories; a path set in config.yaml places each of these
@@ -220,7 +222,8 @@ func (m *Migrator) logReport(ctx context.Context) {
 			slog.Int("secrets", p.Secrets),
 			slog.Int("profile-defaults", p.ProfileDefaults),
 			slog.Int("notification-routes", p.NotificationRoutes),
-			slog.Int("incident-policies", p.IncidentPolicies))
+			slog.Int("incident-policies", p.IncidentPolicies),
+			slog.Int("views", p.Views))
 	}
 	for _, group := range report.Attention {
 		logger.Warn(ctx, "Needs attention after the migration to projects: "+group.Title,
@@ -441,6 +444,7 @@ func stateMoves(cfg *config.Config) ([]ReportMove, error) {
 	} {
 		settings[filepath.Join(to.SettingsDir, name)] = true
 	}
+	settings[filepath.Clean(to.ViewsDir)] = true
 	for i, dir := range dirs {
 		info, err := os.Lstat(dir.V2)
 		switch {

@@ -255,6 +255,7 @@ func ownSettings(p migration.ReportProject) string {
 		{p.ProfileDefaults, "profile default", "profile defaults"},
 		{p.NotificationRoutes, "notification route", "notification routes"},
 		{p.IncidentPolicies, "incident policy", "incident policies"},
+		{p.Views, "saved view", "saved views"},
 	} {
 		if setting.count > 0 {
 			parts = append(parts, fmt.Sprintf("%d %s", setting.count, plural(setting.count, setting.one, setting.many)))
