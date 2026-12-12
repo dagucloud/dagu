@@ -12,9 +12,12 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"os"
+	"os/signal"
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 	"unicode"
 
 	"github.com/spf13/cobra"
@@ -91,6 +94,12 @@ Fails when the call or the tool reports an error.`,
 // call calls tool on server through the connection named name, asking
 // first unless the tool is marked read-only or yes, and prints its output.
 func (c *connectionCLI) call(ctx context.Context, name, server, tool, rawArgs string, yes bool) error {
+	// An interrupt ends the wait instead of the process, so confirmCall
+	// can cancel a form the server is still holding (Spec 107).
+	sigCtx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
+	defer stop()
+	ctx = sigCtx
+
 	arguments, err := toolArguments(rawArgs)
 	if err != nil {
 		return err

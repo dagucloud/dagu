@@ -4,11 +4,19 @@
 package cmd
 
 import (
+	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -124,6 +132,62 @@ func TestConnectionCallCancels(t *testing.T) {
 	var answer api.ConnectionToolCallAnswer
 	fake.body(t, answerPath, &answer)
 	assert.Equal(t, api.ConnectionToolCallAnswerActionCancel, answer.Action)
+}
+
+// An interrupt while the server's form is open cancels the form, so the
+// server stops holding the call. Spec 107 says an interrupt cancels it.
+func TestConnectionCallInterrupt(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("subprocess SIGINT is supported on Unix")
+	}
+	if os.Getenv("DAGU_CALL_INTERRUPT_CHILD") == "1" {
+		runConnectionCallInterruptChild(t)
+		return
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	child := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestConnectionCallInterrupt$")
+	child.Env = append(os.Environ(), "DAGU_CALL_INTERRUPT_CHILD=1")
+	in, err := child.StdinPipe()
+	require.NoError(t, err)
+	defer in.Close()
+	out, err := child.StdoutPipe()
+	require.NoError(t, err)
+	var stderr bytes.Buffer
+	child.Stderr = &stderr
+	require.NoError(t, child.Start())
+
+	reader := bufio.NewReader(out)
+	prompt, err := reader.ReadString('\n')
+	if err != nil || !strings.Contains(prompt, "The server asks:") {
+		_ = child.Wait()
+		t.Fatalf("expected a pending confirmation, got %q (%v); stderr: %s", prompt, err, stderr.String())
+	}
+	require.NoError(t, child.Process.Signal(os.Interrupt))
+	rest, _ := io.ReadAll(reader)
+	waitErr := child.Wait()
+	if !strings.Contains(string(rest), `"action":"cancel"`) {
+		t.Fatalf("interrupt sent no cancel answer (child exit: %v)\n%s\nstderr: %s", waitErr, rest, stderr.String())
+	}
+}
+
+// runConnectionCallInterruptChild is the process that waits on the form.
+// Its stdout is the prompt, then the confirmation body it posted.
+func runConnectionCallInterruptChild(t *testing.T) {
+	fake, client := newFakeConnectionAPI(t, map[string]any{
+		"GET /connections/work/tools": callToolsReply(true),
+		callPath:                      confirmReply(),
+		answerPath:                    doneReply(map[string]any{}),
+	})
+	c, _ := testConnectionCLI(client, os.Stdin, nil)
+	c.term.interactive = true
+	c.term.out = os.Stdout
+	_ = c.call(context.Background(), "work", "gmail", "send_message", "", false)
+	fake.mu.Lock()
+	raw := append([]byte(nil), fake.bodies[answerPath]...)
+	fake.mu.Unlock()
+	fmt.Fprintln(os.Stdout, string(raw))
 }
 
 // Without a terminal, a tool that is not read-only needs --yes, and each
