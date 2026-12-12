@@ -5,6 +5,7 @@ import { useState, useEffect, useContext } from 'react';
 import { useConfig } from '@/contexts/ConfigContext';
 import { getSessionHeaders } from '@/lib/authHeaders';
 import { AppBarContext } from '@/contexts/AppBarContext';
+import { useIsAdmin } from '@/contexts/AuthContext';
 import { useProjects } from '@/contexts/ProjectContext';
 import {
   APIKeyAllowedSurfaces,
@@ -70,6 +71,13 @@ export function APIKeyFormModal({
   const { t } = useI18n();
   const appBarContext = useContext(AppBarContext);
   const projects = useProjects();
+  const isAdmin = useIsAdmin();
+  // A manager who is not an admin gives keys roles only in the projects
+  // they manage, and no server-wide role, as the server allows.
+  const grantable = isAdmin
+    ? projects.projects
+    : projects.projects.filter((project) => project.role === UserRole.manager);
+  const newKeyRole = isAdmin ? UserRole.viewer : null;
   const remoteNode = appBarContext.selectedRemoteNode || 'local';
   const isEditing = !!apiKey;
   const [name, setName] = useState('');
@@ -79,7 +87,7 @@ export function APIKeyFormModal({
     defaultWorkspaceAccess()
   );
   const [projectAccess, setProjectAccess] = useState<ProjectAccess>({
-    role: UserRole.viewer,
+    role: newKeyRole,
     grants: [],
   });
   const [allowedSurfaces, setAllowedSurfaces] = useState<APIKeySurface[]>([
@@ -125,7 +133,7 @@ export function APIKeyFormModal({
         setDescription('');
         setRole(UserRole.viewer);
         setWorkspaceAccess(defaultWorkspaceAccess());
-        setProjectAccess({ role: UserRole.viewer, grants: [] });
+        setProjectAccess({ role: newKeyRole, grants: [] });
         setAllowedSurfaces([
           APIKeyAllowedSurfaces.rest_api,
           APIKeyAllowedSurfaces.mcp,
@@ -137,7 +145,7 @@ export function APIKeyFormModal({
       setError(null);
       setCreatedKey(null);
     }
-  }, [open, apiKey]);
+  }, [open, apiKey, newKeyRole]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -371,7 +379,8 @@ export function APIKeyFormModal({
               <ProjectAccessEditor
                 value={projectAccess}
                 onChange={setProjectAccess}
-                projects={projects.projects}
+                projects={grantable}
+                roleDisabled={!isAdmin}
               />
             ) : (
               <>
