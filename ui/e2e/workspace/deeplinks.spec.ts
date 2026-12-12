@@ -281,6 +281,51 @@ test.describe('workspace deep links', () => {
     }
   });
 
+  test('switches between the main DAG and a child from the DAG list', async ({
+    page,
+    inlineDAG,
+    gotoWorkspace,
+  }) => {
+    const children = [
+      'extract-orders-from-source-system',
+      'normalize-customer-records-from-import',
+      'publish-daily-report-to-operations',
+      'reconcile-orders-with-warehouse',
+    ];
+    const spec = children.reduce(
+      (text, name) =>
+        `${text}---\nname: ${name}\nsteps:\n  - name: child-step\n    run: echo child\n`,
+      labelledSpec('parent')
+    );
+    const dag = await inlineDAG(spec, 'e2e-ws-dag-picker');
+    await gotoWorkspace(
+      page,
+      withCarry(`/dags/${encodeURIComponent(dag.fileName)}/spec`)
+    );
+
+    const lastName = children.at(-1)!;
+    const jump = page.getByRole('button', { name: /^DAG list:/ });
+    // The hosted toolbar is hidden in the workspace-mobile project.
+    await expect(jump).toBeVisible();
+    const graph = page.getByRole('button', { name: 'Graph', exact: true });
+    if (await graph.isVisible()) await graph.click();
+    await jump.click();
+    await page.getByRole('menuitemradio', { name: lastName }).click();
+    await expect(page.getByRole('menu')).toBeHidden();
+    await expect(jump).toHaveText(lastName);
+
+    await jump.click();
+    await expect(
+      page.getByRole('menuitemradio', { name: lastName })
+    ).toHaveAttribute('aria-checked', 'true');
+    const main = page.getByRole('menuitemradio').first();
+    await expect(main).toHaveAccessibleName(`${dag.dagName} main`);
+    await main.click();
+    await expect(jump).toHaveText(dag.dagName);
+    await jump.click();
+    await expect(main).toHaveAttribute('aria-checked', 'true');
+  });
+
   // R4. parity:run-page-subrun-deeplink parity:shell-subdag-run-load
   test('opens /spec of a sub-run on the root run of that sub-run', async ({
     page,
