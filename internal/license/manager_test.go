@@ -21,6 +21,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/dagucloud/dagu/v2/internal/test/nettest"
 )
 
 // ---------------------------------------------------------------------------
@@ -1203,13 +1205,9 @@ func TestManager_doHeartbeat(t *testing.T) {
 		claims := validClaims()
 		token := signToken(t, priv, claims)
 
-		// Start and immediately close the server to produce connection-refused errors.
-		deadSrv := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, _ *http.Request) {}))
-		deadSrv.Close()
-
 		m := NewManager(ManagerConfig{
 			LicenseDir: t.TempDir(),
-			CloudURL:   deadSrv.URL,
+			CloudURL:   "http://" + nettest.RefusedAddr,
 		}, pub, nil, slog.Default())
 		m.state.Update(claims, token)
 

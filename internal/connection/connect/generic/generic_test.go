@@ -27,6 +27,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/connection/connect"
 	"github.com/dagucloud/dagu/v2/internal/connection/connect/generic"
 	"github.com/dagucloud/dagu/v2/internal/persis/file"
+	"github.com/dagucloud/dagu/v2/internal/test/nettest"
 	"github.com/dagucloud/dagu/v2/internal/test/oauth2test"
 )
 
@@ -298,9 +299,7 @@ func TestDeviceTokenTransient(t *testing.T) {
 			return srv.URL
 		}},
 		{name: "Refused", wantTransient: true, server: func(*testing.T) string {
-			srv := httptest.NewServer(answer(http.StatusOK))
-			srv.Close()
-			return srv.URL
+			return "http://" + nettest.RefusedAddr
 		}},
 		{name: "NoAccessToken", wantErr: "no access token", server: func(t *testing.T) string {
 			srv := httptest.NewServer(answer(http.StatusOK))
