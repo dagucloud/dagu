@@ -10,6 +10,7 @@ import (
 	"io"
 	"io/fs"
 	"math"
+	"math/bits"
 	"strconv"
 	"strings"
 )
@@ -89,10 +90,12 @@ func sameID(field string, id uint32) bool {
 }
 
 // fileID reads an ID field of an account file as the files parser of glibc
-// does, with strtoul in base 10 clamped to 32 bits: white space, an optional
-// sign, then decimal digits, which must end the field. A value above
-// 4294967295, and a negative value other than zero, read as 4294967295. ok is
-// false for a field that glibc rejects, whose row names no account.
+// does: strtoul in base 10 at 64 bits, then a clamp to 32 bits. White space
+// and an optional sign come before the decimal digits, which must end the
+// field. A magnitude above 18446744073709551615 reads as that maximum; else a
+// minus sign negates the magnitude at 64 bits. A value above 4294967295 then
+// reads as 4294967295. ok is false for a field that glibc rejects, whose row
+// names no account.
 func fileID(field string) (id uint32, ok bool) {
 	digits := strings.TrimLeft(field, " \t\n\v\f\r")
 	negative := false
@@ -104,15 +107,23 @@ func fileID(field string) (id uint32, ok bool) {
 		return 0, false
 	}
 	var n uint64
+	overflow := false
 	for _, c := range []byte(digits) {
 		if c < '0' || c > '9' {
 			return 0, false
 		}
-		if n <= math.MaxUint32 {
-			n = n*10 + uint64(c-'0')
-		}
+		hi, lo := bits.Mul64(n, 10)
+		sum, carry := bits.Add64(lo, uint64(c-'0'), 0)
+		overflow = overflow || hi != 0 || carry != 0
+		n = sum
 	}
-	if n > math.MaxUint32 || (negative && n != 0) {
+	switch {
+	case overflow:
+		n = math.MaxUint64
+	case negative:
+		n = -n
+	}
+	if n > math.MaxUint32 {
 		return math.MaxUint32, true
 	}
 	return uint32(n), true

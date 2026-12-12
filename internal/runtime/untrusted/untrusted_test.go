@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"math"
 	"os"
 	"path/filepath"
 	goruntime "runtime"
@@ -96,13 +97,15 @@ func TestCheckFreeID(t *testing.T) {
 		"leading zero":   {files: files(root+"alice:x:061000:100::/home/alice:/bin/sh\n", ""), want: `the restricted user ID 61000 (sandbox.uid) is the user account "alice" of the host`},
 		// glibc reads an ID with strtoul: white space and a sign before the
 		// digits, and nothing after them.
-		"plus user":       {files: files(root+"alice:x:+61000:100::/:/bin/sh\n", ""), want: `the restricted user ID 61000 (sandbox.uid) is the user account "alice" of the host`},
-		"space user":      {files: files(root+"alice:x: 61000:100::/:/bin/sh\n", ""), want: `the restricted user ID 61000 (sandbox.uid) is the user account "alice" of the host`},
-		"tab user":        {files: files(root+"alice:x:\t+061000:100::/:/bin/sh\n", ""), want: `the restricted user ID 61000 (sandbox.uid) is the user account "alice" of the host`},
-		"plus primary":    {files: files(root+"bob:x:1001:+61000::/:/bin/sh\n", ""), want: `the restricted user ID 61000 (sandbox.uid) is the primary group of the user account "bob" of the host`},
-		"space primary":   {files: files(root+"bob:x:1001: 61000::/:/bin/sh\n", ""), want: `the restricted user ID 61000 (sandbox.uid) is the primary group of the user account "bob" of the host`},
-		"plus group":      {files: files(root, "staff:x:+61000:\n"), want: `the restricted user ID 61000 (sandbox.uid) is the group "staff" of the host`},
-		"space group":     {files: files(root, "staff:x: 61000:\n"), want: `the restricted user ID 61000 (sandbox.uid) is the group "staff" of the host`},
+		"plus user":     {files: files(root+"alice:x:+61000:100::/:/bin/sh\n", ""), want: `the restricted user ID 61000 (sandbox.uid) is the user account "alice" of the host`},
+		"space user":    {files: files(root+"alice:x: 61000:100::/:/bin/sh\n", ""), want: `the restricted user ID 61000 (sandbox.uid) is the user account "alice" of the host`},
+		"tab user":      {files: files(root+"alice:x:\t+061000:100::/:/bin/sh\n", ""), want: `the restricted user ID 61000 (sandbox.uid) is the user account "alice" of the host`},
+		"plus primary":  {files: files(root+"bob:x:1001:+61000::/:/bin/sh\n", ""), want: `the restricted user ID 61000 (sandbox.uid) is the primary group of the user account "bob" of the host`},
+		"space primary": {files: files(root+"bob:x:1001: 61000::/:/bin/sh\n", ""), want: `the restricted user ID 61000 (sandbox.uid) is the primary group of the user account "bob" of the host`},
+		"plus group":    {files: files(root, "staff:x:+61000:\n"), want: `the restricted user ID 61000 (sandbox.uid) is the group "staff" of the host`},
+		"space group":   {files: files(root, "staff:x: 61000:\n"), want: `the restricted user ID 61000 (sandbox.uid) is the group "staff" of the host`},
+		// A minus sign negates at 64 bits before the clamp to 32 bits.
+		"negative wrap":   {files: files(root+"wrap:x:-18446744073709490616:1::/:/bin/sh\n", ""), want: `the restricted user ID 61000 (sandbox.uid) is the user account "wrap" of the host`},
 		"other spellings": {files: files(root+"neg:x:-61000:-61000::/:/bin/sh\nbig:x:4295028296:1::/:/bin/sh\ntail:x:61000 :1::/:/bin/sh\nsign:x:+ 61000:1::/:/bin/sh\n", "neg:x:-61000:\n")},
 		"primary group":   {files: files(root+"bob:x:1001:0061000::/home/bob:/bin/sh\n", ""), want: `the restricted user ID 61000 (sandbox.uid) is the primary group of the user account "bob" of the host`},
 		"group":           {files: files(root, "staff:x:61000:carol\n"), want: `the restricted user ID 61000 (sandbox.uid) is the group "staff" of the host`},
@@ -114,6 +117,33 @@ func TestCheckFreeID(t *testing.T) {
 		} else {
 			assert.EqualError(t, err, tc.want, name)
 		}
+	}
+}
+
+// fileID reads an ID as strtoul of glibc in base 10 does at 64 bits, then
+// clamps it to 32 bits as the files parser of glibc does.
+func TestFileID(t *testing.T) {
+	t.Parallel()
+
+	for field, want := range map[string]uint32{
+		"61000":                   61000,
+		" +061000":                61000,
+		"-0":                      0,
+		"-1":                      math.MaxUint32,
+		"4294967296":              math.MaxUint32,
+		"18446744073709551615":    math.MaxUint32,
+		"-18446744073709551615":   1,
+		"-18446744073709551616":   math.MaxUint32,
+		"-18446744073709490616":   61000,
+		"99999999999999999999999": math.MaxUint32,
+	} {
+		got, ok := fileID(field)
+		assert.True(t, ok, field)
+		assert.Equal(t, want, got, field)
+	}
+	for _, field := range []string{"", " ", "+", "61000x", "61000 ", "+ 61000", "0x10"} {
+		_, ok := fileID(field)
+		assert.False(t, ok, field)
 	}
 }
 
