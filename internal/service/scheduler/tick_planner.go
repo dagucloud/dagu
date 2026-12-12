@@ -2010,7 +2010,7 @@ func (tp *TickPlanner) resume(ctx context.Context, now time.Time) {
 			continue
 		}
 		tp.mu.RLock()
-		from := ComputeReplayFrom(dag.CatchupWindow, lastTick,
+		from := ComputeReplayFrom(dag.CatchupWindow, tp.replayAfter(lastTick),
 			tp.watermarkState.DAGs[name].LastScheduledTime, now)
 		tp.mu.RUnlock()
 		buffer := tp.buffers[name]
