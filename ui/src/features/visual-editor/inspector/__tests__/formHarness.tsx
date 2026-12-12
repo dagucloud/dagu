@@ -5,7 +5,7 @@ import Form from '@rjsf/shadcn';
 import type { RJSFSchema, UiSchema } from '@rjsf/utils';
 import validator from '@rjsf/validator-ajv8';
 import { render } from '@testing-library/react';
-import type { ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
 import { MemoryRouter } from 'react-router-dom';
 import { SWRConfig } from 'swr';
 import { vi } from 'vitest';
@@ -32,7 +32,10 @@ import {
  * a router for the links of the fields, an empty request cache for their
  * dialogs, and in project while one is given. `onChange` receives the form
  * data of each change; `setConnections` renders the form again with other
- * connections.
+ * connections. `useConnections` reads the connections on each render, as
+ * the editor does, in place of `connections`; the form's data is then kept
+ * as the editor keeps it, since rjsf sets it from its props again on any
+ * change of them.
  */
 export function renderInspectorForm(
   schema: JSONSchema,
@@ -42,6 +45,7 @@ export function renderInspectorForm(
     uiSchema?: UiSchema;
     candidates?: ReferenceCandidate[];
     connections?: EditorConnections;
+    useConnections?: () => EditorConnections;
     project?: string;
   } = {}
 ) {
@@ -72,11 +76,15 @@ export function renderInspectorForm(
       </MemoryRouter>
     </SWRConfig>
   );
-  const form = (connections = options.connections ?? NO_CONNECTIONS) => (
+  const form = (
+    connections = options.connections ?? NO_CONNECTIONS,
+    data: unknown = formData,
+    keep?: (data: unknown) => void
+  ) => (
     <Form
       tagName="div"
       schema={schema as RJSFSchema}
-      formData={formData}
+      formData={data}
       validator={validator}
       widgets={inspectorWidgets}
       fields={inspectorFields}
@@ -89,14 +97,23 @@ export function renderInspectorForm(
       disabled={options.disabled}
       noHtml5Validate
       showErrorList={false}
-      onChange={(event) => onChange(event.formData)}
+      onChange={(event) => {
+        keep?.(event.formData);
+        onChange(event.formData);
+      }}
     />
   );
-  const view = render(form(), { wrapper });
+  const { useConnections } = options;
+  const Live = ({ connections }: { connections?: EditorConnections }) => {
+    const [data, setData] = useState(formData);
+    const live = useConnections?.();
+    return live ? form(live, data, setData) : form(connections);
+  };
+  const view = render(<Live />, { wrapper });
   return {
     ...view,
     onChange,
     setConnections: (connections: EditorConnections) =>
-      view.rerender(form(connections)),
+      view.rerender(<Live connections={connections} />),
   };
 }
