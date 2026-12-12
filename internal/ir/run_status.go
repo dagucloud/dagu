@@ -742,6 +742,14 @@ func (st *DAGRunStatus) HasUnsettledFailure() bool {
 	return false
 }
 
+// AwaitsAutoRetry reports whether the failed run has DAG-level automatic
+// retries left that will still run: a run with an unsettled failure has
+// none, whatever its retry count.
+func (st *DAGRunStatus) AwaitsAutoRetry() bool {
+	return st != nil && st.Status == Failed &&
+		st.AutoRetryCount < st.AutoRetryLimit && !st.HasUnsettledFailure()
+}
+
 func isUnsettledFailureNode(node *Node) bool {
 	return node != nil && node.Unsettled && (node.Status == NodeFailed || node.Status == NodeAborted)
 }

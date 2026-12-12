@@ -387,7 +387,7 @@ const retryStartGrace = time.Minute
 // run: it has retries left, and the scheduler still scans it. The DAG's
 // retry policy applies to a backfill run before the backfill counts it.
 func awaitsAutoRetry(status *ir.DAGRunStatus, now time.Time, window time.Duration) bool {
-	if window <= 0 || status.Status != ir.Failed || status.AutoRetryCount >= status.AutoRetryLimit || status.HasUnsettledFailure() {
+	if window <= 0 || !status.AwaitsAutoRetry() {
 		return false
 	}
 	return status.CreatedAt > 0 && now.Sub(time.UnixMilli(status.CreatedAt)) < window

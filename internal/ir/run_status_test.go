@@ -843,3 +843,24 @@ func TestNodeUnsettledJSON(t *testing.T) {
 		OnExit: &ir.Node{Step: ir.Step{Name: "onExit"}, Status: ir.NodeAborted, Unsettled: true},
 	}).HasUnsettledFailure())
 }
+
+func TestAwaitsAutoRetry(t *testing.T) {
+	unsettled := []*ir.Node{{Step: ir.Step{Name: "act"}, Status: ir.NodeFailed, Unsettled: true}}
+	for name, tc := range map[string]struct {
+		status ir.DAGRunStatus
+		want   bool
+	}{
+		"retries left":      {status: ir.DAGRunStatus{Status: ir.Failed, AutoRetryCount: 1, AutoRetryLimit: 2}, want: true},
+		"retries spent":     {status: ir.DAGRunStatus{Status: ir.Failed, AutoRetryCount: 2, AutoRetryLimit: 2}},
+		"no retry policy":   {status: ir.DAGRunStatus{Status: ir.Failed}},
+		"not failed":        {status: ir.DAGRunStatus{Status: ir.Succeeded, AutoRetryLimit: 2}},
+		"unsettled failure": {status: ir.DAGRunStatus{Status: ir.Failed, AutoRetryLimit: 2, Nodes: unsettled}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			assert.Equal(t, tc.want, tc.status.AwaitsAutoRetry())
+		})
+	}
+
+	var missing *ir.DAGRunStatus
+	assert.False(t, missing.AwaitsAutoRetry())
+}

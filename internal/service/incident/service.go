@@ -847,7 +847,7 @@ func isFinalFailure(status *ir.DAGRunStatus) bool {
 	if status == nil || status.Status != ir.Failed {
 		return false
 	}
-	return status.AutoRetryLimit <= 0 || status.AutoRetryCount >= status.AutoRetryLimit || status.HasUnsettledFailure()
+	return !status.AwaitsAutoRetry()
 }
 
 func eventWorkspaceName(event chatbridge.NotificationEvent) string {
