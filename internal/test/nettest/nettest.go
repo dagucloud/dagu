@@ -15,9 +15,10 @@ package nettest
 const RefusedAddr = "127.0.0.1:1"
 
 // RefusedAddrIPv6 is port 1 on the IPv6 loopback, which no test binds
-// either. A dial to it fails at once: it is refused where the host has an
-// IPv6 loopback address, and fails with "cannot assign requested address"
-// where IPv6 is disabled.
+// either. A dial to it fails at once. It is refused where the host has an
+// IPv6 loopback address and fails another way where it has none, such as
+// "cannot assign requested address", so a test can rely on the failure but
+// not on a refusal.
 //
 // As a string, RefusedAddrIPv6 sorts after every 127.0.0.1 address, so a
 // test can place an address nothing answers after a loopback listener in an
