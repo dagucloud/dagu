@@ -150,6 +150,9 @@ message PollRequest {
   // worker that sends none claims only tasks of the default project's own
   // DAGs.
   bool projects = 6;
+  // The worker's sandbox.mode: "user", "off", or empty when it sets none.
+  // Only a worker with "user" or "off" claims a task that needs_sandbox.
+  string sandbox_mode = 7;
 }
 
 // Response message for polling a task.
@@ -267,6 +270,9 @@ message Task {
   // Skills that the steps of the definition list, as JSON: the snapshot the
   // run received when it was admitted. Empty when no step lists a skill.
   string skills_json = 53;
+  // Set by the coordinator when the definition or a local DAG has an
+  // untrusted step, so only a worker with a sandbox mode claims the task.
+  bool needs_sandbox = 54;
 }
 
 // ProjectScope addresses the runs of one project: those of its own DAGs, or
@@ -376,6 +382,7 @@ message HeartbeatRequest {
   HostEnvironment environment = 8;  // Where the worker runs; unset by an older worker
   repeated string connection_consumers = 9; // As PollRequest.connection_consumers
   bool projects = 10; // As PollRequest.projects
+  string sandbox_mode = 11; // As PollRequest.sandbox_mode
 }
 
 // A reading of the resources of the machine a worker runs on, or of its

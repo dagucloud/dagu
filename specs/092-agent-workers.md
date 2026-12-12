@@ -2,9 +2,18 @@
 
 ## Status
 
-Not implemented. Worker support for `agent.run` is planned.
+Partially implemented. Worker support for `agent.run` is planned.
 
 On main:
+
+- A worker reports its sandbox mode, and the coordinator places a run that needs a sandbox, as the
+  definition reads when the run is dispatched, only on a worker that reports `user` or `off`, by
+  the rules of [Routing](#routing). A run that reaches a worker without a mode all the same fails
+  its untrusted step with `sandbox_required`.
+- Before it enrolls or polls, a worker with `sandbox.mode: user` checks the kernel and privilege
+  prerequisites of an isolated step and that a child process can switch to the configured
+  `sandbox.uid` and `sandbox.gid`, which must be neither 0 nor its own IDs. A failure stops the
+  worker with exit code 1. `dagu worker --check` runs the same check.
 
 - On a worker, an `agent.run` step fails when Dagu sets up its executor, before its CLI starts:
   `step "<name>": agent.run is not supported on a worker by this version of Dagu yet; run the DAG
@@ -28,9 +37,8 @@ On main:
   a snapshot of each skill of its DAG.
 
 Not implemented yet: one restricted user for each run
-([Spec 103](103-untrusted-steps.md#the-restricted-user)), the report of the sandbox mode and the
-match of [Routing](#routing), the [check at start](#start), the [clean state between
-runs](#clean-state-between-runs), the stop of a worker [when isolation is
+([Spec 103](103-untrusted-steps.md#the-restricted-user)), the check of the range of restricted
+users at [start](#start), the [clean state between runs](#clean-state-between-runs), the stop of a worker [when isolation is
 lost](#when-isolation-is-lost), and [`agent.run` on a worker](#agentrun-on-a-worker).
 
 ## Scope
@@ -155,7 +163,7 @@ on main, `agent.run` runs only in a local run.
 | The agent leaves a process to watch a later step. | Main: at the end of each untrusted step, Dagu attempts to kill every process of its restricted user ([103](103-untrusted-steps.md#isolation)). A failed kill loses isolation. Planned: the worker stops [when isolation is lost](#when-isolation-is-lost). | On main, a worker that lost isolation keeps polling and runs trusted-only runs. |
 | The agent leaves a file for a later run. | Main: Dagu attempts to remove the private `HOME` and `TMPDIR` of an untrusted step at its end ([103](103-untrusted-steps.md#isolation)), and the worker attempts to remove the work directory. Planned: before a restricted user serves another run, Dagu kills its processes and removes what it owns in the shared temporary folders ([103](103-untrusted-steps.md#the-restricted-user)). | On main, the isolated steps of every run of a process use its one restricted user, and outside the cleanup of a step and of a task, a file that user left can stay for a later run. A trusted step can read a file that a restricted user left readable. |
 | The agent reads a file of the worker or of another run. | Planned: outermost runs that hold restricted users at the same time hold distinct users, and a child run in their process shares the user of its outermost run. Only the worker user and that restricted user can pass the folder that protects the work directory and the private step files of each run ([103](103-untrusted-steps.md#isolation)). Deployment: the worker files are not readable by a restricted user. | A file outside those private paths follows its Unix permissions: one that every user may read stays readable. A restricted user can read the arguments of other processes, those of other runs included, when `/proc` lets it see them ([103](103-untrusted-steps.md#limits)). |
-| A run with an untrusted step goes to a worker without a sandbox. | Planned: a run that needs a sandbox goes only to a worker that reports a mode ([Routing](#routing)). Main: a worker with no mode fails each untrusted step with `sandbox_required`. | A worker with `off` runs it with the access of the worker user. The coordinator trusts the mode that a worker reports. |
+| A run with an untrusted step goes to a worker without a sandbox. | Main: a run that needs a sandbox goes only to a worker that reports a mode ([Routing](#routing)), and a worker with no mode fails each untrusted step with `sandbox_required`. | A worker with `off` runs it with the access of the worker user. The coordinator trusts the mode that a worker reports. |
 | The agent calls the coordinator. | Deployment: TLS and `coordinator.require_token: true`, and the restricted user cannot read the token or the worker key ([Security settings](#security-settings)). | Health calls, and enrollment with an invite, follow their own rules ([108](108-peer-transport.md)). |
 | A worker credential is stolen, or a worker is compromised. | Main: a built-in worker certificate acts for a run only when it accepted the run, and can be revoked ([108](108-peer-transport.md)). Deployment: only user 0 can read the credential. | A compromised worker exposes its current and later runs, its readable volumes, its credentials and its network paths. A stolen certificate can act as that worker, including claiming work, until it expires or is revoked. A stolen peer token has broader scope, subject to the attempt checks. |
 | The agent calls a tool of the tool bridge. | Main: a tool of the bridge takes no input that the agent sets ([091](091-agent-node.md#status)). An input that the agent sets later is agent data under 104. | The agent can call any trusted tool in its allowed catalog. A tool that trusts its arguments. |
@@ -164,14 +172,15 @@ on main, `agent.run` runs only in a local run.
 
 ## Routing
 
-This section is planned.
-
 ### Match
 
 A worker reports its sandbox mode with its polls and heartbeats. The match of a run and a worker
 keeps its rules, such as `worker_selector` and the connection consumers of
 [Spec 094](094-ai-gateway.md#version-check), and adds one: a run of a DAG that needs a sandbox
-goes only to a worker that reports `user` or `off`.
+goes only to a worker that reports `user` or `off`. The coordinator reads the need from the
+definition when it dispatches the run; a run that reaches a worker without a mode all the same, as
+from an older coordinator or with a definition that differs on the worker, fails its untrusted step
+with `sandbox_required`.
 
 | Worker reports | A DAG that needs a sandbox | A DAG that needs none |
 | --- | --- | --- |
@@ -218,9 +227,10 @@ failure names the failed check and stops the worker with exit code 1. The checks
 run gets it happen at assignment, as Spec 103 states.
 
 With `sandbox.mode: user`, `dagu worker --check` runs this check too, beside its check of the link
-to the coordinator ([Spec 108](108-peer-transport.md)). On main, Dagu checks the kernel and
-privilege prerequisites when it sets up each isolated step, and `dagu worker --check` checks only
-the link.
+to the coordinator ([Spec 108](108-peer-transport.md)). On main, the check at start and `dagu
+worker --check` verify the kernel and privilege prerequisites and the switch to the configured
+`sandbox.uid` and `sandbox.gid`, not a range, and Dagu checks the prerequisites again when it sets
+up each isolated step.
 
 ### Clean state between runs
 

@@ -126,6 +126,24 @@ func NoProjectWorkerConditions(checkedAt time.Time) []DAGRunCondition {
 	}
 }
 
+// NoSandboxWorkerConditions are the conditions a run of a DAG with an
+// untrusted step waits under when no healthy matching worker has a sandbox
+// mode. The scheduler's queue and the coordinator write the same pair.
+func NoSandboxWorkerConditions(checkedAt time.Time) []DAGRunCondition {
+	return []DAGRunCondition{
+		NewDAGRunCondition(DAGRunConditionRunnable, DAGRunConditionStatusFalse, DAGRunReasonNoMatchingWorker,
+			NoSandboxWorkerRunnableMessage, checkedAt),
+		NewDAGRunCondition(DAGRunConditionWorkerReady, DAGRunConditionStatusFalse, DAGRunReasonNoMatchingWorker,
+			NoSandboxWorkerReadyMessage, checkedAt),
+	}
+}
+
+// Messages of NoSandboxWorkerConditions.
+const (
+	NoSandboxWorkerRunnableMessage = "The DAG-run cannot start because it has an untrusted step, and no healthy matching worker reports sandbox.mode user or off. Set sandbox.mode in the configuration of a worker that runs in a container."
+	NoSandboxWorkerReadyMessage    = "No healthy matching worker reports sandbox.mode user or off. Set sandbox.mode in the configuration of a worker that runs in a container."
+)
+
 // Messages of NoProjectWorkerConditions.
 const (
 	NoProjectWorkerRunnableMessage = "The DAG-run cannot start because it belongs to another project than the default one, and every healthy matching worker runs a Dagu version without projects, or has projects off. Upgrade the matching workers and turn projects on."
