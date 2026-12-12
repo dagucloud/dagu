@@ -84,6 +84,17 @@ describe('readToolInput', () => {
       { $ref: '#/$defs/Id', description: 'The id.' },
       { kind: 'text', description: 'The id.' },
     ],
+    // Older Pydantic versions write a reference to a model this way.
+    [
+      'allOf of one reference',
+      { allOf: [{ $ref: '#/$defs/Id' }], description: 'The owner.' },
+      { kind: 'text', description: 'The owner.' },
+    ],
+    [
+      'anyOf of one branch',
+      { anyOf: [{ type: 'integer' }] },
+      { kind: 'scalar', type: 'integer' },
+    ],
   ])('reads %s', (_, schema, shape) => {
     expect(
       shapeOf(schema, {
@@ -140,7 +151,7 @@ describe('readToolInput', () => {
 
     expect(input?.properties.tree).toEqual({
       kind: 'object',
-      properties: { child: { kind: 'free' } },
+      properties: { child: { kind: 'free', types: ['object'], cut: true } },
       required: [],
       extra: { kind: 'free' },
     });
@@ -173,6 +184,41 @@ describe('readToolInput', () => {
     count(input);
     expect(shapes).toBeLessThan(1000);
     expect(objectForm(input, {}).schema.properties).toHaveProperty('root');
+  });
+
+  // The bounds cut the deepest objects first: an input that takes them all
+  // leaves the typed controls of the inputs after it, and says it was cut.
+  it('keeps the inputs after one that the bounds cut', () => {
+    const defs: Record<string, unknown> = { T0: { type: 'string' } };
+    for (let level = 1; level <= 12; level++) {
+      const ref = { $ref: `#/$defs/T${level - 1}` };
+      defs[`T${level}`] = {
+        type: 'object',
+        properties: { left: ref, right: ref },
+      };
+    }
+    const input = readToolInput({
+      type: 'object',
+      properties: {
+        tree: { $ref: '#/$defs/T12' },
+        limit: { type: 'integer' },
+        state: { enum: ['open', 'closed'] },
+        flag: { type: 'boolean' },
+      },
+      $defs: defs,
+    })!;
+
+    expect(input.properties.limit).toEqual({ kind: 'scalar', type: 'integer' });
+    expect(input.properties.state).toEqual({
+      kind: 'choice',
+      values: ['open', 'closed'],
+    });
+    expect(input.properties.flag).toEqual({ kind: 'scalar', type: 'boolean' });
+    let node = input.properties.tree!;
+    while (node.kind === 'object') {
+      node = node.properties.left!;
+    }
+    expect(node).toEqual({ kind: 'free', types: ['object'], cut: true });
   });
 
   // A key such as __proto__ is a key of the input, not of the prototype.

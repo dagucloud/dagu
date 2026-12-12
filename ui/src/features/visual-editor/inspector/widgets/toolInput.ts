@@ -3,7 +3,11 @@
 
 import type { RJSFSchema, UiSchema } from '@rjsf/utils';
 import type { JSONSchema } from '../../contracts';
-import { JSON_TYPES_OPTION, type JsonType } from './JsonValueField';
+import {
+  JSON_TYPES_OPTION,
+  TOO_LARGE_OPTION,
+  type JsonType,
+} from './JsonValueField';
 import { isLongText } from './uiSchema';
 import { REFERENCE_AS_TEXT_OPTION, type ScalarKind } from './ValueOrReference';
 
@@ -14,7 +18,8 @@ type Scalar = string | number | boolean;
  * value takes a `${...}` reference: `text` as typed, `scalar` and `choice`
  * beside a value of their type or one of their values, and `map` in its
  * values. `free` stands for a schema that the form cannot show as fields,
- * whose value is edited as text or JSON of the types that it names.
+ * whose value is edited as text or JSON of the types that it names; `cut`
+ * marks one that it could show, past the bounds of the form.
  */
 export type InputShape = { description?: string } & (
   | { kind: 'text' }
@@ -23,8 +28,15 @@ export type InputShape = { description?: string } & (
   | { kind: 'map' }
   | ObjectShape
   | { kind: 'array'; items: InputShape }
-  | { kind: 'free'; types?: JsonType[] }
+  | FreeShape
 );
+
+/** A value that the form edits as text or JSON. */
+interface FreeShape {
+  kind: 'free';
+  types?: JsonType[];
+  cut?: boolean;
+}
 
 /**
  * An object of the input, with its properties and the required ones.
@@ -46,13 +58,18 @@ export interface ValueForm {
 }
 
 /**
- * The most schemas that one input reads. A definition that several
- * properties refer to is read at each of them, so a small schema can stand
- * for a large form; past the budget a value is free.
+ * The most schemas that the form of a tool's input reads. A definition
+ * that several properties refer to is read at each of them, so a small
+ * schema can stand for a large form.
  */
 const MAX_SHAPES = 500;
-/** The deepest objects and arrays that the form shows as fields. */
-const MAX_DEPTH = 8;
+/**
+ * The most levels of objects and arrays, the arguments among them, that
+ * the form shows as fields.
+ */
+const MAX_LEVELS = 8;
+
+const COMBINATORS = ['allOf', 'anyOf', 'oneOf'] as const;
 
 const JSON_TYPES: readonly string[] = [
   'string',
@@ -66,8 +83,10 @@ const JSON_TYPES: readonly string[] = [
 const SCALAR_TYPES: readonly string[] = ['integer', 'number', 'boolean'];
 
 /**
- * Keys that rjsf cannot set: lodash `set`, which the form writes with,
- * refuses them. The form shows their values and leaves the edit to YAML.
+ * Keys that the form cannot set: lodash `set`, which rjsf writes with,
+ * refuses them. `constructor` and `prototype` show as they are, to be
+ * edited in YAML. rjsf's copy of the form data drops `__proto__`, which
+ * then shows nowhere and stays in the step as it is.
  */
 const UNSETTABLE_KEYS: ReadonlySet<string> = new Set([
   '__proto__',
@@ -148,12 +167,20 @@ function unionTypes(node: Record<string, unknown>): JsonType[] | undefined {
   return [...types];
 }
 
-function free(node: Record<string, unknown>, description?: string): InputShape {
+function free(
+  node: Record<string, unknown>,
+  description?: string
+): FreeShape & { description?: string } {
   return {
     kind: 'free',
     types: typesOf(node.type) ?? unionTypes(node),
     description,
   };
+}
+
+/** A value of node that the bounds of the form keep from its fields. */
+function cut(node: Record<string, unknown>, description?: string): InputShape {
+  return { ...free(node, description), cut: true };
 }
 
 /** The JSON types that the form of shape writes, or none for any. */
@@ -196,30 +223,43 @@ function soleType(type: unknown): string | null | undefined {
   return types[0];
 }
 
-/** The one branch of a union with null, as a nullable value declares it. */
-function nullableBranch(node: Record<string, unknown>): unknown {
-  const branches = node.anyOf ?? node.oneOf;
-  if (!Array.isArray(branches)) {
+/**
+ * The one schema that a combinator stands for: the sole branch of `allOf`,
+ * as older Pydantic versions refer to a model, or the one branch of `anyOf`
+ * or `oneOf` besides null, as a nullable value is written.
+ */
+function soleBranch(node: Record<string, unknown>): unknown {
+  const used = COMBINATORS.filter((key) => node[key] !== undefined);
+  const key = used.length === 1 ? used[0] : undefined;
+  const branches = key ? node[key] : undefined;
+  if (!Array.isArray(branches) || node.not || node.if) {
     return undefined;
   }
-  const others = branches.filter(
-    (branch) => !(isRecord(branch) && branch.type === 'null')
-  );
-  return others.length === 1 && others.length < branches.length
-    ? others[0]
-    : undefined;
+  const others =
+    key === 'allOf'
+      ? branches
+      : branches.filter(
+          (branch) => !(isRecord(branch) && branch.type === 'null')
+        );
+  return others.length === 1 ? others[0] : undefined;
 }
 
-function withDescription(
+/** shape with the description written beside the schema that holds it. */
+function described(
   shape: InputShape,
   description: string | undefined
 ): InputShape {
-  return description && !shape.description ? { ...shape, description } : shape;
+  return description ? { ...shape, description } : shape;
 }
 
-/** The input schema that a read is in, and the shapes that it can still read. */
+/**
+ * A read of an input schema: the root, for local references; the levels of
+ * objects and arrays that it shows as fields; and the schemas that it can
+ * still read, below zero once it read too many.
+ */
 interface Reading {
   root: unknown;
+  levels: number;
   left: number;
 }
 
@@ -229,37 +269,26 @@ function readShape(
   refs: ReadonlySet<string>,
   depth: number
 ): InputShape {
-  if (!isRecord(node)) {
+  reading.left--;
+  if (reading.left < 0 || !isRecord(node)) {
     return { kind: 'free' };
   }
   const description =
     typeof node.description === 'string' ? node.description : undefined;
-  if (reading.left <= 0 || depth > MAX_DEPTH) {
-    return free(node, description);
-  }
-  reading.left--;
   if (typeof node.$ref === 'string') {
-    // A schema that refers to itself would read forever.
-    const target = refs.has(node.$ref)
-      ? undefined
-      : pointerTarget(reading.root, node.$ref);
+    const target = pointerTarget(reading.root, node.$ref);
     if (!isRecord(target)) {
       return { kind: 'free', description };
     }
-    const shape = readShape(
-      target,
-      reading,
-      new Set(refs).add(node.$ref),
-      depth
-    );
-    return description ? { ...shape, description } : shape;
+    // A schema that refers to itself would read forever.
+    const shape = refs.has(node.$ref)
+      ? cut(target)
+      : readShape(target, reading, new Set(refs).add(node.$ref), depth);
+    return described(shape, description);
   }
-  const branch = nullableBranch(node);
+  const branch = soleBranch(node);
   if (branch !== undefined) {
-    return withDescription(
-      readShape(branch, reading, refs, depth),
-      description
-    );
+    return described(readShape(branch, reading, refs, depth), description);
   }
   if (node.anyOf || node.oneOf || node.allOf || node.not || node.if) {
     return free(node, description);
@@ -278,25 +307,35 @@ function readShape(
     return { kind: 'scalar', type: type as ScalarKind, description };
   }
   if (type === 'array') {
-    return isRecord(node.items)
-      ? {
-          kind: 'array',
-          items: readShape(node.items, reading, refs, depth + 1),
-          description,
-        }
-      : free(node, description);
+    if (!isRecord(node.items)) {
+      return free(node, description);
+    }
+    if (depth >= reading.levels) {
+      return cut(node, description);
+    }
+    return {
+      kind: 'array',
+      items: readShape(node.items, reading, refs, depth + 1),
+      description,
+    };
   }
   if (
     (type === 'object' || type === undefined) &&
     isRecord(node.properties) &&
     Object.keys(node.properties).length > 0
   ) {
-    const properties = Object.fromEntries(
-      Object.entries(node.properties).map(([key, property]) => [
-        key,
-        readShape(property, reading, refs, depth + 1),
-      ])
-    );
+    if (depth >= reading.levels) {
+      return cut(node, description);
+    }
+    const entries: [string, InputShape][] = [];
+    for (const [key, property] of Object.entries(node.properties)) {
+      // A read past its budget is dropped: it stops here.
+      if (reading.left < 0) {
+        break;
+      }
+      entries.push([key, readShape(property, reading, refs, depth + 1)]);
+    }
+    const properties = Object.fromEntries(entries);
     const required = Array.isArray(node.required)
       ? node.required.filter(
           (key): key is string =>
@@ -326,17 +365,26 @@ function readShape(
  * The object of a tool's input schema that the form edits, or null when the
  * schema lists no input. Local `$ref`s are read in place; a schema of
  * another dialect, such as MCP's default draft 2020-12, is read for the
- * keywords that draft-07 shares with it. A schema past the form's bounds
- * of size and depth is read as free values from there, so a schema from a
- * server cannot stall the editor.
+ * keywords that draft-07 shares with it. The form shows as many levels of
+ * objects and arrays as fit in its bounds, and the objects and arrays past
+ * them as cut free values, so a schema from a server cannot stall the
+ * editor; other values keep their kinds at every level.
  */
 export function readToolInput(inputSchema: unknown): ObjectShape | null {
-  const shape = readShape(
-    inputSchema,
-    { root: inputSchema, left: MAX_SHAPES },
-    new Set(),
-    0
-  );
+  let shape: InputShape = { kind: 'free' };
+  for (let levels = MAX_LEVELS; levels > 0; levels--) {
+    // One level reads each input once, with its references: it needs no
+    // budget.
+    const reading: Reading = {
+      root: inputSchema,
+      levels,
+      left: levels > 1 ? MAX_SHAPES : Number.POSITIVE_INFINITY,
+    };
+    shape = readShape(inputSchema, reading, new Set(), 0);
+    if (reading.left >= 0) {
+      break;
+    }
+  }
   return shape.kind === 'object' && Object.keys(shape.properties).length > 0
     ? shape
     : null;
@@ -387,13 +435,17 @@ export function fits(shape: InputShape, value: unknown): boolean {
 
 function freeForm(
   types: JsonType[] | undefined,
-  description: string | undefined
+  description: string | undefined,
+  tooLarge = false
 ): ValueForm {
   return {
     schema: { description },
     uiSchema: {
       'ui:field': 'JsonValue',
-      'ui:options': { [JSON_TYPES_OPTION]: types },
+      'ui:options': {
+        [JSON_TYPES_OPTION]: types,
+        [TOO_LARGE_OPTION]: tooLarge,
+      },
     },
   };
 }
@@ -450,7 +502,7 @@ function shapeForm(name: string, shape: InputShape, value: unknown): ValueForm {
       };
     }
     case 'free':
-      return freeForm(shape.types, description);
+      return freeForm(shape.types, description, shape.cut);
   }
 }
 

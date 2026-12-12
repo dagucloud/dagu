@@ -26,6 +26,11 @@ export type JsonType =
 
 /** The `ui:options` key of the types that a JsonValue field takes; none for any. */
 export const JSON_TYPES_OPTION = 'jsonTypes';
+/**
+ * The `ui:options` key that says the schema of a JsonValue field is too
+ * large for the form to show it as fields.
+ */
+export const TOO_LARGE_OPTION = 'tooLarge';
 
 type JsonMode = 'text' | 'json';
 
@@ -112,7 +117,8 @@ function JsonInput({
  * modes to the ones that hold its types, beside the one that holds the
  * current value and the one in use, so that clearing a value keeps its
  * control. The start mode follows the value. A mode change sends nothing
- * until the user enters a value.
+ * until the user enters a value. tooLarge says that the schema of the
+ * value is too large to show as fields.
  */
 export function JsonValueEditor({
   id,
@@ -121,6 +127,7 @@ export function JsonValueEditor({
   types,
   locked,
   candidates,
+  tooLarge = false,
   onChange,
 }: {
   id: string;
@@ -129,6 +136,7 @@ export function JsonValueEditor({
   types?: readonly JsonType[];
   locked: boolean;
   candidates: ReferenceCandidate[];
+  tooLarge?: boolean;
   onChange(value: unknown): void;
 }): ReactElement {
   const takesText = !types || types.includes('string');
@@ -180,6 +188,11 @@ export function JsonValueEditor({
           onChange={onChange}
         />
       )}
+      {tooLarge ? (
+        <p className="text-xs text-muted-foreground">
+          <I18nText text="The schema of this input is too large to show as fields." />
+        </p>
+      ) : null}
     </div>
   );
 }
@@ -187,7 +200,8 @@ export function JsonValueEditor({
 /**
  * rjsf field for a value that the form cannot show as fields, such as an
  * input of an MCP tool without properties or of a union: text or JSON
- * (`JsonValueEditor`), for the types in `JSON_TYPES_OPTION`.
+ * (`JsonValueEditor`), for the types in `JSON_TYPES_OPTION`, with a note
+ * under `TOO_LARGE_OPTION`.
  */
 export function JsonValueField(props: FieldProps): ReactElement {
   const {
@@ -218,6 +232,7 @@ export function JsonValueField(props: FieldProps): ReactElement {
         types={options[JSON_TYPES_OPTION] as JsonType[] | undefined}
         locked={Boolean(disabled || readonly)}
         candidates={contextCandidates(registry.formContext)}
+        tooLarge={options[TOO_LARGE_OPTION] === true}
         onChange={(value) => onChange(value, fieldPathId.path)}
       />
     </div>

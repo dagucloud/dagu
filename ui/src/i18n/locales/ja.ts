@@ -1532,6 +1532,8 @@ export const baseJapanese = {
   "Couldn't list the tools: {error}": 'ツールを一覧できませんでした: {error}',
   JSON: 'JSON',
   'Not valid JSON': 'JSON として正しくありません',
+  'The schema of this input is too large to show as fields.':
+    'この入力のスキーマは大きすぎるため、フィールドとして表示できません。',
   'A reference is sent as text.': '参照はテキストとして送られます。',
   'Add an argument': '引数を追加',
   'Argument name': '引数名',

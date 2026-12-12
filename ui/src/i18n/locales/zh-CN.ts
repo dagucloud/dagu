@@ -1476,6 +1476,8 @@ export const baseChinese = {
   "Couldn't list the tools: {error}": '无法列出工具：{error}',
   JSON: 'JSON',
   'Not valid JSON': '不是有效的 JSON',
+  'The schema of this input is too large to show as fields.':
+    '此输入的模式过大，无法显示为字段。',
   'A reference is sent as text.': '引用以文本形式发送。',
   'Add an argument': '添加参数',
   'Argument name': '参数名',

@@ -377,6 +377,39 @@ describe('McpArgumentsField', () => {
     expect(screen.getByLabelText('team')).toBeInTheDocument();
   });
 
+  // An input past the bounds of the form says so; the inputs after it keep
+  // their controls.
+  it('says which input is too large to show as fields', () => {
+    const keys = Array.from({ length: 600 }, (_, i) => [
+      `k${i}`,
+      { type: 'string' },
+    ]);
+    renderMcpCall(
+      { connection: 'tracker', tool: 'wide' },
+      {
+        connections: trackerWith({
+          name: 'wide',
+          inputSchema: {
+            type: 'object',
+            properties: {
+              record: {
+                type: 'object',
+                properties: Object.fromEntries(keys),
+              },
+              limit: { type: 'integer' },
+            },
+          },
+        }),
+      }
+    );
+
+    const record = screen.getByRole('textbox', { name: 'record' });
+    expect(record.parentElement).toHaveTextContent(
+      'The schema of this input is too large to show as fields.'
+    );
+    expect(screen.getByRole('spinbutton', { name: 'limit' })).toBeVisible();
+  });
+
   it('says that a tool without inputs lists none', () => {
     renderMcpCall({ connection: 'tracker', tool: 'ping' });
 
