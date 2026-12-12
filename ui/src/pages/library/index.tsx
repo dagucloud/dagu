@@ -30,6 +30,7 @@ import { I18nTemplate } from '@/i18n/I18nTemplate';
 import { useI18n } from '@/i18n/I18nProvider';
 import { isNotFoundQueryError } from '@/lib/queryErrors';
 import { LocalOnlyState } from './LocalOnlyState';
+import { UNSCHEDULED_WARNING } from './messages';
 import { libraryDAGPath } from './paths';
 
 type DAGFile = components['schemas']['DAGFile'];
@@ -198,6 +199,7 @@ export default function LibraryPage(): React.ReactElement {
 }
 
 function LibraryRow({ dag }: { dag: DAGFile }): React.ReactElement {
+  const { ts } = useI18n();
   const labels = dag.dag.labels ?? [];
   return (
     <TableRow>
@@ -216,6 +218,11 @@ function LibraryRow({ dag }: { dag: DAGFile }): React.ReactElement {
             {error}
           </p>
         ))}
+        {(dag.dag.schedule?.length ?? 0) > 0 && (
+          <p className="mt-1 whitespace-normal break-words text-warning">
+            {ts(UNSCHEDULED_WARNING)}
+          </p>
+        )}
       </TableCell>
       <TableCell className="whitespace-normal break-words text-muted-foreground">
         {dag.dag.description}
