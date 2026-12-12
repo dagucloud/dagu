@@ -97,6 +97,65 @@ async function addStepFromPalette(page: Page, action: string): Promise<void> {
   await expect(search).toBeHidden({ timeout: 30_000 });
 }
 
+// An mcp.call step of a connection that the stubbed list lacks, so the
+// DAG loads and the test picks the stubbed one.
+const MCP_CALL_DAG = `steps:
+  - name: call
+    action: mcp.call
+    with:
+      connection: other
+      tool: placeholder
+`;
+
+// Serves the editor one MCP connection, tracker, and its tool listing,
+// in place of a connection and an MCP server of the stack.
+async function stubMCPConnection(page: Page): Promise<void> {
+  const stamp = '2026-11-01T00:00:00Z';
+  const tracker = {
+    name: 'tracker',
+    workspace: 'global',
+    provider: 'mcp',
+    app: 'app-1',
+    grant: 'authorization_code',
+    services: [],
+    scopes: [],
+    boundHosts: [],
+    resource: 'https://mcp.example.com/mcp',
+    allowTokenExport: false,
+    status: 'connected',
+    grantedScopes: [],
+    refreshTokenConfigured: false,
+    createdAt: stamp,
+    updatedAt: stamp,
+  };
+  const createIssue = {
+    name: 'create_issue',
+    description: 'Create an issue in a project.',
+    inputSchema: {
+      type: 'object',
+      required: ['title'],
+      properties: {
+        title: { type: 'string', description: 'The title of the issue.' },
+        estimate: { type: 'integer' },
+      },
+    },
+  };
+  await page.route(
+    (url) => url.pathname === '/api/v1/connections',
+    (route) =>
+      route.request().method() === 'GET'
+        ? route.fulfill({ json: { connections: [tracker] } })
+        : route.fallback()
+  );
+  await page.route(
+    (url) => url.pathname === '/api/v1/connections/tracker/tools',
+    (route) =>
+      route.fulfill({
+        json: { servers: [{ server: '', tools: [createIssue] }] },
+      })
+  );
+}
+
 // parity:test-e2e-visual-editor
 test.describe('visual editor', () => {
   const createdFiles: string[] = [];
@@ -272,6 +331,64 @@ test.describe('visual editor', () => {
       /example\.com\/\$\{params\.GREETING\}/,
       { timeout: 30_000 }
     );
+  });
+
+  // The fields of an mcp.call pick the connection and the tool from the
+  // stubbed list, and the tool's input schema gives the argument fields.
+  test('picks an MCP tool and fills its arguments', async ({
+    page,
+    request,
+  }) => {
+    test.setTimeout(120_000);
+    const stack = await loadStack();
+    const token = await loginViaAPI(
+      request,
+      stack.auth.adminUsername,
+      stack.auth.adminPassword
+    );
+    const { fileName } = await createDAG(
+      request,
+      token,
+      'e2e-ve-mcp',
+      MCP_CALL_DAG
+    );
+    await stubMCPConnection(page);
+
+    await openVisual(page, fileName);
+    await canvasNode(page, 'steps[0]').dblclick();
+    await openStepForm(page);
+    const inspector = page.getByTestId('ve-inspector');
+    await expect(inspector).toBeVisible({ timeout: 30_000 });
+
+    const connection = inspector.getByRole('button', { name: /^connection/ });
+    await expect(connection).toBeEnabled({ timeout: 30_000 });
+    await connection.click();
+    await page.getByRole('option', { name: /^tracker/ }).click();
+
+    const tool = inspector.getByRole('button', { name: /^tool/ });
+    await expect(tool).toBeEnabled({ timeout: 30_000 });
+    await tool.click();
+    await page
+      .getByRole('listbox', { name: 'Tools' })
+      .getByRole('option', { name: /^create_issue/ })
+      .click();
+
+    const title = inspector.getByLabel(/^title/);
+    await expect(title).toBeVisible({ timeout: 30_000 });
+    await title.fill('Crash');
+
+    // The YAML of the node view shows the step that the fields wrote.
+    const nodeView = page.getByTestId('ndv');
+    await nodeView.getByRole('button', { name: 'YAML', exact: true }).click();
+    const lines = nodeView
+      .locator('.monaco-editor')
+      .first()
+      .locator('.view-lines');
+    await expect(lines).toContainText(/connection:\s*tracker/, {
+      timeout: 30_000,
+    });
+    await expect(lines).toContainText(/tool:\s*create_issue/);
+    await expect(lines).toContainText(/title:\s*Crash/);
   });
 
   // Run step from the canvas: e2e/workspace/run-actions.spec.ts. The editor of
