@@ -242,12 +242,27 @@ func repositoryKey(repo string) string {
 	if err != nil {
 		return strings.ToLower(repo)
 	}
+	if ep.Protocol == "file" {
+		return localRepositoryKey(ep.Path)
+	}
 	host := ep.Host
 	if ep.Port != 0 && ep.Port != defaultPorts[ep.Protocol] {
 		host += ":" + strconv.Itoa(ep.Port)
 	}
 	repoPath := strings.TrimSuffix(strings.Trim(ep.Path, "/"), ".git")
 	return strings.ToLower(host + "/" + repoPath)
+}
+
+// localRepositoryKey returns p, the path of a repository on this machine,
+// spelled so that its spellings compare equal: as a path or as a file URL,
+// with either slash, and with redundant segments.
+func localRepositoryKey(p string) string {
+	p = filepath.ToSlash(p)
+	if len(p) > 2 && p[0] == '/' && p[2] == ':' {
+		// A file URL spells a Windows drive as /C:/.
+		p = p[1:]
+	}
+	return strings.ToLower(strings.TrimSuffix(path.Clean(p), ".git"))
 }
 
 // defaultPorts holds the port each protocol uses when a URL names none.
