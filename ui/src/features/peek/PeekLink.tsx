@@ -32,6 +32,9 @@ export function PeekLink({
   const node = useRemoteNode(remoteNode);
   const pageProject = useRequestProject();
   const showPeek = useShowPeek();
+  // A target of another project opens in that project, which the peek of
+  // this page cannot show.
+  const otherProject = !!pageProject && !!project && project !== pageProject;
   return (
     <Link
       {...props}
@@ -51,7 +54,7 @@ export function PeekLink({
         ) {
           return;
         }
-        if (showPeek(peek)) event.preventDefault();
+        if (!otherProject && showPeek(peek)) event.preventDefault();
       }}
     />
   );
