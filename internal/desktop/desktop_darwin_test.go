@@ -532,7 +532,8 @@ func TestDarwinClickInBackgroundWindow(t *testing.T) {
 	require.NoError(t, backend.Raise(findWindow(t, backend, front, "dagu-fixed-e2e")))
 	require.Eventually(t, func() bool { return frontProcess() == int32(front.Process.Pid) }, 15*time.Second, 100*time.Millisecond,
 		"the other application never took the front")
-	px, py, _ := backend.Position()
+	px, py, err := backend.Position()
+	require.NoError(t, err)
 
 	centre := image.Pt((target.Bounds.Min.X+target.Bounds.Max.X)/2, (target.Bounds.Min.Y+target.Bounds.Max.Y)/2)
 	require.NoError(t, backend.ClickIn(target, centre.X, centre.Y, 1))
@@ -542,8 +543,12 @@ func TestDarwinClickInBackgroundWindow(t *testing.T) {
 	// A person at the desktop may have moved the pointer or brought another
 	// application forward meanwhile; the click itself did neither.
 	assert.NotEqual(t, int32(probe.Process.Pid), frontProcess(), "the window's application did not come forward")
-	x, y, _ := backend.Position()
+	x, y, err := backend.Position()
+	require.NoError(t, err)
 	assert.False(t, image.Pt(x, y).In(target.Bounds) && !image.Pt(px, py).In(target.Bounds), "the pointer did not go to the window")
+	if image.Pt(px, py) != centre {
+		assert.NotEqual(t, centre, image.Pt(x, y), "the pointer did not go to the clicked position")
+	}
 }
 
 // lineLog collects the lines a fixture prints.
@@ -586,16 +591,27 @@ func TestDarwinTypeInBackgroundWindow(t *testing.T) {
 	require.Eventually(t, func() bool { return frontProcess() == int32(front.Process.Pid) }, 15*time.Second, 100*time.Millisecond,
 		"the other application never took the front")
 
-	require.NoError(t, backend.TypeIn(target, "héllo 世界"))
-	assert.Eventually(t, func() bool { return lines.has("value:héllo 世界") }, 3*time.Second, 50*time.Millisecond, "the text never reached the field")
+	app := axUIElementCreateApplication(int32(probe.Process.Pid))
+	defer cfRelease(app)
+	// keyboardIsBack checks, the moment an input returns, that the window
+	// that had the keyboard has it again.
+	keyboardIsBack := func() {
+		key, _, _ := keyWindowNumber(app)
+		assert.Equal(t, uint32(other.Handle), key, "the window that had the keyboard has it again")
+	}
+	require.Eventually(t, func() bool {
+		key, _, _ := keyWindowNumber(app)
+		return key == uint32(other.Handle)
+	}, 5*time.Second, 50*time.Millisecond, "the other window never had the keyboard")
+
+	// Fifteen units and then a character of two, which no event splits.
+	const text = "héllo 世界 abcdefg😀"
+	require.NoError(t, backend.TypeIn(target, text))
+	keyboardIsBack()
+	assert.Eventually(t, func() bool { return lines.has("value:" + text) }, 3*time.Second, 50*time.Millisecond, "the text never reached the field")
 	require.NoError(t, backend.KeyIn(target, KeyEnter))
+	keyboardIsBack()
 	assert.Eventually(t, func() bool { return lines.has("enter") }, 3*time.Second, 50*time.Millisecond, "Return never reached the field")
 
 	assert.NotEqual(t, int32(probe.Process.Pid), frontProcess(), "the window's application did not come forward")
-	app := axUIElementCreateApplication(int32(probe.Process.Pid))
-	defer cfRelease(app)
-	assert.Eventually(t, func() bool {
-		key, _ := keyWindowNumber(app)
-		return key == uint32(other.Handle)
-	}, 3*time.Second, 50*time.Millisecond, "the window that had the keyboard has it again")
 }

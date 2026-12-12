@@ -305,8 +305,12 @@ func (d *Driver) PressKeysIn(ctx context.Context, w WindowID, keys []Key, repeat
 		return errors.New("no keys to press")
 	}
 	defer d.sent()
-	for range max(repeat, 1) {
+	for sent := range max(repeat, 1) {
 		if err := d.window.KeyIn(w, keys[len(keys)-1], keys[:len(keys)-1]...); err != nil {
+			if sent > 0 {
+				// Earlier presses went, so this is no refusal to send.
+				return fmt.Errorf("after %d of %d presses: %v", sent, max(repeat, 1), err) //nolint:errorlint // ErrWindowInput must not match.
+			}
 			return err
 		}
 		if err := pause(ctx, inputDelay); err != nil {
