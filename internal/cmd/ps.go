@@ -145,46 +145,49 @@ type psRow struct {
 // psSources returns the process stores that ps lists. While projects are
 // on, ps covers the host: every project and the library DAGs that run in
 // each, unless --project or DAGU_PROJECT names one project. The current
-// directory does not narrow it.
+// directory does not narrow it. It opens only process stores, so listing
+// runs creates no directory and reads no DAG file.
 func psSources(ctx *Context) ([]psSource, error) {
 	if !ctx.Config.ProjectsEnabled {
 		return []psSource{{procs: ctx.Persistence.ProcRepository}}, nil
 	}
-	if namedProject(ctx.Command) != "" {
-		return projectPsSources(ctx.project.Name, ctx.projectStores), nil
+	projects := []project.Project{ctx.project}
+	if namedProject(ctx.Command) == "" {
+		var err error
+		if projects, err = projectregistry.New(ctx.Config.Paths.DataDir).List(ctx); err != nil {
+			return nil, fmt.Errorf("failed to list projects: %w", err)
+		}
+		// The first server start registers the default project.
+		if !slices.ContainsFunc(projects, func(p project.Project) bool { return p.Name == project.DefaultName }) {
+			projects = append(projects, defaultProject())
+		}
+		slices.SortStableFunc(projects, func(a, b project.Project) int {
+			return project.CompareNames(a.Name, b.Name)
+		})
 	}
-	projects, err := projectregistry.New(ctx.Config.Paths.DataDir).List(ctx)
-	if err != nil {
-		return nil, fmt.Errorf("failed to list projects: %w", err)
-	}
-	// The first server start registers the default project.
-	if !slices.ContainsFunc(projects, func(p project.Project) bool { return p.Name == project.DefaultName }) {
-		projects = append(projects, defaultProject())
-	}
-	slices.SortStableFunc(projects, func(a, b project.Project) int {
-		return project.CompareNames(a.Name, b.Name)
-	})
 	var sources []psSource
 	for _, p := range projects {
-		stores := ctx.projectStores
-		if !strings.EqualFold(p.Name, ctx.project.Name) {
-			if stores, err = file.NewProjectStores(ctx, ctx.Config, ctx.serverStores, p, file.ProjectStoreOptions{}); err != nil {
-				return nil, fmt.Errorf("failed to open the stores of project %s: %w", p.Name, err)
-			}
+		paths, err := ctx.Config.ProjectPaths(p.Name)
+		if err != nil {
+			return nil, err
 		}
-		sources = append(sources, projectPsSources(p.Name, stores)...)
+		library, err := ctx.Config.LibraryPaths(p.Name)
+		if err != nil {
+			return nil, err
+		}
+		sources = append(sources,
+			psSource{procs: ctx.procRepositoryIn(paths.ProcDir), project: p.Name},
+			psSource{procs: ctx.procRepositoryIn(library.ProcDir), project: p.Name, library: true})
 	}
 	return sources, nil
 }
 
-// projectPsSources returns the process stores of the project called name:
-// its own and its library runs'.
-func projectPsSources(name string, stores *file.ProjectStores) []psSource {
-	sources := []psSource{{procs: stores.ProcRepository, project: name}}
-	if _, procs := stores.LibraryRuns(); procs != nil {
-		sources = append(sources, psSource{procs: procs, project: name, library: true})
-	}
-	return sources
+// procRepositoryIn returns the process store kept in dir, with the
+// configured heartbeat settings.
+func (c *Context) procRepositoryIn(dir string) *persis.ProcRepository {
+	cfg := *c.Config
+	cfg.Paths.ProcDir = dir
+	return file.NewProcRepository(&cfg)
 }
 
 // validatePsFormat checks if the output format is valid.
