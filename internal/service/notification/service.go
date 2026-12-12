@@ -2037,9 +2037,10 @@ func messageForEvents(
 		return body
 	}
 	// A template that places no project token is led by the project's
-	// line, as the default body is.
+	// line, as the default body is. An HTML document must start with its
+	// doctype, so it is left as written.
 	projectLine := ""
-	if shown := links.shownProject(); shown != "" && !namesProject(template) {
+	if shown := links.shownProject(); shown != "" && !namesProject(template) && !isHTMLDocument(template) {
 		if escape != nil {
 			shown = escape(shown)
 		}
@@ -2061,11 +2062,17 @@ func messageForEvents(
 // namesProject reports whether template places a token of the project.
 func namesProject(template string) bool {
 	for _, match := range notificationTemplateTokenRE.FindAllStringSubmatch(template, -1) {
-		if strings.HasPrefix(match[1], "project.") {
+		if match[1] == "project.name" || match[1] == "project.displayName" {
 			return true
 		}
 	}
 	return false
+}
+
+// isHTMLDocument reports whether template is an HTML document, as an email
+// body is sent as HTML when it starts with its doctype.
+func isHTMLDocument(template string) bool {
+	return strings.HasPrefix(strings.ToLower(strings.TrimSpace(template)), "<!doctype html")
 }
 
 var notificationTemplateTokenRE = regexp.MustCompile(`\{\{\s*([A-Za-z0-9_.-]+)\s*\}\}`)

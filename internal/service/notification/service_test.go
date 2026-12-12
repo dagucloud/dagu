@@ -2753,4 +2753,9 @@ func TestNotificationTemplatesNameTheProject(t *testing.T) {
 	placed := &notificationmodel.EmailTarget{SubjectTemplate: "[{{project.name}}] {{dag.name}}"}
 	assert.Equal(t, "[ops] daily-report", emailSubjectForEvents(placed, events, links))
 	assert.Equal(t, "daily-report in <Ops> & Co", messageForEvents("{{dag.name}} in {{ project.displayName }}", events, links, nil))
+	// A token the templates do not know names no project.
+	assert.Equal(t, "Project: <Ops> & Co\ndaily-report", messageForEvents("{{project.displayname}} {{dag.name}}", events, links, nil))
+	// An HTML email stays a document that starts with its doctype; its
+	// subject names the project.
+	assert.Equal(t, "<!DOCTYPE html><p>daily-report</p>", emailBodyForEvents("<!DOCTYPE html><p>{{dag.name}}</p>", events, links))
 }
