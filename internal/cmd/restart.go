@@ -83,6 +83,10 @@ func runRestart(ctx *Context, args []string) error {
 		}
 	} else {
 		attempt, err = ctx.Persistence.DAGRunRepository.LatestAttempt(ctx, name, persis.DAGRunLatestAttemptOptions{})
+		// A name the project lacks, with no runs, is another project's.
+		if _, elsewhere := errors.AsType[*dagElsewhereError](loadErr); err != nil && elsewhere {
+			return loadErr
+		}
 		if err != nil {
 			return fmt.Errorf("failed to find the latest execution history for DAG %s: %w", name, err)
 		}

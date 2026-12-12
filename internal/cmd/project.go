@@ -262,7 +262,9 @@ func (c *Context) refuseBlocked(target string) error {
 // dagTarget returns what a command loads for target, a DAG name or the path
 // of a DAG file: for a name that the addressed project's DAG directory
 // lacks, the existing file of that name that runs in place as the
-// project's. Any other target is returned as it is.
+// project's. A name the project lacks but other projects or the library
+// have fails with a dagElsewhereError. Any other target is returned as it
+// is.
 func (c *Context) dagTarget(target string) (string, error) {
 	if !c.Config.ProjectsEnabled || c.projectStores == nil || strings.ContainsAny(target, `/\`) {
 		return target, nil
@@ -282,7 +284,86 @@ func (c *Context) dagTarget(target string) (string, error) {
 			return file, nil
 		}
 	}
-	return target, nil
+	return target, c.dagElsewhere(target)
+}
+
+// dagElsewhereError says that the addressed project has no DAG of a name
+// that other projects or the library have, and how to reach it.
+type dagElsewhereError struct{ msg string }
+
+func (e *dagElsewhereError) Error() string { return e.msg }
+
+// dagElsewhere returns a dagElsewhereError for the DAG name that the
+// addressed project lacks, naming the other projects that have a DAG of
+// that name, as the API's 404 does, and the library's file of that name.
+// It returns nil when neither has one, or when the projects cannot be read,
+// so the command fails as it would otherwise.
+func (c *Context) dagElsewhere(name string) error {
+	others := c.projectsWithDAG(name)
+	library := ""
+	if dir := c.Config.Paths.AltDAGsDir; dir != "" {
+		if path, err := spec.ResolveDAGFile(name, dir); err == nil && fileutil.FileExists(path) {
+			library = path
+		}
+	}
+	if len(others) == 0 && library == "" {
+		return nil
+	}
+	msg := project.DAGNotFoundMessage(name, c.project.Name, others)
+	if library != "" {
+		msg += "; the library has one, which a command reaches by its file: " + library
+	}
+	switch len(others) {
+	case 0:
+	case 1:
+		msg += ". Run the command with --" + projectFlag.name + " " + others[0]
+	default:
+		msg += ". Run the command with --" + projectFlag.name + " <name>"
+	}
+	return &dagElsewhereError{msg: msg}
+}
+
+// projectsWithDAG returns the projects other than the addressed one whose
+// DAG directory, or files that run in place, have a DAG called name, in
+// name order with the default project first.
+func (c *Context) projectsWithDAG(name string) []string {
+	registry := projectregistry.New(c.Config.Paths.DataDir)
+	projects, err := registry.List(c)
+	if err != nil {
+		return nil
+	}
+	if !slices.ContainsFunc(projects, func(p project.Project) bool { return p.Name == project.DefaultName }) {
+		projects = append(projects, defaultProject())
+	}
+	names := make([]string, len(projects))
+	for i, p := range projects {
+		names[i] = p.Name
+	}
+	inPlace, err := registry.InPlace(c.Config.Paths.ProjectsDir).InPlaceFilesOf(c, names)
+	if err != nil {
+		inPlace = nil
+	}
+	stem := fileutil.TrimYAMLFileExtension(name)
+	var others []string
+	for _, p := range projects {
+		if strings.EqualFold(p.Name, c.project.Name) {
+			continue
+		}
+		paths, err := c.Config.ProjectPaths(p.Name)
+		if err != nil {
+			continue
+		}
+		path, err := spec.ResolveDAGFile(name, paths.DAGsDir)
+		found := err == nil && fileutil.FileExists(path)
+		for _, file := range inPlace[p.Name] {
+			found = found || (fileutil.TrimYAMLFileExtension(filepath.Base(file)) == stem && fileutil.IsFile(file))
+		}
+		if found {
+			others = append(others, p.Name)
+		}
+	}
+	slices.SortFunc(others, project.CompareNames)
+	return others
 }
 
 // inPlaceFiles returns the recorded paths of the files that run in place as

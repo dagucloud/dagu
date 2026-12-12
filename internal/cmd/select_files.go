@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/persis"
 	filedag "github.com/dagucloud/dagu/v2/internal/persis/file/dag"
@@ -194,6 +195,9 @@ func (c *Context) calledDAGFiles(parent foundFile, dag *ir.DAG) ([]foundFile, []
 		child, err := repository.GetDetails(c, call.dag, persis.DAGLoadOptions{AllowBuildErrors: true})
 		switch {
 		case errors.Is(err, persis.ErrDAGNotFound):
+			if elsewhere := c.childElsewhere(call, filepath.Dir(dag.Location), err); elsewhere != nil {
+				errs = append(errs, elsewhere)
+			}
 		case err != nil:
 			errs = append(errs, fmt.Errorf("step %s: child DAG %s: %w", call.step, call.dag, err))
 		case child.Location != "":
@@ -201,6 +205,59 @@ func (c *Context) calledDAGFiles(parent foundFile, dag *ir.DAG) ([]foundFile, []
 		}
 	}
 	return files, errs
+}
+
+// childrenElsewhere returns the error of each child DAG that dag calls and
+// that resolves only in another project, as childElsewhere does. It
+// returns nil while projects are off.
+func (c *Context) childrenElsewhere(dag *ir.DAG) []error {
+	calls := childDAGCalls(dag)
+	if !c.Config.ProjectsEnabled || len(calls) == 0 {
+		return nil
+	}
+	dir := filepath.Dir(dag.Location)
+	repository, err := c.dagRepository(dagRepositoryConfig{SearchPaths: []string{dir}})
+	if err != nil {
+		return []error{err}
+	}
+	var errs []error
+	for _, call := range calls {
+		_, err := repository.GetDetails(c, call.dag, persis.DAGLoadOptions{AllowBuildErrors: true})
+		if elsewhere := c.childElsewhere(call, dir, err); elsewhere != nil {
+			errs = append(errs, elsewhere)
+		}
+	}
+	return errs
+}
+
+// childElsewhere returns the error a run fails with when its step calls a
+// child DAG, from the caller's directory callerDir, that the project's
+// lookup did not find, lookupErr, and that another project has: by a name
+// other projects have, or by the path of another project's file. It
+// returns nil for any other child, as one that exists nowhere yet.
+func (c *Context) childElsewhere(call childDAGCall, callerDir string, lookupErr error) error {
+	if !c.Config.ProjectsEnabled || !errors.Is(lookupErr, persis.ErrDAGNotFound) {
+		return nil
+	}
+	if strings.ContainsAny(call.dag, `/\`) {
+		file := call.dag
+		if !filepath.IsAbs(file) {
+			file = filepath.Join(callerDir, file)
+		}
+		if !fileutil.FileExists(file) {
+			file = fileutil.EnsureYAMLExtension(file)
+		}
+		if !fileutil.FileExists(file) {
+			return nil
+		}
+		owner, err := c.projectOf(file)
+		if err != nil || owner == "" || strings.EqualFold(owner, c.project.Name) {
+			return nil
+		}
+	} else if len(c.projectsWithDAG(call.dag)) == 0 {
+		return nil
+	}
+	return fmt.Errorf("step %s: child DAG %s: %w", call.step, call.dag, lookupErr)
 }
 
 // childDAGCall is a child DAG that a step starts or enqueues.
