@@ -15,6 +15,7 @@ import { useWorkflowOverlay } from '@/features/peek/WorkflowOverlay';
 import userEvent from '@/test/userEvent';
 import { useLocation } from 'react-router-dom';
 import { preloadStaticCatalogs } from '@/test/catalogs';
+import { TOKEN_KEY } from '@/lib/authSession';
 
 preloadStaticCatalogs();
 
@@ -570,6 +571,46 @@ describe('App license routing', () => {
     expect(screen.getByRole('button', { name: 'Reload' })).toBeVisible();
 
     consoleError.mockRestore();
+  });
+});
+
+// Only an admin can list the remote nodes kept on the server; for anyone
+// else the node selector keeps the nodes of the server configuration.
+describe('App remote node names', () => {
+  it.each([
+    { role: UserRole.admin, listed: true },
+    { role: UserRole.developer, listed: false },
+  ])('lists them for a $role: $listed', async ({ role, listed }) => {
+    localStorage.setItem(TOKEN_KEY, 'token');
+    vi.mocked(fetch).mockImplementation(async (input) =>
+      Response.json(
+        String(input).endsWith('/auth/me')
+          ? { user: { id: 'u1', username: 'u1', role } }
+          : { remoteNodes: [], type: 'object', properties: {} }
+      )
+    );
+
+    renderAt('/home', makeConfig({ authMode: 'builtin' }));
+
+    await waitFor(() =>
+      expect(
+        vi
+          .mocked(fetch)
+          .mock.calls.some(([input]) => String(input).endsWith('/auth/me'))
+      ).toBe(true)
+    );
+    const remoteNodeLists = () =>
+      vi
+        .mocked(fetch)
+        .mock.calls.filter(([input]) =>
+          String(input).includes('/remote-nodes')
+        );
+    if (listed) {
+      await waitFor(() => expect(remoteNodeLists()).toHaveLength(1));
+    } else {
+      await screen.findByRole('heading', { name: 'Home' });
+      expect(remoteNodeLists()).toHaveLength(0);
+    }
   });
 });
 

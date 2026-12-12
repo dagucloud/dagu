@@ -1173,6 +1173,11 @@ describe('NotificationRulesPage', () => {
     const user = userEvent.setup();
     renderRulesPage();
 
+    expect(
+      screen.getByText(
+        'Choose where the default project sends workflow updates, and when.'
+      )
+    ).toBeVisible();
     await user.click(screen.getByRole('checkbox', { name: 'Failed' }));
     await user.click(screen.getByRole('button', { name: 'Save changes' }));
     expect(await screen.findByText('Project rules saved')).toBeVisible();

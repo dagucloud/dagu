@@ -13,6 +13,7 @@ import {
   useCanAccessGitSync,
   useCanExecute,
   useCanExecuteForWorkspace,
+  useCanManageAPIKeys,
   useCanManageWebhooks,
   useCanTestNodes,
   useCanWrite,
@@ -273,6 +274,25 @@ describe('project-scoped permission hooks', () => {
       await waitFor(() => expect(result.current.user).not.toBeNull());
       expect(result.current.read).toBe(true);
       expect(result.current.write).toBe(write);
+    }
+  );
+
+  // A manager of a project manages the API keys limited to the projects
+  // they manage, as the server allows.
+  it.each([
+    { projectRole: UserRole.manager, manage: true },
+    { projectRole: UserRole.developer, manage: false },
+  ])(
+    'let a $projectRole grant manage API keys: $manage',
+    async ({ projectRole, manage }) => {
+      const { result } = renderInProject(
+        { id: 'user-1', username: 'grantee' },
+        projectRole,
+        () => ({ manage: useCanManageAPIKeys() })
+      );
+
+      await waitFor(() => expect(result.current.user).not.toBeNull());
+      expect(result.current.manage).toBe(manage);
     }
   );
 });

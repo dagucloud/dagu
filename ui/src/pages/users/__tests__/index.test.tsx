@@ -229,6 +229,31 @@ describe('UsersPage', () => {
     ).not.toBeInTheDocument();
   });
 
+  // A user without a server-wide role has roles in single projects only.
+  it('shows the role of a user with project roles only', async () => {
+    renderPage({
+      users: [
+        makeUser({
+          id: 'mgr1',
+          username: 'mgr1',
+          authProvider: UserAuthProvider.builtin,
+          projectGrants: [{ project: 'weather', role: UserRole.manager }],
+        }),
+        makeUser({
+          id: 'ops',
+          username: 'ops',
+          role: UserRole.operator,
+          authProvider: UserAuthProvider.builtin,
+        }),
+      ],
+      managedRoleProviders: [],
+      managedProjectAccessProviders: [],
+    });
+
+    expect(await screen.findByText('Project roles only')).toBeVisible();
+    expect(screen.getByText('operator')).toBeVisible();
+  });
+
   it('offers password reset for local users', async () => {
     const user = userEvent.setup();
     renderPage({

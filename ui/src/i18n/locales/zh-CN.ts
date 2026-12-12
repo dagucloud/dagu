@@ -819,11 +819,15 @@ export const baseChinese = {
   'Full view': '完整视图',
   'Generate HMAC': '生成 HMAC',
   'Git Sync': 'Git 同步',
-  'Git sync allows you to synchronize workflow definitions and Wiki pages with a remote Git repository. Configure it in your server settings.':
-    'Git 同步允许您将工作流定义和 Wiki 页面与远程 Git 仓库进行同步。请在服务器设置中进行配置。',
   Global: '全局',
   '{project} project defaults inherited by its workflows':
     '{project} 项目的默认设置，由其工作流继承',
+  'Choose where the {project} project sends workflow updates, and when.':
+    '选择 {project} 项目将工作流通知发送到哪里，以及何时发送。',
+  'Manage the environment profiles and secret references that runs in the {project} project use.':
+    '管理 {project} 项目中的运行使用的环境配置文件和密钥引用。',
+  'The secret ref belongs to project {project}.':
+    '该密钥引用属于项目 {project}。',
   'Global defaults inherited by all workflows': '所有工作流继承的全局默认值',
   'Global rules apply by default. Workspace and workflow settings override them only when configured.':
     '默认应用全局规则。仅当配置了工作区和工作流设置时，它们才会覆盖全局规则。',
@@ -1000,8 +1004,6 @@ export const baseChinese = {
   'Manage API keys for programmatic access': '管理用于程序化访问的 API 密钥',
   'Manage channels': '管理频道',
   'Manage connections to remote Dagu instances': '管理到远程 Dagu 实例的连接',
-  'Manage environment profiles and individual secret references used by runs.':
-    '管理运行使用的环境配置文件和单个密钥引用。',
   'Manage rules': '管理规则',
   'Manage user accounts and their roles': '管理用户账户及其角色',
   'Manage views…': '管理视图…',

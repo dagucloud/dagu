@@ -858,11 +858,15 @@ export const baseGerman = {
   'Full view': 'Vollansicht',
   'Generate HMAC': 'HMAC erzeugen',
   'Git Sync': 'Git-Abgleich',
-  'Git sync allows you to synchronize workflow definitions and Wiki pages with a remote Git repository. Configure it in your server settings.':
-    'Der Git-Abgleich gleicht Ablauf-Definitionen und Wiki-Seiten mit einem entfernten Git-Repository ab. Einrichten in den Server-Einstellungen.',
   Global: 'Global',
   '{project} project defaults inherited by its workflows':
     'Vorgaben des Projekts {project}, die seine Abläufe erben',
+  'Choose where the {project} project sends workflow updates, and when.':
+    'Wählen, wohin das Projekt {project} Ablauf-Meldungen sendet und wann.',
+  'Manage the environment profiles and secret references that runs in the {project} project use.':
+    'Umgebungsprofile und Geheimnis-Verweise der Läufe im Projekt {project} verwalten.',
+  'The secret ref belongs to project {project}.':
+    'Der Geheimnis-Verweis gehört zum Projekt {project}.',
   'Global defaults inherited by all workflows':
     'Globale Vorgaben, die alle Abläufe erben',
   'Global rules apply by default. Workspace and workflow settings override them only when configured.':
@@ -1046,8 +1050,6 @@ export const baseGerman = {
   'Manage channels': 'Kanäle verwalten',
   'Manage connections to remote Dagu instances':
     'Verbindungen zu entfernten Dagu-Instanzen verwalten',
-  'Manage environment profiles and individual secret references used by runs.':
-    'Umgebungsprofile und einzelne Geheimnis-Verweise der Läufe verwalten.',
   'Manage rules': 'Regeln verwalten',
   'Manage user accounts and their roles': 'Benutzerkonten und Rollen verwalten',
   'Manage views…': 'Ansichten verwalten…',

@@ -744,10 +744,12 @@ export default function GitSyncPage() {
         icon={<GitBranch />}
         title={<I18nText text={'Git sync is not configured'} />}
         description={
-          <I18nText
-            text={
-              'Git sync allows you to synchronize workflow definitions and Wiki pages with a remote Git repository. Configure it in your server settings.'
-            }
+          <I18nTemplate
+            text="Set {setting} in the server’s {file} to sync the DAGs and Wiki pages of the default project with a Git repository."
+            values={{
+              setting: <code className="text-xs">git_sync</code>,
+              file: <code className="text-xs">config.yaml</code>,
+            }}
           />
         }
       />

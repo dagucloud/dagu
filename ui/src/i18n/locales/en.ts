@@ -837,11 +837,15 @@ export const baseEnglish = {
   'Full view': 'Full view',
   'Generate HMAC': 'Generate HMAC',
   'Git Sync': 'Git Sync',
-  'Git sync allows you to synchronize workflow definitions and Wiki pages with a remote Git repository. Configure it in your server settings.':
-    'Git sync allows you to synchronize workflow definitions and Wiki pages with a remote Git repository. Configure it in your server settings.',
   Global: 'Global',
   '{project} project defaults inherited by its workflows':
     '{project} project defaults inherited by its workflows',
+  'Choose where the {project} project sends workflow updates, and when.':
+    'Choose where the {project} project sends workflow updates, and when.',
+  'Manage the environment profiles and secret references that runs in the {project} project use.':
+    'Manage the environment profiles and secret references that runs in the {project} project use.',
+  'The secret ref belongs to project {project}.':
+    'The secret ref belongs to project {project}.',
   'Global defaults inherited by all workflows':
     'Global defaults inherited by all workflows',
   'Global rules apply by default. Workspace and workflow settings override them only when configured.':
@@ -1023,8 +1027,6 @@ export const baseEnglish = {
   'Manage channels': 'Manage channels',
   'Manage connections to remote Dagu instances':
     'Manage connections to remote Dagu instances',
-  'Manage environment profiles and individual secret references used by runs.':
-    'Manage environment profiles and individual secret references used by runs.',
   'Manage rules': 'Manage rules',
   'Manage user accounts and their roles':
     'Manage user accounts and their roles',

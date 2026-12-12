@@ -866,11 +866,15 @@ export const baseFrench = {
   'Full view': 'Vue complète',
   'Generate HMAC': 'Générer le HMAC',
   'Git Sync': 'Synchronisation Git',
-  'Git sync allows you to synchronize workflow definitions and Wiki pages with a remote Git repository. Configure it in your server settings.':
-    'La synchronisation Git permet de synchroniser les définitions de workflows et les pages du wiki avec un dépôt Git distant. Configurez-la dans les réglages du serveur.',
   Global: 'Global',
   '{project} project defaults inherited by its workflows':
     'Valeurs par défaut du projet {project} héritées par ses workflows',
+  'Choose where the {project} project sends workflow updates, and when.':
+    'Choisir où le projet {project} envoie les notifications des workflows, et à quel moment.',
+  'Manage the environment profiles and secret references that runs in the {project} project use.':
+    'Gérer les profils d’environnement et les références de secrets utilisés par les exécutions du projet {project}.',
+  'The secret ref belongs to project {project}.':
+    'La référence de secret appartient au projet {project}.',
   'Global defaults inherited by all workflows':
     'Valeurs par défaut globales héritées par tous les workflows',
   'Global rules apply by default. Workspace and workflow settings override them only when configured.':
@@ -1056,8 +1060,6 @@ export const baseFrench = {
   'Manage channels': 'Gérer les canaux',
   'Manage connections to remote Dagu instances':
     'Gérer les connexions aux instances Dagu distantes',
-  'Manage environment profiles and individual secret references used by runs.':
-    'Gérer les profils d’environnement et les références de secrets individuelles utilisés par les exécutions.',
   'Manage rules': 'Gérer les règles',
   'Manage user accounts and their roles':
     'Gérer les comptes d’utilisateurs et leurs rôles',

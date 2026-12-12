@@ -28,6 +28,7 @@ import { useI18n } from '@/i18n/I18nProvider';
 import { isNotFoundQueryError } from '@/lib/queryErrors';
 import { useHoldUnsavedEdits } from '@/lib/unsavedEdits';
 import { LocalOnlyState } from '../LocalOnlyState';
+import { UNSCHEDULED_WARNING } from '../messages';
 import { LIBRARY_PATH } from '../paths';
 
 /**
@@ -371,6 +372,9 @@ function LibraryDAG({ fileName }: { fileName: string }): React.ReactElement {
           <p className="text-sm text-muted-foreground">
             {data.dag.description}
           </p>
+        )}
+        {(data?.dag?.schedule?.length ?? 0) > 0 && (
+          <p className="text-xs text-warning">{ts(UNSCHEDULED_WARNING)}</p>
         )}
         {editable && (
           <p className="text-xs text-muted-foreground">

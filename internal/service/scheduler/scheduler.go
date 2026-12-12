@@ -278,12 +278,18 @@ type startupState struct {
 
 // New constructs a Scheduler from its configuration and dependencies.
 func New(cfg *config.Config, deps Dependencies) (*Scheduler, error) {
-	scheduler, err := newWithScope(cfg, deps, configScope(cfg))
+	sc := configScope(cfg)
+	// The units, made below, hear the registry for every project.
+	var units *projectUnits
+	if deps.Projects != nil {
+		sc.displayName = func() string { return units.displayNameOf(project.DefaultName)() }
+	}
+	scheduler, err := newWithScope(cfg, deps, sc)
 	if err != nil {
 		return nil, err
 	}
 	if deps.Projects != nil && deps.OpenProject != nil {
-		scheduler.units = newProjectUnits(scheduler, deps.Projects, deps.InPlace,
+		units = newProjectUnits(scheduler, deps.Projects, deps.InPlace,
 			func(ctx context.Context, p project.Project, stores *persisfile.ProjectStores, dirless bool) (*Scheduler, error) {
 				unitDeps, err := deps.OpenProject(ctx, p, stores)
 				if err != nil {
@@ -291,6 +297,7 @@ func New(cfg *config.Config, deps Dependencies) (*Scheduler, error) {
 				}
 				return scheduler.newUnit(cfg, p, stores, unitDeps, dirless)
 			})
+		scheduler.units = units
 		if scheduler.publicWebhooks != nil {
 			every := newProjectWebhooks(scheduler)
 			scheduler.publicWebhooks = newPublicWebhooks(cfg, deps, every, every)
@@ -338,14 +345,15 @@ func newWithScope(cfg *config.Config, deps Dependencies, sc scope) (*Scheduler, 
 		if deps.NotificationStore != nil {
 			scheduler.backfillNotifier = newNotificationService(cfg, deps.NotificationStore, deps.DAGRepository, deps.DAGRunRepository,
 				notificationservice.WithConnections(deps.NotificationConnections),
-				notificationservice.WithProject(scheduler.projectName()))
+				notificationservice.WithProject(scheduler.projectName()),
+				notificationservice.WithProjectDisplayName(sc.displayName))
 			scheduler.backfillSummaries = make(chan *backfill.Record, backfillSummaryQueueSize)
 			scheduler.backfills.Ended = scheduler.notifyBackfillEnded
 		}
 	}
 	scheduler.events = deps.EventService
 	if deps.EventService != nil {
-		scheduler.notificationMonitor = newNotificationMonitor(cfg, deps, scheduler.projectName())
+		scheduler.notificationMonitor = newNotificationMonitor(cfg, deps, scheduler.projectName(), sc.displayName)
 		scheduler.incidentMonitor = newIncidentMonitor(cfg, deps, sc.projectID, scheduler.projectName())
 		scheduler.restartScanner.events = deps.EventService
 		if scheduler.backfills != nil {

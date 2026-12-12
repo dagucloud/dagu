@@ -11,7 +11,7 @@ import {
 } from 'react';
 import { mutate as globalMutate } from 'swr';
 import { useConfig } from './ConfigContext';
-import { useProjectRole } from './ProjectContext';
+import { useProjectRole, useProjects } from './ProjectContext';
 import { components, UserRole } from '@/api/v1/schema';
 import { sseManager } from '@/hooks/SSEManager';
 import {
@@ -223,6 +223,18 @@ export function useIsAdmin(): boolean {
   const config = useConfig();
   if (config.authMode !== 'builtin') return true;
   return user?.role === UserRole.admin;
+}
+
+/**
+ * Whether the user can open the API keys page: an admin, or a manager of a
+ * project, who manages the keys limited to the projects they manage.
+ */
+export function useCanManageAPIKeys(): boolean {
+  const isAdmin = useIsAdmin();
+  const { projects } = useProjects();
+  return (
+    isAdmin || projects.some((project) => project.role === UserRole.manager)
+  );
 }
 
 /**

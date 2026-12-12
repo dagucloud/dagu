@@ -41,6 +41,10 @@ type Config struct {
 	// directory. The published CA certificate selects built-in TLS only
 	// while it lists a coordinator that serves built-in TLS.
 	LocalRegistry serviceregistry.ServiceRegistry
+	// Projects reports a worker that runs every project's tasks, which takes
+	// no task from a coordinator that answers without projects. Check fails
+	// such a coordinator.
+	Projects bool
 
 	// invite is the worker.invite of an invite worker that holds no worker
 	// certificate yet. Its connections verify coordinators against the

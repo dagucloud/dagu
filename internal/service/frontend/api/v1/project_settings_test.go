@@ -464,8 +464,7 @@ func TestProjectParam_GitSyncReadOnlyPull(t *testing.T) {
 	}).WithBearerToken(admin).ExpectStatus(http.StatusOK).Send(t)
 	paths, err := server.Config.ProjectPaths("infra")
 	require.NoError(t, err)
-	// The remote is a local path, which a clone does not take as a URL, so
-	// the clone is made beforehand where the sync keeps it.
+	// The clone is made beforehand where the sync keeps it.
 	_, err = git.PlainClone(filepath.Join(paths.StateDir, "gitsync", "repo"), false, &git.CloneOptions{
 		URL: remote, ReferenceName: plumbing.NewBranchReferenceName("main"), SingleBranch: true,
 	})

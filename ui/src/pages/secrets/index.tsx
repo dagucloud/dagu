@@ -13,6 +13,7 @@ import ConfirmModal from '@/components/ui/confirm-dialog';
 import {
   Dialog,
   DialogContent,
+  DialogDescription,
   DialogFooter,
   DialogHeader,
   DialogTitle,
@@ -43,6 +44,7 @@ import {
 import { Textarea } from '@/components/ui/textarea';
 import { AppBarContext } from '@/contexts/AppBarContext';
 import { useCanManageSecrets } from '@/contexts/AuthContext';
+import { useProjectLabel } from '@/contexts/ProjectContext';
 import { useClient, useQuery } from '@/hooks/api';
 import { whenEnabled } from '@/hooks/queryUtils';
 import dayjs from '@/lib/dayjs';
@@ -545,6 +547,7 @@ function SecretFormDialog({
   onSaved: (message: string) => void;
 }): React.ReactElement {
   const client = useClient();
+  const projectLabel = useProjectLabel();
   const isEditing = !!secret;
   const [form, setForm] = useState<SecretFormState>(() => initialFormState());
   const [error, setError] = useState<string | null>(null);
@@ -634,6 +637,12 @@ function SecretFormDialog({
               <I18nText text={'Add secret ref'} />
             )}
           </DialogTitle>
+          <DialogDescription>
+            <I18nText
+              text="The secret ref belongs to project {project}."
+              values={{ project: projectLabel }}
+            />
+          </DialogDescription>
         </DialogHeader>
 
         <form onSubmit={handleSubmit} className="mt-2 space-y-4">
