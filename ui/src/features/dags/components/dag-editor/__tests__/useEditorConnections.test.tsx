@@ -55,8 +55,9 @@ function renderConnections(
     </ConfigContext.Provider>
   );
   return renderHook(
-    () => useEditorConnections(options.workspace ?? '', remoteNode, spec),
-    { wrapper }
+    (props: { spec: string }) =>
+      useEditorConnections(options.workspace ?? '', remoteNode, props.spec),
+    { wrapper, initialProps: { spec } }
   );
 }
 
@@ -185,9 +186,43 @@ describe('useEditorConnections', () => {
     expect(mutate).not.toHaveBeenCalled();
 
     stream.data = { needsReconnect: 0 };
-    rerender();
+    rerender({ spec: 'connection: tracker\n' });
 
     expect(mutate).toHaveBeenCalledTimes(1);
+    await waitFor(() =>
+      expect(tools()).toEqual({ state: 'ready', servers: [] })
+    );
+    expect(getTools).toHaveBeenCalledTimes(2);
+  });
+
+  // A connection picked in the visual editor reaches the document, whose
+  // edit names it: its tools are read without a reload.
+  it('lists the tools of a connection that an edit names', async () => {
+    const { result, rerender } = renderConnections('local', 'steps: []\n');
+    expect(getTools).not.toHaveBeenCalled();
+
+    rerender({ spec: 'steps:\n  - with:\n      connection: tracker\n' });
+    const tools = () =>
+      result.current.state === 'ready' ? result.current.list[0]?.tools : null;
+    await waitFor(() =>
+      expect(tools()).toEqual({ state: 'ready', servers: [] })
+    );
+    expect(getTools).toHaveBeenCalledTimes(1);
+  });
+
+  it('lists again on refresh the tools that a server failed', async () => {
+    const failed = { server: 'drive', tools: [], error: 'API disabled' };
+    getTools.mockResolvedValueOnce({ data: { servers: [failed] } });
+    const { result } = renderConnections('local', 'connection: tracker\n');
+    const tools = () =>
+      result.current.state === 'ready' ? result.current.list[0]?.tools : null;
+    await waitFor(() =>
+      expect(tools()).toEqual({ state: 'ready', servers: [failed] })
+    );
+
+    act(() => {
+      if (result.current.state === 'ready') result.current.refresh();
+    });
     await waitFor(() =>
       expect(tools()).toEqual({ state: 'ready', servers: [] })
     );

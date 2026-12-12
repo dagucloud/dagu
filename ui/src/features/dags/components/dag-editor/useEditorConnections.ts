@@ -30,6 +30,17 @@ const FAILED_TOOLS: EditorConnectionTools = { state: 'failed' };
 const CONNECTION_FIELD =
   /(?:^|[\s{,])connection:[ \t]*(["']?)([a-z0-9][a-z0-9-]{0,62})\1(?=[ \t]*(?:[,}#\r\n]|$))/gm;
 
+/**
+ * Whether a tools listing failed, as a whole or for one of its servers, so
+ * that a refresh asks it again.
+ */
+function listingFailed(tools: EditorConnectionTools): boolean {
+  return (
+    tools.state === 'failed' ||
+    (tools.state === 'ready' && tools.servers.some((server) => server.error))
+  );
+}
+
 /** Whether the connection has MCP tools to list. */
 function hasTools(connection: Connection): boolean {
   return (
@@ -42,9 +53,10 @@ function hasTools(connection: Connection): boolean {
  * Returns the connections of the DAG's workspace, or of the page's project
  * while projects are on, for the editor, with the tools of each one that
  * spec names. The list is read once, and the tools of each connection once,
- * for the editor's session: a keystroke reads nothing. Both are read again
- * on refresh, and when the live connection attention changes, as when a
- * connection is reconnected in another tab. It reads nothing and is
+ * for the editor's session: a keystroke reads nothing. The list, and the
+ * tools that failed to list for a connection or one of its servers, are
+ * read again on refresh, and when the live connection attention changes, as
+ * when a connection is reconnected in another tab. It reads nothing and is
  * unavailable while connections are off, while workspace is null because
  * the DAG is not read yet, or for a DAG of a remote node, whose connections
  * this server does not serve.
@@ -143,7 +155,7 @@ export function useEditorConnections(
     void mutate();
     setTools((prev) =>
       Object.fromEntries(
-        Object.entries(prev).filter(([, entry]) => entry.state !== 'failed')
+        Object.entries(prev).filter(([, entry]) => !listingFailed(entry))
       )
     );
   }, [mutate]);
