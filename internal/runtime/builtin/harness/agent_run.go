@@ -96,7 +96,9 @@ type agentDialect struct {
 	// when it is nil, either in configDir, the config directory of the
 	// attempt that the adapter made, or in a new folder of step that the CLI
 	// can read and cannot change. It returns what launch passes to the CLI,
-	// or "" for nothing, with the func that removes what it wrote.
+	// or "" for nothing, with the func that removes what it wrote. That func
+	// is never nil: it removes nothing when bridgeConfig wrote nothing of its
+	// own.
 	bridgeConfig func(step *untrusted.Step, configDir string, bridge *agenttools.Bridge) (string, func() error, error)
 	// bridgeToolPrefix starts the name that the CLI gives a tool of the
 	// bridge, and maxToolNameLen is the longest such name that it accepts.
