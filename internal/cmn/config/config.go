@@ -57,7 +57,7 @@ type Config struct {
 	// sets. v3.0 reads them as their project equivalents until v3.1.
 	WorkspaceAccessKeys []string
 	// ConnectionsEnabled turns connections on. It comes from the
-	// undocumented experimental_connections key and is off by default.
+	// experimental_connections key and is on by default.
 	ConnectionsEnabled bool
 	// Desktop is what a process in desktop mode reads from the Dagu Desktop
 	// settings, or nil outside desktop mode (Spec 110).

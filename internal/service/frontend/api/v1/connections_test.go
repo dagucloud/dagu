@@ -15,6 +15,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -479,7 +480,10 @@ func TestCreateConnectionValidation(t *testing.T) {
 }
 
 type connectionsFixture struct {
-	api        *apiv1.API
+	api *apiv1.API
+	// store is under the one that the API, the engine, and the broker
+	// write through, so a write to it reports no change, as a write of
+	// another process does not.
 	store      connection.Store
 	workspaces workspace.Store
 	provider   *fakeGoogle
@@ -488,6 +492,9 @@ type connectionsFixture struct {
 	dataDir    string
 	// states is the connect engine's store.
 	states *failingStates
+	// changes counts the status changes and removals that the API, the
+	// engine, and the broker made.
+	changes atomic.Int32
 }
 
 func newConnectionsFixture(t *testing.T, opts ...apiv1.APIOption) *connectionsFixture {
@@ -507,17 +514,24 @@ func newConnectionsFixture(t *testing.T, opts ...apiv1.APIOption) *connectionsFi
 	enc, err := stores.Encryptor()
 	require.NoError(t, err)
 
-	tokens, err := broker.New(broker.Config{Store: store, Locks: stores.ConnectionLocks()})
+	// As in the server, each change reported reads the connections again
+	// at the next count.
+	var f *connectionsFixture
+	watched := connection.WatchStatus(store, func() {
+		f.changes.Add(1)
+		f.api.ConnectionsChanged()
+	})
+	tokens, err := broker.New(broker.Config{Store: watched, Locks: stores.ConnectionLocks()})
 	require.NoError(t, err)
-	catalog, err := toolcatalog.New(toolcatalog.Config{Store: store, Locks: stores.ConnectionCatalogLocks(), Lister: toolcatalog.NewMCPLister(tokens, nil)})
+	catalog, err := toolcatalog.New(toolcatalog.Config{Store: watched, Locks: stores.ConnectionCatalogLocks(), Lister: toolcatalog.NewMCPLister(tokens, nil)})
 	require.NoError(t, err)
 	googleProvider, err := google.New(google.Config{Catalog: catalog})
 	require.NoError(t, err)
 
-	f := &connectionsFixture{
+	f = &connectionsFixture{
 		store: store, workspaces: workspaces, provider: &fakeGoogle{Provider: googleProvider},
 		tokens: &failingTokens{Source: tokens}, audit: &recordingAuditStore{}, dataDir: dataDir,
-		states: &failingStates{Store: store},
+		states: &failingStates{Store: watched},
 	}
 	engine, err := connect.New(connect.Config{
 		Store:     f.states,
@@ -534,7 +548,7 @@ func newConnectionsFixture(t *testing.T, opts ...apiv1.APIOption) *connectionsFi
 	})
 	require.NoError(t, err)
 	opts = append([]apiv1.APIOption{
-		apiv1.WithConnections(store, engine, catalog),
+		apiv1.WithConnections(watched, engine, catalog),
 		apiv1.WithWorkspaceStore(workspaces),
 		apiv1.WithAuditService(audit.New(f.audit)),
 	}, opts...)
@@ -732,8 +746,7 @@ func auditActions(store *recordingAuditStore) []string {
 // read the connections again.
 func TestConnectionAttention(t *testing.T) {
 	t.Parallel()
-	removed := 0
-	f := newConnectionsFixture(t, apiv1.WithConnectionChangedNotifier(func() { removed++ }))
+	f := newConnectionsFixture(t)
 	admin := f.admin()
 	registerProject(t, f.dataDir, "dev")
 	require.NoError(t, f.workspaces.Create(t.Context(), workspace.NewWorkspace("dev", "")))
@@ -774,7 +787,7 @@ func TestConnectionAttention(t *testing.T) {
 
 	delResp, err := f.api.DeleteConnection(admin, apigen.DeleteConnectionRequestObject{Name: "work", Params: apigen.DeleteConnectionParams{Workspace: new("ops")}})
 	require.NoError(t, expectResponse[apigen.DeleteConnection204Response](delResp, err))
-	assert.Equal(t, 1, removed)
+	assert.Equal(t, int32(1), f.changes.Load())
 	assert.Equal(t, apigen.ConnectionAttention{
 		NeedsReconnect: 1, Workspaces: []string{"dev"},
 		SignedIn: signedIn(apigen.ConnectionWorkspaceCount{Workspace: "dev", Count: 1}, apigen.ConnectionWorkspaceCount{Workspace: "ops", Count: 1}),

@@ -379,7 +379,7 @@ The example assumes:
 
 - The dispatching process uses distributed execution, such as with `default_execution_mode:
   distributed`.
-- Connections are on (`experimental_connections` of [Spec 107](107-connections.md)).
+- Connections are on, as they are by default (`experimental_connections` of [Spec 107](107-connections.md)).
 - The worker is the `user` worker shown below, with `claude` on its `PATH`, and `cle1` is a model
   connection for `claude` in the default project.
 - The default of [Open items](#open-items).

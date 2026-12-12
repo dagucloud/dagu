@@ -37,8 +37,8 @@ Workflow authors can make an HTTP request and consume its result.
   response. Any other mapped status fails the step with the mapped code, which
   `retry_policy.exit_code` and `continue_on.exit_code` match. A non-2xx status
   not in the map exits `1`. Keys must be in `300`–`599` or `3xx`–`5xx`.
-- `with.connection` is experimental: it needs `experimental_connections:
-  true` in the Dagu configuration, and while that is off a run that names a
+- `with.connection` needs connections on, as they are by default; while
+  `experimental_connections: false` turns them off, a run that names a
   connection fails before its first step. It names a connection (Spec 107)
   whose access token the request carries as `Authorization: Bearer <token>`.
   The name is a literal. The token is sent only over HTTPS to one of the

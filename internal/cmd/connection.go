@@ -48,13 +48,11 @@ var (
 	errConnectionWorkspaceInProjects = errors.New("--workspace is not used while projects are on: a project owns its connections, and --project names it")
 )
 
-// Connection returns the command group for connections (Spec 107 §CLI). It
-// stays hidden while connections are experimental.
+// Connection returns the command group for connections (Spec 107 §CLI).
 func Connection() *cobra.Command {
 	cmd := newCommandGroup(&cobra.Command{
 		Use:     "connection",
 		Aliases: []string{"connections"},
-		Hidden:  true,
 		Short:   "Add, list, test, reconnect, and remove connections",
 		Long: `Work with connections: named OAuth sign-ins, such as a Google Workspace
 account, that a workspace's DAGs name from steps such as mcp.call, and
