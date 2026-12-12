@@ -580,9 +580,11 @@ jobs:
       - name: Compile the test packages
         shell: bash
         run: |
+          # The tools install first, so the conformance suite still runs when
+          # a test package fails to compile.
+          go install gotest.tools/gotestsum ./internal/tools/gotestkeepwork
           mapfile -t packages < "${RUNNER_TEMP}/test-packages.txt"
           go list -export -test "${packages[@]}" > /dev/null
-          go install gotest.tools/gotestsum ./internal/tools/gotestkeepwork
 
       # Main saves the cache before the tests run, so a commit whose tests
       # fail or run out of time still leaves its build to the next one.
