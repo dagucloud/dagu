@@ -146,7 +146,7 @@ describe('RuntimeProfileSection', () => {
       .getByTestId('ww-rp-list')
       .querySelectorAll('[role="group"]');
     expect(Array.from(groups).map((g) => g.getAttribute('aria-label'))).toEqual(
-      ['Global environment', 'prod']
+      ['Project defaults', 'prod']
     );
     const global = within(screen.getByTestId('ww-rp-group-global'));
     expect(
@@ -162,7 +162,7 @@ describe('RuntimeProfileSection', () => {
     expect(row('REGION')).toHaveTextContent('REGION=eu');
     expect(row('TZ')).toHaveTextContent('TZ=JST');
     expect(
-      within(row('TZ')).getByText('overrides Global environment')
+      within(row('TZ')).getByText('overrides Project defaults')
     ).toBeVisible();
   });
 

@@ -31,13 +31,12 @@ describe('mergeProfileLayers', () => {
   it('gives each key the layer that wins and lists the layers it beats', () => {
     const rows = mergeProfileLayers([
       { kind: 'global', entries: [variable('TZ', 'UTC'), variable('A', '1')] },
-      { kind: 'workspace', entries: [variable('TZ', 'CET')] },
       { kind: 'profile', entries: [variable('TZ', 'JST'), variable('B', '2')] },
     ]);
     expect(rows.map((r) => [r.key, r.value, r.layer, r.overrides])).toEqual([
       ['A', '1', 'global', []],
       ['B', '2', 'profile', []],
-      ['TZ', 'JST', 'profile', ['global', 'workspace']],
+      ['TZ', 'JST', 'profile', ['global']],
     ]);
   });
 
@@ -73,14 +72,14 @@ describe('mergeProfileLayers', () => {
 });
 
 describe('selectProfile', () => {
-  it('prefers the default of the workflow to the default of the workspace', () => {
+  it('prefers the default of the workflow to the default of the project', () => {
     expect(selectProfile('prod', 'staging')).toEqual({
       name: 'prod',
       source: 'workflow',
     });
     expect(selectProfile(undefined, 'staging')).toEqual({
       name: 'staging',
-      source: 'workspace',
+      source: 'project',
     });
     expect(selectProfile('', '')).toEqual({ name: '', source: 'none' });
   });

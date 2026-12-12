@@ -25,8 +25,7 @@ import {
 } from './runtimeProfile';
 
 const LAYER_LABEL: Record<ProfileLayerKind, string> = {
-  global: 'Global environment',
-  workspace: 'Workspace defaults',
+  global: 'Project defaults',
   profile: 'Profile',
 };
 
@@ -142,7 +141,7 @@ export function RuntimeProfileSection({ fileName }: { fileName: string }) {
   let appliesText: string;
   if (selection.source === 'workflow') {
     appliesText = ts('Yes: the default profile of this workflow');
-  } else if (selection.source === 'workspace') {
+  } else if (selection.source === 'project') {
     appliesText = ts('Yes: the default profile of the project');
   } else {
     appliesText = ts('No profile applies to this workflow');
