@@ -305,22 +305,45 @@ func (s *hookedAPIKeyStore) CopyServiceAccount(ctx context.Context, id string, a
 
 // A request that goes away after its account write still writes the key's
 // copy, so the account and the key agree.
+// A key write the store refuses, here for a taken key name, also restores
+// the account after the request went away.
 func TestUpdateAPIKeyCanceledAfterAccountWrite(t *testing.T) {
-	data := newKeyData()
-	svc := data.start(t)
-	created, err := svc.CreateAPIKey(context.Background(), CreateAPIKeyInput{Name: "ci", Role: auth.RoleViewer}, "admin-id")
-	require.NoError(t, err)
+	tests := []struct {
+		name     string
+		keyName  string
+		wantRole auth.Role
+	}{
+		{name: "KeyWritten", wantRole: auth.RoleAdmin},
+		{name: "KeyRefused", keyName: "taken", wantRole: auth.RoleViewer},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			data := newKeyData()
+			svc := data.start(t)
+			created, err := svc.CreateAPIKey(context.Background(), CreateAPIKeyInput{Name: "ci", Role: auth.RoleViewer}, "admin-id")
+			require.NoError(t, err)
+			_, err = svc.CreateAPIKey(context.Background(), CreateAPIKeyInput{Name: "taken", Role: auth.RoleViewer}, "admin-id")
+			require.NoError(t, err)
 
-	ctx, cancel := context.WithCancel(context.Background())
-	svc.serviceAccountStore = &cancelAfterUpdate{ServiceAccountStore: svc.serviceAccountStore, cancel: cancel}
-	role := auth.RoleAdmin
-	_, err = svc.UpdateAPIKey(ctx, created.APIKey.ID, UpdateAPIKeyInput{Role: &role})
-	require.NoError(t, err)
+			ctx, cancel := context.WithCancel(context.Background())
+			svc.serviceAccountStore = &cancelAfterUpdate{ServiceAccountStore: svc.serviceAccountStore, cancel: cancel}
+			input := UpdateAPIKeyInput{Role: new(auth.RoleAdmin)}
+			if tt.keyName != "" {
+				input.Name = &tt.keyName
+			}
+			_, err = svc.UpdateAPIKey(ctx, created.APIKey.ID, input)
+			if tt.keyName != "" {
+				require.Error(t, err)
+			} else {
+				require.NoError(t, err)
+			}
 
-	account, err := data.accounts().GetByID(context.Background(), created.APIKey.ServiceAccountID)
-	require.NoError(t, err)
-	assert.Equal(t, auth.RoleAdmin, account.Role)
-	assert.Equal(t, auth.RoleAdmin, data.storedKey(t, created.APIKey.ID).Role)
+			account, err := data.accounts().GetByID(context.Background(), created.APIKey.ServiceAccountID)
+			require.NoError(t, err)
+			assert.Equal(t, tt.wantRole, account.Role)
+			assert.Equal(t, tt.wantRole, data.storedKey(t, created.APIKey.ID).Role)
+		})
+	}
 }
 
 type cancelAfterUpdate struct {
