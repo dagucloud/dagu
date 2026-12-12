@@ -230,8 +230,6 @@ export const baseJapanese = {
     '。パスワードのリセットはすべての管理者に利用可能です。',
   '. Please': '。',
   '· Run': '・実行',
-  '” will be removed for everyone with access to this workspace scope. Workflows are not affected.':
-    '」は、このワークスペーススコープにアクセスできるすべてのユーザーから削除されます。ワークフローには影響しません。',
   '(empty message)': '(メッセージなし)',
   '(empty)': '(空)',
   '(estimated)': '(推定)',
@@ -1864,12 +1862,12 @@ export const baseJapanese = {
   'Save routing': 'ルーティングを保存',
   'Save source DAG': 'ソースDAGを保存',
   'Save Source DAG:': 'ソース DAG を保存：',
-  'Save the current name and label filters, plus the sort order, for this remote and workspace.':
-    'このリモートとワークスペースの現在の名前とラベルのフィルター、および並べ替え順序を保存します。',
-  'Save the current DAG name, file name, and date filters for this remote and workspace.':
-    'このリモートとワークスペースの現在の DAG 名、ファイル名、日付のフィルターを保存します。',
-  'Save the current name, run ID, status, label, and date filters for this remote and workspace.':
-    'このリモートとワークスペースの現在の名前、ランID、ステータス、ラベル、日付のフィルターを保存します。',
+  'Save the current name and label filters, plus the sort order, for this remote and project.':
+    'このリモートとプロジェクトの現在の名前とラベルのフィルター、および並べ替え順序を保存します。',
+  'Save the current DAG name, file name, and date filters for this remote and project.':
+    'このリモートとプロジェクトの現在の DAG 名、ファイル名、日付のフィルターを保存します。',
+  'Save the current name, run ID, status, label, and date filters for this remote and project.':
+    'このリモートとプロジェクトの現在の名前、ランID、ステータス、ラベル、日付のフィルターを保存します。',
   'Save view': 'ビューを保存',
   'Save artifact view': '成果物ビューを保存',
   'Save run view': 'ランビューを保存',
@@ -1992,8 +1990,8 @@ export const baseJapanese = {
   'Standard Output Log': '標準出力ログ',
   'Star and add to the sidebar for everyone':
     'スターリングして全員用のサイドバーに追加',
-  'Star shared sidebar shortcuts, choose the shared default, or remove views saved for this remote and workspace.':
-    '共有サイドバーのショートカットにスターリング、共有デフォルトを選択、またはこのリモートとワークスペース用に保存されたビューを削除します。',
+  'Star shared sidebar shortcuts, choose the shared default, or remove views saved for this remote and project.':
+    '共有サイドバーのショートカットにスターリング、共有デフォルトを選択、またはこのリモートとプロジェクト用に保存されたビューを削除します。',
   Start: '開始',
   'Start a clean OpenCode session?':
     'クリーンな OpenCode セッションを開始しますか？',
@@ -2587,12 +2585,12 @@ export const baseJapanese = {
     'プロジェクトアクセスは {provider} が管理',
   'You have unsaved changes in {page}. Discard changes?':
     '{page}に未保存の変更があります。変更を破棄しますか？',
-  '“{name}” will be removed for everyone with access to this workspace scope. Workflows are not affected.':
-    'このワークスペーススコープにアクセスできる全員から「{name}」を削除します。ワークフローには影響しません。',
-  '“{name}” will be removed for everyone with access to this workspace scope. Artifacts are not affected.':
-    'このワークスペーススコープにアクセスできる全員から「{name}」を削除します。成果物には影響しません。',
-  '“{name}” will be removed for everyone with access to this workspace scope. Runs are not affected.':
-    'このワークスペーススコープにアクセスできる全員から「{name}」を削除します。ランには影響しません。',
+  '“{name}” will be removed for everyone with access to this project. Workflows are not affected.':
+    'このプロジェクトにアクセスできる全員から「{name}」を削除します。ワークフローには影響しません。',
+  '“{name}” will be removed for everyone with access to this project. Artifacts are not affected.':
+    'このプロジェクトにアクセスできる全員から「{name}」を削除します。成果物には影響しません。',
+  '“{name}” will be removed for everyone with access to this project. Runs are not affected.':
+    'このプロジェクトにアクセスできる全員から「{name}」を削除します。ランには影響しません。',
   attachment: '添付ファイル',
   attachments: '添付ファイル',
   calendar: 'カレンダー',

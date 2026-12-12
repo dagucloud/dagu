@@ -225,8 +225,6 @@ export const baseEnglish = {
     '. Password reset is available for all admins.',
   '. Please': '. Please',
   '· Run': '· Run',
-  '” will be removed for everyone with access to this workspace scope. Workflows are not affected.':
-    '” will be removed for everyone with access to this workspace scope. Workflows are not affected.',
   '(empty message)': '(empty message)',
   '(empty)': '(empty)',
   '(estimated)': '(estimated)',
@@ -1841,12 +1839,12 @@ export const baseEnglish = {
   'Save routing': 'Save routing',
   'Save source DAG': 'Save source DAG',
   'Save Source DAG:': 'Save Source DAG:',
-  'Save the current name and label filters, plus the sort order, for this remote and workspace.':
-    'Save the current name and label filters, plus the sort order, for this remote and workspace.',
-  'Save the current DAG name, file name, and date filters for this remote and workspace.':
-    'Save the current DAG name, file name, and date filters for this remote and workspace.',
-  'Save the current name, run ID, status, label, and date filters for this remote and workspace.':
-    'Save the current name, run ID, status, label, and date filters for this remote and workspace.',
+  'Save the current name and label filters, plus the sort order, for this remote and project.':
+    'Save the current name and label filters, plus the sort order, for this remote and project.',
+  'Save the current DAG name, file name, and date filters for this remote and project.':
+    'Save the current DAG name, file name, and date filters for this remote and project.',
+  'Save the current name, run ID, status, label, and date filters for this remote and project.':
+    'Save the current name, run ID, status, label, and date filters for this remote and project.',
   'Save view': 'Save view',
   'Save artifact view': 'Save artifact view',
   'Save run view': 'Save run view',
@@ -1967,8 +1965,8 @@ export const baseEnglish = {
   'Standard Output Log': 'Standard Output Log',
   'Star and add to the sidebar for everyone':
     'Star and add to the sidebar for everyone',
-  'Star shared sidebar shortcuts, choose the shared default, or remove views saved for this remote and workspace.':
-    'Star shared sidebar shortcuts, choose the shared default, or remove views saved for this remote and workspace.',
+  'Star shared sidebar shortcuts, choose the shared default, or remove views saved for this remote and project.':
+    'Star shared sidebar shortcuts, choose the shared default, or remove views saved for this remote and project.',
   Start: 'Start',
   'Start a clean OpenCode session?': 'Start a clean OpenCode session?',
   'Start a workflow from the ': 'Start a workflow from the ',
@@ -2560,12 +2558,12 @@ export const baseEnglish = {
     'Project access managed by {provider}',
   'You have unsaved changes in {page}. Discard changes?':
     'You have unsaved changes in {page}. Discard changes?',
-  '“{name}” will be removed for everyone with access to this workspace scope. Workflows are not affected.':
-    '“{name}” will be removed for everyone with access to this workspace scope. Workflows are not affected.',
-  '“{name}” will be removed for everyone with access to this workspace scope. Artifacts are not affected.':
-    '“{name}” will be removed for everyone with access to this workspace scope. Artifacts are not affected.',
-  '“{name}” will be removed for everyone with access to this workspace scope. Runs are not affected.':
-    '“{name}” will be removed for everyone with access to this workspace scope. Runs are not affected.',
+  '“{name}” will be removed for everyone with access to this project. Workflows are not affected.':
+    '“{name}” will be removed for everyone with access to this project. Workflows are not affected.',
+  '“{name}” will be removed for everyone with access to this project. Artifacts are not affected.':
+    '“{name}” will be removed for everyone with access to this project. Artifacts are not affected.',
+  '“{name}” will be removed for everyone with access to this project. Runs are not affected.':
+    '“{name}” will be removed for everyone with access to this project. Runs are not affected.',
   attachment: 'attachment',
   attachments: 'attachments',
   calendar: 'calendar',

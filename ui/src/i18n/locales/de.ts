@@ -235,8 +235,6 @@ export const baseGerman = {
     '. Passwort zurücksetzen ist für alle Admins möglich.',
   '. Please': '. Bitte',
   '· Run': '· Ausführen',
-  '” will be removed for everyone with access to this workspace scope. Workflows are not affected.':
-    '“ wird für alle mit Zugriff auf diesen Arbeitsbereich entfernt. Abläufe sind nicht betroffen.',
   '(empty message)': '(leere Nachricht)',
   '(empty)': '(leer)',
   '(estimated)': '(geschätzt)',
@@ -1866,12 +1864,12 @@ export const baseGerman = {
   'Save routing': 'Weiterleitung speichern',
   'Save source DAG': 'Quell-DAG speichern',
   'Save Source DAG:': 'Quell-DAG speichern:',
-  'Save the current name and label filters, plus the sort order, for this remote and workspace.':
-    'Aktuelle Filter für Name und Label sowie die Sortierung für diesen Knoten und Arbeitsbereich speichern.',
-  'Save the current DAG name, file name, and date filters for this remote and workspace.':
-    'Aktuelle Filter für DAG-Name, Dateiname und Datum für diesen Knoten und Arbeitsbereich speichern.',
-  'Save the current name, run ID, status, label, and date filters for this remote and workspace.':
-    'Aktuelle Filter für Name, Lauf-ID, Status, Label und Datum für diesen Knoten und Arbeitsbereich speichern.',
+  'Save the current name and label filters, plus the sort order, for this remote and project.':
+    'Aktuelle Filter für Name und Label sowie die Sortierung für diesen Knoten und dieses Projekt speichern.',
+  'Save the current DAG name, file name, and date filters for this remote and project.':
+    'Aktuelle Filter für DAG-Name, Dateiname und Datum für diesen Knoten und dieses Projekt speichern.',
+  'Save the current name, run ID, status, label, and date filters for this remote and project.':
+    'Aktuelle Filter für Name, Lauf-ID, Status, Label und Datum für diesen Knoten und dieses Projekt speichern.',
   'Save view': 'Ansicht speichern',
   'Save artifact view': 'Artefakt-Ansicht speichern',
   'Save run view': 'Lauf-Ansicht speichern',
@@ -1992,8 +1990,8 @@ export const baseGerman = {
   'Standard Output Log': 'Standardausgabe',
   'Star and add to the sidebar for everyone':
     'Mit Stern versehen und für alle in die Seitenleiste aufnehmen',
-  'Star shared sidebar shortcuts, choose the shared default, or remove views saved for this remote and workspace.':
-    'Gemeinsame Verknüpfungen in der Seitenleiste markieren, gemeinsamen Standard wählen oder gespeicherte Ansichten für diesen Knoten und Arbeitsbereich entfernen.',
+  'Star shared sidebar shortcuts, choose the shared default, or remove views saved for this remote and project.':
+    'Gemeinsame Verknüpfungen in der Seitenleiste markieren, gemeinsamen Standard wählen oder gespeicherte Ansichten für diesen Knoten und dieses Projekt entfernen.',
   Start: 'Starten',
   'Start a clean OpenCode session?': 'Saubere OpenCode-Sitzung starten?',
   'Start a workflow from the ': 'Einen Ablauf starten aus ',
@@ -2588,12 +2586,12 @@ export const baseGerman = {
     'Zugriff auf Projekte verwaltet von {provider}',
   'You have unsaved changes in {page}. Discard changes?':
     '{page} hat ungespeicherte Änderungen. Verwerfen?',
-  '“{name}” will be removed for everyone with access to this workspace scope. Workflows are not affected.':
-    '„{name}“ wird für alle mit Zugriff auf diesen Arbeitsbereich entfernt. Abläufe sind nicht betroffen.',
-  '“{name}” will be removed for everyone with access to this workspace scope. Artifacts are not affected.':
-    '„{name}“ wird für alle mit Zugriff auf diesen Arbeitsbereich entfernt. Artefakte sind nicht betroffen.',
-  '“{name}” will be removed for everyone with access to this workspace scope. Runs are not affected.':
-    '„{name}“ wird für alle mit Zugriff auf diesen Arbeitsbereich entfernt. Läufe sind nicht betroffen.',
+  '“{name}” will be removed for everyone with access to this project. Workflows are not affected.':
+    '„{name}“ wird für alle mit Zugriff auf dieses Projekt entfernt. Abläufe sind nicht betroffen.',
+  '“{name}” will be removed for everyone with access to this project. Artifacts are not affected.':
+    '„{name}“ wird für alle mit Zugriff auf dieses Projekt entfernt. Artefakte sind nicht betroffen.',
+  '“{name}” will be removed for everyone with access to this project. Runs are not affected.':
+    '„{name}“ wird für alle mit Zugriff auf dieses Projekt entfernt. Läufe sind nicht betroffen.',
   attachment: 'Anhang',
   attachments: 'Anhänge',
   calendar: 'Kalender',
