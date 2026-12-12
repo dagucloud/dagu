@@ -186,9 +186,10 @@ func Begin(ctx context.Context, req Request) (*Step, error) {
 
 // CheckSandbox checks, when a process starts, that it can run an untrusted
 // step with the sandbox of cfg, as the first such step would check. With
-// sandbox.mode: user, the process must meet the prerequisites of isolation
-// and switch to the first ID of the range of restricted users, which needs
-// Linux. Another mode needs no check. The error names the failed check.
+// sandbox.mode: user, the process must meet the prerequisites of isolation,
+// use every ID of the range of restricted users as a user ID and a group ID,
+// and switch to the first ID, which needs Linux. Another mode needs no
+// check. The error names the failed check.
 func CheckSandbox(cfg config.SandboxConfig) error {
 	if cfg.Mode != config.SandboxModeUser {
 		return nil
@@ -196,6 +197,9 @@ func CheckSandbox(cfg config.SandboxConfig) error {
 	err := checkIsolationSupport()
 	if err == nil && !separateUser(cfg) {
 		err = errNotSeparateUser
+	}
+	if err == nil {
+		err = checkIDMaps(os.ReadFile, cfg)
 	}
 	if err == nil {
 		// The process uses the first ID of the range as its restricted user,
