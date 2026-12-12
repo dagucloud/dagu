@@ -269,6 +269,8 @@ type RunningTask struct {
 	ParentDAGRunName string `json:"parentDagRunName,omitempty"`
 	ParentDAGRunID   string `json:"parentDagRunId,omitempty"`
 	AttemptKey       string `json:"attemptKey,omitempty"`
+	// Project is the project whose run the task runs.
+	Project ProjectScope `json:"project,omitzero"`
 }
 
 // LastHeartbeatTime returns the last heartbeat as a time.
