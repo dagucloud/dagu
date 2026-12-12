@@ -520,30 +520,33 @@ func TestProjectDAGNameElsewhere(t *testing.T) {
 	assert.ErrorContains(t, run("start", "report"),
 		"DAG report not found in project default; projects with a DAG of that name: intraday, weather. "+
 			"Run the command with --project <name>")
+	// A name resolves as a command resolves it in the addressed project, so
+	// each project named would run it.
 	h.file(t, "projects/weather/daily.yml")
-	assert.ErrorContains(t, run("start", "daily"),
-		"DAG daily not found in project default; projects with a DAG of that name: weather.")
+	h.file(t, "projects/weather/README")
 	assert.ErrorContains(t, run("start", "score"),
 		"DAG score not found in project default; the library has one, which a command reaches by its file: "+score)
 	assert.ErrorContains(t, run("start", "--project", "weather", "score"),
 		"DAG score not found in project weather; the library has one")
 	// Another project's base config is no DAG of its name.
 	h.file(t, "projects/weather/base.yaml")
-	for _, name := range []string{"nowhere", "base"} {
+	for _, name := range []string{"nowhere", "base", "daily", "README"} {
 		err := run("start", name)
 		assert.NotContains(t, err.Error(), "not found in project", name)
 		assert.ErrorContains(t, err, name+".yaml")
 	}
 }
 
-// dagu validate reports a dag.run target that resolves only in another
-// project, by name or by path, with the error the run fails with, for a
-// file given alone and for the files a directory selects. A child that no
-// project has stays unreported, as before.
+// dagu validate reports a dag.run target given by the path of another
+// project's file, with the error the run fails with, for a file given
+// alone and for the files a directory selects. The path is looked up as
+// the run looks it up. A target by name, which the project may yet have,
+// and a path to nothing stay unreported, as before.
 func TestValidateChildInOtherProject(t *testing.T) {
 	t.Parallel()
 	h := newProjectsHome(t, true)
 	forecast := h.file(t, "projects/weather/forecast.yaml")
+	h.file(t, "projects/weather/README")
 	dir := filepath.Join(h.dags, "projects", "intraday")
 	caller := func(name, target string) string {
 		path := filepath.Join(dir, name+".yaml")
@@ -551,47 +554,42 @@ func TestValidateChildInOtherProject(t *testing.T) {
 		require.NoError(t, os.WriteFile(path, []byte(content), 0o600))
 		return path
 	}
-	byName := caller("by-name", "forecast")
 	byPath := caller("by-path", forecast)
-	missing := caller("missing", "nowhere")
 	// A path without its .yml extension reaches the file as the run does.
 	hourly := strings.TrimSuffix(h.file(t, "projects/weather/hourly.yml"), ".yml")
 	byPathYML := caller("by-path-yml", hourly)
 	// A relative path also resolves from the caller's project directory.
 	require.NoError(t, os.MkdirAll(filepath.Join(dir, "nested"), 0o750))
 	nested := caller("nested/relative", "../weather/forecast.yaml")
-	// Another project's base config is no DAG of its name.
-	h.file(t, "projects/weather/base.yaml")
-	base := caller("base-call", "base")
+	quiet := []string{
+		caller("by-name", "forecast"),
+		caller("missing", "../weather/nowhere.yaml"),
+		// The run looks a path up with .yaml or .yml only.
+		caller("plain-file", "../weather/README"),
+	}
 	validate := func(target string) (string, error) {
 		_, stderr, err := h.runDagu(t, []*cobra.Command{Validate()}, "validate", "--project=intraday", target)
 		return stderr, err
 	}
-	nameErr := `child DAG forecast: failed to locate DAG forecast: DAG forecast is in neither project "intraday" nor the library`
 	pathErr := `belongs to project "weather"; project "intraday" runs only its own DAGs and library DAGs`
 
-	stderr, err := validate(byName)
-	require.Error(t, err)
-	assert.Contains(t, stderr, nameErr)
-	stderr, err = validate(byPath)
-	require.Error(t, err)
-	assert.Contains(t, stderr, pathErr)
-	for _, file := range []string{byPathYML, nested} {
-		stderr, err = validate(file)
+	for _, file := range []string{byPath, byPathYML, nested} {
+		stderr, err := validate(file)
 		require.Error(t, err, file)
+		assert.Contains(t, stderr, "child DAG ", file)
 		assert.Contains(t, stderr, pathErr, file)
 	}
-	for _, file := range []string{missing, base} {
-		_, err = validate(file)
+	for _, file := range quiet {
+		_, err := validate(file)
 		require.NoError(t, err, file)
 	}
 
-	stderr, err = validate(dir)
+	stderr, err := validate(dir)
 	require.Error(t, err)
-	assert.Contains(t, stderr, nameErr)
-	assert.Contains(t, stderr, pathErr)
-	assert.NotContains(t, stderr, missing)
-	assert.NotContains(t, stderr, base)
+	assert.Contains(t, stderr, byPath+": step call: child DAG "+forecast)
+	for _, file := range quiet {
+		assert.NotContains(t, stderr, file+":")
+	}
 }
 
 // A directory argument that reaches another project's DAG directory leaves

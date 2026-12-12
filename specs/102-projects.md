@@ -528,9 +528,8 @@ Rules:
   other projects or the library have a DAG of that name, with the text of
   the API's `404`: it names those projects, and the error says to pass
   `--project` with one of them, or names the library DAG's file.
-- `dagu validate` reports a `dag.run` target that resolves only in another
-  project, by a name other projects have or by the path of another
-  project's file, with the load error that the run fails with.
+- `dagu validate` reports a `dag.run` target given by the path of another
+  project's DAG file, with the load error that the run fails with.
 - A local run starts its child process with `--project`. `DAGU_HOME` stays
   the server's, so the child reads the same `config.yaml`.
 - `dagu server`, `dagu scheduler`, `dagu coordinator`, `dagu start-all`,
