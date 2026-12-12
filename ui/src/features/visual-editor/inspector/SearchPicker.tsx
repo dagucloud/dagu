@@ -69,7 +69,8 @@ function composing(event: KeyboardEvent): boolean {
  * elsewhere in the picker does not take it, so a click on a row, a link,
  * the panel's text, or the trigger keeps the list until its own action
  * runs. This holds in WebKit too, where a press focuses neither a button
- * nor a link. The list closes when the focus leaves the picker.
+ * nor a link. The list closes when the focus leaves the picker for another
+ * part of the page, and stays while another window has the focus.
  */
 export function SearchPicker<T>({
   id,
@@ -157,8 +158,14 @@ export function SearchPicker<T>({
     }
   };
 
+  // Another window that takes the focus gives it back to the search box,
+  // so the list and the query stay for the return.
   const onBlur = (event: FocusEvent<HTMLDivElement>) => {
-    if (open && !event.currentTarget.contains(event.relatedTarget as Node)) {
+    if (
+      open &&
+      document.hasFocus() &&
+      !event.currentTarget.contains(event.relatedTarget as Node)
+    ) {
       hide();
     }
   };

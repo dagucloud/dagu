@@ -37,6 +37,7 @@ const open = () => fireEvent.click(trigger());
 
 afterEach(() => {
   Reflect.deleteProperty(Element.prototype, 'scrollIntoView');
+  vi.restoreAllMocks();
 });
 
 describe('SearchPicker', () => {
@@ -99,6 +100,19 @@ describe('SearchPicker', () => {
 
     fireEvent.blur(search(), { relatedTarget: document.body });
     expect(screen.queryByRole('listbox')).toBeNull();
+  });
+
+  // The focus comes back to the search box with the window, so the list
+  // and the query wait for it.
+  it('keeps the list while another window has the focus', () => {
+    setup();
+    open();
+    fireEvent.change(search(), { target: { value: 'row-1' } });
+    vi.spyOn(document, 'hasFocus').mockReturnValue(false);
+    fireEvent.blur(search(), { relatedTarget: null });
+
+    expect(screen.getByRole('listbox')).toBeInTheDocument();
+    expect(search()).toHaveValue('row-1');
   });
 
   // The list scrolls under a pointer at rest, on open and with the arrow
