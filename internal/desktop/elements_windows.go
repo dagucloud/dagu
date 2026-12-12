@@ -313,9 +313,10 @@ func (e *uiaElements) Apply(target Element, pattern Pattern, value string) error
 	// UI Automation brings an element's window forward to perform a
 	// pattern: Windows' own proxies, which serve Win32 and Windows Forms
 	// controls, focus the control first, and Chromium takes the foreground
-	// to set a field's value.
+	// to set a field's value. A reader of one window keeps the window
+	// where it is for the call.
 	if e.scope != nil {
-		return ErrForeground
+		defer keepBehind(windows.HWND(e.scope.Handle))()
 	}
 	return actAlone(string(pattern), func(w *uiaWorker) error {
 		el, err := w.locate(target, e.scope)
