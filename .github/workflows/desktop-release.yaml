@@ -288,6 +288,15 @@ jobs:
             }
           }
 
+      # The release service tests (RFC 033 §Verification). A hosted runner
+      # has no logon to trigger the task, so the app registers and starts it.
+      - name: Check the background service
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $installer = Get-Item "desktop/src-tauri/target/$env:TARGET/release/bundle/nsis/*-setup.exe"
+          ./desktop/packaging/windows/check-service.ps1 -Installer $installer.FullName -Release
+
       - name: Build the Linux packages
         if: runner.os == 'Linux'
         working-directory: desktop
