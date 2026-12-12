@@ -112,6 +112,7 @@ describe('useEditorConnections', () => {
           status: 'needs_reconnect',
           account: 'ops@example.com',
           tools: { state: 'unread' },
+          record: tracker,
         },
       ],
       refresh: expect.any(Function),

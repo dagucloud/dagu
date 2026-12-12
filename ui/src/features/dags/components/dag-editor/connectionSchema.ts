@@ -8,6 +8,7 @@ import {
   type components,
 } from '@/api/v1/schema';
 
+type Connection = components['schemas']['Connection'];
 type ConnectionToolServer = components['schemas']['ConnectionToolServer'];
 
 /**
@@ -31,6 +32,8 @@ export interface EditorConnectionHint {
   /** The account that the connection signed in as, when it names one. */
   account?: string;
   tools: EditorConnectionTools;
+  /** The connection as the server listed it, which its connect dialog takes. */
+  record: Connection;
 }
 
 /**
@@ -39,17 +42,18 @@ export interface EditorConnectionHint {
  * off, before the DAG is read, and for a DAG of a remote node, whose
  * connections this server does not serve. `workspace` is the workspace
  * that the list was read for, as the connection pages name it. `refresh`
- * reads the list again, and the tools that failed to list.
+ * reads the list again, and the tools that failed to list, and resolves
+ * once the list is read.
  */
 export type EditorConnections =
   | { state: 'unavailable' }
   | { state: 'loading' }
-  | { state: 'failed'; refresh(): void }
+  | { state: 'failed'; refresh(): Promise<void> }
   | {
       state: 'ready';
       workspace: string;
       list: EditorConnectionHint[];
-      refresh(): void;
+      refresh(): Promise<void>;
     };
 
 /** The connections of an editor without a list. */

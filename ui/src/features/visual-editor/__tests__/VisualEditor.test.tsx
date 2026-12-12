@@ -10,6 +10,7 @@ import {
   DAGType,
   NodeStatus,
 } from '@/api/v1/schema';
+import { connectionHint } from '@/features/dags/components/dag-editor/__tests__/connectionHint';
 import { UserPreferencesProvider } from '@/contexts/UserPreference';
 import { parseDagDoc } from '../doc/parse';
 import { realSchema } from '../inspector/__tests__/realSchema';
@@ -587,18 +588,18 @@ describe.skipIf(realSchema === null)('VisualEditor', () => {
           state: 'ready',
           workspace: 'global',
           list: [
-            {
+            connectionHint({
               name: 'github',
               provider: ConnectionProviderName.oauth2,
               status: ConnectionStatus.connected,
               tools: { state: 'none' },
-            },
-            {
+            }),
+            connectionHint({
               name: 'tracker',
               provider: ConnectionProviderName.mcp,
               status: ConnectionStatus.connected,
               tools: { state: 'unread' },
-            },
+            }),
           ],
           refresh: vi.fn(),
         },
