@@ -66,11 +66,17 @@ export function suggestedValues(schema: RJSFSchema): string[] | null {
   return [...new Set(values)];
 }
 
-function FieldLabel({
+/**
+ * The label and description of a field that renders its own. id, when
+ * given, names the label's text, for an `aria-labelledby`.
+ */
+export function FieldLabel({
+  id,
   label,
   required,
   description,
 }: {
+  id?: string;
   label: string;
   required?: boolean;
   description?: string;
@@ -78,7 +84,7 @@ function FieldLabel({
   return (
     <>
       <div className="text-xs font-medium text-foreground">
-        {label}
+        <span id={id}>{label}</span>
         {required ? <span className="text-destructive"> *</span> : null}
       </div>
       {description ? (

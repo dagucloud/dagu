@@ -51,6 +51,11 @@ vi.mock('@/hooks/api', () => ({
   useClient: () => mocks.client,
   useQuery: mocks.useQuery,
 }));
+// These tests read no connections; useEditorConnections has its own suite.
+vi.mock('../useEditorConnections', async () => {
+  const { NO_CONNECTIONS } = await import('../connectionSchema');
+  return { useEditorConnections: () => NO_CONNECTIONS };
+});
 vi.mock('@/contexts/AuthContext', () => ({
   useCanWrite: () => true,
 }));

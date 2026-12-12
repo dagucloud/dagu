@@ -53,6 +53,7 @@ import type {
   DagDocModel,
   DagEditOp,
   DagType,
+  EditorConnections,
   EditorCustomActionHint,
   EditorHostProps,
   EditResult,
@@ -178,6 +179,11 @@ export interface VisualEditorProps extends EditorHostProps {
   customActions: EditorCustomActionHint[];
   /** Custom harnesses of the document, which the provider fields suggest. */
   harnesses?: string[];
+  /**
+   * The connections of the DAG's workspace, read once by the host, which
+   * the connection fields of the forms offer. Absent: they take text.
+   */
+  connections?: EditorConnections;
   /** The YAML editor beside the canvas; edits go through it while it shows. */
   yamlEditorRef?: RefObject<CodeEditorLike | null>;
   yamlVisible?: boolean;
@@ -404,6 +410,7 @@ export function VisualEditor(props: VisualEditorProps): ReactElement {
     canvasOverlay,
     customActions,
     harnesses = NO_HARNESSES,
+    connections,
     yamlEditorRef,
     yamlVisible = false,
     onYamlVisibleChange,
@@ -1336,6 +1343,7 @@ export function VisualEditor(props: VisualEditorProps): ReactElement {
             schema={formSchema}
             catalog={catalog}
             customActions={customActions}
+            connections={connections}
             candidates={candidates}
             candidatesAtPath={candidatesAtPath}
             issues={issues.byStep[selected] ?? []}

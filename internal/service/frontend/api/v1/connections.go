@@ -484,19 +484,7 @@ func (a *API) removeConnection(ctx context.Context, conn *connection.Connection)
 	if app, err := a.connectionStore.GetApp(ctx, conn.App); err == nil && app.Kind == connection.AppKindDCR {
 		a.deleteDCRApp(ctx, app)
 	}
-	a.attentionChanged()
 	return nil
-}
-
-// attentionChanged reads the connections again at the next count, and
-// wakes the attention topic, after a change that records no connection
-// event: a removal, or new tokens of a connection that was already
-// connected, which may move its refresh token expiry.
-func (a *API) attentionChanged() {
-	a.attention.invalidate()
-	if a.connectionChanged != nil {
-		a.connectionChanged()
-	}
 }
 
 // AuditRevocation writes the outcome of a refresh token revocation, which

@@ -38,22 +38,30 @@ func toAPIMigrationReport(report *migration.Report) api.MigrationReport {
 	}
 	for _, p := range report.Projects {
 		resp.Projects = append(resp.Projects, api.MigrationReportProject{
-			Name:              p.Name,
-			DisplayName:       p.DisplayName,
-			Files:             nonNil(p.Files),
-			BaseConfig:        nonNil(p.BaseConfig),
-			BaseConfigV2Order: p.BaseConfigV2Order,
-			StateDir:          p.StateDir,
-			RunsDir:           p.RunsDir,
-			LogDir:            p.LogDir,
-			ArtifactDir:       p.ArtifactDir,
-			RunWorkDir:        p.RunWorkDir,
+			Name:               p.Name,
+			DisplayName:        p.DisplayName,
+			Files:              nonNil(p.Files),
+			BaseConfig:         nonNil(p.BaseConfig),
+			BaseConfigV2Order:  p.BaseConfigV2Order,
+			StateDir:           p.StateDir,
+			RunsDir:            p.RunsDir,
+			LogDir:             p.LogDir,
+			ArtifactDir:        p.ArtifactDir,
+			RunWorkDir:         p.RunWorkDir,
+			Secrets:            p.Secrets,
+			ProfileDefaults:    p.ProfileDefaults,
+			NotificationRoutes: p.NotificationRoutes,
+			IncidentPolicies:   p.IncidentPolicies,
+			Views:              p.Views,
 		})
 	}
 	for _, mv := range report.Moves {
 		move := api.MigrationReportMove{From: mv.From, To: mv.To}
 		if len(mv.Stays) > 0 {
 			move.Stays = &mv.Stays
+		}
+		if mv.Note != "" {
+			move.Note = &mv.Note
 		}
 		resp.Moves = append(resp.Moves, move)
 	}

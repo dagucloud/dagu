@@ -127,12 +127,12 @@ func TestCompleteConfirmsExpectedAccount(t *testing.T) {
 	assert.Contains(t, mustJSON(t, last), testAccount)
 }
 
-// A reconnect of a connected connection records no status change, so its
-// new tokens read the connections again and wake the attention topic: an
+// A reconnect of a connected connection keeps its status and records no
+// connection event, but its new tokens replace the refresh token expiry,
+// so they read the connections again and wake the attention topic: an
 // expiry that the old tokens had stops counting at once.
 func TestReconnectRefreshesAttention(t *testing.T) {
-	changed := 0
-	f := newConnectionsFixture(t, apiv1.WithConnectionChangedNotifier(func() { changed++ }))
+	f := newConnectionsFixture(t)
 	admin := f.admin()
 	f.createConnection(t, admin, "work", f.createDesktopApp(t, admin).Id)
 	f.connect(t, "work")
@@ -160,7 +160,7 @@ func TestReconnectRefreshesAttention(t *testing.T) {
 	})
 	require.NoError(t, expectResponse[apigen.CompleteConnectionAuthorization204Response](resp, err))
 
-	assert.Equal(t, 1, changed)
+	assert.Equal(t, int32(1), f.changes.Load())
 	assert.Equal(t, apigen.ConnectionAttention{SignedIn: 1}, attention())
 }
 
@@ -177,8 +177,7 @@ func TestSignInWakesAttention(t *testing.T) {
 		{name: "Complete", expected: new(testAccount)},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			woken := 0
-			f := newConnectionsFixture(t, apiv1.WithConnectionChangedNotifier(func() { woken++ }))
+			f := newConnectionsFixture(t)
 			admin := f.admin()
 			f.createConnection(t, admin, "work", f.createDesktopApp(t, admin).Id)
 			signedIn := func() int {
@@ -198,7 +197,7 @@ func TestSignInWakesAttention(t *testing.T) {
 			})
 			require.NoError(t, expectResponse[apigen.CompleteConnectionAuthorization204Response](resp, err))
 			if tc.expected == nil {
-				assert.Zero(t, woken, "a session waiting to be confirmed holds no live tokens")
+				assert.Zero(t, f.changes.Load(), "a session waiting to be confirmed holds no live tokens")
 				_, err = f.api.ConfirmConnectionAuthorization(admin, apigen.ConfirmConnectionAuthorizationRequestObject{
 					Name: "work",
 					Body: &apigen.ConfirmConnectionAuthorizationRequest{Session: start.Session},
@@ -206,9 +205,8 @@ func TestSignInWakesAttention(t *testing.T) {
 				require.NoError(t, err)
 			}
 
-			assert.Equal(t, 1, woken)
+			assert.Equal(t, int32(1), f.changes.Load())
 			assert.Equal(t, 1, signedIn())
-
 		})
 	}
 }

@@ -1484,6 +1484,16 @@ export const baseGerman = {
   'Other keys': 'Andere Schlüssel',
   'No form for the parameters of this action. Edit them in the YAML section.':
     'Kein Formular für die Parameter dieser Aktion. Im YAML-Bereich bearbeiten.',
+  'Choose a connection': 'Verbindung wählen',
+  'Search connections': 'Verbindungen durchsuchen',
+  'No matching connections': 'Keine passenden Verbindungen',
+  'No connection that this field can use yet.':
+    'Noch keine Verbindung, die dieses Feld nutzen kann.',
+  'Unknown connection': 'Unbekannte Verbindung',
+  'Not for this field': 'Nicht für dieses Feld',
+  'Use the name {name}': 'Den Namen {name} verwenden',
+  'Clear the connection': 'Verbindungsauswahl aufheben',
+  'Open the connection to fix it': 'Verbindung zum Beheben öffnen',
   'Edit the other fields in YAML': 'Übrige Felder im YAML bearbeiten',
   Routes: 'Wege',
   'Add entry': 'Eintrag hinzufügen',

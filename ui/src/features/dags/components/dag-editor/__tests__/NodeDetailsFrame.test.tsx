@@ -54,6 +54,11 @@ vi.mock('@/hooks/api', () => ({
   useQuery: mocks.useQuery,
 }));
 const auth = vi.hoisted(() => ({ canWrite: true }));
+// These tests read no connections; useEditorConnections has its own suite.
+vi.mock('../useEditorConnections', async () => {
+  const { NO_CONNECTIONS } = await import('../connectionSchema');
+  return { useEditorConnections: () => NO_CONNECTIONS };
+});
 vi.mock('@/contexts/AuthContext', () => ({
   useCanWrite: () => auth.canWrite,
 }));
