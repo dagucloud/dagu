@@ -73,9 +73,10 @@ func (v *v2Install) workspace(t *testing.T, name string) {
 // returns the key.
 func (v *v2Install) apiKey(t *testing.T, ws string, role auth.Role) string {
 	t.Helper()
-	keys, err := persisfile.NewServerStores(v.cfg).APIKeyStore()
+	stores := persisfile.NewServerStores(v.cfg)
+	keys, err := stores.APIKeyStore()
 	require.NoError(t, err)
-	created, err := authservice.New(nil, authservice.Config{}, authservice.WithAPIKeyStore(keys)).
+	created, err := authservice.New(nil, authservice.Config{}, authservice.WithAPIKeyStore(keys, stores.ServiceAccountStore())).
 		CreateAPIKey(t.Context(), authservice.CreateAPIKeyInput{
 			Name:            ws + "-" + string(role),
 			Role:            auth.RoleViewer,
