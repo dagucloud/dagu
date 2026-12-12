@@ -110,6 +110,13 @@ func TestCheckDecisions(t *testing.T) {
 	require.NoError(t, authz.Check(ctx, alice, ActionRunsRead, workflow("a")))
 	require.ErrorIs(t, authz.Check(ctx, alice, ActionRunsRead, workflow("b")), ErrDenied)
 
+	// Without a license no check passes, whatever the PDP would answer.
+	licensed := false
+	authz.RequireLicense(func() bool { return licensed })
+	require.ErrorIs(t, authz.Check(ctx, alice, ActionRunsRead, workflow("a")), ErrUnlicensed)
+	licensed = true
+	require.NoError(t, authz.Check(ctx, alice, ActionRunsRead, workflow("a")))
+
 	pdp.set("", http.StatusServiceUnavailable, 0)
 	err := authz.Check(ctx, alice, ActionRunsRead, workflow("a"))
 	require.Error(t, err)

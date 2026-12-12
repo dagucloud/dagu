@@ -616,11 +616,13 @@ func NewServer(setup ServerConfig, opts ...ServerOption) (*Server, error) {
 		apiOpts = append(apiOpts, apiv1.WithProjectLifecycle(stores.ProjectLifecycle))
 	}
 
+	var externalAuthz *extauthz.Authorizer
 	if cfg.Server.Auth.External.Enabled {
-		externalAuthz, err := extauthz.New(cfg.Server.Auth.External)
+		authz, err := extauthz.New(cfg.Server.Auth.External)
 		if err != nil {
 			return nil, fmt.Errorf("external authorization: %w", err)
 		}
+		externalAuthz = authz
 		apiOpts = append(apiOpts, apiv1.WithExternalAuthorizer(externalAuthz))
 		logger.Info(ctx, "External authorization hook enabled",
 			slog.String("tokenHeader", cfg.Server.Auth.External.Token.Header),
@@ -975,6 +977,13 @@ func NewServer(setup ServerConfig, opts ...ServerOption) (*Server, error) {
 	}
 	if srv.licenseManager != nil && srv.trustedProxyCfg != nil && srv.trustedProxyCfg.Enabled && !srv.licenseManager.Checker().IsFeatureEnabled(license.FeatureSSO) {
 		logger.Warn(ctx, "Proxy authentication is configured but currently unavailable because the active license does not enable it")
+	}
+	if externalAuthz != nil {
+		manager := srv.licenseManager
+		externalAuthz.RequireLicense(func() bool { return externalAuthzLicensed(manager) })
+		if !externalAuthzLicensed(manager) {
+			logger.Warn(ctx, "External authorization is configured but denies every request because the active license does not enable SSO and RBAC")
+		}
 	}
 
 	if srv.auditService != nil {
@@ -2233,6 +2242,16 @@ func (srv *Server) registerDedicatedSSEFetchers(registrar *sse.Multiplexer) {
 			registrar.SetMaxInterval(sse.TopicTypeQueues, queuesMaxInterval)
 		}
 	}
+}
+
+// externalAuthzLicensed reports whether the license of manager enables the
+// external authorization hook, which stands in for SSO and RBAC.
+func externalAuthzLicensed(manager *license.Manager) bool {
+	if manager == nil {
+		return false
+	}
+	checker := manager.Checker()
+	return checker.IsFeatureEnabled(license.FeatureSSO) && checker.IsFeatureEnabled(license.FeatureRBAC)
 }
 
 // streamRecheck returns the check that an event stream runs at each
