@@ -26,6 +26,8 @@ func TestDAGSchemaAgentRun(t *testing.T) {
 		step("    timeout_sec: 60\n", "provider: codex, connection: openai-team, model: '${MODEL}', effort: high"),
 		step("", "provider: codex, system: Be brief., dags: [{ name: lookup }], tools: {}, skills: [tone], max_tool_iterations: 3, max_tool_calls: 5"),
 		step("    output_schema: { type: object, additionalProperties: false, properties: {} }\n", "provider: codex"),
+		// The loader trims the provider.
+		step("", "provider: ' claude '"),
 		step("", "provider: claude, dags: [{ name: lookup, params: { A: b, Q: { from_ai: true } } }], tools: { builtin: { read: true, search: true, shell: { allow: ['git diff *'], deny: ['git push *'] } } }, skills: [tone]"),
 		step("    untrusted: true\n", "provider: claude"),
 		step("    output_schema: { type: object, additionalProperties: false, properties: {} }\n", "provider: claude"),
@@ -44,7 +46,9 @@ func TestDAGSchemaAgentRun(t *testing.T) {
 		step("", "provider: pi"),
 		step("", "provider: my-cli"),
 		step("", "provider: claude, bogus: 1"),
+		step("", "provider: ' pi '"),
 		step("", "provider: codex, tools: { builtin: { read: true } }"),
+		step("", "provider: ' codex ', tools: { builtin: { read: true } }"),
 		step("", "provider: claude, mcp_servers: [{ connection: tracker }]"),
 		step("", "provider: claude, connection: '${CONN}', model: m"),
 		step("", "provider: claude, connection: cle1"),
