@@ -120,13 +120,11 @@ const formTemplates = {
 
 /**
  * value as rjsf holds it in its form data. rjsf copies objects key by key,
- * and the copy drops an own `__proto__` key: the form neither shows such a
- * key nor removes it from the step.
+ * and the copy drops an own `__proto__` key, but it keeps the items of a
+ * list as they are: the form neither shows such a key of an object nor
+ * removes it from the step, and writes a list with the keys of its items.
  */
 function asFormData(value: unknown): unknown {
-  if (Array.isArray(value)) {
-    return value.map(asFormData);
-  }
   if (isPlainObject(value)) {
     return Object.fromEntries(
       Object.entries(value)

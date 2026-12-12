@@ -13,6 +13,7 @@ import {
 import { connectionHint } from '@/features/dags/components/dag-editor/__tests__/connectionHint';
 import type {
   EditorConnections,
+  EditorCustomActionHint,
   JSONSchema,
   StepView,
   ValidationIssue,
@@ -43,6 +44,7 @@ function setup(
     fieldIssues?: Record<string, ValidationIssue[]>;
     schema?: JSONSchema;
     connections?: EditorConnections;
+    customActions?: EditorCustomActionHint[];
   } = {}
 ) {
   const onEdit = vi.fn();
@@ -53,7 +55,7 @@ function setup(
       onEdit={onEdit}
       fieldIssues={options.fieldIssues ?? {}}
       schema={options.schema ?? schemaSample}
-      customActions={[]}
+      customActions={options.customActions ?? []}
       connections={options.connections}
       candidates={[]}
     />
@@ -66,6 +68,34 @@ function setup(
 
 const wait = () =>
   act(() => vi.advanceTimersByTime(PARAMETERS_DEBOUNCE_MS + 10));
+
+/** A custom action with a list of objects, each a scalar or a reference. */
+const ROWS_ACTION: EditorCustomActionHint = {
+  name: 'my.rows',
+  inputSchema: {
+    type: 'object',
+    properties: {
+      rows: {
+        type: 'array',
+        items: {
+          type: 'object',
+          properties: {
+            n: { oneOf: [{ type: 'integer' }, { type: 'string' }] },
+            name: { type: 'string' },
+          },
+        },
+      },
+    },
+  },
+};
+
+const PROTO_ROW = '{"__proto__": "p", "name": "r"}';
+
+const rowsStep = (withValue: Record<string, unknown>): StepView => ({
+  ...httpStep,
+  action: ROWS_ACTION.name,
+  value: { name: 'rows', action: ROWS_ACTION.name, with: withValue },
+});
 
 describe('ParametersSection', () => {
   beforeEach(() => vi.useFakeTimers());
@@ -142,6 +172,26 @@ describe('ParametersSection', () => {
     });
     wait();
     expect(onEdit.mock.calls.map(([op]) => op.path)).toEqual([['with', 'url']]);
+  });
+
+  // rjsf keeps the items of a list as they are: a list written as a whole,
+  // as on Add Item, keeps a __proto__ key of an item.
+  it('writes a list with a __proto__ key of an item', () => {
+    const { onEdit } = setup(rowsStep({ rows: [JSON.parse(PROTO_ROW)] }), {
+      customActions: [ROWS_ACTION],
+    });
+    fireEvent.change(screen.getByDisplayValue('r'), {
+      target: { value: 'rr' },
+    });
+    wait();
+    fireEvent.click(screen.getByRole('button', { name: /add item/i }));
+    wait();
+    expect(onEdit.mock.calls.map(([op]) => op.path)).toEqual([
+      ['with', 'rows', 0, 'name'],
+      ['with', 'rows'],
+    ]);
+    const [row] = onEdit.mock.lastCall?.[0]?.value as unknown[];
+    expect(Object.getOwnPropertyDescriptor(row, '__proto__')?.value).toBe('p');
   });
 
   it('emits nothing on mount and unmount', () => {
