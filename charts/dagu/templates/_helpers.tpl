@@ -39,7 +39,48 @@
 {{- end }}
 
 {{- define "dagu.distributedConfigChecksum" -}}
-{{- dict "deploymentMode" .Values.deploymentMode "publicUrl" .Values.config.publicUrl "envPassthrough" .Values.config.envPassthrough "envPassthroughPrefixes" .Values.config.envPassthroughPrefixes "coordinatorHealthPort" .Values.coordinator.healthPort "workerHealthPort" .Values.worker.healthPort | toJson | sha256sum -}}
+{{- dict "deploymentMode" .Values.deploymentMode "publicUrl" .Values.config.publicUrl "envPassthrough" .Values.config.envPassthrough "envPassthroughPrefixes" .Values.config.envPassthroughPrefixes "projectsDir" (include "dagu.projectsDir" .) "coordinatorHealthPort" .Values.coordinator.healthPort "workerHealthPort" .Values.worker.healthPort | toJson | sha256sum -}}
+{{- end }}
+
+{{- /*
+The project access keys of an OIDC or proxy role mapping. Each key renders
+only when set, so Dagu's defaults apply otherwise. defaultProjectAccess wins
+over defaultWorkspaceAccess, which helm upgrade --reuse-values carries over
+from an older chart's defaults. workspaceMappings renders beside the default
+access that charts before 2.1.0 gave it, v2Default, unless another default
+access is set, since Dagu needs one beside the mappings. With
+requireDefault, as OIDC needs, projectMappings needs a default access.
+*/ -}}
+{{- define "dagu.projectAccess" -}}
+{{- $rm := .roleMapping -}}
+{{- if and $rm.projectMappings $rm.workspaceMappings }}
+{{- fail (printf "%s: set projectMappings or workspaceMappings, not both" .path) }}
+{{- end }}
+{{- if and .requireDefault $rm.projectMappings (not $rm.defaultProjectAccess) (not $rm.defaultWorkspaceAccess) }}
+{{- fail (printf "%s: projectMappings needs defaultProjectAccess, all or none" .path) }}
+{{- end }}
+{{- with $rm.projectMappings }}
+project_mappings:
+{{- toYaml . | nindent 2 }}
+{{- end }}
+{{- with $rm.defaultProjectAccess }}
+default_project_access: {{ . | quote }}
+{{- end }}
+{{- with $rm.workspaceMappings }}
+workspace_mappings:
+{{- toYaml . | nindent 2 }}
+{{- end }}
+{{- if and (not $rm.defaultProjectAccess) (or $rm.defaultWorkspaceAccess $rm.workspaceMappings) }}
+default_workspace_access: {{ default .v2Default $rm.defaultWorkspaceAccess | quote }}
+{{- end }}
+{{- end }}
+
+{{- /*
+paths.projects_dir. The fallback covers helm upgrade --reuse-values from a
+chart without config.projectsDir, whose stored values lack the key.
+*/ -}}
+{{- define "dagu.projectsDir" -}}
+{{- default "/data/dag-projects" .Values.config.projectsDir -}}
 {{- end }}
 
 {{- define "dagu.imageTag" -}}

@@ -87,8 +87,8 @@
 {{- if and .Values.auth.proxy.enabled .Values.ingress.enabled }}
 {{- fail "auth.proxy.enabled cannot use the chart-managed ingress; keep ingress.enabled=false and configure an authenticated ingress as documented in PROXY_AUTH.md" }}
 {{- end }}
-{{- if and .Values.auth.proxy.enabled .Values.auth.proxy.roleMapping.requireMapping (empty .Values.auth.proxy.roleMapping.groupMappings) (empty .Values.auth.proxy.roleMapping.workspaceMappings) }}
-{{- fail "auth.proxy.roleMapping.requireMapping=true requires at least one groupMappings or workspaceMappings entry" }}
+{{- if and .Values.auth.proxy.enabled .Values.auth.proxy.roleMapping.requireMapping (empty .Values.auth.proxy.roleMapping.groupMappings) (empty .Values.auth.proxy.roleMapping.projectMappings) (empty .Values.auth.proxy.roleMapping.workspaceMappings) }}
+{{- fail "auth.proxy.roleMapping.requireMapping=true requires at least one groupMappings, projectMappings, or workspaceMappings entry" }}
 {{- end }}
 {{- if .Values.auth.proxy.enabled }}
 {{- $userHeader := .Values.auth.proxy.headers.user }}
@@ -108,7 +108,7 @@
 {{- if and $groupsHeader (eq (lower $userHeader) (lower $groupsHeader)) }}
 {{- fail "auth.proxy.headers.user and auth.proxy.headers.groups must be different" }}
 {{- end }}
-{{- if and (not $groupsHeader) (or .Values.auth.proxy.roleMapping.groupMappings .Values.auth.proxy.roleMapping.workspaceMappings) }}
+{{- if and (not $groupsHeader) (or .Values.auth.proxy.roleMapping.groupMappings .Values.auth.proxy.roleMapping.projectMappings .Values.auth.proxy.roleMapping.workspaceMappings) }}
 {{- fail "auth.proxy.headers.groups is required when group or workspace mappings are configured" }}
 {{- end }}
 {{- end }}
@@ -176,17 +176,14 @@ data:
       data_dir: /data
       tools_dir: /data/tools
       dags_dir: /data/dags
+      projects_dir: {{ include "dagu.projectsDir" . | quote }}
       log_dir: /data/logs
       base_config: /data/base.yaml
-      suspend_flags_dir: /data/suspend
       admin_logs_dir: /data/admin/logs
       dag_runs_dir: /data/dag-runs
       dag_run_work_dir: /data/dag-run-work
-      queue_dir: /data/queue
-      proc_dir: /data/proc
       service_registry_dir: /data/services
       api_keys_dir: /data/api-keys
-      webhooks_dir: /data/webhooks
       users_dir: /data/users
 
     # Auth
@@ -209,7 +206,6 @@ data:
         role_mapping:
           default_role: {{ .Values.auth.oidc.roleMapping.defaultRole | quote }}
           groups_claim: {{ .Values.auth.oidc.roleMapping.groupsClaim | quote }}
-          default_workspace_access: {{ .Values.auth.oidc.roleMapping.defaultWorkspaceAccess | quote }}
           role_attribute_path: {{ .Values.auth.oidc.roleMapping.roleAttributePath | quote }}
           role_attribute_strict: {{ .Values.auth.oidc.roleMapping.roleAttributeStrict }}
           skip_org_role_sync: {{ .Values.auth.oidc.roleMapping.skipOrgRoleSync }}
@@ -219,12 +215,7 @@ data:
 {{- else }}
           group_mappings: {}
 {{- end }}
-{{- with .Values.auth.oidc.roleMapping.workspaceMappings }}
-          workspace_mappings:
-{{ toYaml . | indent 12 }}
-{{- else }}
-          workspace_mappings: {}
-{{- end }}
+{{- include "dagu.projectAccess" (dict "path" "auth.oidc.roleMapping" "roleMapping" .Values.auth.oidc.roleMapping "v2Default" "all" "requireDefault" true) | nindent 10 }}
 {{- end }}
 {{- if .Values.auth.proxy.enabled }}
       proxy:
@@ -239,7 +230,6 @@ data:
         auto_signup: {{ .Values.auth.proxy.autoSignup }}
         role_mapping:
           default_role: {{ .Values.auth.proxy.roleMapping.defaultRole | quote }}
-          default_workspace_access: {{ .Values.auth.proxy.roleMapping.defaultWorkspaceAccess | quote }}
           require_mapping: {{ .Values.auth.proxy.roleMapping.requireMapping }}
           skip_org_role_sync: {{ .Values.auth.proxy.roleMapping.skipOrgRoleSync }}
 {{- with .Values.auth.proxy.roleMapping.groupMappings }}
@@ -248,12 +238,7 @@ data:
 {{- else }}
           group_mappings: {}
 {{- end }}
-{{- with .Values.auth.proxy.roleMapping.workspaceMappings }}
-          workspace_mappings:
-{{ toYaml . | indent 12 }}
-{{- else }}
-          workspace_mappings: {}
-{{- end }}
+{{- include "dagu.projectAccess" (dict "path" "auth.proxy.roleMapping" "roleMapping" .Values.auth.proxy.roleMapping "v2Default" "none") | nindent 10 }}
 {{- end }}
 
 {{- if include "dagu.peerCASecret" . }}

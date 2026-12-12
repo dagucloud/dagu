@@ -64,6 +64,34 @@
         }
       },
       "required": ["workspace", "role"]
+    },
+    "projectGrant": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "project": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]+$"
+        },
+        "role": {
+          "type": "string",
+          "enum": ["manager", "developer", "operator", "viewer"]
+        }
+      },
+      "required": ["project", "role"]
+    },
+    "projectMappings": {
+      "type": "object",
+      "propertyNames": {
+        "pattern": ".*\\S.*"
+      },
+      "additionalProperties": {
+        "type": "array",
+        "minItems": 1,
+        "items": {
+          "$ref": "#/definitions/projectGrant"
+        }
+      }
     }
   },
   "properties": {
@@ -270,6 +298,10 @@
           "items": {
             "type": "string"
           }
+        },
+        "projectsDir": {
+          "type": "string",
+          "pattern": "^/"
         }
       },
       "required": ["publicUrl", "corsAllowedOrigins", "allowedHosts", "ipAccess", "envPassthrough", "envPassthroughPrefixes"]
@@ -724,7 +756,14 @@
                 },
                 "defaultWorkspaceAccess": {
                   "type": "string",
-                  "enum": ["all", "none"]
+                  "enum": ["", "all", "none"]
+                },
+                "projectMappings": {
+                  "$ref": "#/definitions/projectMappings"
+                },
+                "defaultProjectAccess": {
+                  "type": "string",
+                  "enum": ["", "all", "none"]
                 },
                 "roleAttributePath": {
                   "type": "string"
@@ -859,7 +898,14 @@
                 },
                 "defaultWorkspaceAccess": {
                   "type": "string",
-                  "enum": ["all", "none"]
+                  "enum": ["", "all", "none"]
+                },
+                "projectMappings": {
+                  "$ref": "#/definitions/projectMappings"
+                },
+                "defaultProjectAccess": {
+                  "type": "string",
+                  "enum": ["", "all", "none"]
                 },
                 "requireMapping": {
                   "type": "boolean",
