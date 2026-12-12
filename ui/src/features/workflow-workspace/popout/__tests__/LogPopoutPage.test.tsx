@@ -9,6 +9,7 @@ import { RemoteNodeProvider } from '@/contexts/RemoteNodeContext';
 import { buildDAGRunPageURL } from '@/features/dag-runs/lib/dagRunUrls';
 import ExecutionLog from '@/features/dags/components/dag-execution/ExecutionLog';
 import StepLog from '@/features/dags/components/dag-execution/StepLog';
+import { WithProjectsOn } from '@/test/projects';
 import type { ApiDAGRunDetails, DAGPageData } from '../../contracts';
 import { LogPopoutPage, type LogPopoutPageProps } from '../LogPopoutPage';
 
@@ -91,7 +92,8 @@ const dagData = {
 
 function renderPopout(
   url: string,
-  props: Partial<LogPopoutPageProps> = {}
+  props: Partial<LogPopoutPageProps> = {},
+  wrapper?: typeof WithProjectsOn
 ): { refresh: ReturnType<typeof vi.fn> } {
   const refresh = vi.fn(() => Promise.resolve());
   const tab = new URL(url, 'http://x').pathname.split('/')[3];
@@ -113,7 +115,8 @@ function renderPopout(
           />
         </Routes>
       </RemoteNodeProvider>
-    </MemoryRouter>
+    </MemoryRouter>,
+    { wrapper }
   );
   return { refresh };
 }
@@ -163,9 +166,11 @@ describe('LogPopoutPage', () => {
   });
 
   it('explains a link without a step and links to the workflow', () => {
-    renderPopout('/dags/release.yaml/log?dagRunId=run-7&workspace=ops', {
-      dagRun: pinnedRun,
-    });
+    renderPopout(
+      '/dags/release.yaml/log?dagRunId=run-7',
+      { dagRun: pinnedRun },
+      WithProjectsOn
+    );
 
     expect(stepLog).not.toHaveBeenCalled();
     expect(
@@ -177,7 +182,7 @@ describe('LogPopoutPage', () => {
       screen.getByRole('link', { name: 'Open the workflow' })
     ).toHaveAttribute(
       'href',
-      '/dags/release.yaml?remoteNode=local&run=run-7&workspace=ops'
+      '/dags/release.yaml?remoteNode=local&run=run-7&project=payments'
     );
   });
 

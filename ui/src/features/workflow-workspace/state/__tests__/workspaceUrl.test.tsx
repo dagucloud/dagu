@@ -128,10 +128,11 @@ describe('parseWorkspaceUrl', () => {
       [undefined, 'dock=steps', {}],
       [undefined, 'dock=spec', {}],
       [undefined, 'run=', {}],
+      // The workspace scope is gone: the page ignores its ?workspace.
       [
         undefined,
         'remoteNode=edge&workspace=ops',
-        { carry: { remoteNode: 'edge', workspace: 'ops' } },
+        { carry: { remoteNode: 'edge' } },
       ],
       // The ?ui switch is gone: the page ignores it.
       [undefined, 'ui=classic', {}],
@@ -194,10 +195,10 @@ describe('buildWorkspaceUrl', () => {
       item: 'i',
       body: 'b',
       sub: 'c',
-      carry: { remoteNode: 'n', workspace: 'w' },
+      carry: { remoteNode: 'n' },
     });
     expect(url).toBe(
-      '/dags/x?run=r&step=s&ndv=docked&dock=log&stream=stderr&item=i&body=b&sub=c&remoteNode=n&workspace=w'
+      '/dags/x?run=r&step=s&ndv=docked&dock=log&stream=stderr&item=i&body=b&sub=c&remoteNode=n'
     );
   });
 
@@ -266,8 +267,6 @@ describe('round trip', () => {
     }
     const remoteNode = maybe('node');
     if (remoteNode) state.carry.remoteNode = remoteNode;
-    const workspace = maybe('ws');
-    if (workspace) state.carry.workspace = workspace;
     return state;
   }
 
@@ -306,9 +305,9 @@ describe('round trip', () => {
           subDAGRunId: 's1',
         },
         step: 'compile',
-        carry: { remoteNode: 'edge', workspace: 'ops' },
+        carry: { remoteNode: 'edge' },
       },
-      '/dags/my%20dag/log?dagRunId=r1&dagRunName=root&subDAGRunId=s1&step=compile&remoteNode=edge&workspace=ops',
+      '/dags/my%20dag/log?dagRunId=r1&dagRunName=root&subDAGRunId=s1&step=compile&remoteNode=edge',
     ],
     [
       'the run log of a sub-run',
@@ -342,18 +341,12 @@ describe('round trip', () => {
     }
   );
 
-  it('carries remoteNode and workspace only when present', () => {
-    const both = parseBuilt(
-      buildWorkspaceUrl('x', {
-        ...BASE,
-        carry: { remoteNode: 'n', workspace: 'w' },
-      })
-    );
-    expect(both.carry).toStrictEqual({ remoteNode: 'n', workspace: 'w' });
+  it('carries remoteNode only when present', () => {
     const one = parseBuilt(
       buildWorkspaceUrl('x', { ...BASE, carry: { remoteNode: 'n' } })
     );
     expect(one.carry).toStrictEqual({ remoteNode: 'n' });
+    expect(parseBuilt(buildWorkspaceUrl('x', BASE)).carry).toStrictEqual({});
   });
 });
 
@@ -514,22 +507,20 @@ describe('useWorkspaceUrl', () => {
     expect(last().url).toBe('/dags/x/log?foo=1&bar=2');
   });
 
+  // The ?workspace of an old link goes with the first write.
   // parity:shell-tab-change-handler
-  it('keeps the remote node and the workspace when the mode changes', () => {
+  it('keeps the remote node when the mode changes', () => {
     const { update, last, current } = renderHook(
       '/dags/x?remoteNode=edge&workspace=ops'
     );
     update({ mode: 'popout' });
     expect(last()).toStrictEqual({
-      url: '/dags/x/log?remoteNode=edge&workspace=ops',
+      url: '/dags/x/log?remoteNode=edge',
       action: 'PUSH',
     });
     update({ run: 'r9' });
-    expect(last().url).toBe('/dags/x/log?run=r9&remoteNode=edge&workspace=ops');
-    expect(current.state?.carry).toStrictEqual({
-      remoteNode: 'edge',
-      workspace: 'ops',
-    });
+    expect(last().url).toBe('/dags/x/log?run=r9&remoteNode=edge');
+    expect(current.state?.carry).toStrictEqual({ remoteNode: 'edge' });
   });
 
   it('composes two updates made before the next render', () => {
