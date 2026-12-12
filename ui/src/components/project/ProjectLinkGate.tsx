@@ -30,12 +30,12 @@ export function ProjectLinkGate({
 }): ReactNode {
   const routerLocation = useLocation();
   const { pathname, search } = location ?? routerLocation;
-  const { enabled, loaded, error, projects, project } = useProjects();
+  const { loaded, error, projects, project } = useProjects();
   const shown = useProjectLabel();
   const { t, ts } = useI18n();
   const linked = new URLSearchParams(search).get(PROJECT_PARAM)?.trim() ?? '';
   const list = projectResourceList(pathname);
-  if (!enabled || !linked || !list) return children;
+  if (!linked || !list) return children;
   // A failed reload keeps the list read before. Without any list, the page
   // waits for it; when it failed, the requests name the linked project, and
   // the server answers for one the user cannot see as for a missing one.
