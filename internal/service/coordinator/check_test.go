@@ -29,6 +29,7 @@ import (
 
 	"github.com/dagucloud/dagu/v2/internal/service/coordinator"
 	"github.com/dagucloud/dagu/v2/internal/serviceregistry"
+	"github.com/dagucloud/dagu/v2/internal/test/nettest"
 	"github.com/dagucloud/dagu/v2/internal/test/peercert"
 	coordinatorv1 "github.com/dagucloud/dagu/v2/proto/coordinator/v1"
 )
@@ -53,16 +54,11 @@ func TestCheckH2C(t *testing.T) {
 func TestCheckUnreachable(t *testing.T) {
 	t.Parallel()
 
-	listener, err := net.Listen("tcp", "127.0.0.1:0")
-	require.NoError(t, err)
-	addr := listener.Addr().String()
-	require.NoError(t, listener.Close())
-
-	result := coordinator.Check(t.Context(), coordinator.DefaultConfig(), checkMember(t, addr))
+	result := coordinator.Check(t.Context(), coordinator.DefaultConfig(), checkMember(t, nettest.RefusedAddr))
 
 	assert.False(t, result.Passed())
 	assert.Error(t, result.DialErr)
-	assert.Equal(t, addr, result.Address)
+	assert.Equal(t, nettest.RefusedAddr, result.Address)
 }
 
 // A coordinator that fails the health check gets no call with the

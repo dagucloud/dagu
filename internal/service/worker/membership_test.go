@@ -42,6 +42,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v2/internal/runtime/workspacebundle"
 	"github.com/dagucloud/dagu/v2/internal/service/coordinator"
+	"github.com/dagucloud/dagu/v2/internal/test/nettest"
 	"github.com/dagucloud/dagu/v2/internal/test/peercert"
 	coordinatorv1 "github.com/dagucloud/dagu/v2/proto/coordinator/v1"
 )
@@ -548,12 +549,11 @@ func peerCredentials(t *testing.T) (credentials.TransportCredentials, *x509.Cert
 func (r roundServers) address(c roundCoordinator) string {
 	t := r.t
 	t.Helper()
+	if c.kind == "unreachable" {
+		return nettest.RefusedAddr
+	}
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	require.NoError(t, err)
-	if c.kind == "unreachable" {
-		require.NoError(t, listener.Close())
-		return listener.Addr().String()
-	}
 	var opts []grpc.ServerOption
 	switch c.kind {
 	case "answer", "silent":
