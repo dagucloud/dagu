@@ -171,7 +171,7 @@ func confirmProjectDelete(ctx *Context, name string) (bool, error) {
 		return false, err
 	}
 	if _, err := fmt.Fprintf(ctx.Command.OutOrStdout(),
-		"This will delete project %s: its DAG directory %s with every file in it, its runs, logs, and artifacts, its secrets, profiles, and other settings, and its role grants.\n",
+		"This will delete project %s: its DAG directory %s with every file in it, its runs, logs, and artifacts, its secrets, profiles, and other settings, its role grants, and each API key and service account left with no role.\n",
 		target.Name, paths.DAGsDir); err != nil {
 		return false, err
 	}
