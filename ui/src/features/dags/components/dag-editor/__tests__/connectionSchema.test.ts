@@ -45,6 +45,10 @@ const notes: EditorConnectionHint = {
     },
   ],
 };
+const claude: EditorConnectionHint = {
+  name: 'claude',
+  provider: ConnectionProviderName.model,
+};
 
 // The with block of an mcp.call step that names tracker.
 const trackerCall = 'connection: tracker\ntool: create_issue\n';
@@ -56,7 +60,7 @@ describe.skipIf(!realSchema)('connection completion', () => {
     [],
     [],
     [],
-    [tracker, github, notes]
+    [tracker, github, notes, claude]
   );
   const definitions = schema.definitions!;
   // The schema of a field of the config named definition, for its YAML.
@@ -64,7 +68,8 @@ describe.skipIf(!realSchema)('connection completion', () => {
     getSchemaAtPath(definitions[definition] as JSONSchema, [field], yaml);
 
   // An mcp connection's token is only for its MCP server, so a field that
-  // sends the token to bound hosts does not offer it.
+  // sends the token to bound hosts does not offer it. A model connection
+  // holds a model key, which only model steps take.
   it('offers each field the connections it can use', () => {
     expect(at('mcpCallActionConfig', 'connection')?.examples).toEqual([
       'tracker',
@@ -83,6 +88,20 @@ describe.skipIf(!realSchema)('connection completion', () => {
       'github',
       'notes',
     ]);
+  });
+
+  it('offers a model field only the model connections', () => {
+    for (const definition of [
+      'chatCompletionActionConfig',
+      'agentRunActionConfig',
+      'llmConfig',
+    ]) {
+      expect(at(definition, 'connection')?.examples).toEqual(['claude']);
+    }
+    // A model of the fallback list names its own connection.
+    const models = definitions.llmConfig!.properties!.model!.oneOf![1]!;
+    const items = models.items as JSONSchema;
+    expect(items.properties!.connection!.examples).toEqual(['claude']);
   });
 
   it('offers the tools and argument keys of the named connection', () => {

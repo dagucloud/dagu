@@ -14,9 +14,67 @@ export interface EditorConnectionHint {
   servers?: ConnectionToolServer[];
 }
 
-// The property that tells the mcp.call config apart from the other objects
-// with a connection field.
+/**
+ * What a connection field gives the connection to: an mcp.call, a model
+ * step or an `llm` block, or a field that sends the connection's token to
+ * its bound hosts, such as http.request and mail.
+ */
+export type ConnectionUse = 'mcp' | 'model' | 'token';
+
+/** The property of a config that names its connection. */
+export const CONNECTION_PROPERTY = 'connection';
+
+// The properties that tell the config of a connection field apart: the tool
+// of an mcp.call, and the model of a model step or of an `llm` block.
 const MCP_CALL_MARKER = 'tool';
+const MODEL_MARKERS = ['model', 'api_key_name'];
+
+/** The pattern of the connectionName definition of a DAG schema. */
+export function connectionNamePattern(schema: JSONSchema): string | undefined {
+  return schema.definitions?.connectionName?.pattern;
+}
+
+/**
+ * The use of the connection field of an object schema, or null when it has
+ * none. A connection field has pattern, the pattern of the connectionName
+ * definition.
+ */
+export function connectionFieldUse(
+  object: JSONSchema,
+  pattern: string
+): ConnectionUse | null {
+  const properties = object.properties;
+  if (properties?.[CONNECTION_PROPERTY]?.pattern !== pattern) {
+    return null;
+  }
+  if (properties[MCP_CALL_MARKER]) {
+    return 'mcp';
+  }
+  return MODEL_MARKERS.some((key) => properties[key]) ? 'model' : 'token';
+}
+
+/**
+ * Whether a field of use can name a connection of provider, as the server
+ * admits it. A model connection holds a model key, which only model steps
+ * use, and a model step takes no token. An mcp connection's token is
+ * issued for its MCP server alone, so only mcp.call takes it.
+ */
+export function connectionFits(
+  use: ConnectionUse,
+  provider: ConnectionProviderName
+): boolean {
+  switch (use) {
+    case 'model':
+      return provider === ConnectionProviderName.model;
+    case 'mcp':
+      return provider !== ConnectionProviderName.model;
+    case 'token':
+      return (
+        provider !== ConnectionProviderName.model &&
+        provider !== ConnectionProviderName.mcp
+      );
+  }
+}
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -34,16 +92,10 @@ export function applyConnectionCompletion(
   schema: JSONSchema,
   connections: EditorConnectionHint[]
 ): void {
-  const pattern = schema.definitions?.connectionName?.pattern;
+  const pattern = connectionNamePattern(schema);
   if (!pattern || connections.length === 0) {
     return;
   }
-  const allNames = connections.map((c) => c.name);
-  // An mcp connection's token is issued for its MCP server alone, so only
-  // mcp.call takes it. Every other field sends the token to bound hosts.
-  const tokenNames = connections
-    .filter((c) => c.provider !== ConnectionProviderName.mcp)
-    .map((c) => c.name);
 
   // A dereferenced schema shares an object at each use of a definition.
   const visited = new WeakSet<object>();
@@ -57,17 +109,19 @@ export function applyConnectionCompletion(
       return;
     }
     const record = node as JSONSchema;
-    const field = record.properties?.connection;
-    if (field?.pattern === pattern) {
+    const use = connectionFieldUse(record, pattern);
+    if (use) {
       const properties = record.properties!;
-      const isMCPCall = !!properties[MCP_CALL_MARKER];
-      properties.connection = {
-        ...field,
-        examples: isMCPCall ? allNames : tokenNames,
+      properties[CONNECTION_PROPERTY] = {
+        ...properties[CONNECTION_PROPERTY],
+        examples: connections
+          .filter((c) => connectionFits(use, c.provider))
+          .map((c) => c.name),
       };
-      const rules = isMCPCall
-        ? connections.flatMap((c) => toolCompletionRules(c, properties))
-        : [];
+      const rules =
+        use === 'mcp'
+          ? connections.flatMap((c) => toolCompletionRules(c, properties))
+          : [];
       if (rules.length > 0) {
         record.allOf = [...(record.allOf ?? []), ...rules];
       }
