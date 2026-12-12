@@ -608,6 +608,8 @@ export const baseFrench = {
   'Default Layer': 'Couche par défaut',
   'Default only': 'Par défaut uniquement',
   'Default profile': 'Profil par défaut',
+  'Project defaults': 'Valeurs par défaut du projet',
+  Project: 'Projet',
   'Default route for workflows without workflow overrides.':
     'Route par défaut des workflows sans surcharge de workflow.',
   'Default route for workflows without workspace or workflow overrides.':
@@ -2318,7 +2320,7 @@ export const baseFrench = {
   Workflows: 'Workflows',
   'Workflows page': 'page Workflows',
   Workspace: 'Espace de travail',
-  'Workspace access': 'Accès aux espaces de travail',
+  'Project access': 'Accès aux projets',
   'Workspace Access': 'Accès aux espaces de travail',
   'Workspace access is': 'L’accès aux espaces de travail est',
   'Workspace default profile': 'Profil par défaut de l’espace de travail',
@@ -2623,8 +2625,8 @@ export const baseFrench = {
   'View artifacts for {name} {runId}': 'Voir les artefacts de {name} {runId}',
   'View {label}': 'Voir les {label}',
   'Wiki pages': 'Pages du wiki',
-  'Workspace access managed by {provider}':
-    'Accès aux espaces de travail géré par {provider}',
+  'Project access managed by {provider}':
+    'Accès aux projets géré par {provider}',
   'You have unsaved changes in {page}. Discard changes?':
     'Vous avez des modifications non enregistrées dans {page}. Abandonner les modifications\u00a0?',
   '“{name}” will be removed for everyone with access to this workspace scope. Workflows are not affected.':

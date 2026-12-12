@@ -70,7 +70,7 @@ function AuthProviderBadge({
       </Badge>
     );
   }
-  const scope = ts(roleManaged ? 'Role' : 'Workspace access');
+  const scope = ts(roleManaged ? 'Role' : 'Project access');
   return (
     <Badge variant="info">
       {ts('{scope} managed by {provider}', { scope, provider: providerLabel })}

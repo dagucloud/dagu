@@ -590,6 +590,8 @@ export const baseEnglish = {
   'Default Layer': 'Default Layer',
   'Default only': 'Default only',
   'Default profile': 'Default profile',
+  'Project defaults': 'Project defaults',
+  Project: 'Project',
   'Default route for workflows without workflow overrides.':
     'Default route for workflows without workflow overrides.',
   'Default route for workflows without workspace or workflow overrides.':
@@ -2257,7 +2259,7 @@ export const baseEnglish = {
   Workflows: 'Workflows',
   'Workflows page': 'Workflows page',
   Workspace: 'Workspace',
-  'Workspace access': 'Workspace access',
+  'Project access': 'Project access',
   'Workspace Access': 'Workspace Access',
   'Workspace access is': 'Workspace access is',
   'Workspace default profile': 'Workspace default profile',
@@ -2552,8 +2554,8 @@ export const baseEnglish = {
   'View artifacts for {name} {runId}': 'View artifacts for {name} {runId}',
   'View {label}': 'View {label}',
   'Wiki pages': 'Wiki pages',
-  'Workspace access managed by {provider}':
-    'Workspace access managed by {provider}',
+  'Project access managed by {provider}':
+    'Project access managed by {provider}',
   'You have unsaved changes in {page}. Discard changes?':
     'You have unsaved changes in {page}. Discard changes?',
   '“{name}” will be removed for everyone with access to this workspace scope. Workflows are not affected.':

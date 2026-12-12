@@ -73,7 +73,7 @@ export function UserFormModal({
   const authorizationManaged = roleManaged || workspaceAccessManaged;
   const managedProviderLabel =
     user?.authProvider === UserAuthProvider.proxy ? 'Proxy' : 'SSO';
-  let managedBadgeLabel = ts('Workspace access managed by {provider}', {
+  let managedBadgeLabel = ts('Project access managed by {provider}', {
     provider: managedProviderLabel,
   });
   if (roleManaged) {

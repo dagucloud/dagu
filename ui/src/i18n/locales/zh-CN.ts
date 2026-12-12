@@ -582,6 +582,8 @@ export const baseChinese = {
   'Default Layer': '默认层',
   'Default only': '仅默认',
   'Default profile': '默认配置文件',
+  'Project defaults': '项目默认值',
+  Project: '项目',
   'Default route for workflows without workflow overrides.':
     '没有工作流覆盖的工作流的默认路由。',
   'Default route for workflows without workspace or workflow overrides.':
@@ -2196,7 +2198,7 @@ export const baseChinese = {
   Workflows: '工作流',
   'Workflows page': '工作流页面',
   Workspace: '工作区',
-  'Workspace access': '工作区访问权限',
+  'Project access': '项目访问权限',
   'Workspace Access': '工作区访问权限',
   'Workspace access is': '工作区访问权限是',
   'Workspace default profile': '工作区默认配置',
@@ -2482,7 +2484,7 @@ export const baseChinese = {
   'View artifacts for {name} {runId}': '查看 {name} {runId} 的制品',
   'View {label}': '查看{label}',
   'Wiki pages': 'Wiki 页面',
-  'Workspace access managed by {provider}': '工作区访问权限由 {provider} 管理',
+  'Project access managed by {provider}': '项目访问权限由 {provider} 管理',
   'You have unsaved changes in {page}. Discard changes?':
     '{page}中有未保存的更改。要放弃更改吗？',
   '“{name}” will be removed for everyone with access to this workspace scope. Workflows are not affected.':

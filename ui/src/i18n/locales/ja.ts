@@ -600,6 +600,8 @@ export const baseJapanese = {
   'Default Layer': 'デフォルトレイヤー',
   'Default only': 'デフォルトのみ',
   'Default profile': 'デフォルトプロファイル',
+  'Project defaults': 'プロジェクトの既定値',
+  Project: 'プロジェクト',
   'Default route for workflows without workflow overrides.':
     'ワークフローのオーバーライドがないワークフローのデフォルトルートです。',
   'Default route for workflows without workspace or workflow overrides.':
@@ -2283,7 +2285,7 @@ export const baseJapanese = {
   Workflows: 'ワークフロー',
   'Workflows page': 'ワークフローページ',
   Workspace: 'ワークスペース',
-  'Workspace access': 'ワークスペースアクセス',
+  'Project access': 'プロジェクトアクセス',
   'Workspace Access': 'ワークスペースへのアクセス',
   'Workspace access is': 'ワークスペースアクセスは',
   'Workspace default profile': 'ワークスペースのデフォルトプロファイル',
@@ -2579,8 +2581,8 @@ export const baseJapanese = {
   'View artifacts for {name} {runId}': '{name} {runId} の成果物を表示',
   'View {label}': '{label}を表示',
   'Wiki pages': 'Wiki ページ',
-  'Workspace access managed by {provider}':
-    'ワークスペースアクセスは {provider} が管理',
+  'Project access managed by {provider}':
+    'プロジェクトアクセスは {provider} が管理',
   'You have unsaved changes in {page}. Discard changes?':
     '{page}に未保存の変更があります。変更を破棄しますか？',
   '“{name}” will be removed for everyone with access to this workspace scope. Workflows are not affected.':

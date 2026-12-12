@@ -605,6 +605,8 @@ export const baseGerman = {
   'Default Layer': 'Standardebene',
   'Default only': 'Nur Standard',
   'Default profile': 'Standardprofil',
+  'Project defaults': 'Projektvorgaben',
+  Project: 'Projekt',
   'Default route for workflows without workflow overrides.':
     'Standardweg für Abläufe ohne eigene Abweichung.',
   'Default route for workflows without workspace or workflow overrides.':
@@ -2283,7 +2285,7 @@ export const baseGerman = {
   Workflows: 'Abläufe',
   'Workflows page': 'Seite Abläufe',
   Workspace: 'Arbeitsbereich',
-  'Workspace access': 'Zugriff auf Arbeitsbereiche',
+  'Project access': 'Zugriff auf Projekte',
   'Workspace Access': 'Zugriff auf Arbeitsbereiche',
   'Workspace access is': 'Zugriff auf Arbeitsbereiche ist',
   'Workspace default profile': 'Standardprofil des Arbeitsbereichs',
@@ -2580,8 +2582,8 @@ export const baseGerman = {
   'View artifacts for {name} {runId}': 'Artefakte von {name} {runId} ansehen',
   'View {label}': '{label} ansehen',
   'Wiki pages': 'Wiki-Seiten',
-  'Workspace access managed by {provider}':
-    'Zugriff auf Arbeitsbereiche verwaltet von {provider}',
+  'Project access managed by {provider}':
+    'Zugriff auf Projekte verwaltet von {provider}',
   'You have unsaved changes in {page}. Discard changes?':
     '{page} hat ungespeicherte Änderungen. Verwerfen?',
   '“{name}” will be removed for everyone with access to this workspace scope. Workflows are not affected.':

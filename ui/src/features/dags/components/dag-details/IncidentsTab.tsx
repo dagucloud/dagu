@@ -115,9 +115,7 @@ export default function IncidentsTab({
 
   useEffect(() => {
     if (data) {
-      setDraft(
-        policySetDraftFromAPI(data, IncidentPolicyScope.dag, fileName)
-      );
+      setDraft(policySetDraftFromAPI(data, IncidentPolicyScope.dag, fileName));
       setLocalOverrideStarted(false);
       setDirty(false);
     }
