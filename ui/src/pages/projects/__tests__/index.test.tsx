@@ -100,6 +100,19 @@ describe('ProjectsPage', () => {
     expect(screen.queryByText('Migration report')).toBeNull();
   });
 
+  // A fresh install records a report with no workspace and nothing to do,
+  // which the page leaves out.
+  it('shows no notice of a report with no workspaces and nothing to do', () => {
+    answer(
+      { data: { projects: [project('default', 'Default')] } },
+      { data: { projects: [], moves: [], attention: [] } }
+    );
+    renderPage();
+
+    expect(screen.getByText('Default')).toBeVisible();
+    expect(screen.queryByText('Migration report')).toBeNull();
+  });
+
   it('points to the migration report with what needs attention', () => {
     answer(
       { data: { projects: [project('default', 'Default')] } },

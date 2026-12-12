@@ -473,7 +473,8 @@ function UnattachedState({
 
 /**
  * Points to the report of the upgrade to projects, when the install has
- * one, with what needs attention in it.
+ * one, with what needs attention in it. A report with no workspace and
+ * nothing to do, as a fresh install records, shows none.
  */
 function MigrationReportNotice({
   remoteNode,
@@ -490,6 +491,13 @@ function MigrationReportNotice({
   if (!report.data && !report.error) return null;
 
   const attention = report.data?.attention ?? [];
+  if (
+    report.data &&
+    report.data.projects.length === 0 &&
+    attention.length === 0
+  ) {
+    return null;
+  }
   return (
     <section
       aria-labelledby="migration-report-notice"
