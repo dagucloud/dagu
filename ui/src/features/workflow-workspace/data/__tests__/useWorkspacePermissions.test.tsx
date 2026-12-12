@@ -35,9 +35,6 @@ vi.mock('@/hooks/useDAGRunSSE', () => ({ useDAGRunSSE: () => idleSSE }));
 vi.mock('@/contexts/RemoteNodeContext', () => ({
   useRemoteNode: () => h.remoteNode,
 }));
-vi.mock('@/contexts/ConfigContext', () => ({
-  useConfig: () => ({ permissions: { runDags: h.gates.canRunDags } }),
-}));
 vi.mock('@/contexts/AuthContext', () => ({
   useCanWriteForWorkspace: (workspace: unknown) => {
     h.workspaceArgs.push(['write', workspace]);
@@ -67,6 +64,12 @@ const NONE: WorkspacePermissions = {
 
 const GATES = Object.keys(NONE) as (keyof WorkspacePermissions)[];
 
+// canRunDags follows canExecuteForWorkspace; the other gates have a source
+// of their own.
+const OWN_SOURCE_GATES = GATES.filter(
+  (gate) => gate !== 'canRunDags' && gate !== 'canExecuteForWorkspace'
+);
+
 beforeEach(() => {
   Object.assign(h.gates, NONE);
   h.workspaceArgs.length = 0;
@@ -84,13 +87,31 @@ beforeEach(() => {
 
 // parity:perm-hooks
 describe('useWorkspacePermissions', () => {
-  it.each(GATES)('reads %s from its own source only', async (gate) => {
-    h.gates[gate] = true;
+  it.each(OWN_SOURCE_GATES)(
+    'reads %s from its own source only',
+    async (gate) => {
+      h.gates[gate] = true;
+      const view = renderWorkspace(() => useWorkspacePermissions(), {
+        workspaceName: 'team-a',
+      });
+      await waitFor(() => expect(view.result.current?.value).toBeDefined());
+      expect(view.result.current.value).toEqual({ ...NONE, [gate]: true });
+    }
+  );
+
+  // The server lets the operator role where the workflow belongs start,
+  // stop, and retry its runs; the server setting alone does not.
+  it('runs the workflow with the execute role where it belongs', async () => {
+    h.gates.canExecuteForWorkspace = true;
     const view = renderWorkspace(() => useWorkspacePermissions(), {
       workspaceName: 'team-a',
     });
     await waitFor(() => expect(view.result.current?.value).toBeDefined());
-    expect(view.result.current.value).toEqual({ ...NONE, [gate]: true });
+    expect(view.result.current.value).toEqual({
+      ...NONE,
+      canRunDags: true,
+      canExecuteForWorkspace: true,
+    });
   });
 
   it('gives the workspace name to the workspace gates', async () => {
