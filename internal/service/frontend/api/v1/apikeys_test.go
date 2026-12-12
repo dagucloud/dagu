@@ -292,7 +292,7 @@ func TestAPIKeys_ServiceAccount(t *testing.T) {
 	var updated api.APIKeyResponse
 	server.Client().Patch("/api/v1/api-keys/"+created.ApiKey.Id, api.UpdateAPIKeyRequest{Role: &role}).
 		WithBearerToken(token).ExpectStatus(http.StatusOK).Send(t).Unmarshal(t, &updated)
-	assert.Equal(t, api.UserRoleAdmin, updated.ApiKey.Role)
+	assert.Equal(t, new(api.UserRoleAdmin), updated.ApiKey.Role)
 	account, err = accounts.GetByID(ctx, accountID)
 	require.NoError(t, err)
 	assert.Equal(t, auth.RoleAdmin, account.Role)
