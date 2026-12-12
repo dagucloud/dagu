@@ -612,4 +612,33 @@ describe.skipIf(!realSchema)('ParametersSection mcp.call', () => {
     wait();
     expect(view.argumentsOf()).toEqual({ filter: [1], anys: [[1]] });
   });
+
+  // The step stores two own writes in another shape: an item added without
+  // a value as null, and an object that its fields emptied not at all. The
+  // form takes them as values from outside, which leaves each control, its
+  // value and the focus as they were.
+  it('keeps the controls through writes stored in another shape', () => {
+    const view = onQuery({ anys: ['x'], owner: { count: '${o.c}' } });
+    const anys = document.querySelector<HTMLElement>(
+      '[data-field-path="with.arguments.anys"]'
+    )!;
+    fireEvent.click(within(anys).getByRole('button', { name: /add item/i }));
+    wait();
+    expect(view.argumentsOf()).toEqual({
+      anys: ['x', null],
+      owner: { count: '${o.c}' },
+    });
+    const added = screen.getByRole('textbox', { name: 'anys-1' });
+    expect(added.tagName).toBe('INPUT');
+    expect(added).toHaveValue('');
+
+    const count = screen.getByDisplayValue('${o.c}');
+    act(() => count.focus());
+    fireEvent.change(count, { target: { value: '' } });
+    wait();
+    expect(view.argumentsOf()).toEqual({ anys: ['x', null] });
+    expect(count).toBeInTheDocument();
+    expect(count).toHaveFocus();
+    expect(screen.getByRole('textbox', { name: 'anys-1' })).toBe(added);
+  });
 });

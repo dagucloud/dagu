@@ -269,6 +269,10 @@ export function ParametersSection({
   const wholes = useRef(new Map<string, FieldPath>());
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
+  // A value other than the one last sent counts as from outside: undo, an
+  // edit of the YAML, and also an own write that the step stores in another
+  // shape, such as a list item without a value as null, or a map that its
+  // fields emptied not at all.
   useEffect(() => {
     if (!sameValue(base, sent.current)) {
       sent.current = base;

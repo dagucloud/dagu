@@ -8,10 +8,11 @@ const NO_KEYS: ReadonlySet<string> = new Set();
 /**
  * The revision of the data of an inspector form, from its form context.
  * The owner of the data counts it up each time that it replaces the data
- * with a value from outside the form, such as undo, an edit of the YAML or
- * a refresh, and only then. rjsf takes the form context into the same
- * state as the data, so a field sees a new revision with the new value. A
- * form without one stays at revision 0.
+ * with a value other than the one that the form last sent: a value from
+ * outside the form, such as undo, an edit of the YAML or a refresh, or a
+ * write of the form that the owner stores in another shape. rjsf takes the
+ * form context into the same state as the data, so a field sees a new
+ * revision with the new value. A form without one stays at revision 0.
  */
 export function formRevision(formContext: unknown): number {
   const revision =
@@ -32,9 +33,11 @@ function valueKey(value: unknown): string {
 /**
  * The keys of values whose value came from outside the form since the last
  * render: the revision changed and the value differs from the one of the
- * last render. A change made in the form keeps the revision, so it never
- * counts, in whatever form rjsf stores it: a cleared list item as null, a
- * cleared extra key as ''. An absent key counts as no value.
+ * last render. A change made in the form keeps the revision in whatever
+ * form rjsf stores it, such as a cleared list item as null or a cleared
+ * extra key as ''. A write that the owner stores in another shape than the
+ * form sent counts, as the revision does (`formRevision`). An absent key
+ * counts as no value.
  */
 export function useOutsideKeys(
   values: Readonly<Record<string, unknown>>,

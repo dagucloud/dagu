@@ -41,7 +41,7 @@ export interface InspectorFormContext {
   connections: EditorConnections;
   /**
    * Counts the times that the data of the form was replaced with a value
-   * from outside the form (`formRevision`).
+   * other than the one that the form last sent (`formRevision`).
    */
   revision: number;
   /**
