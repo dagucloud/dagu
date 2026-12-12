@@ -146,6 +146,40 @@ func TestServiceAccountCreateUnreadableAccount(t *testing.T) {
 	assert.ErrorIs(t, err, auth.ErrServiceAccountNotFound)
 }
 
+// CreateMissing skips an account whose ID is stored, and numbers a name that
+// a stored or earlier account has, ignoring case, within 64 characters.
+func TestServiceAccountCreateMissing(t *testing.T) {
+	ctx := context.Background()
+	s := newServiceAccountStore()
+	require.NoError(t, s.Create(ctx, newServiceAccount("ci")))
+	long := strings.Repeat("é", 64)
+	require.NoError(t, s.Create(ctx, newServiceAccount(long)))
+
+	stored := newServiceAccount("ci")
+	stored.Name = "other"
+	second := newServiceAccount("CI")
+	second.ID = "id-second"
+	third := newServiceAccount("ci")
+	third.ID = "id-third"
+	cut := newServiceAccount(long)
+	cut.ID = "id-cut"
+	require.NoError(t, s.CreateMissing(ctx, []*auth.ServiceAccount{stored, second, third, cut}))
+
+	names := map[string]string{}
+	list, err := s.List(ctx)
+	require.NoError(t, err)
+	for _, account := range list {
+		names[account.ID] = account.Name
+	}
+	assert.Equal(t, map[string]string{
+		"id-ci":      "ci",
+		"id-" + long: long,
+		"id-second":  "CI-2",
+		"id-third":   "ci-3",
+		"id-cut":     strings.Repeat("é", 62) + "-2",
+	}, names)
+}
+
 func TestServiceAccountGetByIDNotFound(t *testing.T) {
 	_, err := newServiceAccountStore().GetByID(context.Background(), "missing")
 	assert.ErrorIs(t, err, auth.ErrServiceAccountNotFound)

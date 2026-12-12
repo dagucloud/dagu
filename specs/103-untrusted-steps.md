@@ -477,10 +477,10 @@ The rules, in order:
    terminal. It gets no descriptor of the worker but 0, 1 and 2, also none that the worker
    inherited from the process that started it.
 
-6. **Files of the attempt.** The MCP config of the attempt (Spec 091) holds the secret of the tool
-   bridge. It is in a folder of the worker user. The worker user owns it, and it gets the group of
-   the restricted user with the mode `0550`, as the script does, so the restricted user can read it
-   and cannot change or replace it. The restricted user can read and
+6. **Files of the attempt.** The MCP config of a `claude` attempt (Spec 091) holds the secret of
+   the tool bridge. It is in a folder of the worker user. The worker user owns it, and it gets the
+   group of the restricted user with the mode `0550`, as the script does, so the restricted user can
+   read it and cannot change or replace it. The restricted user can read and
    cannot write the skills folder (Spec 091) and the script of the step, and can run the script.
    The script keeps the worker user as owner and gets the group of the restricted user with the
    mode `0550`, so only the worker user and the members of that group can read it. The restricted

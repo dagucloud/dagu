@@ -2,21 +2,129 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import type { JSONSchema } from '@/lib/schema-utils';
-import { ConnectionProviderName, type components } from '@/api/v1/schema';
+import {
+  ConnectionProviderName,
+  type ConnectionStatus,
+  type components,
+} from '@/api/v1/schema';
 
 type ConnectionToolServer = components['schemas']['ConnectionToolServer'];
 
-/** A connection of the DAG's workspace, as the editor completes it. */
+/**
+ * The MCP servers of a connection and their tools, as the editor read them.
+ * `none` for a connection without MCP servers, and `unread` while no step
+ * names the connection: the editor lists the tools of a named connection
+ * alone.
+ */
+export type EditorConnectionTools =
+  | { state: 'none' }
+  | { state: 'unread' }
+  | { state: 'loading' }
+  | { state: 'failed' }
+  | { state: 'ready'; servers: ConnectionToolServer[] };
+
+/** A connection of the DAG's workspace, as the editor offers it. */
 export interface EditorConnectionHint {
   name: string;
   provider: ConnectionProviderName;
-  /** The connection's MCP servers and their tools, once listed. */
-  servers?: ConnectionToolServer[];
+  status: ConnectionStatus;
+  /** The account that the connection signed in as, when it names one. */
+  account?: string;
+  tools: EditorConnectionTools;
 }
 
-// The property that tells the mcp.call config apart from the other objects
-// with a connection field.
+/**
+ * The connections of the DAG's workspace, or of its project while projects
+ * are on, as the editor reads them. `unavailable` while connections are
+ * off, before the DAG is read, and for a DAG of a remote node, whose
+ * connections this server does not serve. `workspace` is the workspace
+ * that the list was read for, as the connection pages name it. `refresh`
+ * reads the list again, and the tools that failed to list.
+ */
+export type EditorConnections =
+  | { state: 'unavailable' }
+  | { state: 'loading' }
+  | { state: 'failed'; refresh(): void }
+  | {
+      state: 'ready';
+      workspace: string;
+      list: EditorConnectionHint[];
+      refresh(): void;
+    };
+
+/** The connections of an editor without a list. */
+export const NO_CONNECTIONS: EditorConnections = { state: 'unavailable' };
+
+const NO_HINTS: EditorConnectionHint[] = [];
+
+/** The listed connections, and none until the list is read. */
+export function listedConnections(
+  connections: EditorConnections
+): EditorConnectionHint[] {
+  return connections.state === 'ready' ? connections.list : NO_HINTS;
+}
+
+/**
+ * What a connection field gives the connection to: an mcp.call, a model
+ * step or an `llm` block, or a field that sends the connection's token to
+ * its bound hosts, such as http.request and mail.
+ */
+export type ConnectionUse = 'mcp' | 'model' | 'token';
+
+/** The property of a config that names its connection. */
+export const CONNECTION_PROPERTY = 'connection';
+
+// The properties that tell the config of a connection field apart: the tool
+// of an mcp.call, and the model of a model step or of an `llm` block.
 const MCP_CALL_MARKER = 'tool';
+const MODEL_MARKERS = ['model', 'api_key_name'];
+
+/** The pattern of the connectionName definition of a DAG schema. */
+export function connectionNamePattern(schema: JSONSchema): string | undefined {
+  return schema.definitions?.connectionName?.pattern;
+}
+
+/**
+ * The use of the connection field of an object schema, or null when it has
+ * none. A connection field has pattern, the pattern of the connectionName
+ * definition.
+ */
+export function connectionFieldUse(
+  object: JSONSchema,
+  pattern: string
+): ConnectionUse | null {
+  const properties = object.properties;
+  if (properties?.[CONNECTION_PROPERTY]?.pattern !== pattern) {
+    return null;
+  }
+  if (properties[MCP_CALL_MARKER]) {
+    return 'mcp';
+  }
+  return MODEL_MARKERS.some((key) => properties[key]) ? 'model' : 'token';
+}
+
+/**
+ * Whether a field of use can name a connection of provider, as the server
+ * admits it. A model connection holds a model key, which only model steps
+ * use, and a model step takes no token. An mcp connection's token is
+ * issued for its MCP server alone, so only mcp.call takes it.
+ */
+export function connectionFits(
+  use: ConnectionUse,
+  provider: ConnectionProviderName
+): boolean {
+  switch (use) {
+    case 'model':
+      return provider === ConnectionProviderName.model;
+    case 'mcp':
+      return provider !== ConnectionProviderName.model;
+    case 'token':
+      return (
+        provider !== ConnectionProviderName.model &&
+        provider !== ConnectionProviderName.mcp
+      );
+  }
+}
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -34,16 +142,10 @@ export function applyConnectionCompletion(
   schema: JSONSchema,
   connections: EditorConnectionHint[]
 ): void {
-  const pattern = schema.definitions?.connectionName?.pattern;
+  const pattern = connectionNamePattern(schema);
   if (!pattern || connections.length === 0) {
     return;
   }
-  const allNames = connections.map((c) => c.name);
-  // An mcp connection's token is issued for its MCP server alone, so only
-  // mcp.call takes it. Every other field sends the token to bound hosts.
-  const tokenNames = connections
-    .filter((c) => c.provider !== ConnectionProviderName.mcp)
-    .map((c) => c.name);
 
   // A dereferenced schema shares an object at each use of a definition.
   const visited = new WeakSet<object>();
@@ -57,17 +159,19 @@ export function applyConnectionCompletion(
       return;
     }
     const record = node as JSONSchema;
-    const field = record.properties?.connection;
-    if (field?.pattern === pattern) {
+    const use = connectionFieldUse(record, pattern);
+    if (use) {
       const properties = record.properties!;
-      const isMCPCall = !!properties[MCP_CALL_MARKER];
-      properties.connection = {
-        ...field,
-        examples: isMCPCall ? allNames : tokenNames,
+      properties[CONNECTION_PROPERTY] = {
+        ...properties[CONNECTION_PROPERTY],
+        examples: connections
+          .filter((c) => connectionFits(use, c.provider))
+          .map((c) => c.name),
       };
-      const rules = isMCPCall
-        ? connections.flatMap((c) => toolCompletionRules(c, properties))
-        : [];
+      const rules =
+        use === 'mcp'
+          ? connections.flatMap((c) => toolCompletionRules(c, properties))
+          : [];
       if (rules.length > 0) {
         record.allOf = [...(record.allOf ?? []), ...rules];
       }
@@ -88,7 +192,8 @@ function toolCompletionRules(
   connection: EditorConnectionHint,
   base: Record<string, JSONSchema>
 ): JSONSchema[] {
-  const servers = connection.servers ?? [];
+  const servers =
+    connection.tools.state === 'ready' ? connection.tools.servers : [];
   const rules: JSONSchema[] = [];
   const services = servers.map((s) => s.server).filter(Boolean);
   if (services.length > 0) {

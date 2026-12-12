@@ -92,9 +92,8 @@ Implemented so far:
   reports a 401.
 
 Not implemented yet: shared keys, `models_url` and the
-[Models List](#models-list), the runtime of the step keys of `agent.run`
-for a provider other than `claude` (Spec 091 checks them and refuses the
-step), the items 4 to 6 of the
+[Models List](#models-list), the provider `codex` of `agent.run` (Spec
+091 refuses it), the items 4 to 6 of the
 adapter [Contract](#contract), the rest of
 [Policy](#policy), the gateway of Spec 094 beyond `chat.completion`,
 `claude`, `codex`, `opencode`, and `pi`,
@@ -109,8 +108,6 @@ adapter [Contract](#contract), the rest of
   subscription token in another product. A trusted step uses the CLI's
   own sign-in for a subscription. An untrusted step has no path for one
   yet.
-- Whether `agent.run` and `harness.run` become one action. Both run a CLI
-  agent, and this spec gives both the same keys.
 - Whether a page sums the token counts of [Runs](#runs) per connection,
   and through which index.
 - The protocols that each preset serves. A value marked "To verify" is
@@ -559,10 +556,13 @@ admission with `protocol_mismatch`.
 
 ### Policy
 
-- An untrusted step (Spec 103), which includes every `agent.run` step with
-  a CLI provider, never uses a CLI's own sign-in. A CLI with an adapter
-  MUST use a model connection there. A CLI with no adapter gets its key
-  from the key injection of the egress proxy, as Spec 092 states.
+- An untrusted step (Spec 103), which includes every `agent.run` step,
+  never uses a CLI's own sign-in. A CLI with an adapter MUST use a model
+  connection there. Every agent provider of `agent.run` has an adapter
+  (Spec 091), so an `agent.run` step always uses a model connection. A
+  CLI with no adapter in a `harness.run` step gets its key from the key
+  injection of the egress proxy, as Spec 105
+  [Key injection](105-egress-proxy.md#key-injection) states.
 - A trusted step with no model connection uses the CLI's own sign-in, or
   the old keys of `chat.completion`.
 - With `ai.require_connections: true`, a trusted step that would use a
@@ -728,7 +728,9 @@ Effort      [high            v]   levels both the CLI and the model accept
   step cannot use is listed disabled, with the reason. Its first item
   names what the step takes with no `connection`, by
   [Keys](#keys): "Project default (`<name>`)" or "The CLI's own
-  sign-in".
+  sign-in". On an `agent.run` step, it names the inherited
+  `llm.connection` when the step can use it, and the step needs a
+  selection otherwise.
 - The Model field suggests the catalog's models by display name, and the
   adapter's aliases. A pick writes the model ID.
 - A pick of a connection on a `chat.completion` step on the old keys

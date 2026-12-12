@@ -4,7 +4,12 @@
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { DAGType, NodeStatus } from '@/api/v1/schema';
+import {
+  ConnectionProviderName,
+  ConnectionStatus,
+  DAGType,
+  NodeStatus,
+} from '@/api/v1/schema';
 import { UserPreferencesProvider } from '@/contexts/UserPreference';
 import { parseDagDoc } from '../doc/parse';
 import { realSchema } from '../inspector/__tests__/realSchema';
@@ -52,6 +57,10 @@ vi.mock('@/hooks/useDAGRunSSE', () => ({
 }));
 vi.mock('@/contexts/AuthContext', () => ({
   useCanExecuteForWorkspace: () => true,
+}));
+vi.mock('@/pages/connections/shared', async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  useConnectionAccess: () => ({ canTest: true, canManage: true }),
 }));
 vi.mock('@/contexts/RemoteNodeContext', () => ({
   useRemoteNode: () => 'local',
@@ -561,6 +570,55 @@ describe.skipIf(realSchema === null)('VisualEditor', () => {
     expect(
       inspector.getByRole('option', { name: 'team-agent' })
     ).toBeInTheDocument();
+  });
+
+  it('offers the connections that the host gives in a connection field', () => {
+    vi.useFakeTimers();
+    try {
+      renderEditorWithBar({
+        initial: `steps:
+  - name: fetch
+    action: http.request
+    with:
+      method: GET
+      url: https://api.github.com/user
+`,
+        connections: {
+          state: 'ready',
+          workspace: 'global',
+          list: [
+            {
+              name: 'github',
+              provider: ConnectionProviderName.oauth2,
+              status: ConnectionStatus.connected,
+              tools: { state: 'none' },
+            },
+            {
+              name: 'tracker',
+              provider: ConnectionProviderName.mcp,
+              status: ConnectionStatus.connected,
+              tools: { state: 'unread' },
+            },
+          ],
+          refresh: vi.fn(),
+        },
+      });
+      openForm('ve-canvas-node-steps[0]');
+      const inspector = within(screen.getByTestId('ve-inspector'));
+      fireEvent.click(inspector.getByRole('button', { name: /^connection/ }));
+      const options = inspector.getAllByRole('option');
+      expect(options.map((option) => option.textContent)).toEqual([
+        'githubOAuth2Connected',
+      ]);
+
+      fireEvent.click(options[0]!);
+      act(() => {
+        vi.advanceTimersByTime(1000);
+      });
+      expect(state.text).toContain('      connection: github\n');
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('inserts an upstream output into the focused field', () => {

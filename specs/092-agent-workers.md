@@ -287,13 +287,14 @@ The contract adds to what main has, the status of each step and the skill snapsh
   fails with the reason `stdout`, as in a local run ([Spec 091](091-agent-node.md#failure-kinds)).
 - The child runs of the tool bridge report to the coordinator as the child runs of a local run do.
   The references to them travel in the step status, so they follow the rules of step status.
-- The CLI gets every file of the version of each skill that the run names, under the access rules
-  of [Spec 091](091-agent-node.md#skills) for the configured mode.
+- The worker gets every file of the version of each skill that the run names, for every provider.
+  A `claude` step mounts them under the access rules of
+  [Spec 091](091-agent-node.md#skills-of-claude) for the configured mode.
 
 A step with a model connection sends its model requests through the relay to the gateway in the
 coordinator ([Spec 094](094-ai-gateway.md#where-the-gateway-runs)), not through the proxy. The
-worker never holds the key. A CLI with no adapter gets its key from the key injection of the proxy
-([Spec 105](105-egress-proxy.md#key-injection)).
+worker never holds the key. Every agent provider has an adapter, so an `agent.run` step always uses
+a model connection ([Spec 091](091-agent-node.md#model)).
 
 ## Deployment requirements
 
