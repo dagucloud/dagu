@@ -85,7 +85,11 @@ steps:
       .poll(() => here())
       .toEqual({ path: `/dags/${dagName}`, run: runId });
     // The run opens in the Run panel of the workflow page, not in a side panel.
-    await expect(overlay.getByTestId('ww-pane')).toBeVisible();
+    // The page's code loads only as the overlay opens, which takes longer
+    // than the default wait on a slow WebKit runner.
+    await expect(overlay.getByTestId('ww-pane')).toBeVisible({
+      timeout: 30_000,
+    });
     await expect(page.locator('.dagRun-modal-content')).toHaveCount(0);
 
     if (view === 'list') {
