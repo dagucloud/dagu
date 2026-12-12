@@ -1556,6 +1556,9 @@ Rules:
 - Both inheritance flags are then dropped.
 - The routes and incident policies of a single DAG move with its DAG
   settings, as [What Moves](#what-moves) says.
+- A saved view of `X` moves to project `X`, where it serves the whole
+  project. A view of every workspace, or of the DAGs without one, stays in
+  the default project.
 - A later change to a default-project entry does not reach its copies.
 - `X`'s settings leave the default project's stores.
 
