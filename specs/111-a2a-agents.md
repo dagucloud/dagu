@@ -33,7 +33,7 @@ All paths are under the server's base path.
 - Only built-in API keys are accepted, so the server must run with built-in authentication; with any other authentication mode every request answers 401.
 - The key must allow the `a2a` surface. A key whose surfaces are empty or legacy (`rest_api`, `mcp`) does not. A missing, invalid, or wrong-surface key answers HTTP 401 with `WWW-Authenticate: Bearer`. Authentication precedes every other check, so 401 does not reveal whether an agent exists.
 - The `a2a` surface does not open the REST API or MCP, and adding it to a key changes nothing else about that key. Existing keys keep their surfaces.
-- The subject of a request is the owner user of a `user_owned` key (type `user`) or the service account of a `service_account` key (type `service_account`). It is never the key. The role, workspace access, and, while projects are on, the default project grants of the key are read on each request.
+- The subject of a request is the owner user of a `user_owned` key (type `user`) or the service account of a `service_account` key (type `service_account`). It is never the key. The access of the subject, as [Spec 112](112-api-keys-and-service-accounts.md) defines it, is read on each request.
 
 ### Access
 

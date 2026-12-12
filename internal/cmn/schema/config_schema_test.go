@@ -185,25 +185,23 @@ func TestConfigSchemaSandbox(t *testing.T) {
 
 	resolved := mustResolveConfigSchema(t)
 	for _, doc := range []string{
-		"sandbox:\n  mode: user\n  uid: 10001\n  gid: 10001\n",
+		"sandbox:\n  mode: user\n",
+		"sandbox:\n  mode: user\n  uid: 10001\n",
 		"sandbox:\n  mode: off\n",
 		"sandbox: {}\n",
 	} {
 		require.NoError(t, resolved.Validate(mustParseYAMLDocument(t, doc)), doc)
 	}
 	for _, doc := range []string{
-		"sandbox:\n  mode: user\n",
-		"sandbox:\n  mode: user\n  uid: 10001\n",
 		"sandbox:\n  mode: user\n  gid: 10001\n",
-		"sandbox:\n  uid: 10001\n  gid: 10001\n",
-		"sandbox:\n  mode: user\n  uid: 0\n  gid: 10001\n",
-		"sandbox:\n  mode: user\n  uid: 4294967295\n  gid: 10001\n",
-		"sandbox:\n  mode: user\n  uid: \"10001\"\n  gid: 10001\n",
+		"sandbox:\n  mode: user\n  uid: 10001\n  gid: 10001\n",
+		"sandbox:\n  uid: 10001\n",
+		"sandbox:\n  mode: user\n  uid: 0\n",
+		"sandbox:\n  mode: user\n  uid: 4294967295\n",
+		"sandbox:\n  mode: user\n  uid: \"10001\"\n",
 		"sandbox:\n  mode: maybe\n",
 		"sandbox:\n  mode: off\n  uid: 10001\n",
-		"sandbox:\n  mode: off\n  gid: 10001\n",
-		"sandbox:\n  mode: off\n  uid: 10001\n  gid: 10001\n",
-		"sandbox:\n  mode: user\n  uid: 10001\n  gid: 10001\n  groups: [1]\n",
+		"sandbox:\n  mode: user\n  uid: 10001\n  groups: [1]\n",
 	} {
 		require.Error(t, resolved.Validate(mustParseYAMLDocument(t, doc)), doc)
 	}
