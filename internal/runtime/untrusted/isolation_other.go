@@ -27,8 +27,9 @@ func isolate(_ context.Context, req Request, _ *Step) (*Step, error) {
 // checkIsolationSupport fails: the restricted user exists on Linux only.
 func checkIsolationSupport() error { return errNeedsLinux }
 
-// checkTempDir needs nothing: no step runs with isolation on this system.
-func checkTempDir() error { return nil }
+// makeCheckedTempDir makes nothing: no step runs with isolation on this
+// system, so the temp folder needs no check.
+func makeCheckedTempDir(string) (string, func() error, error) { return "", nil, nil }
 
 // checkSwitch fails: the restricted user exists on Linux only.
 func checkSwitch(uint32, uint32) error { return errNeedsLinux }

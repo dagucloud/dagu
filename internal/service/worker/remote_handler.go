@@ -668,12 +668,12 @@ func (h *remoteTaskHandler) loadWorkspaceDAG(ctx context.Context, task *coordina
 	if h.config != nil {
 		sandbox = h.config.Sandbox
 	}
-	privateDir, made, err := remoteWorkspacePrivateDir(task, sandbox)
+	privateDir, removePrivate, err := remoteWorkspacePrivateDir(task, sandbox)
 	if err != nil {
 		return nil, fmt.Errorf("create task workspace: %w", err)
 	}
 	cleanupFunc := func() {
-		if err := fileutil.RemoveAllIfSame(privateDir, made); err != nil {
+		if err := removePrivate(); err != nil {
 			logger.Warn(ctx, "Failed to remove task workspace",
 				slog.String("path", privateDir),
 				tag.Error(err))

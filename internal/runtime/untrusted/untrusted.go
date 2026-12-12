@@ -221,21 +221,29 @@ func CheckSandbox(cfg config.SandboxConfig, maxActiveRuns int) error {
 	return nil
 }
 
-// CheckTempDir fails, with sandbox.mode: user, when another user could rename
-// or replace the temp folder of the process or a folder above it, so that a
-// folder that Dagu makes there for a run could be swapped (Spec 103,
-// "Isolation", rule 3). Each such folder must belong to root or to the user
-// of the worker and let no other user write it, unless it is sticky, as /tmp
-// is. A worker checks it before it makes the private folder of a run in the
-// temp folder. Another mode, and another system, need no check.
-func CheckTempDir(cfg config.SandboxConfig) error {
-	if cfg.Mode != config.SandboxModeUser {
-		return nil
+// MakeRunTempDir makes a new folder in the temp folder for the private
+// folder of a run, with pattern as os.MkdirTemp takes it, and returns it with
+// the func that removes it. With sandbox.mode: user on Linux, no other user
+// may be able to rename or replace the temp folder or a folder above it, each
+// a folder of root or of the user of the worker that no other user can write,
+// or a sticky folder, as /tmp is (Spec 103, "Isolation", rule 3). The folder
+// is then made in the checked temp folder, and the removal goes through it and
+// follows no link. Otherwise remove removes the folder.
+func MakeRunTempDir(cfg config.SandboxConfig, pattern string, remove func(string) error) (string, func() error, error) {
+	if cfg.Mode == config.SandboxModeUser {
+		dir, removeDir, err := makeCheckedTempDir(pattern)
+		if err != nil {
+			return "", nil, fmt.Errorf("sandbox.mode is %q: %w", cfg.Mode, err)
+		}
+		if dir != "" {
+			return dir, removeDir, nil
+		}
 	}
-	if err := checkTempDir(); err != nil {
-		return fmt.Errorf("sandbox.mode is %q: %w", cfg.Mode, err)
+	dir, err := os.MkdirTemp("", pattern)
+	if err != nil {
+		return "", nil, err
 	}
-	return nil
+	return dir, func() error { return remove(dir) }, nil
 }
 
 // errNotSeparateUser is the error of a restricted user that is the user ID 0

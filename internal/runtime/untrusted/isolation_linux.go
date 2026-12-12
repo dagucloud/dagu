@@ -14,7 +14,6 @@ import (
 	"io/fs"
 	"os"
 	"os/exec"
-	"os/user"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -86,11 +85,10 @@ func Poisoned() error {
 	return nil
 }
 
-// hostAccounts reads the account files of the host for checkFreeID.
+// hostAccounts opens the account files of the host for checkFreeID.
 var hostAccounts = accountFiles{
-	lookupUser:  user.LookupId,
-	lookupGroup: user.LookupGroupId,
-	passwd:      func() (io.ReadCloser, error) { return os.Open("/etc/passwd") },
+	passwd: func() (io.ReadCloser, error) { return os.Open("/etc/passwd") },
+	group:  func() (io.ReadCloser, error) { return os.Open("/etc/group") },
 }
 
 // isolation is the state of one isolated untrusted step.
@@ -726,17 +724,50 @@ func openStable(path string, workerUID int, sticky bool) (int, error) {
 }
 
 // checkTempDir fails when another user could rename or replace the temp
-// folder of the process or a folder above it (openStable).
-func checkTempDir() error {
-	tmp, err := filepath.EvalSymlinks(os.TempDir())
+// folder of the process or a folder above it (openStable), and returns the
+// folder as resolvedTempDir gives it.
+func checkTempDir() (string, error) {
+	tmp, err := resolvedTempDir()
 	if err != nil {
-		return err
+		return "", err
 	}
 	fd, err := openStable(tmp, os.Geteuid(), true)
 	if err != nil {
-		return err
+		return "", err
 	}
-	return unix.Close(fd)
+	return tmp, unix.Close(fd)
+}
+
+// resolvedTempDir returns the temp folder of the process as an absolute path
+// without links, which openStable checks and later paths reuse.
+func resolvedTempDir() (string, error) {
+	abs, err := filepath.Abs(os.TempDir())
+	if err != nil {
+		return "", err
+	}
+	return filepath.EvalSymlinks(abs)
+}
+
+// makeCheckedTempDir makes a new folder with pattern in the checked temp
+// folder (checkTempDir). The returned func removes it through a descriptor
+// of that temp folder, without following a link (os.Root).
+func makeCheckedTempDir(pattern string) (string, func() error, error) {
+	tmp, err := checkTempDir()
+	if err != nil {
+		return "", nil, err
+	}
+	dir, err := os.MkdirTemp(tmp, pattern)
+	if err != nil {
+		return "", nil, err
+	}
+	return dir, func() error {
+		root, err := os.OpenRoot(tmp)
+		if err != nil {
+			return err
+		}
+		defer func() { _ = root.Close() }()
+		return root.RemoveAll(filepath.Base(dir))
+	}, nil
 }
 
 // checkStable fails when the entry of the descriptor fd at dir, on the way to
@@ -907,7 +938,7 @@ func (iso *isolation) relativeToWork(dir string) (string, bool) {
 // the mode 0710, so that only the restricted user can reach its HOME and its
 // output file, and cannot rename them.
 func (iso *isolation) makePrivateDir() error {
-	tmp, err := filepath.EvalSymlinks(os.TempDir())
+	tmp, err := resolvedTempDir()
 	if err != nil {
 		return stepError(iso.step, "make the folder of the step", os.TempDir(), err)
 	}

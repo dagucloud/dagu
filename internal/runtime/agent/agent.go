@@ -2272,23 +2272,16 @@ func (a *Agent) prepareWorkDir(ctx context.Context, attempt runstate.Attempt) (f
 	}
 
 	// The private folder gets a random name, so that no other user can make
-	// it first in the shared temp folder, which no other user may be able to
-	// replace with isolation.
-	if err := untrusted.CheckTempDir(config.GetConfig(ctx).Sandbox); err != nil {
-		return nil, fmt.Errorf("failed to create work directory: %w", err)
-	}
-	private, err := os.MkdirTemp("", fmt.Sprintf("dagu_%s_%s-", fileutil.SafeKey(a.dag.Name), a.dagRunID))
-	if err != nil {
-		return nil, fmt.Errorf("failed to create work directory: %w", err)
-	}
-	made, err := os.Lstat(private)
+	// it first in the shared temp folder.
+	pattern := fmt.Sprintf("dagu_%s_%s-", fileutil.SafeKey(a.dag.Name), a.dagRunID)
+	private, removePrivate, err := untrusted.MakeRunTempDir(config.GetConfig(ctx).Sandbox, pattern, fileutil.RemoveAll)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create work directory: %w", err)
 	}
 	a.privateDir = private
 	a.workDir = filepath.Join(private, "work")
 	cleanup := func() {
-		if err := fileutil.RemoveAllIfSame(private, made); err != nil {
+		if err := removePrivate(); err != nil {
 			logger.Warn(ctx, "Failed to remove temp work dir", tag.Error(err))
 		}
 	}

@@ -8,7 +8,6 @@ import (
 	"errors"
 	"io"
 	"os"
-	"os/user"
 	"path/filepath"
 	goruntime "runtime"
 	"strings"
@@ -71,39 +70,41 @@ func TestBeginWithRestrictedUserFails(t *testing.T) {
 }
 
 // The ID of the restricted user must be neither the user ID, the primary
-// group ID nor the group ID of an account or a group of the host, whose
-// members would pass the folders that the restricted group passes (Spec 103,
-// "The restricted user"). An ID that no account has is free; a lookup that
-// fails otherwise fails the check.
+// group ID nor the group ID of an account or a group of the account files,
+// whose members would pass the folders that the restricted group passes (Spec
+// 103, "The restricted user"). The IDs compare as numbers, so a leading zero
+// names the same ID. A row whose ID is not a number names no ID, as the C
+// library skips it, and a file that cannot be read fails the check.
 func TestCheckFreeID(t *testing.T) {
 	t.Parallel()
 
-	passwd := func(text string) func() (io.ReadCloser, error) {
+	file := func(text string) func() (io.ReadCloser, error) {
 		return func() (io.ReadCloser, error) { return io.NopCloser(strings.NewReader(text)), nil }
 	}
-	free := accountFiles{
-		lookupUser:  func(string) (*user.User, error) { return nil, user.UnknownUserIdError(61000) },
-		lookupGroup: func(id string) (*user.Group, error) { return nil, user.UnknownGroupIdError(id) },
-		passwd:      passwd("root:x:0:0:root:/root:/bin/sh\n"),
+	files := func(passwd, group string) accountFiles {
+		return accountFiles{passwd: file(passwd), group: file(group)}
 	}
-	assert.NoError(t, checkFreeID(61000, free))
-	noFiles := free
-	noFiles.lookupUser = func(string) (*user.User, error) { return nil, os.ErrNotExist }
-	noFiles.passwd = func() (io.ReadCloser, error) { return nil, os.ErrNotExist }
-	assert.NoError(t, checkFreeID(61000, noFiles), "a host without the account files")
-
-	account := free
-	account.lookupUser = func(id string) (*user.User, error) { return &user.User{Uid: id, Username: "alice"}, nil }
-	assert.EqualError(t, checkFreeID(61000, account), `the restricted user ID 61000 (sandbox.uid) is the user account "alice" of the host`)
-	group := free
-	group.lookupGroup = func(id string) (*user.Group, error) { return &user.Group{Gid: id, Name: "staff"}, nil }
-	assert.EqualError(t, checkFreeID(61000, group), `the restricted user ID 61000 (sandbox.uid) is the group "staff" of the host`)
-	primary := free
-	primary.passwd = passwd("root:x:0:0:root:/root:/bin/sh\nbob:x:1001:61000::/home/bob:/bin/sh\n")
-	assert.EqualError(t, checkFreeID(61000, primary), `the restricted user ID 61000 (sandbox.uid) is the primary group of the user account "bob" of the host`)
-	broken := free
-	broken.lookupGroup = func(string) (*user.Group, error) { return nil, errors.New("read /etc/group: input/output error") }
-	assert.ErrorContains(t, checkFreeID(61000, broken), "look up the restricted group ID 61000 (sandbox.uid)")
+	const root = "root:x:0:0:root:/root:/bin/sh\n"
+	for name, tc := range map[string]struct {
+		files accountFiles
+		want  string
+	}{
+		"free":            {files: files(root+"# alice:x:61000:61000\n\n", "root:x:0:\n")},
+		"malformed rows":  {files: files(root+"+::::::\nbad:x:61000x:61000x::/:/bin/sh\nshort:x\n", "+:::\nbad:x:x61000:\n")},
+		"no files":        {files: accountFiles{passwd: func() (io.ReadCloser, error) { return nil, os.ErrNotExist }, group: func() (io.ReadCloser, error) { return nil, os.ErrNotExist }}},
+		"user account":    {files: files(root+"alice:x:61000:100::/home/alice:/bin/sh\n", ""), want: `the restricted user ID 61000 (sandbox.uid) is the user account "alice" of the host`},
+		"leading zero":    {files: files(root+"alice:x:061000:100::/home/alice:/bin/sh\n", ""), want: `the restricted user ID 61000 (sandbox.uid) is the user account "alice" of the host`},
+		"primary group":   {files: files(root+"bob:x:1001:0061000::/home/bob:/bin/sh\n", ""), want: `the restricted user ID 61000 (sandbox.uid) is the primary group of the user account "bob" of the host`},
+		"group":           {files: files(root, "staff:x:61000:carol\n"), want: `the restricted user ID 61000 (sandbox.uid) is the group "staff" of the host`},
+		"unreadable file": {files: accountFiles{passwd: file(root), group: func() (io.ReadCloser, error) { return nil, errors.New("input/output error") }}, want: "read the account files of the host for the restricted user ID 61000 (sandbox.uid): input/output error"},
+	} {
+		err := checkFreeID(61000, tc.files)
+		if tc.want == "" {
+			assert.NoError(t, err, name)
+		} else {
+			assert.EqualError(t, err, tc.want, name)
+		}
+	}
 }
 
 // A marker next to the work directory fails CheckWorkDir, at the place where

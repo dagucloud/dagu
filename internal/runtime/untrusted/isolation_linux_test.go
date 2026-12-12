@@ -798,6 +798,27 @@ func TestIsolatedStepNeedsFoldersThatStay(t *testing.T) {
 	})
 }
 
+// With sandbox.mode: user, the folder of a run is made in the checked temp
+// folder as its links resolve, and its removal does not follow a link in it.
+// It needs no root.
+func TestMakeRunTempDir(t *testing.T) {
+	t.Parallel()
+	outside := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(outside, "keep"), nil, 0o600))
+	dir, remove, err := MakeRunTempDir(config.SandboxConfig{Mode: config.SandboxModeUser}, "dagu-run-", func(string) error {
+		return errors.New("the removal of another mode")
+	})
+	require.NoError(t, err)
+	tmp, err := resolvedTempDir()
+	require.NoError(t, err)
+	assert.Equal(t, tmp, filepath.Dir(dir))
+	require.NoError(t, os.Symlink(outside, filepath.Join(dir, "link")))
+
+	require.NoError(t, remove())
+	assert.NoDirExists(t, dir)
+	assert.FileExists(t, filepath.Join(outside, "keep"))
+}
+
 // A default ACL of the temp folder that names another user does not reach the
 // folder of the step: the folder loses it before the restricted group gets it.
 func TestIsolatedStepFolderDropsInheritedACLs(t *testing.T) {
