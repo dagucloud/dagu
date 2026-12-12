@@ -16,10 +16,11 @@ untrusted step: its isolation as the restricted user on Linux and the handoff of
 to that user. On another system, an untrusted step runs only with `sandbox.mode: off`. On main,
 the block `sandbox` has the keys and the range of [The restricted user](#the-restricted-user), and a
 worker checks its range at start. The process uses the first ID of the range as its one restricted
-user for its isolated steps and runs those steps one at a time. The work directory of each run and
-the private files of its steps are behind the private folder of the run ([rule 3](#isolation)).
-With `sandbox.mode: off`, untrusted
-steps run without this gate. One restricted user for each run is planned: see [The restricted
+user for its isolated steps and runs those steps one at a time. Before each isolated step, it
+checks that the ID of that user is neither a user account nor a group of the host. During an
+isolated step, only the worker user and that restricted user can pass the private folder of the
+run, which holds its work directory, and the folder of the step, which holds the private files of
+the step ([rule 3](#isolation)). With `sandbox.mode: off`, untrusted steps run without this gate. One restricted user for each run is planned: see [The restricted
 user](#the-restricted-user).
 
 Dagu applies the [default of the key](#default-of-the-key) in a DAG with an agent node, in
@@ -463,23 +464,32 @@ The rules, in order:
        `-- src/                 restricted user
    ```
 
-   The work directory of a run and the private files of its steps (rules 4 and 6) stay behind a
-   folder that the worker controls, for as long as they exist: the work directory is directly in the
-   private folder of the run, and the files of a step are in a folder of the step. Only the worker
-   user and, during an untrusted step, the restricted user of the run can pass them, whatever the
-   modes of the folders and files inside. Dagu takes the access of the restricted user back when the
-   step ends. So a mode of this section, such as `1777` for the work directory, opens a path to that
-   restricted user only. A file outside these private paths follows its Unix permissions. A work
-   directory that is not directly in a private folder of the run, such as one of a run that an
-   earlier release started, fails the step before Dagu changes anything. So does a private folder
-   of another owner, or one with a POSIX ACL.
+   The work directory of a run is directly in the private folder of the run: a folder of the worker
+   user that holds files of that run and its child runs only. The private files of a step (rules 4
+   and 6) are in a separate folder of the step, in the temp folder of the worker, which Dagu removes
+   when the step ends. During an untrusted step, only the worker user and the restricted user of
+   the run can pass either folder, whatever the modes of the folders and files inside. Dagu gives
+   the private folder the group of the restricted user for the step and takes it back when the step
+   ends. Between steps, only the worker user can pass the private folder, and the members of its
+   group too while a local run has had no isolated step: Dagu makes the folder of a local run with
+   the mode `0750` below `paths.dag_run_work_dir`, and leaves it with the mode `0700` after each
+   isolated step. So a mode of this section, such as `1777` for the work directory, opens a path to
+   that restricted user only. A file outside these private paths follows its Unix permissions.
+
+   No user but root and the worker user may be able to rename or replace either folder: each
+   folder above it is a folder of root or of the worker user that no other user can write, or a
+   sticky folder, as `/tmp` is. The step fails before Dagu changes anything when the work directory
+   is not directly in a private folder of the run, such as one of a run that an earlier release
+   started, when the private folder belongs to another user or has a POSIX ACL, or when another
+   user could rename or replace either folder.
 
    ```text
    untrusted step "verify": the work directory /data/run is not in a private folder of the run
    ```
 
-   After a stop of the process during an untrusted step, Dagu takes that access back before it
-   gives the restricted user to another run (planned).
+   When Dagu cannot take back the access to the private folder, the run stops. After a stop of the
+   process during an untrusted step, Dagu takes that access back before it gives the restricted
+   user to another run (planned).
 
 4. **Home.** Dagu creates a new folder for the step, owned by the restricted user, with the mode
    `0700`. `HOME` and `TMPDIR` name it. Dagu removes it when the step ends.
@@ -548,10 +558,11 @@ These failures also stop the run, because Dagu cannot give a safe work directory
 - An entry of a git folder, or a `.git` entry, changed or is gone. Another path of a file with
   more than one link changes its link count and its times, as another clone of the repository
   does, so these do not count for such a file.
+- Dagu cannot take back the access of the restricted user to the private folder of the run.
 - Dagu cannot read a part of the work directory, cannot remove an entry of rule 8, or finds a tree
   more than 256 folders deep.
 
-After a failure of the first two kinds, every later step of a run with an untrusted step fails in
+After a failure of the first three kinds, every later step of a run with an untrusted step fails in
 the same process. The restricted user can cause a failure of the last kind by itself, so it stops
 only the runs on that work directory, through the file of rule 3.
 
@@ -613,7 +624,9 @@ names the range, `sandbox.uid` and, for a worker, `worker.max_active_runs`.
 
 On main, only a worker and `dagu worker --check` check at start that the process can use each ID
 of the range. Until each run gets its own restricted user, the process uses the first ID of the
-range as its one restricted user, whose group ID is its user ID. Processes that use the same
+range as its one restricted user, whose group ID is its user ID. Before each isolated step, Dagu
+checks that this ID is neither a user account nor a group of the host, and the step fails
+otherwise, with an error that names the ID and `sandbox.uid`. Processes that use the same
 restricted user take turns when they use the same lock directory of the host.
 
 A restricted user needs no entry in `/etc/passwd`. Only untrusted steps use these user IDs.
@@ -725,15 +738,12 @@ These cases fail a step or a run:
 | An untrusted step whose working directory is outside the work directory | The step fails. |
 | A failed action of [Isolation](#isolation), such as a change of owner | The step fails. The error names the action and the path. |
 | An untrusted step in a process without `sandbox.mode` | The step fails with the reason `sandbox_required`. |
-| A task of the restricted user alive 30 seconds after `SIGKILL`, or a changed or missing git entry | The step fails and the run stops. Every later step of a run with an untrusted step fails in the same process. |
+| A task of the restricted user alive 30 seconds after `SIGKILL`, a changed or missing git entry, or an access to the private folder of the run that Dagu cannot take back | The step fails and the run stops. Every later step of a run with an untrusted step fails in the same process. |
 | A step of a run with an untrusted step whose work directory has the file `<work directory>.untrusted-handoff` | The step fails and the run stops, in any process. |
 
 ## Limits
 
 - An untrusted step shares the kernel with the worker. A kernel flaw can break the isolation.
-- On a file system mounted with `grpid` (`bsdgroups`), a folder that a child run makes in the private
-  folder of its run during an untrusted step gets the group of the restricted user, which can then
-  read it.
 - A trusted step that runs a file of the work directory runs agent code.
 - While an isolated step runs, no other step of its run runs. Between its isolated steps, the
   trusted steps of the run can run at the same time as each other. A trusted step of another run,
