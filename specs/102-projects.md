@@ -528,6 +528,11 @@ Rules:
   the server's, so the child reads the same `config.yaml`.
 - `dagu server`, `dagu scheduler`, `dagu coordinator`, `dagu start-all`,
   and `dagu worker` serve every project and refuse `--project`.
+- `dagu ps` lists the runs in progress on the host: those of every project
+  and of the library DAGs that run in each, with each run's project, and a
+  library DAG's run marked as one. `--project` or `DAGU_PROJECT` narrows it
+  to that project and the library DAGs that run in it. The current
+  directory does not narrow it.
 - The control socket of a run is addressed by `<data_dir>`, its project,
   its DAG name, and its run ID, so runs of DAGs of the same name in two
   projects, or in two installs on one host, never share one. A lookup for a
@@ -1118,6 +1123,9 @@ Rules:
 - A v3.0 coordinator gives a worker older than v3.0 only default-project
   tasks. A v3.0 worker does not connect to a coordinator older than v3.0.
   Each says why in its log, and the workers page shows it.
+- The workers page names the project of each run a worker runs, and opens
+  the run in that project. It leaves out the runs of the projects the
+  caller cannot see.
 - A project's runs wait in their queues until a worker that can take them
   connects. Default-project runs keep running on older workers.
 - Every coordinator that shares a data directory has the same projects

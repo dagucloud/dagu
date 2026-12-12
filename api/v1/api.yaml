@@ -24782,6 +24782,9 @@ components:
           $ref: "#/components/schemas/DAGName"
         parentDagRunId:
           $ref: "#/components/schemas/DAGRunId"
+        project:
+          type: string
+          description: "The name of the project whose run the task runs. Set while projects are on; the list then leaves out the tasks of the projects the caller cannot see."
       required:
         - dagRunId
         - dagName
