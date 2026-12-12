@@ -455,6 +455,33 @@ func TestUpdateAPIKeyAccountRaces(t *testing.T) {
 	})
 }
 
+// A refused key write restores the account as it was stored just before
+// the change wrote it, so a demotion written after the change read the
+// account, but before it wrote it, stays.
+func TestUpdateAPIKeyRestoresStoredAccount(t *testing.T) {
+	ctx := context.Background()
+	data := newKeyData()
+	svc := data.start(t)
+	created, err := svc.CreateAPIKey(ctx, CreateAPIKeyInput{Name: "ci", Role: auth.RoleDeveloper}, "admin-id")
+	require.NoError(t, err)
+	_, err = svc.CreateAPIKey(ctx, CreateAPIKeyInput{Name: "taken", Role: auth.RoleViewer}, "admin-id")
+	require.NoError(t, err)
+	accountID := created.APIKey.ServiceAccountID
+
+	svc.serviceAccountStore = &beforeAccountWrite{ServiceAccountStore: svc.serviceAccountStore, hook: func() {
+		account, err := data.accounts().GetByID(ctx, accountID)
+		require.NoError(t, err)
+		account.Role = auth.RoleViewer
+		require.NoError(t, data.accounts().Update(ctx, account))
+	}}
+	_, err = svc.UpdateAPIKey(ctx, created.APIKey.ID, UpdateAPIKeyInput{Role: new(auth.RoleAdmin), Name: new("taken")})
+	require.ErrorIs(t, err, auth.ErrAPIKeyAlreadyExists)
+
+	account, err := data.accounts().GetByID(ctx, accountID)
+	require.NoError(t, err)
+	assert.Equal(t, auth.RoleViewer, account.Role, "the demotion stays")
+}
+
 // afterAccountWrite runs hook once, after the first account write.
 type afterAccountWrite struct {
 	auth.ServiceAccountStore

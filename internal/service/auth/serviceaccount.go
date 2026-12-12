@@ -381,18 +381,20 @@ func (s *Service) serviceAccountsByID(ctx context.Context) (map[string]*auth.Ser
 // Only the access and name are written, over the account as stored, so a
 // change another process made to its other fields, such as a disable, stays.
 // check, when set, is given the account as stored and as it would be
-// stored. account is set to the stored result.
+// stored. account is set to the stored result, and the account as stored
+// just before the write is returned.
 func (s *Service) updateServiceAccount(
 	ctx context.Context, account *auth.ServiceAccount, key *auth.APIKey, name *string,
 	check func(before, after *auth.ServiceAccount) error,
-) error {
+) (auth.ServiceAccount, error) {
 	base := ""
 	if name != nil && *name != account.Name {
 		base = serviceAccountName(*name, key.Name, key.ID)
 	}
+	var before auth.ServiceAccount
 	for n := 1; ; n++ {
 		stored, err := s.serviceAccountStore.Modify(ctx, account.ID, func(stored *auth.ServiceAccount) error {
-			before := cloneServiceAccount(stored)
+			before = cloneServiceAccount(stored)
 			stored.Role = key.Role
 			stored.WorkspaceAccess = auth.CloneWorkspaceAccess(key.WorkspaceAccess)
 			stored.ProjectGrants = slices.Clone(key.ProjectGrants)
@@ -409,10 +411,10 @@ func (s *Service) updateServiceAccount(
 			continue
 		}
 		if err != nil {
-			return err
+			return auth.ServiceAccount{}, err
 		}
 		*account = *stored
-		return nil
+		return before, nil
 	}
 }
 
