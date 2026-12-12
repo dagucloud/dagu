@@ -2263,14 +2263,24 @@ func (h *Handler) writeHeldAttemptStatus(ctx context.Context, dagRunID string, a
 
 // heldDispatchError is the run error for a held dispatch no worker took. A
 // run that needs a sandbox, and that only a worker with a sandbox mode could
-// take now, gets the error of Spec 092.
+// take now, gets the error of Spec 092. A run outside the default project's
+// own DAGs whose matching workers all lack projects is told so. Neither names
+// a worker, since the run's readers need not see the worker list.
 func (h *Handler) heldDispatchError(ctx context.Context, task *dispatch.DispatchTask) string {
-	if task.NeedsSandbox {
+	if task.NeedsSandbox || task.Project != (dispatch.ProjectScope{}) {
 		workers, err := h.listHealthyWorkers(ctx)
 		current := &coordinatorv1.Task{WorkerSelector: task.WorkerSelector, TargetWorkerId: task.TargetWorkerID, Project: convert.ProjectScopeToProto(task.Project)}
-		needs := func() taskNeeds { return taskNeeds{connectionConsumers: task.ConnectionConsumers, sandbox: true} }
-		if err == nil && errors.Is(workerShortfall(workers, current, needs), errNoSandboxWorkers) {
-			return errNoSandboxWorkers.Error()
+		needs := func() taskNeeds {
+			return taskNeeds{connectionConsumers: task.ConnectionConsumers, sandbox: task.NeedsSandbox}
+		}
+		if err == nil {
+			switch shortfall := workerShortfall(workers, current, needs); {
+			case errors.Is(shortfall, errNoSandboxWorkers):
+				return errNoSandboxWorkers.Error()
+			case errors.Is(shortfall, errNoProjectWorkers):
+				return heldDispatchFailure(task, h.workerWaitTimeout) +
+					"; the run needs a worker that supports projects, and the matching workers do not: upgrade them"
+			}
 		}
 	}
 	return heldDispatchFailure(task, h.workerWaitTimeout)
@@ -3373,6 +3383,7 @@ func (h *Handler) ReportStatus(ctx context.Context, req *coordinatorv1.ReportSta
 			if err := h.transformArtifactPaths(ctx, bootstrappedAttempt, nil, dagRunStatus); err != nil {
 				return nil, status.Error(codes.Internal, "failed to resolve artifact path: "+err.Error())
 			}
+			recordRunOutputs(ctx, bootstrappedAttempt, dagRunStatus)
 			if err := bootstrappedAttempt.Write(ctx, *dagRunStatus); err != nil {
 				h.closeCachedAttemptForRun(ctx, context.WithoutCancel(ctx), dagRunStatus.DAGRunID, bootstrappedAttempt.ID())
 				return nil, status.Error(codes.Internal, "failed to write status: "+err.Error())
@@ -3506,6 +3517,7 @@ func (h *Handler) ReportStatus(ctx context.Context, req *coordinatorv1.ReportSta
 		if err != nil {
 			return nil, status.Error(codes.Internal, "failed to get/open latest attempt: "+err.Error())
 		}
+		recordRunOutputs(ctx, attempt, dagRunStatus)
 		if err := attempt.Write(ctx, *dagRunStatus); err != nil {
 			h.closeCachedAttemptForRun(ctx, context.WithoutCancel(ctx), dagRunStatus.DAGRunID, attempt.ID())
 			return nil, status.Error(codes.Internal, "failed to write status: "+err.Error())

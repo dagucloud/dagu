@@ -214,6 +214,44 @@ describe('ProjectSelector', () => {
     expect(location()).toBe('/wiki/ops/deploy.md');
   });
 
+  it('shows the queue list when the other project lacks the queue', async () => {
+    clientGET.mockResolvedValue({ response: { status: 404 } });
+    const { selectProject } = renderSelector('/queues/auction');
+    await choose('Infrastructure Team');
+
+    await waitFor(() => expect(selectProject).toHaveBeenCalledWith('infra'));
+    expect(clientGET).toHaveBeenCalledWith('/queues/{name}', {
+      params: {
+        path: { name: 'auction' },
+        query: { remoteNode: 'local', project: 'infra' },
+      },
+    });
+    expect(location()).toBe('/queues');
+  });
+
+  // A queue defined in config.yaml serves every project.
+  it('keeps a queue page that the other project has', async () => {
+    const { selectProject } = renderSelector('/queues/shared');
+    await choose('Infrastructure Team');
+
+    await waitFor(() => expect(selectProject).toHaveBeenCalledWith('infra'));
+    expect(location()).toBe('/queues/shared');
+  });
+
+  it('shows the connection list when the other project lacks the connection', async () => {
+    clientGET.mockResolvedValue({ response: { status: 404 } });
+    renderSelector('/connections/tracker');
+    await choose('Infrastructure Team');
+
+    await waitFor(() => expect(location()).toBe('/connections'));
+    expect(clientGET).toHaveBeenCalledWith('/connections/{name}', {
+      params: {
+        path: { name: 'tracker' },
+        query: { remoteNode: 'local', project: 'infra' },
+      },
+    });
+  });
+
   it('shows the run list instead of a run of the project shown before', async () => {
     renderSelector('/dag-runs/etl/r1');
     await choose('Infrastructure Team');

@@ -56,13 +56,7 @@ func refusesProjectFlag(cmdName string) bool {
 // holds the current directory, else the default project. A name that no
 // registered project has is an error.
 func addressedProject(ctx context.Context, cmd *cobra.Command, cfg *config.Config, owners *filedag.Owners) (project.Project, error) {
-	name := ""
-	if flag := cmd.Flags().Lookup(projectFlag.name); flag != nil {
-		name = strings.TrimSpace(flag.Value.String())
-	}
-	if name == "" {
-		name = strings.TrimSpace(os.Getenv(runenv.EnvKeyProject))
-	}
+	name := namedProject(cmd)
 	registry := projectregistry.New(cfg.Paths.DataDir)
 	if name != "" {
 		if strings.EqualFold(name, project.DefaultName) {
@@ -70,7 +64,7 @@ func addressedProject(ctx context.Context, cmd *cobra.Command, cfg *config.Confi
 		}
 		p, err := registry.Get(ctx, name)
 		if errors.Is(err, project.ErrNotFound) {
-			return project.Project{}, fmt.Errorf("project %q does not exist", name)
+			return project.Project{}, unknownProjectError(cmd, name)
 		}
 		return p, err
 	}
@@ -86,6 +80,27 @@ func addressedProject(ctx context.Context, cmd *cobra.Command, cfg *config.Confi
 		return defaultProject(), err
 	}
 	return registry.Get(ctx, owner)
+}
+
+// namedProject returns the project name that --project gives, else
+// DAGU_PROJECT, or "" when neither names one.
+func namedProject(cmd *cobra.Command) string {
+	if flag := cmd.Flags().Lookup(projectFlag.name); flag != nil {
+		if name := strings.TrimSpace(flag.Value.String()); name != "" {
+			return name
+		}
+	}
+	return strings.TrimSpace(os.Getenv(runenv.EnvKeyProject))
+}
+
+// unknownProjectError says that no project has name, names where name came
+// from, --project or else DAGU_PROJECT, and how to see the projects.
+func unknownProjectError(cmd *cobra.Command, name string) error {
+	source := "--" + projectFlag.name
+	if flag := cmd.Flags().Lookup(projectFlag.name); flag == nil || strings.TrimSpace(flag.Value.String()) == "" {
+		source = runenv.EnvKeyProject
+	}
+	return fmt.Errorf("project %q does not exist; %s names it. Run \"dagu project list\" to see the projects", name, source)
 }
 
 // directoryProbe names a file in a directory whose project is looked up.

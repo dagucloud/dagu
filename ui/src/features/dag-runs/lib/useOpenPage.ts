@@ -5,7 +5,7 @@ import { useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useConfig } from '@/contexts/ConfigContext';
 import { useRequestProject } from '@/contexts/ProjectContext';
-import { projectLink } from '@/lib/project';
+import { PROJECT_PARAM, projectLink } from '@/lib/project';
 
 type ClickModifiers = { ctrlKey?: boolean; metaKey?: boolean };
 
@@ -20,9 +20,11 @@ export function useOpenPage(): (to: string, event?: ClickModifiers) => void {
   return useCallback(
     (to, event) => {
       if (event?.ctrlKey || event?.metaKey) {
-        // A new tab selects the project of the link, not the one kept last.
+        // A new tab selects the project of the link, not the one kept last:
+        // the project the link names, else the page's.
+        const named = new URLSearchParams(to.split('?')[1]).has(PROJECT_PARAM);
         window.open(
-          `${config.basePath || ''}${projectLink(to, project)}`,
+          `${config.basePath || ''}${named ? to : projectLink(to, project)}`,
           '_blank',
           'noopener'
         );

@@ -38,6 +38,14 @@ const h = vi.hoisted(() => ({
   client: { POST: vi.fn(), GET: vi.fn() },
   showError: vi.fn(),
   showToast: vi.fn(),
+  // The workspaces that the user may run DAGs in; null for every workspace.
+  executeWorkspaces: null as string[] | null,
+}));
+
+vi.mock('../../../../../contexts/AuthContext', () => ({
+  useCanExecuteForWorkspace: (workspace?: string | null) =>
+    h.executeWorkspaces === null ||
+    h.executeWorkspaces.includes(workspace ?? ''),
 }));
 
 vi.mock('../../../../../hooks/api', () => ({
@@ -58,6 +66,7 @@ vi.mock('@/components/ui/simple-toast', () => ({
 
 beforeEach(() => {
   vi.clearAllMocks();
+  h.executeWorkspaces = null;
   h.client.POST.mockResolvedValue({ data: {} });
   h.client.GET.mockResolvedValue({ data: {} });
 });
@@ -243,6 +252,27 @@ describe('DAGRunActions', () => {
 
   // The run can still show as running after the request, and a success
   // toast shows nothing, so the stop is confirmed with a note.
+  // A viewer may read a run but not stop or retry it; the server refuses.
+  it('shows no actions to a user who cannot run the DAG', () => {
+    h.executeWorkspaces = ['ops'];
+    render(
+      <>
+        <DAGRunActions
+          dagRun={{ ...runningRun, workspace: 'billing' }}
+          name="etl"
+          displayMode="full"
+        />
+        <DAGRunActions
+          dagRun={{ ...runningRun, workspace: 'ops' }}
+          name="etl"
+          displayMode="full"
+        />
+      </>
+    );
+
+    expect(screen.getAllByRole('button', { name: 'Stop' })).toHaveLength(1);
+  });
+
   it('confirms a sent stop with a note', async () => {
     render(<DAGRunActions dagRun={runningRun} name="etl" displayMode="full" />);
 

@@ -5,7 +5,9 @@ package cmd
 
 import (
 	"fmt"
+	"os"
 	"slices"
+	"strings"
 	"text/tabwriter"
 
 	"github.com/dagucloud/dagu/v2/internal/persis/file"
@@ -57,8 +59,17 @@ the project without a restart.`,
 	})
 }
 
+// projectDeleteYesFlag skips the question that dagu project delete asks
+// before it removes anything.
+var projectDeleteYesFlag = commandLineFlag{
+	name:      "yes",
+	shorthand: "y",
+	usage:     "Delete without asking",
+	isBool:    true,
+}
+
 func projectDeleteCommand() *cobra.Command {
-	return newProjectCommand(&cobra.Command{
+	cmd := newProjectCommand(&cobra.Command{
 		Use:   "delete <name>",
 		Short: "Delete a project",
 		Long: `Delete a project once every server, scheduler, and coordinator has released
@@ -67,8 +78,14 @@ no role are removed. The delete is refused, and changes nothing, while the
 project has a run that is queued, running, or waiting, while a git
 checkout tracks files in its DAG directory, while a file runs in place as the
 project's, while its in-place wiki folder holds pages, and for the default
-project.`,
+project.
+
+It asks before it removes anything. --yes deletes without asking, and is
+needed without a terminal.`,
 	}, cobra.ExactArgs(1), func(ctx *Context, args []string) error {
+		if confirmed, err := confirmProjectDelete(ctx, args[0]); err != nil || !confirmed {
+			return err
+		}
 		lifecycle, err := frontendfile.NewProjectLifecycle(ctx.Config, ctx.serverStores)
 		if err != nil {
 			return err
@@ -80,6 +97,43 @@ project.`,
 		_, err = fmt.Fprintf(ctx.Command.OutOrStdout(), "Deleted project %s.\n", deleted.Name)
 		return err
 	})
+	registerFlag(cmd, projectDeleteYesFlag)
+	return cmd
+}
+
+// confirmProjectDelete asks whether to delete the project called name, and
+// names what the delete removes. It asks nothing, and confirms, with --yes
+// or for the default project, so the delete's own error answers. It fails
+// for a project that does not exist, and without a terminal and --yes.
+func confirmProjectDelete(ctx *Context, name string) (bool, error) {
+	yes, err := ctx.Command.Flags().GetBool(projectDeleteYesFlag.name)
+	if err != nil {
+		return false, err
+	}
+	if yes || strings.EqualFold(name, project.DefaultName) {
+		return true, nil
+	}
+	target, err := projectregistry.New(ctx.Config.Paths.DataDir).Get(ctx, name)
+	if err != nil {
+		return false, fmt.Errorf("delete project %s: %w", name, err)
+	}
+	if !isTerminal(os.Stdin) {
+		return false, fmt.Errorf("no terminal to confirm the delete of project %s on; pass --yes to delete it", target.Name)
+	}
+	paths, err := ctx.Config.ProjectPaths(target.Name)
+	if err != nil {
+		return false, err
+	}
+	if _, err := fmt.Fprintf(ctx.Command.OutOrStdout(),
+		"This will delete project %s: its DAG directory %s with every file in it, its runs, logs, and artifacts, its secrets, profiles, and other settings, its role grants, and each API key and service account left with no role.\n",
+		target.Name, paths.DAGsDir); err != nil {
+		return false, err
+	}
+	if !confirmAction("Continue?") {
+		_, err := fmt.Fprintln(ctx.Command.OutOrStdout(), "Cancelled.")
+		return false, err
+	}
+	return true, nil
 }
 
 func projectListCommand() *cobra.Command {

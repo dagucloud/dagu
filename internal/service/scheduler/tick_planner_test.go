@@ -399,6 +399,29 @@ func TestTickPlanner_InitWithMissedRuns(t *testing.T) {
 	require.Equal(t, 3, buf.Len())
 }
 
+// A planner with no saved tick whose DAGs came to be scheduled at 10:30, as
+// those of a project created then, replays only the slots after that time.
+// It records no outage: no scheduler that ran them was down.
+func TestTickPlanner_InitReplaysSinceScheduled(t *testing.T) {
+	t.Parallel()
+
+	tp, _ := newTestTickPlanner(&mockStateStore{})
+	tp.cfg.scheduledSince = time.Date(2026, 2, 7, 10, 30, 0, 0, time.UTC)
+	periods := &periodRecorder{}
+	tp.cfg.Periods = periods
+
+	dag := newHourlyCatchupDAG(t, "test-dag")
+	require.NoError(t, tp.Init(context.Background(), testDAGEntries(dag)))
+
+	buf, ok := tp.buffers["test-dag"]
+	require.True(t, ok)
+	// 11:00 and 12:00; the six-hour window alone reaches back to 07:00.
+	require.Equal(t, 2, buf.Len())
+	recorded, _, err := periods.Ended(t.Context(), "")
+	require.NoError(t, err)
+	assert.Empty(t, recorded)
+}
+
 func TestTickPlanner_Advance(t *testing.T) {
 	t.Parallel()
 
