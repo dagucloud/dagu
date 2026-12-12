@@ -883,6 +883,8 @@ paths:
       operationId: "listServiceAccounts"
       tags:
         - "service-accounts"
+      parameters:
+        - $ref: "#/components/parameters/RemoteNode"
       responses:
         "200":
           description: "List of service accounts"
