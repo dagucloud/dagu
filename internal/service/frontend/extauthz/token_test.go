@@ -131,6 +131,10 @@ func TestVerifyRejectsInvalidTokens(t *testing.T) {
 	emptyWindow := validClaims()
 	emptyWindow["nbf"] = testNow.Add(-5 * time.Second).Unix()
 	emptyWindow["exp"] = testNow.Add(-5 * time.Second).Unix()
+	// iat is early enough that only the exp check rejects it.
+	expired := validClaims()
+	expired["iat"] = testNow.Add(-40 * time.Second).Unix()
+	expired["exp"] = testNow.Add(-clockSkewLeeway - time.Second).Unix()
 	hs256, err := jwt.NewWithClaims(jwt.SigningMethodHS256, validClaims()).SignedString([]byte("shared-secret"))
 	require.NoError(t, err)
 	unsigned, err := jwt.NewWithClaims(jwt.SigningMethodNone, validClaims()).SignedString(jwt.UnsafeAllowNoneSignatureType)
@@ -147,7 +151,7 @@ func TestVerifyRejectsInvalidTokens(t *testing.T) {
 		{name: "None", token: unsigned},
 		{name: "WrongIssuer", token: withClaim("iss", "https://evil.example.org")},
 		{name: "WrongAudience", token: withClaim("aud", "other")},
-		{name: "Expired", token: withClaim("exp", testNow.Add(-clockSkewLeeway-time.Second).Unix())},
+		{name: "Expired", token: signEd(t, keys.edPriv, expired, "")},
 		{name: "MissingExp", token: withClaim("exp", nil)},
 		{name: "MissingIat", token: withClaim("iat", nil)},
 		{name: "TooOld", token: withClaim("iat", testNow.Add(-time.Minute-time.Second).Unix())},
