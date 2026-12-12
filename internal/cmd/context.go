@@ -230,6 +230,7 @@ func newContext(cmd *cobra.Command, flags []commandLineFlag, runPlaced bool) (*C
 	if err != nil {
 		return nil, err
 	}
+	// A run a Dagu process placed on this host ignores the saved context.
 	if runPlaced {
 		requestedContextName = localContextName
 	}
