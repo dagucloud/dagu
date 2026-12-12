@@ -159,6 +159,7 @@ func TestPsEveryProject(t *testing.T) {
 		require.NoError(t, err)
 		t.Cleanup(func() { _ = handle.Stop(context.Background()) })
 	}
+	acquire("default", false, "cleanup")
 	acquire("weather", false, "forecast")
 	acquire("intraday", true, "score")
 	ps := func(args ...string) string {
@@ -171,6 +172,7 @@ func TestPsEveryProject(t *testing.T) {
 	t.Chdir(filepath.Join(h.dags, "projects", "weather"))
 	all := ps()
 	assert.Regexp(t, `(?m)^PROJECT +DAG +RUN_ID `, all)
+	assert.Regexp(t, `(?m)^default +cleanup +cleanup-run `, all)
 	assert.Regexp(t, `(?m)^weather +forecast +forecast-run `, all)
 	assert.Regexp(t, `(?m)^intraday +score \(library\) +score-run `, all)
 
@@ -184,17 +186,18 @@ func TestPsEveryProject(t *testing.T) {
 	for _, l := range listed {
 		rows = append(rows, l.Project+"/"+l.Name+"/"+strconv.FormatBool(l.Library))
 	}
-	assert.ElementsMatch(t, []string{"intraday/score/true", "weather/forecast/false"}, rows)
+	assert.ElementsMatch(t, []string{"default/cleanup/false", "intraday/score/true", "weather/forecast/false"}, rows)
 
 	weather := ps("--project", "weather")
 	assert.Contains(t, weather, "forecast-run")
 	assert.NotContains(t, weather, "score-run")
+	assert.NotContains(t, weather, "cleanup-run")
 	t.Setenv(runenv.EnvKeyProject, "intraday")
 	intraday := ps()
 	assert.Contains(t, intraday, "score-run")
 	assert.NotContains(t, intraday, "forecast-run")
 	t.Setenv(runenv.EnvKeyProject, "")
-	assert.Equal(t, "No running processes in project default\n", ps("--project", "default"))
+	assert.Equal(t, "No running processes in project weather\n", ps("--project", "weather", "--dag", "nowhere"))
 }
 
 // TestProjectsOff proves the dark rule: with projects off, --project is the
