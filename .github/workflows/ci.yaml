@@ -696,6 +696,9 @@ jobs:
     steps:
       - &prune-go-caches
         name: Delete all but the newest Go cache of each kind
+        # bash -eo pipefail: a failed list fails the job, as a failed delete
+        # does.
+        shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
@@ -708,12 +711,14 @@ jobs:
             while read -r id key; do
               kind="${key%-*-*}"
               if [[ "${seen}" == *" ${kind} "* ]]; then
-                # Another prune job of the run may have deleted it first.
                 if gh cache delete "${id}"; then
                   echo "Deleted ${key}"
-                elif gh cache list --ref refs/heads/main --key "${key}" --json id \
-                  --jq '.[].id' | grep -qx "${id}"; then
-                  exit 1
+                else
+                  # Another prune job of the run may have deleted it first.
+                  ids="$(gh cache list --ref refs/heads/main --key "${key}" --json id --jq '.[].id')"
+                  if grep -qx "${id}" <<< "${ids}"; then
+                    exit 1
+                  fi
                 fi
               else
                 seen+="${kind} "
