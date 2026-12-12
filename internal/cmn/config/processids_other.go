@@ -11,22 +11,22 @@ import (
 	"runtime"
 )
 
-// currentProcessIDs returns the IDs of this process. It fails when it cannot
-// read the supplementary groups, so that a group of the process is never
+// CurrentProcessIDs returns the identity of this process. It fails when it
+// cannot read the supplementary groups, so that no group of the process is
 // missed; getuid and getgid cannot fail on these systems. Windows has no such
 // IDs: os gives -1 for each, whose 32 bits lie outside every range, and no
 // group.
-func currentProcessIDs() (processIDs, error) {
+func CurrentProcessIDs() (ProcessIDs, error) {
 	groups, err := os.Getgroups()
 	if err != nil && runtime.GOOS != "windows" {
-		return processIDs{}, fmt.Errorf("read the groups of the process: %w", err)
+		return ProcessIDs{}, fmt.Errorf("read the groups of the process: %w", err)
 	}
-	var ids processIDs
-	for _, id := range []int{os.Getuid(), os.Geteuid()} {
-		ids.uids = append(ids.uids, idBits(id))
-	}
-	for _, id := range append([]int{os.Getgid(), os.Getegid()}, groups...) {
-		ids.gids = append(ids.gids, idBits(id))
+	ids := ProcessIDs{EUID: idBits(os.Geteuid()), EGID: idBits(os.Getegid())}
+	ids.UIDs = []uint32{idBits(os.Getuid()), ids.EUID}
+	ids.GIDs = []uint32{idBits(os.Getgid()), ids.EGID}
+	for _, id := range groups {
+		ids.GIDs = append(ids.GIDs, idBits(id))
+		ids.Groups = append(ids.Groups, idBits(id))
 	}
 	return ids, nil
 }

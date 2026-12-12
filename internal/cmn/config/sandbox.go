@@ -63,7 +63,7 @@ func (r SandboxRange) String() string {
 // the process. The error names the range, sandbox.uid and
 // worker.max_active_runs.
 func (c SandboxConfig) WorkerRange(maxActiveRuns int) (SandboxRange, error) {
-	process, err := currentProcessIDs()
+	process, err := CurrentProcessIDs()
 	if err != nil {
 		return SandboxRange{}, err
 	}
@@ -71,7 +71,7 @@ func (c SandboxConfig) WorkerRange(maxActiveRuns int) (SandboxRange, error) {
 }
 
 // workerRange is WorkerRange for the IDs of a process.
-func workerRange(first uint32, maxActiveRuns int, process processIDs) (SandboxRange, error) {
+func workerRange(first uint32, maxActiveRuns int, process ProcessIDs) (SandboxRange, error) {
 	size := uint64(1)
 	if maxActiveRuns > 1 {
 		size = uint64(maxActiveRuns) //nolint:gosec // positive
@@ -92,11 +92,14 @@ func describeUIDRange(first uint32, size uint64, worker bool) string {
 	return fmt.Sprintf("%d-%d (sandbox.uid %d)", first, last, first)
 }
 
-// processIDs are the IDs that no restricted user may have: the real and
-// effective user IDs of the process, and its real, effective and
-// supplementary group IDs. Each is kept as the 32 bits that the kernel uses.
-type processIDs struct {
-	uids, gids []uint32
+// ProcessIDs is the identity of a process, which no restricted user may
+// share. Each ID is the 32 bits that the kernel uses.
+type ProcessIDs struct {
+	// EUID and EGID are the effective user ID and group ID.
+	EUID, EGID uint32
+	// UIDs holds every user ID of the process and GIDs every group ID, its
+	// supplementary groups included. Groups holds the supplementary groups.
+	UIDs, GIDs, Groups []uint32
 }
 
 // parseStatusIDs reads the IDs of a process from the content of
@@ -104,8 +107,8 @@ type processIDs struct {
 // and file system), every group ID of the line Gid, and the supplementary
 // groups of the line Groups. A missing line or a value that is not an ID is
 // an error, so that an ID of the process is never missed.
-func parseStatusIDs(content string) (processIDs, error) {
-	var ids processIDs
+func parseStatusIDs(content string) (ProcessIDs, error) {
+	var ids ProcessIDs
 	seen := map[string]bool{}
 	for line := range strings.Lines(content) {
 		key, value, ok := strings.Cut(strings.TrimSpace(line), ":")
@@ -114,24 +117,35 @@ func parseStatusIDs(content string) (processIDs, error) {
 		}
 		fields := strings.Fields(value)
 		if key != "Groups" && len(fields) != 4 {
-			return processIDs{}, fmt.Errorf("invalid line %q", strings.TrimSpace(line))
+			return ProcessIDs{}, fmt.Errorf("invalid line %q", strings.TrimSpace(line))
 		}
-		for _, field := range fields {
-			id, err := strconv.ParseUint(field, 10, 32)
+		for i, field := range fields {
+			n, err := strconv.ParseUint(field, 10, 32)
 			if err != nil {
-				return processIDs{}, fmt.Errorf("invalid line %q", strings.TrimSpace(line))
+				return ProcessIDs{}, fmt.Errorf("invalid line %q", strings.TrimSpace(line))
 			}
-			if key == "Uid" {
-				ids.uids = append(ids.uids, uint32(id))
-			} else {
-				ids.gids = append(ids.gids, uint32(id))
+			id := uint32(n)
+			switch {
+			case key == "Uid":
+				ids.UIDs = append(ids.UIDs, id)
+				if i == 1 {
+					ids.EUID = id
+				}
+			case key == "Gid":
+				ids.GIDs = append(ids.GIDs, id)
+				if i == 1 {
+					ids.EGID = id
+				}
+			default:
+				ids.GIDs = append(ids.GIDs, id)
+				ids.Groups = append(ids.Groups, id)
 			}
 		}
 		seen[key] = true
 	}
 	for _, key := range []string{"Uid", "Gid", "Groups"} {
 		if !seen[key] {
-			return processIDs{}, fmt.Errorf("no line %s", key)
+			return ProcessIDs{}, fmt.Errorf("no line %s", key)
 		}
 	}
 	return ids, nil
@@ -225,7 +239,7 @@ func sandboxUID(value any) (uint32, error) {
 // checkSandboxRange checks that each of the size IDs from first lies within
 // the limits and is no ID of the process. worker names
 // worker.max_active_runs in the error.
-func checkSandboxRange(first uint32, size uint64, worker bool, process processIDs) error {
+func checkSandboxRange(first uint32, size uint64, worker bool, process ProcessIDs) error {
 	// first is at most 2^32 and size at most 2^63, so the sum fits uint64.
 	last := uint64(first) + size - 1
 	if first < sandboxIDMin || last > sandboxIDMax {
@@ -235,7 +249,7 @@ func checkSandboxRange(first uint32, size uint64, worker bool, process processID
 	for _, taken := range []struct {
 		kind string
 		ids  []uint32
-	}{{"user", process.uids}, {"group", process.gids}} {
+	}{{"user", process.UIDs}, {"group", process.GIDs}} {
 		for _, id := range taken.ids {
 			if uint64(id) >= uint64(first) && uint64(id) <= last {
 				return fmt.Errorf("the range of restricted user IDs %s holds %d, a %s ID of the process: each restricted user needs its own ID",
@@ -255,7 +269,7 @@ func (l *ConfigLoader) loadSandboxConfig(cfg *Config) error {
 		return err
 	}
 	if parsed.Mode == SandboxModeUser && !l.workerSandboxCheck {
-		process, err := currentProcessIDs()
+		process, err := CurrentProcessIDs()
 		if err != nil {
 			return fmt.Errorf("config: check sandbox.uid: %w", err)
 		}

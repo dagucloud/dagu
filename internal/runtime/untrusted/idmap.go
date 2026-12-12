@@ -32,8 +32,7 @@ type idExtent struct {
 
 // checkIDMaps checks that the user namespace of the process maps every ID of
 // the range of restricted users, both as a user ID and as a group ID. proc
-// is procSelf. Each map must be read: one that cannot be read or parsed
-// fails the check, so that a range that the process cannot use never passes.
+// is procSelf.
 func checkIDMaps(proc fs.FS, ids config.SandboxRange) error {
 	if ids.Size == 0 {
 		return errors.New("the range of restricted user IDs is empty")
@@ -43,6 +42,12 @@ func checkIDMaps(proc fs.FS, ids config.SandboxRange) error {
 	for _, idMap := range []struct{ kind, file string }{{"user", uidMapFile}, {"group", gidMapFile}} {
 		path := procSelf + "/" + idMap.file
 		content, err := fs.ReadFile(proc, idMap.file)
+		// A kernel built without user namespaces has no map file and lets the
+		// process use every ID; any other failure to read or parse a map
+		// fails the check.
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
 		if err != nil {
 			return fmt.Errorf("check the range of restricted user IDs %s: read %s: %w", ids, path, err)
 		}

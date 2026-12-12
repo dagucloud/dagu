@@ -12,6 +12,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 )
 
 // processPrivileges reads /proc/self/status.
@@ -110,7 +112,11 @@ func checkIsolationSupport() error {
 	if err != nil {
 		return fmt.Errorf("read /proc/self/mountinfo: %w", err)
 	}
-	if option, hidden := procHidePID(string(mountinfo), workerGroups()); hidden {
+	ids, err := config.CurrentProcessIDs()
+	if err != nil {
+		return err
+	}
+	if option, hidden := procHidePID(string(mountinfo), append([]uint32{ids.EGID}, ids.Groups...)); hidden {
 		return fmt.Errorf("/proc has the option %s: Dagu cannot see each process of the restricted user", option)
 	}
 	return nil
@@ -130,16 +136,10 @@ func checkPtraceScope(value string) error {
 	return nil
 }
 
-// workerGroups returns the effective group and the groups of the process.
-func workerGroups() []int {
-	groups, _ := os.Getgroups()
-	return append(groups, os.Getegid())
-}
-
 // procHidePID returns the option hidepid of the mount /proc when it hides
 // processes from the worker. With the option gid of a group of the worker
 // (groups), the worker sees each process, and the mount is accepted.
-func procHidePID(mountinfo string, groups []int) (string, bool) {
+func procHidePID(mountinfo string, groups []uint32) (string, bool) {
 	for line := range strings.SplitSeq(mountinfo, "\n") {
 		before, after, ok := strings.Cut(line, " - ")
 		if !ok {
@@ -166,7 +166,7 @@ func procHidePID(mountinfo string, groups []int) (string, bool) {
 					hide = option
 				}
 			case "gid":
-				if id, err := strconv.Atoi(value); err == nil && slices.Contains(groups, id) {
+				if id, err := strconv.ParseUint(value, 10, 32); err == nil && slices.Contains(groups, uint32(id)) {
 					exempt = true
 				}
 			}

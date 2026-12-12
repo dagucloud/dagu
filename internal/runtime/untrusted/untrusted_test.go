@@ -111,14 +111,9 @@ func TestFilterEnv(t *testing.T) {
 // the start check does not refuse it for the IDs of the machine.
 func freeRange(t *testing.T, from uint32, size uint32) uint32 {
 	t.Helper()
-	groups, err := os.Getgroups()
-	if err != nil && goruntime.GOOS != "windows" {
-		require.NoError(t, err)
-	}
-	var taken []uint32
-	for _, id := range append([]int{os.Getuid(), os.Geteuid(), os.Getgid(), os.Getegid()}, groups...) {
-		taken = append(taken, idBits(id))
-	}
+	process, err := config.CurrentProcessIDs()
+	require.NoError(t, err)
+	taken := append(process.UIDs, process.GIDs...)
 	first := from
 	for moved := true; moved; {
 		moved = false

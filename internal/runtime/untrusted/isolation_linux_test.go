@@ -67,11 +67,11 @@ func usableRange(t *testing.T, size uint32) uint32 {
 		require.NoError(t, err)
 		maps = append(maps, extents)
 	}
-	groups, err := os.Getgroups()
+	process, err := config.CurrentProcessIDs()
 	require.NoError(t, err)
 	var taken []uint64
-	for _, id := range append([]int{os.Getuid(), os.Geteuid(), os.Getgid(), os.Getegid()}, groups...) {
-		taken = append(taken, uint64(idBits(id)))
+	for _, id := range append(process.UIDs, process.GIDs...) {
+		taken = append(taken, uint64(id))
 	}
 	for _, from := range []uint64{testUID, 1} {
 		if first, ok := nextUsableRange(maps, taken, from, uint64(size)); ok {
@@ -824,15 +824,15 @@ func TestCheckPtraceScope(t *testing.T) {
 func TestProcHidePID(t *testing.T) {
 	t.Parallel()
 	line := "22 1 0:21 / /proc rw,nosuid,nodev,noexec,relatime shared:12 - proc proc rw,hidepid=invisible\n"
-	option, hidden := procHidePID(line, []int{0})
+	option, hidden := procHidePID(line, []uint32{0})
 	assert.True(t, hidden)
 	assert.Equal(t, "hidepid=invisible", option)
-	_, hidden = procHidePID(strings.Replace(line, ",hidepid=invisible", "", 1), []int{0})
+	_, hidden = procHidePID(strings.Replace(line, ",hidepid=invisible", "", 1), []uint32{0})
 	assert.False(t, hidden)
 	// The option gid of a group of the worker keeps each process visible to it.
-	_, hidden = procHidePID(strings.Replace(line, "hidepid=invisible", "hidepid=invisible,gid=0", 1), []int{0})
+	_, hidden = procHidePID(strings.Replace(line, "hidepid=invisible", "hidepid=invisible,gid=0", 1), []uint32{0})
 	assert.False(t, hidden)
-	_, hidden = procHidePID(strings.Replace(line, "hidepid=invisible", "hidepid=invisible,gid=5", 1), []int{0})
+	_, hidden = procHidePID(strings.Replace(line, "hidepid=invisible", "hidepid=invisible,gid=5", 1), []uint32{0})
 	assert.True(t, hidden)
 }
 
