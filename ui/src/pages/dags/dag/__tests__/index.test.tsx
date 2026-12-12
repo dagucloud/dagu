@@ -11,12 +11,14 @@ import {
 import React from 'react';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { NodeStatus, Status } from '@/api/v1/schema';
+import { NodeStatus, ProjectState, Status, UserRole } from '@/api/v1/schema';
 import { AppBarContext } from '@/contexts/AppBarContext';
 import { LayoutChromeProvider } from '@/contexts/LayoutChromeContext';
+import { ProjectContext } from '@/contexts/ProjectContext';
 import { WorkflowWorkspace } from '@/features/workflow-workspace';
 import { LogPopoutPage } from '@/features/workflow-workspace/popout/LogPopoutPage';
 import { useQuery } from '@/hooks/api';
+import type { Project } from '@/lib/project';
 import { WorkspaceKind } from '@/lib/workspace';
 import LegacyRunRedirect from '@/pages/dag-runs/LegacyRunRedirect';
 import DAGDetails from '..';
@@ -129,6 +131,54 @@ function renderPage(
     </MemoryRouter>
   );
 }
+
+function project(name: string, displayName: string): Project {
+  return {
+    name,
+    displayName,
+    createdAt: '2026-01-01T00:00:00Z',
+    state: ProjectState.active,
+    role: UserRole.viewer,
+  };
+}
+
+// Renders the page with projects on and the default project selected.
+function renderProjectPage(initialEntry: string) {
+  render(
+    <ProjectContext.Provider
+      value={{
+        enabled: true,
+        projects: [
+          project('default', 'Default'),
+          project('weather', 'Forecasts'),
+        ],
+        loaded: true,
+        error: null,
+        project: 'default',
+        selectProject: vi.fn(),
+        refresh: vi.fn(),
+      }}
+    >
+      <MemoryRouter initialEntries={[initialEntry]}>
+        <LayoutChromeProvider value={{ claimFullBleed, claimHideBreadcrumb }}>
+          <AppBarContext.Provider value={appBarValue}>
+            <Routes>
+              <Route path="/dags/:fileName" element={<DAGDetails />} />
+            </Routes>
+          </AppBarContext.Provider>
+        </LayoutChromeProvider>
+      </MemoryRouter>
+    </ProjectContext.Provider>
+  );
+}
+
+// The 404 of a DAG that the project lacks names the projects the caller
+// can see that have one.
+const notInProject = {
+  code: 'not_found',
+  message: 'DAG forecast not found in project default',
+  details: { projects: ['weather'] },
+};
 
 // parity:test-dag-page-index
 // parity:shell-route-dag-page
@@ -297,6 +347,42 @@ describe('DAGDetails page', () => {
       expect(workspaceMock).not.toHaveBeenCalled();
       expect(claimFullBleed).not.toHaveBeenCalled();
       expect(claimHideBreadcrumb).not.toHaveBeenCalled();
+    });
+
+    // A link may open in another project than the one it was copied in.
+    it('names the project shown and links to the project that has the workflow', () => {
+      useQueryMock.mockImplementation(
+        () =>
+          ({ data: undefined, error: notInProject, mutate: vi.fn() }) as never
+      );
+
+      renderProjectPage('/dags/forecast?project=default');
+
+      expect(
+        screen.getByRole('heading', { name: 'Workflow not found' })
+      ).toBeVisible();
+      expect(screen.getByText(/has no workflow named/).textContent).toBe(
+        'Default has no workflow named forecast.'
+      );
+      expect(
+        screen.getByRole('link', { name: 'Open it in Forecasts' })
+      ).toHaveAttribute('href', '/dags/forecast?project=weather');
+    });
+
+    it('links a run to the project that has its workflow', () => {
+      useQueryMock.mockImplementation(
+        () =>
+          ({ data: undefined, error: notInProject, mutate: vi.fn() }) as never
+      );
+
+      renderProjectPage('/dags/forecast?run=r1&project=default');
+
+      expect(
+        screen.getByRole('heading', { name: 'Run not found' })
+      ).toBeVisible();
+      expect(
+        screen.getByRole('link', { name: 'Open it in Forecasts' })
+      ).toHaveAttribute('href', '/dags/forecast?run=r1&project=weather');
     });
 
     it('offers a retry when the run of a link cannot be read', () => {

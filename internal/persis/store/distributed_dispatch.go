@@ -15,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/google/uuid"
@@ -72,6 +73,7 @@ type DispatchTaskStore struct {
 	admissionActiveRunStore  dispatch.ActiveDistributedRunStore
 	lastReservationCleanupAt time.Time
 	index                    *dispatchTaskIndex
+	leaseReleased            atomic.Bool
 	transitionLock           func(context.Context, func(context.Context) error) error
 	// mu protects the in-memory index and serializes dispatch transitions;
 	// per-record CompareAndDelete provides cross-process safety.
@@ -564,12 +566,23 @@ func (s *DispatchTaskStore) buildDispatchIndex(ctx context.Context) (*dispatchTa
 	return idx, nil
 }
 
+// NotifyLeaseRelease asks the next index reader to recheck reservations that
+// another process may have claimed and finished since the last queue pass.
+func (s *DispatchTaskStore) NotifyLeaseRelease() {
+	s.leaseReleased.Store(true)
+}
+
 func (s *DispatchTaskStore) reconcileDispatchIndexIDsIfDue(ctx context.Context, now time.Time) (bool, error) {
 	if s.index == nil {
 		if err := s.rebuildDispatchIndex(ctx); err != nil {
 			return false, err
 		}
 		return true, nil
+	}
+	// An empty index has no stale reservations. Mark a nonempty index due
+	// so a failed read will be retried by the next reader.
+	if s.leaseReleased.Swap(false) && (len(s.index.pending) > 0 || len(s.index.claims) > 0) {
+		s.index.reconciledAt = time.Time{}
 	}
 	if !s.index.reconcileDue(now) {
 		return false, nil
@@ -1031,35 +1044,49 @@ func (s *DispatchTaskStore) HasOutstandingAttemptUncached(ctx context.Context, a
 	return false, nil
 }
 
-// HasProjectTask reports whether a pending, held, or claimed task starts or
-// retries a run of the project with the given ID, a run of its library
-// DAGs included. It reads the shared records, as
+// ProjectTask returns a pending, held, or claimed task that starts or
+// retries a run of the project with the given ID, a run of its library DAGs
+// included, or nil when there is none. It reads the shared records, as
 // [DispatchTaskStore.HasOutstandingAttemptUncached] does.
-func (s *DispatchTaskStore) HasProjectTask(ctx context.Context, projectID string) (bool, error) {
+func (s *DispatchTaskStore) ProjectTask(ctx context.Context, projectID string) (*dispatch.DispatchTask, error) {
 	if projectID == "" {
-		return false, nil
+		return nil, nil
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
 	if err := s.ensureDispatchIndex(ctx); err != nil {
-		return false, err
+		return nil, err
 	}
 	// A second pass sees a record the first missed while it moved between
 	// pending and claims.
 	for range 2 {
 		if _, err := s.reconcileDispatchIndexIDs(ctx, time.Now().UTC()); err != nil {
-			return false, err
+			return nil, err
 		}
 		for _, entries := range []map[string]dispatchTaskIndexEntry{s.index.pending, s.index.claims} {
 			for _, entry := range entries {
-				if entry.project.ID == projectID {
-					return true, nil
+				if entry.project.ID != projectID {
+					continue
+				}
+				rec, err := s.col.Get(ctx, entry.id)
+				if errors.Is(err, persis.ErrNotFound) {
+					continue
+				}
+				if err != nil {
+					return nil, err
+				}
+				payload, err := dispatchTaskPayloadFromRecord(rec)
+				if err != nil {
+					return nil, err
+				}
+				if payload.Task != nil {
+					return cloneDispatchTask(payload.Task), nil
 				}
 			}
 		}
 	}
-	return false, nil
+	return nil, nil
 }
 
 func (s *DispatchTaskStore) indexedOutstandingAttempt(ctx context.Context, attemptKey string) (bool, error) {

@@ -38,7 +38,8 @@ const (
 
 // fakeConnectionAPI serves the connections REST API from canned replies
 // and records each request it gets. A reply that is an int is that error
-// status, and a rawReply is sent as it is.
+// status, a rawReply is sent as it is, and an http.HandlerFunc answers the
+// request itself.
 type fakeConnectionAPI struct {
 	mu       sync.Mutex
 	requests []string
@@ -79,6 +80,8 @@ func (f *fakeConnectionAPI) serve(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewEncoder(w).Encode(map[string]string{"code": "error", "message": http.StatusText(reply)})
 	case rawReply:
 		_, _ = w.Write(reply)
+	case http.HandlerFunc:
+		reply(w, r)
 	default:
 		_ = json.NewEncoder(w).Encode(reply)
 	}

@@ -585,8 +585,9 @@ Rules:
 
 - API paths that address DAGs, runs, queues, secrets, profiles,
   notification routes, incident policies, base config, wiki pages, skills,
-  git sync, node inventories, or trusted host keys take a `project`
-  parameter. It takes a name and resolves it without regard to case.
+  git sync, saved views, node inventories, or trusted host keys take a
+  `project` parameter. It takes a name and resolves it without regard to
+  case.
 - Without `project`, a request addresses the default project.
 - A request that names a project the caller cannot see gets `404`, as for a
   project that does not exist.

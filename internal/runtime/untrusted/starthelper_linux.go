@@ -49,11 +49,10 @@ func init() {
 // when that fails, with the exit code of a shell: 127 for a command that does
 // not exist, else 126.
 func runStartHelper(args []string) int {
-	uid, uidErr := strconv.Atoi(args[0])
-	gid, gidErr := strconv.Atoi(args[1])
+	uid, gid, err := parseHelperIDs(args[0], args[1])
 	dir, path, argv := args[2], args[3], args[4:]
-	if uidErr != nil || gidErr != nil || uid <= 0 || gid <= 0 {
-		return helperFailed("read the user", errors.New("invalid user or group ID"))
+	if err != nil {
+		return helperFailed("read the user", err)
 	}
 	env, err := readHelperEnv()
 	if err != nil {
@@ -74,6 +73,25 @@ func runStartHelper(args []string) int {
 		code = 127
 	}
 	return code
+}
+
+// helperIDArgs returns the arguments that pass a user ID and a group ID to a
+// helper, which reads them with parseHelperIDs.
+func helperIDArgs(uid, gid uint32) []string {
+	return []string{strconv.FormatUint(uint64(uid), 10), strconv.FormatUint(uint64(gid), 10)}
+}
+
+// parseHelperIDs reads the user ID and the group ID of a helper: each from 1
+// to 4294967295, as helperIDArgs writes them. The int of each keeps its 32
+// bits, also where int has 32: the kernel and os.Getuid read them back as the
+// same ID.
+func parseHelperIDs(uidArg, gidArg string) (uid, gid int, err error) {
+	u, uidErr := strconv.ParseUint(uidArg, 10, 32)
+	g, gidErr := strconv.ParseUint(gidArg, 10, 32)
+	if uidErr != nil || gidErr != nil || u == 0 || g == 0 {
+		return 0, 0, errors.New("invalid user or group ID")
+	}
+	return int(uint32(u)), int(uint32(g)), nil //nolint:gosec // keeps the 32 bits of each ID
 }
 
 // changeToUser changes the caller to the user and group, with no supplementary
@@ -143,11 +161,8 @@ func (iso *isolation) viaStartHelper(cmd *exec.Cmd, dir string, env []string) (*
 	if len(argv) == 0 {
 		argv = []string{cmd.Path}
 	}
-	cmd.Args = append([]string{
-		selfExe, startHelperArg,
-		strconv.FormatUint(uint64(iso.uid), 10), strconv.FormatUint(uint64(iso.gid), 10),
-		dir, cmd.Path,
-	}, argv...)
+	cmd.Args = append(append([]string{selfExe, startHelperArg}, helperIDArgs(iso.uid, iso.gid)...),
+		append([]string{dir, cmd.Path}, argv...)...)
 	cmd.Path = selfExe
 	cmd.Dir = "/"
 	cmd.Env = []string{}

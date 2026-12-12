@@ -223,11 +223,19 @@ type APIKeyStore interface {
 	// UpdateLastUsed records recent API key use without persisting more than once per minute.
 	UpdateLastUsed(ctx context.Context, id string) error
 
+	// CopyServiceAccount sets the role, workspace access, project grants,
+	// and service account name of key id to those of account, keeping its
+	// other fields as stored. A write by another process meanwhile is kept.
+	// Returns ErrAPIKeyNotFound if the API key does not exist.
+	CopyServiceAccount(ctx context.Context, id string, account *ServiceAccount) error
+
 	// RemoveProjectGrants removes every key's grant on the project with the
 	// given ID, and deletes each key left with no role: no project grant
-	// and no server-wide role. Each key changes only as read last, so a
-	// change made meanwhile is kept, and a key it gave another role stays.
-	RemoveProjectGrants(ctx context.Context, projectID string) error
+	// and no server-wide role. A service-account key for whose account
+	// hasAccount reports true is not deleted, since its account decides its
+	// access. Each key changes only as read last, so a change made
+	// meanwhile is kept, and a key it gave another role stays.
+	RemoveProjectGrants(ctx context.Context, projectID string, hasAccount func(accountID string) bool) error
 }
 
 // ServiceAccountStore defines the interface for service account persistence
@@ -243,6 +251,13 @@ type ServiceAccountStore interface {
 	// checked first, and ErrServiceAccountNameTaken if an account with the
 	// same name exists.
 	Create(ctx context.Context, account *ServiceAccount) error
+
+	// CreateMissing stores, in order, each of accounts whose ID no stored
+	// account has, and skips the others. An account whose name a stored or
+	// earlier account has, ignoring case, takes the first free name that
+	// NumberedServiceAccountName gives. It sets the stored name on each
+	// account it stores.
+	CreateMissing(ctx context.Context, accounts []*ServiceAccount) error
 
 	// GetByID retrieves a service account by its ID.
 	// Returns ErrServiceAccountNotFound if the account does not exist.

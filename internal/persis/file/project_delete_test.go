@@ -164,6 +164,7 @@ func TestDeleteProjectServiceAccounts(t *testing.T) {
 	gone := newAccount("gone", onWeather)
 	kept := newAccount("kept", onWeather, onIntraday)
 	unrelated := newAccount("unrelated", onIntraday)
+	stale := newAccount("stale", onWeather, onIntraday)
 
 	keys, err := f.server.APIKeyStore()
 	require.NoError(t, err)
@@ -188,6 +189,9 @@ func TestDeleteProjectServiceAccounts(t *testing.T) {
 	unrelatedKey := newKey("unrelated-1", unrelated, onIntraday)
 	userOnlyWeather := newKey("alice-weather", nil, onWeather)
 	userBoth := newKey("alice-both", nil, onWeather, onIntraday)
+	// Likewise a key stays while its account keeps a role, even when the
+	// key's copy, narrowed by an older binary, is left with none.
+	staleKey := newKey("stale-1", stale, onWeather)
 
 	_, err = f.delete("weather", persisfile.DeleteProjectOptions{})
 	require.NoError(t, err)
@@ -209,6 +213,9 @@ func TestDeleteProjectServiceAccounts(t *testing.T) {
 		require.NoError(t, err, key.Name)
 		assert.Equal(t, []auth.ProjectGrant{onIntraday}, stored.ProjectGrants, key.Name)
 	}
+	stored, err := keys.GetByID(ctx, staleKey.ID)
+	require.NoError(t, err, "a key of an account that keeps a role stays")
+	assert.Empty(t, stored.ProjectGrants)
 }
 
 // TestDeleteProjectFinishesPartialRemoval: a delete run again after one
@@ -460,7 +467,7 @@ func TestDeleteProjectRefusals(t *testing.T) {
 		"EphemeralWaitingRun": {reason: "is waiting", setup: func(t *testing.T, f *deleteFixture) {
 			writeRunWithOptions(t, f.stores(t).DAGRunRepository, ir.Waiting, persis.DAGRunCreateAttemptOptions{Ephemeral: true})
 		}},
-		"DispatchedRun": {reason: "dispatched", setup: func(t *testing.T, f *deleteFixture) {
+		"DispatchedRun": {reason: "run run-1 of DAG forecast is dispatched to a worker", setup: func(t *testing.T, f *deleteFixture) {
 			require.NoError(t, f.server.DispatchTaskStore.Enqueue(ctx, &dispatch.DispatchTask{
 				DAGRunID: "run-1", Target: "forecast", AttemptID: "attempt-1", AttemptKey: "key-1",
 				Project: dispatch.ProjectScope{ID: f.weather.ID},

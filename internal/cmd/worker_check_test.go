@@ -6,10 +6,12 @@ package cmd_test
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"io"
 	"net"
 	"os"
 	"path/filepath"
+	goruntime "runtime"
 	"strconv"
 	"testing"
 
@@ -20,7 +22,6 @@ import (
 	"google.golang.org/grpc/health/grpc_health_v1"
 
 	"github.com/dagucloud/dagu/v2/internal/cmd"
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/persis/file"
 	"github.com/dagucloud/dagu/v2/internal/runtime/untrusted"
 	"github.com/dagucloud/dagu/v2/internal/service/coordinator"
@@ -83,13 +84,11 @@ func TestWorkerCheck(t *testing.T) {
 func TestWorkerCheckSandbox(t *testing.T) {
 	t.Parallel()
 
-	sandbox := config.SandboxConfig{Mode: config.SandboxModeUser, UID: 64011, GID: 64011}
-	startErr := untrusted.CheckSandbox(sandbox)
+	home := sandboxHome(t)
+	startErr := workerSandboxCheck(t, home)
 	if startErr == nil {
 		t.Skip("the process can switch to the restricted user")
 	}
-	home := t.TempDir()
-	require.NoError(t, os.WriteFile(filepath.Join(home, "config.yaml"), []byte("sandbox:\n  mode: user\n  uid: 64011\n  gid: 64011\n"), 0o600))
 
 	out, err := runWorkerCheckIn(t, home, "--worker.coordinators="+startCheckCoordinator(t))
 	require.ErrorContains(t, err, startErr.Error())
@@ -178,6 +177,50 @@ func runWorkerCheckIn(t *testing.T, home string, args ...string) (string, error)
 	command.SetArgs(append(checkArgs(home), args...))
 	err := command.ExecuteContext(t.Context())
 	return out.String(), err
+}
+
+// sandboxHome returns a DAGU_HOME whose config file sets sandbox.mode: user
+// with a range of 100 IDs that holds no ID of the test process, so that only
+// the host decides whether the check passes.
+func sandboxHome(t *testing.T) string {
+	t.Helper()
+	home := t.TempDir()
+	content := fmt.Sprintf("sandbox:\n  mode: user\n  uid: %d\n", freeSandboxUID(t, 100))
+	require.NoError(t, os.WriteFile(filepath.Join(home, "config.yaml"), []byte(content), 0o600))
+	return home
+}
+
+// freeSandboxUID returns the first ID of a range of size IDs from 64011 on
+// that holds no real, effective or supplementary ID of the test process.
+func freeSandboxUID(t *testing.T, size int) int {
+	t.Helper()
+	groups, err := os.Getgroups()
+	if err != nil && goruntime.GOOS != "windows" {
+		require.NoError(t, err)
+	}
+	taken := append([]int{os.Getuid(), os.Geteuid(), os.Getgid(), os.Getegid()}, groups...)
+	first := 64011
+	for moved := true; moved; {
+		moved = false
+		for _, id := range taken {
+			if id >= first && id < first+size {
+				first, moved = id+1, true
+			}
+		}
+	}
+	return first
+}
+
+// workerSandboxCheck returns the result of the check of a worker at start
+// for the config file of home, with the config that dagu worker loads.
+func workerSandboxCheck(t *testing.T, home string) error {
+	t.Helper()
+	command := cmd.CmdWorker()
+	command.SetContext(t.Context())
+	require.NoError(t, command.ParseFlags([]string{"--dagu-home", home, "--config", filepath.Join(home, "config.yaml")}))
+	ctx, err := cmd.NewContext(command, cmd.WorkerFlagsForTest)
+	require.NoError(t, err)
+	return untrusted.CheckSandbox(ctx.Config.Sandbox, ctx.Config.Worker.MaxActiveRuns)
 }
 
 // checkHome returns a DAGU_HOME with an empty config file.

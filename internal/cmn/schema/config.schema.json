@@ -223,27 +223,21 @@
         "mode": {
           "type": "string",
           "enum": ["user", "off"],
-          "description": "How an untrusted step runs. With user, it runs as the restricted user of uid and gid. With off, it runs as the user that runs Dagu. Without a mode, an untrusted step fails before it starts."
+          "description": "How an untrusted step runs. With user, it runs as a restricted user from the range that starts at uid. With off, it runs as the user that runs Dagu. Without a mode, an untrusted step fails before it starts."
         },
         "uid": {
           "type": "integer",
           "minimum": 1,
           "maximum": 4294967294,
-          "description": "User ID of the restricted user of the mode user. Not the user ID of the process."
-        },
-        "gid": {
-          "type": "integer",
-          "minimum": 1,
-          "maximum": 4294967294,
-          "description": "Group ID of the restricted user of the mode user. Not the group ID of the process."
+          "default": 61000,
+          "description": "First user ID of the range of restricted users of the mode user. The range holds worker.max_active_runs IDs for a worker and one ID for another process, and no ID of the process. The group ID of each restricted user is its user ID."
         }
       },
       "if": {
         "properties": { "mode": { "const": "user" } },
         "required": ["mode"]
       },
-      "then": { "required": ["uid", "gid"] },
-      "else": { "not": { "anyOf": [{ "required": ["uid"] }, { "required": ["gid"] }] } },
+      "else": { "not": { "required": ["uid"] } },
       "description": "The sandbox of untrusted steps (Spec 103). Read from the configuration file only."
     },
     "agent_tools": {
