@@ -131,7 +131,7 @@ var (
 
 	labelsFlag = commandLineFlag{
 		name:  "labels",
-		usage: "Additional labels (comma-separated key=value or key-only, e.g., workspace=foo,env=prod)",
+		usage: "Additional labels (comma-separated key=value or key-only, e.g., team=data,env=prod)",
 	}
 
 	tagsFlag = commandLineFlag{
