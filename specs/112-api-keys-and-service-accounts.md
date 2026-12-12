@@ -138,8 +138,8 @@ the other.
 ### A User's Key Follows Its Owner
 
 A user's key never has more access than its owner has now. A scope is the
-server, a workspace, or a project. In each scope, the first rule that
-applies gives the key's role there:
+server or a project. In each scope, the first rule that applies gives the
+key's role there:
 
 1. If the key or its owner has no role there, the key has none.
 2. If either role comes only from a fallback grant (Spec 102), the key has
