@@ -12,7 +12,8 @@
   let savedPort = '';
 
   const edited = () =>
-    port.value !== savedPort && port.valueAsNumber !== Number(savedPort);
+    port.value !== savedPort &&
+    (!savedPort || port.valueAsNumber !== Number(savedPort));
 
   function updateSave() {
     const hint = element('port-hint');

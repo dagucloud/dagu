@@ -61,6 +61,7 @@ const RESTART_POLL: Duration = Duration::from_millis(500);
 /// Where Dagu releases are, until the app updates itself.
 const RELEASES: &str = "https://github.com/dagucloud/dagu/releases";
 const STOP_BUTTON: &str = "Stop Dagu";
+const SETTINGS_LABEL: &str = "Settings…";
 const CANCEL: &str = "Cancel";
 
 // The IDs of the menu items.
@@ -300,7 +301,7 @@ fn menu(app: &AppHandle, view: &View, in_window: bool) -> tauri::Result<Menu<Wry
         Offer::PackageManager(manager) => line(&format!("Update with {manager}"))?,
         Offer::Releases | Offer::Check => item(UPDATES, "Check for Updates…", true)?,
     }
-    item(SETTINGS, "Settings…", true)?;
+    item(SETTINGS, SETTINGS_LABEL, true)?;
     separator()?;
     // The tray's Quit stops Dagu; the window's only ends the app.
     let quit = if !in_window {
@@ -328,7 +329,7 @@ pub(crate) fn app_menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
                 app.package_info().name.clone(),
                 true,
                 &[
-                    &MenuItem::with_id(app, SETTINGS, "Settings…", true, Some("CmdOrCtrl+,"))?,
+                    &MenuItem::with_id(app, SETTINGS, SETTINGS_LABEL, true, Some("CmdOrCtrl+,"))?,
                     &PredefinedMenuItem::hide(app, None)?,
                     &MenuItem::with_id(
                         app,

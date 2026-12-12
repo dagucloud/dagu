@@ -16,7 +16,10 @@ SPDX-License-Identifier: GPL-3.0-or-later
     <main>
       <header>
         <h1>Welcome to Dagu</h1>
-        <p>Dagu starts at login and keeps schedules running when you close the window. To stop it until you reopen the app, choose Quit Dagu Desktop from the menu bar or tray.</p>
+        <p>
+          Dagu starts at login and runs schedules after you close this window.
+          Choose Quit Dagu Desktop in the menu bar or tray to stop it until next launch.
+        </p>
       </header>
       <fieldset id="controls" disabled>
         <section>
@@ -70,6 +73,7 @@ SPDX-License-Identifier: GPL-3.0-or-later
       <button type="button" id="retry" hidden>Retry</button>
       <span class="shortcut">Command palette <kbd id="shortcut"></kbd></span>
       <span class="shortcut">Back / forward <kbd id="back"></kbd><kbd id="forward"></kbd></span>
+      <span class="shortcut" id="settings-shortcut" hidden>Settings <kbd>⌘ ,</kbd></span>
       <button type="button" class="primary" id="done">Done</button>
     </footer>
   </body>

@@ -22,8 +22,10 @@ function desktopPanel(read, render) {
   const close = element('done');
   let revision = 0;
   let busy = false;
+  let copyNotice;
 
   function say(message, state = '') {
+    clearTimeout(copyNotice);
     status.textContent = message;
     status.dataset.state = state;
   }
@@ -86,7 +88,10 @@ function desktopPanel(read, render) {
         }
         selection.removeAllRanges();
       }
-      say('Copied to clipboard.', 'success');
+      if (!busy) {
+        say('Copied to clipboard.', 'success');
+        copyNotice = setTimeout(() => say(''), 2000);
+      }
     });
   }
   retry.addEventListener('click', refresh);
