@@ -417,8 +417,10 @@ func buildReport(ctx context.Context, cfg *config.Config, runs AttentionGroup) (
 }
 
 // workspaceEntriesNote notes on the move of a store of settings that the
-// entries of each workspace then move to its project.
-const workspaceEntriesNote = "The entries of each workspace then move on to its project."
+// entries of each workspace then move to its project, as many as the report
+// counts with the project; the routes and policies v2 never applied are
+// dropped.
+const workspaceEntriesNote = "Each workspace's own entries then move on to its project, as counted with the project."
 
 // stateMoves returns each path of v2's state of the default project that
 // exists, with where it moves and, as the moves of its entries one by one

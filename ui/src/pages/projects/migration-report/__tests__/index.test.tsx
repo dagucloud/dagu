@@ -61,7 +61,7 @@ const REPORT = {
     {
       from: '/data/secrets',
       to: '/data/projects/default/settings/secrets',
-      note: 'The entries of each workspace then move on to its project.',
+      note: 'Each workspace’s own entries then move on to its project.',
     },
   ],
   attention: [
@@ -113,7 +113,7 @@ describe('MigrationReportPage', () => {
     expect(screen.getByText('/data/dag-runs/admin')).toBeVisible();
     expect(
       screen.getByText(
-        'The entries of each workspace then move on to its project.'
+        'Each workspace’s own entries then move on to its project.'
       )
     ).toBeVisible();
   });
