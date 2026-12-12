@@ -81,7 +81,7 @@ func TestProjectStoresLibraryDAGs(t *testing.T) {
 // git_sync reaches files of other projects, holds the lock of the file.
 func TestProjectStoresShareDAGFileLocks(t *testing.T) {
 	ctx := context.Background()
-	cfg := projectStoresConfig(t, true)
+	cfg := projectStoresConfig(t)
 	server := persisfile.NewServerStores(cfg)
 	weather := openProject(t, cfg, server, "weather")
 	defaultProject := openProject(t, cfg, server, project.DefaultName)

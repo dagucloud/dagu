@@ -350,10 +350,10 @@ func TestResolveConnectionTokenStatic(t *testing.T) {
 	t.Parallel()
 	run := newConnectionRun(t)
 	ctx := context.Background()
-	key := connection.Key{Workspace: "ops", Name: "work"}
+	key := connection.Key{Workspace: project.DefaultName, Name: "work"}
 	require.NoError(t, run.conns.Delete(ctx, key))
 	conn, err := run.conns.Create(ctx, &connection.Connection{
-		Workspace: "ops", Name: "work", Provider: connection.ProviderMCP, Grant: connection.GrantStatic,
+		Workspace: project.DefaultName, Name: "work", Provider: connection.ProviderMCP, Grant: connection.GrantStatic,
 		Resource: "https://docs.example.com",
 	})
 	require.NoError(t, err)
