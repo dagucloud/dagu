@@ -172,16 +172,16 @@ describe('useLegacyHistoryRedirect', () => {
     expect(last().params.has('view')).toBe(false);
   });
 
-  it('keeps remoteNode and workspace, and drops the other keys', () => {
+  it('keeps remoteNode and project, and drops the other keys', () => {
     const { last } = setup(
-      '/dags/etl/history?idx=1&remoteNode=edge&workspace=ops&ui=workspace&dagRunName=etl&foo=1'
+      '/dags/etl/history?idx=1&remoteNode=edge&project=payments&workspace=ops&ui=workspace&dagRunName=etl&foo=1'
     );
     const { params } = last();
     expect(Object.fromEntries(params)).toEqual({
       run: 'r2',
       dock: 'history',
       remoteNode: 'edge',
-      workspace: 'ops',
+      project: 'payments',
     });
   });
 });

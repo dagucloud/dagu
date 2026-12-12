@@ -5,6 +5,7 @@ import {
   buildDAGRunPageURL,
   fileGivesRunName,
 } from '@/features/dag-runs/lib/dagRunUrls';
+import { PROJECT_PARAM } from '@/lib/project';
 
 export type LegacyResult =
   | { kind: 'none' }
@@ -67,13 +68,13 @@ function text(search: URLSearchParams, key: string): string | null {
   return value ? value : null;
 }
 
-/** The query keys that every redirect keeps: remoteNode and workspace. */
+/** The query keys that every redirect keeps: remoteNode and project. */
 function carried(search: URLSearchParams): URLSearchParams {
   const query = new URLSearchParams();
   const remoteNode = text(search, 'remoteNode');
   if (remoteNode !== null) query.set('remoteNode', remoteNode);
-  const workspace = text(search, 'workspace');
-  if (workspace !== null) query.set('workspace', workspace);
+  const project = text(search, PROJECT_PARAM);
+  if (project !== null) query.set(PROJECT_PARAM, project);
   return query;
 }
 
@@ -224,7 +225,7 @@ export function resolveLegacyLink(
   return redirect(join(dagPath(fileName), search));
 }
 
-/** Pure. Every redirect keeps remoteNode and workspace. rootName = dagRunName ?? dagName. */
+/** Pure. Every redirect keeps remoteNode and project. rootName = dagRunName ?? dagName. */
 export function legacyToWorkspaceUrl(
   fileName: string,
   tab: string | undefined,

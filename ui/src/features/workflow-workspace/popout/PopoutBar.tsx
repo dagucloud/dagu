@@ -6,6 +6,7 @@ import { Fragment } from 'react';
 import { Link } from 'react-router-dom';
 import { RefreshButton } from '@/components/ui/refresh-button';
 import StatusIcon from '@/components/ui/status-icon';
+import { useRequestProject } from '@/contexts/ProjectContext';
 import { useRemoteNode } from '@/contexts/RemoteNodeContext';
 import DAGRunActions from '@/features/dag-runs/components/common/DAGRunActions';
 import { RunMetaLine } from '@/features/dag-runs/components/common/RunMetaLine';
@@ -15,9 +16,9 @@ import {
 } from '@/features/dag-runs/lib/dagRunUrls';
 import { I18nText } from '@/i18n/I18nText';
 import { useI18n } from '@/i18n/I18nProvider';
+import { projectLink } from '@/lib/project';
 import { runDisplayStatus } from '@/lib/runDisplayStatus';
 import type { ApiDAGDetails, ApiDAGRunDetails } from '../contracts';
-import type { WorkspaceUrlState } from '../state/workspaceUrl';
 
 export interface PopoutBarProps {
   fileName: string;
@@ -34,20 +35,7 @@ export interface PopoutBarProps {
   latestRun?: ApiDAGRunDetails;
   kind: 'step' | 'run';
   step: string | null;
-  carry: WorkspaceUrlState['carry'];
   refresh(): void | Promise<unknown>;
-}
-
-/** Adds the workspace scope of the current URL to a link. */
-export function withCarry(
-  url: string,
-  carry: WorkspaceUrlState['carry']
-): string {
-  const extra = new URLSearchParams();
-  if (carry.workspace) extra.set('workspace', carry.workspace);
-  const q = extra.toString();
-  if (!q) return url;
-  return `${url}${url.includes('?') ? '&' : '?'}${q}`;
 }
 
 function isSubRun(run: ApiDAGRunDetails | undefined): boolean {
@@ -74,11 +62,11 @@ export function PopoutBar({
   latestRun,
   kind,
   step,
-  carry,
   refresh,
 }: PopoutBarProps) {
   const { ts } = useI18n();
   const remoteNode = useRemoteNode();
+  const project = useRequestProject();
   const sub = isSubRun(run);
 
   const crumbs: { label: string; href: string }[] = [];
@@ -127,7 +115,7 @@ export function PopoutBar({
 
   const workflowHref =
     run && !sub
-      ? withCarry(
+      ? projectLink(
           buildDAGPageURL({
             fileName,
             remoteNode,
@@ -136,7 +124,7 @@ export function PopoutBar({
             step: kind === 'step' ? (step ?? undefined) : undefined,
             dock: 'log',
           }),
-          carry
+          project
         )
       : null;
 

@@ -337,7 +337,6 @@ function renderActions(
             dagData: {
               dag: { name: 'example', steps: dagSteps },
             } as DAGPageData,
-            workspaceName: null,
             remoteNode: 'edge',
             run,
             refresh: vi.fn(),

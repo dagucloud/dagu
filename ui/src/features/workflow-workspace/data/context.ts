@@ -7,7 +7,6 @@ import type { ApiDAGRunDetails, DAGPageData, WorkspaceRunValue } from './types';
 export interface WorkspaceDataValue {
   fileName: string;
   dagData: DAGPageData;
-  workspaceName: string | null;
   remoteNode: string;
   run: WorkspaceRunValue;
   /**

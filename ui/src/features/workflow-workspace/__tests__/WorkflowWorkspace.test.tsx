@@ -203,7 +203,6 @@ function Page({
         tab={tab}
         dagData={dagData}
         refreshDag={refreshDag}
-        workspaceName={null}
         legacyHistoryIdx={legacyHistoryIdx}
       />
     </>

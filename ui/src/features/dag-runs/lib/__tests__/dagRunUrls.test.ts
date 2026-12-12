@@ -73,38 +73,35 @@ describe('dagRunUrls', () => {
     ).toBe('/dags/root-dag?remoteNode=local&run=root-run');
   });
 
-  it('keeps the workspace, step and dock tab of a run URL', () => {
+  it('keeps the step and dock tab of a run URL', () => {
     expect(
       buildDAGRunPageURL({
         rootDAGRunName: 'flow',
         rootDAGRunId: 'r1',
         remoteNode: 'local',
-        workspace: 'ops',
         step: 'build',
         dock: 'artifacts',
       })
-    ).toBe(
-      '/dags/flow?remoteNode=local&workspace=ops&run=r1&step=build&dock=artifacts'
-    );
+    ).toBe('/dags/flow?remoteNode=local&run=r1&step=build&dock=artifacts');
   });
 
-  it('keeps the file, workspace, step and dock tab of a sub-DAG run URL', () => {
+  it('keeps the file, step and dock tab of a sub-DAG run URL', () => {
     expect(
       buildDAGRunPageURL({
         rootDAGRunName: 'root-dag',
         rootDAGRunId: 'root-run',
         fileName: 'root_file',
         remoteNode: 'local',
-        workspace: 'ops',
         subDAGRunId: 'child-run',
         step: 'build',
         dock: 'timeline',
       })
     ).toBe(
-      '/dags/root_file?remoteNode=local&workspace=ops&run=root-run&dagRunName=root-dag&subRun=child-run&step=build&dock=timeline'
+      '/dags/root_file?remoteNode=local&run=root-run&dagRunName=root-dag&subRun=child-run&step=build&dock=timeline'
     );
   });
 
+  // An old link still opens; its ?workspace scopes nothing and goes.
   it('sends a sub-run link of the old run page to ?subRun', () => {
     expect(
       legacyRunPageRedirectURL(
@@ -115,9 +112,7 @@ describe('dagRunUrls', () => {
         ),
         'local'
       )
-    ).toBe(
-      '/dags/root?remoteNode=local&workspace=ops&run=r1&subRun=child&step=load'
-    );
+    ).toBe('/dags/root?remoteNode=local&run=r1&subRun=child&step=load');
   });
 
   it('keeps the project of a link to the old run page', () => {

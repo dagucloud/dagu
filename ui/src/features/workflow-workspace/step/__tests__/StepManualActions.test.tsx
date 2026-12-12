@@ -293,7 +293,6 @@ function renderFacts(target: StepRunTarget, d: Details = waitingRun()) {
             value={{
               fileName: 'example.yaml',
               dagData: { dag: { name: 'example' } } as DAGPageData,
-              workspaceName: 'production',
               remoteNode: 'edge',
               run: runValue(d),
               refresh,

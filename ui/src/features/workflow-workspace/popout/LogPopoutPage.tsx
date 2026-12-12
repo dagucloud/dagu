@@ -5,6 +5,7 @@ import { useContext } from 'react';
 import { Link } from 'react-router-dom';
 import { Stream } from '@/api/v1/schema';
 import { PageLoading } from '@/components/PageStates';
+import { useRequestProject } from '@/contexts/ProjectContext';
 import { useRemoteNode } from '@/contexts/RemoteNodeContext';
 import { buildDAGPageURL } from '@/features/dag-runs/lib/dagRunUrls';
 import ExecutionLog from '@/features/dags/components/dag-execution/ExecutionLog';
@@ -12,9 +13,10 @@ import StepLog from '@/features/dags/components/dag-execution/StepLog';
 import { DAGContext } from '@/features/dags/contexts/DAGContext';
 import { useI18n } from '@/i18n/I18nProvider';
 import { isServiceDAG } from '@/lib/dagSchedule';
+import { projectLink } from '@/lib/project';
 import type { ApiDAGRunDetails, DAGPageData } from '../contracts';
 import { useWorkspaceUrl } from '../state/workspaceUrl';
-import { PopoutBar, withCarry } from './PopoutBar';
+import { PopoutBar } from './PopoutBar';
 
 export interface LogPopoutPageProps {
   fileName: string;
@@ -46,6 +48,7 @@ export function LogPopoutPage({
 }: LogPopoutPageProps) {
   const { ts } = useI18n();
   const remoteNode = useRemoteNode();
+  const project = useRequestProject();
   const dagContext = useContext(DAGContext);
   const [url] = useWorkspaceUrl();
   const kind: 'step' | 'run' = tab === 'dagRun-log' ? 'run' : 'step';
@@ -76,14 +79,14 @@ export function LogPopoutPage({
           {ts('This link names no step. Open a step log from the workflow.')}
         </p>
         <Link
-          to={withCarry(
+          to={projectLink(
             buildDAGPageURL({
               fileName,
               remoteNode,
               run: run.rootDAGRunId || run.dagRunId,
               runName: run.rootDAGRunName || run.name,
             }),
-            url.carry
+            project
           )}
           className="font-medium text-primary hover:underline"
         >
@@ -119,7 +122,6 @@ export function LogPopoutPage({
         latestRun={dagData.latestDAGRun}
         kind={kind}
         step={step}
-        carry={url.carry}
         refresh={refresh ?? dagContext.refresh}
       />
       <div className="flex min-h-0 flex-1 flex-col">{body}</div>

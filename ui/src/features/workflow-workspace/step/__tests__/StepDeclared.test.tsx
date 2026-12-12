@@ -60,7 +60,6 @@ function renderDeclared(
                   }
                 : undefined,
           } as unknown as DAGPageData,
-          workspaceName: null,
           remoteNode: 'edge',
           run,
           refresh: vi.fn(),
