@@ -2,10 +2,18 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { ConnectionProviderName, ConnectionStatus } from '@/api/v1/schema';
-import { realSchema } from '@/features/visual-editor/inspector/__tests__/realSchema';
+import {
+  rawSchema,
+  realSchema,
+} from '@/features/visual-editor/inspector/__tests__/realSchema';
 import { getSchemaAtPath, type JSONSchema } from '@/lib/schema-utils';
 import { describe, expect, it } from 'vitest';
-import type { EditorConnectionHint } from '../connectionSchema';
+import {
+  connectionFieldUse,
+  connectionNamePattern,
+  type ConnectionUse,
+  type EditorConnectionHint,
+} from '../connectionSchema';
 import { buildAugmentedDAGSchema } from '../customActionSchema';
 
 const tracker: EditorConnectionHint = {
@@ -125,5 +133,55 @@ describe.skipIf(!realSchema)('connection completion', () => {
     expect(at('mcpCallActionConfig', 'tool', notesCall)?.examples).toEqual([
       'add_note',
     ]);
+  });
+});
+
+// Each object of the DAG schema with a connection property, by the
+// definition that holds it and its path there ('#' for the root), with the
+// use of its field: null for a connection that is not a connection name. A
+// new one fails here until its use is decided, since the use comes from the
+// names of its sibling properties.
+const CONNECTION_FIELDS: Record<string, ConnectionUse | null> = {
+  '#.properties.smtp': 'token',
+  httpExecutorConfig: 'token',
+  mailAccount: 'token',
+  mcpCallActionConfig: 'mcp',
+  llmConfig: 'model',
+  'llmConfig.properties.model.oneOf.1.items': 'model',
+  chatCompletionActionConfig: 'model',
+  agentRunActionConfig: 'model',
+  harnessProviderConfig: null,
+  harnessExecutorConfig: null,
+};
+
+describe.skipIf(!rawSchema || !realSchema)('connection fields', () => {
+  it('gives every connection field of the DAG schema its use', () => {
+    const pattern = connectionNamePattern(realSchema!)!;
+    const found: Record<string, ConnectionUse | null> = {};
+    // The schema as written holds each field once; the dereferenced one,
+    // walked beside it, holds the field as the editor reads it.
+    const walk = (raw: unknown, resolved: unknown, path: string[]) => {
+      if (typeof raw !== 'object' || raw === null) {
+        return;
+      }
+      const node = raw as JSONSchema;
+      if (node.properties?.connection) {
+        found[path.join('.')] = connectionFieldUse(
+          resolved as JSONSchema,
+          pattern
+        );
+      }
+      for (const [key, child] of Object.entries(raw)) {
+        const next = (resolved as Record<string, unknown> | undefined)?.[key];
+        walk(child, next, [...path, key]);
+      }
+    };
+    const { definitions, ...root } = rawSchema!;
+    walk(root, realSchema, ['#']);
+    for (const [name, definition] of Object.entries(definitions ?? {})) {
+      walk(definition, realSchema!.definitions![name], [name]);
+    }
+
+    expect(found).toEqual(CONNECTION_FIELDS);
   });
 });

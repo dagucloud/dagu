@@ -87,7 +87,9 @@ describe('buildUiSchema', () => {
 });
 
 describe.skipIf(!realSchema)('buildUiSchema of a connection field', () => {
-  const pattern = connectionNamePattern(realSchema!)!;
+  // Read in the tests alone: a skipped suite's body still runs when the
+  // tests are collected, without the schema.
+  const pattern = () => connectionNamePattern(realSchema!)!;
   const withOf = (action: string) =>
     getActionWithSchema(realSchema!, action, [])!;
 
@@ -99,7 +101,7 @@ describe.skipIf(!realSchema)('buildUiSchema of a connection field', () => {
     ['chat.completion', 'model'],
     ['agent.run', 'model'],
   ])('picks the connection of %s for its %s use', (action, use) => {
-    expect(buildUiSchema(withOf(action), pattern).connection).toEqual(
+    expect(buildUiSchema(withOf(action), pattern()).connection).toEqual(
       connectionUiSchema(use)
     );
   });
