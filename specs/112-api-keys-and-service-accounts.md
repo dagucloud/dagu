@@ -11,18 +11,17 @@ Partially implemented. Implemented:
   of [Downgrade](#downgrade).
 - Through [`/api-keys`](#api-keys): creating a service-account key creates
   its account, a change of the key's access or `serviceAccountName`
-  changes the account, deleting the key keeps the account, and a change of
-  `attributionClass` answers 400.
+  changes the account or answers 409 when the account has other keys,
+  deleting a key keeps the account, and a change of `attributionClass`
+  answers 400.
 - [Project Delete](#project-delete), and the conversion of an account's
   access by Spec 102.
-- The account paths of the [Management API](#management-api),
-  `/service-accounts` and `/service-accounts/{id}`, with who may manage an
-  account, and the account entries of [Audit](#audit).
+- The [Management API](#management-api) without `expiresAt`, with who may
+  manage an account and the 10-key limit, and every entry of
+  [Audit](#audit).
 
-Not implemented: `expiresAt`, users' keys following their owner, the key
-paths of the [Management API](#management-api), the 409 of `/api-keys` for
-an account with other keys, the 10-key limit, [Rotation](#rotation), and
-the [User Interface](#user-interface).
+Not implemented: `expiresAt`, users' keys following their owner,
+[Rotation](#rotation), and the [User Interface](#user-interface).
 
 ## Scope
 
@@ -71,12 +70,16 @@ An account is an identity with access and keys. It never signs in to the UI.
 | `disabled` | `true` stops every key of the account. New accounts are enabled. |
 | `createdAt`, `createdBy`, `updatedAt` | Bookkeeping. |
 
-- An account holds 0 to 10 keys. Expired keys count until deleted.
+- An account holds 0 to 10 keys. Expired keys count until deleted. An 11th
+  key answers 409, before the key limit of a server without a license is
+  checked. Creates that race, also from several processes, never leave
+  more than 10.
 - An account named from a key takes the key's `serviceAccountName`, else
   its name, else its ID, cut to 64 characters. A taken name gets `-2`,
   `-3`, and so on, within 64 characters.
 - Deleting an account deletes its keys. Runs, audit entries, and A2A tasks
-  keep its ID. Audit entries keep the name they recorded.
+  keep its ID. Audit entries keep the name they recorded. A key created
+  while its account is deleted is deleted with it, or answers 404.
 - A change to an account applies to the next request with any of its keys.
 
 ### Keys
@@ -213,7 +216,8 @@ and create and change accept `expiresAt`.
   request because of the account's name.
 - Resending a field's current value is not a change.
 - `ownerUserId` on a service-account key is ignored, as today.
-- Deleting the last key of an account keeps the account.
+- Deleting a key deletes only that key. The account stays, also when it
+  has no key left.
 
 `/api-keys` refuses two requests it accepted before:
 
