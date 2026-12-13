@@ -432,7 +432,8 @@ Each reason is a failure of the kind `error`. A failed attempt publishes no outp
 sorted order. Each property is the output `${steps.<id>.outputs.<name>}`, as in Spec 012 and Spec
 059. A step with no `output_schema` has a text result. The section of each provider defines how
 Dagu takes it. Dagu writes it to stdout and publishes no property. The raw stream
-of the CLI goes to a file next to the stdout log, with the suffix `.stream.jsonl`.
+of the CLI goes to a file next to the stdout log, with the suffix `.stream.jsonl`. Dagu removes the
+file with the logs of the run.
 
 **tool_calls.** A successful attempt publishes the output `${steps.<id>.outputs.tool_calls}`. It is
 a JSON array of strings, one entry for each tool call of the agent, in the order in which the calls

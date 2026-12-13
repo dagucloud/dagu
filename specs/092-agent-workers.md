@@ -293,8 +293,12 @@ support is left to the implementation.
 The contract adds to what main has, the status of each step and the skill snapshots:
 
 - The coordinator keeps the stream file of each execution of the step, masked, as a local run keeps
-  it, also for a failed execution. When the stream cannot be saved, an otherwise successful attempt
-  fails with the reason `stdout`, as in a local run ([Spec 091](091-agent-node.md#failure-kinds)).
+  it, also for a failed execution: one file for the step, with the name that a local run gives it,
+  next to the stdout log of the step that the coordinator keeps, and a record for each execution in
+  the order of the executions. Dagu removes the file with the logs of the run. When the stream
+  cannot be saved whole, as when the coordinator keeps no logs, an otherwise successful attempt
+  fails with the reason `stdout`, as in a local run ([Spec 091](091-agent-node.md#failure-kinds)),
+  and the file keeps the records of the earlier executions.
 - The child runs of the tool bridge report to the coordinator as the child runs of a local run do.
   The references to them travel in the step status, so they follow the rules of step status.
 - The worker gets every file of the version of each skill that the run names, for every provider.
