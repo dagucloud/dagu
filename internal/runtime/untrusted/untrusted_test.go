@@ -23,36 +23,45 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// An untrusted step inside another untrusted step cannot get isolation: the
-// parent step holds the restricted user.
+// An agent step inside a sandboxed agent step fails, with or without
+// sandbox: true: the parent step holds the restricted user, and its agent
+// chose the input. Inside an agent step without the sandbox, an agent step
+// starts (Spec 103, "Limits").
 func TestNestedUntrustedStep(t *testing.T) {
 	t.Parallel()
 
-	ctx := WithStep(context.Background(), &Step{name: "code"})
-	_, err := Begin(ctx, Request{StepName: "verify", Config: config.SandboxConfig{Mode: config.SandboxModeUser}})
-	assert.EqualError(t, err, `untrusted step "verify" cannot run inside the untrusted step "code"`)
+	user := config.SandboxConfig{Mode: config.SandboxModeUser}
+	ctx := WithStep(context.Background(), &Step{name: "code", iso: &isolation{}})
+	for _, sandbox := range []bool{true, false} {
+		_, err := Begin(ctx, Request{StepName: "verify", Sandbox: sandbox, Config: user, Log: io.Discard})
+		assert.EqualError(t, err, `agent step "verify" cannot run inside the sandboxed agent step "code"`)
+	}
 
-	step, err := Begin(ctx, Request{StepName: "verify", Config: config.SandboxConfig{Mode: config.SandboxModeOff}, Log: io.Discard})
+	ctx = WithStep(context.Background(), &Step{name: "code"})
+	step, err := Begin(ctx, Request{StepName: "verify", Config: user, Log: io.Discard})
 	assert.NoError(t, err)
 	assert.False(t, step.Isolated())
 }
 
-// Without sandbox.mode, an untrusted step fails before it starts. With
-// sandbox.mode: off, it runs without isolation (Spec 103, "Without isolation").
+// The step alone decides whether it runs as the restricted user. Without
+// sandbox: true, it runs without isolation, on a host with or without a
+// sandbox, and its log says so. With sandbox: true on a host without a
+// sandbox, it fails before it starts, and the error names the step and the
+// configuration file (Spec 103, "Default and errors").
 func TestBeginWithoutRestrictedUser(t *testing.T) {
 	t.Parallel()
 
-	_, err := Begin(context.Background(), Request{StepName: "verify", ConfigFile: "/etc/dagu/config.yaml", Log: io.Discard})
-	require.ErrorIs(t, err, ErrSandboxRequired)
-	assert.EqualError(t, err, `untrusted step "verify": sandbox_required: this step needs a sandbox. `+
-		`To run it as the Dagu user, set "sandbox: {mode: off}" in "/etc/dagu/config.yaml"; `+
-		`to isolate it as a restricted user, run Dagu in a container with mode: user instead.`)
+	for _, cfg := range []config.SandboxConfig{{}, {Mode: config.SandboxModeUser}} {
+		var log strings.Builder
+		step, err := Begin(context.Background(), Request{StepName: "verify", Config: cfg, Log: &log})
+		require.NoError(t, err)
+		assert.False(t, step.Isolated())
+		assert.Equal(t, SandboxOffLine+"\n", log.String())
+	}
 
-	var log strings.Builder
-	step, err := Begin(context.Background(), Request{StepName: "verify", Config: config.SandboxConfig{Mode: config.SandboxModeOff}, Log: &log})
-	require.NoError(t, err)
-	assert.False(t, step.Isolated())
-	assert.Equal(t, SandboxOffLine+"\n", log.String())
+	_, err := Begin(context.Background(), Request{StepName: "fix", Sandbox: true, ConfigFile: "/home/dagu/.config/dagu/config.yaml", Log: io.Discard})
+	assert.EqualError(t, err, `agent step "fix": with.sandbox: true needs a sandbox on this host: `+
+		`set "sandbox: {mode: user}" in "/home/dagu/.config/dagu/config.yaml" on Linux, or set with.sandbox: false`)
 }
 
 // A restricted user with the ID 0, or with the user ID or the group ID of the
@@ -69,7 +78,7 @@ func TestBeginWithRestrictedUserFails(t *testing.T) {
 		}
 	}
 	for _, cfg := range configs {
-		step, err := Begin(context.Background(), Request{StepName: "verify", Config: cfg, Log: io.Discard})
+		step, err := Begin(context.Background(), Request{StepName: "verify", Sandbox: true, Config: cfg, Log: io.Discard})
 		assert.Nil(t, step)
 		assert.ErrorContains(t, err, `untrusted step "verify": sandbox.uid must not be 0 or an ID of the worker user`)
 	}
@@ -240,28 +249,26 @@ func freeRange(t *testing.T, from uint32, size uint32) uint32 {
 	return first
 }
 
-// The start checks need nothing without a mode or with off. With user, a
+// The start checks need nothing without a sandbox. With user, a
 // process outside Linux fails them with the error each of its isolated steps
 // would get, and a process checks one ID and a worker a range that follows
 // worker.max_active_runs.
 func TestCheckSandbox(t *testing.T) {
 	t.Parallel()
 
-	for _, sandbox := range []config.SandboxConfig{{}, {Mode: config.SandboxModeOff}} {
-		cfg := &config.Config{Sandbox: sandbox}
-		ids, err := CheckLocalSandbox(cfg)
-		require.NoError(t, err)
-		assert.Zero(t, ids)
-		ids, err = CheckWorkerSandbox(cfg, 1)
-		require.NoError(t, err)
-		assert.Zero(t, ids)
-	}
+	none := &config.Config{}
+	ids, err := CheckLocalSandbox(none)
+	require.NoError(t, err)
+	assert.Zero(t, ids)
+	ids, err = CheckWorkerSandbox(none, 1)
+	require.NoError(t, err)
+	assert.Zero(t, ids)
 	if goruntime.GOOS == "linux" {
 		return
 	}
 	cfg := &config.Config{Sandbox: config.SandboxConfig{Mode: config.SandboxModeUser, UID: freeRange(t, 10001, 3)}}
 	const needsLinux = `sandbox.mode is "user", but an untrusted step cannot run as the restricted user: the change to the restricted user needs Linux`
-	ids, err := CheckLocalSandbox(cfg)
+	ids, err = CheckLocalSandbox(cfg)
 	require.EqualError(t, err, needsLinux)
 	uid := cfg.Sandbox.UID
 	assert.Equal(t, fmt.Sprintf("%d-%d (sandbox.uid %d)", uid, uid, uid), ids.Range.String())

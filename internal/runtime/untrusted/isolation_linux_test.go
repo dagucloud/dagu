@@ -213,6 +213,7 @@ func testRequest(t *testing.T, workDir, workingDir string) Request {
 	t.Helper()
 	return Request{
 		StepName:    "verify",
+		Sandbox:     true,
 		Config:      config.SandboxConfig{Mode: config.SandboxModeUser, UID: testUID},
 		WorkDir:     workDir,
 		PrivateDir:  filepath.Dir(workDir),

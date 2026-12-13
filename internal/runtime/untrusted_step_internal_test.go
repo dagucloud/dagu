@@ -94,7 +94,7 @@ func assertWaits(t *testing.T, in <-chan func()) {
 func TestStepGateOrdersIsolatedRun(t *testing.T) {
 	t.Parallel()
 
-	agentStep := ir.Step{Name: "agent", AgentRun: &ir.AgentRun{Provider: "claude"}}
+	agentStep := ir.Step{Name: "agent", AgentRun: &ir.AgentRun{Provider: "claude", Sandbox: true}}
 	checkStep := ir.Step{Name: "check"}
 	ctx := isolatedContext(agentStep, checkStep)
 
@@ -118,26 +118,32 @@ func TestStepGateOrdersIsolatedRun(t *testing.T) {
 	leaveLater()
 }
 
-// Without a restricted user, an untrusted step does not hold its run. A
-// foreach step takes no place, so it does not wait for an isolated untrusted
-// step: its item bodies take their own places.
+// An agent step without sandbox: true, and any agent step without a
+// restricted user, does not hold its run: the other steps run as the DAG
+// schedules them (Spec 103, "What an agent step gets"). A foreach step takes
+// no place, so it does not wait for an isolated untrusted step: its item
+// bodies take their own places.
 func TestStepGateLetsStepsPass(t *testing.T) {
 	t.Parallel()
 
-	agentStep := ir.Step{Name: "agent", AgentRun: &ir.AgentRun{Provider: "claude"}}
+	sandboxed := ir.Step{Name: "agent", AgentRun: &ir.AgentRun{Provider: "claude", Sandbox: true}}
+	unsandboxed := ir.Step{Name: "agent", AgentRun: &ir.AgentRun{Provider: "claude"}}
+	user := config.SandboxConfig{Mode: config.SandboxModeUser}
 	for name, tc := range map[string]struct {
 		cfg   config.SandboxConfig
+		agent ir.Step
 		other ir.Step
 	}{
-		"no restricted user": {config.SandboxConfig{Mode: config.SandboxModeOff}, ir.Step{Name: "check"}},
-		"foreach step":       {config.SandboxConfig{Mode: config.SandboxModeUser}, ir.Step{Name: "items", Foreach: &ir.ForeachConfig{}}},
+		"agent without sandbox": {user, unsandboxed, ir.Step{Name: "check"}},
+		"no restricted user":    {config.SandboxConfig{}, sandboxed, ir.Step{Name: "check"}},
+		"foreach step":          {user, sandboxed, ir.Step{Name: "items", Foreach: &ir.ForeachConfig{}}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			ctx := config.WithConfig(context.Background(), &config.Config{Sandbox: tc.cfg})
-			ctx = NewContext(ctx, &ir.DAG{Steps: []ir.Step{agentStep, tc.other}}, "run-1", "dag.log")
+			ctx = NewContext(ctx, &ir.DAG{Steps: []ir.Step{tc.agent, tc.other}}, "run-1", "dag.log")
 
-			agent, _ := gateNode(agentStep)
+			agent, _ := gateNode(tc.agent)
 			leaveAgent, err := enterStepGate(ctx, agent)
 			require.NoError(t, err)
 			defer leaveAgent()
@@ -156,7 +162,7 @@ func TestStepGateLetsStepsPass(t *testing.T) {
 func TestStepGateHoldsChildRunStep(t *testing.T) {
 	t.Parallel()
 
-	agentStep := ir.Step{Name: "agent", AgentRun: &ir.AgentRun{Provider: "claude"}}
+	agentStep := ir.Step{Name: "agent", AgentRun: &ir.AgentRun{Provider: "claude", Sandbox: true}}
 	for name, step := range map[string]ir.Step{
 		"call":     {Name: "sub", SubDAG: &ir.SubDAG{Name: "child"}},
 		"parallel": {Name: "fan", SubDAG: &ir.SubDAG{Name: "child"}, Parallel: &ir.ParallelConfig{}},
@@ -184,7 +190,7 @@ func TestStepGateHoldsChildRunStep(t *testing.T) {
 func TestStepGateStopInterruptsPrecondition(t *testing.T) {
 	t.Parallel()
 
-	agentStep := ir.Step{Name: "agent", AgentRun: &ir.AgentRun{Provider: "claude"}}
+	agentStep := ir.Step{Name: "agent", AgentRun: &ir.AgentRun{Provider: "claude", Sandbox: true}}
 	checkStep := ir.Step{Name: "check", Preconditions: []*ir.Condition{{Condition: "1", Expected: "1"}}}
 	ctx := isolatedContext(agentStep, checkStep)
 	holdRun(t, ctx, agentStep)
@@ -211,7 +217,7 @@ func TestStepGateStopInterruptsPrecondition(t *testing.T) {
 func TestStepGateHoldsRepeatCondition(t *testing.T) {
 	t.Parallel()
 
-	agentStep := ir.Step{Name: "agent", AgentRun: &ir.AgentRun{Provider: "claude"}}
+	agentStep := ir.Step{Name: "agent", AgentRun: &ir.AgentRun{Provider: "claude", Sandbox: true}}
 	pollStep := ir.Step{Name: "poll", RepeatPolicy: ir.RepeatPolicy{
 		RepeatMode: ir.RepeatModeUntil,
 		Condition:  &ir.Condition{Condition: "1", Expected: "1"},
@@ -249,7 +255,7 @@ func TestStepGateHoldsRepeatCondition(t *testing.T) {
 func TestStepGateWaitTimesOut(t *testing.T) {
 	t.Parallel()
 
-	agentStep := ir.Step{Name: "agent", AgentRun: &ir.AgentRun{Provider: "claude"}}
+	agentStep := ir.Step{Name: "agent", AgentRun: &ir.AgentRun{Provider: "claude", Sandbox: true}}
 	checkStep := ir.Step{Name: "check", Command: "true", Timeout: 10 * time.Millisecond}
 	ctx := isolatedContext(agentStep, checkStep)
 	holdRun(t, ctx, agentStep)
@@ -341,7 +347,6 @@ func TestCopyWebhookPayload(t *testing.T) {
 
 	session, err := untrusted.Begin(context.Background(), untrusted.Request{
 		StepName: "verify",
-		Config:   config.SandboxConfig{Mode: config.SandboxModeOff},
 		Log:      io.Discard,
 	})
 	require.NoError(t, err)

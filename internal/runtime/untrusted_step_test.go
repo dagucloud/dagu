@@ -38,6 +38,14 @@ func withAgentRunMarker() stepOption {
 	}
 }
 
+// withSandboxedAgentRunMarker is withAgentRunMarker with sandbox: true.
+func withSandboxedAgentRunMarker() stepOption {
+	return func(step *ir.Step) {
+		withAgentRunMarker()(step)
+		step.AgentRun.Sandbox = true
+	}
+}
+
 // untrustedPlan plans steps with the sandbox block cfg. The DAG of the run
 // context holds the steps, and workDir is both the work directory of the run
 // and the working directory of its steps.
@@ -105,6 +113,23 @@ func registerErrorExecutor(t *testing.T, action *errorExecutor) string {
 	return executorType
 }
 
+// An agent.run step with sandbox: true on a host without a sandbox fails
+// before its action runs, and the error names the step and the fix (Spec 103,
+// "Default and errors").
+func TestSandboxedStepNeedsHostSandbox(t *testing.T) {
+	t.Parallel()
+
+	action := &errorExecutor{}
+	agentRun := func(step *ir.Step) { step.AgentRun = &ir.AgentRun{Provider: "claude", Sandbox: true} }
+	result := untrustedPlan(t, config.SandboxConfig{}, t.TempDir(),
+		newStep("fix", agentRun, withExecutorType(registerErrorExecutor(t, action)))).assertRun(t, ir.Failed)
+
+	result.assertNodeStatus(t, "fix", ir.NodeFailed)
+	assert.EqualError(t, result.nodeByName(t, "fix").Error(),
+		`agent step "fix": with.sandbox: true needs a sandbox on this host: set "sandbox: {mode: user}" in the configuration file on Linux, or set with.sandbox: false`)
+	assert.Zero(t, action.runs.Load())
+}
+
 // In a run with an agent.run step, git in another step opens a bare repository
 // only when the command names it (Spec 103, "Protections for later trusted
 // steps").
@@ -115,7 +140,7 @@ func TestStepOfAgentRunGetsGitSafety(t *testing.T) {
 		t.Skip("git is not installed")
 	}
 
-	result := untrustedPlan(t, config.SandboxConfig{Mode: config.SandboxModeOff}, t.TempDir(),
+	result := untrustedPlan(t, config.SandboxConfig{}, t.TempDir(),
 		newStep("verify", withAgentRunMarker(), withCommand("true")),
 		newStep("check", withCommand("git config --get safe.bareRepository"), withOutput("SETTING")),
 	).assertRun(t, ir.Succeeded)
@@ -139,7 +164,7 @@ func TestTrustedStepGetsAPrivateHome(t *testing.T) {
 	result := untrustedPlan(t, cfg, t.TempDir(),
 		newStep("check", withEnvVars("HOME="+shared), withScript(`touch "$HOME/planted"; printf '%s\n%s' "$HOME" "$XDG_CONFIG_HOME"`), withOutput("HOMES")),
 		// The agent.run step makes the run isolated and does not run.
-		newStep("verify", withDepends("check"), withAgentRunMarker(), withCommand("true")),
+		newStep("verify", withDepends("check"), withSandboxedAgentRunMarker(), withCommand("true")),
 	).assertRun(t, ir.Succeeded)
 
 	result.assertNodeStatus(t, "check", ir.NodeSucceeded)
@@ -176,7 +201,7 @@ func TestAgentRunHandlerIsolatesTheRun(t *testing.T) {
 	printHome := withScript(`printf '%s' "$HOME"`)
 	notify := newStep("notify", withEnvVars("HOME="+shared), printHome, withOutput("H"))
 	// The agent.run handler makes the run isolated and does not run.
-	cleanup := newStep("cleanup", withAgentRunMarker(), withCommand("true"))
+	cleanup := newStep("cleanup", withSandboxedAgentRunMarker(), withCommand("true"))
 	cfg := config.SandboxConfig{Mode: config.SandboxModeUser, UID: 64011}
 	result := untrustedHandlerPlan(t, cfg, ir.HandlerOn{Success: &notify, Exit: &cleanup},
 		newStep("check", withEnvVars("HOME="+shared), printHome, withOutput("H"))).assertRun(t, ir.Succeeded)
@@ -202,7 +227,7 @@ func TestAgentRunRedirectRefusesLink(t *testing.T) {
 	link := filepath.Join(work, "report.txt")
 	require.NoError(t, os.Symlink(outside, link))
 
-	result := untrustedPlan(t, config.SandboxConfig{Mode: config.SandboxModeOff}, work,
+	result := untrustedPlan(t, config.SandboxConfig{}, work,
 		newStep("verify", withAgentRunMarker(), withCommand("true")),
 		newStep("report", withCommand("echo report"), withStdout(link)),
 	).assertRun(t, ir.Failed)
@@ -231,7 +256,7 @@ func TestWorkDirNotGivenBackStopsTheRun(t *testing.T) {
 				require.NoError(t, os.WriteFile(marker, nil, 0o600))
 			}
 			ran := t.TempDir()
-			ph := untrustedPlan(t, config.SandboxConfig{Mode: config.SandboxModeOff}, work,
+			ph := untrustedPlan(t, config.SandboxConfig{}, work,
 				newStep("mark", withCommand("touch "+marker)),
 				newStep("check", withDepends("mark"), withCommand("touch "+filepath.Join(ran, "step"))),
 				newStep("verify", withDepends("check"), withAgentRunMarker(), withCommand("true")),

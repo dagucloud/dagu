@@ -37,6 +37,7 @@ func beginUntrustedStep(ctx context.Context, node *Node) (context.Context, *untr
 	cfg := config.GetConfig(ctx)
 	session, err := untrusted.Begin(ctx, untrusted.Request{
 		StepName:    step.Name,
+		Sandbox:     step.AgentRun.Sandbox,
 		Config:      cfg.Sandbox,
 		WorkDir:     GetDAGContext(ctx).RunWorkDir,
 		PrivateDir:  GetDAGContext(ctx).RunPrivateDir,
@@ -164,10 +165,11 @@ func untrustedRun(ctx context.Context) bool {
 	return ok && rCtx.HasUntrustedStep
 }
 
-// isolatedRun reports whether the run has an untrusted step and the
-// configuration has a restricted user.
+// isolatedRun reports whether the run has an agent.run step with sandbox:
+// true and the configuration has a restricted user.
 func isolatedRun(ctx context.Context) bool {
-	return untrustedRun(ctx) && config.GetConfig(ctx).Sandbox.Mode == config.SandboxModeUser
+	rCtx, ok := LookupDAGContext(ctx)
+	return ok && rCtx.HasSandboxedStep && config.GetConfig(ctx).Sandbox.Mode == config.SandboxModeUser
 }
 
 // gatedStep reports whether the step takes a place in the gate of its run. A
@@ -199,7 +201,7 @@ func enterStepGate(ctx context.Context, node *Node) (func(), error) {
 	log := node.outputs.stderrLog()
 	var leave func()
 	var err error
-	if node.Step().AgentRun != nil {
+	if run := node.Step().AgentRun; run != nil && run.Sandbox {
 		leave, err = unlessPoisoned(gate.Write(ctx, func() { untrusted.WriteLine(log, untrusted.WaitingRunLine) }))
 	} else {
 		leave, err = unlessPoisoned(gate.Read(ctx, func() { untrusted.WriteLine(log, untrusted.WaitingTrustedLine) }))

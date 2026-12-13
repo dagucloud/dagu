@@ -4,8 +4,8 @@
 // Package untrusted runs an untrusted step (Spec 103, "Untrusted steps").
 //
 // In each process, the process of an untrusted step gets no variable whose
-// name starts with DAGU_, except DAGU_OUTPUT_FILE. When the configuration sets
-// a restricted user, the step also runs with isolation as that user.
+// name starts with DAGU_, except DAGU_OUTPUT_FILE. A step with sandbox: true
+// also runs with isolation as the restricted user of the host.
 //
 // Begin prepares the step and End ends it. Between the two calls, each
 // process of the step starts through StartManagedProcess.
@@ -36,18 +36,8 @@ import (
 // cannot give a safe work directory to a later step.
 var ErrRunAborted = errors.New("the run stops")
 
-// SandboxOffLine is the line of the step log when the configuration sets
-// sandbox.mode to off.
+// SandboxOffLine is the line of the step log of a step without sandbox: true.
 const SandboxOffLine = "sandbox: off (this step runs as the Dagu user)"
-
-// reasonSandboxRequired is the failure reason of an untrusted step when the
-// configuration sets no sandbox.mode.
-const reasonSandboxRequired = "sandbox_required"
-
-// ErrSandboxRequired is the error of an untrusted step that cannot start
-// because the configuration sets no sandbox.mode. The step fails before it
-// starts.
-var ErrSandboxRequired = errors.New(reasonSandboxRequired + ": this step needs a sandbox")
 
 // WaitingLine is the line of the step log while the step waits for the end of
 // another untrusted step.
@@ -72,6 +62,9 @@ const systemVarPrefix = "DAGU_"
 type Request struct {
 	// StepName names the step in the errors.
 	StepName string
+	// Sandbox reports that the step sets sandbox: true and runs with
+	// isolation.
+	Sandbox bool
 	// Config is the block sandbox of the configuration.
 	Config config.SandboxConfig
 	// WorkDir is the work directory of the run (DAG_RUN_WORK_DIR).
@@ -91,8 +84,8 @@ type Request struct {
 	// OutputLimit is the size limit of the output file.
 	OutputLimit int64
 	// ConfigFile is the configuration file that the process read, or where
-	// it looked for one when it read none (config.SandboxConfig.File).
-	// ErrSandboxRequired names it.
+	// it looked for one when it read none (config.SandboxConfig.File). The
+	// error of a step with sandbox: true on a host without a sandbox names it.
 	ConfigFile string
 	// LockDir is the data directory of Dagu. Its folder untrusted holds the
 	// lock file of the host when /run/dagu is not available.
@@ -112,14 +105,14 @@ type Step struct {
 
 type stepKey struct{}
 
-// ancestorKey marks a context inside an untrusted step, also in a child run
+// ancestorKey marks a context inside an isolated step, also in a child run
 // that the step starts.
 type ancestorKey struct{}
 
 // WithStep returns ctx with the untrusted step.
 func WithStep(ctx context.Context, step *Step) context.Context {
 	ctx = context.WithValue(ctx, stepKey{}, step)
-	if step != nil {
+	if step.Isolated() {
 		ctx = context.WithValue(ctx, ancestorKey{}, step.name)
 	}
 	return ctx
@@ -164,25 +157,25 @@ func FromContext(ctx context.Context) *Step {
 	return step
 }
 
-// Begin prepares an untrusted step. Without sandbox.mode in the configuration,
-// it fails the step with ErrSandboxRequired. With sandbox.mode: off, it writes
-// SandboxOffLine to the step log and the step runs without isolation. With
-// sandbox.mode: user, the step runs with isolation as the restricted user, and
-// a failure of the isolation fails the step.
+// Begin prepares an untrusted step. Inside an isolated step, such as in a
+// child run of its tool call, it fails the step. Without req.Sandbox, it
+// writes SandboxOffLine to the step log and the step runs without isolation.
+// With req.Sandbox, the step runs with isolation as the restricted user, and
+// fails before it starts on a host without a sandbox. A failure of the
+// isolation fails the step.
 func Begin(ctx context.Context, req Request) (*Step, error) {
+	if parent, ok := ctx.Value(ancestorKey{}).(string); ok {
+		// The parent step holds the restricted user until it ends, and the
+		// agent of the parent chose the input of this step.
+		return nil, fmt.Errorf("agent step %q cannot run inside the sandboxed agent step %q", req.StepName, parent)
+	}
 	step := &Step{name: req.StepName}
-	switch req.Config.Mode {
-	case config.SandboxModeUser:
-	case config.SandboxModeOff:
+	if !req.Sandbox {
 		writeLine(req.Log, SandboxOffLine)
 		return step, nil
-	default:
-		return nil, fmt.Errorf("untrusted step %q: %w. %s", req.StepName, ErrSandboxRequired, sandboxHint(req.ConfigFile))
 	}
-	if parent, ok := ctx.Value(ancestorKey{}).(string); ok {
-		// The parent step holds the restricted user until it ends: a wait for it
-		// would never end.
-		return nil, fmt.Errorf("untrusted step %q cannot run inside the untrusted step %q", req.StepName, parent)
+	if req.Config.Mode != config.SandboxModeUser {
+		return nil, noSandboxError(req.StepName, req.ConfigFile)
 	}
 	if !separateUser(req.Config) {
 		// Begin stops each process of the restricted user: with these IDs, it
@@ -192,16 +185,16 @@ func Begin(ctx context.Context, req Request) (*Step, error) {
 	return isolate(ctx, req, step)
 }
 
-// sandboxHint tells how to give an untrusted step a sandbox in the
-// configuration file configFile. It is one line, since a step error shows
-// on one line in the status of a run.
-func sandboxHint(configFile string) string {
+// noSandboxError is the error of a step with sandbox: true on a host without
+// a sandbox. It names the configuration file configFile, and is one line,
+// since a step error shows on one line in the status of a run.
+func noSandboxError(stepName, configFile string) error {
 	where := "the configuration file"
 	if configFile != "" {
 		where = strconv.Quote(configFile)
 	}
-	return `To run it as the Dagu user, set "sandbox: {mode: off}" in ` + where +
-		"; to isolate it as a restricted user, run Dagu in a container with mode: user instead."
+	return fmt.Errorf(`agent step %q: with.sandbox: true needs a sandbox on this host: set "sandbox: {mode: user}" in %s on Linux, or set with.sandbox: false`,
+		stepName, where)
 }
 
 // CheckWorkerSandbox runs the checks of CheckLocalSandbox for a worker that
