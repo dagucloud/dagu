@@ -3850,6 +3850,137 @@ steps:
 	})
 }
 
+// TestHarnessMCPServersNotYet covers every way mcp_servers can reach a
+// harness.run attempt: without the refusal, each one becomes a CLI flag.
+func TestHarnessMCPServersNotYet(t *testing.T) {
+	t.Parallel()
+
+	const want = `key "mcp_servers" of harness.run is not supported by this version of Dagu yet`
+	tests := []struct {
+		name string
+		yaml string
+	}{
+		{
+			name: "Step",
+			yaml: `
+steps:
+  - action: harness.run
+    with:
+      provider: claude
+      prompt: Review this repository
+      mcp_servers: [github]
+`,
+		},
+		{
+			name: "KebabAlias",
+			yaml: `
+steps:
+  - action: harness.run
+    with:
+      provider: codex
+      prompt: Review this repository
+      mcp-servers: [github]
+`,
+		},
+		{
+			name: "CustomHarnessOptionFlag",
+			yaml: `
+harnesses:
+  gemini:
+    binary: gemini
+    option_flags:
+      mcp_servers: --allowed-mcp-server-names
+steps:
+  - action: harness.run
+    with:
+      provider: gemini
+      prompt: Review this repository
+      mcp_servers: [github]
+`,
+		},
+		{
+			name: "ProviderReference",
+			yaml: `
+params:
+  - PROVIDER: claude
+steps:
+  - action: harness.run
+    with:
+      provider: ${PROVIDER}
+      prompt: Review this repository
+      mcp_servers: [github]
+`,
+		},
+		{
+			name: "InheritedFromDAGHarness",
+			yaml: `
+harness:
+  provider: claude
+  mcp_servers: [github]
+steps:
+  - action: harness.run
+    with:
+      prompt: Review this repository
+`,
+		},
+		{
+			name: "StepFallback",
+			yaml: `
+steps:
+  - action: harness.run
+    with:
+      provider: claude
+      prompt: Review this repository
+      fallback:
+        - provider: codex
+          mcp_servers: [github]
+`,
+		},
+		{
+			name: "InheritedFallback",
+			yaml: `
+harness:
+  provider: claude
+  fallback:
+    - provider: codex
+      mcp_servers: [github]
+steps:
+  - action: harness.run
+    with:
+      prompt: Review this repository
+`,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			_, err := spec.LoadYAML(context.Background(), []byte(tt.yaml))
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), want)
+		})
+	}
+
+	t.Run("InheritedFromBaseConfig", func(t *testing.T) {
+		t.Parallel()
+
+		base := createTempYAMLFile(t, `
+harness:
+  provider: claude
+  mcp_servers: [github]
+`)
+		child := createTempYAMLFile(t, `
+steps:
+  - action: harness.run
+    with:
+      prompt: Review this repository
+`)
+		_, err := spec.Load(context.Background(), child, spec.WithBaseConfig(base))
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), want)
+	})
+}
+
 func mustHarnessFallback(t *testing.T, value any) []map[string]any {
 	t.Helper()
 

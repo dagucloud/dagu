@@ -4006,6 +4006,12 @@ func extractHarnessFallback(config map[string]any) ([]map[string]any, error) {
 	}
 }
 
+// harnessMCPServersKeys are the spellings of the RFC 026 key mcp_servers in a
+// harness attempt. A built-in provider reads mcp-servers as the same key, and
+// a provider given by a reference is unknown at load, so every provider
+// refuses both.
+var harnessMCPServersKeys = []string{"mcp_servers", "mcp-servers"}
+
 func validateHarnessProviderConfig(defs ir.HarnessDefinitions, cfg map[string]any) error {
 	if cfg == nil {
 		return fmt.Errorf("harness: config is required")
@@ -4015,6 +4021,11 @@ func validateHarnessProviderConfig(defs ir.HarnessDefinitions, cfg map[string]an
 	}
 	if _, exists := cfg["prompt_args"]; exists {
 		return fmt.Errorf("harness: config.prompt_args is not supported; define a named harness under top-level harnesses and reference it via config.provider")
+	}
+	for _, key := range harnessMCPServersKeys {
+		if _, exists := cfg[key]; exists {
+			return fmt.Errorf("key %q of harness.run is not supported by this version of Dagu yet", harnessMCPServersKeys[0])
+		}
 	}
 
 	providerName, _ := cfg["provider"].(string)
