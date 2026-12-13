@@ -137,6 +137,11 @@ dismisses the error.
 - On macOS, the menu bar icon stays available. While any window is open,
   the app also appears in the Dock and the app switcher. Cmd+Q and a quit
   Apple Event close every window and leave the app running in the menu bar.
+- Keyboard Shortcuts in the tray opens a bundled panel even while Dagu is
+  starting. On macOS the Help menu and Cmd+/ also open it. Rebinding the
+  palette, navigation or reload updates open windows. On macOS Settings
+  and Keyboard Shortcuts can also be rebound. The app stores overrides
+  in `shortcuts.json` in the Desktop folder, separate from service settings.
 - While the background service is registered, the app starts at login,
   hidden in the tray, so that the icon shows whenever Dagu runs in the
   login session.

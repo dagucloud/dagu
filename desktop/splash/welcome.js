@@ -46,11 +46,17 @@
   }
 
   const run = desktopPanel('read_welcome', render);
-  const mac = /mac/i.test(navigator.platform);
-  element('shortcut').textContent = mac ? '⌘ K' : 'Ctrl K';
-  element('back').textContent = mac ? '⌘ [' : 'Alt ←';
-  element('forward').textContent = mac ? '⌘ ]' : 'Alt →';
-  element('settings-shortcut').hidden = !mac;
+  function shortcuts(bindings) {
+    const { mac, defaults, display } = desktopKeys;
+    const show = id => display(bindings[id] || defaults[id]);
+    element('shortcut').textContent = show('palette');
+    element('back').textContent = show('back');
+    element('forward').textContent = show('forward');
+    element('settings-shortcut').hidden = !mac;
+    if (mac) element('settings-key').textContent = show('settings');
+  }
+  shortcuts({});
+  window.addEventListener('dagu:shortcuts', event => shortcuts(event.detail));
   element('done').addEventListener('click', () =>
     window.__TAURI_INTERNALS__.invoke('plugin:window|close').catch((err) => {
       element('status').textContent = String(err);

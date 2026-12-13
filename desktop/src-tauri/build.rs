@@ -5,7 +5,8 @@
 /// capability grants: the window of Dagu those of the stream adapter and of
 /// downloads (`capabilities/window.json`, RFC 033 §Desktop window), and
 /// Settings and the welcome panel their own (`capabilities/settings.json`,
-/// `capabilities/welcome.json`). The app has `install_cli` and
+/// `capabilities/welcome.json`), and only the shortcuts panel may save
+/// keyboard preferences. The app has `install_cli` and
 /// `set_up_mcp_client` only on macOS and Linux.
 const COMMANDS: &[&str] = &[
     "open_event_source",
@@ -17,6 +18,8 @@ const COMMANDS: &[&str] = &[
     "save_download",
     "save_file",
     "read_settings",
+    "read_shortcuts",
+    "save_shortcuts",
     "save_port",
     "save_coordinator",
     "show_peer_token",

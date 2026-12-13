@@ -100,10 +100,30 @@ pub(crate) struct View {
 
 /// Shows the Settings window, and opens it when it is not open.
 pub(super) fn open(app: &AppHandle) {
-    let shown = window::present(app.get_webview_window(LABEL), || {
-        let builder = WebviewWindowBuilder::new(app, LABEL, WebviewUrl::App(PAGE.into()))
-            .title(TITLE)
-            .inner_size(SIZE.0, SIZE.1)
+    open_panel(app, LABEL, PAGE, TITLE, SIZE);
+}
+
+/// Opens the key bindings even when the local service is unavailable.
+pub(super) fn open_shortcuts(app: &AppHandle) {
+    let height = if cfg!(target_os = "macos") {
+        644.0
+    } else {
+        416.0
+    };
+    open_panel(
+        app,
+        super::SHORTCUTS,
+        "shortcuts.html",
+        "Keyboard Shortcuts",
+        (520.0, height),
+    );
+}
+
+fn open_panel(app: &AppHandle, label: &str, page: &str, title: &str, size: (f64, f64)) {
+    let shown = window::present(app.get_webview_window(label), || {
+        let builder = WebviewWindowBuilder::new(app, label, WebviewUrl::App(page.into()))
+            .title(title)
+            .inner_size(size.0, size.1)
             .prevent_overflow()
             .resizable(false)
             .center()
@@ -115,7 +135,7 @@ pub(super) fn open(app: &AppHandle) {
         builder.build()
     });
     if let Err(err) = shown {
-        eprintln!("Dagu Desktop: cannot open Settings: {err}");
+        eprintln!("Dagu Desktop: cannot open {title}: {err}");
     }
 }
 

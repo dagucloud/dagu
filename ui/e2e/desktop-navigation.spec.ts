@@ -6,10 +6,61 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 const origin = 'https://dagu.localhost';
-const bridge = fs.readFileSync(
-  path.join(__dirname, '../../desktop/src-tauri/src/window/bridge.js'),
+const keys = fs.readFileSync(
+  path.join(__dirname, '../../desktop/splash/keys.js'),
   'utf8'
 );
+const bridge = fs
+  .readFileSync(
+    path.join(__dirname, '../../desktop/src-tauri/src/window/bridge.js'),
+    'utf8'
+  )
+  .replace('/* desktop keys */', keys);
+
+test.beforeEach(async ({ page }) => {
+  await page.addInitScript(() =>
+    Object.defineProperty(navigator, 'platform', { value: 'MacIntel' })
+  );
+});
+
+test('desktop remaps take effect in the open window @webkit', async ({
+  page,
+}) => {
+  await page.addInitScript({
+    content: bridge.replace('__ORIGIN__', JSON.stringify(origin)),
+  });
+  await page.route(origin + '/*', (route) =>
+    route.fulfill({ contentType: 'text/html', body: '<input />' })
+  );
+  await page.goto(origin + '/dags');
+  await page.evaluate(() => {
+    history.pushState(null, '', '/dags/backup');
+    window.dispatchEvent(
+      new CustomEvent('dagu:shortcuts', {
+        detail: { back: 'Meta+Shift+B', palette: 'Meta+P' },
+      })
+    );
+  });
+  const shortcuts = await page.evaluate(() => {
+    const event = new KeyboardEvent('keydown', {
+      key: '[',
+      metaKey: true,
+      cancelable: true,
+    });
+    window.dispatchEvent(event);
+    return {
+      previousBackKey: event.defaultPrevented,
+      palette: window.daguDesktop?.paletteShortcut?.label,
+    };
+  });
+  expect(shortcuts).toEqual({ previousBackKey: false, palette: '⌘P' });
+  await page.locator('input').focus();
+  await page.keyboard.press('Meta+Shift+b');
+  await expect(page).toHaveURL(origin + '/dags/backup');
+  await page.locator('input').blur();
+  await page.keyboard.press('Meta+Shift+b');
+  await expect(page).toHaveURL(origin + '/dags');
+});
 
 test('desktop history shortcuts leave editors in control @webkit', async ({
   page,

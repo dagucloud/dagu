@@ -17,31 +17,39 @@
     return;
   }
 
+  /* desktop keys */
+  let bindings = {};
+  let paletteShortcut;
   // The WebView has no browser toolbar. Leave editing and terminal chords
   // to their owners, and use history so the UI's leave guards still run.
   if (window === window.top) {
+    window.addEventListener('dagu:shortcuts', event => {
+      bindings = event.detail;
+      const keys = bindings.palette;
+      paletteShortcut = keys && Object.freeze({
+        keys,
+        label: desktopKeys.display(keys),
+        matches: event => desktopKeys.chord(event) === keys,
+      });
+    });
     const keyOwners = 'input, textarea, select, [role="textbox"], [role="dialog"], ' +
       '[role="alertdialog"], .monaco-editor, .cm-editor, .xterm';
     window.addEventListener('keydown', (event) => {
-      if (event.defaultPrevented || event.isComposing || event.ctrlKey || event.shiftKey) {
-        return;
-      }
-      const { key, metaKey, altKey, target } = event;
-      const reload = metaKey && !altKey && key.toLowerCase() === 'r';
-      const bracket = metaKey && !altKey && (key === '[' || key === ']');
-      const arrow = altKey && !metaKey && (key === 'ArrowLeft' || key === 'ArrowRight');
-      if (!reload && !bracket && !arrow) {
-        return;
-      }
+      if (event.defaultPrevented) return;
+      const key = desktopKeys.chord(event);
+      if (!key) return;
+      const target = event.target;
       if (target instanceof Element && (target.isContentEditable || target.closest(keyOwners))) {
         return;
       }
+      const action = desktopKeys.actionFor(key, bindings);
+      if (!['back', 'forward', 'reload'].includes(action)) return;
       event.preventDefault();
       if (event.repeat) return;
-      if (reload) {
+      if (action === 'reload') {
         location.reload();
       } else {
-        history.go(key === '[' || key === 'ArrowLeft' ? -1 : 1);
+        history.go(action === 'back' ? -1 : 1);
       }
     });
   }
@@ -320,6 +328,9 @@
 
   Object.defineProperty(window, 'daguDesktop', {
     value: Object.freeze({
+      get paletteShortcut() {
+        return paletteShortcut;
+      },
       openEventSource: (url, headers) => new DesktopEventSource(url, headers),
       openWebSocket: (url, headers) => new DesktopWebSocket(url, headers),
       postStream,

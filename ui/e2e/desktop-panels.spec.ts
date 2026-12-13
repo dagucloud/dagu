@@ -7,7 +7,7 @@ import path from 'node:path';
 // Load the bundled desktop pages with their native command boundary stubbed.
 async function openPanel(
   page: Page,
-  panel: 'settings' | 'welcome',
+  panel: 'settings' | 'welcome' | 'shortcuts',
   invoke: (command: string, args?: Record<string, unknown>) => unknown
 ) {
   await page.setViewportSize({
@@ -42,6 +42,62 @@ const settings = {
   removable: true,
   removeLabel: 'Remove Background Service…',
 };
+
+test('desktop shortcuts can be changed, cancelled and reset @webkit', async ({
+  page,
+}) => {
+  let saved: Record<string, string> = {};
+  await page.addInitScript(() =>
+    Object.defineProperty(navigator, 'platform', { value: 'MacIntel' })
+  );
+  await openPanel(page, 'shortcuts', (command, args) => {
+    if (command === 'read_shortcuts') return saved;
+    if (command === 'save_shortcuts') {
+      saved = args!.bindings as Record<string, string>;
+    }
+  });
+  const search = page.getByRole('button', { name: /Command palette/ });
+  const status = page.getByRole('status');
+  await expect(search).toContainText('⌘K');
+  await search.click();
+  await page.keyboard.press('Meta+r');
+  await expect(status).toContainText('Reload');
+  await page.keyboard.press('Meta+c');
+  await expect(status).toContainText('reserved');
+  await page.keyboard.press('Escape');
+  await expect(search).toContainText('⌘K');
+  expect(saved).toEqual({});
+
+  await search.click();
+  await page.keyboard.press('Meta+Shift+p');
+  await expect(search).toContainText('⇧⌘P');
+  expect(saved).toEqual({ palette: 'Meta+Shift+P' });
+  await page.reload();
+  await expect(search).toContainText('⇧⌘P');
+  await page.getByRole('button', { name: 'Restore defaults' }).click();
+  await expect(search).toContainText('⌘K');
+  expect(saved).toEqual({});
+});
+
+test('desktop keeps the last shortcut if saving fails @webkit', async ({
+  page,
+}) => {
+  await page.addInitScript(() =>
+    Object.defineProperty(navigator, 'platform', { value: 'MacIntel' })
+  );
+  await openPanel(page, 'shortcuts', (command) => {
+    if (command === 'read_shortcuts') return { help: 'Meta+Shift+H' };
+    throw new Error('Unable to write shortcuts');
+  });
+  const help = page.getByRole('button', { name: /Keyboard shortcuts/ });
+  await help.click();
+  await page.keyboard.press('Meta+Shift+j');
+  await expect(page.getByRole('status')).toContainText(
+    'Unable to write shortcuts'
+  );
+  await expect(help).toContainText('⇧⌘H');
+  await expect(help).toBeEnabled();
+});
 
 test('desktop skips unchanged ports and protects edits on refocus @webkit', async ({
   page,

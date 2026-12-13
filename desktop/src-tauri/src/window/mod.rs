@@ -26,6 +26,7 @@ mod http;
 mod os;
 mod policy;
 mod protocol;
+mod shortcuts;
 mod socket;
 mod streams;
 #[cfg(windows)]
@@ -83,7 +84,7 @@ pub(crate) fn run(hidden: bool) {
     webview2::clear_arguments_variable();
     let builder = tauri::Builder::default();
     #[cfg(target_os = "macos")]
-    let builder = builder.menu(tray::app_menu);
+    let builder = builder.menu(shortcuts::menu);
     #[cfg_attr(not(target_os = "macos"), allow(unused_mut))]
     let mut app = build(
         builder
@@ -127,6 +128,7 @@ pub(crate) fn build(builder: tauri::Builder<Wry>) -> App<Wry> {
     let (loading, closing) = (Arc::clone(&open_streams), Arc::clone(&open_streams));
     builder
         .manage(locator)
+        .manage(shortcuts::Shortcuts::load())
         .manage(open_streams)
         .register_asynchronous_uri_scheme_protocol(SCHEME, move |_, request, responder| {
             let locator = Arc::clone(&protocol_locator);
@@ -141,6 +143,8 @@ pub(crate) fn build(builder: tauri::Builder<Wry>) -> App<Wry> {
             streams::pull_stream,
             downloads::save_download,
             downloads::save_file,
+            shortcuts::read_shortcuts,
+            shortcuts::save_shortcuts,
             tray::settings::read_settings,
             tray::settings::save_port,
             tray::settings::save_coordinator,
@@ -161,9 +165,15 @@ pub(crate) fn build(builder: tauri::Builder<Wry>) -> App<Wry> {
         .on_page_load(move |webview, payload| {
             if matches!(payload.event(), PageLoadEvent::Started) {
                 loading.close_page(webview.label());
+            } else if webview.label().starts_with(LABEL_PREFIX) || webview.label() == "welcome" {
+                let _ = webview.eval(webview.state::<shortcuts::Shortcuts>().script());
             }
         })
         .on_window_event(move |window, event| {
+            #[cfg(target_os = "macos")]
+            if window.label() == "shortcuts" {
+                shortcuts::on_window_event(window.app_handle(), event);
+            }
             if matches!(event, WindowEvent::Destroyed) {
                 closing.close_page(window.label());
             }
@@ -284,7 +294,10 @@ fn open_window(app: &AppHandle, url: WebviewUrl, visible: bool) -> tauri::Result
         // Tauri's handler takes file drops from the page on every platform,
         // and the app uses none of its events: the page gets HTML5 drops.
         .disable_drag_drop_handler()
-        .initialization_script(BRIDGE.replace("__ORIGIN__", &origin))
+        .initialization_script(BRIDGE.replace("__ORIGIN__", &origin).replace(
+            "/* desktop keys */",
+            include_str!("../../../splash/keys.js"),
+        ))
         .on_navigation(move |url| match policy::destination(url) {
             // The first page of the window on Windows is blank, until the
             // runtime check navigates it to the UI.

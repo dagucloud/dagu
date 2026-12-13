@@ -62,6 +62,7 @@ const RESTART_POLL: Duration = Duration::from_millis(500);
 const RELEASES: &str = "https://github.com/dagucloud/dagu/releases";
 const STOP_BUTTON: &str = "Stop Dagu";
 const SETTINGS_LABEL: &str = "Settings…";
+const SHORTCUTS_LABEL: &str = "Keyboard Shortcuts…";
 const CANCEL: &str = "Cancel";
 
 // The IDs of the menu items.
@@ -83,6 +84,7 @@ const RESTART_TO_UPDATE: &str = "restart-to-update";
 const SWITCH: &str = "switch";
 const ALLOW: &str = "allow-login-items";
 const SETTINGS: &str = "settings";
+const SHORTCUTS: &str = "shortcuts";
 const QUIT: &str = "quit";
 #[cfg(target_os = "macos")]
 const CLOSE_WINDOWS: &str = "close-windows";
@@ -308,6 +310,7 @@ fn menu(app: &AppHandle, view: &View, in_window: bool) -> tauri::Result<Menu<Wry
         Offer::Releases | Offer::Check => item(UPDATES, "Check for Updates…", true)?,
     }
     item(SETTINGS, SETTINGS_LABEL, true)?;
+    item(SHORTCUTS, SHORTCUTS_LABEL, true)?;
     separator()?;
     // The tray's Quit stops Dagu; the window's only ends the app.
     let quit = if !in_window {
@@ -324,7 +327,11 @@ fn menu(app: &AppHandle, view: &View, in_window: bool) -> tauri::Result<Menu<Wry
 /// Returns the macOS app menu. Cmd+Q closes all windows and leaves the
 /// menu bar icon running until the user quits from its menu.
 #[cfg(target_os = "macos")]
-pub(crate) fn app_menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
+pub(crate) fn app_menu(
+    app: &AppHandle,
+    settings_key: Option<&str>,
+    help_key: Option<&str>,
+) -> tauri::Result<Menu<Wry>> {
     Menu::with_items(
         app,
         &[
@@ -333,7 +340,7 @@ pub(crate) fn app_menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
                 app.package_info().name.clone(),
                 true,
                 &[
-                    &MenuItem::with_id(app, SETTINGS, SETTINGS_LABEL, true, Some("CmdOrCtrl+,"))?,
+                    &MenuItem::with_id(app, SETTINGS, SETTINGS_LABEL, true, settings_key)?,
                     &PredefinedMenuItem::hide(app, None)?,
                     &MenuItem::with_id(
                         app,
@@ -365,6 +372,18 @@ pub(crate) fn app_menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
                     &PredefinedMenuItem::minimize(app, None)?,
                     &PredefinedMenuItem::close_window(app, None)?,
                 ],
+            )?,
+            &Submenu::with_items(
+                app,
+                "Help",
+                true,
+                &[&MenuItem::with_id(
+                    app,
+                    SHORTCUTS,
+                    SHORTCUTS_LABEL,
+                    true,
+                    help_key,
+                )?],
             )?,
         ],
     )
@@ -586,6 +605,7 @@ fn act(app: &AppHandle, id: &str) -> Result<(), String> {
         #[cfg(target_os = "macos")]
         ALLOW => service::agent::open_login_items(),
         SETTINGS => settings::open(app),
+        SHORTCUTS => settings::open_shortcuts(app),
         QUIT => quit(app),
         #[cfg(target_os = "macos")]
         CLOSE_WINDOWS => close_windows(app),

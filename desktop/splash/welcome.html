@@ -10,6 +10,7 @@ SPDX-License-Identifier: GPL-3.0-or-later
     <title>Welcome to Dagu Desktop</title>
     <link rel="stylesheet" href="settings.css" />
     <script src="panel.js" defer></script>
+    <script src="keys.js" defer></script>
     <script src="welcome.js" defer></script>
   </head>
   <body>
@@ -73,7 +74,7 @@ SPDX-License-Identifier: GPL-3.0-or-later
       <button type="button" id="retry" hidden>Retry</button>
       <span class="shortcut">Command palette <kbd id="shortcut"></kbd></span>
       <span class="shortcut">Back / forward <kbd id="back"></kbd><kbd id="forward"></kbd></span>
-      <span class="shortcut" id="settings-shortcut" hidden>Settings <kbd>⌘ ,</kbd></span>
+      <span class="shortcut" id="settings-shortcut" hidden>Settings <kbd id="settings-key"></kbd></span>
       <button type="button" class="primary" id="done">Done</button>
     </footer>
   </body>
