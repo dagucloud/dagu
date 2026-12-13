@@ -22,8 +22,9 @@ requests reach a person in agent DAGs.
 
 From 2027-02-01, Google requires AI agents to reach Workspace data through
 its MCP servers. RFC 025 lets `mcp.call` reach them; this RFC lets AI steps
-do so. Harness steps ship in RFC 025's first milestone, M1. Agent DAGs and
-chat steps follow in M3.
+do so. Chat steps ship first and harness steps next, as
+[Compatibility and rollout](#compatibility-and-rollout) orders them. Agent
+DAGs follow in M3.
 
 ```text
  harness agent ---- loopback MCP ----+
@@ -178,6 +179,8 @@ gateway in process. A harness step's agent is a separate process, so for it
 the gateway also serves MCP on a loopback listener, built on go-sdk's server
 as `internal/service/mcp/` is. It is not a byte-level proxy, so sessions,
 server-sent events, and protocol versions work as each side expects.
+[Spec 095](../specs/095-mcp-servers.md#mcp-gateway) states the contract of
+the gateway: its tools, calls, credentials, limits, records, and errors.
 
 ```text
  run process, local or on a worker
@@ -192,18 +195,19 @@ server-sent events, and protocol versions work as each side expects.
  |  | allow-list, pinned hashes, approvals, confirmations,          |  |
  |  | Retry-After hold                                              |  |
  |  +---------------------------------------------------------------+  |
- |      |                     |                          |             |
- |  tool catalog          Token(conn, resource)      MCP calls         |
- |  file, or coordinator  broker, or coordinator         |             |
- |  RPC on a worker       RPC on a worker                |             |
- +-------------------------------------------------------+-------------+
-                                                         v
-                                        MCP server: Gmail, Calendar, ...
+ |      |                                                              |
+ |  tool catalog, Token(conn, resource), and MCP calls:               |
+ |  in the run process for a local run; on a worker, ListMCPTools     |
+ |  and CallMCPTool to the coordinator, which holds the credential    |
+ +------+--------------------------------------------------------------+
+        v
+ MCP server: Gmail, Calendar, ...
 ```
 
 - The listener binds `127.0.0.1` on a random port. It accepts only a random
-  bearer token created for the step, and rejects a request whose `Host` or
-  `Origin` is not a loopback address, which stops DNS rebinding.
+  bearer token created for the step, and rejects a request whose `Host` is
+  not a loopback address, or that has an `Origin` header, which stops DNS
+  rebinding.
 - Upstream calls take tokens from the broker. Long agent turns therefore
   outlive any single access token, and the agent never holds a provider
   token.
@@ -216,10 +220,17 @@ server-sent events, and protocol versions work as each side expects.
   read-only mid-run. An agent DAG saves the hashes with its catalog, so a
   run that resumes after a human task keeps them.
 - When the upstream answers HTTP 429, the call fails with a tool error that
-  carries `Retry-After`, so the agent can wait. The gateway also holds
-  further calls to that server until `Retry-After` passes, so an agent that
-  retries at once does not reach the provider again.
-- Each tool call is written to the step log with its arguments masked.
+  carries the `Retry-After` when the upstream gave a valid one, so the
+  agent can wait. The gateway also holds further calls of the step to that
+  server until `Retry-After` passes, also across a harness fallback, so an
+  agent that retries at once does not reach the provider again. An absent
+  or malformed `Retry-After` holds nothing. A `Retry-After` past the
+  step's remaining time or past 15 minutes stops the server for the rest
+  of the step.
+- Each tool call is written to the step log with its connection, tool,
+  outcome, time, and sizes, never with its arguments or result. Masking
+  removes only known values, and arguments can carry mail text or a
+  secret that Dagu does not know.
 - The gateway closes when the step ends.
 
 ### Harness steps
@@ -234,7 +245,7 @@ server-sent events, and protocol versions work as each side expects.
 
 Three adapters point an agent at the gateway:
 
-- **Claude Code:** a temporary `--mcp-config` file with mode `0600`, deleted
+- **Claude Code:** a temporary `--mcp-config` file with mode `0400`, deleted
   after the step.
 - **Codex:** `mcp_servers` config overrides, with the bearer token read from
   an environment variable through `bearer_token_env_var`. The overrides are
@@ -344,7 +355,7 @@ tasks:
 - Step `approval` cannot serve here. It waits after the step runs
   (`internal/ir/step.go:132`), and it keeps a DAG off workers
   (`internal/ir/dag.go:489`).
-- Chat steps take the same field under `llm.mcp_servers`. The tool registry
+- Chat steps take the same field as `with.mcp_servers`. The tool registry
   in `internal/runtime/builtin/chat/tools.go` gains MCP tools beside child
   DAGs. A chat step does not wait for a person either, so it refuses write
   tools that are not in `unattended`, as harness steps do.
@@ -364,12 +375,18 @@ tasks:
 
 ### Runs
 
-- `mcp_servers` adds to the connections a DAG declares (RFC 025, Runs), so
-  a worker gets their tokens from its coordinator.
-- A worker has no tool catalog of its own. A new coordinator RPC,
-  `ResolveConnectionTools`, returns the catalog for a connection and
-  service, with the authorization `ResolveConnectionToken` uses. The
-  coordinator reads or refreshes the catalog as any reader does.
+- `mcp_servers` declares its connections for the gateway alone (Spec 107,
+  Workers). The check-only request answers them, and
+  `ResolveConnectionToken` never does for that declaration, so no gateway
+  request carries a token to the worker. A connection that another
+  consumer of the DAG also names keeps that consumer's token answers.
+- On a worker, the coordinator holds the credential of both grants, static
+  and OAuth, and makes the gateway's upstream requests. The worker applies
+  the step's allow-list, `unattended`, pins, and limits. Two coordinator
+  RPCs serve it: `ListMCPTools` returns the catalog in pages, and
+  `CallMCPTool` calls one tool. Both check the attempt, its lease, the
+  step, and the step's `mcp_servers`. The coordinator reads or refreshes
+  the catalog as any reader does.
 - A token the gateway mints during a step is masked, as RFC 025 masks any
   token minted mid-step.
 - RFC 025's starter templates gain an agent that prepares notes for today's
@@ -398,20 +415,30 @@ tasks:
 | A harness or chat step calls a write tool that is not in `unattended` | The gateway refuses the call. The model receives a tool error that names the rule, and the step continues. The run page shows the refused count |
 | A harness agent's own permission policy would deny a gateway tool | The adapter's pre-approval lets the call through. The gateway's rules still apply |
 | Nobody answers a write tool's approval in an agent DAG | The run stays waiting, as for any human task |
-| The provider answers HTTP 429 to a gateway call | The agent receives a tool error with `Retry-After`, and the gateway holds that server's calls until it passes |
+| The provider answers HTTP 429 to a gateway call | The agent receives a tool error, with the `Retry-After` when the provider gave a valid one. The gateway holds the step's calls to that server until it passes, or for the rest of the step when it is past the step's remaining time or 15 minutes |
+| A connection becomes `needs_reconnect` during a step | A call whose request the server rejects because the connection needs a reconnect gets the tool error `reconnect_required`. A call that the server answered keeps its result, also when the connection turned `needs_reconnect` while it was in flight, because the call already had its effect. Every later call to that server gets its outcome by the order of Spec 095 [Credentials](../specs/095-mcp-servers.md#credentials). The step continues |
 | Many agent DAG runs wait on confirmation requests at once | Each holds its worker slot up to the timeout, and runs queued behind them wait. A queue's `max_concurrency` caps how many do |
 
 ## Performance
 
 - **Idle cost.** None. A gateway lives only as long as its step, and
   nothing runs between steps.
-- **Tool lists.** AI steps read RFC 025's tool catalog, so a service is
-  listed at most once per 10 minutes per host, however many runs start. At
+- **Tool lists.** AI steps read RFC 025's tool catalog, so while listings
+  succeed and the connection keeps its credential generation, a service
+  of a connection is listed at most once per 10 minutes per host, however
+  many runs start. A rotation or a reconnect makes the next reader list
+  again. At
   one run per second, listing per run would send about 170,000 `tools/list`
   calls a day for two services, against a quota Google has not published.
+  The gateway keeps its own catalog of an OAuth connection, beside the
+  one other readers share, so while listings succeed and the connection
+  keeps its credential generation, such a service is listed at most twice
+  per 10 minutes per host. A failing listing is
+  retried at most once per 30 seconds per process.
   Each running gateway checks the catalog file for a newer version once a
   minute, a single file stat. On a worker, the catalog costs one
-  coordinator RPC per service when the step starts.
+  coordinator RPC per page of each server's catalog when the step starts,
+  and each tool call costs one coordinator RPC.
 - **Gateway.** One loopback listener per harness step with `mcp_servers`,
   tied to the step's context. It adds one local hop per tool call. Agent
   DAGs and chat steps add no listener.
@@ -429,8 +456,10 @@ tasks:
 - **Storage.** An agent DAG run with `mcp_servers` saves its MCP tools in the
   `__agent__` catalog: names, descriptions, input schemas, and hashes,
   roughly 1 to 2 KB per tool, so 10 to 40 KB for two Google servers. A
-  `tools` allow-list shrinks it. A harness or chat step adds its refused
-  count to its node status, a few bytes. Nothing is added to indexes.
+  `tools` allow-list shrinks it. A harness or chat step adds to its node
+  status each MCP connection with its account and last outcome, and its
+  call and refused counts: about 100 bytes per connection. Nothing is
+  added to indexes.
 - **Upgrade.** No migration and no index rebuild.
 
 ## Compatibility and rollout
@@ -443,22 +472,35 @@ tasks:
   flag.
 - **Version skew in distributed mode.** The coordinator dispatches a DAG
   with `mcp_servers` only to workers new enough for this RFC, as RFC 025
-  gates DAGs that declare connections.
+  gates DAGs that declare connections. A worker under a coordinator
+  without `ListMCPTools` fails the step when it starts. A coordinator of
+  an older release finds no declaration of a connection that only
+  `mcp_servers` names, and refuses its token requests.
 - **Specs.** 032 (agent DAGs), 059 (chat), and 067 (harness) gain
-  `mcp_servers`.
+  `mcp_servers`. 095 states the gateway, and 107 its connection rules.
 
-Rollout follows RFC 025's milestones, in pull requests that each work on
-their own.
+Rollout runs in pull requests that each work on their own, in this order:
 
-1. **Gateway and harness steps, in M1.** Claude Code first, then Codex and
-   ACP adapters, with pre-approved gateway tools, `unattended`, pinned
-   tools, the compiled read-only lists, and declining confirmation requests.
-   Write tools not listed in `unattended` are refused, with the editor
-   warning and the refused count.
-2. **Agent DAGs and chat steps, in M3.** MCP tools, approval tasks before
-   write tools with approval for the rest of a run or for a DAG,
-   confirmation tasks with their delivery over the run socket and run
-   heartbeat, and the Google policy lint.
+1. **Static catalogs and Try it.** The tool catalog of a static connection
+   and Try it, under the gateway's rules for credentials.
+2. **Chat steps, checked.** `dagu validate` accepts `mcp_servers` on
+   `chat.completion`. A run makes the gateway's checks when the step
+   starts, and then fails the step with `mcp_calls_not_enabled`.
+3. **Chat steps, calling.** MCP tools in a local run, with `unattended`,
+   pinned tools and their recheck, the budget, and the `Retry-After`
+   hold.
+4. **Records, Claude Code, and workers.** The refused count and the
+   connections in node status; `agent.run` with Claude Code in a local
+   run; chat steps on a worker through `ListMCPTools` and `CallMCPTool`.
+5. **Harness steps.** `harness.run` with Claude Code in a local run, and
+   the editor warning.
+6. **CLIs on workers, and Codex.**
+
+Later: ACP adapters, inline entries, Google presets with the compiled
+read-only lists, and agent DAGs in M3, with approval tasks before write
+tools, approval for the rest of a run or for a DAG, confirmation tasks
+with their delivery over the run socket and run heartbeat, and the
+Google policy lint.
 
 ## Verification and acceptance criteria
 

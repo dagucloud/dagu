@@ -11,6 +11,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/dagucloud/dagu/v2/api/v1"
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
@@ -352,6 +353,39 @@ func TestServiceAccounts_Keys(t *testing.T) {
 	resp := server.Client().Post(keysPath, newServiceAccountKeyRequest("ci-12")).
 		WithBearerToken(admin).ExpectStatus(http.StatusConflict).Send(t)
 	assert.Contains(t, resp.Body, "at most 10 keys")
+}
+
+// An account's key takes expiresAt on create and change. Once expired it
+// fails and stays listed with its account, marked expired, while the
+// account's other key works. A create with a past time answers 400.
+func TestServiceAccounts_KeyExpiry(t *testing.T) {
+	t.Parallel()
+	server := setupBuiltinAuthServer(t)
+	admin := getAdminToken(t, server)
+	account := createServiceAccount(t, server, admin, api.CreateServiceAccountRequest{Name: "ci-bot", Role: api.UserRoleOperator})
+	keysPath := serviceAccountsPath + "/" + account.Id + "/keys"
+	past := time.Now().Add(-time.Minute).UTC().Truncate(time.Second)
+
+	request := newServiceAccountKeyRequest("ci-1")
+	request.ExpiresAt = &past
+	server.Client().Post(keysPath, request).WithBearerToken(admin).ExpectStatus(http.StatusBadRequest).Send(t)
+	first := createServiceAccountKey(t, server, admin, account.Id, "ci-1")
+	second := createServiceAccountKey(t, server, admin, account.Id, "ci-2")
+
+	var updated api.APIKeyResponse
+	server.Client().Patch(keysPath+"/"+first.ApiKey.Id, api.UpdateServiceAccountKeyRequest{ExpiresAt: api.NullableTime{Set: true, Time: &past}}).
+		WithBearerToken(admin).ExpectStatus(http.StatusOK).Send(t).Unmarshal(t, &updated)
+	require.NotNil(t, updated.ApiKey.ExpiresAt)
+	assert.True(t, past.Equal(*updated.ApiKey.ExpiresAt))
+	server.Client().Get("/api/v1/dag-runs").WithBearerToken(first.Key).ExpectStatus(http.StatusUnauthorized).Send(t)
+	server.Client().Get("/api/v1/dag-runs").WithBearerToken(second.Key).ExpectStatus(http.StatusOK).Send(t)
+
+	var details api.ServiceAccountDetailsResponse
+	server.Client().Get(serviceAccountsPath+"/"+account.Id).WithBearerToken(admin).
+		ExpectStatus(http.StatusOK).Send(t).Unmarshal(t, &details)
+	assert.Equal(t, 2, details.ServiceAccount.KeyCount)
+	require.Len(t, details.ApiKeys, 2)
+	assert.Equal(t, []bool{true, false}, []bool{valueOf(details.ApiKeys[0].Expired), valueOf(details.ApiKeys[1].Expired)})
 }
 
 // A project manager manages the keys of an account it manages, and gets 404

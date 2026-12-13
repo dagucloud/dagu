@@ -2,7 +2,8 @@
 
 ## Status
 
-Partially implemented.
+Partially implemented. `with.mcp_servers` of [Tool calling](#tool-calling)
+is not implemented yet.
 
 ## Scope
 
@@ -70,6 +71,17 @@ to the step: the result content reports the problem to the model
 (`tool "<name>" not found`, `tool "<name>" has no input "<argument>"`, or the
 execution error), and the loop continues to request another response. An
 argument that the schema does not list starts no sub-DAG-run.
+
+`with.mcp_servers` names MCP servers, as
+[Spec 095](095-mcp-servers.md#one-key) states. The tools that the MCP
+gateway of the step offers join the catalog in the order of
+[Spec 090](090-agent-tools.md#the-effective-catalog), and a call of one
+goes through the gateway. Its result content is the text and
+the structured content of the server's answer. A call that the gateway
+refuses, or that fails, gets an error result with the gateway's error,
+and the loop continues. [Spec 095](095-mcp-servers.md#mcp-gateway)
+states the gateway's checks when the step starts, its limits, and its
+errors.
 
 `with.max_tool_iterations` bounds how many such request/tool-call rounds
 run, default 10. Reaching the limit does not fail the step: it is a second,
@@ -182,6 +194,9 @@ invalid configuration.
 a name above 64 characters, and two names that are the same once each
 character outside `[A-Za-z0-9_-]` becomes `_`. The error names the path of
 the entry, such as `llm.dags[1]`, and the path of the entry it repeats.
+
+An error of `with.mcp_servers` is reported, or fails the step when it
+starts, as [Spec 095](095-mcp-servers.md#errors) states.
 
 With `output_schema`, `dagu validate` also rejects a schema without
 `type: object`, a schema that lists no properties, a `required` name that

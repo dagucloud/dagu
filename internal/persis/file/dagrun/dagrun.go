@@ -577,6 +577,10 @@ func (dr DAGRun) listLogFiles(ctx context.Context) ([]string, error) {
 				continue
 			}
 			nodeLogs = append(nodeLogs, n.Stdout, n.Stderr)
+			if n.Stdout != "" {
+				// The stream file of an agent.run step, when it has one.
+				nodeLogs = append(nodeLogs, n.Stdout+logpath.AgentStreamSuffix)
+			}
 		}
 	}
 	// A step skipped in a run seeded from another run names the logs of that

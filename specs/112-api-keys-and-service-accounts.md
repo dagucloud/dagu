@@ -4,7 +4,7 @@
 
 Partially implemented. Implemented:
 
-- A service-account key runs as its account: checks 1, 3, and 4 of
+- A service-account key runs as its account: the checks of
   [Authentication](#authentication), and the service-account row of
   [Subject](#subject).
 - The [Migration](#migration) of service-account keys, and the key copies
@@ -16,9 +16,11 @@ Partially implemented. Implemented:
   answers 400.
 - [Project Delete](#project-delete), and the conversion of an account's
   access by Spec 102.
-- The [Management API](#management-api) without `expiresAt`, with who may
-  manage an account and the 10-key limit, and the entries of
-  [Audit](#audit) for these paths and `/api-keys`.
+- The [Management API](#management-api), with who may manage an account
+  and the 10-key limit, and the entries of [Audit](#audit) for these paths
+  and `/api-keys`.
+- `expiresAt` and `expired` on every key, through the Management API and
+  `/api-keys`.
 - [A User's Key Follows Its Owner](#a-users-key-follows-its-owner):
   requests with a user's key on REST, MCP, and A2A run with its
   `effectiveAccess`, which `/api-keys` answers.
@@ -26,7 +28,7 @@ Partially implemented. Implemented:
   differs from its own access, from the
   [User Interface](#user-interface).
 
-Not implemented: `expiresAt`, [Rotation](#rotation), the audit entry of an
+Not implemented: [Rotation](#rotation), the audit entry of an
 account that a [Project Delete](#project-delete) deletes, and the rest of
 the [User Interface](#user-interface).
 
@@ -98,6 +100,7 @@ across all keys. These fields are new or change meaning:
 | --- | --- |
 | `serviceAccountId` | The key's account. Set at creation, never changed. Absent on a user's key. |
 | `expiresAt` | Optional on any key. The key fails from this time on. Absent means no expiry. |
+| `expired` | In answers only: `true` from `expiresAt` on, so clients need not compare clocks. |
 | `effectiveAccess` | User's keys only: the key's access after the [owner cap](#a-users-key-follows-its-owner), in the shape of `role`, `workspaceAccess`, and `projectGrants`. Absent while the owner is missing, disabled, or cannot be read, since the key then fails. |
 
 - A service-account key has no access of its own. Answers show its
@@ -107,7 +110,9 @@ across all keys. These fields are new or change meaning:
 - A key never moves to another account or changes its kind of owner.
 - On create, `expiresAt` must be in the future, else 400. A change may set
   any time. A past time expires the key at once. `null` removes the expiry.
-- An expired key stays listed until it is deleted.
+  On create and on change, a time whose UTC year is outside 1 through
+  9999 answers 400.
+- An expired key stays listed, with `expired: true`, until it is deleted.
 - The secret is returned once, when the key is created.
 - Grants on projects the caller cannot see are left out of every answer.
 
@@ -336,7 +341,7 @@ A refused request changes nothing.
 | Key without the request's surface | 403 on REST and MCP, 401 on A2A |
 | Account name empty or over 64 characters, on `/service-accounts` | 400 |
 | Invalid role, workspace access, grant, or surface, or a grant on a project the caller cannot see | 400 |
-| `expiresAt` on create that is not in the future | 400 |
+| `expiresAt` on create that is not in the future, or any `expiresAt` whose UTC year is outside 1 through 9999 | 400 |
 | `attributionClass` change through `/api-keys` | 400 |
 | Account name taken, ignoring case, on `/service-accounts` | 409 |
 | Key name taken | 409 |

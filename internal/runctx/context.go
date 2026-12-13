@@ -199,7 +199,25 @@ const (
 	StreamTypeStdout = 1
 	// StreamTypeStderr indicates stderr stream
 	StreamTypeStderr = 2
+	// StreamTypeAgentStream indicates the stream file of an agent.run step,
+	// which only an AgentStreamSaver writes.
+	StreamTypeAgentStream = 3
 )
+
+// AgentStreamSaver keeps the stream file of an agent.run step on the host
+// that keeps the logs of the run. A LogWriterFactory whose logs go to
+// another host implements it, or the step keeps no stream file there.
+type AgentStreamSaver interface {
+	// SaveAgentStream appends record, the masked stream of one execution of
+	// the step stepName, to the stream file of the step, after the records of
+	// its earlier executions, and returns once the host acknowledged it. The
+	// file is delivered and closed as the log streams of the step are: an
+	// error can come after the data reached the host, so the record can be in
+	// the file while the attempt fails with the reason stdout, and the file
+	// ends at its last record only once the step's logs close, so until then
+	// a record whose acknowledgment was lost can leave bytes after it.
+	SaveAgentStream(ctx context.Context, stepName string, record io.Reader) error
+}
 
 // UserEnvsMap returns only user-defined environment variables as a map,
 // excluding OS environment (BaseEnv). Use this for isolated execution environments.

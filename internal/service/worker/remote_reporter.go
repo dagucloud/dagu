@@ -5,6 +5,7 @@ package worker
 
 import (
 	"context"
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
@@ -73,6 +74,8 @@ func (m remoteRunMetadata) withAttemptID(attemptID string) remoteRunMetadata {
 	}
 	return m
 }
+
+var _ runtime.AgentStreamSaver = (*remoteRunReporter)(nil)
 
 type remoteRunReporter struct {
 	client    coordinator.Client
@@ -145,6 +148,16 @@ func (r *remoteRunReporter) NewStepWriter(ctx context.Context, stepName string, 
 		return &discardWriteCloser{}
 	}
 	return streamer.NewStepWriter(ctx, stepName, streamType)
+}
+
+// SaveAgentStream implements runtime.AgentStreamSaver through the log
+// streamer of the run of ctx.
+func (r *remoteRunReporter) SaveAgentStream(ctx context.Context, stepName string, record io.Reader) error {
+	streamer := r.logStreamerFor(r.metadataFromContext(ctx))
+	if streamer == nil {
+		return errors.New("the run has no log stream to its coordinator")
+	}
+	return streamer.SaveAgentStream(ctx, stepName, record)
 }
 
 func (r *remoteRunReporter) NewSchedulerLogWriter(ctx context.Context, localFile *os.File) io.WriteCloser {

@@ -1906,6 +1906,90 @@ func TestGenerateAPIKey_UniqueKeys(t *testing.T) {
 	}
 }
 
+// A key fails as an unknown key from its expiry on, a user's key as a
+// service-account key does, and stays listed with its expiry.
+func TestValidateAPIKeyExpiry(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	svc, _ := setupTestServiceWithAPIKeys(t)
+	now := time.Date(2026, 3, 1, 9, 0, 0, 0, time.UTC)
+	svc.now = func() time.Time { return now }
+	expiresAt := now.Add(time.Hour)
+	owner := createOwner(t, svc)
+
+	accountKey, err := svc.CreateAPIKey(ctx, CreateAPIKeyInput{
+		Name: "ci", Role: auth.RoleViewer, ExpiresAt: &expiresAt,
+	}, "admin-id")
+	require.NoError(t, err)
+	userKey, err := svc.CreateAPIKey(ctx, CreateAPIKeyInput{
+		Name: "alice-laptop", Role: auth.RoleViewer, ExpiresAt: &expiresAt,
+		AttributionClass: auth.APIKeyAttributionUserOwned, OwnerUserID: owner.ID,
+	}, "admin-id")
+	require.NoError(t, err)
+
+	for _, secret := range []string{accountKey.FullKey, userKey.FullKey} {
+		now = expiresAt.Add(-time.Nanosecond)
+		_, err := svc.ValidateAPIKey(ctx, secret)
+		require.NoError(t, err)
+		now = expiresAt
+		_, err = svc.ValidateAPIKey(ctx, secret)
+		require.ErrorIs(t, err, ErrInvalidAPIKey)
+	}
+
+	keys, err := svc.ListAPIKeys(ctx)
+	require.NoError(t, err)
+	require.Len(t, keys, 2)
+	for _, key := range keys {
+		require.NotNil(t, key.ExpiresAt, key.Name)
+		assert.True(t, expiresAt.Equal(*key.ExpiresAt), key.Name)
+	}
+}
+
+// A key is created only with an expiry in the future, through /api-keys and
+// on an account. A change may set any time, and a past one expires the key
+// at once; clearing the expiry restores it.
+func TestAPIKeyExpiryChanges(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	svc, _ := setupTestServiceWithAPIKeys(t)
+	now := time.Date(2026, 3, 1, 9, 0, 0, 0, time.UTC)
+	svc.now = func() time.Time { return now }
+
+	_, err := svc.CreateAPIKey(ctx, CreateAPIKeyInput{Name: "ci", Role: auth.RoleViewer, ExpiresAt: &now}, "admin-id")
+	require.ErrorIs(t, err, auth.ErrInvalidAPIKeyExpiry)
+	created, err := svc.CreateAPIKey(ctx, CreateAPIKeyInput{Name: "ci", Role: auth.RoleViewer}, "admin-id")
+	require.NoError(t, err)
+	_, err = svc.CreateServiceAccountKey(ctx, created.APIKey.ServiceAccountID, CreateServiceAccountKeyInput{
+		Name: "ci-2", AllowedSurfaces: auth.DefaultAPIKeySurfaces(), ExpiresAt: &now,
+	}, "admin-id")
+	require.ErrorIs(t, err, auth.ErrInvalidAPIKeyExpiry)
+
+	past := now.Add(-time.Hour)
+	updated, err := svc.UpdateAPIKey(ctx, created.APIKey.ID, UpdateAPIKeyInput{ExpiresAt: &past})
+	require.NoError(t, err)
+	require.NotNil(t, updated.ExpiresAt)
+	assert.True(t, past.Equal(*updated.ExpiresAt))
+	_, err = svc.ValidateAPIKey(ctx, created.FullKey)
+	require.ErrorIs(t, err, ErrInvalidAPIKey)
+
+	updated, err = svc.UpdateAPIKey(ctx, created.APIKey.ID, UpdateAPIKeyInput{ClearExpiresAt: true})
+	require.NoError(t, err)
+	assert.Nil(t, updated.ExpiresAt)
+	_, err = svc.ValidateAPIKey(ctx, created.FullKey)
+	require.NoError(t, err)
+
+	// A time whose UTC year is outside 1 through 9999 cannot be stored,
+	// on create or on change.
+	tooLate := time.Date(9999, 12, 31, 23, 0, 0, 0, time.FixedZone("", -5*60*60))
+	tooEarly := time.Date(1, 1, 1, 0, 0, 0, 0, time.FixedZone("", 60*60))
+	_, err = svc.CreateAPIKey(ctx, CreateAPIKeyInput{Name: "late", Role: auth.RoleViewer, ExpiresAt: &tooLate}, "admin-id")
+	require.ErrorIs(t, err, auth.ErrInvalidAPIKeyExpiry)
+	for _, expiresAt := range []time.Time{tooLate, tooEarly} {
+		_, err = svc.UpdateAPIKey(ctx, created.APIKey.ID, UpdateAPIKeyInput{ExpiresAt: &expiresAt})
+		require.ErrorIs(t, err, auth.ErrInvalidAPIKeyExpiry, expiresAt)
+	}
+}
+
 func BenchmarkService_ValidateAPIKey_DigestPath(b *testing.B) {
 	backend := testutil.NewMemoryBackend()
 	apiKeyStore, err := persiststore.NewAPIKeyStore(backend.Collection("apikeys"))

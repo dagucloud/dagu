@@ -1,0 +1,16 @@
+# Go types of this server's generated code that api.yaml leaves out, so a
+# client generated from api.yaml alone needs none of this package's types.
+# config.yaml applies it when `make api` generates api.gen.go.
+overlay: 1.0.0
+info:
+  title: Dagu server Go types
+  version: 1.0.0
+actions:
+  # A PATCH tells a null expiresAt, which clears the expiry, from one left
+  # out, which keeps it.
+  - target: $.components.schemas['UpdateAPIKeyRequest','UpdateServiceAccountKeyRequest'].properties.expiresAt
+    update:
+      x-go-type: NullableTime
+      x-go-type-skip-optional-pointer: true
+      x-omitempty: false
+      x-omitzero: true
