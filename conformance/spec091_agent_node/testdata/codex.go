@@ -1,0 +1,121 @@
+package main
+
+import (
+	"encoding/json"
+	"fmt"
+	"io"
+	"os"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
+)
+
+// codex is a fake Codex CLI for Spec 091. It never calls the model API. Each
+// run is one attempt n, counted by the lines of calls.txt in its working
+// directory. It writes its arguments as a JSON array to argv.<n>.json, the
+// sorted names of its environment to env.<n>.txt, the number of entries of
+// its CODEX_HOME to home.<n>.txt, and its stdin, which it reads to the end,
+// to stdin.<n>.txt. It then plays the scenario that the first word of the
+// prompt names.
+func main() {
+	n := countAttempt()
+	data, err := json.Marshal(os.Args[1:])
+	check(err)
+	check(os.WriteFile(fmt.Sprintf("argv.%d.json", n), data, 0o600))
+	var names []string
+	for _, entry := range os.Environ() {
+		name, _, _ := strings.Cut(entry, "=")
+		names = append(names, name)
+	}
+	slices.Sort(names)
+	check(os.WriteFile(fmt.Sprintf("env.%d.txt", n), []byte(strings.Join(names, "\n")+"\n"), 0o600))
+	entries, err := os.ReadDir(os.Getenv("CODEX_HOME"))
+	check(err)
+	check(os.WriteFile(fmt.Sprintf("home.%d.txt", n), []byte(fmt.Sprint(len(entries))), 0o600))
+	prompt, err := io.ReadAll(os.Stdin)
+	check(err)
+	check(os.WriteFile(fmt.Sprintf("stdin.%d.txt", n), prompt, 0o600))
+	scenario, _, _ := strings.Cut(strings.TrimPrefix(string(prompt), "-"), " ")
+	play(scenario)
+}
+
+// Lines of the stream.
+const (
+	started   = `{"type":"thread.started","thread_id":"t-1"}`
+	warning   = `{"type":"item.completed","item":{"id":"item_0","type":"error","message":"Model metadata for gpt-5 not found."}}`
+	turn      = `{"type":"turn.started"}`
+	completed = `{"type":"turn.completed","usage":{"input_tokens":88,"cached_input_tokens":0,"output_tokens":56,"reasoning_output_tokens":0}}`
+)
+
+// message is an item agent_message with text.
+func message(id, text string) string {
+	data, err := json.Marshal(text)
+	check(err)
+	return `{"type":"item.completed","item":{"id":"` + id + `","type":"agent_message","text":` + string(data) + `}}`
+}
+
+// play prints the stream of scenario and exits with its code.
+func play(scenario string) {
+	switch scenario {
+	case "text":
+		// A line that is not JSON, an MCP tool call of the CLI itself, and two
+		// agent messages, the last of which looks like JSON with spacing that
+		// a re-encoding would change.
+		emit(0, started, warning, turn, `this line is not JSON`,
+			`{"type":"item.started","item":{"id":"item_1","type":"mcp_tool_call","server":"codex","tool":"list_mcp_resources","status":"in_progress"}}`,
+			`{"type":"item.completed","item":{"id":"item_1","type":"mcp_tool_call","server":"codex","tool":"list_mcp_resources","status":"completed"}}`,
+			message("item_2", "first"),
+			message("item_3", `{ "verdict" :  "from the text" }`),
+			completed)
+	case "quiet":
+		emit(0, started, turn, message("item_1", "done"), completed)
+	case "silent":
+		emit(0, started, turn, completed)
+	case "failed":
+		emit(1, started, turn,
+			`{"type":"error","message":"unexpected status 500 Internal Server Error"}`,
+			`{"type":"turn.failed","error":{"message":"unexpected status 500 Internal Server Error"}}`)
+	case "crash":
+		fmt.Fprintln(os.Stderr, "Error: the CLI did not start")
+		os.Exit(1)
+	case "hang":
+		// The CLI waits for a provider that does not answer.
+		fmt.Println(started)
+		fmt.Println(turn)
+		time.Sleep(time.Hour)
+		fmt.Fprintln(os.Stderr, "the CLI was not stopped")
+		os.Exit(1)
+	default:
+		fmt.Fprintf(os.Stderr, "unknown scenario %q\n", scenario)
+		os.Exit(64)
+	}
+}
+
+// emit prints lines and exits with code.
+func emit(code int, lines ...string) {
+	for _, line := range lines {
+		fmt.Println(line)
+	}
+	os.Exit(code)
+}
+
+// countAttempt adds a line to calls.txt and returns the number of lines.
+func countAttempt() int {
+	file, err := os.OpenFile("calls.txt", os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+	check(err)
+	_, err = fmt.Fprintln(file, "call")
+	check(err)
+	check(file.Close())
+	data, err := fileutil.ReadFile("calls.txt")
+	check(err)
+	return strings.Count(string(data), "\n")
+}
+
+func check(err error) {
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+}
