@@ -24,11 +24,12 @@ import (
 
 // Spec 103, "Pool of restricted users". An isolated step holds a restricted
 // user of the range by the lock file of its ID in lockDir, from Begin to End.
-// Each Dagu process of the host takes the locks there, so an ID that one
-// process holds is busy for the others. A step on a private folder of a run
-// first takes the lock of that folder, so that the steps on one folder take
-// turns across processes. The order is the gate of the run, the slot of the
-// process, the folder, then the ID: a holder waits only for what comes later.
+// Each step opens the lock file on its own, and flock excludes two open files
+// of one process as it excludes two processes, so an ID that one step holds
+// is busy for every other step of the host. A step on a private folder of a
+// run first takes the lock of that folder the same way, so that the steps on
+// one folder take turns. The order is the gate of the run, the folder, then
+// the ID: a holder waits only for what comes later.
 
 // lockDir holds the lock files of the restricted users of the host.
 const lockDir = "/run/dagu"
@@ -38,10 +39,6 @@ const lockDir = "/run/dagu"
 const lockPoll = 100 * time.Millisecond
 
 var (
-	// slot holds one token: the process runs one sandboxed agent step at a
-	// time.
-	slot = make(chan struct{}, 1)
-
 	outOfUseMu sync.Mutex
 	// outOfUse holds the lock file of each ID that a step left unsafe. The
 	// lock stays until the process exits, so no step of any process takes
@@ -64,26 +61,9 @@ func isOutOfUse(uid uint32) bool {
 	return ok
 }
 
-// acquireSlot waits for the end of the sandboxed agent step that the process
-// runs, until ctx ends.
-func acquireSlot(ctx context.Context, log io.Writer) error {
-	select {
-	case slot <- struct{}{}:
-		return nil
-	default:
-	}
-	writeLine(log, WaitingLine)
-	select {
-	case slot <- struct{}{}:
-		return nil
-	case <-ctx.Done():
-		return ctx.Err()
-	}
-}
-
 // takeID takes a free ID of ids for a step and returns it with its lock. An
-// ID is free when no Dagu process of the host holds its lock and this process
-// does not keep it out of use. A free ID that fails the checks of assignment
+// ID is free when no step of a Dagu process of the host, this one included,
+// holds its lock and this process does not keep it out of use. A free ID that fails the checks of assignment
 // (checkAssignment) is refused, and the next one is tried. While no ID is
 // free and another holder has one, it waits until ctx ends. When no ID can
 // become free, the error names each ID that is out of use or refused, and
@@ -338,10 +318,9 @@ func (iso *isolation) checkMarkers() error {
 	return nil
 }
 
-// release gives back what the step holds: its restricted user, the lock of
-// the private folder of the run and the slot of the process. An err that
-// wraps ErrRunAborted left the restricted user unsafe, which stays out of
-// use until the process exits.
+// release gives back what the step holds: its restricted user and the lock
+// of the private folder of the run. An err that wraps ErrRunAborted left the
+// restricted user unsafe, which stays out of use until the process exits.
 func (iso *isolation) release(err error) {
 	if iso.idLock != nil {
 		if errors.Is(err, ErrRunAborted) {
@@ -355,5 +334,4 @@ func (iso *isolation) release(err error) {
 		_ = iso.folderLock.Close()
 		iso.folderLock = nil
 	}
-	<-slot
 }

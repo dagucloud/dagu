@@ -24,7 +24,9 @@ On main:
 - A worker runs isolated steps with the sandbox of its own configuration, the one it checked, also
   when it is embedded. With `sandbox.mode: user`, each isolated step takes a free restricted user of
   the range from the pool of [Spec 103](103-agent-sandbox.md#pool-of-restricted-users) and gives it
-  back at its end. The process runs its isolated steps one at a time. When it sets up an isolated
+  back at its end. Its isolated steps run at the same time, each as its own user, except those that
+  share the private folder of a run, which take turns
+  ([Spec 103](103-agent-sandbox.md#which-steps-still-take-turns)). When it sets up an isolated
   step, it checks the kernel and privilege prerequisites, skips an ID that is a user account or
   group of the host or that it cannot switch to, and clears the processes of the user it takes, and
   a failure fails that step.
@@ -43,8 +45,7 @@ On main:
   attempt gets them: a step of a child DAG that runs in the process of the worker fails its mount
   with `skills_mount`.
 
-Not implemented yet: isolated steps of one process that run at the same time, and the [clean state
-between runs](#clean-state-between-runs).
+Not implemented yet: the [clean state between runs](#clean-state-between-runs).
 
 ## Scope
 

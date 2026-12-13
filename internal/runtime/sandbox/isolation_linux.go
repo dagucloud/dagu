@@ -146,7 +146,8 @@ func isolate(ctx context.Context, req Request, step *Step) (*Step, error) {
 }
 
 func beginIsolation(ctx context.Context, req Request) (iso *isolation, err error) {
-	if err := acquireSlot(ctx, req.Log); err != nil {
+	// A step whose ctx has ended does not run.
+	if err := ctx.Err(); err != nil {
 		return nil, stepError(req.StepName, "wait for a restricted user", "", err)
 	}
 	iso = &isolation{
@@ -170,10 +171,6 @@ func beginIsolation(ctx context.Context, req Request) (iso *isolation, err error
 		}
 	}()
 
-	// The slot can be free when ctx has ended: the step then does not run.
-	if err := ctx.Err(); err != nil {
-		return iso, stepError(req.StepName, "wait for a restricted user", "", err)
-	}
 	if err := checkIsolationSupport(); err != nil {
 		return iso, stepError(req.StepName, "check the process", "", err)
 	}

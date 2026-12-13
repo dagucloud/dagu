@@ -11,10 +11,6 @@ has no final status, but not the status of the step. On a worker, an agent step 
 of that worker. A run whose agent step sets `with.sandbox: true` goes only to a worker that has a
 sandbox, which must also run `agent.run` ([Spec 092](092-agent-workers.md#agentrun-on-a-worker)).
 
-Not on main: the sandboxed agent steps of one process still run one at a time, not at the same time
-as [Which steps still take turns](#which-steps-still-take-turns) states. Steps of different processes
-run at the same time, as different restricted users.
-
 ## Overview
 
 In short:
