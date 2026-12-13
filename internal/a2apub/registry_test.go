@@ -415,32 +415,37 @@ type fileDAGs struct {
 	identified map[string]int
 }
 
-func (f *fileDAGs) read(ref string) (entry, file, name string, err error) {
-	entry = filepath.Join(f.dir, ref+".yaml")
-	if file, err = filepath.EvalSymlinks(entry); err != nil {
-		return "", "", "", err
+// found is what a lookup of a reference finds.
+type found struct{ entry, file, name string }
+
+func (f *fileDAGs) read(ref string) (found, error) {
+	entry := filepath.Join(f.dir, ref+".yaml")
+	file, err := filepath.EvalSymlinks(entry)
+	if err != nil {
+		return found{}, err
 	}
 	data, err := os.ReadFile(file)
 	if err != nil {
-		return entry, "", "", err
+		return found{entry: entry}, err
 	}
 	name, ok := strings.CutPrefix(strings.TrimSpace(string(data)), "name: ")
 	if !ok {
-		return entry, "", "", errors.New("malformed DAG")
+		return found{entry: entry}, errors.New("malformed DAG")
 	}
-	return entry, file, name, nil
+	return found{entry, file, name}, nil
 }
 
 func (f *fileDAGs) registry(dir string) *Registry {
 	return New(dir, func(_ context.Context, ref string) (*ir.DAG, error) {
-		_, file, name, err := f.read(ref)
+		got, err := f.read(ref)
 		if err != nil {
 			return nil, err
 		}
-		return &ir.DAG{Name: name, Location: file}, nil
+		return &ir.DAG{Name: got.name, Location: got.file}, nil
 	}, func(_ context.Context, ref string) (string, string, string, error) {
 		f.identified[ref]++
-		return f.read(ref)
+		got, err := f.read(ref)
+		return got.entry, got.file, got.name, err
 	})
 }
 
