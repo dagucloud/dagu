@@ -393,6 +393,33 @@ func TestUpdateAPIKeyKeepsConcurrentDisable(t *testing.T) {
 	}
 }
 
+// A /api-keys change writes only the account fields it sets: a rename keeps
+// a demotion another process wrote after the request read the account.
+func TestUpdateAPIKeyKeepsConcurrentAccess(t *testing.T) {
+	ctx := context.Background()
+	data := newKeyData()
+	svc := data.start(t)
+	created, err := svc.CreateAPIKey(ctx, CreateAPIKeyInput{Name: "ci", Role: auth.RoleOperator}, "admin-id")
+	require.NoError(t, err)
+	accountID := created.APIKey.ServiceAccountID
+
+	svc.serviceAccountStore = &beforeAccountWrite{ServiceAccountStore: svc.serviceAccountStore, hook: func() {
+		account, err := data.accounts().GetByID(ctx, accountID)
+		require.NoError(t, err)
+		account.Role = auth.RoleViewer
+		require.NoError(t, data.accounts().Update(ctx, account))
+	}}
+	key, err := svc.UpdateAPIKey(ctx, created.APIKey.ID, UpdateAPIKeyInput{ServiceAccountName: new("deploy")})
+	require.NoError(t, err)
+
+	account, err := data.accounts().GetByID(ctx, accountID)
+	require.NoError(t, err)
+	assert.Equal(t, "deploy", account.Name)
+	assert.Equal(t, auth.RoleViewer, account.Role)
+	assert.Equal(t, auth.RoleViewer, key.Role)
+	assert.Equal(t, auth.RoleViewer, data.storedKey(t, created.APIKey.ID).Role)
+}
+
 // A key's access change through /api-keys checks the account as stored: a
 // promotion another process wrote before the change refuses it, and a
 // refused key write does not undo a demotion written after the change.

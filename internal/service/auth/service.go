@@ -797,7 +797,7 @@ func (s *Service) UpdateAPIKey(ctx context.Context, id string, input UpdateAPIKe
 	var restoreAccount func() error
 	if account != nil && (input.Role != nil || input.WorkspaceAccess != nil ||
 		input.ProjectGrants != nil || input.ServiceAccountName != nil) {
-		previous, err := s.updateServiceAccount(ctx, account, apiKey, input.ServiceAccountName, input.Check)
+		previous, err := s.updateServiceAccount(ctx, account, apiKey, input)
 		if err != nil {
 			return nil, err
 		}

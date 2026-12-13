@@ -375,35 +375,41 @@ func (s *Service) serviceAccountsByID(ctx context.Context) (map[string]*auth.Ser
 	return byID, nil
 }
 
-// updateServiceAccount gives account the access of key and, when name is
-// set and is not the account's name, a name by the naming rule. A taken name
-// gets a number, since /api-keys never refuses a request for a name.
-// Only the access and name are written, over the account as stored, so a
-// change another process made to its other fields, such as a disable, stays.
-// check, when set, is given the account as stored and as it would be
-// stored. account is set to the stored result, and the account as stored
-// just before the write is returned.
+// updateServiceAccount gives account the role, workspace access, and project
+// grants that input sets and, when input sets a service account name that is
+// not the account's, a name by the naming rule. A taken name gets a number,
+// since /api-keys never refuses a request for a name. Only those fields are
+// written, over the account as stored, so a change another process made to
+// any other field, such as a disable or a demotion, stays. input.Check, when
+// set, is given the account as stored and as it would be stored. account is
+// set to the stored result, and the account as stored just before the write
+// is returned.
 func (s *Service) updateServiceAccount(
-	ctx context.Context, account *auth.ServiceAccount, key *auth.APIKey, name *string,
-	check func(before, after *auth.ServiceAccount) error,
+	ctx context.Context, account *auth.ServiceAccount, key *auth.APIKey, input UpdateAPIKeyInput,
 ) (auth.ServiceAccount, error) {
 	base := ""
-	if name != nil && *name != account.Name {
+	if name := input.ServiceAccountName; name != nil && *name != account.Name {
 		base = serviceAccountName(*name, key.Name, key.ID)
 	}
 	var before auth.ServiceAccount
 	for n := 1; ; n++ {
 		stored, err := s.serviceAccountStore.Modify(ctx, account.ID, func(stored *auth.ServiceAccount) error {
 			before = cloneServiceAccount(stored)
-			stored.Role = key.Role
-			stored.WorkspaceAccess = auth.CloneWorkspaceAccess(key.WorkspaceAccess)
-			stored.ProjectGrants = slices.Clone(key.ProjectGrants)
+			if input.Role != nil {
+				stored.Role = *input.Role
+			}
+			if input.WorkspaceAccess != nil {
+				stored.WorkspaceAccess = auth.CloneWorkspaceAccess(input.WorkspaceAccess)
+			}
+			if input.ProjectGrants != nil {
+				stored.ProjectGrants = slices.Clone(*input.ProjectGrants)
+			}
 			stored.UpdatedAt = key.UpdatedAt
 			if base != "" {
 				stored.Name = auth.NumberedServiceAccountName(base, n)
 			}
-			if check != nil {
-				return check(&before, stored)
+			if input.Check != nil {
+				return input.Check(&before, stored)
 			}
 			return nil
 		})
