@@ -280,6 +280,12 @@ export function opRenameStepField(
       for (const key of path.slice(0, -1)) {
         if (!isMap(container) && !isSeq(container)) break;
         container = childOf(container, key);
+        if (isAlias(container)) {
+          throw new OpError(
+            'invalidYaml',
+            `The path crosses an alias at "${key}".`
+          );
+        }
       }
       const pair = isMap(container)
         ? container.items.find((p) => keyText(p.key) === last)

@@ -922,4 +922,9 @@ describe('opRenameStepField', () => {
       'unsupportedForm'
     );
   });
+
+  it('gives invalidYaml for a path through an alias', () => {
+    const input = 'shared: &e\n  A: "1"\nsteps:\n  - name: a\n    env: *e\n';
+    expect(failure(rename(input, ['env', 'A'], 'A2'))).toBe('invalidYaml');
+  });
 });
