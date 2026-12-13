@@ -377,7 +377,7 @@ function ToolArguments({
     ...form.uiSchema,
     'ui:ObjectFieldTemplate': PlainObjectFieldTemplate,
   };
-  // The registry always holds rjsf's own ObjectField.
+  // The registry always holds an ObjectField.
   const ObjectField = registry.fields.ObjectField!;
   const candidates = contextCandidates(registry.formContext);
 
