@@ -11,7 +11,6 @@ import { schemaFormWidgets } from '@/features/dags/components/dag-execution/sche
 import type { EditorConnections, ReferenceCandidate } from '../../contracts';
 import { ConnectionField } from './ConnectionField';
 import { KeyValueField } from './KeyValueWidget';
-import { ObjectField } from './ObjectField';
 import { JsonValueField } from './JsonValueField';
 import { McpArgumentsField } from './McpArgumentsField';
 import { McpServerField } from './McpServerField';
@@ -60,12 +59,8 @@ export const inspectorWidgets: RegistryWidgetsType = {
   TextareaWidget: ReferenceTextareaWidget,
 };
 
-/**
- * Custom fields that `buildUiSchema` selects with `ui:field`, and the
- * object field in place of rjsf's own.
- */
+/** Custom fields that `buildUiSchema` selects with `ui:field`. */
 export const inspectorFields: RegistryFieldsType = {
-  ObjectField,
   KeyValue: KeyValueField,
   ValueOrReference: ValueOrReferenceField,
   FreeValue: FreeValueField,
