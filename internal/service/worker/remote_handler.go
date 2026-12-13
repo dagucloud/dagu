@@ -922,11 +922,18 @@ func (h *remoteTaskHandler) executeDAGRun(
 		if dagYAML == "" {
 			return nil, nil
 		}
-		dag, loadErr := spec.LoadYAML(ctx, []byte(dagYAML), spec.WithName(name), spec.DeferQueue())
+		loadOpts := []spec.LoadOption{spec.WithName(name), spec.DeferQueue()}
+		// The child runs with the base config of its caller, without its
+		// handlers, which can give it the model connection of its agent.run
+		// steps.
+		if dag != nil && len(dag.BaseConfigData) > 0 {
+			loadOpts = append(loadOpts, spec.WithBaseConfigContent(dag.BaseConfigData), spec.WithSkipBaseHandlers())
+		}
+		child, loadErr := spec.LoadYAML(ctx, []byte(dagYAML), loadOpts...)
 		if loadErr != nil {
 			return nil, fmt.Errorf("failed to parse DAG from remote: %w", loadErr)
 		}
-		return dag, nil
+		return child, nil
 	})
 
 	subWorkflowRunnerFactory := coordinator.NewSubWorkflowRunnerFactory(coordinator.SubWorkflowRunnerConfig{
