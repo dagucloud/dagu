@@ -1,0 +1,20 @@
+# One sandboxed agent step and one ordinary step, on the worker of
+# compose.yaml. The agent runs as a restricted user and writes hello.txt; the
+# step verify runs as the worker user and reads the file as data. A step that
+# ran a file that the agent wrote would run the agent's code as the worker
+# user, with that step's secrets.
+steps:
+  - id: code
+    action: agent.run
+    with:
+      provider: claude
+      connection: cle1
+      model: sonnet
+      prompt: Write the file hello.txt, which holds the word hello.
+      sandbox: true
+      tools:
+        builtin: { read: true, write: true }
+
+  - id: verify
+    depends: [code]
+    run: '[ "$(cat hello.txt)" = hello ]'
