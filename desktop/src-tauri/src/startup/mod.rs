@@ -234,7 +234,7 @@ pub(crate) fn open(app: &AppHandle) {
         && bind_desktop_user(app, &desktop, &locator).is_some()
     {
         // A window may show the splash.
-        window::reload(app);
+        window::refresh_splash(app);
     }
     show_dagu(app, &locator, true);
 }
@@ -258,7 +258,8 @@ fn show_dagu(app: &AppHandle, locator: &Locator, asked: bool) {
             }
         }
         _ if asked => window::show(app),
-        _ => window::reload(app),
+        Ok(_) => window::refresh_splash(app),
+        Err(_) => {}
     }
 }
 

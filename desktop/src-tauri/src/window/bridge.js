@@ -47,7 +47,9 @@
       event.preventDefault();
       if (event.repeat) return;
       if (action === 'reload') {
-        location.reload();
+        if (window.dispatchEvent(new Event('dagu:reload', { cancelable: true }))) {
+          location.reload();
+        }
       } else {
         history.go(action === 'back' ? -1 : 1);
       }

@@ -139,6 +139,46 @@ test('desktop startup shows the mascot and respects reduced motion @webkit', asy
   await expect(page.locator('img')).toBeVisible();
 });
 
+test('desktop keeps the same mascot through startup and retries @webkit', async ({
+  page,
+}) => {
+  const url = origin + '/dags/backup?remoteNode=local#logs';
+  let state: { error: string } | { stage: string } | { ready: true } = {
+    error: 'Dagu is not running.',
+  };
+  let pages = 0;
+  await page.clock.install();
+  await page.route(origin + '/**', (route) => {
+    if (route.request().isNavigationRequest()) pages++;
+    return route.fulfill({
+      contentType: 'text/html',
+      body: 'ready' in state ? 'Backup workflow' : splash,
+    });
+  });
+  await serveMascot(page);
+  await page.route(origin + '/.dagu-desktop/startup', (route) =>
+    route.fulfill({ json: state })
+  );
+  await page.goto(url);
+  const mascot = await page.locator('img').evaluateHandle((img) => img);
+  const status = page.getByRole('status');
+  await page.clock.fastForward(3000);
+  await expect(status).toContainText('Dagu is not running.');
+  state = { stage: 'Preparing your desktop session' };
+  await page.getByRole('button', { name: 'Try again' }).click();
+  await expect(page.getByText(state.stage)).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Try again' })).toBeHidden();
+  expect(await mascot.evaluate((img) => img === document.images[0])).toBe(true);
+  await expect(page.locator('img')).toBeVisible();
+  expect(pages).toBe(1);
+
+  state = { ready: true };
+  await page.evaluate(() => window.dispatchEvent(new Event('dagu:startup')));
+  await expect(page.getByText('Backup workflow')).toBeVisible();
+  await expect(page).toHaveURL(url);
+  expect(pages).toBe(2);
+});
+
 for (const retry of ['Try again', 'Meta+r']) {
   test(`desktop ${retry} keeps the full workflow URL @webkit`, async ({
     page,
@@ -158,6 +198,9 @@ for (const retry of ['Try again', 'Meta+r']) {
       })
     );
     await serveMascot(page);
+    await page.route(origin + '/.dagu-desktop/startup', (route) =>
+      route.fulfill({ json: { ready: available } })
+    );
     await page.goto(url);
     available = true;
     if (retry === 'Try again') {

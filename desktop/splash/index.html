@@ -7,7 +7,6 @@ SPDX-License-Identifier: GPL-3.0-or-later
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <!-- refresh -->
     <title>Dagu</title>
     <style>
       :root {
@@ -141,7 +140,8 @@ SPDX-License-Identifier: GPL-3.0-or-later
         user-select: text;
       }
 
-      .message { min-height: 126px; }
+      /* Wrapped errors and the retry button must not move the rocket. */
+      .message { height: 150px; }
       #reason:empty, #reason:empty ~ .retry, #reason:not(:empty) ~ .starting {
         display: none;
       }
@@ -202,11 +202,11 @@ SPDX-License-Identifier: GPL-3.0-or-later
         <h1 id="reason"><!-- reason --></h1>
         <div class="starting">
           <h1>Starting Dagu…</h1>
-          <p><!-- stage --></p>
+          <p id="stage"><!-- stage --></p>
         </div>
         <div class="retry">
           <p>Retrying automatically. If Dagu is stopped, choose Start Dagu in the Dagu menu.</p>
-          <button type="button" onclick="location.reload()">Try again</button>
+          <button type="button" id="retry">Try again</button>
         </div>
       </div>
     </main>
@@ -215,6 +215,50 @@ SPDX-License-Identifier: GPL-3.0-or-later
       const coast = () => ship.classList.remove('firing');
       ship.addEventListener('animationend', coast);
       ship.addEventListener('animationcancel', coast);
+
+      const reason = document.getElementById('reason');
+      const stage = document.getElementById('stage');
+      const retry = document.getElementById('retry');
+      const retryDelay = 3000;
+      let timer;
+      let checking = false;
+
+      function schedule() {
+        clearTimeout(timer);
+        if (!document.hidden) timer = setTimeout(check, retryDelay);
+      }
+
+      async function check() {
+        clearTimeout(timer);
+        if (checking || document.hidden) return;
+        checking = true;
+        retry.disabled = true;
+        try {
+          const response = await fetch('/.dagu-desktop/startup', { cache: 'no-store' });
+          const state = await response.json();
+          if (state.ready) {
+            // Keep the full workflow URL, including its query and fragment.
+            location.reload();
+            return;
+          }
+          if (state.stage) stage.textContent = state.stage;
+          reason.textContent = state.error || '';
+        } catch {
+          reason.textContent = 'Could not check the local service.';
+        }
+        checking = false;
+        retry.disabled = false;
+        schedule();
+      }
+
+      retry.addEventListener('click', check);
+      window.addEventListener('dagu:startup', check);
+      window.addEventListener('dagu:reload', (event) => {
+        event.preventDefault();
+        check();
+      });
+      document.addEventListener('visibilitychange', check);
+      schedule();
     </script>
   </body>
 </html>

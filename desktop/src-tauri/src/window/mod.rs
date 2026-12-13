@@ -226,12 +226,11 @@ pub(crate) fn present(
     Ok(())
 }
 
-/// Loads the page of each window of Dagu again, as when the server it
-/// shows changed.
-pub(crate) fn reload(app: &AppHandle) {
+/// Wakes waiting splash pages without interrupting an already loaded UI.
+pub(crate) fn refresh_splash(app: &AppHandle) {
     for (label, window) in app.webview_windows() {
         if label.starts_with(LABEL_PREFIX) {
-            let _ = window.reload();
+            let _ = window.eval("window.dispatchEvent(new Event('dagu:startup'))");
         }
     }
 }
