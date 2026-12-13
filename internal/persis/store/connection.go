@@ -215,7 +215,7 @@ func (s *ConnectionStore) UpdateApp(ctx context.Context, id string, fn func(*con
 // sameModelCredential reports whether a and b send the same key to the same
 // URLs in the same way.
 func sameModelCredential(a, b connection.ModelCredential) bool {
-	return a.Key == b.Key && a.KeyUpdatedAt == b.KeyUpdatedAt && a.ModelsURL == b.ModelsURL && maps.Equal(a.Endpoints, b.Endpoints)
+	return a.Key == b.Key && a.KeyUpdatedAt.Equal(b.KeyUpdatedAt) && a.ModelsURL == b.ModelsURL && maps.Equal(a.Endpoints, b.Endpoints)
 }
 
 func (s *ConnectionStore) DeleteApp(ctx context.Context, id string) error {
