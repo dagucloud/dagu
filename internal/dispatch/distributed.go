@@ -314,16 +314,10 @@ func RunsConnectionConsumers(have, need []string) bool {
 }
 
 // MeetsSandboxNeed reports whether a worker with the sandbox mode mode runs
-// a task that needs, or does not need, a sandbox. Both modes count: off is
-// the administrator's choice for that worker. A worker without a mode runs
-// no task that needs one.
+// a task that needs, or does not need, a sandbox. A worker without the mode
+// user has no sandbox and runs no task that needs one.
 func MeetsSandboxNeed(mode string, needsSandbox bool) bool {
-	switch config.SandboxMode(mode) {
-	case config.SandboxModeUser, config.SandboxModeOff:
-		return true
-	default:
-		return !needsSandbox
-	}
+	return config.SandboxMode(mode) == config.SandboxModeUser || !needsSandbox
 }
 
 // RunsSandboxNeed reports whether the worker of the record may run a task

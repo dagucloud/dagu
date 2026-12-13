@@ -352,17 +352,6 @@ func (f *testFixture) setupWorkerMode(
 	return f.runWorker(f.coord.Context, workerID, labels, workerConfig, isolated, afterAckHook)
 }
 
-// setupSandboxWorker starts a worker whose configuration sets sandbox.mode.
-// Its runs read that configuration from their context, as in a worker
-// process.
-func (f *testFixture) setupSandboxWorker(workerID string, labels map[string]string, mode config.SandboxMode) *worker.Worker {
-	f.t.Helper()
-
-	cfgCopy := *f.coord.Config
-	cfgCopy.Sandbox = config.SandboxConfig{Mode: mode}
-	return f.runWorker(config.WithConfig(f.coord.Context, &cfgCopy), workerID, labels, &cfgCopy, false, nil)
-}
-
 // runWorker starts a worker with workerConfig on ctx. An isolated worker
 // shares no store with the coordinator.
 func (f *testFixture) runWorker(

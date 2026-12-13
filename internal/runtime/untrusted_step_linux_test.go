@@ -15,7 +15,6 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
 	"github.com/dagucloud/dagu/v2/internal/runtime/untrusted"
@@ -35,7 +34,7 @@ func TestOpenStepFileInChildRun(t *testing.T) {
 	}
 
 	parent := runtime.NewContext(context.Background(), &ir.DAG{Name: "agent"}, "run-1", "")
-	step, err := untrusted.Begin(parent, untrusted.Request{StepName: "ask", Config: config.SandboxConfig{Mode: config.SandboxModeOff}, Log: io.Discard})
+	step, err := untrusted.Begin(parent, untrusted.Request{StepName: "ask", Log: io.Discard})
 	require.NoError(t, err)
 	childOf := func(dag *ir.DAG) context.Context {
 		ctx := untrusted.ForChildRun(untrusted.WithStep(parent, step), parentDir)

@@ -113,17 +113,16 @@ func TestSandboxCheckedBeforeSideEffects(t *testing.T) {
 	assert.Empty(t, status.Log, "the status was not changed")
 }
 
-// Without sandbox.mode, an agent.run step fails with sandbox_required, and
-// the message names the configuration file that the command read.
-func TestSandboxRequiredNamesConfigFile(t *testing.T) {
+// On a host without a sandbox, an agent.run step with sandbox: true fails,
+// and the message names the configuration file that the command read.
+func TestSandboxedStepNamesConfigFile(t *testing.T) {
 	t.Parallel()
 
 	th := test.SetupCommand(t)
-	dag := th.DAG(t, "steps:\n  - id: verify\n    action: agent.run\n    with: {provider: claude, prompt: hi}\n")
+	dag := th.DAG(t, "steps:\n  - id: verify\n    action: agent.run\n    with: {provider: claude, prompt: hi, sandbox: true}\n")
 	err := th.RunCommandWithError(t, cmd.Start(), test.CmdTest{Args: []string{"start", dag.Location}})
-	require.ErrorContains(t, err, `untrusted step "verify": sandbox_required: this step needs a sandbox. `+
-		`To run it as the Dagu user, set "sandbox: {mode: off}" in `+strconv.Quote(th.Config.Paths.ConfigFileUsed)+
-		`; to isolate it as a restricted user, run Dagu in a container with mode: user instead.`)
+	require.ErrorContains(t, err, `agent step "verify": with.sandbox: true needs a sandbox on this host: `+
+		`set "sandbox: {mode: user}" in `+strconv.Quote(th.Config.Paths.ConfigFileUsed)+` on Linux, or set with.sandbox: false`)
 }
 
 // A restart that would start its run in this process checks the sandbox
@@ -154,28 +153,27 @@ func TestRestartChecksSandboxBeforeStop(t *testing.T) {
 }
 
 // dagu sandbox check prints the range of restricted user IDs and the result,
-// and exits nonzero when the check fails. Without a sandbox user it says what
-// an untrusted step does. It reads only the configuration, so the home holds
+// and exits nonzero when the check fails. Without a sandbox it says what an
+// agent step with sandbox: true does. It reads only the configuration, so the home holds
 // nothing new afterwards: no state is opened, migrated or changed.
 func TestSandboxCheckCommand(t *testing.T) {
 	t.Parallel()
 
-	for _, tc := range []struct {
-		name   string
-		config string
-		want   string
-	}{
-		{"None", "", "Sandbox: none, an untrusted step fails with sandbox_required\n"},
-		{"Off", "sandbox:\n  mode: off\n", "Sandbox: off, an untrusted step runs as the Dagu user\n"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
+	t.Run("None", func(t *testing.T) {
+		t.Parallel()
 
-			out, err := runSandboxCheck(t, tc.config)
-			require.NoError(t, err)
-			assert.Equal(t, tc.want, out)
-		})
-	}
+		out, err := runSandboxCheck(t, "")
+		require.NoError(t, err)
+		assert.Equal(t, "Sandbox: none, an agent step with sandbox: true fails before it starts\n", out)
+	})
+
+	// A block without a mode is no host without a sandbox: the command fails.
+	t.Run("BlockWithoutMode", func(t *testing.T) {
+		t.Parallel()
+
+		_, err := runSandboxCheck(t, "sandbox: {}\n")
+		require.ErrorContains(t, err, `config: key "sandbox.mode" is required in the block sandbox: set it to "user", or remove the block`)
+	})
 
 	t.Run("RangeHoldsOwnID", func(t *testing.T) {
 		t.Parallel()

@@ -4,12 +4,10 @@
 
 Partially implemented. A section marked "(planned)" is not on main.
 
-Main has [Step secrets](#step-secrets) and [Isolation](#isolation), on Linux with one restricted
-user for each process. For a step of a child DAG that runs in the process of its parent, the
-coordinator checks that the attempt has no final status, but not the status of the step.
-
-On main, every `agent.run` step runs isolated (or fails without a sandbox mode), by an older rule
-that pull request #5022 and its follow-ups remove; this spec describes the result.
+Main has [Step secrets](#step-secrets), [The sandbox of an agent step](#the-sandbox-of-an-agent-step)
+and [Isolation](#isolation), on Linux with one restricted user for each process. For a step of a
+child DAG that runs in the process of its parent, the coordinator checks that the attempt has no
+final status, but not the status of the step.
 
 ## Overview
 
@@ -103,7 +101,7 @@ DAG of `type: agent` has none while its attempt runs. Otherwise the step fails w
 `PermissionDenied`, naming the step and the secret. When a step ends, the worker removes its
 secrets from the variables of every later process.
 
-## The sandbox of an agent step (planned)
+## The sandbox of an agent step
 
 In short:
 
@@ -121,7 +119,7 @@ In short:
 
 The value is a literal `true` or `false`. `dagu validate` rejects any other value, a reference
 included, because Dagu places the run on a worker when it loads the DAG ([Spec
-092](092-agent-workers.md#routing-planned)).
+092](092-agent-workers.md#routing)).
 
 The error of `with.sandbox: true` on a host without a sandbox names the step and the configuration
 file that the process read, or the path where it looked for one:
@@ -135,8 +133,8 @@ agent step "fix": with.sandbox: true needs a sandbox on this host: set "sandbox:
 | | `sandbox: true` | `sandbox: false` |
 | --- | --- | --- |
 | Runs as | The restricted user. | The Dagu user. |
-| `HOME` and `TMPDIR` | A new private folder of the step. | Those of the Dagu user. Temporary folders of the step lie in the temp folder of the host. |
-| Files of the CLI | Its config, MCP and skills files lie in private or read-only folders. The CLI works in a new folder in the work directory. | As Spec 091 states. |
+| `HOME` and `TMPDIR` | A new private folder of the step. | Those of the Dagu user, except the `HOME` of `codex`, which is the config folder of its attempt ([Spec 091](091-agent-node.md#command-of-codex)). Temporary folders of the step lie in the temp folder of the host. |
+| Files of the CLI | Its config, MCP and skills files lie in private or read-only folders. `claude` works in the working directory of the step, which [Isolation](#isolation) requires to lie in the work directory; `codex` works in a new folder in the work directory ([Spec 091](091-agent-node.md#command-of-codex)). | As Spec 091 states. |
 | `DAGU_OUTPUT_FILE` | A copy that the restricted user can write, copied back when the step ends. | The output file of the step. |
 | `WEBHOOK_PAYLOAD_FILE` | A read-only copy. | The payload file of the run. |
 | Other steps of its run | Wait until it ends. | Run as the DAG schedules them. |

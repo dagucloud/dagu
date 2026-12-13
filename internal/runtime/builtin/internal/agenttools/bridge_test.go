@@ -18,7 +18,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/runctx"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
@@ -173,7 +172,7 @@ func startTestBridgeWith(t *testing.T, runs *childRuns, maxToolCalls int) (*Brid
 	ctx := runctx.NewContext(base, &ir.DAG{Name: "parent", LocalDAGs: locals}, "run-1", "/tmp/log",
 		runctx.WithRootDAGRun(ir.NewDAGRunRef("parent", "run-1")), runctx.WithWorkDir(testWorkDir))
 	ctx = runtime.WithEnv(ctx, runtime.NewEnv(ctx, ir.Step{Name: "ask"}))
-	step, err := untrusted.Begin(ctx, untrusted.Request{StepName: "ask", Config: config.SandboxConfig{Mode: config.SandboxModeOff}, Log: io.Discard})
+	step, err := untrusted.Begin(ctx, untrusted.Request{StepName: "ask", Log: io.Discard})
 	require.NoError(t, err)
 	ctx = untrusted.WithStep(ctx, step)
 

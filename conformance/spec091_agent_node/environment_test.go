@@ -4,6 +4,8 @@
 package spec091_agent_node_test
 
 import (
+	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -14,8 +16,8 @@ import (
 )
 
 // An agent.run step starts its CLI with no secret of the run, with no DAGU_
-// variable but DAGU_OUTPUT_FILE, and with the PATH of its step. With
-// sandbox.mode: off it runs as the Dagu user, which its log says (Spec 103).
+// variable but DAGU_OUTPUT_FILE, and with the PATH of its step. Without
+// sandbox: true it runs as the Dagu user, which its log says (Spec 103).
 func TestAgentStepEnvironment(t *testing.T) {
 	t.Parallel()
 	p := newProject(t)
@@ -36,13 +38,15 @@ func TestAgentStepEnvironment(t *testing.T) {
 	assert.Contains(t, string(stderr), "sandbox: off (this step runs as the Dagu user)")
 }
 
-// Without sandbox.mode, an agent.run step fails with sandbox_required before
-// its CLI starts (Spec 103).
-func TestAgentStepNeedsSandbox(t *testing.T) {
+// On a host without a sandbox, an agent.run step with sandbox: true fails
+// before its CLI starts, and the error names the step and the configuration
+// file where Dagu looked for one (Spec 103, "Default and errors").
+func TestSandboxedAgentStepNeedsHostSandbox(t *testing.T) {
 	t.Parallel()
 	p := newProject(t)
-	result := p.dagu.RunWithEnv(p.env, "start", "minimal.yaml")
+	result := p.start("sandboxed.yaml")
 	result.ExpectNonZeroExitCode()
-	require.Contains(t, result.Stdout()+result.Stderr(), "sandbox_required")
+	require.Contains(t, result.Stdout()+result.Stderr(), `agent step "review": with.sandbox: true needs a sandbox on this host: set "sandbox: {mode: user}" in `+
+		strconv.Quote(filepath.Join(p.home, "config.yaml"))+` on Linux, or set with.sandbox: false`)
 	require.Zero(t, p.attempts(), "the CLI did not start")
 }

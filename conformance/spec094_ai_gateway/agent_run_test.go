@@ -25,9 +25,7 @@ func TestLocalAgentRun(t *testing.T) {
 	fake := &provider{}
 	env, _, _ := gatewayHome(t, fake.start(t))
 	dagu := harness.NewRunner(t)
-	// sandbox.mode: off runs an agent.run step without a restricted user
-	// (Spec 103).
-	result := dagu.RunWithEnv(claudeEnv(t, dagu, env), "start", "--config", "sandbox_off_config.yaml", "agent_run.yaml")
+	result := dagu.RunWithEnv(claudeEnv(t, dagu, env), "start", "agent_run.yaml")
 	result.ExpectExitCode(0)
 
 	require.Equal(t, []string{"POST /v1/messages " + modelKey}, fake.requests())
@@ -71,7 +69,7 @@ func TestLocalAgentRunCodex(t *testing.T) {
 	fake := &provider{}
 	env := codexHome(t, fake.start(t))
 	dagu := harness.NewRunner(t)
-	result := dagu.RunWithEnv(codexEnv(t, dagu, env), "start", "--config", "sandbox_off_config.yaml", "agent_run_codex.yaml")
+	result := dagu.RunWithEnv(codexEnv(t, dagu, env), "start", "agent_run_codex.yaml")
 	result.ExpectExitCode(0)
 
 	require.Equal(t, []string{"POST /responses " + modelKey}, fake.requests())
@@ -124,7 +122,7 @@ func TestLocalAgentRunKeyRejected(t *testing.T) {
 			fake := &provider{status: http.StatusUnauthorized}
 			env := tc.home(t, fake.start(t))
 			dagu := harness.NewRunner(t)
-			result := dagu.RunWithEnv(tc.cli(t, dagu, env), "start", "--config", "sandbox_off_config.yaml", tc.fixture)
+			result := dagu.RunWithEnv(tc.cli(t, dagu, env), "start", tc.fixture)
 
 			output := result.Stdout() + result.Stderr()
 			require.Contains(t, output, `agent attempt ended auth_required (key_rejected): connection "`+tc.connection+`": key_rejected`)

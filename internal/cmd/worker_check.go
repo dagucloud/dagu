@@ -69,8 +69,8 @@ func checkWorkerLink(ctx *Context, out io.Writer) error {
 	return workerCheckVerdict(out, start.Removed, failed, len(members), len(ctx.Config.Worker.Coordinators) == 0)
 }
 
-// checkWorkerSandbox runs, for sandbox.mode: user, the check of a worker at
-// start (Spec 092) and prints its result. Another mode needs no check.
+// checkWorkerSandbox runs, on a host with a sandbox, the check of a worker at
+// start (Spec 092) and prints its result. A host without one needs no check.
 func checkWorkerSandbox(out io.Writer, cfg *config.Config) error {
 	if cfg.Sandbox.Mode != config.SandboxModeUser {
 		return nil

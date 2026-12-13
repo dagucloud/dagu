@@ -114,6 +114,9 @@ type Context struct {
 	WebhookPayloadFile string
 	// HasUntrustedStep reports whether a step of DAG is an agent.run step.
 	HasUntrustedStep bool
+	// HasSandboxedStep reports whether a step of DAG is an agent.run step
+	// with sandbox: true.
+	HasSandboxedStep bool
 	// StepGate lets an isolated untrusted step hold the run alone. It is nil
 	// in a run without an untrusted step.
 	StepGate *StepGate
@@ -881,6 +884,7 @@ func NewContext(
 	options.RunWorkDir = options.workDir
 	options.WebhookPayloadFile = options.webhookPayloadFile
 	options.HasUntrustedStep = hasUntrustedStep
+	options.HasSandboxedStep = dag.HasSandboxedStep()
 	if hasUntrustedStep {
 		options.StepGate = NewStepGate()
 	}
