@@ -308,7 +308,16 @@ func (s *APIKeyStore) PromoteDigest(ctx context.Context, id, digest string) erro
 	if digest == "" {
 		return auth.ErrInvalidAPIKeyHash
 	}
+	// A write by another process since the read conflicts, and the
+	// promotion applies again to what it left.
+	return retryConflict(ctx, func(ctx context.Context) error {
+		return s.promoteDigestOnce(ctx, id, digest)
+	})
+}
 
+// promoteDigestOnce adds digest to the stored key as read, and returns
+// [persis.ErrConflict] when the stored key changed before the write.
+func (s *APIKeyStore) promoteDigestOnce(ctx context.Context, id, digest string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
@@ -339,13 +348,10 @@ func (s *APIKeyStore) PromoteDigest(ctx context.Context, id, digest string) erro
 	if err != nil {
 		return err
 	}
-	now := time.Now().UTC()
-	if err := s.col.Put(ctx, &persis.Record{
-		ID:        rec.ID,
-		Data:      data,
-		CreatedAt: rec.CreatedAt,
-		UpdatedAt: now,
-	}); err != nil {
+	if err := s.col.CompareAndSwap(ctx, id, rec.Data, data); err != nil {
+		if errors.Is(err, persis.ErrNotFound) {
+			return auth.ErrAPIKeyNotFound
+		}
 		return err
 	}
 	s.byDigest[digest] = id
