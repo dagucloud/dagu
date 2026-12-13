@@ -1,13 +1,28 @@
 // Copyright (C) 2026 Yota Hamada
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
+import { useCallback, useMemo, useState } from 'react';
+import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { stringify } from 'yaml';
 import {
+  ConnectionProviderName,
+  ConnectionStatus,
   ValidationIssueSeverity,
   ValidationIssueSource,
 } from '@/api/v1/schema';
-import type { StepView, ValidationIssue } from '../../contracts';
+import { connectionHint } from '@/features/dags/components/dag-editor/__tests__/connectionHint';
+import type { ConnectionTool } from '@/features/dags/components/dag-editor/connectionSchema';
+import type {
+  DagEditOp,
+  EditorConnections,
+  EditorCustomActionHint,
+  JSONSchema,
+  StepView,
+  ValidationIssue,
+} from '../../contracts';
+import { applyEdit, parseDagDoc, parseDagDocLenient } from '../../doc';
 import {
   FORM_CONTROLS,
   PARAMETERS_DEBOUNCE_MS,
@@ -19,31 +34,126 @@ import {
   routerStep,
   schemaSample,
 } from './fixtures';
+import { ready, tracker } from './mcpFixtures';
+import { realSchema } from './realSchema';
+
+vi.mock('@/pages/connections/shared', async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  useConnectionAccess: () => ({ canTest: true, canManage: true }),
+}));
 
 function setup(
   step: StepView,
   options: {
     readOnly?: boolean;
     fieldIssues?: Record<string, ValidationIssue[]>;
+    schema?: JSONSchema;
+    connections?: EditorConnections;
+    customActions?: EditorCustomActionHint[];
   } = {}
 ) {
   const onEdit = vi.fn();
-  const view = render(
+  const section = (shown: StepView) => (
     <ParametersSection
-      step={step}
+      step={shown}
       readOnly={options.readOnly ?? false}
       onEdit={onEdit}
       fieldIssues={options.fieldIssues ?? {}}
-      schema={schemaSample}
-      customActions={[]}
+      schema={options.schema ?? schemaSample}
+      customActions={options.customActions ?? []}
+      connections={options.connections}
       candidates={[]}
     />
   );
-  return { ...view, onEdit };
+  const view = render(section(step), { wrapper: MemoryRouter });
+  // Another step value, as undo or an edit of the YAML gives it.
+  const setStep = (next: StepView) => view.rerender(section(next));
+  return { ...view, onEdit, setStep };
+}
+
+/**
+ * Renders the section for the first step of a DAG text, as the editor
+ * does: each edit goes through applyEdit, and the step is parsed back from
+ * the new text. `setText` replaces the text, as undo or an edit of the
+ * YAML does.
+ */
+function setupYaml(
+  initial: string,
+  options: {
+    schema?: JSONSchema;
+    connections?: EditorConnections;
+    customActions?: EditorCustomActionHint[];
+  } = {}
+) {
+  const doc = { text: initial, ops: [] as DagEditOp[] };
+  let show: (text: string) => void = () => undefined;
+  function Editor() {
+    const [text, setText] = useState(doc.text);
+    show = setText;
+    const step = useMemo(() => parseDagDocLenient(text).steps[0]!, [text]);
+    const onEdit = useCallback((op: DagEditOp) => {
+      doc.ops.push(op);
+      const result = applyEdit(doc.text, op);
+      if (!result.ok) throw new Error(result.message);
+      doc.text = result.text;
+      setText(result.text);
+    }, []);
+    return (
+      <ParametersSection
+        step={step}
+        readOnly={false}
+        onEdit={onEdit}
+        fieldIssues={{}}
+        schema={options.schema ?? schemaSample}
+        customActions={options.customActions ?? []}
+        connections={options.connections}
+        candidates={[]}
+      />
+    );
+  }
+  render(<Editor />, { wrapper: MemoryRouter });
+  return {
+    ops: doc.ops,
+    /** The `with` block of the step that the text holds. */
+    withValue: () => parseDagDoc(doc.text).steps[0]?.value.with,
+    setText: (text: string) =>
+      act(() => {
+        doc.text = text;
+        show(text);
+      }),
+  };
 }
 
 const wait = () =>
   act(() => vi.advanceTimersByTime(PARAMETERS_DEBOUNCE_MS + 10));
+
+/** A custom action with a list of objects, each a scalar or a reference. */
+const ROWS_ACTION: EditorCustomActionHint = {
+  name: 'my.rows',
+  inputSchema: {
+    type: 'object',
+    properties: {
+      rows: {
+        type: 'array',
+        items: {
+          type: 'object',
+          properties: {
+            n: { oneOf: [{ type: 'integer' }, { type: 'string' }] },
+            name: { type: 'string' },
+          },
+        },
+      },
+    },
+  },
+};
+
+const PROTO_ROW = '{"__proto__": "p", "name": "r"}';
+
+const rowsStep = (withValue: Record<string, unknown>): StepView => ({
+  ...httpStep,
+  action: ROWS_ACTION.name,
+  value: { name: 'rows', action: ROWS_ACTION.name, with: withValue },
+});
 
 describe('ParametersSection', () => {
   beforeEach(() => vi.useFakeTimers());
@@ -99,6 +209,73 @@ describe('ParametersSection', () => {
       path: ['with', 'headers', 'X'],
       value: undefined,
     });
+  });
+
+  // rjsf copies the form data key by key, which drops a __proto__ key: an
+  // edit of another field leaves it in the step.
+  it('keeps a __proto__ key of the step on an edit of another field', () => {
+    const { onEdit } = setup({
+      ...httpStepWithHeaders,
+      value: {
+        ...httpStepWithHeaders.value,
+        with: {
+          method: 'GET',
+          url: 'https://example.com',
+          headers: JSON.parse('{"__proto__": "x", "X": "a"}'),
+        },
+      },
+    });
+    fireEvent.change(screen.getByLabelText('url'), {
+      target: { value: 'https://example.com/items' },
+    });
+    wait();
+    expect(onEdit.mock.calls.map(([op]) => op.path)).toEqual([['with', 'url']]);
+  });
+
+  // rjsf keeps the items of a list as they are: a list written as a whole,
+  // as on Add Item, keeps a __proto__ key of an item.
+  it('writes a list with a __proto__ key of an item', () => {
+    const { onEdit } = setup(rowsStep({ rows: [JSON.parse(PROTO_ROW)] }), {
+      customActions: [ROWS_ACTION],
+    });
+    fireEvent.change(screen.getByDisplayValue('r'), {
+      target: { value: 'rr' },
+    });
+    wait();
+    fireEvent.click(screen.getByRole('button', { name: /add item/i }));
+    wait();
+    expect(onEdit.mock.calls.map(([op]) => op.path)).toEqual([
+      ['with', 'rows', 0, 'name'],
+      ['with', 'rows'],
+    ]);
+    const [row] = onEdit.mock.lastCall?.[0]?.value as unknown[];
+    expect(Object.getOwnPropertyDescriptor(row, '__proto__')?.value).toBe('p');
+  });
+
+  // rjsf stores a value cleared in a list item as null: the field keeps its
+  // reference box through the write and its echo. A value from outside
+  // that comes before the write wins, and gives the field its control.
+  it('keeps a reference cleared in a list item until a value from outside', () => {
+    const at = (n: unknown) =>
+      stringify({
+        steps: [
+          { name: 'rows', action: ROWS_ACTION.name, with: { rows: [{ n }] } },
+        ],
+      });
+    const view = setupYaml(at('${c.d}'), { customActions: [ROWS_ACTION] });
+    const n = screen.getByDisplayValue('${c.d}');
+    act(() => n.focus());
+    fireEvent.change(n, { target: { value: '' } });
+    wait();
+    expect(view.withValue()).toEqual({ rows: [{ n: null }] });
+    expect(n).toBeInTheDocument();
+    expect(n).toHaveFocus();
+
+    fireEvent.change(n, { target: { value: '${e.f}' } });
+    view.setText(at(5));
+    wait();
+    expect(screen.getByDisplayValue('5')).toHaveAttribute('type', 'number');
+    expect(view.ops).toHaveLength(1);
   });
 
   it('emits nothing on mount and unmount', () => {
@@ -195,5 +372,301 @@ describe('ParametersSection', () => {
       )
     ).toBeInTheDocument();
     expect(screen.getByTestId('ve-other-keys')).toHaveTextContent('a');
+  });
+});
+
+describe.skipIf(!realSchema)('ParametersSection connection field', () => {
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => vi.useRealTimers());
+
+  const connections: EditorConnections = {
+    state: 'ready',
+    workspace: 'global',
+    list: [
+      connectionHint({
+        name: 'github',
+        provider: ConnectionProviderName.oauth2,
+        status: ConnectionStatus.connected,
+        tools: { state: 'none' },
+      }),
+      connectionHint({
+        name: 'gitlab',
+        provider: ConnectionProviderName.oauth2,
+        status: ConnectionStatus.connected,
+        tools: { state: 'none' },
+      }),
+    ],
+    refresh: vi.fn(),
+    readTools: vi.fn(),
+  };
+  const step = (connection: string): StepView => ({
+    ...httpStep,
+    value: {
+      ...httpStep.value,
+      with: { method: 'GET', url: 'https://api.github.com', connection },
+    },
+  });
+  const show = (name: string) =>
+    setup(step(name), { schema: realSchema!, connections });
+  const trigger = () => screen.getByRole('button', { name: /^connection/ });
+
+  it('sets the picked connection in the step', () => {
+    const { onEdit } = show('github');
+    fireEvent.click(trigger());
+    fireEvent.click(screen.getByRole('option', { name: /^gitlab/ }));
+    wait();
+
+    expect(onEdit).toHaveBeenCalledWith({
+      kind: 'setStepField',
+      step: 'steps[0]',
+      path: ['with', 'connection'],
+      value: 'gitlab',
+    });
+  });
+
+  it('removes the key from the step when cleared', () => {
+    const { onEdit } = show('github');
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Clear the connection' })
+    );
+    wait();
+
+    expect(onEdit).toHaveBeenCalledTimes(1);
+    expect(onEdit).toHaveBeenCalledWith({
+      kind: 'setStepField',
+      step: 'steps[0]',
+      path: ['with', 'connection'],
+      value: undefined,
+    });
+  });
+
+  it('shows the issue of the connection under the field', () => {
+    const issue: ValidationIssue = {
+      severity: ValidationIssueSeverity.warning,
+      source: ValidationIssueSource.connection,
+      message: 'connection "gone" is not in workspace "ops"',
+      fieldPath: 'steps[0].with.connection',
+    };
+    setup(step('gone'), {
+      schema: realSchema!,
+      connections,
+      fieldIssues: { 'with.connection': [issue] },
+    });
+
+    const box = document.querySelector(
+      '[data-field-path="with.connection"]'
+    ) as HTMLElement;
+    expect(box).toHaveTextContent('Unknown connection');
+    expect(box).toHaveTextContent(issue.message);
+  });
+});
+
+describe.skipIf(!realSchema)('ParametersSection mcp.call', () => {
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => vi.useRealTimers());
+
+  const step = (withBlock: Record<string, unknown>): StepView => ({
+    ...httpStep,
+    action: 'mcp.call',
+    value: { name: 'file', action: 'mcp.call', with: withBlock },
+  });
+
+  // The tool, then an input of its form, end in the step as two edits.
+  it('sets the picked tool and its arguments in the step', () => {
+    const { onEdit } = setup(step({ connection: 'tracker' }), {
+      schema: realSchema!,
+      connections: ready([tracker()]),
+    });
+    fireEvent.click(screen.getByRole('button', { name: /^tool/ }));
+    fireEvent.click(screen.getByRole('option', { name: /^create_issue/ }));
+    fireEvent.change(screen.getByLabelText('title*'), {
+      target: { value: 'Crash' },
+    });
+    wait();
+
+    expect(onEdit.mock.calls.map(([op]) => op)).toEqual([
+      {
+        kind: 'setStepField',
+        step: 'steps[0]',
+        path: ['with', 'tool'],
+        value: 'create_issue',
+      },
+      {
+        kind: 'setStepField',
+        step: 'steps[0]',
+        path: ['with', 'arguments'],
+        value: { title: 'Crash' },
+      },
+    ]);
+  });
+
+  // Undo on a control that is not a text box changes the step while the
+  // focus stays in the arguments: the fields follow the step at once.
+  it('shows a reference that undo restores while a switch has the focus', () => {
+    const call = (labels: unknown) =>
+      step({
+        connection: 'tracker',
+        tool: 'create_issue',
+        arguments: { labels },
+      });
+    const { setStep } = setup(call(['x']), {
+      schema: realSchema!,
+      connections: ready([tracker()]),
+    });
+    act(() => screen.getByRole('switch', { name: 'urgent' }).focus());
+
+    setStep(call('${steps.tags.outputs.list}'));
+    expect(screen.getByRole('textbox', { name: 'labels' })).toHaveValue(
+      '${steps.tags.outputs.list}'
+    );
+    expect(screen.getByRole('switch', { name: 'urgent' })).toHaveFocus();
+  });
+
+  /** A tool with inputs of any value, an object, and lists. */
+  const query: ConnectionTool = {
+    name: 'query',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        filter: {},
+        data: { type: 'object' },
+        anys: { type: 'array', items: {} },
+        rows: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: {
+              n: { type: 'integer' },
+              kind: { type: 'string', enum: ['a', 'b'] },
+            },
+          },
+        },
+        owner: { type: 'object', properties: { count: { type: 'integer' } } },
+      },
+    },
+  };
+  const queryText = (args: Record<string, unknown>) =>
+    stringify({
+      steps: [
+        {
+          name: 'q',
+          action: 'mcp.call',
+          with: { connection: 'tracker', tool: 'query', arguments: args },
+        },
+      ],
+    });
+  const onQuery = (args: Record<string, unknown>) => {
+    const view = setupYaml(queryText(args), {
+      schema: realSchema!,
+      connections: ready([
+        tracker({ state: 'ready', servers: [{ server: '', tools: [query] }] }),
+      ]),
+    });
+    const argumentsOf = () =>
+      (view.withValue() as { arguments?: unknown } | undefined)?.arguments;
+    return { ...view, argumentsOf };
+  };
+
+  const AND = { and: [{ status: 'open' }, { label: 'bug' }] };
+  const RENAMED = { and: [{ state: 'open' }, { label: 'bug' }] };
+  const LIST = { anys: [{ a: 1 }, { c: 3 }] };
+  // A JSON editor owns its value: the step takes it as one write at the
+  // editor's path, so it holds what the editor shows, {} included, and the
+  // editor keeps the text and the focus.
+  it.each([
+    ['an input', 'filter', { filter: { state: 'open' } }, {}, ['filter']],
+    ['an object input', 'data', { data: { state: 'open' } }, {}, ['data']],
+    ['a list item', 'anys-0', LIST, { b: 1 }, ['anys', 0]],
+    ['an emptied list item', 'anys-0', LIST, {}, ['anys', 0]],
+    ['a renamed key', 'filter', { filter: AND }, RENAMED, ['filter']],
+    ['an extra argument', 'extra', { extra: { a: 1 } }, {}, ['extra']],
+  ])('writes the JSON of %s whole', (_, name, args, value, path) => {
+    const view = onQuery(args);
+    const json = screen.getByRole('textbox', { name });
+    const typed = JSON.stringify(value);
+    act(() => json.focus());
+    fireEvent.change(json, { target: { value: typed } });
+    wait();
+
+    const [key, index] = path as [string, number?];
+    const items = (args as Record<string, unknown>)[key] as unknown[];
+    expect(view.argumentsOf()).toEqual({
+      ...args,
+      [key]:
+        index === undefined
+          ? value
+          : items.map((item, at) => (at === index ? value : item)),
+    });
+    expect(json).toBeInTheDocument();
+    expect(json).toHaveFocus();
+    expect(json).toHaveValue(typed);
+    expect(view.ops).toEqual([
+      expect.objectContaining({ path: ['with', 'arguments', ...path], value }),
+    ]);
+  });
+
+  // An emptied JSON editor stays empty, though the step stores null for an
+  // item of a list, and takes the next JSON as typed.
+  it('empties the JSON of an input and of a list item', () => {
+    const view = onQuery({ filter: { state: 'open' }, anys: [{ a: 1 }] });
+    for (const name of ['filter', 'anys-0']) {
+      const json = screen.getByRole('textbox', { name });
+      act(() => json.focus());
+      fireEvent.change(json, { target: { value: '' } });
+      wait();
+      expect(json).toHaveValue('');
+      expect(json).toHaveFocus();
+      expect(json).not.toHaveAttribute('aria-invalid');
+      fireEvent.change(json, { target: { value: '[1]' } });
+    }
+    wait();
+    expect(view.argumentsOf()).toEqual({ filter: [1], anys: [[1]] });
+  });
+
+  // A move by the list's buttons is written key by key: items with other
+  // keys keep their places, and their keys stay with them.
+  it.each([
+    ['JSON items', 'anys', [{ a: 1 }, { b: 2 }, { c: 3 }]],
+    ['items shown as fields', 'rows', [{ n: 1 }, { kind: 'a' }, { n: 3 }]],
+  ])('moves %s with other keys down', (_, key, items) => {
+    const view = onQuery({ [key]: items });
+    const list = document.querySelector<HTMLElement>(
+      `[data-field-path="with.arguments.${key}"]`
+    )!;
+    const [down] = within(list).getAllByRole('button', { name: /move down/i });
+    fireEvent.click(down!);
+    wait();
+    expect(view.argumentsOf()).toEqual({
+      [key]: [items[1], items[0], items[2]],
+    });
+  });
+
+  // The step stores an item added without a value as null, a shape other
+  // than the form's. The form takes it as a value from outside, which
+  // leaves each control, its value and the focus as they were; so does a
+  // write that empties an object, which the step keeps as {}.
+  it('keeps the controls through writes stored in another shape', () => {
+    const view = onQuery({ anys: ['x'], owner: { count: '${o.c}' } });
+    const anys = document.querySelector<HTMLElement>(
+      '[data-field-path="with.arguments.anys"]'
+    )!;
+    fireEvent.click(within(anys).getByRole('button', { name: /add item/i }));
+    wait();
+    expect(view.argumentsOf()).toEqual({
+      anys: ['x', null],
+      owner: { count: '${o.c}' },
+    });
+    const added = screen.getByRole('textbox', { name: 'anys-1' });
+    expect(added.tagName).toBe('INPUT');
+    expect(added).toHaveValue('');
+
+    const count = screen.getByDisplayValue('${o.c}');
+    act(() => count.focus());
+    fireEvent.change(count, { target: { value: '' } });
+    wait();
+    expect(view.argumentsOf()).toEqual({ anys: ['x', null], owner: {} });
+    expect(count).toBeInTheDocument();
+    expect(count).toHaveFocus();
+    expect(screen.getByRole('textbox', { name: 'anys-1' })).toBe(added);
   });
 });

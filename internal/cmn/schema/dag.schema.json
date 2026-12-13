@@ -611,7 +611,7 @@
         },
         "connection": {
           "$ref": "#/definitions/connectionName",
-          "description": "Experimental: needs experimental_connections: true in the Dagu configuration; otherwise sending mail through this smtp fails. Name of the connection whose token signs in with XOAUTH2, in place of password or oauth. Needs host and username; port defaults to 587. The token goes only to a host on the connection's bound hosts, over TLS with a verified certificate: TLS on port 465, STARTTLS on any other. A literal name."
+          "description": "Name of the connection whose token signs in with XOAUTH2, in place of password or oauth. Needs host and username; port defaults to 587. The token goes only to a host on the connection's bound hosts, over TLS with a verified certificate: TLS on port 465, STARTTLS on any other. A literal name."
         }
       },
       "dependencies": {
@@ -4361,7 +4361,7 @@
         },
         "connection": {
           "$ref": "#/definitions/connectionName",
-          "description": "Experimental: needs experimental_connections: true in the Dagu configuration; otherwise the run fails before its first step. Name of the connection whose token the request carries, only over HTTPS to the connection's bound hosts. A literal name. Cannot be combined with debug: true, skip_tls_verify: true, an Authorization or Host header, or a command URL."
+          "description": "Name of the connection whose token the request carries, only over HTTPS to the connection's bound hosts. A literal name. Cannot be combined with debug: true, skip_tls_verify: true, an Authorization or Host header, or a command URL."
         },
         "url": {
           "type": "string",
@@ -4664,7 +4664,7 @@
         },
         "connection": {
           "$ref": "#/definitions/connectionName",
-          "description": "Experimental: needs experimental_connections: true in the Dagu configuration; otherwise a step that uses the account fails. Name of the connection whose token signs in with XOAUTH2, in place of password or oauth. The token goes only to IMAP and SMTP servers on the connection's bound hosts, over TLS with a verified certificate. A literal name. Cannot be combined with skip_tls_verify or tls_cert_sha256."
+          "description": "Name of the connection whose token signs in with XOAUTH2, in place of password or oauth. The token goes only to IMAP and SMTP servers on the connection's bound hosts, over TLS with a verified certificate. A literal name. Cannot be combined with skip_tls_verify or tls_cert_sha256."
         }
       },
       "oneOf": [
@@ -5905,7 +5905,7 @@
         },
         "connection": {
           "$ref": "#/definitions/harnessConfigValue",
-          "description": "Experimental: needs experimental_connections: true in the Dagu configuration. For claude, codex, opencode, and pi, the name of the model connection that serves the model, a literal name; this version refuses such a step before the CLI starts. Another built-in CLI has no adapter and cannot take it. A custom harness passes it as a CLI flag."
+          "description": "For claude, codex, opencode, and pi, the name of the model connection that serves the model, a literal name; this version refuses such a step before the CLI starts. Another built-in CLI has no adapter and cannot take it. A custom harness passes it as a CLI flag."
         },
         "effort": {
           "$ref": "#/definitions/harnessConfigValue",
@@ -5943,7 +5943,7 @@
         },
         "connection": {
           "$ref": "#/definitions/harnessConfigValue",
-          "description": "Experimental: needs experimental_connections: true in the Dagu configuration. For claude, codex, opencode, and pi, the name of the model connection that serves the model, a literal name; this version refuses such a step before the CLI starts. Another built-in CLI has no adapter and cannot take it. A custom harness passes it as a CLI flag."
+          "description": "For claude, codex, opencode, and pi, the name of the model connection that serves the model, a literal name; this version refuses such a step before the CLI starts. Another built-in CLI has no adapter and cannot take it. A custom harness passes it as a CLI flag."
         },
         "effort": {
           "$ref": "#/definitions/harnessConfigValue",
@@ -7208,7 +7208,7 @@
                   "provider": { "$ref": "#/definitions/llmProvider" },
                   "connection": {
                     "$ref": "#/definitions/connectionName",
-                    "description": "Experimental: needs experimental_connections: true in the Dagu configuration. Name of the model connection that serves this model, in place of provider, base_url, and api_key_name. A literal name. chat.completion only."
+                    "description": "Name of the model connection that serves this model, in place of provider, base_url, and api_key_name. A literal name. chat.completion only."
                   },
                   "name": { "type": "string" },
                   "temperature": { "type": "number" },
@@ -7225,7 +7225,7 @@
         },
         "connection": {
           "$ref": "#/definitions/connectionName",
-          "description": "Experimental: needs experimental_connections: true in the Dagu configuration; otherwise the run fails before its first step. Name of the model connection that serves the model, in place of provider, base_url, and api_key_name. A literal name. chat.completion only; in the DAG-level llm block, the default of chat.completion steps that set no provider or connection, and of untrusted harness.run and agent.run steps on claude, codex, opencode, or pi that set no connection. A step that sets no model takes llm.model when llm.connection names the same connection."
+          "description": "Name of the model connection that serves the model, in place of provider, base_url, and api_key_name. A literal name. chat.completion only; in the DAG-level llm block, the default of chat.completion steps that set no provider or connection, and of untrusted harness.run and agent.run steps on claude, codex, opencode, or pi that set no connection. A step that sets no model takes llm.model when llm.connection names the same connection."
         },
         "system": {
           "type": "string",
@@ -8368,12 +8368,12 @@
         },
         "connection": {
           "$ref": "#/definitions/connectionName",
-          "description": "Experimental: needs experimental_connections: true in the Dagu configuration; otherwise the run fails before its first step. Name of the connection whose token the call sends, in place of url and an Authorization header. A literal name."
+          "description": "Name of the connection whose token the call sends, in place of url and an Authorization header. A literal name."
         },
         "server": {
           "type": "string",
           "minLength": 1,
-          "description": "Experimental: needs experimental_connections: true in the Dagu configuration. The connection's service to call, such as gmail, whose MCP server the call uses unless url is set. A literal name. Requires connection."
+          "description": "The connection's service to call, such as gmail, whose MCP server the call uses unless url is set. A literal name. Requires connection."
         },
         "arguments": {
           "oneOf": [

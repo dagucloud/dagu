@@ -66,8 +66,8 @@ export async function equivalentPage(
     pathname,
     search
   );
-  const path = page.split('?', 1)[0]!;
-  return showsProjectResource(path) ||
+  const [path = '', query = ''] = page.split('?', 2);
+  return showsProjectResource(path, query) ||
     new URLSearchParams(search).has(PROJECT_PARAM)
     ? projectLink(page, project)
     : page;

@@ -162,6 +162,63 @@ func copiedSettings(ctx context.Context, cfg *config.Config, projects []ReportPr
 	return items, nil
 }
 
+// countOwnSettings counts, in each of projects, the settings of its
+// workspace that move into it, by the rules that the migration of the
+// workspaces' settings follows: its secrets, its profile defaults, and the
+// routes and policies of its own sets that did not inherit the global ones.
+func countOwnSettings(ctx context.Context, cfg *config.Config, projects []ReportProject) error {
+	if len(projects) == 0 {
+		return nil
+	}
+	v2, err := openV2Settings(cfg)
+	if err != nil {
+		return err
+	}
+	records, err := listRecords(ctx, v2.secrets)
+	if err != nil {
+		return err
+	}
+	layers, err := profileSecrets(ctx, v2.profiles)
+	if err != nil {
+		return err
+	}
+	for i := range projects {
+		p := &projects[i]
+		ws := p.DisplayName
+		for _, rec := range records {
+			s, err := decodeSecret(rec)
+			if _, isProfile := layers[rec.ID]; err != nil || isProfile {
+				continue
+			}
+			if _, ok := ownSecret(s, ws, layers); ok {
+				p.Secrets++
+			}
+		}
+		defaults, err := workspaceDefaults(ctx, v2.profileStore, ws)
+		if err != nil {
+			return err
+		}
+		if defaults != nil {
+			p.ProfileDefaults = len(defaults.Entries)
+		}
+		routes, err := routeSet(ctx, v2.notifications, notification.RouteScopeWorkspace, ws)
+		if err != nil {
+			return err
+		}
+		if !inheritsRoutes(routes) {
+			p.NotificationRoutes = len(routes.Routes)
+		}
+		policies, err := policySet(ctx, v2.incidents, incident.PolicyScopeWorkspace, ws, "")
+		if err != nil {
+			return err
+		}
+		if !inheritsPolicies(policies) {
+			p.IncidentPolicies = len(policies.Policies)
+		}
+	}
+	return nil
+}
+
 // openV2Settings opens the stores of the settings v2 keeps for the whole
 // install, in the directories where v2 keeps them, without writing to them
 // or creating their directories.

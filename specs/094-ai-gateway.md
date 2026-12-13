@@ -2,8 +2,9 @@
 
 ## Status
 
-Partly implemented, behind the `experimental_connections` switch of
-[Spec 107](107-connections.md#status).
+Partly implemented. The `experimental_connections` switch of
+[Spec 107](107-connections.md#status), on by default, turns it off with
+connections.
 
 Implemented so far:
 

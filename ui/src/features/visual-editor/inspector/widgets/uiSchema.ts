@@ -2,7 +2,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import type { RJSFSchema, UiSchema } from '@rjsf/utils';
+import {
+  CONNECTION_PROPERTY,
+  connectionFieldUse,
+} from '@/features/dags/components/dag-editor/connectionSchema';
 import type { JSONSchema } from '../../contracts';
+import { connectionUiSchema } from './ConnectionField';
+import { mcpCallUiSchema } from './mcpCall';
 import { isStringOrMap } from './StringOrMap';
 import { scalarUnionKind, suggestedValues } from './ValueOrReference';
 
@@ -45,7 +51,8 @@ function hasNoShape(schema: JSONSchema): boolean {
   );
 }
 
-function isLongText(name: string, schema: JSONSchema): boolean {
+/** Whether a string field takes long text, by its name or description. */
+export function isLongText(name: string, schema: JSONSchema): boolean {
   if (schema.type !== 'string' || schema.enum) {
     return false;
   }
@@ -59,7 +66,8 @@ function isLongText(name: string, schema: JSONSchema): boolean {
 
 function propertyUiSchema(
   name: string,
-  schema: JSONSchema
+  schema: JSONSchema,
+  connectionPattern: string | undefined
 ): UiSchema | undefined {
   if (isStringMap(schema)) {
     return { 'ui:field': 'KeyValue' };
@@ -90,7 +98,7 @@ function propertyUiSchema(
     return { 'ui:widget': 'textarea' };
   }
   if (schema.type === 'object' && schema.properties) {
-    const nested = buildUiSchema(schema);
+    const nested = buildUiSchema(schema, connectionPattern);
     return Object.keys(nested).length > 0 ? nested : undefined;
   }
   if (
@@ -98,31 +106,49 @@ function propertyUiSchema(
     isRecord(schema.items) &&
     (schema.items as JSONSchema).properties
   ) {
-    const items = buildUiSchema(schema.items as JSONSchema);
+    const items = buildUiSchema(schema.items as JSONSchema, connectionPattern);
     return Object.keys(items).length > 0 ? { items } : undefined;
   }
   return undefined;
 }
 
 /**
- * Builds the uiSchema of a flat `with` schema: maps of strings use the
- * KeyValue field, string-or-map unions use the StringOrMap field,
- * scalar-or-string unions use the ValueOrReference field, string unions
- * that list values use the SuggestedText field,
- * properties without a type use the FreeValue field and long text uses a
- * text area. Enums keep the select widgets of the theme. Nested objects,
- * and the objects of arrays, get their own entries.
+ * Builds the uiSchema of a flat `with` schema: a connection field, which
+ * has connectionPattern, the pattern of the connectionName definition, uses
+ * the Connection field, and the server, tool, and arguments of an mcp.call
+ * follow it with the fields of its tools (`mcpCallUiSchema`). Maps of
+ * strings use the KeyValue field, string-or-map unions use the StringOrMap
+ * field, scalar-or-string unions use the ValueOrReference field, string
+ * unions that list values use the SuggestedText field, properties without a
+ * type use the FreeValue field and long text uses a text area. Enums keep
+ * the select widgets of the theme. Nested objects, and the objects of
+ * arrays, get their own entries.
  */
-export function buildUiSchema(withSchema: JSONSchema): UiSchema {
+export function buildUiSchema(
+  withSchema: JSONSchema,
+  connectionPattern?: string
+): UiSchema {
   const uiSchema: UiSchema = {};
+  const connectionUse = connectionPattern
+    ? connectionFieldUse(withSchema, connectionPattern)
+    : null;
   for (const [name, property] of Object.entries(withSchema.properties ?? {})) {
     if (!isRecord(property)) {
       continue;
     }
-    const entry = propertyUiSchema(name, property as JSONSchema);
+    const entry =
+      connectionUse && name === CONNECTION_PROPERTY
+        ? connectionUiSchema(connectionUse)
+        : propertyUiSchema(name, property as JSONSchema, connectionPattern);
     if (entry) {
       uiSchema[name] = entry;
     }
+  }
+  if (connectionUse === 'mcp') {
+    Object.assign(
+      uiSchema,
+      mcpCallUiSchema(Object.keys(withSchema.properties ?? {}))
+    );
   }
   return uiSchema;
 }

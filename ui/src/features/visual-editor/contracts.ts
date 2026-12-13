@@ -9,6 +9,10 @@ import type { AliveState } from './launchers/alive';
 import type { LauncherId, LauncherState } from './launchers/model';
 import type { InputProvenance } from './run/inputProvenance';
 import type { SourceOption } from './run/runSourceOptions';
+import type {
+  EditorConnectionHint,
+  EditorConnections,
+} from '@/features/dags/components/dag-editor/connectionSchema';
 import type { EditorCustomActionHint } from '@/features/dags/components/dag-editor/customActionSchema';
 
 export type ApiDAGDetails = components['schemas']['DAGDetails'];
@@ -18,7 +22,12 @@ export type ValidationIssue = components['schemas']['ValidationIssue'];
 export type ReferenceScope = components['schemas']['ReferenceScope'];
 export type StepOutputs = components['schemas']['StepOutputs'];
 export type NodeStatus = components['schemas']['NodeStatus'];
-export type { JSONSchema, EditorCustomActionHint };
+export type {
+  JSONSchema,
+  EditorConnectionHint,
+  EditorConnections,
+  EditorCustomActionHint,
+};
 
 /** "steps[3]" (normalized top-level order, as the server numbers steps) or "handler_on.failure". */
 export type StepKey = string;
@@ -132,6 +141,13 @@ export type DagEditOp =
       path: (string | number)[];
       value: unknown;
     } // value undefined removes the key
+  /** Renames the map key at the end of `path`; its value, place and comments stay. */
+  | {
+      kind: 'renameStepField';
+      step: StepKey;
+      path: (string | number)[];
+      name: string;
+    }
   | { kind: 'replaceStepYaml'; step: StepKey; yaml: string }
   | {
       kind: 'setRouteTargets';
@@ -733,6 +749,8 @@ export interface StepInspectorProps {
   schema: JSONSchema; // dereferenced DAG schema from SchemaContext
   catalog: ActionCatalogEntry[];
   customActions: EditorCustomActionHint[];
+  /** The connections that the connection fields offer. Absent: they take text. */
+  connections?: EditorConnections;
   candidates: ReferenceCandidate[];
   /** The references of a field of the step YAML, by its path below the step entry. */
   candidatesAtPath?(path: string[]): ReferenceCandidate[];

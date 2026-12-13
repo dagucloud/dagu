@@ -15513,7 +15513,7 @@ paths:
       - $ref: "#/components/parameters/RemoteNode"
     get:
       summary: "Get the notification connection"
-      description: "Experimental: needs experimental_connections. Returns the connection that the notification SMTP settings sign in with, which belongs to no workspace and that no DAG can name. Needs the role that changes the notification settings."
+      description: "Returns the connection that the notification SMTP settings sign in with, which belongs to no workspace and that no DAG can name. Needs the role that changes the notification settings."
       operationId: "getNotificationConnection"
       tags:
         - "notifications"
@@ -19337,7 +19337,7 @@ components:
             - $ref: "#/components/schemas/NotificationSMTPOAuthSettingsInput"
         connection:
           type: boolean
-          description: "Experimental: needs experimental_connections. Sign in with XOAUTH2 through the notification connection, in place of password or oauth. Needs host, port, and username; the host must be one of the connection's bound hosts."
+          description: "Sign in with XOAUTH2 through the notification connection, in place of password or oauth. Needs host, port, and username; the host must be one of the connection's bound hosts."
         from:
           type: string
           description: "Default sender address for notification email channels"
@@ -29110,6 +29110,10 @@ components:
         - logDir
         - artifactDir
         - runWorkDir
+        - secrets
+        - profileDefaults
+        - notificationRoutes
+        - incidentPolicies
       properties:
         name:
           type: string
@@ -29144,6 +29148,18 @@ components:
         runWorkDir:
           type: string
           description: "The directory of the working directories of the project's runs, outside stateDir when a path in config.yaml sets it apart"
+        secrets:
+          type: integer
+          description: "The number of the workspace's own secrets that moved into the project"
+        profileDefaults:
+          type: integer
+          description: "The number of the workspace's own profile defaults that moved into the project"
+        notificationRoutes:
+          type: integer
+          description: "The number of the workspace's own notification routes that moved into the project"
+        incidentPolicies:
+          type: integer
+          description: "The number of the workspace's own incident policies that moved into the project"
 
     MigrationReportMove:
       type: object
@@ -29160,6 +29176,9 @@ components:
           description: "The directories in from that stayed where they were, such as the admin logs in the log directory"
           items:
             type: string
+        note:
+          type: string
+          description: "What happened to the entries after the move, as when those of each workspace moved on to its project"
 
     MigrationAttentionGroup:
       type: object

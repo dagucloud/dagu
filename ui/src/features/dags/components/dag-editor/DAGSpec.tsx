@@ -68,6 +68,7 @@ import {
 } from './customActionSchema';
 import type { QuickFixSource } from './quickFixProvider';
 import { childDocumentSpan, replaceSpan } from './childDocument';
+import { listedConnections } from './connectionSchema';
 import { DocumentPicker } from './DocumentPicker';
 import { buildIssueMarkers } from './issueMarkers';
 import { issueRows } from './issueRows';
@@ -865,7 +866,7 @@ function DAGSpec({
       mergeCustomActionHints(inheritedCustomActions, effectiveLocalActions),
       effectiveLocalHarnesses,
       calendarNames,
-      editorConnections
+      listedConnections(editorConnections)
     );
   }, [
     baseSchema,
@@ -2416,6 +2417,7 @@ function DAGSpec({
                           }
                           customActions={visualCustomActions}
                           harnesses={effectiveLocalHarnesses}
+                          connections={editorConnections}
                           yamlEditorRef={yamlEditorRef}
                           yamlVisible={sectionOpen}
                           onYamlVisibleChange={setSectionOpen}

@@ -1490,6 +1490,41 @@ export const baseEnglish = {
   'Edit this field in YAML': 'Edit this field in YAML',
   Text: 'Text',
   'Key/value': 'Key/value',
+  Fields: 'Fields',
+  'Not in the inputs of {tool}': 'Not in the inputs of {tool}',
+  'Remove {key}': 'Remove {key}',
+  '{tool} lists no inputs.': '{tool} lists no inputs.',
+  'Choose a server': 'Choose a server',
+  'Search servers': 'Search servers',
+  Servers: 'Servers',
+  'No matching servers': 'No matching servers',
+  'Unknown server': 'Unknown server',
+  'Not used by this connection': 'Not used by this connection',
+  'Tools not listed': 'Tools not listed',
+  'Clear the server': 'Clear the server',
+  'Choose a tool': 'Choose a tool',
+  'Search tools': 'Search tools',
+  'No matching tools': 'No matching tools',
+  'Unknown tool': 'Unknown tool',
+  Destructive: 'Destructive',
+  "Couldn't list the tools of this connection.":
+    "Couldn't list the tools of this connection.",
+  "Couldn't list the tools of {server}: {error}":
+    "Couldn't list the tools of {server}: {error}",
+  "Couldn't list the tools: {error}": "Couldn't list the tools: {error}",
+  JSON: 'JSON',
+  'Not valid JSON': 'Not valid JSON',
+  'Expected type: {types}': 'Expected type: {types}',
+  'The schema of this input is too large to show as fields.':
+    'The schema of this input is too large to show as fields.',
+  'This tool has too many inputs to show all of them as fields.':
+    'This tool has too many inputs to show all of them as fields.',
+  'A reference is sent as text.': 'A reference is sent as text.',
+  'Add an argument': 'Add an argument',
+  'Argument name': 'Argument name',
+  'This connection needs a server.': 'This connection needs a server.',
+  'Several servers list {tool}. Choose a server.':
+    'Several servers list {tool}. Choose a server.',
   'Step YAML': 'Step YAML',
   'Line {line}, column {column}: {message}':
     'Line {line}, column {column}: {message}',
@@ -1498,6 +1533,29 @@ export const baseEnglish = {
   'Other keys': 'Other keys',
   'No form for the parameters of this action. Edit them in the YAML section.':
     'No form for the parameters of this action. Edit them in the YAML section.',
+  'Choose a connection': 'Choose a connection',
+  'Search connections': 'Search connections',
+  'No matching connections': 'No matching connections',
+  'No connection that this field can use yet.':
+    'No connection that this field can use yet.',
+  'Unknown connection': 'Unknown connection',
+  'Not for this field': 'Not for this field',
+  'Use the name {name}': 'Use the name {name}',
+  'Clear the connection': 'Clear the connection',
+  'Open the connection to fix it': 'Open the connection to fix it',
+  'Open connection': 'Open connection',
+  'Open connection {name}': 'Open connection {name}',
+  '{name} was added but is not listed yet.':
+    '{name} was added but is not listed yet.',
+  '{name} was added but is not connected yet.':
+    '{name} was added but is not connected yet.',
+  'Only a manager of this workspace adds or reconnects connections.':
+    'Only a manager of this workspace adds or reconnects connections.',
+  'Only a manager of this project adds or reconnects connections.':
+    'Only a manager of this project adds or reconnects connections.',
+  'Add a model connection with {command}.':
+    'Add a model connection with {command}.',
+  "Couldn't load the connections.": "Couldn't load the connections.",
   'Edit the other fields in YAML': 'Edit the other fields in YAML',
   Routes: 'Routes',
   'Add entry': 'Add entry',

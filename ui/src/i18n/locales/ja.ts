@@ -1508,6 +1508,41 @@ export const baseJapanese = {
   'Edit this field in YAML': 'このフィールドは YAML で編集してください',
   Text: 'テキスト',
   'Key/value': 'キー/値',
+  Fields: 'フィールド',
+  'Not in the inputs of {tool}': '{tool} の入力にない引数',
+  'Remove {key}': '{key} を削除',
+  '{tool} lists no inputs.': '{tool} には入力がありません。',
+  'Choose a server': 'サーバーを選択',
+  'Search servers': 'サーバーを検索',
+  Servers: 'サーバー',
+  'No matching servers': '一致するサーバーがありません',
+  'Unknown server': '不明なサーバー',
+  'Not used by this connection': 'この接続では使われません',
+  'Tools not listed': 'ツールを一覧できません',
+  'Clear the server': 'サーバーをクリア',
+  'Choose a tool': 'ツールを選択',
+  'Search tools': 'ツールを検索',
+  'No matching tools': '一致するツールがありません',
+  'Unknown tool': '不明なツール',
+  Destructive: '破壊的',
+  "Couldn't list the tools of this connection.":
+    'この接続のツールを一覧できませんでした。',
+  "Couldn't list the tools of {server}: {error}":
+    '{server} のツールを一覧できませんでした: {error}',
+  "Couldn't list the tools: {error}": 'ツールを一覧できませんでした: {error}',
+  JSON: 'JSON',
+  'Not valid JSON': 'JSON として正しくありません',
+  'Expected type: {types}': '想定される型: {types}',
+  'The schema of this input is too large to show as fields.':
+    'この入力のスキーマは大きすぎるため、フィールドとして表示できません。',
+  'This tool has too many inputs to show all of them as fields.':
+    'このツールは入力が多すぎるため、すべてをフィールドとして表示できません。',
+  'A reference is sent as text.': '参照はテキストとして送られます。',
+  'Add an argument': '引数を追加',
+  'Argument name': '引数名',
+  'This connection needs a server.': 'この接続にはサーバーの指定が必要です。',
+  'Several servers list {tool}. Choose a server.':
+    '複数のサーバーに {tool} があります。サーバーを選択してください。',
   'Step YAML': 'ステップの YAML',
   'Line {line}, column {column}: {message}': '{line} 行 {column} 列: {message}',
   'Schema warnings': 'スキーマの警告',
@@ -1516,6 +1551,29 @@ export const baseJapanese = {
   'Other keys': 'その他のキー',
   'No form for the parameters of this action. Edit them in the YAML section.':
     'このアクションのパラメーターにはフォームがありません。YAML セクションで編集してください。',
+  'Choose a connection': '接続を選択',
+  'Search connections': '接続を検索',
+  'No matching connections': '一致する接続がありません',
+  'No connection that this field can use yet.':
+    'このフィールドで使える接続はまだありません。',
+  'Unknown connection': '不明な接続',
+  'Not for this field': 'このフィールドでは使えません',
+  'Use the name {name}': '名前 {name} を使う',
+  'Clear the connection': '接続をクリア',
+  'Open the connection to fix it': '接続を開いて修正する',
+  'Open connection': '接続を開く',
+  'Open connection {name}': '接続 {name} を開く',
+  '{name} was added but is not listed yet.':
+    '{name} を追加しましたが、まだ一覧にありません。',
+  '{name} was added but is not connected yet.':
+    '{name} を追加しましたが、まだ接続していません。',
+  'Only a manager of this workspace adds or reconnects connections.':
+    '接続の追加と再接続は、このワークスペースのマネージャーだけが行えます。',
+  'Only a manager of this project adds or reconnects connections.':
+    '接続の追加と再接続は、このプロジェクトのマネージャーだけが行えます。',
+  'Add a model connection with {command}.':
+    'モデル接続は {command} で追加します。',
+  "Couldn't load the connections.": '接続を読み込めませんでした。',
   'Edit the other fields in YAML':
     'その他のフィールドは YAML で編集してください',
   Routes: 'ルート',
