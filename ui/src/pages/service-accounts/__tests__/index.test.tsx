@@ -587,8 +587,9 @@ describe('Service accounts', () => {
     client.POST.mockResolvedValue(
       answer(201, { apiKey: { ...ciKey, id: 'key-2' }, key: 'dagu_rotated' })
     );
+    // A refusal is known to leave the old expiry in place.
     client.PATCH.mockResolvedValue(
-      answer(500, { code: 'internal_error', message: 'disk full' })
+      answer(400, { code: 'bad_request', message: 'Invalid API key expiry' })
     );
 
     const dialog = await openRotate();
@@ -609,7 +610,10 @@ describe('Service accounts', () => {
     client.POST.mockResolvedValue(
       answer(201, { apiKey: { ...ciKey, id: 'key-2' }, key: 'dagu_rotated' })
     );
-    client.PATCH.mockRejectedValue(new TypeError('Failed to fetch'));
+    // A remote node's proxy answers 502 when the node's answer is lost.
+    client.PATCH.mockResolvedValue(
+      answer(502, { code: 'bad_gateway', message: 'upstream' })
+    );
 
     const dialog = await openRotate();
     await userEvent
@@ -673,7 +677,8 @@ describe('Service accounts', () => {
       expect(client.PATCH.mock.calls[0]![1].body).toEqual({ expiresAt });
     } finally {
       vi.useRealTimers();
-      process.env.TZ = zone;
+      if (zone === undefined) delete process.env.TZ;
+      else process.env.TZ = zone;
     }
   });
 
@@ -697,6 +702,31 @@ describe('Service accounts', () => {
 
     expect(await within(dialog).findByRole('alert')).toHaveTextContent(
       'The old key has expired. Create a new key instead.'
+    );
+    expect(client.POST).not.toHaveBeenCalled();
+    expect(client.PATCH).not.toHaveBeenCalled();
+  });
+
+  // A deadline another session shortened since the page loaded must not be
+  // pushed out again by the time the form still shows.
+  it('refuses to rotate past a deadline shortened since the page loaded', async () => {
+    await openAccount();
+    client.GET.mockResolvedValue(
+      answer(200, {
+        serviceAccount: ciBot,
+        apiKeys: [
+          { ...ciKey, expiresAt: new Date(Date.now() + DAY).toISOString() },
+        ],
+      })
+    );
+
+    const dialog = await openRotate();
+    await userEvent
+      .setup()
+      .click(within(dialog).getByRole('button', { name: 'Rotate' }));
+
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent(
+      'The old key cannot expire later than it already does.'
     );
     expect(client.POST).not.toHaveBeenCalled();
     expect(client.PATCH).not.toHaveBeenCalled();

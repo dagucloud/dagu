@@ -129,6 +129,7 @@ function AccountView({
       // that found it gone stays on the page.
       setKeyDialog((open) => (kept(open) ? open : undefined));
       setDeletingKey((open) => (kept(open) ? open : null));
+      setRotatingKey((open) => (kept(open) ? open : null));
       return;
     }
     setNotFound(response.status === 404);

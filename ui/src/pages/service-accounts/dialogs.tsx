@@ -458,7 +458,7 @@ export function RotateKeyDialog({
     );
     const stored = read.data?.apiKeys.find((key) => key.id === apiKey.id);
     const refusal = !read.data
-      ? refusalMessage(read, 'account')
+      ? refusalMessage(read, 'key')
       : !stored
         ? refusalMessage({ response: { ok: false, status: 404 } }, 'key')
         : stored.expired
@@ -505,11 +505,13 @@ export function RotateKeyDialog({
     setSaving(false);
     setCreated({
       secret: result.data.key,
+      // Only a refusal (4xx) is known to leave the old expiry; with no
+      // answer or a server or proxy failure, the update may have applied.
       expiry: expiry.response.ok
         ? 'set'
-        : expiry.response.status === 0
-          ? 'unknown'
-          : 'refused',
+        : expiry.response.status >= 400 && expiry.response.status < 500
+          ? 'refused'
+          : 'unknown',
     });
   };
 

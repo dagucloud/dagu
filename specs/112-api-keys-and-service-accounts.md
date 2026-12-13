@@ -244,9 +244,10 @@ and create and change accept `expiresAt`.
 
 ```text
 Rotate "ci-bot-1"
-  1. POST  /service-accounts/{id}/keys          new key, same surfaces
-  2. PATCH /service-accounts/{id}/keys/{keyId}  ci-bot-1 expires in 7 days
-  3. show the new secret once
+  1. GET   /service-accounts/{id}                ci-bot-1 as stored now
+  2. POST  /service-accounts/{id}/keys          new key, same surfaces
+  3. PATCH /service-accounts/{id}/keys/{keyId}  ci-bot-1 expires in 7 days
+  4. show the new secret once
 ```
 
 A service-account key that has not expired has a Rotate action, on its
@@ -262,12 +263,14 @@ both keys work until the old one expires.
 - When the account already holds 10 keys, the create answers 409, the UI
   shows the refusal, and nothing changes.
 - A time that is not in the future, or is later than the old key's current
-  expiry, is refused in the form, before any request.
+  expiry, is refused in the form, before any request. Rotate then reads the
+  old key as stored, and refuses before either write when it has expired
+  or now expires sooner than the time given.
 - If the new key is created but the old key's expiry cannot be set, the new
   key stays created, the old key keeps its previous expiry, and the UI
   shows the new secret and says the old key was not set to expire. When no
-  answer comes, the UI shows the new secret and says the old key's expiry
-  is not known.
+  answer comes, or the server or a proxy fails, the UI shows the new secret
+  and says the old key's expiry is not known.
 
 ### Audit
 
