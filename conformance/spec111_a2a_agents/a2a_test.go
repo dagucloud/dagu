@@ -75,6 +75,14 @@ func start(t *testing.T, enabled bool) *instance {
 	}
 }
 
+// install copies the fixture testdata/name into dir.
+func install(t *testing.T, name, dir string) {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join("testdata", name))
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(filepath.Join(dir, filepath.Base(name)), data, 0o600))
+}
+
 func (in *instance) do(t *testing.T, method, path, token, body string) (int, string) {
 	t.Helper()
 	req, err := http.NewRequestWithContext(t.Context(), method, in.base+path, strings.NewReader(body))
@@ -311,9 +319,8 @@ func TestKeysOfOneAccountShareTasks(t *testing.T) {
 	t.Parallel()
 	in := start(t, true)
 	in.login(t)
-	// The run lasts until it is canceled, so CancelTask has a run to stop.
-	require.NoError(t, os.WriteFile(filepath.Join(filepath.Dir(in.publishing), "slow.yaml"), []byte("steps:\n  - run: sleep 60\n"), 0o600))
-	require.NoError(t, os.WriteFile(filepath.Join(in.publishing, "slow.yaml"), []byte("dag: slow\n"), 0o600))
+	install(t, "slow.yaml", filepath.Dir(in.publishing))
+	install(t, "a2a/slow.yaml", in.publishing)
 
 	first := in.createKey(t, "/api/v1/api-keys", `{"name":"ci-1","role":"operator","allowedSurfaces":["a2a"],`+
 		`"attributionClass":"service_account","serviceAccountName":"ci"}`)
