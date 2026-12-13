@@ -1273,7 +1273,7 @@ llm:
 steps:
   - id: review
     action: agent.run
-    with: { provider: claude, prompt: review }
+    with: { provider: claude, connection: anthropic-main, model: claude-sonnet-4-6, prompt: review }
   - id: check
     run: ./check.sh
 tasks:

@@ -21,8 +21,11 @@ import (
 
 	"github.com/dagucloud/dagu/v2/internal/cmd"
 	"github.com/dagucloud/dagu/v2/internal/cmn/stringutil"
+	"github.com/dagucloud/dagu/v2/internal/connection"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/persis"
+	"github.com/dagucloud/dagu/v2/internal/persis/file"
+	"github.com/dagucloud/dagu/v2/internal/secret"
 	"github.com/dagucloud/dagu/v2/internal/test"
 )
 
@@ -119,10 +122,35 @@ func TestSandboxedStepNamesConfigFile(t *testing.T) {
 	t.Parallel()
 
 	th := test.SetupCommand(t)
-	dag := th.DAG(t, "steps:\n  - id: verify\n    action: agent.run\n    with: {provider: claude, prompt: hi, sandbox: true}\n")
+	addModelConnection(t, th)
+	dag := th.DAG(t, "steps:\n  - id: verify\n    action: agent.run\n"+
+		"    with: {provider: claude, connection: anthropic-main, model: claude-sonnet-4-6, prompt: hi, sandbox: true}\n")
 	err := th.RunCommandWithError(t, cmd.Start(), test.CmdTest{Args: []string{"start", dag.Location}})
 	require.ErrorContains(t, err, `agent step "verify": with.sandbox: true needs a sandbox on this host: `+
 		`set "sandbox: {mode: user}" in `+strconv.Quote(th.Config.Paths.ConfigFileUsed)+` on Linux, or set with.sandbox: false`)
+}
+
+// addModelConnection adds the connected model connection anthropic-main to
+// the global workspace of th, so that an agent.run step on it passes
+// admission. Its model API is never called.
+func addModelConnection(t *testing.T, th test.Command) {
+	t.Helper()
+	store, err := file.NewServerStores(th.Config).ConnectionStore()
+	require.NoError(t, err)
+	endpoints := map[connection.Protocol]connection.ModelEndpoint{
+		connection.ProtocolAnthropicMessages: {BaseURL: "http://127.0.0.1:1", Auth: connection.AuthXAPIKey},
+	}
+	conn, err := store.Create(th.Context, &connection.Connection{
+		Workspace: secret.GlobalWorkspace, Name: "anthropic-main", Provider: connection.ProviderModel, Grant: connection.GrantAPIKey,
+		Model: &connection.ModelSettings{Preset: "custom", Protocols: connection.ModelProtocols(endpoints)},
+	})
+	require.NoError(t, err)
+	_, err = store.UpdateTokenState(th.Context, conn, func(st *connection.TokenState) error {
+		st.Status = connection.TokenStatusConnected
+		st.ModelCredential = &connection.ModelCredential{Key: "sk-ant-test-key", Endpoints: endpoints}
+		return nil
+	})
+	require.NoError(t, err)
 }
 
 // A restart that would start its run in this process checks the sandbox

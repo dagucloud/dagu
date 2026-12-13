@@ -3312,7 +3312,8 @@ func TestHandleStartRefusesAgentRunWithoutCoordinator(t *testing.T) {
 	err := handler.handleStart(context.Background(), &coordinatorv1.Task{
 		Target: "review",
 		Definition: fmt.Sprintf("steps:\n  - name: prepare\n    run: touch %q\n"+
-			"  - name: review\n    action: agent.run\n    with: {provider: claude, prompt: Review.}\n", marker),
+			"  - name: review\n    action: agent.run\n"+
+			"    with: {provider: claude, connection: anthropic-main, model: claude-sonnet-4-6, prompt: Review.}\n", marker),
 		DagRunId:     "run-agent",
 		RootDagRunId: "run-agent",
 		AttemptId:    "attempt-agent",

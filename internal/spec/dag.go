@@ -1355,6 +1355,7 @@ func (s *dagBuildState) validateResult() {
 				s.errs = append(s.errs, err)
 			}
 			s.errs = append(s.errs, validateHarnessMCPServers(s.result)...)
+			s.errs = append(s.errs, validateAgentRunConnections(s.result)...)
 		}
 		if err := ValidateSteps(s.result); err != nil {
 			s.errs = append(s.errs, err)

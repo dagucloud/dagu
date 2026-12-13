@@ -21,7 +21,7 @@ import (
 // connection, and each attempt of a harness.run step that runs on no model
 // connection, a custom harness included. Each error names the step and the
 // key. An agent.run step needs a connection with or without the policy, and
-// fails before its CLI starts without one.
+// the loader refuses one without it.
 func MissingModelConnections(dag *ir.DAG) []error {
 	var errs []error
 	var visit func(d *ir.DAG, prefix string)

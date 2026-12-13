@@ -18,7 +18,8 @@ The checks are:
 - the errors of [Spec 093](093-model-connections.md#errors) that `dagu validate` finds: a
   `connection` that is not a literal and a `connection` with no `model`. A step that names no
   `connection` takes `llm.connection` of the DAG, and a step on that connection with no `model`
-  takes `llm.model`.
+  takes `llm.model`. A step that gets no connection either way fails with
+  `connection_required`, so a run of it is refused before its first step.
 - the keys `dags`, `tools` with the category `builtin`, and `skills` of every agent provider, as
   [Spec 090](090-agent-tools.md) defines them: the entries and their `params`, the tool names, the
   list form of `tools`, the category `builtin`, and the skills with their files and limits. A name
@@ -43,8 +44,7 @@ no server, the adapter of `claude` of
 [Spec 093](093-model-connections.md#adapters) on the relay of the attempt, the text result, the
 [typed result](#typed-result) of `output_schema` with `--json-schema`, `tool_calls`, the stream
 file, and the [failure kinds](#failure-kinds) with the exit codes 75 and 77 and no retry of
-`auth_required`. A step with no model connection fails before its CLI starts with
-`connection_required`. A step on a worker runs as [Spec 092](092-agent-workers.md#agentrun-on-a-worker)
+`auth_required`. A step on a worker runs as [Spec 092](092-agent-workers.md#agentrun-on-a-worker)
 states, and fails before its CLI starts when the coordinator that sent the run does not run
 `agent.run` on a worker.
 
@@ -56,8 +56,7 @@ with their list after the system text in `developer_instructions` and `skillDefi
 record of the step, the text result, the [typed result](#typed-result) of `output_schema` with
 `--output-schema`, `max_tool_iterations` in the relay of the attempt, `tool_calls`, the token
 counts, the stream file, and the [failure kinds](#stream-of-codex) with the exit codes 75 and 77 and
-no retry of `auth_required`. A step with no model connection fails before its CLI starts with
-`connection_required`, and a step on a worker runs or fails as a `claude` step does. A step fails
+no retry of `auth_required`. A step on a worker runs or fails as a `claude` step does. A step fails
 before its CLI starts on a host with a [configuration of
 codex](#configuration-of-the-host) that its arguments cannot override. A step of `codex` that a
 process on Windows runs fails before its CLI starts: this version does not run `codex` on Windows,
@@ -239,8 +238,9 @@ The section of each provider states how Dagu passes them to the CLI.
 An agent node never uses the CLI's own sign-in, with or without the sandbox. Every agent provider has an adapter of [Spec
 093](093-model-connections.md#adapters), and an `agent.run` step MUST use a model connection. The
 adapter points the CLI at the relay of the attempt, so the CLI never holds the key. See [Model
-Traffic](093-model-connections.md#model-traffic). A step with no model connection fails before its
-CLI starts with `connection_required` ([Policy](093-model-connections.md#policy)).
+Traffic](093-model-connections.md#model-traffic). A step with no model connection fails validation
+with `connection_required`, so a run of it is refused before its first step
+([Policy](093-model-connections.md#policy)).
 
 ## Orchestration stays in Dagu
 
@@ -872,7 +872,8 @@ The editor shows whether an agent node runs with the sandbox. The run view shows
 - no provider, a provider that is not an agent provider, or a `harnesses` entry with the name of
   the agent provider of the step
 - an error of the keys `connection`, `model` and `effort` of [Spec
-  093](093-model-connections.md#errors)
+  093](093-model-connections.md#errors), and a step with no model connection
+  (`connection_required`)
 - a name of `tools.builtin` that the provider does not have
 - the list form of `tools`. It is valid on `chat.completion` only.
 - an error of the tool map or of an inline entry of Spec 090, such as the key `if` on an entry, or

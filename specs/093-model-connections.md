@@ -80,8 +80,9 @@ Implemented so far:
   and `llm.model`, which it always takes, are a
   declared connection with the consumer of its CLI, and the step runs in
   a local run through the relay of its attempt, as the adapter of its CLI
-  states. A step with no connection fails before its CLI starts with
-  `connection_required`. A `codex` step records the token counts that
+  states. A step with no connection fails `dagu validate` and the load of
+  its run with `connection_required`, before the first step. A `codex`
+  step records the token counts that
   the CLI reports, as [Runs](#runs) states.
 - The key lookup of the gateway: a request gets the stored key with the
   base URLs and auth saved with it, only while the connection is

@@ -696,9 +696,7 @@ func (nopWriteCloser) Close() error { return nil }
 
 // An agent.run step fails before its CLI starts on a worker whose
 // coordinator does not state that it runs agent.run there, whatever the
-// worker's ID (Spec 092), and sets up on one whose coordinator does; it fails
-// without a model connection, also on such a worker, since it never uses the
-// CLI's own sign-in; and
+// worker's ID (Spec 092), and sets up on one whose coordinator does; and
 // when its resolved prompt or system text holds a secret of the run, since
 // the arguments of the CLI hold no secret (Spec 091).
 func TestAgentRunClaudeRefused(t *testing.T) {
@@ -710,12 +708,6 @@ func TestAgentRunClaudeRefused(t *testing.T) {
 	_, err = setUpStep(t, "claude", step, nil, runtime.WithWorkerID("local"), runtime.WithLogWriterFactory(workerLogs{}),
 		runtime.WithAgentRunOnWorker(true))
 	require.NoError(t, err)
-
-	_, err = setUpStep(t, "claude", agentRunStep(ir.AgentRun{Prompt: "Review."}), nil)
-	require.ErrorContains(t, err, `step "review": connection_required`)
-	_, err = setUpStep(t, "claude", agentRunStep(ir.AgentRun{Prompt: "Review."}), nil, runtime.WithWorkerID("local"),
-		runtime.WithLogWriterFactory(workerLogs{}), runtime.WithAgentRunOnWorker(true))
-	require.ErrorContains(t, err, `step "review": connection_required`, "on a worker that runs agent.run too")
 
 	run, err := setUpStep(t, "claude", step, nil, runtime.WithEnvVars("PATCH=1 s3cr3t-value"), runtime.WithSecrets([]string{"TOKEN=s3cr3t-value"}))
 	require.NoError(t, err)
