@@ -1927,31 +1927,33 @@ func onFreePort[T any](launch func(port int) (T, error)) (T, error) {
 const fallbackPortPoll = 200 * time.Millisecond
 
 // launchLocal launches the browser launch describes through the SDK, which
-// waits for the browser's debugging server at 127.0.0.1 on launch.Port until
+// waits for a browser's debugging server at 127.0.0.1 on launch.Port until
 // its start timeout. A browser that finds another process holding that
-// address serves the port at ::1 instead, where the SDK never looks, so the
-// launch ends with errPortTaken as soon as the browser on
-// launch.UserDataDir answers there.
+// address serves the port at ::1 instead, where the SDK never looks. While
+// no browser answers at 127.0.0.1, the launch then ends with errPortTaken as
+// soon as the browser on launch.UserDataDir answers at ::1; the SDK, still
+// waiting, ends that browser and waits for it to exit. A browser that answers
+// at 127.0.0.1 lets the SDK go on, and confirmLaunched tells whose it is.
 func launchLocal(ctx context.Context, launch *stagehand.LocalBrowserLaunchOptions) (*stagehand.Browser, error) {
-	fallback := "http://" + net.JoinHostPort("::1", strconv.Itoa(launch.Port))
-	launchCtx, cancel := context.WithCancelCause(ctx)
+	ctx, cancel := context.WithCancelCause(ctx)
 	var watching sync.WaitGroup
-	watching.Go(func() { watchFallbackPort(launchCtx, cancel, fallback, launch.UserDataDir) })
-	browser, err := stagehand.LaunchLocalBrowser(launchCtx, launch)
-	lost := errors.Is(context.Cause(launchCtx), errPortTaken)
+	watching.Go(func() { watchFallbackPort(ctx, cancel, launch.Port, launch.UserDataDir) })
+	browser, err := stagehand.LaunchLocalBrowser(ctx, launch)
+	lost := errors.Is(context.Cause(ctx), errPortTaken)
 	cancel(nil)
 	watching.Wait()
 	if err != nil && lost {
-		// The SDK leaves a kept-alive browser running when another browser
-		// answered on the port and the launch ended while connecting to it.
-		err = errors.Join(errPortTaken, err, endUnstartedBrowser(ctx, nil, fallback, launch.UserDataDir))
+		err = errors.Join(errPortTaken, err)
 	}
 	return browser, err
 }
 
 // watchFallbackPort cancels ctx with errPortTaken once the browser on
-// profileDir answers at fallback.
-func watchFallbackPort(ctx context.Context, cancel context.CancelCauseFunc, fallback, profileDir string) {
+// profileDir answers at ::1 on port while no browser answers at 127.0.0.1.
+// It stops once one answers at 127.0.0.1.
+func watchFallbackPort(ctx context.Context, cancel context.CancelCauseFunc, port int, profileDir string) {
+	primary := "http://" + net.JoinHostPort("127.0.0.1", strconv.Itoa(port))
+	fallback := "http://" + net.JoinHostPort("::1", strconv.Itoa(port))
 	ticker := time.NewTicker(fallbackPortPoll)
 	defer ticker.Stop()
 	for {
@@ -1960,10 +1962,13 @@ func watchFallbackPort(ctx context.Context, cancel context.CancelCauseFunc, fall
 			return
 		case <-ticker.C:
 		}
-		if owned, err := browserhost.UsesProfile(ctx, fallback, profileDir); err == nil && owned {
-			cancel(errPortTaken)
-			return
+		if owned, err := browserhost.UsesProfile(ctx, fallback, profileDir); err != nil || !owned {
+			continue
 		}
+		if _, err := browserhost.BrowserID(ctx, primary); err != nil {
+			cancel(errPortTaken)
+		}
+		return
 	}
 }
 
