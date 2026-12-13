@@ -28,6 +28,7 @@ import (
 	"time"
 
 	"github.com/dagucloud/dagu/v2/internal/connection"
+	"github.com/dagucloud/dagu/v2/internal/persis"
 )
 
 const (
@@ -356,30 +357,41 @@ func (r *Reader) saveStatic(ctx context.Context, conn *connection.Connection, t 
 }
 
 // commitStatic saves catalog only while conn and the generation that
-// listed it are still stored. It compares them under the connection's
-// lock, which a rotation holds while it writes a new generation, so no
-// rotation comes between the compare and the write.
+// listed it are still stored. It holds the connection's lock, which a
+// rotation holds while it writes a new generation, and the store checks
+// both leases and the generation again under the record's lock, right
+// before the catalog becomes visible, so a writer that stalled past its
+// leases publishes nothing.
 func (r *Reader) commitStatic(ctx context.Context, conn *connection.Connection, catalogLock connection.Lock, catalog *connection.Catalog) (*connection.Catalog, error) {
 	lock, err := r.lockConnection(ctx, conn.Key())
 	if err != nil {
 		return nil, err
 	}
 	defer lock.Unlock()
-	st, err := r.staticState(ctx, conn)
-	if err != nil {
+	current := func() error {
+		if err := errors.Join(catalogLock.Held(), lock.Held()); err != nil {
+			return err
+		}
+		st, err := r.staticState(ctx, conn)
+		if err != nil {
+			return err
+		}
+		if !holdsGeneration(st, catalog.Generation) {
+			return errConnectionChanged
+		}
+		return nil
+	}
+	if err := current(); err != nil {
 		return nil, err
 	}
-	if !holdsGeneration(st, catalog.Generation) {
+	saved, err := r.store.SaveCatalog(persis.WithWriteGuard(ctx, current), conn, catalog)
+	switch {
+	case errors.Is(err, connection.ErrNotFound), errors.Is(err, errConnectionChanged):
 		return nil, errConnectionChanged
-	}
-	if err := errors.Join(catalogLock.Held(), lock.Held()); err != nil {
+	case err != nil:
 		return nil, err
 	}
-	saved, err := r.store.SaveCatalog(ctx, conn, catalog)
-	if errors.Is(err, connection.ErrNotFound) {
-		return nil, errConnectionChanged
-	}
-	return saved, err
+	return saved, nil
 }
 
 // lockConnection takes the lock of the connection with key, waiting while

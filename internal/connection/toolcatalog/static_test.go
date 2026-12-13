@@ -447,6 +447,29 @@ func TestStaticCatalogRotatedAtCommit(t *testing.T) {
 	assert.Equal(t, int32(2), lister.calls.Load())
 }
 
+// A writer that passed its checks and stalls while another process
+// rotates the connection publishes nothing: the store checks the
+// generation again under the record's lock, right before the write.
+func TestStaticCatalogFencedWrite(t *testing.T) {
+	t.Parallel()
+	f := newStaticFixture(t, listPages(`{"name":"search"}`))
+	r := f.reader(t, &fakeLister{}, func(cfg *toolcatalog.Config) {
+		cfg.Store = stallingStore{Store: cfg.Store, stall: func(ctx context.Context, conn *connection.Connection) error {
+			_, err := f.store.UpdateTokenState(ctx, conn, func(st *connection.TokenState) error {
+				st.Generation++
+				return nil
+			})
+			return err
+		}}
+		cfg.Static = &fakeStaticLister{}
+		cfg.ConnectionLocks = file.NewServerStores(f.cfg).ConnectionLocks()
+	})
+
+	_, err := r.Catalog(testCtx(t), f.static, "")
+	require.ErrorContains(t, err, "connection_changed")
+	f.assertNothingSaved(t, err)
+}
+
 // An OAuth connection's catalog is not bound to a generation: a reconnect
 // leaves the stored catalog serving readers, as before static catalogs.
 func TestStaticCatalogLeavesOAuth(t *testing.T) {
@@ -671,6 +694,20 @@ type corruptStore struct {
 
 func (corruptStore) TokenState(context.Context, *connection.Connection) (*connection.TokenState, error) {
 	return nil, fmt.Errorf("%w: decrypt the token state", connection.ErrCorrupt)
+}
+
+// stallingStore runs stall before each catalog save, as a write that
+// stalls while another process changes the connection.
+type stallingStore struct {
+	connection.Store
+	stall func(context.Context, *connection.Connection) error
+}
+
+func (s stallingStore) SaveCatalog(ctx context.Context, conn *connection.Connection, catalog *connection.Catalog) (*connection.Catalog, error) {
+	if err := s.stall(ctx, conn); err != nil {
+		return nil, err
+	}
+	return s.Store.SaveCatalog(ctx, conn, catalog)
 }
 
 // joinerKey marks the context of the reader that joins a listing.
