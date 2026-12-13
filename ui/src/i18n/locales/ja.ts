@@ -3563,6 +3563,16 @@ export const baseJapanese = {
   'Select at least one accepted surface':
     '許可されたサーフェスを1つ以上選択してください',
   'Select at least one workspace': 'ワークスペースを1つ以上選択してください',
+  'Rotate API Key': 'API キーをローテーション',
+  'Creates a key with the surfaces of "{name}": {surfaces}. Both keys work until the old one expires.':
+    '「{name}」と同じインターフェース（{surfaces}）のキーを作成します。古いキーが期限切れになるまで、両方のキーが使えます。',
+  'Old key expires': '古いキーの有効期限',
+  'Pick a time in the future for the old key to expire.':
+    '古いキーの有効期限には未来の日時を選んでください。',
+  'The old key cannot expire later than it already does.':
+    '古いキーの有効期限を今より後にはできません。',
+  'The old key was not set to expire. It keeps its previous expiry. Delete it once the new key is in use.':
+    '古いキーに有効期限を設定できませんでした。以前の有効期限のままです。新しいキーに切り替えたら削除してください。',
 } as const satisfies Record<BaseStaticMessage, string>;
 
 // Base entries are listed last: an existing translation always wins over a

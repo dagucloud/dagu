@@ -34,13 +34,14 @@ import {
   MoreHorizontal,
   Pencil,
   Plus,
+  RotateCw,
   Trash2,
 } from 'lucide-react';
 import { useCallback, useContext, useEffect, useState } from 'react';
 import { APIKeyFormModal } from './APIKeyFormModal';
 import { surfaceLabel } from './keyForm';
-import { serviceAccountPath } from '../service-accounts/shared';
-import { KeyDialog } from '../service-accounts/dialogs';
+import { KeyExpiry, serviceAccountPath } from '../service-accounts/shared';
+import { KeyDialog, RotateKeyDialog } from '../service-accounts/dialogs';
 import { I18nText } from '@/i18n/I18nText';
 import { useI18n } from '@/i18n/I18nProvider';
 import { useProjects } from '@/contexts/ProjectContext';
@@ -240,6 +241,7 @@ export default function APIKeysPage() {
   const [showCreateModal, setShowCreateModal] = useState(false);
   const [editingKey, setEditingKey] = useState<APIKey | null>(null);
   const [deletingKey, setDeletingKey] = useState<APIKey | null>(null);
+  const [rotatingKey, setRotatingKey] = useState<APIKey | null>(null);
   const activeLicense = hasActiveLicense(license);
   const communityLimitReached =
     !activeLicense && apiKeys.length >= COMMUNITY_API_KEY_LIMIT;
@@ -401,6 +403,9 @@ export default function APIKeysPage() {
               <TableHead className="w-[180px]">
                 <I18nText text={'Last Used'} />
               </TableHead>
+              <TableHead className="w-[180px]">
+                <I18nText text={'Expires'} />
+              </TableHead>
               <TableHead className="w-[80px]">
                 <span className="sr-only">
                   <I18nText text={'Actions'} />
@@ -412,7 +417,7 @@ export default function APIKeysPage() {
             {isLoading ? (
               <TableRow>
                 <TableCell
-                  colSpan={8}
+                  colSpan={9}
                   className="text-center text-muted-foreground py-8"
                 >
                   <I18nText text={'Loading API keys...'} />
@@ -421,7 +426,7 @@ export default function APIKeysPage() {
             ) : apiKeys.length === 0 ? (
               <TableRow>
                 <TableCell
-                  colSpan={8}
+                  colSpan={9}
                   className="text-center text-muted-foreground py-8"
                 >
                   <I18nText
@@ -505,6 +510,9 @@ export default function APIKeysPage() {
                       <I18nText text={'Never'} />
                     )}
                   </TableCell>
+                  <TableCell className="text-sm text-muted-foreground">
+                    <KeyExpiry apiKey={key} />
+                  </TableCell>
                   <TableCell>
                     <DropdownMenu>
                       <DropdownMenuTrigger asChild>
@@ -523,6 +531,18 @@ export default function APIKeysPage() {
                             <I18nText text={'Edit'} />
                           </DropdownMenuItem>
                         )}
+                        {/* Rotate keeps the subject, which only a service
+                            account's keys share. */}
+                        {isServiceAccountKey(key) &&
+                          key.serviceAccountId &&
+                          !key.expired && (
+                            <DropdownMenuItem
+                              onClick={() => setRotatingKey(key)}
+                            >
+                              <RotateCw className="h-4 w-4 mr-2" />
+                              <I18nText text={'Rotate'} />
+                            </DropdownMenuItem>
+                          )}
                         <DropdownMenuItem
                           onClick={() => setDeletingKey(key)}
                           className="text-destructive"
@@ -573,6 +593,23 @@ export default function APIKeysPage() {
           }}
           onGone={(message) => {
             setEditingKey(null);
+            setError(ts(message));
+            fetchAPIKeys();
+          }}
+        />
+      )}
+
+      {rotatingKey?.serviceAccountId && (
+        <RotateKeyDialog
+          accountId={rotatingKey.serviceAccountId}
+          apiKey={rotatingKey}
+          onClose={() => setRotatingKey(null)}
+          onDone={() => {
+            setRotatingKey(null);
+            fetchAPIKeys();
+          }}
+          onGone={(message) => {
+            setRotatingKey(null);
             setError(ts(message));
             fetchAPIKeys();
           }}

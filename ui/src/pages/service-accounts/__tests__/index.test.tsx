@@ -2,7 +2,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { Link, MemoryRouter, Route, Routes } from 'react-router-dom';
-import { render, screen, waitFor, within } from '@testing-library/react';
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
@@ -121,10 +127,13 @@ function PermissionProbe() {
   return useCanManageAPIKeys() ? <span>may manage</span> : null;
 }
 
-/** Opens ci-bot's page, whose account holds one key. */
-async function openAccount(account: ServiceAccount = ciBot) {
+/** Opens ci-bot's page, whose account holds one key unless keys says. */
+async function openAccount(
+  account: ServiceAccount = ciBot,
+  keys: APIKey[] = [ciKey]
+) {
   client.GET.mockResolvedValue(
-    answer(200, { serviceAccount: account, apiKeys: [ciKey] })
+    answer(200, { serviceAccount: account, apiKeys: keys })
   );
   renderAt('/service-accounts/sa-1');
   await screen.findByRole('heading', { name: /ci-bot/ });
@@ -146,6 +155,18 @@ async function createKey(name: string) {
   await user.click(within(dialog).getByRole('button', { name: 'Create key' }));
   return dialog;
 }
+
+/** Opens the Rotate dialog of ci-bot-1. */
+async function openRotate() {
+  const user = userEvent.setup();
+  await user.click(
+    screen.getByRole('button', { name: 'Actions for ci-bot-1' })
+  );
+  await user.click(await screen.findByRole('menuitem', { name: 'Rotate' }));
+  return screen.findByRole('dialog');
+}
+
+const DAY = 24 * 60 * 60 * 1000;
 
 describe('Service accounts', () => {
   beforeEach(() => {
@@ -468,6 +489,146 @@ describe('Service accounts', () => {
     );
     expect(await screen.findByText('Disabled')).toBeVisible();
     expect(screen.getByRole('button', { name: 'Enable' })).toBeVisible();
+  });
+
+  // Rotate creates a key with the old key's surfaces, then sets the old key
+  // to expire 7 days from now, and shows the new secret once.
+  it('rotates a key and expires the old one in 7 days', async () => {
+    const key = {
+      ...ciKey,
+      allowedSurfaces: [APIKeyAllowedSurfaces.a2a, APIKeyAllowedSurfaces.mcp],
+    };
+    await openAccount(ciBot, [key]);
+    client.POST.mockResolvedValue(
+      answer(201, { apiKey: { ...key, id: 'key-2' }, key: 'dagu_rotated' })
+    );
+    client.PATCH.mockResolvedValue(answer(200, { apiKey: key }));
+
+    const dialog = await openRotate();
+    await userEvent
+      .setup()
+      .click(within(dialog).getByRole('button', { name: 'Rotate' }));
+
+    expect(await screen.findByText('dagu_rotated')).toBeVisible();
+    expect(screen.queryByRole('alert')).toBeNull();
+    const params = {
+      path: { serviceAccountId: 'sa-1' },
+      query: { remoteNode: 'local' },
+    };
+    expect(client.POST).toHaveBeenCalledWith(
+      '/service-accounts/{serviceAccountId}/keys',
+      {
+        params,
+        body: expect.objectContaining({
+          name: expect.stringMatching(/^ci-bot-1-\d{8}$/),
+          allowedSurfaces: key.allowedSurfaces,
+        }),
+      }
+    );
+    expect(client.PATCH).toHaveBeenCalledWith(
+      '/service-accounts/{serviceAccountId}/keys/{keyId}',
+      {
+        params: { ...params, path: { ...params.path, keyId: 'key-1' } },
+        body: { expiresAt: expect.any(String) },
+      }
+    );
+    // The form holds whole minutes.
+    const { expiresAt } = client.PATCH.mock.calls[0]![1].body;
+    expect(
+      Math.abs(Date.parse(expiresAt) - (Date.now() + 7 * DAY))
+    ).toBeLessThan(2 * 60 * 1000);
+  });
+
+  it('refuses an expiry later than the old key already has', async () => {
+    const expiresAt = new Date(Date.now() + 2 * DAY).toISOString();
+    await openAccount(ciBot, [{ ...ciKey, expiresAt }]);
+
+    const dialog = await openRotate();
+    const field = within(dialog).getByLabelText('Old key expires');
+    // The default is the old key's own expiry when it comes first.
+    expect(field).toHaveValue(dayjs(expiresAt).format('YYYY-MM-DDTHH:mm'));
+    fireEvent.change(field, {
+      target: {
+        value: dayjs()
+          .add(5, 'day')
+          .format('YYYY-MM-DDTHH:mm'),
+      },
+    });
+    await userEvent
+      .setup()
+      .click(within(dialog).getByRole('button', { name: 'Rotate' }));
+
+    expect(within(dialog).getByRole('alert')).toHaveTextContent(
+      'The old key cannot expire later than it already does.'
+    );
+    expect(client.POST).not.toHaveBeenCalled();
+    expect(client.PATCH).not.toHaveBeenCalled();
+  });
+
+  it('changes nothing when the account already holds 10 keys', async () => {
+    await openAccount();
+    client.POST.mockResolvedValue(
+      answer(409, { code: 'conflict', message: 'limit' })
+    );
+
+    const dialog = await openRotate();
+    await userEvent
+      .setup()
+      .click(within(dialog).getByRole('button', { name: 'Rotate' }));
+
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent(
+      'A service account holds at most 10 keys. Delete one of its keys to create another.'
+    );
+    expect(client.PATCH).not.toHaveBeenCalled();
+  });
+
+  // The new key exists once its create answers, so its secret is shown even
+  // when the old key keeps working past the rotation.
+  it('shows the new secret when the old key cannot be set to expire', async () => {
+    await openAccount();
+    client.POST.mockResolvedValue(
+      answer(201, { apiKey: { ...ciKey, id: 'key-2' }, key: 'dagu_rotated' })
+    );
+    client.PATCH.mockResolvedValue(
+      answer(500, { code: 'internal_error', message: 'disk full' })
+    );
+
+    const dialog = await openRotate();
+    await userEvent
+      .setup()
+      .click(within(dialog).getByRole('button', { name: 'Rotate' }));
+
+    expect(await screen.findByText('dagu_rotated')).toBeVisible();
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      'The old key was not set to expire. It keeps its previous expiry.'
+    );
+  });
+
+  // An expired key has nothing to hand over, so it offers no Rotate.
+  it('shows when each key expires', async () => {
+    const expiresAt = '2027-03-01T12:00:00Z';
+    const used = { lastUsedAt: '2026-05-22T10:30:00Z' };
+    await openAccount(ciBot, [
+      { ...ciKey, ...used, expiresAt },
+      { ...ciKey, ...used, id: 'key-2', name: 'old', expired: true },
+      { ...ciKey, ...used, id: 'key-3', name: 'forever' },
+    ]);
+
+    const row = (name: string) => screen.getByText(name).closest('tr')!;
+    expect(
+      within(row('ci-bot-1')).getByText(
+        dayjs(expiresAt).format('MMM D, YYYY HH:mm')
+      )
+    ).toBeVisible();
+    expect(within(row('old')).getByText('Expired')).toBeVisible();
+    expect(within(row('forever')).getByText('Never')).toBeVisible();
+    await userEvent
+      .setup()
+      .click(within(row('old')).getByRole('button', { name: /Actions/ }));
+    expect(
+      await screen.findByRole('menuitem', { name: 'Edit' })
+    ).toBeVisible();
+    expect(screen.queryByRole('menuitem', { name: 'Rotate' })).toBeNull();
   });
 
   it('says an account is gone when the API answers 404', async () => {

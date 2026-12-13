@@ -3634,6 +3634,16 @@ export const baseFrench = {
   'Select at least one accepted surface':
     'Sélectionnez au moins une interface acceptée',
   'Select at least one workspace': 'Sélectionnez au moins un espace de travail',
+  'Rotate API Key': 'Renouveler la clé API',
+  'Creates a key with the surfaces of "{name}": {surfaces}. Both keys work until the old one expires.':
+    'Crée une clé avec les interfaces de « {name} » : {surfaces}. Les deux clés fonctionnent jusqu’à l’expiration de l’ancienne.',
+  'Old key expires': 'Expiration de l’ancienne clé',
+  'Pick a time in the future for the old key to expire.':
+    'Choisissez une date future pour l’expiration de l’ancienne clé.',
+  'The old key cannot expire later than it already does.':
+    'L’ancienne clé ne peut pas expirer plus tard que prévu.',
+  'The old key was not set to expire. It keeps its previous expiry. Delete it once the new key is in use.':
+    'L’expiration de l’ancienne clé n’a pas été définie. Elle garde son expiration précédente. Supprimez-la quand la nouvelle clé est en service.',
 } as const satisfies Record<BaseStaticMessage, string>;
 
 // Base entries are listed last: an existing translation always wins over a
