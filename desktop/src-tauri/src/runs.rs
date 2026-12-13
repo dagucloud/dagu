@@ -18,6 +18,7 @@
 //!             tray: Waiting for Approval, Failed Runs
 //! ```
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver};
 use std::sync::{Arc, Mutex};
 use std::thread;
@@ -119,6 +120,18 @@ struct ActivityRun {
     finished_at: Option<i64>,
 }
 
+/// What the tray lists, shared by the watcher and the refresher.
+#[derive(Default)]
+struct Lists {
+    runs: Mutex<Attention>,
+    /// Set while the refresher reads the activity, which a change during
+    /// the read may leave stale.
+    reading: AtomicBool,
+    /// Set while the stream of changes is open, outside which the tray
+    /// lists no runs.
+    following: AtomicBool,
+}
+
 /// Where the user was told up to: the time of the latest change seen,
 /// which is None before the first notices.
 #[derive(Default)]
@@ -130,7 +143,7 @@ struct Tracker {
 /// the tray list the runs that need the user, until the app exits.
 pub(crate) fn watch(app: &AppHandle) {
     let locator = Arc::clone(&app.state::<Arc<Locator>>());
-    let lists = Arc::new(Mutex::new(Attention::default()));
+    let lists = Arc::new(Lists::default());
     let (refresh, wanted) = mpsc::channel();
     thread::spawn({
         let (app, locator, lists) = (app.clone(), Arc::clone(&locator), Arc::clone(&lists));
@@ -140,18 +153,19 @@ pub(crate) fn watch(app: &AppHandle) {
     thread::spawn(move || {
         let mut tracker = Tracker::default();
         loop {
-            let mut first = true;
             // The stream ends when Dagu stops or restarts, and fails while
             // it does not run or refuses the topic.
             let _ = locator.follow(TOPIC, |notices: Notices| {
+                let first = !lists.following.swap(true, Ordering::SeqCst);
                 let new = tracker.update(&notices);
-                let changed = new
-                    .iter()
-                    .any(|change| changes_lists(&change.run, &lists.lock().unwrap()));
+                let changed = !new.is_empty()
+                    && (lists.reading.load(Ordering::SeqCst)
+                        || new
+                            .iter()
+                            .any(|change| changes_lists(&change.run, &lists.runs.lock().unwrap())));
                 if first || changed {
                     let _ = refresh.send(());
                 }
-                first = false;
                 if !new.is_empty() {
                     for notice in notices_of(&new, &muted_statuses()) {
                         notify::post(&notice);
@@ -161,7 +175,8 @@ pub(crate) fn watch(app: &AppHandle) {
             });
             // Until the stream gives the runs again, the tray lists none
             // rather than ones that may have changed.
-            *lists.lock().unwrap() = Attention::default();
+            lists.following.store(false, Ordering::SeqCst);
+            *lists.runs.lock().unwrap() = Attention::default();
             tray::show_runs(&app, Attention::default());
             thread::sleep(RETRY);
         }
@@ -170,40 +185,44 @@ pub(crate) fn watch(app: &AppHandle) {
 
 /// Reads the activity once wanted asks, and has the tray list its runs.
 /// The asks that arrive while it reads or waits ACTIVITY_GAP take one more
-/// read.
-fn refresh_lists(
-    app: &AppHandle,
-    locator: &Locator,
-    lists: &Mutex<Attention>,
-    wanted: &Receiver<()>,
-) {
+/// read. A read that fails is tried again while the stream stays open.
+fn refresh_lists(app: &AppHandle, locator: &Locator, lists: &Lists, wanted: &Receiver<()>) {
     while wanted.recv().is_ok() {
-        while wanted.try_recv().is_ok() {}
-        let attention = locator
-            .run_activity::<Activity>()
-            .map(Attention::of)
-            .unwrap_or_default();
-        *lists.lock().unwrap() = attention.clone();
-        tray::show_runs(app, attention);
-        thread::sleep(ACTIVITY_GAP);
+        loop {
+            while wanted.try_recv().is_ok() {}
+            lists.reading.store(true, Ordering::SeqCst);
+            let read = locator.run_activity::<Activity>();
+            if let Ok(activity) = &read
+                && lists.following.load(Ordering::SeqCst)
+            {
+                let runs = Attention::of(activity);
+                *lists.runs.lock().unwrap() = runs.clone();
+                tray::show_runs(app, runs);
+            }
+            lists.reading.store(false, Ordering::SeqCst);
+            thread::sleep(ACTIVITY_GAP);
+            if read.is_ok() || !lists.following.load(Ordering::SeqCst) {
+                break;
+            }
+        }
     }
 }
 
 impl Attention {
-    fn of(activity: Activity) -> Self {
-        let listed = |runs: Vec<ActivityRun>, status: u8| {
-            runs.into_iter()
+    fn of(activity: &Activity) -> Self {
+        let listed = |runs: &[ActivityRun], status: u8| {
+            runs.iter()
                 .filter(|run| run.status == status)
                 .map(|run| Run {
-                    name: run.name,
-                    dag_run_id: run.dag_run_id,
-                    failed_step: run.failed_step,
+                    name: run.name.clone(),
+                    dag_run_id: run.dag_run_id.clone(),
+                    failed_step: run.failed_step.clone(),
                 })
                 .collect()
         };
         Self {
-            waiting: listed(activity.active, WAITING),
-            failed: listed(activity.attention, FAILED),
+            waiting: listed(&activity.active, WAITING),
+            failed: listed(&activity.attention, FAILED),
         }
     }
 }

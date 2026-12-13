@@ -12,7 +12,7 @@ use std::collections::VecDeque;
 use std::io;
 use std::rc::Rc;
 use std::sync::OnceLock;
-use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
+use std::sync::mpsc::{self, Receiver, SyncSender, TryRecvError};
 use std::thread;
 use std::time::Duration;
 
@@ -43,14 +43,17 @@ const MAX_SHOWN: usize = 100;
 /// How long the thread waits to connect to the session bus again after
 /// the connection failed, as when the notification server restarts.
 const RECONNECT: Duration = Duration::from_secs(10);
+/// The most notices that wait for the thread, as while it cannot connect.
+/// Beyond it, new notices are dropped.
+const MAX_QUEUED: usize = 100;
 
-static NOTICES: OnceLock<Sender<Notice>> = OnceLock::new();
+static NOTICES: OnceLock<SyncSender<Notice>> = OnceLock::new();
 
 /// The shown notices, oldest first, with what a click on each opens.
 type Shown = Rc<RefCell<VecDeque<(u32, Target)>>>;
 
 pub(super) fn setup(app: &AppHandle) {
-    let (sender, notices) = mpsc::channel();
+    let (sender, notices) = mpsc::sync_channel(MAX_QUEUED);
     if NOTICES.set(sender).is_ok() {
         let app = app.clone();
         thread::spawn(move || {
@@ -67,7 +70,7 @@ pub(super) fn setup(app: &AppHandle) {
 
 pub(super) fn post(notice: &Notice) {
     if let Some(notices) = NOTICES.get() {
-        let _ = notices.send(notice.clone());
+        let _ = notices.try_send(notice.clone());
     }
 }
 
