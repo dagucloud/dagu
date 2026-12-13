@@ -31,7 +31,7 @@ func freeUID(t *testing.T) uint32 {
 	return id
 }
 
-// Without the block, there is no mode, and an untrusted step fails.
+// Without the block, the host has no sandbox.
 func TestSandboxDefault(t *testing.T) {
 	cfg := loadFromYAML(t, "debug: false\n")
 	assert.Equal(t, SandboxConfig{}, cfg.Sandbox)
@@ -49,15 +49,10 @@ func sandboxWarnings(cfg *Config) []string {
 	return found
 }
 
-// The mode off runs an untrusted step as the Dagu user, and the start logs a
-// warning that names the key. The mode user alone is complete.
+// The mode user gives the host a sandbox, with no warning.
 func TestSandboxMode(t *testing.T) {
-	cfg := loadFromYAML(t, "sandbox:\n  mode: off\n")
-	assert.Equal(t, SandboxConfig{Mode: SandboxModeOff}, cfg.Sandbox)
-	assert.Len(t, sandboxWarnings(cfg), 1)
-
 	uid := freeUID(t)
-	cfg = loadFromYAML(t, fmt.Sprintf("sandbox:\n  mode: user\n  uid: %d\n", uid))
+	cfg := loadFromYAML(t, fmt.Sprintf("sandbox:\n  mode: user\n  uid: %d\n", uid))
 	assert.Equal(t, SandboxConfig{Mode: SandboxModeUser, UID: uid, uidSet: true}, cfg.Sandbox)
 	assert.True(t, cfg.Sandbox.UIDSet())
 	assert.Empty(t, sandboxWarnings(cfg))
@@ -115,7 +110,6 @@ func TestSandboxErrors(t *testing.T) {
 		// sandbox.gid says so.
 		{"gid", "sandbox:\n  mode: user\n  gid: 10001\n", []string{`config: key "sandbox.gid" is gone: the group ID of each restricted user is its user ID; remove the key`}},
 		{"uid without mode", "sandbox:\n  uid: 10001\n", []string{`"sandbox.mode" is required with "sandbox.uid"`}},
-		{"off with uid", "sandbox:\n  mode: off\n  uid: 10001\n", []string{`"sandbox.mode" is "off" with "sandbox.uid": the mode off has no restricted user`}},
 		{"zero", "sandbox:\n  mode: user\n  uid: 0\n", []string{`"sandbox.uid"`, "from 1 to 4294967294", "got 0"}},
 		{"negative", "sandbox:\n  mode: user\n  uid: -1\n", []string{`"sandbox.uid"`, "from 1 to 4294967294", "got -1"}},
 		{"too large", "sandbox:\n  mode: user\n  uid: 4294967295\n", []string{`"sandbox.uid"`, "from 1 to 4294967294", "4294967295"}},
@@ -124,8 +118,9 @@ func TestSandboxErrors(t *testing.T) {
 		{"integral float", "sandbox:\n  mode: user\n  uid: 10001.0\n", []string{`"sandbox.uid"`, "float64"}},
 		{"bool", "sandbox:\n  mode: user\n  uid: true\n", []string{`"sandbox.uid"`, "got true"}},
 		{"unknown key", "sandbox:\n  mode: user\n  uid: 10001\n  groups: [1]\n", []string{`"sandbox.groups"`, "valid keys are mode, uid"}},
-		{"mode unknown value", "sandbox:\n  mode: maybe\n", []string{`"sandbox.mode"`, `expected "user" or "off"`, `got "maybe"`}},
-		{"mode boolean", "sandbox:\n  mode: false\n", []string{`"sandbox.mode"`, `expected "user" or "off"`, "got false"}},
+		{"mode unknown value", "sandbox:\n  mode: maybe\n", []string{`config: key "sandbox.mode": expected "user", got "maybe"`}},
+		{"mode off", "sandbox:\n  mode: off\n", []string{`config: key "sandbox.mode": expected "user", got "off"`}},
+		{"mode boolean", "sandbox:\n  mode: false\n", []string{`"sandbox.mode"`, `expected "user"`, "got false"}},
 		{"mode quoted case", "sandbox:\n  mode: \"Off\"\n", []string{`"sandbox.mode"`, `got "Off"`}},
 		{"block is not an object", "sandbox: 10001\n", []string{`"sandbox"`, "expected an object with the keys mode and uid"}},
 	} {
@@ -194,7 +189,7 @@ func TestSandboxFile(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "$SANDBOX_TEST_DIR")
 	require.NoError(t, os.MkdirAll(dir, 0o750))
 	file := filepath.Join(dir, "config.yaml")
-	require.NoError(t, os.WriteFile(file, []byte("sandbox:\n  mode: off\n"), 0o600))
+	require.NoError(t, os.WriteFile(file, []byte("debug: false\n"), 0o600))
 	assert.Equal(t, file, testLoad(t, WithConfigFile(file)).Sandbox.File())
 
 	home := t.TempDir()

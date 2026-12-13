@@ -12,12 +12,12 @@ import (
 )
 
 // Spec 103, "The restricted user". The block sandbox has a closed schema. An unknown
-// key, a value of the wrong type, a value out of the range, mode: off with
-// sandbox.uid, or sandbox.uid without a mode stops Dagu at start. The error
-// names the key, the expected range and the value. The load checks no range
-// of restricted users: a process checks its range before it runs steps
-// itself (LocalRange, WorkerRange). The block is file only: no environment
-// variable sets it or a key of it.
+// key, a value of the wrong type, a value out of the range, or sandbox.uid
+// without a mode stops Dagu at start. The error names the key, the expected
+// range and the value. The load checks no range of restricted users: a
+// process checks its range before it runs steps itself (LocalRange,
+// WorkerRange). The block is file only: no environment variable sets it or a
+// key of it.
 
 // Limits of the user IDs of the restricted users.
 const (
@@ -31,11 +31,11 @@ const defaultSandboxUID = 61000
 
 // SandboxConfig is the block sandbox after the checks.
 type SandboxConfig struct {
-	// Mode is how an untrusted step runs. It is empty when the file sets no
-	// mode: an untrusted step then fails before it starts.
+	// Mode is SandboxModeUser on a host with a sandbox, and empty on a host
+	// without one.
 	Mode SandboxMode
-	// UID is the first user ID of the range of restricted users of the mode
-	// user. The group ID of each restricted user is its user ID.
+	// UID is the first user ID of the range of restricted users. The group
+	// ID of each restricted user is its user ID.
 	UID uint32
 
 	// uidSet reports that the file sets sandbox.uid.
@@ -159,10 +159,8 @@ type SandboxMode string
 
 // Values of the key sandbox.mode.
 const (
-	// SandboxModeUser runs an untrusted step as a restricted user.
+	// SandboxModeUser runs a sandboxed agent step as a restricted user.
 	SandboxModeUser SandboxMode = "user"
-	// SandboxModeOff runs an untrusted step as the user that runs Dagu.
-	SandboxModeOff SandboxMode = "off"
 )
 
 // SandboxKeyDocs lists each key of the block with its default, in the order
@@ -203,11 +201,9 @@ func parseSandboxConfig(raw any) (SandboxConfig, error) {
 	var mode SandboxMode
 	if rawMode, set := block["mode"]; set {
 		value, _ := rawMode.(string)
-		switch mode = SandboxMode(value); mode {
-		case SandboxModeUser, SandboxModeOff:
-		default:
-			return SandboxConfig{}, fmt.Errorf("config: key %q: expected %q or %q, got %s",
-				"sandbox.mode", SandboxModeUser, SandboxModeOff, showConfigValue(rawMode))
+		if mode = SandboxMode(value); mode != SandboxModeUser {
+			return SandboxConfig{}, fmt.Errorf("config: key %q: expected %q, got %s",
+				"sandbox.mode", SandboxModeUser, showConfigValue(rawMode))
 		}
 	}
 	rawUID, hasUID := block["uid"]
@@ -216,11 +212,6 @@ func parseSandboxConfig(raw any) (SandboxConfig, error) {
 		return SandboxConfig{}, fmt.Errorf("config: key %q is required with %q", "sandbox.mode", "sandbox.uid")
 	case mode == "":
 		return SandboxConfig{}, nil
-	case mode == SandboxModeOff && hasUID:
-		return SandboxConfig{}, fmt.Errorf("config: key %q is %q with %q: the mode off has no restricted user",
-			"sandbox.mode", SandboxModeOff, "sandbox.uid")
-	case mode == SandboxModeOff:
-		return SandboxConfig{Mode: SandboxModeOff}, nil
 	}
 	uid := uint32(defaultSandboxUID)
 	if hasUID {
@@ -282,8 +273,5 @@ func (l *ConfigLoader) loadSandboxConfig(cfg *Config) error {
 		parsed.file = abs
 	}
 	cfg.Sandbox = parsed
-	if parsed.Mode == SandboxModeOff {
-		l.warnings = append(l.warnings, `sandbox.mode is "off": an untrusted step runs as the Dagu user`)
-	}
 	return nil
 }

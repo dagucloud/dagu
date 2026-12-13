@@ -21,8 +21,8 @@ func TestSandboxConfigErrorsStopTheProcess(t *testing.T) {
 		fixture string
 		message []string
 	}{
-		{"sandbox_mode_bad_config.yaml", []string{`"sandbox.mode"`, `expected "user" or "off"`, `got "maybe"`}},
-		{"sandbox_off_with_uid_config.yaml", []string{`"sandbox.mode" is "off" with "sandbox.uid": the mode off has no restricted user`}},
+		{"sandbox_mode_bad_config.yaml", []string{`config: key "sandbox.mode": expected "user", got "maybe"`}},
+		{"sandbox_off_config.yaml", []string{`config: key "sandbox.mode": expected "user", got "off"`}},
 		{"sandbox_gid_config.yaml", []string{`key "sandbox.gid" is gone: the group ID of each restricted user is its user ID; remove the key`}},
 		{"sandbox_uid_without_mode_config.yaml", []string{`"sandbox.mode" is required with "sandbox.uid"`}},
 	} {
@@ -72,19 +72,26 @@ func TestSandboxRangeCheckedAtExecution(t *testing.T) {
 	assert.Contains(t, check.Stdout(), rangeErr)
 }
 
-// dagu sandbox check without sandbox.mode, or with off, has nothing to check
-// and says what an untrusted step does.
+// dagu sandbox check on a host without a sandbox has nothing to check and
+// says what an agent step with sandbox: true does.
 func TestSandboxCheckWithoutUser(t *testing.T) {
 	t.Parallel()
 
 	dagu := harness.NewRunner(t)
 	result := dagu.Run("sandbox", "check")
 	result.ExpectExitCode(0)
-	result.ExpectStdout("Sandbox: none, an untrusted step fails with sandbox_required\n")
+	result.ExpectStdout("Sandbox: none, an agent step with sandbox: true fails before it starts\n")
+}
 
-	result = dagu.Run("sandbox", "check", "--config", "sandbox_off_config.yaml")
-	result.ExpectExitCode(0)
-	result.ExpectStdout("Sandbox: off, an untrusted step runs as the Dagu user\n")
+// Spec 103, "Default and errors": dagu validate rejects a value of
+// with.sandbox other than a literal true or false.
+func TestValidateRejectsNonLiteralSandbox(t *testing.T) {
+	t.Parallel()
+
+	dagu := harness.NewRunner(t)
+	result := dagu.Run("validate", "sandbox_reference.yaml")
+	result.ExpectExitCode(1)
+	result.ExpectStderrContains("with.sandbox", "sandbox must be a literal true or false, not a reference")
 }
 
 // Spec 103, "The restricted user": the block sandbox is read from the file

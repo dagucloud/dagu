@@ -77,10 +77,10 @@ func TestConfigCommand(t *testing.T) {
 
 	t.Run("ShowsSandboxFromFile", func(t *testing.T) {
 		file := filepath.Join(t.TempDir(), "config.yaml")
-		require.NoError(t, os.WriteFile(file, []byte("sandbox:\n  mode: off\n"), 0o600))
+		require.NoError(t, os.WriteFile(file, []byte("sandbox:\n  mode: user\n"), 0o600))
 
 		out := runConfigCmd(t, "--config", file)
-		assert.Regexp(t, `(?m)^\s+sandbox\.mode:\s+off\s+file$`, out)
+		assert.Regexp(t, `(?m)^\s+sandbox\.mode:\s+user\s+file$`, out)
 		assert.Regexp(t, `(?m)^\s+sandbox\.uid:\s+\(61000\)\s+not set$`, out)
 
 		uid := freeSandboxUID(t, 1)
