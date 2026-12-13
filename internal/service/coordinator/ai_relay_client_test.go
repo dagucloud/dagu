@@ -237,6 +237,35 @@ func TestModelRelayClientRequestTooLarge(t *testing.T) {
 	}
 }
 
+// A request whose Admit refuses its body ends the call with that failure,
+// and no byte of the body goes up.
+func TestModelRelayClientAdmit(t *testing.T) {
+	t.Parallel()
+
+	next := make(chan clientMessage, 1)
+	relay := newRelayClients(t, &relayCoordinator{
+		relay: func(stream coordinatorv1.CoordinatorService_RelayModelRequestServer) error {
+			if _, err := stream.Recv(); err != nil {
+				return err
+			}
+			if err := stream.Send(acceptedMessage(64)); err != nil {
+				return err
+			}
+			return receiveNext(stream, next)
+		},
+	})["any coordinator"]
+	req := relayRequest(-1, []byte(`{"turn":2}`))
+	var admitted []byte
+	req.Admit = func(body []byte) *aigateway.Failure {
+		admitted = body
+		return aigateway.Fail(aigateway.ReasonTurnLimit, "the attempt reached its limit of 1 model turns")
+	}
+	_, failure := relay.Do(t.Context(), req, &responseRecorder{})
+	requireRelayFailure(t, failure, aigateway.ReasonTurnLimit, "limit of 1 model turns")
+	assert.Equal(t, `{"turn":2}`, string(admitted), "Admit takes the whole body")
+	requireCallEnd(t, next)
+}
+
 // A client that goes away ends the call with canceled, and the coordinator
 // sees the end of the call, so that it stops the call to the provider.
 func TestModelRelayClientCancel(t *testing.T) {
