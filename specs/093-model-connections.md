@@ -13,7 +13,10 @@ Implemented so far:
   in the connection's token state. A create is `connected` at once, and a
   rotation sets `connected`.
 - The [Presets](#presets) as data of the server, for validation and
-  defaults. `GET /connection-providers` does not list them yet.
+  defaults. `GET /connection-providers` lists the provider `model` with
+  them: each protocol's base URL and auth, and the protocol of the models
+  URL, yet no hint for a base URL that a person gives. `dagu connection
+  providers` prints them.
 - `POST /connections` with `provider: model`, and `PATCH
   /connections/{name}` with `key`, `protocols`, and `allowed_models`
   ([REST API](#rest-api)): a write-only key, a blank key that keeps the

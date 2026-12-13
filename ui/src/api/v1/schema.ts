@@ -11893,7 +11893,29 @@ export interface components {
             userScopes: string[];
             setupLinks?: components["schemas"]["ConnectionProviderSetupLinks"];
             services: components["schemas"]["ConnectionPreset"][];
+            /** @description model only: the presets a create request's preset takes, in the order a client offers them, custom last. */
+            modelPresets?: components["schemas"]["ModelPreset"][];
         };
+        ModelPreset: {
+            name: string;
+            /** @description True for a local-model preset, which takes http base URLs and the grant none. custom also takes http base URLs. */
+            local: boolean;
+            /** @description The protocols the preset serves, each with its defaults. A connection may leave some out, and takes no other. custom serves every protocol and has no defaults. */
+            protocols: components["schemas"]["ModelPresetProtocol"][];
+        };
+        ModelPresetProtocol: {
+            protocol: components["schemas"]["ModelProtocolName"];
+            /** @description The default base URL. Absent when the person gives one. */
+            baseUrl?: string;
+            auth?: components["schemas"]["ModelAuth"];
+            /** @description True for the protocol whose base URL and auth a read of the models uses. A connection that leaves it out has no models URL. At most one protocol of a preset has one. */
+            hasModelsUrl: boolean;
+        };
+        /**
+         * @description The form of a model API: Anthropic Messages, OpenAI Chat Completions, or OpenAI Responses.
+         * @enum {string}
+         */
+        ModelProtocolName: ModelProtocolName;
         ConnectionProviderListResponse: {
             /** @description The server's usable public URL, with its base path: public_url, else the tunnel URL, else the origin of this request when it reached localhost or a loopback address such as 127.0.0.1 without a proxy: it has no Forwarded, X-Forwarded-*, or X-Real-IP header, and its Origin or Referer, when present, has the same origin. Absent when it has none. A server behind a proxy needs public_url. */
             publicUrl?: string;
@@ -34703,6 +34725,11 @@ export enum ConnectionRedirectMode {
     loopback = "loopback",
     paste = "paste",
     device_code = "device_code"
+}
+export enum ModelProtocolName {
+    anthropic_messages = "anthropic-messages",
+    openai_chat = "openai-chat",
+    openai_responses = "openai-responses"
 }
 export enum ConnectionAuthorizationPhase {
     waiting = "waiting",

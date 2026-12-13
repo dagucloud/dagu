@@ -28204,6 +28204,54 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/ConnectionPreset"
+        modelPresets:
+          type: array
+          description: "model only: the presets a create request's preset takes, in the order a client offers them, custom last."
+          items:
+            $ref: "#/components/schemas/ModelPreset"
+
+    ModelPreset:
+      type: object
+      required:
+        - name
+        - local
+        - protocols
+      properties:
+        name:
+          type: string
+        local:
+          type: boolean
+          description: "True for a local-model preset, which takes http base URLs and the grant none. custom also takes http base URLs."
+        protocols:
+          type: array
+          description: "The protocols the preset serves, each with its defaults. A connection may leave some out, and takes no other. custom serves every protocol and has no defaults."
+          items:
+            $ref: "#/components/schemas/ModelPresetProtocol"
+
+    ModelPresetProtocol:
+      type: object
+      required:
+        - protocol
+        - hasModelsUrl
+      properties:
+        protocol:
+          $ref: "#/components/schemas/ModelProtocolName"
+        baseUrl:
+          type: string
+          description: "The default base URL. Absent when the person gives one."
+        auth:
+          $ref: "#/components/schemas/ModelAuth"
+        hasModelsUrl:
+          type: boolean
+          description: "True for the protocol whose base URL and auth a read of the models uses. A connection that leaves it out has no models URL. At most one protocol of a preset has one."
+
+    ModelProtocolName:
+      type: string
+      description: "The form of a model API: Anthropic Messages, OpenAI Chat Completions, or OpenAI Responses."
+      enum:
+        - anthropic-messages
+        - openai-chat
+        - openai-responses
 
     ConnectionProviderListResponse:
       type: object

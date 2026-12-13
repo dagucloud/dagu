@@ -9,9 +9,7 @@ import "slices"
 const googleTokenURL = "https://oauth2.googleapis.com/token"
 
 // providerOrder lists the providers people are offered, in order.
-// ProviderModel is not offered yet, since the list does not describe its
-// presets.
-var providerOrder = []Provider{ProviderGoogle, ProviderMCP, ProviderOAuth2}
+var providerOrder = []Provider{ProviderGoogle, ProviderMCP, ProviderOAuth2, ProviderModel}
 
 // traits are what sets one provider's connections apart, so that callers
 // ask for a trait instead of naming providers. A new provider adds its

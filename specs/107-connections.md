@@ -166,8 +166,8 @@ Implemented so far:
   the CLI's `add model` and `rotate`, admission, the broker, and the model
   gateway of a local run and, in the coordinator, of a run on a worker,
   as the Status of
-  [Spec 093](093-model-connections.md#status) states.
-  `GET /connection-providers` does not list it yet.
+  [Spec 093](093-model-connections.md#status) states, and in
+  `GET /connection-providers` with its presets.
 - The grant `static` of the provider `mcp` in the API, with its
   admission and its tool catalog, a checked listing of
   [Tool Catalog](#tool-catalog), as the Status of

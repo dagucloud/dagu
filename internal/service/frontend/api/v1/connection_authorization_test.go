@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -380,10 +381,12 @@ func TestListConnectionProviders(t *testing.T) {
 	}
 	assert.Equal(t, []apigen.ConnectionProviderName{
 		apigen.ConnectionProviderNameGoogle, apigen.ConnectionProviderNameMcp, apigen.ConnectionProviderNameOauth2,
+		apigen.ConnectionProviderNameModel,
 	}, names)
-	assert.Equal(t, []bool{true, true, true}, available)
+	assert.Equal(t, []bool{true, true, true, true}, available)
 	assert.Empty(t, public.Providers[1].Services)
 	assert.Empty(t, public.Providers[2].Services)
+	assert.Nil(t, public.Providers[0].ModelPresets)
 	google := public.Providers[0]
 	assert.Equal(t, apigen.ConnectionProviderNameGoogle, google.Name)
 	assert.Equal(t, []string{"openid", "email"}, google.UserScopes)
@@ -395,6 +398,26 @@ func TestListConnectionProviders(t *testing.T) {
 	assert.Equal(t, []string{"https://www.googleapis.com/auth/gmail.readonly"}, gmail.ReadScopes)
 	assert.Equal(t, []string{"gmail.googleapis.com", "gmailmcp.googleapis.com"}, gmail.Apis)
 	assert.Contains(t, valueOf(gmail.EnableApisUrl), "gmail.googleapis.com,gmailmcp.googleapis.com")
+
+	// The model provider lists its presets with each protocol's defaults
+	// and the protocol whose base URL a read of the models uses. custom
+	// comes last, with every protocol and no defaults.
+	model := public.Providers[3]
+	assert.Empty(t, model.Services)
+	require.NotNil(t, model.ModelPresets)
+	presets := *model.ModelPresets
+	assert.Equal(t, apigen.ModelPreset{Name: "openai", Protocols: []apigen.ModelPresetProtocol{
+		{Protocol: apigen.ModelProtocolNameOpenaiResponses, BaseUrl: new("https://api.openai.com/v1"), Auth: new(apigen.ModelAuthBearer), HasModelsUrl: true},
+		{Protocol: apigen.ModelProtocolNameOpenaiChat, BaseUrl: new("https://api.openai.com/v1"), Auth: new(apigen.ModelAuthBearer)},
+	}}, presets[1])
+	vllm := presets[slices.IndexFunc(presets, func(p apigen.ModelPreset) bool { return p.Name == "vllm" })]
+	assert.True(t, vllm.Local)
+	assert.Nil(t, vllm.Protocols[0].BaseUrl, "a person gives a vllm server's base URL")
+	assert.Equal(t, apigen.ModelPreset{Name: "custom", Protocols: []apigen.ModelPresetProtocol{
+		{Protocol: apigen.ModelProtocolNameAnthropicMessages},
+		{Protocol: apigen.ModelProtocolNameOpenaiChat},
+		{Protocol: apigen.ModelProtocolNameOpenaiResponses},
+	}}, presets[len(presets)-1])
 }
 
 // A test probes each service with the connection's live token, and the
