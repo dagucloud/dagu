@@ -422,3 +422,13 @@ func TestSettingsAgentTools(t *testing.T) {
 	assert.Equal(t, Setting{Key: "agent_tools.max_tools", Value: "8", Source: SourceFile}, settings["agent_tools.max_tools"])
 	assert.Equal(t, Setting{Key: "agent_tools.tool_result_max_bytes", Value: "524288", Source: SourceDefault}, settings["agent_tools.tool_result_max_bytes"])
 }
+
+// The keys of the block ai show the value that applies, from the file or the
+// default.
+func TestSettingsAI(t *testing.T) {
+	settings := loadSettings(t, "ai:\n  models_timeout_sec: 30\n  require_connections: true\n")
+
+	assert.Equal(t, Setting{Key: "ai.models_refresh_hours", Value: "24", Source: SourceDefault}, settings["ai.models_refresh_hours"])
+	assert.Equal(t, Setting{Key: "ai.models_timeout_sec", Value: "30", Source: SourceFile}, settings["ai.models_timeout_sec"])
+	assert.Equal(t, Setting{Key: "ai.require_connections", Value: "true", Source: SourceFile}, settings["ai.require_connections"])
+}

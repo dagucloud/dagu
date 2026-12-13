@@ -223,3 +223,16 @@ func TestAIConfiguration(t *testing.T) {
 	require.Contains(t, result.Stdout()+result.Stderr(), "ai.relay")
 	require.Contains(t, result.Stdout()+result.Stderr(), "in the block ai is ignored")
 }
+
+// dagu config --values prints each key of the block ai with the value that
+// applies and its source (Spec 093 §Configuration).
+func TestAIConfigValues(t *testing.T) {
+	t.Parallel()
+	dagu := harness.NewRunner(t)
+	result := dagu.Run("config", "--values", "--config", dagu.ProjectPath("config_require_connections.yaml"))
+	result.ExpectExitCode(0)
+	out := strings.Join(strings.Fields(result.Stdout()), " ")
+	require.Contains(t, out, "ai.models_refresh_hours 24 default")
+	require.Contains(t, out, "ai.models_timeout_sec 20 default")
+	require.Contains(t, out, "ai.require_connections true file")
+}

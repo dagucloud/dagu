@@ -6,6 +6,7 @@ package config
 import (
 	"fmt"
 	"slices"
+	"strconv"
 	"time"
 )
 
@@ -52,6 +53,26 @@ func (c AIConfig) ModelCatalog() (refresh, timeout time.Duration) {
 		return defaultAIModelsRefreshHours * time.Hour, defaultAIModelsTimeoutSec * time.Second
 	}
 	return c.ModelsRefresh, c.ModelsTimeout
+}
+
+// aiSettings reports each key of the block ai with the value that applies,
+// from the file or the default, and its source.
+func (l *ConfigLoader) aiSettings(c AIConfig) []Setting {
+	refresh, timeout := c.ModelCatalog()
+	values := []struct{ key, value string }{
+		{"models_refresh_hours", strconv.FormatInt(int64(refresh/time.Hour), 10)},
+		{"models_timeout_sec", strconv.FormatInt(int64(timeout/time.Second), 10)},
+		{"require_connections", strconv.FormatBool(c.RequireConnections)},
+	}
+	settings := make([]Setting, 0, len(values))
+	for _, v := range values {
+		source := SourceDefault
+		if l.v.InConfig("ai." + v.key) {
+			source = SourceFile
+		}
+		settings = append(settings, Setting{Key: "ai." + v.key, Value: v.value, Source: source})
+	}
+	return settings
 }
 
 // parseAIConfig checks the raw block and returns the typed configuration

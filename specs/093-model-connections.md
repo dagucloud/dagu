@@ -106,6 +106,8 @@ Implemented so far:
 - The `ai` [Configuration](#configuration), from the configuration file
   only: `models_refresh_hours` and `models_timeout_sec` for the catalogs,
   with their range errors at start and a warning for an unknown key.
+  `dagu config --values` prints each key of the block with its value and
+  source.
 - `ai.require_connections` of [Policy](#policy): a `chat.completion` step
   or model entry on the old keys, and each `harness.run` attempt on a
   CLI's own sign-in, of a custom harness, or of a provider that is a
@@ -728,6 +730,8 @@ conformance test confirms them.
   error names the key, the expected type or range, and the value.
 - An unknown key of the block `ai` is logged as a warning and ignored, so
   a newer configuration file does not stop an older binary.
+- `dagu config --values` prints each key of the block with the value that
+  applies and its source, `file` or `default`.
 - No key of the block holds a secret. Spec 094 adds the keys of the
   gateway under `ai.relay`. See
   [Configuration](094-ai-gateway.md#configuration).
@@ -970,5 +974,6 @@ the environment. With `ai.require_connections`, `dagu validate` rejects a
 `chat.completion` step on the old keys and a `harness.run` step on the
 CLI's own sign-in, and a run of them fails admission with
 `connection_required` before the first step. A value of the block `ai` out
-of range stops Dagu at start, and an unknown key is a warning. Each change that implements a part of this spec adds its
+of range stops Dagu at start, an unknown key is a warning, and `dagu config
+--values` prints each key with its value and source. Each change that implements a part of this spec adds its
 tests here and updates [Status](#status).
