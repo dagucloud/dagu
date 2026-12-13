@@ -3388,9 +3388,6 @@ export const baseChinese = {
   "Couldn't load inventories.": '无法加载清单。',
   "Couldn't load node labels.": '无法加载节点标签。',
   'Dagu restarted. Reload to continue.': 'Dagu 已重新启动。请重新加载以继续。',
-  'Open service account': '打开服务账号',
-  "A service account's keys are created on its page.":
-    '服务账号的密钥在该账号的页面上创建。',
   'The service account or key no longer exists, or you no longer manage it.':
     '服务账号或密钥已不存在，或你已无法管理它。',
   'A service account with this name already exists.': '已存在同名的服务账号。',

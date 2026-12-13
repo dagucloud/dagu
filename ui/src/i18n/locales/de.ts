@@ -3534,9 +3534,6 @@ export const baseGerman = {
   "Couldn't load node labels.": 'Knoten-Labels konnten nicht geladen werden.',
   'Dagu restarted. Reload to continue.':
     'Dagu wurde neu gestartet. Zum Fortfahren neu laden.',
-  'Open service account': 'Dienstkonto öffnen',
-  "A service account's keys are created on its page.":
-    'Die Schlüssel eines Dienstkontos werden auf seiner Seite angelegt.',
   'The service account or key no longer exists, or you no longer manage it.':
     'Das Dienstkonto oder der Schlüssel existiert nicht mehr, oder Sie verwalten es nicht mehr.',
   'A service account with this name already exists.':

@@ -3593,9 +3593,6 @@ export const baseFrench = {
     'Impossible de charger les étiquettes des nœuds.',
   'Dagu restarted. Reload to continue.':
     'Dagu a redémarré. Rechargez pour continuer.',
-  'Open service account': 'Ouvrir le compte de service',
-  "A service account's keys are created on its page.":
-    'Les clés d’un compte de service se créent sur sa page.',
   'The service account or key no longer exists, or you no longer manage it.':
     'Le compte de service ou la clé n’existe plus, ou vous ne le gérez plus.',
   'A service account with this name already exists.':

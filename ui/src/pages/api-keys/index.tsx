@@ -30,7 +30,6 @@ import dayjs from '@/lib/dayjs';
 import ConfirmModal from '@/components/ui/confirm-dialog';
 import {
   AlertTriangle,
-  Bot,
   KeyRound,
   MoreHorizontal,
   Pencil,
@@ -40,6 +39,8 @@ import {
 import { useCallback, useContext, useEffect, useState } from 'react';
 import { APIKeyFormModal } from './APIKeyFormModal';
 import { surfaceLabel } from './keyForm';
+import { APIKeysTabs } from './APIKeysTabs';
+import { serviceAccountPath } from '../service-accounts/shared';
 import { I18nText } from '@/i18n/I18nText';
 import { useI18n } from '@/i18n/I18nProvider';
 import { useProjects } from '@/contexts/ProjectContext';
@@ -220,7 +221,7 @@ function attributionLabel(key: APIKey): string {
 /** The page of a service-account key's account, where its keys are managed. */
 function accountPath(key: APIKey): string | undefined {
   return isServiceAccountKey(key) && key.serviceAccountId
-    ? `/service-accounts/${encodeURIComponent(key.serviceAccountId)}`
+    ? serviceAccountPath(key.serviceAccountId)
     : undefined;
 }
 
@@ -321,14 +322,6 @@ export default function APIKeysPage() {
           <p className="text-sm text-muted-foreground">
             <I18nText text={'Manage API keys for programmatic access'} />
           </p>
-          <Link
-            to="/service-accounts"
-            className="text-xs text-muted-foreground underline"
-          >
-            <I18nText
-              text={"A service account's keys are created on its page."}
-            />
-          </Link>
         </div>
         <Button
           onClick={() => setShowCreateModal(true)}
@@ -341,6 +334,8 @@ export default function APIKeysPage() {
           <I18nText text={'Create API Key'} />
         </Button>
       </div>
+
+      <APIKeysTabs active="api-keys" />
 
       {error && (
         <div className="p-3 text-sm text-destructive bg-destructive/10 rounded-md">
@@ -519,25 +514,14 @@ export default function APIKeysPage() {
                         </Button>
                       </DropdownMenuTrigger>
                       <DropdownMenuContent align="end">
-                        {accountPath(key) ? (
-                          <DropdownMenuItem asChild>
-                            <Link to={accountPath(key)!}>
-                              <Bot className="h-4 w-4 mr-2" />
-                              <I18nText text={'Open service account'} />
-                            </Link>
+                        {/* A service-account key is edited on its account's
+                            page, which its row links to; one from a node
+                            older than service accounts is edited there. */}
+                        {!isServiceAccountKey(key) && (
+                          <DropdownMenuItem onClick={() => setEditingKey(key)}>
+                            <Pencil className="h-4 w-4 mr-2" />
+                            <I18nText text={'Edit'} />
                           </DropdownMenuItem>
-                        ) : (
-                          // A service-account key from a node older than
-                          // service accounts names no account; that node
-                          // edits it.
-                          !isServiceAccountKey(key) && (
-                            <DropdownMenuItem
-                              onClick={() => setEditingKey(key)}
-                            >
-                              <Pencil className="h-4 w-4 mr-2" />
-                              <I18nText text={'Edit'} />
-                            </DropdownMenuItem>
-                          )
                         )}
                         <DropdownMenuItem
                           onClick={() => setDeletingKey(key)}

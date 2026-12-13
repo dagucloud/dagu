@@ -3489,9 +3489,6 @@ export const baseEnglish = {
   "Couldn't load inventories.": "Couldn't load inventories.",
   "Couldn't load node labels.": "Couldn't load node labels.",
   'Dagu restarted. Reload to continue.': 'Dagu restarted. Reload to continue.',
-  'Open service account': 'Open service account',
-  "A service account's keys are created on its page.":
-    "A service account's keys are created on its page.",
   'The service account or key no longer exists, or you no longer manage it.':
     'The service account or key no longer exists, or you no longer manage it.',
   'A service account with this name already exists.':

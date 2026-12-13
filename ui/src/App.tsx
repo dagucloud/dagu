@@ -1364,7 +1364,7 @@ function AppInner({ config: initialConfig }: Props): React.ReactElement {
                                             }
                                           />
                                           <Route
-                                            path="/service-accounts"
+                                            path="/api-keys/service-accounts"
                                             element={
                                               <APIKeysElement>
                                                 <ServiceAccountsPage />
@@ -1372,7 +1372,7 @@ function AppInner({ config: initialConfig }: Props): React.ReactElement {
                                             }
                                           />
                                           <Route
-                                            path="/service-accounts/:serviceAccountId"
+                                            path="/api-keys/service-accounts/:serviceAccountId"
                                             element={
                                               <APIKeysElement>
                                                 <ServiceAccountPage />

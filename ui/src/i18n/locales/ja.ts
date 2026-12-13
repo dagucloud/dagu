@@ -3523,9 +3523,6 @@ export const baseJapanese = {
   "Couldn't load node labels.": 'ノードのラベルを読み込めませんでした。',
   'Dagu restarted. Reload to continue.':
     'Dagu が再起動しました。続行するには再読み込みしてください。',
-  'Open service account': 'サービスアカウントを開く',
-  "A service account's keys are created on its page.":
-    'サービスアカウントのキーは、そのアカウントのページで作成します。',
   'The service account or key no longer exists, or you no longer manage it.':
     'サービスアカウントまたはキーが存在しないか、管理できなくなりました。',
   'A service account with this name already exists.':

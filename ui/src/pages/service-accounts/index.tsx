@@ -3,7 +3,7 @@
 
 import { useCallback, useContext, useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { Bot, Plus } from 'lucide-react';
+import { Plus } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import {
   Table,
@@ -18,17 +18,20 @@ import { useClient } from '@/hooks/api';
 import { I18nText } from '@/i18n/I18nText';
 import { useI18n } from '@/i18n/I18nProvider';
 import dayjs from '@/lib/dayjs';
+import { APIKeysTabs } from '../api-keys/APIKeysTabs';
 import { AccountDialog } from './dialogs';
 import {
   AccessSummary,
   AccountState,
   NoPermission,
   orFailure,
+  serviceAccountPath,
   type ServiceAccount,
 } from './shared';
 
 /**
- * Lists the service accounts the user manages. Another node starts a fresh
+ * The Service accounts tab of the API keys page: the service accounts the
+ * user manages. Another node starts a fresh
  * list, so no row of the previous node stays.
  */
 export default function ServiceAccountsPage() {
@@ -48,7 +51,7 @@ function AccountList({ remoteNode }: { remoteNode: string }) {
   const [forbidden, setForbidden] = useState(false);
 
   useEffect(() => {
-    appBarContext.setTitle('Service Accounts');
+    appBarContext.setTitle('API Keys');
   }, [appBarContext]);
 
   const fetchAccounts = useCallback(async () => {
@@ -77,7 +80,7 @@ function AccountList({ remoteNode }: { remoteNode: string }) {
       <div className="flex items-center justify-between">
         <div>
           <h1 className="text-2xl font-semibold tracking-[-0.01em]">
-            <I18nText text={'Service Accounts'} />
+            <I18nText text={'API Keys'} />
           </h1>
           <p className="text-sm text-muted-foreground">
             <I18nText
@@ -99,6 +102,8 @@ function AccountList({ remoteNode }: { remoteNode: string }) {
           <I18nText text={'Create account'} />
         </Button>
       </div>
+
+      <APIKeysTabs active="service-accounts" />
 
       {error && (
         <div className="p-3 text-sm text-destructive bg-destructive/10 rounded-md">
@@ -159,14 +164,13 @@ function AccountList({ remoteNode }: { remoteNode: string }) {
                   <TableCell className="font-medium">
                     <div className="flex flex-col">
                       <Link
-                        to={`/service-accounts/${encodeURIComponent(account.id)}`}
-                        className="flex items-center gap-2 hover:underline"
+                        to={serviceAccountPath(account.id)}
+                        className="hover:underline"
                       >
-                        <Bot className="h-3.5 w-3.5 text-muted-foreground" />
                         {account.name}
                       </Link>
                       {account.description && (
-                        <span className="ml-5 whitespace-normal break-words text-xs text-muted-foreground">
+                        <span className="whitespace-normal break-words text-xs text-muted-foreground">
                           {account.description}
                         </span>
                       )}
@@ -196,9 +200,7 @@ function AccountList({ remoteNode }: { remoteNode: string }) {
       {creating && (
         <AccountDialog
           onClose={() => setCreating(false)}
-          onSaved={(account) =>
-            navigate(`/service-accounts/${encodeURIComponent(account.id)}`)
-          }
+          onSaved={(account) => navigate(serviceAccountPath(account.id))}
         />
       )}
     </div>

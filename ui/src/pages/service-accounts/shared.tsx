@@ -7,6 +7,14 @@ import { I18nText } from '@/i18n/I18nText';
 
 export type ServiceAccount = components['schemas']['ServiceAccount'];
 
+/** The Service accounts tab of the API keys page. */
+export const SERVICE_ACCOUNTS_PATH = '/api-keys/service-accounts';
+
+/** The page of one service account. */
+export function serviceAccountPath(id: string): string {
+  return `${SERVICE_ACCOUNTS_PATH}/${encodeURIComponent(id)}`;
+}
+
 /** What the API client answers for a request that may be refused. */
 export type APIResult = {
   error?: { code?: string; message?: string };

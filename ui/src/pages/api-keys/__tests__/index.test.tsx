@@ -505,12 +505,12 @@ describe('APIKeysPage', () => {
     const row = (await screen.findByText('api-key-1')).closest('tr')!;
     expect(within(row).getByRole('link', { name: 'ci-bot' })).toHaveAttribute(
       'href',
-      '/service-accounts/sa-1'
+      '/api-keys/service-accounts/sa-1'
     );
     await user.click(within(row).getByRole('button'));
     expect(
-      await screen.findByRole('menuitem', { name: 'Open service account' })
-    ).toHaveAttribute('href', '/service-accounts/sa-1');
+      await screen.findByRole('menuitem', { name: 'Revoke' })
+    ).toBeInTheDocument();
     expect(
       screen.queryByRole('menuitem', { name: 'Edit' })
     ).not.toBeInTheDocument();

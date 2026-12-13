@@ -119,11 +119,20 @@ describe('getBreadcrumbItems', () => {
     ]);
   });
 
-  it('places a service account under the service accounts list', () => {
-    expect(getBreadcrumbItems('/service-accounts/sa-1')).toEqual([
+  it('places the service accounts tab under API keys', () => {
+    expect(getBreadcrumbItems('/api-keys/service-accounts')).toEqual([
       { label: 'Home', to: '/home' },
       { label: 'Administration', to: '/administration' },
-      { label: 'Service Accounts', to: '/service-accounts' },
+      { label: 'API Keys', to: '/api-keys' },
+    ]);
+  });
+
+  it('places a service account under the service accounts tab', () => {
+    expect(getBreadcrumbItems('/api-keys/service-accounts/sa-1')).toEqual([
+      { label: 'Home', to: '/home' },
+      { label: 'Administration', to: '/administration' },
+      { label: 'API Keys', to: '/api-keys' },
+      { label: 'Service Accounts', to: '/api-keys/service-accounts' },
     ]);
   });
 

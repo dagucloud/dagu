@@ -44,6 +44,7 @@ import {
   NoPermission,
   orFailure,
   refusalMessage,
+  SERVICE_ACCOUNTS_PATH,
   type APIResult,
   type Request,
   type ServiceAccount,
@@ -102,7 +103,7 @@ function AccountView({
   );
 
   useEffect(() => {
-    appBarContext.setTitle('Service Accounts');
+    appBarContext.setTitle('API Keys');
   }, [appBarContext]);
 
   const fetchAccount = useCallback(async () => {
@@ -168,7 +169,7 @@ function AccountView({
       })
     );
     if (result.response.ok) {
-      if (live.current) navigate('/service-accounts');
+      if (live.current) navigate(SERVICE_ACCOUNTS_PATH);
       return;
     }
     settle(result, 'account');
@@ -200,7 +201,7 @@ function AccountView({
             }
           />
         </p>
-        <Link to="/service-accounts" className="text-sm underline">
+        <Link to={SERVICE_ACCOUNTS_PATH} className="text-sm underline">
           <I18nText text={'Service Accounts'} />
         </Link>
       </div>
