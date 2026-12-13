@@ -245,11 +245,38 @@ func (h *logHandler) closeWriter(chunk *coordinatorv1.LogChunk) error {
 	}
 	h.writersMu.Unlock()
 	if !ok {
-		return nil
+		return h.finishAgentStream(chunk)
 	}
 	if !w.positioned {
 		return w.close(nil)
 	}
+	finalSize := chunk.GetByteOffset()
+	return w.close(&finalSize)
+}
+
+// finishAgentStream ends the stream file of an agent.run step at the final
+// size of chunk when no data of the step came in this stream. The worker
+// sends that chunk once, when the step's logs close, after the coordinator
+// acknowledged each record in an earlier stream, so the chunk ends the file
+// that those streams wrote. A file that is gone stays gone.
+func (h *logHandler) finishAgentStream(chunk *coordinatorv1.LogChunk) error {
+	if chunk.StreamType != coordinatorv1.LogStreamType_LOG_STREAM_TYPE_AGENT_STREAM || !chunk.HasByteOffset() {
+		return nil
+	}
+	path := h.logFilePath(chunk)
+	file, err := os.OpenFile(path, os.O_WRONLY, 0) //nolint:gosec // path is derived from the log directory.
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("failed to open log file: %w", err)
+	}
+	info, err := file.Stat()
+	if err != nil {
+		_ = file.Close()
+		return fmt.Errorf("failed to inspect log file: %w", err)
+	}
+	w := &streamLogWriter{file: file, path: path, positioned: true, size: info.Size()}
 	finalSize := chunk.GetByteOffset()
 	return w.close(&finalSize)
 }

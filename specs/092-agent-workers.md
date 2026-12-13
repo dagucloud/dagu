@@ -298,9 +298,9 @@ The contract adds to what main has, the status of each step and the skill snapsh
   the order of the executions. Dagu removes the file with the logs of the run. When the stream
   cannot be saved whole, as when the coordinator keeps no logs, an otherwise successful attempt
   fails with the reason `stdout`, as in a local run ([Spec 091](091-agent-node.md#failure-kinds)).
-  The file reaches the coordinator as the log streams of the step do, so an error that comes after
-  the data reached the coordinator can leave the record in the file while the attempt fails with
-  the reason `stdout`.
+  The file reaches the coordinator and ends as the log streams of the step do, so an error that
+  comes after the data reached the coordinator can leave the record in the file while the attempt
+  fails with the reason `stdout`.
 - The child runs of the tool bridge report to the coordinator as the child runs of a local run do.
   The references to them travel in the step status, so they follow the rules of step status.
 - The worker gets every file of the version of each skill that the run names, for every provider.

@@ -14,13 +14,14 @@ import (
 
 var _ runctx.AgentStreamSaver = (*LogStreamer)(nil)
 
-// SaveAgentStream implements runctx.AgentStreamSaver. The stream file of a
-// step has a step log writer of its own, as the stdout log of the step has,
-// which the executions of the step share, so each record follows the earlier
-// ones. A save ends as Close ends a step log: it returns once the coordinator
-// wrote, synced and acknowledged every byte that the writer holds, with the
-// file ending at the record. A writer that dropped part of what it held, or a
-// coordinator that keeps no logs, fails the save.
+// SaveAgentStream implements runctx.AgentStreamSaver. It writes record
+// through the writer of the stream file of the step, which the step's logs
+// create and close, so the executions of the step share it as they share the
+// stdout writer, and each record follows the earlier ones. A save returns
+// once the coordinator acknowledged every byte that the writer holds. The
+// final chunk, which ends the file at its size, goes once, when the step's
+// logs close. A writer that dropped part of what it held, or a coordinator
+// that keeps no logs, fails the save.
 func (s *LogStreamer) SaveAgentStream(ctx context.Context, stepName string, record io.Reader) error {
 	w := s.agentStreamWriter(ctx, stepName)
 	if _, err := io.Copy(w, record); err != nil {
@@ -29,19 +30,26 @@ func (s *LogStreamer) SaveAgentStream(ctx context.Context, stepName string, reco
 	return w.deliver()
 }
 
-// agentStreamWriter returns the writer of the stream file of stepName.
-func (s *LogStreamer) agentStreamWriter(ctx context.Context, stepName string) *stepLogWriter {
+// setAgentStreamWriter makes w the writer of the stream file of stepName.
+func (s *LogStreamer) setAgentStreamWriter(stepName string, w *stepLogWriter) {
 	s.agentStreamMu.Lock()
 	defer s.agentStreamMu.Unlock()
-	if w := s.agentStreams[stepName]; w != nil {
-		return w
-	}
 	if s.agentStreams == nil {
 		s.agentStreams = make(map[string]*stepLogWriter)
 	}
-	w := s.NewStepWriter(context.WithoutCancel(ctx), stepName, runctx.StreamTypeAgentStream).(*stepLogWriter)
 	s.agentStreams[stepName] = w
-	return w
+}
+
+// agentStreamWriter returns the writer of the stream file of stepName, or a
+// new one when the step's logs made none.
+func (s *LogStreamer) agentStreamWriter(ctx context.Context, stepName string) *stepLogWriter {
+	s.agentStreamMu.Lock()
+	w := s.agentStreams[stepName]
+	s.agentStreamMu.Unlock()
+	if w != nil {
+		return w
+	}
+	return s.NewStepWriter(context.WithoutCancel(ctx), stepName, runctx.StreamTypeAgentStream).(*stepLogWriter)
 }
 
 var (
@@ -49,12 +57,10 @@ var (
 	errLogsTruncated = errors.New("part of the stream was dropped while the coordinator was unreachable")
 )
 
-// deliver ends one save of the stream as Close ends a step log, and keeps the
-// writer for the next save: it sends what w holds with the final chunk, whose
-// size ends the file and whose write and sync the coordinator acknowledges,
-// with the retries of Close, and binds each stream that it opens to the
-// deadline of this save. Data that was not acknowledged stays in w for the
-// next save.
+// deliver sends what w holds and waits for the acknowledgment of the
+// coordinator, with the retries of Close, and keeps the stream of the step
+// open for Close. Each stream that it opens ends with the deadline of this
+// delivery. Data that was not acknowledged stays in w.
 func (w *stepLogWriter) deliver() error {
 	w.mu.Lock()
 	defer w.mu.Unlock()
@@ -62,7 +68,8 @@ func (w *stepLogWriter) deliver() error {
 		return io.ErrClosedPipe
 	}
 	base := w.parentCtx
-	retryCtx, cancel := context.WithTimeout(base, finalDeliveryRetryTimeout)
+	// A stop of the step does not stop the delivery of its stream.
+	retryCtx, cancel := context.WithTimeout(context.WithoutCancel(base), finalDeliveryRetryTimeout)
 	defer cancel()
 	w.parentCtx = retryCtx
 	if w.stream == nil {
@@ -70,7 +77,7 @@ func (w *stepLogWriter) deliver() error {
 		w.ctx, w.cancel = context.WithCancel(retryCtx)
 	}
 	defer func() {
-		// The next save starts with streams of its own deadline.
+		// Later streams of w end with their own deadlines.
 		w.parentCtx = base
 		if w.stream != nil {
 			w.cancelStream()
@@ -84,7 +91,7 @@ func (w *stepLogWriter) deliver() error {
 		if err := w.flushLocked(); err != nil {
 			return err
 		}
-		return w.finishLocked()
+		return w.checkpointLocked()
 	}, finalDeliveryRetryPolicy(), isRetryableStreamError)
 	switch {
 	case err != nil:

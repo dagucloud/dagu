@@ -278,6 +278,42 @@ func TestLogHandler_AgentStreamFollowsStdoutLog(t *testing.T) {
 	assert.Equal(t, legacy+".stream.jsonl", h.logFilePath(chunk))
 }
 
+// The one final chunk of the stream file of an agent.run step ends the file
+// at its size, also in a stream that carries no data of the step, and does
+// not bring back a file that is gone. A lone final chunk of stdout changes
+// nothing, as before.
+func TestLogHandler_AgentStreamFinalChunk(t *testing.T) {
+	t.Parallel()
+	logDir := t.TempDir()
+	dir := filepath.Join(logDir, "release", "run-1", "attempt-1")
+	require.NoError(t, os.MkdirAll(dir, 0o750))
+	stream, stdout := filepath.Join(dir, "review.stdout.log.stream.jsonl"), filepath.Join(dir, "review.stdout.log")
+	for _, path := range []string{stream, stdout} {
+		require.NoError(t, os.WriteFile(path, []byte("{}\nstale"), 0o600))
+	}
+	final := func(step string, streamType coordinatorv1.LogStreamType) *coordinatorv1.LogChunk {
+		chunk := &coordinatorv1.LogChunk{DagName: "release", DagRunId: "run-1", AttemptId: "attempt-1", StepName: step, StreamType: streamType, IsFinal: true}
+		chunk.SetByteOffset(3)
+		return chunk
+	}
+
+	h := newLogHandler(logDir)
+	defer h.Close(context.Background())
+	require.NoError(t, h.handleStream(&mockStreamLogsServer{ctx: context.Background(), chunks: []*coordinatorv1.LogChunk{
+		final("review", coordinatorv1.LogStreamType_LOG_STREAM_TYPE_AGENT_STREAM),
+		final("review", coordinatorv1.LogStreamType_LOG_STREAM_TYPE_STDOUT),
+		final("gone", coordinatorv1.LogStreamType_LOG_STREAM_TYPE_AGENT_STREAM),
+	}}))
+
+	data, err := os.ReadFile(stream)
+	require.NoError(t, err)
+	assert.Equal(t, "{}\n", string(data))
+	data, err = os.ReadFile(stdout)
+	require.NoError(t, err)
+	assert.Equal(t, "{}\nstale", string(data))
+	assert.NoFileExists(t, filepath.Join(dir, "gone.stdout.log.stream.jsonl"))
+}
+
 func TestLogHandler_GetOrCreateWriter(t *testing.T) {
 	t.Parallel()
 

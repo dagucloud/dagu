@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/dagucloud/dagu/v2/internal/runctx"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
 	"github.com/dagucloud/dagu/v2/internal/service/coordinator"
 	"github.com/dagucloud/dagu/v2/internal/serviceregistry"
@@ -75,9 +76,10 @@ func TestRemoteReporterSavesAgentStream(t *testing.T) {
 }
 
 // A record above the buffer of a step log whose acknowledgment is lost loses
-// its oldest bytes, as stdout does in an outage, and fails its save. The next
-// save ends the file at its own record, so no byte of the first stream stays
-// after it.
+// its oldest bytes, as stdout does in an outage, and fails its save. The
+// saves of the step send no final chunk: the writer that the step's logs made
+// sends one when they close, which ends the file at the last record, so no
+// byte of the first stream stays after the short record that follows.
 func TestRemoteReporterAgentStreamAfterLostAckAboveCap(t *testing.T) {
 	t.Parallel()
 	logDir := t.TempDir()
@@ -86,6 +88,8 @@ func TestRemoteReporterAgentStreamAfterLostAckAboveCap(t *testing.T) {
 		dagRunID: "run-1", dagName: "release", attemptID: "attempt-1",
 	}, serviceregistry.HostInfo{})
 	file := filepath.Join(logDir, "release", "run-1", "attempt-1", "review.stdout.log.stream.jsonl")
+	// The step's logs make the writer when the step starts.
+	writer := reporter.NewStepWriter(context.Background(), "review", runctx.StreamTypeAgentStream)
 
 	large := bytes.Repeat([]byte("x"), 17<<20)
 	large[len(large)-1] = '\n'
@@ -95,6 +99,8 @@ func TestRemoteReporterAgentStreamAfterLostAckAboveCap(t *testing.T) {
 
 	short := "{\"n\":2}\n"
 	require.NoError(t, reporter.SaveAgentStream(context.Background(), "review", strings.NewReader(short)))
+	// The step's logs close after its last execution.
+	require.NoError(t, writer.Close())
 	assert.Equal(t, string(large[1<<20:])+short, readText(t, file))
 }
 

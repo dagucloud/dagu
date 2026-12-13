@@ -192,7 +192,7 @@ func (s *LogStreamer) NewStepWriter(ctx context.Context, stepName string, stream
 		ctx = context.Background()
 	}
 	streamCtx, cancel := context.WithCancel(ctx)
-	return &stepLogWriter{
+	w := &stepLogWriter{
 		parentCtx:  ctx,
 		ctx:        streamCtx,
 		cancel:     cancel,
@@ -201,6 +201,10 @@ func (s *LogStreamer) NewStepWriter(ctx context.Context, stepName string, stream
 		streamType: streamType,
 		buffer:     make([]byte, 0, logBufferSize),
 	}
+	if streamType == runctx.StreamTypeAgentStream {
+		s.setAgentStreamWriter(stepName, w)
+	}
+	return w
 }
 
 // NewSchedulerLogWriter creates a writer that writes to both a local file
