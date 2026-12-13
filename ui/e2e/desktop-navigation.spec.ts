@@ -10,6 +10,7 @@ const keys = fs.readFileSync(
   path.join(__dirname, '../../desktop/splash/keys.js'),
   'utf8'
 );
+// The app fills in the language of its text as it fills in the origin.
 const bridge = fs
   .readFileSync(
     path.join(__dirname, '../../desktop/src-tauri/src/window/bridge.js'),
