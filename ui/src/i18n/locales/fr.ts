@@ -1540,6 +1540,43 @@ export const baseFrench = {
   'Edit this field in YAML': 'Modifiez ce champ dans le YAML',
   Text: 'Texte',
   'Key/value': 'Clé/valeur',
+  Fields: 'Champs',
+  'Not in the inputs of {tool}': 'Absents des entrées de {tool}',
+  'Remove {key}': 'Supprimer {key}',
+  '{tool} lists no inputs.': '{tool} n’a aucune entrée.',
+  'Choose a server': 'Choisir un serveur',
+  'Search servers': 'Rechercher des serveurs',
+  Servers: 'Serveurs',
+  'No matching servers': 'Aucun serveur correspondant',
+  'Unknown server': 'Serveur inconnu',
+  'Not used by this connection': 'Non utilisé par cette connexion',
+  'Tools not listed': 'Outils non listés',
+  'Clear the server': 'Effacer le serveur',
+  'Choose a tool': 'Choisir un outil',
+  'Search tools': 'Rechercher des outils',
+  'No matching tools': 'Aucun outil correspondant',
+  'Unknown tool': 'Outil inconnu',
+  Destructive: 'Destructif',
+  "Couldn't list the tools of this connection.":
+    'Impossible de lister les outils de cette connexion.',
+  "Couldn't list the tools of {server}: {error}":
+    'Impossible de lister les outils de {server}\u00a0: {error}',
+  "Couldn't list the tools: {error}":
+    'Impossible de lister les outils\u00a0: {error}',
+  JSON: 'JSON',
+  'Not valid JSON': 'JSON non valide',
+  'Expected type: {types}': 'Type attendu\u00a0: {types}',
+  'The schema of this input is too large to show as fields.':
+    'Le schéma de cette entrée est trop grand pour être affiché sous forme de champs.',
+  'This tool has too many inputs to show all of them as fields.':
+    'Cet outil a trop d’entrées pour les afficher toutes sous forme de champs.',
+  'A reference is sent as text.':
+    'Une référence est envoyée sous forme de texte.',
+  'Add an argument': 'Ajouter un argument',
+  'Argument name': 'Nom de l’argument',
+  'This connection needs a server.': 'Cette connexion nécessite un serveur.',
+  'Several servers list {tool}. Choose a server.':
+    'Plusieurs serveurs proposent {tool}. Choisissez un serveur.',
   'Step YAML': 'YAML de l’étape',
   'Line {line}, column {column}: {message}':
     'Ligne {line}, colonne {column}\u00a0: {message}',
@@ -1548,6 +1585,29 @@ export const baseFrench = {
   'Other keys': 'Autres clés',
   'No form for the parameters of this action. Edit them in the YAML section.':
     'Aucun formulaire pour les paramètres de cette action. Modifiez-les dans la section YAML.',
+  'Choose a connection': 'Choisir une connexion',
+  'Search connections': 'Rechercher des connexions',
+  'No matching connections': 'Aucune connexion correspondante',
+  'No connection that this field can use yet.':
+    'Aucune connexion utilisable par ce champ pour l’instant.',
+  'Unknown connection': 'Connexion inconnue',
+  'Not for this field': 'Inutilisable dans ce champ',
+  'Use the name {name}': 'Utiliser le nom {name}',
+  'Clear the connection': 'Effacer la connexion',
+  'Open the connection to fix it': 'Ouvrir la connexion pour la réparer',
+  'Open connection': 'Ouvrir la connexion',
+  'Open connection {name}': 'Ouvrir la connexion {name}',
+  '{name} was added but is not listed yet.':
+    '{name} a été ajoutée mais n’apparaît pas encore dans la liste.',
+  '{name} was added but is not connected yet.':
+    '{name} a été ajoutée mais n’est pas encore connectée.',
+  'Only a manager of this workspace adds or reconnects connections.':
+    'Seul un gestionnaire de cet espace de travail ajoute ou reconnecte des connexions.',
+  'Only a manager of this project adds or reconnects connections.':
+    'Seul un gestionnaire de ce projet ajoute ou reconnecte des connexions.',
+  'Add a model connection with {command}.':
+    'Ajoutez une connexion de modèle avec {command}.',
+  "Couldn't load the connections.": 'Impossible de charger les connexions.',
   'Edit the other fields in YAML': 'Modifiez les autres champs dans le YAML',
   Routes: 'Routes',
   'Add entry': 'Ajouter une entrée',

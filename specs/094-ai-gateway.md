@@ -2,8 +2,9 @@
 
 ## Status
 
-Partly implemented, behind the `experimental_connections` switch of
-[Spec 107](107-connections.md#status).
+Partly implemented. The `experimental_connections` switch of
+[Spec 107](107-connections.md#status), on by default, turns it off with
+connections.
 
 Implemented so far:
 
@@ -512,9 +513,10 @@ A refusal has the header `cache-control: no-store`. A refusal with the
 status 401 also has `www-authenticate: Bearer realm="dagu"`.
 
 The kind is the kind of an `agent.run` attempt that fails with the reason
-([Spec 091](091-agent-node.md)). For a request that the gateway refused or
-recorded, the kind and the reason of these tables replace those that Spec
-091 reads from the CLI's output.
+([Spec 091](091-agent-node.md)). [Failure
+kinds](091-agent-node.md#failure-kinds) of Spec 091 states when the kind and
+the reason of these tables replace those that Spec 091 reads from the CLI's
+output.
 
 | Reason | Status | Kind | Case |
 | --- | --- | --- | --- |

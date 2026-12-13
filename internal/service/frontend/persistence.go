@@ -81,7 +81,7 @@ type Stores struct {
 	// ToolCatalog reads the tool catalogs of connections. It is the
 	// process's one reader, which Connect's probes also save through.
 	ToolCatalog *toolcatalog.Reader
-	// ConnectEvents receives what Connect reports.
+	// ConnectEvents receives what Connect and Connections report.
 	ConnectEvents *ConnectEvents
 	// NotificationConnections hands out the notification connection and
 	// its tokens to the process's notification service. Its broker caches
@@ -106,11 +106,25 @@ type Stores struct {
 	BoundUser *authservice.BoundUser
 }
 
-// ConnectEvents passes the reports of a connect engine, which the stores
-// build before the API exists, to the handler that the server sets. A
-// report that comes before the handler is set is dropped.
+// ConnectEvents passes the reports of a connect engine and a connection
+// store, which the stores build before the API exists, to the handlers
+// that the server sets. A report that comes before its handler is set is
+// dropped.
 type ConnectEvents struct {
 	revoked atomic.Pointer[func(context.Context, connect.Revocation)]
+	changed atomic.Pointer[func()]
+}
+
+// Changed calls the handler that HandleChanged set.
+func (e *ConnectEvents) Changed() {
+	if fn := e.changed.Load(); fn != nil {
+		(*fn)()
+	}
+}
+
+// HandleChanged sets the handler of Changed.
+func (e *ConnectEvents) HandleChanged(fn func()) {
+	e.changed.Store(&fn)
 }
 
 // Revoked passes r to the handler that HandleRevoked set.

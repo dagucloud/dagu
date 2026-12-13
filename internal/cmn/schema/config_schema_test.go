@@ -65,6 +65,12 @@ check_updates: true
 check_updates: false
 `,
 		},
+		{
+			name: "ConnectionsOff",
+			spec: `
+experimental_connections: false
+`,
+		},
 	}
 
 	for _, tt := range tests {

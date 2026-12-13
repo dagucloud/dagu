@@ -100,6 +100,10 @@ type Context struct {
 	// RunWorkDir is the work directory of the run (DAG_RUN_WORK_DIR). Unlike
 	// the variable, a step cannot change it.
 	RunWorkDir string
+	// RunPrivateDir is the private folder of the run: the folder directly
+	// above RunWorkDir that holds files of the run only, or empty when the
+	// run has none. An isolated untrusted step needs it (Spec 103).
+	RunPrivateDir string
 	// WebhookPayloadFile is the file with the request body of a webhook run
 	// (WEBHOOK_PAYLOAD_FILE). Unlike the variable, the workflow cannot change
 	// it.
@@ -684,6 +688,14 @@ func WithDAGRunArtifactDir(dir string) ContextOption {
 func WithWorkDir(dir string) ContextOption {
 	return func(o *contextOptions) {
 		o.workDir = dir
+	}
+}
+
+// WithPrivateDir sets the private folder of the run, the folder directly
+// above its work directory that holds files of the run only.
+func WithPrivateDir(dir string) ContextOption {
+	return func(o *contextOptions) {
+		o.RunPrivateDir = dir
 	}
 }
 

@@ -96,7 +96,7 @@ steps:
 
 - Use string-form `output: VAR_NAME` only for small stdout values. Large reports, JSON dumps, Markdown summaries, and logs belong in `stdout.artifact` / `stderr.artifact`.
 
-Connections are experimental and off by default: they need `experimental_connections: true` in the Dagu configuration. While they are off, a run that declares a connection fails before its first step. A script or CLI that takes a bearer token can get a connection's access token (an OAuth sign-in such as a Google Workspace account, or an `oauth2` connection to any OAuth 2.0 server, including one with the `client_credentials` grant) from the `connection` secret provider:
+Connections are on by default; `experimental_connections: false` in the Dagu configuration turns them off. While they are off, a run that declares a connection fails before its first step. A script or CLI that takes a bearer token can get a connection's access token (an OAuth sign-in such as a Google Workspace account, or an `oauth2` connection to any OAuth 2.0 server, including one with the `client_credentials` grant) from the `connection` secret provider:
 
 ```yaml
 labels:
@@ -650,7 +650,7 @@ steps:
 
 Do not set the multipart `Content-Type` header manually. `body` cannot be combined with `form` or `files`.
 
-Call an API with a connection's token by naming the connection, a literal name, in place of an `Authorization` header. Connections are experimental and off by default: they need `experimental_connections: true` in the Dagu configuration. While they are off, a run that declares a connection fails before its first step.
+Call an API with a connection's token by naming the connection, a literal name, in place of an `Authorization` header. Connections are on by default; `experimental_connections: false` in the Dagu configuration turns them off. While they are off, a run that declares a connection fails before its first step.
 
 ```yaml
 labels: [workspace=ops]
@@ -702,7 +702,7 @@ Image, audio, and blob resource data is base64 in the output by default. With `s
 
 Put credentials in `headers`, never in the URL. Values of headers and URL query parameters whose name contains `auth`, `key`, `token`, `secret`, `cookie`, or `password` are masked in the output. Redirects are not followed.
 
-A connection (an OAuth sign-in such as a Google Workspace account, set up by an admin or manager through the REST API) takes the place of `url` and the `Authorization` header. Connections are experimental and off by default: they need `experimental_connections: true` in the Dagu configuration. While they are off, a run that declares a connection fails before its first step. `server` names the connection's service, such as `gmail`, whose MCP server the call uses; `url` is still allowed, but only on the connection's bound hosts over HTTPS. An `mcp` connection (`dagu connection add mcp`, any remote MCP server that follows the MCP authorization spec) calls its own server and takes no `server`; a run that names one beside it fails before its first step. Both names are literals, and the run checks them before its first step. Dagu sends the token, refreshes it once when the server refuses it unless it was obtained less than a minute earlier, and masks it in the step's logs and output. `headers` may not set `Authorization` beside `connection`. With the switch on, `dagu_read` `target=connections` lists a workspace's connections and `target=connection` adds the tools each MCP service last listed, without a secret; `dagu example` ends with `connection-mcp-call`, a starter DAG that names the connection given with `--connection`; and `GET /api/v1/connection-templates?connection=<name>` serves the same DAG.
+A connection (an OAuth sign-in such as a Google Workspace account, set up by an admin or manager through the REST API) takes the place of `url` and the `Authorization` header. Connections are on by default; `experimental_connections: false` in the Dagu configuration turns them off. While they are off, a run that declares a connection fails before its first step. `server` names the connection's service, such as `gmail`, whose MCP server the call uses; `url` is still allowed, but only on the connection's bound hosts over HTTPS. An `mcp` connection (`dagu connection add mcp`, any remote MCP server that follows the MCP authorization spec) calls its own server and takes no `server`; a run that names one beside it fails before its first step. Both names are literals, and the run checks them before its first step. Dagu sends the token, refreshes it once when the server refuses it unless it was obtained less than a minute earlier, and masks it in the step's logs and output. `headers` may not set `Authorization` beside `connection`. With the switch on, `dagu_read` `target=connections` lists a workspace's connections and `target=connection` adds the tools each MCP service last listed, without a secret; `dagu example` ends with `connection-mcp-call`, a starter DAG that names the connection given with `--connection`; and `GET /api/v1/connection-templates?connection=<name>` serves the same DAG.
 
 ```yaml
 labels:
@@ -717,7 +717,7 @@ steps:
       arguments: { query: "is:unread newer_than:1d" }
 ```
 
-Through a connection, an `auth` error carries `connection`, and `detail: reconnect_required` when the connection needs reconnecting or `detail: insufficient_scope` with the missing `scope`. A server that asks to confirm the action fails the call with `confirmation_required`; approve it once with Try it on the connection's page or with `dagu connection call` (experimental, like connections: they need `experimental_connections: true`), which call the tool anew and do not resume the step, so check that call's result before retrying the run, and save the approval where the provider's form offers that, ask the provider's admin to change the confirmation rules, or call the provider's API with `http.request` and a token from a `provider: connection` secret.
+Through a connection, an `auth` error carries `connection`, and `detail: reconnect_required` when the connection needs reconnecting or `detail: insufficient_scope` with the missing `scope`. A server that asks to confirm the action fails the call with `confirmation_required`; approve it once with Try it on the connection's page or with `dagu connection call`, which call the tool anew and do not resume the step, so check that call's result before retrying the run, and save the approval where the provider's form offers that, ask the provider's admin to change the confirmation rules, or call the provider's API with `http.request` and a token from a `provider: connection` secret.
 
 `with` fields: `url`, `tool`, `connection`, `server`, `arguments` (object, or a `${...}` reference to a JSON object), `headers`, `include_raw`, `save_binary`.
 
@@ -1095,8 +1095,7 @@ goes through that entry of `mail_accounts` instead, and `from` defaults to its
 address.
 
 The DAG's (or base config's) `smtp` may name a `connection` in place of
-`password` or `oauth` (experimental: it needs `experimental_connections: true`,
-otherwise sending through it fails). It needs `host` and `username`, and `port`
+`password` or `oauth`. It needs `host` and `username`, and `port`
 defaults to 587. The token signs in with `XOAUTH2`, over TLS on port 465 and
 STARTTLS on any other, only to a host on the connection's bound hosts with a
 verified certificate. The connection is checked when mail is sent, also for
@@ -1137,9 +1136,7 @@ its grant needs `https://www.googleapis.com/auth/gmail.modify` or
 `https://mail.google.com/`, and the Google Cloud project of `client_id` must have
 the Gmail API enabled.
 
-Instead of `password` or `oauth`, `connection` names a connection (experimental:
-it needs `experimental_connections: true`, otherwise a step that uses the account
-fails) in the DAG's workspace, a literal name. Its token signs in with `XOAUTH2`
+Instead of `password` or `oauth`, `connection` names a connection in the DAG's workspace, a literal name. Its token signs in with `XOAUTH2`
 over IMAP and SMTP, also for `provider: google`, and goes only to servers on the
 connection's bound hosts with a verified certificate, so the server blocks take no
 `skip_tls_verify` or `tls_cert_sha256`. The connection is checked when a step uses

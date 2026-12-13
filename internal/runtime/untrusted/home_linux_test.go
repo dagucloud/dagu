@@ -6,7 +6,6 @@
 package untrusted
 
 import (
-	"context"
 	"os"
 	"path/filepath"
 	"testing"
@@ -212,11 +211,4 @@ func TestTrustedHomeLinkOfTheUser(t *testing.T) {
 
 	require.NoError(t, os.Lchown(link, testUID, testGID))
 	assert.NotNil(t, trustedHome(t, testUID, link, none))
-}
-
-func TestForChildRunMarksTheChildRun(t *testing.T) {
-	t.Parallel()
-	assert.False(t, InChildRun(ForChildRun(context.Background())), "a run that no untrusted step started")
-	ctx := WithStep(context.Background(), &Step{})
-	assert.True(t, InChildRun(ForChildRun(ctx)))
 }

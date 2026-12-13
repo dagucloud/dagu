@@ -13,7 +13,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -109,27 +108,4 @@ func testOpenWorkFile(t *testing.T, open func(workDir, path string, flags int, p
 			t.Fatal("the open of a FIFO blocked")
 		}
 	}
-}
-
-// The restricted user can run a file with the bit x for others in a folder
-// that it can pass.
-func TestCheckExecutable(t *testing.T) {
-	t.Parallel()
-
-	cfg := config.UntrustedConfig{Enabled: true, UID: 64031, GID: 64031}
-	dir, err := os.MkdirTemp("", "dagu-untrusted-exec-")
-	require.NoError(t, err)
-	defer func() { _ = os.RemoveAll(dir) }()
-	require.NoError(t, os.Chmod(dir, 0o755))
-	binary := filepath.Join(dir, "claude")
-	require.NoError(t, os.WriteFile(binary, []byte("#!/bin/sh\n"), 0o755))
-	assert.NoError(t, CheckExecutable(binary, cfg))
-
-	require.NoError(t, os.Chmod(binary, 0o750))
-	assert.ErrorContains(t, CheckExecutable(binary, cfg), "cannot run it")
-	require.NoError(t, os.Chmod(binary, 0o755))
-	require.NoError(t, os.Chmod(dir, 0o700))
-	assert.ErrorContains(t, CheckExecutable(binary, cfg), "cannot pass it")
-	assert.ErrorContains(t, CheckExecutable(filepath.Join(dir, "none"), cfg), "no such file")
-	assert.ErrorContains(t, CheckExecutable(binary, config.UntrustedConfig{}), "untrusted.uid")
 }

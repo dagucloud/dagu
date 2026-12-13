@@ -163,7 +163,7 @@ on main, `agent.run` runs only in a local run.
 | Agent output becomes code that Dagu or a trusted step runs. | Main: the reference check of [104](104-agent-output.md), as far as its Status states. | A program that runs a value. Agent data that reaches a step without a reference, such as a file. |
 | The agent leaves a process to watch a later step. | Main: at the end of each untrusted step, Dagu attempts to kill every process of its restricted user ([103](103-untrusted-steps.md#isolation)). A failed kill loses isolation. Planned: the worker stops [when isolation is lost](#when-isolation-is-lost). | On main, a worker that lost isolation keeps polling and runs trusted-only runs. |
 | The agent leaves a file for a later run. | Main: Dagu attempts to remove the private `HOME` and `TMPDIR` of an untrusted step at its end ([103](103-untrusted-steps.md#isolation)), and the worker attempts to remove the work directory. Planned: before a restricted user serves another run, Dagu kills its processes and removes what it owns in the shared temporary folders ([103](103-untrusted-steps.md#the-restricted-user)). | On main, the isolated steps of every run of a process use its one restricted user, and outside the cleanup of a step and of a task, a file that user left can stay for a later run. A trusted step can read a file that a restricted user left readable. |
-| The agent reads a file of the worker or of another run. | Planned: outermost runs that hold restricted users at the same time hold distinct users, and a child run in their process shares the user of its outermost run. Only the worker user and that restricted user can pass the folder that protects the work directory and the private step files of each run ([103](103-untrusted-steps.md#isolation)). Deployment: the worker files are not readable by a restricted user. | A file outside those private paths follows its Unix permissions: one that every user may read stays readable. A restricted user can read the arguments of other processes, those of other runs included, when `/proc` lets it see them ([103](103-untrusted-steps.md#limits)). |
+| The agent reads a file of the worker or of another run. | Main, with `sandbox.mode: user` on Linux: during an untrusted step, only the worker user and the restricted user of the run can pass the private folder of the run, which holds its work directory, and the folder of the step, which holds the private step files; between steps, only the worker user can pass the private folder of a worker run ([103](103-untrusted-steps.md#isolation)). Planned: Dagu takes that access back after a stop of the process during a step, before the restricted user serves another run, and outermost runs that hold restricted users at the same time hold distinct users, and a child run in their process shares the user of its outermost run. Deployment: the worker files are not readable by a restricted user. | A file outside those private paths follows its Unix permissions: one that every user may read stays readable. A restricted user can read the arguments of other processes, those of other runs included, when `/proc` lets it see them ([103](103-untrusted-steps.md#limits)). |
 | A run with an untrusted step goes to a worker without a sandbox. | Main: a run that needs a sandbox goes only to a worker that reports a mode ([Routing](#routing)), and a worker with no mode fails each untrusted step with `sandbox_required`. | A worker with `off` runs it with the access of the worker user. The coordinator trusts the mode that a worker reports. |
 | The agent calls the coordinator. | Deployment: TLS and `coordinator.require_token: true`, and the restricted user cannot read the token or the worker key ([Security settings](#security-settings)). | Health calls, and enrollment with an invite, follow their own rules ([108](108-peer-transport.md)). |
 | A worker credential is stolen, or a worker is compromised. | Main: a built-in worker certificate acts for a run only when it accepted the run, and can be revoked ([108](108-peer-transport.md)). Deployment: only user 0 can read the credential. | A compromised worker exposes its current and later runs, its readable volumes, its credentials and its network paths. A stolen certificate can act as that worker, including claiming work, until it expires or is revoked. A stolen peer token has broader scope, subject to the attempt checks. |
@@ -287,13 +287,14 @@ The contract adds to what main has, the status of each step and the skill snapsh
   fails with the reason `stdout`, as in a local run ([Spec 091](091-agent-node.md#failure-kinds)).
 - The child runs of the tool bridge report to the coordinator as the child runs of a local run do.
   The references to them travel in the step status, so they follow the rules of step status.
-- The CLI gets every file of the version of each skill that the run names, under the access rules
-  of [Spec 091](091-agent-node.md#skills) for the configured mode.
+- The worker gets every file of the version of each skill that the run names, for every provider.
+  A `claude` step mounts them under the access rules of
+  [Spec 091](091-agent-node.md#skills-of-claude) for the configured mode.
 
 A step with a model connection sends its model requests through the relay to the gateway in the
 coordinator ([Spec 094](094-ai-gateway.md#where-the-gateway-runs)), not through the proxy. The
-worker never holds the key. A CLI with no adapter gets its key from the key injection of the proxy
-([Spec 105](105-egress-proxy.md#key-injection)).
+worker never holds the key. Every agent provider has an adapter, so an `agent.run` step always uses
+a model connection ([Spec 091](091-agent-node.md#model)).
 
 ## Deployment requirements
 
@@ -378,7 +379,7 @@ The example assumes:
 
 - The dispatching process uses distributed execution, such as with `default_execution_mode:
   distributed`.
-- Connections are on (`experimental_connections` of [Spec 107](107-connections.md)).
+- Connections are on, as they are by default (`experimental_connections` of [Spec 107](107-connections.md)).
 - The worker is the `user` worker shown below, with `claude` on its `PATH`, and `cle1` is a model
   connection for `claude` in the default project.
 - The default of [Open items](#open-items).

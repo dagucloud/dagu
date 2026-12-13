@@ -496,7 +496,7 @@ dagu nodes export [--inventory <name|id>]
 
 ### dagu connection
 
-Experimental: the command is hidden, and the server must set `experimental_connections: true`; otherwise every subcommand fails, saying the server does not serve connections.
+While the server sets `experimental_connections: false`, every subcommand fails, saying the server does not serve connections.
 
 Add and manage connections: named OAuth sign-ins, such as a Google Workspace account, any OAuth 2.0 server, or any remote MCP server, that a workspace's DAGs name from `mcp.call` (Spec 107), and model connections, which hold a model provider's API key (Spec 093). `connections` is an alias. Every subcommand calls the server's REST API: a remote context's server, or, with the local context, the server this host's configuration describes (`localhost` when it binds every address), which must be running; with builtin auth, the local context has no API key, so use a remote context. No command prints a client secret, API key, refresh token, or access token.
 
@@ -618,7 +618,7 @@ dagu peer init --out <dir>
 
 ## Other Commands
 
-- `dagu example [<number>|<name>] [--connection <name>]` — Show built-in example DAGs. Without an argument it lists each example's number and name; either one shows the example. Names such as `parallel-steps` stay the same as examples are added, while numbers shift. Experimental: only with `experimental_connections: true`, the `connection-*` examples follow the built-in ones; they are starter DAGs that name the connection `--connection` gives (default `work`), such as `dagu example connection-mcp-call --connection tracker`. `--connection` with another example, or without an example, fails, and while the switch is off the flag is unknown
+- `dagu example [<number>|<name>] [--connection <name>]` — Show built-in example DAGs. Without an argument it lists each example's number and name; either one shows the example. Names such as `parallel-steps` stay the same as examples are added, while numbers shift. Unless `experimental_connections: false` turns connections off, the `connection-*` examples follow the built-in ones; they are starter DAGs that name the connection `--connection` gives (default `work`), such as `dagu example connection-mcp-call --connection tracker`. `--connection` with another example, or without an example, fails, and while the switch is off the flag is unknown
 - `dagu version` — Show version
 - `dagu upgrade [--check] [--version/-v <ver>] [--dry-run] [--yes/-y]` — Self-update binary
 - `dagu license <activate [key]|deactivate|check>` — Manage license; `activate` without a key prints a Dagu Console approval URL and waits for an owner to approve this server

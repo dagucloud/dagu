@@ -485,8 +485,9 @@ func TestLoad_Env(t *testing.T) {
 		Warnings: []string{fmt.Sprintf(
 			"paths.suspend_flags_dir %q is outside paths.data_dir %q; suspension state may diverge across Dagu processes",
 			filepath.Join(testPaths, "suspend"), filepath.Join(testPaths, "data"))},
-		Cache:   CacheModeNormal,
-		Sources: cfg.Sources, // TestLoadSources covers it
+		Cache:              CacheModeNormal,
+		Sources:            cfg.Sources, // TestLoadSources covers it
+		ConnectionsEnabled: true,
 	}
 
 	assert.Equal(t, expected, cfg)
@@ -1438,8 +1439,9 @@ scheduler:
 		Warnings: []string{fmt.Sprintf(
 			"paths.suspend_flags_dir %q is outside paths.data_dir %q; suspension state may diverge across Dagu processes",
 			resolvedTestPath(t, "/var/dagu/suspend"), resolvedTestPath(t, "/var/dagu/data"))},
-		Cache:   CacheModeNormal,
-		Sources: cfg.Sources, // TestLoadSources covers it
+		Cache:              CacheModeNormal,
+		Sources:            cfg.Sources, // TestLoadSources covers it
+		ConnectionsEnabled: true,
 	}
 
 	assert.Equal(t, expected, cfg)
@@ -1573,17 +1575,17 @@ func TestLoad_ProjectsSwitch(t *testing.T) {
 }
 
 func TestLoad_ConnectionsSwitch(t *testing.T) {
-	t.Run("OffByDefault", func(t *testing.T) {
-		assert.False(t, loadFromYAML(t, "# empty").ConnectionsEnabled)
+	t.Run("OnByDefault", func(t *testing.T) {
+		assert.True(t, loadFromYAML(t, "# empty").ConnectionsEnabled)
 	})
 
 	t.Run("Config", func(t *testing.T) {
-		assert.True(t, loadFromYAML(t, "experimental_connections: true\n").ConnectionsEnabled)
+		assert.False(t, loadFromYAML(t, "experimental_connections: false\n").ConnectionsEnabled)
 	})
 
 	t.Run("Environment", func(t *testing.T) {
-		cfg := loadWithEnv(t, "# empty", map[string]string{"DAGU_EXPERIMENTAL_CONNECTIONS": "true"})
-		assert.True(t, cfg.ConnectionsEnabled)
+		cfg := loadWithEnv(t, "# empty", map[string]string{"DAGU_EXPERIMENTAL_CONNECTIONS": "false"})
+		assert.False(t, cfg.ConnectionsEnabled)
 	})
 }
 

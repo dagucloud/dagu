@@ -1519,6 +1519,42 @@ export const baseGerman = {
   'Edit this field in YAML': 'Dieses Feld im YAML bearbeiten',
   Text: 'Text',
   'Key/value': 'Schlüssel/Wert',
+  Fields: 'Felder',
+  'Not in the inputs of {tool}': 'Nicht unter den Eingaben von {tool}',
+  'Remove {key}': '{key} entfernen',
+  '{tool} lists no inputs.': '{tool} hat keine Eingaben.',
+  'Choose a server': 'Server wählen',
+  'Search servers': 'Server suchen',
+  Servers: 'Server',
+  'No matching servers': 'Keine passenden Server',
+  'Unknown server': 'Unbekannter Server',
+  'Not used by this connection': 'Von dieser Verbindung nicht verwendet',
+  'Tools not listed': 'Tools nicht aufgelistet',
+  'Clear the server': 'Serverauswahl aufheben',
+  'Choose a tool': 'Tool wählen',
+  'Search tools': 'Tools suchen',
+  'No matching tools': 'Keine passenden Tools',
+  'Unknown tool': 'Unbekanntes Tool',
+  Destructive: 'Destruktiv',
+  "Couldn't list the tools of this connection.":
+    'Die Tools dieser Verbindung konnten nicht aufgelistet werden.',
+  "Couldn't list the tools of {server}: {error}":
+    'Die Tools von {server} konnten nicht aufgelistet werden: {error}',
+  "Couldn't list the tools: {error}":
+    'Die Tools konnten nicht aufgelistet werden: {error}',
+  JSON: 'JSON',
+  'Not valid JSON': 'Kein gültiges JSON',
+  'Expected type: {types}': 'Erwarteter Typ: {types}',
+  'The schema of this input is too large to show as fields.':
+    'Das Schema dieser Eingabe ist zu groß, um es als Felder anzuzeigen.',
+  'This tool has too many inputs to show all of them as fields.':
+    'Dieses Tool hat zu viele Eingaben, um alle als Felder anzuzeigen.',
+  'A reference is sent as text.': 'Ein Verweis wird als Text gesendet.',
+  'Add an argument': 'Argument hinzufügen',
+  'Argument name': 'Name des Arguments',
+  'This connection needs a server.': 'Diese Verbindung braucht einen Server.',
+  'Several servers list {tool}. Choose a server.':
+    'Mehrere Server führen {tool}. Wählen Sie einen Server.',
   'Step YAML': 'Schritt-YAML',
   'Line {line}, column {column}: {message}':
     'Zeile {line}, Spalte {column}: {message}',
@@ -1527,6 +1563,30 @@ export const baseGerman = {
   'Other keys': 'Andere Schlüssel',
   'No form for the parameters of this action. Edit them in the YAML section.':
     'Kein Formular für die Parameter dieser Aktion. Im YAML-Bereich bearbeiten.',
+  'Choose a connection': 'Verbindung wählen',
+  'Search connections': 'Verbindungen durchsuchen',
+  'No matching connections': 'Keine passenden Verbindungen',
+  'No connection that this field can use yet.':
+    'Noch keine Verbindung, die dieses Feld nutzen kann.',
+  'Unknown connection': 'Unbekannte Verbindung',
+  'Not for this field': 'Nicht für dieses Feld',
+  'Use the name {name}': 'Den Namen {name} verwenden',
+  'Clear the connection': 'Verbindungsauswahl aufheben',
+  'Open the connection to fix it': 'Verbindung zum Beheben öffnen',
+  'Open connection': 'Verbindung öffnen',
+  'Open connection {name}': 'Verbindung {name} öffnen',
+  '{name} was added but is not listed yet.':
+    '{name} wurde hinzugefügt, steht aber noch nicht in der Liste.',
+  '{name} was added but is not connected yet.':
+    '{name} wurde hinzugefügt, ist aber noch nicht verbunden.',
+  'Only a manager of this workspace adds or reconnects connections.':
+    'Nur ein Manager dieses Arbeitsbereichs fügt Verbindungen hinzu oder verbindet sie neu.',
+  'Only a manager of this project adds or reconnects connections.':
+    'Nur ein Manager dieses Projekts fügt Verbindungen hinzu oder verbindet sie neu.',
+  'Add a model connection with {command}.':
+    'Eine Modellverbindung mit {command} hinzufügen.',
+  "Couldn't load the connections.":
+    'Die Verbindungen konnten nicht geladen werden.',
   'Edit the other fields in YAML': 'Übrige Felder im YAML bearbeiten',
   Routes: 'Wege',
   'Add entry': 'Eintrag hinzufügen',

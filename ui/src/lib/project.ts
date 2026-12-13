@@ -76,10 +76,10 @@ export function persistProject(name: string): void {
 }
 
 // A page of one resource of a project: a workflow and its runs, a run, a
-// backfill, a queue, a wiki page, or a connection.
+// backfill, a queue, a wiki page, a connection, or a saved view.
 // The router matches paths without regard to case.
 const PROJECT_RESOURCE_PAGE =
-  /^\/(dags|dag-runs|backfills|queues|wiki|connections)\/[^/]/i;
+  /^\/(dags|dag-runs|backfills|queues|wiki|connections|views)\/[^/]/i;
 
 // The list page of each kind of resource page.
 const RESOURCE_LISTS: Record<string, string> = {
@@ -89,14 +89,28 @@ const RESOURCE_LISTS: Record<string, string> = {
   queues: '/queues',
   wiki: '/wiki',
   connections: '/connections',
+  // A saved view opens from the overview.
+  views: '/',
 };
 
+// A list page that shows one saved view with ?view=<id>, or all of its items
+// with ?view=all.
+const SAVED_VIEW_LIST_PAGE = /^\/(dags|dag-runs|artifacts)\/?$/i;
+const ALL_ITEMS_VIEW = 'all';
+
 /**
- * Whether the page at pathname shows one resource of a project, so that its
- * address names the project.
+ * Whether the page at pathname and search shows one resource of a project,
+ * so that its address names the project. A list page that shows a saved
+ * view does: the view is its project's.
  */
-export function showsProjectResource(pathname: string): boolean {
-  return PROJECT_RESOURCE_PAGE.test(pathname);
+export function showsProjectResource(
+  pathname: string,
+  search: string
+): boolean {
+  if (PROJECT_RESOURCE_PAGE.test(pathname)) return true;
+  if (!SAVED_VIEW_LIST_PAGE.test(pathname)) return false;
+  const view = new URLSearchParams(search).get('view')?.trim() ?? '';
+  return view !== '' && view !== ALL_ITEMS_VIEW;
 }
 
 /**

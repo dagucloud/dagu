@@ -24,6 +24,7 @@ const WIKI_PAGE = /^\/wiki\/(.+)$/;
 const QUEUE_PAGE = /^\/queues\/([^/]+)\/?$/;
 const CONNECTION_PAGE = /^\/connections\/([^/]+)\/?$/;
 const RUN_PAGE = /^\/(dag-runs\/[^/]+\/[^/]+|backfills\/[^/]+)/;
+const VIEW_PAGE = /^\/views\/[^/]/;
 
 function decoded(segment: string): string {
   try {
@@ -65,8 +66,8 @@ export async function equivalentPage(
     pathname,
     search
   );
-  const path = page.split('?', 1)[0]!;
-  return showsProjectResource(path) ||
+  const [path = '', query = ''] = page.split('?', 2);
+  return showsProjectResource(path, query) ||
     new URLSearchParams(search).has(PROJECT_PARAM)
     ? projectLink(page, project)
     : page;
@@ -141,6 +142,10 @@ async function matchingPage(
   }
   if (RUN_PAGE.test(pathname)) {
     return '/dag-runs';
+  }
+  // A saved view's ID is its own project's, and the overview opens views.
+  if (VIEW_PAGE.test(pathname)) {
+    return '/';
   }
   // A list or settings page shows the same in every project.
   return `${pathname}${search}`;

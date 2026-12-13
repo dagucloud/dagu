@@ -4,7 +4,6 @@
 package untrusted
 
 import (
-	"context"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -117,17 +116,4 @@ func TrustedHome(uid, gid uint32, workDir, workingDir, home string, lookup func(
 		entries[folder.name] = filepath.Join(dir, folder.dir)
 	}
 	return &PrivateHome{Env: entries, Reason: reason, Remove: func() error { return os.RemoveAll(dir) }}, nil
-}
-
-type childRunKeyType struct{}
-
-// InChildRun reports whether ctx is the context of a child run that an
-// untrusted step started, such as a DAG tool. Its steps are trusted processes
-// while the restricted user runs.
-func InChildRun(ctx context.Context) bool {
-	if ctx == nil {
-		return false
-	}
-	on, _ := ctx.Value(childRunKeyType{}).(bool)
-	return on
 }

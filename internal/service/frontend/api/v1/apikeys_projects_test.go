@@ -9,7 +9,9 @@ import (
 	"testing"
 
 	"github.com/dagucloud/dagu/v2/api/v1"
+	"github.com/dagucloud/dagu/v2/internal/auth"
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
+	persisfile "github.com/dagucloud/dagu/v2/internal/persis/file"
 	"github.com/dagucloud/dagu/v2/internal/persis/file/projectregistry"
 	"github.com/dagucloud/dagu/v2/internal/project"
 	"github.com/dagucloud/dagu/v2/internal/test"
@@ -209,6 +211,34 @@ func TestAPIKeys_ProjectManagerManagesOnlyItsKeys(t *testing.T) {
 
 	server.Client().Delete(runnerPath).WithBearerToken(manager.Key).ExpectStatus(http.StatusNoContent).Send(t)
 	assert.Empty(t, listAPIKeyNames(t, server, manager.Key))
+}
+
+// A service-account key is listed, read, and managed with its account's
+// access, also when the key's stored copy is narrower: a project manager
+// loses a key whose account gained a server-wide role.
+func TestAPIKeys_ProjectManagerUsesAccountAccess(t *testing.T) {
+	t.Parallel()
+	server := setupProjectsAuthServer(t, "payments", "infra")
+	adminToken := getAdminToken(t, server)
+	manager := createProjectManagerKey(t, server, adminToken)
+	runner := createAPIKey(t, server, adminToken,
+		newProjectAPIKeyRequest("payments-runner", api.ProjectGrant{Project: "payments", Role: api.UserRoleOperator}))
+	assert.Equal(t, []string{"payments-runner"}, listAPIKeyNames(t, server, manager.Key))
+
+	accounts := persisfile.NewServerStores(server.Config).ServiceAccountStore()
+	account, err := accounts.GetByID(context.Background(), *runner.ApiKey.ServiceAccountId)
+	require.NoError(t, err)
+	account.WorkspaceAccess = auth.AllWorkspaceAccess()
+	account.ProjectGrants = nil
+	require.NoError(t, accounts.Update(context.Background(), account))
+
+	assert.Empty(t, listAPIKeyNames(t, server, manager.Key))
+	runnerPath := "/api/v1/api-keys/" + runner.ApiKey.Id
+	server.Client().Get(runnerPath).WithBearerToken(manager.Key).ExpectStatus(http.StatusNotFound).Send(t)
+	server.Client().Delete(runnerPath).WithBearerToken(manager.Key).ExpectStatus(http.StatusNotFound).Send(t)
+	var got api.APIKeyResponse
+	server.Client().Get(runnerPath).WithBearerToken(adminToken).ExpectStatus(http.StatusOK).Send(t).Unmarshal(t, &got)
+	assert.True(t, got.ApiKey.WorkspaceAccess.All)
 }
 
 // A key owned by another user needs an admin, even when its grants name only

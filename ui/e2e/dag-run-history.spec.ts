@@ -14,6 +14,11 @@ import {
   writeLocalDAG,
 } from './helpers/e2e';
 
+// The wait for the workflow page's first render once its code loads, which
+// takes longer than the default wait on a slow WebKit runner. Later waits on
+// the same page keep the default.
+const FIRST_RENDER = { timeout: 30_000 };
+
 // The Activity lanes select a lane's newest run on the first arrow key.
 async function openNewestRunFromLane(page: Page, dagName: string) {
   const lane = page.getByRole('group', { name: new RegExp(`^${dagName}:`) });
@@ -73,7 +78,9 @@ steps:
       .poll(() => here())
       .toEqual({ path: `/dags/${dagName}`, run: runId });
     // The run opens in the Run panel of the workflow page, not in a side panel.
-    await expect(page.getByTestId('ww-pane')).toBeVisible();
+    // The click can come before the app has preloaded the page's code: the
+    // page then loads it and renders for the first time.
+    await expect(page.getByTestId('ww-pane')).toBeVisible(FIRST_RENDER);
     await expect(page.locator('.dagRun-modal-content')).toHaveCount(0);
 
     if (view === 'list') {
@@ -128,15 +135,17 @@ steps:
   await waitForRunStatus(request, token, runName, runId, ['succeeded']);
   await signInAsAdmin(page);
 
-  const expectRunShown = async () => {
+  // After a goto or a reload, the page renders for the first time.
+  const expectRunShown = async (wait?: typeof FIRST_RENDER) => {
     await expect(page.getByTestId('ww-identity').first()).toContainText(
-      runName
+      runName,
+      wait
     );
     await expect(page.getByTestId('ww-run-chip').first()).toContainText(runId);
   };
 
   await page.goto(`/dags/${runName}?run=${runId}`);
-  await expectRunShown();
+  await expectRunShown(FIRST_RENDER);
 
   await page
     .getByTestId('ww-run-steps-nav')
@@ -149,7 +158,7 @@ steps:
   ).toBeVisible();
 
   await page.reload();
-  await expectRunShown();
+  await expectRunShown(FIRST_RENDER);
 
   const logHref = await page
     .locator('a[target="_blank"][href*="/log?"]')

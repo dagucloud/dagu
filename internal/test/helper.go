@@ -360,6 +360,9 @@ func Setup(t *testing.T, opts ...HelperOption) Helper {
 	cfg.Paths.EventStoreDir = filepath.Join(cfg.Paths.AdminLogsDir, "events")
 	cfg.Coordinator.Enabled = false
 	cfg.Coordinator.HealthPort = 0
+	// Connections are off in tests so none opens the connection stores
+	// unasked. Tests that need them can override via WithConfigMutator.
+	cfg.ConnectionsEnabled = false
 	// Default to "none" in tests so auth setup (bcrypt, token generation)
 	// doesn't slow down tests that don't need authentication.
 	// Tests that need auth can override via WithConfigMutator.
@@ -388,7 +391,11 @@ func Setup(t *testing.T, opts ...HelperOption) Helper {
 
 	configFile := filepath.Join(tmpDir, "config.yaml")
 	cfg.Paths.ConfigFileUsed = configFile
-	cfg.Core.BaseEnv = config.NewBaseEnv(buildHelperChildEnv(cfg.Core.BaseEnv.AsSlice(), tmpDir, configFile, executablePath, cfg.Core.DefaultShell))
+	childEnv := buildHelperChildEnv(cfg.Core.BaseEnv.AsSlice(), tmpDir, configFile, executablePath, cfg.Core.DefaultShell)
+	// The environment outranks the config file, so an inherited value must
+	// not turn connections on in a subprocess while they are off here.
+	childEnv = withEnvOverrides(childEnv, fmt.Sprintf("DAGU_EXPERIMENTAL_CONNECTIONS=%t", cfg.ConnectionsEnabled))
+	cfg.Core.BaseEnv = config.NewBaseEnv(childEnv)
 	writeHelperConfigFile(t, cfg, configFile)
 	// A child loads each path the file writes as set, which places the
 	// state of a project other than the default one; see
@@ -527,6 +534,8 @@ func writeHelperConfigFile(t *testing.T, cfg *config.Config, configPath string) 
 		// the test's own stores do not; on Windows one written as the test
 		// ends would keep its directory from being removed.
 		"skip_examples": true,
+		// A subprocess must serve connections as its parent does.
+		"experimental_connections": cfg.ConnectionsEnabled,
 	}
 	if cfg.Core.TZ != "" {
 		configData["tz"] = cfg.Core.TZ

@@ -494,6 +494,7 @@ export function StepInspector(props: StepInspectorProps): ReactElement {
         {...common}
         schema={props.schema}
         customActions={props.customActions}
+        connections={props.connections}
       />
     </Section>
   );

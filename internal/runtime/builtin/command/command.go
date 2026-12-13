@@ -58,7 +58,20 @@ func (e *commandExecutor) ExitCode() int {
 
 func (e *commandExecutor) Run(ctx context.Context) error {
 	if e.config.Script != "" {
-		scriptFile, err := setupScriptForExecution(e.config.Dir, e.config.Script, e.config.Command, e.config.Shell, e.config.UserSpecifiedShell)
+		// The script of an isolated step is in the private folder of the
+		// step, which only the restricted user can pass, and it reads the
+		// script and cannot write it (Spec 103, "Isolation", rules 3 and 6).
+		step := untrusted.FromContext(ctx)
+		tempDir := ""
+		if step.Isolated() {
+			dir, remove, err := step.ReadOnlyDir("dagu-script-")
+			if err != nil {
+				return fmt.Errorf("failed to setup script: %w", err)
+			}
+			defer func() { _ = remove() }()
+			tempDir = dir
+		}
+		scriptFile, err := setupScriptForExecution(tempDir, e.config.Dir, e.config.Script, e.config.Command, e.config.Shell, e.config.UserSpecifiedShell)
 		if err != nil {
 			return fmt.Errorf("failed to setup script: %w", err)
 		}
@@ -66,9 +79,7 @@ func (e *commandExecutor) Run(ctx context.Context) error {
 		defer func() {
 			_ = fileutil.Remove(scriptFile)
 		}()
-		// The restricted user reads the script and cannot write it (Spec 103,
-		// "Isolation", rule 6).
-		if err := untrusted.FromContext(ctx).ShareReadOnly(scriptFile); err != nil {
+		if err := step.ShareReadOnly(scriptFile); err != nil {
 			return err
 		}
 	}
