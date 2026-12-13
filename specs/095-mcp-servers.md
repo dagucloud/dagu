@@ -37,17 +37,25 @@ Implemented so far:
   a 401 changes the status as [Connection Status](#connection-status)
   states. A stored catalog of the credential's generation serves readers
   whatever the status, as for an OAuth connection.
-- Try it (`POST /connections/{name}/tools/{tool}/call`) refuses a static
-  connection before any request. A connection whose create stopped
-  before its credential was written shows as `broken`.
+- Try it of a static connection (`POST /connections/{name}/tools/{tool}/call`
+  and `POST /connections/{name}/calls/{id}/confirmation`), with the
+  confirmation flow and the limits of Spec 107
+  [REST API](107-connections.md#rest-api), under
+  [Credentials](#credentials): its requests go only to `resource`
+  itself, and the values are removed from the result, the tool's errors,
+  and each form's message and schema. A form whose schema cannot be
+  cleaned is cancelled without being shown, and the call fails with
+  `confirmation_required`. A call of a connection that is not
+  `connected` sends nothing and fails with `reconnect_required`, and a
+  401 changes the status as [Connection Status](#connection-status)
+  states. A connection whose create stopped before its credential was
+  written shows as `broken`.
 - Admission: every consumer of Spec 107 but `mcp_servers` refuses a
   static connection, and so do the token broker and the coordinator's
   token answers to workers. A run on a worker fails admission with a
   loopback `resource`.
 
-Try it of a static connection, the removal of the values from tool
-results and confirmation requests, `mcp_servers`, the
-[MCP Gateway](#mcp-gateway), the CLI, and the
+`mcp_servers`, the [MCP Gateway](#mcp-gateway), the CLI, and the
 [User Interface](#user-interface) come later. Until then `dagu validate`
 refuses `mcp_servers` on `agent.run`, `harness.run`, and `chat.completion`
 steps.
@@ -58,7 +66,7 @@ The gateway comes in this order, each step working on its own:
    `GET /connections/{name}/tools`, under the rules of Spec 107
    [Tool Catalog](107-connections.md#tool-catalog) and
    [Credentials](#credentials), and then Try it, as Credentials states.
-   The catalog is implemented; Try it is not.
+   Both are implemented.
 2. `mcp_servers` on `chat.completion`. `dagu validate` accepts it, and
    rejects a Google preset and an inline entry, naming the entry. A run
    makes the checks of [Tools](#tools) and [Tool Names](#tool-names)
