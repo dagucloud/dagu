@@ -2,7 +2,7 @@
 
 ## Status
 
-Partially implemented: the release gate of RFC 036 (service-account key rotation) is pending.
+Implemented.
 
 ## Scope
 
@@ -134,4 +134,4 @@ A request refused with HTTP 401 records the entry REST records for its own refus
 
 - `internal/a2ainbound` tests: run-ID derivation, message validation, state mapping, output projection, endpoints, concurrent duplicates, and unsupported methods.
 - `internal/intg` `TestA2A*`: disabled routes, the credential matrix and its audit entries, the task lifecycle against real runs with a replay after the run ended, closed admission, cancellation of queued and active runs, ownership with narrowed permissions, failed tasks, retirement and deletion, the body limit, and concurrent duplicates.
-- Pending: service-account key rotation (RFC 036) keeps task ownership.
+- `conformance/spec111_a2a_agents`: against the binary, the endpoints, the credential matrix, the AI Catalog, the task lifecycle, retirement and deletion, and a task that a second key of the same service account reads and cancels, also after the first key is deleted, while a key of another account gets `TaskNotFoundError`.
