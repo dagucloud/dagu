@@ -87,7 +87,7 @@ func (a *API) createModelConnection(ctx context.Context, ws string, body *api.Cr
 	if err != nil {
 		return nil, err
 	}
-	updated, _, err := a.connectEngine.UpdateModel(ctx, created, connect.ModelUpdate{Key: key, Endpoints: endpoints})
+	updated, _, _, err := a.connectEngine.UpdateModel(ctx, created, connect.ModelUpdate{Key: key, Endpoints: endpoints})
 	if err != nil {
 		if removeErr := a.connectEngine.Remove(context.WithoutCancel(ctx), created); removeErr != nil {
 			logger.Warn(ctx, "Failed to remove a model connection whose key was not saved", tag.Name(created.Name), tag.Error(removeErr))
@@ -124,8 +124,7 @@ func (a *API) updateModelConnection(ctx context.Context, conn *connection.Connec
 		}
 		u.Endpoints = endpoints
 	}
-	generation := a.credentialGeneration(ctx, conn)
-	updated, previous, err := a.connectEngine.UpdateModel(ctx, conn, u)
+	updated, previous, written, err := a.connectEngine.UpdateModel(ctx, conn, u)
 	if errors.Is(err, connection.ErrNotFound) {
 		return api.Connection{}, errConnectionNotFound
 	}
@@ -138,24 +137,10 @@ func (a *API) updateModelConnection(ctx context.Context, conn *connection.Connec
 		details["previous_origins"] = before
 	}
 	a.logAudit(ctx, audit.CategoryConnection, "connection_update", details)
-	if a.credentialGeneration(ctx, updated) != generation {
+	if written {
 		a.refreshModels(updated)
 	}
 	return a.connectionResponse(ctx, updated)
-}
-
-// credentialGeneration returns the generation of conn's stored credential,
-// which a change that writes a key or base URLs increases, or -1 when it
-// is not read: without a model catalog, or after an error.
-func (a *API) credentialGeneration(ctx context.Context, conn *connection.Connection) int64 {
-	if a.modelCatalog == nil {
-		return -1
-	}
-	state, err := a.connectionStore.TokenState(ctx, conn)
-	if err != nil {
-		return -1
-	}
-	return state.Generation
 }
 
 // refreshModels starts a read of conn's models in the background after a

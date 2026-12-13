@@ -331,6 +331,52 @@ func TestModelCatalogRoutes(t *testing.T) {
 
 }
 
+// A PATCH reads the models only when it wrote a new credential itself: not
+// for a connection that has no catalog yet, as one from before catalogs,
+// and not after a rotation by another writer.
+func TestModelPatchRefresh(t *testing.T) {
+	t.Parallel()
+	var calls atomic.Int32
+	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		calls.Add(1)
+		_, _ = io.WriteString(w, `{"data":[{"id":"llama-4"}]}`)
+	}))
+	t.Cleanup(provider.Close)
+	f := newConnectionsFixtureWith(t, true)
+	manager := opsManager()
+	endpoints := map[connection.Protocol]connection.ModelEndpoint{
+		connection.ProtocolOpenAIChat: {BaseURL: provider.URL + "/v1", Auth: connection.AuthBearer},
+	}
+	conn, err := f.store.Create(t.Context(), &connection.Connection{
+		Workspace: "ops", Name: "local", Provider: connection.ProviderModel, Grant: connection.GrantAPIKey,
+		Model: &connection.ModelSettings{Preset: "vllm", Protocols: connection.ModelProtocols(endpoints)},
+	})
+	require.NoError(t, err)
+	setKey := func(key string) {
+		_, err := f.store.UpdateTokenState(t.Context(), conn, func(st *connection.TokenState) error {
+			st.Status = connection.TokenStatusConnected
+			st.ModelCredential = &connection.ModelCredential{Key: key, Endpoints: endpoints}
+			st.Generation++
+			return nil
+		})
+		require.NoError(t, err)
+	}
+	setKey(testModelKey)
+
+	_, err = f.updateModel(manager, "local", &apigen.UpdateConnectionRequest{AllowedModels: &[]string{"llama-4"}})
+	require.NoError(t, err)
+	setKey(testModelKey2)
+	_, err = f.updateModel(manager, "local", &apigen.UpdateConnectionRequest{AllowedModels: &[]string{}})
+	require.NoError(t, err)
+	assert.Zero(t, calls.Load(), "no PATCH wrote a credential")
+
+	_, err = f.updateModel(manager, "local", &apigen.UpdateConnectionRequest{Key: new(testModelKey)})
+	require.NoError(t, err)
+	_, err = f.reloadModels(manager, "local")
+	require.NoError(t, err)
+	assert.Positive(t, calls.Load(), "a new key reads the models")
+}
+
 // A reload whose client leaves before the read ends still waits for it,
 // and is audited once with its outcome.
 func TestModelReloadAuditedAfterDisconnect(t *testing.T) {
