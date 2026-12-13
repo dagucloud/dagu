@@ -29,9 +29,9 @@ var bridgeCalls = []bridgeCall{
 }
 
 // callBridge connects to the bridge at url with header, lists its tools, and
-// makes bridgeCalls. It calls started before each call and ended after it,
-// and writes the tools and the calls to bridge.json.
-func callBridge(url string, header headers, started func(n int, name string), ended func(n int, call bridgeCall)) {
+// makes the calls of names. It calls started before each call and ended after
+// it, and writes the tools and the calls to bridge.json.
+func callBridge(url string, header headers, names []bridgeCall, started func(n int, name string), ended func(n int, call bridgeCall)) {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 	client := mcpsdk.NewClient(&mcpsdk.Implementation{Name: "fake", Version: "v0"}, nil)
@@ -44,8 +44,8 @@ func callBridge(url string, header headers, started func(n int, name string), en
 	defer func() { _ = session.Close() }()
 	tools, err := session.ListTools(ctx, nil)
 	check(err)
-	calls := make([]bridgeCall, 0, len(bridgeCalls))
-	for n, call := range bridgeCalls {
+	calls := make([]bridgeCall, 0, len(names))
+	for n, call := range names {
 		started(n, call.Name)
 		result, err := session.CallTool(ctx, &mcpsdk.CallToolParams{Name: call.Name})
 		check(err)

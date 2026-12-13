@@ -140,7 +140,7 @@ func bridge(server mcpServer) {
 	fmt.Println(initDagu)
 	fmt.Fprintf(os.Stderr, "bridge secret %s\n", server.secret())
 	fmt.Printf(`{"type":"assistant","message":{"content":[{"type":"text","text":"bridge secret %s"}]}}`+"\n", server.secret())
-	callBridge(server.URL, server.Headers, func(int, string) {}, func(_ int, call bridgeCall) {
+	callBridge(server.URL, server.Headers, bridgeCalls, func(int, string) {}, func(_ int, call bridgeCall) {
 		fmt.Printf(`{"type":"assistant","message":{"content":[{"type":"tool_use","name":"mcp__dagu__%s"}]}}`+"\n", call.Name)
 	})
 	fmt.Println(done)

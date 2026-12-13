@@ -9,10 +9,12 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
+	"github.com/dagucloud/dagu/v2/internal/ir"
 )
 
 // bridgeURL matches the address of the tool bridge.
@@ -47,8 +49,8 @@ func claudeBridge(t *testing.T, p *project) string {
 }
 
 // codexBridgeSetting matches the setting of the tool bridge in the arguments
-// of codex.
-var codexBridgeSetting = regexp.MustCompile(`^mcp_servers\.dagu=\{url="([^"]+)",bearer_token_env_var="TOOL_BRIDGE_TOKEN",required=true,default_tools_approval_mode="approve",tool_timeout_sec=31536000\}$`)
+// of codex, and gives its URL and the time limit of a call in seconds.
+var codexBridgeSetting = regexp.MustCompile(`^mcp_servers\.dagu=\{url="([^"]+)",bearer_token_env_var="TOOL_BRIDGE_AUTH",required=true,default_tools_approval_mode="approve",tool_timeout_sec=([0-9]+)\}$`)
 
 // codexBridge checks how attempt 1 of codex got the tool bridge, and returns
 // its secret, which the fake keeps in bridge_secret.txt when it called the
@@ -59,9 +61,11 @@ func codexBridge(t *testing.T, p *project) string {
 	argv := p.argv(1)
 	at := slices.IndexFunc(argv, codexBridgeSetting.MatchString)
 	require.Positive(t, at, "the server of the bridge in %q", argv)
-	require.Regexp(t, bridgeURL, codexBridgeSetting.FindStringSubmatch(argv[at])[1])
+	match := codexBridgeSetting.FindStringSubmatch(argv[at])
+	require.Regexp(t, bridgeURL, match[1])
+	require.Equal(t, "31536000", match[2], "a step with no timeout gives a call the ceiling of one year")
 	require.Equal(t, codexArgs(t, argv, "gpt-5", false, "--config", argv[at]), argv)
-	require.Contains(t, strings.Split(p.file("env.1.txt"), "\n"), "TOOL_BRIDGE_TOKEN")
+	require.Contains(t, strings.Split(p.file("env.1.txt"), "\n"), "TOOL_BRIDGE_AUTH")
 	data, err := fileutil.ReadFile(p.dagu.ProjectPath("bridge_secret.txt"))
 	if err != nil {
 		return ""
@@ -194,4 +198,25 @@ func TestBridgeUnavailable(t *testing.T) {
 			tc.config(t, p)
 		})
 	}
+}
+
+// The timeout of a step stops a call of the tool bridge in flight. The time
+// limit of a call in the CLI of codex is the timeout of the step, so the
+// stop of the step, not the CLI, ends the call, and it ends the child run of
+// the call (Spec 091 §Tool bridge of codex).
+func TestCodexBridgeTimeout(t *testing.T) {
+	t.Parallel()
+	skipCodexLaunch(t)
+	p := newProject(t)
+	start := time.Now()
+	result := p.start("codex_bridge_timeout.yaml")
+	result.ExpectNonZeroExitCode()
+	require.Contains(t, result.Stdout()+result.Stderr(), "step timed out")
+	require.Less(t, time.Since(start), time.Minute, "the child run did not sleep to its end")
+	argv := p.argv(1)
+	at := slices.IndexFunc(argv, codexBridgeSetting.MatchString)
+	require.Positive(t, at, "the server of the bridge in %q", argv)
+	require.Equal(t, "15", codexBridgeSetting.FindStringSubmatch(argv[at])[2])
+	child := p.node("slow", "nap")
+	require.Equal(t, ir.NodeAborted, child.Status, "the stop of the step ended the child run")
 }

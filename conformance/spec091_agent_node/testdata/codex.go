@@ -103,6 +103,14 @@ func play(scenario string, n int) {
 		os.Exit(1)
 	case "bridge":
 		bridge()
+	case "bridge-slow":
+		// The call of the slow tool lasts until the timeout of the step.
+		url, secret := bridgeServer()
+		fmt.Println(started)
+		callBridge(url, headers{"Authorization": "Bearer " + secret}, []bridgeCall{{Name: "slow"}},
+			func(int, string) {}, func(int, bridgeCall) {})
+		fmt.Fprintln(os.Stderr, "the call of the slow tool ended")
+		os.Exit(1)
 	case "unreached":
 		// A required MCP server that the CLI cannot reach fails its start,
 		// which writes no event.
@@ -131,12 +139,7 @@ var bridgeSetting = regexp.MustCompile(`^mcp_servers\.dagu=\{url="([^"]+)",beare
 // writes the secret to bridge_secret.txt, and prints it to stderr and in the
 // stream, which Dagu masks in both.
 func bridge() {
-	var url, secret string
-	for _, arg := range os.Args {
-		if match := bridgeSetting.FindStringSubmatch(arg); match != nil {
-			url, secret = match[1], os.Getenv(match[2])
-		}
-	}
+	url, secret := bridgeServer()
 	check(os.WriteFile("bridge_secret.txt", []byte(secret), 0o600))
 	fmt.Println(started)
 	fmt.Println(turn)
@@ -145,7 +148,7 @@ func bridge() {
 	toolCall := func(event string, n int, name, status string) {
 		fmt.Printf(`{"type":%q,"item":{"id":"call_%d","type":"mcp_tool_call","server":"dagu","tool":%q,"status":%q}}`+"\n", event, n, name, status)
 	}
-	callBridge(url, headers{"Authorization": "Bearer " + secret},
+	callBridge(url, headers{"Authorization": "Bearer " + secret}, bridgeCalls,
 		func(n int, name string) { toolCall("item.started", n, name, "in_progress") },
 		func(n int, call bridgeCall) {
 			status := "completed"
@@ -155,6 +158,17 @@ func bridge() {
 			toolCall("item.completed", n, call.Name, status)
 		})
 	emit(0, message("item_1", "done"), completed)
+}
+
+// bridgeServer returns the URL of the MCP server dagu of the arguments, and
+// the secret of the variable that its setting names.
+func bridgeServer() (url, secret string) {
+	for _, arg := range os.Args {
+		if match := bridgeSetting.FindStringSubmatch(arg); match != nil {
+			return match[1], os.Getenv(match[2])
+		}
+	}
+	return "", ""
 }
 
 // emit prints lines and exits with code.
