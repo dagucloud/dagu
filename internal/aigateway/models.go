@@ -302,85 +302,69 @@ func (l *modelList) full() bool { return len(l.models) == maxCatalogModels }
 // that holds it, and is too short to be a credential.
 const minEchoSegment = 8
 
-// echoes are the forms in which a provider can echo a connection's
-// credential, lower-cased.
+// echoes are the secrets of a connection's credential that a provider can
+// echo, normalized as normalizeEcho does.
 type echoes struct {
-	// parts match anywhere in a string.
+	// parts are the key and each secret path segment; they match anywhere.
 	parts []string
-	// paths are whole base URL paths, absolute, relative, and escaped. They
-	// match only between token boundaries, so a short path such as /v2 does
-	// not match deepseek-ai/DeepSeek-V2.
+	// paths are whole private base paths; they match between token
+	// boundaries.
 	paths []string
 }
 
-// credentialEchoes returns the forms of cred's key and of each part of a
-// base URL past its origin that can hold a secret (Spec 093 "Binding"):
-// the key as written, URL-escaped, and decoded; each whole path, decoded
-// and escaped, with and without its leading slash; and each path segment
-// of at least 8 bytes on its own, split from the escaped path so an
-// escaped slash stays inside its segment, in its escaped and decoded
-// forms. A path or segment that a preset publishes is public, so it is
-// left out.
+// credentialEchoes returns the secrets of cred: its key; each base URL
+// path past its origin that no preset publishes, without its outer
+// slashes; and each segment of such a path, split before decoding, of at
+// least 8 bytes that no preset publishes (Spec 093 "Binding").
 func credentialEchoes(cred connection.ModelCredential) echoes {
 	var out echoes
-	addPart := func(s string) {
-		forms := []string{s, url.QueryEscape(s), url.PathEscape(s)}
-		if decoded, err := url.PathUnescape(s); err == nil {
-			forms = append(forms, decoded)
-		}
-		for _, form := range forms {
-			if form != "" {
-				out.parts = append(out.parts, strings.ToLower(form))
-			}
-		}
-	}
 	if cred.Key != "" {
-		addPart(cred.Key)
+		out.parts = append(out.parts, normalizeEcho(cred.Key))
 	}
 	for _, endpoint := range cred.Endpoints {
 		u, err := url.Parse(endpoint.BaseURL)
-		if err != nil || strings.Trim(u.Path, "/") == "" || connection.IsPresetPath(u.Path) {
+		if err != nil || connection.IsPresetPath(u.Path) {
 			continue
 		}
-		decoded, escaped := strings.Trim(u.Path, "/"), strings.Trim(u.EscapedPath(), "/")
-		for _, path := range []string{decoded, escaped, url.QueryEscape(decoded)} {
-			path = strings.ToLower(path)
-			out.paths = append(out.paths, path, "/"+path, "%2f"+path)
+		escaped := strings.Trim(u.EscapedPath(), "/")
+		if escaped == "" {
+			continue
 		}
-		for escapedSegment := range strings.SplitSeq(escaped, "/") {
-			segment, err := url.PathUnescape(escapedSegment)
-			if err != nil {
-				segment = escapedSegment
-			}
-			if len(segment) >= minEchoSegment && !connection.IsPresetPathSegment(segment) {
-				addPart(segment)
-				addPart(escapedSegment)
+		out.paths = append(out.paths, normalizeEcho(escaped))
+		for segment := range strings.SplitSeq(escaped, "/") {
+			if segment = normalizeEcho(segment); len(segment) >= minEchoSegment && !connection.IsPresetPathSegment(segment) {
+				out.parts = append(out.parts, segment)
 			}
 		}
 	}
 	return out
 }
 
-// holds reports whether s echoes a form of the credential, whatever its
-// case, so s may be neither stored nor sent back to the provider.
+// holds reports whether s echoes the credential, so s may be neither
+// stored nor sent back to the provider. The rule: s and every secret are
+// normalized alike, lower-cased and percent-decoded until nothing more
+// decodes ("+" stays "+"). s echoes the credential when its normalized form
+// contains the key or a secret path segment anywhere, or contains a whole
+// private path that starts and ends at a token boundary: the start or end
+// of s, or a byte other than a letter, a digit, or one of "-._~:". So a
+// base path /v2 drops echo/v2 but keeps llama3:v2 and
+// deepseek-ai/DeepSeek-V2.
 func (e echoes) holds(s string) bool {
-	lower := strings.ToLower(s)
+	n := normalizeEcho(s)
 	for _, part := range e.parts {
-		if strings.Contains(lower, part) {
+		if strings.Contains(n, part) {
 			return true
 		}
 	}
 	for _, path := range e.paths {
 		for i := 0; ; i++ {
-			at := strings.Index(lower[i:], path)
+			at := strings.Index(n[i:], path)
 			if at < 0 {
 				break
 			}
 			i += at
 			end := i + len(path)
-			// A form that starts with its own slash needs no boundary before it.
-			startsAtBoundary := i == 0 || path[0] == '/' || strings.HasPrefix(path, "%2f") || !unreserved(lower[i-1])
-			if startsAtBoundary && (end == len(lower) || !unreserved(lower[end])) {
+			if (i == 0 || !tokenByte(n[i-1])) && (end == len(n) || !tokenByte(n[end])) {
 				return true
 			}
 		}
@@ -388,8 +372,21 @@ func (e echoes) holds(s string) bool {
 	return false
 }
 
-// unreserved reports whether c may sit inside a path token: a letter, a
-// digit, or one of -._~ (RFC 3986). Any other byte bounds a token.
-func unreserved(c byte) bool {
-	return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || strings.IndexByte("-._~", c) >= 0
+// normalizeEcho lower-cases s and percent-decodes it until nothing more
+// decodes, so every escaping of a secret compares equal to it.
+func normalizeEcho(s string) string {
+	s = strings.ToLower(s)
+	for {
+		decoded, err := url.PathUnescape(s)
+		if err != nil || decoded == s {
+			return s
+		}
+		s = strings.ToLower(decoded)
+	}
+}
+
+// tokenByte reports whether c continues a token of a model ID: a letter, a
+// digit, or one of "-._~:". Any other byte, such as "/", bounds one.
+func tokenByte(c byte) bool {
+	return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || strings.IndexByte("-._~:", c) >= 0
 }

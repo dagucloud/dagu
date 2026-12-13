@@ -3,6 +3,8 @@
 
 package aigateway
 
+import "github.com/dagucloud/dagu/v2/internal/connection"
+
 // The names that the tests of package aigateway_test read.
 var (
 	Allow                 = allow
@@ -32,6 +34,12 @@ func NewWithAudit(cfg Config, audit AuditFunc) (*Gateway, error) {
 		g.audit = audit
 	}
 	return g, err
+}
+
+// EchoesCredential reports whether s echoes cred, by the rule of the models
+// reader.
+func EchoesCredential(cred connection.ModelCredential, s string) bool {
+	return credentialEchoes(cred).holds(s)
 }
 
 // OpenStreams returns the number of streams of g that are open now.

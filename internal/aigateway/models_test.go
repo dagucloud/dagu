@@ -11,7 +11,6 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
-	"net/url"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -225,32 +224,39 @@ func TestReadModelsErrors(t *testing.T) {
 	}
 }
 
-// A model ID that echoes the key or a secret part of the base URL, in any
-// case, escaped or decoded, or one secret path segment on its own, also one
-// that holds an escaped slash, is dropped; a public preset segment and a
-// short one are not secrets.
-func TestReadModelsDropsEchoes(t *testing.T) {
+// The echo rule of the models reader, row by row: the key and secret
+// segments match anywhere, a whole private path only between token
+// boundaries, after both sides are lower-cased and percent-decoded.
+func TestCredentialEchoRule(t *testing.T) {
 	t.Parallel()
-	const key = "sk/key+value=secret"
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get("Authorization") != "Bearer "+key {
-			w.WriteHeader(http.StatusUnauthorized)
-			return
-		}
-		ids := []string{
-			"gpt-5", "v1-model", "org-mini",
-			"a-" + url.QueryEscape(key), "b-" + url.PathEscape(key), "c-" + strings.ToUpper(key),
-			"d-tenant-secret-0001", "e-TENANT-SECRET-0001", "f-abc/secret-token-1", "g-ABC%2Fsecret-token-1",
-		}
-		_, _ = io.WriteString(w, `{"data":[{"id":"`+strings.Join(ids, `"},{"id":"`)+`"}]}`)
-	}))
-	t.Cleanup(srv.Close)
-	conn, _ := modelsConnection(srv, "mistral", connection.ProtocolOpenAIChat, connection.AuthBearer)
-	src := sourceFor(srv.URL+"/org/tenant-secret-0001/abc%2Fsecret-token-1/v1", connection.ProtocolOpenAIChat, connection.AuthBearer)
-	src.key = key
-	models, _, err := newModelsReader(t, src).ReadModels(t.Context(), conn)
-	require.NoError(t, err)
-	assert.Equal(t, []connection.Model{{ID: "gpt-5"}, {ID: "v1-model"}, {ID: "org-mini"}}, models)
+	const key = "sk-Key+Val/42xyz"
+	tests := []struct {
+		name, path, candidate string
+		echoes                bool
+	}{
+		{"KeyEscaped", "/v1", "a-SK-KEY%2BVAL%2F42XYZ", true},
+		{"PresetPathPublic", "/v1", "gpt/v1", false},
+		{"ShortPathEcho", "/v2", "echo/v2", true},
+		{"ShortPathTag", "/v2", "llama3:v2", false},
+		{"ShortPathInToken", "/v2", "deepseek-ai/DeepSeek-V2", false},
+		{"RelativePath", "/tenant/k9z2a1", "tenant/k9z2a1", true},
+		{"EscapedPath", "/tenant/k9z2a1", "x=TENANT%2Fk9z2a1", true},
+		{"PathInLongerToken", "/tenant/k9z2a1", "tenantx/k9z2a1y", false},
+		{"PathEscapedSpace", "/tenant/k9%20z2", "tenant%2Fk9%20z2", true},
+		{"QueryEscapedSpaceIsAnotherForm", "/tenant/k9%20z2", "tenant%2Fk9+z2", false},
+		{"SecretSegmentEscaped", "/team/abc%2Fsecret-token-1", "y-ABC%2Fsecret-token-1", true},
+		{"SecretSegmentDecoded", "/team/abc%2Fsecret-token-1", "x-abc/secret-token-1", true},
+		{"ShortSegmentAlone", "/team/abc%2Fsecret-token-1", "team-model", false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			cred := connection.ModelCredential{Key: key, Endpoints: map[connection.Protocol]connection.ModelEndpoint{
+				connection.ProtocolOpenAIChat: {BaseURL: "https://models.example.com" + tt.path, Auth: connection.AuthBearer},
+			}}
+			assert.Equal(t, tt.echoes, aigateway.EchoesCredential(cred, tt.candidate))
+		})
+	}
 }
 
 // A whole base URL path matches only up to a path boundary, so a short
@@ -281,7 +287,7 @@ func TestReadModelsPathEchoes(t *testing.T) {
 	t.Run("RelativePath", func(t *testing.T) {
 		t.Parallel()
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-			_, _ = io.WriteString(w, `{"data":[{"id":"tenant/k9z2a1"},{"id":"x:TENANT%2Fk9z2a1"},{"id":"tenantx/k9z2a1y"}]}`)
+			_, _ = io.WriteString(w, `{"data":[{"id":"tenant/k9z2a1"},{"id":"x=TENANT%2Fk9z2a1"},{"id":"tenantx/k9z2a1y"}]}`)
 		}))
 		t.Cleanup(srv.Close)
 		conn, _ := modelsConnection(srv, "mistral", connection.ProtocolOpenAIChat, connection.AuthBearer)
