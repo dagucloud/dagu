@@ -24,6 +24,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/dagucloud/dagu/v2/internal/aigateway"
+	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/connection"
 	"github.com/dagucloud/dagu/v2/internal/connection/broker"
 	"github.com/dagucloud/dagu/v2/internal/ir"
@@ -192,6 +193,12 @@ func setUpCLI(t *testing.T, name string, config map[string]any, allowedModels []
 // setUpStep is setUpCLI for step.
 func setUpStep(t *testing.T, name string, step ir.Step, allowedModels []string, opts ...runtime.ContextOption) (*cliRun, error) {
 	t.Helper()
+	return setUpStepIn(t, context.Background(), name, step, allowedModels, opts...)
+}
+
+// setUpStepIn is setUpStep in a run whose context derives from base.
+func setUpStepIn(t *testing.T, base context.Context, name string, step ir.Step, allowedModels []string, opts ...runtime.ContextOption) (*cliRun, error) {
+	t.Helper()
 	if goruntime.GOOS == "windows" {
 		t.Skip("the fake CLI is a shell script")
 	}
@@ -223,7 +230,7 @@ func setUpStep(t *testing.T, name string, step ir.Step, allowedModels []string, 
 	binDir := fakeCLIDirs[name]
 
 	dag := &ir.DAG{Name: "release", WorkingDir: t.TempDir(), LLM: &ir.LLMConfig{Connection: "anthropic-main", Model: "claude-sonnet-4-6"}}
-	ctx := runtime.NewContext(context.Background(), dag, "run-1", "", append([]runtime.ContextOption{
+	ctx := runtime.NewContext(base, dag, "run-1", "", append([]runtime.ContextOption{
 		runtime.WithEnvVars(
 			"PATH="+binDir+":/usr/bin:/bin", "OUT="+run.out, "CONFIG_ENV="+cli.configEnv,
 			"ANTHROPIC_API_KEY="+environmentKey, "ANTHROPIC_AUTH_TOKEN=token", "ANTHROPIC_BASE_URL=https://proxy.example",
@@ -428,6 +435,39 @@ func TestClaudeConnectionModelID(t *testing.T) {
 	run.exit(t, "0")
 	require.NoError(t, <-done)
 	assert.Contains(t, run.file(t, "args"), "--model\nfalse\n")
+}
+
+// With ai.require_connections, an attempt of claude that names no
+// connection takes llm.connection and llm.model of the DAG, and runs
+// through the relay of its attempt with the connection's key. Without the
+// policy, it keeps the CLI's own sign-in (Spec 093 "Keys").
+func TestClaudeTakesLLMConnectionUnderPolicy(t *testing.T) {
+	t.Parallel()
+	step := ir.Step{
+		Name:           "review",
+		Commands:       []ir.CommandEntry{{Command: "Review."}},
+		ExecutorConfig: ir.ExecutorConfig{Type: "harness", Config: map[string]any{"provider": "claude"}},
+	}
+	required := config.WithConfig(context.Background(), &config.Config{AI: config.AIConfig{RequireConnections: true}})
+	run, err := setUpStepIn(t, required, "claude", step, nil)
+	require.NoError(t, err)
+	env, done := run.start(t, run.ctx)
+	assert.True(t, strings.HasPrefix(env["ANTHROPIC_BASE_URL"], "http://127.0.0.1:"), env["ANTHROPIC_BASE_URL"])
+	assert.Equal(t, "-p\nReview.\n--model\nclaude-sonnet-4-6\n--setting-sources\nuser\n", run.file(t, "args"))
+	resp := message(t, env, "claude-sonnet-4-6")
+	_ = resp.Body.Close()
+	assert.Equal(t, http.StatusOK, resp.StatusCode)
+	assert.Equal(t, connectionKey, <-run.keys, "the provider gets the connection's key")
+	run.exit(t, "0")
+	require.NoError(t, <-done)
+
+	run, err = setUpStep(t, "claude", step, nil)
+	require.NoError(t, err)
+	env, done = run.start(t, run.ctx)
+	assert.Equal(t, environmentKey, env["ANTHROPIC_API_KEY"], "the CLI keeps its own sign-in")
+	assert.Equal(t, "https://proxy.example", env["ANTHROPIC_BASE_URL"])
+	run.exit(t, "0")
+	require.NoError(t, <-done)
 }
 
 // The environment of the deployment can carry a model route of the egress proxy

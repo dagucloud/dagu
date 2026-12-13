@@ -208,6 +208,24 @@ func TestRequireConnections(t *testing.T) {
 	dagu.ExpectNoFile("executed.txt")
 }
 
+// With ai.require_connections, a harness.run step that names no connection
+// takes llm.connection, so dagu validate accepts it, and a run fails
+// admission before the first step with connection_required when the
+// connection serves none of the CLI's protocols (Spec 093 §Keys).
+func TestRequireConnectionsInheritsLLMConnection(t *testing.T) {
+	t.Parallel()
+	dagu := harness.NewRunner(t)
+	configFile := dagu.ProjectPath("config_require_connections.yaml")
+	dagu.Run("validate", "harness_inherited.yaml").ExpectExitCode(0)
+	dagu.Run("validate", "--config", configFile, "harness_inherited.yaml").ExpectExitCode(0)
+
+	result := dagu.RunWithEnv(modelHome(t), "start", "--config", configFile, "harness_inherited.yaml")
+	result.ExpectNonZeroExitCode()
+	result.ExpectStderrContains(`step "review": field 'with.connection': connection_required`,
+		`codex cannot take llm.connection "anthropic-main"`)
+	dagu.ExpectNoFile("executed.txt")
+}
+
 // A value of the block ai out of its range stops Dagu at start, naming the
 // key, the range, and the value. An unknown key of the block is a warning,
 // and Dagu starts (Spec 093 §Configuration).

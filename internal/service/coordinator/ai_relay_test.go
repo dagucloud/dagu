@@ -97,6 +97,11 @@ type relayOptions struct {
 	// refuseLocalURLs keeps the refusal of a base URL on the coordinator's
 	// host, where the fake provider listens.
 	refuseLocalURLs bool
+	// inherited adds the step inherit, of codex with no connection of its
+	// own, and the step fetch, which runs fetched-child of the DAG
+	// repository, whose step review, of claude, names no connection either
+	// and whose llm.connection is anthropic-main.
+	inherited bool
 }
 
 // fakeProvider is an Anthropic provider that records the key of each request
@@ -253,6 +258,25 @@ func newRelayRun(t *testing.T, opts relayOptions) *relayRun {
 	if opts.agent {
 		dag.Type = ir.TypeAgent
 	}
+	var dagRepository *persis.DAGRepository
+	if opts.inherited {
+		// The load declares llm.connection for each CLI that can take it,
+		// whatever the policy of the process.
+		dag.InheritedConnections = []ir.ConnectionRef{{Name: "openai-team", Consumers: []string{connection.ConsumerCodex}}}
+		dag.Steps = append(dag.Steps,
+			harness("inherit", map[string]any{"provider": "codex"}),
+			ir.Step{Name: "fetch", SubDAG: &ir.SubDAG{Name: "fetched-child"}})
+		dagRepository = runtestutil.NewFileDAGRepository(filepath.Join(t.TempDir(), "dags"))
+		require.NoError(t, dagRepository.Create(ctx, "fetched-child", []byte(`
+name: fetched-child
+labels: [workspace=ops]
+llm: {connection: anthropic-main, model: claude-sonnet-4-6}
+steps:
+  - name: review
+    action: harness.run
+    with: {provider: claude, prompt: Review.}
+`)))
+	}
 	now := time.Now().UTC()
 	repo := runtestutil.NewFileDAGRunRepository(filepath.Join(t.TempDir(), "dag-runs"), persis.DAGRunRepositoryOptions{LatestStatusToday: true})
 	attempt, err := repo.CreateAttempt(ctx, dag, now, "run-1", persis.DAGRunCreateAttemptOptions{AttemptID: "attempt-1"})
@@ -301,6 +325,7 @@ func newRelayRun(t *testing.T, opts relayOptions) *relayRun {
 		ConnectionTokens:    keys,
 		ConnectionsEnabled:  !opts.connectionsOff,
 		ModelGateway:        gateway,
+		DAGRepository:       dagRepository,
 		DAGRunRepository:    repo,
 		DAGRunLeaseStore:    handlerLeases,
 		StaleLeaseThreshold: time.Minute,
@@ -703,6 +728,39 @@ func TestModelRelayHarness(t *testing.T) {
 			require.ErrorIs(t, failure, &aigateway.Failure{Reason: tt.reason})
 			assert.Contains(t, failure.Error(), tt.message)
 			assert.Empty(t, run.provider.requests())
+		})
+	}
+}
+
+// A CLI step that names no connection passes the checks 5 and 7 with
+// llm.connection of its DAG, which it takes under ai.require_connections
+// of the worker that runs it, also in a child that the coordinator fetches
+// and loads with no configuration (Spec 093 "Keys").
+func TestModelRelayInheritedConnection(t *testing.T) {
+	t.Parallel()
+	tests := map[string]struct {
+		dag, step, connection, path string
+		protocol                    connection.Protocol
+	}{
+		"own DAG": {step: "inherit", connection: "openai-team", path: "/responses", protocol: connection.ProtocolOpenAIResponses},
+		"fetched child": {
+			dag: "fetched-child", step: "review", connection: "anthropic-main", path: "/v1/messages",
+			protocol: connection.ProtocolAnthropicMessages,
+		},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			run := newRelayRun(t, relayOptions{inherited: true})
+			call := run.call()
+			call.step, call.connection, call.protocol, call.path = tt.step, tt.connection, tt.protocol, tt.path
+			if tt.dag != "" {
+				call.dag = tt.dag
+			}
+			resp := run.worker(call).post(t, t.Context(), call)
+			defer func() { _ = resp.Body.Close() }()
+			assert.Equal(t, http.StatusOK, resp.StatusCode)
+			assert.Equal(t, []string{"POST " + call.path + " " + relayKey}, run.provider.requests())
 		})
 	}
 }

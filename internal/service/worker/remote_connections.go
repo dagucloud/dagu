@@ -136,6 +136,22 @@ func (c *remoteConnections) Connection(ctx context.Context, name string) (*conne
 	return conn, nil
 }
 
+// InheritedConnection returns the binding of the DAG's llm.connection that
+// harness.run attempts naming no connection can take, which the coordinator
+// answers without admitting the DAG's other uses of it. The binding is not
+// kept, so it never stands for one that admission passed.
+func (c *remoteConnections) InheritedConnection(ctx context.Context, name string) (*connection.Connection, error) {
+	resp, err := c.send(ctx, &coordinatorv1.ResolveConnectionTokenRequest{Connection: name, CheckOnly: true, Inherited: true})
+	if err != nil {
+		return nil, err
+	}
+	conn := bindingConnection(name, resp.GetBinding())
+	if conn.Provider.HoldsModelKey() && conn.Model == nil {
+		return nil, fmt.Errorf("connection %q: %w", name, errNoModelRelay)
+	}
+	return conn, nil
+}
+
 // ModelGateway returns the gateway of the run's model requests: the
 // coordinator, which each request reaches over its own relay stream (Spec
 // 094 "Where the Gateway Runs"). It is nil when the coordinator client has
@@ -282,11 +298,9 @@ func (c *remoteConnections) gate(key tokenKey) *oauthrefresh.Gate {
 }
 
 func (c *remoteConnections) call(ctx context.Context, req *coordinatorv1.ResolveConnectionTokenRequest) (*coordinatorv1.ResolveConnectionTokenResponse, error) {
-	req.WorkerId, req.AttemptKey, req.AttemptId, req.DagName = c.run.WorkerID, c.run.AttemptKey, c.run.AttemptID, c.run.DAGName
-	req.ClaimToken = c.claimToken
-	resp, err := c.client.ResolveConnectionToken(ctx, c.owner, req)
+	resp, err := c.send(ctx, req)
 	if err != nil {
-		return nil, connectionTokenError(req.GetConnection(), err)
+		return nil, err
 	}
 	if binding := resp.GetBinding(); binding != nil {
 		c.mu.Lock()
@@ -296,6 +310,17 @@ func (c *remoteConnections) call(ctx context.Context, req *coordinatorv1.Resolve
 			c.accounts[req.GetConnection()] = account
 		}
 		c.mu.Unlock()
+	}
+	return resp, nil
+}
+
+// send sends req for the run's attempt.
+func (c *remoteConnections) send(ctx context.Context, req *coordinatorv1.ResolveConnectionTokenRequest) (*coordinatorv1.ResolveConnectionTokenResponse, error) {
+	req.WorkerId, req.AttemptKey, req.AttemptId, req.DagName = c.run.WorkerID, c.run.AttemptKey, c.run.AttemptID, c.run.DAGName
+	req.ClaimToken = c.claimToken
+	resp, err := c.client.ResolveConnectionToken(ctx, c.owner, req)
+	if err != nil {
+		return nil, connectionTokenError(req.GetConnection(), err)
 	}
 	return resp, nil
 }

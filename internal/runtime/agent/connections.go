@@ -355,8 +355,9 @@ func (a *Agent) newRunConnections() runtime.Connections {
 }
 
 // checkConnections checks every connection the DAG declares, except those
-// checked at use, and, with ai.require_connections in the configuration of
-// ctx, that each model step uses a model connection. It returns the failures
+// checked at use, and, with ai.require_connections in the configuration of ctx,
+// that each model step uses a model connection, an attempt that takes
+// llm.connection one that its CLI can use. It returns the failures
 // together. A workflow test case reads no connection record, as it reads no
 // secret through a provider.
 func (a *Agent) checkConnections(ctx context.Context) error {
@@ -364,11 +365,26 @@ func (a *Agent) checkConnections(ctx context.Context) error {
 		return nil
 	}
 	var errs []error
-	if config.GetConfig(ctx).AI.RequireConnections {
+	required := config.GetConfig(ctx).AI.RequireConnections
+	if required {
 		errs = spec.MissingModelConnections(a.dag)
 	}
 	if a.connectionChecker == nil {
 		return errors.Join(errs...)
+	}
+	if conns := a.runConnections(); required && conns != nil {
+		lookup := conns.Connection
+		if src, ok := conns.(inheritedConnectionSource); ok {
+			lookup = src.InheritedConnection
+		}
+		errs = append(errs, spec.InheritedConnectionErrors(a.dag, func(name, cli string) error {
+			conn, err := lookup(ctx, name)
+			if err != nil {
+				return err
+			}
+			_, err = conn.ProtocolFor(cli)
+			return err
+		})...)
 	}
 	project := a.dagRunMgr.Project()
 	name, state := workspace.WorkspaceLabelFromLabels(a.dag.Labels)
@@ -391,6 +407,14 @@ func (a *Agent) checkConnections(ctx context.Context) error {
 		}
 	}
 	return errors.Join(errs...)
+}
+
+// inheritedConnectionSource answers the binding of the DAG's llm.connection
+// that harness.run attempts naming no connection can take, apart from the
+// admission of the DAG's other uses of it, as the connections of a run on a
+// worker do.
+type inheritedConnectionSource interface {
+	InheritedConnection(ctx context.Context, name string) (*connection.Connection, error)
 }
 
 // checkProjectConnection checks ref among the connections of project, the

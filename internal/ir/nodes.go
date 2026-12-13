@@ -83,7 +83,7 @@ func (d *DAG) NodeStepChild(stepName string) (*DAG, error) {
 	child.WorkerSelector, child.ForceLocal = nil, false
 	child.HandlerOn = HandlerOn{}
 	// A command step names no connection, so the child declares none.
-	child.Connections, child.MCPConnections = nil, nil
+	child.Connections, child.MCPConnections, child.InheritedConnections = nil, nil, nil
 	child.Preconditions = nil
 	child.Schedule, child.StopSchedule, child.RestartSchedule = nil, nil, nil
 	child.LocalDAGs = nil

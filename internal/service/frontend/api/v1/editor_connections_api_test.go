@@ -312,6 +312,9 @@ func TestEditorHarnessConnectionIssues(t *testing.T) {
 		message   string
 	}{
 		{name: "ModelConnection", spec: harnessStep + "    with: {provider: claude, connection: anthropic-main, model: sonnet, prompt: Review.}\n"},
+		// An attempt that names no connection takes llm.connection only
+		// under ai.require_connections, so without it nothing is checked.
+		{name: "InheritedWithoutPolicy", spec: "llm: {connection: absent, model: gpt-5}\n" + harnessStep + "    with: {provider: codex, prompt: Review.}\n"},
 		{
 			name:      "ProtocolMismatch",
 			spec:      harnessStep + "    with: {provider: codex, connection: anthropic-main, model: gpt-5, prompt: Review.}\n",

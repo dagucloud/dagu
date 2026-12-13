@@ -60,7 +60,9 @@ Implemented so far:
   of the step and of each `fallback` entry, also from the DAG-level
   `harness` block, on `claude`, `codex`, `opencode`, and `pi`; and
   `llm.model` of the DAG for an attempt on `llm.connection`. A
-  `harness.run` step never takes `llm.connection`. `dagu validate` gives
+  `harness.run` step takes `llm.connection` only under
+  [Policy](#policy), as the item of `ai.require_connections` states.
+  `dagu validate` gives
   the [Errors](#errors) of these keys, `adapter_missing`,
   `effort_unsupported`, and `option_conflict`.
   Each attempt's connection is a declared connection with the CLI as its
@@ -116,9 +118,20 @@ Implemented so far:
   reference, fail admission with `connection_required` at the start of a
   run, in steps, foreach bodies, handlers, and local DAGs. The editor
   warns on each, and `dagu validate` rejects each. A run uses the
-  configuration of the process that runs it, a worker's on a worker. A
-  CLI step does not take `llm.connection` under the policy yet, step 2 of
-  the CLI order of [Keys](#keys), so it needs its own `connection`.
+  configuration of the process that runs it, a worker's on a worker.
+  Under the policy of the process that runs the step, step 2 of the CLI
+  order of [Keys](#keys) applies: an attempt of a CLI with an adapter that
+  names no connection takes `llm.connection` of the DAG, its own or of the
+  base config, with `llm.model` unless it sets a model. `dagu validate`
+  and admission give such an attempt, in a handler of the base config
+  too, the errors of an own connection, and admission fails it with
+  `connection_required` when its CLI cannot use the connection: it is
+  missing, is not a model connection, or serves none of the CLI's
+  protocols. Whatever the policy, the DAG declares the connection for
+  each such CLI, so the run goes only to a worker that reports that CLI's
+  consumer, and the coordinator answers its binding and relays for it.
+  That declaration never gets a token, and its check admits none of the
+  DAG's other uses of the connection.
 - `GET /model-choices` ([REST API](#rest-api)), for whoever may edit the
   DAG and read its connections ([Permissions](#permissions)): the model
   connections of the DAG's project, or of its workspace while projects
@@ -142,8 +155,7 @@ Implemented so far:
 
 Not implemented yet: shared keys, the items 4 and 6 of the
 adapter [Contract](#contract), the item 5 beyond an `agent.run` step of
-`codex`, `llm.connection` for a CLI step under [Policy](#policy), the
-gateway of Spec 094 beyond `chat.completion`, `claude`, `codex`,
+`codex`, the gateway of Spec 094 beyond `chat.completion`, `claude`, `codex`,
 `opencode`, and `pi`, the adapters' aliases, which
 `GET /model-choices` does not list yet, Shared key and Share on the
 [Connections Page](#connections-page), the DAGs that name a connection on
@@ -561,6 +573,11 @@ flowchart TD
   l -- no --> err["Fails with connection_required"]
 ```
 
+- A CLI step with an adapter that names no connection can take
+  `llm.connection` by step 2, so the DAG declares it for that CLI whatever
+  the policy. A run uses it, and admission checks it, only under
+  [Policy](#policy). The declaration lets a worker read the connection's
+  binding, never its token.
 - A step that takes a connection and sets no `model` takes `llm.model`
   when it is one model and `llm.connection` names the same connection.
   Otherwise it fails

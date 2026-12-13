@@ -469,9 +469,9 @@ handler_on:
 		{step: "missing", conn: "anthropic-main"},
 		{step: "review", conn: "anthropic-main", found: true, consumers: []string{connection.ConsumerClaude}},
 		{step: "review", conn: "openai-team", found: true, consumers: []string{connection.ConsumerPi}},
-		// A step with no connection of its own uses the CLI's own sign-in,
-		// not llm.connection.
-		{step: "signed_in", conn: "anthropic-main", found: true},
+		// A step with no connection of its own can take llm.connection, as
+		// a run does under ai.require_connections.
+		{step: "signed_in", conn: "anthropic-main", found: true, consumers: []string{connection.ConsumerClaude}},
 		{step: "custom", conn: "anthropic-main", found: true},
 	} {
 		found, steps := spec.ModelConnectionStep(dag, tt.step, tt.conn)
@@ -780,23 +780,22 @@ steps:
 			}
 			assert.Equal(t, consumers, spec.ConnectionConsumers(dag))
 			assert.Equal(t, []ir.HarnessModelConnection{tt.want},
-				ir.HarnessModelConnections(dag.Steps[0], dag.Harnesses, dag.LLM))
+				ir.HarnessModelConnections(dag.Steps[0], dag.Harnesses, dag.LLM, true))
 		})
 	}
 }
 
-// A step uses the CLI's own sign-in without its own connection, a
-// custom harness passes connection to its CLI as a flag, and a CLI with no
-// adapter never takes llm.connection (Spec 093 "Keys", "Policy").
+// A CLI with no adapter never takes llm.connection, and a custom harness
+// passes connection to its CLI as a flag (Spec 093 "Keys", "Policy").
 func TestHarnessConnectionUnused(t *testing.T) {
 	t.Parallel()
 
 	for name, yaml := range map[string]string{
-		"OwnSignIn": `
+		"NoAdapter": `
 llm: {connection: openai-team, model: gpt-5}
 steps:
   - action: harness.run
-    with: {provider: claude, prompt: Review.}
+    with: {provider: gemini, prompt: Review.}
 `,
 		"CustomHarness": `
 harnesses:

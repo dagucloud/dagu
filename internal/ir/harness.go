@@ -261,17 +261,28 @@ type HarnessModelConnection struct {
 	// has no model key and llm.connection names the same connection. It is
 	// empty when neither applies or the attempt's model is not a string.
 	Model string
+	// Inherited reports that the attempt names no connection and takes
+	// llm.connection of the DAG, step 2 of the CLI order, which applies
+	// only under ai.require_connections and only when the CLI accepts a
+	// protocol of the connection.
+	Inherited bool
 }
 
 // HarnessModelConnections returns the model connections that step uses when
 // it is a harness.run step, an agent.run step included, one for each attempt
 // that uses one (Spec 093 "Keys"). An attempt whose provider has an adapter
-// uses its own connection. A custom harness, a built-in CLI with no adapter,
-// and a provider that is a reference use none.
-func HarnessModelConnections(step Step, defs HarnessDefinitions, dagLLM *LLMConfig) []HarnessModelConnection {
+// uses its own connection, or else, when inherit is set, llm.connection of
+// dagLLM, the DAG-level block. A custom harness, a built-in CLI with no
+// adapter, and a provider that is a reference use none.
+//
+// inherit is set by a caller that runs the step under ai.require_connections,
+// and by one that declares or authorizes every connection that the step can
+// use, whatever the policy of the process that runs it.
+func HarnessModelConnections(step Step, defs HarnessDefinitions, dagLLM *LLMConfig, inherit bool) []HarnessModelConnection {
 	if step.ExecutorConfig.Type != "harness" {
 		return nil
 	}
+	inherit = inherit && dagLLM != nil && dagLLM.Connection != ""
 	var uses []HarnessModelConnection
 	for i, attempt := range HarnessAttempts(step.ExecutorConfig.Config) {
 		provider, _ := attempt["provider"].(string)
@@ -280,13 +291,16 @@ func HarnessModelConnections(step Step, defs HarnessDefinitions, dagLLM *LLMConf
 			continue
 		}
 		raw, own := attempt[HarnessConnectionKey]
-		if !own {
+		if !own && !inherit {
 			continue
 		}
-		use := HarnessModelConnection{Attempt: i, Provider: provider}
+		use := HarnessModelConnection{Attempt: i, Provider: provider, Inherited: !own}
+		switch {
+		case !own:
+			use.Name = dagLLM.Connection
 		// A value of another type is a load error; it still counts here, so
 		// that no attempt runs beside it.
-		if raw != nil {
+		case raw != nil:
 			use.Name = fmt.Sprint(raw)
 		}
 		rawModel, ownModel := attempt["model"]

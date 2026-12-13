@@ -155,7 +155,7 @@ func ConnectionConsumers(dag *ir.DAG) []string {
 	var visit func(*ir.DAG)
 	visit = func(dag *ir.DAG) {
 		walkSteps(dag, func(step ir.Step, _ string) {
-			harnessUses := ir.HarnessModelConnections(step, dag.Harnesses, dag.LLM)
+			harnessUses := ir.HarnessModelConnections(step, dag.Harnesses, dag.LLM, true)
 			if len(ChatConnections(step)) > 0 || len(harnessUses) > 0 {
 				add(ConnectionConsumerModel)
 			}
@@ -211,13 +211,15 @@ func ConnectionConsumers(dag *ir.DAG) []string {
 // name. The connections of mcp_servers join them as
 // declareMCPConnections states. Each connection is listed once, with the consumers that name it,
 // the servers that steps name beside it, and the origins of the literal
-// http.request URLs that receive its token.
+// http.request URLs that receive its token. The CLIs of the attempts that
+// name no connection and can take llm.connection go to
+// DAG.InheritedConnections apart.
 // Names and servers must be literals, so that a run checks them before any
 // value is evaluated and building a DAG reads no connection record. A
 // value that is not a string is left to the executor's config schema,
 // which rejects it.
 func (s *dagBuildState) collectConnections() {
-	var refs []ir.ConnectionRef
+	var refs, inherited []ir.ConnectionRef
 	// indexOf returns the index of name's entry, adding the entry when it is
 	// new, and records consumer on it.
 	indexOf := func(name, consumer string) int {
@@ -236,8 +238,18 @@ func (s *dagBuildState) collectConnections() {
 		for _, use := range ChatConnections(step) {
 			indexOf(use.Name, connection.ConsumerChatCompletion)
 		}
-		for _, use := range ir.HarnessModelConnections(step, s.result.Harnesses, s.result.LLM) {
-			indexOf(use.Name, use.Provider)
+		for _, use := range ir.HarnessModelConnections(step, s.result.Harnesses, s.result.LLM, true) {
+			if !use.Inherited {
+				indexOf(use.Name, use.Provider)
+				continue
+			}
+			// Every inherited use names llm.connection, so it has one entry.
+			if len(inherited) == 0 {
+				inherited = []ir.ConnectionRef{{Name: use.Name}}
+			}
+			if !slices.Contains(inherited[0].Consumers, use.Provider) {
+				inherited[0].Consumers = append(inherited[0].Consumers, use.Provider)
+			}
 		}
 		consumer, ok := connectionStepConsumers[step.ExecutorConfig.Type]
 		if !ok {
@@ -304,6 +316,7 @@ func (s *dagBuildState) collectConnections() {
 	}
 	s.result.MCPConnections = declareMCPConnections(refs, mcpServerConnections(s.result))
 	s.result.Connections = refs
+	s.result.InheritedConnections = inherited
 }
 
 // urlOrigin returns the lowercased scheme and host of the URL raw, which
@@ -502,7 +515,9 @@ func checkHarnessConnections(ctx stepBuildContext, step *ir.Step) ir.ErrorList {
 		}
 	}
 	containerConflict := false
-	for _, use := range ir.HarnessModelConnections(*step, defs, dagLLM) {
+	// An attempt that takes llm.connection does so only under the policy of
+	// the process that runs it, which MissingModelConnections checks.
+	for _, use := range ir.HarnessModelConnections(*step, defs, dagLLM, false) {
 		attempt, prefix := attempts[use.Attempt], harnessAttemptField(use.Attempt)
 		_, ownModel := attempt["model"]
 		switch {
@@ -583,18 +598,15 @@ func effortUnsupported(provider string, levels []string) error {
 // uses the model connection conn, the model consumers by which each of them
 // uses it, one list per step (Spec 094 "Identity Checks"): chat.completion,
 // and the CLI of each harness.run attempt on conn, own or of a fallback
-// entry. steps is nil when a step of that name does not use conn.
+// entry, or that names no connection and can take conn as llm.connection,
+// as the run does under ai.require_connections. steps is nil when a step of
+// that name does not use conn.
 //
 // The DAG of a run's snapshot holds no harness definitions, so an attempt
 // of a CLI counts only when the DAG declares conn for that CLI, as its load
 // did with the definitions: a custom harness named like a CLI with an
 // adapter declares none.
 func ModelConnectionStep(dag *ir.DAG, stepName, conn string) (found bool, steps [][]string) {
-	declared := func(consumer string) bool {
-		return slices.ContainsFunc(dag.Connections, func(ref ir.ConnectionRef) bool {
-			return ref.Name == conn && slices.Contains(ref.Consumers, consumer)
-		})
-	}
 	uses := true
 	walkSteps(dag, func(step ir.Step, _ string) {
 		if step.Name != stepName {
@@ -605,8 +617,8 @@ func ModelConnectionStep(dag *ir.DAG, stepName, conn string) (found bool, steps 
 		if slices.ContainsFunc(ChatConnections(step), func(c ChatModelConnection) bool { return c.Name == conn }) {
 			consumers = append(consumers, connection.ConsumerChatCompletion)
 		}
-		for _, use := range ir.HarnessModelConnections(step, dag.Harnesses, dag.LLM) {
-			if use.Name == conn && declared(use.Provider) && !slices.Contains(consumers, use.Provider) {
+		for _, use := range ir.HarnessModelConnections(step, dag.Harnesses, dag.LLM, true) {
+			if use.Name == conn && declaresUse(dag, use) && !slices.Contains(consumers, use.Provider) {
 				consumers = append(consumers, use.Provider)
 			}
 		}

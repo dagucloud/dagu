@@ -318,6 +318,11 @@ type DAG struct {
 	// step. One that Connections lacks serves the MCP gateway alone, so no
 	// token request answers it (Spec 107 "Workers").
 	MCPConnections []ConnectionRef `json:"mcpConnections,omitempty"`
+	// InheritedConnections lists llm.connection, each with the CLIs of the
+	// harness.run attempts that name no connection and so can take it,
+	// which they do only under ai.require_connections (Spec 093 "Keys").
+	// Admission and the model relay accept it; no token request does.
+	InheritedConnections []ConnectionRef `json:"inheritedConnections,omitempty"`
 	// Tools declares external CLI tools that must be installed before the DAG runs.
 	Tools *ToolConfig `json:"tools,omitempty"`
 }

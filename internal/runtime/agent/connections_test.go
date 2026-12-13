@@ -113,6 +113,101 @@ steps:
 	}
 }
 
+// With ai.require_connections, a CLI step that names no connection takes
+// llm.connection, and fails the run before its first step with
+// connection_required when its CLI cannot use the connection: it serves
+// none of the CLI's protocols, is not a model connection, or is missing.
+// The step would otherwise use the CLI's own sign-in (Spec 093 "Keys").
+func TestAgent_InheritedConnectionUnusable(t *testing.T) {
+	t.Parallel()
+
+	stores := file.NewServerStores(&config.Config{Paths: config.PathsConfig{DataDir: t.TempDir()}})
+	store, err := stores.ConnectionStore()
+	require.NoError(t, err)
+	ctx := context.Background()
+	_, err = store.Create(ctx, &connection.Connection{
+		Workspace: "ops", Name: "anthropic-main", Provider: connection.ProviderModel, Grant: connection.GrantAPIKey,
+		Model: &connection.ModelSettings{Preset: "anthropic", Protocols: map[connection.Protocol]connection.ModelProtocol{
+			connection.ProtocolAnthropicMessages: {Origin: "https://api.anthropic.com", Auth: connection.AuthXAPIKey},
+		}},
+	})
+	require.NoError(t, err)
+	app, err := store.CreateApp(ctx, &connection.App{
+		Name: "Example", Provider: connection.ProviderOAuth2, Kind: connection.AppKindBYO,
+		ClientID: "client", ClientType: connection.ClientTypeWeb,
+		Endpoints: &connection.Endpoints{Token: "https://auth.example.com/token"},
+	})
+	require.NoError(t, err)
+	_, err = store.Create(ctx, &connection.Connection{
+		Workspace: "ops", Name: "work", Provider: connection.ProviderOAuth2,
+		App: app.ID, Grant: connection.GrantAuthorizationCode,
+	})
+	require.NoError(t, err)
+	checker := agent.NewStoreConnectionChecker(stores.ConnectionStore, stores.ConnectionLocks(), nil, nil)
+
+	for name, conn := range map[string]string{
+		"another protocol": "anthropic-main", "not a model connection": "work", "missing": "absent",
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			th := test.Setup(t, test.WithConfigMutator(func(cfg *config.Config) {
+				cfg.AI.RequireConnections = true
+			}))
+			dag := th.DAG(t, fmt.Sprintf(`
+labels:
+  - workspace=ops
+llm: {connection: %s, model: gpt-5}
+steps:
+  - name: local
+    run: echo started
+  - name: review
+    action: harness.run
+    with: {provider: codex, prompt: Review.}
+`, conn))
+			dagAgent := dag.Agent(test.WithAgentOptions(agent.Options{ConnectionChecker: checker}))
+			err := dagAgent.Run(dagAgent.Context)
+			require.ErrorIs(t, err, connection.ErrConnectionRequired)
+			require.ErrorContains(t, err, fmt.Sprintf(`step "review": field 'with.connection': connection_required: ai.require_connections is on, and codex cannot take llm.connection %q`, conn))
+			for _, node := range dagAgent.Status(th.Context).Nodes {
+				require.Equal(t, ir.NodeNotStarted, node.Status, "step %q ran", node.Step.Name)
+			}
+		})
+	}
+}
+
+// Without ai.require_connections, a CLI step that names no connection uses
+// its own sign-in, so a mail account's connection that is also
+// llm.connection is still checked only at use, and the run starts.
+func TestAgent_InheritedConnectionWithoutPolicy(t *testing.T) {
+	t.Parallel()
+
+	th := test.Setup(t)
+	dag := th.DAG(t, `
+labels: [workspace=ops]
+llm: {connection: ops-mail, model: gpt-5}
+mail_accounts:
+  ops@example.com:
+    imap: {host: imap.example.com}
+    connection: ops-mail
+steps:
+  - name: local
+    run: echo started
+  - name: review
+    depends: [local]
+    preconditions:
+      - condition: "no"
+        expected: "yes"
+    action: harness.run
+    with: {provider: codex, prompt: Review.}
+`)
+	checker := &missingConnections{}
+	dagAgent := dag.Agent(test.WithAgentOptions(agent.Options{ConnectionChecker: checker}))
+	_ = dagAgent.Run(dagAgent.Context)
+
+	require.Equal(t, ir.NodeSucceeded, dagAgent.Status(th.Context).Nodes[0].Status)
+	require.Empty(t, checker.checks)
+}
+
 // A mail account's connection is checked when a step uses the account, so
 // the run's other steps run, and the step that uses it fails, naming it
 // and the reason.
