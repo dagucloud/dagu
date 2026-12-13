@@ -101,6 +101,10 @@ type Context struct {
 	// SkillsDir. A run on a worker gets them from the coordinator. It is nil
 	// when the run reads SkillsDir.
 	SkillFiles SkillFiles
+	// AgentRunOnWorker reports that the coordinator of a run on a worker
+	// runs agent.run there (Spec 092). Without it, an agent.run step of a
+	// run whose logs go to a coordinator fails before its CLI starts.
+	AgentRunOnWorker bool
 	// RunWorkDir is the work directory of the run (DAG_RUN_WORK_DIR). Unlike
 	// the variable, a step cannot change it.
 	RunWorkDir string
@@ -684,6 +688,14 @@ type SkillFiles interface {
 func WithSkillFiles(files SkillFiles) ContextOption {
 	return func(o *contextOptions) {
 		o.SkillFiles = files
+	}
+}
+
+// WithAgentRunOnWorker records whether the coordinator of a run on a worker
+// runs agent.run there.
+func WithAgentRunOnWorker(supported bool) ContextOption {
+	return func(o *contextOptions) {
+		o.AgentRunOnWorker = supported
 	}
 }
 

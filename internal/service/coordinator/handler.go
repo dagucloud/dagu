@@ -138,6 +138,7 @@ var (
 	errNoConnectionWorkers          = fmt.Errorf("%w: the DAG declares connections, which no matching worker supports; upgrade the matching workers", errNoMatchingWorkers)
 	errNoProjectWorkers             = fmt.Errorf("%w: the run belongs to another project than the default one, and no matching worker has projects on", errNoMatchingWorkers)
 	errNoSandboxWorkers             = noMatchError("no worker has a sandbox: set the block sandbox in the configuration of a worker that runs in a container")
+	errNoAgentRunWorkers            = noMatchError("no worker runs agent.run: upgrade the matching workers")
 	errRunHeartbeatRepairSkipped    = errors.New("run heartbeat repair skipped")
 	errManualActionCheckpointChange = errors.New("completed manual action checkpoint changed")
 )
@@ -647,6 +648,7 @@ func (h *Handler) Poll(ctx context.Context, req *coordinatorv1.PollRequest) (*co
 			h.mu.Unlock()
 			if task != nil {
 				task.WorkerId = req.WorkerId
+				task.AgentRun = true
 			}
 			return &coordinatorv1.PollResponse{Task: task, Projects: h.servesProjects()}, nil
 		case <-ctx.Done():
@@ -730,6 +732,7 @@ func (h *Handler) Poll(ctx context.Context, req *coordinatorv1.PollRequest) (*co
 				}
 				return nil, status.Error(codes.Internal, "failed to encode claimed task: "+err.Error())
 			}
+			task.AgentRun = true
 			return &coordinatorv1.PollResponse{Task: task, Projects: h.servesProjects()}, nil
 		}
 
@@ -860,7 +863,8 @@ func (h *Handler) Dispatch(ctx context.Context, req *coordinatorv1.DispatchReque
 		}
 	}
 	if shortfall != nil && req.Task.BoundNode != "" {
-		if errors.Is(shortfall, errNoConnectionWorkers) || errors.Is(shortfall, errNoSandboxWorkers) || errors.Is(shortfall, errNoProjectWorkers) {
+		if errors.Is(shortfall, errNoConnectionWorkers) || errors.Is(shortfall, errNoAgentRunWorkers) ||
+			errors.Is(shortfall, errNoSandboxWorkers) || errors.Is(shortfall, errNoProjectWorkers) {
 			return nil, status.Errorf(codes.FailedPrecondition, "worker node %q: %v", req.Task.BoundNode, shortfall)
 		}
 		return nil, status.Errorf(codes.FailedPrecondition, "worker node %q is offline", req.Task.BoundNode)
@@ -1862,7 +1866,7 @@ func (h *Handler) waitingWorkerUnavailable(ctx context.Context, selector map[str
 		return errNoMatchingWorkers
 	}
 	if !anyWorkerMatches(healthyWorkers, selector, targetWorkerID, taskNeeds{connectionConsumers: needs.connectionConsumers}) {
-		return errNoConnectionWorkers
+		return connectionShortfall(healthyWorkers, selector, targetWorkerID, needs.connectionConsumers)
 	}
 	if err := sandboxShortfall(healthyWorkers, &coordinatorv1.Task{WorkerSelector: selector, TargetWorkerId: targetWorkerID}, needs); err != nil {
 		return err
@@ -1992,7 +1996,8 @@ func (h *Handler) markPreparedAttemptDispatchFailed(ctx context.Context, task *c
 // errNoAvailableWorkers when there is none at all, errNoMatchingWorkers when
 // none carries the task's selector or target, errNoConnectionWorkers when
 // none of those runs every connection consumer that needs reports the task
-// uses, errNoProjectWorkers when none of those runs another project's task
+// uses, errNoAgentRunWorkers when agent.run is the only consumer they lack,
+// errNoProjectWorkers when none of those runs another project's task
 // and the task is one, errNoSandboxWorkers when the task needs a sandbox and
 // none of those has a sandbox mode, nil when one can take it. needs is
 // called only once the first two pass, so a dispatch they refuse loads no
@@ -2006,7 +2011,7 @@ func workerShortfall(healthyWorkers []dispatch.WorkerHeartbeatRecord, task *coor
 	}
 	connections := taskNeeds{connectionConsumers: needs().connectionConsumers}
 	if !anyWorkerMatches(healthyWorkers, task.WorkerSelector, task.TargetWorkerId, connections) {
-		return errNoConnectionWorkers
+		return connectionShortfall(healthyWorkers, task.WorkerSelector, task.TargetWorkerId, connections.connectionConsumers)
 	}
 	if convert.ProtoToProjectScope(task.GetProject()) != (dispatch.ProjectScope{}) {
 		if err := projectWorkerShortfall(healthyWorkers, task, connections); err != nil {
@@ -2014,6 +2019,19 @@ func workerShortfall(healthyWorkers []dispatch.WorkerHeartbeatRecord, task *coor
 		}
 	}
 	return sandboxShortfall(healthyWorkers, task, needs())
+}
+
+// connectionShortfall tells why no worker of workers that carries selector
+// and targetWorkerID runs each of consumers: errNoAgentRunWorkers when one
+// runs each of them but agent.run, errNoConnectionWorkers otherwise.
+func connectionShortfall(workers []dispatch.WorkerHeartbeatRecord, selector map[string]string, targetWorkerID string, consumers []string) error {
+	others := slices.DeleteFunc(slices.Clone(consumers), func(consumer string) bool {
+		return consumer == spec.ConnectionConsumerAgentRun
+	})
+	if len(others) < len(consumers) && anyWorkerMatches(workers, selector, targetWorkerID, taskNeeds{connectionConsumers: others}) {
+		return errNoAgentRunWorkers
+	}
+	return errNoConnectionWorkers
 }
 
 // sandboxShortfall returns errNoSandboxWorkers when no worker of workers can
@@ -2082,6 +2100,8 @@ func (h *Handler) markPreparedAttemptHeld(ctx context.Context, task *coordinator
 		conditions = ir.NoProjectWorkerConditions(now)
 	case errors.Is(shortfall, errNoConnectionWorkers):
 		conditions = ir.NoConnectionWorkerConditions(now)
+	case errors.Is(shortfall, errNoAgentRunWorkers):
+		conditions = ir.NoAgentRunWorkerConditions(now)
 	case errors.Is(shortfall, errNoSandboxWorkers):
 		conditions = ir.NoSandboxWorkerConditions(now)
 	case errors.Is(shortfall, errNoAvailableWorkers):
@@ -2297,11 +2317,13 @@ func (h *Handler) writeHeldAttemptStatus(ctx context.Context, dagRunID string, a
 
 // heldDispatchError is the run error for a held dispatch no worker took. A
 // run that needs a sandbox, and that only a worker with a sandbox mode could
-// take now, gets the error of Spec 092. A run outside the default project's
-// own DAGs whose matching workers all lack projects is told so. Neither names
-// a worker, since the run's readers need not see the worker list.
+// take now, gets the error of Spec 092, and so does a run with an agent.run
+// step whose matching workers lack only agent.run. A run outside the default
+// project's own DAGs whose matching workers all lack projects is told so.
+// None names a worker, since the run's readers need not see the worker list.
 func (h *Handler) heldDispatchError(ctx context.Context, task *dispatch.DispatchTask) string {
-	if task.NeedsSandbox || task.Project != (dispatch.ProjectScope{}) {
+	if task.NeedsSandbox || task.Project != (dispatch.ProjectScope{}) ||
+		slices.Contains(task.ConnectionConsumers, spec.ConnectionConsumerAgentRun) {
 		workers, err := h.listHealthyWorkers(ctx)
 		current := &coordinatorv1.Task{WorkerSelector: task.WorkerSelector, TargetWorkerId: task.TargetWorkerID, Project: convert.ProjectScopeToProto(task.Project)}
 		needs := func() taskNeeds {
@@ -2309,6 +2331,8 @@ func (h *Handler) heldDispatchError(ctx context.Context, task *dispatch.Dispatch
 		}
 		if err == nil {
 			switch shortfall := workerShortfall(workers, current, needs); {
+			case errors.Is(shortfall, errNoAgentRunWorkers):
+				return errNoAgentRunWorkers.Error()
 			case errors.Is(shortfall, errNoSandboxWorkers):
 				return errNoSandboxWorkers.Error()
 			case errors.Is(shortfall, errNoProjectWorkers):

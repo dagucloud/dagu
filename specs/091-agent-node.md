@@ -5,7 +5,7 @@
 Partially implemented.
 
 `dagu validate` and the loader check an `agent.run` step. Dagu runs a step of the built-in provider
-`claude` on a model connection in a local run, and a step of `codex` with a text result. The loader
+`claude` on a model connection in a local run and on a worker, and a step of `codex` with a text result. The loader
 refuses a step that uses a part of the action that has no runtime yet, with an error that names the
 part: the key `mcp_servers` of any provider, and for `codex` the key `max_tool_iterations` and the
 step key `output_schema`. A DAG with such a step does not load, so Dagu never saves, queues or runs
@@ -46,8 +46,9 @@ no server, the adapter of `claude` of
 [typed result](#typed-result) of `output_schema` with `--json-schema`, `tool_calls`, the stream
 file, and the [failure kinds](#failure-kinds) with the exit codes 75 and 77 and no retry of
 `auth_required`. A step with no model connection fails before its CLI starts with
-`connection_required`. A step on a worker fails before its CLI starts: Dagu does not run
-`agent.run` on a worker yet ([Spec 092](092-agent-workers.md#status)).
+`connection_required`. A step on a worker runs as [Spec 092](092-agent-workers.md#agentrun-on-a-worker)
+states, and fails before its CLI starts when the coordinator that sent the run does not run
+`agent.run` on a worker.
 
 The runtime of a `codex` step in a local run: the [command](#command-of-codex) with the prompt on
 stdin, the adapter of `codex` of [Spec 093](093-model-connections.md#adapters) on the relay of the
@@ -57,7 +58,7 @@ with their list after the system text in `developer_instructions` and `skillDefi
 record of the step, the text result, `tool_calls`, the token counts, the stream file, and the [failure
 kinds](#stream-of-codex) with the exit codes 75 and 77 and no retry of `auth_required`. A step with
 no model connection fails before its CLI starts with `connection_required`, and a step on a worker
-fails as a `claude` step does. A step fails before its CLI starts on a host with a [configuration of
+runs or fails as a `claude` step does. A step fails before its CLI starts on a host with a [configuration of
 codex](#configuration-of-the-host) that its arguments cannot override. A step of `codex` that a
 process on Windows runs fails before its CLI starts: this version does not run `codex` on Windows,
 and a `claude` step runs there as before. On macOS, the patch tool that the CLI keeps for a model can
@@ -89,10 +90,15 @@ the step starts, not yet the check of [Spec 104](104-agent-output.md#when-dagu-c
 none: the step fails when it starts if an entry of `dags` leaves an input of its DAG to the agent,
 and a call of a DAG tool with arguments gets an error result. The step also fails when it starts if a step of a tool DAG
 is not a command step that runs on this host or has `approval`, if the DAG has `type: agent` or
-shares its file with another DAG, or if the child run would go to a worker. A child run of a call runs the definition and the base config
+shares its file with another DAG, or if the child run would go to a worker. On a worker, the step
+also fails when it starts, before these checks, if the worker gets a DAG of `dags` by name from the
+coordinator, which sends its text without its base config and its file ([Spec
+092](092-agent-workers.md#the-contract)).
+A child run of a call runs the definition and the base config
 that the step checked, in a work directory of its own.
 
-The key `with.sandbox` runs as [Spec 103](103-agent-sandbox.md#status) states.
+The key `with.sandbox` runs the CLI as [Spec 103](103-agent-sandbox.md#status) states, and a run
+that sets it goes only to a worker with a sandbox ([Spec 092](092-agent-workers.md#routing)).
 
 Not implemented: for [`codex`](#the-provider-codex), the typed result and `max_tool_iterations`, and `codex` on Windows; the MCP gateway of the step; the other admission errors of Spec 093; and
 the UI contract.
@@ -315,8 +321,9 @@ For each skill of the step, in the version that the run names ([Spec
 The section of each provider states how the skills reach the agent: [Skills of
 `claude`](#skills-of-claude) and [The provider `codex`](#the-provider-codex).
 
-On a worker, the agent needs every file of the version of each skill that the run names, which a
-worker task does not carry yet. See [Spec 092](092-agent-workers.md#agentrun-on-a-worker).
+On a worker, the agent of a step of the DAG of the dispatched attempt gets every file of the version
+of each skill that the run names from the coordinator. A step of a child DAG that runs in the
+process of the worker fails with `skills_mount`. See [Spec 092](092-agent-workers.md#status).
 
 The record of the step lists the skills in `skillDefinitions`: the name, the description and the
 hash of each skill.

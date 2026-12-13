@@ -71,6 +71,18 @@ func localCommandStep(step *ir.Step) bool {
 		step.HumanTask == nil && step.Router == nil
 }
 
+// checkAgentToolFile refuses, on a worker and before the other checks of a
+// tool DAG of agent.run, a tool DAG found by name that has no file: one that
+// the worker got from the coordinator, which sends only its text. It lacks
+// the base config and the file of a local run, so its child run would differ
+// from the one of a local run. A local DAG runs as the DAG of its file does.
+func checkAgentToolFile(ctx context.Context, dag *ir.DAG, local bool) error {
+	if local || runctx.GetContext(ctx).LogWriterFactory == nil || dag.Location != "" {
+		return nil
+	}
+	return fmt.Errorf("tool DAG %q: this worker got it by name from the coordinator, without the base config and the file that a local run gives it; on a worker, put a tool DAG of agent.run in the file of its step", dag.Name)
+}
+
 // checkAgentToolLocal refuses a tool DAG whose child run would go to a worker:
 // the cancellation of such a run can return before the run ends.
 func checkAgentToolLocal(ctx context.Context, dag *ir.DAG) error {

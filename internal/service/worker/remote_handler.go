@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -889,7 +890,11 @@ func (h *remoteTaskHandler) executeDAGRun(
 	}
 	nodeSelector, hostKeys := nodes(dag)
 
-	toolEnvs, err := h.prepareDAGTools(ctx, dag)
+	var toolEnvs []string
+	err = checkAgentRunCoordinator(dag, task)
+	if err == nil {
+		toolEnvs, err = h.prepareDAGTools(ctx, dag)
+	}
 	if err != nil {
 		if schedulerFinalizer != nil && statusPusher != nil {
 			target := dagRunID
@@ -973,6 +978,7 @@ func (h *remoteTaskHandler) executeDAGRun(
 		SecretReferenceResolver:  secretResolver(dag),
 		ConnectionChecker:        connections(dag),
 		SkillFiles:               skillFiles,
+		AgentRunOnWorker:         task.AgentRun,
 		NodeSelector:             nodeSelector,
 		HostKeys:                 hostKeys,
 		TargetNodes:              run.targetNodes(),
@@ -1096,6 +1102,19 @@ func (h *remoteTaskHandler) profileResolver(
 		return fallback
 	}
 	return coordinator.NewRuntimeProfileResolver(client, owner, run, fallback)
+}
+
+// checkAgentRunCoordinator fails a run whose DAG or a local DAG of it has an
+// agent.run step before any step runs, when the coordinator that sent task
+// does not state that it runs agent.run on a worker (Spec 092).
+func checkAgentRunCoordinator(dag *ir.DAG, task *coordinatorv1.Task) error {
+	if dag == nil || task.AgentRun {
+		return nil
+	}
+	if dag.HasAgentRunStep() || slices.ContainsFunc(slices.Collect(maps.Values(dag.LocalDAGs)), (*ir.DAG).HasAgentRunStep) {
+		return runtime.ErrAgentRunWithoutCoordinator
+	}
+	return nil
 }
 
 func (h *remoteTaskHandler) prepareDAGTools(ctx context.Context, dag *ir.DAG) ([]string, error) {

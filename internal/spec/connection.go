@@ -51,6 +51,10 @@ const (
 	// ConnectionConsumerModelPi is an attempt of the pi CLI on a model
 	// connection, which its adapter points at the gateway.
 	ConnectionConsumerModelPi = "model.pi"
+	// ConnectionConsumerAgentRun is an agent.run step, which a worker runs
+	// under the contract of Spec 092, "agent.run on a worker". A DAG uses it
+	// with or without a connection.
+	ConnectionConsumerAgentRun = "agent.run"
 )
 
 // modelAdapterConsumers maps each CLI whose adapter this build runs to its
@@ -71,11 +75,12 @@ var connectionStepConsumers = map[string]string{
 
 // SupportedConnectionConsumers returns every connection consumer this build
 // runs. A worker of this build sends its model requests through the
-// coordinator's gateway, so it runs ConnectionConsumerModel, and runs the
-// claude, codex, opencode, and pi adapters, so it runs the consumer of each.
+// coordinator's gateway, so it runs ConnectionConsumerModel, runs the
+// claude, codex, opencode, and pi adapters, so it runs the consumer of each,
+// and runs agent.run steps, so it runs ConnectionConsumerAgentRun.
 func SupportedConnectionConsumers() []string {
 	return []string{
-		ConnectionConsumerHTTP, ConnectionConsumerMail, ConnectionConsumerMCP,
+		ConnectionConsumerAgentRun, ConnectionConsumerHTTP, ConnectionConsumerMail, ConnectionConsumerMCP,
 		ConnectionConsumerModel, ConnectionConsumerModelClaude, ConnectionConsumerModelCodex,
 		ConnectionConsumerModelOpenCode, ConnectionConsumerModelPi, ConnectionConsumerSecret,
 	}
@@ -139,7 +144,7 @@ func ChatConnections(step ir.Step) []ChatModelConnection {
 
 // ConnectionConsumers returns the connection consumers that dag and its
 // local DAGs use, sorted and each once. A DAG that declares no connection
-// uses none.
+// uses none but ConnectionConsumerAgentRun.
 func ConnectionConsumers(dag *ir.DAG) []string {
 	var consumers []string
 	add := func(consumer string) {
@@ -158,6 +163,9 @@ func ConnectionConsumers(dag *ir.DAG) []string {
 				if consumer, ok := modelAdapterConsumers[use.Provider]; ok {
 					add(consumer)
 				}
+			}
+			if step.AgentRun != nil {
+				add(ConnectionConsumerAgentRun)
 			}
 			consumer, ok := connectionStepConsumers[step.ExecutorConfig.Type]
 			if !ok {

@@ -138,6 +138,26 @@ func NoSandboxWorkerConditions(checkedAt time.Time) []DAGRunCondition {
 	}
 }
 
+// NoAgentRunWorkerConditions are the conditions a run of a DAG with an
+// agent.run step on a model connection waits under when its matching workers
+// run every other consumer of its connections but not agent.run, as a worker
+// of an older release does. The scheduler's queue and the coordinator write
+// the same pair.
+func NoAgentRunWorkerConditions(checkedAt time.Time) []DAGRunCondition {
+	return []DAGRunCondition{
+		NewDAGRunCondition(DAGRunConditionRunnable, DAGRunConditionStatusFalse, DAGRunReasonNoMatchingWorker,
+			NoAgentRunWorkerRunnableMessage, checkedAt),
+		NewDAGRunCondition(DAGRunConditionWorkerReady, DAGRunConditionStatusFalse, DAGRunReasonNoMatchingWorker,
+			NoAgentRunWorkerReadyMessage, checkedAt),
+	}
+}
+
+// Messages of NoAgentRunWorkerConditions.
+const (
+	NoAgentRunWorkerRunnableMessage = "The DAG-run cannot start because it has an agent.run step, and no healthy matching worker runs agent.run. Upgrade the matching workers."
+	NoAgentRunWorkerReadyMessage    = "No healthy matching worker runs agent.run. Upgrade the matching workers."
+)
+
 // Messages of NoSandboxWorkerConditions.
 const (
 	NoSandboxWorkerRunnableMessage = "The DAG-run cannot start because it has an agent.run step with sandbox: true, and no healthy matching worker reports sandbox.mode user. Set the block sandbox in the configuration of a worker that runs in a container."

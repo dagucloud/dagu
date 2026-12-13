@@ -91,9 +91,14 @@ func (b *catalogBuilder) add(entry ir.ToolEntry, path string) error {
 }
 
 func (b *catalogBuilder) addDAG(entry ir.ToolEntry, path string) error {
-	dag, err := loadToolDAG(b.ctx, entry.DAG)
+	dag, local, err := loadToolDAG(b.ctx, entry.DAG)
 	if err != nil {
 		return err
+	}
+	if b.agent {
+		if err := checkAgentToolFile(b.ctx, dag, local); err != nil {
+			return fmt.Errorf("%s: %w", path, err)
+		}
 	}
 	name := entry.ToolName()
 	if entry.NameFromDAG && dag.Name != "" {

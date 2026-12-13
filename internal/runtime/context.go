@@ -5,11 +5,17 @@ package runtime
 
 import (
 	"context"
+	"errors"
 
 	"github.com/dagucloud/dagu/v2/internal/dispatch"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/runctx"
 )
+
+// ErrAgentRunWithoutCoordinator refuses agent.run on a worker whose
+// coordinator does not state that it runs agent.run there, as one of an
+// older release (Spec 092).
+var ErrAgentRunWithoutCoordinator = errors.New("the coordinator that sent this run does not run agent.run on a worker; upgrade the coordinator")
 
 // Type aliases for execution package types.
 // These allow runtime package users to access execution types without importing execution directly.
@@ -130,6 +136,9 @@ var (
 	WithSkillsDir = runctx.WithSkillsDir
 	// WithSkillFiles sets the source of the files of the run's skills.
 	WithSkillFiles = runctx.WithSkillFiles
+	// WithAgentRunOnWorker records whether the coordinator of a run on a
+	// worker runs agent.run there.
+	WithAgentRunOnWorker = runctx.WithAgentRunOnWorker
 	// WithNoReuse records that manifest hits are disabled for the run.
 	WithNoReuse = runctx.WithNoReuse
 	// WithRedirectRoot sets where the run writes step redirect files.

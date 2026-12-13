@@ -7,7 +7,9 @@ Partially implemented. A section marked "(planned)" is not on main.
 Main has [Step secrets](#step-secrets), [The sandbox of an agent step](#the-sandbox-of-an-agent-step)
 and [Isolation](#isolation), on Linux with one restricted user for each process. For a step of a
 child DAG that runs in the process of its parent, the coordinator checks that the attempt has no
-final status, but not the status of the step.
+final status, but not the status of the step. On a worker, an agent step runs with the sandbox of
+that worker. A run whose agent step sets `with.sandbox: true` goes only to a worker that has a
+sandbox, which must also run `agent.run` ([Spec 092](092-agent-workers.md#agentrun-on-a-worker)).
 
 ## Overview
 
