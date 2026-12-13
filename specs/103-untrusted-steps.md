@@ -21,8 +21,8 @@ user for its isolated steps and runs those steps one at a time. Before each isol
 checks that the ID of that user is neither a user account nor a group of the host. During an
 isolated step, only the worker user and that restricted user can pass the private folder of the
 run, which holds its work directory, and the folder of the step, which holds the private files of
-the step ([rule 3](#isolation)). With `sandbox.mode: off`, untrusted steps run without this gate. One restricted user for each run is planned: see [The restricted
-user](#the-restricted-user).
+the step ([rule 3](#isolation)). With `sandbox.mode: off`, untrusted steps run without this gate. A pool of restricted users, one for each isolated step, and the
+key `sandbox.size` are planned: see [The restricted user](#the-restricted-user).
 
 Dagu applies the [default of the key](#default-of-the-key) in a DAG with an agent node, in
 `dagu validate` and in a run. Dagu runs an `agent.run` step of the providers `claude` and `codex` ([Spec
@@ -75,7 +75,7 @@ of the worker, and it cannot change `.git`.
         - keeps its DAGU_ variables                         - gets no DAGU_ variable except
                                                               DAGU_OUTPUT_FILE
         - runs next to other steps                          - runs alone in its run, as the
-                                                              restricted user of its run
+                                                              restricted user of the step
 ```
 
 ## Terms
@@ -93,7 +93,7 @@ counts the steps of the DAG, the handler steps and the steps in the body of each
 step of a sub-DAG does not count for the parent. A DAG of `type: agent` (Spec 032) is another
 feature.
 
-**Restricted user.** The Unix user and group that run the untrusted steps of a run, with
+**Restricted user.** The Unix user and group that run an untrusted step, with
 `sandbox.mode: user`. See [The restricted user](#the-restricted-user).
 
 **Worker user.** The user of the Dagu process that runs the step.
@@ -382,9 +382,13 @@ The life of an untrusted step with isolation:
 The rules, in order:
 
 1. **One at a time.** Untrusted steps that run as the same restricted user run one at a time. On
-   main, a process has one restricted user, so it runs one isolated step at a time. A step that
-   waits for the end of another untrusted step of its restricted user has the status `running` and
-   the log line `untrusted: waiting for the restricted user`. An untrusted step of a child run that
+   main, a process has one restricted user, so it runs one isolated step at a time. With the pool
+   of [The restricted user](#the-restricted-user) (planned), isolated steps of different runs run
+   at the same time, each as a restricted user of its own, while the isolated steps of a run and
+   of the child runs in its process still run one at a time, since they share the private folder
+   of rule 3. A step that waits for the end of another untrusted step, or for a free restricted
+   user, has the status `running` and the log line `untrusted: waiting for the restricted user`.
+   An untrusted step of a child run that
    a running untrusted step of an ancestor started, such as a step of a tool of the tool bridge
    (Spec 091), fails before it waits:
 
@@ -414,9 +418,10 @@ The rules, in order:
    restricted user gains access. On main, Dagu adds an
    access ACL only to a folder that has none, keeping the permissions of the owner, the group and
    others, and when the step ends it restores only the folders it changed: their mode, then no ACL.
-   With a user for each run (planned), each grant keeps the effective permissions already present,
-   Dagu removes only its own grant, and it restores the original mode and ACL after its last grant
-   ends. Dagu makes these folders
+   With the pool (planned), several restricted users pass these folders at once, so Dagu gives
+   such a folder the bit `x` for others, keeping its other permissions, and leaves it there: the
+   private folder of each run, which no other user can pass, keeps every other user from its work
+   directory, and no POSIX ACL is needed. Dagu makes these folders
    with the mode `0750`, which the restricted user cannot pass. A file system without POSIX ACLs
    fails the step when a folder needs the entry. Any other folder that the restricted user cannot
    pass fails the step:
@@ -469,7 +474,7 @@ The rules, in order:
    user that holds files of that run and its child runs only. The private files of a step (rules 4
    and 6) are in a separate folder of the step, in the temp folder of the worker, which Dagu removes
    when the step ends normally; after a failed kill of rule 7 it stays. During an untrusted step, only the worker user and the restricted user of
-   the run can pass either folder, whatever the modes of the folders and files inside. Dagu gives
+   the step can pass either folder, whatever the modes of the folders and files inside. Dagu gives
    the private folder the group of the restricted user for the step and takes it back when the step
    ends. Between steps, only the worker user can pass the private folder, and the members of its
    group too while a local run has had no isolated step: Dagu makes the folder of a local run with
@@ -500,8 +505,8 @@ The rules, in order:
    ```
 
    When Dagu cannot take back the access to the private folder, the run stops. After a stop of the
-   process during an untrusted step, Dagu takes that access back before it gives the restricted
-   user to another run (planned).
+   process during an untrusted step, the private folder keeps the group of that restricted user
+   until the operator removes the work directory and the file of this rule ([Limits](#limits)).
 
 4. **Home.** Dagu creates a new folder for the step, owned by the restricted user, with the mode
    `0700`. `HOME` and `TMPDIR` name it. Dagu removes it when the step ends.
@@ -575,7 +580,10 @@ These failures also stop the run, because Dagu cannot give a safe work directory
   more than 256 folders deep.
 
 After a failure of the first three kinds, every later step of a run with an untrusted step fails in
-the same process. The restricted user can cause a failure of the last kind by itself, so it stops
+the same process. With the pool of [The restricted user](#the-restricted-user) (planned), such a
+failure instead fails the run and keeps that restricted user out of use until the process
+restarts, busy for the other Dagu processes, while the other users of the range keep running
+steps. The restricted user can cause a failure of the last kind by itself, so it stops
 only the runs on that work directory, through the file of rule 3.
 
 ### The restricted user
@@ -588,38 +596,37 @@ sandbox:
   mode: user
 ```
 
-The keys of the block, the range of user IDs and the errors at start are on main. The rest of this
-section is planned, except where it says main.
+The keys `sandbox.mode` and `sandbox.uid`, the range of user IDs and the errors at start are on
+main. The pool of restricted users and the key `sandbox.size` are planned, as this section says.
 
-With `user`, each outermost run in a process, a run that no other run of the process started, gets
-its own restricted user, for itself and for the child runs in its process. It gets the user at the
-first untrusted step in that tree and keeps it, also while a trusted step runs, until its use of
-the sandbox in the process ends: at the end of the run there, or at a waiting checkpoint of
-[Spec 031](031-human-task.md). The group ID of each restricted user is its user ID. Untrusted steps
-that share a user take turns ([rule 1](#isolation)). Runs with their own users run at the same time.
+With `user` (planned), each isolated step runs as a restricted user that it takes from the range
+for that step only. The step takes a free ID when it starts and gives it back when it ends, after
+the end of [rule 7](#isolation) and the restore of the work directory. A run holds no ID between
+its steps, so it holds none while it waits, for a file, a URL, a child run or a person, and two
+isolated steps of one run may run as different IDs. Only the work directory carries files from
+one isolated step to the next. The group ID of each restricted user is its user ID.
 
-The range of user IDs starts at `sandbox.uid`, 61000 by default, and holds one ID for a local run
-and `worker.max_active_runs` IDs for a worker. If the process cannot use an ID of the range as both
-a user ID and a group ID, such as an ID above 65535 in a container with its own user namespace,
-the [checks of the range](#checks-of-the-range) fail, and the error names the range and
-`sandbox.uid`, and for a worker `worker.max_active_runs`.
+On main, the range of user IDs starts at `sandbox.uid`, 61000 by default, and holds one ID for a
+local run and `worker.max_active_runs` IDs for a worker. If the process cannot use an ID of the
+range as both a user ID and a group ID, such as an ID above 65535 in a container with its own user
+namespace, the [checks of the range](#checks-of-the-range) fail, and the error names the range and
+`sandbox.uid`, and for a worker `worker.max_active_runs`. With `sandbox.size` (planned), the range
+holds `sandbox.size` IDs from `sandbox.uid` in every process, whatever `worker.max_active_runs`
+is, and such an error names `sandbox.size` instead of `worker.max_active_runs`.
 
-At most one run holds a given user ID of the host at a time, across the Dagu processes of the host,
-such as the local runs that the scheduler starts. The same ID inside two user namespaces may be
-used at once when it maps to different user IDs of the host.
+At most one isolated step holds a given user ID of the host at a time, across the Dagu processes
+that share the lock directory of the host, `/run/dagu`, such as the local runs that the scheduler
+starts. The same ID inside two user namespaces may be used at once when it maps to different user
+IDs of the host.
 
-Before a run gets a free user, Dagu checks that the process can switch to that ID, that the ID is
-neither a user account nor a group of the system, that no process runs as it, and that the shared
-temporary folders `/tmp`, `/var/tmp` and `/dev/shm` hold nothing that it owns. A user that another
-run holds is busy, not refused. When no free user passes these checks and some user is busy, the
-first untrusted step of the run waits, as rule [one at a time](#isolation) states, and checks the
-range again whenever a busy user is freed or goes out of use. When every user of the range is refused or out of use, the step fails, and
-the error names those IDs and `sandbox.uid`.
-
-When the use of a run's restricted user ends, Dagu kills every process of that user and removes
-what that user owns in the shared temporary folders, before it gives the user to another run. The
-check above makes everything that the user owns there come from this use. A user whose cleanup
-fails stays out of use for every Dagu process of the host.
+Before a step gets a free ID (planned), Dagu checks that the process can switch to that ID and
+that the ID is neither a user account nor a group of the system, and it stops every process of
+that ID. An ID that another step holds is busy, not refused. When no ID is free and some ID is
+busy, the step waits, as rule [one at a time](#isolation) states, and takes an ID when one is given
+back; the timeout of the step and the timeout of the DAG bound the wait. When every ID of the range
+is refused or out of use, the step fails, and the error names those IDs, `sandbox.uid` and
+`sandbox.size`. An ID goes out of use after a failure at the end of its step, as
+[Isolation](#isolation) states, and Dagu keeps no record of it across a restart of the process.
 
 `sandbox.gid` is no longer a key: like any unknown key of the closed block, it stops Dagu at start,
 with an error that names it and says that the group ID of a restricted user is its user ID.
@@ -628,14 +635,16 @@ with an error that names it and says that the group ID of a restricted user is i
 | --- | --- | --- |
 | `sandbox.mode` | `user` or `off` | No default. With `user`, an untrusted step runs as a restricted user. With `off`, it runs without isolation. Without a mode, an untrusted step fails. |
 | `sandbox.uid` | integer | Optional, and set only with `mode: user`. The first user ID of the range, 61000 by default. The range lies from 1 to 4294967294 and holds no user ID or group ID of the process. |
+| `sandbox.size` | integer | Planned. Optional, and set only with `mode: user`. The number of IDs of the range, from 1 to 1024, 128 by default. |
 
 A value of `sandbox.uid` out of range or of the wrong type, or `sandbox.uid` with `mode: off` or
-without a mode, stops every Dagu command that loads the configuration, at start. An error about the value names the key and the
+without a mode, stops every Dagu command that loads the configuration, at start. The same holds
+for `sandbox.size` (planned). An error about the value names the key and the
 expected range. A range that leaves 1 to 4294967294 or holds an ID of the process fails the [checks
 of the range](#checks-of-the-range). An error about the range names the range, `sandbox.uid` and,
 for a worker, `worker.max_active_runs`.
 
-Until each run gets its own restricted user, the process uses the first ID of the
+Until the pool is built, the process uses the first ID of the
 range as its one restricted user, whose group ID is its user ID. Before each isolated step, Dagu
 checks that no account of `/etc/passwd` has this ID as its user ID or its primary group ID and
 that no group of `/etc/group` has it, and the step fails otherwise, with an error that names the
@@ -649,7 +658,10 @@ of the host and cannot check other sources, such as a directory service.
 
 Two Dagu processes that use the same user ID of the host at the same time, and do not take turns
 as this section states, could kill each other's untrusted step at its end, and an untrusted step of
-one could reach the work directory of the other.
+one could reach the work directory of the other. So Dagu processes that see each other's
+processes, or share a temp folder or a volume that holds work directories, MUST share the lock
+directory `/run/dagu` and the mapping of user IDs; otherwise their ranges MUST map to disjoint user
+IDs of the host. The operator ensures this.
 
 The block `sandbox` is read from the configuration file only. If the variable `DAGU_SANDBOX`
 exists in the environment, Dagu stops at start. The error names the variable and the key, and never
@@ -670,7 +682,8 @@ prerequisites of [isolation](#isolation), and it can use each ID of the range as
 group ID and switch to the first ID. The switch is tried only while no isolated step of a Dagu
 process of the host holds that ID, so a check neither waits for another run nor is stopped by the
 end of its step. A run starts after such a check without the switch, and its isolated step tries
-the switch when it starts.
+the switch when it starts. With the pool (planned), the check switches to the first ID of the
+range that no isolated step holds, and is incomplete only when every ID is held.
 
 On main, these check before they load a workflow, open or migrate state, or change a run. A failure
 stops a CLI command or a worker with exit code 1, and the embedded API returns it as an error to the
@@ -732,7 +745,9 @@ An untrusted step can leave files behind that a later trusted step reads. Dagu c
   folder or a link on the way. A folder with an access ACL counts as one it can write. So does a
   folder in the work directory of the run, or one that a link in it leads to: the restricted user
   owns it during an untrusted step, and the restore keeps what it wrote there. A relative path
-  counts from the working directory of the step. For a relative `XDG_` value, Dagu checks that
+  counts from the working directory of the step. On main, Dagu checks for the first ID of the
+  range; with the pool (planned), a folder that any ID of the range can write or replace counts,
+  since any of them may run an isolated step of the run. For a relative `XDG_` value, Dagu checks that
   path and also the default below `HOME`, which a program that follows the XDG Base Directory
   Specification reads instead. Then each trusted step of the run gets a new private `HOME`, with
   the mode `0700`, owned by the worker user, and `XDG_` variables that name folders below it. Dagu
@@ -796,7 +811,7 @@ These cases fail a step or a run:
 | An untrusted step whose working directory is outside the work directory | The step fails. |
 | A failed action of [Isolation](#isolation), such as a change of owner | The step fails. The error names the action and the path. |
 | An untrusted step in a process without `sandbox.mode` | The step fails with the reason `sandbox_required`. |
-| A task of the restricted user alive 30 seconds after `SIGKILL`, a changed or missing git entry, or an access to the private folder of the run that Dagu cannot take back | The step fails and the run stops. Every later step of a run with an untrusted step fails in the same process. |
+| A task of the restricted user alive 30 seconds after `SIGKILL`, a changed or missing git entry, or an access to the private folder of the run that Dagu cannot take back | The step fails and the run stops. Every later step of a run with an untrusted step fails in the same process. With the pool (planned), only that restricted user stops: it is out of use in the process until it restarts. |
 | A step of a run with an untrusted step whose work directory has the file `<work directory>.untrusted-handoff` | The step fails and the run stops, in any process. |
 
 ## Limits
@@ -808,6 +823,12 @@ These cases fail a step or a run:
   such as a parent step that waits for a child run in its process, can run at the same time as an
   isolated step. A restricted user can read the arguments of other processes, those of such steps and of
   other runs included, when `/proc` lets it see them. Keep secrets out of process arguments.
+- Dagu keeps no record of a restricted user across a restart of the process or of the host. After
+  a stop during an isolated step, nothing marks that ID: the next step that takes it stops its
+  processes and checks nothing else, and the private folder of the stopped run keeps the group of
+  that ID until the operator removes its work directory and the file of rule 3.
+- What a restricted user leaves in `/tmp`, `/var/tmp` or `/dev/shm` stays. A later isolated step
+  that runs as the same ID, of any run, can read it.
 
 ## Open items
 
