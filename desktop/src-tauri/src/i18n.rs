@@ -123,9 +123,36 @@ pub(crate) fn lookup(key: &str) -> Option<&'static str> {
 
 /// Returns the text of key with each `{name}` of args filled in.
 pub(crate) fn tf(key: &'static str, args: &[(&str, &dyn Display)]) -> String {
-    args.iter().fold(t(key).to_owned(), |text, (name, value)| {
-        text.replace(&format!("{{{name}}}"), &value.to_string())
-    })
+    fill(t(key), args)
+}
+
+/// Fills each `{name}` mark of text with its value in args, in one pass, so
+/// that a value that holds a mark stays as it is.
+fn fill(text: &str, args: &[(&str, &dyn Display)]) -> String {
+    let mut filled = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(start) = rest.find('{') {
+        filled.push_str(&rest[..start]);
+        rest = &rest[start..];
+        let value = rest.find('}').and_then(|end| {
+            let name = &rest[1..end];
+            args.iter()
+                .find(|(arg, _)| *arg == name)
+                .map(|(_, value)| (end, value.to_string()))
+        });
+        match value {
+            Some((end, value)) => {
+                filled.push_str(&value);
+                rest = &rest[end + 1..];
+            }
+            None => {
+                filled.push('{');
+                rest = &rest[1..];
+            }
+        }
+    }
+    filled.push_str(rest);
+    filled
 }
 
 /// Sets the language of the app's text to locale, as the user chose it in
@@ -197,6 +224,17 @@ mod tests {
         ] {
             assert_eq!(supported(code), locale, "{code}");
         }
+    }
+
+    // Each mark takes its value once: a value that holds a mark, as an error
+    // may, is not filled again, and an unknown mark stays.
+    #[test]
+    fn marks_take_their_values_once() {
+        let text = fill(
+            "Cannot read {path}: {err} {other}",
+            &[("err", &"bad {path}"), ("path", &"/a")],
+        );
+        assert_eq!(text, "Cannot read /a: bad {path} {other}");
     }
 
     // Every language has the texts that English has, with the same marks,
