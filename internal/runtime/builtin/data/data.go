@@ -486,11 +486,23 @@ func cellString(value any) string {
 		return typed
 	case []byte:
 		return string(typed)
+	case float64:
+		return floatString(typed)
 	case map[string]any, []any:
 		data, err := json.Marshal(typed)
 		if err == nil {
 			return string(data)
 		}
+	}
+	return fmt.Sprint(value)
+}
+
+// floatString writes a number as JSON does, so a whole number decoded from
+// JSON, such as 12345678, is not written as 1.2345678e+07. A value JSON
+// cannot hold, such as a YAML .nan, is written as Go formats it.
+func floatString(value float64) string {
+	if data, err := json.Marshal(value); err == nil {
+		return string(data)
 	}
 	return fmt.Sprint(value)
 }
@@ -506,7 +518,10 @@ func writeRawValue(w io.Writer, value any) error {
 	case bool:
 		_, err := fmt.Fprintln(w, typed)
 		return err
-	case float64, float32, int, int64, int32, uint, uint64, uint32:
+	case float64:
+		_, err := fmt.Fprintln(w, floatString(typed))
+		return err
+	case float32, int, int64, int32, uint, uint64, uint32:
 		_, err := fmt.Fprintln(w, typed)
 		return err
 	default:
