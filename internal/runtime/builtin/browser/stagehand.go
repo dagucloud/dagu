@@ -404,7 +404,7 @@ func (l stagehandLauncher) startOnPort(ctx context.Context, opts launchOptions, 
 		proxy.DebugPort = port
 		launch.Args = append(launch.Args, proxy.ChromeArgs()...)
 	}
-	browser, err := stagehand.LaunchLocalBrowser(ctx, launch)
+	browser, err := launchLocal(ctx, launch)
 	if err != nil {
 		launchErr := fmt.Errorf("launch browser: %w%s", err, sandboxHint(opts.NoSandbox))
 		err = errors.Join(launchErr, endUnstartedBrowser(ctx, nil, cdpURL, opts.UserDataDir), killCertProxy(proxy))
@@ -1922,11 +1922,56 @@ func onFreePort[T any](launch func(port int) (T, error)) (T, error) {
 	}
 }
 
+// fallbackPortPoll spaces a launch's looks for its browser at the IPv6
+// loopback address of its debugging port; see launchLocal.
+const fallbackPortPoll = 200 * time.Millisecond
+
+// launchLocal launches the browser launch describes through the SDK, which
+// waits for the browser's debugging server at 127.0.0.1 on launch.Port until
+// its start timeout. A browser that finds another process holding that
+// address serves the port at ::1 instead, where the SDK never looks, so the
+// launch ends with errPortTaken as soon as the browser on
+// launch.UserDataDir answers there.
+func launchLocal(ctx context.Context, launch *stagehand.LocalBrowserLaunchOptions) (*stagehand.Browser, error) {
+	fallback := "http://" + net.JoinHostPort("::1", strconv.Itoa(launch.Port))
+	launchCtx, cancel := context.WithCancelCause(ctx)
+	var watching sync.WaitGroup
+	watching.Go(func() { watchFallbackPort(launchCtx, cancel, fallback, launch.UserDataDir) })
+	browser, err := stagehand.LaunchLocalBrowser(launchCtx, launch)
+	lost := errors.Is(context.Cause(launchCtx), errPortTaken)
+	cancel(nil)
+	watching.Wait()
+	if err != nil && lost {
+		// The SDK leaves a kept-alive browser running when another browser
+		// answered on the port and the launch ended while connecting to it.
+		err = errors.Join(errPortTaken, err, endUnstartedBrowser(ctx, nil, fallback, launch.UserDataDir))
+	}
+	return browser, err
+}
+
+// watchFallbackPort cancels ctx with errPortTaken once the browser on
+// profileDir answers at fallback.
+func watchFallbackPort(ctx context.Context, cancel context.CancelCauseFunc, fallback, profileDir string) {
+	ticker := time.NewTicker(fallbackPortPoll)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+		if owned, err := browserhost.UsesProfile(ctx, fallback, profileDir); err == nil && owned {
+			cancel(errPortTaken)
+			return
+		}
+	}
+}
+
 // markPortTaken marks err with errPortTaken when another process holds port
 // after a launch on it failed. A browser that loses its port after the launch
 // checked it never answers there, and the launch then fails on its wait.
 func markPortTaken(err error, port int) error {
-	if err == nil || netutil.IsAddrInUse(err) {
+	if err == nil || errors.Is(err, errPortTaken) || netutil.IsAddrInUse(err) {
 		return err
 	}
 	listener, listenErr := net.Listen("tcp4", net.JoinHostPort("127.0.0.1", strconv.Itoa(port)))
