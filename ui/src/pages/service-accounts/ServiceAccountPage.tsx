@@ -38,6 +38,7 @@ import { I18nText } from '@/i18n/I18nText';
 import { useI18n } from '@/i18n/I18nProvider';
 import dayjs from '@/lib/dayjs';
 import { isFreeLicense } from '@/lib/license';
+import { surfaceLabel } from '../api-keys/keyForm';
 import { AccountDialog, KeyDialog } from './dialogs';
 import {
   AccessSummary,
@@ -49,13 +50,6 @@ import {
 } from './shared';
 
 type APIKey = components['schemas']['APIKey'];
-
-function surfaceLabel(surface: string): string {
-  if (surface === 'rest_api') return 'REST';
-  if (surface === 'mcp') return 'MCP';
-  if (surface === 'a2a') return 'A2A';
-  return surface;
-}
 
 /** Shows a service account's access and keys, with their actions. */
 export default function ServiceAccountPage() {

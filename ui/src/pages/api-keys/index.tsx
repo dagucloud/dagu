@@ -39,6 +39,7 @@ import {
 } from 'lucide-react';
 import { useCallback, useContext, useEffect, useState } from 'react';
 import { APIKeyFormModal } from './APIKeyFormModal';
+import { surfaceLabel } from './keyForm';
 import { I18nText } from '@/i18n/I18nText';
 import { useI18n } from '@/i18n/I18nProvider';
 import { useProjects } from '@/contexts/ProjectContext';
@@ -203,13 +204,6 @@ function OwnerLimit({ apiKey }: { apiKey: APIKey }): React.ReactElement | null {
       ))}
     </div>
   );
-}
-
-function surfaceLabel(surface: string): string {
-  if (surface === 'rest_api') return 'REST';
-  if (surface === 'mcp') return 'MCP';
-  if (surface === 'a2a') return 'A2A';
-  return surface;
 }
 
 function isServiceAccountKey(key: APIKey): boolean {

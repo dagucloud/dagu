@@ -213,6 +213,14 @@ const SURFACE_OPTIONS = [
   { value: APIKeyAllowedSurfaces.a2a, label: 'A2A' },
 ] as const;
 
+/** The short name of a surface in a list of keys. */
+export function surfaceLabel(surface: string): string {
+  if (surface === 'rest_api') return 'REST';
+  if (surface === 'mcp') return 'MCP';
+  if (surface === 'a2a') return 'A2A';
+  return surface;
+}
+
 /** Edits the surfaces where a key is accepted. */
 export function SurfaceFields({
   value,
