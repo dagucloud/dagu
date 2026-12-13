@@ -1727,6 +1727,8 @@ export const baseGerman = {
   'This step name is not valid.': 'Dieser Schrittname ist ungültig.',
   'This dependency makes a cycle.': 'Diese Abhängigkeit erzeugt einen Kreis.',
   'The step YAML is not valid.': 'Das Schritt-YAML ist ungültig.',
+  'This key has an anchor. Rename it in the YAML.':
+    'Dieser Schlüssel hat einen Anker. Benennen Sie ihn im YAML um.',
   'A handler cannot be duplicated.':
     'Ein Handler lässt sich nicht duplizieren.',
   Undo: 'Rückgängig',

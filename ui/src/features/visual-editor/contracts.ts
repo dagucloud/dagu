@@ -199,6 +199,7 @@ export type EditErrorCode =
   | 'handlerStep'
   | 'restartConflict'
   | 'invalidValue'
+  | 'anchoredKey'
   | 'noop';
 export type EditResult =
   | { ok: true; text: string; edits: TextEdit[]; select?: StepKey }
