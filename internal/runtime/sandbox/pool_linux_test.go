@@ -75,7 +75,7 @@ func startPoolHelper(t *testing.T) *poolHelper {
 	t.Helper()
 	workDir := poolHelperWorkDir(os.Getpid())
 	private := filepath.Dir(workDir)
-	require.NoError(t, os.RemoveAll(private))
+	// Mkdir fails on a folder that the test did not make.
 	require.NoError(t, os.Mkdir(private, 0o700))
 	t.Cleanup(func() { _ = os.RemoveAll(private) })
 	require.NoError(t, os.Mkdir(workDir, 0o755))

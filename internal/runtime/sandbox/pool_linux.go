@@ -267,7 +267,18 @@ func ShareFolder(ctx context.Context, privateDir string, log io.Writer) (func(),
 	if _, inside := ctx.Value(ancestorKey{}).(string); inside || privateDir == "" {
 		return func() {}, nil
 	}
-	fd, err := unix.Open(privateDir, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+	// The folder resolves and passes the checks of openStable, as the
+	// private folder of Begin does.
+	real, err := filepath.EvalSymlinks(privateDir)
+	if err != nil {
+		return nil, fmt.Errorf("resolve the private folder %s: %w", privateDir, err)
+	}
+	pathFD, err := openStable(real, os.Geteuid(), false)
+	if err != nil {
+		return nil, fmt.Errorf("open the private folder %s: %w", privateDir, err)
+	}
+	fd, err := unix.Openat(pathFD, ".", unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
+	_ = unix.Close(pathFD)
 	if err != nil {
 		return nil, fmt.Errorf("open the private folder %s: %w", privateDir, err)
 	}

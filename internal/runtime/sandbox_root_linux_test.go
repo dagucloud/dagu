@@ -32,10 +32,10 @@ import (
 // by the process ID of the test (rootHelperWorkDir).
 const rootHelperEnv = "DAGU_TEST_ROOT_FOLDER_HELPER"
 
-// rootHelperWorkDir is the work directory that the helper process of the test
-// with the process ID pid holds.
-func rootHelperWorkDir(pid int) string {
-	return filepath.Join("/tmp", "dagu-runtime-root-"+strconv.Itoa(pid), "work")
+// rootHelperPrivateDir is the private folder of the work directory that the
+// helper process of the test with the process ID pid holds.
+func rootHelperPrivateDir(pid int) string {
+	return filepath.Join("/tmp", "dagu-runtime-root-"+strconv.Itoa(pid))
 }
 
 // rootSandbox is the range of two restricted users of the root tests of this
@@ -62,7 +62,7 @@ func TestIsolatedRootFolderHelper(t *testing.T) {
 	if os.Getenv(rootHelperEnv) != "1" {
 		t.Skip("the second process of TestIsolatedRootStepWaitsForTheFolder")
 	}
-	work := rootHelperWorkDir(os.Getppid())
+	work := filepath.Join(rootHelperPrivateDir(os.Getppid()), "work")
 	ctx := context.Background()
 	step, err := sandbox.Begin(ctx, sandbox.Request{
 		StepName: "other", Sandbox: true, Config: rootSandbox,
@@ -79,16 +79,20 @@ func TestIsolatedRootFolderHelper(t *testing.T) {
 // runner starts on a work directory, while an isolated step of another
 // process holds it, waits for the end of that step, in its precondition and
 // in its start, instead of taking its marker for one that no restore made
-// safe. Then it runs.
+// safe. Then it runs. The run names its private folder by a link, which both
+// waits resolve as Begin does.
 func TestIsolatedRootStepWaitsForTheFolder(t *testing.T) {
 	requireRoot(t)
-	work := rootHelperWorkDir(os.Getpid())
-	private := filepath.Dir(work)
-	require.NoError(t, os.RemoveAll(private))
-	require.NoError(t, os.Mkdir(private, 0o700))
-	t.Cleanup(func() { _ = os.RemoveAll(private) })
-	require.NoError(t, os.Mkdir(work, 0o755))
-	require.NoError(t, os.Chmod(work, 0o755))
+	real := rootHelperPrivateDir(os.Getpid())
+	// Mkdir and Symlink fail on a path that the test did not make.
+	require.NoError(t, os.Mkdir(real, 0o700))
+	t.Cleanup(func() { _ = os.RemoveAll(real) })
+	require.NoError(t, os.Mkdir(filepath.Join(real, "work"), 0o755))
+	require.NoError(t, os.Chmod(filepath.Join(real, "work"), 0o755))
+	private := real + "-link"
+	require.NoError(t, os.Symlink(real, private))
+	t.Cleanup(func() { _ = os.Remove(private) })
+	work := filepath.Join(private, "work")
 
 	helper := exec.Command(os.Args[0], "-test.run=^TestIsolatedRootFolderHelper$", "-test.count=1") //nolint:gosec // the test binary
 	helper.Env = append(os.Environ(), rootHelperEnv+"=1")
