@@ -601,8 +601,8 @@ that share a user take turns ([rule 1](#isolation)). Runs with their own users r
 The range of user IDs starts at `sandbox.uid`, 61000 by default, and holds one ID for a local run
 and `worker.max_active_runs` IDs for a worker. If the process cannot use an ID of the range as both
 a user ID and a group ID, such as an ID above 65535 in a container with its own user namespace,
-the [checks of the range](#checks-of-the-range) fail, and the error names the range, `sandbox.uid`
-and `worker.max_active_runs`.
+the [checks of the range](#checks-of-the-range) fail, and the error names the range and
+`sandbox.uid`, and for a worker `worker.max_active_runs`.
 
 At most one run holds a given user ID of the host at a time, across the Dagu processes of the host,
 such as the local runs that the scheduler starts. The same ID inside two user namespaces may be
@@ -630,7 +630,7 @@ with an error that names it and says that the group ID of a restricted user is i
 | `sandbox.uid` | integer | Optional, and set only with `mode: user`. The first user ID of the range, 61000 by default. The range lies from 1 to 4294967294 and holds no user ID or group ID of the process. |
 
 A value of `sandbox.uid` out of range or of the wrong type, or `sandbox.uid` with `mode: off` or
-without a mode, stops every Dagu command at start. An error about the value names the key and the
+without a mode, stops every Dagu command that loads the configuration, at start. An error about the value names the key and the
 expected range. A range that leaves 1 to 4294967294 or holds an ID of the process fails the [checks
 of the range](#checks-of-the-range). An error about the range names the range, `sandbox.uid` and,
 for a worker, `worker.max_active_runs`.
@@ -667,15 +667,20 @@ With `sandbox.mode: user`, a process checks its range of restricted users where 
 steps itself, and not when it loads the configuration. The checks: the range lies from 1 to
 4294967294 and holds no user ID or group ID of the process, the process meets the prerequisites of
 [isolation](#isolation), and it can use each ID of the range as a user ID and a group ID and switch
-to the first ID.
+to the first ID. The switch is tried only while no isolated step of a Dagu process of the host holds
+that ID, so a check neither waits for another run nor is stopped by the end of its step.
 
-On main, these run the checks, and a failure stops them before they admit a run, a command with
-exit code 1:
+On main, these run the checks before they admit a run, and a failure stops them with exit code 1:
 
-- `dagu start`, `dagu retry`, `dagu restart`, `dagu exec` and `dagu test`, when they run the run in
-  their own process. A start of selected steps is checked as a start. A restart checks before it
-  stops the running run, so a failed check leaves that run running.
-- the embedded engine, before it starts a run that is not a dry run.
+- `dagu start`, `dagu retry`, `dagu restart`, `dagu exec` and `dagu test` (except `--init`), when
+  they run the run in their own process. Such a command checks when it starts, before it opens any
+  state, if a Dagu process placed the run on this host, if no coordinator is enabled, or for `dagu
+  test`. Otherwise it checks once the run is placed: `dagu start` places it from the DAG as written,
+  before the load evaluates its parameters; `dagu retry` and `dagu restart` from the run's record,
+  before a retry changes the run's work directory or status and before a restart stops the running
+  run; `dagu exec` from its command line. A start of selected steps is checked as a start. A retry
+  that enqueues its run on this host is checked too, since this host runs it.
+- the embedded engine, before it loads the DAG of a run that is not a dry run.
 - a worker, before it enrolls or polls ([Spec 092](092-agent-workers.md#start)).
 
 A command that runs no step in its process, such as `dagu config`, `dagu validate`, `dagu status`,
@@ -683,20 +688,22 @@ A command that runs no step in its process, such as `dagu config`, `dagu validat
 scheduler, the server and `dagu start-all` start each local run as a process of its own, which
 checks itself.
 
-`dagu sandbox check` runs the checks of a process that is not a worker and prints the range and the
-result. It exits with code 1 when a check fails. Without `sandbox.mode`, or with `off`, it has
-nothing to check, says what an untrusted step does, and exits with code 0. `dagu worker --check`
-runs the checks of a worker.
+`dagu sandbox check` reads only the configuration, runs the checks of a process that is not a
+worker, and prints the range and the result. It opens no state and changes no run. It exits with
+code 1 when a check fails. Without `sandbox.mode`, or with `off`, it has nothing to check, says
+what an untrusted step does, and exits with code 0. `dagu worker --check` runs the checks of a
+worker.
 
 ### Without isolation
 
 Isolation fails closed. Without `sandbox.mode`, Dagu does not run an untrusted step as the worker
 user, because the agent controls the code of the step. The step fails before it starts, with the
-reason `sandbox_required`. The message names the line to add and the configuration file that the
-process read, or the path where it looked for one when it read none:
+reason `sandbox_required`. The message names the setting and the configuration file that the
+process read, the legacy `admin.yaml` when it read only that one, or the path where it looked for one
+when it read none, as quoted text:
 
 ```text
-untrusted step "verify": sandbox_required: this step needs a sandbox. To run it as the Dagu user, add the line "sandbox: {mode: off}" to /home/dagu/.config/dagu/config.yaml; to isolate it as a restricted user, run Dagu in a container with mode: user instead.
+untrusted step "verify": sandbox_required: this step needs a sandbox. To run it as the Dagu user, set "sandbox: {mode: off}" in "/home/dagu/.config/dagu/config.yaml"; to isolate it as a restricted user, run Dagu in a container with mode: user instead.
 ```
 
 This failure is an error of the step, not a failure kind of an attempt. It applies to every
@@ -766,7 +773,7 @@ An untrusted step can leave files behind that a later trusted step reads. Dagu c
   step
 - `untrusted: false` on an `agent.run` step with a CLI provider
 
-These cases stop a process at start with exit code 1:
+These cases stop a process that loads the configuration at start with exit code 1:
 
 - an invalid `sandbox.mode` or `sandbox.uid`, an unknown key such as `sandbox.gid`, or
   `sandbox.uid` with `sandbox.mode: off` or without a mode
