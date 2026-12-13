@@ -1,0 +1,14 @@
+steps:
+  - name: first
+    run: echo executed > executed.txt
+  - name: summarize
+    action: chat.completion
+    with:
+      provider: anthropic
+      model: claude-sonnet-4-6
+      prompt: Summarize the release notes.
+  - name: review
+    action: harness.run
+    with:
+      provider: claude
+      prompt: Review the change.
