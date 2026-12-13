@@ -77,6 +77,37 @@ steps:
 	}
 }
 
+// With ai.require_connections, a model step that would use the provider keys
+// or a CLI's own sign-in fails the run before its first step with
+// connection_required, also in a process that checks no connection record
+// (Spec 093 "Policy").
+func TestAgent_RequireConnectionsFailsBeforeAnyStep(t *testing.T) {
+	t.Parallel()
+
+	th := test.Setup(t, test.WithConfigMutator(func(cfg *config.Config) {
+		cfg.AI.RequireConnections = true
+	}))
+	dag := th.DAG(t, `
+steps:
+  - name: local
+    run: echo started
+  - name: summarize
+    action: chat.completion
+    with: {provider: openai, model: gpt-4o, prompt: Hi.}
+  - name: review
+    action: harness.run
+    with: {provider: claude, prompt: Review.}
+`)
+	dagAgent := dag.Agent()
+	err := dagAgent.Run(dagAgent.Context)
+	require.ErrorIs(t, err, connection.ErrConnectionRequired)
+	require.ErrorContains(t, err, `step "summarize": field 'llm.connection': connection_required`)
+	require.ErrorContains(t, err, `step "review": field 'with.connection': connection_required`)
+	for _, node := range dagAgent.Status(th.Context).Nodes {
+		require.Equal(t, ir.NodeNotStarted, node.Status, "step %q ran", node.Step.Name)
+	}
+}
+
 // A mail account's connection is checked when a step uses the account, so
 // the run's other steps run, and the step that uses it fails, naming it
 // and the reason.

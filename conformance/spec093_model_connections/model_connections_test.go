@@ -183,3 +183,43 @@ func TestHarnessConnectionProtocolMismatch(t *testing.T) {
 	result.ExpectStderrContains(`codex cannot use connection "anthropic-main": it serves anthropic-messages, and codex needs openai-responses`)
 	dagu.ExpectNoFile("executed.txt")
 }
+
+// With ai.require_connections, dagu validate rejects a chat.completion step
+// on the provider keys and a harness.run step on the CLI's own sign-in, and
+// a run of them fails admission before the first step with
+// connection_required. Without it, both are valid (Spec 093 §Policy,
+// §Errors).
+func TestRequireConnections(t *testing.T) {
+	t.Parallel()
+	dagu := harness.NewRunner(t)
+	dagu.Run("validate", "own_sign_in.yaml").ExpectExitCode(0)
+
+	configFile := dagu.ProjectPath("config_require_connections.yaml")
+	result := dagu.Run("validate", "--config", configFile, "own_sign_in.yaml")
+	result.ExpectExitCode(1)
+	output := result.Stdout() + result.Stderr()
+	require.Contains(t, output, `step "summarize": field 'llm.connection': connection_required`)
+	require.Contains(t, output, `step "review": field 'with.connection': connection_required`)
+
+	result = dagu.RunWithEnv(modelHome(t), "start", "--config", configFile, "own_sign_in.yaml")
+	result.ExpectNonZeroExitCode()
+	result.ExpectStderrContains(`step "summarize": field 'llm.connection': connection_required`,
+		`step "review": field 'with.connection': connection_required`)
+	dagu.ExpectNoFile("executed.txt")
+}
+
+// A value of the block ai out of its range stops Dagu at start, naming the
+// key, the range, and the value. An unknown key of the block is a warning,
+// and Dagu starts (Spec 093 §Configuration).
+func TestAIConfiguration(t *testing.T) {
+	t.Parallel()
+	dagu := harness.NewRunner(t)
+	result := dagu.Run("config", "--config", dagu.ProjectPath("config_ai_out_of_range.yaml"))
+	result.ExpectNonZeroExitCode()
+	result.ExpectStderrContains(`"ai.models_timeout_sec"`, "an integer from 1 to 300", "got 0")
+
+	result = dagu.Run("config", "--config", dagu.ProjectPath("config_ai_unknown_key.yaml"))
+	result.ExpectExitCode(0)
+	require.Contains(t, result.Stdout()+result.Stderr(), "ai.relay")
+	require.Contains(t, result.Stdout()+result.Stderr(), "in the block ai is ignored")
+}

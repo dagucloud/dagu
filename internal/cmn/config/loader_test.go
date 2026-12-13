@@ -301,6 +301,7 @@ func TestLoad_Env(t *testing.T) {
 		// The block names the file it was read from (Spec 103).
 		Sandbox:    SandboxConfig{file: configFile},
 		AgentTools: defaultAgentTools(t),
+		AI:         defaultAI(),
 		Server: Server{
 			Host:         "test.example.com",
 			Port:         9876,
@@ -1256,6 +1257,7 @@ scheduler:
 		OpenCode:   OpenCodeConfig{Executable: "opencode", EnvPassthrough: []string{}},
 		Browser:    BrowserConfig{SlotsDir: userBrowserSlotsDir(t)},
 		AgentTools: defaultAgentTools(t),
+		AI:         defaultAI(),
 		Server: Server{
 			Host:              "0.0.0.0",
 			Port:              9090,
@@ -2077,6 +2079,11 @@ func defaultAgentTools(t *testing.T) AgentToolsConfig {
 	cfg, err := parseAgentToolsConfig(nil)
 	require.NoError(t, err)
 	return cfg
+}
+
+// defaultAI is the block ai of a file without one.
+func defaultAI() AIConfig {
+	return AIConfig{ModelsRefresh: 24 * time.Hour, ModelsTimeout: 20 * time.Second}
 }
 
 func loadFromYAML(t *testing.T, yamlContent string) *Config {

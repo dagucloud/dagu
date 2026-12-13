@@ -56,11 +56,10 @@ Implemented so far:
 - The [Keys](#keys) of `harness.run`: `connection`, `model`, and `effort`
   of the step and of each `fallback` entry, also from the DAG-level
   `harness` block, on `claude`, `codex`, `opencode`, and `pi`; and
-  `llm.connection` and `llm.model` of the DAG for a step that main runs
-  isolated ([Spec 103](103-agent-sandbox.md#status)) and that names no
-  connection, the one case of [Policy](#policy) that applies
-  yet. `dagu validate` gives the [Errors](#errors) of these
-  keys, `adapter_missing`, `effort_unsupported`, and `option_conflict`.
+  `llm.model` of the DAG for an attempt on `llm.connection`. A
+  `harness.run` step never takes `llm.connection`. `dagu validate` gives
+  the [Errors](#errors) of these keys, `adapter_missing`,
+  `effort_unsupported`, and `option_conflict`.
   Each attempt's connection is a declared connection with the CLI as its
   consumer, so admission and the editor check its protocol, and the DAG
   uses the consumer `model`. In a local run and on a worker, an attempt of `claude`, `codex`,
@@ -98,18 +97,28 @@ Implemented so far:
   /connections/{name}/models`, `POST /connections/{name}/models/reload`,
   and Test, which reads the models, with their
   [Permissions](#permissions) and the [Audit](#audit) of each Reload. A
-  read that a rotation or a removal overtakes saves nothing. Until the
-  `ai` [Configuration](#configuration), a catalog is read again after 24
-  hours, and a read, its waits for another read included, ends within 25
-  seconds.
+  read that a rotation or a removal overtakes saves nothing. A read has 5
+  seconds beyond `ai.models_timeout_sec` for its waits for another read
+  and its save, and a Reload or a Test answers when the read ends.
+- The `ai` [Configuration](#configuration), from the configuration file
+  only: `models_refresh_hours` and `models_timeout_sec` for the catalogs,
+  with their range errors at start and a warning for an unknown key.
+- `ai.require_connections` of [Policy](#policy): a `chat.completion` step
+  or model entry on the old keys, and each `harness.run` attempt on a
+  CLI's own sign-in, of a custom harness, or of a provider that is a
+  reference, fail admission with `connection_required` at the start of a
+  run, in steps, foreach bodies, handlers, and local DAGs. The editor
+  warns on each, and `dagu validate` rejects each. A run uses the
+  configuration of the process that runs it, a worker's on a worker. A
+  CLI step does not take `llm.connection` under the policy yet, step 2 of
+  the CLI order of [Keys](#keys), so it needs its own `connection`.
 
 Not implemented yet: shared keys, `models_url` of `custom`, the items 4
 and 6 of the
 adapter [Contract](#contract), the item 5 beyond an `agent.run` step of
-`codex`, the rest of
-[Policy](#policy), the gateway of Spec 094 beyond `chat.completion`,
-`claude`, `codex`, `opencode`, and `pi`,
-`GET /model-choices`, the `ai` [Configuration](#configuration), and the
+`codex`, `llm.connection` for a CLI step under [Policy](#policy), the
+gateway of Spec 094 beyond `chat.completion`, `claude`, `codex`,
+`opencode`, and `pi`, `GET /model-choices`, and the
 [User Interface](#user-interface).
 
 **Open items.** These points are not decided:
@@ -465,7 +474,10 @@ serves all of them with one key.
 - A failed read keeps the last good list and records the error: the
   provider's status, or the cause of the failure. The read never reads
   the body of an error response, since a provider can echo the key there.
-- `ai.models_timeout_sec` limits one read, all its pages together.
+- `ai.models_timeout_sec` limits one read, all its pages together. A read
+  has 5 seconds more for its waits for another read and its save, so with
+  the default a Reload or a Test answers within 25 seconds. A larger value
+  can exceed the default timeout of 30 seconds of `dagu connection test`.
 
 ### When Dagu Reads
 
@@ -694,7 +706,7 @@ conformance test confirms them.
 | Key | Type | Default | Range |
 | --- | --- | --- | --- |
 | `ai.models_refresh_hours` | integer | 24 | 0 to 720. 0 reads a catalog only on a create, a change, or a Reload |
-| `ai.models_timeout_sec` | integer | 30 | 1 to 300 |
+| `ai.models_timeout_sec` | integer | 20 | 1 to 300 |
 | `ai.require_connections` | boolean | false | |
 
 - A wrong type or a value out of range stops the process at start. The
@@ -939,5 +951,9 @@ it takes from `llm`, and one whose provider is a
 reference: `dagu validate` takes them and rejects a CLI with no adapter,
 `codex` fails admission on an `anthropic-messages` connection, and a
 local run fails the step before a fake CLI starts, with a provider key in
-the environment. Each change that implements a part of this spec adds its
+the environment. With `ai.require_connections`, `dagu validate` rejects a
+`chat.completion` step on the old keys and a `harness.run` step on the
+CLI's own sign-in, and a run of them fails admission with
+`connection_required` before the first step. A value of the block `ai` out
+of range stops Dagu at start, and an unknown key is a warning. Each change that implements a part of this spec adds its
 tests here and updates [Status](#status).

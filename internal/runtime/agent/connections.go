@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/dagucloud/dagu/v2/internal/aigateway"
+	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/connection"
 	"github.com/dagucloud/dagu/v2/internal/connection/broker"
 	"github.com/dagucloud/dagu/v2/internal/ir"
@@ -340,15 +341,23 @@ func (a *Agent) newRunConnections() runtime.Connections {
 }
 
 // checkConnections checks every connection the DAG declares, except those
-// checked at use, and returns the failures together. A workflow test case
-// reads no connection record, as it reads no secret through a provider.
+// checked at use, and, with ai.require_connections in the configuration of
+// ctx, that each model step uses a model connection. It returns the failures
+// together. A workflow test case reads no connection record, as it reads no
+// secret through a provider.
 func (a *Agent) checkConnections(ctx context.Context) error {
-	if a.connectionChecker == nil || a.testSideEffects != nil {
+	if a.testSideEffects != nil {
 		return nil
+	}
+	var errs []error
+	if config.GetConfig(ctx).AI.RequireConnections {
+		errs = spec.MissingModelConnections(a.dag)
+	}
+	if a.connectionChecker == nil {
+		return errors.Join(errs...)
 	}
 	project := a.dagRunMgr.Project()
 	name, state := workspace.WorkspaceLabelFromLabels(a.dag.Labels)
-	var errs []error
 	for _, ref := range a.dag.Connections {
 		if ref.CheckAtUse {
 			continue

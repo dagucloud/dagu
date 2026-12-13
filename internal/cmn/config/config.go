@@ -26,6 +26,7 @@ type Config struct {
 	Browser         BrowserConfig
 	Sandbox         SandboxConfig
 	AgentTools      AgentToolsConfig
+	AI              AIConfig
 	Server          Server
 	EventStore      EventStoreConfig
 	DAGRuns         DAGRunsConfig

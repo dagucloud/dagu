@@ -178,6 +178,20 @@ func TestEditorOAuthBlockQuiet(t *testing.T) {
 	}
 }
 
+// With ai.require_connections, the editor warns on each model step that
+// admission refuses with connection_required, and on no other step (Spec 093
+// "Policy").
+func TestEditorRequireConnections(t *testing.T) {
+	t.Parallel()
+	server := test.SetupServer(t, test.WithConfigMutator(func(c *config.Config) { c.AI.RequireConnections = true }))
+	body := validateIssues(t, server, "steps:\n  - run: echo ok\n  - id: review\n    action: harness.run\n    with: {provider: claude, prompt: Review.}\n")
+	require.True(t, body.Valid, body.Errors)
+	issues := connectionIssues(body)
+	require.Len(t, issues, 1)
+	assert.Equal(t, api.ValidationIssueSeverityWarning, issues[0].Severity)
+	assert.Contains(t, issues[0].Message, `step "review": field 'with.connection': connection_required`)
+}
+
 // The editor checks the model connections of a chat.completion step as a run
 // does: a model connection that serves a protocol of chat.completion passes,
 // one that serves none fails with protocol_mismatch, and a connection of

@@ -305,6 +305,11 @@ func validateDAGFile(ctx *Context, report *validateReport, target validateFile, 
 			problems = append(ir.ErrorList{vErr}, problems...)
 		}
 	}
+	// ai.require_connections refuses a model step with no model
+	// connection (Spec 093 "Policy").
+	if ctx.Config.AI.RequireConnections {
+		problems = append(problems, spec.MissingModelConnections(dag)...)
+	}
 	if len(problems) > 0 {
 		return children, newValidationFailure(file, problems)
 	}
