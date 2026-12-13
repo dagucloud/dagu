@@ -4,14 +4,17 @@
 package cmd_test
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/spf13/cobra"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/dagucloud/dagu/v2/internal/cmd"
@@ -92,6 +95,55 @@ func TestRestartChecksSandboxBeforeStop(t *testing.T) {
 	require.NoError(t, <-done)
 	dag.AssertLatestStatus(t, ir.Succeeded)
 	dag.AssertDAGRunCount(t, 1)
+}
+
+// dagu sandbox check prints the range of restricted user IDs and the result,
+// and exits nonzero when the check fails. Without a sandbox user it says what
+// an untrusted step does.
+func TestSandboxCheckCommand(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name   string
+		config string
+		want   string
+	}{
+		{"None", "", "Sandbox: none, an untrusted step fails with sandbox_required\n"},
+		{"Off", "sandbox:\n  mode: off\n", "Sandbox: off, an untrusted step runs as the Dagu user\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			out, err := runSandboxCheck(t, tc.config)
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, out)
+		})
+	}
+
+	t.Run("RangeHoldsOwnID", func(t *testing.T) {
+		t.Parallel()
+
+		block, rangeErr := ownUIDSandbox(t)
+		out, err := runSandboxCheck(t, block)
+		require.ErrorContains(t, err, rangeErr)
+		assert.Equal(t, "Sandbox: user, check failed ("+err.Error()+")\n", out)
+	})
+}
+
+// runSandboxCheck runs dagu sandbox check with a config file of content and
+// returns its standard output.
+func runSandboxCheck(t *testing.T, content string) (string, error) {
+	t.Helper()
+	home := t.TempDir()
+	configPath := filepath.Join(home, "config.yaml")
+	require.NoError(t, os.WriteFile(configPath, []byte("auth:\n  mode: none\n"+content), 0o600))
+	command := cmd.Sandbox()
+	var out bytes.Buffer
+	command.SetOut(&out)
+	command.SetErr(io.Discard)
+	command.SetArgs([]string{"check", "--dagu-home", home, "--config", configPath})
+	err := command.ExecuteContext(t.Context())
+	return out.String(), err
 }
 
 // ownUIDSandbox returns a block sandbox whose range of restricted users holds

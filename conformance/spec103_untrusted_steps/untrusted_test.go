@@ -122,7 +122,8 @@ func TestSandboxConfigErrorsStopTheProcess(t *testing.T) {
 // Spec 103, "The restricted user": a process checks its range of restricted
 // users before it runs steps itself, not when it loads the configuration.
 // With sandbox.uid equal to the user ID of the process, config, validate and
-// dry run, and start stops with the range error.
+// dry run, and start stops with the range error. dagu sandbox check reports
+// the same error and exits nonzero.
 func TestSandboxRangeCheckedAtExecution(t *testing.T) {
 	t.Parallel()
 
@@ -146,6 +147,26 @@ func TestSandboxRangeCheckedAtExecution(t *testing.T) {
 	start.ExpectNonZeroExitCode()
 	start.ExpectStderrContains(rangeErr)
 	assert.NotContains(t, start.Stdout()+start.Stderr(), "push:done", "no step ran")
+
+	check := dagu.Run("sandbox", "check", "--config", "own_uid_config.yaml")
+	check.ExpectExitCode(1)
+	assert.Contains(t, check.Stdout(), "Sandbox: user, check failed (")
+	assert.Contains(t, check.Stdout(), rangeErr)
+}
+
+// dagu sandbox check without sandbox.mode, or with off, has nothing to check
+// and says what an untrusted step does.
+func TestSandboxCheckWithoutUser(t *testing.T) {
+	t.Parallel()
+
+	dagu := harness.NewRunner(t)
+	result := dagu.Run("sandbox", "check")
+	result.ExpectExitCode(0)
+	result.ExpectStdout("Sandbox: none, an untrusted step fails with sandbox_required\n")
+
+	result = dagu.Run("sandbox", "check", "--config", "sandbox_off_config.yaml")
+	result.ExpectExitCode(0)
+	result.ExpectStdout("Sandbox: off, an untrusted step runs as the Dagu user\n")
 }
 
 // Spec 103, "The restricted user": the block sandbox is read from the file
