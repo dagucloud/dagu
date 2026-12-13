@@ -518,3 +518,36 @@ func TestServiceAccounts_KeyAuditNamesStoredAccount(t *testing.T) {
 	}
 	assert.True(t, found)
 }
+
+// A caller that is itself a service-account key creates a key on another
+// account. The entry names the account of the new key, and the caller as
+// its subject.
+func TestServiceAccounts_KeyAuditByServiceAccountCaller(t *testing.T) {
+	t.Parallel()
+	server := setupBuiltinAuthServer(t, func(cfg *config.Config) { cfg.Server.Audit.Enabled = true })
+	admin := getAdminToken(t, server)
+	caller := createAccountKey(t, server, admin, "ops-1", "ops")
+	callerToken := caller.Key
+	adminRole := api.UserRoleAdmin
+	server.Client().Patch("/api/v1/api-keys/"+caller.ApiKey.Id, api.UpdateAPIKeyRequest{Role: &adminRole}).
+		WithBearerToken(admin).ExpectStatus(http.StatusOK).Send(t)
+	target := createServiceAccount(t, server, admin, api.CreateServiceAccountRequest{Name: "ci-bot", Role: api.UserRoleViewer})
+	createServiceAccountKey(t, server, callerToken, target.Id, "ci-1")
+
+	var logs api.AuditLogsResponse
+	server.Client().Get("/api/v1/audit?category=api_key").WithBearerToken(admin).
+		ExpectStatus(http.StatusOK).Send(t).Unmarshal(t, &logs)
+	found := false
+	for _, entry := range logs.Entries {
+		if entry.Action != "api_key_create" || entry.Details == nil || !strings.Contains(*entry.Details, "ci-1") {
+			continue
+		}
+		found = true
+		var details map[string]any
+		require.NoError(t, json.Unmarshal([]byte(*entry.Details), &details))
+		assert.Equal(t, target.Id, details["service_account_id"])
+		assert.Equal(t, "ci-bot", details["service_account_name"])
+		assert.Equal(t, *caller.ApiKey.ServiceAccountId, details["subject_id"])
+	}
+	assert.True(t, found)
+}

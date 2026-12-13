@@ -1000,6 +1000,93 @@ func TestCreateServiceAccountKey(t *testing.T) {
 	assert.Len(t, data.records(t, persis.CollectionAPIKeys), auth.MaxServiceAccountKeys)
 }
 
+// A change through /api-keys that the key write refuses restores the
+// account's access, also when another process added a key to the account
+// in between.
+func TestUpdateAPIKeyRestoresAfterKeyAdded(t *testing.T) {
+	ctx := context.Background()
+	data := newKeyData()
+	svc, other := data.start(t), data.start(t)
+	account := createAccountWithKeys(t, svc, "ci", 1)
+	createAccountWithKeys(t, svc, "taken", 1)
+	keys, err := svc.ServiceAccountKeys(ctx, account)
+	require.NoError(t, err)
+
+	svc.apiKeyStore = &beforeKeyUpdate{APIKeyStore: svc.apiKeyStore, hook: func() {
+		_, err := other.CreateServiceAccountKey(ctx, account.ID, restKeyInput("late"), "admin-id")
+		require.NoError(t, err)
+	}}
+	admin, takenName := auth.RoleAdmin, "taken-1"
+	_, err = svc.UpdateAPIKey(ctx, keys.Keys[0].ID, UpdateAPIKeyInput{Role: &admin, Name: &takenName})
+	require.ErrorIs(t, err, auth.ErrAPIKeyAlreadyExists)
+	stored, err := svc.GetServiceAccount(ctx, account.ID)
+	require.NoError(t, err)
+	assert.Equal(t, auth.RoleOperator, stored.Role)
+}
+
+// beforeKeyUpdate runs hook once, before the first key write.
+type beforeKeyUpdate struct {
+	auth.APIKeyStore
+	hook func()
+	done bool
+}
+
+func (s *beforeKeyUpdate) Update(ctx context.Context, key *auth.APIKey) error {
+	if !s.done {
+		s.done = true
+		s.hook()
+	}
+	return s.APIKeyStore.Update(ctx, key)
+}
+
+// A refused account create also deletes a key that another process added
+// to the account before the refusal.
+func TestCreateServiceAccountRefusedDeletesKeys(t *testing.T) {
+	ctx := context.Background()
+	data := newKeyData()
+	svc, other := data.start(t), data.start(t)
+	refused := errors.New("refused")
+	_, err := svc.CreateServiceAccount(ctx, CreateServiceAccountInput{
+		Name: "ci", Role: auth.RoleViewer,
+		Admit: func(ctx context.Context) error {
+			accounts, err := data.accounts().List(ctx)
+			require.NoError(t, err)
+			require.Len(t, accounts, 1)
+			_, err = other.CreateServiceAccountKey(ctx, accounts[0].ID, restKeyInput("early"), "admin-id")
+			require.NoError(t, err)
+			return refused
+		},
+	}, "admin-id")
+	require.ErrorIs(t, err, refused)
+	assert.Empty(t, data.records(t, persis.CollectionServiceAccounts))
+	assert.Empty(t, data.records(t, persis.CollectionAPIKeys))
+}
+
+// A key write that fails after it stored the key, as a failed directory
+// sync does, leaves no key behind.
+func TestCreateServiceAccountKeyWriteFails(t *testing.T) {
+	ctx := context.Background()
+	data := newKeyData()
+	svc := data.start(t)
+	account := createAccountWithKeys(t, svc, "ci", 0)
+	svc.apiKeyStore = &failAfterCreate{APIKeyStore: svc.apiKeyStore}
+	_, err := svc.CreateServiceAccountKey(ctx, account.ID, restKeyInput("ci-1"), "admin-id")
+	require.Error(t, err)
+	assert.Empty(t, data.records(t, persis.CollectionAPIKeys))
+}
+
+// failAfterCreate stores a key and then reports a failure.
+type failAfterCreate struct {
+	auth.APIKeyStore
+}
+
+func (s *failAfterCreate) Create(ctx context.Context, key *auth.APIKey) error {
+	if err := s.APIKeyStore.Create(ctx, key); err != nil {
+		return err
+	}
+	return errors.New("sync failed")
+}
+
 // A create whose request went away before the key is stored stores no key,
 // since no one would receive its secret.
 func TestCreateServiceAccountKeyCanceled(t *testing.T) {

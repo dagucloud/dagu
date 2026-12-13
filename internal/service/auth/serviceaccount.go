@@ -347,15 +347,13 @@ func (s *Service) CreateServiceAccountKey(
 		if err := held(); err != nil {
 			return err
 		}
-		if err := s.apiKeyStore.Create(ctx, key); err != nil {
-			return err
-		}
+		// A failed write may still have stored the key, so the key is
+		// removed on any failure from here on.
 		apiKey = key
-		return nil
+		return s.apiKeyStore.Create(ctx, key)
 	})
 	if err != nil {
 		if apiKey != nil {
-			// The key is stored but the account write after it failed.
 			return nil, s.undoCreate(ctx, err, apiKey, nil)
 		}
 		return nil, err
@@ -428,7 +426,8 @@ func (s *Service) undoCreate(ctx context.Context, cause error, key *auth.APIKey,
 			}
 		}
 		if account != nil {
-			if err := s.serviceAccountStore.Delete(ctx, account.ID, nil); err != nil &&
+			// A key another process added to the new account goes with it.
+			if err := s.serviceAccountStore.Delete(ctx, account.ID, s.deleteServiceAccountKeys); err != nil &&
 				!errors.Is(err, auth.ErrServiceAccountNotFound) {
 				return err
 			}
@@ -568,12 +567,13 @@ func (s *Service) refuseSharedAccountChange(
 // changed.
 var errServiceAccountChanged = errors.New("service account changed")
 
-// sameServiceAccount reports whether a and b hold the same fields.
+// sameServiceAccount reports whether a and b hold the same fields. UpdatedAt
+// is left out, since adding a key sets it without changing the account.
 func sameServiceAccount(a, b *auth.ServiceAccount) bool {
 	return a.Name == b.Name && a.Description == b.Description && a.Role == b.Role &&
 		auth.WorkspaceAccessEqual(a.WorkspaceAccess, b.WorkspaceAccess) &&
 		slices.Equal(a.ProjectGrants, b.ProjectGrants) &&
-		a.Disabled == b.Disabled && a.UpdatedAt.Equal(b.UpdatedAt)
+		a.Disabled == b.Disabled
 }
 
 // cloneServiceAccount returns a copy of account that shares no slice or

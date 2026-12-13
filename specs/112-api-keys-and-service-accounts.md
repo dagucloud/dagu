@@ -17,8 +17,8 @@ Partially implemented. Implemented:
 - [Project Delete](#project-delete), and the conversion of an account's
   access by Spec 102.
 - The [Management API](#management-api) without `expiresAt`, with who may
-  manage an account and the 10-key limit, and every entry of
-  [Audit](#audit).
+  manage an account and the 10-key limit, and the entries of
+  [Audit](#audit) for these paths and `/api-keys`.
 - [A User's Key Follows Its Owner](#a-users-key-follows-its-owner):
   requests with a user's key on REST, MCP, and A2A run with its
   `effectiveAccess`, which `/api-keys` answers.
@@ -26,8 +26,9 @@ Partially implemented. Implemented:
   differs from its own access, from the
   [User Interface](#user-interface).
 
-Not implemented: `expiresAt`, [Rotation](#rotation), and the rest of the
-[User Interface](#user-interface).
+Not implemented: `expiresAt`, [Rotation](#rotation), the audit entry of an
+account that a [Project Delete](#project-delete) deletes, and the rest of
+the [User Interface](#user-interface).
 
 ## Scope
 

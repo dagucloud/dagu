@@ -1588,7 +1588,11 @@ func mergeAuditSourceDetails(details map[string]any, source *audit.SourceContext
 	put("credential_type", source.CredentialType)
 	put("attribution_class", source.AttributionClass)
 	put("credential_owner_id", source.CredentialOwnerID)
-	put("service_account_id", source.ServiceAccountID)
+	// An entry about a service account names it; the caller's account stays
+	// in subject_id.
+	if _, named := details["service_account_id"]; !named {
+		put("service_account_id", source.ServiceAccountID)
+	}
 	put("requested_workspace", source.RequestedWorkspace)
 	put("resolved_workspace", source.ResolvedWorkspace)
 	put("subject_type", source.SubjectType)
