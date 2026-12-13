@@ -171,23 +171,31 @@ func (in *instance) startedBy(t *testing.T, token string) string {
 }
 
 // TestKeyExpiry proves Spec 112 "Keys" and "Authentication" for expiresAt.
-// A key created to expire two seconds later works, then answers as an
-// unknown key does, status and body, and stays listed with its account,
-// marked expired. The account's other key keeps working.
+// A key created with an expiry works. Once a change moves the expiry two
+// seconds ahead and that time passes, the key answers as an unknown key
+// does, status and body, and stays listed with its account, marked expired.
+// The account's other key keeps working. The create's expiry is an hour
+// ahead, so a slow host cannot expire the key before its first request.
 func TestKeyExpiry(t *testing.T) {
 	t.Parallel()
 	in := start(t)
 	accountPath := "/api/v1/service-accounts/api_key:" + keyID
+	expiry := func(d time.Duration) string { return time.Now().Add(d).UTC().Format(time.RFC3339Nano) }
 
-	expiresAt := time.Now().Add(2 * time.Second).UTC().Format(time.RFC3339Nano)
 	code, body := in.do(t, http.MethodPost, accountPath+"/keys", in.admin,
-		`{"name":"short-lived","allowedSurfaces":["rest_api"],"expiresAt":"`+expiresAt+`"}`)
+		`{"name":"short-lived","allowedSurfaces":["rest_api"],"expiresAt":"`+expiry(time.Hour)+`"}`)
 	require.Equal(t, http.StatusCreated, code, body)
 	var created struct {
-		Key string `json:"key"`
+		Key    string `json:"key"`
+		APIKey struct {
+			ID string `json:"id"`
+		} `json:"apiKey"`
 	}
 	require.NoError(t, json.Unmarshal([]byte(body), &created))
 	code, body = in.do(t, http.MethodGet, "/api/v1/dag-runs", created.Key, "")
+	require.Equal(t, http.StatusOK, code, body)
+	code, body = in.do(t, http.MethodPatch, accountPath+"/keys/"+created.APIKey.ID, in.admin,
+		`{"expiresAt":"`+expiry(2*time.Second)+`"}`)
 	require.Equal(t, http.StatusOK, code, body)
 
 	_, unknown := in.do(t, http.MethodGet, "/api/v1/dag-runs", "dagu_conformanceUnknownKey", "")
