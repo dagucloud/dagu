@@ -1083,6 +1083,11 @@ as the REST API always does:
   them. A record that a coordinator predating this spec wrote has neither,
   and the worker has no `connection`.
 - A worker whose heartbeat reports an environment also has `environment`.
+- When no coordinator lists the workers, `GET /api/v1/workers` answers
+  `200` with `errors` and `errorReason`, one of the `details.reason` names
+  of the [REST API](#rest-api): `no_coordinator` when none is configured,
+  registered, or reachable, or the reason of the coordinator's refusal. A
+  list that some coordinators answered has no `errorReason`.
 - The Dagu Cloud report adds `connection` to each entry of
   `health.workers[]`, and `plaintext_reason` to a `plaintext` one, with the
   values above. It lists them on the plans that get the worker list today.
@@ -1603,7 +1608,9 @@ The Workers page is the list of workers on System status.
   A locked dialog sends nothing and stays locked.
 - A failed read of the workers list, or a list answer that carries
   coordinator errors, shows the page's own words in the list and raises
-  no page notice. The confirmation drops the warning about
+  no page notice. A list answer with `errorReason` names that reason's
+  cause and change, and the list's counts are left out until a read
+  without errors. The confirmation drops the warning about
   a reusable invite once it expires, on the same clock as the invites list.
 - After a refused request, the confirmation and **Stop runs now** take
   no second one: they say to close and confirm again from the list. Enter

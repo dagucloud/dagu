@@ -1105,7 +1105,7 @@ func TestClientGetWorkers_PartialFailureStillReturnsWorkers(t *testing.T) {
 	require.Error(t, err)
 	require.Len(t, workers, 1)
 	assert.Equal(t, "worker-1", workers[0].WorkerId)
-	assert.ErrorContains(t, err, "partial failure getting workers")
+	assert.ErrorIs(t, err, coordinator.ErrPartialWorkers)
 	assert.ErrorContains(t, err, "coordinator unavailable")
 }
 

@@ -53,7 +53,9 @@ type Client interface {
 	// Poll retrieves a task from the coordinator.
 	Poll(ctx context.Context, policy backoff.RetryPolicy, req *coordinatorv1.PollRequest) (*coordinatorv1.Task, error)
 
-	// GetWorkers retrieves the list of workers from the coordinator
+	// GetWorkers retrieves the list of workers from the coordinator. When
+	// some coordinators answer and others fail, it returns their workers
+	// with an error that wraps ErrPartialWorkers.
 	GetWorkers(ctx context.Context) ([]*coordinatorv1.WorkerInfo, error)
 
 	// Heartbeat sends a heartbeat to the coordinator and returns the response
@@ -1211,6 +1213,10 @@ func (cli *clientImpl) getCoordinatorMembers(ctx context.Context) ([]serviceregi
 	return sortCoordinatorMembers(members), nil
 }
 
+// ErrPartialWorkers reports a workers list that lacks the workers of the
+// coordinators that failed to answer.
+var ErrPartialWorkers = errors.New("partial failure getting workers")
+
 // GetWorkers retrieves the list of workers from all coordinators
 func (cli *clientImpl) GetWorkers(ctx context.Context) ([]*coordinatorv1.WorkerInfo, error) {
 	// Get all available coordinators from discovery
@@ -1271,7 +1277,7 @@ func (cli *clientImpl) GetWorkers(ctx context.Context) ([]*coordinatorv1.WorkerI
 
 	if lastErr != nil {
 		if successfulReads {
-			return allWorkers, fmt.Errorf("partial failure getting workers: %w", lastErr)
+			return allWorkers, fmt.Errorf("%w: %w", ErrPartialWorkers, lastErr)
 		}
 		return nil, fmt.Errorf("failed to get workers from any coordinator: %w", lastErr)
 	}
