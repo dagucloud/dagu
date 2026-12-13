@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"slices"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
@@ -61,9 +62,7 @@ func PinMCPServers(ctx context.Context, attempt runctx.MCPAttempt, servers []ir.
 	// taken maps each name of the step's tools to the tool that gives it,
 	// for an error that names both.
 	taken := make(map[string]string, len(sources))
-	for name, source := range sources {
-		taken[name] = source
-	}
+	maps.Copy(taken, sources)
 	record := runtime.MCPRecordFrom(ctx)
 	var pins []MCPServer
 	for _, server := range servers {
