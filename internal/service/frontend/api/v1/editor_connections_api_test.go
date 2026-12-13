@@ -200,10 +200,12 @@ func TestEditorRequireConnections(t *testing.T) {
 // modelConnectionServer returns a server with connections on and, in the
 // global workspace, the model connections anthropic-main, which serves
 // anthropic-messages, and openai-responses, which serves openai-responses,
-// and the oauth2 connection api.
-func modelConnectionServer(t *testing.T) test.Server {
+// and the oauth2 connection api. opts set up the server further.
+func modelConnectionServer(t *testing.T, opts ...test.HelperOption) test.Server {
 	t.Helper()
-	server := test.SetupServer(t, test.WithConfigMutator(func(c *config.Config) { c.ConnectionsEnabled = true }))
+	server := test.SetupServer(t, append([]test.HelperOption{
+		test.WithConfigMutator(func(c *config.Config) { c.ConnectionsEnabled = true }),
+	}, opts...)...)
 	store, err := persisfile.NewServerStores(server.Config).ConnectionStore()
 	require.NoError(t, err)
 	modelConnection := func(name, preset string, protocol connection.Protocol, origin string) *connection.Connection {

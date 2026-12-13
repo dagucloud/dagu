@@ -64,6 +64,52 @@ var modelPresets = []modelPreset{
 	{"litellm", ProtocolAnthropicMessages, "", AuthXAPIKey, true, ""},
 }
 
+// ModelPreset is a preset of Spec 093 "Presets" as people are offered it.
+type ModelPreset struct {
+	// Name is the preset ID, or custom.
+	Name string
+	// Local tells that the preset is a local model. It accepts the scheme
+	// http and a connection with no key.
+	Local bool
+	// Protocols are the protocols that the preset serves, in the order of
+	// the table.
+	Protocols []ModelPresetProtocol
+}
+
+// ModelPresetProtocol is the defaults of one protocol of a preset.
+type ModelPresetProtocol struct {
+	Protocol Protocol
+	// BaseURL is the default base URL, or empty when the person gives one.
+	BaseURL string
+	// Auth is the default authentication form, or empty when the person
+	// sets one.
+	Auth Auth
+	// HasModelsURL tells that a read of the preset's models uses this
+	// protocol's base URL and auth.
+	HasModelsURL bool
+}
+
+// ModelPresets returns the presets in the order of the table, then custom,
+// which serves every protocol and has no defaults.
+func ModelPresets() []ModelPreset {
+	var presets []ModelPreset
+	for _, row := range modelPresets {
+		// The rows of one preset are adjacent in the table.
+		if len(presets) == 0 || presets[len(presets)-1].Name != row.name {
+			presets = append(presets, ModelPreset{Name: row.name, Local: row.local})
+		}
+		last := &presets[len(presets)-1]
+		last.Protocols = append(last.Protocols, ModelPresetProtocol{
+			Protocol: row.protocol, BaseURL: row.baseURL, Auth: row.auth, HasModelsURL: row.modelsPath != "",
+		})
+	}
+	custom := ModelPreset{Name: presetCustom}
+	for _, protocol := range []Protocol{ProtocolAnthropicMessages, ProtocolOpenAIChat, ProtocolOpenAIResponses} {
+		custom.Protocols = append(custom.Protocols, ModelPresetProtocol{Protocol: protocol})
+	}
+	return append(presets, custom)
+}
+
 // IsPresetPath reports whether path, the part of a base URL past its origin,
 // is the path of a default base URL of some preset. Such a path is public, so
 // it holds no secret, whichever preset a connection uses. A trailing slash

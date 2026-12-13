@@ -5711,6 +5711,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/model-choices": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the model choices of a step
+         * @description Lists the model connections that a step of the DAG can name for consumer, those of the DAG's project, or of its workspace while projects are off, with the models of each one's stored catalog, and the connection and model of the DAG's llm block. A connection that the step cannot use is listed disabled, with the reason. It reads the stored catalogs only and starts no read of a catalog, however old. No response holds key data or a base URL. A DAG that the project lacks or that the caller cannot see is refused with 404, and a dag that is not a DAG name, or a consumer that is neither chat.completion nor a CLI with an adapter, with 400. Needs the role that edits the DAG and reads the connections of its project.
+         */
+        get: operations["listModelChoices"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/connection-templates": {
         parameters: {
             query?: never;
@@ -11893,6 +11913,69 @@ export interface components {
             userScopes: string[];
             setupLinks?: components["schemas"]["ConnectionProviderSetupLinks"];
             services: components["schemas"]["ConnectionPreset"][];
+            /** @description model only: the presets a create request's preset takes, in the order a client offers them, custom last. */
+            modelPresets?: components["schemas"]["ModelPreset"][];
+        };
+        ModelPreset: {
+            name: string;
+            /** @description True for a local-model preset, which takes http base URLs and the grant none. custom also takes http base URLs. */
+            local: boolean;
+            /** @description The protocols the preset serves, each with its defaults. A connection may leave some out, and takes no other. custom serves every protocol and has no defaults. */
+            protocols: components["schemas"]["ModelPresetProtocol"][];
+        };
+        ModelPresetProtocol: {
+            protocol: components["schemas"]["ModelProtocolName"];
+            /** @description The default base URL. Absent when the person gives one. */
+            baseUrl?: string;
+            auth?: components["schemas"]["ModelAuth"];
+            /** @description True for the protocol whose base URL and auth a read of the models uses. A connection that leaves it out has no models URL. At most one protocol of a preset has one. */
+            hasModelsUrl: boolean;
+        };
+        /**
+         * @description The form of a model API: Anthropic Messages, OpenAI Chat Completions, or OpenAI Responses.
+         * @enum {string}
+         */
+        ModelProtocolName: ModelProtocolName;
+        /**
+         * @description An effort level of a model step, from low to max.
+         * @enum {string}
+         */
+        EffortLevel: EffortLevel;
+        ModelChoiceListResponse: {
+            /** @description The connection that the DAG's llm block names, from the DAG or the project's base config. Absent when it names none. */
+            llmConnection?: string;
+            /** @description The model of the llm block when it names one model and llmConnection. Absent otherwise. */
+            llmModel?: string;
+            /** @description The effort levels the consumer accepts, from the lowest. Empty for chat.completion, which takes thinking instead. */
+            efforts: components["schemas"]["EffortLevel"][];
+            /** @description The model connections, ordered by name. */
+            connections: components["schemas"]["ModelChoice"][];
+        };
+        ModelChoice: {
+            name: string;
+            preset: string;
+            protocol?: components["schemas"]["ModelProtocolName"];
+            /** @description Why the step cannot use the connection, such as a protocol_mismatch. Absent when it can, and then protocol is the protocol it uses. */
+            disabledReason?: string;
+            /** @description The model IDs that requests may name. Empty allows every model. */
+            allowedModels: string[];
+            /** @description The models of the stored catalog, in the provider's order. Empty for a connection with no models URL, or before a good read. */
+            models: components["schemas"]["ModelChoiceModel"][];
+            /** @description True when the catalog's last good read stopped at its limit, so models may lack a model the provider serves. */
+            truncated: boolean;
+            /**
+             * Format: date-time
+             * @description When the catalog's last good read ended. Absent before one.
+             */
+            refreshedAt?: string;
+        };
+        ModelChoiceModel: {
+            /** @description The model ID, which a step's model takes. */
+            id: string;
+            /** @description The provider's name for people. Absent when it gives none. */
+            displayName?: string;
+            /** @description The effort levels that both the consumer and the model accept, from the lowest. The consumer's levels when the catalog gives none for the model. */
+            efforts: components["schemas"]["EffortLevel"][];
         };
         ConnectionProviderListResponse: {
             /** @description The server's usable public URL, with its base path: public_url, else the tunnel URL, else the origin of this request when it reached localhost or a loopback address such as 127.0.0.1 without a proxy: it has no Forwarded, X-Forwarded-*, or X-Real-IP header, and its Origin or Referer, when present, has the same origin. Absent when it has none. A server behind a proxy needs public_url. */
@@ -32751,6 +32834,36 @@ export interface operations {
             default: components["responses"]["ConnectionError"];
         };
     };
+    listModelChoices: {
+        parameters: {
+            query: {
+                /** @description name of the remote node */
+                remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                project?: components["parameters"]["ProjectSelector"];
+                /** @description The name of the DAG whose step picks a model. */
+                dag: string;
+                /** @description What uses the connection: chat.completion, or the CLI of an agent.run or harness.run step. */
+                consumer: PathsModelChoicesGetParametersQueryConsumer;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The model choices */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ModelChoiceListResponse"];
+                };
+            };
+            default: components["responses"]["ConnectionError"];
+        };
+    };
     listConnectionTemplates: {
         parameters: {
             query: {
@@ -33874,6 +33987,13 @@ export enum PathsWikiGetParametersQueryOrder {
     asc = "asc",
     desc = "desc"
 }
+export enum PathsModelChoicesGetParametersQueryConsumer {
+    chat_completion = "chat.completion",
+    claude = "claude",
+    codex = "codex",
+    opencode = "opencode",
+    pi = "pi"
+}
 export enum DAGRunActivityQueueBlockedReason {
     noMatchingWorker = "noMatchingWorker",
     noAvailableWorker = "noAvailableWorker",
@@ -34703,6 +34823,18 @@ export enum ConnectionRedirectMode {
     loopback = "loopback",
     paste = "paste",
     device_code = "device_code"
+}
+export enum ModelProtocolName {
+    anthropic_messages = "anthropic-messages",
+    openai_chat = "openai-chat",
+    openai_responses = "openai-responses"
+}
+export enum EffortLevel {
+    low = "low",
+    medium = "medium",
+    high = "high",
+    xhigh = "xhigh",
+    max = "max"
 }
 export enum ConnectionAuthorizationPhase {
     waiting = "waiting",

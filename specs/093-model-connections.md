@@ -13,7 +13,10 @@ Implemented so far:
   in the connection's token state. A create is `connected` at once, and a
   rotation sets `connected`.
 - The [Presets](#presets) as data of the server, for validation and
-  defaults. `GET /connection-providers` does not list them yet.
+  defaults. `GET /connection-providers` lists the provider `model` with
+  them: each protocol's base URL and auth, and the protocol of the models
+  URL, yet no hint for a base URL that a person gives. `dagu connection
+  providers` prints them.
 - `POST /connections` with `provider: model`, and `PATCH
   /connections/{name}` with `key`, `protocols`, and `allowed_models`
   ([REST API](#rest-api)): a write-only key, a blank key that keeps the
@@ -112,13 +115,25 @@ Implemented so far:
   configuration of the process that runs it, a worker's on a worker. A
   CLI step does not take `llm.connection` under the policy yet, step 2 of
   the CLI order of [Keys](#keys), so it needs its own `connection`.
+- `GET /model-choices` ([REST API](#rest-api)), for whoever may edit the
+  DAG and read its connections ([Permissions](#permissions)): the model
+  connections of the DAG's project, or of its workspace while projects
+  are off, for a consumer of
+  [Choosing the Protocol](#choosing-the-protocol). A connection that
+  serves none of the consumer's protocols is listed disabled, with the
+  reason. Each other one lists the models of its stored catalog, with
+  the effort levels that both the CLI and the model accept, as
+  [CLIs](#clis) states. It starts no read of a catalog, however old. The
+  answer also names the DAG's `llm.connection`, and `llm.model` when it
+  is one model. It has no aliases yet.
 
 Not implemented yet: shared keys, `models_url` of `custom`, the items 4
 and 6 of the
 adapter [Contract](#contract), the item 5 beyond an `agent.run` step of
 `codex`, `llm.connection` for a CLI step under [Policy](#policy), the
 gateway of Spec 094 beyond `chat.completion`, `claude`, `codex`,
-`opencode`, and `pi`, `GET /model-choices`, and the
+`opencode`, and `pi`, the adapters' aliases, which
+`GET /model-choices` does not list yet, and the
 [User Interface](#user-interface).
 
 **Open items.** These points are not decided:
@@ -777,9 +792,9 @@ This spec adds to the routes of Spec 107:
 | `POST /connections`, `PATCH /connections/{name}` | Create or change a model connection. A `key` field sets or rotates the key. A blank `key` keeps it. A request that names a `model` app is refused |
 | `POST /oauth-apps`, `PATCH /oauth-apps/{id}` | Create or change a shared key, with the provider `model`. `PATCH` rotates its key while connections use it |
 | `POST /oauth-apps/{id}/shares` | Share a shared key with projects, or with all projects |
-| `GET /connections/{name}/models` | The catalog. It calls no provider |
+| `GET /connections/{name}/models` | The catalog. It waits for no provider call, yet a catalog older than `ai.models_refresh_hours` starts a read in the background, as [When Dagu Reads](#when-dagu-reads) states |
 | `POST /connections/{name}/models/reload` | Read the models now, and answer with the catalog |
-| `GET /model-choices?project=<name>&dag=<name>&consumer=<name>` | The connections that a step of the DAG can use, with models, display names, effort levels, aliases, and the reason a connection is disabled. `consumer` is a CLI or `chat.completion`, as in [Choosing the Protocol](#choosing-the-protocol). It resolves and authorizes the DAG in `project`, as Spec 102 states |
+| `GET /model-choices?project=<name>&dag=<name>&consumer=<name>` | The connections that a step of the DAG can use, with models, display names, effort levels, aliases (not implemented yet, see [Status](#status)), and the reason a connection is disabled. The models come from the stored catalogs: it starts no read. `consumer` is a CLI or `chat.completion`, as in [Choosing the Protocol](#choosing-the-protocol). It resolves and authorizes the DAG in `project`, as Spec 102 states |
 
 - No response holds a key or a value derived from it. A response holds
   `keySet` and `keyUpdatedAt`.
@@ -796,7 +811,7 @@ This spec adds to the routes of Spec 107:
 | Create, change, rotate, share, or delete a shared key | `admin` |
 | Create, change, rotate, or remove a model connection, or set its `allowed_models` | `manager` or above in its project |
 | Reload or test a model connection | `developer` or above in its project |
-| Read the model choices of a DAG | Whoever may edit the DAG |
+| Read the model choices of a DAG | Whoever may edit the DAG and read the connections of its project |
 
 ## Audit
 

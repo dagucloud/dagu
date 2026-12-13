@@ -67,6 +67,13 @@ var consumerProtocols = map[string][]Protocol{
 	ConsumerPi:             {ProtocolAnthropicMessages, ProtocolOpenAIResponses, ProtocolOpenAIChat},
 }
 
+// IsModelConsumer reports whether consumer is a model consumer of Spec 093
+// "Choosing the Protocol".
+func IsModelConsumer(consumer string) bool {
+	_, ok := consumerProtocols[consumer]
+	return ok
+}
+
 var (
 	// ErrModelConnection refuses a model connection to every consumer but a
 	// model step: no step, secrets entry, mail account, or route receives

@@ -199,6 +199,7 @@ const operations = [
   'DELETE /inventories/{inventoryId}/nodes/{nodeName}',
   'PUT /inventories/{inventoryId}/nodes/{nodeName}',
   'POST /inventory-imports',
+  'GET /model-choices',
   'POST /node-connection-tests',
   'POST /node-host-keys',
   'GET /node-labels',

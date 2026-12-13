@@ -57,6 +57,15 @@ var cliEffortLevels = map[string][]string{
 	"pi": {"low", "medium", "high", "xhigh"},
 }
 
+// CLIEffortLevels returns the effort levels that the CLI provider accepts,
+// from the lowest.
+func CLIEffortLevels(provider string) []string {
+	if levels, ok := cliEffortLevels[provider]; ok {
+		return slices.Clone(levels)
+	}
+	return slices.Clone(effortLevels)
+}
+
 // agentRunDraft carries the with of an agent.run step from the normalization
 // of the action to the build of the step. Only the normalizer creates it, and
 // it has no exported field, so a YAML key cannot fill it.

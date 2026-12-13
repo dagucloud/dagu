@@ -66,8 +66,9 @@ func hideConnectionRoutes(mountedAPIPath string) func(http.Handler) http.Handler
 }
 
 // isConnectionPath reports whether path, under mountedAPIPath, is that of
-// a connection endpoint: its first segment is oauth-apps or connections,
-// or starts with connection-, or it is the notification connection's.
+// a connection endpoint: its first segment is oauth-apps, connections, or
+// model-choices, or starts with connection-, or it is the notification
+// connection's.
 func isConnectionPath(path, mountedAPIPath string) bool {
 	relative, ok := strings.CutPrefix(path, strings.TrimSuffix(mountedAPIPath, "/"))
 	if !ok {
@@ -78,7 +79,7 @@ func isConnectionPath(path, mountedAPIPath string) bool {
 		return true
 	}
 	root, _, _ := strings.Cut(relative, "/")
-	return root == "oauth-apps" || root == "connections" || strings.HasPrefix(root, "connection-")
+	return root == "oauth-apps" || root == "connections" || root == "model-choices" || strings.HasPrefix(root, "connection-")
 }
 
 // ConnectionsEnabled reports whether the experimental_connections switch

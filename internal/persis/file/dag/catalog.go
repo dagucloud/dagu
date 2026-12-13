@@ -29,6 +29,9 @@ type catalog struct {
 	entries []*indexv1.DAGIndexEntry
 	byStem  map[string]*indexv1.DAGIndexEntry
 	errors  []string
+	// conflictedStems holds the stems of the entries left out because
+	// another entry has the same file name or DAG name.
+	conflictedStems map[string]struct{}
 	// skippedLinks holds the stems of file symlinks that discovery passed
 	// over because they lead out of the DAG directory.
 	skippedLinks map[string]struct{}
@@ -301,8 +304,9 @@ func (store *Store) resolvedBaseConfig() string {
 
 func newCatalog(entries []*indexv1.DAGIndexEntry, scanErrors []error, checkConflicts bool) *catalog {
 	result := &catalog{
-		byStem:       make(map[string]*indexv1.DAGIndexEntry),
-		skippedLinks: make(map[string]struct{}),
+		byStem:          make(map[string]*indexv1.DAGIndexEntry),
+		conflictedStems: make(map[string]struct{}),
+		skippedLinks:    make(map[string]struct{}),
 	}
 
 	stemGroups := make(map[string][]string)
@@ -344,6 +348,7 @@ func newCatalog(entries []*indexv1.DAGIndexEntry, scanErrors []error, checkConfl
 
 	for _, entry := range entries {
 		if _, excluded := conflicted[entry.FilePath]; excluded {
+			result.conflictedStems[entryStem(entry)] = struct{}{}
 			continue
 		}
 		result.entries = append(result.entries, entry)
@@ -365,6 +370,17 @@ func newCatalog(entries []*indexv1.DAGIndexEntry, scanErrors []error, checkConfl
 	}
 	sort.Strings(result.errors)
 	return result
+}
+
+// conflicted reports whether stem matches a stem of conflictedStems. The
+// match ignores case, since a file system may.
+func (c *catalog) conflicted(stem string) bool {
+	for name := range c.conflictedStems {
+		if strings.EqualFold(name, stem) {
+			return true
+		}
+	}
+	return false
 }
 
 func entryStem(entry *indexv1.DAGIndexEntry) string {
