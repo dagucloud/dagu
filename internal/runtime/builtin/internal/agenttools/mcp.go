@@ -166,6 +166,13 @@ func (s *MCPSession) Close(ctx context.Context) {
 		slog.Int("calls", past))
 }
 
+// mcpVerdict is the outcome of a call, and whether the gateway sent its
+// tools/call to the server.
+type mcpVerdict struct {
+	outcome runctx.MCPOutcome
+	sent    bool
+}
+
 // mcpBinding ties a tool of the catalog to its server.
 type mcpBinding struct {
 	session *MCPSession
@@ -231,8 +238,9 @@ func inputSchema(raw json.RawMessage) map[string]any {
 // fits resultMax bytes; 0 sets no limit.
 func (b *mcpBinding) call(ctx context.Context, args string, resultMax int) (string, error) {
 	start := time.Now()
-	text, outcome, sent, err := b.session.decide(ctx, b, args, resultMax)
-	b.session.record.Called(b.server.conn.Name, outcome, sent)
+	text, verdict, err := b.session.decide(ctx, b, args, resultMax)
+	outcome := verdict.outcome
+	b.session.record.Called(b.server.conn.Name, outcome, verdict.sent)
 	if outcome == mcpBudgetExhausted {
 		return "", err
 	}
@@ -262,10 +270,9 @@ func jsonObject(text string) bool {
 	return json.Unmarshal([]byte(text), &object) == nil && object != nil
 }
 
-// decide returns the result of a call and its outcome: the first refusal
-// in the order of Spec 095 Credentials, or the server's answer. sent
-// reports that the call went to the server.
-func (s *MCPSession) decide(ctx context.Context, b *mcpBinding, args string, resultMax int) (_ string, _ runctx.MCPOutcome, sent bool, _ error) {
+// decide returns the result of a call and its verdict: the first refusal
+// in the order of Spec 095 Credentials, or the server's answer.
+func (s *MCPSession) decide(ctx context.Context, b *mcpBinding, args string, resultMax int) (string, mcpVerdict, error) {
 	s.mu.Lock()
 	s.calls++
 	over := s.calls > mcpBudget
@@ -274,16 +281,16 @@ func (s *MCPSession) decide(ctx context.Context, b *mcpBinding, args string, res
 	}
 	s.mu.Unlock()
 	if over {
-		return "", mcpBudgetExhausted, false, refusal(mcpBudgetExhausted, fmt.Sprintf("the attempt made the %d calls that the gateway allows", mcpBudget))
+		return "", mcpVerdict{outcome: mcpBudgetExhausted}, refusal(mcpBudgetExhausted, fmt.Sprintf("the attempt made the %d calls that the gateway allows", mcpBudget))
 	}
 	if len(args) > mcpMaxArguments {
-		return "", mcpRequestTooLarge, false, refusal(mcpRequestTooLarge, fmt.Sprintf("the arguments are over %d MiB", mcpMaxArguments>>20))
+		return "", mcpVerdict{outcome: mcpRequestTooLarge}, refusal(mcpRequestTooLarge, fmt.Sprintf("the arguments are over %d MiB", mcpMaxArguments>>20))
 	}
 	if args != "" && !jsonObject(args) {
-		return "", mcpInvalidArguments, false, refusal(mcpInvalidArguments, "the arguments are not a JSON object")
+		return "", mcpVerdict{outcome: mcpInvalidArguments}, refusal(mcpInvalidArguments, "the arguments are not a JSON object")
 	}
 	if !b.tool.Unattended {
-		return "", mcpApprovalRequired, false, refusal(mcpApprovalRequired,
+		return "", mcpVerdict{outcome: mcpApprovalRequired}, refusal(mcpApprovalRequired,
 			fmt.Sprintf("the tool %q of connection %q is a write tool that unattended does not name", b.tool.Tool.Name, b.server.conn.Name))
 	}
 	ctx, cancel := context.WithTimeout(ctx, mcpCallTimeout)
@@ -293,12 +300,12 @@ func (s *MCPSession) decide(ctx context.Context, b *mcpBinding, args string, res
 	case server.turn <- struct{}{}:
 		defer func() { <-server.turn }()
 	case <-ctx.Done():
-		return "", runctx.MCPUpstreamUnavailable, false, refusal(runctx.MCPUpstreamUnavailable, "the call did not start in time")
+		return "", mcpVerdict{outcome: runctx.MCPUpstreamUnavailable}, refusal(runctx.MCPUpstreamUnavailable, "the call did not start in time")
 	}
 	if err := s.check(ctx, server, b.tool); err != nil {
 		var cerr *runctx.MCPCallError
 		errors.As(err, &cerr)
-		return "", cerr.Outcome, false, err
+		return "", mcpVerdict{outcome: cerr.Outcome}, err
 	}
 	if args == "" {
 		args = "{}"
@@ -306,7 +313,7 @@ func (s *MCPSession) decide(ctx context.Context, b *mcpBinding, args string, res
 	res, err := s.gateway.Call(ctx, server.conn, server.generation, b.tool.Tool.Name, json.RawMessage(args))
 	if err != nil {
 		var cerr *runctx.MCPCallError
-		return "", s.failed(server, err), errors.As(err, &cerr) && cerr.Dispatched, err
+		return "", mcpVerdict{outcome: s.failed(server, err), sent: errors.As(err, &cerr) && cerr.Dispatched}, err
 	}
 	text := res.Text
 	limit := resultMax
@@ -316,7 +323,7 @@ func (s *MCPSession) decide(ctx context.Context, b *mcpBinding, args string, res
 	}
 	if len(res.Structured) > 0 {
 		if limit > 0 && len(res.Structured) > limit {
-			return "", runctx.MCPResultTooLarge, true, refusal(runctx.MCPResultTooLarge,
+			return "", mcpVerdict{outcome: runctx.MCPResultTooLarge, sent: true}, refusal(runctx.MCPResultTooLarge,
 				fmt.Sprintf("the structuredContent of the result is over the result limit of %d bytes", resultMax))
 		}
 		// The text is cut, never the JSON, which then stays valid.
@@ -335,9 +342,9 @@ func (s *MCPSession) decide(ctx context.Context, b *mcpBinding, args string, res
 		if text == "" {
 			text = mcpEmptyError
 		}
-		return "", mcpToolError, true, errors.New(text)
+		return "", mcpVerdict{outcome: mcpToolError, sent: true}, errors.New(text)
 	}
-	return text, mcpOK, true, nil
+	return text, mcpVerdict{outcome: mcpOK, sent: true}, nil
 }
 
 // check returns the refusal of a call of tool to server before it is sent,

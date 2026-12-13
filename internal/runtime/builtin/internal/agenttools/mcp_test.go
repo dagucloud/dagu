@@ -282,8 +282,8 @@ func TestMCPCallSent(t *testing.T) {
 			t.Parallel()
 			f := newMCPFixture(t, tt.tool)
 			f.gateway.answer = tt.answer
-			_, _, sent, _ := f.session.decide(context.Background(), f.registry.tools["docs__search"].MCP, `{}`, 0)
-			assert.Equal(t, tt.wantSent, sent)
+			_, verdict, _ := f.session.decide(context.Background(), f.registry.tools["docs__search"].MCP, `{}`, 0)
+			assert.Equal(t, tt.wantSent, verdict.sent)
 		})
 	}
 }
