@@ -487,3 +487,34 @@ func TestServiceAccounts_KeyAudit(t *testing.T) {
 		assert.NotContains(t, body, listed.Key)
 	}
 }
+
+// A rename through /api-keys to a taken name stores a numbered name, and
+// the key's audit entry names the account as stored.
+func TestServiceAccounts_KeyAuditNamesStoredAccount(t *testing.T) {
+	t.Parallel()
+	server := setupBuiltinAuthServer(t, func(cfg *config.Config) { cfg.Server.Audit.Enabled = true })
+	admin := getAdminToken(t, server)
+	createServiceAccount(t, server, admin, api.CreateServiceAccountRequest{Name: "taken", Role: api.UserRoleViewer})
+	key := createAccountKey(t, server, admin, "solo-1", "solo")
+
+	taken := "taken"
+	var updated api.APIKeyResponse
+	server.Client().Patch("/api/v1/api-keys/"+key.ApiKey.Id, api.UpdateAPIKeyRequest{ServiceAccountName: &taken}).
+		WithBearerToken(admin).ExpectStatus(http.StatusOK).Send(t).Unmarshal(t, &updated)
+	require.Equal(t, "taken-2", *updated.ApiKey.ServiceAccountName)
+
+	var logs api.AuditLogsResponse
+	server.Client().Get("/api/v1/audit?category=api_key").WithBearerToken(admin).
+		ExpectStatus(http.StatusOK).Send(t).Unmarshal(t, &logs)
+	found := false
+	for _, entry := range logs.Entries {
+		if entry.Action != "api_key_update" {
+			continue
+		}
+		found = true
+		var details map[string]any
+		require.NoError(t, json.Unmarshal([]byte(*entry.Details), &details))
+		assert.Equal(t, "taken-2", details["service_account_name"])
+	}
+	assert.True(t, found)
+}

@@ -340,6 +340,10 @@ func (s *Service) CreateServiceAccountKey(
 		key.ServiceAccountID = account.ID
 		// The key keeps a copy of the account's access for older releases.
 		applyServiceAccount(key, account)
+		// A request that went away would never receive the secret.
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		if err := held(); err != nil {
 			return err
 		}

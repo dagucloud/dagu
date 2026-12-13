@@ -328,9 +328,6 @@ func (a *API) UpdateAPIKey(ctx context.Context, request api.UpdateAPIKeyRequestO
 	if input.OwnerUserID != nil {
 		updateDetails["owner_user_id"] = *input.OwnerUserID
 	}
-	if input.ServiceAccountName != nil {
-		updateDetails["service_account_name"] = *input.ServiceAccountName
-	}
 	if input.ProjectGrants != nil {
 		updateDetails["project_grants"] = *input.ProjectGrants
 	}

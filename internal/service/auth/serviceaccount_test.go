@@ -1000,6 +1000,24 @@ func TestCreateServiceAccountKey(t *testing.T) {
 	assert.Len(t, data.records(t, persis.CollectionAPIKeys), auth.MaxServiceAccountKeys)
 }
 
+// A create whose request went away before the key is stored stores no key,
+// since no one would receive its secret.
+func TestCreateServiceAccountKeyCanceled(t *testing.T) {
+	data := newKeyData()
+	svc := data.start(t)
+	account := createAccountWithKeys(t, svc, "ci", 0)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	input := restKeyInput("ci-1")
+	input.Check = func(context.Context, *auth.ServiceAccount) error {
+		cancel()
+		return nil
+	}
+	_, err := svc.CreateServiceAccountKey(ctx, account.ID, input, "admin-id")
+	require.ErrorIs(t, err, context.Canceled)
+	assert.Empty(t, data.records(t, persis.CollectionAPIKeys))
+}
+
 // Two processes create a key on an account one key below the limit at once.
 // The second waits for the first, so the account never exceeds the limit.
 func TestCreateServiceAccountKeyRace(t *testing.T) {
