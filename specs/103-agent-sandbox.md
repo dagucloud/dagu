@@ -47,6 +47,7 @@ In short:
 - A DAG with a step that has the key `secrets` has step scope.
 - With step scope, a step gets only the secrets that it lists. Otherwise it gets every secret.
 - An agent step, in any DAG, a `foreach` step and a step in its body get no secret.
+- The DAG-level values that reach every step get no secret with step scope or with an agent step.
 - On a worker, the value of a registry secret arrives only when a step that lists it starts.
 
 ### The key
@@ -62,7 +63,7 @@ Dagu masks the values of all secrets of the run in every log and record, as in S
 - `secrets` in `defaults`. The error tells the author to set the key on each step.
 - a reference `${NAME}` to a secret, or to the process variable that a secret with provider `env`
   reads, in a field that does not get the secret: a field of an agent step in any DAG, and the
-  fields of [Step scope](#step-scope) in a DAG with step scope
+  fields of [Step scope](#step-scope)
 
 ### Step scope
 
@@ -74,6 +75,10 @@ no step:
   `ssh.shell` and `preconditions`
 - in a DAG of `type: agent`, `llm` and the `description` of a task, which the agent reads. Each
   action gets the secrets that its list names ([Spec 032](032-agent-dag.md#secrets)).
+
+A DAG with an agent step and no step scope applies the same rule to the DAG-level fields except
+`preconditions`, because their value reaches the agent step too. A DAG precondition runs in no
+step, so there it may name a secret.
 
 These fields get every secret, because only Dagu reads them: the SSH login (`ssh` except `shell`),
 `smtp`, `mail_accounts`, `error_mail`, `info_mail`, `wait_mail`, `registry_auths`, `s3`, `otel`,
