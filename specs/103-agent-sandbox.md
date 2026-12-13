@@ -416,8 +416,8 @@ can pass it.
   lets it see them. Keep secrets out of process arguments.
 - What a restricted user leaves in `/tmp`, `/var/tmp` or `/dev/shm` stays, for a later step that
   runs as the same user.
-- A sandboxed agent step in the child run of a tool call of a sandboxed agent step fails before it
-  starts, because the parent holds the restricted user. The error names both steps.
+- An agent step in the child run of a tool call of a sandboxed agent step fails before it starts,
+  with or without `sandbox: true`, because the agent chose its input. The error names both steps.
 - Step scope follows names, not values. A step can read a secret with provider `env` from the
   environment of the Dagu process. Dagu does not check a dotenv file or a computed value.
 
