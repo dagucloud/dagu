@@ -2,7 +2,7 @@
 
 ## Status
 
-Partially implemented. Worker support for `agent.run` is planned.
+Partially implemented.
 
 On main:
 
@@ -17,9 +17,9 @@ On main:
   the start goes on and the worker enrolls. `dagu worker --check` runs the same check and reports
   such a check as incomplete, with exit code 1. An embedded worker checks when it starts.
 
-- On a worker, an `agent.run` step fails when Dagu sets up its executor, before its CLI starts:
-  `step "<name>": agent.run is not supported on a worker by this version of Dagu yet; run the DAG
-  without a worker`. Admission can refuse the run before any step starts, and the sandbox setup of
+- A worker runs an `agent.run` step under the contract of [`agent.run` on a
+  worker](#agentrun-on-a-worker), with the match and the errors of that section. Admission can
+  refuse the run before any step starts, and the sandbox setup of
   [Spec 103](103-agent-sandbox.md#status) can fail the step before executor setup.
 - A worker runs isolated steps with the sandbox of its own configuration, the one it checked, also
   when it is embedded. With `sandbox.mode: user`, the process uses the first ID of its range as its
@@ -38,14 +38,14 @@ On main:
 - A worker reports the status of each step, with its child runs, to the coordinator. A task carries
   a snapshot of each skill of its DAG.
 - A coordinator sends an attempt on a worker the files of a skill as the contract of
-  [`agent.run` on a worker](#agentrun-on-a-worker) states. No step uses them while an `agent.run`
-  step on a worker is refused. Only a step of the DAG of the dispatched attempt gets them: a step of
-  a child DAG that runs in the process of the worker fails its mount with `skills_mount`.
+  [`agent.run` on a worker](#agentrun-on-a-worker) states. Only a step of the DAG of the dispatched
+  attempt gets them: a step of a child DAG that runs in the process of the worker fails its mount
+  with `skills_mount`.
 
 Not implemented yet: the pool of restricted users, one for each sandboxed agent step
 ([Spec 103](103-agent-sandbox.md#pool-of-restricted-users-planned)), the checks of a user before a step gets
-it, the [clean state between runs](#clean-state-between-runs), the handling of one user [when isolation is
-lost](#when-isolation-is-lost), and [`agent.run` on a worker](#agentrun-on-a-worker).
+it, the [clean state between runs](#clean-state-between-runs), and the handling of one user [when
+isolation is lost](#when-isolation-is-lost).
 
 ## Scope
 
@@ -132,8 +132,7 @@ step without the key needs none.
 
 This section applies to a sandboxed agent step on a worker with a sandbox. Each control is marked: **main** (on main),
 **planned** (in this spec, not built), or **deployment** (a requirement that Dagu does not check).
-The rows assume the default of [Open items](#open-items). Worker `agent.run` support is planned:
-on main, `agent.run` runs only in a local run.
+The rows assume the default of [Open items](#open-items).
 
 ### Assets
 
@@ -169,7 +168,7 @@ on main, `agent.run` runs only in a local run.
 | The agent calls the coordinator. | Deployment: TLS and `coordinator.require_token: true`, and the restricted user cannot read the token or the worker key ([Security settings](#security-settings)). | Health calls, and enrollment with an invite, follow their own rules ([108](108-peer-transport.md)). |
 | A worker credential is stolen, or a worker is compromised. | Main: a built-in worker certificate acts for a run only when it accepted the run, and can be revoked ([108](108-peer-transport.md)). Deployment: only user 0 can read the credential. | A compromised worker exposes its current and later runs, its readable volumes, its credentials and its network paths. A stolen certificate can act as that worker, including claiming work, until it expires or is revoked. A stolen peer token has broader scope, subject to the attempt checks. |
 | The agent calls a tool of the tool bridge. | Main: a tool of the bridge takes no input that the agent sets ([091](091-agent-node.md#status)). An input that the agent sets later is agent data under 104. | The agent can call any tool in its allowed catalog. A tool that trusts its arguments. |
-| The agent returns a false result. | Main: a local `agent.run` checks the shape of the result when the step sets `output_schema`, and a workflow can add a gate. | The content of a result can be false. |
+| The agent returns a false result. | Main: an `agent.run` step checks the shape of the result when the step sets `output_schema`, and a workflow can add a gate. | The content of a result can be false. |
 | The agent escapes the restricted user through a kernel flaw. | Out of scope. A user namespace or a runtime such as gVisor reduces the risk. | The flaw. The agent then holds the worker process and the runs that it takes until it is replaced. |
 
 ## Routing
@@ -281,15 +280,41 @@ A failure that Spec 103 limits to one work directory does not stop the worker.
 
 ## `agent.run` on a worker
 
-This section is planned. Until it is built, an `agent.run` step on a worker is refused, as
-[Status](#status) states.
-
 A worker reports whether it supports the contract of this section. The coordinator sends a run of a
-DAG with an `agent.run` step only to a worker that reports this support, and only when the
-coordinator supports it too. A sandbox alone does not show this support. A worker runs an
-`agent.run` step only when it supports the contract and its coordinator also states that it
-supports it. Otherwise the worker refuses the step before the CLI starts. How each side states its
-support is left to the implementation.
+DAG with an `agent.run` step on a model connection, counting the steps and the handler steps of the
+DAG and of each local DAG of its file, only to a worker that reports this support, and only when the
+coordinator supports it too. A sandbox alone does not show this support: a run that also needs a
+sandbox goes only to a worker that reports both. A worker runs an `agent.run` step only when it
+supports the contract and the coordinator that sent the run also states that it supports it, also
+in a child run that the worker runs in its own process. Otherwise the worker refuses the step before
+the CLI starts:
+
+```text
+step "<name>": the coordinator that sent this run does not run agent.run on a worker; upgrade the coordinator
+```
+
+How each side states its support is left to the implementation. A worker or a coordinator of an
+older release states none: a coordinator that supports the contract never sends a run with an
+`agent.run` step to an older worker, and under an older coordinator such a step fails on every
+worker.
+
+### No worker that runs `agent.run`
+
+A run whose matching workers run every other consumer of its connections
+([Spec 094](094-ai-gateway.md#version-check)) but not `agent.run` follows the rules of [No worker
+with a sandbox](#no-worker-with-a-sandbox), with its own message: `Runnable` and `WorkerReady` are
+false with the reason `NoMatchingWorker` and a message that names `agent.run` and tells to upgrade
+the matching workers, and a dispatch that fails has the error:
+
+```text
+no worker runs agent.run: upgrade the matching workers
+```
+
+When no matching worker runs `agent.run` or has a sandbox, this error comes before the one of a
+missing sandbox. A run bound to a worker node that does not run `agent.run` fails at once, as with a
+missing sandbox.
+
+### The contract
 
 The contract adds to what main has, the status of each step and the skill snapshots:
 
@@ -314,6 +339,11 @@ The contract adds to what main has, the status of each step and the skill snapsh
   them from there after it checks the version again. The coordinator sends each skill to an attempt
   at most three times: once, and again after a transfer that failed. The limits apply per
   coordinator process; a restart or another replica starts a fresh count.
+- A DAG of `dags` that the worker gets by name from the coordinator comes as its text alone,
+  without the base config and the file that a local run gives it. The step fails when it starts,
+  before its CLI starts, with an error that names the DAG and says to put it in the file of the
+  step. A DAG of the file of the step, or of a DAG folder of the worker, keeps the rules of a local
+  run ([Spec 091](091-agent-node.md#tool-bridge)).
 
 A step with a model connection sends its model requests through the relay to the gateway in the
 coordinator ([Spec 094](094-ai-gateway.md#where-the-gateway-runs)), not through the proxy. The
@@ -368,10 +398,12 @@ never goes to the proxy. On main, Dagu adds `127.0.0.1` and `localhost` to `NO_P
 | Case | Result |
 | --- | --- |
 | A run that needs a sandbox, when workers match the other rules and none has a sandbox | The rules of [No worker with a sandbox](#no-worker-with-a-sandbox). |
+| A run with an `agent.run` step on a model connection, when workers match the other rules and none runs `agent.run` | The rules of [No worker that runs `agent.run`](#no-worker-that-runs-agentrun). |
 | A failed check of [Start](#start) | The worker exits with code 1. |
 | An agent step with `sandbox: true` on a worker without a sandbox | The step fails before its CLI starts ([Spec 103](103-agent-sandbox.md#default-and-errors)). |
 | Isolation lost for a restricted user | The step fails and the run stops (Spec 103). On main, isolation stops for the whole process. With the pool, that user is out of use in the worker until the process exits, and the worker keeps polling. |
-| An `agent.run` step on a worker that does not support [its contract](#agentrun-on-a-worker), or on main | The step fails before its CLI starts. |
+| An `agent.run` step on a worker whose coordinator does not state that it runs [its contract](#agentrun-on-a-worker) | The step fails before its CLI starts. |
+| A DAG of `dags` that a worker gets by name from the coordinator | The step fails before its CLI starts. |
 
 ## Examples
 
@@ -408,8 +440,6 @@ The example assumes:
   connection for `claude` in the default project.
 - The default of [Open items](#open-items).
 
-Main refuses the key `sandbox` of `agent.run`, and refuses an `agent.run` step on a worker.
-
 ### Worker configuration
 
 A worker on built-in TLS, which enrolls with an invite of Spec 108. The deployment gives the invite
@@ -436,12 +466,12 @@ Each item has a default. The default applies until the owner decides.
 
 ## Conformance
 
-No black-box test exists for this spec. `TestAgentRunClaudeRefused` covers the refusal of
-`agent.run` on a worker at the executor.
+`conformance/spec092_agent_workers` runs `agent.run` on a worker with a fake `claude`: the
+provider gets the key from the coordinator, the step gets the masked result, and the coordinator
+keeps the stream file.
 
 Planned black-box tests cover the match by sandbox and its condition, the check at start, the
 two runs with sandboxed agent steps at once on the same worker as two restricted users, a failed cleanup,
-a run that
-is active when isolation is lost, and `agent.run` on a worker with a fake `claude`. A test that
+and a run that is active when isolation is lost. A test that
 switches to the restricted user needs Linux, user ID 0 and the no-new-privileges flag, like the
 tests of [Spec 103](103-agent-sandbox.md#conformance).
