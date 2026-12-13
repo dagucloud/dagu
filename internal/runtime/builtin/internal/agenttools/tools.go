@@ -55,6 +55,11 @@ type toolInfo struct {
 	Fixed map[string]string
 	// Skills is set for the tool load_skill.
 	Skills *skillBinding
+	// Schema, when set, is the input schema of a tool that has no Params,
+	// a tool of the MCP gateway.
+	Schema map[string]any
+	// MCP is set for a tool of the MCP gateway.
+	MCP *mcpBinding
 }
 
 // loadToolDAG returns the DAG that a tool runs: a local DAG of the same file
@@ -113,12 +118,16 @@ func (r *ToolRegistry) ToLLMTools() []llmpkg.Tool {
 	tools := make([]llmpkg.Tool, 0, len(r.tools))
 	for _, name := range r.names() {
 		info := r.tools[name]
+		parameters := info.Schema
+		if parameters == nil {
+			parameters = toolschema.Build(info.Params)
+		}
 		tools = append(tools, llmpkg.Tool{
 			Type: "function",
 			Function: llmpkg.ToolFunction{
 				Name:        info.Name,
 				Description: info.Description,
-				Parameters:  toolschema.Build(info.Params),
+				Parameters:  parameters,
 			},
 		})
 	}

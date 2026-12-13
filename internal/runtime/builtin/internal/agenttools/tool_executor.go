@@ -140,6 +140,15 @@ func (e *ToolExecutor) executeToolCall(ctx context.Context, tc llmpkg.ToolCall) 
 	if found && info.Skills != nil {
 		return executeSkillToolCall(tc, info), ir.SubDAGRun{}, false
 	}
+	if found && info.MCP != nil {
+		result := ir.ToolResult{ToolCallID: tc.ID, Name: toolName}
+		content, err := info.MCP.call(ctx, tc.Function.Arguments, e.resultMaxBytes)
+		if err != nil {
+			result.Error = mcpErrorText(err)
+		}
+		result.Content = content
+		return result, ir.SubDAGRun{}, false
+	}
 
 	// Get the DAG for this tool
 	dag, ok := e.registry.GetDAGByToolName(toolName)

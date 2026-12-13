@@ -5,7 +5,9 @@ package chat
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
+	"io"
 	"strings"
 	"testing"
 
@@ -23,7 +25,7 @@ import (
 
 // A step whose mcp_servers pass the start checks pins the offered tools:
 // those in tools, every tool when tools is left out, and none when it is
-// empty. It then fails with mcp_calls_not_enabled before any model request.
+// empty.
 func TestMCPServersPinned(t *testing.T) {
 	t.Parallel()
 	gateway := fakeMCPGateway{"docs": catalogOf("search", "read.page"), "tracker": catalogOf("add_comment", "close"), "wiki": catalogOf("edit")}
@@ -36,14 +38,48 @@ func TestMCPServersPinned(t *testing.T) {
 
 	exec, err := newChatExecutor(ctx, step)
 	require.NoError(t, err)
-	pins, err := exec.(*Executor).pinMCPTools(ctx)
+	servers, err := exec.(*Executor).pinMCPTools(ctx)
 	require.NoError(t, err)
-	assert.Equal(t, map[string]pinnedTool{
-		"docs__search":         {connection: "docs", name: "search", hash: "h-search"},
-		"docs__read_page":      {connection: "docs", name: "read.page", hash: "h-read.page"},
-		"tracker__add_comment": {connection: "tracker", name: "add_comment", hash: "h-add_comment", unattended: true},
-	}, pins)
-	require.ErrorIs(t, exec.Run(ctx), errMCPCallsNotEnabled)
+	pinned := make(map[string][]string)
+	for _, server := range servers {
+		pinned[server.Connection.Name] = []string{}
+		for _, tool := range server.Tools {
+			pinned[server.Connection.Name] = append(pinned[server.Connection.Name], fmt.Sprintf("%s=%s:%s:%t", tool.Name, tool.Tool.Name, tool.Tool.Hash, tool.Unattended))
+		}
+	}
+	assert.Equal(t, map[string][]string{
+		"docs":    {"docs__search=search:h-search:false", "docs__read_page=read.page:h-read.page:false"},
+		"tracker": {"tracker__add_comment=add_comment:h-add_comment:true"},
+		"wiki":    {},
+	}, pinned)
+}
+
+// The model calls a tool of the gateway: the gateway sends the call, the
+// model gets its result, the step log has its line, and the record names
+// the tool's source mcp:<connection>.
+func TestMCPServersCall(t *testing.T) {
+	t.Parallel()
+	ctx := mcpContext(t, fakeMCPGateway{"docs": catalogOf("search")})
+	exec, err := newChatExecutor(ctx, mcpStep(ir.MCPServer{Connection: "docs", Unattended: []string{"search"}}))
+	require.NoError(t, err)
+	var stderr strings.Builder
+	exec.SetStderr(&stderr)
+	exec.SetStdout(io.Discard)
+	model := &scriptedProvider{responses: []*llmpkg.ChatResponse{
+		{ToolCalls: []llmpkg.ToolCall{{ID: "call-1", Type: "function", Function: llmpkg.ToolCallFunction{Name: "docs__search", Arguments: `{"q":"notes"}`}}}},
+		{Content: "Found it."},
+	}}
+	exec.(*Executor).newProvider = func(context.Context, *ir.LLMConfig) (llmpkg.Provider, error) { return model, nil }
+
+	require.NoError(t, exec.Run(ctx))
+	requests := model.Requests()
+	require.Len(t, requests, 2)
+	require.Len(t, requests[0].Tools, 1)
+	assert.Equal(t, "docs__search", requests[0].Tools[0].Function.Name)
+	last := requests[1].Messages[len(requests[1].Messages)-1]
+	assert.Equal(t, `search answered {"q":"notes"}`, last.Content)
+	assert.Contains(t, stderr.String(), "mcp call docs search: ok in ")
+	assert.Equal(t, "mcp:docs", exec.(*Executor).GetToolDefinitions()[0].Source)
 }
 
 // Each failed start check fails the step before any model request, naming
@@ -116,14 +152,13 @@ func TestMCPServersStartFailures(t *testing.T) {
 			require.NoError(t, err)
 			err = exec.Run(ctx)
 			require.ErrorContains(t, err, tt.wantErr)
-			assert.NotErrorIs(t, err, errMCPCallsNotEnabled)
 		})
 	}
 }
 
-// A step loaded with an empty mcp_servers offers no MCP tool and still
-// stops after its start checks, before any model request.
-func TestMCPServersEmptyStops(t *testing.T) {
+// A step loaded with an empty mcp_servers makes its start checks, offers no
+// MCP tool, and runs.
+func TestMCPServersEmpty(t *testing.T) {
 	t.Parallel()
 	dag, err := spec.LoadYAML(context.Background(), []byte(`
 steps:
@@ -135,11 +170,13 @@ steps:
 	ctx := mcpContext(t, fakeMCPGateway{})
 	exec, err := newChatExecutor(ctx, dag.Steps[0])
 	require.NoError(t, err)
+	exec.SetStdout(io.Discard)
 	model := &scriptedProvider{responses: []*llmpkg.ChatResponse{{Content: "done"}}}
 	exec.(*Executor).newProvider = func(context.Context, *ir.LLMConfig) (llmpkg.Provider, error) { return model, nil }
 
-	require.ErrorIs(t, exec.Run(ctx), errMCPCallsNotEnabled)
-	assert.Empty(t, model.Requests())
+	require.NoError(t, exec.Run(ctx))
+	require.Len(t, model.Requests(), 1)
+	assert.Empty(t, model.Requests()[0].Tools)
 }
 
 // A run without the MCP gateway, such as a run on a worker, fails the step
@@ -187,6 +224,13 @@ func (g fakeMCPGateway) Tools(_ context.Context, conn *connection.Connection) (*
 		return catalog, nil
 	}
 	return nil, fmt.Errorf("%w: connection %q: the connection was never connected", broker.ErrReconnectRequired, conn.Name)
+}
+
+func (fakeMCPGateway) Check(context.Context, *connection.Connection, int64) error { return nil }
+
+// Call answers with the tool's name and the arguments it got.
+func (fakeMCPGateway) Call(_ context.Context, _ *connection.Connection, _ int64, tool string, args json.RawMessage) (*runtime.MCPResult, error) {
+	return &runtime.MCPResult{Text: tool + " answered " + string(args)}, nil
 }
 
 func catalogOf(names ...string) *connection.Catalog {

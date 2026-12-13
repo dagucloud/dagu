@@ -59,22 +59,30 @@ Implemented so far:
   static connection, and so do the token broker and the coordinator's
   token answers to workers. A run on a worker fails admission with a
   loopback `resource`.
-- `mcp_servers` on `chat.completion`, step 2 of the order below: `dagu
-  validate` checks each entry as [One Key](#one-key) states, admission
-  checks each connection, and the step makes the checks of
-  [Tools](#tools) and [Tool Names](#tool-names) when it starts, reading
-  the gateway's own catalog of an OAuth connection, before it fails with
-  `mcp_calls_not_enabled`. A run in which the gateway is not available
-  fails the step with `gateway_unavailable`, and a child DAG that runs in
-  the process of its parent on a worker with `connection_forbidden`. No
-  worker reports the consumer `mcp_servers` yet, so no worker runs such a
-  DAG. The
+- `mcp_servers` on `chat.completion` in a local run, steps 2 and 3 of the
+  order below: `dagu validate` checks each entry as [One Key](#one-key)
+  states, admission checks each connection, and the step makes the checks
+  of [Tools](#tools) and [Tool Names](#tool-names) when it starts,
+  reading the gateway's own catalog of an OAuth connection. The model then
+  calls the offered tools through the gateway in the step's process, under
+  [Calls](#calls), [Credentials](#credentials), and [Limits](#limits):
+  the allow-list, `unattended`, the pinned tools and their recheck, the
+  order of the outcomes before a call, the budget, the hold of a 429, and
+  one retry of an OAuth call after a 401. The gateway opens a session with
+  the server for each call, and closes it when the call ends. Each call
+  within the budget has its line in the step log and in the process log,
+  and the end of the attempt one line of each for the calls past it. A run
+  in which the gateway is not available fails the step with
+  `gateway_unavailable`, and a child DAG that runs in the process of its
+  parent on a worker with `connection_forbidden`. No worker reports the
+  consumer `mcp_servers` yet, so no worker runs such a DAG. The
   coordinator answers a connection that a DAG names only in
   `mcp_servers` to a check-only request alone, as Spec 107
   [Workers](107-connections.md#workers) states.
 
-`mcp_servers` on `agent.run` and `harness.run`, the calls of the
-[MCP Gateway](#mcp-gateway), the CLI, and the
+`mcp_servers` on `agent.run` and `harness.run`, the
+[Loopback Listener](#loopback-listener), `chat.completion` on a worker,
+the fields of [Records](#records) in node status, and the
 [User Interface](#user-interface) come later. Until then `dagu validate`
 refuses `mcp_servers` on `agent.run` and `harness.run` steps.
 
@@ -88,9 +96,8 @@ The gateway comes in this order, each step working on its own:
 2. `mcp_servers` on `chat.completion`. `dagu validate` accepts it, and
    rejects a Google preset and an inline entry, naming the entry. A run
    makes the checks of [Tools](#tools) and [Tool Names](#tool-names)
-   when the step starts, and then fails the step with
-   `mcp_calls_not_enabled`. Implemented.
-3. The calls of `chat.completion` in a local run.
+   when the step starts. Implemented.
+3. The calls of `chat.completion` in a local run. Implemented.
 4. The [Records](#records), `agent.run` of `claude` in a local run, and
    `chat.completion` on a worker.
 5. `harness.run` of `claude` in a local run, and the user interface.
@@ -747,7 +754,6 @@ the step goes on.
 | Error | Phase | When |
 | --- | --- | --- |
 | `reconnect_required` | Start, call | At the start: a connection is not `connected`, or its app is `invalid`. In a call: as [Credentials](#credentials) orders it, the connection is `needs_reconnect`, or its app `invalid`, before the call is sent, or the server rejected the call because the connection needs a reconnect. A rejected retry while the connection stays `connected` gets `auth_rejected`, and a call that the server answered keeps its result |
-| `mcp_calls_not_enabled` | Start | The release checks `mcp_servers` but makes no call yet, as [Status](#status) states |
 | `gateway_unavailable` | Start, end of the attempt | The listener cannot start, or the coordinator does not serve the gateway ([On a Worker](#on-a-worker)). At the end, the CLI did not reach the gateway, as Spec 091 and Spec 067 state |
 | `connection_forbidden` | Start, listing, call | On a worker: a check of the coordinator in [On a Worker](#on-a-worker) fails, the step is in a child DAG that runs in the process of its parent, or a request dials a loopback or unspecified address |
 | `connection_changed` | Listing, call | The connection was rotated, reconnected, removed, or replaced during a listing of Spec 107 [Tool Catalog](107-connections.md#tool-catalog) that checks it, or since the attempt started |
@@ -764,7 +770,7 @@ the step goes on.
 | `upstream_unavailable` | Listing, call | A network failure, a timeout, a 5xx, or a refresh that failed for a reason that may pass. On a worker, also a call whose answer the worker never got from the coordinator |
 | `gateway_busy` | Call | On a worker, the call needs a new session while 128 are open. A call that an open session serves never gets it |
 | `request_too_large` | Call | On `chat.completion`, the arguments are over 1 MiB. On a worker, the request to the coordinator would be over 1 MiB, and the worker does not send it. A CLI's request over a limit of the listener gets the status 413 instead, with no MCP result |
-| `upstream_error` | Call | The server answered with an HTTP status that has no outcome of its own, such as 400 or 404 |
+| `upstream_error` | Call | The server answered with an HTTP status that has no outcome of its own, such as 400 or 404, or did not answer as an MCP server, or its answer holds a stored value where removal would change the result ([Credentials](#credentials)) |
 | `tool_error` | Call | The server answered the call with an MCP error, which the agent gets after removal ([Calls](#calls)). An HTTP or transport failure keeps its own outcome |
 | `result_too_large` | Call | The answer is over 8 MiB, or its `structuredContent` is over the result limit |
 | `confirmation_required` | Call | The server sent a confirmation request, which the gateway declined. The error names the rule and the ways to let the action through that Spec 107 [Confirmation Requests](107-connections.md#confirmation-requests) lists for `mcp.call` |
@@ -822,5 +828,11 @@ steps:
 
 ## Conformance
 
-No test exists yet. Each change that implements a part of this spec adds
-its tests here and updates [Status](#status).
+- `conformance/spec094_ai_gateway/mcp_servers_test.go`: a
+  `chat.completion` step of a local run calls a tool of a static
+  connection through the gateway, a write tool outside `unattended` gets
+  `approval_required` and is never sent, each call has its line in the
+  step log, and no file of the run holds the stored value.
+
+Each change that implements a part of this spec adds its tests here and
+updates [Status](#status).

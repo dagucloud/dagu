@@ -1,0 +1,426 @@
+// Copyright The Dagu Authors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+package agenttools
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"maps"
+	"math"
+	"net/http"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
+	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
+	"github.com/dagucloud/dagu/v2/internal/connection"
+	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v2/internal/runctx"
+)
+
+// The policy of the MCP gateway for one attempt (Spec 095 Tools, Limits).
+const (
+	// mcpBudget is how many calls an attempt makes, refused ones included.
+	mcpBudget = 100
+	// mcpMaxArguments bounds the arguments of one call.
+	mcpMaxArguments = 1 << 20
+	// mcpCallTimeout bounds a call, its wait for another call included.
+	mcpCallTimeout = 35 * time.Second
+	// mcpRecheck is how often a call reads the catalog again.
+	mcpRecheck = time.Minute
+	// mcpCatalogMaxAge is the age past which the catalog reader lists a
+	// server again (Spec 107 Tool Catalog): a refresh that fails leaves an
+	// older catalog.
+	mcpCatalogMaxAge = 10 * time.Minute
+	// mcpMaxHold is the longest Retry-After that holds a server; a longer
+	// one stops it for the step.
+	mcpMaxHold = 15 * time.Minute
+)
+
+// The outcomes that the policy gives a call (Spec 095 Errors).
+const (
+	mcpOK                 runctx.MCPOutcome = "ok"
+	mcpToolError          runctx.MCPOutcome = "tool_error"
+	mcpBudgetExhausted    runctx.MCPOutcome = "budget_exhausted"
+	mcpApprovalRequired   runctx.MCPOutcome = "approval_required"
+	mcpToolChanged        runctx.MCPOutcome = "tool_changed"
+	mcpCatalogUnavailable runctx.MCPOutcome = "catalog_unavailable"
+	mcpRequestTooLarge    runctx.MCPOutcome = "request_too_large"
+)
+
+// mcpToolSource is the source of a gateway tool in the catalog record.
+const mcpToolSource = "mcp:"
+
+// MCPServer is a server of a step's mcp_servers as an attempt starts: its
+// connection, the catalog that the gateway read, and the tools offered.
+type MCPServer struct {
+	Connection *connection.Connection
+	Catalog    *connection.Catalog
+	Tools      []MCPTool
+}
+
+// MCPTool is a tool that the gateway offers an attempt, pinned for it.
+type MCPTool struct {
+	// Name is the name that the model sees.
+	Name string
+	// Tool is the tool as the catalog listed it.
+	Tool       connection.Tool
+	Unattended bool
+}
+
+// MCPSession applies the policy of the MCP gateway to the calls of one
+// attempt of a step: the allow-list, unattended, the pinned tools, the
+// budget, the limits, and the hold of a 429. It writes a line for each call
+// to the step log, and sends the calls through the gateway of the run.
+type MCPSession struct {
+	gateway runctx.MCPGateway
+	stepLog io.Writer
+	servers []*mcpServer
+	// deadline, when set, is the end of the step's time.
+	deadline time.Time
+	now      func() time.Time
+
+	mu    sync.Mutex
+	calls int
+	// past counts the calls past the budget.
+	past int
+}
+
+// mcpServer is the state of one server for an attempt. A call holds turn
+// while it reads or changes the rest.
+type mcpServer struct {
+	conn       *connection.Connection
+	generation int64
+	tools      []MCPTool
+	turn       chan struct{}
+
+	// lost is connection_changed or reconnect_required, which holds for
+	// the rest of the attempt.
+	lost *runctx.MCPCallError
+	// changed holds the tools that tool_changed blocks.
+	changed   map[string]bool
+	checkedAt time.Time
+	listedAt  time.Time
+	stale     bool
+	// holdUntil and retryAfter are the hold of a 429; stopped holds the
+	// server for the rest of the step.
+	holdUntil  time.Time
+	retryAfter string
+	stopped    bool
+}
+
+// NewMCPSession returns the policy of an attempt over servers. stepLog
+// receives a line for each call; ctx's deadline is the end of the step.
+func NewMCPSession(ctx context.Context, gateway runctx.MCPGateway, servers []MCPServer, stepLog io.Writer) *MCPSession {
+	s := &MCPSession{gateway: gateway, stepLog: stepLog, now: time.Now}
+	if deadline, ok := ctx.Deadline(); ok {
+		s.deadline = deadline
+	}
+	now := s.now()
+	for _, server := range servers {
+		s.servers = append(s.servers, &mcpServer{
+			conn:       server.Connection,
+			generation: server.Catalog.Generation,
+			tools:      server.Tools,
+			turn:       make(chan struct{}, 1),
+			changed:    make(map[string]bool),
+			checkedAt:  now,
+			listedAt:   server.Catalog.ListedAt,
+		})
+	}
+	return s
+}
+
+// Close ends the attempt. Calls past the budget, which have no line of
+// their own, get one line in the step log and in the process log.
+func (s *MCPSession) Close(ctx context.Context) {
+	s.mu.Lock()
+	past := s.past
+	s.mu.Unlock()
+	if past == 0 {
+		return
+	}
+	_, _ = fmt.Fprintf(s.stepLog, "mcp gateway: %d calls past the budget of %d got %s\n", past, mcpBudget, mcpBudgetExhausted)
+	logger.Warn(ctx, "MCP gateway calls past the budget",
+		slog.String("action", "mcp_gateway_call"),
+		slog.String("outcome", string(mcpBudgetExhausted)),
+		slog.Int("calls", past))
+}
+
+// mcpBinding ties a tool of the catalog to its server.
+type mcpBinding struct {
+	session *MCPSession
+	server  *mcpServer
+	tool    MCPTool
+}
+
+// WithMCPTools returns a catalog that adds the tools of session's servers
+// to r, which may be nil, before the tools of skills, as Spec 090 orders
+// the effective catalog. They count against the step's max_tools.
+func (r *ToolRegistry) WithMCPTools(ctx context.Context, cfg *ir.LLMConfig, session *MCPSession) (*ToolRegistry, error) {
+	out := &ToolRegistry{tools: make(map[string]*toolInfo), dagNames: make(map[string]string)}
+	var skillTools []string
+	if r != nil {
+		maps.Copy(out.tools, r.tools)
+		maps.Copy(out.dagNames, r.dagNames)
+		out.skills = r.skills
+		for _, name := range r.names() {
+			if r.isSkillTool(name) {
+				skillTools = append(skillTools, name)
+			} else {
+				out.order = append(out.order, name)
+			}
+		}
+	}
+	b := &catalogBuilder{ctx: ctx, registry: out}
+	for _, server := range session.servers {
+		for _, tool := range server.tools {
+			var schema map[string]any
+			if json.Unmarshal(tool.Tool.InputSchema, &schema) != nil || schema == nil {
+				schema = map[string]any{"type": "object"}
+			}
+			if err := b.register(&toolInfo{
+				Name:        tool.Name,
+				Description: tool.Tool.Description,
+				Schema:      schema,
+				Source:      mcpToolSource + server.conn.Name,
+				MCP:         &mcpBinding{session: session, server: server, tool: tool},
+			}); err != nil {
+				return nil, err
+			}
+		}
+	}
+	out.order = append(out.order, skillTools...)
+	if count, limit := len(out.tools), MaxTools(ctx, cfg); count > limit {
+		return nil, fmt.Errorf("the effective tool catalog has %d tools, above max_tools %d", count, limit)
+	}
+	return out, nil
+}
+
+// call makes the call of a tool of the gateway with the arguments that the
+// model sent, and returns the text of its result, or of its error. The
+// text fits resultMax bytes; 0 sets no limit. Arguments that are not a JSON
+// object never reach the gateway, as a name outside the catalog does not.
+func (b *mcpBinding) call(ctx context.Context, args string, resultMax int) (string, error) {
+	var object map[string]json.RawMessage
+	if args != "" && json.Unmarshal([]byte(args), &object) != nil {
+		return "", errors.New("failed to parse arguments: they are not a JSON object")
+	}
+	start := time.Now()
+	text, outcome, err := b.session.decide(ctx, b, args, resultMax)
+	if outcome == mcpBudgetExhausted {
+		return "", err
+	}
+	if err != nil {
+		text = mcpErrorText(err)
+	}
+	ms := time.Since(start).Milliseconds()
+	_, _ = fmt.Fprintf(b.session.stepLog, "mcp call %s %s: %s in %d ms, %d bytes sent, %d bytes received\n",
+		b.server.conn.Name, b.tool.Tool.Name, outcome, ms, len(args), len(text))
+	logger.Info(ctx, "MCP gateway call",
+		slog.String("action", "mcp_gateway_call"),
+		slog.String("connection", b.server.conn.Name),
+		tag.Tool(b.tool.Tool.Name),
+		slog.String("outcome", string(outcome)),
+		slog.Int64("ms", ms),
+		slog.Int("requestBytes", len(args)),
+		slog.Int("resultBytes", len(text)))
+	return text, err
+}
+
+// decide returns the result of a call and its outcome: the first refusal
+// in the order of Spec 095 Credentials, or the server's answer.
+func (s *MCPSession) decide(ctx context.Context, b *mcpBinding, args string, resultMax int) (string, runctx.MCPOutcome, error) {
+	s.mu.Lock()
+	s.calls++
+	over := s.calls > mcpBudget
+	if over {
+		s.past++
+	}
+	s.mu.Unlock()
+	if over {
+		return "", mcpBudgetExhausted, refusal(mcpBudgetExhausted, fmt.Sprintf("the attempt made the %d calls that the gateway allows", mcpBudget))
+	}
+	if len(args) > mcpMaxArguments {
+		return "", mcpRequestTooLarge, refusal(mcpRequestTooLarge, fmt.Sprintf("the arguments are over %d MiB", mcpMaxArguments>>20))
+	}
+	if !b.tool.Unattended {
+		return "", mcpApprovalRequired, refusal(mcpApprovalRequired,
+			fmt.Sprintf("the tool %q of connection %q is a write tool that unattended does not name", b.tool.Tool.Name, b.server.conn.Name))
+	}
+	ctx, cancel := context.WithTimeout(ctx, mcpCallTimeout)
+	defer cancel()
+	server := b.server
+	select {
+	case server.turn <- struct{}{}:
+		defer func() { <-server.turn }()
+	case <-ctx.Done():
+		return "", runctx.MCPUpstreamUnavailable, refusal(runctx.MCPUpstreamUnavailable, "the call did not start in time")
+	}
+	if err := s.check(ctx, server, b.tool); err != nil {
+		var cerr *runctx.MCPCallError
+		errors.As(err, &cerr)
+		return "", cerr.Outcome, err
+	}
+	if args == "" {
+		args = "{}"
+	}
+	res, err := s.gateway.Call(ctx, server.conn, server.generation, b.tool.Tool.Name, json.RawMessage(args))
+	if err != nil {
+		return "", s.failed(server, err), err
+	}
+	text := res.Text
+	if len(res.Structured) > 0 {
+		if resultMax > 0 && len(res.Structured) > resultMax {
+			return "", runctx.MCPResultTooLarge, refusal(runctx.MCPResultTooLarge,
+				fmt.Sprintf("the structuredContent of the result is over the result limit of %d bytes", resultMax))
+		}
+		text = strings.TrimPrefix(text+"\n"+string(res.Structured), "\n")
+	}
+	text = truncateToolText(text, resultMax)
+	if res.IsError {
+		return "", mcpToolError, errors.New(text)
+	}
+	return text, mcpOK, nil
+}
+
+// check returns the refusal of a call of tool to server before it is sent,
+// in the order of Spec 095 Credentials, as an *runctx.MCPCallError.
+func (s *MCPSession) check(ctx context.Context, server *mcpServer, tool MCPTool) error {
+	if server.lost != nil {
+		return server.lost
+	}
+	if err := s.gateway.Check(ctx, server.conn, server.generation); err != nil {
+		return s.lose(server, err)
+	}
+	now := s.now()
+	if now.Sub(server.checkedAt) >= mcpRecheck {
+		server.checkedAt = now
+		s.refresh(ctx, server)
+	}
+	switch {
+	case server.changed[tool.Tool.Name]:
+		return refusal(mcpToolChanged, fmt.Sprintf("the tool %q of connection %q changed on the server since the attempt started", tool.Tool.Name, server.conn.Name))
+	case server.stopped:
+		return &runctx.MCPCallError{Outcome: runctx.MCPRateLimited, Text: "the server asked to wait past the step's time, so it is stopped for the step", RetryAfter: server.advertised(now)}
+	case now.Before(server.holdUntil):
+		return &runctx.MCPCallError{Outcome: runctx.MCPRateLimited, Text: "the server asked to wait before the next call", RetryAfter: server.retryAfter}
+	case server.stale && now.Sub(server.listedAt) > mcpCatalogMaxAge:
+		return refusal(mcpCatalogUnavailable, fmt.Sprintf("the tools of connection %q could not be read again", server.conn.Name))
+	}
+	return nil
+}
+
+// refresh reads server's catalog again, and blocks each pinned tool that
+// it lacks or lists with another hash. A failed read keeps the catalog.
+func (s *MCPSession) refresh(ctx context.Context, server *mcpServer) {
+	catalog, err := s.gateway.Tools(ctx, server.conn)
+	if err != nil {
+		server.stale = true
+		return
+	}
+	server.stale = false
+	server.listedAt = catalog.ListedAt
+	for _, pinned := range server.tools {
+		hash, listed := "", false
+		for _, tool := range catalog.Tools {
+			if tool.Name == pinned.Tool.Name {
+				hash, listed = tool.Hash, true
+				break
+			}
+		}
+		if !listed || hash != pinned.Tool.Hash {
+			server.changed[pinned.Tool.Name] = true
+		}
+	}
+}
+
+// failed returns the outcome of a call that err ended, and keeps what
+// holds for the server's later calls.
+func (s *MCPSession) failed(server *mcpServer, err error) runctx.MCPOutcome {
+	var cerr *runctx.MCPCallError
+	if !errors.As(err, &cerr) {
+		return runctx.MCPUpstreamError
+	}
+	if cerr.Outcome == runctx.MCPRateLimited {
+		s.hold(server, cerr)
+	}
+	_ = s.lose(server, err)
+	return cerr.Outcome
+}
+
+// lose keeps err when it is a connection_changed or reconnect_required,
+// which holds for the rest of the attempt, and returns it as an
+// *runctx.MCPCallError.
+func (s *MCPSession) lose(server *mcpServer, err error) error {
+	var cerr *runctx.MCPCallError
+	if !errors.As(err, &cerr) {
+		return refusal(runctx.MCPUpstreamUnavailable, fmt.Sprintf("connection %q could not be checked", server.conn.Name))
+	}
+	if cerr.Outcome == runctx.MCPConnectionChanged || cerr.Outcome == runctx.MCPReconnectRequired {
+		server.lost = cerr
+	}
+	return cerr
+}
+
+// hold holds server for the Retry-After of cerr, a rate_limited answer,
+// which carries it only when it is valid. A Retry-After past the step's
+// time or past 15 minutes stops the server for the step.
+func (s *MCPSession) hold(server *mcpServer, cerr *runctx.MCPCallError) {
+	now := s.now()
+	until, ok := retryAt(cerr.RetryAfter, now)
+	if !ok {
+		cerr.RetryAfter = ""
+		return
+	}
+	if until.Sub(now) > mcpMaxHold || (!s.deadline.IsZero() && until.After(s.deadline)) {
+		server.stopped = true
+	}
+	if until.After(server.holdUntil) {
+		server.holdUntil, server.retryAfter = until, cerr.RetryAfter
+	}
+}
+
+// advertised returns the Retry-After of the hold while its time has not
+// passed.
+func (server *mcpServer) advertised(now time.Time) string {
+	if now.Before(server.holdUntil) {
+		return server.retryAfter
+	}
+	return ""
+}
+
+// retryAt returns the time that a Retry-After names: a number of seconds
+// or an HTTP date.
+func retryAt(value string, now time.Time) (time.Time, bool) {
+	value = strings.TrimSpace(value)
+	if value == "" {
+		return time.Time{}, false
+	}
+	if seconds, err := strconv.Atoi(value); err == nil && seconds >= 0 {
+		return now.Add(time.Duration(min(seconds, math.MaxInt32)) * time.Second), true
+	}
+	at, err := http.ParseTime(value)
+	return at, err == nil
+}
+
+// mcpErrorText returns the text of err, a failed call, that the model gets:
+// its outcome and text, and the Retry-After of rate_limited.
+func mcpErrorText(err error) string {
+	var cerr *runctx.MCPCallError
+	if errors.As(err, &cerr) && cerr.RetryAfter != "" {
+		return cerr.Error() + "; retry after " + cerr.RetryAfter
+	}
+	return err.Error()
+}
+
+func refusal(outcome runctx.MCPOutcome, text string) *runctx.MCPCallError {
+	return &runctx.MCPCallError{Outcome: outcome, Text: text}
+}

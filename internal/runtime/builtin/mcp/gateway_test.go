@@ -118,7 +118,7 @@ func TestGatewayCallStatus(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			srv := newGatewayServer(t, func(w http.ResponseWriter, r *http.Request) bool {
+			srv := newGatewayServer(t, func(w http.ResponseWriter, _ *http.Request) bool {
 				for name, value := range tt.header {
 					w.Header().Set(name, value)
 				}
