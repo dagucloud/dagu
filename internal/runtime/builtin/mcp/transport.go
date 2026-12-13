@@ -14,6 +14,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/dagucloud/dagu/v2/internal/connection/mcpclient/mcpprobe"
 )
 
 // maxRateLimitBody bounds the part of an HTTP 429 body read for the
@@ -40,6 +42,9 @@ type observingTransport struct {
 	session context.Context
 	// closeWait bounds the DELETE that closes the session.
 	closeWait time.Duration
+	// requestTimeout, when set, bounds each other request, its body read
+	// included.
+	requestTimeout time.Duration
 
 	mu      sync.Mutex
 	over    bool
@@ -48,6 +53,12 @@ type observingTransport struct {
 	unavail int
 	limited *rateLimit
 	netFail error
+	// scope is the scope of a 403 with insufficient_scope, and scoped
+	// reports one.
+	scope  string
+	scoped bool
+	// status is the first other status of 400 or more.
+	status int
 }
 
 func (t *observingTransport) RoundTrip(req *http.Request) (*http.Response, error) {
@@ -55,9 +66,12 @@ func (t *observingTransport) RoundTrip(req *http.Request) (*http.Response, error
 		ctx    context.Context
 		cancel context.CancelFunc
 	)
-	if req.Method == http.MethodDelete {
+	switch {
+	case req.Method == http.MethodDelete:
 		ctx, cancel = context.WithTimeout(req.Context(), t.closeWait)
-	} else {
+	case t.requestTimeout > 0:
+		ctx, cancel = context.WithTimeout(req.Context(), t.requestTimeout)
+	default:
 		ctx, cancel = context.WithCancel(req.Context())
 	}
 	if t.session != nil {
@@ -92,10 +106,15 @@ func (t *observingTransport) RoundTrip(req *http.Request) (*http.Response, error
 	case err == nil && t.authz == 0 &&
 		(resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden):
 		t.authz = resp.StatusCode
+		if resp.StatusCode == http.StatusForbidden {
+			t.scope, t.scoped = mcpprobe.ChallengeScope(resp.Header)
+		}
 	case limit != nil && t.limited == nil:
 		t.limited = limit
 	case err == nil && t.unavail == 0 && isUnavailableStatus(resp.StatusCode):
 		t.unavail = resp.StatusCode
+	case err == nil && t.status == 0 && resp.StatusCode >= http.StatusBadRequest:
+		t.status = resp.StatusCode
 	}
 	return resp, err
 }
@@ -204,6 +223,21 @@ func (t *observingTransport) redirectStatus() int {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	return t.redir
+}
+
+// insufficientScope returns the scope of a 403 with insufficient_scope.
+func (t *observingTransport) insufficientScope() (string, bool) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.scope, t.scoped
+}
+
+// otherStatus returns the first status of 400 or more that no other
+// accessor reports.
+func (t *observingTransport) otherStatus() int {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.status
 }
 
 func (t *observingTransport) unavailableStatus() int {

@@ -5,6 +5,7 @@ package runctx
 
 import (
 	"context"
+	"encoding/json"
 	"io"
 	"maps"
 	"net/http"
@@ -683,7 +684,62 @@ type MCPGateway interface {
 	// connected or its app is invalid, and with an outcome of Spec 095
 	// Errors when a listing fails.
 	Tools(ctx context.Context, conn *connection.Connection) (*connection.Catalog, error)
+	// Check reports whether conn can take a call with the credential of
+	// generation, the generation of the catalog an attempt starts with,
+	// without sending a request. It fails with an *MCPCallError of
+	// connection_changed once conn was rotated, reconnected, removed, or
+	// replaced since, and of reconnect_required while conn is not
+	// connected or its app is invalid.
+	Check(ctx context.Context, conn *connection.Connection, generation int64) error
+	// Call sends one tools/call of tool, with the JSON object args, to
+	// conn's server with the credential of generation, and returns the
+	// server's answer with every stored value removed. A call that gets no
+	// answer to hand to the agent fails with an *MCPCallError.
+	Call(ctx context.Context, conn *connection.Connection, generation int64, tool string, args json.RawMessage) (*MCPResult, error)
 }
+
+// MCPResult is an MCP server's answer to a tool call, with every stored
+// value of its connection removed (Spec 095 "Calls").
+type MCPResult struct {
+	// Text holds the text content, and a line that names the type of each
+	// other content item.
+	Text string
+	// Structured is the structuredContent of the answer, or nil.
+	Structured json.RawMessage
+	// IsError is set for a tool error: a result with isError, or an MCP
+	// error answer.
+	IsError bool
+}
+
+// MCPOutcome is an outcome of a call of the MCP gateway (Spec 095
+// "Errors").
+type MCPOutcome string
+
+// The outcomes of a call that the server side of the MCP gateway gives.
+const (
+	MCPConnectionChanged    MCPOutcome = "connection_changed"
+	MCPReconnectRequired    MCPOutcome = "reconnect_required"
+	MCPAuthRejected         MCPOutcome = "auth_rejected"
+	MCPInsufficientScope    MCPOutcome = "insufficient_scope"
+	MCPRateLimited          MCPOutcome = "rate_limited"
+	MCPUpstreamUnavailable  MCPOutcome = "upstream_unavailable"
+	MCPUpstreamError        MCPOutcome = "upstream_error"
+	MCPResultTooLarge       MCPOutcome = "result_too_large"
+	MCPConfirmationRequired MCPOutcome = "confirmation_required"
+)
+
+// MCPCallError is a call of the MCP gateway that was refused or got no
+// answer to hand to the agent. Its text names no endpoint and holds no
+// stored value.
+type MCPCallError struct {
+	Outcome MCPOutcome
+	Text    string
+	// RetryAfter is the Retry-After of a rate_limited answer as the server
+	// sent it, or empty.
+	RetryAfter string
+}
+
+func (e *MCPCallError) Error() string { return string(e.Outcome) + ": " + e.Text }
 
 // WithMCPGateway sets the gateway of the MCP servers of the run's steps.
 func WithMCPGateway(gateway MCPGateway) ContextOption {

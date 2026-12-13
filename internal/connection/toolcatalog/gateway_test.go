@@ -234,6 +234,25 @@ type gatewayFixture struct {
 	source broker.Source
 }
 
+// A gateway call of an OAuth connection sends its token only to the
+// connection's URL. After a 401 that it reports, it sends the token that
+// the broker returns, and masks each token it sent and the URL's path.
+func TestGatewayTokenCall(t *testing.T) {
+	t.Parallel()
+	source := &fakeTokenSource{token: "first-oauth-token", renewed: "second-oauth-token"}
+	conn := &connection.Connection{Name: "docs", Provider: connection.ProviderMCP, Resource: "https://docs.example.com" + gatewayPath}
+	call, err := toolcatalog.NewGatewayMCPLister(source, mcpprobe.New(nil)).Call(testCtx(t), conn)
+	require.NoError(t, err)
+	assert.Equal(t, conn.Resource, call.Endpoint())
+
+	require.NoError(t, call.Rejected(testCtx(t)))
+	assert.Equal(t, []string{"first-oauth-token"}, source.rejectedTokens())
+	assert.Equal(t, "a ******* b ******* c *******", call.Mask("a first-oauth-token b second-oauth-token c path-secret-value"))
+
+	_, err = call.Transport().RoundTrip(httptest.NewRequest(http.MethodPost, "https://other.example.com/mcp", nil))
+	require.Error(t, err)
+}
+
 // newGatewayFixture returns a fixture whose stored token is gatewayToken.
 func newGatewayFixture(t *testing.T, list listFunc) *gatewayFixture {
 	t.Helper()

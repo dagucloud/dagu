@@ -5,10 +5,13 @@ package toolcatalog
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"net/textproto"
 	"strings"
+	"sync"
 
 	"github.com/dagucloud/dagu/v2/internal/connection"
 	"github.com/dagucloud/dagu/v2/internal/connection/broker"
@@ -96,6 +99,110 @@ func (l *GatewayMCPLister) ListGateway(ctx context.Context, conn *connection.Con
 			return nil, CredentialFailure(conn, err)
 		}
 	}
+}
+
+// TokenCall is one tool call's access, for the MCP gateway, to the server
+// of an OAuth mcp connection, with a token of the broker. Its transport
+// sends the token only to the connection's resource itself, with a
+// verified certificate, no redirect, and no proxy, and it removes each
+// token that it sent from what the server returns (Spec 095 Credentials).
+type TokenCall struct {
+	source broker.Source
+	conn   *connection.Connection
+	base   http.RoundTripper
+
+	mu sync.Mutex
+	// sent lists each token that the call sent; the last one is current.
+	sent  []string
+	scrub *scrubber
+}
+
+// Call opens a tool call to conn's server with a token that stays valid
+// for broker.StepMinTTL. It fails, sending nothing, with the outcome of
+// CredentialFailure while no such token can be had.
+func (l *GatewayMCPLister) Call(ctx context.Context, conn *connection.Connection) (*TokenCall, error) {
+	token, _, err := l.source.Token(ctx, conn, "", broker.StepMinTTL)
+	if err != nil {
+		return nil, CredentialFailure(conn, err)
+	}
+	c := &TokenCall{
+		source: l.source,
+		conn:   conn,
+		base:   l.client.Transport(connection.StaticCredential{Resource: conn.Resource}),
+	}
+	c.use(token)
+	return c, nil
+}
+
+// use makes token the one that requests carry.
+func (c *TokenCall) use(token string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.sent = append(c.sent, token)
+	c.scrub = newTokenScrubber(connection.StaticCredential{Resource: c.conn.Resource, Token: token}, c.sent)
+}
+
+func (c *TokenCall) current() (string, *scrubber) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.sent[len(c.sent)-1], c.scrub
+}
+
+// Endpoint returns the server's URL, the only one that Transport sends to.
+func (c *TokenCall) Endpoint() string { return c.conn.Resource }
+
+// Transport returns the transport that adds the current token to each
+// request.
+func (c *TokenCall) Transport() http.RoundTripper { return c }
+
+func (c *TokenCall) RoundTrip(req *http.Request) (*http.Response, error) {
+	token, _ := c.current()
+	req = req.Clone(req.Context())
+	req.Header.Set("Authorization", "Bearer "+token)
+	return c.base.RoundTrip(req)
+}
+
+// Mask returns text with each token sent and the resource masked.
+func (c *TokenCall) Mask(text string) string {
+	_, s := c.current()
+	return s.mask(text)
+}
+
+// Schema returns schema with the tokens masked in its free text, as
+// StaticCall.Schema does.
+func (c *TokenCall) Schema(schema json.RawMessage) (json.RawMessage, error) {
+	_, s := c.current()
+	return s.scrubJSON(schema)
+}
+
+// Result returns raw with the tokens masked, as StaticCall.Result does.
+func (c *TokenCall) Result(raw json.RawMessage) (json.RawMessage, error) {
+	_, s := c.current()
+	return s.scrubResult(raw, false)
+}
+
+// Structured returns v scrubbed, as StaticCall.Structured does.
+func (c *TokenCall) Structured(v any) (json.RawMessage, error) {
+	raw, err := json.Marshal(v)
+	if err != nil {
+		return nil, errResultUnsafe
+	}
+	_, s := c.current()
+	return s.scrubResult(raw, true)
+}
+
+// Rejected reports the current token, which the server answered with 401,
+// to the broker, as Spec 107 Rejected Tokens states, and makes the token
+// that the broker returns the current one. It fails with the outcome of
+// CredentialFailure when the broker has no token to return.
+func (c *TokenCall) Rejected(ctx context.Context) error {
+	token, _ := c.current()
+	next, _, err := c.source.Rejected(ctx, c.conn, "", token, broker.StepMinTTL)
+	if err != nil {
+		return CredentialFailure(c.conn, err)
+	}
+	c.use(next)
+	return nil
 }
 
 // newTokenScrubber returns a scrubber of cred's resource and of each token

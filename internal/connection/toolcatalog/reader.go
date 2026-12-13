@@ -224,6 +224,23 @@ func (r *Reader) GatewayCatalog(ctx context.Context, conn *connection.Connection
 	return r.read(ctx, conn, t)
 }
 
+// Current reports whether conn, an mcp connection, and its credential of
+// generation are still stored, as the MCP gateway checks before a call. It
+// fails with connection_changed after a rotation, a reconnect, a removal,
+// or a replacement, which ConnectionChanged reports, and with
+// reconnect_required when the credential cannot be read.
+func (r *Reader) Current(ctx context.Context, conn *connection.Connection, generation int64) error {
+	t := target{static: conn.Grant == connection.GrantStatic, gateway: conn.Grant != connection.GrantStatic, generation: generation}
+	if err := r.credentialCurrent(ctx, conn, t); err != nil {
+		return fmt.Errorf("connection %q: %w", conn.Name, err)
+	}
+	return nil
+}
+
+// ConnectionChanged reports whether err is a connection_changed of a
+// checked listing or of Current.
+func ConnectionChanged(err error) bool { return errors.Is(err, errConnectionChanged) }
+
 // read returns the catalog of t for conn, listing it when it is stale or
 // missing.
 func (r *Reader) read(ctx context.Context, conn *connection.Connection, t target) (*connection.Catalog, error) {

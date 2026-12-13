@@ -74,6 +74,10 @@ type staticCall struct {
 	// rejectErr is what the report of the first 401 returned.
 	rejectErr error
 	rejected  atomic.Bool
+	// opened is set once the session opened, and rejectedOpening records
+	// that the first 401 came before.
+	opened          atomic.Bool
+	rejectedOpening bool
 }
 
 // connectStatic opens the call's access to the server of its static
@@ -175,6 +179,7 @@ func (w *formWatch) endLine() {
 // is never retried.
 func (sc *staticCall) reject(ctx context.Context) {
 	sc.rejectOnce.Do(func() {
+		sc.rejectedOpening = !sc.opened.Load()
 		sc.rejectErr = sc.access.Rejected(context.WithoutCancel(ctx))
 		sc.rejected.Store(true)
 	})

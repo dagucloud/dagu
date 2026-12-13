@@ -151,6 +151,9 @@ func (l *StaticMCPLister) Call(ctx context.Context, conn *connection.Connection)
 // Endpoint returns the server's URL, the only one that Transport sends to.
 func (c *StaticCall) Endpoint() string { return c.key.Credential.Resource }
 
+// Generation returns the credential generation that the call holds.
+func (c *StaticCall) Generation() int64 { return c.key.Generation }
+
 // Transport returns the transport that adds the values to each request.
 func (c *StaticCall) Transport() http.RoundTripper { return c.transport }
 

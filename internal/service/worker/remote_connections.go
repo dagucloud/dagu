@@ -5,6 +5,7 @@ package worker
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -182,6 +183,14 @@ type childMCPGateway struct{}
 func (childMCPGateway) Admit(context.Context) error { return errChildMCPServers }
 
 func (childMCPGateway) Tools(context.Context, *connection.Connection) (*connection.Catalog, error) {
+	return nil, errChildMCPServers
+}
+
+func (childMCPGateway) Check(context.Context, *connection.Connection, int64) error {
+	return errChildMCPServers
+}
+
+func (childMCPGateway) Call(context.Context, *connection.Connection, int64, string, json.RawMessage) (*runtime.MCPResult, error) {
 	return nil, errChildMCPServers
 }
 
