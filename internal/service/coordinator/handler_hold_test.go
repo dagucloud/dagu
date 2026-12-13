@@ -6,6 +6,7 @@ package coordinator
 import (
 	"context"
 	"errors"
+	"slices"
 	"testing"
 	"time"
 
@@ -529,6 +530,65 @@ func TestDispatchSandboxTaskWaitsForSandboxWorker(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, polled.Task)
 	assert.Equal(t, "run-user", polled.Task.DagRunId)
+}
+
+// agentRunDefinition is a definition whose agent.run step runs on a model
+// connection.
+const agentRunDefinition = "steps:\n  - name: review\n    action: agent.run\n" +
+	"    with: {prompt: hello, provider: claude, connection: anthropic-main, model: claude-sonnet-4-6}\n"
+
+// A run with an agent.run step on a model connection goes only to a worker
+// that runs agent.run. While the matching workers run every other consumer
+// of the run but not agent.run, as workers of an older release do, the run
+// waits under the agent.run conditions, or is refused with the hold off. The
+// task that a worker gets states that the coordinator runs agent.run on a
+// worker (Spec 092).
+func TestDispatchAgentRunTaskWaitsForAgentRunWorker(t *testing.T) {
+	t.Parallel()
+
+	gpu := map[string]string{"type": "gpu"}
+	older := slices.DeleteFunc(spec.SupportedConnectionConsumers(), func(consumer string) bool {
+		return consumer == spec.ConnectionConsumerAgentRun
+	})
+	olderWorker := dispatch.WorkerHeartbeatRecord{
+		WorkerID: "worker-old", Labels: gpu, LastHeartbeatAt: time.Now().UnixMilli(), SandboxMode: new(""),
+		ConnectionTokens: true, ConnectionConsumers: older,
+	}
+	agentTask := func(runID string) *coordinatorv1.Task {
+		task := cpuTask(runID)
+		task.WorkerSelector = gpu
+		task.Definition = agentRunDefinition
+		return task
+	}
+
+	f := newHoldFixture(t, time.Hour)
+	ctx := t.Context()
+	require.NoError(t, f.heartbeats.Upsert(ctx, olderWorker))
+	_, err := f.h.Dispatch(ctx, &coordinatorv1.DispatchRequest{Task: agentTask("run-agent")})
+	require.NoError(t, err)
+	held := f.status(t, "run-agent")
+	assert.Equal(t, ir.Queued, held.Status)
+	workerReady, ok := conditionOf(held.Conditions, ir.DAGRunConditionWorkerReady)
+	require.True(t, ok)
+	assert.Equal(t, ir.NoAgentRunWorkerReadyMessage, workerReady.Message)
+	f.pollNoneWith(t, &coordinatorv1.PollRequest{
+		WorkerId: "worker-old", PollerId: "p-old", Labels: gpu, ConnectionTokens: true, ConnectionConsumers: older,
+	})
+
+	polled, err := f.h.Poll(ctx, &coordinatorv1.PollRequest{
+		WorkerId: "worker-new", PollerId: "p1", Labels: gpu, ConnectionTokens: true,
+		ConnectionConsumers: spec.SupportedConnectionConsumers(),
+	})
+	require.NoError(t, err)
+	require.NotNil(t, polled.Task)
+	assert.Equal(t, "run-agent", polled.Task.DagRunId)
+	assert.True(t, polled.Task.AgentRun, "the coordinator states that it runs agent.run on a worker")
+
+	refused := newHoldFixture(t, 0)
+	require.NoError(t, refused.heartbeats.Upsert(ctx, olderWorker))
+	_, err = refused.h.Dispatch(ctx, &coordinatorv1.DispatchRequest{Task: agentTask("run-refused")})
+	assert.Equal(t, codes.FailedPrecondition, status.Code(err))
+	assert.Equal(t, "no worker runs agent.run: upgrade the matching workers", status.Convert(err).Message())
 }
 
 // A heartbeat record that a coordinator predating connection consumers

@@ -1026,6 +1026,10 @@ type Task struct {
 	// previous_status carry. The child masks each, and its agent.run steps
 	// never get one.
 	ParentSecrets []string `protobuf:"bytes,55,rep,name=parent_secrets,json=parentSecrets,proto3" json:"parent_secrets,omitempty"`
+	// Set by a coordinator that runs agent.run on a worker (Spec 092) on each
+	// task that it hands to a worker. A worker refuses the agent.run steps of
+	// a task without it.
+	AgentRun      bool `protobuf:"varint,56,opt,name=agent_run,json=agentRun,proto3" json:"agent_run,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1433,6 +1437,13 @@ func (x *Task) GetParentSecrets() []string {
 	return nil
 }
 
+func (x *Task) GetAgentRun() bool {
+	if x != nil {
+		return x.AgentRun
+	}
+	return false
+}
+
 func (x *Task) SetOperation(v Operation) {
 	x.Operation = v
 }
@@ -1649,6 +1660,10 @@ func (x *Task) SetParentSecrets(v []string) {
 	x.ParentSecrets = v
 }
 
+func (x *Task) SetAgentRun(v bool) {
+	x.AgentRun = v
+}
+
 func (x *Task) HasPreviousStatus() bool {
 	if x == nil {
 		return false
@@ -1786,6 +1801,10 @@ type Task_builder struct {
 	// previous_status carry. The child masks each, and its agent.run steps
 	// never get one.
 	ParentSecrets []string
+	// Set by a coordinator that runs agent.run on a worker (Spec 092) on each
+	// task that it hands to a worker. A worker refuses the agent.run steps of
+	// a task without it.
+	AgentRun bool
 }
 
 func (b0 Task_builder) Build() *Task {
@@ -1846,6 +1865,7 @@ func (b0 Task_builder) Build() *Task {
 	x.SkillsJson = b.SkillsJson
 	x.NeedsSandbox = b.NeedsSandbox
 	x.ParentSecrets = b.ParentSecrets
+	x.AgentRun = b.AgentRun
 	return m0
 }
 
@@ -12398,7 +12418,7 @@ const file_proto_coordinator_v1_coordinator_proto_rawDesc = "" +
 	"\x0fDispatchRequest\x12(\n" +
 	"\x04task\x18\x01 \x01(\v2\x14.coordinator.v1.TaskR\x04task\x12>\n" +
 	"\x1badmission_reservation_token\x18\x02 \x01(\tR\x19admissionReservationToken\"\x12\n" +
-	"\x10DispatchResponse\"\xc8\x12\n" +
+	"\x10DispatchResponse\"\xe5\x12\n" +
 	"\x04Task\x127\n" +
 	"\toperation\x18\x06 \x01(\x0e2\x19.coordinator.v1.OperationR\toperation\x12)\n" +
 	"\x11root_dag_run_name\x18\x01 \x01(\tR\x0erootDagRunName\x12%\n" +
@@ -12468,7 +12488,8 @@ const file_proto_coordinator_v1_coordinator_proto_rawDesc = "" +
 	"\vskills_json\x185 \x01(\tR\n" +
 	"skillsJson\x12#\n" +
 	"\rneeds_sandbox\x186 \x01(\bR\fneedsSandbox\x12%\n" +
-	"\x0eparent_secrets\x187 \x03(\tR\rparentSecrets\x1aA\n" +
+	"\x0eparent_secrets\x187 \x03(\tR\rparentSecrets\x12\x1b\n" +
+	"\tagent_run\x188 \x01(\bR\bagentRun\x1aA\n" +
 	"\x13WorkerSelectorEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01B\x18\n" +

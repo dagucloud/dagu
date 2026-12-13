@@ -282,6 +282,10 @@ message Task {
   // previous_status carry. The child masks each, and its agent.run steps
   // never get one.
   repeated string parent_secrets = 55;
+  // Set by a coordinator that runs agent.run on a worker (Spec 092) on each
+  // task that it hands to a worker. A worker refuses the agent.run steps of
+  // a task without it.
+  bool agent_run = 56;
 }
 
 // ProjectScope addresses the runs of one project: those of its own DAGs, or

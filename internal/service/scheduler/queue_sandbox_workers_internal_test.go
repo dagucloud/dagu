@@ -65,3 +65,14 @@ func TestQueuedAgentRunWaitsForSandboxWorker(t *testing.T) {
 	// A run bound to a worker node fails rather than waits (Spec 089).
 	assert.True(t, isWorkerNodeUnreachable(fmt.Errorf(`worker node "gpu-1": %w`, refusal)))
 }
+
+// The coordinator's refusal of a run with an agent.run step, when no
+// matching worker runs agent.run, maps to the agent.run conditions, and a
+// run bound to a worker node fails rather than waits (Spec 089).
+func TestQueuedDispatchConditionNoAgentRunWorker(t *testing.T) {
+	t.Parallel()
+
+	refusal := errors.New("no worker runs agent.run: upgrade the matching workers")
+	assert.Equal(t, noAgentRunWorkerConditionDefs, queuedDispatchCondition(refusal))
+	assert.True(t, isWorkerNodeUnreachable(fmt.Errorf(`worker node "gpu-1": %w`, refusal)))
+}

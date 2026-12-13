@@ -557,6 +557,46 @@ func TestQueueProcessorCLIConnectionRun(t *testing.T) {
 	}
 }
 
+// A run of a DAG with an agent.run step on a model connection waits under
+// the agent.run conditions while the only ready worker runs every other
+// consumer of the run but not agent.run, as a worker of an earlier release
+// does, and goes to a worker that runs agent.run (Spec 092).
+func TestQueueProcessorAgentRunWaitsForAgentRunWorker(t *testing.T) {
+	t.Parallel()
+
+	dispatcher := &queueConditionDispatcher{}
+	heartbeats := store.NewWorkerHeartbeatStore(file.NewCollection(filepath.Join(t.TempDir(), "heartbeats")))
+	f := newQueueConditionFixtureWithDispatcher(t, config.ExecutionModeDistributed, nil, dispatcher,
+		scheduler.WithWorkerHeartbeatStore(heartbeats))
+	f.dag.Steps[0].ExecutorConfig = ir.ExecutorConfig{Type: "harness", Config: map[string]any{
+		"provider": "claude", "connection": "model-main", "model": "m",
+	}}
+	f.dag.Steps[0].AgentRun = &ir.AgentRun{Provider: "claude", Connection: "model-main", Model: "m", Prompt: "Review."}
+	f.dag.Connections = []ir.ConnectionRef{{Name: "model-main"}}
+	f.enqueueRun("waiting-run", nil)
+	older := slices.DeleteFunc(spec.SupportedConnectionConsumers(), func(consumer string) bool {
+		return consumer == spec.ConnectionConsumerAgentRun
+	})
+	require.NoError(t, heartbeats.Upsert(f.ctx, dispatch.WorkerHeartbeatRecord{
+		WorkerID: "worker-1", LastHeartbeatAt: time.Now().UTC().UnixMilli(),
+		ConnectionTokens: true, ConnectionConsumers: older,
+	}))
+
+	f.processor.ProcessQueueItems(f.ctx, f.dag.Name)
+	requireQueuedConditions(t, f.readStatus("waiting-run"),
+		expectedQueuedCondition{conditionType: "Runnable", status: "False", reason: "NoMatchingWorker", message: ir.NoAgentRunWorkerRunnableMessage},
+		expectedQueuedCondition{conditionType: "WorkerReady", status: "False", reason: "NoMatchingWorker", message: ir.NoAgentRunWorkerReadyMessage},
+	)
+	require.Zero(t, dispatcher.callCount.Load())
+
+	require.NoError(t, heartbeats.Upsert(f.ctx, dispatch.WorkerHeartbeatRecord{
+		WorkerID: "worker-2", LastHeartbeatAt: time.Now().UTC().UnixMilli(),
+		ConnectionTokens: true, ConnectionConsumers: spec.SupportedConnectionConsumers(),
+	}))
+	f.processor.ProcessQueueItems(f.ctx, f.dag.Name)
+	require.Equal(t, int32(1), dispatcher.callCount.Load())
+}
+
 func TestQueueProcessorWaitsForFreshWorkerBeforeDispatch(t *testing.T) {
 	t.Parallel()
 

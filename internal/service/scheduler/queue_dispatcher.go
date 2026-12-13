@@ -10,6 +10,7 @@ import (
 	"io/fs"
 	"log/slog"
 	osexec "os/exec"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -279,6 +280,20 @@ var (
 			status:        dagRunConditionStatusFalse,
 			reason:        queuedConditionReasonNoMatchingWorker,
 			message:       ir.NoConnectionWorkerReadyMessage,
+		},
+	}
+	noAgentRunWorkerConditionDefs = []queuedConditionDef{
+		{
+			conditionType: dagRunConditionRunnable,
+			status:        dagRunConditionStatusFalse,
+			reason:        queuedConditionReasonNoMatchingWorker,
+			message:       ir.NoAgentRunWorkerRunnableMessage,
+		},
+		{
+			conditionType: dagRunConditionWorkerReady,
+			status:        dagRunConditionStatusFalse,
+			reason:        queuedConditionReasonNoMatchingWorker,
+			message:       ir.NoAgentRunWorkerReadyMessage,
 		},
 	}
 	noSandboxWorkerConditionDefs = []queuedConditionDef{
@@ -1719,9 +1734,14 @@ func workerAvailableInSnapshot(
 	if dag.DeclaresConnections() {
 		consumers = spec.ConnectionConsumers(dag)
 	}
+	// The consumers other than agent.run tell a worker that lacks only
+	// agent.run from one that lacks more.
+	others := slices.DeleteFunc(slices.Clone(consumers), func(consumer string) bool {
+		return consumer == spec.ConnectionConsumerAgentRun
+	})
 	needsSandbox := dag.NeedsSandbox()
 	healthyWorkers := 0
-	tooOld, withoutSandbox, withoutProjects := false, false, false
+	tooOld, withoutAgentRun, withoutSandbox, withoutProjects := false, false, false, false
 	for _, record := range records {
 		if !dispatch.WorkerHeartbeatFresh(record, now, staleThreshold) {
 			continue
@@ -1736,7 +1756,11 @@ func workerAvailableInSnapshot(
 		// only such a worker claims it. The sandbox comes last, so it is what
 		// is missing only for a worker that passes the rest.
 		if !dispatch.RunsConnectionConsumers(record.ConnectionConsumers, consumers) {
-			tooOld = true
+			if dispatch.RunsConnectionConsumers(record.ConnectionConsumers, others) {
+				withoutAgentRun = true
+			} else {
+				tooOld = true
+			}
 			continue
 		}
 		if otherProject && !record.Projects {
@@ -1754,6 +1778,8 @@ func workerAvailableInSnapshot(
 		return false, noSandboxWorkerConditionDefs
 	case withoutProjects:
 		return false, noProjectWorkerConditionDefs
+	case withoutAgentRun:
+		return false, noAgentRunWorkerConditionDefs
 	case tooOld:
 		return false, noConnectionWorkerConditionDefs
 	case healthyWorkers == 0 && len(dag.WorkerSelector) == 0 && targetWorkerID == "":
@@ -1782,6 +1808,9 @@ func queuedDispatchCondition(err error) []queuedConditionDef {
 	}
 	if isNoConnectionWorker(err) {
 		return noConnectionWorkerConditionDefs
+	}
+	if isNoAgentRunWorker(err) {
+		return noAgentRunWorkerConditionDefs
 	}
 	if isNoSandboxWorker(err) {
 		return noSandboxWorkerConditionDefs
@@ -1813,6 +1842,12 @@ func isNoProjectWorker(err error) bool {
 // declares connections when no matching worker supports them.
 func isNoConnectionWorker(err error) bool {
 	return strings.Contains(errorMessage(err), "the DAG declares connections, which no matching worker supports")
+}
+
+// isNoAgentRunWorker reports the coordinator's refusal of a DAG with an
+// agent.run step when no matching worker runs agent.run.
+func isNoAgentRunWorker(err error) bool {
+	return strings.Contains(errorMessage(err), "no worker runs agent.run")
 }
 
 // reportedSandboxMode returns the sandbox mode of the record, empty when a
@@ -1898,7 +1933,7 @@ func isWorkerNodeUnreachable(err error) bool {
 	message := errorMessage(err)
 	return strings.Contains(message, `worker node "`) &&
 		(strings.Contains(message, `" is offline`) || strings.Contains(message, `" is being removed`) ||
-			isNoProjectWorker(err) || isNoSandboxWorker(err))
+			isNoProjectWorker(err) || isNoSandboxWorker(err) || isNoAgentRunWorker(err))
 }
 
 func errorMessage(err error) string {

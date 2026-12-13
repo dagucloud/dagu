@@ -965,6 +965,7 @@ type Task struct {
 	xxx_hidden_SkillsJson                 string                 `protobuf:"bytes,53,opt,name=skills_json,json=skillsJson,proto3"`
 	xxx_hidden_NeedsSandbox               bool                   `protobuf:"varint,54,opt,name=needs_sandbox,json=needsSandbox,proto3"`
 	xxx_hidden_ParentSecrets              []string               `protobuf:"bytes,55,rep,name=parent_secrets,json=parentSecrets,proto3"`
+	xxx_hidden_AgentRun                   bool                   `protobuf:"varint,56,opt,name=agent_run,json=agentRun,proto3"`
 	XXX_raceDetectHookData                protoimpl.RaceDetectHookData
 	XXX_presence                          [2]uint32
 	unknownFields                         protoimpl.UnknownFields
@@ -1377,6 +1378,13 @@ func (x *Task) GetParentSecrets() []string {
 	return nil
 }
 
+func (x *Task) GetAgentRun() bool {
+	if x != nil {
+		return x.xxx_hidden_AgentRun
+	}
+	return false
+}
+
 func (x *Task) SetOperation(v Operation) {
 	x.xxx_hidden_Operation = v
 }
@@ -1527,7 +1535,7 @@ func (x *Task) SetIncludeDownstream(v bool) {
 
 func (x *Task) SetBaseConfigWorkspace(v string) {
 	x.xxx_hidden_BaseConfigWorkspace = &v
-	protoimpl.X.SetPresent(&(x.XXX_presence[1]), 37, 54)
+	protoimpl.X.SetPresent(&(x.XXX_presence[1]), 37, 55)
 }
 
 func (x *Task) SetBypassPreconditions(v bool) {
@@ -1592,6 +1600,10 @@ func (x *Task) SetNeedsSandbox(v bool) {
 
 func (x *Task) SetParentSecrets(v []string) {
 	x.xxx_hidden_ParentSecrets = v
+}
+
+func (x *Task) SetAgentRun(v bool) {
+	x.xxx_hidden_AgentRun = v
 }
 
 func (x *Task) HasPreviousStatus() bool {
@@ -1732,6 +1744,10 @@ type Task_builder struct {
 	// previous_status carry. The child masks each, and its agent.run steps
 	// never get one.
 	ParentSecrets []string
+	// Set by a coordinator that runs agent.run on a worker (Spec 092) on each
+	// task that it hands to a worker. A worker refuses the agent.run steps of
+	// a task without it.
+	AgentRun bool
 }
 
 func (b0 Task_builder) Build() *Task {
@@ -1776,7 +1792,7 @@ func (b0 Task_builder) Build() *Task {
 	x.xxx_hidden_TargetWorkerId = b.TargetWorkerId
 	x.xxx_hidden_IncludeDownstream = b.IncludeDownstream
 	if b.BaseConfigWorkspace != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[1]), 37, 54)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[1]), 37, 55)
 		x.xxx_hidden_BaseConfigWorkspace = b.BaseConfigWorkspace
 	}
 	x.xxx_hidden_BypassPreconditions = b.BypassPreconditions
@@ -1795,6 +1811,7 @@ func (b0 Task_builder) Build() *Task {
 	x.xxx_hidden_SkillsJson = b.SkillsJson
 	x.xxx_hidden_NeedsSandbox = b.NeedsSandbox
 	x.xxx_hidden_ParentSecrets = b.ParentSecrets
+	x.xxx_hidden_AgentRun = b.AgentRun
 	return m0
 }
 
@@ -12311,7 +12328,7 @@ const file_proto_coordinator_v1_coordinator_proto_rawDesc = "" +
 	"\x0fDispatchRequest\x12(\n" +
 	"\x04task\x18\x01 \x01(\v2\x14.coordinator.v1.TaskR\x04task\x12>\n" +
 	"\x1badmission_reservation_token\x18\x02 \x01(\tR\x19admissionReservationToken\"\x12\n" +
-	"\x10DispatchResponse\"\xc8\x12\n" +
+	"\x10DispatchResponse\"\xe5\x12\n" +
 	"\x04Task\x127\n" +
 	"\toperation\x18\x06 \x01(\x0e2\x19.coordinator.v1.OperationR\toperation\x12)\n" +
 	"\x11root_dag_run_name\x18\x01 \x01(\tR\x0erootDagRunName\x12%\n" +
@@ -12381,7 +12398,8 @@ const file_proto_coordinator_v1_coordinator_proto_rawDesc = "" +
 	"\vskills_json\x185 \x01(\tR\n" +
 	"skillsJson\x12#\n" +
 	"\rneeds_sandbox\x186 \x01(\bR\fneedsSandbox\x12%\n" +
-	"\x0eparent_secrets\x187 \x03(\tR\rparentSecrets\x1aA\n" +
+	"\x0eparent_secrets\x187 \x03(\tR\rparentSecrets\x12\x1b\n" +
+	"\tagent_run\x188 \x01(\bR\bagentRun\x1aA\n" +
 	"\x13WorkerSelectorEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01B\x18\n" +
