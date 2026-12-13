@@ -16,7 +16,6 @@ import (
 	"time"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/buildenv"
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
@@ -30,7 +29,6 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/queue"
 	"github.com/dagucloud/dagu/v2/internal/runtime/agent"
 	"github.com/dagucloud/dagu/v2/internal/runtime/executor"
-	"github.com/dagucloud/dagu/v2/internal/runtime/untrusted"
 	"github.com/dagucloud/dagu/v2/internal/service/coordinator"
 	"github.com/dagucloud/dagu/v2/internal/spec"
 	"github.com/spf13/cobra"
@@ -291,9 +289,6 @@ func runStart(ctx *Context, args []string) error {
 			return err
 		}
 
-		if err := checkSandboxBeforeLoad(ctx, args[0], isSubDAGRun, workerID); err != nil {
-			return err
-		}
 		// Load parameters and DAG
 		dag, params, err = loadDAGWithParams(ctx, args, isSubDAGRun)
 		if err != nil {
@@ -424,33 +419,6 @@ func runStart(ctx *Context, args []string) error {
 	}
 
 	return tryExecuteDAG(ctx, dag, dagRunID, opts)
-}
-
-// checkSandboxBeforeLoad checks the sandbox before the load of the DAG file
-// arg evaluates its parameters, which can run commands, when the run starts
-// in this process whatever those values hold (Spec 103). A run that a
-// worker node, a worker selector or the distributed mode can send to a
-// coordinator is checked once it is placed.
-func checkSandboxBeforeLoad(ctx *Context, arg string, isSubDAGRun bool, workerID string) error {
-	if ctx.Config.Sandbox.Mode != config.SandboxModeUser {
-		return nil
-	}
-	if !isSubDAGRun && workerID == "local" && !ctx.runPlaced && ctx.coordinatorEnabled() {
-		flags := ctx.Command.Flags()
-		if flags.Changed(flagWorkerLabel) || flags.Changed(flagNode) {
-			return nil
-		}
-		dag, err := ctx.loadDAGArg(arg, spec.WithoutEval(), spec.SkipSchemaValidation())
-		if err != nil {
-			// The full load reports the error.
-			return nil
-		}
-		if dag.NodeRequired || dispatch.ShouldDispatchToCoordinator(dag, true, ctx.Config.DefaultExecMode) {
-			return nil
-		}
-	}
-	_, err := untrusted.CheckLocalSandbox(ctx.Config)
-	return err
 }
 
 // tryExecuteDAG acquires a process handle and executes the DAG.

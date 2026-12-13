@@ -21,7 +21,6 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/persis"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
 	"github.com/dagucloud/dagu/v2/internal/runtime/agent"
-	"github.com/dagucloud/dagu/v2/internal/runtime/untrusted"
 	"github.com/dagucloud/dagu/v2/internal/service/coordinator"
 	coordinatorv1 "github.com/dagucloud/dagu/v2/proto/coordinator/v1"
 	"github.com/spf13/cobra"
@@ -182,15 +181,12 @@ func handleRestartProcess(
 	if err != nil {
 		return err
 	}
-	// The coordinator and the worker of a bound run, or the sandbox of a run
-	// that starts here, are checked before the run stops, so a restart that
-	// cannot start its run stops nothing.
+	// The coordinator, and the worker of a bound run, are checked before the
+	// run stops, so a restart that cannot dispatch stops nothing.
 	if placement.dispatched() {
 		if err := requireWorkerOnline(ctx, placement.client, placement.worker); err != nil {
 			return err
 		}
-	} else if _, err := untrusted.CheckLocalSandbox(ctx.Config); err != nil {
-		return err
 	}
 	opts.boundWorker = placement.worker
 	stopper := runStopper{

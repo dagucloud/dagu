@@ -27,94 +27,90 @@ import (
 )
 
 // A range of restricted users that the process cannot use stops only the
-// commands that run steps in this process (Spec 103): config, validate, dry
-// and status still run, while start, a start of selected steps, exec, retry
-// and test fail with the range error and admit no run. Without a
-// coordinator, the command knows when it starts that it runs its run here;
-// with one, it knows once the run is placed.
+// commands that can run steps in their process (Spec 103): config,
+// validate, dry and status still run, while start, a start of selected
+// steps, exec, retry and test fail with the range error and admit no run.
 func TestSandboxCheckedAtExecution(t *testing.T) {
 	t.Parallel()
 
 	block, rangeErr := ownUIDSandbox(t)
-	for name, opts := range coordinatorModes() {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
+	th := test.SetupCommand(t)
+	dag := th.DAG(t, "steps:\n  - id: note\n    action: log.write\n    with:\n      message: hi\n")
+	th.RunCommand(t, cmd.Start(), test.CmdTest{Args: []string{"start", "--run-id=sandbox-run", dag.Location}})
+	testFile := strings.TrimSuffix(dag.Location, filepath.Ext(dag.Location)) + ".test.yaml"
+	require.NoError(t, os.WriteFile(testFile, []byte("cases:\n  - name: smoke\n    expect:\n      status: succeeded\n"), 0o600))
+	appendConfig(t, th, block)
 
-			th := test.SetupCommand(t, opts...)
-			dag := th.DAG(t, "steps:\n  - id: note\n    action: log.write\n    with:\n      message: hi\n")
-			th.RunCommand(t, cmd.Start(), test.CmdTest{Args: []string{"start", "--run-id=sandbox-run", dag.Location}})
-			testFile := strings.TrimSuffix(dag.Location, filepath.Ext(dag.Location)) + ".test.yaml"
-			require.NoError(t, os.WriteFile(testFile, []byte("cases:\n  - name: smoke\n    expect:\n      status: succeeded\n"), 0o600))
-			appendConfig(t, th, block)
-
-			for _, tc := range []struct {
-				command func() *cobra.Command
-				args    []string
-			}{
-				{cmd.Config, []string{"config"}},
-				{cmd.Validate, []string{"validate", dag.Location}},
-				{cmd.Dry, []string{"dry", dag.Location}},
-				{cmd.Status, []string{"status", "--run-id=sandbox-run", dag.Location}},
-			} {
-				th.RunCommand(t, tc.command(), test.CmdTest{Args: tc.args})
-			}
-
-			for _, tc := range []struct {
-				command func() *cobra.Command
-				args    []string
-			}{
-				{cmd.Start, []string{"start", dag.Location}},
-				{cmd.Start, []string{"start", "--only", "note", dag.Location}},
-				{cmd.Exec, []string{"exec", "--", "echo", "hi"}},
-				{cmd.Retry, []string{"retry", "--run-id=sandbox-run", dag.Location}},
-				{cmd.Test, []string{"test", dag.Location}},
-			} {
-				err := th.RunCommandWithError(t, tc.command(), test.CmdTest{Args: tc.args})
-				require.ErrorContains(t, err, rangeErr, "%v", tc.args)
-			}
-			dag.AssertDAGRunCount(t, 1)
-		})
+	for _, tc := range []struct {
+		command func() *cobra.Command
+		args    []string
+	}{
+		{cmd.Config, []string{"config"}},
+		{cmd.Validate, []string{"validate", dag.Location}},
+		{cmd.Dry, []string{"dry", dag.Location}},
+		{cmd.Status, []string{"status", "--run-id=sandbox-run", dag.Location}},
+	} {
+		th.RunCommand(t, tc.command(), test.CmdTest{Args: tc.args})
 	}
+
+	for _, tc := range []struct {
+		command func() *cobra.Command
+		args    []string
+	}{
+		{cmd.Start, []string{"start", dag.Location}},
+		{cmd.Start, []string{"start", "--only", "note", dag.Location}},
+		{cmd.Exec, []string{"exec", "--", "echo", "hi"}},
+		{cmd.Retry, []string{"retry", "--run-id=sandbox-run", dag.Location}},
+		{cmd.Test, []string{"test", dag.Location}},
+	} {
+		err := th.RunCommandWithError(t, tc.command(), test.CmdTest{Args: tc.args})
+		require.ErrorContains(t, err, rangeErr, "%v", tc.args)
+	}
+	dag.AssertDAGRunCount(t, 1)
 }
 
-// A process that runs its run itself checks the sandbox before its first
-// side effect: before the load of a DAG evaluates a parameter that runs a
-// command, and before a retry of a queued catchup run writes its log path
+// A command that can run steps in its process checks the sandbox at its
+// entry, before its first side effect, also when a coordinator could take
+// its run: start and exec before a load evaluates a parameter that runs a
+// command, and retry before it writes the log path of a queued catchup run
 // to the status of the run.
 func TestSandboxCheckedBeforeSideEffects(t *testing.T) {
 	t.Parallel()
 
 	block, rangeErr := ownUIDSandbox(t)
-	for name, opts := range coordinatorModes() {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
+	th := test.SetupCommand(t, test.WithCoordinatorEnabled())
+	marker := filepath.Join(t.TempDir(), "evaluated")
+	evalParam := fmt.Sprintf("params:\n  - name: stamp\n    eval: $(touch %s)\n", test.PosixQuote(marker))
+	// Written without a load, which would evaluate the parameter.
+	evalDAG := th.CreateDAGFile(t, "eval.yaml", evalParam+"steps:\n  - run: echo hi\n")
+	base := filepath.Join(t.TempDir(), "base.yaml")
+	require.NoError(t, os.WriteFile(base, []byte(evalParam), 0o600))
+	catchup := th.DAG(t, "steps:\n  - run: echo hi\n")
+	attempt, err := th.DAGRunRepository.CreateAttempt(th.Context, catchup.DAG, time.Now(), "catchup-run", persis.DAGRunCreateAttemptOptions{})
+	require.NoError(t, err)
+	queued := ir.NewStatusBuilder(catchup.DAG).Create("catchup-run", ir.Queued, 0, time.Time{},
+		ir.WithAttemptID(attempt.ID()),
+		ir.WithTriggerType(ir.TriggerTypeCatchUp),
+		ir.WithQueuedAt(stringutil.FormatTime(time.Now())),
+	)
+	writeStatus(t, th.Context, attempt, queued)
+	appendConfig(t, th, block)
 
-			th := test.SetupCommand(t, opts...)
-			marker := filepath.Join(t.TempDir(), "evaluated")
-			// Written without a load, which would evaluate the parameter.
-			evalDAG := th.CreateDAGFile(t, "eval.yaml", fmt.Sprintf("params:\n  - name: stamp\n    eval: $(touch %s)\nsteps:\n  - run: echo hi\n", test.PosixQuote(marker)))
-			catchup := th.DAG(t, "steps:\n  - run: echo hi\n")
-			attempt, err := th.DAGRunRepository.CreateAttempt(th.Context, catchup.DAG, time.Now(), "catchup-run", persis.DAGRunCreateAttemptOptions{})
-			require.NoError(t, err)
-			queued := ir.NewStatusBuilder(catchup.DAG).Create("catchup-run", ir.Queued, 0, time.Time{},
-				ir.WithAttemptID(attempt.ID()),
-				ir.WithTriggerType(ir.TriggerTypeCatchUp),
-				ir.WithQueuedAt(stringutil.FormatTime(time.Now())),
-			)
-			writeStatus(t, th.Context, attempt, queued)
-			appendConfig(t, th, block)
-
-			err = th.RunCommandWithError(t, cmd.Start(), test.CmdTest{Args: []string{"start", evalDAG}})
-			require.ErrorContains(t, err, rangeErr)
-			assert.NoFileExists(t, marker, "the parameter was not evaluated")
-
-			err = th.RunCommandWithError(t, cmd.Retry(), test.CmdTest{Args: []string{"retry", "--run-id=catchup-run", catchup.Location}})
-			require.ErrorContains(t, err, rangeErr)
-			status, err := attempt.ReadStatus(th.Context)
-			require.NoError(t, err)
-			assert.Empty(t, status.Log, "the status was not changed")
-		})
+	for _, tc := range []struct {
+		command func() *cobra.Command
+		args    []string
+	}{
+		{cmd.Start, []string{"start", evalDAG}},
+		{cmd.Exec, []string{"exec", "--base", base, "--", "echo", "hi"}},
+		{cmd.Retry, []string{"retry", "--run-id=catchup-run", catchup.Location}},
+	} {
+		err := th.RunCommandWithError(t, tc.command(), test.CmdTest{Args: tc.args})
+		require.ErrorContains(t, err, rangeErr, "%v", tc.args)
 	}
+	assert.NoFileExists(t, marker, "no parameter was evaluated")
+	status, err := attempt.ReadStatus(th.Context)
+	require.NoError(t, err)
+	assert.Empty(t, status.Log, "the status was not changed")
 }
 
 // Without sandbox.mode, an untrusted step fails with sandbox_required, and
@@ -128,15 +124,6 @@ func TestSandboxRequiredNamesConfigFile(t *testing.T) {
 	require.ErrorContains(t, err, `untrusted step "verify": sandbox_required: this step needs a sandbox. `+
 		`To run it as the Dagu user, set "sandbox: {mode: off}" in `+strconv.Quote(th.Config.Paths.ConfigFileUsed)+
 		`; to isolate it as a restricted user, run Dagu in a container with mode: user instead.`)
-}
-
-// coordinatorModes returns the setups of a command test without and with a
-// coordinator.
-func coordinatorModes() map[string][]test.HelperOption {
-	return map[string][]test.HelperOption{
-		"CoordinatorOff": nil,
-		"CoordinatorOn":  {test.WithCoordinatorEnabled()},
-	}
 }
 
 // A restart that would start its run in this process checks the sandbox

@@ -186,12 +186,6 @@ func (c *Context) LogToFile(f *os.File) {
 // Returns an initialized Context or an error if flag retrieval, configuration loading,
 // or other initialization steps fail.
 func NewContext(cmd *cobra.Command, flags []commandLineFlag) (*Context, error) {
-	return newContext(cmd, flags, false)
-}
-
-// newContext is NewContext for a command that runPlaced reports a Dagu
-// process launched for a run it placed on this host.
-func newContext(cmd *cobra.Command, flags []commandLineFlag, runPlaced bool) (*Context, error) {
 	// Before this process starts any other.
 	launcher.KeepRunBinaryLease()
 	launcher.KeepCoordinator()
@@ -212,6 +206,14 @@ func newContext(cmd *cobra.Command, flags []commandLineFlag, runPlaced bool) (*C
 	var launch desktopLaunch
 	if isDesktopService(cfg) {
 		if launch, err = readDesktopLaunch(cmd); err != nil {
+			return nil, err
+		}
+	}
+	// A command that can run steps in this process checks the sandbox of its
+	// untrusted steps before it loads a workflow or touches state, also when
+	// its run then goes to a coordinator or a queue (Spec 103).
+	if runsSteps(cmd) {
+		if _, err := untrusted.CheckLocalSandbox(cfg); err != nil {
 			return nil, err
 		}
 	}
@@ -386,14 +388,6 @@ func newContext(cmd *cobra.Command, flags []commandLineFlag, runPlaced bool) (*C
 			}
 		}()
 		if records, err = openServerRecords(ctx, cfg, instance, profile); err != nil {
-			return nil, err
-		}
-	}
-	// A process that runs the steps of its run itself checks its sandbox
-	// before its first side effect, a migration of state included (Spec
-	// 103). A run whose placement needs its DAG is checked once placed.
-	if runsStepsHere(cmd, runPlaced, coordinatorEnabled(desktopCoord, cfg, loader)) {
-		if _, err := untrusted.CheckLocalSandbox(cfg); err != nil {
 			return nil, err
 		}
 	}
@@ -793,34 +787,24 @@ func (c *Context) NewCoordinatorClient() (coordinator.Client, error) {
 // process that reaches the coordinator of the desktop service has one
 // while that coordinator is known, as the service runs none by default.
 func (c *Context) coordinatorEnabled() bool {
-	return coordinatorEnabled(c.desktopCoordinator, c.Config, c.configLoader)
+	if c.desktopCoordinator != nil {
+		return c.desktopCoordinator.current() != nil
+	}
+	if c.configLoader == nil {
+		return c.Config.Coordinator.Enabled
+	}
+	return c.configLoader.CoordinatorEnabled()
 }
 
-// coordinatorEnabled reports whether a run of this process can go to a
-// coordinator: the one of the Dagu Desktop service when desktop is set, else
-// the one the configuration enables.
-func coordinatorEnabled(desktop *desktopCoordinator, cfg *config.Config, loader *config.ConfigLoader) bool {
-	if desktop != nil {
-		return desktop.current() != nil
-	}
-	if loader == nil {
-		return cfg.Coordinator.Enabled
-	}
-	return loader.CoordinatorEnabled()
-}
-
-// runsStepsHere reports whether cmd runs the steps of its run in this
-// process whatever its DAG holds: dagu test when it runs cases, and start,
-// retry, restart and exec when a Dagu process placed the run on this host or
-// no coordinator can take it. Without a coordinator, a retry that enqueues
-// its run also counts, since the queue of this host runs it.
-func runsStepsHere(cmd *cobra.Command, runPlaced, coordinatorEnabled bool) bool {
+// runsSteps reports whether cmd can run the steps of a run in this process:
+// start, retry, restart, exec, and test unless it only writes a test file.
+func runsSteps(cmd *cobra.Command) bool {
 	switch commandFamilyName(cmd) {
+	case "start", "retry", "restart", "exec":
+		return true
 	case "test":
 		initOnly, _ := cmd.Flags().GetBool(testInitFlag.name)
 		return !initOnly
-	case "start", "retry", "restart", "exec":
-		return runPlaced || !coordinatorEnabled
 	}
 	return false
 }
@@ -981,7 +965,7 @@ func NewCommand(cmd *cobra.Command, flags []commandLineFlag, runFunc func(cmd *C
 		// The marker leaves the environment before the configuration copies
 		// it, so no step of the run inherits it.
 		runPlaced := claimRunPlaced()
-		ctx, err := newContext(cmd, flags, runPlaced)
+		ctx, err := NewContext(cmd, flags)
 		if errors.Is(err, errProjectFlagUnknown) {
 			return cmd.FlagErrorFunc()(cmd, err)
 		}
