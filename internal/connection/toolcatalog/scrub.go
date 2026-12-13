@@ -1,0 +1,312 @@
+// Copyright The Dagu Authors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+package toolcatalog
+
+import (
+	"bytes"
+	"cmp"
+	"encoding/json"
+	"fmt"
+	"maps"
+	"net/textproto"
+	"net/url"
+	"slices"
+	"strings"
+	"unicode/utf16"
+	"unicode/utf8"
+
+	"github.com/dagucloud/dagu/v2/internal/cmn/masking"
+	"github.com/dagucloud/dagu/v2/internal/connection"
+)
+
+// freeText are the keys whose string values are prose, which masking
+// leaves meaning the same. Every other string is refused when it holds a
+// stored value, and so is every string under a key of literals.
+var (
+	freeText = map[string]bool{"description": true, "title": true}
+	literals = map[string]bool{"enum": true, "const": true, "default": true, "examples": true}
+	// namedSchemas are the keywords whose object maps names to schemas.
+	namedSchemas = map[string]bool{"properties": true, "patternProperties": true, "$defs": true, "definitions": true, "dependentSchemas": true}
+)
+
+// minSecretPart is the shortest path segment or query value of a
+// resource that counts as a secret on its own. A shorter one, such as
+// mcp or 1, would mask or refuse every tool that holds it, and is too
+// short to be a credential.
+const minSecretPart = 8
+
+// scrubber removes a static connection's stored values from what its
+// server lists (Spec 095 Credentials).
+type scrubber struct {
+	// parts match anywhere: the values, and each path segment and query
+	// value of at least 8 bytes.
+	parts []string
+	// wholes are the resource's whole path past its host and its whole
+	// query; they match where they end at a token boundary.
+	wholes []string
+}
+
+// newScrubber returns a scrubber of cred's values and of its resource: the
+// whole path past the host and the whole query, and each path segment and
+// query value of at least 8 bytes. Each counts as written, decoded, and as
+// JSON escapes either.
+func newScrubber(cred connection.StaticCredential) *scrubber {
+	var parts, wholes []string
+	// HTTP sends a value without its outer spaces and tabs, so a server
+	// can echo that form.
+	for _, v := range append([]string{cred.Token}, slices.Collect(maps.Values(cred.Headers))...) {
+		parts = append(parts, v, textproto.TrimString(v))
+	}
+	decodedForms := func(raw string, unescape func(string) (string, error)) []string {
+		if decoded, err := unescape(raw); err == nil && decoded != raw {
+			return []string{raw, decoded}
+		}
+		return []string{raw}
+	}
+	if u, err := url.Parse(cred.Resource); err == nil {
+		if path := u.EscapedPath(); strings.Trim(path, "/") != "" {
+			wholes = append(wholes, decodedForms(path, url.PathUnescape)...)
+			for segment := range strings.SplitSeq(path, "/") {
+				parts = append(parts, longForms(decodedForms(segment, url.PathUnescape))...)
+			}
+		}
+		if u.RawQuery != "" {
+			wholes = append(wholes, decodedForms("?"+u.RawQuery, url.QueryUnescape)...)
+			// Each value counts as it is written between "&" and as
+			// decoded, also where url.ParseQuery would drop its pair, such
+			// as one with a ";".
+			for pair := range strings.SplitSeq(u.RawQuery, "&") {
+				_, value, _ := strings.Cut(pair, "=")
+				parts = append(parts, longForms(decodedForms(value, url.QueryUnescape))...)
+			}
+		}
+	}
+	return &scrubber{parts: escapedForms(parts), wholes: escapedForms(wholes)}
+}
+
+// longForms returns the forms of at least 8 bytes.
+func longForms(forms []string) []string {
+	return slices.DeleteFunc(forms, func(f string) bool { return len(f) < minSecretPart })
+}
+
+// escapedForms returns the distinct non-empty values, each as written and
+// as it appears inside a JSON string: with and without HTML characters as
+// \u escapes, and each of those as ASCII only.
+func escapedForms(values []string) []string {
+	var forms []string
+	add := func(f string) {
+		if f != "" && !slices.Contains(forms, f) {
+			forms = append(forms, f)
+		}
+	}
+	for _, v := range values {
+		add(v)
+		for _, escapeHTML := range []bool{false, true} {
+			var buf bytes.Buffer
+			enc := json.NewEncoder(&buf)
+			enc.SetEscapeHTML(escapeHTML)
+			// Encoding a string cannot fail.
+			_ = enc.Encode(v)
+			quoted := strings.TrimSuffix(buf.String(), "\n")
+			body := quoted[1 : len(quoted)-1]
+			add(body)
+			add(asciiOnly(body))
+		}
+	}
+	return forms
+}
+
+// asciiOnly rewrites each non-ASCII rune of an escaped JSON string body as
+// \u escapes, as encoders that emit ASCII only do.
+func asciiOnly(body string) string {
+	var out strings.Builder
+	for _, r := range body {
+		switch {
+		case r < utf8.RuneSelf:
+			out.WriteRune(r)
+		case r > 0xFFFF:
+			high, low := utf16.EncodeRune(r)
+			fmt.Fprintf(&out, `\u%04x\u%04x`, high, low)
+		default:
+			fmt.Fprintf(&out, `\u%04x`, r)
+		}
+	}
+	return out.String()
+}
+
+// spans returns the ranges of text, found in text as given, that hold a
+// part, or a whole that ends at a token boundary: the end of text, or a
+// byte other than a letter, a digit, or one of "-._~:". Overlapping and
+// adjacent ranges are merged. So the path /mcp matches a link to
+// /mcp/docs but not the word mcp or the name mcp_search.
+func (s *scrubber) spans(text string) [][2]int {
+	var spans [][2]int
+	find := func(form string, bounded bool) {
+		for from := 0; ; {
+			at := strings.Index(text[from:], form)
+			if at < 0 {
+				return
+			}
+			start, end := from+at, from+at+len(form)
+			if !bounded || end == len(text) || !tokenByte(text[end]) {
+				spans = append(spans, [2]int{start, end})
+			}
+			from = start + 1
+		}
+	}
+	for _, part := range s.parts {
+		find(part, false)
+	}
+	for _, whole := range s.wholes {
+		find(whole, true)
+	}
+	slices.SortFunc(spans, func(a, b [2]int) int { return cmp.Compare(a[0], b[0]) })
+	var merged [][2]int
+	for _, span := range spans {
+		if n := len(merged); n > 0 && span[0] <= merged[n-1][1] {
+			merged[n-1][1] = max(merged[n-1][1], span[1])
+			continue
+		}
+		merged = append(merged, span)
+	}
+	return merged
+}
+
+// holds reports whether text holds a stored value.
+func (s *scrubber) holds(text string) bool {
+	return len(s.spans(text)) > 0
+}
+
+// mask returns text with each range of spans replaced by one mask.
+func (s *scrubber) mask(text string) string {
+	spans := s.spans(text)
+	if len(spans) == 0 {
+		return text
+	}
+	var out strings.Builder
+	last := 0
+	for _, span := range spans {
+		out.WriteString(text[last:span[0]])
+		out.WriteString(masking.DefaultMaskString)
+		last = span[1]
+	}
+	out.WriteString(text[last:])
+	return out.String()
+}
+
+// tokenByte reports whether c continues a token: a letter, a digit, or one
+// of "-._~:". Any other byte, such as "/", bounds one.
+func tokenByte(c byte) bool {
+	return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || strings.IndexByte("-._~:", c) >= 0
+}
+
+// tool returns wire with the stored values masked in its description and
+// in the free text of its schema and annotations, or fails with
+// catalog_unsafe when one is anywhere else.
+func (s *scrubber) tool(wire wireTool) (connection.Tool, error) {
+	if s.holds(wire.Name) {
+		return connection.Tool{}, errCatalogUnsafe
+	}
+	schema, err := s.scrubJSON(wire.InputSchema)
+	if err != nil {
+		return connection.Tool{}, err
+	}
+	annotations, err := s.scrubJSON(wire.Annotations)
+	if err != nil {
+		return connection.Tool{}, err
+	}
+	return connection.Tool{
+		Name:        wire.Name,
+		Description: s.mask(wire.Description),
+		InputSchema: schema,
+		Annotations: annotations,
+	}, nil
+}
+
+// scrubJSON returns raw with the stored values masked in its free text. Keys,
+// and every other string, such as one under enum, const, pattern, $ref,
+// $id, default, or examples, are refused when they hold a stored value.
+func (s *scrubber) scrubJSON(raw json.RawMessage) (json.RawMessage, error) {
+	if len(bytes.TrimSpace(raw)) == 0 || string(bytes.TrimSpace(raw)) == "null" {
+		return nil, nil
+	}
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	var v any
+	if dec.Decode(&v) != nil {
+		return nil, errStaticNotMCP
+	}
+	v, err := s.value(v, false, false)
+	if err != nil {
+		return nil, err
+	}
+	out, err := json.Marshal(v)
+	if err != nil {
+		return nil, errStaticNotMCP
+	}
+	return out, nil
+}
+
+// value scrubs v, a string of free text when free is set. Under literal,
+// nothing is free text. A number is never free text, so one that holds a
+// stored value is refused.
+func (s *scrubber) value(v any, free, literal bool) (any, error) {
+	switch v := v.(type) {
+	case json.Number:
+		if s.holds(v.String()) {
+			return nil, errCatalogUnsafe
+		}
+	case string:
+		switch {
+		case !s.holds(v):
+			return v, nil
+		case free && !literal:
+			return s.mask(v), nil
+		}
+		return nil, errCatalogUnsafe
+	case []any:
+		for i, item := range v {
+			scrubbed, err := s.value(item, false, literal)
+			if err != nil {
+				return nil, err
+			}
+			v[i] = scrubbed
+		}
+	case map[string]any:
+		for key, item := range v {
+			if s.holds(key) {
+				return nil, errCatalogUnsafe
+			}
+			if schemas, ok := item.(map[string]any); ok && namedSchemas[key] && !literal {
+				if err := s.names(schemas); err != nil {
+					return nil, err
+				}
+				continue
+			}
+			scrubbed, err := s.value(item, freeText[key], literal || literals[key])
+			if err != nil {
+				return nil, err
+			}
+			v[key] = scrubbed
+		}
+	}
+	return v, nil
+}
+
+// names scrubs schemas, a map from names to schemas, such as properties.
+// Each name is refused when it holds a stored value, and is no keyword,
+// so a property named default is a schema like any other.
+func (s *scrubber) names(schemas map[string]any) error {
+	for name, schema := range schemas {
+		if s.holds(name) {
+			return errCatalogUnsafe
+		}
+		scrubbed, err := s.value(schema, false, false)
+		if err != nil {
+			return err
+		}
+		schemas[name] = scrubbed
+	}
+	return nil
+}

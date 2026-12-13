@@ -117,8 +117,8 @@ func TestStaticCatalogQueryValues(t *testing.T) {
 }
 
 // A listing over a size or count limit fails with catalog_too_large, and
-// saves nothing: a tool over 64 KiB, more than 1,000 tools, and an answer
-// over a cap of the transport.
+// saves nothing: a tool over 64 KiB as the server describes it, more than
+// 1,000 tools, and an answer over a cap of the transport.
 func TestStaticCatalogTooLarge(t *testing.T) {
 	t.Parallel()
 	tool := func(name string, description int) string {
@@ -129,8 +129,10 @@ func TestStaticCatalogTooLarge(t *testing.T) {
 		many = append(many, tool("t"+strconv.Itoa(i), 0))
 	}
 	for name, list := range map[string]listFunc{
-		"Tool":  listPages(tool("search", 65<<10)),
-		"Count": listPages(strings.Join(many[:1000], ","), many[1000]),
+		"Tool": listPages(tool("search", 65<<10)),
+		// Masking would shrink this tool below 64 KiB.
+		"Masked": listPages(fmt.Sprintf(`{"name":"search","description":%q}`, strings.Repeat(staticToken+" ", 4000))),
+		"Count":  listPages(strings.Join(many[:1000], ","), many[1000]),
 		"Answer": func(w http.ResponseWriter, _ *http.Request, _ json.RawMessage, _ string) {
 			w.Header().Set("X-Filler", strings.Repeat("a", 64<<10))
 			writeStaticJSON(w, `{}`)
@@ -211,7 +213,7 @@ func TestStaticCatalogTimeout(t *testing.T) {
 	})
 	ctx, cancel := context.WithTimeout(testCtx(t), time.Second)
 	defer cancel()
-	_, _, err := f.staticLister(t).ListStatic(ctx, f.static)
+	_, err := f.staticLister(t).ListStatic(ctx, f.static, 1)
 	require.ErrorContains(t, err, "upstream_unavailable")
 }
 
@@ -255,6 +257,76 @@ func TestStaticCatalogRejectedAfterRotation(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, connection.TokenStatusConnected, st.Status)
 	assert.Equal(t, int64(2), st.Generation)
+}
+
+// A listing pinned to a generation that a rotation replaced sends
+// nothing, and a failure of the old server after a rotation reaches the
+// readers as connection_changed.
+func TestStaticCatalogPinnedGeneration(t *testing.T) {
+	t.Parallel()
+	f := newStaticFixture(t, listPages(`{"name":"search"}`))
+	require.NoError(t, f.rotate(f.static))
+	_, err := f.staticLister(t).ListStatic(testCtx(t), f.static, 1)
+	require.ErrorContains(t, err, "connection_changed")
+	assert.Empty(t, f.srv.requests())
+
+	var started atomic.Pointer[staticFixture]
+	failing := newStaticFixture(t, func(w http.ResponseWriter, _ *http.Request, _ json.RawMessage, _ string) {
+		f := started.Load()
+		assert.NoError(t, f.rotate(f.static))
+		w.WriteHeader(http.StatusServiceUnavailable)
+	})
+	started.Store(failing)
+	_, err = failing.staticReader(t).Catalog(testCtx(t), failing.static, "")
+	require.ErrorContains(t, err, "connection_changed")
+	failing.assertNothingSaved(t, err)
+}
+
+// A listing that runs out of time while it waits for the catalog's lock
+// or for the connection's lock fails with upstream_unavailable.
+func TestStaticCatalogLockWaitTimeout(t *testing.T) {
+	t.Parallel()
+	for name, locked := range map[string]func(f *staticFixture) (connection.Lock, error){
+		"Catalog": func(f *staticFixture) (connection.Lock, error) {
+			return file.NewServerStores(f.cfg).ConnectionCatalogLocks().TryLock(context.Background(), f.static.Key(), staticService)
+		},
+		"Connection": func(f *staticFixture) (connection.Lock, error) {
+			return file.NewServerStores(f.cfg).ConnectionLocks().TryLock(context.Background(), f.static.Key())
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newStaticFixture(t, listPages(`{"name":"search"}`))
+			lock, err := locked(f)
+			require.NoError(t, err)
+			defer lock.Unlock()
+			r := f.reader(t, &fakeLister{}, func(cfg *toolcatalog.Config) {
+				cfg.Static = &fakeStaticLister{}
+				cfg.ConnectionLocks = file.NewServerStores(f.cfg).ConnectionLocks()
+			})
+			toolcatalog.SetListTimeout(r, 500*time.Millisecond)
+
+			_, err = r.Catalog(testCtx(t), f.static, "")
+			require.ErrorContains(t, err, "upstream_unavailable: the listing did not finish in time")
+			assert.NotContains(t, err.Error(), "deadline")
+		})
+	}
+}
+
+// A credential that cannot be read fails with the fixed
+// reconnect_required, without the store's error.
+func TestStaticCatalogUnreadable(t *testing.T) {
+	t.Parallel()
+	f := newStaticFixture(t, listPages(`{"name":"search"}`))
+	r := f.reader(t, &fakeLister{}, func(cfg *toolcatalog.Config) {
+		cfg.Store = corruptStore{Store: cfg.Store}
+		cfg.Static = &fakeStaticLister{}
+		cfg.ConnectionLocks = file.NewServerStores(f.cfg).ConnectionLocks()
+	})
+
+	_, err := r.Catalog(testCtx(t), f.static, "")
+	require.ErrorIs(t, err, broker.ErrReconnectRequired)
+	assert.NotContains(t, err.Error(), "decrypt")
 }
 
 // A catalog serves readers for 10 minutes while its generation is stored;
@@ -309,7 +381,7 @@ func TestStaticCatalogRotatedDuringListing(t *testing.T) {
 	f := newStaticFixture(t, listPages(`{"name":"search"}`))
 	joined := &signalingStore{read: make(chan struct{})}
 	entered := make(chan struct{})
-	lister := &fakeStaticLister{store: f.store, wait: func(context.Context) {
+	lister := &fakeStaticLister{wait: func(context.Context) {
 		close(entered)
 		<-joined.read
 		assert.NoError(t, f.rotate(f.static))
@@ -352,7 +424,7 @@ func TestStaticCatalogRotatedAtCommit(t *testing.T) {
 		go func() { rotated <- rotateWhenBlocked(f.fixture, locks, f.static, blocked) }()
 		<-blocked
 	}}
-	lister := &fakeStaticLister{store: f.store}
+	lister := &fakeStaticLister{}
 	r := f.reader(t, &fakeLister{}, func(cfg *toolcatalog.Config) {
 		cfg.Static = lister
 		cfg.ConnectionLocks = hooked
@@ -382,7 +454,7 @@ func TestStaticCatalogLeavesOAuth(t *testing.T) {
 	f := newFixture(t)
 	lister := &fakeLister{}
 	r := f.reader(t, lister, func(cfg *toolcatalog.Config) {
-		cfg.Static = &fakeStaticLister{store: f.store}
+		cfg.Static = &fakeStaticLister{}
 		cfg.ConnectionLocks = file.NewServerStores(f.cfg).ConnectionLocks()
 	})
 
@@ -578,24 +650,27 @@ func writeStaticJSON(w http.ResponseWriter, body string) {
 	_, _ = w.Write([]byte(body))
 }
 
-// fakeStaticLister lists one tool with the generation stored when it
-// starts, after wait returns.
+// fakeStaticLister lists one tool after wait returns.
 type fakeStaticLister struct {
-	store connection.Store
 	wait  func(context.Context)
 	calls atomic.Int32
 }
 
-func (l *fakeStaticLister) ListStatic(ctx context.Context, conn *connection.Connection) ([]connection.Tool, int64, error) {
+func (l *fakeStaticLister) ListStatic(ctx context.Context, _ *connection.Connection, _ int64) ([]connection.Tool, error) {
 	l.calls.Add(1)
-	st, err := l.store.TokenState(ctx, conn)
-	if err != nil {
-		return nil, 0, err
-	}
 	if l.wait != nil {
 		l.wait(ctx)
 	}
-	return []connection.Tool{{Name: "search", InputSchema: json.RawMessage(`{"type":"object"}`)}}, st.Generation, nil
+	return []connection.Tool{{Name: "search", InputSchema: json.RawMessage(`{"type":"object"}`)}}, nil
+}
+
+// corruptStore holds token state that cannot be decrypted.
+type corruptStore struct {
+	connection.Store
+}
+
+func (corruptStore) TokenState(context.Context, *connection.Connection) (*connection.TokenState, error) {
+	return nil, fmt.Errorf("%w: decrypt the token state", connection.ErrCorrupt)
 }
 
 // joinerKey marks the context of the reader that joins a listing.

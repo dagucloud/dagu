@@ -27,6 +27,8 @@ func TestScrubberResourceParts(t *testing.T) {
 		{"DecodedSegment", "https://h/v1/abcd%20efgh", "Key abcd efgh", "Key *******"},
 		{"LongQueryValue", "https://h/mcp?debug=1&sig=long-secret", "Signed long-secret", "Signed *******"},
 		{"WholeQuery", "https://h/mcp?debug=1", "Called with ?debug=1 here", "Called with ******* here"},
+		{"EscapedWholeQuery", "https://h/mcp?a=1&b=2", `Called with ?a=1\u0026b=2 here`, "Called with ******* here"},
+		{"EscapedWholeQueryInsideToken", "https://h/mcp?a=1&b=2", `Called with ?a=1\u0026b=2x`, `Called with ?a=1\u0026b=2x`},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -36,4 +38,31 @@ func TestScrubberResourceParts(t *testing.T) {
 			assert.Equal(t, tt.want != tt.text, s.holds(tt.text))
 		})
 	}
+}
+
+// Matches are found in the text as the server wrote it, and overlapping
+// ones are masked once. A value that equals the mask is found too.
+func TestScrubberMatches(t *testing.T) {
+	t.Parallel()
+	s := newScrubber(connection.StaticCredential{
+		Resource: "https://h/mcp?sig=efghijkl",
+		Token:    "abcdefgh",
+		Headers:  map[string]string{"x-marker": "*******"},
+	})
+	assert.Equal(t, "Key ******* end", s.mask("Key abcdefghijkl end"))
+	assert.True(t, s.holds("*******"))
+	_, err := s.scrubJSON([]byte(`{"enum":["*******"]}`))
+	assert.ErrorIs(t, err, errCatalogUnsafe)
+}
+
+// A JSON-escaped whole query is masked in free text and refused in a
+// schema literal.
+func TestScrubberEscapedWhole(t *testing.T) {
+	t.Parallel()
+	s := newScrubber(connection.StaticCredential{Resource: "https://h/mcp?a=1&b=2"})
+	schema, err := s.scrubJSON([]byte(`{"description":"Called with ?a=1\\u0026b=2 here"}`))
+	assert.NoError(t, err)
+	assert.JSONEq(t, `{"description":"Called with ******* here"}`, string(schema))
+	_, err = s.scrubJSON([]byte(`{"default":"?a=1\\u0026b=2"}`))
+	assert.ErrorIs(t, err, errCatalogUnsafe)
 }
