@@ -100,7 +100,8 @@ func (b *fakeBackend) Cancel(ctx context.Context, e a2apub.Entry, id string) err
 	if err != nil {
 		return err
 	}
-	if run.Status.Status.IsTerminal() {
+	// As REST, a run that is still starting can be neither dequeued nor stopped.
+	if run.Status.Status.IsTerminal() || run.Status.Status == ir.NotStarted {
 		return ErrNotCancelable
 	}
 	b.mu.Lock()
@@ -394,6 +395,16 @@ func TestUndecodablePartIsInvalidParams(t *testing.T) {
 		assert.Equal(t, -32602, out.Error.Code, name)
 	}
 	assert.Zero(t, g.backend.admitted)
+}
+
+// A run that is still starting cannot be canceled yet, as on REST.
+func TestCancelOfAStartingRunIsRefused(t *testing.T) {
+	g := newRig(t, time.Second)
+	g.backend.status = ir.NotStarted
+	id, _ := taskOf(t, g.call(t, "incident", "", "SendMessage", send("m1", map[string]any{"PROMPT": "x"}, true)))
+
+	requireErr(t, g.call(t, "incident", "", "CancelTask", map[string]any{"id": id}), -32002)
+	assert.NotContains(t, g.backend.audits, "a2a_cancel_task:"+id)
 }
 
 func TestGetTaskNeedsNoExecute(t *testing.T) {

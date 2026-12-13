@@ -2,9 +2,7 @@
 
 ## Status
 
-Partially implemented. The server still differs from this spec in one way:
-
-- `CancelTask` of a `not_started` run, such as one whose container or SSH connection is still being set up, answers `TaskNotCancelableError`, and the run goes on to start.
+Implemented.
 
 ## Scope
 
@@ -104,7 +102,8 @@ Admission rules: A new message answers `UnsupportedOperationError` while the DAG
 
 ### CancelTask
 
-- A queued or not-started run is dequeued as REST dequeue does. A running or waiting run is stopped as REST stop does. The answer is the task, which can still be `TASK_STATE_WORKING`.
+- A queued run is dequeued as REST dequeue does. A running or waiting run is stopped as REST stop does. The answer is the task, which can still be `TASK_STATE_WORKING`.
+- A run that is still starting (`not_started`, for example while its container or SSH connection is set up) answers `TaskNotCancelableError`, as REST stop refuses it. The client can cancel it once it runs.
 - A dequeued run stays visible as `TASK_STATE_CANCELED`, and a replay of its message answers that task.
 - A terminal task answers `TaskNotCancelableError`. When the run ends while the cancel is on its way, the same answer applies.
 - A run with `retryDisabled` is refused any retry once terminal, on every surface. A run waiting for a person still resumes.
