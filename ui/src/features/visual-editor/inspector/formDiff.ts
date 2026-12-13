@@ -42,22 +42,38 @@ export function sameValue(a: unknown, b: unknown): boolean {
  *
  * - Plain objects compare key by key: a new or changed key gives its new
  *   value, a removed key gives `value: undefined`. The removals of an
- *   object come after its other changes, so an object that is not empty
- *   in `next` is never empty between two of them.
+ *   object come after its other changes.
+ * - An object that `next` empties gives one change to `{}`, since a step
+ *   drops a map that removals empty. The outermost object is removed key
+ *   by key, and the step drops it with them.
  * - Arrays of the same length compare item by item.
  * - Arrays of different lengths, and a change of kind (object, array,
  *   scalar), give one change for the whole value.
  * - `undefined` and an absent key are equal.
+ *
+ * So no map that `next` keeps is empty between two changes.
  */
 export function diffFormData(
   prev: unknown,
   next: unknown,
   base: FieldPath = []
 ): FieldChange[] {
+  return changesOf(prev, next, base, true);
+}
+
+function changesOf(
+  prev: unknown,
+  next: unknown,
+  path: FieldPath,
+  outermost: boolean
+): FieldChange[] {
   if (sameValue(prev, next)) {
     return [];
   }
   if (isPlainObject(prev) && isPlainObject(next)) {
+    if (!outermost && sameValue(next, {})) {
+      return [{ path, value: {} }];
+    }
     const changes: FieldChange[] = [];
     const removals: FieldChange[] = [];
     const keys = [
@@ -69,7 +85,7 @@ export function diffFormData(
     for (const key of keys) {
       const value = ownValue(next, key);
       (value === undefined ? removals : changes).push(
-        ...diffFormData(ownValue(prev, key), value, [...base, key])
+        ...changesOf(ownValue(prev, key), value, [...path, key], false)
       );
     }
     return [...changes, ...removals];
@@ -80,10 +96,10 @@ export function diffFormData(
     prev.length === next.length
   ) {
     return prev.flatMap((item, index) =>
-      diffFormData(item, next[index], [...base, index])
+      changesOf(item, next[index], [...path, index], false)
     );
   }
-  return [{ path: base, value: next }];
+  return [{ path, value: next }];
 }
 
 /** One `setStepField` operation for each change. */

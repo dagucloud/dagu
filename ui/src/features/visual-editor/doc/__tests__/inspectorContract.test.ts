@@ -397,4 +397,57 @@ describe('form edits that replace the keys of a map', () => {
       'DATA',
     ]);
   });
+
+  it('keeps the place and the comment of a with whose map is emptied', () => {
+    const input = `steps:
+  - name: a
+    # request
+    with:
+      headers:
+        X: "1"
+    run: y
+`;
+    const out = runAll(
+      input,
+      diff({ headers: { X: '1' } }, { headers: {}, url: 'u' })
+    );
+    expect(out).toBe(
+      input.replace(
+        '      headers:\n        X: "1"\n',
+        '      headers: {}\n      url: u\n'
+      )
+    );
+  });
+
+  it('reaches the form value when values change kind', () => {
+    const input = `steps:
+  - name: a
+    with:
+      a: 1
+      b:
+        x: 1
+      h:
+        X: "1"
+    run: y
+`;
+    const prev = { a: 1, b: { x: 1 }, h: { X: '1' } };
+    const next = { a: { y: 2 }, b: 5, h: {}, u: 'u' };
+    expect(stepOf(runAll(input, diff(prev, next))).value.with).toEqual(next);
+  });
+
+  it('keeps the empty map of a list item that the form moves', () => {
+    const input = `steps:
+  - name: a
+    with:
+      items:
+        - x:
+            a: 1
+          k: 1
+        - x: {}
+          k: 2
+`;
+    const prev = { items: [{ x: { a: 1 }, k: 1 }, { x: {}, k: 2 }] };
+    const next = { items: [{ x: {}, k: 2 }, { x: { a: 1 }, k: 1 }] };
+    expect(stepOf(runAll(input, diff(prev, next))).value.with).toEqual(next);
+  });
 });
