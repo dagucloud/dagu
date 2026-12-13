@@ -32,7 +32,6 @@ import (
 	"net"
 	"net/http"
 	"net/url"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -115,10 +114,6 @@ const (
 	// whose error is insufficient_scope. Result.Scope holds its scope.
 	InsufficientScope
 )
-
-// challengeParam matches one auth-param of a WWW-Authenticate challenge,
-// whose value is a quoted string or a token (RFC 7235).
-var challengeParam = regexp.MustCompile(`([A-Za-z_]+)=(?:"([^"]*)"|([^\s,"]+))`)
 
 // reasons are the texts of the outcomes but HTTPStatus.
 var reasons = map[Outcome]string{
@@ -717,19 +712,86 @@ func (c *capReader) Read(p []byte) (int, error) {
 // insufficientScope returns the scope of a Bearer challenge in h whose
 // error is insufficient_scope.
 func insufficientScope(h http.Header) (string, bool) {
-	var code, scope string
-	for _, challenge := range h.Values("WWW-Authenticate") {
-		for _, m := range challengeParam.FindAllStringSubmatch(challenge, -1) {
-			switch strings.ToLower(m[1]) {
-			case "error":
-				code = m[2] + m[3]
-			case "scope":
-				scope = m[2] + m[3]
+	for _, value := range h.Values("WWW-Authenticate") {
+		for _, c := range parseChallenges(value) {
+			if strings.EqualFold(c.scheme, "Bearer") && c.params["error"] == "insufficient_scope" {
+				return c.params["scope"], true
 			}
 		}
 	}
-	if code != "insufficient_scope" {
-		return "", false
+	return "", false
+}
+
+// challenge is one challenge of a WWW-Authenticate header: its scheme and
+// its auth-params, by lowercase name, with quoted values decoded.
+type challenge struct {
+	scheme string
+	params map[string]string
+}
+
+// parseChallenges reads the challenges of one WWW-Authenticate value (RFC
+// 7235): a scheme, then auth-params separated by commas, each a token, "=",
+// and a token or quoted string, with optional whitespace around "=". A
+// token that no "=" follows starts the next challenge.
+func parseChallenges(v string) []challenge {
+	var out []challenge
+	i := 0
+	skip := func(chars string) {
+		for i < len(v) && strings.IndexByte(chars, v[i]) >= 0 {
+			i++
+		}
 	}
-	return scope, true
+	token := func() string {
+		start := i
+		for i < len(v) && strings.IndexByte(" \t,=\"", v[i]) < 0 {
+			i++
+		}
+		return v[start:i]
+	}
+	for i < len(v) {
+		skip(" \t,")
+		name := token()
+		if name == "" {
+			if i < len(v) {
+				i++
+			}
+			continue
+		}
+		skip(" \t")
+		if i >= len(v) || v[i] != '=' {
+			out = append(out, challenge{scheme: name, params: map[string]string{}})
+			continue
+		}
+		i++
+		skip(" \t")
+		var value string
+		if i < len(v) && v[i] == '"' {
+			value = quoted(v, &i)
+		} else {
+			value = token()
+		}
+		if len(out) > 0 {
+			out[len(out)-1].params[strings.ToLower(name)] = value
+		}
+	}
+	return out
+}
+
+// quoted reads the quoted string that starts at v[*i], decoding each
+// quoted-pair, and moves *i past its closing quote.
+func quoted(v string, i *int) string {
+	var b strings.Builder
+	for *i++; *i < len(v); *i++ {
+		switch c := v[*i]; {
+		case c == '\\' && *i+1 < len(v):
+			*i++
+			b.WriteByte(v[*i])
+		case c == '"':
+			*i++
+			return b.String()
+		default:
+			b.WriteByte(c)
+		}
+	}
+	return b.String()
 }

@@ -110,6 +110,9 @@ func (l *StaticMCPLister) ListStatic(ctx context.Context, conn *connection.Conne
 		}
 		return nil, errStaticRejected
 	}
+	if result.Outcome == mcpprobe.InsufficientScope {
+		return nil, scopeFailure(a.scrub, result.Scope)
+	}
 	if err := listingFailure(result); err != nil {
 		return nil, err
 	}

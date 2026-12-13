@@ -162,18 +162,21 @@ func TestGatewayCatalogRejected(t *testing.T) {
 }
 
 // A 403 Bearer challenge of insufficient_scope fails the listing, naming
-// the scope with the token masked, and reports no rejected token.
+// the scope of that challenge, its quoted value decoded and the token
+// masked, and reports no rejected token. Another challenge's parameters,
+// and whitespace around "=", change nothing.
 func TestGatewayCatalogInsufficientScope(t *testing.T) {
 	t.Parallel()
 	f := newGatewayFixture(t, func(w http.ResponseWriter, _ *http.Request, _ json.RawMessage, _ string) {
-		w.Header().Set("WWW-Authenticate", `Bearer error="insufficient_scope", scope="docs.read oauth-secret-token"`)
+		w.Header().Add("WWW-Authenticate", `Basic realm="docs", Bearer realm="docs", error = "insufficient_scope", scope = "docs.read \"admin\" oauth-secret-token"`)
+		w.Header().Add("WWW-Authenticate", `Bearer error="invalid_token", scope="other"`)
 		w.WriteHeader(http.StatusForbidden)
 	})
 	source := &fakeTokenSource{token: gatewayToken}
 	f.source = source
 
 	_, err := f.gatewayReader(t).GatewayCatalog(testCtx(t), f.docs)
-	require.ErrorContains(t, err, `insufficient_scope: the server needs the scope "docs.read *******"`)
+	require.ErrorContains(t, err, `insufficient_scope: the server needs the scope "docs.read \"admin\" *******"`)
 	assert.NotContains(t, err.Error(), gatewayToken)
 	assert.Empty(t, source.rejectedTokens())
 }

@@ -227,7 +227,9 @@ func (r *Reader) GatewayCatalog(ctx context.Context, conn *connection.Connection
 // read returns the catalog of t for conn, listing it when it is stale or
 // missing.
 func (r *Reader) read(ctx context.Context, conn *connection.Connection, t target) (*connection.Catalog, error) {
-	if catalog, ok, err := r.fresh(ctx, conn, t); ok || err != nil {
+	// A hit of a checked listing is checked against the stored generation
+	// again, so a reconnect after t was read never serves the old catalog.
+	if catalog, ok, err := r.listed(ctx, conn, t); ok || err != nil {
 		return catalog, err
 	}
 	l := r.join(ctx, conn, t)

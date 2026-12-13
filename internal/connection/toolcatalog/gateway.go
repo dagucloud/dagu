@@ -83,11 +83,10 @@ func (l *GatewayMCPLister) ListGateway(ctx context.Context, conn *connection.Con
 		if err != nil {
 			return nil, err
 		}
-		switch result.Outcome {
-		case mcpprobe.Rejected:
-		case mcpprobe.InsufficientScope:
+		if result.Outcome == mcpprobe.InsufficientScope {
 			return nil, scopeFailure(a.scrub, result.Scope)
-		default:
+		}
+		if result.Outcome != mcpprobe.Rejected {
 			return a.tools, listingFailure(result)
 		}
 		if len(sent) > 1 {
@@ -147,10 +146,13 @@ func scopeFailure(s *scrubber, scope string) error {
 // failure of a token source for conn: reconnect_required for a connection
 // that is pending or needs a reconnect, or whose app is invalid, and
 // upstream_unavailable for a refresh that failed for a reason that may
-// pass. The outcome holds no text of the provider. Any other error is
+// pass, and the fixed reconnect_required of a token state that cannot be
+// read. The outcome holds no text of the provider. Any other error is
 // returned as it is.
 func CredentialFailure(conn *connection.Connection, err error) error {
 	switch {
+	case errors.Is(err, connection.ErrCorrupt):
+		return fmt.Errorf("connection %q: %w", conn.Name, errStaticUnreadable)
 	case errors.Is(err, broker.ErrNeedsAttention):
 		return fmt.Errorf("%w: connection %q needs a reconnect, or its OAuth app is invalid", broker.ErrReconnectRequired, conn.Name)
 	case errors.Is(err, broker.ErrReconnectRequired):
