@@ -5,13 +5,18 @@ package agent
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
+	"sync"
 
 	"github.com/dagucloud/dagu/v2/internal/connection"
 	"github.com/dagucloud/dagu/v2/internal/connection/broker"
 	"github.com/dagucloud/dagu/v2/internal/connection/mcpclient/mcpprobe"
 	"github.com/dagucloud/dagu/v2/internal/connection/toolcatalog"
+	"github.com/dagucloud/dagu/v2/internal/runctx"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
+	"github.com/dagucloud/dagu/v2/internal/runtime/builtin/mcp"
 )
 
 // MCPGatewaySource is the part of a ConnectionChecker that gives a run the
@@ -50,12 +55,14 @@ func (c *storeConnectionChecker) toolCatalog() (*toolcatalog.Reader, *broker.Bro
 		if c.catalogErr != nil {
 			return
 		}
+		c.staticMCP = toolcatalog.NewStaticMCPLister(c.liveTokens, mcpprobe.New(nil))
+		c.gatewayMCP = toolcatalog.NewGatewayMCPLister(c.liveTokens, mcpprobe.New(nil))
 		c.catalog, c.catalogErr = toolcatalog.New(toolcatalog.Config{
 			Store:           c.store,
 			Locks:           c.catalogLocks,
 			Lister:          toolcatalog.NewMCPLister(c.tokens, nil),
-			Static:          toolcatalog.NewStaticMCPLister(c.liveTokens, mcpprobe.New(nil)),
-			Gateway:         toolcatalog.NewGatewayMCPLister(c.liveTokens, mcpprobe.New(nil)),
+			Static:          c.staticMCP,
+			Gateway:         c.gatewayMCP,
 			ConnectionLocks: c.locks,
 		})
 	})
@@ -71,14 +78,53 @@ type storeMCPGateway struct {
 // Admit lets every step of a local run use the gateway.
 func (storeMCPGateway) Admit(context.Context) error { return nil }
 
+// Attempt starts the gateway of one attempt of a step.
+func (g storeMCPGateway) Attempt() runtime.MCPAttempt {
+	return &storeMCPAttempt{checker: g.checker, released: make(map[string]func())}
+}
+
+// storeMCPAttempt is the gateway of one attempt of a step. It holds each
+// OAuth connection that it reaches on the gateway lister, so that every
+// token sent to the connection stays masked until the attempt ends.
+type storeMCPAttempt struct {
+	checker *storeConnectionChecker
+
+	mu sync.Mutex
+	// released maps the ID of each held connection to its release.
+	released map[string]func()
+}
+
+// hold holds conn for the attempt, once.
+func (a *storeMCPAttempt) hold(conn *connection.Connection) {
+	if conn.Grant == connection.GrantStatic || a.checker.gatewayMCP == nil {
+		return
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if _, held := a.released[conn.ID]; !held {
+		a.released[conn.ID] = a.checker.gatewayMCP.Hold(conn)
+	}
+}
+
+// End releases the connections that the attempt held.
+func (a *storeMCPAttempt) End() {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	for id, release := range a.released {
+		release()
+		delete(a.released, id)
+	}
+}
+
 // Tools checks that conn is connected and its app valid through a broker
 // that reads the live status, as a token request without a kept token
 // does, and then returns the catalog that the gateway reads.
-func (g storeMCPGateway) Tools(ctx context.Context, conn *connection.Connection) (*connection.Catalog, error) {
-	catalogs, tokens, err := g.checker.toolCatalog()
+func (a *storeMCPAttempt) Tools(ctx context.Context, conn *connection.Connection) (*connection.Catalog, error) {
+	catalogs, tokens, err := a.checker.toolCatalog()
 	if err != nil {
 		return nil, fmt.Errorf("connection %q: %w", conn.Name, err)
 	}
+	a.hold(conn)
 	if conn.Grant == connection.GrantStatic {
 		_, err = tokens.StaticCredential(ctx, conn)
 	} else {
@@ -88,6 +134,97 @@ func (g storeMCPGateway) Tools(ctx context.Context, conn *connection.Connection)
 		return nil, toolcatalog.CredentialFailure(conn, err)
 	}
 	return catalogs.GatewayCatalog(ctx, conn)
+}
+
+// Check reports whether conn still holds the credential of generation and
+// is connected, with a valid app, reading the stored state and sending
+// nothing.
+func (a *storeMCPAttempt) Check(ctx context.Context, conn *connection.Connection, generation int64) error {
+	catalogs, tokens, err := a.checker.toolCatalog()
+	if err != nil {
+		return fmt.Errorf("connection %q: %w", conn.Name, err)
+	}
+	if err := catalogs.Current(ctx, conn, generation); err != nil {
+		return callFailure(conn, err)
+	}
+	if conn.Grant == connection.GrantStatic {
+		_, err = tokens.StaticCredential(ctx, conn)
+	} else {
+		_, _, err = tokens.Token(ctx, conn, "", broker.StepMinTTL)
+	}
+	if err != nil {
+		return callFailure(conn, toolcatalog.CredentialFailure(conn, err))
+	}
+	return nil
+}
+
+// Call sends one tools/call to conn's server with the credential of
+// generation, and returns the server's answer with the stored values and
+// the tokens of the attempt removed. A credential is used only while conn
+// and generation are still stored after it was read, and the call is sent
+// only while they still are once its session opened, so no credential of
+// a rotated, reconnected, or replaced connection is sent.
+func (a *storeMCPAttempt) Call(ctx context.Context, conn *connection.Connection, generation int64, tool string, args json.RawMessage) (*runtime.MCPResult, error) {
+	catalogs, _, err := a.checker.toolCatalog()
+	if err != nil {
+		return nil, fmt.Errorf("connection %q: %w", conn.Name, err)
+	}
+	a.hold(conn)
+	current := func(ctx context.Context) error {
+		if err := catalogs.Current(ctx, conn, generation); err != nil {
+			return callFailure(conn, err)
+		}
+		return nil
+	}
+	call := mcp.GatewayCall{Current: current, Connection: conn.Name, Tool: tool, Arguments: args}
+	if conn.Grant == connection.GrantStatic {
+		access, err := a.checker.staticMCP.Call(ctx, conn)
+		if err != nil {
+			return nil, callFailure(conn, toolcatalog.CredentialFailure(conn, err))
+		}
+		if access.Generation() != generation {
+			return nil, connectionChanged(conn)
+		}
+		call.Access = access
+	} else {
+		access, err := a.checker.gatewayMCP.Call(ctx, conn, current)
+		if err != nil {
+			return nil, callFailure(conn, err)
+		}
+		call.Access, call.Refresh = access, true
+	}
+	res, err := call.Run(ctx)
+	// A credential that failed gets connection_changed or
+	// reconnect_required when either holds now.
+	var cerr *runctx.MCPCallError
+	if errors.As(err, &cerr) && (cerr.Outcome == runctx.MCPAuthRejected || cerr.Outcome == runctx.MCPReconnectRequired) {
+		if now := a.Check(ctx, conn, generation); now != nil && ctx.Err() == nil {
+			return nil, now
+		}
+	}
+	return res, err
+}
+
+// callFailure returns the outcome of a call of conn that err, a failure of
+// a check or of a token source, refuses. An outcome passes as it is.
+func callFailure(conn *connection.Connection, err error) error {
+	var cerr *runctx.MCPCallError
+	switch {
+	case errors.As(err, &cerr):
+		return cerr
+	case toolcatalog.ConnectionChanged(err):
+		return connectionChanged(conn)
+	case errors.Is(err, broker.ErrReconnectRequired):
+		return &runctx.MCPCallError{Outcome: runctx.MCPReconnectRequired,
+			Text: fmt.Sprintf("connection %q is not connected, needs a reconnect, or its OAuth app is invalid", conn.Name)}
+	}
+	return &runctx.MCPCallError{Outcome: runctx.MCPUpstreamUnavailable,
+		Text: fmt.Sprintf("connection %q could not refresh its token; try again later", conn.Name)}
+}
+
+func connectionChanged(conn *connection.Connection) *runctx.MCPCallError {
+	return &runctx.MCPCallError{Outcome: runctx.MCPConnectionChanged,
+		Text: fmt.Sprintf("connection %q was rotated, reconnected, removed, or replaced since the attempt started", conn.Name)}
 }
 
 // newMCPGateway returns the MCP gateway of the run's steps, or nil when its

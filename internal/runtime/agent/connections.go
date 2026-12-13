@@ -123,6 +123,10 @@ type storeConnectionChecker struct {
 	// the gateway checks the live status and lists with the token of the
 	// generation it lists for.
 	liveTokens *broker.Broker
+	// staticMCP and gatewayMCP open the gateway's calls of static and of
+	// OAuth mcp connections.
+	staticMCP  *toolcatalog.StaticMCPLister
+	gatewayMCP *toolcatalog.GatewayMCPLister
 	catalogErr error
 }
 

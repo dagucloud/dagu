@@ -465,13 +465,14 @@ func (e *Executor) Run(ctx context.Context) error {
 	if err := refuseWithoutGateway(ctx, e.step); err != nil {
 		return err
 	}
-	// The key stops the step after its start checks, also with an empty
-	// list, before any model request or tool.
+	// The start checks run before any model request, also with an empty
+	// list, and the attempt spans the model fallbacks.
 	if e.step.LLM.MCPServers != nil {
-		if _, err := e.pinMCPTools(ctx); err != nil {
+		session, err := e.startMCP(ctx)
+		if err != nil {
 			return err
 		}
-		return errMCPCallsNotEnabled
+		defer session.Close(ctx)
 	}
 	allMessages, err := e.executionMessages(ctx)
 	if err != nil {
@@ -894,6 +895,9 @@ func (e *Executor) processToolCalls(
 			e.collectedSubRuns = append(e.collectedSubRuns, tcr.SubRun)
 		}
 
+		if tcr.Logged {
+			continue
+		}
 		contentPreview := result.Content
 		if len(contentPreview) > 200 {
 			contentPreview = stringutil.TruncUTF8Bytes(contentPreview, 200) + "..."

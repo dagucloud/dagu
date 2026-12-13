@@ -460,7 +460,7 @@ func (s *session) send(ctx context.Context, body []byte, id string) (json.RawMes
 	case code == http.StatusUnauthorized:
 		return nil, nil, Result{Outcome: Rejected}
 	case code == http.StatusForbidden:
-		if scope, ok := insufficientScope(resp.Header); ok {
+		if scope, ok := ChallengeScope(resp.Header); ok {
 			return nil, nil, Result{Outcome: InsufficientScope, Scope: scope}
 		}
 		return nil, nil, Result{Outcome: HTTPStatus, Status: code}
@@ -709,9 +709,9 @@ func (c *capReader) Read(p []byte) (int, error) {
 	return n, err
 }
 
-// insufficientScope returns the scope of a Bearer challenge in h whose
+// ChallengeScope returns the scope of a Bearer challenge in h whose
 // error is insufficient_scope.
-func insufficientScope(h http.Header) (string, bool) {
+func ChallengeScope(h http.Header) (string, bool) {
 	for _, value := range h.Values("WWW-Authenticate") {
 		for _, c := range parseChallenges(value) {
 			if strings.EqualFold(c.scheme, "Bearer") && c.params["error"] == "insufficient_scope" {

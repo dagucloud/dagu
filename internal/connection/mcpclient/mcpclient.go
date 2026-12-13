@@ -339,6 +339,21 @@ func NewClient(answer Answer) *sdk.Client {
 	return client
 }
 
+// NewGatewayClient returns a client of the MCP gateway. It declines each
+// confirmation request at once, calling asked, and returns a result that
+// asks for input as the server sent it, never sending the call again.
+func NewGatewayClient(asked func()) *sdk.Client {
+	client := sdk.NewClient(&sdk.Implementation{Name: "dagu", Version: config.Version}, &sdk.ClientOptions{
+		ElicitationHandler: func(context.Context, *sdk.ElicitRequest) (*sdk.ElicitResult, error) {
+			asked()
+			return &sdk.ElicitResult{Action: "decline"}, nil
+		},
+		MultiRoundTrip: &sdk.MultiRoundTripOptions{Disabled: true},
+	})
+	client.AddReceivingMiddleware(requireFormParams)
+	return client
+}
+
 // requireFormParams refuses a confirmation request without params, which
 // go-sdk accepts and then reads through a nil pointer.
 func requireFormParams(next sdk.MethodHandler) sdk.MethodHandler {

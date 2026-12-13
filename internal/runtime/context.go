@@ -34,6 +34,10 @@ type (
 	ModelGateway = runctx.ModelGateway
 	// MCPGateway reaches the MCP servers of a run's steps.
 	MCPGateway = runctx.MCPGateway
+	// MCPAttempt is the MCP gateway of one attempt of a step.
+	MCPAttempt = runctx.MCPAttempt
+	// MCPResult is an MCP server's answer to a tool call of the gateway.
+	MCPResult = runctx.MCPResult
 	// ModelTransport carries a step's model requests to the gateway.
 	ModelTransport = runctx.ModelTransport
 	// SkillFiles gives the files of a version of a skill.

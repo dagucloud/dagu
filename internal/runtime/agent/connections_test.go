@@ -5,8 +5,13 @@ package agent_test
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -17,6 +22,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/connection/broker"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/persis/file"
+	"github.com/dagucloud/dagu/v2/internal/runctx"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
 	"github.com/dagucloud/dagu/v2/internal/runtime/agent"
 	"github.com/dagucloud/dagu/v2/internal/test"
@@ -427,32 +433,78 @@ func TestMCPGatewayPending(t *testing.T) {
 	require.NoError(t, err)
 
 	checker := agent.NewStoreConnectionChecker(stores.ConnectionStore, stores.ConnectionLocks(), stores.ConnectionCatalogLocks(), nil)
-	gateway := checker.(agent.MCPGatewaySource).MCPGateway()
-	_, err = gateway.Tools(ctx, conn)
+	attempt := checker.(agent.MCPGatewaySource).MCPGateway().Attempt()
+	defer attempt.End()
+	_, err = attempt.Tools(ctx, conn)
 	require.ErrorIs(t, err, broker.ErrReconnectRequired)
 	_, err = store.Catalog(ctx, conn, "mcp-gateway")
 	require.ErrorIs(t, err, connection.ErrCatalogNotFound)
 }
 
+// A token that a reconnect stored after the attempt pinned its generation
+// is never sent: the call gets connection_changed.
+func TestMCPGatewayCallReconnected(t *testing.T) {
+	t.Parallel()
+
+	var requests atomic.Int32
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { requests.Add(1) }))
+	t.Cleanup(srv.Close)
+	ctx := context.Background()
+	stores := file.NewServerStores(&config.Config{Paths: config.PathsConfig{DataDir: t.TempDir()}})
+	store, err := stores.ConnectionStore()
+	require.NoError(t, err)
+	app, err := store.CreateApp(ctx, &connection.App{
+		Name: "docs", Provider: connection.ProviderMCP, Kind: connection.AppKindBYO,
+		ClientID: "client", ClientType: connection.ClientTypeWeb,
+		Endpoints: &connection.Endpoints{Authorize: "https://auth.example.com/authorize", Token: "https://auth.example.com/token"},
+	})
+	require.NoError(t, err)
+	conn, err := store.Create(ctx, &connection.Connection{
+		Workspace: "ops", Name: "docs", Provider: connection.ProviderMCP, Resource: srv.URL + "/mcp",
+		App: app.ID, Grant: connection.GrantAuthorizationCode,
+	})
+	require.NoError(t, err)
+	_, err = store.UpdateTokenState(ctx, conn, func(st *connection.TokenState) error {
+		st.Status = connection.TokenStatusConnected
+		st.Generation = 2
+		st.AccessTokens = map[string]connection.AccessToken{"": {Token: "at-other-account", ExpiresAt: time.Now().Add(time.Hour)}}
+		return nil
+	})
+	require.NoError(t, err)
+
+	checker := agent.NewStoreConnectionChecker(stores.ConnectionStore, stores.ConnectionLocks(), stores.ConnectionCatalogLocks(), nil)
+	attempt := checker.(agent.MCPGatewaySource).MCPGateway().Attempt()
+	defer attempt.End()
+	_, err = attempt.Call(ctx, conn, 1, "search", json.RawMessage(`{}`))
+	var cerr *runctx.MCPCallError
+	require.ErrorAs(t, err, &cerr)
+	require.Equal(t, runctx.MCPConnectionChanged, cerr.Outcome)
+	require.Zero(t, requests.Load())
+}
+
 // A local chat step with an empty mcp_servers, in a run that declares no
-// connection, makes its start checks and fails with mcp_calls_not_enabled.
+// connection, makes its start checks and runs.
 func TestAgent_EmptyMCPServers(t *testing.T) {
 	t.Parallel()
 
+	model := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"choices":[{"message":{"role":"assistant","content":"hello"},"finish_reason":"stop"}]}`)
+	}))
+	t.Cleanup(model.Close)
 	th := test.Setup(t)
 	dag := th.DAG(t, `
 steps:
   - name: ask
     action: chat.completion
-    with: {provider: openai, model: gpt-4o, prompt: Hi., mcp_servers: []}
+    with: {provider: local, model: local-model, base_url: "`+model.URL+`", stream: false, prompt: Hi., mcp_servers: []}
 `)
 	stores := file.NewServerStores(th.Config)
 	checker := agent.NewStoreConnectionChecker(stores.ConnectionStore, stores.ConnectionLocks(), stores.ConnectionCatalogLocks(), nil)
 	dagAgent := dag.Agent(test.WithAgentOptions(agent.Options{ConnectionChecker: checker}))
-	require.Error(t, dagAgent.Run(dagAgent.Context))
+	require.NoError(t, dagAgent.Run(dagAgent.Context))
 
 	nodes := dagAgent.Status(th.Context).Nodes
 	require.Len(t, nodes, 1)
-	require.Equal(t, ir.NodeFailed, nodes[0].Status)
-	require.Contains(t, nodes[0].Error, "mcp_calls_not_enabled")
+	require.Equal(t, ir.NodeSucceeded, nodes[0].Status)
 }
