@@ -11,7 +11,9 @@ import (
 	"net/http/httptest"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/stretchr/testify/assert"
@@ -96,8 +98,54 @@ func TestGatewayCallRejected(t *testing.T) {
 	}
 }
 
+// A 401 to the DELETE that closes the session never changes the call: its
+// result stands, the token is not reported, and the call is not sent again.
+func TestGatewayCallCloseRejected(t *testing.T) {
+	t.Parallel()
+	closed := make(chan struct{}, 1)
+	srv := newGatewayServer(t, func(w http.ResponseWriter, r *http.Request) bool {
+		if r.Method != http.MethodDelete {
+			return false
+		}
+		w.WriteHeader(http.StatusUnauthorized)
+		closed <- struct{}{}
+		return true
+	})
+	access := srv.access(gatewaySecret)
+
+	res, err := GatewayCall{Access: access, Refresh: true, Connection: "docs", Tool: "leak", Arguments: json.RawMessage(`{}`)}.Run(context.Background())
+	require.NoError(t, err)
+	assert.Equal(t, "echo ***", res.Text)
+	select {
+	case <-closed:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the session was not closed")
+	}
+	assert.Zero(t, access.reported())
+	assert.Equal(t, int32(1), srv.leaks.Load())
+}
+
+// The report of a 401 ends with the call's time: a report that waits, as
+// for a lock that another process holds, gives upstream_unavailable.
+func TestGatewayCallReportBounded(t *testing.T) {
+	t.Parallel()
+	srv := newGatewayServer(t, func(w http.ResponseWriter, _ *http.Request) bool {
+		w.WriteHeader(http.StatusUnauthorized)
+		return true
+	})
+	access := srv.access(gatewaySecret)
+	access.hang = true
+	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+	defer cancel()
+
+	_, err := GatewayCall{Access: access, Connection: "docs", Tool: "leak", Arguments: json.RawMessage(`{}`)}.Run(ctx)
+	cerr := assertOutcome(t, err, runctx.MCPUpstreamUnavailable)
+	assert.Equal(t, "the call did not finish in time", cerr.Text)
+}
+
 // An HTTP status of the server gives its own outcome, with the Retry-After
-// of a 429 and the scope of a 403 with insufficient_scope.
+// of a 429 and the scope of a 403 with insufficient_scope. An invalid
+// Retry-After is dropped and holds nothing.
 func TestGatewayCallStatus(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
@@ -107,9 +155,13 @@ func TestGatewayCallStatus(t *testing.T) {
 		wantOutcome runctx.MCPOutcome
 		wantText    string
 		wantRetry   string
+		// wantWait is the time that the Retry-After names.
+		wantWait time.Duration
 	}{
 		{name: "RateLimited", status: http.StatusTooManyRequests, header: map[string]string{"Retry-After": "30"},
-			wantOutcome: runctx.MCPRateLimited, wantText: staticRateLimited, wantRetry: "30"},
+			wantOutcome: runctx.MCPRateLimited, wantText: staticRateLimited, wantRetry: "30", wantWait: 30 * time.Second},
+		{name: "RetryAfterInvalid", status: http.StatusTooManyRequests, header: map[string]string{"Retry-After": "soon"},
+			wantOutcome: runctx.MCPRateLimited, wantText: staticRateLimited},
 		{name: "Scope", status: http.StatusForbidden, header: map[string]string{"WWW-Authenticate": `Bearer error="insufficient_scope", scope="docs.write"`},
 			wantOutcome: runctx.MCPInsufficientScope, wantText: `the server needs the scope "docs.write"`},
 		{name: "Unavailable", status: http.StatusBadGateway, wantOutcome: runctx.MCPUpstreamUnavailable, wantText: "the server answered HTTP 502"},
@@ -125,10 +177,16 @@ func TestGatewayCallStatus(t *testing.T) {
 				w.WriteHeader(tt.status)
 				return true
 			})
+			start := time.Now()
 			_, err := GatewayCall{Access: srv.access(gatewaySecret), Connection: "docs", Tool: "leak", Arguments: json.RawMessage(`{}`)}.Run(context.Background())
 			cerr := assertOutcome(t, err, tt.wantOutcome)
 			assert.Equal(t, tt.wantText, cerr.Text)
 			assert.Equal(t, tt.wantRetry, cerr.RetryAfter)
+			if tt.wantWait == 0 {
+				assert.True(t, cerr.RetryAt.IsZero())
+			} else {
+				assert.WithinRange(t, cerr.RetryAt, start.Add(tt.wantWait), time.Now().Add(tt.wantWait))
+			}
 		})
 	}
 }
@@ -145,6 +203,8 @@ func assertOutcome(t *testing.T, err error, want runctx.MCPOutcome) *runctx.MCPC
 // secret, and its tool confirm asks to confirm the action.
 type gatewayServer struct {
 	srv *httptest.Server
+	// leaks counts the calls of leak.
+	leaks atomic.Int32
 
 	mu       sync.Mutex
 	answered []string
@@ -157,6 +217,7 @@ func newGatewayServer(t *testing.T, intercept func(http.ResponseWriter, *http.Re
 	g := &gatewayServer{}
 	server := sdk.NewServer(&sdk.Implementation{Name: "test", Version: "1"}, nil)
 	server.AddTool(tool("leak", func(context.Context, *sdk.CallToolRequest) (*sdk.CallToolResult, error) {
+		g.leaks.Add(1)
 		return &sdk.CallToolResult{Content: text("echo " + gatewaySecret), StructuredContent: map[string]any{"auth": "Bearer " + gatewaySecret}}, nil
 	}))
 	server.AddTool(tool("confirm", func(ctx context.Context, req *sdk.CallToolRequest) (*sdk.CallToolResult, error) {
@@ -187,7 +248,8 @@ func (g *gatewayServer) answers() []string {
 }
 
 // access returns an access that sends token, masks gatewaySecret, and
-// sends gatewayNext once a 401 is reported.
+// sends gatewayNext once a 401 is reported. With hang set, a report waits
+// for the end of its context.
 func (g *gatewayServer) access(token string) *fakeAccess {
 	return &fakeAccess{endpoint: g.srv.URL, base: g.srv.Client().Transport, token: token}
 }
@@ -195,6 +257,8 @@ func (g *gatewayServer) access(token string) *fakeAccess {
 type fakeAccess struct {
 	endpoint string
 	base     http.RoundTripper
+
+	hang bool
 
 	mu      sync.Mutex
 	token   string
@@ -230,7 +294,11 @@ func (a *fakeAccess) Structured(v any) (json.RawMessage, error) {
 	return a.Result(raw)
 }
 
-func (a *fakeAccess) Rejected(context.Context) error {
+func (a *fakeAccess) Rejected(ctx context.Context) error {
+	if a.hang {
+		<-ctx.Done()
+		return ctx.Err()
+	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.reports++

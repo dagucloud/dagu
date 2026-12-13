@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/textproto"
+	"slices"
 	"strings"
 	"sync"
 
@@ -33,6 +34,10 @@ var (
 // maxScopeBytes bounds the scope that an insufficient_scope error names.
 const maxScopeBytes = 1 << 10
 
+// maxSentTokens bounds the tokens of one connection that a lister keeps
+// masking, the newest kept.
+const maxSentTokens = 32
+
 // GatewayLister lists the tools of an OAuth mcp connection's server for the
 // MCP gateway.
 type GatewayLister interface {
@@ -52,12 +57,34 @@ var _ GatewayLister = (*GatewayMCPLister)(nil)
 type GatewayMCPLister struct {
 	source broker.Source
 	client *mcpprobe.Client
+
+	mu sync.Mutex
+	// sent lists, by connection ID, the tokens that the lister's listings
+	// and calls sent, so that each masks the earlier ones too.
+	sent map[string][]string
 }
 
 // NewGatewayMCPLister returns a lister that takes tokens from source and
 // sends requests with client.
 func NewGatewayMCPLister(source broker.Source, client *mcpprobe.Client) *GatewayMCPLister {
-	return &GatewayMCPLister{source: source, client: client}
+	return &GatewayMCPLister{source: source, client: client, sent: make(map[string][]string)}
+}
+
+// scrubberOf returns a scrubber of conn's resource and of token, which is
+// recorded as sent, and of every other token sent to conn.
+func (l *GatewayMCPLister) scrubberOf(conn *connection.Connection, token string) *scrubber {
+	l.mu.Lock()
+	sent := l.sent[conn.ID]
+	if !slices.Contains(sent, token) {
+		sent = append(sent, token)
+		if len(sent) > maxSentTokens {
+			sent = slices.Delete(sent, 0, len(sent)-maxSentTokens)
+		}
+		l.sent[conn.ID] = sent
+	}
+	tokens := append(slices.Clone(sent), token)
+	l.mu.Unlock()
+	return newTokenScrubber(connection.StaticCredential{Resource: conn.Resource, Token: token}, tokens)
 }
 
 // ListGateway lists the tools of conn's server with a token that stays
@@ -77,11 +104,9 @@ func (l *GatewayMCPLister) ListGateway(ctx context.Context, conn *connection.Con
 	if err != nil {
 		return nil, CredentialFailure(conn, err)
 	}
-	var sent []string
-	for {
-		sent = append(sent, token)
+	for retried := false; ; retried = true {
 		cred := connection.StaticCredential{Resource: conn.Resource, Token: token}
-		a := &assembly{scrub: newTokenScrubber(cred, sent)}
+		a := &assembly{scrub: l.scrubberOf(conn, token)}
 		result, err := l.client.List(ctx, cred, current, a.add)
 		if err != nil {
 			return nil, err
@@ -92,7 +117,7 @@ func (l *GatewayMCPLister) ListGateway(ctx context.Context, conn *connection.Con
 		if result.Outcome != mcpprobe.Rejected {
 			return a.tools, listingFailure(result)
 		}
-		if len(sent) > 1 {
+		if retried {
 			return nil, errAuthRejected
 		}
 		if token, _, err = l.source.Rejected(ctx, conn, "", token, broker.StepMinTTL); err != nil {
@@ -104,17 +129,16 @@ func (l *GatewayMCPLister) ListGateway(ctx context.Context, conn *connection.Con
 // TokenCall is one tool call's access, for the MCP gateway, to the server
 // of an OAuth mcp connection, with a token of the broker. Its transport
 // sends the token only to the connection's resource itself, with a
-// verified certificate, no redirect, and no proxy, and it removes each
-// token that it sent from what the server returns (Spec 095 Credentials).
+// verified certificate, no redirect, and no proxy, and it removes from
+// what the server returns each token of the connection that its lister
+// sent (Spec 095 Credentials).
 type TokenCall struct {
-	source broker.Source
+	lister *GatewayMCPLister
 	conn   *connection.Connection
 	base   http.RoundTripper
 
-	mu sync.Mutex
-	// sent lists each token that the call sent; the last one is current.
-	sent  []string
-	scrub *scrubber
+	mu    sync.Mutex
+	token string
 }
 
 // Call opens a tool call to conn's server with a token that stays valid
@@ -125,28 +149,23 @@ func (l *GatewayMCPLister) Call(ctx context.Context, conn *connection.Connection
 	if err != nil {
 		return nil, CredentialFailure(conn, err)
 	}
-	c := &TokenCall{
-		source: l.source,
+	return &TokenCall{
+		lister: l,
 		conn:   conn,
 		base:   l.client.Transport(connection.StaticCredential{Resource: conn.Resource}),
-	}
-	c.use(token)
-	return c, nil
+		token:  token,
+	}, nil
 }
 
-// use makes token the one that requests carry.
-func (c *TokenCall) use(token string) {
+func (c *TokenCall) current() string {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.sent = append(c.sent, token)
-	c.scrub = newTokenScrubber(connection.StaticCredential{Resource: c.conn.Resource, Token: token}, c.sent)
+	return c.token
 }
 
-func (c *TokenCall) current() (string, *scrubber) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return c.sent[len(c.sent)-1], c.scrub
-}
+// scrubber returns the scrubber of the current token and every other
+// token sent to the connection.
+func (c *TokenCall) scrubber() *scrubber { return c.lister.scrubberOf(c.conn, c.current()) }
 
 // Endpoint returns the server's URL, the only one that Transport sends to.
 func (c *TokenCall) Endpoint() string { return c.conn.Resource }
@@ -156,29 +175,24 @@ func (c *TokenCall) Endpoint() string { return c.conn.Resource }
 func (c *TokenCall) Transport() http.RoundTripper { return c }
 
 func (c *TokenCall) RoundTrip(req *http.Request) (*http.Response, error) {
-	token, _ := c.current()
+	token := c.current()
 	req = req.Clone(req.Context())
 	req.Header.Set("Authorization", "Bearer "+token)
 	return c.base.RoundTrip(req)
 }
 
 // Mask returns text with each token sent and the resource masked.
-func (c *TokenCall) Mask(text string) string {
-	_, s := c.current()
-	return s.mask(text)
-}
+func (c *TokenCall) Mask(text string) string { return c.scrubber().mask(text) }
 
 // Schema returns schema with the tokens masked in its free text, as
 // StaticCall.Schema does.
 func (c *TokenCall) Schema(schema json.RawMessage) (json.RawMessage, error) {
-	_, s := c.current()
-	return s.scrubJSON(schema)
+	return c.scrubber().scrubJSON(schema)
 }
 
 // Result returns raw with the tokens masked, as StaticCall.Result does.
 func (c *TokenCall) Result(raw json.RawMessage) (json.RawMessage, error) {
-	_, s := c.current()
-	return s.scrubResult(raw, false)
+	return c.scrubber().scrubResult(raw, false)
 }
 
 // Structured returns v scrubbed, as StaticCall.Structured does.
@@ -187,8 +201,7 @@ func (c *TokenCall) Structured(v any) (json.RawMessage, error) {
 	if err != nil {
 		return nil, errResultUnsafe
 	}
-	_, s := c.current()
-	return s.scrubResult(raw, true)
+	return c.scrubber().scrubResult(raw, true)
 }
 
 // Rejected reports the current token, which the server answered with 401,
@@ -196,12 +209,13 @@ func (c *TokenCall) Structured(v any) (json.RawMessage, error) {
 // that the broker returns the current one. It fails with the outcome of
 // CredentialFailure when the broker has no token to return.
 func (c *TokenCall) Rejected(ctx context.Context) error {
-	token, _ := c.current()
-	next, _, err := c.source.Rejected(ctx, c.conn, "", token, broker.StepMinTTL)
+	next, _, err := c.lister.source.Rejected(ctx, c.conn, "", c.current(), broker.StepMinTTL)
 	if err != nil {
 		return CredentialFailure(c.conn, err)
 	}
-	c.use(next)
+	c.mu.Lock()
+	c.token = next
+	c.mu.Unlock()
 	return nil
 }
 

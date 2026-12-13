@@ -734,9 +734,12 @@ const (
 type MCPCallError struct {
 	Outcome MCPOutcome
 	Text    string
-	// RetryAfter is the Retry-After of a rate_limited answer as the server
-	// sent it, or empty.
+	// RetryAfter is the valid Retry-After of a rate_limited answer, with the
+	// stored values masked, as the agent may see it; empty otherwise.
 	RetryAfter string
+	// RetryAt is the time that the valid Retry-After names, which holds the
+	// server; zero otherwise. It reaches no agent.
+	RetryAt time.Time
 }
 
 func (e *MCPCallError) Error() string { return string(e.Outcome) + ": " + e.Text }

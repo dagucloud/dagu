@@ -120,10 +120,19 @@ func (g storeMCPGateway) Check(ctx context.Context, conn *connection.Connection,
 
 // Call sends one tools/call to conn's server with the credential of
 // generation, and returns the server's answer with the stored values and
-// the tokens it sent removed.
+// the tokens it sent removed. Each token is sent only while conn and
+// generation are still stored after it was read, so no token of a
+// reconnected or replaced connection is sent.
 func (g storeMCPGateway) Call(ctx context.Context, conn *connection.Connection, generation int64, tool string, args json.RawMessage) (*runtime.MCPResult, error) {
-	if _, _, err := g.checker.toolCatalog(); err != nil {
+	catalogs, _, err := g.checker.toolCatalog()
+	if err != nil {
 		return nil, fmt.Errorf("connection %q: %w", conn.Name, err)
+	}
+	current := func(ctx context.Context) error {
+		if err := catalogs.Current(ctx, conn, generation); err != nil {
+			return callFailure(conn, err)
+		}
+		return nil
 	}
 	call := mcp.GatewayCall{Connection: conn.Name, Tool: tool, Arguments: args}
 	if conn.Grant == connection.GrantStatic {
@@ -140,18 +149,36 @@ func (g storeMCPGateway) Call(ctx context.Context, conn *connection.Connection, 
 		if err != nil {
 			return nil, callFailure(conn, err)
 		}
-		call.Access, call.Refresh = access, true
+		if err := current(ctx); err != nil {
+			return nil, err
+		}
+		call.Access, call.Refresh = boundToken{TokenCall: access, current: current}, true
 	}
 	res, err := call.Run(ctx)
 	// A credential that failed gets connection_changed or
 	// reconnect_required when either holds now.
 	var cerr *runctx.MCPCallError
 	if errors.As(err, &cerr) && (cerr.Outcome == runctx.MCPAuthRejected || cerr.Outcome == runctx.MCPReconnectRequired) {
-		if now := g.Check(context.WithoutCancel(ctx), conn, generation); now != nil {
+		if now := g.Check(ctx, conn, generation); now != nil && ctx.Err() == nil {
 			return nil, now
 		}
 	}
 	return res, err
+}
+
+// boundToken is a token call whose token, after a 401, is replaced only
+// while the call's connection and generation are still stored, as
+// current reports.
+type boundToken struct {
+	*toolcatalog.TokenCall
+	current func(context.Context) error
+}
+
+func (b boundToken) Rejected(ctx context.Context) error {
+	if err := b.TokenCall.Rejected(ctx); err != nil {
+		return err
+	}
+	return b.current(ctx)
 }
 
 // callFailure returns the outcome of a call of conn that err, a failure of

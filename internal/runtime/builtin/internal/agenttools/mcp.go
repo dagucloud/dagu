@@ -4,6 +4,7 @@
 package agenttools
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -11,9 +12,6 @@ import (
 	"io"
 	"log/slog"
 	"maps"
-	"math"
-	"net/http"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -119,11 +117,16 @@ type mcpServer struct {
 // NewMCPSession returns the policy of an attempt over servers. stepLog
 // receives a line for each call; ctx's deadline is the end of the step.
 func NewMCPSession(ctx context.Context, gateway runctx.MCPGateway, servers []MCPServer, stepLog io.Writer) *MCPSession {
-	s := &MCPSession{gateway: gateway, stepLog: stepLog, now: time.Now}
+	return newMCPSession(ctx, gateway, servers, stepLog, time.Now)
+}
+
+// newMCPSession is NewMCPSession on the clock now.
+func newMCPSession(ctx context.Context, gateway runctx.MCPGateway, servers []MCPServer, stepLog io.Writer, now func() time.Time) *MCPSession {
+	s := &MCPSession{gateway: gateway, stepLog: stepLog, now: now}
 	if deadline, ok := ctx.Deadline(); ok {
 		s.deadline = deadline
 	}
-	now := s.now()
+	start := s.now()
 	for _, server := range servers {
 		s.servers = append(s.servers, &mcpServer{
 			conn:       server.Connection,
@@ -131,7 +134,7 @@ func NewMCPSession(ctx context.Context, gateway runctx.MCPGateway, servers []MCP
 			tools:      server.Tools,
 			turn:       make(chan struct{}, 1),
 			changed:    make(map[string]bool),
-			checkedAt:  now,
+			checkedAt:  start,
 			listedAt:   server.Catalog.ListedAt,
 		})
 	}
@@ -182,10 +185,7 @@ func (r *ToolRegistry) WithMCPTools(ctx context.Context, cfg *ir.LLMConfig, sess
 	b := &catalogBuilder{ctx: ctx, registry: out}
 	for _, server := range session.servers {
 		for _, tool := range server.tools {
-			var schema map[string]any
-			if json.Unmarshal(tool.Tool.InputSchema, &schema) != nil || schema == nil {
-				schema = map[string]any{"type": "object"}
-			}
+			schema := inputSchema(tool.Tool.InputSchema)
 			if err := b.register(&toolInfo{
 				Name:        tool.Name,
 				Description: tool.Tool.Description,
@@ -204,13 +204,26 @@ func (r *ToolRegistry) WithMCPTools(ctx context.Context, cfg *ir.LLMConfig, sess
 	return out, nil
 }
 
+// inputSchema returns raw, the scrubbed input schema of a gateway tool, as
+// the model gets it. Its numbers are kept as written, so that no rounding
+// changes an enum or a const.
+func inputSchema(raw json.RawMessage) map[string]any {
+	var schema map[string]any
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	if dec.Decode(&schema) != nil || schema == nil {
+		return map[string]any{"type": "object"}
+	}
+	return schema
+}
+
 // call makes the call of a tool of the gateway with the arguments that the
 // model sent, and returns the text of its result, or of its error. The
-// text fits resultMax bytes; 0 sets no limit. Arguments that are not a JSON
-// object never reach the gateway, as a name outside the catalog does not.
+// text fits resultMax bytes; 0 sets no limit. Arguments within the limit
+// that are not a JSON object never reach the gateway, as a name outside
+// the catalog does not.
 func (b *mcpBinding) call(ctx context.Context, args string, resultMax int) (string, error) {
-	var object map[string]json.RawMessage
-	if args != "" && json.Unmarshal([]byte(args), &object) != nil {
+	if args != "" && len(args) <= mcpMaxArguments && !jsonObject(args) {
 		return "", errors.New("failed to parse arguments: they are not a JSON object")
 	}
 	start := time.Now()
@@ -233,6 +246,12 @@ func (b *mcpBinding) call(ctx context.Context, args string, resultMax int) (stri
 		slog.Int("requestBytes", len(args)),
 		slog.Int("resultBytes", len(text)))
 	return text, err
+}
+
+// jsonObject reports whether text is a JSON object.
+func jsonObject(text string) bool {
+	var object map[string]json.RawMessage
+	return json.Unmarshal([]byte(text), &object) == nil && object != nil
 }
 
 // decide returns the result of a call and its outcome: the first refusal
@@ -277,14 +296,31 @@ func (s *MCPSession) decide(ctx context.Context, b *mcpBinding, args string, res
 		return "", s.failed(server, err), err
 	}
 	text := res.Text
+	if res.IsError && text == "" && len(res.Structured) == 0 {
+		text = "the tool reported an error with no text"
+	}
+	limit := resultMax
+	if res.IsError && limit > 0 {
+		// The model gets an error after errorPrefix.
+		limit = max(limit-len(errorPrefix), 1)
+	}
 	if len(res.Structured) > 0 {
-		if resultMax > 0 && len(res.Structured) > resultMax {
+		if limit > 0 && len(res.Structured) > limit {
 			return "", runctx.MCPResultTooLarge, refusal(runctx.MCPResultTooLarge,
 				fmt.Sprintf("the structuredContent of the result is over the result limit of %d bytes", resultMax))
 		}
+		// The text is cut, never the JSON, which then stays valid.
+		if limit > 0 {
+			if room := limit - len(res.Structured) - 1; room > 0 {
+				text = truncateToolText(text, room)
+			} else {
+				text = ""
+			}
+		}
 		text = strings.TrimPrefix(text+"\n"+string(res.Structured), "\n")
+	} else {
+		text = truncateToolText(text, limit)
 	}
-	text = truncateToolText(text, resultMax)
 	if res.IsError {
 		return "", mcpToolError, errors.New(text)
 	}
@@ -304,6 +340,11 @@ func (s *MCPSession) check(ctx context.Context, server *mcpServer, tool MCPTool)
 	if now.Sub(server.checkedAt) >= mcpRecheck {
 		server.checkedAt = now
 		s.refresh(ctx, server)
+		// A listing can change the connection, as a 401 does.
+		if err := s.gateway.Check(ctx, server.conn, server.generation); err != nil {
+			return s.lose(server, err)
+		}
+		now = s.now()
 	}
 	switch {
 	case server.changed[tool.Tool.Name]:
@@ -370,17 +411,15 @@ func (s *MCPSession) lose(server *mcpServer, err error) error {
 	return cerr
 }
 
-// hold holds server for the Retry-After of cerr, a rate_limited answer,
-// which carries it only when it is valid. A Retry-After past the step's
-// time or past 15 minutes stops the server for the step.
+// hold holds server until the RetryAt of cerr, a rate_limited answer,
+// which sets it only for a valid Retry-After. A Retry-After past the
+// step's time or past 15 minutes stops the server for the step.
 func (s *MCPSession) hold(server *mcpServer, cerr *runctx.MCPCallError) {
-	now := s.now()
-	until, ok := retryAt(cerr.RetryAfter, now)
-	if !ok {
-		cerr.RetryAfter = ""
+	until := cerr.RetryAt
+	if until.IsZero() {
 		return
 	}
-	if until.Sub(now) > mcpMaxHold || (!s.deadline.IsZero() && until.After(s.deadline)) {
+	if until.Sub(s.now()) > mcpMaxHold || (!s.deadline.IsZero() && until.After(s.deadline)) {
 		server.stopped = true
 	}
 	if until.After(server.holdUntil) {
@@ -395,20 +434,6 @@ func (server *mcpServer) advertised(now time.Time) string {
 		return server.retryAfter
 	}
 	return ""
-}
-
-// retryAt returns the time that a Retry-After names: a number of seconds
-// or an HTTP date.
-func retryAt(value string, now time.Time) (time.Time, bool) {
-	value = strings.TrimSpace(value)
-	if value == "" {
-		return time.Time{}, false
-	}
-	if seconds, err := strconv.Atoi(value); err == nil && seconds >= 0 {
-		return now.Add(time.Duration(min(seconds, math.MaxInt32)) * time.Second), true
-	}
-	at, err := http.ParseTime(value)
-	return at, err == nil
 }
 
 // mcpErrorText returns the text of err, a failed call, that the model gets:

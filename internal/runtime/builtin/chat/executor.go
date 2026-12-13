@@ -895,6 +895,9 @@ func (e *Executor) processToolCalls(
 			e.collectedSubRuns = append(e.collectedSubRuns, tcr.SubRun)
 		}
 
+		if tcr.Logged {
+			continue
+		}
 		contentPreview := result.Content
 		if len(contentPreview) > 200 {
 			contentPreview = stringutil.TruncUTF8Bytes(contentPreview, 200) + "..."

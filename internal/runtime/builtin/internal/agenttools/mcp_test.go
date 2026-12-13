@@ -70,6 +70,19 @@ func TestMCPBudgetExhausted(t *testing.T) {
 	assert.Contains(t, f.log.String(), "mcp gateway: 2 calls past the budget of 100 got budget_exhausted\n")
 }
 
+// The model gets each number of a tool's schema as the server wrote it.
+func TestMCPSchemaNumbers(t *testing.T) {
+	t.Parallel()
+	tool := unattended("search")
+	tool.Tool.InputSchema = json.RawMessage(`{"type":"object","properties":{"n":{"enum":[12345678901234567891,0.1]}}}`)
+	f := newMCPFixture(t, tool)
+
+	schema, err := json.Marshal(f.registry.ToLLMTools()[0].Function.Parameters)
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"type":"object","properties":{"n":{"enum":[12345678901234567891,0.1]}}}`, string(schema))
+	assert.Contains(t, string(schema), "12345678901234567891")
+}
+
 // A newer catalog that lacks a pinned tool, or lists it with another hash,
 // blocks it with tool_changed for the rest of the attempt, also when a
 // later catalog lists it as pinned again. The catalog is read again at
@@ -113,15 +126,33 @@ func TestMCPCatalogUnavailable(t *testing.T) {
 	assert.Empty(t, f.call("docs__search", `{}`).Error)
 }
 
+// A listing of the recheck that changes the connection, as a 401 that
+// makes it needs_reconnect does, gives the call the connection's outcome,
+// not catalog_unavailable.
+func TestMCPRecheckLosesConnection(t *testing.T) {
+	t.Parallel()
+	f := newMCPFixture(t, unattended("search"))
+	f.gateway.toolsErr = errors.New("reconnect_required: the server rejected the credential")
+	f.gateway.listingLoses = &runctx.MCPCallError{Outcome: runctx.MCPReconnectRequired, Text: `connection "docs" needs a reconnect`}
+
+	f.clock.advance(11 * time.Minute)
+	assert.Equal(t, `reconnect_required: connection "docs" needs a reconnect`, f.call("docs__search", `{}`).Error)
+	assert.Empty(t, f.gateway.sent())
+}
+
 // A 429 holds the server for its Retry-After: a call right after it gets
 // rate_limited with the advertised Retry-After and is not sent, and a call
 // after the time passes is sent. A Retry-After past 15 minutes stops the
-// server for the step, and an invalid one holds nothing.
+// server for the step, and an invalid one, which the gateway drops, holds
+// nothing. A Retry-After that the gateway masked still holds the server.
 func TestMCPRateLimited(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
-		name       string
+		name string
+		// retryAfter is the Retry-After as the gateway returns it, valid
+		// and masked, or empty; wait is the time it names.
 		retryAfter string
+		wait       time.Duration
 		// wantResult is the error of the 429's own result.
 		wantResult string
 		// wantNext is the error of a call right after, or empty for one
@@ -133,19 +164,27 @@ func TestMCPRateLimited(t *testing.T) {
 		{
 			name:       "Seconds",
 			retryAfter: "30",
+			wait:       30 * time.Second,
 			wantResult: "rate_limited: server responded with HTTP 429 Too Many Requests; retry after 30",
 			wantNext:   "rate_limited: the server asked to wait before the next call; retry after 30",
 		},
 		{
 			name:       "PastLimit",
 			retryAfter: "3600",
+			wait:       time.Hour,
 			wantResult: "rate_limited: server responded with HTTP 429 Too Many Requests; retry after 3600",
 			wantNext:   "rate_limited: the server asked to wait past the step's time, so it is stopped for the step; retry after 3600",
 			wantLater:  "rate_limited: the server asked to wait past the step's time, so it is stopped for the step; retry after 3600",
 		},
 		{
+			name:       "Masked",
+			retryAfter: "*******",
+			wait:       30 * time.Second,
+			wantResult: "rate_limited: server responded with HTTP 429 Too Many Requests; retry after *******",
+			wantNext:   "rate_limited: the server asked to wait before the next call; retry after *******",
+		},
+		{
 			name:       "Invalid",
-			retryAfter: "soon",
 			wantResult: "rate_limited: server responded with HTTP 429 Too Many Requests",
 		},
 	}
@@ -155,7 +194,11 @@ func TestMCPRateLimited(t *testing.T) {
 			f := newMCPFixture(t, unattended("search"))
 			f.gateway.answer = func(string) (*runctx.MCPResult, error) {
 				f.gateway.answer = nil
-				return nil, &runctx.MCPCallError{Outcome: runctx.MCPRateLimited, Text: "server responded with HTTP 429 Too Many Requests", RetryAfter: tt.retryAfter}
+				cerr := &runctx.MCPCallError{Outcome: runctx.MCPRateLimited, Text: "server responded with HTTP 429 Too Many Requests", RetryAfter: tt.retryAfter}
+				if tt.retryAfter != "" {
+					cerr.RetryAt = f.clock.now().Add(tt.wait)
+				}
+				return nil, cerr
 			}
 			assert.Equal(t, tt.wantResult, f.call("docs__search", `{}`).Error)
 			assert.Equal(t, tt.wantNext, f.call("docs__search", `{}`).Error)
@@ -180,8 +223,10 @@ func TestMCPConnectionChanged(t *testing.T) {
 	assert.Empty(t, f.gateway.sent())
 }
 
-// Arguments over 1 MiB get request_too_large, and a tool error of the server
-// reaches the model as an error.
+// Arguments over 1 MiB get request_too_large before they are parsed, and
+// arguments that are not a JSON object, null included, are never sent. A
+// tool error of the server reaches the model as an error, with a fixed text
+// when it has none.
 func TestMCPRequestAndToolErrors(t *testing.T) {
 	t.Parallel()
 	f := newMCPFixture(t, unattended("search"))
@@ -189,10 +234,35 @@ func TestMCPRequestAndToolErrors(t *testing.T) {
 		return &runctx.MCPResult{Text: "no index", IsError: true}, nil
 	}
 
-	big := fmt.Sprintf(`{"q":%q}`, strings.Repeat("a", mcpMaxArguments))
+	big := `{"q":"` + strings.Repeat("a", mcpMaxArguments)
 	assert.Equal(t, "request_too_large: the arguments are over 1 MiB", f.call("docs__search", big).Error)
+	for _, args := range []string{`null`, `[1]`, `{"q":`} {
+		assert.Equal(t, "failed to parse arguments: they are not a JSON object", f.call("docs__search", args).Error, args)
+	}
+	assert.Empty(t, f.gateway.sent())
 	assert.Equal(t, "no index", f.call("docs__search", `{}`).Error)
 	assert.Contains(t, f.log.String(), "mcp call docs search: tool_error in ")
+
+	f.gateway.answer = func(string) (*runctx.MCPResult, error) { return &runctx.MCPResult{IsError: true}, nil }
+	assert.Equal(t, "the tool reported an error with no text", f.call("docs__search", `{}`).Error)
+}
+
+// A result over the result limit keeps its structuredContent whole, as
+// valid JSON, and cuts the text before it.
+func TestMCPResultLimit(t *testing.T) {
+	t.Parallel()
+	f := newMCPFixture(t, unattended("search"))
+	f.executor.SetResultLimit(100)
+	f.gateway.answer = func(string) (*runctx.MCPResult, error) {
+		return &runctx.MCPResult{Text: strings.Repeat("a", 200), Structured: json.RawMessage(`{"items":["one","two"]}`)}, nil
+	}
+
+	content := f.call("docs__search", `{}`).Content
+	assert.LessOrEqual(t, len(content), 100)
+	text, structured, ok := strings.Cut(content, "\n{")
+	require.True(t, ok, content)
+	assert.True(t, strings.HasPrefix(text, "aaa"))
+	assert.JSONEq(t, `{"items":["one","two"]}`, "{"+structured)
 }
 
 // mcpFixture is an attempt with the tools of the connection docs.
@@ -212,10 +282,9 @@ func newMCPFixture(t *testing.T, tools ...MCPTool) *mcpFixture {
 	gateway := &fakeGateway{}
 	log := &bytes.Buffer{}
 	conn := &connection.Connection{Workspace: "ops", Name: "docs", Provider: connection.ProviderMCP}
-	session := NewMCPSession(context.Background(), gateway, []MCPServer{{
+	session := newMCPSession(context.Background(), gateway, []MCPServer{{
 		Connection: conn, Catalog: catalogWith(clock.now()), Tools: tools,
-	}}, log)
-	session.now = clock.now
+	}}, log, clock.now)
 	registry, err := (*ToolRegistry)(nil).WithMCPTools(context.Background(), &ir.LLMConfig{}, session)
 	require.NoError(t, err)
 	return &mcpFixture{t: t, gateway: gateway, clock: clock, session: session, registry: registry,
@@ -257,16 +326,18 @@ func (c *fakeClock) advance(d time.Duration) {
 }
 
 // fakeGateway answers each call with answer, or with a text that names the
-// tool, and reads catalog or fails with toolsErr.
+// tool, and reads catalog or fails with toolsErr. A listing makes each
+// later check fail with listingLoses, when set.
 type fakeGateway struct {
-	mu       sync.Mutex
-	answer   func(tool string) (*runctx.MCPResult, error)
-	catalog  *connection.Catalog
-	toolsErr error
-	checkErr error
-	calls    []string
-	listed   int
-	checked  int
+	mu           sync.Mutex
+	answer       func(tool string) (*runctx.MCPResult, error)
+	catalog      *connection.Catalog
+	toolsErr     error
+	listingLoses error
+	checkErr     error
+	calls        []string
+	listed       int
+	checked      int
 }
 
 func (*fakeGateway) Admit(context.Context) error { return nil }
@@ -275,6 +346,9 @@ func (g *fakeGateway) Tools(context.Context, *connection.Connection) (*connectio
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	g.listed++
+	if g.listingLoses != nil {
+		g.checkErr = g.listingLoses
+	}
 	return g.catalog, g.toolsErr
 }
 

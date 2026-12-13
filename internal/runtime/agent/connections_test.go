@@ -5,11 +5,13 @@ package agent_test
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -20,6 +22,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/connection/broker"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/persis/file"
+	"github.com/dagucloud/dagu/v2/internal/runctx"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
 	"github.com/dagucloud/dagu/v2/internal/runtime/agent"
 	"github.com/dagucloud/dagu/v2/internal/test"
@@ -435,6 +438,46 @@ func TestMCPGatewayPending(t *testing.T) {
 	require.ErrorIs(t, err, broker.ErrReconnectRequired)
 	_, err = store.Catalog(ctx, conn, "mcp-gateway")
 	require.ErrorIs(t, err, connection.ErrCatalogNotFound)
+}
+
+// A token that a reconnect stored after the attempt pinned its generation
+// is never sent: the call gets connection_changed.
+func TestMCPGatewayCallReconnected(t *testing.T) {
+	t.Parallel()
+
+	var requests atomic.Int32
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { requests.Add(1) }))
+	t.Cleanup(srv.Close)
+	ctx := context.Background()
+	stores := file.NewServerStores(&config.Config{Paths: config.PathsConfig{DataDir: t.TempDir()}})
+	store, err := stores.ConnectionStore()
+	require.NoError(t, err)
+	app, err := store.CreateApp(ctx, &connection.App{
+		Name: "docs", Provider: connection.ProviderMCP, Kind: connection.AppKindBYO,
+		ClientID: "client", ClientType: connection.ClientTypeWeb,
+		Endpoints: &connection.Endpoints{Authorize: "https://auth.example.com/authorize", Token: "https://auth.example.com/token"},
+	})
+	require.NoError(t, err)
+	conn, err := store.Create(ctx, &connection.Connection{
+		Workspace: "ops", Name: "docs", Provider: connection.ProviderMCP, Resource: srv.URL + "/mcp",
+		App: app.ID, Grant: connection.GrantAuthorizationCode,
+	})
+	require.NoError(t, err)
+	_, err = store.UpdateTokenState(ctx, conn, func(st *connection.TokenState) error {
+		st.Status = connection.TokenStatusConnected
+		st.Generation = 2
+		st.AccessTokens = map[string]connection.AccessToken{"": {Token: "at-other-account", ExpiresAt: time.Now().Add(time.Hour)}}
+		return nil
+	})
+	require.NoError(t, err)
+
+	checker := agent.NewStoreConnectionChecker(stores.ConnectionStore, stores.ConnectionLocks(), stores.ConnectionCatalogLocks(), nil)
+	gateway := checker.(agent.MCPGatewaySource).MCPGateway()
+	_, err = gateway.Call(ctx, conn, 1, "search", json.RawMessage(`{}`))
+	var cerr *runctx.MCPCallError
+	require.ErrorAs(t, err, &cerr)
+	require.Equal(t, runctx.MCPConnectionChanged, cerr.Outcome)
+	require.Zero(t, requests.Load())
 }
 
 // A local chat step with an empty mcp_servers, in a run that declares no

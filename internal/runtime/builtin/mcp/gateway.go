@@ -8,7 +8,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"net/http"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -37,7 +39,8 @@ const (
 // server no sampling and no roots.
 type GatewayCall struct {
 	// Access is the call's access to the server, with the credential that
-	// was stored when the call opened.
+	// was stored when the call opened. Its Rejected may fail with a
+	// *runctx.MCPCallError, the call's outcome.
 	Access StaticAccess
 	// Refresh is set for a credential that its report can replace, an
 	// OAuth token. After a 401, which Access.Rejected reports, the call
@@ -87,13 +90,14 @@ func (c GatewayCall) try(ctx context.Context) (*staticCall, *sdk.CallToolResult,
 	// Every request of the session ends once the session closes.
 	session, endSession := context.WithCancel(context.WithoutCancel(ctx))
 	end.add(endSession)
-	obs := &observingTransport{limit: gatewayAnswerBytes, session: session, closeWait: closeTimeout, requestTimeout: gatewayRequestTimeout}
-	sc := &staticCall{name: c.Connection, access: c.Access, obs: obs}
+	obs := &observingTransport{limit: gatewayAnswerBytes, session: session, requestTimeout: gatewayRequestTimeout}
+	// A 401 is reported within the call's time.
+	sc := &staticCall{name: c.Connection, access: c.Access, obs: obs, rejectCtx: ctx}
 	obs.base = sc.transport()
 	transport := &sdk.StreamableClientTransport{
 		Endpoint: c.Access.Endpoint(),
 		HTTPClient: &http.Client{
-			Transport: obs,
+			Transport: closeRoute{call: obs, close: c.Access.Transport()},
 			CheckRedirect: func(*http.Request, []*http.Request) error {
 				return http.ErrUseLastResponse
 			},
@@ -111,11 +115,36 @@ func (c GatewayCall) try(ctx context.Context) (*staticCall, *sdk.CallToolResult,
 	}
 	end.add(func() { closeSession(cs, closeTimeout) })
 	sc.opened.Store(true)
+	// The answer to tools/call alone counts: its bytes and its statuses.
+	obs.restart()
 	res, err := cs.CallTool(ctx, &sdk.CallToolParams{Name: c.Tool, Arguments: c.Arguments})
 	if asked.Load() {
 		return sc, nil, errDeclined
 	}
 	return sc, res, err
+}
+
+// closeRoute sends the DELETE that closes a session apart from the call's
+// observer and its report of a 401, so that nothing the close gets changes
+// the call's outcome.
+type closeRoute struct {
+	call  http.RoundTripper
+	close http.RoundTripper
+}
+
+func (r closeRoute) RoundTrip(req *http.Request) (*http.Response, error) {
+	if req.Method != http.MethodDelete {
+		return r.call.RoundTrip(req)
+	}
+	ctx, cancel := context.WithTimeout(req.Context(), closeTimeout)
+	defer cancel()
+	resp, err := r.close.RoundTrip(req.Clone(ctx))
+	if err != nil {
+		return nil, err
+	}
+	_ = resp.Body.Close()
+	resp.Body = http.NoBody
+	return resp, nil
 }
 
 // errDeclined ends a call whose server asked to confirm the action.
@@ -131,7 +160,7 @@ func (c GatewayCall) answer(ctx context.Context, sc *staticCall, res *sdk.CallTo
 		return nil, gatewayError(runctx.MCPConfirmationRequired,
 			"the server asked to confirm the action, which the MCP gateway declines. "+fmt.Sprintf(confirmationWays, c.Connection))
 	case sc.rejected.Load():
-		return nil, c.rejection(sc)
+		return nil, c.rejection(ctx, sc)
 	case err == nil:
 		return c.result(sc, res)
 	case ctx.Err() != nil:
@@ -146,9 +175,8 @@ func (c GatewayCall) answer(ctx context.Context, sc *staticCall, res *sdk.CallTo
 	}
 	if limit := obs.rateLimit(); limit != nil {
 		cerr := gatewayError(runctx.MCPRateLimited, staticRateLimited)
-		// A Retry-After that holds a stored value is left out.
-		if sc.access.Mask(limit.retryAfter) == limit.retryAfter {
-			cerr.RetryAfter = limit.retryAfter
+		if at, ok := retryAt(limit.retryAfter, time.Now()); ok {
+			cerr.RetryAt, cerr.RetryAfter = at, sc.access.Mask(strings.TrimSpace(limit.retryAfter))
 		}
 		return nil, cerr
 	}
@@ -172,9 +200,14 @@ func (c GatewayCall) answer(ctx context.Context, sc *staticCall, res *sdk.CallTo
 
 // rejection returns the outcome of a try whose server answered 401, which
 // is not tried again.
-func (c GatewayCall) rejection(sc *staticCall) error {
+func (c GatewayCall) rejection(ctx context.Context, sc *staticCall) error {
 	err := sc.rejectErr
+	var cerr *runctx.MCPCallError
 	switch {
+	case errors.As(err, &cerr):
+		return cerr
+	case err != nil && ctx.Err() != nil:
+		return gatewayError(runctx.MCPUpstreamUnavailable, "the call did not finish in time")
 	case errors.Is(err, broker.ErrStaticReplaced):
 		return gatewayError(runctx.MCPConnectionChanged, fmt.Sprintf("connection %q was rotated, removed, or replaced during the call", c.Connection))
 	case !c.Refresh, errors.Is(err, broker.ErrReconnectRequired):
@@ -202,6 +235,20 @@ func (c GatewayCall) result(sc *staticCall, res *sdk.CallToolResult) (*runctx.MC
 		out.Structured = raw
 	}
 	return out, nil
+}
+
+// retryAt returns the time that a Retry-After names: a number of seconds
+// or an HTTP date.
+func retryAt(value string, now time.Time) (time.Time, bool) {
+	value = strings.TrimSpace(value)
+	if value == "" {
+		return time.Time{}, false
+	}
+	if seconds, err := strconv.Atoi(value); err == nil && seconds >= 0 {
+		return now.Add(time.Duration(min(seconds, math.MaxInt32)) * time.Second), true
+	}
+	at, err := http.ParseTime(value)
+	return at, err == nil
 }
 
 func gatewayError(outcome runctx.MCPOutcome, text string) *runctx.MCPCallError {

@@ -78,6 +78,9 @@ type staticCall struct {
 	// that the first 401 came before.
 	opened          atomic.Bool
 	rejectedOpening bool
+	// rejectCtx, when set, bounds the report of a 401; otherwise the
+	// report outlives the request.
+	rejectCtx context.Context
 }
 
 // connectStatic opens the call's access to the server of its static
@@ -180,7 +183,12 @@ func (w *formWatch) endLine() {
 func (sc *staticCall) reject(ctx context.Context) {
 	sc.rejectOnce.Do(func() {
 		sc.rejectedOpening = !sc.opened.Load()
-		sc.rejectErr = sc.access.Rejected(context.WithoutCancel(ctx))
+		if sc.rejectCtx != nil {
+			ctx = sc.rejectCtx
+		} else {
+			ctx = context.WithoutCancel(ctx)
+		}
+		sc.rejectErr = sc.access.Rejected(ctx)
 		sc.rejected.Store(true)
 	})
 }

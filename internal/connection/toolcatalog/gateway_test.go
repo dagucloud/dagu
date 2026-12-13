@@ -235,22 +235,73 @@ type gatewayFixture struct {
 }
 
 // A gateway call of an OAuth connection sends its token only to the
-// connection's URL. After a 401 that it reports, it sends the token that
-// the broker returns, and masks each token it sent and the URL's path.
+// connection's URL, and after a 401 that it reports, the token that the
+// broker returns. Each call masks every token sent to the connection, the
+// tokens of earlier calls included, and the URL's path.
 func TestGatewayTokenCall(t *testing.T) {
 	t.Parallel()
+	own, other := newTokenServer(t), newTokenServer(t)
+	roots := x509.NewCertPool()
+	roots.AddCert(own.srv.Certificate())
+	roots.AddCert(other.srv.Certificate())
 	source := &fakeTokenSource{token: "first-oauth-token", renewed: "second-oauth-token"}
-	conn := &connection.Connection{Name: "docs", Provider: connection.ProviderMCP, Resource: "https://docs.example.com" + gatewayPath}
-	call, err := toolcatalog.NewGatewayMCPLister(source, mcpprobe.New(nil)).Call(testCtx(t), conn)
+	lister := toolcatalog.NewGatewayMCPLister(source, mcpprobe.New(roots))
+	conn := &connection.Connection{ID: "conn-1", Name: "docs", Provider: connection.ProviderMCP, Resource: own.srv.URL + gatewayPath}
+
+	first, err := lister.Call(testCtx(t), conn)
 	require.NoError(t, err)
-	assert.Equal(t, conn.Resource, call.Endpoint())
-
-	require.NoError(t, call.Rejected(testCtx(t)))
+	assert.Equal(t, conn.Resource, first.Endpoint())
+	require.NoError(t, roundTrip(t, first.Transport(), conn.Resource))
+	require.NoError(t, first.Rejected(testCtx(t)))
+	require.NoError(t, roundTrip(t, first.Transport(), conn.Resource))
+	require.Error(t, roundTrip(t, first.Transport(), other.srv.URL+gatewayPath))
+	assert.Equal(t, []string{"Bearer first-oauth-token", "Bearer second-oauth-token"}, own.authorizations())
+	assert.Empty(t, other.authorizations())
 	assert.Equal(t, []string{"first-oauth-token"}, source.rejectedTokens())
-	assert.Equal(t, "a ******* b ******* c *******", call.Mask("a first-oauth-token b second-oauth-token c path-secret-value"))
 
-	_, err = call.Transport().RoundTrip(httptest.NewRequest(http.MethodPost, "https://other.example.com/mcp", nil))
-	require.Error(t, err)
+	source.token = "third-oauth-token"
+	later, err := lister.Call(testCtx(t), conn)
+	require.NoError(t, err)
+	assert.Equal(t, "a ******* b ******* c ******* d *******",
+		later.Mask("a first-oauth-token b second-oauth-token c third-oauth-token d path-secret-value"))
+}
+
+// tokenServer records the Authorization header of each request.
+type tokenServer struct {
+	srv *httptest.Server
+
+	mu    sync.Mutex
+	auths []string
+}
+
+func newTokenServer(t *testing.T) *tokenServer {
+	t.Helper()
+	s := &tokenServer{}
+	s.srv = httptest.NewTLSServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		s.auths = append(s.auths, r.Header.Get("Authorization"))
+	}))
+	t.Cleanup(s.srv.Close)
+	return s
+}
+
+func (s *tokenServer) authorizations() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]string(nil), s.auths...)
+}
+
+// roundTrip sends a POST to url through transport.
+func roundTrip(t *testing.T, transport http.RoundTripper, url string) error {
+	t.Helper()
+	req, err := http.NewRequestWithContext(testCtx(t), http.MethodPost, url, nil)
+	require.NoError(t, err)
+	resp, err := transport.RoundTrip(req)
+	if err != nil {
+		return err
+	}
+	return resp.Body.Close()
 }
 
 // newGatewayFixture returns a fixture whose stored token is gatewayToken.
