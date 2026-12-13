@@ -92,9 +92,17 @@ Implemented so far:
   states, and its one `connection.needs_attention` notification says
   "Key rejected" and points to Rotate. The gateway of a local run
   reports a 401.
+- The [Models List](#models-list) of a connection whose preset gives a
+  models URL: the [Read](#read), the [Catalog](#catalog) in
+  `connection-catalogs/`, and [When Dagu Reads](#when-dagu-reads), with
+  `GET /connections/{name}/models`, `POST
+  /connections/{name}/models/reload`, and Test, which reads the models,
+  with their [Permissions](#permissions) and the [Audit](#audit) of each
+  Reload. Until the `ai` [Configuration](#configuration), reads use the
+  defaults of `ai.models_refresh_hours` and `ai.models_timeout_sec`.
 
-Not implemented yet: shared keys, `models_url` and the
-[Models List](#models-list), the items 4 and 6 of the
+Not implemented yet: shared keys, `models_url` of `custom`, the catalog
+summary in a connection's read, the items 4 and 6 of the
 adapter [Contract](#contract), the item 5 beyond an `agent.run` step of
 `codex`, the rest of
 [Policy](#policy), the gateway of Spec 094 beyond `chat.completion`,
