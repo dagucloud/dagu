@@ -1109,6 +1109,42 @@ func TestClientGetWorkers_PartialFailureStillReturnsWorkers(t *testing.T) {
 	assert.ErrorContains(t, err, "coordinator unavailable")
 }
 
+// A coordinator that refuses the server says what to change, so one that
+// cannot be reached, read after it, does not hide the refusal.
+func TestClientGetWorkers_KeepsRefusalOverUnreachable(t *testing.T) {
+	t.Parallel()
+
+	answers := make([]error, 2)
+	services := make([]*mockCoordinatorService, len(answers))
+	for i := range services {
+		services[i] = &mockCoordinatorService{
+			getWorkersFunc: func(context.Context, *coordinatorv1.GetWorkersRequest) (*coordinatorv1.GetWorkersResponse, error) {
+				return nil, answers[i]
+			},
+		}
+	}
+	addresses := startMockServers(t, services...)
+	// The client reads coordinators in address order: the refusal first.
+	first := 0
+	if addresses[1] < addresses[0] {
+		first = 1
+	}
+	answers[first] = status.Error(codes.Unauthenticated, "peer token required")
+	answers[1-first] = status.Error(codes.Unavailable, "coordinator unavailable")
+
+	monitor := &mockServiceMonitor{}
+	for i, address := range addresses {
+		host, port := parseHostPort(address)
+		monitor.members = append(monitor.members, serviceregistry.HostInfo{
+			ID: fmt.Sprintf("coord-%d", i), Host: host, Port: port, Status: serviceregistry.ServiceStatusActive,
+		})
+	}
+
+	_, err := coordinator.New(monitor, coordinator.DefaultConfig()).GetWorkers(guardedContext(t))
+	require.Error(t, err)
+	assert.Equal(t, codes.Unauthenticated, status.Code(err))
+}
+
 // stateMutationTestTimeout bounds the one call of a state mutation. The mock
 // coordinators fail at once, so the bound only has to cover a slow first
 // connection: a short one ended the call before it reached any coordinator.

@@ -1227,7 +1227,8 @@ func (cli *clientImpl) GetWorkers(ctx context.Context) ([]*coordinatorv1.WorkerI
 
 	// Collect workers from all coordinators
 	workersByID := make(map[string]*coordinatorv1.WorkerInfo)
-	var lastErr error
+	// failure is the error that says most about what to change.
+	var failure error
 	var successfulReads bool
 
 	for _, member := range members {
@@ -1239,7 +1240,7 @@ func (cli *clientImpl) GetWorkers(ctx context.Context) ([]*coordinatorv1.WorkerI
 				tag.Host(member.Host),
 				tag.Port(member.Port),
 				tag.Error(err))
-			lastErr = err
+			failure = moreTelling(failure, err)
 			continue
 		}
 
@@ -1251,7 +1252,7 @@ func (cli *clientImpl) GetWorkers(ctx context.Context) ([]*coordinatorv1.WorkerI
 				tag.Host(member.Host),
 				tag.Port(member.Port),
 				tag.Error(err))
-			lastErr = err
+			failure = moreTelling(failure, err)
 			continue
 		}
 		successfulReads = true
@@ -1275,14 +1276,38 @@ func (cli *clientImpl) GetWorkers(ctx context.Context) ([]*coordinatorv1.WorkerI
 		return allWorkers[i].WorkerId < allWorkers[j].WorkerId
 	})
 
-	if lastErr != nil {
+	if failure != nil {
 		if successfulReads {
-			return allWorkers, fmt.Errorf("%w: %w", ErrPartialWorkers, lastErr)
+			return allWorkers, fmt.Errorf("%w: %w", ErrPartialWorkers, failure)
 		}
-		return nil, fmt.Errorf("failed to get workers from any coordinator: %w", lastErr)
+		return nil, fmt.Errorf("failed to get workers from any coordinator: %w", failure)
 	}
 
 	return allWorkers, nil
+}
+
+// moreTelling returns whichever of current and next says more about what to
+// change: a coordinator's answer, such as a refusal, over a failure to reach
+// one, else next.
+func moreTelling(current, next error) error {
+	if current != nil && answered(current) && !answered(next) {
+		return current
+	}
+	return next
+}
+
+// answered reports whether err came from a coordinator that answered rather
+// than from one that could not be reached.
+func answered(err error) bool {
+	if RefusalReason(err) != "" {
+		return true
+	}
+	switch status.Code(err) {
+	case codes.Unavailable, codes.DeadlineExceeded, codes.Unknown:
+		return false
+	default:
+		return true
+	}
 }
 
 func sortCoordinatorMembers(members []serviceregistry.HostInfo) []serviceregistry.HostInfo {
