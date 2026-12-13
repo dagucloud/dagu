@@ -350,8 +350,8 @@ func TestKeysOfOneAccountShareTasks(t *testing.T) {
 	got, errCode = in.rpcTo(t, "slow", second.secret, "GetTask", map[string]any{"id": created.ID})
 	require.Zero(t, errCode, "the task outlives the key that created it")
 	require.Equal(t, created.ID, got.ID)
-	// A stop takes a moment to show in the task, so it is watched a while.
-	for end := time.Now().Add(2 * time.Second); time.Now().Before(end); time.Sleep(200 * time.Millisecond) {
+	// A run checks for a recorded stop every 5 seconds, so the watch outlasts that.
+	for end := time.Now().Add(7 * time.Second); time.Now().Before(end); time.Sleep(200 * time.Millisecond) {
 		got, _ = in.rpcTo(t, "slow", second.secret, "GetTask", map[string]any{"id": created.ID})
 		require.Contains(t, []string{"TASK_STATE_SUBMITTED", "TASK_STATE_WORKING"}, got.Status.State,
 			"the denied cancel left the task active")
