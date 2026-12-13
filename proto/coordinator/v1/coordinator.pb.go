@@ -173,6 +173,8 @@ const (
 	LogStreamType_LOG_STREAM_TYPE_STDOUT      LogStreamType = 1
 	LogStreamType_LOG_STREAM_TYPE_STDERR      LogStreamType = 2
 	LogStreamType_LOG_STREAM_TYPE_SCHEDULER   LogStreamType = 3 // Scheduler/DAG run log
+	// Stream file of an agent.run step, kept next to its stdout log.
+	LogStreamType_LOG_STREAM_TYPE_AGENT_STREAM LogStreamType = 4
 )
 
 // Enum value maps for LogStreamType.
@@ -182,12 +184,14 @@ var (
 		1: "LOG_STREAM_TYPE_STDOUT",
 		2: "LOG_STREAM_TYPE_STDERR",
 		3: "LOG_STREAM_TYPE_SCHEDULER",
+		4: "LOG_STREAM_TYPE_AGENT_STREAM",
 	}
 	LogStreamType_value = map[string]int32{
-		"LOG_STREAM_TYPE_UNSPECIFIED": 0,
-		"LOG_STREAM_TYPE_STDOUT":      1,
-		"LOG_STREAM_TYPE_STDERR":      2,
-		"LOG_STREAM_TYPE_SCHEDULER":   3,
+		"LOG_STREAM_TYPE_UNSPECIFIED":  0,
+		"LOG_STREAM_TYPE_STDOUT":       1,
+		"LOG_STREAM_TYPE_STDERR":       2,
+		"LOG_STREAM_TYPE_SCHEDULER":    3,
+		"LOG_STREAM_TYPE_AGENT_STREAM": 4,
 	}
 )
 
@@ -12764,12 +12768,13 @@ const file_proto_coordinator_v1_coordinator_proto_rawDesc = "" +
 	"\x1dWORKER_CONNECTION_UNSPECIFIED\x10\x00\x12!\n" +
 	"\x1dWORKER_CONNECTION_CERTIFICATE\x10\x01\x12\x19\n" +
 	"\x15WORKER_CONNECTION_TLS\x10\x02\x12\x1f\n" +
-	"\x1bWORKER_CONNECTION_PLAINTEXT\x10\x03*\x87\x01\n" +
+	"\x1bWORKER_CONNECTION_PLAINTEXT\x10\x03*\xa9\x01\n" +
 	"\rLogStreamType\x12\x1f\n" +
 	"\x1bLOG_STREAM_TYPE_UNSPECIFIED\x10\x00\x12\x1a\n" +
 	"\x16LOG_STREAM_TYPE_STDOUT\x10\x01\x12\x1a\n" +
 	"\x16LOG_STREAM_TYPE_STDERR\x10\x02\x12\x1d\n" +
-	"\x19LOG_STREAM_TYPE_SCHEDULER\x10\x03*N\n" +
+	"\x19LOG_STREAM_TYPE_SCHEDULER\x10\x03\x12 \n" +
+	"\x1cLOG_STREAM_TYPE_AGENT_STREAM\x10\x04*N\n" +
 	"\bNodeKind\x12\x19\n" +
 	"\x15NODE_KIND_UNSPECIFIED\x10\x00\x12\x11\n" +
 	"\rNODE_KIND_SSH\x10\x01\x12\x14\n" +

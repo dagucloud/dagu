@@ -37,6 +37,10 @@ type OutputCoordinator struct {
 	stderrFile     *os.File
 	stderrWriter   io.Writer
 
+	// agentStreamWriter streams the stream file of an agent.run step when
+	// the logs of the run go to another host. It ends with the step's logs.
+	agentStreamWriter io.WriteCloser
+
 	stdoutRedirectFile   *os.File
 	stdoutRedirectWriter io.Writer
 	StderrRedirectFile   *os.File
@@ -409,7 +413,7 @@ func (oc *OutputCoordinator) closeResources() error {
 	// Log streaming failures are non-fatal - they shouldn't fail an otherwise
 	// successful step execution. Lost logs are unfortunate but acceptable.
 	closedWriters := make(map[io.Writer]bool)
-	for _, w := range []io.Writer{oc.stdoutWriter, oc.stderrWriter, oc.stdoutRedirectWriter, oc.stderrRedirectWriter} {
+	for _, w := range []io.Writer{oc.stdoutWriter, oc.stderrWriter, oc.stdoutRedirectWriter, oc.stderrRedirectWriter, oc.agentStreamWriter} {
 		if w == nil || closedWriters[w] {
 			continue
 		}
@@ -595,6 +599,12 @@ func (oc *OutputCoordinator) setupRemoteWriters(ctx context.Context, data NodeDa
 	}
 	oc.stderrFileName = data.State.Stderr
 
+	// The executor of the step writes the stream, already masked, through
+	// the AgentStreamSaver of the factory.
+	oc.agentStreamWriter = nil
+	if data.Step.AgentRun != nil {
+		oc.agentStreamWriter = factory.NewStepWriter(ctx, stepName, runctx.StreamTypeAgentStream)
+	}
 	return nil
 }
 

@@ -17,9 +17,11 @@ import (
 
 	"github.com/dagucloud/dagu/v2/internal/aigateway"
 	"github.com/dagucloud/dagu/v2/internal/cmn/cmdutil"
+	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 	"github.com/dagucloud/dagu/v2/internal/cmn/jsonutil"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
+	"github.com/dagucloud/dagu/v2/internal/cmn/logpath"
 	"github.com/dagucloud/dagu/v2/internal/cmn/masking"
 	cmnvalue "github.com/dagucloud/dagu/v2/internal/cmn/value"
 	"github.com/dagucloud/dagu/v2/internal/connection"
@@ -51,7 +53,7 @@ var _ executor.SubRunProvider = (*agentHarness)(nil)
 const (
 	// agentStreamSuffix ends the name of the file that holds the raw stream
 	// of the CLI, next to the stdout log of the step.
-	agentStreamSuffix = ".stream.jsonl"
+	agentStreamSuffix = logpath.AgentStreamSuffix
 )
 
 // Reasons of a failed attempt of Spec 091, "Failure kinds".
@@ -441,7 +443,7 @@ func (a *agentHarness) run(ctx context.Context) error {
 	if err != nil {
 		return a.endAttempt(conn, executor.NewAgentError(executor.AgentKindError, 1, reasonStdout, err))
 	}
-	saveErr := saveStream(ctx, a.stdoutLog, spool, masker)
+	saveErr := saveStream(ctx, a.step.Name, a.stdoutLog, spool, masker)
 
 	transcript := stream.transcript(exitCode)
 	if usage := transcript.usage; usage != nil {
@@ -703,14 +705,18 @@ func (a *agentHarness) parseStream(spool *os.File) (agentStream, error) {
 // stream of each retry, each ending with a line end. A failed append leaves
 // the file as it was, so the next retry starts a new record. It opens the
 // file as Dagu opens the stdout log, so it passes no link that an untrusted
-// step made. A step with no stdout log keeps no stream file.
-func saveStream(ctx context.Context, stdout string, spool *os.File, masker *masking.Masker) error {
+// step made. A step with no stdout log keeps no stream file. When the logs
+// of the run go to another host, the stream file of the step goes there too.
+func saveStream(ctx context.Context, step, stdout string, spool *os.File, masker *masking.Masker) error {
 	info, err := spool.Stat()
 	if err != nil || stdout == "" || info.Size() == 0 {
 		return err
 	}
 	if _, err := spool.Seek(0, io.SeekStart); err != nil {
 		return err
+	}
+	if rCtx, ok := runtime.LookupDAGContext(ctx); ok && rCtx.LogWriterFactory != nil {
+		return sendStream(ctx, rCtx.LogWriterFactory, step, spool, masker)
 	}
 	// The step is the only writer of the file. A handle without O_APPEND
 	// writes at the end as well, and Windows can truncate it.
@@ -726,6 +732,37 @@ func saveStream(ctx context.Context, stdout string, spool *os.File, masker *mask
 	}
 	if err = errors.Join(err, file.Close()); err != nil {
 		return fmt.Errorf("write the stream file: %w", err)
+	}
+	return nil
+}
+
+// sendStream sends the stream of the CLI in spool, masked, as one record of
+// the stream file of step to the host that keeps the logs of the run, through
+// logs. A host that keeps no stream file fails the save, so no stream is lost
+// unseen. The record is masked in a file of this host first, as appendMasked
+// ends it with a line end as in a local run. A stop of the step does not stop
+// the send, as the stream of an interrupted attempt is kept too.
+func sendStream(ctx context.Context, logs runtime.LogWriterFactory, step string, spool *os.File, masker *masking.Masker) error {
+	saver, ok := logs.(runtime.AgentStreamSaver)
+	if !ok {
+		return errors.New("save the stream file: the host that keeps the logs of this run keeps no stream file")
+	}
+	record, err := os.CreateTemp("", "dagu-agent-stream-*")
+	if err != nil {
+		return fmt.Errorf("save the stream file: %w", err)
+	}
+	defer func() {
+		_ = record.Close()
+		_ = fileutil.Remove(record.Name())
+	}()
+	if err := appendMasked(record, spool, masker); err != nil {
+		return fmt.Errorf("save the stream file: %w", err)
+	}
+	if _, err := record.Seek(0, io.SeekStart); err != nil {
+		return fmt.Errorf("save the stream file: %w", err)
+	}
+	if err := saver.SaveAgentStream(context.WithoutCancel(ctx), step, record); err != nil {
+		return fmt.Errorf("save the stream file: %w", err)
 	}
 	return nil
 }

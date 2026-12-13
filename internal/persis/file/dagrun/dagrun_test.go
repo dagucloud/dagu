@@ -242,8 +242,8 @@ func TestListLogFiles(t *testing.T) {
 
 		expectedFiles := []string{
 			"/tmp/test.log",
-			"/tmp/step1.out", "/tmp/step1.err",
-			"/tmp/step2.out", "/tmp/step2.err",
+			"/tmp/step1.out", "/tmp/step1.err", "/tmp/step1.out.stream.jsonl",
+			"/tmp/step2.out", "/tmp/step2.err", "/tmp/step2.out.stream.jsonl",
 		}
 
 		assert.Len(t, logFiles, len(expectedFiles), "should return all log files")
@@ -289,9 +289,9 @@ func TestListLogFiles(t *testing.T) {
 
 		expectedFiles := []string{
 			"/tmp/test.log",
-			"/tmp/onInit.out", "/tmp/onInit.err",
-			"/tmp/onWait.out", "/tmp/onWait.err",
-			"/tmp/onExit.out", "/tmp/onExit.err",
+			"/tmp/onInit.out", "/tmp/onInit.err", "/tmp/onInit.out.stream.jsonl",
+			"/tmp/onWait.out", "/tmp/onWait.err", "/tmp/onWait.out.stream.jsonl",
+			"/tmp/onExit.out", "/tmp/onExit.err", "/tmp/onExit.out.stream.jsonl",
 		}
 
 		assert.Len(t, logFiles, len(expectedFiles), "should return handler log files")
@@ -315,11 +315,12 @@ func TestRemoveLogFiles(t *testing.T) {
 	t.Run("RemoveMainDAGRunLogFiles", func(t *testing.T) {
 		tmpDir := t.TempDir()
 
-		// Create test log files
+		// Create test log files, with the stream file of an agent.run step
 		logFiles := []string{
 			filepath.Join(tmpDir, "main.log"),
 			filepath.Join(tmpDir, "step1.out"),
 			filepath.Join(tmpDir, "step1.err"),
+			filepath.Join(tmpDir, "step1.out.stream.jsonl"),
 		}
 
 		for _, logFile := range logFiles {
