@@ -20,6 +20,7 @@ function desktopPanel(read, render) {
   const retry = element('retry');
   const status = element('status');
   const close = element('done');
+  const progressDelay = 200;
   let revision = 0;
   let busy = false;
   let copyNotice;
@@ -52,16 +53,20 @@ function desktopPanel(read, render) {
     busy = true;
     revision++;
     const focused = document.activeElement;
+    controls.setAttribute('aria-busy', 'true');
     controls.disabled = true;
     if (close) close.disabled = true;
-    say(pending, 'pending');
+    // A fast save should show only its result.
+    const progress = setTimeout(() => say(pending, 'pending'), progressDelay);
     try {
       const result = await invoke(command, args);
       say(done ?? result ?? '', 'success');
     } catch (err) {
       say(String(err), 'error');
     } finally {
+      clearTimeout(progress);
       await refresh();
+      controls.removeAttribute('aria-busy');
       busy = false;
       if (close) close.disabled = false;
       if (document.activeElement === document.body) {

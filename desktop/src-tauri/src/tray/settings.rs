@@ -40,21 +40,21 @@ const PEER_CA_FILE: [&str; 2] = ["coordinator", "peer-ca.crt"];
 const PASSWORD_LENGTH: usize = 20;
 const PASSWORD_ALPHABET: &[u8] = b"abcdefghijkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 const CHANGE: &str = "Set New Password";
-const REMOVE: &str = "Remove";
+const REMOVE: &str = "Remove and Quit";
 /// What removing takes away: on macOS, which keeps the app until the user
 /// deletes it, only the background service (RFC 033 §Uninstall).
 const REMOVE_LABEL: &str = if cfg!(target_os = "macos") {
-    "Remove Background Service…"
+    "Remove Service and Quit…"
 } else {
     "Remove Dagu Desktop…"
 };
 const REMOVE_QUESTION: &str = if cfg!(target_os = "macos") {
-    "Remove the background service?"
+    "Remove the background service and quit Dagu Desktop?"
 } else {
     "Remove Dagu Desktop?"
 };
 const REMOVE_ENDING: &str = if cfg!(target_os = "macos") {
-    "Dagu Desktop then quits and no longer opens at login; open it again to bring the service back."
+    "Reopening Dagu Desktop restores the service."
 } else {
     "Dagu Desktop then quits. Delete the AppImage to finish."
 };

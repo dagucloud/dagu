@@ -208,9 +208,10 @@ All methods keep the data folder.
   AppImage has "Remove Dagu Desktop" in Settings, which also turns off
   lingering that Dagu Desktop turned on. Package removal runs as root and
   leaves lingering on; `loginctl disable-linger` turns it off.
-- macOS: Settings has "Remove Background Service". An app deleted without
-  it leaves the service running from its own bundle, listed in System
-  Settings under Login Items.
+- macOS: Settings has "Remove Service and Quit". It removes the login item
+  and the service, then quits the app. Reopening the app restores the
+  service. Deleting the app alone leaves its service running from its own
+  bundle, listed in System Settings under Login Items.
 
 ### Failures
 

@@ -227,7 +227,7 @@ button:enabled:active {
   filter: brightness(0.89);
 }
 
-button.primary:enabled {
+button.primary:not([disabled]) {
   background: var(--primary);
   border-color: transparent;
   color: white;
@@ -241,8 +241,14 @@ button.danger, #status[data-state="error"], #port-hint.invalid {
   color: var(--error);
 }
 
-button:disabled, fieldset:disabled {
+button[disabled], fieldset:disabled:not([aria-busy]) {
   opacity: 0.55;
+}
+
+/* Keep WebKit's disabled styles from flashing during a save. */
+fieldset[aria-busy] :is(button, input, select):not([disabled]) {
+  opacity: 1;
+  -webkit-text-fill-color: currentColor;
 }
 
 :focus-visible {
@@ -316,9 +322,7 @@ input.switch:checked::before {
 
 footer {
   background: var(--card);
-}
-
-footer:has(#done), footer:has(#status:not(:empty)) {
+  min-height: 18px;
   padding: 12px 22px;
   border-top: 1px solid var(--border);
 }

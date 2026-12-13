@@ -66,11 +66,19 @@
     element('cli-section').hidden = !view.commandLineTool;
 
     const clients = view.mcpClients ?? [];
-    const chosen = client.value;
-    client.replaceChildren(
-      ...clients.map(({ id, name }) => new Option(name, id)),
-    );
-    if (clients.some(({ id }) => id === chosen)) client.value = chosen;
+    if (
+      clients.length !== client.options.length ||
+      clients.some(({ id, name }, i) =>
+        client.options[i].value !== id || client.options[i].text !== name
+      )
+    ) {
+      const chosen = client.value;
+      client.replaceChildren(
+        ...clients.map(({ id, name }) => new Option(name, id)),
+      );
+      if (clients.some(({ id }) => id === chosen)) client.value = chosen;
+      element('client-count').textContent = `${clients.length} detected`;
+    }
     element('mcp-form').hidden = clients.length === 0;
     element('tools').hidden = !view.commandLineTool && clients.length === 0;
     element('maintenance').hidden = !view.notices && !view.removable;

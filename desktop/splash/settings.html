@@ -108,7 +108,7 @@ SPDX-License-Identifier: GPL-3.0-or-later
 
             <form id="mcp-form" hidden>
               <div class="row">
-                <h3>MCP client</h3>
+                <h3>MCP client<span class="hint" id="client-count"></span></h3>
                 <div class="actions">
                   <select id="mcp-client" aria-label="Client"></select>
                   <select id="mcp-role" aria-label="Role">
@@ -134,7 +134,7 @@ SPDX-License-Identifier: GPL-3.0-or-later
               <button type="button" id="show-notices">Third-party notices</button>
             </div>
             <div class="row" id="remove" hidden>
-              <p class="hint">Stops Dagu and removes its service. Active runs continue. Your data stays.</p>
+              <p class="hint">Stops scheduling, removes the service and quits Dagu Desktop. Active runs continue. Your data stays.</p>
               <button type="button" id="remove-app" class="danger"></button>
             </div>
           </div>

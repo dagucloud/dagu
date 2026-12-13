@@ -47,7 +47,7 @@ const settings = {
   mcpClients: [{ id: 'cursor', name: 'Cursor' }],
   notices: true,
   removable: true,
-  removeLabel: 'Remove Background Service…',
+  removeLabel: 'Remove Service and Quit…',
 };
 
 test('desktop shortcuts can be changed, cancelled and reset @webkit', async ({
@@ -138,6 +138,46 @@ test('desktop startup separates login, window and service choices @webkit', asyn
   await expect(minimized).toBeEnabled();
   await expect(minimized).not.toBeChecked();
   await expect(service).not.toBeChecked();
+});
+
+test('desktop settings stay steady while a switch saves @webkit', async ({
+  page,
+}) => {
+  let resume!: () => void;
+  const pending = new Promise<void>((resolve) => {
+    resume = resolve;
+  });
+  let startup = settings.startup;
+  await openPanel(page, 'settings', async (command, args) => {
+    if (command === 'read_settings') {
+      return {
+        ...settings,
+        startup,
+        mcpClients: [...settings.mcpClients, { id: 'vscode', name: 'VS Code' }],
+      };
+    }
+    await pending;
+    startup = args!.startup as typeof startup;
+  });
+  const toggle = page.getByRole('checkbox', { name: /Start minimized/ });
+  const form = page.getByRole('group');
+  const main = page.getByRole('main');
+  const button = page.getByRole('button', { name: 'Install CLI…' });
+  const client = page.getByRole('combobox', { name: 'Client' });
+  await expect(page.getByText('2 detected')).toBeVisible();
+  await client.selectOption('vscode');
+  await expect(toggle).toBeEnabled();
+  const bounds = await main.boundingBox();
+  await toggle.uncheck();
+  await expect(button).toBeDisabled();
+  await expect(form).toHaveCSS('opacity', '1');
+  await expect(button).toHaveCSS('opacity', '1');
+  expect(await main.boundingBox()).toEqual(bounds);
+  resume();
+  await expect(button).toBeEnabled();
+  await expect(client).toHaveValue('vscode');
+  await expect(toggle).not.toBeChecked();
+  expect(await main.boundingBox()).toEqual(bounds);
 });
 
 test('desktop startup restores the login choice on failure @webkit', async ({
