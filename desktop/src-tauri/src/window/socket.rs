@@ -6,15 +6,18 @@
 //! Peer Checks).
 
 use std::fs;
-use std::io::{self, BufReader};
+use std::io::{self, BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::Duration;
 
+use percent_encoding::{NON_ALPHANUMERIC, utf8_percent_encode};
 use serde::Deserialize;
+use serde::de::DeserializeOwned;
 
 use super::http;
 use super::os::{self, Socket};
+use super::streams::{EventParser, StreamEvent};
 
 /// How long connecting and checking a connection may take.
 const CHECK_TIMEOUT: Duration = Duration::from_secs(10);
@@ -44,6 +47,16 @@ const API_KEYS: &str = "api-keys";
 const SCHEDULER_PAUSE: &str = "services/scheduler/pause";
 /// Why the app paused the scheduler, which the web UI shows.
 const PAUSE_REASON: &str = "Paused from Dagu Desktop";
+/// The route of the server's event stream, which carries the topics that
+/// a request names.
+const EVENT_STREAM: &str = "events/stream";
+/// The event of the stream that carries a payload of a topic.
+const TOPIC_MESSAGE: &str = "message";
+/// The event of the stream that ends a topic that the server closed.
+const TOPIC_ERROR: &str = "topic_error";
+/// How long the event stream may stay silent. The server sends a heartbeat
+/// every 10 seconds.
+const STREAM_TIMEOUT: Duration = Duration::from_secs(35);
 
 /// Why the window cannot reach Dagu, in words for the user.
 #[derive(Debug)]
@@ -213,10 +226,18 @@ struct User {
     username: String,
 }
 
-/// The error reply of the REST API.
+/// The error reply of the REST API, and the data of a topic error of the
+/// event stream.
 #[derive(Deserialize)]
 struct ApiError {
     message: String,
+}
+
+/// A message of the event stream: a payload of one of its topics.
+#[derive(Deserialize)]
+struct TopicMessage<T> {
+    topic: String,
+    payload: T,
 }
 
 /// The API keys that the server lists.
@@ -327,6 +348,12 @@ impl Locator {
         })
     }
 
+    /// Returns the path under which the server that a check accepts serves
+    /// the UI, empty for the root.
+    pub(super) fn base_path(&self) -> Result<String, Unavailable> {
+        self.reach().map(|(_, server, _)| server.base_path)
+    }
+
     /// Returns the address a browser opens, of the server that a check
     /// accepts, or None when no server answers or it has no TCP listener.
     #[cfg(windows)]
@@ -400,6 +427,65 @@ impl Locator {
         };
         let body = serde_json::to_vec(&body).map_err(|err| err.to_string())?;
         call(&connection.socket, "POST", &target, &body)
+    }
+
+    /// Follows topic on the server's event stream as the desktop user, and
+    /// gives receive each payload of the topic until receive returns false.
+    /// It returns when the stream ends, as when Dagu stops or restarts, and
+    /// fails when the server refuses the stream or closes the topic.
+    pub(crate) fn follow<T: DeserializeOwned>(
+        &self,
+        topic: &str,
+        mut receive: impl FnMut(T) -> bool,
+    ) -> Result<(), String> {
+        let connection = self.connect().map_err(|err| err.0)?;
+        let socket = &connection.socket;
+        let target = format!(
+            "{}/{EVENT_STREAM}?topic={}&remoteNode=local",
+            connection.api_path.trim_end_matches('/'),
+            utf8_percent_encode(topic, NON_ALPHANUMERIC)
+        );
+        let unanswered = |err: io::Error| format!("Dagu did not answer: {err}");
+        let badly = |err: serde_json::Error| format!("Dagu answered badly: {err}");
+        socket
+            .set_read_timeout(Some(STREAM_TIMEOUT))
+            .map_err(unanswered)?;
+        socket
+            .set_write_timeout(Some(CHECK_TIMEOUT))
+            .map_err(unanswered)?;
+        let accept: &[(&str, &[u8])] = &[("Accept", b"text/event-stream")];
+        http::write_request(&mut &*socket, "GET", &target, accept, &[], true)
+            .map_err(unanswered)?;
+        let mut reader = BufReader::new(socket);
+        let head = http::read_head(&mut reader).map_err(unanswered)?;
+        let body = http::body(reader, &head, "GET").map_err(unanswered)?;
+        if head.status != 200 {
+            let reply = http::read_limited(body, MAX_ERROR_SIZE).map_err(unanswered)?;
+            return Err(api_message(&reply, head.status));
+        }
+        let mut parser = EventParser::default();
+        for line in BufReader::new(body).lines() {
+            let Some(StreamEvent::Event { name, data, .. }) =
+                parser.line(&line.map_err(unanswered)?)
+            else {
+                continue;
+            };
+            match name.as_str() {
+                TOPIC_MESSAGE => {
+                    let message: TopicMessage<T> = serde_json::from_str(&data).map_err(badly)?;
+                    if message.topic == topic && !receive(message.payload) {
+                        return Ok(());
+                    }
+                }
+                TOPIC_ERROR => {
+                    let error: ApiError = serde_json::from_str(&data).map_err(badly)?;
+                    return Err(error.message);
+                }
+                // The control event and the heartbeats.
+                _ => {}
+            }
+        }
+        Ok(())
     }
 
     /// Creates an API key named name for the MCP surface with role, as the
@@ -957,6 +1043,49 @@ mod tests {
 
         assert!(locator.verify().unwrap().migrating());
         assert_eq!(locator.connect().err().unwrap().0, UPDATING);
+    }
+
+    fn topic_stream(_: &testing::Received) -> Vec<u8> {
+        b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\r\n\
+        event: control\ndata: {\"sessionID\": \"s\", \"subscribed\": [\"t:1\"]}\n\n\
+        : heartbeat\n\n\
+        id: 1\nevent: message\ndata: {\"topic\": \"other:1\", \"payload\": 0}\n\n\
+        id: 2\nevent: message\ndata: {\"topic\": \"t:1\", \"payload\": 1}\n\n\
+        id: 3\nevent: message\ndata: {\"topic\": \"t:1\", \"payload\": 2}\n\n\
+        event: topic_error\ndata: {\"topic\": \"t:1\", \"code\": \"forbidden\", \"message\": \"No access\"}\n\n"
+            .to_vec()
+    }
+
+    #[test]
+    fn follow_reads_the_payloads_of_a_topic() {
+        let desktop = Desktop::new(PROFILE, topic_stream);
+        let locator = desktop.locator();
+        let mut payloads = Vec::new();
+
+        let err = locator
+            .follow("t:1", |payload: u32| {
+                payloads.push(payload);
+                true
+            })
+            .unwrap_err();
+
+        assert_eq!(payloads, [1, 2]);
+        assert_eq!(err, "No access");
+        let request = desktop.received.recv().unwrap();
+        assert!(
+            request
+                .head
+                .starts_with("GET /api/v1/events/stream?topic=t%3A1&remoteNode=local "),
+            "{}",
+            request.head
+        );
+        payloads.clear();
+        let stopped = locator.follow("t:1", |payload: u32| {
+            payloads.push(payload);
+            false
+        });
+        assert_eq!(stopped, Ok(()));
+        assert_eq!(payloads, [1]);
     }
 
     #[test]
