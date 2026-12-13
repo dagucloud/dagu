@@ -180,7 +180,10 @@ pub(crate) fn show_registration(app: &AppHandle, registration: Registration) {
 
 /// Lists runs, the runs that need the user, in the menu while Dagu runs.
 pub(crate) fn show_runs(app: &AppHandle, runs: Attention) {
-    let tray = app.state::<Tray>();
+    // An app without a tray, as the window probe, lists no runs.
+    let Some(tray) = app.try_state::<Tray>() else {
+        return;
+    };
     let mut current = tray.runs.lock().unwrap();
     if *current != runs {
         *current = runs;

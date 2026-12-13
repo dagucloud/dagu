@@ -29,6 +29,9 @@ const CONFIG: &str = "base_path: /probe\nauth:\n  mode: builtin\nterminal:\n  en
 /// The workflow whose run the scenario follows and whose logs it saves.
 const DAG_NAME: &str = "probe";
 const DAG: &str = "steps:\n  - name: output\n    run: echo probe-output\n";
+/// The workflow whose runs fail, of which the app tells.
+const FAILING_DAG_NAME: &str = "probe-fails";
+const FAILING_DAG: &str = "steps:\n  - name: load\n    run: exit 3\n";
 /// The administrator that the probe sets up as the desktop user.
 const USERNAME: &str = "probe";
 /// How long the late node keeps each connection before it closes it.
@@ -97,6 +100,10 @@ impl Fixture {
             .get("paths.dags_dir")
             .ok_or("The fixture profile has no DAGs folder")?;
         write(&Path::new(dags).join(format!("{DAG_NAME}.yaml")), DAG)?;
+        write(
+            &Path::new(dags).join(format!("{FAILING_DAG_NAME}.yaml")),
+            FAILING_DAG,
+        )?;
         let profile = json!({
             "id": report.profile_id,
             "configFile": report.config_file,
@@ -129,6 +136,7 @@ impl Fixture {
         let context = json!({
             "basePath": BASE_PATH,
             "dag": DAG_NAME,
+            "failingDag": FAILING_DAG_NAME,
             "username": USERNAME,
             "os": std::env::consts::OS,
             "key": key,
