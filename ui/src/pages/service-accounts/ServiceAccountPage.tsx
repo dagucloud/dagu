@@ -129,7 +129,8 @@ function AccountView({
       // that found it gone stays on the page.
       setKeyDialog((open) => (kept(open) ? open : undefined));
       setDeletingKey((open) => (kept(open) ? open : null));
-      setRotatingKey((open) => (kept(open) ? open : null));
+      // Rotate stays open: it may hold a new key's only secret, and it reads
+      // the stored key before any write, so a gone key is refused there.
       return;
     }
     setNotFound(response.status === 404);

@@ -732,6 +732,26 @@ describe('Service accounts', () => {
     expect(client.PATCH).not.toHaveBeenCalled();
   });
 
+  // A refused read before Rotate changes nothing and says why in the
+  // server's words.
+  it('changes nothing when the read before Rotate is refused', async () => {
+    await openAccount();
+    client.GET.mockResolvedValue(
+      answer(403, { code: 'forbidden', message: 'You no longer manage it' })
+    );
+
+    const dialog = await openRotate();
+    await userEvent
+      .setup()
+      .click(within(dialog).getByRole('button', { name: 'Rotate' }));
+
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent(
+      'You no longer manage it'
+    );
+    expect(client.POST).not.toHaveBeenCalled();
+    expect(client.PATCH).not.toHaveBeenCalled();
+  });
+
   // An expired key has nothing to hand over, so it offers no Rotate.
   it('shows when each key expires', async () => {
     const expiresAt = '2027-03-01T12:00:00Z';
