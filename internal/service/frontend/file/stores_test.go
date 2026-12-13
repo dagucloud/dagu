@@ -6,6 +6,7 @@ package file
 import (
 	"os"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -266,6 +267,51 @@ func TestNewStoresConnections(t *testing.T) {
 			assert.Equal(t, connectionsOn, err == nil, dir)
 		}
 	}
+}
+
+// The server's API, connect engine, and broker write through one
+// connection store, which reports each status change and removal to the
+// handler that the server sets, and nothing for a write that changes
+// neither.
+func TestNewStoresReportConnectionChanges(t *testing.T) {
+	t.Parallel()
+
+	root := t.TempDir()
+	cfg := &config.Config{
+		Paths: config.PathsConfig{
+			DAGsDir:        filepath.Join(root, "dags"),
+			WikiDir:        filepath.Join(root, "wiki"),
+			DataDir:        filepath.Join(root, "data"),
+			RemoteNodesDir: filepath.Join(root, "remote-nodes"),
+			WorkspacesDir:  filepath.Join(root, "workspaces"),
+			ViewsDir:       filepath.Join(root, "views"),
+		},
+		Server:             config.Server{Auth: config.Auth{Mode: config.AuthModeNone}},
+		ConnectionsEnabled: true,
+	}
+	stores, err := newStores(t, cfg)
+	require.NoError(t, err)
+	var changes atomic.Int32
+	stores.ConnectEvents.HandleChanged(func() { changes.Add(1) })
+
+	ctx := t.Context()
+	conn, err := stores.Connections.Create(ctx, &connection.Connection{
+		Workspace: "ops", Name: "work", Provider: connection.ProviderOAuth2, App: "app", Grant: connection.GrantClientCredentials,
+	})
+	require.NoError(t, err)
+	update := func(fn func(*connection.TokenState)) {
+		_, err := stores.Connections.UpdateTokenState(ctx, conn, func(st *connection.TokenState) error {
+			fn(st)
+			return nil
+		})
+		require.NoError(t, err)
+	}
+	update(func(st *connection.TokenState) { st.StatusReason = "refused" })
+	assert.Zero(t, changes.Load())
+	update(func(st *connection.TokenState) { st.Status = connection.TokenStatusConnected })
+	assert.Equal(t, int32(1), changes.Load())
+	require.NoError(t, stores.Connect.Remove(ctx, conn))
+	assert.Equal(t, int32(2), changes.Load())
 }
 
 // While projects are on, the server records the status change of a

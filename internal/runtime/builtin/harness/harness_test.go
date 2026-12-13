@@ -33,6 +33,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/runtime/executor"
 	"github.com/dagucloud/dagu/v2/internal/runtime/modelusage"
 	"github.com/dagucloud/dagu/v2/internal/runtime/untrusted"
+	"github.com/dagucloud/dagu/v2/internal/test/nettest"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -609,9 +610,8 @@ func TestManagedOpenCodeTransportLossWaitsForRestart(t *testing.T) {
 	assert.Equal(t, ir.NodeWaiting, status)
 }
 
-// unreachableHostURL is a host URL nothing can listen on. A port freed by a
-// closed server is not used, since a concurrent test may bind it again.
-const unreachableHostURL = "http://127.0.0.1:0"
+// unreachableHostURL is a host URL that refuses connections.
+const unreachableHostURL = "http://" + nettest.RefusedAddr
 
 // A run that cannot reach the host before it has a session fails, so the step
 // can fall back to the CLI or retry instead of waiting on nothing.

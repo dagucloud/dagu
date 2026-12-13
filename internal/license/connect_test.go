@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
+	"github.com/dagucloud/dagu/v2/internal/test/nettest"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -442,7 +443,7 @@ func TestManager_Refresh(t *testing.T) {
 		t.Parallel()
 
 		pub, _ := testKeyPair(t)
-		m := NewManager(ManagerConfig{LicenseDir: t.TempDir(), CloudURL: "http://127.0.0.1:0"}, pub, nil, nil)
+		m := NewManager(ManagerConfig{LicenseDir: t.TempDir(), CloudURL: "http://" + nettest.RefusedAddr}, pub, nil, nil)
 		m.state.Update(validClaims(), "token")
 		m.setSource(SourceActivationFile)
 		m.setActivation(makeAD("srv"))

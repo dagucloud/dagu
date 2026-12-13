@@ -166,7 +166,6 @@ type API struct {
 	selfUpgrader         SelfUpgrader
 	dagMutationNotifier  func(fileName string)
 	wikiMutationNotifier func()
-	connectionChanged    func()
 	baseConfigProvider   dagsettings.BaseConfigProvider
 	oidcRoleMapping      func() config.OIDCRoleMapping
 	openCodeHost         *opencodehost.Host
@@ -624,15 +623,6 @@ func WithPeriodStore(store schedulerstate.PeriodStore) APIOption {
 func WithDAGMutationNotifier(fn func(fileName string)) APIOption {
 	return func(a *API) {
 		a.dagMutationNotifier = fn
-	}
-}
-
-// WithConnectionChangedNotifier returns an APIOption that is called after a
-// connection is removed or its new tokens go live, which change what needs
-// attention without a connection event.
-func WithConnectionChangedNotifier(fn func()) APIOption {
-	return func(a *API) {
-		a.connectionChanged = fn
 	}
 }
 

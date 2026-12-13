@@ -16,6 +16,7 @@ import {
 } from '../../testing/fixtures';
 import {
   opRenameStep,
+  opRenameStepField,
   opReplaceStepYaml,
   opSetStepField,
   opSetStepId,
@@ -886,5 +887,59 @@ describe('opSetStepId', () => {
 
   it('gives unknownStep', () => {
     expect(failure(setId(yamlArraySteps, 'steps[8]', 'x'))).toBe('unknownStep');
+  });
+});
+
+describe('opRenameStepField', () => {
+  const rename = (input: string, path: (string | number)[], name: string) =>
+    opRenameStepField(input, {
+      kind: 'renameStepField',
+      step: 'steps[0]',
+      path,
+      name,
+    });
+  const env =
+    'steps:\n  - name: a\n    env:\n      # host\n      "HOST": example.com # main\n      URL: x\n    run: y\n';
+
+  it('renames a key in its place and keeps its value and comments', () => {
+    expect(textOf(env, rename(env, ['env', 'HOST'], 'API_HOST'))).toBe(
+      env.replace('"HOST"', '"API_HOST"')
+    );
+  });
+
+  it('gives noop for an absent key and for the same name', () => {
+    expect(failure(rename(env, ['env', 'PORT'], 'P'))).toBe('noop');
+    expect(failure(rename(env, ['with', 'HOST'], 'P'))).toBe('noop');
+    expect(failure(rename(env, ['env', 'HOST'], 'HOST'))).toBe('noop');
+  });
+
+  it('gives duplicateName for a key that the map has', () => {
+    expect(failure(rename(env, ['env', 'HOST'], 'URL'))).toBe('duplicateName');
+  });
+
+  it('gives unsupportedForm for a path that ends in an index', () => {
+    expect(failure(rename(yamlArraySteps, ['depends', 0], 'x'))).toBe(
+      'unsupportedForm'
+    );
+  });
+
+  it('gives invalidYaml for a path through an alias', () => {
+    const input = 'shared: &e\n  A: "1"\nsteps:\n  - name: a\n    env: *e\n';
+    expect(failure(rename(input, ['env', 'A'], 'A2'))).toBe('invalidYaml');
+  });
+
+  // An alias of the key would read the new name.
+  it('gives unsupportedForm for a key with an anchor', () => {
+    const input =
+      'steps:\n  - name: a\n    env:\n      &k A: "1"\n      B: *k\n';
+    expect(failure(rename(input, ['env', 'A'], 'A2'))).toBe('unsupportedForm');
+  });
+
+  // The tag of a key that held a boolean would turn the name back into one.
+  it('drops the tag of a key that was not a string', () => {
+    const input = 'steps:\n  - name: a\n    env:\n      !!bool true: x\n';
+    expect(textOf(input, rename(input, ['env', 'true'], 'PORT'))).toBe(
+      input.replace('!!bool true', 'PORT')
+    );
   });
 });

@@ -33,6 +33,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/proc"
 	"github.com/dagucloud/dagu/v2/internal/queue"
 	runtimepkg "github.com/dagucloud/dagu/v2/internal/runtime"
+	"github.com/dagucloud/dagu/v2/internal/test/nettest"
 	"github.com/dagucloud/dagu/v2/internal/testutil"
 	"github.com/goccy/go-yaml"
 	"github.com/stretchr/testify/assert"
@@ -2409,9 +2410,7 @@ func TestBrowserSessionWaiting(t *testing.T) {
 		w.WriteHeader(http.StatusServiceUnavailable)
 	}))
 	t.Cleanup(failing.Close)
-	// Nothing can listen on port 0. A port freed by a closed server is not
-	// used, since a concurrent test may bind it again.
-	const unreachable = "http://127.0.0.1:0"
+	const unreachable = "http://" + nettest.RefusedAddr
 
 	now := time.Now()
 	for _, test := range []struct {

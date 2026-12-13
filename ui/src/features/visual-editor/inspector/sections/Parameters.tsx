@@ -14,10 +14,18 @@ import {
   type ComponentType,
   type ReactElement,
 } from 'react';
+import {
+  connectionNamePattern,
+  NO_CONNECTIONS,
+} from '@/features/dags/components/dag-editor/connectionSchema';
 import { schemaFormTemplates } from '@/features/dags/components/dag-execution/schemaFormTemplates';
 import { I18nText } from '@/i18n/I18nText';
 import { cn } from '@/lib/utils';
-import type { EditorCustomActionHint, JSONSchema } from '../../contracts';
+import type {
+  EditorConnections,
+  EditorCustomActionHint,
+  JSONSchema,
+} from '../../contracts';
 import { FieldIssues } from '../FieldIssues';
 import { diffFormData, sameValue, toFieldOps } from '../formDiff';
 import { issuesUnder } from '../issues';
@@ -27,7 +35,7 @@ import {
   issuesToErrorSchema,
   splitWithValue,
 } from '../paramsForm';
-import type { SectionProps } from '../types';
+import type { FieldChange, FieldPath, SectionProps } from '../types';
 import {
   buildUiSchema,
   inspectorFields,
@@ -45,6 +53,8 @@ import {
 export interface ParametersSectionProps extends SectionProps {
   schema: JSONSchema;
   customActions: EditorCustomActionHint[];
+  /** The connections that the connection fields offer. Absent: they take text. */
+  connections?: EditorConnections;
 }
 
 /** Time between the last form change and the field edits that it sends. */
@@ -108,6 +118,71 @@ const formTemplates = {
   FieldTemplate: PathFieldTemplate,
 };
 
+/**
+ * value as rjsf holds it in its form data. rjsf copies objects key by key,
+ * and the copy drops an own `__proto__` key, but it keeps the items of a
+ * list as they are: the form neither shows such a key of an object nor
+ * removes it from the step, and writes a list with the keys of its items.
+ */
+function asFormData(value: unknown): unknown {
+  if (isPlainObject(value)) {
+    return Object.fromEntries(
+      Object.entries(value)
+        .filter(([key]) => key !== '__proto__')
+        .map(([key, item]) => [key, asFormData(item)])
+    );
+  }
+  return value;
+}
+
+/** The value at path of data, or undefined where the path leads nowhere. */
+function valueAt(data: unknown, path: FieldPath): unknown {
+  let value = data;
+  for (const part of path) {
+    if (
+      typeof value !== 'object' ||
+      value === null ||
+      !Object.prototype.hasOwnProperty.call(value, part)
+    ) {
+      return undefined;
+    }
+    value = (value as Record<string | number, unknown>)[part];
+  }
+  return value;
+}
+
+/**
+ * The changes from prev to next: one for each changed leaf, but one for
+ * the whole value at each of wholes, the paths of values that a field owns
+ * whole, such as a JSON editor. Written key by key, such a value could end
+ * in the step other than the field shows it, since the step drops a map
+ * that a removal empties.
+ */
+function formChanges(
+  prev: Record<string, unknown>,
+  next: Record<string, unknown>,
+  wholes: Iterable<FieldPath>
+): FieldChange[] {
+  // The outermost path wins where one holds another.
+  const roots = [...wholes].sort((a, b) => a.length - b.length);
+  const merged = new Set<FieldPath>();
+  const changes: FieldChange[] = [];
+  for (const change of diffFormData(prev, next)) {
+    const root = roots.find(
+      (path) =>
+        path.length < change.path.length &&
+        path.every((part, i) => part === change.path[i])
+    );
+    if (!root) {
+      changes.push(change);
+    } else if (!merged.has(root)) {
+      merged.add(root);
+      changes.push({ path: root, value: valueAt(next, root) });
+    }
+  }
+  return changes;
+}
+
 function OtherKeys({ entries }: { entries: [string, unknown][] }) {
   if (entries.length === 0) {
     return null;
@@ -134,7 +209,8 @@ function OtherKeys({ entries }: { entries: [string, unknown][] }) {
 /**
  * Form of the `with` block of an action step, built from the `with`
  * schema of the action. Changes are sent after a short pause, on blur and
- * on unmount, as one `setStepField` for each changed leaf. Keys that the
+ * on unmount, as one `setStepField` for each changed leaf, or for each
+ * changed value that a field owns whole (`sendWhole`). Keys that the
  * schema does not know are shown read-only and kept. Large schemas show
  * their essential fields only; `router.route` shows `value` and a route
  * table.
@@ -146,6 +222,7 @@ export function ParametersSection({
   fieldIssues,
   schema,
   customActions,
+  connections = NO_CONNECTIONS,
   candidates,
 }: ParametersSectionProps): ReactElement {
   const action =
@@ -175,21 +252,34 @@ export function ParametersSection({
     () => Object.keys(formSchema?.properties ?? {}),
     [formSchema]
   );
-  const { formData: base, other } = useMemo(
+  const { formData: withValue, other } = useMemo(
     () => splitWithValue(step.value.with, known, shown),
     [step.value.with, known, shown]
   );
+  const base = useMemo(
+    () => asFormData(withValue) as Record<string, unknown>,
+    [withValue]
+  );
 
   const [draft, setDraft] = useState(base);
+  const [revision, setRevision] = useState(0);
   const sent = useRef(base);
   const pending = useRef<Record<string, unknown> | null>(null);
+  // The paths of the values that fields wrote whole since the last send.
+  const wholes = useRef(new Map<string, FieldPath>());
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
+  // A value other than the one last sent counts as from outside: undo, an
+  // edit of the YAML, and also an own write that the step stores in another
+  // shape, such as a list item without a value as null, or a map that its
+  // fields emptied not at all.
   useEffect(() => {
     if (!sameValue(base, sent.current)) {
       sent.current = base;
       pending.current = null;
+      wholes.current.clear();
       setDraft(base);
+      setRevision((count) => count + 1);
     }
   }, [base]);
 
@@ -200,17 +290,27 @@ export function ParametersSection({
     }
     const next = pending.current;
     pending.current = null;
+    const owned = [...wholes.current.values()];
+    wholes.current.clear();
     if (!next || readOnly) {
       return;
     }
-    const changes = diffFormData(sent.current, next, ['with']);
+    const changes = formChanges(sent.current, next, owned);
     if (changes.length > 0) {
       sent.current = next;
-      for (const op of toFieldOps(step.key, changes)) {
+      const ops = toFieldOps(
+        step.key,
+        changes.map(({ path, value }) => ({ path: ['with', ...path], value }))
+      );
+      for (const op of ops) {
         onEdit(op);
       }
     }
   }, [readOnly, step.key, onEdit]);
+
+  const writesWhole = useCallback((path: FieldPath) => {
+    wholes.current.set(JSON.stringify(path), path);
+  }, []);
 
   const flushRef = useRef(flush);
   flushRef.current = flush;
@@ -234,18 +334,20 @@ export function ParametersSection({
 
   const uiSchema = useMemo(
     () => ({
-      ...(formSchema ? buildUiSchema(formSchema) : {}),
+      ...(formSchema
+        ? buildUiSchema(formSchema, connectionNamePattern(schema))
+        : {}),
       'ui:submitButtonOptions': { norender: true },
     }),
-    [formSchema]
+    [formSchema, schema]
   );
   const extraErrors = useMemo(
     () => issuesToErrorSchema(fieldIssues),
     [fieldIssues]
   );
   const formContext: InspectorFormContext = useMemo(
-    () => ({ candidates }),
-    [candidates]
+    () => ({ candidates, connections, revision, writesWhole }),
+    [candidates, connections, revision, writesWhole]
   );
   const routes = isPlainObject(step.value.with)
     ? step.value.with.routes
