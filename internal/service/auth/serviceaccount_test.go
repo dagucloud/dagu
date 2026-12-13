@@ -1096,3 +1096,30 @@ func TestUpdateAPIKeySharedAccount(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, auth.RoleViewer, stored.Role)
 }
+
+// Another process adds a key to the account after a change through its
+// only key counted the keys. The change is refused, since it would now
+// change the new key too.
+func TestUpdateAPIKeySharedAccountRace(t *testing.T) {
+	ctx := context.Background()
+	data := newKeyData()
+	svc, other := data.start(t), data.start(t)
+	account := createAccountWithKeys(t, svc, "ci", 1)
+	keys, err := svc.ServiceAccountKeys(ctx, account)
+	require.NoError(t, err)
+
+	added := false
+	svc.apiKeyStore = &hookedAPIKeyStore{APIKeyStore: svc.apiKeyStore, afterList: func() {
+		if !added {
+			added = true
+			_, err := other.CreateServiceAccountKey(ctx, account.ID, restKeyInput("late"), "admin-id")
+			require.NoError(t, err)
+		}
+	}}
+	viewer := auth.RoleViewer
+	_, err = svc.UpdateAPIKey(ctx, keys.Keys[0].ID, UpdateAPIKeyInput{Role: &viewer})
+	require.ErrorIs(t, err, auth.ErrServiceAccountHasOtherKeys)
+	stored, err := svc.GetServiceAccount(ctx, account.ID)
+	require.NoError(t, err)
+	assert.Equal(t, auth.RoleOperator, stored.Role)
+}

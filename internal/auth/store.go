@@ -292,9 +292,15 @@ type ServiceAccountStore interface {
 
 	// AddKey runs add with the stored account of the given ID while no
 	// other write of the account, its delete included, runs, and returns the
-	// error of add. Returns ErrServiceAccountNotFound if the account does
-	// not exist.
-	AddKey(ctx context.Context, id string, add func(ctx context.Context, account *ServiceAccount) error) error
+	// error of add. add calls held right before it writes the key, and must
+	// not write it when held fails. Once add succeeds, the account counts as
+	// changed, so a Modify that read it before the key existed runs mutate
+	// again. Returns ErrServiceAccountNotFound if the account does not
+	// exist.
+	AddKey(
+		ctx context.Context, id string,
+		add func(ctx context.Context, account *ServiceAccount, held func() error) error,
+	) error
 
 	// Delete removes a service account by its ID once deleteKeys, when set,
 	// has deleted the account's keys. No other write of the account, AddKey

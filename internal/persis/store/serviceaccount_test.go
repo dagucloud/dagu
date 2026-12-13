@@ -321,7 +321,7 @@ func TestServiceAccountAddKeyHoldsDelete(t *testing.T) {
 	require.NoError(t, s.Create(ctx, account))
 
 	var deleteErr error
-	require.NoError(t, s.AddKey(ctx, account.ID, func(ctx context.Context, got *auth.ServiceAccount) error {
+	require.NoError(t, s.AddKey(ctx, account.ID, func(ctx context.Context, got *auth.ServiceAccount, _ func() error) error {
 		assert.Equal(t, account.Name, got.Name)
 		waitCtx, cancel := context.WithTimeout(ctx, 100*time.Millisecond)
 		defer cancel()
@@ -331,9 +331,30 @@ func TestServiceAccountAddKeyHoldsDelete(t *testing.T) {
 	require.ErrorIs(t, deleteErr, context.DeadlineExceeded, "the delete waits for the key")
 
 	refused := errors.New("refused")
-	assert.ErrorIs(t, s.AddKey(ctx, account.ID, func(context.Context, *auth.ServiceAccount) error { return refused }), refused)
-	assert.ErrorIs(t, s.AddKey(ctx, "missing", func(context.Context, *auth.ServiceAccount) error { return nil }),
+	assert.ErrorIs(t, s.AddKey(ctx, account.ID, func(context.Context, *auth.ServiceAccount, func() error) error { return refused }), refused)
+	assert.ErrorIs(t, s.AddKey(ctx, "missing", func(context.Context, *auth.ServiceAccount, func() error) error { return nil }),
 		auth.ErrServiceAccountNotFound)
+}
+
+// A key added after a Modify read the account makes the Modify read it
+// again, so a check in mutate sees the key.
+func TestServiceAccountAddKeyConflictsModify(t *testing.T) {
+	ctx := context.Background()
+	stores := newServiceAccountStores(2)
+	account := newServiceAccount("ci")
+	require.NoError(t, stores[0].Create(ctx, account))
+
+	runs := 0
+	_, err := stores[0].Modify(ctx, account.ID, func(stored *auth.ServiceAccount) error {
+		if runs++; runs == 1 {
+			require.NoError(t, stores[1].AddKey(ctx, account.ID,
+				func(context.Context, *auth.ServiceAccount, func() error) error { return nil }))
+		}
+		stored.Description = "nightly"
+		return nil
+	})
+	require.NoError(t, err)
+	assert.Equal(t, 2, runs)
 }
 
 // A delete keeps the account when its keys cannot be deleted, and holds back
@@ -357,7 +378,7 @@ func TestServiceAccountDeleteHoldsAddKey(t *testing.T) {
 		assert.Equal(t, account.ID, id)
 		waitCtx, cancel := context.WithTimeout(ctx, 100*time.Millisecond)
 		defer cancel()
-		addErr = other.AddKey(waitCtx, account.ID, func(context.Context, *auth.ServiceAccount) error {
+		addErr = other.AddKey(waitCtx, account.ID, func(context.Context, *auth.ServiceAccount, func() error) error {
 			added = true
 			return nil
 		})
@@ -365,7 +386,7 @@ func TestServiceAccountDeleteHoldsAddKey(t *testing.T) {
 	}))
 	require.ErrorIs(t, addErr, context.DeadlineExceeded, "the key add waits for the delete")
 	assert.False(t, added)
-	assert.ErrorIs(t, other.AddKey(ctx, account.ID, func(context.Context, *auth.ServiceAccount) error { return nil }),
+	assert.ErrorIs(t, other.AddKey(ctx, account.ID, func(context.Context, *auth.ServiceAccount, func() error) error { return nil }),
 		auth.ErrServiceAccountNotFound)
 }
 

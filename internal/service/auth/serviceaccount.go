@@ -316,7 +316,9 @@ func (s *Service) CreateServiceAccountKey(
 		return nil, fmt.Errorf("failed to generate API key: %w", err)
 	}
 	var apiKey *auth.APIKey
-	err = s.serviceAccountStore.AddKey(ctx, accountID, func(ctx context.Context, account *auth.ServiceAccount) error {
+	err = s.serviceAccountStore.AddKey(ctx, accountID, func(
+		ctx context.Context, account *auth.ServiceAccount, held func() error,
+	) error {
 		keys, err := s.keysByServiceAccount(ctx)
 		if err != nil {
 			return err
@@ -338,6 +340,9 @@ func (s *Service) CreateServiceAccountKey(
 		key.ServiceAccountID = account.ID
 		// The key keeps a copy of the account's access for older releases.
 		applyServiceAccount(key, account)
+		if err := held(); err != nil {
+			return err
+		}
 		if err := s.apiKeyStore.Create(ctx, key); err != nil {
 			return err
 		}
@@ -345,6 +350,10 @@ func (s *Service) CreateServiceAccountKey(
 		return nil
 	})
 	if err != nil {
+		if apiKey != nil {
+			// The key is stored but the account write after it failed.
+			return nil, s.undoCreate(ctx, err, apiKey, nil)
+		}
 		return nil, err
 	}
 	return &CreateAPIKeyResult{APIKey: apiKey, FullKey: keyParts.fullKey}, nil
@@ -522,18 +531,29 @@ func (s *Service) restoreServiceAccount(ctx context.Context, previous, written *
 }
 
 // refuseSharedAccountChange returns check, which may be nil, extended to
-// refuse a change to the access or name of an account with
-// auth.ErrServiceAccountHasOtherKeys. Resending a current value is no change.
-func refuseSharedAccountChange(check func(before, after *auth.ServiceAccount) error) func(before, after *auth.ServiceAccount) error {
+// refuse a change to the access or name of an account that holds more than
+// one key with auth.ErrServiceAccountHasOtherKeys. Resending a current value
+// is no change. The keys are counted on each run: a key added since the
+// account was read changes the account, so the change runs the check again.
+func (s *Service) refuseSharedAccountChange(
+	ctx context.Context, check func(before, after *auth.ServiceAccount) error,
+) func(before, after *auth.ServiceAccount) error {
 	return func(before, after *auth.ServiceAccount) error {
 		if check != nil {
 			if err := check(before, after); err != nil {
 				return err
 			}
 		}
-		if before.Name != after.Name || before.Role != after.Role ||
-			!auth.WorkspaceAccessEqual(before.WorkspaceAccess, after.WorkspaceAccess) ||
-			!auth.ProjectGrantsEqual(before.ProjectGrants, after.ProjectGrants) {
+		if before.Name == after.Name && before.Role == after.Role &&
+			auth.WorkspaceAccessEqual(before.WorkspaceAccess, after.WorkspaceAccess) &&
+			auth.ProjectGrantsEqual(before.ProjectGrants, after.ProjectGrants) {
+			return nil
+		}
+		keys, err := s.keysByServiceAccount(ctx)
+		if err != nil {
+			return err
+		}
+		if len(keys[before.ID]) > 1 {
 			return auth.ErrServiceAccountHasOtherKeys
 		}
 		return nil

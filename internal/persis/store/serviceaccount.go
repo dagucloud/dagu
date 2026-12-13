@@ -289,20 +289,36 @@ func (s *ServiceAccountStore) Modify(
 
 // AddKey runs add with the stored account of the given ID while holding
 // lock, so no other write of the account, its delete included, runs until
-// add returns. Returns [auth.ErrServiceAccountNotFound] if the account does
-// not exist, and the error of add otherwise.
+// add returns. add calls held right before it writes the key. Once add
+// succeeds, the account is written with a new UpdatedAt, so a Modify that
+// read it before the key existed conflicts and reads it again.
+// Returns [auth.ErrServiceAccountNotFound] if the account does not exist,
+// and the error of add otherwise.
 func (s *ServiceAccountStore) AddKey(
-	ctx context.Context, id string, add func(ctx context.Context, account *auth.ServiceAccount) error,
+	ctx context.Context, id string,
+	add func(ctx context.Context, account *auth.ServiceAccount, held func() error) error,
 ) error {
 	return s.lock.Do(ctx, func(held func() error) error {
-		account, err := s.GetByID(ctx, id)
+		rec, err := s.get(ctx, id)
+		if err != nil {
+			return err
+		}
+		account, err := serviceAccountFromRecord(rec)
+		if err != nil {
+			return err
+		}
+		if err := add(ctx, account, held); err != nil {
+			return err
+		}
+		account.UpdatedAt = time.Now().UTC()
+		data, err := persis.Encode(account)
 		if err != nil {
 			return err
 		}
 		if err := held(); err != nil {
 			return err
 		}
-		return add(ctx, account)
+		return s.swap(ctx, rec, data)
 	})
 }
 
