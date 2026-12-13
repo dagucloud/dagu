@@ -296,7 +296,7 @@ func (r *Reader) list(ctx context.Context, conn *connection.Connection, t target
 			if err := r.locks.WaitUnlocked(ctx, conn.Key(), t.service); err != nil {
 				return nil, err
 			}
-			if catalog, ok, err := r.fresh(ctx, conn, t); ok || err != nil {
+			if catalog, ok, err := r.listed(ctx, conn, t); ok || err != nil {
 				return catalog, err
 			}
 			continue
@@ -312,7 +312,7 @@ func (r *Reader) list(ctx context.Context, conn *connection.Connection, t target
 func (r *Reader) listLocked(ctx context.Context, conn *connection.Connection, t target, lock connection.Lock) (*connection.Catalog, error) {
 	defer lock.Unlock()
 	// Another process may have listed between the first read and the lock.
-	if catalog, ok, err := r.fresh(ctx, conn, t); ok || err != nil {
+	if catalog, ok, err := r.listed(ctx, conn, t); ok || err != nil {
 		return catalog, err
 	}
 	if t.static {
@@ -368,18 +368,17 @@ func (r *Reader) commitStatic(ctx context.Context, conn *connection.Connection, 
 		return nil, err
 	}
 	defer lock.Unlock()
+	// The store calls current under the record's lock, right before the
+	// catalog becomes visible: it reads the stored generation then, and
+	// checks the listing's deadline and both leases last.
 	current := func() error {
-		if err := errors.Join(catalogLock.Held(), lock.Held()); err != nil {
+		if err := r.staticCurrent(ctx, conn, catalog.Generation); err != nil {
 			return err
 		}
-		st, err := r.staticState(ctx, conn)
-		if err != nil {
+		if err := ctx.Err(); err != nil {
 			return err
 		}
-		if !holdsGeneration(st, catalog.Generation) {
-			return errConnectionChanged
-		}
-		return nil
+		return errors.Join(catalogLock.Held(), lock.Held())
 	}
 	if err := current(); err != nil {
 		return nil, err
@@ -458,26 +457,62 @@ func (r *Reader) staticState(ctx context.Context, conn *connection.Connection) (
 	return st, err
 }
 
-// holdsGeneration reports whether st holds a static credential of
-// generation. The state of a removed or replaced connection holds none.
-func holdsGeneration(st *connection.TokenState, generation int64) bool {
-	return st.StaticCredential != nil && st.Generation == generation
+// staticCurrent reports whether conn and its credential of generation
+// are still stored. It fails with connection_changed after a rotation, a
+// removal, or a replacement, and with the fixed reconnect_required of
+// errStaticUnreadable when the current connection's credential is missing
+// or cannot be read.
+func (r *Reader) staticCurrent(ctx context.Context, conn *connection.Connection, generation int64) error {
+	current, err := r.store.Get(ctx, conn.Key())
+	switch {
+	case errors.Is(err, connection.ErrNotFound):
+		return errConnectionChanged
+	case err != nil:
+		return err
+	case current.ID != conn.ID:
+		return errConnectionChanged
+	}
+	st, err := r.staticState(ctx, conn)
+	switch {
+	case err != nil:
+		return err
+	case st.StaticCredential == nil:
+		return errStaticUnreadable
+	case st.Generation != generation:
+		return errConnectionChanged
+	}
+	return nil
+}
+
+// listed returns the catalog of t that a listing of another holder of
+// its lock saved, while it serves readers and conn and the pinned
+// generation are still stored.
+func (r *Reader) listed(ctx context.Context, conn *connection.Connection, t target) (*connection.Catalog, bool, error) {
+	catalog, ok, err := r.fresh(ctx, conn, t)
+	if !ok || err != nil || !t.static {
+		return catalog, ok, err
+	}
+	if err := r.staticCurrent(ctx, conn, t.generation); err != nil {
+		return nil, true, err
+	}
+	return catalog, true, nil
 }
 
 // staticFailure returns the outcome that the readers of a failed listing
 // of t receive: connection_changed once conn or the pinned generation is
-// no longer stored, whatever the failure; upstream_unavailable for a
+// no longer stored, and reconnect_required when the credential is missing
+// or cannot be read, whatever the failure; upstream_unavailable for a
 // listing that ran out of time, its waits for a lock included; and err
 // otherwise.
 func (r *Reader) staticFailure(ctx context.Context, conn *connection.Connection, t target, err error) error {
-	if errors.Is(err, errConnectionChanged) {
-		return err
-	}
 	// The listing's own deadline may have passed.
-	if st, stErr := r.staticState(context.WithoutCancel(ctx), conn); stErr == nil && !holdsGeneration(st, t.generation) {
-		return fmt.Errorf("connection %q: %w", conn.Name, errConnectionChanged)
-	}
-	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
+	cerr := r.staticCurrent(context.WithoutCancel(ctx), conn, t.generation)
+	switch {
+	case errors.Is(cerr, errConnectionChanged), errors.Is(cerr, errStaticUnreadable):
+		return fmt.Errorf("connection %q: %w", conn.Name, cerr)
+	case errors.Is(err, errConnectionChanged):
+		return err
+	case errors.Is(err, context.DeadlineExceeded), errors.Is(err, context.Canceled):
 		return fmt.Errorf("connection %q: %w", conn.Name, errListingTimedOut)
 	}
 	return err

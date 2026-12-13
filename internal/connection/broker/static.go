@@ -16,6 +16,11 @@ import (
 // writes it.
 const staticRejectedReason = "the server rejected the credential (401)"
 
+// staticUnreadableReason is the fixed reason of a static mcp connection
+// whose credential is missing or cannot be read, which the API shows as
+// broken.
+const staticUnreadableReason = "the stored credential cannot be read; remove the connection and add it again"
+
 // ErrStaticReplaced reports a rejection of a static credential that a
 // rotation, or a replacement of the connection, has replaced since.
 var ErrStaticReplaced = errors.New("the rejected credential is no longer stored")
@@ -33,13 +38,17 @@ type StaticKey struct {
 // Source, so no step and no worker reaches it.
 //
 // It hands out the credential only while conn is connected: it fails with
-// ErrReconnectRequired while conn is pending or needs a reconnect, and
-// fails for a status it does not know. Any other connection fails.
+// ErrReconnectRequired while conn is pending or needs a reconnect, or its
+// credential is missing or cannot be read, and fails for a status it does
+// not know. Any other connection fails.
 func (b *Broker) StaticCredential(ctx context.Context, conn *connection.Connection) (StaticKey, error) {
 	if err := staticConnection(conn); err != nil {
 		return StaticKey{}, err
 	}
 	state, err := b.store.TokenState(ctx, conn)
+	if errors.Is(err, connection.ErrCorrupt) {
+		return StaticKey{}, reconnectRequired(conn, staticUnreadableReason)
+	}
 	if err != nil {
 		return StaticKey{}, fmt.Errorf("connection %q: %w", conn.Name, err)
 	}
@@ -53,7 +62,7 @@ func (b *Broker) StaticCredential(ctx context.Context, conn *connection.Connecti
 		return StaticKey{}, fmt.Errorf("connection %q: unknown status %q", conn.Name, state.Status)
 	}
 	if state.StaticCredential == nil {
-		return StaticKey{}, fmt.Errorf("connection %q holds no credential; remove it and add it again", conn.Name)
+		return StaticKey{}, reconnectRequired(conn, staticUnreadableReason)
 	}
 	return StaticKey{Credential: *state.StaticCredential, Generation: state.Generation}, nil
 }

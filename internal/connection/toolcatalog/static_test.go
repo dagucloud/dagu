@@ -313,6 +313,54 @@ func TestStaticCatalogLockWaitTimeout(t *testing.T) {
 	}
 }
 
+// A current connection whose credential is missing fails with the fixed
+// reconnect_required, not connection_changed.
+func TestStaticCatalogMissingCredential(t *testing.T) {
+	t.Parallel()
+	f := newStaticFixture(t, listPages(`{"name":"search"}`))
+	_, err := f.store.UpdateTokenState(testCtx(t), f.static, func(st *connection.TokenState) error {
+		st.StaticCredential = nil
+		return nil
+	})
+	require.NoError(t, err)
+
+	_, err = f.staticReader(t).Catalog(testCtx(t), f.static, "")
+	require.ErrorIs(t, err, broker.ErrReconnectRequired)
+	assert.NotContains(t, err.Error(), "connection_changed")
+	assert.Empty(t, f.srv.requests())
+}
+
+// A catalog that another holder of the catalog's lock saved is not
+// returned once a rotation replaced its generation before the waiting
+// reader read it.
+func TestStaticCatalogListedThenRotated(t *testing.T) {
+	t.Parallel()
+	f := newStaticFixture(t, listPages(`{"name":"search"}`))
+	held, err := file.NewServerStores(f.cfg).ConnectionCatalogLocks().TryLock(testCtx(t), f.static.Key(), staticService)
+	require.NoError(t, err)
+	waiting := &waitingLocks{CatalogLocks: file.NewServerStores(f.cfg).ConnectionCatalogLocks(), waiting: make(chan struct{})}
+	lister := &fakeStaticLister{}
+	r := f.reader(t, &fakeLister{}, func(cfg *toolcatalog.Config) {
+		cfg.Locks = waiting
+		cfg.Static = lister
+		cfg.ConnectionLocks = file.NewServerStores(f.cfg).ConnectionLocks()
+	})
+
+	errs := make(chan error, 1)
+	go func() {
+		_, err := r.Catalog(testCtx(t), f.static, "")
+		errs <- err
+	}()
+	<-waiting.waiting
+	_, err = f.store.SaveCatalog(testCtx(t), f.static, &connection.Catalog{Service: staticService, ListedAt: f.clock.now(), Generation: 1})
+	require.NoError(t, err)
+	require.NoError(t, f.rotate(f.static))
+	held.Unlock()
+
+	require.ErrorContains(t, <-errs, "connection_changed")
+	assert.Zero(t, lister.calls.Load())
+}
+
 // A credential that cannot be read fails with the fixed
 // reconnect_required, without the store's error.
 func TestStaticCatalogUnreadable(t *testing.T) {
@@ -708,6 +756,18 @@ func (s stallingStore) SaveCatalog(ctx context.Context, conn *connection.Connect
 		return nil, err
 	}
 	return s.Store.SaveCatalog(ctx, conn, catalog)
+}
+
+// waitingLocks closes waiting once a reader waits for a catalog's lock.
+type waitingLocks struct {
+	connection.CatalogLocks
+	once    sync.Once
+	waiting chan struct{}
+}
+
+func (l *waitingLocks) WaitUnlocked(ctx context.Context, key connection.Key, service string) error {
+	l.once.Do(func() { close(l.waiting) })
+	return l.CatalogLocks.WaitUnlocked(ctx, key, service)
 }
 
 // joinerKey marks the context of the reader that joins a listing.

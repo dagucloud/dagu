@@ -81,10 +81,10 @@ func (l *StaticMCPLister) ListStatic(ctx context.Context, conn *connection.Conne
 		return nil, errConnectionChanged
 	}
 	current := func(ctx context.Context) error {
+		// The reader turns a failure that a rotation caused into
+		// connection_changed.
 		live, err := l.source.StaticCredential(ctx, conn)
 		switch {
-		case errors.Is(err, broker.ErrReconnectRequired):
-			return errConnectionChanged
 		case err != nil:
 			return err
 		case live.Generation != key.Generation:

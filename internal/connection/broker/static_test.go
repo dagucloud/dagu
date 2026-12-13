@@ -81,6 +81,13 @@ func TestStaticCredential(t *testing.T) {
 		_, err = b.StaticCredential(f.ctx(t), conn)
 		require.ErrorIs(t, err, broker.ErrReconnectRequired, status)
 	}
+	_, err = f.store.UpdateTokenState(context.Background(), conn, func(st *connection.TokenState) error {
+		st.Status, st.StaticCredential = connection.TokenStatusConnected, nil
+		return nil
+	})
+	require.NoError(t, err)
+	_, err = b.StaticCredential(f.ctx(t), conn)
+	require.ErrorIs(t, err, broker.ErrReconnectRequired)
 	_, err = b.StaticCredential(f.ctx(t), f.conn)
 	require.Error(t, err)
 }

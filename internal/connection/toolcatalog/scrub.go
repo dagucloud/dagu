@@ -5,7 +5,6 @@ package toolcatalog
 
 import (
 	"bytes"
-	"cmp"
 	"encoding/json"
 	"fmt"
 	"maps"
@@ -92,7 +91,7 @@ func longForms(forms []string) []string {
 
 // escapedForms returns the distinct non-empty values, each as written and
 // as it appears inside a JSON string: with and without HTML characters as
-// \u escapes, and each of those as ASCII only.
+// \u escapes, each of those as ASCII only, and each with "/" as "\/".
 func escapedForms(values []string) []string {
 	var forms []string
 	add := func(f string) {
@@ -110,8 +109,11 @@ func escapedForms(values []string) []string {
 			_ = enc.Encode(v)
 			quoted := strings.TrimSuffix(buf.String(), "\n")
 			body := quoted[1 : len(quoted)-1]
-			add(body)
-			add(asciiOnly(body))
+			for _, form := range []string{body, asciiOnly(body)} {
+				add(form)
+				// JSON may also escape a "/" as "\/".
+				add(strings.ReplaceAll(form, "/", `\/`))
+			}
 		}
 	}
 	return forms
@@ -135,63 +137,77 @@ func asciiOnly(body string) string {
 	return out.String()
 }
 
-// spans returns the ranges of text, found in text as given, that hold a
-// part, or a whole that ends at a token boundary: the end of text, or a
-// byte other than a letter, a digit, or one of "-._~:". Overlapping and
-// adjacent ranges are merged. So the path /mcp matches a link to
-// /mcp/docs but not the word mcp or the name mcp_search.
-func (s *scrubber) spans(text string) [][2]int {
-	var spans [][2]int
-	find := func(form string, bounded bool) {
+// matches calls found with the range of each match in text, as given, of
+// a part, or of a whole that ends at a token boundary: the end of text, or
+// a byte other than a letter, a digit, or one of "-._~:". It stops once
+// found returns false. So the path /mcp matches a link to /mcp/docs but
+// not the word mcp or the name mcp_search.
+func (s *scrubber) matches(text string, found func(start, end int) bool) {
+	find := func(form string, bounded bool) bool {
 		for from := 0; ; {
 			at := strings.Index(text[from:], form)
 			if at < 0 {
-				return
+				return true
 			}
 			start, end := from+at, from+at+len(form)
-			if !bounded || end == len(text) || !tokenByte(text[end]) {
-				spans = append(spans, [2]int{start, end})
+			if (!bounded || end == len(text) || !tokenByte(text[end])) && !found(start, end) {
+				return false
 			}
 			from = start + 1
 		}
 	}
 	for _, part := range s.parts {
-		find(part, false)
+		if !find(part, false) {
+			return
+		}
 	}
 	for _, whole := range s.wholes {
-		find(whole, true)
-	}
-	slices.SortFunc(spans, func(a, b [2]int) int { return cmp.Compare(a[0], b[0]) })
-	var merged [][2]int
-	for _, span := range spans {
-		if n := len(merged); n > 0 && span[0] <= merged[n-1][1] {
-			merged[n-1][1] = max(merged[n-1][1], span[1])
-			continue
+		if !find(whole, true) {
+			return
 		}
-		merged = append(merged, span)
 	}
-	return merged
 }
 
-// holds reports whether text holds a stored value.
+// holds reports whether text holds a stored value. It stops at the first
+// match.
 func (s *scrubber) holds(text string) bool {
-	return len(s.spans(text)) > 0
+	held := false
+	s.matches(text, func(int, int) bool {
+		held = true
+		return false
+	})
+	return held
 }
 
-// mask returns text with each range of spans replaced by one mask.
+// mask returns text with each run of overlapping or adjacent matches
+// replaced by one mask. It keeps, for each byte, the furthest end of a
+// match that starts there, so its memory grows with text alone.
 func (s *scrubber) mask(text string) string {
-	spans := s.spans(text)
-	if len(spans) == 0 {
+	var ends []int
+	s.matches(text, func(start, end int) bool {
+		if ends == nil {
+			ends = make([]int, len(text))
+		}
+		ends[start] = max(ends[start], end)
+		return true
+	})
+	if ends == nil {
 		return text
 	}
 	var out strings.Builder
-	last := 0
-	for _, span := range spans {
-		out.WriteString(text[last:span[0]])
-		out.WriteString(masking.DefaultMaskString)
-		last = span[1]
+	// until is the end of the mask written last, or -1.
+	until := -1
+	for i := range len(text) {
+		switch end := ends[i]; {
+		case i < until, i == until && end > i:
+			until = max(until, end)
+		case end > i:
+			out.WriteString(masking.DefaultMaskString)
+			until = end
+		default:
+			out.WriteByte(text[i])
+		}
 	}
-	out.WriteString(text[last:])
 	return out.String()
 }
 
