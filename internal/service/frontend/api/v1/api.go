@@ -282,6 +282,7 @@ type AuthService interface {
 	CreateServiceAccount(ctx context.Context, input authservice.CreateServiceAccountInput, creatorID string) (*auth.ServiceAccount, error)
 	UpdateServiceAccount(ctx context.Context, id string, input authservice.UpdateServiceAccountInput) (*auth.ServiceAccount, error)
 	DeleteServiceAccount(ctx context.Context, id string) error
+	CreateServiceAccountKey(ctx context.Context, accountID string, input authservice.CreateServiceAccountKeyInput, creatorID string) (*authservice.CreateAPIKeyResult, error)
 	// Webhook management
 	CreateWebhook(ctx context.Context, dagName, creatorID string) (*authservice.CreateWebhookResult, error)
 	GetWebhookByDAGName(ctx context.Context, dagName string) (*auth.Webhook, error)
