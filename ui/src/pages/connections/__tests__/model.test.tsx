@@ -241,13 +241,12 @@ function expectModelReadTimeout(route: string) {
   const fetch = mocks.fetches[route] as (request: Request) => unknown;
   const request = new Request('http://localhost/api');
   void fetch(request);
-  const timeout = mocks.fetchWithTimeout.mock.calls.at(-1)?.[2] as number;
-  expect(mocks.fetchWithTimeout).toHaveBeenLastCalledWith(
+  expect(mocks.fetchWithTimeout.mock.lastCall).toEqual([
     request,
     undefined,
-    timeout
-  );
-  expect(timeout).toBeGreaterThan(305_000);
+    expect.any(Number),
+  ]);
+  expect(mocks.fetchWithTimeout.mock.lastCall?.[2]).toBeGreaterThan(305_000);
 }
 
 /** Opens the model wizard, names the connection, and picks preset. */
@@ -457,7 +456,7 @@ describe('model connection page', () => {
 
   // A developer reads and tests the models, even of a rejected key, which
   // the test reports without calling the provider; a viewer does neither.
-  it.each([
+  it.each<[UserRole, string[]]>([
     [UserRole.developer, ['Reload', 'Test']],
     [UserRole.viewer, []],
   ])('offers a %s the actions of the role', async (role, actions) => {
