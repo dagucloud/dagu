@@ -15951,7 +15951,7 @@ paths:
           $ref: "#/components/responses/ConnectionError"
     patch:
       summary: "Change a connection's metadata"
-      description: "Changes the fields given and leaves the tokens as they are, so a service added later shows its missing scopes until a reconnect. New scopes of a client_credentials connection instead replace its token with one fetched for them; when that fetch fails, the change still succeeds, no token is left, and the next token request fetches again. The name, workspace, app, and resource never change. A model connection takes only protocols, allowedModels, and key: a key rotates the stored one, and the key, base URLs, and auth forms change together. Needs manager or above in the workspace, and admin to change token export or to set the scopes or bound hosts of a client_credentials connection. A body over 1 MiB is refused with 413."
+      description: "Changes the fields given and leaves the tokens as they are, so a service added later shows its missing scopes until a reconnect. New scopes of a client_credentials connection instead replace its token with one fetched for them; when that fetch fails, the change still succeeds, no token is left, and the next token request fetches again. The name, workspace, app, and resource never change. A model connection takes only protocols, modelsUrl, allowedModels, and key: a key rotates the stored one, and the key, base URLs, auth forms, and models URL change together. Needs manager or above in the workspace, and admin to change token export or to set the scopes or bound hosts of a client_credentials connection. A body over 1 MiB is refused with 413."
       operationId: "updateConnection"
       tags:
         - "connections"
@@ -27732,6 +27732,8 @@ components:
           description: "model only: each protocol the connection serves, keyed by its name, with the origin of its base URL. The rest of the URL can hold a secret, so no response shows it."
           additionalProperties:
             $ref: "#/components/schemas/ModelProtocol"
+        modelsUrl:
+          $ref: "#/components/schemas/ModelsUrl"
         allowedModels:
           type: array
           description: "model only: the model IDs that requests may name. Empty allows every model."
@@ -27836,6 +27838,32 @@ components:
           description: "Defaults to the preset's base URL. https with no user information, query, or fragment; a local-model preset and custom also take http."
         auth:
           $ref: "#/components/schemas/ModelAuth"
+
+    ModelsUrl:
+      type: object
+      description: "custom only: the models URL, absent when the connection has none, so it has no catalog. The rest of the URL can hold a secret, so no response shows it."
+      required:
+        - origin
+        - protocol
+      properties:
+        origin:
+          type: string
+          description: "The scheme and host of the models URL."
+        protocol:
+          $ref: "#/components/schemas/ModelProtocolName"
+
+    ModelsUrlRequest:
+      type: object
+      description: "custom only: where a read of the models goes, and the protocol of the connection whose auth and response form the read uses. Without one, the connection has no catalog. On a change it replaces the stored one, and a blank url removes it; omitted, the stored one stays. A new or changed URL of a connection that holds a key needs key in the same request. The protocol must be one that the connection serves, also after a change of protocols."
+      additionalProperties: false
+      required:
+        - url
+      properties:
+        url:
+          type: string
+          description: "https, or http, with no user information, query, or fragment. Only its origin is shown back, since the rest can hold a secret."
+        protocol:
+          $ref: "#/components/schemas/ModelProtocolName"
 
     ModelCatalog:
       type: object
@@ -27994,6 +28022,8 @@ components:
           description: "model only: the protocols the connection serves, keyed by anthropic-messages, openai-chat, or openai-responses. Omitted, every protocol of the preset with its defaults. A protocol the preset lacks is refused; custom takes any."
           additionalProperties:
             $ref: "#/components/schemas/ModelProtocolRequest"
+        modelsUrl:
+          $ref: "#/components/schemas/ModelsUrlRequest"
         allowedModels:
           type: array
           description: "model only: the model IDs that requests may name, matched exactly. At most 1000 distinct IDs, each 1 to 256 bytes of UTF-8 with no control character."
@@ -28110,6 +28140,8 @@ components:
           description: "model only: the full set of protocols the connection serves from now on; a protocol left out is removed. Omitted, the stored protocols stay. An entry without baseUrl or auth takes the preset's default, not the stored value, so an auth-only change of a protocol with a custom base URL repeats that URL. An empty map resets the connection to every protocol of the preset, with the preset's defaults. A new or changed base URL of a connection that holds a key needs key in the same request."
           additionalProperties:
             $ref: "#/components/schemas/ModelProtocolRequest"
+        modelsUrl:
+          $ref: "#/components/schemas/ModelsUrlRequest"
         allowedModels:
           type: array
           description: "model only: replaces the allowed model IDs. Empty allows every model."

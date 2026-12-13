@@ -41,10 +41,10 @@ var effortLevels = []string{"low", "medium", "high", "xhigh", "max"}
 // ModelsReader reads the models that a model connection's provider lists
 // at its models URL. A read follows the rules of the gateway's requests: it
 // sends the stored key only while the key source hands it out, to the
-// origin of the base URL saved with it, through a client that follows no
-// redirect, uses no proxy, and verifies TLS. The client also keeps no idle
-// connection, so no byte that a provider sends after an answer is read or
-// logged.
+// models URL saved with it or to the origin of the base URL saved with it,
+// through a client that follows no redirect, uses no proxy, and verifies
+// TLS. The client also keeps no idle connection, so no byte that a
+// provider sends after an answer is read or logged.
 type ModelsReader struct {
 	keys   KeySource
 	client *http.Client
@@ -83,7 +83,7 @@ func (r *ModelsReader) ReadModels(ctx context.Context, conn *connection.Connecti
 	if !ok {
 		return nil, false, fmt.Errorf("connection %q does not serve %s", conn.Name, protocol)
 	}
-	target, err := url.Parse(connection.ModelsURL(conn.Model.Preset, protocol, endpoint.BaseURL))
+	target, err := url.Parse(connection.ModelsURL(conn.Model.Preset, protocol, key.Credential))
 	if err != nil || target.Host == "" {
 		return nil, false, errors.New("the models URL of the connection is not valid")
 	}
@@ -328,11 +328,12 @@ type echoes struct {
 // could not compare it whole.
 var errUnsettledSecret = errors.New("a secret of the connection has too many levels of escaping for the echo check")
 
-// credentialEchoes returns the secrets of cred: its key; each base URL
-// path past its origin that no preset publishes, without its outer
-// slashes; and each segment of such a path, split before decoding, of at
-// least 8 bytes that no preset publishes (Spec 093 "Binding"). It fails
-// with errUnsettledSecret when one of them does not settle.
+// credentialEchoes returns the secrets of cred: its key; each path of a
+// base URL or the models URL past its origin that no preset publishes,
+// without its outer slashes; and each segment of such a path, split before
+// decoding, of at least 8 bytes that no preset publishes (Spec 093
+// "Binding"). It fails with errUnsettledSecret when one of them does not
+// settle.
 func credentialEchoes(cred connection.ModelCredential) (echoes, error) {
 	var out echoes
 	normalize := func(s string) (string, error) {
@@ -349,9 +350,13 @@ func credentialEchoes(cred connection.ModelCredential) (echoes, error) {
 		}
 		out.parts = append(out.parts, key)
 	}
+	urls := []string{cred.ModelsURL.URL}
 	for _, endpoint := range cred.Endpoints {
-		u, err := url.Parse(endpoint.BaseURL)
-		if err != nil || connection.IsPresetPath(u.Path) {
+		urls = append(urls, endpoint.BaseURL)
+	}
+	for _, raw := range urls {
+		u, err := url.Parse(raw)
+		if raw == "" || err != nil || connection.IsPresetPath(u.Path) {
 			continue
 		}
 		escaped := strings.Trim(u.EscapedPath(), "/")

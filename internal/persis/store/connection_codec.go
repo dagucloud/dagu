@@ -70,12 +70,19 @@ type connectionRecord struct {
 	UpdatedAt        time.Time           `json:"updated_at"`
 }
 
-// modelRecord holds the origins of a model connection's base URLs, which
-// are no secret. The full URLs are in its encrypted credential.
+// modelRecord holds the origins of a model connection's base URLs and
+// models URL, which are no secret. The full URLs are in its encrypted
+// credential.
 type modelRecord struct {
 	Preset        string                                      `json:"preset"`
 	Protocols     map[connection.Protocol]modelProtocolRecord `json:"protocols"`
 	AllowedModels []string                                    `json:"allowed_models,omitempty"`
+	CustomModels  *customModelsRecord                         `json:"custom_models,omitempty"`
+}
+
+type customModelsRecord struct {
+	Protocol connection.Protocol `json:"protocol"`
+	Origin   string              `json:"origin"`
 }
 
 type modelProtocolRecord struct {
@@ -104,7 +111,8 @@ type tokenStateRecord struct {
 	// ImportHash is a one-way hash of a refresh token, not the token.
 	ImportHash string `json:"import_hash,omitempty"`
 	// ModelCredentialEnc is a modelCredentialRecord, encrypted as a whole:
-	// each base URL past its origin can hold a secret, as the key does.
+	// each base URL and the models URL past its origin can hold a secret,
+	// as the key does.
 	ModelCredentialEnc string `json:"model_credential_enc,omitempty"`
 	// StaticCredentialEnc is a staticCredentialRecord, encrypted as a
 	// whole: the resource past its host can hold a secret, as the values
@@ -125,6 +133,12 @@ type modelCredentialRecord struct {
 	Key          string                                      `json:"key,omitempty"`
 	Endpoints    map[connection.Protocol]modelEndpointRecord `json:"endpoints"`
 	KeyUpdatedAt time.Time                                   `json:"key_updated_at,omitzero"`
+	ModelsURL    *modelsURLRecord                            `json:"models_url,omitempty"`
+}
+
+type modelsURLRecord struct {
+	URL      string              `json:"url"`
+	Protocol connection.Protocol `json:"protocol"`
 }
 
 type modelEndpointRecord struct {
@@ -294,6 +308,9 @@ func connectionToRecord(conn *connection.Connection) *connectionRecord {
 		for protocol, p := range m.Protocols {
 			rec.Model.Protocols[protocol] = modelProtocolRecord(p)
 		}
+		if cm := m.CustomModels; cm != nil {
+			rec.Model.CustomModels = &customModelsRecord{Protocol: cm.Protocol, Origin: cm.Origin}
+		}
 	}
 	return rec
 }
@@ -322,6 +339,9 @@ func connectionFromRecord(rec *connectionRecord) *connection.Connection {
 		conn.Model.Protocols = make(map[connection.Protocol]connection.ModelProtocol, len(m.Protocols))
 		for protocol, p := range m.Protocols {
 			conn.Model.Protocols[protocol] = connection.ModelProtocol(p)
+		}
+		if cm := m.CustomModels; cm != nil {
+			conn.Model.CustomModels = &connection.CustomModels{Protocol: cm.Protocol, Origin: cm.Origin}
 		}
 	}
 	return conn
@@ -492,6 +512,9 @@ func (c connectionCodec) modelCredentialToRecord(cred *connection.ModelCredentia
 		Endpoints:    make(map[connection.Protocol]modelEndpointRecord, len(cred.Endpoints)),
 		KeyUpdatedAt: cred.KeyUpdatedAt,
 	}
+	if m := cred.ModelsURL; m.URL != "" {
+		rec.ModelsURL = new(modelsURLRecord(m))
+	}
 	for protocol, e := range cred.Endpoints {
 		rec.Endpoints[protocol] = modelEndpointRecord(e)
 	}
@@ -515,6 +538,9 @@ func (c connectionCodec) modelCredentialFromRecord(encoded string) (*connection.
 		Key:          rec.Key,
 		Endpoints:    make(map[connection.Protocol]connection.ModelEndpoint, len(rec.Endpoints)),
 		KeyUpdatedAt: rec.KeyUpdatedAt,
+	}
+	if m := rec.ModelsURL; m != nil {
+		cred.ModelsURL = connection.CustomModelsURL(*m)
 	}
 	for protocol, e := range rec.Endpoints {
 		cred.Endpoints[protocol] = connection.ModelEndpoint(e)

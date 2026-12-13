@@ -160,9 +160,16 @@ func lookupModelPreset(name string, protocol Protocol) (modelPreset, bool) {
 
 // ModelsProtocol returns the protocol whose base URL and auth form a read of
 // s's models uses. It returns false when s has no models URL: its preset
-// lists none, or s no longer serves the protocol that the preset lists it
-// under (Spec 093 "Presets").
+// lists none, s no longer serves the protocol that the preset lists it
+// under (Spec 093 "Presets"), or s is custom and sets none.
 func (s *ModelSettings) ModelsProtocol() (Protocol, bool) {
+	if s.Preset == presetCustom {
+		if s.CustomModels == nil {
+			return "", false
+		}
+		_, ok := s.Protocols[s.CustomModels.Protocol]
+		return s.CustomModels.Protocol, ok
+	}
 	for _, p := range modelPresets {
 		if p.name == s.Preset && p.modelsPath != "" {
 			_, ok := s.Protocols[p.protocol]
@@ -172,16 +179,23 @@ func (s *ModelSettings) ModelsProtocol() (Protocol, bool) {
 	return "", false
 }
 
-// ModelsURL returns the models URL of preset under baseURL, the
-// connection's base URL of protocol, or "" when that row of the preset has
-// no models URL. The URL shares baseURL's origin, so it is on the bound
-// hosts whenever baseURL is.
-func ModelsURL(preset string, protocol Protocol, baseURL string) string {
+// ModelsURL returns the models URL that a read of a connection on preset
+// with cred uses with protocol: for custom, the URL that cred saves for
+// protocol, or else the preset's models URL under cred's base URL of
+// protocol, which shares that base URL's origin. It returns "" when there
+// is none.
+func ModelsURL(preset string, protocol Protocol, cred ModelCredential) string {
+	if preset == presetCustom {
+		if cred.ModelsURL.Protocol != protocol {
+			return ""
+		}
+		return cred.ModelsURL.URL
+	}
 	p, ok := lookupModelPreset(preset, protocol)
 	if !ok || p.modelsPath == "" {
 		return ""
 	}
-	return strings.TrimSuffix(baseURL, "/") + p.modelsPath
+	return strings.TrimSuffix(cred.Endpoints[protocol].BaseURL, "/") + p.modelsPath
 }
 
 // modelPresetKnown tells if the table has a preset of this name, or if it is

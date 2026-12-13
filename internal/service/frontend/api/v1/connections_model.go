@@ -67,6 +67,14 @@ func (a *API) createModelConnection(ctx context.Context, ws string, body *api.Cr
 	if err != nil {
 		return nil, badConnectionRequest(err.Error())
 	}
+	modelsURL, err := customModelsURL(body.ModelsUrl)
+	if err != nil {
+		return nil, err
+	}
+	var customModels *connection.CustomModels
+	if modelsURL != nil {
+		customModels = modelsURL.Shown()
+	}
 	conn := &connection.Connection{
 		Workspace: ws,
 		Name:      body.Name,
@@ -81,13 +89,14 @@ func (a *API) createModelConnection(ctx context.Context, ws string, body *api.Cr
 			Preset:        valueOf(body.Preset),
 			Protocols:     connection.ModelProtocols(endpoints),
 			AllowedModels: valueOf(body.AllowedModels),
+			CustomModels:  customModels,
 		},
 	}
 	created, err := a.storeInWorkspace(ctx, ws, conn)
 	if err != nil {
 		return nil, err
 	}
-	change, err := a.connectEngine.UpdateModel(ctx, created, connect.ModelUpdate{Key: key, Endpoints: endpoints})
+	change, err := a.connectEngine.UpdateModel(ctx, created, connect.ModelUpdate{Key: key, Endpoints: endpoints, ModelsURL: modelsURL})
 	if err != nil {
 		if removeErr := a.connectEngine.Remove(context.WithoutCancel(ctx), created); removeErr != nil {
 			logger.Warn(ctx, "Failed to remove a model connection whose key was not saved", tag.Name(created.Name), tag.Error(removeErr))
@@ -110,13 +119,18 @@ func (a *API) storeInWorkspace(ctx context.Context, ws string, conn *connection.
 }
 
 // updateModelConnection changes conn, a model connection: its key, its
-// protocols, or its allowed models. The audit entry records the origins
-// that the key went to before a change of them, and never the key.
+// protocols, its models URL, or its allowed models. The audit entry records
+// the origins that the key went to before a change of them, and never the
+// key.
 func (a *API) updateModelConnection(ctx context.Context, conn *connection.Connection, body *api.UpdateConnectionRequest) (api.Connection, error) {
 	if body.Services != nil || body.Scopes != nil || body.BoundHosts != nil || body.AllowTokenExport != nil {
 		return api.Connection{}, badConnectionRequest("A model connection has no services, scopes, bound hosts, or token export")
 	}
-	u := connect.ModelUpdate{Key: strings.TrimSpace(valueOf(body.Key)), AllowedModels: body.AllowedModels}
+	modelsURL, err := customModelsURL(body.ModelsUrl)
+	if err != nil {
+		return api.Connection{}, err
+	}
+	u := connect.ModelUpdate{Key: strings.TrimSpace(valueOf(body.Key)), AllowedModels: body.AllowedModels, ModelsURL: modelsURL}
 	if body.Protocols != nil && conn.Model != nil {
 		endpoints, err := connection.PresetEndpoints(conn.Model.Preset, modelEndpoints(body.Protocols))
 		if err != nil {
@@ -155,7 +169,27 @@ func (a *API) refreshModels(conn *connection.Connection) {
 // hasModelFields reports whether a create request sets a field that only a
 // model connection takes.
 func hasModelFields(body *api.CreateConnectionRequest) bool {
-	return body.Preset != nil || body.Protocols != nil || body.AllowedModels != nil || body.Key != nil
+	return body.Preset != nil || body.Protocols != nil || body.ModelsUrl != nil || body.AllowedModels != nil || body.Key != nil
+}
+
+// customModelsURL returns the models URL that m sets, an empty one when m
+// removes it, or nil when m is nil. It fails for a URL without a protocol,
+// and for a URL that breaks the rules of a base URL of custom.
+func customModelsURL(m *api.ModelsUrlRequest) (*connection.CustomModelsURL, error) {
+	if m == nil {
+		return nil, nil
+	}
+	raw := strings.TrimSpace(m.Url)
+	switch {
+	case raw == "":
+		return &connection.CustomModelsURL{}, nil
+	case m.Protocol == nil:
+		return nil, badConnectionRequest("modelsUrl needs protocol, the protocol whose auth and response form a read of the models uses")
+	}
+	if err := connection.ValidateModelsURL(raw); err != nil {
+		return nil, badConnectionRequest(err.Error())
+	}
+	return &connection.CustomModelsURL{URL: raw, Protocol: connection.Protocol(*m.Protocol)}, nil
 }
 
 func modelEndpoints(protocols *map[string]api.ModelProtocolRequest) map[connection.Protocol]connection.ModelEndpoint {
@@ -172,21 +206,29 @@ func modelEndpoints(protocols *map[string]api.ModelProtocolRequest) map[connecti
 	return endpoints
 }
 
-// modelOrigins returns the origin of each protocol of conn, which is all
-// that responses and audit entries show of its base URLs.
+// modelsURLAuditKey is the key of the models URL's origin among the
+// origins of an audit entry, beside the protocols' keys.
+const modelsURLAuditKey = "models_url"
+
+// modelOrigins returns the origin of each protocol of conn and of its models
+// URL, which is all that responses and audit entries show of its URLs.
 func modelOrigins(conn *connection.Connection) map[string]string {
 	if conn.Model == nil {
 		return nil
 	}
-	origins := make(map[string]string, len(conn.Model.Protocols))
+	origins := make(map[string]string, len(conn.Model.Protocols)+1)
 	for protocol, p := range conn.Model.Protocols {
 		origins[string(protocol)] = p.Origin
+	}
+	if m := conn.Model.CustomModels; m != nil {
+		origins[modelsURLAuditKey] = m.Origin
 	}
 	return origins
 }
 
 // setModelFields sets what resp shows of a model connection: its preset,
-// origins, auth forms, and allowed models, and whether and when its key
+// origins, auth forms, models URL's origin and protocol, and allowed
+// models, and whether and when its key
 // was set, read from state when it is not nil.
 func setModelFields(resp *api.Connection, conn *connection.Connection, state *connection.TokenState) {
 	m := conn.Model
@@ -199,6 +241,9 @@ func setModelFields(resp *api.Connection, conn *connection.Connection, state *co
 	}
 	resp.Preset = &m.Preset
 	resp.Protocols = &protocols
+	if cm := m.CustomModels; cm != nil {
+		resp.ModelsUrl = &api.ModelsUrl{Origin: cm.Origin, Protocol: api.ModelProtocolName(cm.Protocol)}
+	}
 	resp.AllowedModels = new(nonNil(m.AllowedModels))
 	var keySet bool
 	if state != nil && state.ModelCredential != nil {

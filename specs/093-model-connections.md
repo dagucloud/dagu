@@ -18,12 +18,12 @@ Implemented so far:
   URL, yet no hint for a base URL that a person gives. `dagu connection
   providers` prints them.
 - `POST /connections` with `provider: model`, and `PATCH
-  /connections/{name}` with `key`, `protocols`, and `allowed_models`
-  ([REST API](#rest-api)): a write-only key, a blank key that keeps the
-  stored one, a base URL change that needs the key again
-  ([Binding](#binding)), closed bodies of at most 1 MiB, and responses
-  and [Audit](#audit) entries that show origins, `keySet`, and
-  `keyUpdatedAt`.
+  /connections/{name}` with `key`, `protocols`, `models_url` of
+  `custom`, and `allowed_models` ([REST API](#rest-api)): a write-only
+  key, a blank key that keeps the stored one, a base URL or models URL
+  change that needs the key again ([Binding](#binding)), closed bodies of
+  at most 1 MiB, and responses and [Audit](#audit) entries that show
+  origins, `keySet`, and `keyUpdatedAt`.
 - The CLI of Spec 107 [CLI](107-connections.md#cli): `dagu connection
   add model`, `rotate`, which read the key from stdin or without echo on
   a terminal, and `list` and `show`.
@@ -94,7 +94,8 @@ Implemented so far:
   "Key rejected" and points to Rotate. The gateway of a local run
   reports a 401.
 - The [Models List](#models-list) of a connection whose preset gives a
-  checked models URL, which `deepseek`'s is not yet: the [Read](#read),
+  checked models URL, which `deepseek`'s is not yet, and of a `custom`
+  connection with `models_url`: the [Read](#read),
   the [Catalog](#catalog) in `connection-catalogs/`, and
   [When Dagu Reads](#when-dagu-reads), with `GET
   /connections/{name}/models`, `POST /connections/{name}/models/reload`,
@@ -127,8 +128,7 @@ Implemented so far:
   answer also names the DAG's `llm.connection`, and `llm.model` when it
   is one model. It has no aliases yet.
 
-Not implemented yet: shared keys, `models_url` of `custom`, the items 4
-and 6 of the
+Not implemented yet: shared keys, the items 4 and 6 of the
 adapter [Contract](#contract), the item 5 beyond an `agent.run` step of
 `codex`, `llm.connection` for a CLI step under [Policy](#policy), the
 gateway of Spec 094 beyond `chat.completion`, `claude`, `codex`,
