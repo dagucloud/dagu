@@ -10,11 +10,13 @@ import (
 	"io"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/runctx"
 	"github.com/dagucloud/dagu/v2/internal/serviceregistry"
 	coordinatorv1 "github.com/dagucloud/dagu/v2/proto/coordinator/v1"
+	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 )
@@ -30,15 +32,17 @@ type SkillFilesClient interface {
 var _ SkillFilesClient = (*clientImpl)(nil)
 
 func (cli *clientImpl) FetchSkillFiles(ctx context.Context, owner serviceregistry.HostInfo, req *coordinatorv1.FetchSkillFilesRequest) (coordinatorv1.CoordinatorService_FetchSkillFilesClient, error) {
+	// A message above one chunk fails before it is decoded.
+	limit := grpc.MaxCallRecvMsgSize(skillChunkMessageBytes)
 	if !completeCoordinatorOwner(owner) {
 		return openStreamWithFailover(cli, ctx, "skill files", func(ctx context.Context, client *client) (coordinatorv1.CoordinatorService_FetchSkillFilesClient, error) {
-			return client.client.FetchSkillFiles(ctx, req)
+			return client.client.FetchSkillFiles(ctx, req, limit)
 		})
 	}
 	var stream coordinatorv1.CoordinatorService_FetchSkillFilesClient
 	err := cli.callOwner(ctx, owner, true, func(ctx context.Context, _ serviceregistry.HostInfo, client *client) error {
 		var callErr error
-		stream, callErr = client.client.FetchSkillFiles(ctx, req)
+		stream, callErr = client.client.FetchSkillFiles(ctx, req, limit)
 		return callErr
 	})
 	if err != nil {
@@ -51,7 +55,7 @@ func (cli *clientImpl) FetchSkillFiles(ctx context.Context, owner serviceregistr
 // each skill comes over its own stream from the coordinator. run and
 // claimToken prove the attempt that asks for them.
 func NewSkillFiles(client SkillFilesClient, owner serviceregistry.HostInfo, run WorkerAttempt, claimToken string) runctx.SkillFiles {
-	return &skillFiles{client: client, owner: owner, run: run, claimToken: claimToken}
+	return &skillFiles{client: client, owner: owner, run: run, claimToken: claimToken, timeout: skillTransferTimeout}
 }
 
 type skillFiles struct {
@@ -59,14 +63,24 @@ type skillFiles struct {
 	owner      serviceregistry.HostInfo
 	run        WorkerAttempt
 	claimToken string
+	// timeout bounds the transfer of one skill.
+	timeout time.Duration
 }
 
 // ReadSkill passes each file that the stream carries to file as it arrives.
 // It checks the framing of the stream alone: the caller checks the paths,
-// the sizes and the version.
+// the sizes and the version. A transfer that outlasts its timeout fails.
 func (s *skillFiles) ReadSkill(ctx context.Context, dagName, stepName string, entry ir.SkillEntry, file func(rel string, size int64, content io.Reader) error) error {
-	ctx, cancel := context.WithCancel(ctx)
+	transferCtx, cancel := context.WithTimeout(ctx, s.timeout)
 	defer cancel()
+	err := s.read(transferCtx, dagName, stepName, entry, file)
+	if err != nil && ctx.Err() == nil && errors.Is(transferCtx.Err(), context.DeadlineExceeded) {
+		return fmt.Errorf("skill %q: the coordinator did not send the files within %s", entry.Name, s.timeout)
+	}
+	return err
+}
+
+func (s *skillFiles) read(ctx context.Context, dagName, stepName string, entry ir.SkillEntry, file func(rel string, size int64, content io.Reader) error) error {
 	stream, err := s.client.FetchSkillFiles(ctx, s.owner, &coordinatorv1.FetchSkillFilesRequest{
 		WorkerId: s.run.WorkerID, AttemptKey: s.run.AttemptKey, AttemptId: s.run.AttemptID, ClaimToken: s.claimToken,
 		DagName: dagName, StepName: stepName, SkillName: entry.Name, SkillHash: entry.Hash,
@@ -99,6 +113,7 @@ var (
 	errSkillChunkWithoutPath = errors.New("the coordinator sent the content of a file before its path")
 	errSkillFileShort        = errors.New("the coordinator ended the file before its size")
 	errSkillFileLong         = errors.New("the coordinator sent more of the file than its size")
+	errSkillChunkLarge       = errors.New("the coordinator sent a chunk above its size limit")
 )
 
 // skillContent reads the content of one file from the chunks of a stream:
@@ -115,6 +130,8 @@ func newSkillContent(stream coordinatorv1.CoordinatorService_FetchSkillFilesClie
 	switch {
 	case head.GetPath() == "":
 		return nil, errSkillChunkWithoutPath
+	case len(head.GetData()) > skillChunkBytes:
+		return nil, errSkillChunkLarge
 	case head.GetSize() < int64(len(head.GetData())):
 		return nil, errSkillFileLong
 	}
@@ -134,6 +151,8 @@ func (c *skillContent) Read(p []byte) (int, error) {
 			return 0, err
 		case chunk.GetPath() != "" || len(chunk.GetData()) == 0:
 			return 0, errSkillFileShort
+		case len(chunk.GetData()) > skillChunkBytes:
+			return 0, errSkillChunkLarge
 		case int64(len(chunk.GetData())) > c.left:
 			return 0, errSkillFileLong
 		}

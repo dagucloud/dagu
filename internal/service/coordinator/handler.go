@@ -245,6 +245,7 @@ type Handler struct {
 	relayStreams              relayStreams                       // Open relay streams of each attempt
 	relayLocalURLs            bool                               // Tests only: the relay calls a base URL that is local to this host
 	skillsDir                 string                             // Skills of the default project for steps on workers; empty serves none
+	skillTransfers            skillTransfers                     // Open transfers of skill files and their count per attempt
 	projectsEnabled           bool                               // Resolve secrets and profiles without workspace layers
 	workerNodes               *workerNodeRecorder                // Records workers that set an ID as nodes
 	h2cCallers                *H2CCallers                        // Hosts that called over h2c; nil lists none

@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -17,6 +18,7 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
+	"github.com/dagucloud/dagu/v2/internal/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/dispatch"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/persis"
@@ -44,9 +46,13 @@ var guideSkill = map[string]string{
 // skillRun is an attempt that worker-1 runs of agent-dag, served by a
 // coordinator over gRPC with a skills directory that holds guide, tone and
 // secret. Its agent.run step review names guide, its step plain names no
-// skill, and the step review of its local DAG child names tone. No step
-// names secret. The attempt was dispatched with the claim token claim-1.
+// skill, its step twin names guide while its exit handler, also named twin,
+// names none, and the step review of its local DAG child names tone. No
+// step names secret. The attempt was dispatched with the claim token
+// claim-1.
 type skillRun struct {
+	handler   *coordinator.Handler
+	attempt   dagrun.Attempt
 	client    coordinator.SkillFilesClient
 	run       coordinator.WorkerAttempt
 	skillsDir string
@@ -61,6 +67,8 @@ type skillRunOptions struct {
 	runStatus ir.Status
 	// guide replaces the files of guide.
 	guide map[string]string
+	// leases wraps the lease store of the coordinator.
+	leases func(dispatch.DAGRunLeaseStore) dispatch.DAGRunLeaseStore
 }
 
 func newSkillRun(t *testing.T, opts skillRunOptions) *skillRun {
@@ -80,7 +88,8 @@ func newSkillRun(t *testing.T, opts skillRunOptions) *skillRun {
 	}
 	dag := &ir.DAG{
 		Name:      "agent-dag",
-		Steps:     []ir.Step{agentStep("review", guide), agentStep("plain")},
+		Steps:     []ir.Step{agentStep("review", guide), agentStep("plain"), agentStep("twin", guide)},
+		HandlerOn: ir.HandlerOn{Exit: new(agentStep("twin"))},
 		LocalDAGs: map[string]*ir.DAG{"child": {Name: "child", Steps: []ir.Step{agentStep("review", tone)}}},
 	}
 	now := time.Now().UTC()
@@ -98,7 +107,7 @@ func newSkillRun(t *testing.T, opts skillRunOptions) *skillRun {
 		Name: dag.Name, DAGRunID: "run-1", AttemptID: attempt.ID(), AttemptKey: attemptKey, Status: runStatus,
 		Nodes: []*ir.Node{{Step: dag.Steps[0], Status: ir.NodeRunning}},
 	}))
-	leases := store.NewDAGRunLeaseStore(testutil.NewMemoryBackend().Collection(persis.CollectionDAGRunLeases))
+	var leases dispatch.DAGRunLeaseStore = store.NewDAGRunLeaseStore(testutil.NewMemoryBackend().Collection(persis.CollectionDAGRunLeases))
 	require.NoError(t, leases.Upsert(ctx, dispatch.DAGRunLease{
 		AttemptKey: attemptKey, AttemptID: attempt.ID(), WorkerID: "worker-1",
 		DAGRun:     ir.DAGRunRef{Name: dag.Name, ID: "run-1"},
@@ -106,6 +115,9 @@ func newSkillRun(t *testing.T, opts skillRunOptions) *skillRun {
 		ClaimToken: "claim-1", Project: opts.project,
 		ClaimedAt: now.UnixMilli(), LastHeartbeatAt: now.UnixMilli(),
 	}))
+	if opts.leases != nil {
+		leases = opts.leases(leases)
+	}
 	handler := coordinator.NewHandler(coordinator.HandlerConfig{
 		DAGRunRepository:    repo,
 		DAGRunLeaseStore:    leases,
@@ -113,6 +125,8 @@ func newSkillRun(t *testing.T, opts skillRunOptions) *skillRun {
 		SkillsDir:           skillsDir,
 	})
 	return &skillRun{
+		handler:   handler,
+		attempt:   attempt,
 		client:    serveCoordinator(t, handler),
 		run:       coordinator.WorkerAttempt{WorkerID: "worker-1", AttemptKey: attemptKey, AttemptID: attempt.ID()},
 		skillsDir: skillsDir,
@@ -167,8 +181,7 @@ func readSkill(t *testing.T, files runctx.SkillFiles, dagName, stepName string, 
 }
 
 // A step on a worker gets every file of the version of a skill that it
-// names, with its original bytes, also a step of a child DAG that the
-// attempt's DAG names (Spec 092).
+// names, with its original bytes (Spec 092).
 func TestFetchSkillFiles(t *testing.T) {
 	t.Parallel()
 	r := newSkillRun(t, skillRunOptions{})
@@ -177,10 +190,6 @@ func TestFetchSkillFiles(t *testing.T) {
 	got, err := readSkill(t, files, "agent-dag", "review", r.guide)
 	require.NoError(t, err)
 	assert.Equal(t, guideSkill, got)
-
-	got, err = readSkill(t, files, "child", "review", r.tone)
-	require.NoError(t, err)
-	assert.Equal(t, map[string]string{"SKILL.md": "---\nname: tone\ndescription: How to talk.\n---\nBe kind.\n"}, got)
 }
 
 // The coordinator serves a skill only to the worker that holds the fresh
@@ -210,7 +219,7 @@ func TestFetchSkillFilesRefused(t *testing.T) {
 			want:  `the step "review" of the DAG "agent-dag" does not name the version`,
 		},
 		"other version": {
-			entry: func(r *skillRun) ir.SkillEntry { return ir.SkillEntry{Name: "guide", Hash: strings.Repeat("0", 64)} },
+			entry: func(*skillRun) ir.SkillEntry { return ir.SkillEntry{Name: "guide", Hash: strings.Repeat("0", 64)} },
 			want:  "does not name the version",
 		},
 		"step without the skill": {step: "plain", want: `the step "plain" of the DAG "agent-dag" does not name`},
@@ -218,7 +227,17 @@ func TestFetchSkillFilesRefused(t *testing.T) {
 			entry: func(r *skillRun) ir.SkillEntry { return r.tone },
 			want:  `the step "review" of the DAG "agent-dag" does not name`,
 		},
-		"DAG that the attempt does not name": {dag: "other", want: "skill files access denied"},
+		// The status of the attempt does not tell whether a step of a child
+		// DAG in the worker's process is live.
+		"step of a child DAG": {
+			dag:   "child",
+			entry: func(r *skillRun) ir.SkillEntry { return r.tone },
+			want:  `only a step of the DAG "agent-dag" of the attempt gets skill files`,
+		},
+		"DAG that the attempt does not name": {dag: "other", want: "only a step of the DAG"},
+		// A request names a step by its name, so each step of that name must
+		// name the skill.
+		"same-named step without the skill": {step: "twin", want: `the step "twin" of the DAG "agent-dag" does not name`},
 		"final attempt": {
 			opts: skillRunOptions{runStatus: ir.Succeeded},
 			want: "the attempt has the final status",
@@ -278,6 +297,85 @@ func TestFetchSkillFilesRefused(t *testing.T) {
 	}
 }
 
+// A step gets each skill once for each execution that the status of the
+// attempt records, and once more for an execution whose status has not
+// arrived yet. A retry that the worker reports allows one more transfer.
+func TestFetchSkillFilesBudget(t *testing.T) {
+	t.Parallel()
+	r := newSkillRun(t, skillRunOptions{})
+	files := coordinator.NewSkillFiles(r.client, serviceregistry.HostInfo{}, r.run, "claim-1")
+	for range 2 {
+		_, err := readSkill(t, files, "agent-dag", "review", r.guide)
+		require.NoError(t, err)
+	}
+	_, err := readSkill(t, files, "agent-dag", "review", r.guide)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), `the step "review" got the skill "guide" 2 times`)
+
+	runStatus, err := r.attempt.ReadStatusUncached(context.Background())
+	require.NoError(t, err)
+	runStatus.Nodes[0].RetryCount = 1
+	require.NoError(t, r.attempt.Write(context.Background(), *runStatus))
+	_, err = readSkill(t, files, "agent-dag", "review", r.guide)
+	require.NoError(t, err)
+}
+
+// expiringLeases finds the lease of an attempt for its first reads only, as
+// if the lease ended after them.
+type expiringLeases struct {
+	dispatch.DAGRunLeaseStore
+	reads atomic.Int32
+	left  int32
+}
+
+func (s *expiringLeases) Get(ctx context.Context, attemptKey string) (*dispatch.DAGRunLease, error) {
+	if s.reads.Add(1) > s.left {
+		return nil, dispatch.ErrDAGRunLeaseNotFound
+	}
+	return s.DAGRunLeaseStore.Get(ctx, attemptKey)
+}
+
+// An open transfer checks the lease of the attempt again as it sends, and
+// stops once the lease has ended.
+func TestFetchSkillFilesLeaseEnds(t *testing.T) {
+	t.Parallel()
+	r := newSkillRun(t, skillRunOptions{leases: func(store dispatch.DAGRunLeaseStore) dispatch.DAGRunLeaseStore {
+		// The check that opens the transfer and the one before its first
+		// chunk find the lease.
+		return &expiringLeases{DAGRunLeaseStore: store, left: 2}
+	}})
+	coordinator.SetRelayRecheckIntervalForTest(r.handler, time.Nanosecond)
+	got, err := readSkill(t, coordinator.NewSkillFiles(r.client, serviceregistry.HostInfo{}, r.run, "claim-1"), "agent-dag", "review", r.guide)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "skill files access denied")
+	assert.Equal(t, map[string]string{"SKILL.md": guideSkill["SKILL.md"]}, got, "only the chunk sent before the lease ended arrives")
+}
+
+// stalledServer starts a file and then sends nothing more until the call
+// ends.
+type stalledServer struct {
+	coordinatorv1.UnimplementedCoordinatorServiceServer
+}
+
+func (stalledServer) FetchSkillFiles(_ *coordinatorv1.FetchSkillFilesRequest, stream coordinatorv1.CoordinatorService_FetchSkillFilesServer) error {
+	if err := stream.Send(&coordinatorv1.SkillFileChunk{Path: "SKILL.md", Size: 10, Data: []byte("abc")}); err != nil {
+		return err
+	}
+	<-stream.Context().Done()
+	return nil
+}
+
+// A coordinator that stops sending fails the transfer once its time is up.
+func TestFetchSkillFilesTimeout(t *testing.T) {
+	t.Parallel()
+	client := serveCoordinator(t, stalledServer{})
+	files := coordinator.NewSkillFiles(client, serviceregistry.HostInfo{}, coordinator.WorkerAttempt{WorkerID: "worker-1"}, "claim-1")
+	coordinator.SetSkillFilesTimeoutForTest(files, 100*time.Millisecond)
+	_, err := readSkill(t, files, "agent-dag", "review", ir.SkillEntry{Name: "guide", Hash: "h1"})
+	require.Error(t, err)
+	assert.Equal(t, `skill "guide": the coordinator did not send the files within 100ms`, err.Error())
+}
+
 // A coordinator without the call refuses the files at once with a clear
 // error, so the mount fails rather than waits.
 func TestFetchSkillFilesOlderCoordinator(t *testing.T) {
@@ -327,6 +425,15 @@ func TestFetchSkillFilesBrokenStream(t *testing.T) {
 		"empty chunk inside a file": {chunks: []*coordinatorv1.SkillFileChunk{file("SKILL.md", 10, "abc"), more("")}, want: "ended the file before its size"},
 		"first chunk too long":      {chunks: []*coordinatorv1.SkillFileChunk{file("SKILL.md", 2, "abc")}, want: "more of the file than its size"},
 		"later chunk too long":      {chunks: []*coordinatorv1.SkillFileChunk{file("SKILL.md", 4, "abc"), more("de")}, want: "more of the file than its size"},
+		"chunk above the limit": {
+			chunks: []*coordinatorv1.SkillFileChunk{file("SKILL.md", 1<<20, strings.Repeat("x", 64<<10+1))},
+			want:   "a chunk above its size limit",
+		},
+		// gRPC refuses the message before it decodes it.
+		"message above the limit": {
+			chunks: []*coordinatorv1.SkillFileChunk{file("SKILL.md", 1<<20, strings.Repeat("x", 80<<10))},
+			want:   "received message larger than max",
+		},
 		"broken stream": {
 			chunks: []*coordinatorv1.SkillFileChunk{file("SKILL.md", 10, "abc")},
 			end:    status.Error(codes.Unavailable, "the coordinator stops"),
