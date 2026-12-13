@@ -1212,7 +1212,9 @@ dagu worker invite --address <host:port> [--reusable] [--expires <duration>]
   coordinator fails the command with an error that names the registry's
   folder and says to run the command as the coordinator's user with its
   `DAGU_HOME`, or to set `worker.coordinators` and the coordinators'
-  `peer.token`.
+  `peer.token`. The desktop CLI, which reads discovery records instead
+  ([Spec 110](110-desktop-mode.md)), says that Dagu Desktop is not
+  running or its coordinator is off.
 - `--expires` is a positive Go duration of at most `2562047h47m16s`. An
   empty value fails like any other that is not a duration.
 - It first reads join readiness. While a coordinator is not ready, it

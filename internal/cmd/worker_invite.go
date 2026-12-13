@@ -54,8 +54,9 @@ const (
 )
 
 var (
-	errInvitePeerSettings  = errors.New("this host's peer settings cannot be used: run dagu worker --check here to see why")
-	errInvalidCoordinators = errors.New("worker.coordinators holds no valid host:port: fix it, or unset it to use the coordinators in the service registry")
+	errInvitePeerSettings   = errors.New("this host's peer settings cannot be used: run dagu worker --check here to see why")
+	errInvalidCoordinators  = errors.New("worker.coordinators holds no valid host:port: fix it, or unset it to use the coordinators in the service registry")
+	errNoDesktopCoordinator = errors.New("no coordinator found: Dagu Desktop is not running, or its coordinator is off; set coordinator.enabled to true and start it")
 )
 
 // connectionCodes are the codes of a call that did not reach a coordinator
@@ -286,10 +287,14 @@ func newInviteClient(ctx *Context) (coordinator.Client, error) {
 	return coordinator.New(&snapshotRegistry{ServiceRegistry: registry, members: members}, clientConfig), nil
 }
 
-// noInviteCoordinator says that the service registry lists no coordinator.
-// It names the registry folder, since a shell without the service's
-// DAGU_HOME reads a different one than the coordinator writes.
+// noInviteCoordinator says where no coordinator was found. For the service
+// registry it names the folder, since a shell without the service's
+// DAGU_HOME reads a different one than the coordinator writes. The desktop
+// CLI reads Dagu Desktop's discovery records instead.
 func noInviteCoordinator(ctx *Context) error {
+	if ctx.desktopCoordinator != nil {
+		return errNoDesktopCoordinator
+	}
 	return fmt.Errorf("no coordinator found in %s: run this as the coordinator's user with its DAGU_HOME, "+
 		"or set worker.coordinators and the coordinators' peer.token", ctx.Config.Paths.ServiceRegistryDir)
 }

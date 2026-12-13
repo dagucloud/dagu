@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
+	"github.com/dagucloud/dagu/v2/internal/persis/file"
 	"github.com/dagucloud/dagu/v2/internal/service/coordinator"
 	"github.com/dagucloud/dagu/v2/internal/serviceregistry"
 	"github.com/stretchr/testify/assert"
@@ -55,6 +56,28 @@ func TestLoopbackIP(t *testing.T) {
 		assert.Equal(t, want != "", ok, host)
 		assert.Equal(t, want, got, host)
 	}
+}
+
+// The desktop CLI reads Dagu Desktop's discovery records, not the service
+// registry, so an invite that finds no coordinator there says Dagu Desktop
+// is stopped or its coordinator is off, and names no registry folder.
+func TestWorkerInviteNoDesktopCoordinator(t *testing.T) {
+	ctx := &Context{
+		Context: t.Context(),
+		Config: &config.Config{
+			Core:  config.Core{Peer: config.Peer{PublishedCAFile: "peer-ca.crt"}},
+			Paths: config.PathsConfig{ServiceRegistryDir: t.TempDir()},
+			Sources: map[string]config.ValueSource{
+				workerCoordinatorsKey: {Kind: config.SourceKindDefault},
+			},
+		},
+		serverStores:       &file.ServerStores{ServiceRegistry: &registeringRegistry{}},
+		desktopCoordinator: &desktopCoordinator{},
+	}
+
+	_, err := newInviteClient(ctx)
+
+	require.ErrorIs(t, err, errNoDesktopCoordinator)
 }
 
 // registeringRegistry records the services registered in it.
