@@ -72,7 +72,27 @@ SPDX-License-Identifier: GPL-3.0-or-later
         translate: -50% -50%;
       }
 
+      .flight {
+        position: relative;
+      }
+
+      /* The glow of the engine behind the drawn flame, along the axis of
+         the rocket, which flies up and to the right. */
+      .exhaust {
+        position: absolute;
+        left: -3%;
+        top: 64.5%;
+        width: 32%;
+        height: 15%;
+        border-radius: 50%;
+        background: radial-gradient(closest-side, rgb(243 232 255 / 0.9), rgb(168 85 247 / 0.55) 50%, transparent);
+        transform-origin: 100% 50%;
+        rotate: -39deg;
+        opacity: 0.8;
+      }
+
       img {
+        position: relative;
         display: block;
         width: 100%;
         height: auto;
@@ -94,15 +114,24 @@ SPDX-License-Identifier: GPL-3.0-or-later
       }
 
       @media (prefers-reduced-motion: no-preference) {
-        .flight { animation: fly 3s ease-in-out infinite; }
-        .near { animation: drift 3s linear infinite; }
-        .far { animation: drift 6s linear infinite; }
+        /* The rocket keeps its heading: a tilt or a bob across its path
+           reads as a boat on waves. It surges a little along its heading,
+           its engine flickers, and the stars stream past. */
+        .flight { animation: surge 1.8s ease-in-out infinite; }
+        .exhaust { animation: flicker 450ms steps(1) infinite; }
+        .near { animation: drift 1.2s linear infinite; }
+        .far { animation: drift 2.4s linear infinite; }
         .sparks { animation: twinkle 1.5s steps(4) infinite; }
         .ship.firing { animation: boost 650ms ease-in-out; }
 
-        @keyframes fly {
-          0%, 100% { transform: translate(-4px, 4px) rotate(-2deg); }
-          50% { transform: translate(5px, -6px) rotate(2deg); }
+        @keyframes surge {
+          50% { transform: translate(3px, -2.5px); }
+        }
+
+        @keyframes flicker {
+          0% { scale: 1 1; opacity: 0.8; }
+          33% { scale: 0.84 0.9; opacity: 0.6; }
+          66% { scale: 1.08 1; opacity: 0.95; }
         }
 
         @keyframes drift {
@@ -114,8 +143,8 @@ SPDX-License-Identifier: GPL-3.0-or-later
         }
 
         @keyframes boost {
-          20% { transform: translate(-9px, 7px) rotate(-4deg); }
-          52% { transform: translate(55px, -38px) rotate(4deg); }
+          20% { transform: translate(-9px, 7px); }
+          52% { transform: translate(55px, -38px); }
           82% { transform: translate(-3px, 3px); }
         }
       }
@@ -189,6 +218,7 @@ SPDX-License-Identifier: GPL-3.0-or-later
         </svg>
         <div class="ship">
           <div class="flight">
+            <div class="exhaust"></div>
             <img src="/.dagu-desktop/mascot.png" width="655" height="542" alt="Dagu's hamster flying a rocket" />
           </div>
           <button class="boost" type="button" aria-label="Boost the rocket" title="Boost!"
