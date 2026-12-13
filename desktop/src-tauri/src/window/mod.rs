@@ -87,6 +87,12 @@ const PATH_SEGMENT: &AsciiSet = &NON_ALPHANUMERIC
     .remove(b'_')
     .remove(b'~');
 
+/// The project whose runs the app follows (crate::runs). A link names it, so
+/// that the UI opens the run there whichever project the user chose.
+const RUN_PROJECT: &str = "default";
+/// The tab of a run page that shows its approval.
+const APPROVAL_TAB: &str = "approval";
+
 /// Goes to the page __PATH__ as a link of the UI does, without a reload that
 /// would lose unsaved edits. React Router reads the entry it finds on
 /// popstate, as after Back, so the entry has the shape of its own.
@@ -231,19 +237,23 @@ pub(crate) fn show(app: &AppHandle) {
 }
 
 /// Shows the page of the run dag_run_id of the DAG name in the window of
-/// Dagu, and opens Dagu at that page when no window shows it.
-pub(crate) fn show_run(app: &AppHandle, name: &str, dag_run_id: &str) {
+/// Dagu, at its approval with approval, and opens Dagu at that page when no
+/// window shows it.
+pub(crate) fn show_run(app: &AppHandle, name: &str, dag_run_id: &str, approval: bool) {
     let Ok(base_path) = app.state::<Arc<Locator>>().base_path() else {
         // Opening Dagu says why it is not available.
         startup::open(app);
         return;
     };
-    let path = format!(
-        "{}/dag-runs/{}/{}",
+    let mut path = format!(
+        "{}/dag-runs/{}/{}?project={RUN_PROJECT}",
         base_path.trim_end_matches('/'),
         utf8_percent_encode(name, PATH_SEGMENT),
         utf8_percent_encode(dag_run_id, PATH_SEGMENT)
     );
+    if approval {
+        path.push_str(&format!("&tab={APPROVAL_TAB}"));
+    }
     let Some(window) = dagu_window(app) else {
         *FIRST_PAGE.lock().unwrap() = Some(path);
         startup::open(app);

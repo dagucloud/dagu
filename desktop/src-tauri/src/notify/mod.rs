@@ -26,6 +26,11 @@ use tauri::{AppHandle, Manager};
 
 use crate::{startup, window};
 
+// The pages that the text of a target names first.
+const RUN_PAGE: &str = "run";
+const APPROVAL_PAGE: &str = "approval";
+const DAGU_PAGE: &str = "dagu";
+
 /// The windows of the app's panels, which show the permission.
 const PANELS: &[&str] = &["welcome", "settings"];
 /// What the user does once the OS asks to allow the notifications.
@@ -42,11 +47,16 @@ pub(crate) struct Notice {
     pub(crate) target: Target,
 }
 
-/// What a click on a notice opens.
+/// What a click on a notice or a run of the tray opens.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Target {
-    /// The page of the run dag_run_id of the DAG name.
-    Run { name: String, dag_run_id: String },
+    /// The page of the run dag_run_id of the DAG name, at its approval
+    /// with approval.
+    Run {
+        name: String,
+        dag_run_id: String,
+        approval: bool,
+    },
     /// The start page of Dagu.
     Dagu,
 }
@@ -80,22 +90,47 @@ impl Notice {
     /// Returns the ID of the notice, from which target can be read again,
     /// also by a later start of the app.
     fn id(&self) -> String {
-        match &self.target {
-            Target::Run { name, dag_run_id } => format!("{}\n{name}\n{dag_run_id}", self.kind),
-            Target::Dagu => self.kind.to_owned(),
-        }
+        format!("{}\n{}", self.kind, self.target.text())
     }
 }
 
 /// Returns the target of the notice with the ID id.
 fn target_of(id: &str) -> Target {
-    let mut parts = id.splitn(3, '\n').skip(1);
-    match (parts.next(), parts.next()) {
-        (Some(name), Some(dag_run_id)) => Target::Run {
-            name: name.to_owned(),
-            dag_run_id: dag_run_id.to_owned(),
-        },
-        _ => Target::Dagu,
+    id.split_once('\n')
+        .and_then(|(_, target)| Target::read(target))
+        .unwrap_or(Target::Dagu)
+}
+
+impl Target {
+    /// Returns the text that names the target, which read reads.
+    pub(crate) fn text(&self) -> String {
+        match self {
+            Target::Run {
+                name,
+                dag_run_id,
+                approval,
+            } => {
+                let page = if *approval { APPROVAL_PAGE } else { RUN_PAGE };
+                format!("{page}\n{name}\n{dag_run_id}")
+            }
+            Target::Dagu => DAGU_PAGE.to_owned(),
+        }
+    }
+
+    /// Returns the target that text names, or None when it names none.
+    pub(crate) fn read(text: &str) -> Option<Target> {
+        let mut parts = text.splitn(3, '\n');
+        match (parts.next()?, parts.next(), parts.next()) {
+            (page @ (RUN_PAGE | APPROVAL_PAGE), Some(name), Some(dag_run_id)) => {
+                Some(Target::Run {
+                    name: name.to_owned(),
+                    dag_run_id: dag_run_id.to_owned(),
+                    approval: page == APPROVAL_PAGE,
+                })
+            }
+            (DAGU_PAGE, None, None) => Some(Target::Dagu),
+            _ => None,
+        }
     }
 }
 
@@ -152,10 +187,19 @@ fn refresh_panels(app: &AppHandle) {
 fn open(app: &AppHandle, target: Target) {
     let app = app.clone();
     // Opening waits for the server and a window.
-    thread::spawn(move || match target {
-        Target::Run { name, dag_run_id } => window::show_run(&app, &name, &dag_run_id),
-        Target::Dagu => startup::open(&app),
-    });
+    thread::spawn(move || show(&app, &target));
+}
+
+/// Shows target in the window of Dagu, and waits until it does.
+pub(crate) fn show(app: &AppHandle, target: &Target) {
+    match target {
+        Target::Run {
+            name,
+            dag_run_id,
+            approval,
+        } => window::show_run(app, name, dag_run_id, *approval),
+        Target::Dagu => startup::open(app),
+    }
 }
 
 #[cfg(test)]
@@ -164,11 +208,12 @@ mod tests {
 
     #[test]
     fn the_id_of_a_notice_names_its_target() {
-        let run = Target::Run {
+        let run = |approval| Target::Run {
             name: "etl".to_owned(),
             dag_run_id: "0193a".to_owned(),
+            approval,
         };
-        for target in [run, Target::Dagu] {
+        for target in [run(false), run(true), Target::Dagu] {
             let notice = Notice {
                 kind: "failed",
                 title: String::new(),

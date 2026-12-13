@@ -42,6 +42,7 @@ use tauri::menu::{
 use tauri::tray::TrayIconBuilder;
 use tauri::{AppHandle, Manager, RunEvent, Wry};
 
+use crate::notify::{self, Target};
 use crate::runs::{Attention, Run};
 use crate::service::{self, Command, Registration, State, Status};
 use crate::startup;
@@ -95,9 +96,9 @@ const CLOSE_WINDOWS: &str = "close-windows";
 const UNINSTALL: &str = "prepare-to-uninstall";
 const SHOW_ALL_WAITING: &str = "show-all-waiting";
 const SHOW_ALL_FAILED: &str = "show-all-failed";
-/// The start of the ID of an item that opens a run, which the name of its
-/// DAG and its ID follow, each on its own line.
-const RUN_ITEM: &str = "run\n";
+/// The start of the ID of an item that opens a run, which the text of its
+/// target follows (notify::Target::text).
+const RUN_ITEM: &str = "target\n";
 
 /// The tray of the app, which the app manages.
 struct Tray {
@@ -308,15 +309,20 @@ fn menu(app: &AppHandle, view: &View, in_window: bool) -> tauri::Result<Menu<Wry
         item(ALLOW, "Allow Dagu Desktop in Login Items", true)?;
     }
     let runs = [
-        ("Waiting for Approval", SHOW_ALL_WAITING, &view.runs.waiting),
-        ("Failed Runs", SHOW_ALL_FAILED, &view.runs.failed),
+        (
+            "Waiting for Approval",
+            SHOW_ALL_WAITING,
+            &view.runs.waiting,
+            true,
+        ),
+        ("Failed Runs", SHOW_ALL_FAILED, &view.runs.failed, false),
     ];
-    if runs.iter().any(|(_, _, runs)| !runs.is_empty()) {
+    if runs.iter().any(|(_, _, runs, _)| !runs.is_empty()) {
         separator()?;
     }
-    for (label, show_all, runs) in runs {
+    for (label, show_all, runs, approval) in runs {
         if !runs.is_empty() {
-            add(&runs_menu(app, label, show_all, runs)?)?;
+            add(&runs_menu(app, label, show_all, runs, approval)?)?;
         }
     }
     separator()?;
@@ -362,13 +368,15 @@ fn menu(app: &AppHandle, view: &View, in_window: bool) -> tauri::Result<Menu<Wry
 }
 
 /// Returns the submenu label of runs, with how many there are. Each item
-/// opens its run; show_all is the ID of the item that opens Dagu when more
-/// runs need the user than the submenu lists.
+/// opens its run, at its approval with approval; show_all is the ID of the
+/// item that opens Dagu when more runs need the user than the submenu
+/// lists.
 fn runs_menu(
     app: &AppHandle,
     label: &str,
     show_all: &str,
     runs: &[Run],
+    approval: bool,
 ) -> tauri::Result<Submenu<Wry>> {
     let submenu = Submenu::new(app, format!("{label} ({})", runs.len()), true)?;
     for run in runs.iter().take(MAX_LISTED_RUNS) {
@@ -380,7 +388,7 @@ fn runs_menu(
         let text = text.replace('&', "&&");
         submenu.append(&MenuItem::with_id(
             app,
-            run_item(run),
+            run_item(run, approval),
             text,
             true,
             None::<&str>,
@@ -399,15 +407,20 @@ fn runs_menu(
     Ok(submenu)
 }
 
-/// Returns the ID of the item that opens run.
-fn run_item(run: &Run) -> String {
-    format!("{RUN_ITEM}{}\n{}", run.name, run.dag_run_id)
+/// Returns the ID of the item that opens run, at its approval with
+/// approval.
+fn run_item(run: &Run, approval: bool) -> String {
+    let target = Target::Run {
+        name: run.name.clone(),
+        dag_run_id: run.dag_run_id.clone(),
+        approval,
+    };
+    format!("{RUN_ITEM}{}", target.text())
 }
 
-/// Returns the name of the DAG and the ID of the run that the item id
-/// opens, or None when it opens no run.
-fn item_run(id: &str) -> Option<(&str, &str)> {
-    id.strip_prefix(RUN_ITEM)?.split_once('\n')
+/// Returns what the item id opens, or None when it opens no run.
+fn item_target(id: &str) -> Option<Target> {
+    Target::read(id.strip_prefix(RUN_ITEM)?)
 }
 
 /// Returns the macOS app menu. Cmd+Q closes all windows and leaves the
@@ -631,8 +644,8 @@ fn on_menu_event(app: &AppHandle, event: MenuEvent) {
 }
 
 fn act(app: &AppHandle, id: &str) -> Result<(), String> {
-    if let Some((name, dag_run_id)) = item_run(id) {
-        window::show_run(app, name, dag_run_id);
+    if let Some(target) = item_target(id) {
+        notify::show(app, &target);
         return Ok(());
     }
     let view = app.state::<Tray>().view.lock().unwrap().clone();
@@ -857,9 +870,13 @@ mod tests {
         };
 
         assert_eq!(
-            item_run(&run_item(&run)),
-            Some(("etl-daily", "019b1f6e-8a2c-7d41"))
+            item_target(&run_item(&run, true)),
+            Some(Target::Run {
+                name: "etl-daily".to_owned(),
+                dag_run_id: "019b1f6e-8a2c-7d41".to_owned(),
+                approval: true,
+            })
         );
-        assert_eq!(item_run(OPEN), None);
+        assert_eq!(item_target(OPEN), None);
     }
 }

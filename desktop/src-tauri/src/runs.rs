@@ -109,8 +109,7 @@ pub(crate) fn watch(app: &AppHandle) {
         let mut tracker = Tracker::default();
         loop {
             // The stream ends when Dagu stops or restarts, and fails while
-            // it does not run or the desktop user cannot sign in. The tray
-            // hides the runs meanwhile.
+            // it does not run or the desktop user cannot read the activity.
             let _ = locator.follow(TOPIC, |activity: Activity| {
                 let (attention, notices) = tracker.update(&activity);
                 tray::show_runs(&app, attention);
@@ -119,6 +118,9 @@ pub(crate) fn watch(app: &AppHandle) {
                 }
                 true
             });
+            // Until the stream gives the runs again, the tray lists none
+            // rather than ones that may have changed.
+            tray::show_runs(&app, Attention::default());
             thread::sleep(RETRY);
         }
     });
@@ -221,6 +223,7 @@ fn notices_of(kind: &'static str, runs: &[&ActivityRun]) -> Vec<Notice> {
                 target: Target::Run {
                     name: run.name.clone(),
                     dag_run_id: run.dag_run_id.clone(),
+                    approval: kind == WAITING_KIND,
                 },
             }
         })
@@ -318,6 +321,15 @@ mod tests {
             Target::Run {
                 name: "etl".to_owned(),
                 dag_run_id: "4".to_owned(),
+                approval: false,
+            }
+        );
+        assert_eq!(
+            notices[0].target,
+            Target::Run {
+                name: "report".to_owned(),
+                dag_run_id: "3".to_owned(),
+                approval: true,
             }
         );
 
