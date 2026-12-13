@@ -12,7 +12,7 @@ async function openPanel(
 ) {
   await page.setViewportSize({
     width: 560,
-    height: panel === 'settings' ? 760 : 640,
+    height: panel === 'settings' ? 760 : 740,
   });
   await page.exposeFunction('invoke', invoke);
   await page.addInitScript(
@@ -31,6 +31,8 @@ async function openPanel(
   await page.goto(`https://tauri.localhost/${panel}.html`);
 }
 
+const notifications = { permission: 'allowed', settings: 'System Settings' };
+
 const settings = {
   trayAvailable: true,
   schedulesPaused: false,
@@ -46,6 +48,7 @@ const settings = {
   mcpClients: [{ id: 'cursor', name: 'Cursor' }],
   notices: true,
   removable: false,
+  notifications,
 };
 
 test('desktop shortcuts can be changed, cancelled and reset @webkit', async ({
@@ -317,7 +320,11 @@ test('welcome keeps only the selected credentials across refocus @webkit', async
   const kept: unknown[] = [];
   await openPanel(page, 'welcome', (command, args) => {
     if (command === 'read_welcome') {
-      return { credentials: ['FIRST', 'SECOND'], unsupported: [] };
+      return {
+        credentials: ['FIRST', 'SECOND'],
+        unsupported: [],
+        notifications,
+      };
     }
     kept.push(args);
   });
@@ -358,7 +365,7 @@ test('welcome recovers from a failed read and closes on Escape @webkit', async (
   await openPanel(page, 'welcome', (command) => {
     if (command !== 'read_welcome') return calls.push(command);
     if (!ready) throw new Error('Profile unavailable');
-    return { dataDir: '/data', credentials: [], unsupported: [] };
+    return { dataDir: '/data', credentials: [], unsupported: [], notifications };
   });
   await expect(page.getByRole('status')).toContainText('Profile unavailable');
   ready = true;
@@ -366,4 +373,38 @@ test('welcome recovers from a failed read and closes on Escape @webkit', async (
   await expect(page.getByText('/data')).toBeVisible();
   await page.keyboard.press('Escape');
   await expect.poll(() => calls).toEqual(['plugin:window|close']);
+});
+
+test('welcome asks to allow notifications, then opens their settings @webkit', async ({
+  page,
+}) => {
+  let permission = 'notAsked';
+  const calls: string[] = [];
+  const asked = 'Choose Allow in the notification that just appeared.';
+  await openPanel(page, 'welcome', (command) => {
+    if (command === 'read_welcome') {
+      return {
+        credentials: [],
+        unsupported: [],
+        notifications: { ...notifications, permission },
+      };
+    }
+    calls.push(command);
+    return permission === 'notAsked' ? asked : '';
+  });
+  await page.getByRole('button', { name: 'Turn On…' }).click();
+  await expect(page.getByRole('status')).toHaveText(asked);
+  // The app has the panel read its view again once the user answers.
+  permission = 'denied';
+  await page.evaluate(() => window.dispatchEvent(new Event('dagu:refresh')));
+  await expect(
+    page.getByText(
+      'Off. Turn on notifications for Dagu Desktop in System Settings.'
+    )
+  ).toBeVisible();
+  await expect(page.getByRole('status')).toBeEmpty();
+  await page.getByRole('button', { name: 'Open System Settings…' }).click();
+  await expect
+    .poll(() => calls)
+    .toEqual(['set_up_notifications', 'set_up_notifications']);
 });

@@ -102,10 +102,10 @@ Dagu is easy to install on a server and hard to install on a workstation:
    start with a separate, empty profile.
 3. A splash page shows while Dagu starts. Within about three seconds the
    window shows the workflows page, signed in.
-4. A welcome panel says that Dagu keeps running after the window closes,
-   shows the data folder and the web address, offers "Install the command
-   line tool", and lists any shell credentials it can keep in the OS
-   keychain for the service.
+4. A welcome panel offers to turn on notifications, says that Dagu keeps
+   running after the window closes, shows the data folder and the web
+   address, offers "Install the command line tool", and lists any shell
+   credentials it can keep in the OS keychain for the service.
 
 Cancel in a question at startup quits Dagu Desktop and records nothing, so
 the next start asks again. A start that fails quits too, once the user
@@ -121,6 +121,16 @@ dismisses the error.
   or Start Dagu, Open Data Folder, Show Logs, Check for Updates, Settings
   and Quit Dagu Desktop. On macOS, the main actions have icons in the
   colors of the menu.
+- While Dagu runs, the tray menu lists the runs that need the user, each
+  list with its count in the tooltip: Waiting for Approval, and Failed Runs
+  with the latest run of each DAG whose latest run in the last 24 hours
+  failed. Clicking a run opens its page in the window.
+- A notification tells of each run that newly fails or starts waiting for
+  an approval, and clicking it opens the run. More than three new runs of
+  one kind share one notification, which opens Dagu. The first
+  notification, or Turn On in the welcome panel or Settings →
+  Notifications, asks the OS for permission. Once the user answered, the
+  same button opens the OS settings of the app's notifications.
 - Pause Schedules and Resume Schedules in Settings and the tray share
   one scheduler state. A pause keeps the service running and allows
   manual and webhook runs. The web UI shows "Paused from Dagu Desktop".
@@ -778,6 +788,11 @@ instruction.
   endpoint every 10 seconds while open, and while Dagu runs also reads the
   scheduler pause state, one more local GET. It reads no run or DAG
   folders.
+- For the tray's runs and the notifications, the app follows the run
+  activity topic of the web UI over one event stream. The server reads the
+  activity again only after runs change, at most every 5 seconds and at
+  least every 30, once for the app and every open web UI. A stream that
+  ends is opened again after 10 seconds.
 - On Linux, lingering keeps the user's systemd manager running with no
   session, a few megabytes of memory and no CPU while idle. The host and
   `start-all` keep running after logout as they do while the user is
@@ -824,7 +839,8 @@ instruction.
 2. Phase 1: macOS internal alpha, then a public preview on macOS, Windows
    and Linux, with the updater on from the first public build.
 3. Phase 2: "Let Dagu Desktop run Dagu", Linux arm64, native notifications
-   for failed runs, and the `dagu` CLI in the Linux repositories.
+   for failed and waiting runs, and the `dagu` CLI in the Linux
+   repositories.
 4. General availability: the docs recommend Dagu Desktop for workstations
    and the existing installers for servers.
 
