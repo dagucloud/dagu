@@ -16,6 +16,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/dirlock"
 	llmpkg "github.com/dagucloud/dagu/v2/internal/llm"
@@ -129,12 +130,13 @@ func StructuredAnswer(resp *llmpkg.ChatResponse) (json.RawMessage, error) {
 }
 
 // jsonAnswer returns text when it is JSON, after one markdown fence is removed.
-// The fence's json tag is matched in any case, as models also write JSON.
+// The fence's json tag is matched whole and in any case, as models also
+// write JSON.
 func jsonAnswer(content string) (json.RawMessage, bool) {
 	text := strings.TrimSpace(content)
 	if rest, ok := strings.CutPrefix(text, "```"); ok {
-		if len(rest) >= len("json") && strings.EqualFold(rest[:len("json")], "json") {
-			rest = rest[len("json"):]
+		if tag, after, ok := cutFenceTag(rest); ok && strings.EqualFold(tag, "json") {
+			rest = after
 		}
 		text = rest
 	}
@@ -144,6 +146,18 @@ func jsonAnswer(content string) (json.RawMessage, bool) {
 		return json.RawMessage(text), true
 	}
 	return nil, false
+}
+
+// cutFenceTag splits the language tag, a run of letters and digits, off the
+// text that follows an opening fence.
+func cutFenceTag(text string) (tag, rest string, ok bool) {
+	end := strings.IndexFunc(text, func(r rune) bool {
+		return !unicode.IsLetter(r) && !unicode.IsDigit(r)
+	})
+	if end < 0 {
+		end = len(text)
+	}
+	return text[:end], text[end:], end > 0
 }
 
 // withoutThink drops reasoning that precedes a JSON answer. While the
