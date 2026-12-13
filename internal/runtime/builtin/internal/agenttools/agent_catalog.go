@@ -21,13 +21,17 @@ import (
 
 // checkAgentToolDAG refuses a tool DAG of an agent.run step when visible, the
 // inputs that the entry does not fix, is not empty, when its child run would
-// go to a worker or wait after the call, or when a step of it is not a command
-// step that runs on this host.
+// go to a worker or wait after the call, when a worker got it by name from
+// the coordinator, or when a step of it is not a command step that runs on
+// this host.
 func checkAgentToolDAG(ctx context.Context, dag *ir.DAG, visible []toolParam) error {
 	if len(visible) > 0 {
 		return fmt.Errorf("tool DAG %q: the entry does not fix the input %q, which the agent would set; a tool of agent.run takes no input from the agent until D03 (#4189) decides how a tool DAG reads one", dag.Name, visible[0].Name)
 	}
 	if err := checkAgentToolLocal(ctx, dag); err != nil {
+		return err
+	}
+	if err := checkAgentToolFile(ctx, dag); err != nil {
 		return err
 	}
 	if dag.Container != nil || dag.SSH != nil {
@@ -69,6 +73,17 @@ func localCommandStep(step *ir.Step) bool {
 	return (step.ExecutorConfig.IsCommand() || step.ExecutorConfig.Type == "shell") &&
 		step.Container == nil && step.Nodes == nil && step.SubDAG == nil && step.Parallel == nil &&
 		step.HumanTask == nil && step.Router == nil
+}
+
+// checkAgentToolFile refuses, on a worker, a tool DAG that has no file: one
+// that the worker got by name from the coordinator, which sends only its
+// text. It lacks the base config and the file of a local run, so its child
+// run would differ from the one of a local run.
+func checkAgentToolFile(ctx context.Context, dag *ir.DAG) error {
+	if runctx.GetContext(ctx).LogWriterFactory == nil || dag.Location != "" {
+		return nil
+	}
+	return fmt.Errorf("tool DAG %q: this worker got it by name from the coordinator, without the base config and the file that a local run gives it; on a worker, put a tool DAG of agent.run in the file of its step", dag.Name)
 }
 
 // checkAgentToolLocal refuses a tool DAG whose child run would go to a worker:

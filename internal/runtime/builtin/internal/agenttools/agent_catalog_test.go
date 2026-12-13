@@ -4,9 +4,13 @@
 package agenttools
 
 import (
+	"context"
+	"io"
 	"testing"
 
 	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v2/internal/runctx"
+	"github.com/dagucloud/dagu/v2/internal/runtime"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -71,3 +75,56 @@ func TestBuildAgentToolRegistryRefuses(t *testing.T) {
 	}, nil)
 	assert.NoError(t, err)
 }
+
+// On a worker, a tool DAG of agent.run that the worker got by name from the
+// coordinator, which sends only its text, is refused, since it lacks the
+// base config and the file of a local run. A tool DAG with a file is kept on
+// a worker, and a DAG without one in a local run.
+func TestBuildAgentToolRegistryOnWorker(t *testing.T) {
+	t.Parallel()
+
+	fetched := toolDAG("tool", "A tool")
+	stored := toolDAG("tool", "A tool")
+	stored.Location = "/dags/tool.yaml"
+	for _, tc := range []struct {
+		name   string
+		dag    *ir.DAG
+		worker bool
+		want   string
+	}{
+		{"fetched on a worker", fetched, true, `with.dags[0]: tool DAG "tool": this worker got it by name from the coordinator, without the base config and the file that a local run gives it`},
+		{"with a file on a worker", stored, true, ""},
+		{"without a file in a local run", fetched, false, ""},
+	} {
+		opts := []runctx.ContextOption{runctx.WithDAGLoader(oneDAGLoader{dag: tc.dag})}
+		if tc.worker {
+			opts = append(opts, runctx.WithLogWriterFactory(discardLogs{}))
+		}
+		ctx := runctx.NewContext(context.Background(), &ir.DAG{Name: "parent"}, "run-1", "/tmp/log", opts...)
+		ctx = runtime.WithEnv(ctx, runtime.NewEnv(ctx, ir.Step{Name: "ask"}))
+
+		_, err := BuildAgentToolRegistry(ctx, []ir.ToolEntry{{Kind: ir.ToolEntryDAG, Name: "tool", DAG: "tool"}})
+		if tc.want == "" {
+			assert.NoError(t, err, tc.name)
+			continue
+		}
+		require.Error(t, err, tc.name)
+		assert.Contains(t, err.Error(), tc.want, tc.name)
+	}
+}
+
+// oneDAGLoader loads dag for any name.
+type oneDAGLoader struct{ dag *ir.DAG }
+
+func (l oneDAGLoader) GetDAG(context.Context, string) (*ir.DAG, error) { return l.dag, nil }
+
+// discardLogs stands in for the log stream of a run on a worker.
+type discardLogs struct{}
+
+func (discardLogs) NewStepWriter(context.Context, string, int) io.WriteCloser {
+	return nopCloser{io.Discard}
+}
+
+type nopCloser struct{ io.Writer }
+
+func (nopCloser) Close() error { return nil }
