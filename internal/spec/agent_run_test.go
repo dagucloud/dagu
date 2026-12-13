@@ -98,6 +98,38 @@ func TestAgentRunDefaults(t *testing.T) {
 	assert.Nil(t, run.MaxToolIterations)
 }
 
+// The key sandbox is a literal boolean, false when the step sets none. A
+// string or a reference fails dagu validate, since the run is placed on a
+// worker when the DAG loads (Spec 103, "Default and errors").
+func TestAgentRunSandbox(t *testing.T) {
+	t.Parallel()
+
+	const literal = "field 'steps': field 'with.sandbox': sandbox must be a literal true or false, not a reference: Dagu places the run on a worker when it loads the DAG"
+	for _, tc := range []struct {
+		name, with string
+		want       bool
+		err        string
+	}{
+		{"unset", "", false, ""},
+		{"true", ", sandbox: true", true, ""},
+		{"false", ", sandbox: false", false, ""},
+		{"string", ", sandbox: 'true'", false, literal},
+		{"reference", ", sandbox: '${SANDBOX}'", false, literal},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			dag, err := loadAgentRunStep(t, t.TempDir(), "{ provider: claude, prompt: hello"+tc.with+" }")
+			if tc.err != "" {
+				require.EqualError(t, err, tc.err)
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, dag.Steps[0].AgentRun.Sandbox)
+		})
+	}
+}
+
 // The provider is an agent provider, claude or codex. Any other name, a
 // harnesses entry that takes the name of the agent provider of the step, no
 // provider and a value reference are validation errors. The error of a name

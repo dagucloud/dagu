@@ -7,8 +7,8 @@ Partially implemented. Worker support for `agent.run` is planned.
 On main:
 
 - A worker reports its sandbox mode, and the coordinator places a run that needs a sandbox, as the
-  definition reads when the run is dispatched, only on a worker that reports `user` or `off`, by
-  the other rules of [Routing](#routing-planned).
+  definition reads when the run is dispatched, only on a worker that reports `user`, by the rules
+  of [Routing](#routing).
 - Before it enrolls or polls, a worker with `sandbox.mode: user` checks the kernel and privilege
   prerequisites of an isolated step, that it can use each ID of its range of restricted users
   ([Spec 103](103-agent-sandbox.md#the-restricted-user)) as a user ID and a group ID, and that a
@@ -42,11 +42,7 @@ On main:
   step on a worker is refused. Only a step of the DAG of the dispatched attempt gets them: a step of
   a child DAG that runs in the process of the worker fails its mount with `skills_mount`.
 
-On main, every `agent.run` step runs isolated (or fails without a sandbox mode), by an older rule
-that pull request #5022 and its follow-ups remove; this spec describes the result.
-
-Not implemented yet: the [Routing](#routing-planned) by the key `with.sandbox` of `agent.run`, the
-pool of restricted users, one for each sandboxed agent step
+Not implemented yet: the pool of restricted users, one for each sandboxed agent step
 ([Spec 103](103-agent-sandbox.md#pool-of-restricted-users-planned)), the checks of a user before a step gets
 it, the [clean state between runs](#clean-state-between-runs), the handling of one user [when isolation is
 lost](#when-isolation-is-lost), and [`agent.run` on a worker](#agentrun-on-a-worker).
@@ -169,14 +165,14 @@ on main, `agent.run` runs only in a local run.
 | The agent leaves a process to watch a later step. | Main: at the end of each sandboxed agent step, Dagu attempts to kill every process of its restricted user ([103](103-agent-sandbox.md#isolation)). A failed kill loses isolation. Planned: only that restricted user stops, until the process exits [when isolation is lost](#when-isolation-is-lost). | On main, a worker that lost isolation keeps polling and runs the runs with no sandboxed agent step. |
 | The agent leaves a file for a later run. | Main: Dagu attempts to remove the private `HOME` and `TMPDIR` of a sandboxed agent step at its end ([103](103-agent-sandbox.md#isolation)), and the worker attempts to remove the work directory. Planned: each sandboxed agent step takes a restricted user from a pool and gives it back at its end ([103](103-agent-sandbox.md#pool-of-restricted-users-planned)). | Outside the cleanup of a step and of a task, a file that a restricted user left, such as one in a shared temporary folder, can stay for a later step of any run that runs as the same user ([103](103-agent-sandbox.md#limits)). Another step can read a file that a restricted user left readable. |
 | The agent reads a file of the worker or of another run. | Main, on Linux: during a sandboxed agent step, only the worker user and the restricted user of the step can pass the private folder of the run, which holds its work directory, and the folder of the step, which holds the private step files; between steps, only the worker user can pass the private folder of a worker run ([103](103-agent-sandbox.md#isolation)). Planned: sandboxed agent steps that run at the same time run as distinct restricted users, and those that share a private folder run one at a time ([103](103-agent-sandbox.md#which-steps-still-take-turns)). Deployment: the worker files are not readable by a restricted user. | A file outside those private paths follows its Unix permissions: one that every user may read stays readable. A restricted user can read the arguments of other processes, those of other runs included, when `/proc` lets it see them ([103](103-agent-sandbox.md#limits)). After a stop of the process during a step, the private folder of that run keeps the group of its restricted user ([103](103-agent-sandbox.md#limits)). |
-| A run whose agent step sets `sandbox: true` goes to a worker without a sandbox. | Planned: such a run goes only to a worker with a sandbox ([Routing](#routing-planned)), and a worker without one fails the step before its CLI starts ([103](103-agent-sandbox.md#default-and-errors)). | The coordinator trusts what a worker reports. An agent step without `sandbox: true` runs with the access of the worker user. |
+| A run whose agent step sets `sandbox: true` goes to a worker without a sandbox. | Main: such a run goes only to a worker with a sandbox ([Routing](#routing)), and a worker without one fails the step before its CLI starts ([103](103-agent-sandbox.md#default-and-errors)). | The coordinator trusts what a worker reports. An agent step without `sandbox: true` runs with the access of the worker user. |
 | The agent calls the coordinator. | Deployment: TLS and `coordinator.require_token: true`, and the restricted user cannot read the token or the worker key ([Security settings](#security-settings)). | Health calls, and enrollment with an invite, follow their own rules ([108](108-peer-transport.md)). |
 | A worker credential is stolen, or a worker is compromised. | Main: a built-in worker certificate acts for a run only when it accepted the run, and can be revoked ([108](108-peer-transport.md)). Deployment: only user 0 can read the credential. | A compromised worker exposes its current and later runs, its readable volumes, its credentials and its network paths. A stolen certificate can act as that worker, including claiming work, until it expires or is revoked. A stolen peer token has broader scope, subject to the attempt checks. |
 | The agent calls a tool of the tool bridge. | Main: a tool of the bridge takes no input that the agent sets ([091](091-agent-node.md#status)). An input that the agent sets later is agent data under 104. | The agent can call any tool in its allowed catalog. A tool that trusts its arguments. |
 | The agent returns a false result. | Main: a local `agent.run` checks the shape of the result when the step sets `output_schema`, and a workflow can add a gate. | The content of a result can be false. |
 | The agent escapes the restricted user through a kernel flaw. | Out of scope. A user namespace or a runtime such as gVisor reduces the risk. | The flaw. The agent then holds the worker process and the runs that it takes until it is replaced. |
 
-## Routing (planned)
+## Routing
 
 ### Match
 

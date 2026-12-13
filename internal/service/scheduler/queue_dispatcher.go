@@ -1732,8 +1732,9 @@ func workerAvailableInSnapshot(
 		}
 		// Only a worker that runs each connection consumer of the DAG runs
 		// it, only one with projects runs another project's run, and only one
-		// with a sandbox mode runs an untrusted step. The sandbox comes last,
-		// so it is what is missing only for a worker that passes the rest.
+		// that reports the sandbox mode user runs a sandboxed agent step, as
+		// only such a worker claims it. The sandbox comes last, so it is what
+		// is missing only for a worker that passes the rest.
 		if !dispatch.RunsConnectionConsumers(record.ConnectionConsumers, consumers) {
 			tooOld = true
 			continue
@@ -1742,7 +1743,7 @@ func workerAvailableInSnapshot(
 			withoutProjects = true
 			continue
 		}
-		if !record.RunsSandboxNeed(needsSandbox) {
+		if !dispatch.MeetsSandboxNeed(reportedSandboxMode(record), needsSandbox) {
 			withoutSandbox = true
 			continue
 		}
@@ -1812,6 +1813,15 @@ func isNoProjectWorker(err error) bool {
 // declares connections when no matching worker supports them.
 func isNoConnectionWorker(err error) bool {
 	return strings.Contains(errorMessage(err), "the DAG declares connections, which no matching worker supports")
+}
+
+// reportedSandboxMode returns the sandbox mode of the record, empty when a
+// coordinator that predates the mode wrote it.
+func reportedSandboxMode(record dispatch.WorkerHeartbeatRecord) string {
+	if record.SandboxMode == nil {
+		return ""
+	}
+	return *record.SandboxMode
 }
 
 // isNoSandboxWorker reports the coordinator's refusal of a DAG with an

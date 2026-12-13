@@ -34,16 +34,22 @@ func TestHasAgentRunStep(t *testing.T) {
 	}
 }
 
-// A run needs a sandbox when its only agent.run step is in a step, a handler,
-// a foreach body or a local DAG, and not without one.
+// A run needs a sandbox when its only agent.run step with sandbox: true is in
+// a step, a handler, a foreach body or a local DAG. An agent.run step without
+// the sandbox, and a step that is no agent.run step, need none.
 func TestNeedsSandbox(t *testing.T) {
 	t.Parallel()
 
-	for _, agent := range []bool{true, false} {
-		step := ir.Step{Name: "verify"}
-		if agent {
-			step.AgentRun = &ir.AgentRun{Provider: "claude"}
-		}
+	for _, tc := range []struct {
+		name string
+		run  *ir.AgentRun
+		want bool
+	}{
+		{"sandboxed agent", &ir.AgentRun{Provider: "claude", Sandbox: true}, true},
+		{"agent without sandbox", &ir.AgentRun{Provider: "claude"}, false},
+		{"no agent", nil, false},
+	} {
+		step := ir.Step{Name: "verify", AgentRun: tc.run}
 		build := ir.Step{Name: "build"}
 		for name, dag := range map[string]*ir.DAG{
 			"step":         {Steps: []ir.Step{build, step}},
@@ -51,7 +57,7 @@ func TestNeedsSandbox(t *testing.T) {
 			"foreach body": {Steps: []ir.Step{{Name: "each", Foreach: &ir.ForeachConfig{Steps: []ir.Step{step}}}}},
 			"local DAG":    {Steps: []ir.Step{build}, LocalDAGs: map[string]*ir.DAG{"child": {Steps: []ir.Step{step}}}},
 		} {
-			assert.Equal(t, agent, dag.NeedsSandbox(), "%s, agent.run %v", name, agent)
+			assert.Equal(t, tc.want, dag.NeedsSandbox(), "%s, %s", name, tc.name)
 		}
 	}
 	assert.False(t, (*ir.DAG)(nil).NeedsSandbox())

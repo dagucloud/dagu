@@ -26,6 +26,8 @@ func TestDAGSchemaAgentRun(t *testing.T) {
 		step("", "provider: claude, system: Be brief., connection: cle1, model: sonnet, effort: max, max_tool_iterations: 20, max_tool_calls: 5"),
 		step("    timeout_sec: 60\n", "provider: codex, connection: openai-team, model: '${MODEL}', effort: high"),
 		step("", "provider: codex, system: Be brief."),
+		step("", "provider: claude, sandbox: true"),
+		step("", "provider: codex, sandbox: false"),
 		step("", "provider: codex, dags: [{ name: lookup, params: { A: b } }], tools: {}, max_tool_calls: 5"),
 		// The loader trims the provider with strings.TrimSpace.
 		step("", "provider: ' claude '"),
@@ -63,6 +65,8 @@ func TestDAGSchemaAgentRun(t *testing.T) {
 		step("", "provider: claude, connection: '${CONN}', model: m"),
 		step("", "provider: claude, connection: cle1"),
 		step("", "provider: claude, effort: extreme"),
+		step("", "provider: claude, sandbox: 'true'"),
+		step("", "provider: claude, sandbox: '${SANDBOX}'"),
 		step("    output_schema: { type: object }\n", "provider: claude"),
 		step("    output_schema: { type: string }\n", "provider: claude"),
 		step("    output_schema: { type: object, properties: { a: { type: string } } }\n", "provider: claude"),

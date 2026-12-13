@@ -29,9 +29,10 @@ func sandboxCheckCommand() *cobra.Command {
 		Long: `Run the sandbox checks that dagu start, retry, restart, exec and test run
 at their entry, and print the range of restricted user IDs and the result.
 
-With sandbox.mode: user, the range must hold no user ID or group ID of the
+With the block sandbox, the range must hold no user ID or group ID of the
 process, and the process must meet the prerequisites of isolation and
-switch to the restricted user, which needs Linux. Run it as the user and
+switch to the restricted user, which needs Linux. Without the block, the
+host has no sandbox, and the command exits with code 0. Run it as the user and
 with the configuration of the Dagu process that runs steps.
 
 The command reads only the configuration: it opens no state and changes no
@@ -64,14 +65,10 @@ func runSandboxCheck(cmd *cobra.Command, _ []string) error {
 		return err
 	}
 	out := cmd.OutOrStdout()
-	switch cfg.Sandbox.Mode {
-	case config.SandboxModeUser:
-		result, err := untrusted.CheckLocalSandbox(cfg)
-		return printUserSandboxCheck(out, result, err)
-	case config.SandboxModeOff:
-		_, _ = fmt.Fprintln(out, "Sandbox: off, an untrusted step runs as the Dagu user")
-	default:
-		_, _ = fmt.Fprintln(out, "Sandbox: none, an untrusted step fails with sandbox_required")
+	if cfg.Sandbox.Mode != config.SandboxModeUser {
+		_, _ = fmt.Fprintln(out, "Sandbox: none, an agent step with sandbox: true fails before it starts")
+		return nil
 	}
-	return nil
+	result, err := untrusted.CheckLocalSandbox(cfg)
+	return printUserSandboxCheck(out, result, err)
 }

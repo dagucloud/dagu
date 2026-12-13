@@ -17,7 +17,6 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/dispatch"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/runctx"
@@ -58,7 +57,7 @@ func TestBridgeRecordsChildRunsOnWorker(t *testing.T) {
 		ctx = runctx.NewContext(ctx, &ir.DAG{Name: "parent", LocalDAGs: map[string]*ir.DAG{"lookup": tool}}, root.ID, dir,
 			runctx.WithRootDAGRun(root), runctx.WithWorkDir(dir))
 		ctx = runtime.WithEnv(ctx, runtime.NewEnv(ctx, ir.Step{Name: "ask"}))
-		step, err := untrusted.Begin(ctx, untrusted.Request{StepName: "ask", Config: config.SandboxConfig{Mode: config.SandboxModeOff}, Log: io.Discard})
+		step, err := untrusted.Begin(ctx, untrusted.Request{StepName: "ask", Log: io.Discard})
 		require.NoError(t, err)
 		ctx = untrusted.WithStep(ctx, step)
 

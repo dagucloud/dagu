@@ -37,6 +37,7 @@ func beginUntrustedStep(ctx context.Context, node *Node) (context.Context, *untr
 	cfg := config.GetConfig(ctx)
 	session, err := untrusted.Begin(ctx, untrusted.Request{
 		StepName:    step.Name,
+		Sandbox:     step.AgentRun.Sandbox,
 		Config:      cfg.Sandbox,
 		WorkDir:     GetDAGContext(ctx).RunWorkDir,
 		PrivateDir:  GetDAGContext(ctx).RunPrivateDir,
@@ -124,16 +125,17 @@ func copyFile(src, dst string) (err error) {
 	return err
 }
 
-// withTrustedHome gives a trusted step of an isolated run a private HOME when
-// the restricted user can write or replace the HOME of the worker or an XDG
-// folder (Spec 103, "Protections for later trusted steps"). Then a file that
-// an untrusted step planted there, such as a git config with hooks, does not
-// reach the trusted step. The step log names the private HOME and the reason.
+// withTrustedHome gives a trusted step of an isolated run, or of a child run
+// that a sandboxed agent step started, a private HOME when the restricted
+// user can write or replace the HOME of the worker or an XDG folder (Spec
+// 103, "Protections for later steps"). Then a file that an untrusted step
+// planted there, such as a git config with hooks, does not reach the trusted
+// step. The step log names the private HOME and the reason.
 // The caller calls the returned function at the end of the step, which
 // removes the private HOME.
 func withTrustedHome(ctx context.Context, node *Node) (context.Context, func(), error) {
 	cfg := config.GetConfig(ctx).Sandbox
-	if cfg.Mode != config.SandboxModeUser {
+	if !isolatedRun(ctx) && !untrusted.InSandboxedStep(ctx) {
 		return ctx, func() {}, nil
 	}
 	env, ok := LookupEnv(ctx)
@@ -164,10 +166,11 @@ func untrustedRun(ctx context.Context) bool {
 	return ok && rCtx.HasUntrustedStep
 }
 
-// isolatedRun reports whether the run has an untrusted step and the
-// configuration has a restricted user.
+// isolatedRun reports whether the run has an agent.run step with sandbox:
+// true and the configuration has a restricted user.
 func isolatedRun(ctx context.Context) bool {
-	return untrustedRun(ctx) && config.GetConfig(ctx).Sandbox.Mode == config.SandboxModeUser
+	rCtx, ok := LookupDAGContext(ctx)
+	return ok && rCtx.HasSandboxedStep && config.GetConfig(ctx).Sandbox.Mode == config.SandboxModeUser
 }
 
 // gatedStep reports whether the step takes a place in the gate of its run. A
@@ -199,7 +202,7 @@ func enterStepGate(ctx context.Context, node *Node) (func(), error) {
 	log := node.outputs.stderrLog()
 	var leave func()
 	var err error
-	if node.Step().AgentRun != nil {
+	if run := node.Step().AgentRun; run != nil && run.Sandbox {
 		leave, err = unlessPoisoned(gate.Write(ctx, func() { untrusted.WriteLine(log, untrusted.WaitingRunLine) }))
 	} else {
 		leave, err = unlessPoisoned(gate.Read(ctx, func() { untrusted.WriteLine(log, untrusted.WaitingTrustedLine) }))

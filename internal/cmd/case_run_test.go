@@ -90,10 +90,9 @@ func TestCaseSetupFailure(t *testing.T) {
 }
 
 // A mock does not run in place of an agent.run step: it would not start the
-// agent's CLI through the rules of the agent step (Spec 103). sandbox.mode:
-// off lets the step begin them without a restricted user. The step fails as
-// its action would, with exit code 1, which an exit-code rule of continue_on
-// matches.
+// agent's CLI through the rules of the agent step (Spec 103), which an
+// agent step without the sandbox begins too. The step fails as its action
+// would, with exit code 1, which an exit-code rule of continue_on matches.
 func TestCaseRefusesMockedAgentRun(t *testing.T) {
 	t.Parallel()
 
@@ -101,7 +100,6 @@ func TestCaseRefusesMockedAgentRun(t *testing.T) {
 	run := func(t *testing.T, yaml string) *ir.DAGRunStatus {
 		t.Helper()
 		ctx, _ := newCaseTestContext(t)
-		ctx.Config.Sandbox = config.SandboxConfig{Mode: config.SandboxModeOff}
 		dag := writeCaseDAG(t, ctx, "agent", yaml)
 		tc := openTestCase(t, ctx, caseOptions{
 			tempDir: t.TempDir(),

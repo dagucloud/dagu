@@ -676,8 +676,8 @@ type PollRequest_builder struct {
 	// worker that sends none claims only tasks of the default project's own
 	// DAGs.
 	Projects bool
-	// The worker's sandbox.mode: "user", "off", or empty when it sets none.
-	// Only a worker with "user" or "off" claims a task that needs_sandbox.
+	// The worker's sandbox.mode: "user", or empty when it has no sandbox.
+	// Only a worker with "user" claims a task that needs_sandbox.
 	SandboxMode string
 }
 
@@ -1713,7 +1713,8 @@ type Task_builder struct {
 	// run received when it was admitted. Empty when no step lists a skill.
 	SkillsJson string
 	// Set by the coordinator when the definition or a local DAG has an
-	// untrusted step, so only a worker with a sandbox mode claims the task.
+	// agent.run step with sandbox: true, so only a worker with a sandbox
+	// claims the task.
 	NeedsSandbox bool
 }
 

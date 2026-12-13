@@ -32,8 +32,6 @@ The checks are:
 - a reference to agent data in `prompt`, `system` or a fixed input of a DAG tool ([Spec
   104](104-agent-output.md))
 - the closed schema of the step key `output_schema`, as [Typed result](#typed-result) defines it
-- the isolation of every `agent.run` step, or its failure without a sandbox mode, by an older rule
-  of [Spec 103](103-agent-sandbox.md#status) that pull request #5022 and its follow-ups remove
 
 A step with `container` is refused. An agent node in the body of a `foreach` step or in a DAG of
 `type: agent` gets an error that names the place. `dagu validate` prints every error of a step, and
@@ -169,7 +167,7 @@ examples of this spec show the inner part.
 | `skills` | list | Optional. A list of skill names. See [Skills](#skills). |
 | `max_tool_iterations` | integer | Optional. At least 1. The limit of model turns of one attempt. It has the name that `chat.completion` has. |
 | `max_tool_calls` | integer | Optional. At least 1. Default 100. The limit of the calls of the tool bridge in one attempt. See [Tool bridge](#tool-bridge). |
-| `sandbox` | boolean | Optional. Default `false`. A literal `true` runs the CLI and everything it starts as a restricted user; the host must have a sandbox. See [Spec 103](103-agent-sandbox.md#the-sandbox-of-an-agent-step-planned). |
+| `sandbox` | boolean | Optional. Default `false`. A literal `true` runs the CLI and everything it starts as a restricted user; the host must have a sandbox. See [Spec 103](103-agent-sandbox.md#the-sandbox-of-an-agent-step). |
 
 These step keys apply to an agent node:
 
@@ -859,10 +857,10 @@ The editor shows whether an agent node runs with the sandbox. The run view shows
 - a secret reference in `prompt` or `system`
 - a `secrets` list on an agent node ([Spec 103](103-agent-sandbox.md#the-key))
 - `container` on an agent node, or an agent node in a DAG with `container`
-- a value of `sandbox` other than a literal `true` or `false` (planned)
+- a value of `sandbox` other than a literal `true` or `false`
 
 `sandbox: true` on a host without a sandbox fails the step before its CLI starts, with the error
-of [Spec 103](103-agent-sandbox.md#default-and-errors) (planned).
+of [Spec 103](103-agent-sandbox.md#default-and-errors).
 
 These cases fail the attempt at run time:
 

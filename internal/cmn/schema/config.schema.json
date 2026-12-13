@@ -227,23 +227,19 @@
       "properties": {
         "mode": {
           "type": "string",
-          "enum": ["user", "off"],
-          "description": "How an untrusted step runs. With user, it runs as a restricted user from the range that starts at uid. With off, it runs as the user that runs Dagu. Without a mode, an untrusted step fails before it starts."
+          "enum": ["user"],
+          "description": "The sandbox of the host. With user, an agent step with sandbox: true runs as a restricted user from the range that starts at uid. Without the block, the host has no sandbox, and such a step fails before it starts."
         },
         "uid": {
           "type": "integer",
           "minimum": 1,
           "maximum": 4294967294,
           "default": 61000,
-          "description": "First user ID of the range of restricted users of the mode user. The range holds worker.max_active_runs IDs for a worker and one ID for another process, and no ID of the process. The group ID of each restricted user is its user ID."
+          "description": "First user ID of the range of restricted users. The range holds worker.max_active_runs IDs for a worker and one ID for another process, and no ID of the process. The group ID of each restricted user is its user ID."
         }
       },
-      "if": {
-        "properties": { "mode": { "const": "user" } },
-        "required": ["mode"]
-      },
-      "else": { "not": { "required": ["uid"] } },
-      "description": "The sandbox of untrusted steps (Spec 103). Read from the configuration file only."
+      "required": ["mode"],
+      "description": "The sandbox of agent steps with sandbox: true (Spec 103). Read from the configuration file only."
     },
     "agent_tools": {
       "$ref": "#/definitions/AgentToolsDef"

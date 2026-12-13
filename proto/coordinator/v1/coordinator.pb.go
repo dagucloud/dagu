@@ -560,8 +560,8 @@ type PollRequest struct {
 	// worker that sends none claims only tasks of the default project's own
 	// DAGs.
 	Projects bool `protobuf:"varint,6,opt,name=projects,proto3" json:"projects,omitempty"`
-	// The worker's sandbox.mode: "user", "off", or empty when it sets none.
-	// Only a worker with "user" or "off" claims a task that needs_sandbox.
+	// The worker's sandbox.mode: "user", or empty when it has no sandbox.
+	// Only a worker with "user" claims a task that needs_sandbox.
 	SandboxMode   string `protobuf:"bytes,7,opt,name=sandbox_mode,json=sandboxMode,proto3" json:"sandbox_mode,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -687,8 +687,8 @@ type PollRequest_builder struct {
 	// worker that sends none claims only tasks of the default project's own
 	// DAGs.
 	Projects bool
-	// The worker's sandbox.mode: "user", "off", or empty when it sets none.
-	// Only a worker with "user" or "off" claims a task that needs_sandbox.
+	// The worker's sandbox.mode: "user", or empty when it has no sandbox.
+	// Only a worker with "user" claims a task that needs_sandbox.
 	SandboxMode string
 }
 
@@ -1019,7 +1019,8 @@ type Task struct {
 	// run received when it was admitted. Empty when no step lists a skill.
 	SkillsJson string `protobuf:"bytes,53,opt,name=skills_json,json=skillsJson,proto3" json:"skills_json,omitempty"`
 	// Set by the coordinator when the definition or a local DAG has an
-	// untrusted step, so only a worker with a sandbox mode claims the task.
+	// agent.run step with sandbox: true, so only a worker with a sandbox
+	// claims the task.
 	NeedsSandbox  bool `protobuf:"varint,54,opt,name=needs_sandbox,json=needsSandbox,proto3" json:"needs_sandbox,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1763,7 +1764,8 @@ type Task_builder struct {
 	// run received when it was admitted. Empty when no step lists a skill.
 	SkillsJson string
 	// Set by the coordinator when the definition or a local DAG has an
-	// untrusted step, so only a worker with a sandbox mode claims the task.
+	// agent.run step with sandbox: true, so only a worker with a sandbox
+	// claims the task.
 	NeedsSandbox bool
 }
 
