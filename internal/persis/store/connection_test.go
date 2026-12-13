@@ -6,6 +6,7 @@ package store_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"maps"
 	"strings"
 	"sync"
@@ -303,6 +304,7 @@ func TestModelCatalog(t *testing.T) {
 	conn := newConn()
 	_, err := f.store.ModelCatalog(ctx, conn)
 	require.ErrorIs(t, err, connection.ErrCatalogNotFound)
+	noLock := func() error { return nil }
 
 	saved := &connection.ModelCatalog{
 		Models:      []connection.Model{{ID: "claude-a", DisplayName: "Claude A", Efforts: []string{"low", "high"}}, {ID: "claude-b"}},
@@ -311,7 +313,7 @@ func TestModelCatalog(t *testing.T) {
 		Error:       "the provider answered 429 Too Many Requests",
 		ErrorAt:     time.Date(2026, 12, 2, 9, 0, 0, 0, time.UTC),
 	}
-	require.NoError(t, f.store.SaveModelCatalog(ctx, conn, saved))
+	require.NoError(t, f.store.SaveModelCatalog(ctx, conn, saved, noLock))
 	got, err := f.store.ModelCatalog(ctx, conn)
 	require.NoError(t, err)
 	assert.Equal(t, saved, got)
@@ -323,10 +325,16 @@ func TestModelCatalog(t *testing.T) {
 	require.NoError(t, err)
 	stale := *saved
 	stale.Models = nil
-	require.ErrorIs(t, f.store.SaveModelCatalog(ctx, conn, &stale), connection.ErrStaleCatalog)
+	require.ErrorIs(t, f.store.SaveModelCatalog(ctx, conn, &stale, noLock), connection.ErrStaleCatalog)
 	got, err = f.store.ModelCatalog(ctx, conn)
 	require.NoError(t, err)
 	assert.Equal(t, saved, got, "a stale read keeps the stored catalog")
+	lost := errors.New("lock lost")
+	stale.Generation = saved.Generation + 1
+	require.ErrorIs(t, f.store.SaveModelCatalog(ctx, conn, &stale, func() error { return lost }), lost)
+	got, err = f.store.ModelCatalog(ctx, conn)
+	require.NoError(t, err)
+	assert.Equal(t, saved, got, "a writer that lost its lock writes nothing")
 
 	require.NoError(t, f.store.Delete(ctx, conn.Key()))
 	left, err := f.catalogs.List(ctx, persis.ListQuery{})
@@ -335,7 +343,7 @@ func TestModelCatalog(t *testing.T) {
 	replaced := newConn()
 	_, err = f.store.ModelCatalog(ctx, replaced)
 	require.ErrorIs(t, err, connection.ErrCatalogNotFound)
-	require.ErrorIs(t, f.store.SaveModelCatalog(ctx, conn, saved), connection.ErrNotFound, "a removed connection saves no catalog")
+	require.ErrorIs(t, f.store.SaveModelCatalog(ctx, conn, saved, noLock), connection.ErrNotFound, "a removed connection saves no catalog")
 }
 
 // Only Create writes token state, so a write that finds none, as one that

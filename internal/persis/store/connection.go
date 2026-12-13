@@ -587,7 +587,7 @@ func (s *ConnectionStore) ModelCatalog(ctx context.Context, conn *connection.Con
 	return modelCatalogFromRecord(&stored), nil
 }
 
-func (s *ConnectionStore) SaveModelCatalog(ctx context.Context, conn *connection.Connection, catalog *connection.ModelCatalog) error {
+func (s *ConnectionStore) SaveModelCatalog(ctx context.Context, conn *connection.Connection, catalog *connection.ModelCatalog, callerHeld func() error) error {
 	if conn == nil || catalog == nil {
 		return errors.New("connection store: connection and model catalog cannot be nil")
 	}
@@ -606,6 +606,9 @@ func (s *ConnectionStore) SaveModelCatalog(ctx context.Context, conn *connection
 			return connection.ErrStaleCatalog
 		}
 		if err := held(); err != nil {
+			return err
+		}
+		if err := callerHeld(); err != nil {
 			return err
 		}
 		return s.catalogs.put(ctx, s.catalogRecordID(conn.Key(), modelCatalogID), modelCatalogToRecord(conn.ID, catalog))

@@ -4,21 +4,22 @@
 // Package modelcatalog keeps the model catalogs of model connections: the
 // models that each provider lists at its connection's models URL. Readers
 // get the stored catalog; reads of the provider run only when one is due,
-// after a change, or on a person's request:
+// after a new credential, or on a person's request:
 //
 //	Catalog -> stored catalog, and when it is due, a read in the background
-//	Refresh -> a read in the background, after a change of the credential
+//	Refresh -> a read in the background, after a new credential
 //	Reload  -> a read now, which the caller waits for
 //
-// A read runs under the catalog's lock, so one runs at a time on a host; a
-// caller that finds a read in flight, in its process or another, takes its
-// result. A read saves its result only while the credential it read with
-// is still stored:
+// A read runs under the catalog's lock, so one runs at a time on a host,
+// and callers in one process join it. It saves its result only while the
+// credential it read with is still stored:
 //
-//	catalog lock -> current record and credential generation -> provider
+//	catalog lock
+//	  -> connection lock: record and credential generation, one snapshot
+//	  -> provider, with no lock but the catalog's
 //	  -> connection lock, which a rotation holds
-//	  -> store, under the lock that a delete holds:
-//	     same connection and generation? -> save
+//	     -> store, under the lock that a delete holds:
+//	        same connection and generation, locks still held? -> save
 package modelcatalog
 
 import (
@@ -40,9 +41,9 @@ const (
 	// failureHold is how long a failed read of this process stops its
 	// readers from starting another.
 	failureHold = 60 * time.Second
-	// readBudget bounds a read, its waits for locks and for a read in
-	// flight included, so a Reload answers within the CLI's 30-second
-	// timeout and the server's 60-second write deadline.
+	// readBudget bounds a read, its waits for locks included, so a Reload
+	// answers within the CLI's 30-second timeout and the server's 60-second
+	// write deadline.
 	readBudget = 25 * time.Second
 	// saveReserve is the part of readBudget that the provider's read leaves
 	// for saving its result.
@@ -65,12 +66,11 @@ type Fetcher interface {
 
 // Config is what a Reader needs.
 type Config struct {
-	// Context ends the reads in the background. It defaults to
-	// context.Background.
+	// Context ends the reads. It defaults to context.Background.
 	Context context.Context
 	Store   connection.Store
 	// Locks are the connection locks, which a rotation holds while it
-	// writes the credential.
+	// writes the credential and the record.
 	Locks        connection.Locks
 	CatalogLocks connection.CatalogLocks
 	Fetcher      Fetcher
@@ -89,42 +89,26 @@ type Reader struct {
 
 	mu sync.Mutex
 	// reads holds the reads in flight, at most one per connection.
-	reads map[string]*Read
+	reads map[string]*read
 	// failed holds when a read of this process last failed, per
 	// connection, until failureHold passes.
 	failed map[string]time.Time
 }
 
-// Read is a read of a catalog, whose result every caller that joins it
-// receives.
-type Read struct {
+// read is a read of a catalog, whose result every caller of the process
+// that joins it receives.
+type read struct {
 	done    chan struct{}
 	catalog *connection.ModelCatalog
 	err     error
-	// since is when the read was asked for. A catalog that another process
-	// saved at or after it answers the read.
-	since time.Time
 	// force reads even when the catalog is not due.
 	force bool
 	// renew reads unless the stored catalog was read with the credential
 	// stored now.
 	renew bool
-	// again, when set, is the record to read once more, with force and
-	// renew, after this read, for a caller that needs a read that starts
-	// after its call at againSince.
-	again      *connection.Connection
-	againSince time.Time
-}
-
-// Done is closed once the read ended.
-func (rd *Read) Done() <-chan struct{} { return rd.done }
-
-// Result waits for the read and returns the catalog that it saved or found.
-// A failed read of the provider is no error: the catalog holds it. Callers
-// must not change the catalog.
-func (rd *Read) Result() (*connection.ModelCatalog, error) {
-	<-rd.done
-	return rd.catalog, rd.err
+	// again asks for one more pass, with force and renew, for a caller that
+	// needs a read that starts after its call.
+	again bool
 }
 
 // New returns a reader over cfg's store, locks, and fetcher.
@@ -134,7 +118,7 @@ func New(cfg Config) (*Reader, error) {
 	}
 	r := &Reader{
 		ctx: cfg.Context, store: cfg.Store, locks: cfg.Locks, catalogLocks: cfg.CatalogLocks, fetcher: cfg.Fetcher, now: cfg.Now,
-		reads: make(map[string]*Read), failed: make(map[string]time.Time),
+		reads: make(map[string]*read), failed: make(map[string]time.Time),
 	}
 	if r.ctx == nil {
 		r.ctx = context.Background()
@@ -155,7 +139,7 @@ func (r *Reader) Catalog(ctx context.Context, conn *connection.Connection) (*con
 	if err := hasModels(conn); err != nil {
 		return nil, err
 	}
-	catalog, err := r.stored(ctx, conn)
+	catalog, _, err := r.stored(ctx, conn)
 	if err != nil {
 		return nil, err
 	}
@@ -165,53 +149,52 @@ func (r *Reader) Catalog(ctx context.Context, conn *connection.Connection) (*con
 	return catalog, nil
 }
 
-// Reload starts a read of conn's models now, or joins a read of them in
-// flight, and returns it. The read ends within 25 seconds, its waits for
-// locks included, whether or not the caller waits for it.
-func (r *Reader) Reload(conn *connection.Connection) (*Read, error) {
+// Reload reads conn's models now, or joins a read of them in flight in
+// this process, and returns the catalog that the read saved. The read ends
+// within 25 seconds, its waits for locks included. A failed read of the
+// provider is no error: the catalog holds it. Callers must not change the
+// catalog.
+func (r *Reader) Reload(ctx context.Context, conn *connection.Connection) (*connection.ModelCatalog, error) {
 	if err := hasModels(conn); err != nil {
 		return nil, err
 	}
-	return r.start(conn, true, false), nil
+	rd := r.start(conn, true, false)
+	select {
+	case <-rd.done:
+		return rd.catalog, rd.err
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
 }
 
 // Refresh starts a read of conn's models in the background after a change
-// of its credential, and does not wait for it. The read starts after the
-// call, so it uses the change. A connection whose stored catalog was read
-// with the credential stored now, as after a change that changed nothing,
-// and a connection with no models URL, are not read.
-func (r *Reader) Refresh(ctx context.Context, conn *connection.Connection) {
-	if hasModels(conn) != nil {
-		return
+// wrote a new credential, and does not wait for it. The read starts after
+// the call, so it uses the new credential. A connection with no models URL
+// is ignored.
+func (r *Reader) Refresh(conn *connection.Connection) {
+	if hasModels(conn) == nil {
+		r.start(conn, true, true)
 	}
-	if catalog, err := r.store.ModelCatalog(ctx, conn); err == nil {
-		if state, err := r.store.TokenState(ctx, conn); err == nil && state.Generation == catalog.Generation {
-			return
-		}
-	}
-	r.start(conn, true, true)
 }
 
 // start returns the read of conn in flight, starting one when there is
 // none. force reads even when the catalog is not due. renew asks for a read
 // that starts after the call, so a read in flight is followed by one more.
-func (r *Reader) start(conn *connection.Connection, force, renew bool) *Read {
+func (r *Reader) start(conn *connection.Connection, force, renew bool) *read {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	now := r.now()
 	if rd, ok := r.reads[conn.ID]; ok {
 		rd.force = rd.force || force
-		if renew {
-			rd.again, rd.againSince = conn, now
-		}
+		rd.again = rd.again || renew
 		return rd
 	}
+	now := r.now()
 	for id, at := range r.failed {
 		if !now.Before(at.Add(failureHold)) {
 			delete(r.failed, id)
 		}
 	}
-	rd := &Read{done: make(chan struct{}), since: now, force: force, renew: renew}
+	rd := &read{done: make(chan struct{}), force: force, renew: renew}
 	r.reads[conn.ID] = rd
 	go r.run(conn, rd)
 	return rd
@@ -220,7 +203,7 @@ func (r *Reader) start(conn *connection.Connection, force, renew bool) *Read {
 // run reads conn's models, and once more while a caller asks for it, then
 // gives the result to every caller that joined. Every pass shares one
 // budget, so no caller waits longer than readBudget.
-func (r *Reader) run(conn *connection.Connection, rd *Read) {
+func (r *Reader) run(conn *connection.Connection, rd *read) {
 	ctx, cancel := context.WithTimeout(r.ctx, readBudget)
 	defer cancel()
 	for {
@@ -233,8 +216,8 @@ func (r *Reader) run(conn *connection.Connection, rd *Read) {
 				delete(r.failed, conn.ID)
 			}
 		}
-		if rd.again != nil {
-			conn, rd.since, rd.force, rd.renew, rd.again = rd.again, rd.againSince, true, true, nil
+		if rd.again {
+			rd.again, rd.force, rd.renew = false, true, true
 			r.mu.Unlock()
 			continue
 		}
@@ -250,29 +233,21 @@ func (r *Reader) run(conn *connection.Connection, rd *Read) {
 }
 
 // read reads conn's models under the catalog's lock and saves the catalog,
-// reporting whether it called the provider. A catalog that another holder
-// of the lock saved since rd was asked for is returned as it is; without
-// force, so is a catalog that is not due once the lock is held.
-func (r *Reader) read(ctx context.Context, conn *connection.Connection, rd *Read) (*connection.ModelCatalog, bool, error) {
-	r.mu.Lock()
-	since := rd.since
-	r.mu.Unlock()
-	lock, joined, err := r.lockCatalog(ctx, conn, since)
-	if err != nil || joined != nil {
-		return joined, false, err
+// reporting whether it called the provider. Without force, a catalog that
+// is not due once the lock is held is returned as it is.
+func (r *Reader) read(ctx context.Context, conn *connection.Connection, rd *read) (*connection.ModelCatalog, bool, error) {
+	catalogLock, err := r.lock(ctx, func() (connection.Lock, error) { return r.catalogLocks.TryLock(ctx, conn.Key(), lockName) },
+		func() error { return r.catalogLocks.WaitUnlocked(ctx, conn.Key(), lockName) })
+	if err != nil {
+		return nil, false, err
 	}
-	defer lock.Unlock()
+	defer catalogLock.Unlock()
 	for {
-		// The record is read under the lock, so a read asked for before a
-		// change of the base URLs uses the change.
-		current, err := r.store.Get(ctx, conn.Key())
-		if err == nil && current.ID != conn.ID {
-			err = connection.ErrNotFound
-		}
+		current, generation, err := r.snapshot(ctx, conn)
 		if err != nil {
 			return nil, false, err
 		}
-		catalog, found, err := r.storedCatalog(ctx, current)
+		catalog, found, err := r.stored(ctx, current)
 		if err != nil {
 			return nil, false, err
 		}
@@ -282,21 +257,14 @@ func (r *Reader) read(ctx context.Context, conn *connection.Connection, rd *Read
 		if !force && !r.due(current.ID, catalog) {
 			return catalog, false, nil
 		}
-		state, err := r.store.TokenState(ctx, current)
-		if err != nil {
-			return nil, false, err
-		}
-		if renew && found && catalog.Generation == state.Generation {
+		if renew && found && catalog.Generation == generation {
 			// A read since the change already saved this credential's models.
 			return catalog, false, nil
 		}
-		next := r.fetch(ctx, current, catalog, state.Generation)
-		if err := lock.Held(); err != nil {
-			return nil, false, err
-		}
-		err = r.save(ctx, current, next)
+		next := r.fetch(ctx, current, catalog, generation)
+		err = r.save(ctx, current, next, catalogLock)
 		if errors.Is(err, connection.ErrStaleCatalog) {
-			// The credential changed during the read: read with the new one.
+			// A rotation overtook the read: read with the new credential.
 			continue
 		}
 		if err != nil {
@@ -306,9 +274,32 @@ func (r *Reader) read(ctx context.Context, conn *connection.Connection, rd *Read
 	}
 }
 
+// snapshot returns conn's record and its credential generation as one
+// rotation left them: both are read under the connection lock, which a
+// rotation holds while it writes them.
+func (r *Reader) snapshot(ctx context.Context, conn *connection.Connection) (*connection.Connection, int64, error) {
+	lock, err := r.connectionLock(ctx, conn.Key())
+	if err != nil {
+		return nil, 0, err
+	}
+	defer lock.Unlock()
+	current, err := r.store.Get(ctx, conn.Key())
+	if err == nil && current.ID != conn.ID {
+		err = connection.ErrNotFound
+	}
+	if err != nil {
+		return nil, 0, err
+	}
+	state, err := r.store.TokenState(ctx, current)
+	if err != nil {
+		return nil, 0, err
+	}
+	return current, state.Generation, nil
+}
+
 // fetch reads conn's models and returns the catalog to save, marked with
-// generation, the credential generation stored before the read: the models
-// of a good read, or catalog's models with the error of a failed one.
+// generation, the credential generation of the snapshot: the models of a
+// good read, or catalog's models with the error of a failed one.
 func (r *Reader) fetch(ctx context.Context, conn *connection.Connection, catalog *connection.ModelCatalog, generation int64) *connection.ModelCatalog {
 	fetchCtx := ctx
 	if deadline, ok := ctx.Deadline(); ok {
@@ -330,63 +321,46 @@ func (r *Reader) fetch(ctx context.Context, conn *connection.Connection, catalog
 	return &next
 }
 
-// save stores catalog under conn's lock, which a rotation holds while it
-// writes the credential, so no rotation comes between the store's
-// generation check and its write.
-func (r *Reader) save(ctx context.Context, conn *connection.Connection, catalog *connection.ModelCatalog) error {
+// save stores catalog under conn's lock, which a rotation holds, so no
+// rotation comes between the store's generation check and its write. The
+// store checks right before the write that the budget, this lock, and the
+// catalog lock still hold.
+func (r *Reader) save(ctx context.Context, conn *connection.Connection, catalog *connection.ModelCatalog, catalogLock connection.Lock) error {
 	lock, err := r.connectionLock(ctx, conn.Key())
 	if err != nil {
 		return err
 	}
 	defer lock.Unlock()
-	if err := lock.Held(); err != nil {
-		return err
-	}
-	return r.store.SaveModelCatalog(ctx, conn, catalog)
+	return r.store.SaveModelCatalog(ctx, conn, catalog, func() error {
+		return errors.Join(ctx.Err(), lock.Held(), catalogLock.Held())
+	})
 }
 
-// connectionLock takes the connection lock of key, waiting while another
-// holder has it.
 func (r *Reader) connectionLock(ctx context.Context, key connection.Key) (connection.Lock, error) {
+	return r.lock(ctx, func() (connection.Lock, error) { return r.locks.TryLock(ctx, key) },
+		func() error { return r.locks.WaitUnlocked(ctx, key) })
+}
+
+// lock takes a lock with try, waiting with wait while another holder has
+// it.
+func (r *Reader) lock(ctx context.Context, try func() (connection.Lock, error), wait func() error) (connection.Lock, error) {
 	for {
-		lock, err := r.locks.TryLock(ctx, key)
+		lock, err := try()
 		if !errors.Is(err, connection.ErrLocked) {
 			return lock, err
 		}
-		if err := r.locks.WaitUnlocked(ctx, key); err != nil {
+		if err := wait(); err != nil {
+			return nil, err
+		}
+		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
 	}
 }
 
-// lockCatalog takes the lock of conn's catalog. While another holder has
-// it, it waits; a catalog that the holder saved at or after since answers
-// the caller, which then takes no lock.
-func (r *Reader) lockCatalog(ctx context.Context, conn *connection.Connection, since time.Time) (connection.Lock, *connection.ModelCatalog, error) {
-	for {
-		lock, err := r.catalogLocks.TryLock(ctx, conn.Key(), lockName)
-		if !errors.Is(err, connection.ErrLocked) {
-			return lock, nil, err
-		}
-		if err := r.catalogLocks.WaitUnlocked(ctx, conn.Key(), lockName); err != nil {
-			return nil, nil, err
-		}
-		catalog, err := r.store.ModelCatalog(ctx, conn)
-		if err == nil && !savedAt(catalog).Before(since) {
-			return nil, catalog, nil
-		}
-	}
-}
-
 // stored returns the stored catalog of conn, or an empty one when none was
-// saved.
-func (r *Reader) stored(ctx context.Context, conn *connection.Connection) (*connection.ModelCatalog, error) {
-	catalog, _, err := r.storedCatalog(ctx, conn)
-	return catalog, err
-}
-
-// storedCatalog is stored, and reports whether a catalog was saved.
-func (r *Reader) storedCatalog(ctx context.Context, conn *connection.Connection) (*connection.ModelCatalog, bool, error) {
+// saved, and reports whether one was.
+func (r *Reader) stored(ctx context.Context, conn *connection.Connection) (*connection.ModelCatalog, bool, error) {
 	catalog, err := r.store.ModelCatalog(ctx, conn)
 	if errors.Is(err, connection.ErrCatalogNotFound) {
 		return &connection.ModelCatalog{Models: []connection.Model{}}, false, nil
@@ -403,14 +377,6 @@ func (r *Reader) due(connectionID string, catalog *connection.ModelCatalog) bool
 	r.mu.Unlock()
 	held := failed && now.Before(failedAt.Add(failureHold))
 	return !now.Before(catalog.RefreshedAt.Add(refreshAge)) && !held
-}
-
-// savedAt returns when catalog was last saved.
-func savedAt(catalog *connection.ModelCatalog) time.Time {
-	if catalog.ErrorAt.After(catalog.RefreshedAt) {
-		return catalog.ErrorAt
-	}
-	return catalog.RefreshedAt
 }
 
 // hasModels reports why conn has no catalog.

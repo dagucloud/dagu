@@ -281,12 +281,12 @@ func (s *projectConnections) ModelCatalog(ctx context.Context, conn *connection.
 	return st.ModelCatalog(ctx, conn)
 }
 
-func (s *projectConnections) SaveModelCatalog(ctx context.Context, conn *connection.Connection, catalog *connection.ModelCatalog) error {
+func (s *projectConnections) SaveModelCatalog(ctx context.Context, conn *connection.Connection, catalog *connection.ModelCatalog, held func() error) error {
 	st, err := s.connStore(ctx, conn)
 	if err != nil || st == nil {
 		return notFound(err, connection.ErrNotFound)
 	}
-	return st.SaveModelCatalog(ctx, conn, catalog)
+	return st.SaveModelCatalog(ctx, conn, catalog, held)
 }
 
 // connStore returns the store of conn's owner, or the server's for a nil

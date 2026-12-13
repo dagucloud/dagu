@@ -77,9 +77,9 @@ func TestFailedReadKeepsModels(t *testing.T) {
 	settle(t, r, f.conn)
 }
 
-// Callers that find a read in flight join it: a reader and a reload start
-// no second read. A refresh after a rotation during the read gets the new
-// credential's models, and the read with the old one saves nothing.
+// A reader that finds a read in flight joins it rather than starting one.
+// A refresh after a rotation during the read gets the new credential's
+// models, and the read with the old one saves nothing.
 func TestReadsJoin(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
@@ -87,29 +87,24 @@ func TestReadsJoin(t *testing.T) {
 	fetcher := &fakeFetcher{gate: gate}
 	r := f.reader(t, fetcher)
 
-	first, err := r.Reload(f.conn)
-	require.NoError(t, err)
+	result := reloadAsync(t, r, f.conn)
 	require.Eventually(t, func() bool { return fetcher.count() == 1 }, waitFor, time.Millisecond)
-	_, err = r.Catalog(t.Context(), f.conn)
+	_, err := r.Catalog(t.Context(), f.conn)
 	require.NoError(t, err)
-	second, err := r.Reload(f.conn)
-	require.NoError(t, err)
-	assert.Same(t, first, second)
 
 	f.rotate(t)
-	r.Refresh(t.Context(), f.conn)
+	r.Refresh(f.conn)
 	gate <- struct{}{}
 	gate <- struct{}{}
-	catalog, err := first.Result()
-	require.NoError(t, err)
+	catalog := <-result
 	assert.Equal(t, []connection.Model{{ID: "model-2"}}, catalog.Models)
 	assert.Equal(t, int64(1), catalog.Generation)
 	assert.Equal(t, 2, fetcher.count(), "the refresh found the new credential's models saved")
 }
 
-// A reload in another process that shares the data directory waits for the
-// read in flight and takes its result. That read, which began with a key
-// rotated since, saves nothing of it, and reads again with the new key.
+// Two processes that share the data directory read one at a time. A read
+// that began with a key rotated since saves nothing of it, and reads again
+// with the new key.
 func TestReadAcrossProcessesAndRotation(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
@@ -118,24 +113,22 @@ func TestReadAcrossProcessesAndRotation(t *testing.T) {
 	second := &fakeFetcher{}
 	rA, rB := f.reader(t, first), f.reader(t, second)
 
-	readA, err := rA.Reload(f.conn)
-	require.NoError(t, err)
+	resultA := reloadAsync(t, rA, f.conn)
 	require.Eventually(t, func() bool { return first.count() == 1 }, waitFor, time.Millisecond)
 	f.rotate(t)
-	readB, err := rB.Reload(f.conn)
-	require.NoError(t, err)
+	resultB := reloadAsync(t, rB, f.conn)
 	gate <- struct{}{}
 	require.Eventually(t, func() bool { return first.count() == 2 }, waitFor, time.Millisecond)
 	stored, err := f.store.ModelCatalog(t.Context(), f.conn)
 	require.ErrorIs(t, err, connection.ErrCatalogNotFound, "the read with the old key saved nothing: %v", stored)
+	assert.Zero(t, second.count(), "the other process waits for the catalog lock")
 	gate <- struct{}{}
 
-	for _, rd := range []*modelcatalog.Read{readA, readB} {
-		catalog, err := rd.Result()
-		require.NoError(t, err)
-		assert.Equal(t, []connection.Model{{ID: "model-2"}}, catalog.Models)
-	}
-	assert.Zero(t, second.count(), "the other process joined the read")
+	catalogA := <-resultA
+	assert.Equal(t, []connection.Model{{ID: "model-2"}}, catalogA.Models)
+	catalogB := <-resultB
+	assert.Equal(t, []connection.Model{{ID: "model-1"}}, catalogB.Models, "the other process read on its own")
+	assert.Equal(t, int64(1), catalogB.Generation)
 }
 
 // A read that ends after its connection was removed, by another process,
@@ -147,15 +140,17 @@ func TestReadAfterDelete(t *testing.T) {
 	fetcher := &fakeFetcher{gate: gate}
 	r := f.reader(t, fetcher)
 
-	rd, err := r.Reload(f.conn)
-	require.NoError(t, err)
+	errs := make(chan error, 1)
+	go func() {
+		_, err := r.Reload(t.Context(), f.conn)
+		errs <- err
+	}()
 	require.Eventually(t, func() bool { return fetcher.count() == 1 }, waitFor, time.Millisecond)
 	other, err := file.NewServerStores(f.cfg).ConnectionStore()
 	require.NoError(t, err)
 	require.NoError(t, other.Delete(t.Context(), f.conn.Key()))
 	gate <- struct{}{}
-	_, err = rd.Result()
-	require.ErrorIs(t, err, connection.ErrNotFound)
+	require.ErrorIs(t, <-errs, connection.ErrNotFound)
 	_, err = f.store.ModelCatalog(t.Context(), f.conn)
 	require.ErrorIs(t, err, connection.ErrCatalogNotFound)
 }
@@ -185,9 +180,9 @@ func TestNoModelsURL(t *testing.T) {
 	for _, conn := range []*connection.Connection{custom, chatOnly} {
 		_, err = r.Catalog(t.Context(), conn)
 		require.ErrorIs(t, err, modelcatalog.ErrNoModelsURL)
-		_, err = r.Reload(conn)
+		_, err = r.Reload(t.Context(), conn)
 		require.ErrorIs(t, err, modelcatalog.ErrNoModelsURL)
-		r.Refresh(t.Context(), conn)
+		r.Refresh(conn)
 	}
 	assert.Zero(t, fetcher.count())
 }
@@ -243,11 +238,20 @@ func (f *fixture) rotate(t *testing.T) {
 }
 
 func reload(r *modelcatalog.Reader, conn *connection.Connection) (*connection.ModelCatalog, error) {
-	rd, err := r.Reload(conn)
-	if err != nil {
-		return nil, err
-	}
-	return rd.Result()
+	return r.Reload(context.Background(), conn)
+}
+
+// reloadAsync reloads conn's catalog in the background and sends the
+// catalog once the reload ends.
+func reloadAsync(t *testing.T, r *modelcatalog.Reader, conn *connection.Connection) <-chan *connection.ModelCatalog {
+	t.Helper()
+	result := make(chan *connection.ModelCatalog, 1)
+	go func() {
+		catalog, err := r.Reload(context.Background(), conn)
+		assert.NoError(t, err)
+		result <- catalog
+	}()
+	return result
 }
 
 // waitModels waits until r's catalog of conn holds one model, id, and
