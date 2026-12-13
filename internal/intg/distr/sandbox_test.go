@@ -12,10 +12,11 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// A run with an untrusted step waits while only a worker without a sandbox
-// mode matches it, and runs on the worker with sandbox.mode: off once that
-// one registers, though the worker without a mode polls too (Spec 103).
-func TestUntrustedRunGoesToSandboxWorker(t *testing.T) {
+// A run with an agent.run step waits while only a worker without a sandbox
+// mode matches it, and goes to the worker with sandbox.mode: off once that
+// one registers, though the worker without a mode polls too (Spec 103). The
+// step then fails there: this version runs no agent.run step on a worker.
+func TestAgentRunGoesToSandboxWorker(t *testing.T) {
 	t.Parallel()
 
 	const yaml = `
@@ -23,8 +24,8 @@ worker_selector:
   test: "true"
 steps:
   - name: verify
-    untrusted: true
-    run: echo verified
+    action: agent.run
+    with: {provider: claude, prompt: hello}
 `
 	f := newTestFixture(t, yaml, withWorkerCount(0))
 	labels := map[string]string{"test": "true"}
@@ -52,6 +53,6 @@ steps:
 	)
 
 	f.workers = append(f.workers, f.setupSandboxWorker("worker-sandbox", labels, config.SandboxModeOff))
-	status := f.waitForStatus(ir.Succeeded, executionStatusTimeout())
+	status := f.waitForStatus(ir.Failed, executionStatusTimeout())
 	f.assertWorkerID(status, "worker-sandbox")
 }

@@ -2997,11 +2997,12 @@ func evalDAGSSHConfig(ctx context.Context, cfg sshconn.Config) (sshconn.Config, 
 }
 
 // sharedValueContext returns ctx for a DAG-level value that reaches every
-// step, such as the DAG container: in a DAG with step scope the value
-// resolves with no secret (Spec 103, "Step scope").
+// step, such as the DAG container or working_dir: in a DAG with step scope or
+// with an agent.run step the value resolves with no secret (Spec 103, "Step
+// scope").
 func sharedValueContext(ctx context.Context) context.Context {
 	rCtx := runtime.GetDAGContext(ctx)
-	if !rCtx.DAG.HasSecretStepScope() {
+	if !rCtx.DAG.SharedValuesReadNoSecret() {
 		return ctx
 	}
 	ctx = runtime.WithDAGContext(ctx, rCtx.SharedContext())

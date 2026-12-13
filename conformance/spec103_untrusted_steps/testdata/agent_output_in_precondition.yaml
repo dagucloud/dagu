@@ -1,7 +1,7 @@
 steps:
   - id: verify
-    untrusted: true
-    run: ./scripts/test.sh
+    action: agent.run
+    with: {provider: claude, prompt: Review the patch.}
     outputs:
       - name: verdict
   - id: push

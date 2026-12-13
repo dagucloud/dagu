@@ -22,13 +22,13 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/runtime/untrusted"
 )
 
-// beginUntrustedStep prepares an untrusted step (Spec 103) before the setup of
+// beginUntrustedStep prepares an agent.run step (Spec 103) before the setup of
 // its executor, so that the fields of the step resolve with the HOME, the
 // TMPDIR and the output file of the process. It returns ctx unchanged and nil
-// for a trusted step.
+// for another step.
 func beginUntrustedStep(ctx context.Context, node *Node) (context.Context, *untrusted.Step, error) {
 	step := node.Step()
-	if !step.IsUntrusted() {
+	if step.AgentRun == nil {
 		return ctx, nil, nil
 	}
 	env, ok := LookupEnv(ctx)
@@ -200,7 +200,7 @@ func enterStepGate(ctx context.Context, node *Node) (func(), error) {
 	log := node.outputs.stderrLog()
 	var leave func()
 	var err error
-	if node.Step().IsUntrusted() {
+	if node.Step().AgentRun != nil {
 		leave, err = unlessPoisoned(gate.Write(ctx, func() { untrusted.WriteLine(log, untrusted.WaitingRunLine) }))
 	} else {
 		leave, err = unlessPoisoned(gate.Read(ctx, func() { untrusted.WriteLine(log, untrusted.WaitingTrustedLine) }))

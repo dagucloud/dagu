@@ -211,8 +211,7 @@ steps:
 }
 
 // A reference to a DAG secret in the prompt or the system text is an error, in
-// each form that Dagu expands: an agent.run step is untrusted, so the step
-// scope of Spec 103 gives it no secret. The process variable that an env
+// each form that Dagu expands: an agent.run step gets no secret (Spec 103). The process variable that an env
 // secret reads counts as the secret. A dollar escaped with a backslash is not
 // a reference.
 func TestAgentRunRejectsASecretInThePrompt(t *testing.T) {
@@ -247,7 +246,7 @@ steps:
 `)
 		require.Error(t, err, tc.reference)
 		assert.Contains(t, err.Error(), "steps[0].with."+tc.field, tc.reference)
-		assert.Contains(t, err.Error(), `step "s" refers to `+tc.what+`, which it does not get; an untrusted step gets no secret`, tc.reference)
+		assert.Contains(t, err.Error(), `step "s" refers to `+tc.what+`, which it does not get; an agent.run step gets no secret`, tc.reference)
 	}
 
 	_, err := loadAgentRun(t, t.TempDir(), secrets+`
@@ -262,15 +261,14 @@ steps:
 }
 
 // A reference in the prompt or the system text to an output of another step
-// makes that step a dependency. The step fetch is trusted: by default it would
-// be untrusted, and its output agent data.
+// makes that step a dependency. The output of a step that is not agent.run is
+// no agent data.
 func TestAgentRunPromptReferencesInferDependencies(t *testing.T) {
 	t.Parallel()
 
 	dag, err := loadAgentRun(t, t.TempDir(), `
 steps:
   - id: fetch
-    untrusted: false
     run: printf 'TITLE=hello\n' >> "$DAGU_OUTPUT_FILE"
     outputs:
       - name: TITLE
@@ -452,8 +450,8 @@ func TestAgentRunModelKeys(t *testing.T) {
 	}
 }
 
-// An agent node is untrusted, so a provider with an adapter that names no
-// connection takes llm.connection of the DAG, and a step on that connection
+// An agent node never uses the CLI's own sign-in, so a provider with an
+// adapter that names no connection takes llm.connection of the DAG, and a step on that connection
 // with no model takes llm.model (Spec 093 "Keys").
 func TestAgentRunInheritedConnection(t *testing.T) {
 	t.Parallel()
@@ -544,19 +542,18 @@ func TestAgentRunErrorsPrintNoValue(t *testing.T) {
 	}
 }
 
-// The prompt and the system text of an agent.run step take no data of an
-// untrusted step (Spec 104): no output of another agent.run step or of a step
-// with untrusted: true, and no variable set from one. The exit code is not
-// agent data.
+// The prompt and the system text of an agent.run step take no data of another
+// agent.run step (Spec 104): no output of one, and no variable set from one.
+// The exit code is not agent data.
 func TestAgentRunRejectsAgentDataInThePrompt(t *testing.T) {
 	t.Parallel()
 
 	const head = `
 steps:
   - id: code
-    untrusted: true
+    action: agent.run
     output: CODE_OUT
-    run: echo hi
+    with: { provider: claude, prompt: code }
   - id: review
     action: agent.run
     with: { provider: claude, prompt: review }
@@ -578,7 +575,7 @@ steps:
 		require.Error(t, err, tc.with)
 		assert.Contains(t, err.Error(), "steps[2]."+tc.field, tc.with)
 		assert.Contains(t, err.Error(),
-			`step "judge" refers to `+tc.what+`, data of the untrusted step "`+tc.source+`": the prompt and the system text of agent.run take no data of an untrusted step`, tc.with)
+			`step "judge" refers to `+tc.what+`, data of the agent.run step "`+tc.source+`": the prompt and the system text of agent.run take no data of an agent.run step`, tc.with)
 	}
 
 	_, err := loadAgentRun(t, t.TempDir(), head+"      prompt: \"The review ended with ${review.exit_code}.\"\n")
@@ -621,7 +618,7 @@ func TestAgentRunSkills(t *testing.T) {
 }
 
 // A fixed input of a DAG tool of an agent.run step takes no data of an
-// untrusted step either (Spec 104), whole or deep in an object. An input that
+// agent.run step either (Spec 104), whole or deep in an object. An input that
 // the model sets is not checked at load.
 func TestAgentRunRejectsAgentDataInAToolInput(t *testing.T) {
 	t.Parallel()
@@ -649,7 +646,7 @@ steps:
 		require.Error(t, err, tc.params)
 		assert.Contains(t, err.Error(), "steps[1]."+tc.field, tc.params)
 		assert.Contains(t, err.Error(),
-			`step "judge" refers to ${steps.review.outputs.verdict}, data of the untrusted step "review": a fixed input of a DAG tool of agent.run takes no data of an untrusted step`, tc.params)
+			`step "judge" refers to ${steps.review.outputs.verdict}, data of the agent.run step "review": a fixed input of a DAG tool of agent.run takes no data of an agent.run step`, tc.params)
 	}
 
 	_, err := loadAgentRun(t, t.TempDir(), head+"            ID: { from_ai: true }\n")
