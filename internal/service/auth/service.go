@@ -820,8 +820,9 @@ func (s *Service) UpdateAPIKey(ctx context.Context, id string, input UpdateAPIKe
 		apiKey.ExpiresAt = nil
 	}
 	if input.ExpiresAt != nil {
-		expiresAt := input.ExpiresAt.UTC()
-		apiKey.ExpiresAt = &expiresAt
+		if apiKey.ExpiresAt, err = utcKeyExpiry(*input.ExpiresAt); err != nil {
+			return nil, err
+		}
 	}
 	if err := s.applyAPIKeyUpdateMetadata(ctx, apiKey); err != nil {
 		return nil, err
@@ -972,7 +973,16 @@ func (s *Service) newKeyExpiry(expiresAt *time.Time) (*time.Time, error) {
 	if !expiresAt.After(s.now()) {
 		return nil, auth.ErrInvalidAPIKeyExpiry
 	}
+	return utcKeyExpiry(*expiresAt)
+}
+
+// utcKeyExpiry returns expiresAt in UTC, refusing a time whose year there
+// falls outside 1 to 9999, which a stored key cannot hold.
+func utcKeyExpiry(expiresAt time.Time) (*time.Time, error) {
 	utc := expiresAt.UTC()
+	if year := utc.Year(); year < 1 || year > 9999 {
+		return nil, auth.ErrInvalidAPIKeyExpiry
+	}
 	return &utc, nil
 }
 

@@ -1977,6 +1977,11 @@ func TestAPIKeyExpiryChanges(t *testing.T) {
 	assert.Nil(t, updated.ExpiresAt)
 	_, err = svc.ValidateAPIKey(ctx, created.FullKey)
 	require.NoError(t, err)
+
+	// A time that falls past year 9999 in UTC cannot be stored.
+	tooLate := time.Date(9999, 12, 31, 23, 0, 0, 0, time.FixedZone("", -5*60*60))
+	_, err = svc.UpdateAPIKey(ctx, created.APIKey.ID, UpdateAPIKeyInput{ExpiresAt: &tooLate})
+	require.ErrorIs(t, err, auth.ErrInvalidAPIKeyExpiry)
 }
 
 func BenchmarkService_ValidateAPIKey_DigestPath(b *testing.B) {

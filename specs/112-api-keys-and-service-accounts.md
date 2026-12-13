@@ -110,6 +110,7 @@ across all keys. These fields are new or change meaning:
 - A key never moves to another account or changes its kind of owner.
 - On create, `expiresAt` must be in the future, else 400. A change may set
   any time. A past time expires the key at once. `null` removes the expiry.
+  A time past year 9999 in UTC answers 400.
 - An expired key stays listed, with `expired: true`, until it is deleted.
 - The secret is returned once, when the key is created.
 - Grants on projects the caller cannot see are left out of every answer.
@@ -339,7 +340,7 @@ A refused request changes nothing.
 | Key without the request's surface | 403 on REST and MCP, 401 on A2A |
 | Account name empty or over 64 characters, on `/service-accounts` | 400 |
 | Invalid role, workspace access, grant, or surface, or a grant on a project the caller cannot see | 400 |
-| `expiresAt` on create that is not in the future | 400 |
+| `expiresAt` on create that is not in the future, or any `expiresAt` past year 9999 in UTC | 400 |
 | `attributionClass` change through `/api-keys` | 400 |
 | Account name taken, ignoring case, on `/service-accounts` | 409 |
 | Key name taken | 409 |
