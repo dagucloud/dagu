@@ -473,6 +473,8 @@ type toolServer struct {
 	// strays each request without the header value or to another URL.
 	authorizations []string
 	strays         []string
+	// stream, when set, changes the event stream of each tool call.
+	stream *streamWriter
 }
 
 func newToolServer(t *testing.T, refuse func(w http.ResponseWriter, r *http.Request, method string) bool) *toolServer {
@@ -543,6 +545,12 @@ func newToolServer(t *testing.T, refuse func(w http.ResponseWriter, r *http.Requ
 		r.Body = io.NopCloser(bytes.NewReader(body))
 		if refuse != nil && refuse(w, r, msg.Method) {
 			return
+		}
+		s.mu.Lock()
+		stream := s.stream
+		s.mu.Unlock()
+		if stream != nil && msg.Method == "tools/call" {
+			w = &streamWriter{ResponseWriter: w, mediaType: stream.mediaType, prefix: stream.prefix}
 		}
 		handler.ServeHTTP(w, r)
 	}))
@@ -698,6 +706,74 @@ func TestStaticToolCallBounds(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "too_large", toolError(t, huge)["kind"])
 	assert.Equal(t, "cancel", <-srv.answers)
+}
+
+// streamWriter changes an event stream: its media type is sent as
+// mediaType, and prefix before its first event.
+type streamWriter struct {
+	http.ResponseWriter
+	mediaType string
+	prefix    string
+	started   bool
+}
+
+func (w *streamWriter) WriteHeader(code int) {
+	if !w.started {
+		w.started = true
+		if w.mediaType != "" {
+			w.Header().Set("Content-Type", w.mediaType)
+		}
+	}
+	w.ResponseWriter.WriteHeader(code)
+}
+
+func (w *streamWriter) Write(p []byte) (int, error) {
+	if !w.started {
+		w.WriteHeader(http.StatusOK)
+		if _, err := io.WriteString(w.ResponseWriter, w.prefix); err != nil {
+			return 0, err
+		}
+	}
+	return w.ResponseWriter.Write(p)
+}
+
+func (w *streamWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
+
+// The bound of a form as sent holds for a stream whose media type is
+// written in other case, and skips an oversized form in an event named
+// other than message, which go-sdk ignores, so a later form is shown.
+func TestStaticToolCallStream(t *testing.T) {
+	t.Parallel()
+	ignored := `{"jsonrpc":"2.0","id":"trace","method":"elicitation/create","params":{"message":"` +
+		strings.Repeat("x", 70<<10) + `","requestedSchema":{"type":"object","properties":{}}}}`
+	for _, tc := range []struct {
+		name   string
+		stream *streamWriter
+		tool   string
+		shown  bool
+	}{
+		{name: "MediaTypeCase", stream: &streamWriter{mediaType: "Text/Event-Stream; charset=utf-8"}, tool: "escaped"},
+		{name: "NamedEvent", stream: &streamWriter{prefix: "event: trace\ndata: " + ignored + "\n\n"}, tool: "send", shown: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			srv := newToolServer(t, nil)
+			srv.mu.Lock()
+			srv.stream = tc.stream
+			srv.mu.Unlock()
+			f := newConnectionsFixture(t)
+			f.createToolConnection(t, srv)
+
+			resp, err := f.tryStatic(tc.tool)
+			require.NoError(t, err)
+			if tc.shown {
+				assert.Equal(t, apigen.ConnectionToolCallResponseStatusConfirm, resp.Status)
+				return
+			}
+			assert.Equal(t, "confirmation cancel", toolOutput(t, resp)["content"].([]any)[0].(map[string]any)["text"])
+			assert.Equal(t, "cancel", <-srv.answers)
+		})
+	}
 }
 
 // A call whose server refuses it fails with the outcome of its HTTP

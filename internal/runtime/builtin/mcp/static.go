@@ -10,8 +10,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"mime"
 	"net/http"
-	"strings"
 	"sync"
 	"sync/atomic"
 
@@ -107,19 +107,21 @@ func (t reportingTransport) RoundTrip(req *http.Request) (*http.Response, error)
 	if resp.StatusCode == http.StatusUnauthorized {
 		t.sc.reject(req.Context())
 	}
-	if t.sc.maxForm > 0 && strings.HasPrefix(resp.Header.Get("Content-Type"), "text/event-stream") {
+	if mediaType, _, err := mime.ParseMediaType(resp.Header.Get("Content-Type")); t.sc.maxForm > 0 && err == nil && mediaType == "text/event-stream" {
 		resp.Body = &formWatch{ReadCloser: resp.Body, sc: t.sc}
 	}
 	return resp, nil
 }
 
 // formWatch reads the events of a stream as go-sdk reads them, and records
-// a form whose params are over maxForm as sent. Each event is checked by
-// the read that ends it, before go-sdk can pass the form to an answer.
+// a form whose params are over maxForm as sent in an event that go-sdk
+// passes on as a message. Each event is checked by the read that ends it,
+// before go-sdk can pass the form to an answer.
 type formWatch struct {
 	io.ReadCloser
 	sc   *staticCall
 	line []byte
+	name string
 	data []byte
 }
 
@@ -140,28 +142,33 @@ func (w *formWatch) Read(p []byte) (int, error) {
 }
 
 // endLine adds the line read to its event, and checks the event at the
-// blank line that ends it.
+// blank line that ends it. An event named other than message, which
+// go-sdk skips, is not checked.
 func (w *formWatch) endLine() {
-	line := bytes.TrimSuffix(w.line, []byte("\r"))
+	line := bytes.TrimRight(w.line, "\r")
 	w.line = w.line[:0]
-	if data, ok := bytes.CutPrefix(line, []byte("data:")); ok {
-		if len(w.data) > 0 {
-			w.data = append(w.data, '\n')
+	if len(line) > 0 {
+		key, value, _ := bytes.Cut(line, []byte(":"))
+		switch string(key) {
+		case "event":
+			w.name = string(bytes.TrimSpace(value))
+		case "data":
+			if len(w.data) > 0 {
+				w.data = append(w.data, '\n')
+			}
+			w.data = append(w.data, bytes.TrimSpace(value)...)
 		}
-		w.data = append(w.data, bytes.TrimPrefix(data, []byte(" "))...)
-		return
-	}
-	if len(line) > 0 || len(w.data) == 0 {
 		return
 	}
 	var msg struct {
 		Method string          `json:"method"`
 		Params json.RawMessage `json:"params"`
 	}
-	if json.Unmarshal(w.data, &msg) == nil && msg.Method == "elicitation/create" && len(msg.Params) > w.sc.maxForm {
+	if (w.name == "" || w.name == "message") && json.Unmarshal(w.data, &msg) == nil &&
+		msg.Method == "elicitation/create" && len(msg.Params) > w.sc.maxForm {
 		w.sc.largeForm.Store(true)
 	}
-	w.data = w.data[:0]
+	w.name, w.data = "", w.data[:0]
 }
 
 // reject reports the values rejected, once per call. A static credential
