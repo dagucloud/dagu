@@ -14,6 +14,7 @@ import (
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 	"github.com/dagucloud/dagu/v2/internal/ir"
+	filedagrun "github.com/dagucloud/dagu/v2/internal/persis/file/dagrun"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -27,6 +28,12 @@ func fakeResolver(_ context.Context, name string) (*ir.DAG, error) {
 	case "twin":
 		// Another file that declares the name of incident.
 		return &ir.DAG{Name: "incident", Location: "/d/twin.yaml"}, nil
+	case "ext":
+		// A name that differs from incident only by a YAML extension.
+		return &ir.DAG{Name: "incident.yml", Location: "/d/ext.yaml"}, nil
+	case "alias":
+		// A link to incident.yaml, named after the link.
+		return &ir.DAG{Name: "alias", Location: "/d/incident.yaml"}, nil
 	}
 	return nil, errors.New("not found")
 }
@@ -54,7 +61,7 @@ func TestRegistryValid(t *testing.T) {
 	write(t, dir, "old.yaml", "dag: other\nname: Old\ndescription: D\nretired: true\n")
 	write(t, dir, "README.md", "ignored")
 
-	res, err := New(dir, fakeResolver).Load(t.Context())
+	res, err := New(dir, fakeResolver, nil).Load(t.Context())
 	require.NoError(t, err)
 	require.Empty(t, res.Problems)
 	require.Len(t, res.Entries, 2)
@@ -75,7 +82,7 @@ func TestRegistryValid(t *testing.T) {
 }
 
 func TestRegistryMissingDirectory(t *testing.T) {
-	res, err := New(filepath.Join(t.TempDir(), "absent"), fakeResolver).Load(t.Context())
+	res, err := New(filepath.Join(t.TempDir(), "absent"), fakeResolver, nil).Load(t.Context())
 	require.NoError(t, err)
 	assert.Empty(t, res.Entries)
 	assert.Empty(t, res.Problems)
@@ -99,7 +106,7 @@ func TestRegistryInvalidFiles(t *testing.T) {
 	for name, content := range cases {
 		write(t, dir, name+".yaml", content)
 	}
-	res, err := New(dir, fakeResolver).Load(t.Context())
+	res, err := New(dir, fakeResolver, nil).Load(t.Context())
 	require.NoError(t, err)
 	assert.Empty(t, res.Entries, "problems: %v", res.Problems)
 	assert.Len(t, res.Problems, len(cases))
@@ -115,7 +122,7 @@ func TestIDBoundaries(t *testing.T) {
 
 	dir := t.TempDir()
 	write(t, dir, strings.Repeat("a", 64)+".yaml", "dag: incident\n")
-	res, err := New(dir, fakeResolver).Load(t.Context())
+	res, err := New(dir, fakeResolver, nil).Load(t.Context())
 	require.NoError(t, err)
 	assert.Len(t, res.Entries, 1)
 }
@@ -125,7 +132,7 @@ func TestDuplicatePublicationsAreAllRejected(t *testing.T) {
 	write(t, dir, "a.yaml", "dag: incident\n")
 	write(t, dir, "b.yaml", "dag: incident.yaml\nretired: true\n")
 	write(t, dir, "c.yaml", "dag: other\n")
-	res, err := New(dir, fakeResolver).Load(t.Context())
+	res, err := New(dir, fakeResolver, nil).Load(t.Context())
 	require.NoError(t, err)
 	assert.Equal(t, []string{"a", "b"}, problemIDs(res))
 	require.Len(t, res.Entries, 1)
@@ -135,7 +142,7 @@ func TestDuplicatePublicationsAreAllRejected(t *testing.T) {
 func TestYMLExtensionIsAProblem(t *testing.T) {
 	dir := t.TempDir()
 	write(t, dir, "a.yml", "dag: incident\n")
-	res, err := New(dir, fakeResolver).Load(t.Context())
+	res, err := New(dir, fakeResolver, nil).Load(t.Context())
 	require.NoError(t, err)
 	assert.Empty(t, res.Entries)
 	assert.Equal(t, []string{"a"}, problemIDs(res))
@@ -145,7 +152,7 @@ func TestGet(t *testing.T) {
 	dir := t.TempDir()
 	write(t, dir, "ok.yaml", "dag: incident\n")
 	write(t, dir, "bad.yaml", "dag: nope\n")
-	reg := New(dir, fakeResolver)
+	reg := New(dir, fakeResolver, nil)
 
 	e, err := reg.Get(t.Context(), "ok")
 	require.NoError(t, err)
@@ -161,7 +168,7 @@ func TestGet(t *testing.T) {
 func TestFileChangesAndRemovalAreSeen(t *testing.T) {
 	dir := t.TempDir()
 	path := write(t, dir, "a.yaml", "dag: incident\n")
-	reg := New(dir, fakeResolver)
+	reg := New(dir, fakeResolver, nil)
 
 	entries, err := reg.List(t.Context())
 	require.NoError(t, err)
@@ -196,7 +203,7 @@ func TestFileChangesAndRemovalAreSeen(t *testing.T) {
 func TestUnchangedFileIsNotReparsed(t *testing.T) {
 	dir := t.TempDir()
 	path := write(t, dir, "a.yaml", "dag: incident\n")
-	reg := New(dir, fakeResolver)
+	reg := New(dir, fakeResolver, nil)
 	_, err := reg.List(t.Context())
 	require.NoError(t, err)
 
@@ -215,7 +222,7 @@ func TestUnchangedFileIsNotReparsed(t *testing.T) {
 func TestRecentFileIsNotCached(t *testing.T) {
 	dir := t.TempDir()
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "a.yaml"), []byte("dag: incident\n"), 0o600))
-	reg := New(dir, fakeResolver)
+	reg := New(dir, fakeResolver, nil)
 	_, err := reg.List(t.Context())
 	require.NoError(t, err)
 	assert.Empty(t, reg.cache)
@@ -231,7 +238,7 @@ func TestSymlinkOutsideDirectoryIsRejected(t *testing.T) {
 	real := write(t, filepath.Join(dir, "store"), "real.yaml", "dag: other\n")
 	require.NoError(t, os.Symlink(real, filepath.Join(dir, "inner.yaml")))
 
-	res, err := New(dir, fakeResolver).Load(t.Context())
+	res, err := New(dir, fakeResolver, nil).Load(t.Context())
 	require.NoError(t, err)
 	assert.Equal(t, []string{"link"}, problemIDs(res))
 	require.Len(t, res.Entries, 1)
@@ -242,10 +249,25 @@ func TestSubdirectoriesAndOversizeFiles(t *testing.T) {
 	dir := t.TempDir()
 	require.NoError(t, os.Mkdir(filepath.Join(dir, "sub.yaml"), 0o750))
 	write(t, dir, "big.yaml", "dag: incident\n#"+strings.Repeat("x", maxFileSize))
-	res, err := New(dir, fakeResolver).Load(t.Context())
+	res, err := New(dir, fakeResolver, nil).Load(t.Context())
 	require.NoError(t, err)
 	assert.Empty(t, res.Entries)
 	assert.Equal(t, []string{"big"}, problemIDs(res))
+}
+
+// Two publications are one agent when their DAGs are one file, or when their
+// runs are stored in one place, which ignores a YAML extension of the name.
+func TestOneFileOrRunHistoryIsADuplicatePublication(t *testing.T) {
+	for _, ref := range []string{"ext", "alias"} {
+		dir := t.TempDir()
+		write(t, dir, "a.yaml", "dag: incident\n")
+		write(t, dir, "b.yaml", "dag: "+ref+"\n")
+		write(t, dir, "c.yaml", "dag: other\n")
+		namespace := func(name string) string { return filedagrun.DAGDirName(dir, name) }
+		res, err := New(dir, fakeResolver, namespace).Load(t.Context())
+		require.NoError(t, err)
+		assert.Equal(t, []string{"a", "b"}, problemIDs(res), ref)
+	}
 }
 
 func TestGetReportsDuplicatePublication(t *testing.T) {
@@ -253,7 +275,7 @@ func TestGetReportsDuplicatePublication(t *testing.T) {
 	write(t, dir, "a.yaml", "dag: incident\n")
 	write(t, dir, "b.yaml", "dag: incident.yaml\nretired: true\n")
 	write(t, dir, "c.yaml", "dag: other\n")
-	reg := New(dir, fakeResolver)
+	reg := New(dir, fakeResolver, nil)
 
 	for _, id := range []string{"a", "b"} {
 		_, err := reg.Get(t.Context(), id)
@@ -271,7 +293,7 @@ func TestSharedDAGNameIsADuplicatePublication(t *testing.T) {
 	write(t, dir, "a.yaml", "dag: incident\n")
 	write(t, dir, "b.yaml", "dag: twin\n")
 	write(t, dir, "c.yaml", "dag: other\n")
-	reg := New(dir, fakeResolver)
+	reg := New(dir, fakeResolver, nil)
 
 	res, err := reg.Load(t.Context())
 	require.NoError(t, err)
@@ -292,7 +314,7 @@ func TestSymlinkTargetEditRefreshesCache(t *testing.T) {
 	if err := os.Symlink(target, filepath.Join(dir, "link.yaml")); err != nil {
 		t.Skipf("symlinks unavailable: %v", err)
 	}
-	reg := New(dir, fakeResolver)
+	reg := New(dir, fakeResolver, nil)
 	entries, err := reg.List(t.Context())
 	require.NoError(t, err)
 	require.Len(t, entries, 1)
@@ -312,7 +334,7 @@ func TestScalarTypesAreNotCoerced(t *testing.T) {
 	write(t, dir, "tags.yaml", "dag: incident\ntags: [true]\n")
 	write(t, dir, "retired.yaml", "dag: incident\nretired: \"yes\"\n")
 	write(t, dir, "quoted.yaml", "dag: other\nname: \"123\"\ntags: [\"true\", ops]\n")
-	res, err := New(dir, fakeResolver).Load(t.Context())
+	res, err := New(dir, fakeResolver, nil).Load(t.Context())
 	require.NoError(t, err)
 	assert.Equal(t, []string{"num", "retired", "tags"}, problemIDs(res))
 	messages := map[string]string{}
@@ -341,7 +363,7 @@ func TestLoadAndGetAgreeOnConflictingExtensions(t *testing.T) {
 	write(t, dir, "foo.yaml", "dag: incident\n")
 	write(t, dir, "foo.yml", "dag: incident\n")
 	write(t, dir, "bar.yaml", "dag: other\n")
-	reg := New(dir, fakeResolver)
+	reg := New(dir, fakeResolver, nil)
 	res, err := reg.Load(t.Context())
 	require.NoError(t, err)
 	assert.Equal(t, []string{"foo", "foo"}, problemIDs(res))
@@ -357,7 +379,7 @@ func TestDocumentCount(t *testing.T) {
 	dir := t.TempDir()
 	write(t, dir, "trailing.yaml", "dag: other\n---\n")
 	write(t, dir, "leading.yaml", "---\ndag: other\n")
-	res, err := New(dir, fakeResolver).Load(t.Context())
+	res, err := New(dir, fakeResolver, nil).Load(t.Context())
 	require.NoError(t, err)
 	assert.Equal(t, []string{"trailing"}, problemIDs(res))
 	require.Len(t, res.Entries, 1)
@@ -378,7 +400,7 @@ func TestRetargetedLinkMissesTheCache(t *testing.T) {
 	for _, f := range []string{one, two} {
 		require.NoError(t, os.Chtimes(f, old, old))
 	}
-	reg := New(dir, fakeResolver)
+	reg := New(dir, fakeResolver, nil)
 	entries, err := reg.List(t.Context())
 	require.NoError(t, err)
 	require.Len(t, entries, 1)
@@ -407,7 +429,7 @@ func TestTextParamMayBeDeclaredInTheParamSchema(t *testing.T) {
 		}
 		return fakeResolver(ctx, name)
 	}
-	res, err := New(dir, resolve).Load(t.Context())
+	res, err := New(dir, resolve, nil).Load(t.Context())
 	require.NoError(t, err)
 	require.Len(t, res.Entries, 1)
 	assert.Equal(t, "a", res.Entries[0].ID)

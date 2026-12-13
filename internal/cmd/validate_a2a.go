@@ -14,6 +14,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/a2apub"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/persis"
+	filedagrun "github.com/dagucloud/dagu/v2/internal/persis/file/dagrun"
 )
 
 // splitA2AArgs separates the arguments that name the publishing directory
@@ -69,7 +70,9 @@ func selectPublishing(ctx *Context, args []string) ([]publishingFile, error) {
 	load := func(ctx context.Context, name string) (*ir.DAG, error) {
 		return dags.GetDetails(ctx, name, persis.DAGLoadOptions{})
 	}
-	registry := a2apub.New(ctx.Config.Paths.A2ADir, a2apub.ValidatingResolver(load))
+	registry := a2apub.New(ctx.Config.Paths.A2ADir, a2apub.ValidatingResolver(load), func(name string) string {
+		return filedagrun.DAGDirName(defaultCtx.Config.Paths.DAGRunsDir, name)
+	})
 	result, err := registry.Load(ctx)
 	if err != nil {
 		return nil, err

@@ -14,6 +14,7 @@ import (
 	authmodel "github.com/dagucloud/dagu/v2/internal/auth"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/persis"
+	filedagrun "github.com/dagucloud/dagu/v2/internal/persis/file/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/service/frontend/api/pathutil"
 	"github.com/dagucloud/dagu/v2/internal/service/frontend/auth"
 	"github.com/go-chi/chi/v5"
@@ -36,8 +37,9 @@ func (srv *Server) setupA2ARoute(r *chi.Mux) {
 	load := func(ctx context.Context, name string) (*ir.DAG, error) {
 		return srv.dagRepository.GetDetails(ctx, name, persis.DAGLoadOptions{})
 	}
+	runNamespace := func(name string) string { return filedagrun.DAGDirName(srv.config.Paths.DAGRunsDir, name) }
 	agents := &a2ainbound.Server{
-		Registry: a2apub.New(srv.config.Paths.A2ADir, a2apub.ValidatingResolver(load)),
+		Registry: a2apub.New(srv.config.Paths.A2ADir, a2apub.ValidatingResolver(load), runNamespace),
 		Backend:  srv.apiV1.A2ABackend(),
 		MaxWait:  srv.config.Server.A2A.MaxWait,
 		// The public URL already includes the base path.

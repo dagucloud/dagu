@@ -86,8 +86,9 @@ type Result struct {
 // refreshed when a file's mtime or size changes and pruned when a file
 // disappears. It starts no goroutine.
 type Registry struct {
-	dir     string
-	resolve Resolver
+	dir       string
+	resolve   Resolver
+	namespace func(dagName string) string
 
 	mu    sync.Mutex
 	cache map[string]cached
@@ -102,9 +103,13 @@ type cached struct {
 }
 
 // New returns a registry of the publishing files in dir. The directory may be
-// absent, which means no agent is published.
-func New(dir string, resolve Resolver) *Registry {
-	return &Registry{dir: dir, resolve: resolve, cache: map[string]cached{}}
+// absent, which means no agent is published. namespace names where the runs
+// of a DAG are stored, given the DAG's name; nil means the name itself.
+func New(dir string, resolve Resolver, namespace func(dagName string) string) *Registry {
+	if namespace == nil {
+		namespace = func(name string) string { return name }
+	}
+	return &Registry{dir: dir, resolve: resolve, namespace: namespace, cache: map[string]cached{}}
 }
 
 // Dir returns the publishing directory.
@@ -295,26 +300,28 @@ func (r *Registry) prune(seen map[string]struct{}) {
 }
 
 // resolveAll resolves each file's DAG and splits the files into entries and
-// problems. Files whose DAGs share a name publish the same DAG, since runs
-// are found by DAG name, and are all problems.
+// problems. Files whose DAGs are one file, or keep their runs in one place,
+// publish the same DAG and are all problems.
 func (r *Registry) resolveAll(ctx context.Context, files []parsedFile, res *Result) {
 	type resolved struct {
 		file   parsedFile
 		target *ir.DAG
 	}
 	var ok []resolved
-	byDAG := map[string]int{}
+	byFile, byRuns := map[string]int{}, map[string]int{}
 	for _, pf := range files {
 		target, err := r.resolve(ctx, pf.fields.DAG)
 		if err != nil {
 			res.Problems = append(res.Problems, Problem{File: pf.path, ID: pf.id, Err: fmt.Errorf("dag %q: %w", pf.fields.DAG, err)})
 			continue
 		}
-		byDAG[target.Name]++
+		byFile[target.Location]++
+		byRuns[r.namespace(target.Name)]++
 		ok = append(ok, resolved{pf, target})
 	}
 	for _, rf := range ok {
-		if byDAG[rf.target.Name] > 1 {
+		sameFile := rf.target.Location != "" && byFile[rf.target.Location] > 1
+		if sameFile || byRuns[r.namespace(rf.target.Name)] > 1 {
 			res.Problems = append(res.Problems, Problem{File: rf.file.path, ID: rf.file.id, Err: fmt.Errorf("dag %q is published by more than one file", rf.file.fields.DAG)})
 			continue
 		}
