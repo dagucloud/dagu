@@ -189,7 +189,8 @@ pub(crate) async fn set_locale(app: AppHandle, locale: String) -> Result<(), Str
         crate::window::relabel(&app);
         crate::window::tell_locale(&app, locale);
         for (label, window) in app.webview_windows() {
-            if PANELS.contains(&label.as_str()) {
+            if let Some((_, title)) = PANELS.iter().find(|(panel, _)| *panel == label) {
+                let _ = window.set_title(t(title));
                 let _ = window.eval("window.dispatchEvent(new Event('dagu:locale'))");
             }
         }
@@ -197,8 +198,13 @@ pub(crate) async fn set_locale(app: AppHandle, locale: String) -> Result<(), Str
     Ok(())
 }
 
-/// The windows whose texts come from the catalogs.
-const PANELS: [&str; 3] = ["welcome", "settings", "shortcuts"];
+/// The windows whose texts come from the catalogs, with the key of the
+/// title of each.
+const PANELS: [(&str, &str); 3] = [
+    ("welcome", "welcome.title"),
+    ("settings", "settings.title"),
+    ("shortcuts", "shortcuts.title"),
+];
 
 /// The texts of the panels in the language of the app.
 #[derive(Serialize)]

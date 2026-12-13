@@ -357,5 +357,6 @@
   "menu.closeWindow": "关闭窗口",
   "status.join": "。",
   "settings.language": "语言",
-  "settings.languageHint": "Dagu Desktop 及其窗口使用的语言。"
+  "settings.languageHint": "Dagu Desktop 及其窗口使用的语言。",
+  "settings.displayLanguage": "显示语言"
 }

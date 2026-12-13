@@ -357,5 +357,6 @@
   "menu.closeWindow": "Fenster schließen",
   "status.join": ". ",
   "settings.language": "Sprache",
-  "settings.languageHint": "Die Sprache von Dagu Desktop und seinem Fenster."
+  "settings.languageHint": "Die Sprache von Dagu Desktop und seinem Fenster.",
+  "settings.displayLanguage": "Anzeigesprache"
 }

@@ -397,6 +397,21 @@ test('welcome recovers from a failed read and closes on Escape @webkit', async (
   await expect.poll(() => calls).toEqual(['plugin:window|close']);
 });
 
+// The panels show the language of the app, and a pick there sets it.
+test('settings picks the language of the app @webkit', async ({ page }) => {
+  const picked: unknown[] = [];
+  await openPanel(page, 'settings', (command, args) => {
+    if (command === 'read_settings') return settings;
+    if (command === 'set_locale') picked.push(args);
+    return null;
+  });
+  const language = page.getByRole('combobox', { name: /Display language/ });
+  await expect(language).toHaveValue('en');
+
+  await language.selectOption('ja');
+  await expect.poll(() => picked).toEqual([{ locale: 'ja' }]);
+});
+
 // Each status of a run has its own switch, on until the user turns it off.
 test('settings turns off the notices of one status @webkit', async ({
   page,
