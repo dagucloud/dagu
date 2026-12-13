@@ -121,29 +121,38 @@ fn serve(app: &AppHandle, notices: &Receiver<Notice>) -> Result<(), dbus::Error>
     loop {
         // No click comes while no notice shows, so the thread sleeps until
         // the next one.
-        let notice = if shown.borrow().is_empty() {
+        if shown.borrow().is_empty() {
             match notices.recv() {
-                Ok(notice) => notice,
+                Ok(notice) => keep(&shown, &bus, notice),
                 Err(_) => return Ok(()),
             }
         } else {
             bus.process(CLICK_WAIT)?;
+        }
+        // The notices that came meanwhile show at once.
+        loop {
             match notices.try_recv() {
-                Ok(notice) => notice,
-                Err(TryRecvError::Empty) => continue,
+                Ok(notice) => keep(&shown, &bus, notice),
+                Err(TryRecvError::Empty) => break,
                 Err(TryRecvError::Disconnected) => return Ok(()),
             }
-        };
-        match show(&bus, &notice) {
-            Ok(id) => {
-                let mut shown = shown.borrow_mut();
-                if shown.len() == MAX_SHOWN {
-                    shown.pop_front();
-                }
-                shown.push_back((id, notice.target));
-            }
-            Err(err) => eprintln!("Dagu Desktop: cannot show a notification: {err}"),
         }
+    }
+}
+
+/// Shows notice, and keeps in shown what a click on it opens.
+fn keep(shown: &Shown, bus: &LocalConnection, notice: Notice) {
+    match show(bus, &notice) {
+        Ok(id) => {
+            let mut shown = shown.borrow_mut();
+            // A server that restarted numbers its notices anew.
+            shown.retain(|(shown, _)| *shown != id);
+            if shown.len() == MAX_SHOWN {
+                shown.pop_front();
+            }
+            shown.push_back((id, notice.target));
+        }
+        Err(err) => eprintln!("Dagu Desktop: cannot show a notification: {err}"),
     }
 }
 
