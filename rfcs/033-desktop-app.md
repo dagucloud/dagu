@@ -115,8 +115,11 @@ dismisses the error.
 
 - The tray menu opens with a status line whose dot is green while Dagu
   runs, yellow while it starts or stops or its schedules are paused, gray
-  while it is stopped and red when it failed. A second line shows a
-  scheduler that is not active while Dagu runs, such as one on standby.
+  while it is stopped and red when it failed. While Dagu runs, a second
+  line says "Schedules are running" or "Schedules are paused", with a play
+  or pause icon, or names a scheduler that is not active, such as one on
+  standby. While the schedules are paused, the menu bar icon carries a
+  pause badge.
   In the order of Docker Desktop's menu, it then has Open Dagu; Settings
   and Troubleshoot (Show Logs, Open Data Folder); the runs below; Check
   for Updates, Pause or Resume Schedules and Quit Dagu Desktop. Retry

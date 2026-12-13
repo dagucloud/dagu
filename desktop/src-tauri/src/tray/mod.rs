@@ -35,7 +35,6 @@ use std::time::{Duration, Instant, SystemTime};
 
 use rfd::MessageButtons;
 use serde_json::{Map, Value};
-use tauri::image::Image;
 use tauri::menu::{
     IconMenuItem, IsMenuItem, Menu, MenuEvent, MenuItem, PredefinedMenuItem, Submenu,
 };
@@ -238,22 +237,25 @@ fn add_tray(app: &AppHandle, view: &View) -> tauri::Result<()> {
     let builder = TrayIconBuilder::with_id(TRAY)
         .tooltip(tooltip(view))
         .menu(&menu(app, view, false)?);
-    // macOS draws a template icon in the colors of the menu bar.
-    #[cfg(target_os = "macos")]
-    let builder =
-        builder.icon_templated(Image::from_bytes(include_bytes!("../../icons/tray.png"))?);
-    #[cfg(not(target_os = "macos"))]
-    let builder = builder.icon(Image::from_bytes(include_bytes!("../../icons/32x32.png"))?);
-    builder.build(app)?;
+    // macOS draws a template icon in the colors of the menu bar; other OSes
+    // draw it as it is.
+    builder
+        .icon_templated(icons::tray(view.paused == Some(true))?)
+        .build(app)?;
     Ok(())
 }
 
 fn tooltip(view: &View) -> String {
-    let status = view.status().1;
-    match view.runs_line() {
-        Some(runs) => format!("{TOOLTIP}: {status}. {runs}"),
-        None => format!("{TOOLTIP}: {status}"),
-    }
+    let schedules = view.schedules_line().map(|(line, _)| line.to_owned());
+    let lines: Vec<String> = [
+        Some(view.status().1.to_owned()),
+        schedules,
+        view.runs_line(),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    format!("{TOOLTIP}: {}", lines.join(". "))
 }
 
 /// Returns the menu that shows view: the tray's, or with in_window, the
@@ -286,8 +288,12 @@ fn menu(app: &AppHandle, view: &View, in_window: bool) -> tauri::Result<Menu<Wry
         Some(icons::dot(dot)),
         None::<&str>,
     )?)?;
-    if let Some(scheduler) = view.scheduler_line() {
-        line(scheduler)?;
+    if let Some((schedules, paused)) = view.schedules_line() {
+        match paused {
+            Some(true) => add(&icons::note(app, schedules, Icon::Pause)?)?,
+            Some(false) => add(&icons::note(app, schedules, Icon::Play)?)?,
+            None => line(schedules)?,
+        }
     }
     for notice in &view.notices {
         line(notice)?;
@@ -629,9 +635,16 @@ fn show_view(app: &AppHandle, view: View) {
         let Some(icon) = app.tray_by_id(TRAY) else {
             return;
         };
+        let badge = |paused: bool| -> tauri::Result<()> {
+            if paused == (tray.view.lock().unwrap().paused == Some(true)) {
+                return Ok(());
+            }
+            icon.set_icon_templated(Some(icons::tray(paused)?))
+        };
         menu(app, &view, false)
             .and_then(|menu| icon.set_menu(Some(menu)))
             .and_then(|()| icon.set_tooltip(Some(tooltip(&view))))
+            .and_then(|()| badge(view.paused == Some(true)))
     } else {
         menu(app, &view, true).and_then(|menu| app.set_menu(menu).map(drop))
     };

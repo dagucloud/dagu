@@ -286,7 +286,7 @@ wait_for 10 app_type UIElement || fail "Cmd+W left the app in Cmd+Tab"
 # The menu offers Resume once a poll found the pause.
 choose_in_tray "Pause Schedules" || fail "cannot choose Pause Schedules in the menu bar"
 wait_for 10 scheduler_paused true || fail "Pause Schedules did not pause the scheduler"
-wait_for 20 tray_shows "Schedules are paused" || fail "the menu bar icon did not show the pause"
+wait_for 20 tray_shows "Dagu is running. Schedules are paused" || fail "the menu bar icon did not show the pause"
 choose_in_tray "Resume Schedules" || fail "cannot choose Resume Schedules in the menu bar"
 wait_for 10 scheduler_paused false || fail "Resume Schedules did not resume the scheduler"
 
