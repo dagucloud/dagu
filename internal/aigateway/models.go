@@ -307,19 +307,20 @@ const minEchoSegment = 8
 type echoes struct {
 	// parts match anywhere in a string.
 	parts []string
-	// paths are whole base URL paths, from their leading slash. They match
-	// only up to a path boundary, so a short path such as /v2 does not
-	// match deepseek-ai/DeepSeek-V2.
+	// paths are whole base URL paths, absolute, relative, and escaped. They
+	// match only between token boundaries, so a short path such as /v2 does
+	// not match deepseek-ai/DeepSeek-V2.
 	paths []string
 }
 
 // credentialEchoes returns the forms of cred's key and of each part of a
 // base URL past its origin that can hold a secret (Spec 093 "Binding"):
 // the key as written, URL-escaped, and decoded; each whole path, decoded
-// and escaped; and each path segment of at least 8 bytes on its own,
-// split from the escaped path so an escaped slash stays inside its
-// segment, in its escaped and decoded forms. A path or segment that a
-// preset publishes is public, so it is left out.
+// and escaped, with and without its leading slash; and each path segment
+// of at least 8 bytes on its own, split from the escaped path so an
+// escaped slash stays inside its segment, in its escaped and decoded
+// forms. A path or segment that a preset publishes is public, so it is
+// left out.
 func credentialEchoes(cred connection.ModelCredential) echoes {
 	var out echoes
 	addPart := func(s string) {
@@ -341,17 +342,19 @@ func credentialEchoes(cred connection.ModelCredential) echoes {
 		if err != nil || strings.Trim(u.Path, "/") == "" || connection.IsPresetPath(u.Path) {
 			continue
 		}
-		for _, path := range []string{u.Path, u.EscapedPath()} {
-			out.paths = append(out.paths, strings.ToLower("/"+strings.Trim(path, "/")))
+		decoded, escaped := strings.Trim(u.Path, "/"), strings.Trim(u.EscapedPath(), "/")
+		for _, path := range []string{decoded, escaped, url.QueryEscape(decoded)} {
+			path = strings.ToLower(path)
+			out.paths = append(out.paths, path, "/"+path, "%2f"+path)
 		}
-		for escaped := range strings.SplitSeq(strings.Trim(u.EscapedPath(), "/"), "/") {
-			segment, err := url.PathUnescape(escaped)
+		for escapedSegment := range strings.SplitSeq(escaped, "/") {
+			segment, err := url.PathUnescape(escapedSegment)
 			if err != nil {
-				segment = escaped
+				segment = escapedSegment
 			}
 			if len(segment) >= minEchoSegment && !connection.IsPresetPathSegment(segment) {
 				addPart(segment)
-				addPart(escaped)
+				addPart(escapedSegment)
 			}
 		}
 	}
@@ -368,17 +371,25 @@ func (e echoes) holds(s string) bool {
 		}
 	}
 	for _, path := range e.paths {
-		for i := 0; ; {
+		for i := 0; ; i++ {
 			at := strings.Index(lower[i:], path)
 			if at < 0 {
 				break
 			}
-			end := i + at + len(path)
-			if end == len(lower) || strings.ContainsRune("/?#", rune(lower[end])) {
+			i += at
+			end := i + len(path)
+			// A form that starts with its own slash needs no boundary before it.
+			startsAtBoundary := i == 0 || path[0] == '/' || strings.HasPrefix(path, "%2f") || !unreserved(lower[i-1])
+			if startsAtBoundary && (end == len(lower) || !unreserved(lower[end])) {
 				return true
 			}
-			i = i + at + 1
 		}
 	}
 	return false
+}
+
+// unreserved reports whether c may sit inside a path token: a letter, a
+// digit, or one of -._~ (RFC 3986). Any other byte bounds a token.
+func unreserved(c byte) bool {
+	return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || strings.IndexByte("-._~", c) >= 0
 }

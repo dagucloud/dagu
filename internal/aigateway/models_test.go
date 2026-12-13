@@ -250,8 +250,9 @@ func TestReadModelsDropsEchoes(t *testing.T) {
 
 // A whole base URL path matches only up to a path boundary, so a short
 // path such as /v2 keeps deepseek-ai/DeepSeek-V2, as a model and as the
-// cursor sent back. A cursor that echoes a secret segment with an escaped
-// slash is not sent.
+// cursor sent back. A model or cursor that echoes the whole private path,
+// relative or escaped, or a secret segment with an escaped slash, is
+// neither kept nor sent.
 func TestReadModelsPathEchoes(t *testing.T) {
 	t.Parallel()
 	t.Run("ShortPath", func(t *testing.T) {
@@ -270,22 +271,41 @@ func TestReadModelsPathEchoes(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, []connection.Model{{ID: "deepseek-ai/DeepSeek-V2"}, {ID: "m-2"}}, models)
 	})
-	const base = "/team/abc%2Fsecret-token-1"
-	t.Run("EscapedSegmentCursor", func(t *testing.T) {
+	// A whole private path echoed without its slash, or escaped, is
+	// dropped; a token that only holds it is not.
+	t.Run("RelativePath", func(t *testing.T) {
 		t.Parallel()
-		var calls atomic.Int32
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-			calls.Add(1)
-			_, _ = io.WriteString(w, `{"data":[{"id":"m"}],"has_more":true,"last_id":"abc/secret-token-1"}`)
+			_, _ = io.WriteString(w, `{"data":[{"id":"tenant/k9z2a1"},{"id":"x:TENANT%2Fk9z2a1"},{"id":"tenantx/k9z2a1y"}]}`)
 		}))
 		t.Cleanup(srv.Close)
-		conn, _ := modelsConnection(srv, "anthropic", connection.ProtocolAnthropicMessages, connection.AuthXAPIKey)
-		src := sourceFor(srv.URL+base, connection.ProtocolAnthropicMessages, connection.AuthXAPIKey)
-		_, _, err := newModelsReader(t, src).ReadModels(t.Context(), conn)
-		require.ErrorContains(t, err, "no new last_id")
-		assert.NotContains(t, err.Error(), "secret-token")
-		assert.Equal(t, int32(1), calls.Load(), "the cursor was not sent")
+		conn, _ := modelsConnection(srv, "mistral", connection.ProtocolOpenAIChat, connection.AuthBearer)
+		src := sourceFor(srv.URL+"/tenant/k9z2a1", connection.ProtocolOpenAIChat, connection.AuthBearer)
+		models, _, err := newModelsReader(t, src).ReadModels(t.Context(), conn)
+		require.NoError(t, err)
+		assert.Equal(t, []connection.Model{{ID: "tenantx/k9z2a1y"}}, models)
 	})
+	for _, tt := range []struct{ name, base, cursor string }{
+		{"EscapedSegmentCursor", "/team/abc%2Fsecret-token-1", "abc/secret-token-1"},
+		{"RelativePathCursor", "/tenant/k9z2a1", "tenant/k9z2a1"},
+		{"EscapedPathCursor", "/tenant/k9z2a1", "tenant%2Fk9z2a1"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			var calls atomic.Int32
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				calls.Add(1)
+				_, _ = fmt.Fprintf(w, `{"data":[{"id":"m"}],"has_more":true,"last_id":%q}`, tt.cursor)
+			}))
+			t.Cleanup(srv.Close)
+			conn, _ := modelsConnection(srv, "anthropic", connection.ProtocolAnthropicMessages, connection.AuthXAPIKey)
+			src := sourceFor(srv.URL+tt.base, connection.ProtocolAnthropicMessages, connection.AuthXAPIKey)
+			_, _, err := newModelsReader(t, src).ReadModels(t.Context(), conn)
+			require.ErrorContains(t, err, "no new last_id")
+			assert.NotContains(t, err.Error(), tt.cursor)
+			assert.Equal(t, int32(1), calls.Load(), "the cursor was not sent")
+		})
+	}
 }
 
 // A read keeps no idle connection, so the transport never reads, nor logs,
