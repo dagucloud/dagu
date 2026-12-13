@@ -201,7 +201,7 @@ func writeSkillStream(stream coordinatorv1.CoordinatorService_FetchSkillFilesCli
 		if err != nil {
 			return err
 		}
-		if err := writeSkillFile(root, rel, size, content); err != nil {
+		if err := writeSkillFile(root, rel, content); err != nil {
 			return fmt.Errorf("file %s: %w", rel, err)
 		}
 	}
@@ -225,8 +225,9 @@ func checkSpelling(spellings map[string]string, rel string) error {
 	return nil
 }
 
-// writeSkillFile writes the size bytes of content to a new file at rel.
-func writeSkillFile(root *os.Root, rel string, size int64, content *skillContent) error {
+// writeSkillFile writes content, which ends at the size of the file, to a
+// new file at rel.
+func writeSkillFile(root *os.Root, rel string, content *skillContent) error {
 	name := filepath.FromSlash(rel)
 	if err := root.MkdirAll(filepath.Dir(name), 0o700); err != nil {
 		return err
