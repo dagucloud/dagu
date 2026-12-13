@@ -43,6 +43,8 @@ function desktopPanel(read, render) {
   let busy = false;
   // Set when the app said the view changed while a command ran.
   let changed = false;
+  // The status that asks the user to answer the OS's question.
+  let question = '';
   let copyNotice;
 
   function say(message, state = '') {
@@ -80,7 +82,7 @@ function desktopPanel(read, render) {
     }
   }
 
-  async function run(command, args, pending, done) {
+  async function run(command, args, pending, done, asks = false) {
     if (busy || controls.disabled) return;
     busy = true;
     revision++;
@@ -93,6 +95,7 @@ function desktopPanel(read, render) {
     try {
       const result = await invoke(command, args);
       say(done ?? result ?? '', 'success');
+      if (asks) question = status.textContent;
     } catch (err) {
       say(String(err), 'error');
     } finally {
@@ -112,7 +115,7 @@ function desktopPanel(read, render) {
     run('install_cli', {}, 'Installing the command line tool…'),
   );
   element('notifications').addEventListener('click', () =>
-    run('set_up_notifications', {}, 'Opening…'),
+    run('set_up_notifications', {}, 'Opening…', undefined, true),
   );
   for (const button of document.querySelectorAll('.copy')) {
     button.addEventListener('click', async () => {
@@ -136,11 +139,13 @@ function desktopPanel(read, render) {
     });
   }
   retry.addEventListener('click', refresh);
-  // Reads the view again once the user answered the OS's question, which
-  // the status no longer asks for.
+  // Reads the view again once the user answered the OS's question. Only
+  // the question in the status is then out of date: the answer may come
+  // from the other panel.
   function reread() {
     changed = false;
-    say('');
+    if (question && status.textContent === question) say('');
+    question = '';
     refresh();
   }
 

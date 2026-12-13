@@ -292,6 +292,10 @@ test('desktop shows a port saved before a restart failure @webkit', async ({
   await input.press('Enter');
   await expect(page.getByRole('status')).toContainText('Restart timed out');
   await expect(input).toBeEnabled();
+  // An answer to the notification question of the welcome panel leaves the
+  // error alone.
+  await page.evaluate(() => window.dispatchEvent(new Event('dagu:refresh')));
+  await expect(page.getByRole('status')).toContainText('Restart timed out');
   await expect(input).toHaveValue('9000');
   await expect(page.getByRole('button', { name: /Save/ })).toBeDisabled();
 });
