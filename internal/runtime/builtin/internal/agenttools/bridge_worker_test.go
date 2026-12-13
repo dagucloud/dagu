@@ -30,8 +30,9 @@ import (
 )
 
 // On a worker, the child run of a call pushes its status to the coordinator
-// and keeps none in the local store. The bridge records the child run that
-// the coordinator holds, and none when the coordinator never got its status.
+// and keeps none in the local store. The bridge records the child run whose
+// status the coordinator names as saved, and none when the coordinator
+// names no saved attempt.
 func TestBridgeRecordsChildRunsOnWorker(t *testing.T) {
 	t.Parallel()
 
@@ -89,13 +90,12 @@ func TestBridgeRecordsChildRunsOnWorker(t *testing.T) {
 	runs := bridge.SubRuns()
 	require.Len(t, runs, 1)
 	assert.Equal(t, "lookup", runs[0].DAGName)
-	_, pushed := coord.status(root, runs[0].DAGRunID)
-	assert.True(t, pushed, "the record names the child run that the coordinator holds")
+	assert.True(t, coord.saved(runs[0].DAGRunID), "the record names the child run that the coordinator saved")
 	_, err := th.DAGRunMgr.FindSubDAGRunStatus(th.Context, root, runs[0].DAGRunID)
 	assert.Error(t, err, "the worker keeps no local status of the child run")
 
-	bridge, _ = callTool(&workerCoordinator{lost: true})
-	assert.Empty(t, bridge.SubRuns(), "the coordinator holds no status of the child run")
+	bridge, _ = callTool(&workerCoordinator{unnamed: true})
+	assert.Empty(t, bridge.SubRuns(), "the coordinator names no saved attempt")
 }
 
 // bearer adds the header Authorization to each request.
@@ -107,55 +107,47 @@ func (b bearer) RoundTrip(req *http.Request) (*http.Response, error) {
 	return http.DefaultTransport.RoundTrip(req)
 }
 
-// workerCoordinator stands in for the coordinator of a worker: it keeps the
-// statuses that child runs push, below their root run, and answers the
-// status lookup from them. With lost, it keeps none.
+// workerCoordinator stands in for the coordinator of a worker: it answers
+// each pushed status naming its attempt as saved, or, with unnamed, as a
+// coordinator that predates that answer, naming none.
 type workerCoordinator struct {
-	lost bool
+	unnamed bool
 
-	mu       sync.Mutex
-	statuses map[string]ir.DAGRunStatus
+	mu     sync.Mutex
+	runIDs map[string]bool
 }
 
-func (c *workerCoordinator) Push(_ context.Context, status ir.DAGRunStatus) error {
-	if c.lost {
-		return nil
+func (c *workerCoordinator) Push(ctx context.Context, status ir.DAGRunStatus) error {
+	_, err := c.PushAcknowledged(ctx, status)
+	return err
+}
+
+func (c *workerCoordinator) PushAcknowledged(_ context.Context, status ir.DAGRunStatus) (string, error) {
+	if c.unnamed {
+		return "", nil
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.statuses == nil {
-		c.statuses = make(map[string]ir.DAGRunStatus)
+	if c.runIDs == nil {
+		c.runIDs = make(map[string]bool)
 	}
-	c.statuses[status.Root.ID+"/"+status.DAGRunID] = status
-	return nil
+	c.runIDs[status.DAGRunID] = true
+	return status.AttemptID, nil
 }
 
-func (c *workerCoordinator) GetDAGRunStatus(
-	_ context.Context,
-	_ string,
-	dagRunID string,
-	rootRef *ir.DAGRunRef,
-) (*dispatch.DAGRunStatusResult, error) {
-	if rootRef == nil {
-		return &dispatch.DAGRunStatusResult{}, nil
-	}
-	status, ok := c.status(*rootRef, dagRunID)
-	if !ok {
-		return &dispatch.DAGRunStatusResult{}, nil
-	}
-	return &dispatch.DAGRunStatusResult{Found: true, Status: &status}, nil
-}
-
-func (c *workerCoordinator) status(root ir.DAGRunRef, dagRunID string) (ir.DAGRunStatus, bool) {
+func (c *workerCoordinator) saved(dagRunID string) bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	status, ok := c.statuses[root.ID+"/"+dagRunID]
-	return status, ok
+	return c.runIDs[dagRunID]
 }
 
 func (*workerCoordinator) Dispatch(context.Context, dispatch.DispatchRequest) error { return nil }
 
 func (*workerCoordinator) Cleanup(context.Context) error { return nil }
+
+func (*workerCoordinator) GetDAGRunStatus(context.Context, string, string, *ir.DAGRunRef) (*dispatch.DAGRunStatusResult, error) {
+	return &dispatch.DAGRunStatusResult{}, nil
+}
 
 func (*workerCoordinator) RequestCancel(context.Context, string, string, *ir.DAGRunRef) error {
 	return nil
