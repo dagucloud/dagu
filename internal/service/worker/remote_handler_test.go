@@ -3297,13 +3297,16 @@ steps:
     action: agent.run
     with: {provider: claude, prompt: Review.}
 `
+	// Each case has its own run ID: the worker keeps the logs of a run in a
+	// directory named after it, which the cases would otherwise share.
 	for _, tc := range []struct {
 		name       string
+		runID      string
 		baseConfig string
 		dispatched bool
 	}{
-		{"inherited connection", "llm: {connection: anthropic-main, model: claude-sonnet-4-6}\n", true},
-		{"no connection", "", false},
+		{"inherited connection", "run-remote-agent-inherited", "llm: {connection: anthropic-main, model: claude-sonnet-4-6}\n", true},
+		{"no connection", "run-remote-agent-none", "", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -3318,7 +3321,7 @@ steps:
 `)
 			rootDAG.BaseConfigData = []byte(tc.baseConfig)
 
-			root := ir.NewDAGRunRef(rootDAG.Name, "run-remote-agent-subdag")
+			root := ir.NewDAGRunRef(rootDAG.Name, tc.runID)
 			var (
 				mu         sync.Mutex
 				dispatched *dispatch.DispatchTask
@@ -3336,6 +3339,11 @@ steps:
 				return nil
 			}
 			client.GetDAGRunStatusFunc = func(_ context.Context, dagName, dagRunID string, _ *ir.DAGRunRef) (*dispatch.DAGRunStatusResult, error) {
+				mu.Lock()
+				defer mu.Unlock()
+				if dispatched == nil {
+					return &dispatch.DAGRunStatusResult{Found: false}, nil
+				}
 				return &dispatch.DAGRunStatusResult{
 					Found:  true,
 					Status: &ir.DAGRunStatus{Name: dagName, DAGRunID: dagRunID, Status: ir.Succeeded},
