@@ -143,8 +143,9 @@ export function APIKeyFormModal({
         body: {
           name,
           description: description || undefined,
+          // Each request names its own surface enum; the values are the same.
           allowedSurfaces:
-            allowedSurfaces as CreateServiceAccountKeyRequestAllowedSurfaces[],
+            allowedSurfaces as string[] as CreateServiceAccountKeyRequestAllowedSurfaces[],
         },
       })
     );
@@ -254,7 +255,14 @@ export function APIKeyFormModal({
   }
 
   return (
-    <Dialog open={open} onOpenChange={onClose}>
+    // A pending request keeps the dialog open: its answer may hold the only
+    // copy of a new key's secret.
+    <Dialog
+      open={open}
+      onOpenChange={() => {
+        if (!isLoading) onClose();
+      }}
+    >
       <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-lg">
         <DialogHeader>
           <DialogTitle>
@@ -366,7 +374,12 @@ export function APIKeyFormModal({
           </div>
 
           <DialogFooter>
-            <Button type="button" variant="outline" onClick={onClose}>
+            <Button
+              type="button"
+              variant="outline"
+              onClick={onClose}
+              disabled={isLoading}
+            >
               <I18nText text={'Cancel'} />
             </Button>
             <Button
@@ -414,10 +427,15 @@ function ServiceAccountPicker({
       client.GET('/service-accounts', { params: { query: { remoteNode } } })
     ).then((result) => {
       if (!live) return;
+      // An account created here before the list answered stays listed.
       if (result.data) {
-        setAccounts(result.data.serviceAccounts.filter((a) => !a.disabled));
+        const listed = result.data.serviceAccounts.filter((a) => !a.disabled);
+        setAccounts((prev) => [
+          ...listed,
+          ...(prev ?? []).filter((a) => !listed.some((l) => l.id === a.id)),
+        ]);
       } else {
-        setAccounts([]);
+        setAccounts((prev) => prev ?? []);
         setError(result.error?.message || 'Failed to load service accounts');
       }
     });

@@ -364,7 +364,9 @@ describe('APIKeysPage', () => {
     await user.click(
       within(form).getByRole('button', { name: 'New service account' })
     );
-    const accountDialog = (await screen.findAllByRole('dialog')).at(-1)!;
+    const accountDialog = await screen.findByRole('dialog', {
+      name: 'Create service account',
+    });
     fireEvent.change(within(accountDialog).getByLabelText('Name'), {
       target: { value: 'deploy-bot' },
     });
@@ -382,6 +384,142 @@ describe('APIKeysPage', () => {
       '/service-accounts',
       expect.anything()
     );
+  });
+
+  /** An account listed by the service-account API. */
+  function serviceAccount(id: string, name: string, role: UserRole) {
+    return {
+      id,
+      name,
+      role,
+      workspaceAccess: { all: true, grants: [] },
+      disabled: false,
+      keyCount: 0,
+      createdAt: '2026-05-22T00:00:00Z',
+      updatedAt: '2026-05-22T00:00:00Z',
+    };
+  }
+
+  /** Opens Create API Key and switches it to a service account's key. */
+  async function openServiceAccountKeyForm(
+    user: ReturnType<typeof userEvent.setup>
+  ) {
+    renderPage({ apiKeys: [] });
+    await user.click(
+      await screen.findByRole('button', { name: /create api key/i })
+    );
+    const form = await screen.findByRole('dialog');
+    fireEvent.change(within(form).getByLabelText('Name'), {
+      target: { value: 'deploy' },
+    });
+    await user.click(
+      within(form).getByRole('button', { name: 'Service account' })
+    );
+    return form;
+  }
+
+  // The answer of a create holds the only copy of the secret, so the form
+  // cannot be closed while it is pending.
+  it('keeps the key form open until a slow create answers', async () => {
+    const user = userEvent.setup();
+    client.GET.mockResolvedValue({
+      data: {
+        serviceAccounts: [serviceAccount('sa-1', 'ci-bot', UserRole.operator)],
+      },
+      response: { ok: true, status: 200 },
+    });
+    let answer: (value: unknown) => void = () => undefined;
+    client.POST.mockReturnValue(new Promise((resolve) => (answer = resolve)));
+    const form = await openServiceAccountKeyForm(user);
+    await user.click(
+      within(form).getByRole('combobox', { name: 'Service account' })
+    );
+    await user.click(await screen.findByRole('option', { name: 'ci-bot' }));
+    await user.click(within(form).getByRole('button', { name: 'Create key' }));
+
+    expect(within(form).getByRole('button', { name: 'Cancel' })).toBeDisabled();
+    await user.keyboard('{Escape}');
+    expect(screen.getByRole('dialog')).toBeInTheDocument();
+    answer({
+      data: { key: 'dagu_secret', apiKey: makeAPIKey('9') },
+      response: { ok: true, status: 201 },
+    });
+    expect(await screen.findByText('API Key Created')).toBeVisible();
+  });
+
+  // An account created while the list is still loading stays picked when
+  // the older list answers.
+  it('keeps an account created before the list answers', async () => {
+    const user = userEvent.setup();
+    let list: (value: unknown) => void = () => undefined;
+    client.GET.mockReturnValue(new Promise((resolve) => (list = resolve)));
+    client.POST.mockResolvedValue({
+      data: {
+        serviceAccount: serviceAccount('sa-2', 'deploy-bot', UserRole.viewer),
+      },
+      response: { ok: true, status: 201 },
+    });
+    const form = await openServiceAccountKeyForm(user);
+    await user.click(
+      within(form).getByRole('button', { name: 'New service account' })
+    );
+    const accountDialog = await screen.findByRole('dialog', {
+      name: 'Create service account',
+    });
+    fireEvent.change(within(accountDialog).getByLabelText('Name'), {
+      target: { value: 'deploy-bot' },
+    });
+    await user.click(
+      within(accountDialog).getByRole('button', { name: 'Create account' })
+    );
+    await waitFor(() => expect(screen.getAllByRole('dialog')).toHaveLength(1));
+
+    list({
+      data: {
+        serviceAccounts: [serviceAccount('sa-1', 'ci-bot', UserRole.operator)],
+      },
+      response: { ok: true, status: 200 },
+    });
+    await waitFor(() =>
+      expect(within(form).queryByText('operator')).not.toBeInTheDocument()
+    );
+    expect(within(form).getByText('viewer')).toBeVisible();
+  });
+
+  // Saving a key another session revoked closes the editor, so the same
+  // change cannot be sent again, and leaves the reason on the page.
+  it('closes the editor of a service account key found gone', async () => {
+    const user = userEvent.setup();
+    client.PATCH.mockResolvedValue({
+      error: { message: 'not found' },
+      response: { ok: false, status: 404 },
+    });
+    renderPage({
+      apiKeys: [
+        {
+          ...makeAPIKey('1'),
+          serviceAccountId: 'sa-1',
+          serviceAccountName: 'ci-bot',
+        },
+      ],
+    });
+    const row = (await screen.findByText('api-key-1')).closest('tr')!;
+    await user.click(within(row).getByRole('button'));
+    await user.click(await screen.findByRole('menuitem', { name: 'Edit' }));
+    const dialog = await screen.findByRole('dialog');
+    await user.click(
+      within(dialog).getByRole('button', { name: 'Save changes' })
+    );
+
+    await waitFor(() =>
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    );
+    expect(
+      screen.getByText(
+        'The service account or key no longer exists, or you no longer manage it.'
+      )
+    ).toBeVisible();
+    expect(client.PATCH).toHaveBeenCalledTimes(1);
   });
 
   // While projects are on, a manager of a project who is not an admin

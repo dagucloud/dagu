@@ -230,6 +230,7 @@ export default function APIKeysPage() {
   const license = useLicense();
   const isAdmin = useIsAdmin();
   const canManage = useCanManageAPIKeys();
+  const { ts } = useI18n();
   const appBarContext = useContext(AppBarContext);
   const [apiKeys, setApiKeys] = useState<APIKey[]>([]);
   const [isLoading, setIsLoading] = useState(true);
@@ -570,7 +571,11 @@ export default function APIKeysPage() {
             setEditingKey(null);
             fetchAPIKeys();
           }}
-          onGone={() => fetchAPIKeys()}
+          onGone={(message) => {
+            setEditingKey(null);
+            setError(ts(message));
+            fetchAPIKeys();
+          }}
         />
       )}
 
