@@ -108,7 +108,7 @@ wrong and what to do.
 - [RFC 029: Built-in Peer TLS and Worker Invites](../rfcs/029-built-in-peer-tls.md)
   gives the design and its reasons.
 - [Spec 092: Agent Runs on Workers](092-agent-workers.md) owns the
-  placement of untrusted steps on workers. Its deployment sets
+  placement of sandboxed agent steps on workers. Its deployment sets
   `coordinator.require_token` on the coordinator and uses the worker
   credentials of this spec.
 
