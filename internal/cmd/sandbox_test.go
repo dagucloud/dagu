@@ -154,7 +154,8 @@ func TestRestartChecksSandboxBeforeStop(t *testing.T) {
 
 // dagu sandbox check prints the range of restricted user IDs and the result,
 // and exits nonzero when the check fails. Without a sandbox user it says what
-// an untrusted step does.
+// an untrusted step does. It reads only the configuration, so the home holds
+// nothing new afterwards: no state is opened, migrated or changed.
 func TestSandboxCheckCommand(t *testing.T) {
 	t.Parallel()
 
@@ -185,8 +186,9 @@ func TestSandboxCheckCommand(t *testing.T) {
 	})
 }
 
-// runSandboxCheck runs dagu sandbox check with a config file of content and
-// returns its standard output.
+// runSandboxCheck runs dagu sandbox check with a config file of content in a
+// new home and returns its standard output. It fails the test when the
+// command leaves anything in the home besides the config file.
 func runSandboxCheck(t *testing.T, content string) (string, error) {
 	t.Helper()
 	home := t.TempDir()
@@ -198,6 +200,9 @@ func runSandboxCheck(t *testing.T, content string) (string, error) {
 	command.SetErr(io.Discard)
 	command.SetArgs([]string{"check", "--dagu-home", home, "--config", configPath})
 	err := command.ExecuteContext(t.Context())
+	entries, readErr := os.ReadDir(home)
+	require.NoError(t, readErr)
+	require.Len(t, entries, 1, "the command left %v in the home", entries)
 	return out.String(), err
 }
 

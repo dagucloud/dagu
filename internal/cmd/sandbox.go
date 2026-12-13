@@ -23,7 +23,7 @@ func Sandbox() *cobra.Command {
 }
 
 func sandboxCheckCommand() *cobra.Command {
-	return NewCommand(&cobra.Command{
+	cmd := &cobra.Command{
 		Use:   "check",
 		Short: "Check that this host can run untrusted steps with the configured sandbox",
 		Long: `Run the sandbox checks that dagu start, retry, restart, exec and test run
@@ -35,21 +35,34 @@ process, and the process must meet the prerequisites of isolation and
 switch to the restricted user, which needs Linux. Run it as the user and
 with the configuration of the Dagu process that runs steps.
 
+The command reads only the configuration: it opens no state and changes no
+run.
+
 dagu worker --check runs the check of a worker, whose range follows
 worker.max_active_runs, beside its check of the coordinators.
 
 Exits with code 1 when the check fails.`,
 		Example: `  dagu sandbox check
   dagu sandbox check --config /etc/dagu/config.yaml`,
-		Args: cobra.NoArgs,
-	}, nil, runSandboxCheck)
+		Args:         cobra.NoArgs,
+		SilenceUsage: true,
+		RunE:         runSandboxCheck,
+	}
+	initFlags(cmd)
+	return cmd
 }
 
-func runSandboxCheck(ctx *Context, _ []string) error {
-	out := ctx.Command.OutOrStdout()
-	switch ctx.Config.Sandbox.Mode {
+// runSandboxCheck loads the configuration alone, without the state that
+// NewContext opens or migrates, and checks its sandbox.
+func runSandboxCheck(cmd *cobra.Command, _ []string) error {
+	cfg, _, err := loadCommandConfig(cmd, nil)
+	if err != nil {
+		return err
+	}
+	out := cmd.OutOrStdout()
+	switch cfg.Sandbox.Mode {
 	case config.SandboxModeUser:
-		ids, err := untrusted.CheckLocalSandbox(ctx.Config)
+		ids, err := untrusted.CheckLocalSandbox(cfg)
 		return printUserSandboxCheck(out, ids, err)
 	case config.SandboxModeOff:
 		_, _ = fmt.Fprintln(out, "Sandbox: off, an untrusted step runs as the Dagu user")
