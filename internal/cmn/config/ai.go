@@ -5,6 +5,7 @@ package config
 
 import (
 	"fmt"
+	"slices"
 	"time"
 )
 
@@ -54,14 +55,14 @@ func (c AIConfig) ModelCatalog() (refresh, timeout time.Duration) {
 }
 
 // parseAIConfig checks the raw block and returns the typed configuration
-// with a warning for each unknown key. raw is the value of the key ai, or nil
-// when the file has none.
-func parseAIConfig(raw any) (AIConfig, []string, error) {
+// with a warning for each unknown key. raw is the value of the key ai, and
+// present reports whether the file sets the key, also to null.
+func parseAIConfig(raw any, present bool) (AIConfig, []string, error) {
 	cfg := AIConfig{
 		ModelsRefresh: defaultAIModelsRefreshHours * time.Hour,
 		ModelsTimeout: defaultAIModelsTimeoutSec * time.Second,
 	}
-	if raw == nil {
+	if raw == nil && !present {
 		return cfg, nil, nil
 	}
 	block, ok := raw.(map[string]any)
@@ -107,9 +108,10 @@ func aiInt(key string, value any, minimum, maximum int64) (int64, error) {
 	return number, nil
 }
 
-// loadAIConfig reads the block ai of the file.
+// loadAIConfig reads the block ai of the file. A key set to null is a leaf
+// among the keys of the configuration reader, and a block is not.
 func (l *ConfigLoader) loadAIConfig(cfg *Config) error {
-	parsed, warnings, err := parseAIConfig(l.v.Get("ai"))
+	parsed, warnings, err := parseAIConfig(l.v.Get("ai"), slices.Contains(l.v.AllKeys(), "ai"))
 	if err != nil {
 		return err
 	}

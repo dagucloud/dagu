@@ -11,13 +11,15 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// Without the block, the defaults of Spec 093 apply, and no environment
-// variable sets a key of the block.
+// Without the block, or with an empty one, the defaults of Spec 093 apply,
+// and no environment variable sets a key of the block.
 func TestAIDefaults(t *testing.T) {
 	t.Setenv("DAGU_AI_MODELS_TIMEOUT_SEC", "5")
 	t.Setenv("DAGU_AI_REQUIRE_CONNECTIONS", "true")
-	cfg := loadFromYAML(t, "debug: false\n")
-	assert.Equal(t, AIConfig{ModelsRefresh: 24 * time.Hour, ModelsTimeout: 20 * time.Second}, cfg.AI)
+	for _, file := range []string{"debug: false\n", "ai: {}\n"} {
+		cfg := loadFromYAML(t, file)
+		assert.Equal(t, AIConfig{ModelsRefresh: 24 * time.Hour, ModelsTimeout: 20 * time.Second}, cfg.AI, file)
+	}
 }
 
 // The file sets each key. Zero hours is a value: catalogs are read only on a
@@ -63,6 +65,7 @@ func TestAIErrors(t *testing.T) {
 		{"fraction", "ai:\n  models_refresh_hours: 1.5\n", []string{`"ai.models_refresh_hours"`, "1.5"}},
 		{"string for boolean", "ai:\n  require_connections: \"yes\"\n", []string{`"ai.require_connections"`, "a boolean", `got "yes"`}},
 		{"block is not an object", "ai: true\n", []string{`"ai"`, "expected an object", "got true"}},
+		{"block is null", "ai: null\n", []string{`"ai"`, "expected an object", "got null"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			err := loadWithErrorFromYAML(t, tc.yaml)
