@@ -6,17 +6,10 @@ Partially implemented. A section marked "(planned)" is not on main.
 
 Main has [Step secrets](#step-secrets) and [Isolation](#isolation), on Linux with one restricted
 user for each process. For a step of a child DAG that runs in the process of its parent, the
-coordinator checks that the attempt has no final status, but not the status of the step. Main
-picks the isolated steps by another model, which this spec replaces:
+coordinator checks that the attempt has no final status, but not the status of the step.
 
-- Every `agent.run` step is "untrusted". In a DAG with an `agent.run` step, every other step that
-  runs a process is untrusted too, unless it sets the step key `untrusted: false`.
-- An untrusted step runs isolated with `sandbox.mode: user`, and as the Dagu user with
-  `sandbox.mode: off`. Without a mode, it fails with the reason `sandbox_required`.
-- A DAG with an `agent.run` step has step scope: every step gets only the secrets that it lists.
-- With an `agent.run` step, `dagu validate` rejects a step that runs in a container or remotely.
-- The log lines and errors of isolation say "untrusted step", and the marker file is
-  `<work directory>.untrusted-handoff`.
+On main, every `agent.run` step runs isolated (or fails without a sandbox mode), by an older rule
+that pull request #5022 and its follow-ups remove; this spec describes the result.
 
 ## Overview
 

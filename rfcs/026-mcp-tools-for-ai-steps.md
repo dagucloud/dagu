@@ -107,8 +107,8 @@ mcp_servers:
   write tools that run without one. Read-only tools always run without one.
 - **Read-only, by server.** On the built-in presets, a tool is read-only when
   its MCP annotation says `readOnlyHint: true`. Those servers are run by the
-  provider itself, so Dagu trusts their annotations. The MCP spec calls
-  annotations from other servers untrusted, so on an `mcp` connection every
+  provider itself, so Dagu trusts their annotations. The MCP spec says that
+  annotations from other servers cannot be relied on, so on an `mcp` connection every
   tool counts as a write tool unless it is listed in `unattended`.
 - **When a preset has no annotation.** MCP annotations are optional. For a
   Google tool without `readOnlyHint`, Dagu uses a list of read-only tools
@@ -116,7 +116,7 @@ mcp_servers:
   write tool, so a tool Google adds later waits for a person until the list
   names it.
 - **Why tool kind, not content.** The rule depends on what a tool does, not on
-  what the agent read. Dagu cannot tell which tool output is untrusted:
+  what the agent read. Dagu cannot tell which tool output carries injected instructions:
   `search_threads` returns email bodies, which is exactly the content that can
   steer an agent. A write that stays inside the account, such as
   `create_draft`, is a good candidate for `unattended`, since a person still
@@ -548,8 +548,8 @@ Google policy lint.
 - **Opt-in confirmation (`confirm: [tool]`).** The safe setting would depend
   on the author remembering it, and a scheduled agent that reads email would
   run every write unattended by default.
-- **Requiring confirmation only when the agent reads untrusted content.**
-  Dagu cannot tell which tool output is untrusted. Read tools return the
+- **Requiring confirmation only when the agent reads hostile content.**
+  Dagu cannot tell which tool output is hostile. Read tools return the
   email bodies and documents that carry injected instructions, so the rule
   could not be enforced.
 - **Reusing `ask_user` for approvals.** No new task. But its five-question

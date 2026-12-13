@@ -56,9 +56,9 @@ Implemented so far:
 - The [Keys](#keys) of `harness.run`: `connection`, `model`, and `effort`
   of the step and of each `fallback` entry, also from the DAG-level
   `harness` block, on `claude`, `codex`, `opencode`, and `pi`; and
-  `llm.connection` and `llm.model` of the DAG for a step that main
-  treats as untrusted ([Spec 103](103-agent-sandbox.md#status)) and that
-  names no connection, the one case of [Policy](#policy) that applies
+  `llm.connection` and `llm.model` of the DAG for a step that main runs
+  isolated ([Spec 103](103-agent-sandbox.md#status)) and that names no
+  connection, the one case of [Policy](#policy) that applies
   yet. `dagu validate` gives the [Errors](#errors) of these
   keys, `adapter_missing`, `effort_unsupported`, and `option_conflict`.
   Each attempt's connection is a declared connection with the CLI as its

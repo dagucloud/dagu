@@ -15,9 +15,9 @@ input that the agent sets until D03 (#4189) decides how a tool DAG reads one.
 
 Not yet on main: the check of other fields, such as other keys of `with`, `params` or
 `working_dir`, the check of each DAG of `with.dags` and of a tool call, and the scope of agent
-output. On main, agent output is the output of every "untrusted" step of the model that [Spec
-103](103-agent-sandbox.md#status) replaces, so in a DAG with an `agent.run` step the outputs of the
-other steps that run a process count too, and the errors say "untrusted step".
+output. On main, agent output also covers the outputs of the other steps of a DAG with an
+`agent.run` step, by an older rule that pull request #5022 and its follow-ups remove; this spec
+describes the result.
 
 ## Overview
 

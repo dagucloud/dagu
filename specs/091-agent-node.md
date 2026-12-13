@@ -32,9 +32,8 @@ The checks are:
 - a reference to agent data in `prompt`, `system` or a fixed input of a DAG tool ([Spec
   104](104-agent-output.md))
 - the closed schema of the step key `output_schema`, as [Typed result](#typed-result) defines it
-- the model of untrusted steps that [Spec 103](103-agent-sandbox.md#status) replaces: an agent
-  node is untrusted, `untrusted: false` on it is an error, the other steps of its DAG are untrusted
-  by default, and a step that runs its process in a container or on another host is refused
+- the isolation of every `agent.run` step, or its failure without a sandbox mode, by an older rule
+  of [Spec 103](103-agent-sandbox.md#status) that pull request #5022 and its follow-ups remove
 
 A step with `container` is refused. An agent node in the body of a `foreach` step or in a DAG of
 `type: agent` gets an error that names the place. `dagu validate` prints every error of a step, and

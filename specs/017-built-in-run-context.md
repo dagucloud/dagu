@@ -435,9 +435,9 @@ Rules:
   environment values.
 - They are not protected Dagu-managed environment names under Spec 006.
 - They follow Spec 006 runtime-param precedence after parameter resolution.
-- They are untrusted trigger input. They must not carry credentials,
-  authorization headers, cookies, or values used by Dagu itself for
-  authorization decisions.
+- They are trigger input that Dagu does not control. They must not carry
+  credentials, authorization headers, cookies, or values used by Dagu
+  itself for authorization decisions.
 - When a DAG explicitly declares either name as a runtime parameter, that name
   behaves as a normal user parameter for that DAG.
 - When a webhook trigger supplies either name and the DAG does not declare it
@@ -530,7 +530,7 @@ Rules:
 
 - Context values must be treated as ordinary workflow input by the step that
   consumes them.
-- Trigger payloads and trigger headers are untrusted external input.
+- Trigger payloads and trigger headers are external input that Dagu does not control.
 - Compatibility JSON-string environment values must not include Dagu-managed
   secret values or authenticators.
 - Compatibility JSON-string environment values must not include unallowlisted

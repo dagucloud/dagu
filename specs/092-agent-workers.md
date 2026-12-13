@@ -8,8 +8,7 @@ On main:
 
 - A worker reports its sandbox mode, and the coordinator places a run that needs a sandbox, as the
   definition reads when the run is dispatched, only on a worker that reports `user` or `off`, by
-  the other rules of [Routing](#routing-planned). A run that reaches a worker without a mode all
-  the same fails its untrusted step with `sandbox_required`.
+  the other rules of [Routing](#routing-planned).
 - Before it enrolls or polls, a worker with `sandbox.mode: user` checks the kernel and privilege
   prerequisites of an isolated step, that it can use each ID of its range of restricted users
   ([Spec 103](103-agent-sandbox.md#the-restricted-user)) as a user ID and a group ID, and that a
@@ -21,20 +20,18 @@ On main:
 - On a worker, an `agent.run` step fails when Dagu sets up its executor, before its CLI starts:
   `step "<name>": agent.run is not supported on a worker by this version of Dagu yet; run the DAG
   without a worker`. Admission can refuse the run before any step starts, and the sandbox setup of
-  [Spec 103](103-agent-sandbox.md#status) can fail the step before executor setup, such as with
-  `sandbox_required` when the worker sets no `sandbox.mode`.
-- A worker runs the other untrusted steps of Spec 103 with the sandbox of its own configuration,
-  the one it checked, also when it is embedded.
-  With `sandbox.mode: user`, the process uses the first ID of its range as its one restricted user
-  for its isolated steps and runs them one at a time, and a run with no untrusted step runs as the
-  worker user. When it sets up an isolated step, it checks the kernel and privilege prerequisites,
-  checks that the ID of its restricted user is no user account or group of the host, and clears
-  the processes of that user, and a failure fails that step.
+  [Spec 103](103-agent-sandbox.md#status) can fail the step before executor setup.
+- A worker runs isolated steps with the sandbox of its own configuration, the one it checked, also
+  when it is embedded. With `sandbox.mode: user`, the process uses the first ID of its range as its
+  one restricted user for its isolated steps and runs them one at a time. When it sets up an
+  isolated step, it checks the kernel and privilege prerequisites, checks that the ID of its
+  restricted user is no user account or group of the host, and clears the processes of that user,
+  and a failure fails that step.
 - When a task returns, the worker tries to remove the work directory and the staging directories
   that it made for the run. A removal can fail, and the worker then logs it. An abrupt end of the
   process leaves the files.
 - After Spec 103 stops the isolation of the process, the worker keeps polling, and later execution
-  that the isolation check of Spec 103 covers fails in that process. A run with no untrusted step
+  that the isolation check of Spec 103 covers fails in that process. A run with no isolated step
   still runs.
 - On a worker, a `harness.run` attempt with a model connection sends its requests through the relay
   to the gateway in the coordinator, within the limits of [Spec 094](094-ai-gateway.md#status).
@@ -45,8 +42,8 @@ On main:
   step on a worker is refused. Only a step of the DAG of the dispatched attempt gets them: a step of
   a child DAG that runs in the process of the worker fails its mount with `skills_mount`.
 
-On main, a run "needs a sandbox" when it has a step that is untrusted in the model that [Spec
-103](103-agent-sandbox.md#status) replaces, and the mode `off` counts as a sandbox.
+On main, every `agent.run` step runs isolated (or fails without a sandbox mode), by an older rule
+that pull request #5022 and its follow-ups remove; this spec describes the result.
 
 Not implemented yet: the [Routing](#routing-planned) by the key `with.sandbox` of `agent.run`, the
 pool of restricted users, one for each sandboxed agent step
