@@ -1,17 +1,13 @@
 package main
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
 	"io/fs"
-	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
 	"time"
-
-	mcpsdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 )
@@ -137,69 +133,17 @@ func waitForStop() {
 	os.Exit(1)
 }
 
-// bridgeCall is a call that the bridge scenario makes, with its result.
-type bridgeCall struct {
-	Name    string `json:"name"`
-	IsError bool   `json:"isError"`
-	Text    string `json:"text"`
-}
-
-// bridgeCalls are the calls of the bridge scenario, in order.
-var bridgeCalls = []bridgeCall{
-	{Name: "lookup"},
-	{Name: "broken"},
-	{Name: "nothing"},
-	{Name: "lookup"},
-}
-
-// bridge lists the tools of server, the server dagu of the MCP config, makes
-// bridgeCalls, and writes the tools and the calls to bridge.json. It prints
-// the bridge secret to stderr and in the stream, which Dagu masks in both.
+// bridge calls the tools of server, the server dagu of the MCP config, with
+// bridgeCalls, and prints each as a tool_use. It prints the bridge secret to
+// stderr and in the stream, which Dagu masks in both.
 func bridge(server mcpServer) {
 	fmt.Println(initDagu)
 	fmt.Fprintf(os.Stderr, "bridge secret %s\n", server.secret())
 	fmt.Printf(`{"type":"assistant","message":{"content":[{"type":"text","text":"bridge secret %s"}]}}`+"\n", server.secret())
-
-	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
-	defer cancel()
-	client := mcpsdk.NewClient(&mcpsdk.Implementation{Name: "claude", Version: "v0"}, nil)
-	session, err := client.Connect(ctx, &mcpsdk.StreamableClientTransport{
-		Endpoint:             server.URL,
-		HTTPClient:           &http.Client{Transport: headers(server.Headers)},
-		DisableStandaloneSSE: true,
-	}, nil)
-	check(err)
-	defer func() { _ = session.Close() }()
-	tools, err := session.ListTools(ctx, nil)
-	check(err)
-	calls := make([]bridgeCall, 0, len(bridgeCalls))
-	for _, call := range bridgeCalls {
-		result, err := session.CallTool(ctx, &mcpsdk.CallToolParams{Name: call.Name})
-		check(err)
-		call.IsError = result.IsError
-		for _, content := range result.Content {
-			if part, ok := content.(*mcpsdk.TextContent); ok {
-				call.Text += part.Text
-			}
-		}
-		calls = append(calls, call)
+	callBridge(server.URL, server.Headers, bridgeCalls, func(int, string) {}, func(_ int, call bridgeCall) {
 		fmt.Printf(`{"type":"assistant","message":{"content":[{"type":"tool_use","name":"mcp__dagu__%s"}]}}`+"\n", call.Name)
-	}
-	data, err := json.Marshal(map[string]any{"tools": tools.Tools, "calls": calls})
-	check(err)
-	check(os.WriteFile("bridge.json", data, 0o600))
+	})
 	fmt.Println(done)
-}
-
-// headers adds the headers of the MCP config to each request.
-type headers map[string]string
-
-func (h headers) RoundTrip(req *http.Request) (*http.Response, error) {
-	req = req.Clone(req.Context())
-	for name, value := range h {
-		req.Header.Set(name, value)
-	}
-	return http.DefaultTransport.RoundTrip(req)
 }
 
 // mcpConfig is the MCP config of an attempt.
@@ -209,8 +153,8 @@ type mcpConfig struct {
 
 // mcpServer is a server of the MCP config.
 type mcpServer struct {
-	URL     string            `json:"url"`
-	Headers map[string]string `json:"headers"`
+	URL     string  `json:"url"`
+	Headers headers `json:"headers"`
 }
 
 func (s mcpServer) secret() string {

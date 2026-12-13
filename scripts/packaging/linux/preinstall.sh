@@ -1,5 +1,5 @@
 #!/bin/sh
-# Copyright (C) 2026 Yota Hamada
+# Copyright The Dagu Authors
 # SPDX-License-Identifier: GPL-3.0-or-later
 
 # Creates the system account that dagu.service runs as. It runs before the

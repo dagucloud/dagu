@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 // Package spec067_harness tests the harness executor through the Dagu binary.
@@ -251,6 +251,11 @@ steps:
 			name:       "with.prompt_args is rejected in favor of a named harnesses entry",
 			file:       "invalid_prompt_args_in_with.yaml",
 			wantStderr: "config.prompt_args is not supported",
+		},
+		{
+			name:       "with.mcp_servers is refused until the MCP gateway exists",
+			file:       "invalid_mcp_servers_in_with.yaml",
+			wantStderr: `key "mcp_servers" of harness.run is not supported by this version of Dagu yet`,
 		},
 		{
 			name:       "a harnesses: definition missing binary",

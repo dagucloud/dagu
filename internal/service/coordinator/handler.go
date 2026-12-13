@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package coordinator
@@ -3421,7 +3421,7 @@ func (h *Handler) ReportStatus(ctx context.Context, req *coordinatorv1.ReportSta
 			h.syncReportedStatus(ctx, h.attemptOwnership(), req.WorkerId, dagRunStatus, bootstrappedAttempt.ID())
 			h.closeCachedInactiveAttempt(ctx, dagRunStatus, bootstrappedAttempt)
 
-			return &coordinatorv1.ReportStatusResponse{Accepted: true}, nil
+			return &coordinatorv1.ReportStatusResponse{Accepted: true, SavedAttemptId: dagRunStatus.AttemptID}, nil
 		}
 		if errors.Is(err, dagrun.ErrDAGRunIDNotFound) || errors.Is(err, dagrun.ErrNoStatusData) {
 			logRejectedRemoteStatusUpdate(ctx, req.WorkerId, dagRunStatus, nil, remoteAttemptRejectedLeaseInactive)
@@ -3553,7 +3553,7 @@ func (h *Handler) ReportStatus(ctx context.Context, req *coordinatorv1.ReportSta
 	h.syncReportedStatus(ctx, ownership, req.WorkerId, dagRunStatus, attempt.ID())
 	h.closeCachedInactiveAttempt(ctx, dagRunStatus, attempt)
 
-	return &coordinatorv1.ReportStatusResponse{Accepted: true}, nil
+	return &coordinatorv1.ReportStatusResponse{Accepted: true, SavedAttemptId: dagRunStatus.AttemptID}, nil
 }
 
 // Once the status is persisted, finish tracking even if the worker disconnects.

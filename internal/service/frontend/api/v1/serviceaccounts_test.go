@@ -1,9 +1,11 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package api_test
 
 import (
+	"encoding/json"
+	"fmt"
 	"net/http"
 	"os"
 	"runtime"
@@ -269,4 +271,283 @@ func TestServiceAccounts_Audit(t *testing.T) {
 	for _, body := range append(answers, resp.Body) {
 		assert.NotContains(t, body, key.Key)
 	}
+}
+
+// createServiceAccountKey creates a key named name on the account with the
+// given ID through /service-accounts.
+func createServiceAccountKey(t *testing.T, server test.Server, token, accountID, name string) api.CreateAPIKeyResponse {
+	t.Helper()
+	var created api.CreateAPIKeyResponse
+	server.Client().Post(serviceAccountsPath+"/"+accountID+"/keys", newServiceAccountKeyRequest(name)).
+		WithBearerToken(token).ExpectStatus(http.StatusCreated).Send(t).Unmarshal(t, &created)
+	require.NotEmpty(t, created.Key)
+	return created
+}
+
+func newServiceAccountKeyRequest(name string) api.CreateServiceAccountKeyRequest {
+	return api.CreateServiceAccountKeyRequest{
+		Name:            name,
+		AllowedSurfaces: []api.CreateServiceAccountKeyRequestAllowedSurfaces{api.CreateServiceAccountKeyRequestAllowedSurfacesRestApi},
+	}
+}
+
+// An account's keys run as the account and are listed with it and through
+// /api-keys. Each key changes and goes on its own. Under an account, a key
+// of another account is not found, and the 11th key answers 409.
+func TestServiceAccounts_Keys(t *testing.T) {
+	t.Parallel()
+	server := setupBuiltinAuthServer(t)
+	admin := getAdminToken(t, server)
+	account := createServiceAccount(t, server, admin, api.CreateServiceAccountRequest{Name: "ci-bot", Role: api.UserRoleOperator})
+	keysPath := serviceAccountsPath + "/" + account.Id + "/keys"
+
+	first := createServiceAccountKey(t, server, admin, account.Id, "ci-1")
+	second := createServiceAccountKey(t, server, admin, account.Id, "ci-2")
+	assert.Equal(t, account.Id, *first.ApiKey.ServiceAccountId)
+	assert.Equal(t, "ci-bot", *first.ApiKey.ServiceAccountName)
+	assert.Equal(t, api.UserRoleOperator, first.ApiKey.Role)
+	for _, secret := range []string{first.Key, second.Key} {
+		server.Client().Get("/api/v1/dag-runs").WithBearerToken(secret).ExpectStatus(http.StatusOK).Send(t)
+	}
+	assert.Equal(t, 2, listServiceAccounts(t, server, admin)[0].KeyCount)
+	var details api.ServiceAccountDetailsResponse
+	server.Client().Get(serviceAccountsPath+"/"+account.Id).WithBearerToken(admin).
+		ExpectStatus(http.StatusOK).Send(t).Unmarshal(t, &details)
+	require.Len(t, details.ApiKeys, 2)
+	assert.Equal(t, []string{"ci-1", "ci-2"}, []string{details.ApiKeys[0].Name, details.ApiKeys[1].Name})
+	var keys api.APIKeysListResponse
+	server.Client().Get("/api/v1/api-keys").WithBearerToken(admin).ExpectStatus(http.StatusOK).Send(t).Unmarshal(t, &keys)
+	require.Len(t, keys.ApiKeys, 2)
+	for _, key := range keys.ApiKeys {
+		assert.Equal(t, account.Id, *key.ServiceAccountId)
+	}
+
+	name := "ci-first"
+	mcpOnly := []api.UpdateServiceAccountKeyRequestAllowedSurfaces{api.UpdateServiceAccountKeyRequestAllowedSurfacesMcp}
+	var updated api.APIKeyResponse
+	server.Client().Patch(keysPath+"/"+first.ApiKey.Id, api.UpdateServiceAccountKeyRequest{Name: &name, AllowedSurfaces: &mcpOnly}).
+		WithBearerToken(admin).ExpectStatus(http.StatusOK).Send(t).Unmarshal(t, &updated)
+	assert.Equal(t, "ci-first", updated.ApiKey.Name)
+	server.Client().Get("/api/v1/dag-runs").WithBearerToken(first.Key).ExpectStatus(http.StatusForbidden).Send(t)
+
+	other := createAccountKey(t, server, admin, "other-1", "other")
+	server.Client().Patch(keysPath+"/"+other.ApiKey.Id, api.UpdateServiceAccountKeyRequest{Name: &name}).
+		WithBearerToken(admin).ExpectStatus(http.StatusNotFound).Send(t)
+	server.Client().Delete(keysPath + "/" + other.ApiKey.Id).WithBearerToken(admin).ExpectStatus(http.StatusNotFound).Send(t)
+	server.Client().Delete(serviceAccountsPath + "/missing/keys/" + first.ApiKey.Id).
+		WithBearerToken(admin).ExpectStatus(http.StatusNotFound).Send(t)
+	server.Client().Post(serviceAccountsPath+"/missing/keys", newServiceAccountKeyRequest("orphan")).
+		WithBearerToken(admin).ExpectStatus(http.StatusNotFound).Send(t)
+
+	server.Client().Delete(keysPath + "/" + first.ApiKey.Id).WithBearerToken(admin).ExpectStatus(http.StatusNoContent).Send(t)
+	server.Client().Get("/api/v1/dag-runs").WithBearerToken(first.Key).ExpectStatus(http.StatusUnauthorized).Send(t)
+	server.Client().Get("/api/v1/dag-runs").WithBearerToken(second.Key).ExpectStatus(http.StatusOK).Send(t)
+	server.Client().Get(serviceAccountsPath+"/"+account.Id).WithBearerToken(admin).
+		ExpectStatus(http.StatusOK).Send(t).Unmarshal(t, &details)
+	assert.Equal(t, 1, details.ServiceAccount.KeyCount)
+
+	for i := 2; i <= 10; i++ {
+		createServiceAccountKey(t, server, admin, account.Id, fmt.Sprintf("ci-%d", i+1))
+	}
+	resp := server.Client().Post(keysPath, newServiceAccountKeyRequest("ci-12")).
+		WithBearerToken(admin).ExpectStatus(http.StatusConflict).Send(t)
+	assert.Contains(t, resp.Body, "at most 10 keys")
+}
+
+// A project manager manages the keys of an account it manages, and gets 404
+// for the keys of any other account.
+func TestServiceAccounts_KeysProjectManager(t *testing.T) {
+	t.Parallel()
+	server := setupProjectsAuthServer(t, "payments", "infra")
+	admin := getAdminToken(t, server)
+	manager := createProjectManagerKey(t, server, admin)
+	runner := createServiceAccount(t, server, manager.Key, api.CreateServiceAccountRequest{
+		Name: "payments-runner", Role: api.UserRoleViewer,
+		WorkspaceAccess: &api.WorkspaceAccess{All: false, Grants: []api.WorkspaceGrant{}},
+		ProjectGrants:   &api.ProjectGrants{{Project: "payments", Role: api.UserRoleOperator}},
+	})
+	serverWide := createServiceAccount(t, server, admin, api.CreateServiceAccountRequest{Name: "server-wide", Role: api.UserRoleOperator})
+	wideKey := createServiceAccountKey(t, server, admin, serverWide.Id, "wide-1")
+
+	key := createServiceAccountKey(t, server, manager.Key, runner.Id, "runner-1")
+	name := "runner-first"
+	server.Client().Patch(serviceAccountsPath+"/"+runner.Id+"/keys/"+key.ApiKey.Id, api.UpdateServiceAccountKeyRequest{Name: &name}).
+		WithBearerToken(manager.Key).ExpectStatus(http.StatusOK).Send(t)
+
+	widePath := serviceAccountsPath + "/" + serverWide.Id + "/keys"
+	server.Client().Post(widePath, newServiceAccountKeyRequest("wide-2")).
+		WithBearerToken(manager.Key).ExpectStatus(http.StatusNotFound).Send(t)
+	server.Client().Patch(widePath+"/"+wideKey.ApiKey.Id, api.UpdateServiceAccountKeyRequest{Name: &name}).
+		WithBearerToken(manager.Key).ExpectStatus(http.StatusNotFound).Send(t)
+	server.Client().Delete(widePath + "/" + wideKey.ApiKey.Id).
+		WithBearerToken(manager.Key).ExpectStatus(http.StatusNotFound).Send(t)
+	server.Client().Delete(serviceAccountsPath + "/" + runner.Id + "/keys/" + key.ApiKey.Id).
+		WithBearerToken(manager.Key).ExpectStatus(http.StatusNoContent).Send(t)
+}
+
+// Keys created on an account count toward the key limit of a server without
+// a license.
+func TestServiceAccounts_KeysCommunityLimit(t *testing.T) {
+	t.Parallel()
+	server := setupBuiltinAuthCommunityServer(t)
+	admin := getAdminToken(t, server)
+	account := createServiceAccount(t, server, admin, api.CreateServiceAccountRequest{Name: "ci", Role: api.UserRoleViewer})
+	createAccountKey(t, server, admin, "solo-1", "solo")
+	createServiceAccountKey(t, server, admin, account.Id, "ci-1")
+
+	resp := server.Client().Post(serviceAccountsPath+"/"+account.Id+"/keys", newServiceAccountKeyRequest("ci-2")).
+		WithBearerToken(admin).ExpectStatus(http.StatusForbidden).Send(t)
+	assert.Contains(t, resp.Body, "up to 2 API keys")
+}
+
+// Through /api-keys, a change to the access or account name of a key whose
+// account holds other keys answers 409 naming the account and changes
+// nothing. Deleting one of its keys leaves the account, after which such a
+// change applies to the account.
+func TestServiceAccounts_APIKeysOnSharedAccount(t *testing.T) {
+	t.Parallel()
+	server := setupBuiltinAuthServer(t)
+	admin := getAdminToken(t, server)
+	account := createServiceAccount(t, server, admin, api.CreateServiceAccountRequest{Name: "ci-bot", Role: api.UserRoleOperator})
+	first := createServiceAccountKey(t, server, admin, account.Id, "ci-1")
+	second := createServiceAccountKey(t, server, admin, account.Id, "ci-2")
+	keyPath := "/api/v1/api-keys/" + first.ApiKey.Id
+
+	viewer, operator, renamed, current := api.UserRoleViewer, api.UserRoleOperator, "renamed", "ci-bot"
+	for _, change := range []api.UpdateAPIKeyRequest{
+		{Role: &viewer},
+		{ServiceAccountName: &renamed},
+	} {
+		resp := server.Client().Patch(keyPath, change).WithBearerToken(admin).ExpectStatus(http.StatusConflict).Send(t)
+		assert.Contains(t, resp.Body, `\"ci-bot\"`)
+		assert.Contains(t, resp.Body, account.Id)
+	}
+	keyName := "ci-first"
+	server.Client().Patch(keyPath, api.UpdateAPIKeyRequest{Role: &operator, ServiceAccountName: &current, Name: &keyName}).
+		WithBearerToken(admin).ExpectStatus(http.StatusOK).Send(t)
+	list := listServiceAccounts(t, server, admin)
+	require.Len(t, list, 1)
+	assert.Equal(t, "ci-bot", list[0].Name)
+	assert.Equal(t, api.UserRoleOperator, list[0].Role)
+
+	server.Client().Delete("/api/v1/api-keys/" + second.ApiKey.Id).WithBearerToken(admin).ExpectStatus(http.StatusNoContent).Send(t)
+	server.Client().Get("/api/v1/dag-runs").WithBearerToken(first.Key).ExpectStatus(http.StatusOK).Send(t)
+	server.Client().Patch(keyPath, api.UpdateAPIKeyRequest{Role: &viewer}).WithBearerToken(admin).ExpectStatus(http.StatusOK).Send(t)
+	list = listServiceAccounts(t, server, admin)
+	require.Len(t, list, 1)
+	assert.Equal(t, api.UserRoleViewer, list[0].Role)
+	assert.Equal(t, 1, list[0].KeyCount)
+}
+
+// Each key create, change, and delete, through /service-accounts and through
+// /api-keys, writes an api_key entry that names the key's account. No entry
+// and no answer other than the create holds a key secret.
+func TestServiceAccounts_KeyAudit(t *testing.T) {
+	t.Parallel()
+	server := setupBuiltinAuthServer(t, func(cfg *config.Config) { cfg.Server.Audit.Enabled = true })
+	admin := getAdminToken(t, server)
+	account := createServiceAccount(t, server, admin, api.CreateServiceAccountRequest{Name: "ci-bot", Role: api.UserRoleOperator})
+	keysPath := serviceAccountsPath + "/" + account.Id + "/keys"
+
+	created := createServiceAccountKey(t, server, admin, account.Id, "ci-1")
+	listed := createServiceAccountKey(t, server, admin, account.Id, "ci-2")
+	name := "ci-first"
+	answers := []string{
+		server.Client().Patch(keysPath+"/"+created.ApiKey.Id, api.UpdateServiceAccountKeyRequest{Name: &name}).
+			WithBearerToken(admin).ExpectStatus(http.StatusOK).Send(t).Body,
+		server.Client().Get("/api/v1/api-keys").WithBearerToken(admin).ExpectStatus(http.StatusOK).Send(t).Body,
+		server.Client().Get(serviceAccountsPath + "/" + account.Id).WithBearerToken(admin).ExpectStatus(http.StatusOK).Send(t).Body,
+	}
+	description := "deploys"
+	server.Client().Patch("/api/v1/api-keys/"+listed.ApiKey.Id, api.UpdateAPIKeyRequest{Description: &description}).
+		WithBearerToken(admin).ExpectStatus(http.StatusOK).Send(t)
+	server.Client().Delete(keysPath + "/" + created.ApiKey.Id).WithBearerToken(admin).ExpectStatus(http.StatusNoContent).Send(t)
+	server.Client().Delete("/api/v1/api-keys/" + listed.ApiKey.Id).WithBearerToken(admin).ExpectStatus(http.StatusNoContent).Send(t)
+
+	resp := server.Client().Get("/api/v1/audit?category=api_key").WithBearerToken(admin).ExpectStatus(http.StatusOK).Send(t)
+	var logs api.AuditLogsResponse
+	resp.Unmarshal(t, &logs)
+	var actions []string
+	for _, entry := range logs.Entries {
+		if !strings.HasPrefix(entry.Action, "api_key_") {
+			continue
+		}
+		actions = append(actions, entry.Action)
+		require.NotNil(t, entry.Details, entry.Action)
+		var details map[string]any
+		require.NoError(t, json.Unmarshal([]byte(*entry.Details), &details))
+		assert.Equal(t, account.Id, details["service_account_id"], entry.Action)
+		assert.Equal(t, "ci-bot", details["service_account_name"], entry.Action)
+	}
+	assert.ElementsMatch(t, []string{
+		"api_key_create", "api_key_create", "api_key_update", "api_key_update", "api_key_delete", "api_key_delete",
+	}, actions)
+	for _, body := range append(answers, resp.Body) {
+		assert.NotContains(t, body, created.Key)
+		assert.NotContains(t, body, listed.Key)
+	}
+}
+
+// A rename through /api-keys to a taken name stores a numbered name, and
+// the key's audit entry names the account as stored.
+func TestServiceAccounts_KeyAuditNamesStoredAccount(t *testing.T) {
+	t.Parallel()
+	server := setupBuiltinAuthServer(t, func(cfg *config.Config) { cfg.Server.Audit.Enabled = true })
+	admin := getAdminToken(t, server)
+	createServiceAccount(t, server, admin, api.CreateServiceAccountRequest{Name: "taken", Role: api.UserRoleViewer})
+	key := createAccountKey(t, server, admin, "solo-1", "solo")
+
+	taken := "taken"
+	var updated api.APIKeyResponse
+	server.Client().Patch("/api/v1/api-keys/"+key.ApiKey.Id, api.UpdateAPIKeyRequest{ServiceAccountName: &taken}).
+		WithBearerToken(admin).ExpectStatus(http.StatusOK).Send(t).Unmarshal(t, &updated)
+	require.Equal(t, "taken-2", *updated.ApiKey.ServiceAccountName)
+
+	var logs api.AuditLogsResponse
+	server.Client().Get("/api/v1/audit?category=api_key").WithBearerToken(admin).
+		ExpectStatus(http.StatusOK).Send(t).Unmarshal(t, &logs)
+	found := false
+	for _, entry := range logs.Entries {
+		if entry.Action != "api_key_update" {
+			continue
+		}
+		found = true
+		var details map[string]any
+		require.NoError(t, json.Unmarshal([]byte(*entry.Details), &details))
+		assert.Equal(t, "taken-2", details["service_account_name"])
+	}
+	assert.True(t, found)
+}
+
+// A caller that is itself a service-account key creates a key on another
+// account. The entry names the account of the new key, and the caller as
+// its subject.
+func TestServiceAccounts_KeyAuditByServiceAccountCaller(t *testing.T) {
+	t.Parallel()
+	server := setupBuiltinAuthServer(t, func(cfg *config.Config) { cfg.Server.Audit.Enabled = true })
+	admin := getAdminToken(t, server)
+	caller := createAccountKey(t, server, admin, "ops-1", "ops")
+	callerToken := caller.Key
+	adminRole := api.UserRoleAdmin
+	server.Client().Patch("/api/v1/api-keys/"+caller.ApiKey.Id, api.UpdateAPIKeyRequest{Role: &adminRole}).
+		WithBearerToken(admin).ExpectStatus(http.StatusOK).Send(t)
+	target := createServiceAccount(t, server, admin, api.CreateServiceAccountRequest{Name: "ci-bot", Role: api.UserRoleViewer})
+	createServiceAccountKey(t, server, callerToken, target.Id, "ci-1")
+
+	var logs api.AuditLogsResponse
+	server.Client().Get("/api/v1/audit?category=api_key").WithBearerToken(admin).
+		ExpectStatus(http.StatusOK).Send(t).Unmarshal(t, &logs)
+	found := false
+	for _, entry := range logs.Entries {
+		if entry.Action != "api_key_create" || entry.Details == nil || !strings.Contains(*entry.Details, "ci-1") {
+			continue
+		}
+		found = true
+		var details map[string]any
+		require.NoError(t, json.Unmarshal([]byte(*entry.Details), &details))
+		assert.Equal(t, target.Id, details["service_account_id"])
+		assert.Equal(t, "ci-bot", details["service_account_name"])
+		assert.Equal(t, *caller.ApiKey.ServiceAccountId, details["subject_id"])
+	}
+	assert.True(t, found)
 }

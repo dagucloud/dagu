@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package file
@@ -641,22 +641,19 @@ func removeGrants(ctx context.Context, server *ServerStores, id string, opts Del
 }
 
 // accountKeysDeleter returns what deletes every key of a service account.
-// It reads the keys once, on its first call, so that one removal reads them
-// once however many accounts it deletes.
+// It reads the keys on each call, which runs under the lock that holds back
+// a key create on that account, so a key created on an account after an
+// earlier account was deleted is not missed.
 func accountKeysDeleter(keys auth.APIKeyStore) func(ctx context.Context, accountID string) error {
-	var byAccount map[string][]*auth.APIKey
 	return func(ctx context.Context, accountID string) error {
-		if byAccount == nil {
-			list, err := keys.List(ctx)
-			if err != nil {
-				return fmt.Errorf("read the API keys: %w", err)
-			}
-			byAccount = make(map[string][]*auth.APIKey)
-			for _, key := range list {
-				byAccount[key.ServiceAccountID] = append(byAccount[key.ServiceAccountID], key)
-			}
+		list, err := keys.List(ctx)
+		if err != nil {
+			return fmt.Errorf("read the API keys: %w", err)
 		}
-		for _, key := range byAccount[accountID] {
+		for _, key := range list {
+			if key.ServiceAccountID != accountID {
+				continue
+			}
 			if err := keys.Delete(ctx, key.ID); err != nil && !errors.Is(err, auth.ErrAPIKeyNotFound) {
 				return fmt.Errorf("delete API key %s: %w", key.Name, err)
 			}

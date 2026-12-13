@@ -346,6 +346,50 @@ export interface paths {
         patch: operations["updateServiceAccount"];
         trace?: never;
     };
+    "/service-accounts/{serviceAccountId}/keys": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Create service account key
+         * @description Creates a key that runs as the account. The full key is returned only in this response. An account holds at most 10 keys. Community edition installs can create up to 2 API keys in all.
+         */
+        post: operations["createServiceAccountKey"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/service-accounts/{serviceAccountId}/keys/{keyId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Delete service account key
+         * @description Deletes a key of the account. The account and its other keys stay.
+         */
+        delete: operations["deleteServiceAccountKey"];
+        options?: never;
+        head?: never;
+        /**
+         * Update service account key
+         * @description Changes a key's name, description, or allowed surfaces. Fields left out stay as they are.
+         */
+        patch: operations["updateServiceAccountKey"];
+        trace?: never;
+    };
     "/workers": {
         parameters: {
             query?: never;
@@ -10872,6 +10916,24 @@ export interface components {
             /** @description True stops every key of the account; false restores them */
             disabled?: boolean;
         };
+        /** @description Create service account key request. The key runs as the account and has its access. */
+        CreateServiceAccountKeyRequest: {
+            /** @description Human-readable name, unique across all keys */
+            name: string;
+            /** @description Purpose description */
+            description?: string;
+            /** @description Interfaces where this API key may be accepted */
+            allowedSurfaces: CreateServiceAccountKeyRequestAllowedSurfaces[];
+        };
+        /** @description Update service account key request. Fields left out stay as they are. */
+        UpdateServiceAccountKeyRequest: {
+            /** @description New name */
+            name?: string;
+            /** @description New description */
+            description?: string;
+            /** @description Interfaces where this API key may be accepted */
+            allowedSurfaces?: UpdateServiceAccountKeyRequestAllowedSurfaces[];
+        };
         /** @description Generic success response */
         SuccessResponse: {
             /** @description Success message */
@@ -13613,7 +13675,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Name already exists */
+            /** @description Name already exists, or a change to the access or service account name of a key whose account holds other keys */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -13930,6 +13992,229 @@ export interface operations {
                 };
             };
             /** @description Name already exists, ignoring case */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    createServiceAccountKey: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description unique identifier of the service account */
+                serviceAccountId: components["parameters"]["ServiceAccountId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateServiceAccountKeyRequest"];
+            };
+        };
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CreateAPIKeyResponse"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Requires admin role, or the manager role in a project, or community API key limit reached */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Not found, or not managed by the caller */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Key name already exists, or the account holds 10 keys */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    deleteServiceAccountKey: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description unique identifier of the service account */
+                serviceAccountId: components["parameters"]["ServiceAccountId"];
+                /** @description unique identifier of the API key */
+                keyId: components["parameters"]["APIKeyId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Key deleted */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Requires admin role, or the manager role in a project */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Not found, not a key of the account, or not managed by the caller */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    updateServiceAccountKey: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description unique identifier of the service account */
+                serviceAccountId: components["parameters"]["ServiceAccountId"];
+                /** @description unique identifier of the API key */
+                keyId: components["parameters"]["APIKeyId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateServiceAccountKeyRequest"];
+            };
+        };
+        responses: {
+            /** @description Updated key */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIKeyResponse"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Requires admin role, or the manager role in a project */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Not found, not a key of the account, or not managed by the caller */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Key name already exists */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -33968,6 +34253,16 @@ export enum UpdateAPIKeyRequestAllowedSurfaces {
 export enum UpdateAPIKeyRequestAttributionClass {
     user_owned = "user_owned",
     service_account = "service_account"
+}
+export enum CreateServiceAccountKeyRequestAllowedSurfaces {
+    rest_api = "rest_api",
+    mcp = "mcp",
+    a2a = "a2a"
+}
+export enum UpdateServiceAccountKeyRequestAllowedSurfaces {
+    rest_api = "rest_api",
+    mcp = "mcp",
+    a2a = "a2a"
 }
 export enum SyncStatus {
     synced = "synced",

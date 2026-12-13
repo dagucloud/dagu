@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package spec_test
@@ -504,7 +504,7 @@ func TestAgentRunErrorsPrintNoValue(t *testing.T) {
 		"{ provider: claude, prompt: hello, effort: " + secret + " }",
 		"{ provider: claude, prompt: hello, model: { name: " + secret + " } }",
 		"{ provider: claude, prompt: hello, max_tool_calls: " + secret + " }",
-		"{ provider: codex, prompt: hello, system: " + secret + ", max_tool_calls: 5 }",
+		"{ provider: codex, prompt: hello, system: " + secret + ", max_tool_iterations: 5 }",
 		"{ provider: claude, prompt: hello, tools: " + secret + " }",
 		"{ provider: claude, prompt: hello, tools: [" + secret + "] }",
 		"{ provider: claude, prompt: hello, tools: { bogus: " + secret + " } }",
@@ -779,6 +779,21 @@ func TestAgentRunBuiltinToolsOfTheProvider(t *testing.T) {
 	}
 }
 
+// A step of codex cannot name a tool like a tool of the CLI that its stream
+// reports under the server of the tool bridge, also in another spelling of
+// the same tool name. A step of claude can.
+func TestAgentRunReservedToolNames(t *testing.T) {
+	t.Parallel()
+
+	for _, name := range []string{"list_mcp_resources", "list_mcp_resource_templates", "read_mcp_resource", "read.mcp.resource"} {
+		_, err := loadAgentRunStep(t, t.TempDir(), "{ provider: codex, prompt: hello, dags: [{ name: lookup }, { name: '"+name+"' }] }")
+		require.Error(t, err, name)
+		assert.Contains(t, err.Error(), "field 'with.dags[1]': the tool name \""+strings.ReplaceAll(name, ".", "_")+"\" is reserved for a tool of the provider \"codex\"", name)
+	}
+	_, err := loadAgentRunStep(t, t.TempDir(), "{ provider: claude, prompt: hello, dags: [{ name: read_mcp_resource }] }")
+	require.NoError(t, err)
+}
+
 // The entries of dags keep their order and their params.
 func TestAgentRunKeepsTheDaguTools(t *testing.T) {
 	t.Parallel()
@@ -816,10 +831,11 @@ steps:
 
 // A step of claude loads, in the steps and in a handler, also with builtin
 // tools, DAG tools and max_tool_calls. A step of codex loads with the keys
-// prompt, system, connection, model and effort, and timeout_sec. Each other
-// key of a codex step is refused with an error that names the key and the
-// provider, in the steps and in a handler. A step with other errors gets its
-// refusals after them.
+// prompt, system, connection, model, effort, dags, tools with no built-in
+// tool and max_tool_calls, and timeout_sec. Each other key of a codex step
+// is refused with an error that names the key and the provider, in the
+// steps and in a handler. A step with other errors gets its refusals after
+// them.
 func TestAgentRunIsRefused(t *testing.T) {
 	t.Parallel()
 
@@ -857,9 +873,22 @@ steps:
     action: agent.run
     timeout_sec: 60
     with: { provider: codex, connection: openai-team, model: gpt-5, effort: high, prompt: review, system: be brief }
+  - id: tools
+    action: agent.run
+    with:
+      provider: codex
+      prompt: review
+      max_tool_calls: 10
+      tools: {}
+      dags: [{ name: lookup, params: { TICKET: t-42 } }]
 `)
 	require.NoError(t, err)
 	assert.Equal(t, "high", dag.Steps[0].ExecutorConfig.Config["effort"], "the CLI gets the effort of the step")
+	tools := dag.Steps[1].AgentRun
+	assert.Equal(t, 10, tools.MaxToolCalls)
+	require.Len(t, tools.CLI.Tools, 1)
+	assert.Equal(t, "lookup", tools.CLI.Tools[0].DAG)
+	assert.Equal(t, "t-42", tools.CLI.Tools[0].Params["TICKET"].Value)
 
 	const refused = "of agent.run is not supported by this version of Dagu yet for the provider \"codex\""
 	dag, err = loadAgentRun(t, t.TempDir(), `
@@ -878,11 +907,8 @@ steps:
       dags: [{ name: lookup }]
 `)
 	require.EqualError(t, err, strings.Join([]string{
-		"field 'steps.s.with.dags': key \"dags\" " + refused,
-		"field 'steps.s.with.tools': key \"tools\" " + refused,
 		"field 'steps.s.with.skills': key \"skills\" " + refused,
 		"field 'steps.s.with.max_tool_iterations': key \"max_tool_iterations\" " + refused,
-		"field 'steps.s.with.max_tool_calls': key \"max_tool_calls\" " + refused,
 		"field 'steps.s.output_schema': key \"output_schema\" " + refused,
 	}, "\n"))
 	require.NotNil(t, dag.Steps[0].AgentRun, "the compiled form stays for dagu validate")
@@ -891,12 +917,12 @@ steps:
 	_, err = loadAgentRun(t, t.TempDir(), "steps:\n  - id: s\n    action: agent.run\n    output_schema: null\n    with: { provider: codex, prompt: hello }\n")
 	require.EqualError(t, err, "field 'steps.s.output_schema': key \"output_schema\" "+refused)
 
-	_, err = loadAgentRun(t, t.TempDir(), "handler_on:\n  exit:\n    action: agent.run\n    with: { provider: codex, prompt: report, dags: [{ name: lookup }] }\n")
-	require.EqualError(t, err, "field 'handler_on.exit.with.dags': key \"dags\" "+refused)
+	_, err = loadAgentRun(t, t.TempDir(), "handler_on:\n  exit:\n    action: agent.run\n    with: { provider: codex, prompt: report, max_tool_iterations: 3 }\n")
+	require.EqualError(t, err, "field 'handler_on.exit.with.max_tool_iterations': key \"max_tool_iterations\" "+refused)
 
 	// The refusals also follow an error of the with block, an error outside
 	// it and an error of the outputs of the step.
-	const codex = `key "max_tool_calls" ` + refused
+	const codex = `key "max_tool_iterations" ` + refused
 	const codexSchema = `key "output_schema" ` + refused
 	const mcp = `key "mcp_servers" ` + agentRunNotYet
 	const schema = "\n    output_schema: { type: object, additionalProperties: false, properties: { verdict: { type: string } } }"
@@ -904,16 +930,15 @@ steps:
 		step string
 		want []string
 	}{
-		{"with: { provider: codex, max_tool_calls: 5 }", []string{"agent.run needs a prompt", codex}},
-		{"with: { provider: codex, prompt: hello, tools: { builtin: { read: true } } }", []string{`the provider "codex" has no built-in tool "read"`, `key "tools" ` + refused}},
-		{"timeout_sec: -1\n    with: { provider: codex, prompt: hello, max_tool_calls: 5 }", []string{"timeout_sec must be >= 0", codex}},
+		{"with: { provider: codex, max_tool_iterations: 5 }", []string{"agent.run needs a prompt", codex}},
+		{"timeout_sec: -1\n    with: { provider: codex, prompt: hello, max_tool_iterations: 5 }", []string{"timeout_sec must be >= 0", codex}},
 		{"stdout:\n      outputs: verdict" + schema + "\n    with: { provider: codex, prompt: hello }", []string{"an agent.run step with output_schema publishes each property", codexSchema}},
-		{"outputs:\n      - name: tool_calls\n    with: { provider: codex, prompt: hello, max_tool_calls: 5 }", []string{`the output "tool_calls" of an agent.run step`, codex}},
+		{"outputs:\n      - name: tool_calls\n    with: { provider: codex, prompt: hello, max_tool_iterations: 5 }", []string{`the output "tool_calls" of an agent.run step`, codex}},
 		{"output_schema: { type: string }\n    with: { provider: claude, prompt: hello, mcp_servers: [] }", []string{"output_schema must declare type: object", mcp}},
 		{"output_schema: { type: string }\n    with: { provider: codex, prompt: hello, mcp_servers: [] }", []string{"output_schema must declare type: object", mcp, codexSchema}},
 		// A refusal does not hide an error of a later check of the step.
-		{"timeout_sec: -1\n    with: { provider: codex, prompt: hello, mcp_servers: [], max_tool_calls: 5 }", []string{"timeout_sec must be >= 0", mcp, codex}},
-		{"outputs:\n      - name: tool_calls\n    with: { provider: codex, prompt: hello, mcp_servers: [], max_tool_calls: 5 }", []string{`the output "tool_calls" of an agent.run step`, mcp, codex}},
+		{"timeout_sec: -1\n    with: { provider: codex, prompt: hello, mcp_servers: [], max_tool_iterations: 5 }", []string{"timeout_sec must be >= 0", mcp, codex}},
+		{"outputs:\n      - name: tool_calls\n    with: { provider: codex, prompt: hello, mcp_servers: [], max_tool_iterations: 5 }", []string{`the output "tool_calls" of an agent.run step`, mcp, codex}},
 	} {
 		_, err = loadAgentRun(t, t.TempDir(), "steps:\n  - id: s\n    action: agent.run\n    "+tc.step+"\n")
 		require.Error(t, err, tc.step)
