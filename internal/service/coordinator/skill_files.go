@@ -5,6 +5,7 @@ package coordinator
 
 import (
 	"context"
+	"errors"
 	"io"
 	"slices"
 	"sync"
@@ -38,10 +39,17 @@ const (
 	skillTransferTimeout = 5 * time.Minute
 	// maxSkillStreamsPerAttempt bounds the open transfers of one attempt.
 	maxSkillStreamsPerAttempt = 4
+	// maxSkillFetchesPerStep bounds how many times a step of one attempt gets
+	// each of its skills, whatever its retry and repeat policies allow.
+	maxSkillFetchesPerStep = 8
 	// maxSkillLedgers bounds the attempts whose transfers the coordinator
-	// counts. A full ledger forgets an attempt without an open transfer.
+	// counts. A full ledger refuses a new attempt.
 	maxSkillLedgers = 1024
 )
+
+// errSkillLedgerFull refuses the first transfer of an attempt while the
+// ledger counts maxSkillLedgers attempts that their leases still authorize.
+var errSkillLedgerFull = status.Errorf(codes.ResourceExhausted, "%s: the coordinator counts the transfers of %d attempts already", skillFilesDenied, maxSkillLedgers)
 
 // skillTransfer is an authorized transfer of the files of one skill.
 type skillTransfer struct {
@@ -67,7 +75,8 @@ func (h *Handler) FetchSkillFiles(req *coordinatorv1.FetchSkillFilesRequest, str
 	if interval <= 0 {
 		interval = defaultRelayRecheckInterval
 	}
-	checked := time.Now()
+	// The first chunk comes after a check, however long the preparation took.
+	var checked time.Time
 	var buf []byte
 	for _, file := range t.skill.Files {
 		if buf, err = stageSkillFile(t.skill, file, buf); err != nil {
@@ -86,7 +95,7 @@ func (h *Handler) FetchSkillFiles(req *coordinatorv1.FetchSkillFilesRequest, str
 			}
 			n := min(len(buf)-sent, skillChunkBytes)
 			chunk.Data = buf[sent : sent+n]
-			if err := sendSkillChunk(ctx, stream, chunk); err != nil {
+			if err := h.sendSkillChunk(ctx, stream, chunk, t, interval); err != nil {
 				return err
 			}
 			if sent += n; sent == len(buf) {
@@ -121,10 +130,13 @@ func (h *Handler) authorizeSkillFiles(ctx context.Context, req *coordinatorv1.Fe
 	}
 	// The count of open transfers comes before the reads of the attempt and
 	// of the skill, which a refused transfer does not need.
-	release, ok := h.skillTransfers.open(id.attemptKey)
-	if !ok {
-		return nil, nil, status.Errorf(codes.ResourceExhausted, "%s: the attempt has %d transfers of skill files open",
-			skillFilesDenied, maxSkillStreamsPerAttempt)
+	release, err := h.skillTransfers.open(id.attemptKey)
+	if errors.Is(err, errSkillLedgerFull) {
+		h.reclaimSkillLedger(ctx)
+		release, err = h.skillTransfers.open(id.attemptKey)
+	}
+	if err != nil {
+		return nil, nil, err
 	}
 	t, err := h.authorizeSkillVersion(ctx, id, lease, req.GetSkillName(), req.GetSkillHash())
 	return t, release, err
@@ -161,10 +173,15 @@ func (h *Handler) authorizeSkillVersion(ctx context.Context, id relayIdentity, l
 		return nil, status.Errorf(codes.PermissionDenied, "%s: the step %q of the DAG %q does not name the version %s of the skill %q",
 			skillFilesDenied, id.stepName, dag.Name, hash, name)
 	}
-	executions := stepExecutions(runStatus, id.stepName)
-	if !h.skillTransfers.fetch(id.attemptKey, skillFetch{step: id.stepName, skill: name}, executions) {
-		return nil, status.Errorf(codes.ResourceExhausted, "%s: the step %q got the skill %q %d times, as many as the executions that the coordinator allows",
-			skillFilesDenied, id.stepName, name, executions)
+	// The definition, not a count that the worker reports, sets how many
+	// times the step runs.
+	limit := spec.StepExecutionLimit(dag, id.stepName)
+	if limit == 0 || limit > maxSkillFetchesPerStep {
+		limit = maxSkillFetchesPerStep
+	}
+	if !h.skillTransfers.fetch(id.attemptKey, skillFetch{step: id.stepName, skill: name}, limit) {
+		return nil, status.Errorf(codes.ResourceExhausted, "%s: the step %q got the skill %q %d times, as many as its retry and repeat policies allow, at most %d",
+			skillFilesDenied, id.stepName, name, limit, maxSkillFetchesPerStep)
 	}
 	sk, err := skill.NewStore(h.skillsDir).ReadVersion(ctx, name, hash)
 	if err != nil {
@@ -189,17 +206,6 @@ func (h *Handler) recheckSkillFiles(ctx context.Context, t *skillTransfer) error
 	return relayStepLive(t.dag, runStatus, t.id.stepName, skillFilesDenied)
 }
 
-// stepExecutions returns how many times a step of the attempt may get each
-// of its skills: once for each execution that its status records, and once
-// more for an execution whose status has not reached the coordinator yet.
-func stepExecutions(runStatus *ir.DAGRunStatus, stepName string) int {
-	n := 2
-	if node := statusNode(runStatus, stepName); node != nil {
-		n += node.RetryCount + node.DoneCount
-	}
-	return n
-}
-
 // stageSkillFile reads the whole file into buf, so no byte of a file that no
 // longer has the recorded SHA-256 is sent. A valid skill has no file above
 // skill.MaxFileBytes.
@@ -214,17 +220,44 @@ func stageSkillFile(sk *skill.Skill, file skill.File, buf []byte) ([]byte, error
 	return buf, err
 }
 
-// sendSkillChunk sends chunk, or ends with the end of ctx when a receiver
-// that does not read blocks the send.
-func sendSkillChunk(ctx context.Context, stream coordinatorv1.CoordinatorService_FetchSkillFilesServer, chunk *coordinatorv1.SkillFileChunk) error {
+// sendSkillChunk sends chunk. While a receiver that does not read blocks
+// the send, it runs the checks of the transfer again at each interval and
+// ends the transfer on a refusal, or on the end of ctx.
+func (h *Handler) sendSkillChunk(ctx context.Context, stream coordinatorv1.CoordinatorService_FetchSkillFilesServer, chunk *coordinatorv1.SkillFileChunk, t *skillTransfer, interval time.Duration) error {
 	done := make(chan error, 1)
 	go func() { done <- stream.Send(chunk) }()
-	select {
-	case err := <-done:
-		return err
-	case <-ctx.Done():
-		// The send ends when the handler returns and gRPC closes the stream.
-		return status.FromContextError(ctx.Err()).Err()
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	for {
+		select {
+		case err := <-done:
+			return err
+		case <-ctx.Done():
+			// The send ends when the handler returns and gRPC closes the
+			// stream.
+			return status.FromContextError(ctx.Err()).Err()
+		case <-ticker.C:
+			if err := h.recheckSkillFiles(ctx, t); err != nil {
+				return err
+			}
+		}
+	}
+}
+
+// reclaimSkillLedger forgets the attempts without an open transfer whose
+// lease no longer authorizes them. A lease that cannot be read keeps its
+// attempt.
+func (h *Handler) reclaimSkillLedger(ctx context.Context) {
+	for _, key := range h.skillTransfers.idle() {
+		lease, err := h.dagRunLeaseStore.Get(ctx, key)
+		switch {
+		case errors.Is(err, dispatch.ErrDAGRunLeaseNotFound):
+		case err != nil:
+			continue
+		case lease.IsFresh(time.Now().UTC(), h.staleLeaseThreshold):
+			continue
+		}
+		h.skillTransfers.forget(key)
 	}
 }
 
@@ -243,36 +276,56 @@ type attemptTransfers struct {
 
 type skillFetch struct{ step, skill string }
 
-// open counts a new transfer of the attempt, unless it has
-// maxSkillStreamsPerAttempt open. The returned func ends the transfer.
-func (t *skillTransfers) open(attemptKey string) (func(), bool) {
+// open counts a new transfer of the attempt. It refuses one beyond
+// maxSkillStreamsPerAttempt, and the first of an attempt while the ledger
+// is full. The returned func ends the transfer.
+func (t *skillTransfers) open(attemptKey string) (func(), error) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	a := t.attempts[attemptKey]
 	if a == nil {
+		if len(t.attempts) >= maxSkillLedgers {
+			return nil, errSkillLedgerFull
+		}
 		if t.attempts == nil {
 			t.attempts = make(map[string]*attemptTransfers)
-		}
-		if len(t.attempts) >= maxSkillLedgers {
-			for key, other := range t.attempts {
-				if other.open == 0 {
-					delete(t.attempts, key)
-					break
-				}
-			}
 		}
 		a = &attemptTransfers{fetches: make(map[skillFetch]int)}
 		t.attempts[attemptKey] = a
 	}
 	if a.open >= maxSkillStreamsPerAttempt {
-		return nil, false
+		return nil, status.Errorf(codes.ResourceExhausted, "%s: the attempt has %d transfers of skill files open",
+			skillFilesDenied, maxSkillStreamsPerAttempt)
 	}
 	a.open++
 	return func() {
 		t.mu.Lock()
 		defer t.mu.Unlock()
 		a.open--
-	}, true
+	}, nil
+}
+
+// idle returns the attempts that have no open transfer.
+func (t *skillTransfers) idle() []string {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	var keys []string
+	for key, a := range t.attempts {
+		if a.open == 0 {
+			keys = append(keys, key)
+		}
+	}
+	return keys
+}
+
+// forget drops the count of the attempt, unless a transfer of it opened
+// meanwhile.
+func (t *skillTransfers) forget(attemptKey string) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if a := t.attempts[attemptKey]; a != nil && a.open == 0 {
+		delete(t.attempts, attemptKey)
+	}
 }
 
 // fetch counts a transfer of f for the attempt, unless the step got the

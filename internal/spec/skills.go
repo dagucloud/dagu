@@ -305,3 +305,31 @@ func StepNamesSkill(dag *ir.DAG, stepName, name, hash string) bool {
 	})
 	return found && named
 }
+
+// StepExecutionLimit returns the most times that a step of dag named
+// stepName can run in one attempt by its retry and repeat policies, or 0 when
+// the definition sets no such limit: a repeat without a limit, a limit that
+// the run resolves, or an action of an agent DAG, which its agent can run
+// again.
+func StepExecutionLimit(dag *ir.DAG, stepName string) int {
+	if dag.IsAgent() {
+		return 0
+	}
+	most, bounded := 0, true
+	walkSteps(dag, func(step ir.Step, _ string) {
+		if step.Name != stepName {
+			return
+		}
+		retry, repeat := step.RetryPolicy, step.RepeatPolicy
+		runs := 1 + retry.Limit
+		if repeat.RepeatMode != "" {
+			runs *= 1 + repeat.Limit
+		}
+		bounded = bounded && retry.LimitStr == "" && (repeat.RepeatMode == "" || repeat.Limit > 0 && repeat.LimitStr == "")
+		most = max(most, runs)
+	})
+	if !bounded {
+		return 0
+	}
+	return most
+}

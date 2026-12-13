@@ -9,12 +9,14 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
@@ -47,8 +49,8 @@ var guideSkill = map[string]string{
 // coordinator over gRPC with a skills directory that holds guide, tone and
 // secret. Its agent.run step review names guide, its step plain names no
 // skill, its step twin names guide while its exit handler, also named twin,
-// names none, and the step review of its local DAG child names tone. No
-// step names secret. The attempt was dispatched with the claim token
+// names none, its step retried with two retries names guide, and the step
+// review of its local DAG child names tone. No step names secret. The attempt was dispatched with the claim token
 // claim-1.
 type skillRun struct {
 	handler   *coordinator.Handler
@@ -86,9 +88,11 @@ func newSkillRun(t *testing.T, opts skillRunOptions) *skillRun {
 	agentStep := func(name string, skills ...ir.SkillEntry) ir.Step {
 		return ir.Step{Name: name, AgentRun: &ir.AgentRun{Provider: "claude", CLI: &ir.AgentCLIConfig{Skills: skills}}}
 	}
+	retried := agentStep("retried", guide)
+	retried.RetryPolicy = ir.RetryPolicy{Limit: 2}
 	dag := &ir.DAG{
 		Name:      "agent-dag",
-		Steps:     []ir.Step{agentStep("review", guide), agentStep("plain"), agentStep("twin", guide)},
+		Steps:     []ir.Step{agentStep("review", guide), agentStep("plain"), agentStep("twin", guide), retried},
 		HandlerOn: ir.HandlerOn{Exit: new(agentStep("twin"))},
 		LocalDAGs: map[string]*ir.DAG{"child": {Name: "child", Steps: []ir.Step{agentStep("review", tone)}}},
 	}
@@ -297,58 +301,123 @@ func TestFetchSkillFilesRefused(t *testing.T) {
 	}
 }
 
-// A step gets each skill once for each execution that the status of the
-// attempt records, and once more for an execution whose status has not
-// arrived yet. A retry that the worker reports allows one more transfer.
+// A step gets each skill once for each execution that its retry and repeat
+// policies allow, whatever counts the worker reports.
 func TestFetchSkillFilesBudget(t *testing.T) {
 	t.Parallel()
 	r := newSkillRun(t, skillRunOptions{})
 	files := coordinator.NewSkillFiles(r.client, serviceregistry.HostInfo{}, r.run, "claim-1")
-	for range 2 {
-		_, err := readSkill(t, files, "agent-dag", "review", r.guide)
-		require.NoError(t, err)
+	fetch := func(step string) error {
+		_, err := readSkill(t, files, "agent-dag", step, r.guide)
+		return err
 	}
-	_, err := readSkill(t, files, "agent-dag", "review", r.guide)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), `the step "review" got the skill "guide" 2 times`)
+	require.NoError(t, fetch("review"))
+	assert.ErrorContains(t, fetch("review"), `the step "review" got the skill "guide" 1 times`)
 
+	// A status that the worker reports does not raise the count.
 	runStatus, err := r.attempt.ReadStatusUncached(context.Background())
 	require.NoError(t, err)
-	runStatus.Nodes[0].RetryCount = 1
+	runStatus.Nodes[0].RetryCount = 5
 	require.NoError(t, r.attempt.Write(context.Background(), *runStatus))
-	_, err = readSkill(t, files, "agent-dag", "review", r.guide)
-	require.NoError(t, err)
+	assert.ErrorContains(t, fetch("review"), "1 times")
+
+	for range 3 {
+		require.NoError(t, fetch("retried"))
+	}
+	assert.ErrorContains(t, fetch("retried"), `the step "retried" got the skill "guide" 3 times`)
 }
 
-// expiringLeases finds the lease of an attempt for its first reads only, as
-// if the lease ended after them.
-type expiringLeases struct {
+// revocableLeases finds no lease once revoked is set, or after its first
+// left reads when left is above zero.
+type revocableLeases struct {
 	dispatch.DAGRunLeaseStore
-	reads atomic.Int32
-	left  int32
+	revoked atomic.Bool
+	left    int32
+	reads   atomic.Int32
 }
 
-func (s *expiringLeases) Get(ctx context.Context, attemptKey string) (*dispatch.DAGRunLease, error) {
-	if s.reads.Add(1) > s.left {
+func (s *revocableLeases) Get(ctx context.Context, attemptKey string) (*dispatch.DAGRunLease, error) {
+	if s.revoked.Load() || (s.left > 0 && s.reads.Add(1) > s.left) {
 		return nil, dispatch.ErrDAGRunLeaseNotFound
 	}
 	return s.DAGRunLeaseStore.Get(ctx, attemptKey)
 }
 
-// An open transfer checks the lease of the attempt again as it sends, and
-// stops once the lease has ended.
+// blockedStream is a stream whose receiver reads nothing: each send blocks
+// until the test ends. sent closes at the first send.
+type blockedStream struct {
+	grpc.ServerStream
+	ctx     context.Context
+	sent    chan struct{}
+	once    sync.Once
+	release chan struct{}
+}
+
+func (s *blockedStream) Context() context.Context { return s.ctx }
+
+func (s *blockedStream) Send(*coordinatorv1.SkillFileChunk) error {
+	s.once.Do(func() { close(s.sent) })
+	<-s.release
+	return io.EOF
+}
+
+// A transfer checks the lease of the attempt again before its first chunk,
+// and at each interval while a receiver that reads nothing blocks a send. A
+// lease that has ended ends the transfer.
 func TestFetchSkillFilesLeaseEnds(t *testing.T) {
 	t.Parallel()
-	r := newSkillRun(t, skillRunOptions{leases: func(store dispatch.DAGRunLeaseStore) dispatch.DAGRunLeaseStore {
-		// The check that opens the transfer and the one before its first
-		// chunk find the lease.
-		return &expiringLeases{DAGRunLeaseStore: store, left: 2}
-	}})
-	coordinator.SetRelayRecheckIntervalForTest(r.handler, time.Nanosecond)
-	got, err := readSkill(t, coordinator.NewSkillFiles(r.client, serviceregistry.HostInfo{}, r.run, "claim-1"), "agent-dag", "review", r.guide)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "skill files access denied")
-	assert.Equal(t, map[string]string{"SKILL.md": guideSkill["SKILL.md"]}, got, "only the chunk sent before the lease ended arrives")
+	for name, tc := range map[string]struct {
+		// left is how many reads find the lease; 0 finds it until revoked.
+		left int32
+		// revoke ends the lease once the first send blocks.
+		revoke bool
+	}{
+		"before the first chunk":  {left: 1},
+		"while a send is blocked": {revoke: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			leases := &revocableLeases{left: tc.left}
+			r := newSkillRun(t, skillRunOptions{leases: func(store dispatch.DAGRunLeaseStore) dispatch.DAGRunLeaseStore {
+				leases.DAGRunLeaseStore = store
+				return leases
+			}})
+			coordinator.SetRelayRecheckIntervalForTest(r.handler, 10*time.Millisecond)
+			ctx, cancel := context.WithTimeout(context.Background(), hangGuard)
+			defer cancel()
+			stream := &blockedStream{ctx: ctx, sent: make(chan struct{}), release: make(chan struct{})}
+			defer close(stream.release)
+			ended := make(chan error, 1)
+			go func() {
+				ended <- r.handler.FetchSkillFiles(&coordinatorv1.FetchSkillFilesRequest{
+					WorkerId: r.run.WorkerID, AttemptKey: r.run.AttemptKey, AttemptId: r.run.AttemptID, ClaimToken: "claim-1",
+					DagName: "agent-dag", StepName: "review", SkillName: "guide", SkillHash: r.guide.Hash,
+				}, stream)
+			}()
+			if tc.revoke {
+				select {
+				case <-stream.sent:
+				case <-ctx.Done():
+					t.Fatal("the transfer sent nothing")
+				}
+				leases.revoked.Store(true)
+			}
+			select {
+			case err := <-ended:
+				assert.Equal(t, codes.PermissionDenied, status.Code(err), "%v", err)
+				assert.Contains(t, err.Error(), "skill files access denied")
+			case <-ctx.Done():
+				t.Fatal("the transfer did not end")
+			}
+			if !tc.revoke {
+				select {
+				case <-stream.sent:
+					t.Fatal("the transfer sent a chunk after the lease ended")
+				default:
+				}
+			}
+		})
+	}
 }
 
 // stalledServer starts a file and then sends nothing more until the call
