@@ -30,7 +30,6 @@ import {
   TableRow,
 } from '@/components/ui/table';
 import { AppBarContext } from '@/contexts/AppBarContext';
-import { useCanManageAPIKeys } from '@/contexts/AuthContext';
 import { useClient } from '@/hooks/api';
 import { I18nProps } from '@/i18n/I18nProps';
 import { I18nTemplate } from '@/i18n/I18nTemplate';
@@ -60,8 +59,6 @@ type APIKey = components['schemas']['APIKey'];
 export default function ServiceAccountPage() {
   const { serviceAccountId = '' } = useParams();
   const remoteNode = useContext(AppBarContext).selectedRemoteNode || 'local';
-  const canManage = useCanManageAPIKeys();
-  if (!canManage) return <NoPermission />;
   return (
     <AccountView
       key={`${remoteNode}/${serviceAccountId}`}
@@ -85,6 +82,7 @@ function AccountView({
   const [account, setAccount] = useState<ServiceAccount | null>(null);
   const [keys, setKeys] = useState<APIKey[]>([]);
   const [notFound, setNotFound] = useState(false);
+  const [forbidden, setForbidden] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [editing, setEditing] = useState(false);
   const [disabling, setDisabling] = useState(false);
@@ -115,10 +113,18 @@ function AccountView({
       })
     );
     if (read !== latestRead.current) return;
+    // The selected node decides whether the user manages accounts there.
+    setForbidden(response.status === 403);
     if (data) {
+      const kept = (key: APIKey | null | undefined) =>
+        !key || data.apiKeys.some((k) => k.id === key.id);
       setAccount(data.serviceAccount);
       setKeys(data.apiKeys);
       setNotFound(false);
+      // A dialog for a key the account no longer holds closes; the error
+      // that found it gone stays on the page.
+      setKeyDialog((open) => (kept(open) ? open : undefined));
+      setDeletingKey((open) => (kept(open) ? open : null));
       return;
     }
     setNotFound(response.status === 404);
@@ -181,6 +187,8 @@ function AccountView({
       'key'
     );
   };
+
+  if (forbidden) return <NoPermission />;
 
   if (notFound) {
     return (
@@ -403,7 +411,10 @@ function AccountView({
             <AccountDialog
               account={account}
               onClose={() => setEditing(false)}
-              onGone={() => void fetchAccount()}
+              onGone={(message) => {
+                setError(message);
+                void fetchAccount();
+              }}
               onSaved={() => {
                 setEditing(false);
                 setError(null);
@@ -417,7 +428,10 @@ function AccountView({
               accountId={account.id}
               apiKey={keyDialog ?? undefined}
               onClose={() => setKeyDialog(undefined)}
-              onGone={() => void fetchAccount()}
+              onGone={(message) => {
+                setError(message);
+                void fetchAccount();
+              }}
               onSaved={() => {
                 setKeyDialog(undefined);
                 setError(null);

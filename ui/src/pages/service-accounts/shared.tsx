@@ -102,8 +102,8 @@ export function AccountState({ disabled }: { disabled: boolean }) {
 }
 
 /**
- * Stands in for a page the user may not use, as the API keys page does, such
- * as while built-in auth, which serves accounts, is off.
+ * Stands in for a page whose node refuses the user with 403, in the words
+ * the API keys page uses for a user who may not manage keys.
  */
 export function NoPermission() {
   return (

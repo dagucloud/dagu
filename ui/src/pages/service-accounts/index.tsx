@@ -14,7 +14,6 @@ import {
   TableRow,
 } from '@/components/ui/table';
 import { AppBarContext } from '@/contexts/AppBarContext';
-import { useCanManageAPIKeys } from '@/contexts/AuthContext';
 import { useClient } from '@/hooks/api';
 import { I18nText } from '@/i18n/I18nText';
 import { useI18n } from '@/i18n/I18nProvider';
@@ -34,8 +33,6 @@ import {
  */
 export default function ServiceAccountsPage() {
   const remoteNode = useContext(AppBarContext).selectedRemoteNode || 'local';
-  const canManage = useCanManageAPIKeys();
-  if (!canManage) return <NoPermission />;
   return <AccountList key={remoteNode} remoteNode={remoteNode} />;
 }
 
@@ -48,15 +45,18 @@ function AccountList({ remoteNode }: { remoteNode: string }) {
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
+  const [forbidden, setForbidden] = useState(false);
 
   useEffect(() => {
     appBarContext.setTitle('Service Accounts');
   }, [appBarContext]);
 
   const fetchAccounts = useCallback(async () => {
-    const { data, error } = await orFailure(
+    const { data, error, response } = await orFailure(
       client.GET('/service-accounts', { params: { query: { remoteNode } } })
     );
+    // The selected node decides whether the user manages accounts there.
+    setForbidden(response.status === 403);
     if (data) {
       setAccounts(data.serviceAccounts);
       setError(null);
@@ -69,6 +69,8 @@ function AccountList({ remoteNode }: { remoteNode: string }) {
   useEffect(() => {
     void fetchAccounts();
   }, [fetchAccounts]);
+
+  if (forbidden) return <NoPermission />;
 
   return (
     <div className="flex flex-col gap-4">

@@ -12,6 +12,7 @@ import {
   type components,
 } from '@/api/v1/schema';
 import { AppBarContext } from '@/contexts/AppBarContext';
+import { AuthProvider, useCanManageAPIKeys } from '@/contexts/AuthContext';
 import { ConfigContext, type Config } from '@/contexts/ConfigContext';
 import dayjs from '@/lib/dayjs';
 import userEvent from '@/test/userEvent';
@@ -29,12 +30,6 @@ const client = vi.hoisted(() => ({
 }));
 
 vi.mock('@/hooks/api', () => ({ useClient: () => client }));
-const auth = vi.hoisted(() => ({ manage: true }));
-
-vi.mock('@/contexts/AuthContext', () => ({
-  useIsAdmin: () => true,
-  useCanManageAPIKeys: () => auth.manage,
-}));
 
 const appBarValue = {
   title: '',
@@ -86,23 +81,44 @@ function answer(status: number, body?: unknown) {
   };
 }
 
-function renderAt(path: string, extra?: React.ReactNode) {
+// Basic auth: the real auth hooks answer without a request, and the user
+// counts as an admin there, as on such a server.
+const config = {
+  basePath: '/',
+  apiURL: '/api/v1',
+  authMode: 'basic',
+  setupRequired: false,
+} as Config;
+
+function renderAt(path: string, extra?: React.ReactNode, remoteNode = 'local') {
   render(
-    <ConfigContext.Provider value={{ basePath: '/' } as Config}>
-      <AppBarContext.Provider value={appBarValue}>
-        <MemoryRouter initialEntries={[path]}>
-          <Routes>
-            <Route path="/service-accounts" element={<ServiceAccountsPage />} />
-            <Route
-              path="/service-accounts/:serviceAccountId"
-              element={<ServiceAccountPage />}
-            />
-          </Routes>
-          {extra}
-        </MemoryRouter>
-      </AppBarContext.Provider>
+    <ConfigContext.Provider value={config}>
+      <AuthProvider>
+        <AppBarContext.Provider
+          value={{ ...appBarValue, selectedRemoteNode: remoteNode }}
+        >
+          <MemoryRouter initialEntries={[path]}>
+            <Routes>
+              <Route
+                path="/service-accounts"
+                element={<ServiceAccountsPage />}
+              />
+              <Route
+                path="/service-accounts/:serviceAccountId"
+                element={<ServiceAccountPage />}
+              />
+            </Routes>
+            {extra}
+          </MemoryRouter>
+        </AppBarContext.Provider>
+      </AuthProvider>
     </ConfigContext.Provider>
   );
+}
+
+/** Shows whether the real permission hook lets the user open the pages. */
+function PermissionProbe() {
+  return useCanManageAPIKeys() ? <span>may manage</span> : null;
 }
 
 /** Opens ci-bot's page, whose account holds one key. */
@@ -131,7 +147,6 @@ describe('Service accounts', () => {
 
   afterEach(() => {
     vi.clearAllMocks();
-    auth.manage = true;
   });
 
   it('lists accounts with their access, key count, last use, and state', async () => {
@@ -301,17 +316,64 @@ describe('Service accounts', () => {
     await waitFor(() => expect(client.GET).toHaveBeenCalledTimes(2));
   });
 
-  // While built-in auth is off the server serves no accounts, so the page
-  // offers nothing and reads nothing, as the API keys page.
-  it('offers nothing to a user who cannot manage accounts', async () => {
-    auth.manage = false;
-    renderAt('/service-accounts');
+  // A server whose own auth is not built-in can still manage accounts on a
+  // selected node that serves them, through that node's credentials, so the
+  // permission hook lets the user in and the node's answer decides.
+  it('manages accounts on a remote node that serves them', async () => {
+    client.GET.mockResolvedValue(answer(200, { serviceAccounts: [ciBot] }));
+    renderAt('/service-accounts', <PermissionProbe />, 'worker-1');
+
+    expect(await screen.findByText('ci-bot')).toBeVisible();
+    expect(screen.getByText('may manage')).toBeInTheDocument();
+    expect(
+      screen.getByRole('button', { name: 'Create account' })
+    ).toBeVisible();
+    expect(client.GET).toHaveBeenCalledWith('/service-accounts', {
+      params: { query: { remoteNode: 'worker-1' } },
+    });
+  });
+
+  // A selected node that does not serve accounts answers 403; the page then
+  // offers no action.
+  it('offers no action when the selected node refuses the list', async () => {
+    client.GET.mockResolvedValue(
+      answer(403, { code: 'forbidden', message: 'not available' })
+    );
+    renderAt('/service-accounts', undefined, 'worker-1');
 
     expect(
-      screen.getByText('You do not have permission to access this page.')
+      await screen.findByText('You do not have permission to access this page.')
     ).toBeVisible();
     expect(screen.queryByRole('button', { name: 'Create account' })).toBeNull();
-    expect(client.GET).not.toHaveBeenCalled();
+  });
+
+  // Saving a key deleted elsewhere answers 404; once the account read shows
+  // the key gone, the dialog closes so the same save cannot be sent again,
+  // and the error stays on the page.
+  it('closes the edit dialog of a key found gone', async () => {
+    await openAccount();
+    client.PATCH.mockResolvedValue(answer(404, { code: 'not_found' }));
+    const user = userEvent.setup();
+
+    await user.click(
+      screen.getByRole('button', { name: 'Actions for ci-bot-1' })
+    );
+    await user.click(await screen.findByRole('menuitem', { name: 'Edit' }));
+    client.GET.mockResolvedValue(
+      answer(200, { serviceAccount: { ...ciBot, keyCount: 0 }, apiKeys: [] })
+    );
+    await user.click(
+      within(await screen.findByRole('dialog')).getByRole('button', {
+        name: 'Save changes',
+      })
+    );
+
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      'The service account or key no longer exists, or you no longer manage it.'
+    );
+    expect(screen.queryByText('ci-bot-1')).toBeNull();
+    expect(client.PATCH).toHaveBeenCalledTimes(1);
   });
 
   it('names the role select by its label', async () => {

@@ -157,8 +157,8 @@ function NameFields({
 
 /**
  * Creates a service account, or edits the name, description, and access of
- * one. Calls onSaved with the account the server answers, and onGone when
- * the server no longer finds the account.
+ * one. Calls onSaved with the account the server answers, and onGone with the
+ * refusal when the server no longer finds the account.
  */
 export function AccountDialog({
   account,
@@ -169,7 +169,7 @@ export function AccountDialog({
   account?: ServiceAccount;
   onClose: () => void;
   onSaved: (account: ServiceAccount) => void;
-  onGone?: () => void;
+  onGone?: (message: string) => void;
 }) {
   const client = useClient();
   const { t } = useI18n();
@@ -222,8 +222,9 @@ export function AccountDialog({
     );
     setSaving(false);
     if (!result.data) {
-      setError(refusalMessage(result, 'account'));
-      if (result.response.status === 404) onGone?.();
+      const message = refusalMessage(result, 'account');
+      setError(message);
+      if (result.response.status === 404) onGone?.(message);
       return;
     }
     onSaved(result.data.serviceAccount);
@@ -253,7 +254,8 @@ export function AccountDialog({
 /**
  * Creates a key of a service account and shows its secret once, or edits the
  * name, description, and surfaces of one. Calls onSaved after a change, and
- * onGone when the server no longer finds the key or its account.
+ * onGone with the refusal when the server no longer finds the key or its
+ * account.
  */
 export function KeyDialog({
   accountId,
@@ -266,7 +268,7 @@ export function KeyDialog({
   apiKey?: APIKey;
   onClose: () => void;
   onSaved: () => void;
-  onGone?: () => void;
+  onGone?: (message: string) => void;
 }) {
   const client = useClient();
   const remoteNode = useContext(AppBarContext).selectedRemoteNode || 'local';
@@ -306,8 +308,9 @@ export function KeyDialog({
       );
       setSaving(false);
       if (!result.data) {
-        setError(refusalMessage(result, 'key'));
-        if (result.response.status === 404) onGone?.();
+        const message = refusalMessage(result, 'key');
+        setError(message);
+        if (result.response.status === 404) onGone?.(message);
         return;
       }
       onSaved();
@@ -326,8 +329,9 @@ export function KeyDialog({
     );
     setSaving(false);
     if (!result.data) {
-      setError(refusalMessage(result, 'key'));
-      if (result.response.status === 404) onGone?.();
+      const message = refusalMessage(result, 'key');
+      setError(message);
+      if (result.response.status === 404) onGone?.(message);
       return;
     }
     setSecret(result.data.key);
