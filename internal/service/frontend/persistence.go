@@ -68,7 +68,7 @@ type Stores struct {
 	Projects project.Registry
 	// Connections keeps OAuth apps and connections. It is nil without
 	// encrypted storage or while connections are off, as Connect,
-	// ToolCatalog, ModelCatalog, and ConnectEvents are.
+	// ToolCatalog, StaticMCP, ModelCatalog, and ConnectEvents are.
 	Connections connection.Store
 	// StoredConnections opens the connections that an earlier run stored,
 	// or returns nil when there are none. It is set while connections are
@@ -79,6 +79,9 @@ type Stores struct {
 	// ToolCatalog reads the tool catalogs of connections. It is the
 	// process's one reader, which Connect's probes also save through.
 	ToolCatalog *toolcatalog.Reader
+	// StaticMCP lists the tools of static mcp connections for ToolCatalog,
+	// and opens their Try it calls.
+	StaticMCP *toolcatalog.StaticMCPLister
 	// ModelCatalog reads the model catalogs of model connections. It is
 	// the process's one reader, so its reads of a catalog join.
 	ModelCatalog *modelcatalog.Reader

@@ -36,6 +36,11 @@ type ToolCall struct {
 	// server's responses, its initialize response included. A call past it
 	// fails with kind too_large. Zero sets no bound.
 	MaxResponseBytes int64
+	// Static, set for a static mcp connection, opens the call's access to
+	// its server in place of a token from Source. It fails, and the call
+	// sends nothing, while the connection is not connected. The stored
+	// values are masked in each form that reaches Answer and in the output.
+	Static func(context.Context) (StaticAccess, error)
 }
 
 // Run makes the call as an mcp.call step with connection and server makes
@@ -59,8 +64,12 @@ func (t ToolCall) Run(ctx context.Context) (output json.RawMessage, closed <-cha
 		answer:           t.Answer,
 		maxResponseBytes: t.MaxResponseBytes,
 		closed:           done,
+		static:           t.Static,
 	}
 	_ = c.Run(ctx)
+	if c.mask != nil {
+		return maskOutput(out.Bytes(), c.mask), done
+	}
 	return out.Bytes(), done
 }
 

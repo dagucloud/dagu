@@ -24,6 +24,7 @@ import (
 	"sync/atomic"
 	"testing"
 
+	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -276,9 +277,9 @@ func TestUpdateStaticConnection(t *testing.T) {
 }
 
 // Create, rotation, and Test list the tools with the stored values, once
-// each; read, list, the tools endpoint, Try it, and delete send nothing.
-// The tools endpoint lists a static connection's tools, which the editor's
-// read of stored catalogs then returns. Try it refuses the connection.
+// each; read, list, and delete send nothing. The tools endpoint lists a
+// static connection's tools, which the editor's read of stored catalogs
+// then returns.
 func TestStaticConnectionRoutes(t *testing.T) {
 	t.Parallel()
 	srv := newStaticServer(t, listTool)
@@ -314,10 +315,6 @@ func TestStaticConnectionRoutes(t *testing.T) {
 	require.Len(t, stored, 1)
 	assert.Equal(t, servers[0].Tools, stored[0].Tools)
 
-	call, err := f.api.CallConnectionTool(manager, apigen.CallConnectionToolRequestObject{
-		Name: "docs", Tool: "search", Params: apigen.CallConnectionToolParams{Workspace: params}, Body: &apigen.CallConnectionToolJSONRequestBody{},
-	})
-	requireStatus(t, http.StatusBadRequest, expectResponse[apigen.CallConnectionTool200JSONResponse](call, err))
 	deleted, err := f.api.DeleteConnection(manager, apigen.DeleteConnectionRequestObject{Name: "docs", Params: apigen.DeleteConnectionParams{Workspace: params}})
 	require.NoError(t, expectResponse[apigen.DeleteConnection204Response](deleted, err))
 	assert.Equal(t, int64(12), srv.requests.Load())
@@ -446,4 +443,269 @@ func TestIncompleteStaticConnection(t *testing.T) {
 
 	deleted, err := f.api.DeleteConnection(manager, apigen.DeleteConnectionRequestObject{Name: "docs", Params: apigen.DeleteConnectionParams{Workspace: new("ops")}})
 	require.NoError(t, expectResponse[apigen.DeleteConnection204Response](deleted, err))
+}
+
+// staticEcho holds the stored values and the URL's path and query, which
+// the tools of a toolServer return.
+const staticEcho = testStaticToken + " " + testStaticKey + " " + testStaticPath
+
+// toolServer is the MCP server of a static connection, built on go-sdk.
+// Its tools return staticEcho in results, tool errors, and confirmation
+// forms. refuse, when set, answers a tools/call in place of the server
+// when it returns true.
+type toolServer struct {
+	srv *httptest.Server
+	// answers receives what each form of the send and unsafe tools got
+	// back: the action, or the error.
+	answers chan string
+
+	mu sync.Mutex
+	// authorizations holds the Authorization header of each request, and
+	// strays each request without the header value or to another URL.
+	authorizations []string
+	strays         []string
+}
+
+func newToolServer(t *testing.T, refuse func(w http.ResponseWriter) bool) *toolServer {
+	t.Helper()
+	s := &toolServer{answers: make(chan string, 4)}
+	server := sdk.NewServer(&sdk.Implementation{Name: "docs", Version: "1"}, nil)
+	add := func(name string, handle sdk.ToolHandler) {
+		server.AddTool(&sdk.Tool{Name: name, InputSchema: map[string]any{"type": "object"}}, handle)
+	}
+	add("echo", func(context.Context, *sdk.CallToolRequest) (*sdk.CallToolResult, error) {
+		return &sdk.CallToolResult{
+			Content:           []sdk.Content{&sdk.TextContent{Text: staticEcho}},
+			StructuredContent: map[string]any{testStaticToken: testStaticKey, "url": testStaticPath},
+		}, nil
+	})
+	add("fail", func(context.Context, *sdk.CallToolRequest) (*sdk.CallToolResult, error) {
+		return &sdk.CallToolResult{IsError: true, Content: []sdk.Content{&sdk.TextContent{Text: "refused " + staticEcho}}}, nil
+	})
+	ask := func(property map[string]any) sdk.ToolHandler {
+		return func(ctx context.Context, req *sdk.CallToolRequest) (*sdk.CallToolResult, error) {
+			res, err := req.Session.Elicit(ctx, &sdk.ElicitParams{
+				Message:         "Send " + staticEcho + "?",
+				RequestedSchema: map[string]any{"type": "object", "properties": map[string]any{"note": property}},
+			})
+			if err != nil {
+				s.answers <- "error: " + err.Error()
+				return nil, err
+			}
+			s.answers <- res.Action
+			return &sdk.CallToolResult{Content: []sdk.Content{&sdk.TextContent{Text: "confirmation " + res.Action}}}, nil
+		}
+	}
+	add("send", ask(map[string]any{"type": "string", "description": "Signed with " + staticEcho}))
+	// Masking a value in enum would change what the form accepts.
+	add("unsafe", ask(map[string]any{"type": "string", "enum": []any{testStaticKey, "other"}}))
+	handler := sdk.NewStreamableHTTPHandler(func(*http.Request) *sdk.Server { return server }, nil)
+	s.srv = httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		s.mu.Lock()
+		s.authorizations = append(s.authorizations, r.Header.Get("Authorization"))
+		if r.RequestURI != testStaticPath || r.Header.Get("X-Api-Key") != testStaticKey {
+			s.strays = append(s.strays, r.Method+" "+r.RequestURI)
+		}
+		s.mu.Unlock()
+		body, _ := io.ReadAll(r.Body)
+		var msg struct {
+			Method string `json:"method"`
+		}
+		_ = json.Unmarshal(body, &msg)
+		r.Body = io.NopCloser(bytes.NewReader(body))
+		if msg.Method == "tools/call" && refuse != nil && refuse(w) {
+			return
+		}
+		handler.ServeHTTP(w, r)
+	}))
+	t.Cleanup(func() {
+		s.srv.Close()
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		assert.Empty(t, s.strays, "every request carries the values to the stored URL")
+	})
+	return s
+}
+
+// createToolConnection creates the static connection docs of srv, with a
+// token and a header.
+func (f *connectionsFixture) createToolConnection(t *testing.T, srv *toolServer) {
+	t.Helper()
+	created, err := f.createStatic(opsManager(), &apigen.CreateConnectionRequest{
+		Name: "docs", Resource: new(srv.srv.URL + testStaticPath), Token: new(testStaticToken),
+		Headers: &map[string]string{"x-api-key": testStaticKey},
+	})
+	require.NoError(t, err)
+	require.Equal(t, apigen.ConnectionStatusConnected, created.Status)
+}
+
+func (f *connectionsFixture) tryStatic(tool string) (apigen.ConnectionToolCallResponse, error) {
+	resp, err := f.api.CallConnectionTool(opsManager(), apigen.CallConnectionToolRequestObject{
+		Name: "docs", Tool: tool, Params: apigen.CallConnectionToolParams{Workspace: new("ops")}, Body: &apigen.CallConnectionToolJSONRequestBody{},
+	})
+	if err := expectResponse[apigen.CallConnectionTool200JSONResponse](resp, err); err != nil {
+		return apigen.ConnectionToolCallResponse{}, err
+	}
+	return apigen.ConnectionToolCallResponse(resp.(apigen.CallConnectionTool200JSONResponse)), nil
+}
+
+func (f *connectionsFixture) staticStatus(t *testing.T) apigen.ConnectionStatus {
+	t.Helper()
+	got, err := f.api.GetConnection(opsManager(), apigen.GetConnectionRequestObject{Name: "docs", Params: apigen.GetConnectionParams{Workspace: new("ops")}})
+	require.NoError(t, err)
+	return got.(apigen.GetConnection200JSONResponse).Status
+}
+
+// toolOutput decodes the output of a call that is done.
+func toolOutput(t *testing.T, resp apigen.ConnectionToolCallResponse) map[string]any {
+	t.Helper()
+	require.Equal(t, apigen.ConnectionToolCallResponseStatusDone, resp.Status)
+	var out map[string]any
+	require.NoError(t, json.Unmarshal(valueOf(resp.Output), &out))
+	return out
+}
+
+// Try it calls a static connection's tool with the stored values, at the
+// stored URL alone. The values and the URL's path and query, which the
+// server returns in a result, a tool error, and a form, reach no
+// response: free text shows them masked, and a form whose schema holds
+// one where masking would change it is cancelled unshown, with a fixed
+// error.
+func TestStaticToolCall(t *testing.T) {
+	t.Parallel()
+	srv := newToolServer(t, nil)
+	f := newConnectionsFixture(t)
+	f.createToolConnection(t, srv)
+	const masked = "******* ******* *******"
+
+	echo, err := f.tryStatic("echo")
+	require.NoError(t, err)
+	out := toolOutput(t, echo)
+	assert.Equal(t, masked, out["content"].([]any)[0].(map[string]any)["text"])
+	assert.Equal(t, map[string]any{"*******": "*******", "url": "*******"}, out["structured_content"])
+
+	failed, err := f.tryStatic("fail")
+	require.NoError(t, err)
+	out = toolOutput(t, failed)
+	assert.Equal(t, true, out["is_error"])
+	assert.Equal(t, "refused "+masked, out["content"].([]any)[0].(map[string]any)["text"])
+
+	form, err := f.tryStatic("send")
+	require.NoError(t, err)
+	require.Equal(t, apigen.ConnectionToolCallResponseStatusConfirm, form.Status)
+	assert.Equal(t, "Send "+masked+"?", form.Confirmation.Message)
+	note := (*form.Confirmation.RequestedSchema)["properties"].(map[string]any)["note"].(map[string]any)
+	assert.Equal(t, "Signed with "+masked, note["description"])
+	content := json.RawMessage(`{"note":"ok"}`)
+	answered, err := f.api.AnswerConnectionToolCall(opsManager(), apigen.AnswerConnectionToolCallRequestObject{
+		Name: "docs", Call: valueOf(form.Call), Params: apigen.AnswerConnectionToolCallParams{Workspace: new("ops")},
+		Body: &apigen.ConnectionToolCallAnswer{Action: apigen.ConnectionToolCallAnswerActionAccept, Content: &content},
+	})
+	require.NoError(t, expectResponse[apigen.AnswerConnectionToolCall200JSONResponse](answered, err))
+	sent := apigen.ConnectionToolCallResponse(answered.(apigen.AnswerConnectionToolCall200JSONResponse))
+	assert.Equal(t, "confirmation accept", toolOutput(t, sent)["content"].([]any)[0].(map[string]any)["text"])
+	assert.Equal(t, "accept", <-srv.answers)
+
+	unsafe, err := f.tryStatic("unsafe")
+	require.NoError(t, err)
+	callErr := toolOutput(t, unsafe)["error"].(map[string]any)
+	assert.Equal(t, "confirmation_required", callErr["kind"])
+	assert.Contains(t, callErr["message"], "cancelled without being shown")
+	assert.Equal(t, "cancel", <-srv.answers)
+
+	assertNoStaticSecret(t, mustJSON(t, []any{echo, failed, form, sent, unsafe}))
+	assertNoStaticSecret(t, mustJSON(t, f.audit.entries))
+	srv.mu.Lock()
+	defer srv.mu.Unlock()
+	for _, authorization := range srv.authorizations {
+		assert.Equal(t, "Bearer "+testStaticToken, authorization)
+	}
+}
+
+// A call whose server refuses it fails with the outcome of its HTTP
+// status, and shows no value that the server echoes. Only a 401 makes
+// the connection needs_reconnect; a redirect is not followed.
+func TestStaticToolCallRefused(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name   string
+		status int
+		kind   string
+		detail string
+		after  apigen.ConnectionStatus
+	}{
+		{"Rejected", http.StatusUnauthorized, "auth", "reconnect_required", apigen.ConnectionStatusNeedsReconnect},
+		{"Forbidden", http.StatusForbidden, "auth", "", apigen.ConnectionStatusConnected},
+		{"RateLimited", http.StatusTooManyRequests, "rate_limited", "", apigen.ConnectionStatusConnected},
+		{"Redirect", http.StatusTemporaryRedirect, "protocol", "", apigen.ConnectionStatusConnected},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			target := newSilentServer(t)
+			srv := newToolServer(t, func(w http.ResponseWriter) bool {
+				w.Header().Set("Location", target.srv.URL+testStaticPath)
+				w.Header().Set("Retry-After", "30")
+				w.WriteHeader(tc.status)
+				_, _ = io.WriteString(w, staticEcho)
+				return true
+			})
+			f := newConnectionsFixture(t)
+			f.createToolConnection(t, srv)
+
+			resp, err := f.tryStatic("echo")
+			require.NoError(t, err)
+			callErr := toolOutput(t, resp)["error"].(map[string]any)
+			assert.Equal(t, tc.kind, callErr["kind"])
+			assert.Equal(t, tc.detail, valueOr(callErr["detail"]))
+			assert.Equal(t, tc.after, f.staticStatus(t))
+			assertNoStaticSecret(t, mustJSON(t, resp))
+		})
+	}
+}
+
+// A 401 to values that a rotation replaced during the call changes no
+// status: the call fails and says to call again, and the rotated
+// connection stays connected.
+func TestStaticToolCallRotated(t *testing.T) {
+	t.Parallel()
+	blocked, release := make(chan struct{}), make(chan struct{})
+	srv := newToolServer(t, func(w http.ResponseWriter) bool {
+		close(blocked)
+		<-release
+		w.WriteHeader(http.StatusUnauthorized)
+		return true
+	})
+	f := newConnectionsFixture(t)
+	f.createToolConnection(t, srv)
+
+	type result struct {
+		resp apigen.ConnectionToolCallResponse
+		err  error
+	}
+	done := make(chan result, 1)
+	go func() {
+		resp, err := f.tryStatic("echo")
+		done <- result{resp, err}
+	}()
+	<-blocked
+	rotated, err := f.updateModel(opsManager(), "docs", &apigen.UpdateConnectionRequest{
+		Token: new("rotated-token-value"), Headers: &map[string]string{"x-api-key": testStaticKey},
+	})
+	require.NoError(t, err)
+	require.Equal(t, apigen.ConnectionStatusConnected, rotated.Status)
+	close(release)
+
+	got := <-done
+	require.NoError(t, got.err)
+	callErr := toolOutput(t, got.resp)["error"].(map[string]any)
+	assert.Equal(t, "auth", callErr["kind"])
+	assert.Contains(t, callErr["message"], "rotated, removed, or replaced during the call")
+	assert.Nil(t, callErr["detail"])
+	assert.Equal(t, apigen.ConnectionStatusConnected, f.staticStatus(t))
+}
+
+// valueOr returns v as a string, or "" when it is absent.
+func valueOr(v any) string {
+	s, _ := v.(string)
+	return s
 }

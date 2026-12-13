@@ -255,11 +255,17 @@ func writeRedacted(w io.Writer, v any, r redactor) error {
 		return err
 	}
 	var out bytes.Buffer
-	if err := r.redactJSON(&out, buf.Bytes()); err != nil {
+	err := rewriteJSON(&out, buf.Bytes(), func(text string, key bool) string {
+		if key {
+			return text
+		}
+		return r.apply(text)
+	})
+	if err != nil {
 		return err
 	}
 	out.WriteByte('\n')
-	_, err := out.WriteTo(w)
+	_, err = out.WriteTo(w)
 	return err
 }
 
@@ -275,9 +281,10 @@ func (r redactor) occursIn(data []byte) bool {
 	return false
 }
 
-// redactJSON writes the one JSON value of data to out with secrets masked
-// in its string values, keeping keys, numbers, and booleans as written.
-func (r redactor) redactJSON(out *bytes.Buffer, data []byte) error {
+// rewriteJSON writes the one JSON value of data to out with each string,
+// a key when key is set, replaced by what rewrite returns for it, keeping
+// numbers and booleans as written.
+func rewriteJSON(out *bytes.Buffer, data []byte, rewrite func(text string, key bool) string) error {
 	type frame struct {
 		object bool
 		items  int
@@ -326,10 +333,7 @@ func (r redactor) redactJSON(out *bytes.Buffer, data []byte) error {
 				stack = stack[:len(stack)-1]
 			}
 		case string:
-			if !isKey {
-				t = r.apply(t)
-			}
-			if err := scalar(t); err != nil {
+			if err := scalar(rewrite(t, isKey)); err != nil {
 				return err
 			}
 		case json.Number:
