@@ -58,6 +58,7 @@ func withCountingCatalog(t *testing.T, fetcher *countingFetcher) []test.HelperOp
 			require.NoError(t, err)
 			reader, err = modelcatalog.New(modelcatalog.Config{
 				Store: store, Locks: stores.ConnectionLocks(), CatalogLocks: stores.ConnectionCatalogLocks(), Fetcher: fetcher,
+				RefreshAge: 24 * time.Hour, ReadTimeout: 25 * time.Second,
 			})
 			require.NoError(t, err)
 		}),
