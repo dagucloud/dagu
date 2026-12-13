@@ -517,7 +517,7 @@ export const messages = {
     'navigation.integrations': 'インテグレーション',
     'navigation.webhooks': 'Webhook',
     'navigation.apiReference': 'API リファレンス',
-    'navigation.profilesSecrets': 'プロファイルとシークレット',
+    'navigation.profilesSecrets': '環境とシークレット',
     'navigation.administration': '管理',
     'navigation.settings': 'システム設定',
     'navigation.configure': '設定',
