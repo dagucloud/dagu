@@ -5439,7 +5439,7 @@ export interface paths {
         put?: never;
         /**
          * Create an OAuth app
-         * @description Registers an OAuth client from its fields, or from the client file the provider issued, such as a Google client JSON. Needs admin.
+         * @description Registers an OAuth client from its fields, or from the client file the provider issued, such as a Google client JSON. With provider model, creates a shared key: one model API key, with its preset, protocols, and models URL, that Share attaches to projects. Needs admin.
          */
         post: operations["createOAuthApp"];
         delete?: never;
@@ -5476,9 +5476,38 @@ export interface paths {
         head?: never;
         /**
          * Change an OAuth app
-         * @description Changes the fields given. A blank client secret keeps the stored one. A new client ID or secret sets the status back to ok. The client type of an app in use cannot change. Needs admin.
+         * @description Changes the fields given. A blank client secret keeps the stored one. A new client ID or secret sets the status back to ok. The client type of an app in use cannot change. A shared key takes name, protocols, modelsUrl, and key: a key rotates it while connections use it, sets it back to ok, and reaches every connection on it from its next request; a blank key keeps the stored one, and a new or changed base URL or models URL needs key in the same request. Needs admin.
          */
         patch: operations["updateOAuthApp"];
+        trace?: never;
+    };
+    "/oauth-apps/{appId}/shares": {
+        parameters: {
+            query?: {
+                /** @description name of the remote node */
+                remoteNode?: components["parameters"]["RemoteNode"];
+            };
+            header?: never;
+            path: {
+                appId: components["parameters"]["OAuthAppId"];
+            };
+            cookie?: never;
+        };
+        /**
+         * List where a shared key is shared
+         * @description Returns the projects that have a connection on the shared key, and whether the key is shared with all projects. While projects are off, the names are workspaces, global for DAGs without a workspace label. Needs admin.
+         */
+        get: operations["listOAuthAppShares"];
+        put?: never;
+        /**
+         * Share a shared key with projects
+         * @description Creates, in each project given, or with all in every project, a model connection of the shared key's name with the grant api_key on the key. With all, each project created later gets one too. The connection is connected at once, holds no key, and takes the key's preset, protocols, and models URL. A project with a connection of that name, also one on the key, refuses the whole request with 409, naming each such project, and a project that does not exist refuses it with 400. While projects are off, the names are workspaces, global for DAGs without a workspace label, and all is refused. Needs admin.
+         */
+        post: operations["shareOAuthApp"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/notification-settings/connection": {
@@ -11543,17 +11572,19 @@ export interface components {
          * @enum {string}
          */
         OAuthClientType: OAuthClientType;
+        /** @description An OAuth client, or, with provider model, a shared key: one model API key that connections in several projects use. A shared key has no kind, client type, client ID, or endpoints, and shows its key only as keySet and keyUpdatedAt. */
         OAuthApp: {
             id: string;
             name: string;
             provider: components["schemas"]["ConnectionProviderName"];
             /**
-             * @description byo for a client a user registered. cimd for this server's Client ID Metadata Document at one authorization server, whose client ID is the document's URL, without a secret. dcr for a client Dagu registered (RFC 7591) for the one connection that uses it. Removing that connection also deletes the app, as a best effort: a failed delete is logged and leaves the app for an admin to remove. The client stays registered at the authorization server.
+             * @description Absent for a shared key. byo for a client a user registered. cimd for this server's Client ID Metadata Document at one authorization server, whose client ID is the document's URL, without a secret. dcr for a client Dagu registered (RFC 7591) for the one connection that uses it. Removing that connection also deletes the app, as a best effort: a failed delete is logged and leaves the app for an admin to remove. The client stays registered at the authorization server.
              * @enum {string}
              */
-            kind: OAuthAppKind;
-            clientId: string;
-            clientType: components["schemas"]["OAuthClientType"];
+            kind?: OAuthAppKind;
+            /** @description Absent for a shared key. */
+            clientId?: string;
+            clientType?: components["schemas"]["OAuthClientType"];
             /** @description A web client's localhost callback over plain HTTP. On a server without a public URL, the server records it from a request of this host, one from a loopback address to a localhost origin, when the client is registered or its client type changes to web. Other changes keep it. A session that such a request starts redirects to it, and the server listens there during consent when its own listener does not. */
             callbackUri?: string;
             /** @description True when an admin attests that the client is set up for use by an AI-powered agent. */
@@ -11563,7 +11594,24 @@ export interface components {
             pkce: boolean;
             tokenAuth?: components["schemas"]["OAuthTokenAuth"];
             authorizationParams?: components["schemas"]["OAuthAuthorizationParams"];
-            /** @enum {string} */
+            /** @description Shared key only: the preset ID, or custom. */
+            preset?: string;
+            /** @description Shared key only: each protocol the key serves, keyed by its name, with the origin of its base URL. The rest of the URL can hold a secret, so no response shows it. */
+            protocols?: {
+                [key: string]: components["schemas"]["ModelProtocol"];
+            };
+            modelsUrl?: components["schemas"]["ModelsUrl"];
+            /** @description Shared key only: whether it holds a key. No response holds the key or a value derived from it. */
+            keySet?: boolean;
+            /**
+             * Format: date-time
+             * @description Shared key only: when the key was set.
+             */
+            keyUpdatedAt?: string;
+            /**
+             * @description invalid for a shared key whose provider answered 401 to its key, until a rotation.
+             * @enum {string}
+             */
             status: OAuthAppStatus;
             statusReason?: string;
             clientSecretConfigured: boolean;
@@ -11598,7 +11646,7 @@ export interface components {
         CreateOAuthAppRequest: {
             name: string;
             /**
-             * @description An mcp app is a client that a user registered at an MCP server's authorization server. Its kind is byo. A connection that names it skips discovery, whatever kinds of client the authorization server takes.
+             * @description An mcp app is a client that a user registered at an MCP server's authorization server. Its kind is byo. A connection that names it skips discovery, whatever kinds of client the authorization server takes. A model app is a shared key, which takes preset, protocols, modelsUrl, and key, and none of the fields of a client. Its name is a connection name, since Share names its connections after it.
              * @enum {string}
              */
             provider: CreateOAuthAppRequestProvider;
@@ -11613,6 +11661,15 @@ export interface components {
             pkce?: boolean;
             tokenAuth?: components["schemas"]["OAuthTokenAuth"];
             authorizationParams?: components["schemas"]["OAuthAuthorizationParams"];
+            /** @description Shared key only, and required: a preset ID, or custom. */
+            preset?: string;
+            /** @description Shared key only: the protocols the key serves. Defaults to every protocol of the preset with its defaults; custom names each. */
+            protocols?: {
+                [key: string]: components["schemas"]["ModelProtocolRequest"];
+            };
+            modelsUrl?: components["schemas"]["ModelsUrlRequest"];
+            /** @description Shared key only, and required: the API key. No response shows it. */
+            key?: string;
         };
         UpdateOAuthAppRequest: {
             name?: string;
@@ -11625,6 +11682,30 @@ export interface components {
             pkce?: boolean;
             tokenAuth?: components["schemas"]["OAuthTokenAuth"];
             authorizationParams?: components["schemas"]["OAuthAuthorizationParams"];
+            /** @description Shared key only: replaces the protocols the key serves. */
+            protocols?: {
+                [key: string]: components["schemas"]["ModelProtocolRequest"];
+            };
+            modelsUrl?: components["schemas"]["ModelsUrlRequest"];
+            /** @description Shared key only: rotates the key. A blank value keeps the stored one. */
+            key?: string;
+        };
+        /** @description Either projects or all. */
+        ShareOAuthAppRequest: {
+            /** @description The projects that get a connection on the shared key. While projects are off, workspaces, global for DAGs without a workspace label. */
+            projects?: string[];
+            /** @description Shares the key with every project, and with each project created later. Only while projects are on. */
+            all?: boolean;
+        };
+        OAuthAppShares: {
+            /** @description The key is shared with every project, and with each project created later. */
+            all: boolean;
+            /** @description The projects that have a connection on the key, sorted. */
+            projects: string[];
+        };
+        ShareOAuthAppResponse: {
+            /** @description The projects given whose connection on the shared key the request created. */
+            projects: string[];
         };
         /** @enum {string} */
         ConnectionAccess: ConnectionAccess;
@@ -11643,8 +11724,10 @@ export interface components {
             /** @description global for the connections of DAGs without a workspace label, otherwise the workspace name. While projects are on, global for every connection of the project. */
             workspace: string;
             provider: components["schemas"]["ConnectionProviderName"];
-            /** @description The ID of the OAuth app. Empty for a model connection and a static mcp connection. */
+            /** @description The ID of the OAuth app, or of the shared key of a model connection. Empty for a model connection with its own key or none, and for a static mcp connection. */
             app: string;
+            /** @description model only: the name of the shared key the connection uses. Such a connection holds no key; it takes its preset, protocols, and models URL from the key, and shows the key's keySet, keyUpdatedAt, and, while the key is invalid, the status needs_reconnect. */
+            sharedKey?: string;
             /**
              * @description api_key and none are the grants of a model connection: its own key, or no key for a local model. static is an mcp connection with a fixed token or headers.
              * @enum {string}
@@ -11816,7 +11899,7 @@ export interface components {
             allowedModels?: string[];
             /** @description model only: the API key, required for the api_key grant and refused for none. It is stored encrypted and never returned. At most 8192 bytes of UTF-8 with no control character. */
             key?: string;
-            /** @description The ID of the OAuth app. The connection takes its provider. Required without resource or provider. With resource, it names an mcp app that a user registered, which skips discovery; without it, the server discovers the MCP server's authorization server and uses its cimd app, or registers a dcr app for this connection alone. */
+            /** @description The ID of the OAuth app. The connection takes its provider. A shared key, an app of the provider model, is refused: only its Share attaches it to a project. Required without resource or provider. With resource, it names an mcp app that a user registered, which skips discovery; without it, the server discovers the MCP server's authorization server and uses its cimd app, or registers a dcr app for this connection alone. */
             app?: string;
             /** @description The URL of an MCP server, which makes an mcp connection. It must be HTTPS and is stored in canonical form. Discovery runs only here, and its fetches are HTTPS and bounded. Without app, the scopes default to those the server names; with app, which skips discovery, give the scopes the server needs. With the grant static, it may have a query, and it is stored encrypted, since past its host it can hold a secret; no response shows more than its host. */
             resource?: string;
@@ -32415,6 +32498,62 @@ export interface operations {
             default: components["responses"]["ConnectionError"];
         };
     };
+    listOAuthAppShares: {
+        parameters: {
+            query?: {
+                /** @description name of the remote node */
+                remoteNode?: components["parameters"]["RemoteNode"];
+            };
+            header?: never;
+            path: {
+                appId: components["parameters"]["OAuthAppId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Where the shared key is shared */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OAuthAppShares"];
+                };
+            };
+            default: components["responses"]["ConnectionError"];
+        };
+    };
+    shareOAuthApp: {
+        parameters: {
+            query?: {
+                /** @description name of the remote node */
+                remoteNode?: components["parameters"]["RemoteNode"];
+            };
+            header?: never;
+            path: {
+                appId: components["parameters"]["OAuthAppId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ShareOAuthAppRequest"];
+            };
+        };
+        responses: {
+            /** @description The projects that got a connection */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ShareOAuthAppResponse"];
+                };
+            };
+            default: components["responses"]["ConnectionError"];
+        };
+    };
     getNotificationConnection: {
         parameters: {
             query?: {
@@ -34776,7 +34915,8 @@ export enum OAuthTokenAuth {
 export enum CreateOAuthAppRequestProvider {
     google = "google",
     oauth2 = "oauth2",
-    mcp = "mcp"
+    mcp = "mcp",
+    model = "model"
 }
 export enum ConnectionAccess {
     read = "read",

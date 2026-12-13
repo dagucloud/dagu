@@ -245,12 +245,16 @@ func allowedModels(conn *api.Connection) string {
 	return strings.Join(*conn.AllowedModels, ", ")
 }
 
-// modelKeyState says whether a model connection holds a key, and when it
-// was set.
+// modelKeyState says whether a model connection holds a key, or uses a
+// shared key, and when it was set.
 func modelKeyState(conn *api.Connection) string {
 	switch {
 	case conn.Grant == api.ConnectionGrantNone:
 		return "none, for a local model"
+	case conn.SharedKey != nil && conn.KeyUpdatedAt != nil:
+		return fmt.Sprintf("shared key %s, set at %s", *conn.SharedKey, formatConnectionTime(conn.KeyUpdatedAt))
+	case conn.SharedKey != nil:
+		return "shared key " + *conn.SharedKey
 	case conn.KeySet == nil || !*conn.KeySet:
 		return "not set"
 	case conn.KeyUpdatedAt == nil:

@@ -418,7 +418,7 @@ func (c *connectionCLI) listApps(ctx context.Context) error {
 	w := tabwriter.NewWriter(c.term.out, 0, 2, 2, ' ', 0)
 	_, _ = fmt.Fprintln(w, "ID\tNAME\tPROVIDER\tCLIENT TYPE\tAGENT\tSTATUS\tCLIENT ID")
 	for _, app := range apps {
-		_, _ = fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%t\t%s\t%s\n", app.Id, app.Name, app.Provider, app.ClientType, app.Agent, app.Status, app.ClientId)
+		_, _ = fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%t\t%s\t%s\n", app.Id, app.Name, app.Provider, cmp.Or(string(clientTypeOf(&app)), "-"), app.Agent, app.Status, cmp.Or(derefString(app.ClientId), "-"))
 	}
 	return w.Flush()
 }

@@ -13,7 +13,6 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/crypto"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
-	"github.com/dagucloud/dagu/v2/internal/connection"
 	"github.com/dagucloud/dagu/v2/internal/dagsettings"
 	"github.com/dagucloud/dagu/v2/internal/incident"
 	"github.com/dagucloud/dagu/v2/internal/license"
@@ -117,7 +116,7 @@ func NewConnectionStore(
 	apps, conns, tokens, catalogs persis.Collection,
 	lifecycle persis.Lock,
 	enc *crypto.Encryptor,
-) (connection.Store, error) {
+) (*store.ConnectionStore, error) {
 	if err := restrictConnectionDirs(apps, conns, tokens, catalogs); err != nil {
 		return nil, err
 	}

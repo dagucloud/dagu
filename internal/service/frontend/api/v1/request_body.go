@@ -22,9 +22,10 @@ import (
 )
 
 // The routes of the skills (Spec 096), and the create and change of a
-// connection (Spec 093), check each body against the OpenAPI document, also
-// when server.strict_validation is off: a body is bounded, and a field that
-// the schema does not have is refused. A typo then gives a 400, not a
+// connection or an OAuth app and the share of a shared key (Spec 093),
+// check each body against the OpenAPI document, also when
+// server.strict_validation is off: a body is bounded, and a field that the
+// schema does not have is refused. A typo then gives a 400, not a
 // request that silently does less. The check does not depend on the
 // Content-Type: the generated handlers decode JSON whatever the header says, so
 // a body with another type, or with none, is refused instead.
@@ -148,10 +149,33 @@ func closedBodyLimit(r *http.Request, mountedAPIPath string) (int64, bool) {
 	if relative == "skills" || relative == "skills-download" || strings.HasPrefix(relative, "skills/") {
 		return maxSkillsRequestBodyBytes, true
 	}
-	if isConnectionWrite(r.Method, relative) {
+	if isConnectionWrite(r.Method, relative) || isOAuthAppWrite(r.Method, relative) {
 		return maxConnectionRequestBodyBytes, true
 	}
 	return 0, false
+}
+
+// isOAuthAppWrite reports whether a request of method to relative creates
+// an OAuth app, POST /oauth-apps, changes one, PATCH /oauth-apps/{appId},
+// or shares a shared key, POST /oauth-apps/{appId}/shares. A client secret
+// or a shared key's key travels in the first two.
+func isOAuthAppWrite(method, relative string) bool {
+	if relative == "oauth-apps" {
+		return method == http.MethodPost
+	}
+	rest, ok := strings.CutPrefix(relative, "oauth-apps/")
+	if !ok || rest == "" {
+		return false
+	}
+	id, sub, nested := strings.Cut(rest, "/")
+	switch {
+	case id == "":
+		return false
+	case !nested:
+		return method == http.MethodPatch
+	default:
+		return method == http.MethodPost && sub == "shares"
+	}
 }
 
 // isConnectionWrite reports whether a request of method to relative creates

@@ -330,6 +330,9 @@ func (a *API) connectionApp(ctx context.Context, body *api.CreateConnectionReque
 	if app.Provider == connection.ProviderMCP {
 		return nil, badConnectionRequest("An mcp connection needs resource, the URL of its MCP server")
 	}
+	if app.Provider.HoldsModelKey() {
+		return nil, errSharedKeyConnection
+	}
 	if err := connectableApp(app, grant); err != nil {
 		return nil, err
 	}
@@ -710,6 +713,12 @@ func toConnectionResponse(conn *connection.Connection, state *connection.TokenSt
 		for i, svc := range conn.Services {
 			resp.Services[i].MissingScopes = nonNil(conn.MissingScopes(svc, state.GrantedScopes))
 		}
+	}
+	// A rejected shared key stands for the status of each connection on it.
+	if sharedKeyRejected(conn) {
+		shared := conn.Model.SharedKey
+		resp.Status = api.ConnectionStatusNeedsReconnect
+		resp.StatusReason = new(fmt.Sprintf("shared key %q: %s", shared.Name, shared.StatusReason))
 	}
 	return resp
 }

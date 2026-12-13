@@ -351,7 +351,7 @@ func (c *connectionCLI) pickApp(ctx context.Context, req *googleAddRequest, apps
 	} else {
 		c.term.printf("OAuth apps:\n")
 		for i, app := range apps {
-			c.term.printf("  %d) %s (%s client)\n", i+1, app.Name, app.ClientType)
+			c.term.printf("  %d) %s (%s client)\n", i+1, app.Name, clientTypeOf(&app))
 		}
 		c.term.printf("  %d) Register a client JSON file (needs admin)\n", len(apps)+1)
 		answer, err := c.term.ask(ctx, "Choose", "1")

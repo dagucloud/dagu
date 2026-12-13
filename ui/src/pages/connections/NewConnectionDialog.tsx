@@ -161,6 +161,7 @@ function fits(app: OAuthApp, agent: boolean, providers: ProviderList): boolean {
     app.kind === OAuthAppKind.byo &&
     app.status === OAuthAppStatus.ok &&
     app.agent === agent &&
+    !!app.clientType &&
     !!signInRedirect(app.clientType, providers.redirects)
   );
 }
@@ -941,7 +942,7 @@ function AppStep({
       {selected && (
         <CopyableValue
           label={ts('Client ID, which a Workspace admin may have to trust')}
-          value={selected.clientId}
+          value={selected.clientId ?? ''}
         />
       )}
 

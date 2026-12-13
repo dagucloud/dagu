@@ -325,8 +325,8 @@ func TestCreateOAuthAppFromClientFile(t *testing.T) {
 
 	web, err := create(clientFile("web", "https://dagu.example.com/oauth/callback"), nil)
 	require.NoError(t, err)
-	assert.Equal(t, apigen.OAuthClientTypeWeb, web.ClientType)
-	assert.Equal(t, "client-1.apps.googleusercontent.com", web.ClientId)
+	assert.Equal(t, apigen.OAuthClientTypeWeb, *web.ClientType)
+	assert.Equal(t, "client-1.apps.googleusercontent.com", *web.ClientId)
 	assert.True(t, web.ClientSecretConfigured)
 	assert.NotContains(t, mustJSON(t, web), testClientSecret)
 	stored, err := f.store.GetApp(t.Context(), web.Id)
@@ -335,7 +335,7 @@ func TestCreateOAuthAppFromClientFile(t *testing.T) {
 
 	desktop, err := create(clientFile("installed", "http://localhost"), nil)
 	require.NoError(t, err)
-	assert.Equal(t, apigen.OAuthClientTypeDesktop, desktop.ClientType)
+	assert.Equal(t, apigen.OAuthClientTypeDesktop, *desktop.ClientType)
 
 	_, err = create(clientFile("web", "https://other.example.com/oauth/callback"), nil)
 	requireStatus(t, http.StatusBadRequest, err)
@@ -943,6 +943,14 @@ func TestConnectionEndpointRoles(t *testing.T) {
 		}},
 		{"DeleteOAuthApp", auth.RoleAdmin, func(f *connectionsFixture, ctx context.Context) error {
 			_, err := f.api.DeleteOAuthApp(ctx, apigen.DeleteOAuthAppRequestObject{AppId: missing})
+			return err
+		}},
+		{"ShareOAuthApp", auth.RoleAdmin, func(f *connectionsFixture, ctx context.Context) error {
+			_, err := f.api.ShareOAuthApp(ctx, apigen.ShareOAuthAppRequestObject{AppId: missing, Body: &apigen.ShareOAuthAppRequest{All: new(true)}})
+			return err
+		}},
+		{"ListOAuthAppShares", auth.RoleAdmin, func(f *connectionsFixture, ctx context.Context) error {
+			_, err := f.api.ListOAuthAppShares(ctx, apigen.ListOAuthAppSharesRequestObject{AppId: missing})
 			return err
 		}},
 		{"ListConnections", auth.RoleViewer, func(f *connectionsFixture, ctx context.Context) error {

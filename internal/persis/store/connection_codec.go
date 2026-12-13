@@ -40,6 +40,14 @@ type appRecord struct {
 	StatusReason    string                `json:"status_reason,omitempty"`
 	CreatedAt       time.Time             `json:"created_at"`
 	UpdatedAt       time.Time             `json:"updated_at"`
+
+	// Model holds a shared key's preset and origins, which are no secret.
+	Model *modelRecord `json:"model,omitempty"`
+	// ModelCredentialEnc is a shared key's modelCredentialRecord, encrypted
+	// as a connection's is.
+	ModelCredentialEnc string `json:"model_credential_enc,omitempty"`
+	Generation         int64  `json:"generation,omitempty"`
+	SharedWithAll      bool   `json:"shared_with_all,omitempty"`
 }
 
 type endpointsRecord struct {
@@ -194,8 +202,11 @@ type catalogRecord struct {
 }
 
 // modelCatalogRecord sits among the tool catalogs of its connection, so a
-// connection's delete removes it with them.
+// connection's delete removes it with them. A shared key's sits apart, under
+// the key.
 type modelCatalogRecord struct {
+	// ConnectionID is the ID of the connection, or of the shared key, that
+	// the catalog belongs to.
 	ConnectionID string               `json:"connection_id"`
 	Models       []catalogModelRecord `json:"models"`
 	Truncated    bool                 `json:"truncated,omitempty"`
@@ -248,6 +259,10 @@ func (c connectionCodec) appToRecord(app *connection.App) (*appRecord, error) {
 			Issuer: e.Issuer, IssuerInResponse: e.IssuerInResponse,
 		}
 	}
+	rec.Model, rec.Generation, rec.SharedWithAll = modelToRecord(app.Model), app.Generation, app.SharedWithAll
+	if rec.ModelCredentialEnc, err = c.modelCredentialToRecord(app.ModelCredential); err != nil {
+		return nil, err
+	}
 	return rec, nil
 }
 
@@ -280,6 +295,10 @@ func (c connectionCodec) appFromRecord(rec *appRecord) (*connection.App, error) 
 			Issuer: e.Issuer, IssuerInResponse: e.IssuerInResponse,
 		}
 	}
+	app.Model, app.Generation, app.SharedWithAll = modelFromRecord(rec.Model), rec.Generation, rec.SharedWithAll
+	if app.ModelCredential, err = c.modelCredentialFromRecord(rec.ModelCredentialEnc); err != nil {
+		return nil, err
+	}
 	return app, nil
 }
 
@@ -302,17 +321,47 @@ func connectionToRecord(conn *connection.Connection) *connectionRecord {
 	for _, svc := range conn.Services {
 		rec.Services = append(rec.Services, serviceRecord(svc))
 	}
-	if m := conn.Model; m != nil {
-		rec.Model = &modelRecord{Preset: m.Preset, AllowedModels: m.AllowedModels}
-		rec.Model.Protocols = make(map[connection.Protocol]modelProtocolRecord, len(m.Protocols))
-		for protocol, p := range m.Protocols {
-			rec.Model.Protocols[protocol] = modelProtocolRecord(p)
-		}
-		if cm := m.CustomModels; cm != nil {
-			rec.Model.CustomModels = &customModelsRecord{Protocol: cm.Protocol, Origin: cm.Origin}
-		}
+	switch {
+	case conn.Model == nil:
+	case conn.App != "":
+		// A connection on a shared key takes the rest from the key.
+		rec.Model = &modelRecord{AllowedModels: conn.Model.AllowedModels}
+	default:
+		rec.Model = modelToRecord(conn.Model)
 	}
 	return rec
+}
+
+// modelToRecord returns the stored form of m, or nil.
+func modelToRecord(m *connection.ModelSettings) *modelRecord {
+	if m == nil {
+		return nil
+	}
+	rec := &modelRecord{Preset: m.Preset, AllowedModels: m.AllowedModels}
+	rec.Protocols = make(map[connection.Protocol]modelProtocolRecord, len(m.Protocols))
+	for protocol, p := range m.Protocols {
+		rec.Protocols[protocol] = modelProtocolRecord(p)
+	}
+	if cm := m.CustomModels; cm != nil {
+		rec.CustomModels = &customModelsRecord{Protocol: cm.Protocol, Origin: cm.Origin}
+	}
+	return rec
+}
+
+// modelFromRecord returns the settings that rec holds, or nil.
+func modelFromRecord(rec *modelRecord) *connection.ModelSettings {
+	if rec == nil {
+		return nil
+	}
+	m := &connection.ModelSettings{Preset: rec.Preset, AllowedModels: rec.AllowedModels}
+	m.Protocols = make(map[connection.Protocol]connection.ModelProtocol, len(rec.Protocols))
+	for protocol, p := range rec.Protocols {
+		m.Protocols[protocol] = connection.ModelProtocol(p)
+	}
+	if cm := rec.CustomModels; cm != nil {
+		m.CustomModels = &connection.CustomModels{Protocol: cm.Protocol, Origin: cm.Origin}
+	}
+	return m
 }
 
 func connectionFromRecord(rec *connectionRecord) *connection.Connection {
@@ -334,16 +383,7 @@ func connectionFromRecord(rec *connectionRecord) *connection.Connection {
 	for _, svc := range rec.Services {
 		conn.Services = append(conn.Services, connection.Service(svc))
 	}
-	if m := rec.Model; m != nil {
-		conn.Model = &connection.ModelSettings{Preset: m.Preset, AllowedModels: m.AllowedModels}
-		conn.Model.Protocols = make(map[connection.Protocol]connection.ModelProtocol, len(m.Protocols))
-		for protocol, p := range m.Protocols {
-			conn.Model.Protocols[protocol] = connection.ModelProtocol(p)
-		}
-		if cm := m.CustomModels; cm != nil {
-			conn.Model.CustomModels = &connection.CustomModels{Protocol: cm.Protocol, Origin: cm.Origin}
-		}
-	}
+	conn.Model = modelFromRecord(rec.Model)
 	return conn
 }
 
