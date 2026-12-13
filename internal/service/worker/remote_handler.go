@@ -875,11 +875,14 @@ func (h *remoteTaskHandler) executeDAGRun(
 			WorkerID: h.workerID, AttemptKey: task.AttemptKey, AttemptID: attemptID, Project: h.project,
 		})
 	}
-	connections := func(current *ir.DAG) rtagent.ConnectionChecker {
+	// child marks a child DAG that runs in this process, not dispatched on
+	// its own.
+	connections := func(current *ir.DAG, child bool) rtagent.ConnectionChecker {
 		return h.connectionChecker(current, run.owner, coordinator.WorkerAttempt{
 			WorkerID: h.workerID, AttemptKey: task.AttemptKey, AttemptID: attemptID,
-		}, task.ClaimToken)
+		}, task.ClaimToken, child)
 	}
+	childConnections := func(current *ir.DAG) rtagent.ConnectionChecker { return connections(current, true) }
 	// Each run reads the nodes of its own DAG, so a child run gets its own.
 	nodes := func(current *ir.DAG) (runtime.NodeSelector, runtime.TrustedHostKeys) {
 		nodeRun := coordinator.WorkerAttempt{WorkerID: h.workerID, AttemptKey: task.AttemptKey, AttemptID: attemptID, Project: h.project}
@@ -936,7 +939,7 @@ func (h *remoteTaskHandler) executeDAGRun(
 		StateStore:         h.stateStore,
 		SecretStore:        runtimeStores.SecretStore,
 		SecretResolver:     secretResolver,
-		ConnectionChecker:  connections,
+		ConnectionChecker:  childConnections,
 		Nodes:              nodes,
 		ProfileStore:       runtimeStores.ProfileStore,
 		ProfileResolver:    profileResolver,
@@ -976,7 +979,7 @@ func (h *remoteTaskHandler) executeDAGRun(
 		StateStore:               h.stateStore,
 		SecretStore:              runtimeStores.SecretStore,
 		SecretReferenceResolver:  secretResolver(dag),
-		ConnectionChecker:        connections(dag),
+		ConnectionChecker:        connections(dag, false),
 		SkillFiles:               skillFiles,
 		AgentRunOnWorker:         task.AgentRun,
 		NodeSelector:             nodeSelector,
@@ -1061,8 +1064,9 @@ func (h *remoteTaskHandler) secretReferenceResolver(dag *ir.DAG, owner servicere
 
 // connectionChecker returns the checker of the connections that dag
 // declares, or nil when the coordinator client cannot ask for them.
-// claimToken is the claim token of the run's task.
-func (h *remoteTaskHandler) connectionChecker(dag *ir.DAG, owner serviceregistry.HostInfo, run coordinator.WorkerAttempt, claimToken string) rtagent.ConnectionChecker {
+// claimToken is the claim token of the run's task, and child marks a child
+// DAG that runs in the process of its parent.
+func (h *remoteTaskHandler) connectionChecker(dag *ir.DAG, owner serviceregistry.HostInfo, run coordinator.WorkerAttempt, claimToken string, child bool) rtagent.ConnectionChecker {
 	client, ok := h.coordinatorClient.(coordinator.ConnectionTokenClient)
 	if !ok {
 		return nil
@@ -1070,7 +1074,9 @@ func (h *remoteTaskHandler) connectionChecker(dag *ir.DAG, owner serviceregistry
 	if dag != nil {
 		run.DAGName = dag.Name
 	}
-	return newRemoteConnections(client, owner, run, claimToken)
+	c := newRemoteConnections(client, owner, run, claimToken)
+	c.inParentProcess = child
+	return c
 }
 
 // skillFiles returns the source of the files of the attempt's skills, or

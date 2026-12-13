@@ -65,8 +65,10 @@ Implemented so far:
   [Tools](#tools) and [Tool Names](#tool-names) when it starts, reading
   the gateway's own catalog of an OAuth connection, before it fails with
   `mcp_calls_not_enabled`. A run in which the gateway is not available
-  fails the step with `gateway_unavailable`. No worker reports the
-  consumer `mcp_servers` yet, so no worker runs such a DAG. The
+  fails the step with `gateway_unavailable`, and a child DAG that runs in
+  the process of its parent on a worker with `connection_forbidden`. No
+  worker reports the consumer `mcp_servers` yet, so no worker runs such a
+  DAG. The
   coordinator answers a connection that a DAG names only in
   `mcp_servers` to a check-only request alone, as Spec 107
   [Workers](107-connections.md#workers) states.
