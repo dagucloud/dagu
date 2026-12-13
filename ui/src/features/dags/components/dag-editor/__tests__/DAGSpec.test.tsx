@@ -23,6 +23,7 @@ import { NO_ID_MESSAGE } from '@/features/visual-editor/doc/issueMessages';
 import { ConnectionProviderName, ConnectionStatus } from '@/api/v1/schema';
 import { NO_CONNECTIONS, type EditorConnections } from '../connectionSchema';
 import DAGSpec from '../DAGSpec';
+import { connectionHint } from './connectionHint';
 
 const mocks = vi.hoisted(() => {
   const get = vi.fn();
@@ -1437,14 +1438,15 @@ describe('DAGSpec visual view', () => {
     const connections: EditorConnections = {
       state: 'ready',
       list: [
-        {
+        connectionHint({
           name: 'github',
           provider: ConnectionProviderName.oauth2,
           status: ConnectionStatus.connected,
           tools: { state: 'none' },
-        },
+        }),
       ],
       refresh: vi.fn(),
+      readTools: vi.fn(),
     };
     mocks.connections = connections;
     mocks.useQuery.mockReturnValue(specData());

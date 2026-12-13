@@ -1128,6 +1128,7 @@ export const baseJapanese = {
   'No path information available': 'パス情報が利用できません',
   'No profile': 'プロファイルなし',
   'No profiles found.': 'プロファイルが見つかりません。',
+  'No project roles': 'プロジェクトのロールなし',
   'No queued items in this queue.':
     'このキューにキューイングされた項目はありません。',
   'No remote nodes configured': 'リモートノードが設定されていません',
@@ -1293,6 +1294,7 @@ export const baseJapanese = {
   Overview: '概要',
   'Overview views': '概要ビュー',
   'Owner User ID': 'オーナーユーザー ID',
+  "Limited by the owner's access": 'オーナーの権限で制限',
   Page: 'ページ',
   'Page 1': '1 ページ目',
   'page to activate one.': 'ページでアクティベートしてください。',
@@ -1465,6 +1467,41 @@ export const baseJapanese = {
   'Edit this field in YAML': 'このフィールドは YAML で編集してください',
   Text: 'テキスト',
   'Key/value': 'キー/値',
+  Fields: 'フィールド',
+  'Not in the inputs of {tool}': '{tool} の入力にない引数',
+  'Remove {key}': '{key} を削除',
+  '{tool} lists no inputs.': '{tool} には入力がありません。',
+  'Choose a server': 'サーバーを選択',
+  'Search servers': 'サーバーを検索',
+  Servers: 'サーバー',
+  'No matching servers': '一致するサーバーがありません',
+  'Unknown server': '不明なサーバー',
+  'Not used by this connection': 'この接続では使われません',
+  'Tools not listed': 'ツールを一覧できません',
+  'Clear the server': 'サーバーをクリア',
+  'Choose a tool': 'ツールを選択',
+  'Search tools': 'ツールを検索',
+  'No matching tools': '一致するツールがありません',
+  'Unknown tool': '不明なツール',
+  Destructive: '破壊的',
+  "Couldn't list the tools of this connection.":
+    'この接続のツールを一覧できませんでした。',
+  "Couldn't list the tools of {server}: {error}":
+    '{server} のツールを一覧できませんでした: {error}',
+  "Couldn't list the tools: {error}": 'ツールを一覧できませんでした: {error}',
+  JSON: 'JSON',
+  'Not valid JSON': 'JSON として正しくありません',
+  'Expected type: {types}': '想定される型: {types}',
+  'The schema of this input is too large to show as fields.':
+    'この入力のスキーマは大きすぎるため、フィールドとして表示できません。',
+  'This tool has too many inputs to show all of them as fields.':
+    'このツールは入力が多すぎるため、すべてをフィールドとして表示できません。',
+  'A reference is sent as text.': '参照はテキストとして送られます。',
+  'Add an argument': '引数を追加',
+  'Argument name': '引数名',
+  'This connection needs a server.': 'この接続にはサーバーの指定が必要です。',
+  'Several servers list {tool}. Choose a server.':
+    '複数のサーバーに {tool} があります。サーバーを選択してください。',
   'Step YAML': 'ステップの YAML',
   'Line {line}, column {column}: {message}': '{line} 行 {column} 列: {message}',
   'Schema warnings': 'スキーマの警告',
@@ -1483,6 +1520,17 @@ export const baseJapanese = {
   'Use the name {name}': '名前 {name} を使う',
   'Clear the connection': '接続をクリア',
   'Open the connection to fix it': '接続を開いて修正する',
+  'Open connection': '接続を開く',
+  'Open connection {name}': '接続 {name} を開く',
+  '{name} was added but is not listed yet.':
+    '{name} を追加しましたが、まだ一覧にありません。',
+  '{name} was added but is not connected yet.':
+    '{name} を追加しましたが、まだ接続していません。',
+  'Only a manager of this project adds or reconnects connections.':
+    '接続の追加と再接続は、このプロジェクトのマネージャーだけが行えます。',
+  'Add a model connection with {command}.':
+    'モデル接続は {command} で追加します。',
+  "Couldn't load the connections.": '接続を読み込めませんでした。',
   'Edit the other fields in YAML':
     'その他のフィールドは YAML で編集してください',
   Routes: 'ルート',
@@ -1631,6 +1679,8 @@ export const baseJapanese = {
   'This step name is not valid.': 'このステップ名は無効です。',
   'This dependency makes a cycle.': 'この依存関係は循環になります。',
   'The step YAML is not valid.': 'ステップの YAML が無効です。',
+  'This key has an anchor. Rename it in the YAML.':
+    'このキーにはアンカーがあります。YAML で名前を変更してください。',
   'A handler cannot be duplicated.': 'ハンドラーは複製できません。',
   Undo: '元に戻す',
   Redo: 'やり直す',

@@ -1,11 +1,16 @@
 // Copyright (C) 2026 Yota Hamada
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-import { ConnectionProviderName, type components } from '@/api/v1/schema';
+import {
+  ConnectionGrant,
+  ConnectionProviderName,
+  type components,
+} from '@/api/v1/schema';
 import { useConfig } from '@/contexts/ConfigContext';
 import { useClient, useQuery } from '@/hooks/api';
 import { PREFETCH_OPTIONS, whenEnabled } from '@/hooks/queryUtils';
 import { useConnectionAttentionChange } from '@/hooks/useConnectionAttention';
+import { useRequestProject } from '@/contexts/ProjectContext';
 import { LOCAL_NODE } from '@/pages/connections/shared';
 import React from 'react';
 import {
@@ -18,34 +23,59 @@ type Connection = components['schemas']['Connection'];
 
 const LOADING: EditorConnections = { state: 'loading' };
 const NO_TOOLS: EditorConnectionTools = { state: 'none' };
+const UNLISTED_TOOLS: EditorConnectionTools = { state: 'unlisted' };
 const UNREAD_TOOLS: EditorConnectionTools = { state: 'unread' };
 const LOADING_TOOLS: EditorConnectionTools = { state: 'loading' };
 const FAILED_TOOLS: EditorConnectionTools = { state: 'failed' };
 
 /**
- * A literal connection name after a `connection:` key, in a block or a flow
- * mapping, before the end of its line, a comment, or the next entry. A scan
- * reads a draft that does not parse yet.
+ * A literal connection name after a `connection:` key, quoted or not, in a
+ * block or a flow mapping, before the end of its line, a comment, or the
+ * next entry. A scan reads a draft that does not parse yet.
  */
 const CONNECTION_FIELD =
-  /(?:^|[\s{,])connection:[ \t]*(["']?)([a-z0-9][a-z0-9-]{0,62})\1(?=[ \t]*(?:[,}#\r\n]|$))/gm;
+  /(?:^|[\s{,])(["']?)connection\1:[ \t]*(["']?)([a-z0-9][a-z0-9-]{0,62})\2(?=[ \t]*(?:[,}#\r\n]|$))/gm;
+
+/**
+ * Whether a tools listing failed, as a whole or for one of its servers, so
+ * that a refresh asks it again.
+ */
+function listingFailed(
+  tools: EditorConnectionTools
+): tools is Extract<EditorConnectionTools, { state: 'failed' | 'ready' }> {
+  return (
+    tools.state === 'failed' ||
+    (tools.state === 'ready' && tools.servers.some((server) => server.error))
+  );
+}
+
+// The server keeps no tools of a static mcp connection, and refuses to
+// list them.
+function isUnlisted(connection: Connection): boolean {
+  return connection.grant === ConnectionGrant.static;
+}
 
 /** Whether the connection has MCP tools to list. */
 function hasTools(connection: Connection): boolean {
   return (
-    connection.provider === ConnectionProviderName.mcp ||
-    connection.services.length > 0
+    !isUnlisted(connection) &&
+    (connection.provider === ConnectionProviderName.mcp ||
+      connection.services.length > 0)
   );
 }
 
 /**
  * Returns the connections of the DAG's project for the editor, with the
- * tools of each one that spec names. The list is read once, and the tools of
- * each connection once, for the editor's session: a keystroke reads nothing.
- * Both are read again on refresh, and when the live connection attention
- * changes, as when a connection is reconnected in another tab. It reads
- * nothing and is unavailable while connections are off, or for a DAG of a
- * remote node, whose connections this server does not serve.
+ * tools of each one that spec names or that a field asks for with
+ * `readTools`. The list is read
+ * once, and the tools of each connection once, for the editor's session: a
+ * keystroke reads nothing. The list, and the tools that failed to list for
+ * a connection or one of its servers, are read again on refresh, and when
+ * the live connection attention changes, as when a connection is
+ * reconnected in another tab. A listing read again stays shown, marked
+ * `retrying`, until the new one replaces it. It reads nothing and is
+ * unavailable while connections are off, or for a DAG of a remote node,
+ * whose connections this server does not serve.
  */
 export function useEditorConnections(
   remoteNode: string,
@@ -54,6 +84,8 @@ export function useEditorConnections(
   const enabled =
     useConfig().connectionsEnabled === true && remoteNode === LOCAL_NODE;
   const client = useClient();
+  // Requests name the page's project, which owns the connections.
+  const project = useRequestProject();
   const { data, error, mutate } = useQuery(
     '/connections',
     whenEnabled(enabled, { params: { query: { remoteNode: LOCAL_NODE } } }),
@@ -63,48 +95,97 @@ export function useEditorConnections(
   );
   const connections = enabled ? data?.connections : undefined;
 
-  // The names, each once, of the connections with tools that spec names.
-  const namedKey = React.useMemo(() => {
-    if (!spec || !connections?.some(hasTools)) {
+  // Tools by project and name: another project has its own connections.
+  // A key without an entry is not asked yet.
+  const [tools, setTools] = React.useState<
+    Record<string, EditorConnectionTools>
+  >({});
+  // The names that fields asked for, by key.
+  const [asked, setAsked] = React.useState<Record<string, string>>({});
+  // Counts the refreshes, each of which reads the failed listings again.
+  const [refreshes, setRefreshes] = React.useState(0);
+  const handledRefreshes = React.useRef(refreshes);
+  const toolsKey = React.useCallback(
+    (name: string) => JSON.stringify([project, name]),
+    [project]
+  );
+
+  // The names, each once, of the connections with tools that spec names or
+  // that a field asked for.
+  const wantedKey = React.useMemo(() => {
+    if (!connections?.some(hasTools)) {
       return '';
     }
     const withTools = new Set(
       connections.filter(hasTools).map((connection) => connection.name)
     );
     const names = new Set<string>();
-    for (const match of spec.matchAll(CONNECTION_FIELD)) {
-      const name = match[2] ?? '';
-      if (withTools.has(name)) {
+    for (const match of spec?.matchAll(CONNECTION_FIELD) ?? []) {
+      names.add(match[3] ?? '');
+    }
+    for (const [key, name] of Object.entries(asked)) {
+      if (key === toolsKey(name)) {
         names.add(name);
       }
     }
-    return [...names].sort().join('\n');
-  }, [connections, spec]);
-
-  // Tools by connection name. A name without an entry is not asked yet. A
-  // Map, since a connection name such as "constructor" is an object key.
-  const [tools, setTools] = React.useState<
-    ReadonlyMap<string, EditorConnectionTools>
-  >(() => new Map());
+    return [...names]
+      .filter((name) => withTools.has(name))
+      .sort()
+      .join('\n');
+  }, [asked, connections, spec, toolsKey]);
 
   React.useEffect(() => {
-    if (!namedKey) {
+    const again = handledRefreshes.current !== refreshes;
+    handledRefreshes.current = refreshes;
+    const wanted = wantedKey ? wantedKey.split('\n') : [];
+    const fresh = wanted.filter((name) => tools[toolsKey(name)] === undefined);
+    const retried = again
+      ? wanted.filter((name) => {
+          const entry = tools[toolsKey(name)];
+          return entry && listingFailed(entry) && !entry.retrying;
+        })
+      : [];
+    // A failed listing that nothing shows is dropped at a refresh, and read
+    // anew when a step names its connection again.
+    const dropped = again
+      ? Object.keys(tools).filter(
+          (key) =>
+            listingFailed(tools[key]!) &&
+            !wanted.some((name) => toolsKey(name) === key)
+        )
+      : [];
+    if (fresh.length + retried.length + dropped.length === 0) {
       return;
     }
-    const unasked = namedKey.split('\n').filter((name) => !tools.has(name));
-    if (unasked.length === 0) {
-      return;
-    }
-    const settle = (name: string, state: EditorConnectionTools) =>
-      setTools((prev) => new Map(prev).set(name, state));
     setTools((prev) => {
-      const next = new Map(prev);
-      for (const name of unasked) {
-        next.set(name, LOADING_TOOLS);
+      const next = { ...prev };
+      for (const key of dropped) {
+        delete next[key];
+      }
+      for (const name of fresh) {
+        next[toolsKey(name)] = LOADING_TOOLS;
+      }
+      for (const name of retried) {
+        const entry = prev[toolsKey(name)];
+        if (entry?.state === 'failed' || entry?.state === 'ready') {
+          next[toolsKey(name)] = { ...entry, retrying: true };
+        }
       }
       return next;
     });
-    for (const name of unasked) {
+    // A listing read again that fails as a whole keeps the servers that it
+    // listed before.
+    const settle = (key: string, state: EditorConnectionTools) =>
+      setTools((prev) => {
+        const before = prev[key];
+        const settled: EditorConnectionTools =
+          state.state === 'failed' && before?.state === 'ready'
+            ? { state: 'ready', servers: before.servers }
+            : state;
+        return { ...prev, [key]: settled };
+      });
+    for (const name of [...fresh, ...retried]) {
+      const key = toolsKey(name);
       // A failed listing completes no tool, and is asked again on refresh.
       void client
         .GET('/connections/{name}/tools', {
@@ -112,22 +193,30 @@ export function useEditorConnections(
         })
         .then(({ data: listed }) =>
           settle(
-            name,
+            key,
             listed ? { state: 'ready', servers: listed.servers } : FAILED_TOOLS
           )
         )
-        .catch(() => settle(name, FAILED_TOOLS));
+        .catch(() => settle(key, FAILED_TOOLS));
     }
-  }, [client, namedKey, tools]);
+  }, [client, refreshes, tools, toolsKey, wantedKey]);
 
-  const refresh = React.useCallback(() => {
-    void mutate();
-    setTools(
-      (prev) =>
-        new Map([...prev].filter(([, entry]) => entry.state !== 'failed'))
-    );
+  const refresh = React.useCallback(async () => {
+    setRefreshes((count) => count + 1);
+    // A failed read keeps the last list and resolves all the same.
+    await mutate();
   }, [mutate]);
   useConnectionAttentionChange(enabled, refresh);
+
+  const readTools = React.useCallback(
+    (name: string) => {
+      const key = toolsKey(name);
+      setAsked((prev) =>
+        prev[key] === undefined ? { ...prev, [key]: name } : prev
+      );
+    },
+    [toolsKey]
+  );
 
   return React.useMemo((): EditorConnections => {
     if (!enabled) {
@@ -138,16 +227,18 @@ export function useEditorConnections(
     }
     return {
       state: 'ready',
+      // A failed read keeps the list read before, with the error.
+      readFailed: Boolean(error),
       list: connections.map((connection) => ({
-        name: connection.name,
-        provider: connection.provider,
-        status: connection.status,
-        account: connection.account || undefined,
-        tools: hasTools(connection)
-          ? (tools.get(connection.name) ?? UNREAD_TOOLS)
-          : NO_TOOLS,
+        ...connection,
+        tools: isUnlisted(connection)
+          ? UNLISTED_TOOLS
+          : hasTools(connection)
+            ? (tools[toolsKey(connection.name)] ?? UNREAD_TOOLS)
+            : NO_TOOLS,
       })),
       refresh,
+      readTools,
     };
-  }, [connections, enabled, error, refresh, tools]);
+  }, [connections, enabled, error, readTools, refresh, tools, toolsKey]);
 }

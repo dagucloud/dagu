@@ -6,6 +6,8 @@ package api_test
 import (
 	"context"
 	"net/http"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -352,6 +354,46 @@ func TestAPIKeys_CreateCommunityLimit(t *testing.T) {
 	var listResult api.APIKeysListResponse
 	listResp.Unmarshal(t, &listResult)
 	assert.Len(t, listResult.ApiKeys, 2)
+}
+
+// An owner record that cannot be read leaves only that owner's keys
+// without effectiveAccess, as their requests fail; other keys still list
+// with theirs, and the community key limit still counts every key.
+func TestAPIKeys_UnreadableOwner(t *testing.T) {
+	t.Parallel()
+	server := setupBuiltinAuthCommunityServer(t)
+	login := server.Client().Post("/api/v1/auth/login", api.LoginRequest{Username: "admin", Password: "adminpass"}).
+		ExpectStatus(http.StatusOK).Send(t)
+	var admin api.LoginResponse
+	login.Unmarshal(t, &admin)
+	users, err := persisfile.NewServerStores(server.Config).UserStore()
+	require.NoError(t, err)
+	bob := auth.NewUser("bob", "unused-password-hash", auth.RoleOperator)
+	require.NoError(t, users.Create(context.Background(), bob))
+	ownedBy := func(name, ownerID string) api.CreateAPIKeyRequest {
+		request := newCreateAPIKeyRequest(name, api.UserRoleDeveloper)
+		request.AttributionClass = api.CreateAPIKeyRequestAttributionClassUserOwned
+		request.OwnerUserId = &ownerID
+		return request
+	}
+	createAPIKey(t, server, admin.Token, ownedBy("bob-key", bob.ID))
+	require.NoError(t, os.WriteFile(filepath.Join(server.Config.Paths.UsersDir, bob.ID+".json"), []byte("{"), 0o600))
+
+	createAPIKey(t, server, admin.Token, ownedBy("admin-key", admin.User.Id))
+	server.Client().Post("/api/v1/api-keys", ownedBy("third-key", admin.User.Id)).
+		WithBearerToken(admin.Token).ExpectStatus(http.StatusForbidden).Send(t)
+
+	var list api.APIKeysListResponse
+	server.Client().Get("/api/v1/api-keys").WithBearerToken(admin.Token).
+		ExpectStatus(http.StatusOK).Send(t).Unmarshal(t, &list)
+	effective := map[string]*api.APIKeyAccess{}
+	for _, key := range list.ApiKeys {
+		effective[key.Name] = key.EffectiveAccess
+	}
+	require.Len(t, effective, 2)
+	assert.Nil(t, effective["bob-key"])
+	require.NotNil(t, effective["admin-key"])
+	assert.Equal(t, new(api.UserRoleDeveloper), effective["admin-key"].Role)
 }
 
 func TestAPIKeys_CreateExpiredLicenseUsesCommunityLimit(t *testing.T) {

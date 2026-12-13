@@ -15,11 +15,20 @@ Partially implemented. Implemented:
   `attributionClass` answers 400.
 - [Project Delete](#project-delete), and the conversion of an account's
   access by Spec 102.
+- The account paths of the [Management API](#management-api),
+  `/service-accounts` and `/service-accounts/{id}`, with who may manage an
+  account, and the account entries of [Audit](#audit).
+- [A User's Key Follows Its Owner](#a-users-key-follows-its-owner):
+  requests with a user's key on REST, MCP, and A2A run with its
+  `effectiveAccess`, which `/api-keys` answers.
+- On the API keys page, the mark of a user's key whose `effectiveAccess`
+  differs from its own access, from the
+  [User Interface](#user-interface).
 
-Not implemented: `expiresAt`, users' keys following their owner, the
+Not implemented: `expiresAt`, the key paths of the
 [Management API](#management-api), the 409 of `/api-keys` for an account
-with other keys, the 10-key limit, [Rotation](#rotation), the account
-entries of [Audit](#audit), and the [User Interface](#user-interface).
+with other keys, the 10-key limit, [Rotation](#rotation), and the rest of
+the [User Interface](#user-interface).
 
 ## Scope
 
@@ -85,7 +94,7 @@ across all keys. These fields are new or change meaning:
 | --- | --- |
 | `serviceAccountId` | The key's account. Set at creation, never changed. Absent on a user's key. |
 | `expiresAt` | Optional on any key. The key fails from this time on. Absent means no expiry. |
-| `effectiveAccess` | User's keys only: the key's access after the [owner cap](#a-users-key-follows-its-owner), in the shape of `role`, `workspaceAccess`, and `projectGrants`. |
+| `effectiveAccess` | User's keys only: the key's access after the [owner cap](#a-users-key-follows-its-owner), in the shape of `role`, `workspaceAccess`, and `projectGrants`. Absent while the owner is missing, disabled, or cannot be read, since the key then fails. |
 
 - A service-account key has no access of its own. Answers show its
   account's access, and `serviceAccountName` shows the account's current

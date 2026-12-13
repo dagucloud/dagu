@@ -15,25 +15,16 @@ The checks are:
 
 - the closed `with` of [The action](#the-action), with the keys `prompt`, `system`, `provider`,
   `connection`, `model`, `effort`, `max_tool_iterations` and `max_tool_calls`
-- the provider, by an earlier rule than [Provider](#provider). The loader takes an entry of
-  `harnesses` that is not an ACP entry, and a built-in CLI provider of [Spec 067](067-harness.md)
-  that is not a chat provider of [Spec 059](059-chat-completion.md), such as `codex`. A chat
-  provider, an ACP entry and an unknown name get errors of their own. An ACP entry of `harnesses`
-  named `claude` gets the error of an ACP entry. For each provider that passes this check except the
-  built-in `claude`, the loader then refuses the keys `system`, `dags`, `tools`, `skills`,
-  `max_tool_iterations` and `max_tool_calls` and the step key `output_schema`, with the error
-  `key "<key>" is not supported by the provider "<provider>": <reason>`. After these errors, it
-  refuses each such provider with the error above, with the name of the provider in it. An entry of
-  `harnesses` named `claude` that is not an ACP entry is not the built-in `claude` and gets this
-  refusal. The error of [Provider](#provider) is planned.
+- the provider, as [Provider](#provider) defines it, with its error
 - the errors of [Spec 093](093-model-connections.md#errors) that `dagu validate` finds: a
-  `connection` that is not a literal, a `connection` with no `model`, `adapter_missing` and
-  `effort_unsupported`. An agent node is untrusted, so a provider with an adapter that names no
-  `connection` takes `llm.connection` of the DAG, and a step on that connection with no `model`
-  takes `llm.model`.
-- the keys `dags`, `tools` with the category `builtin`, and `skills` of the provider `claude`, as
+  `connection` that is not a literal and a `connection` with no `model`. An agent node is
+  untrusted, so a step that names no `connection` takes `llm.connection` of the DAG, and a step on
+  that connection with no `model` takes `llm.model`.
+- the keys `dags`, `tools` with the category `builtin`, and `skills` of every agent provider, as
   [Spec 090](090-agent-tools.md) defines them: the entries and their `params`, the tool names, the
-  list form of `tools`, the category `builtin`, and the skills with their files and limits
+  list form of `tools`, the category `builtin`, and the skills with their files and limits. A name
+  of `tools.builtin` that the provider does not have gets the error of
+  [Built-in tools](#built-in-tools).
 - a secret reference in `prompt` or `system`, through the step scope of
   [Spec 103](103-untrusted-steps.md): an agent node is untrusted. A `secrets` list on the step. A
   secret reference in a fixed input of a DAG tool, as for `chat.completion`.
@@ -47,7 +38,8 @@ The checks are:
 A step with `container` is refused. An agent node in the body of a `foreach` step or in a DAG of
 `type: agent` gets an error that names the place. `dagu validate` prints every error of a step, and
 then the refusals of the step, such as
-`key "mcp_servers" of agent.run is not supported by this version of Dagu yet`.
+`key "mcp_servers" of agent.run is not supported by this version of Dagu yet`. A `codex` step gets
+the checks of a `claude` step, and then the refusal of its provider.
 
 The runtime of a `claude` step: the [flags](#flags-of-the-claude-provider) with the built-in tools
 of `tools.builtin` and the tools of the bridge, an MCP config with the server `dagu` of the bridge or
@@ -83,8 +75,7 @@ is not a command step that runs on this host or has `approval`, if the DAG has `
 shares its file with another DAG, or if the child run would go to a worker. A child run of a call runs the definition and the base config
 that the step checked, in a work directory of its own.
 
-Not implemented: the provider [`codex`](#the-provider-codex); the check of [Provider](#provider);
-the MCP gateway of the step; the other admission errors of Spec 093; and the UI contract.
+Not implemented: the provider [`codex`](#the-provider-codex); the MCP gateway of the step; the other admission errors of Spec 093; and the UI contract.
 
 [Spec 090](090-agent-tools.md) and [Spec 092](092-agent-workers.md) are its companions. Each open
 item has a default, or for `codex` a proposal. See [Open items](#open-items).
@@ -855,8 +846,9 @@ Black-box tests are in `conformance/spec091_agent_node/`. The tests run a fake
 bridge, the fake runs a small MCP client that reads the MCP config and calls the bridge. Each
 project has a model connection that the fixtures name. Its model API is a stub that the fake
 `claude` never calls. No test needs an external service or the user ID 0. The tests check the
-diagnostics of this version, as [Status](#status) states. Tests of the diagnostics of
-[Provider](#provider) and of the provider `codex` are planned.
+diagnostics of this version, as [Status](#status) states: the error of [Provider](#provider), the
+error of [Built-in tools](#built-in-tools) and the refusal of `codex`. Tests of the runtime of
+`codex` are planned.
 
 ## Not covered by this spec
 

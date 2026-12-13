@@ -289,3 +289,45 @@ func TestAPIKeys_ProjectRolesBelowManagerNeedAdmin(t *testing.T) {
 		ExpectStatus(http.StatusForbidden).
 		Send(t)
 }
+
+// A user's key answers its effective access under its owner's current
+// access, and a request with the key has the roles that access gives: the
+// projects the key lists are those of its effective grants, with their roles.
+func TestAPIKeys_UserKeyEffectiveAccess(t *testing.T) {
+	t.Parallel()
+	server := setupProjectsAuthServer(t, "payments", "infra")
+	adminToken := getAdminToken(t, server)
+	owner := createUser(t, server, adminToken, newProjectUserRequest("alice",
+		api.ProjectGrant{Project: "payments", Role: api.UserRoleViewer},
+		api.ProjectGrant{Project: "infra", Role: api.UserRoleManager}))
+
+	request := newProjectAPIKeyRequest("alice-laptop",
+		api.ProjectGrant{Project: "payments", Role: api.UserRoleDeveloper},
+		api.ProjectGrant{Project: "infra", Role: api.UserRoleOperator})
+	request.AttributionClass = api.CreateAPIKeyRequestAttributionClassUserOwned
+	request.OwnerUserId = &owner.Id
+	created := createAPIKey(t, server, adminToken, request)
+
+	var got api.APIKeyResponse
+	server.Client().Get("/api/v1/api-keys/"+created.ApiKey.Id).
+		WithBearerToken(adminToken).ExpectStatus(http.StatusOK).Send(t).Unmarshal(t, &got)
+	require.NotNil(t, got.ApiKey.EffectiveAccess)
+	assert.Nil(t, got.ApiKey.EffectiveAccess.Role, "neither has a server-wide role")
+	require.NotNil(t, got.ApiKey.EffectiveAccess.ProjectGrants)
+	effective := *got.ApiKey.EffectiveAccess.ProjectGrants
+	assert.ElementsMatch(t, api.ProjectGrants{
+		{Project: "payments", Role: api.UserRoleViewer},
+		{Project: "infra", Role: api.UserRoleOperator},
+	}, effective)
+	assert.ElementsMatch(t, *request.ProjectGrants, *got.ApiKey.ProjectGrants, "the key's own grants stay as set")
+	assert.Equal(t, created.ApiKey.EffectiveAccess, got.ApiKey.EffectiveAccess)
+
+	var projects api.ProjectListResponse
+	server.Client().Get("/api/v1/projects").
+		WithBearerToken(created.Key).ExpectStatus(http.StatusOK).Send(t).Unmarshal(t, &projects)
+	roles := make(api.ProjectGrants, 0, len(projects.Projects))
+	for _, project := range projects.Projects {
+		roles = append(roles, api.ProjectGrant{Project: project.Name, Role: project.Role})
+	}
+	assert.ElementsMatch(t, effective, roles)
+}

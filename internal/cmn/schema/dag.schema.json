@@ -3341,12 +3341,6 @@
               "untrusted": { "const": true },
               "with": { "$ref": "#/definitions/agentRunActionConfig" },
               "output_schema": { "$ref": "#/definitions/agentRunOutputSchema" }
-            },
-            "if": { "required": ["output_schema"] },
-            "then": {
-              "properties": {
-                "with": { "properties": { "provider": { "const": "claude" } } }
-              }
             }
           }
         },
@@ -7404,41 +7398,42 @@
         },
         "system": {
           "type": "string",
-          "description": "System text that the CLI adds to its instructions. The provider claude only. A DAG secret and the output of an untrusted step must not appear in it."
+          "description": "System text that the CLI adds to its instructions. A DAG secret and the output of an untrusted step must not appear in it."
         },
         "provider": {
-          "type": "string",
-          "minLength": 1,
-          "pattern": "^[^$]*$",
-          "description": "A built-in CLI provider (such as claude or codex) or a harnesses entry that is not ACP. A chat provider is not valid: use chat.completion. The value is a name, not a reference. The step needs a provider."
+          "anyOf": [
+            { "type": "string", "enum": ["claude", "codex"] },
+            { "type": "string", "pattern": "^[\u0009-\u000d\u0020\u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]*(claude|codex)[\u0009-\u000d\u0020\u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]*$" }
+          ],
+          "description": "The agent provider: the CLI agent that runs the step. The value is a name, not a reference, and no harnesses entry of the DAG may take it. This version runs claude; dagu validate checks a codex step, then refuses it. The step needs a provider."
         },
         "connection": {
           "type": "string",
           "pattern": "^[a-z0-9][a-z0-9-]{0,62}$",
-          "description": "Name of a model connection of the project (Spec 093). The value is a name, not a reference. The step then needs a model. A built-in CLI with no adapter cannot use a connection."
+          "description": "Name of a model connection of the project (Spec 093). The value is a name, not a reference. The step then needs a model."
         },
         "model": { "type": "string", "minLength": 1, "description": "Model ID of the connection, or an alias that the CLI lists. The value can be a reference. Model names do not translate between providers." },
         "effort": {
           "type": "string",
           "enum": ["low", "medium", "high", "xhigh", "max"],
-          "description": "Effort level of the model. The provider pi accepts low to xhigh."
+          "description": "Effort level of the model."
         },
         "dags": {
           "type": "array",
           "items": { "$ref": "#/definitions/toolDAGEntry" },
-          "description": "DAGs offered to the agent as tools. Dagu serves them to the CLI through the tool bridge, an MCP server of the attempt. A call runs the DAG as a child run. The provider claude only."
+          "description": "DAGs offered to the agent as tools. Dagu serves them to the CLI through the tool bridge, an MCP server of the attempt. A call runs the DAG as a child run."
         },
         "tools": {
           "$ref": "#/definitions/agentRunToolMap",
-          "description": "Other tools of the agent: a map with the category builtin. The provider claude only."
+          "description": "Other tools of the agent: a map with the category builtin. The provider claude has read, write, edit, search and shell; codex has no built-in tool."
         },
         "skills": {
           "type": "array",
           "items": { "$ref": "#/definitions/skillEntry" },
-          "description": "Names of the skills (skills/<name>/SKILL.md). Dagu mounts them as files for the attempt, and the CLI reads them with its tool Skill. The provider claude only."
+          "description": "Names of the skills (skills/<name>/SKILL.md). Dagu gives them to the agent for the attempt, in the way that its provider reads skills."
         },
-        "max_tool_iterations": { "type": "integer", "minimum": 1, "description": "Limit of turns of the CLI. An attempt that reaches it before an answer fails. This differs from chat.completion, where reaching the limit does not fail the step. The provider claude only." },
-        "max_tool_calls": { "type": "integer", "minimum": 1, "default": 100, "description": "Limit of the calls of the tool bridge in one attempt. The provider claude only." }
+        "max_tool_iterations": { "type": "integer", "minimum": 1, "description": "Limit of turns of the CLI. An attempt that reaches it before an answer fails. This differs from chat.completion, where reaching the limit does not fail the step." },
+        "max_tool_calls": { "type": "integer", "minimum": 1, "default": 100, "description": "Limit of the calls of the tool bridge in one attempt." }
       },
       "required": ["prompt", "provider"],
       "allOf": [
@@ -7448,24 +7443,17 @@
         },
         {
           "if": {
-            "properties": { "provider": { "const": "claude" } },
+            "properties": { "provider": { "type": "string", "pattern": "^[\u0009-\u000d\u0020\u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]*codex[\u0009-\u000d\u0020\u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]*$" } },
             "required": ["provider"]
           },
-          "else": {
-            "not": {
-              "anyOf": [
-                { "required": ["system"] },
-                { "required": ["dags"] },
-                { "required": ["tools"] },
-                { "required": ["skills"] },
-                { "required": ["max_tool_iterations"] },
-                { "required": ["max_tool_calls"] }
-              ]
+          "then": {
+            "properties": {
+              "tools": { "not": { "required": ["builtin"] } }
             }
           }
         }
       ],
-      "description": "Configuration for action: agent.run. Not supported by this version of Dagu yet: dagu validate checks the step, then refuses it, so no DAG with the action runs. The action runs a CLI agent (Spec 091). A CLI provider other than claude supports only prompt, connection, model, effort and the step key timeout_sec."
+      "description": "Configuration for action: agent.run. The action runs a CLI agent of an agent provider, claude or codex (Spec 091). Each key has the same meaning for every agent provider. This version runs claude; dagu validate checks a codex step, then refuses it."
     },
     "agentRunOutputSchema": {
       "allOf": [{ "$ref": "#/definitions/agentRunClosedSchema" }],
@@ -7478,7 +7466,7 @@
           "not": { "required": ["tool_calls"] }
         }
       },
-      "description": "Closed JSON Schema of the result of an agent.run step (Spec 091). It has type: object and properties, no property named tool_calls, and additionalProperties: false in each object schema. Each name in required is listed under properties, and the schema is at most 100000 bytes as one line of JSON. The provider claude only."
+      "description": "Closed JSON Schema of the result of an agent.run step (Spec 091). It has type: object and properties, no property named tool_calls, and additionalProperties: false in each object schema. Each name in required is listed under properties, and the schema is at most 100000 bytes as one line of JSON."
     },
     "agentRunClosedSchema": {
       "if": {

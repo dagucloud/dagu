@@ -5,6 +5,7 @@ import { Check, ChevronDown, X } from 'lucide-react';
 import {
   useEffect,
   useId,
+  useImperativeHandle,
   useRef,
   useState,
   type FocusEvent,
@@ -12,11 +13,23 @@ import {
   type MouseEvent,
   type ReactElement,
   type ReactNode,
+  type Ref,
 } from 'react';
 import { Input } from '@/components/ui/input';
 import { cn } from '@/lib/utils';
 
+/** What the owner of a picker asks of it. */
+export interface SearchPickerHandle {
+  /**
+   * Closes the list, when it is open, and gives the trigger the focus. An
+   * action of the picker that opens a dialog calls it first, so that the
+   * dialog gives the focus back to the trigger.
+   */
+  close(): void;
+}
+
 export interface SearchPickerProps<T> {
+  ref?: Ref<SearchPickerHandle>;
   /** The id of the trigger, for a label's `htmlFor`. */
   id?: string;
   /** The trigger's name: its own text, or the ids of the elements that name it. */
@@ -41,8 +54,8 @@ export interface SearchPickerProps<T> {
   footer?: ReactNode;
   /**
    * Shown under the trigger and above the list, such as a link about the
-   * value. It is part of the picker: the list does not move it, and a press
-   * on it keeps the list.
+   * value, and describes the trigger. It is part of the picker: the list
+   * does not move it, and a press on it keeps the list.
    */
   belowTrigger?: ReactNode;
   /** With a label, a button beside the trigger that clears the value. */
@@ -52,6 +65,40 @@ export interface SearchPickerProps<T> {
 /** The look of a picker's trigger, for a control that stands in for one. */
 export const PICKER_TRIGGER_CLASS =
   'flex h-7 min-w-0 flex-1 items-center gap-2 overflow-hidden rounded-md border border-input bg-card px-2 text-left text-xs disabled:cursor-not-allowed disabled:opacity-50';
+
+/**
+ * A picker's trigger while its rows load: it shows the value, or waiting
+ * while there is none, and cannot open. labelId names the field's label.
+ */
+export function WaitingTrigger({
+  id,
+  labelId,
+  value,
+  waiting,
+}: {
+  id: string;
+  labelId: string;
+  value: string;
+  waiting: ReactNode;
+}): ReactElement {
+  const valueId = useId();
+  return (
+    <button
+      id={id}
+      type="button"
+      disabled
+      aria-busy
+      aria-haspopup="listbox"
+      aria-labelledby={`${labelId} ${valueId}`}
+      className={PICKER_TRIGGER_CLASS}
+    >
+      <span id={valueId} className="truncate text-muted-foreground">
+        {value || waiting}
+      </span>
+      <ChevronDown className="ml-auto size-3.5 shrink-0" aria-hidden />
+    </button>
+  );
+}
 
 /** Whether a key belongs to an input method's composition. */
 function composing(event: KeyboardEvent): boolean {
@@ -73,6 +120,7 @@ function composing(event: KeyboardEvent): boolean {
  * part of the page, and stays while another window has the focus.
  */
 export function SearchPicker<T>({
+  ref,
   id,
   label,
   value,
@@ -91,6 +139,7 @@ export function SearchPicker<T>({
   clear,
 }: SearchPickerProps<T>): ReactElement {
   const listId = useId();
+  const belowId = useId();
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
   const [active, setActive] = useState(0);
@@ -123,6 +172,7 @@ export function SearchPicker<T>({
     hide();
     button.current?.focus();
   };
+  useImperativeHandle(ref, () => ({ close }));
   const pick = (row: T | undefined) => {
     if (row === undefined) {
       return;
@@ -187,6 +237,7 @@ export function SearchPicker<T>({
           aria-expanded={open}
           aria-label={'text' in label ? label.text : undefined}
           aria-labelledby={'by' in label ? label.by : undefined}
+          aria-describedby={belowTrigger ? belowId : undefined}
           onClick={() => (open ? close() : show())}
           onKeyDown={(event) => {
             if (
@@ -217,7 +268,11 @@ export function SearchPicker<T>({
           </button>
         )}
       </div>
-      {belowTrigger}
+      {belowTrigger && (
+        <div id={belowId} className="space-y-1">
+          {belowTrigger}
+        </div>
+      )}
       {open && (
         <div className="rounded-md border border-border bg-card p-1 shadow-sm">
           <Input

@@ -29,6 +29,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/queue"
 	"github.com/dagucloud/dagu/v2/internal/service/resource"
 	"github.com/dagucloud/dagu/v2/internal/serviceregistry"
+	"github.com/dagucloud/dagu/v2/internal/test/nettest"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -659,7 +660,7 @@ func TestReportServerErrorsBackOff(t *testing.T) {
 		t.Parallel()
 
 		credentials := func() (license.CloudCredentials, bool) {
-			return license.CloudCredentials{CloudURL: "http://127.0.0.1:0", LicenseID: "lic-1", ServerID: "srv-1"}, true
+			return license.CloudCredentials{CloudURL: "http://" + nettest.RefusedAddr, LicenseID: "lic-1", ServerID: "srv-1"}, true
 		}
 		clock := startReporter(t.Context(), t, newReporter(credentials, nil, fixedLevel(config.ReportRuns)), noJitter)
 

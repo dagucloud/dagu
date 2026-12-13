@@ -267,10 +267,18 @@ type AuthService interface {
 	CreateAPIKey(ctx context.Context, input authservice.CreateAPIKeyInput, creatorID string) (*authservice.CreateAPIKeyResult, error)
 	GetAPIKey(ctx context.Context, id string) (*auth.APIKey, error)
 	ListAPIKeys(ctx context.Context) ([]*auth.APIKey, error)
+	CountAPIKeys(ctx context.Context) (int, error)
 	UpdateAPIKey(ctx context.Context, id string, input authservice.UpdateAPIKeyInput) (*auth.APIKey, error)
 	DeleteAPIKey(ctx context.Context, id string) error
 	ValidateAPIKey(ctx context.Context, keySecret string) (*auth.APIKey, error)
 	HasAPIKeyStore() bool
+	// Service account management
+	ListServiceAccounts(ctx context.Context) ([]*authservice.ServiceAccountWithKeys, error)
+	GetServiceAccount(ctx context.Context, id string) (*auth.ServiceAccount, error)
+	ServiceAccountKeys(ctx context.Context, account *auth.ServiceAccount) (*authservice.ServiceAccountWithKeys, error)
+	CreateServiceAccount(ctx context.Context, input authservice.CreateServiceAccountInput, creatorID string) (*auth.ServiceAccount, error)
+	UpdateServiceAccount(ctx context.Context, id string, input authservice.UpdateServiceAccountInput) (*auth.ServiceAccount, error)
+	DeleteServiceAccount(ctx context.Context, id string) error
 	// Webhook management
 	CreateWebhook(ctx context.Context, dagName, creatorID string) (*authservice.CreateWebhookResult, error)
 	GetWebhookByDAGName(ctx context.Context, dagName string) (*auth.Webhook, error)

@@ -35,6 +35,7 @@ import {
 } from 'lucide-react';
 import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { stringify } from 'yaml';
+import { isReadOnlyTool } from './mcp';
 import { LOCAL_NODE } from './shared';
 
 type ConnectionTool = components['schemas']['ConnectionTool'];
@@ -183,7 +184,7 @@ function ToolItem({
             {tool.name}
           </code>
         </button>
-        {isReadOnly(tool) && <Badge size="sm">{ts('Read only')}</Badge>}
+        {isReadOnlyTool(tool) && <Badge size="sm">{ts('Read only')}</Badge>}
       </div>
       {tool.description && (
         <p
@@ -391,7 +392,7 @@ function ToolPanel({
   }
 
   function tryIt(sent: FormData) {
-    if (isReadOnly(tool)) {
+    if (isReadOnlyTool(tool)) {
       void call(sent);
     } else {
       setAsking(sent);
@@ -624,10 +625,6 @@ function ToolOutput({
       </pre>
     </section>
   );
-}
-
-function isReadOnly(tool: ConnectionTool): boolean {
-  return tool.annotations?.readOnlyHint === true;
 }
 
 /**
