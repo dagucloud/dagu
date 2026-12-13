@@ -35,9 +35,6 @@ vi.mock('@/contexts/AuthContext', () => ({
   useIsAdmin: () => true,
   useCanManageAPIKeys: () => auth.manage,
 }));
-vi.mock('@/hooks/useLicense', () => ({
-  useLicense: () => ({ community: true, plan: '' }),
-}));
 
 const appBarValue = {
   title: '',
@@ -194,8 +191,9 @@ describe('Service accounts', () => {
     expect(client.GET).toHaveBeenCalledTimes(2);
   });
 
-  // The API answers 409 for a taken name or the 11th key, and 403 when the
-  // install's key limit is reached; the dialog names each in plain words.
+  // The API answers 409 for a taken name or the 11th key, which the dialog
+  // names in plain words, and 403 for the install's key limit, which keeps
+  // the server's words.
   it.each([
     [
       'a taken key name',
@@ -213,12 +211,7 @@ describe('Service accounts', () => {
         code: 'forbidden',
         message: 'Community edition supports up to 2 API keys.',
       }),
-      'Community installs can manage up to 2 API keys.',
-    ],
-    [
-      'any other 403 in the words of the server',
-      answer(403, { code: 'forbidden', message: 'Insufficient permissions' }),
-      'Insufficient permissions',
+      'Community edition supports up to 2 API keys.',
     ],
   ])('names %s when a key is refused', async (_case, refusal, message) => {
     await openAccount();

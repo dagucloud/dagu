@@ -26,19 +26,13 @@ export function orFailure<T>(request: Promise<T>): Promise<T | Failure> {
 }
 
 /** The request a refusal answers, which decides how its status reads. */
-export type Request = 'account' | 'createKey' | 'key';
-
-const LICENSE_LIMIT = /up to 2 API keys/;
+export type Request = 'account' | 'key';
 
 /**
  * Plain words, in English for translation, for a refused request of the
  * service-account API.
  */
-export function refusalMessage(
-  result: APIResult,
-  request: Request,
-  freePlan: boolean
-): string {
+export function refusalMessage(result: APIResult, request: Request): string {
   switch (result.response.status) {
     case 404:
       return 'The service account or key no longer exists, or you no longer manage it.';
@@ -51,16 +45,8 @@ export function refusalMessage(
         ? 'A service account holds at most 10 keys. Delete one of its keys to create another.'
         : 'An API key with this name already exists.';
     case 403:
-      // The install's key limit is a 403 whose message names it; any
-      // other 403 is a permission the server words itself.
-      if (
-        request === 'createKey' &&
-        LICENSE_LIMIT.test(result.error?.message ?? '')
-      ) {
-        return freePlan
-          ? 'The Free plan supports up to 2 API keys.'
-          : 'Community installs can manage up to 2 API keys.';
-      }
+      // A key refusal, the install's key limit included, keeps the
+      // server's words.
       if (request === 'account') {
         return 'Only an admin can give a service account a server-wide role, a workspace grant, or a grant on a project you do not manage.';
       }

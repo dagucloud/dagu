@@ -22,11 +22,9 @@ import { AppBarContext } from '@/contexts/AppBarContext';
 import { useIsAdmin } from '@/contexts/AuthContext';
 import { useProjects } from '@/contexts/ProjectContext';
 import { useClient } from '@/hooks/api';
-import { useLicense } from '@/hooks/useLicense';
 import { I18nProps } from '@/i18n/I18nProps';
 import { I18nText } from '@/i18n/I18nText';
 import { useI18n } from '@/i18n/I18nProvider';
-import { isFreeLicense } from '@/lib/license';
 import {
   AccessFields,
   accessDraftOf,
@@ -177,7 +175,6 @@ export function AccountDialog({
   const { t } = useI18n();
   const isAdmin = useIsAdmin();
   const { enabled: projectsOn } = useProjects();
-  const license = useLicense();
   const remoteNode = useContext(AppBarContext).selectedRemoteNode || 'local';
   const [name, setName] = useState(account?.name ?? '');
   const [description, setDescription] = useState(account?.description ?? '');
@@ -225,7 +222,7 @@ export function AccountDialog({
     );
     setSaving(false);
     if (!result.data) {
-      setError(refusalMessage(result, 'account', isFreeLicense(license)));
+      setError(refusalMessage(result, 'account'));
       if (result.response.status === 404) onGone?.();
       return;
     }
@@ -272,7 +269,6 @@ export function KeyDialog({
   onGone?: () => void;
 }) {
   const client = useClient();
-  const license = useLicense();
   const remoteNode = useContext(AppBarContext).selectedRemoteNode || 'local';
   const [name, setName] = useState(apiKey?.name ?? '');
   const [description, setDescription] = useState(apiKey?.description ?? '');
@@ -310,7 +306,7 @@ export function KeyDialog({
       );
       setSaving(false);
       if (!result.data) {
-        setError(refusalMessage(result, 'key', isFreeLicense(license)));
+        setError(refusalMessage(result, 'key'));
         if (result.response.status === 404) onGone?.();
         return;
       }
@@ -330,7 +326,7 @@ export function KeyDialog({
     );
     setSaving(false);
     if (!result.data) {
-      setError(refusalMessage(result, 'createKey', isFreeLicense(license)));
+      setError(refusalMessage(result, 'key'));
       if (result.response.status === 404) onGone?.();
       return;
     }

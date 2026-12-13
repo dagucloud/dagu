@@ -32,13 +32,11 @@ import {
 import { AppBarContext } from '@/contexts/AppBarContext';
 import { useCanManageAPIKeys } from '@/contexts/AuthContext';
 import { useClient } from '@/hooks/api';
-import { useLicense } from '@/hooks/useLicense';
 import { I18nProps } from '@/i18n/I18nProps';
 import { I18nTemplate } from '@/i18n/I18nTemplate';
 import { I18nText } from '@/i18n/I18nText';
 import { useI18n } from '@/i18n/I18nProvider';
 import dayjs from '@/lib/dayjs';
-import { isFreeLicense } from '@/lib/license';
 import { surfaceLabel } from '../api-keys/keyForm';
 import { AccountDialog, KeyDialog } from './dialogs';
 import {
@@ -82,7 +80,6 @@ function AccountView({
 }) {
   const client = useClient();
   const navigate = useNavigate();
-  const license = useLicense();
   const { ts } = useI18n();
   const appBarContext = useContext(AppBarContext);
   const [account, setAccount] = useState<ServiceAccount | null>(null);
@@ -135,7 +132,7 @@ function AccountView({
   /** Shows a refusal, or refetches after a change the page made. */
   const settle = (result: APIResult, request: Request) => {
     if (!result.response.ok) {
-      setError(refusalMessage(result, request, isFreeLicense(license)));
+      setError(refusalMessage(result, request));
       // A key or account gone, or out of reach, leaves the page stale.
       if (result.response.status === 404) void fetchAccount();
       return;
