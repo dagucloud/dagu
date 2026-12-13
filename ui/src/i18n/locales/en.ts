@@ -3528,6 +3528,21 @@ export const baseEnglish = {
   'Select at least one accepted surface':
     'Select at least one accepted surface',
   'Select at least one workspace': 'Select at least one workspace',
+  'Rotate API Key': 'Rotate API Key',
+  'Creates a key with the surfaces of "{name}": {surfaces}. Both keys work until the old one expires.':
+    'Creates a key with the surfaces of "{name}": {surfaces}. Both keys work until the old one expires.',
+  'Old key expires': 'Old key expires',
+  'Pick a time in the future for the old key to expire.':
+    'Pick a time in the future for the old key to expire.',
+  'The old key cannot expire later than it already does.':
+    'The old key cannot expire later than it already does.',
+  'The old key has expired. Create a new key instead.':
+    'The old key has expired. Create a new key instead.',
+  'The old key was not set to expire. It keeps its previous expiry. Delete it once the new key is in use.':
+    'The old key was not set to expire. It keeps its previous expiry. Delete it once the new key is in use.',
+  'No expiry': 'No expiry',
+  "No answer came when setting the old key's expiry, so it may or may not expire. Check the old key, and delete it once the new key is in use.":
+    "No answer came when setting the old key's expiry, so it may or may not expire. Check the old key, and delete it once the new key is in use.",
 } as const;
 
 export type BaseStaticMessage = keyof typeof baseEnglish;

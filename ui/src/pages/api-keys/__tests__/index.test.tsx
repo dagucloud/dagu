@@ -560,6 +560,42 @@ describe('APIKeysPage', () => {
     });
   });
 
+  // Rows of one node must not stay to act on while another node's list
+  // loads: an action would reach the new node with the old row.
+  it('drops the rows of the previous node when another is selected', async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({ apiKeys: [makeAPIKey('1')] }),
+      })
+      .mockReturnValue(new Promise(() => undefined));
+    vi.stubGlobal('fetch', fetchMock);
+    const page = (node: string) => (
+      <ConfigContext.Provider value={makeConfig()}>
+        <AppBarContext.Provider
+          value={{
+            ...appBarValue,
+            remoteNodes: ['local', 'worker-1'],
+            selectedRemoteNode: node,
+          }}
+        >
+          <ProjectContext.Provider value={NO_PROJECTS}>
+            <MemoryRouter>
+              <APIKeysPage />
+            </MemoryRouter>
+          </ProjectContext.Provider>
+        </AppBarContext.Provider>
+      </ConfigContext.Provider>
+    );
+    const { rerender } = render(page('local'));
+    expect((await screen.findAllByText('api-key-1')).length).toBeGreaterThan(0);
+
+    rerender(page('worker-1'));
+
+    expect(screen.queryAllByText('api-key-1')).toHaveLength(0);
+  });
+
   it('warns and disables creation when a community install reaches 2 API keys', async () => {
     renderPage({
       apiKeys: [makeAPIKey('1'), makeAPIKey('2')],
@@ -814,6 +850,68 @@ describe('APIKeysPage', () => {
     expect(
       screen.queryByRole('menuitem', { name: 'Edit' })
     ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole('menuitem', { name: 'Rotate' })
+    ).not.toBeInTheDocument();
+  });
+
+  // Rotate works on a service account's key from this page too, through its
+  // account; a user's key has no account to rotate within.
+  it('rotates a service-account key and not a user key', async () => {
+    const user = userEvent.setup();
+    // Rotate reads the stored key before it changes anything.
+    client.GET.mockResolvedValue({
+      data: {
+        serviceAccount: serviceAccount('sa-1', 'ci-bot', UserRole.operator),
+        apiKeys: [{ ...makeAPIKey('1'), serviceAccountId: 'sa-1' }],
+      },
+      response: { ok: true, status: 200 },
+    });
+    client.POST.mockResolvedValue({
+      data: { apiKey: makeAPIKey('2'), key: 'dagu_rotated' },
+      response: { ok: true, status: 201 },
+    });
+    client.PATCH.mockResolvedValue({
+      data: { apiKey: makeAPIKey('1') },
+      response: { ok: true, status: 200 },
+    });
+    renderPage({
+      apiKeys: [
+        {
+          ...makeAPIKey('1'),
+          serviceAccountId: 'sa-1',
+          serviceAccountName: 'ci-bot',
+        },
+        {
+          ...makeAPIKey('user'),
+          attributionClass: APIKeyAttributionClass.user_owned,
+        },
+      ],
+    });
+
+    const userRow = (await screen.findByText('api-key-user')).closest('tr')!;
+    await user.click(within(userRow).getByRole('button'));
+    expect(await screen.findByRole('menuitem', { name: 'Edit' })).toBeVisible();
+    expect(screen.queryByRole('menuitem', { name: 'Rotate' })).toBeNull();
+    await user.keyboard('{Escape}');
+
+    const row = screen.getByText('api-key-1').closest('tr')!;
+    await user.click(within(row).getByRole('button'));
+    await user.click(await screen.findByRole('menuitem', { name: 'Rotate' }));
+    const dialog = await screen.findByRole('dialog');
+    await user.click(within(dialog).getByRole('button', { name: 'Rotate' }));
+
+    expect(await screen.findByText('dagu_rotated')).toBeVisible();
+    expect(client.POST).toHaveBeenCalledWith(
+      '/service-accounts/{serviceAccountId}/keys',
+      expect.objectContaining({
+        params: {
+          path: { serviceAccountId: 'sa-1' },
+          query: { remoteNode: 'local' },
+        },
+      })
+    );
+    expect(client.PATCH).toHaveBeenCalledTimes(1);
   });
 
   // A key never changes whom it belongs to, so editing a user's key sends

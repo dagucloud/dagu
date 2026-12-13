@@ -3424,6 +3424,21 @@ export const baseChinese = {
     '删除密钥“{name}”？使用它的程序将立即失去访问权限。账号及其其他密钥保留。',
   'Select at least one accepted surface': '请至少选择一个允许的接口',
   'Select at least one workspace': '请至少选择一个工作区',
+  'Rotate API Key': '轮换 API 密钥',
+  'Creates a key with the surfaces of "{name}": {surfaces}. Both keys work until the old one expires.':
+    '创建一个与“{name}”接口相同的密钥：{surfaces}。在旧密钥到期前，两个密钥都可使用。',
+  'Old key expires': '旧密钥到期时间',
+  'Pick a time in the future for the old key to expire.':
+    '请为旧密钥选择一个将来的到期时间。',
+  'The old key cannot expire later than it already does.':
+    '旧密钥的到期时间不能晚于当前的到期时间。',
+  'The old key has expired. Create a new key instead.':
+    '旧密钥已过期。请改为创建新密钥。',
+  'The old key was not set to expire. It keeps its previous expiry. Delete it once the new key is in use.':
+    '未能为旧密钥设置到期时间，它保留原来的到期设置。新密钥投入使用后，请删除旧密钥。',
+  'No expiry': '永不过期',
+  "No answer came when setting the old key's expiry, so it may or may not expire. Check the old key, and delete it once the new key is in use.":
+    '设置旧密钥过期时间时没有收到响应，因此无法确定它是否会过期。请检查旧密钥，并在新密钥投入使用后将其删除。',
 } as const satisfies Record<BaseStaticMessage, string>;
 
 // Base entries are listed last: an existing translation always wins over a

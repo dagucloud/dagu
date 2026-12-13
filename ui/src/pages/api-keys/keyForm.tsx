@@ -274,15 +274,18 @@ export function SurfaceFields({
 
 /**
  * Shows the secret of a key just created, the only time it is shown, with
- * the MCP setup prompt when the key works with MCP on the local server.
+ * the MCP setup prompt when the key works with MCP on the local server, and
+ * a warning about the request that created it, if any.
  */
 export function CreatedKeyDialog({
   secret,
   surfaces,
+  warning,
   onDone,
 }: {
   secret: string;
   surfaces: APIKeyAllowedSurfaces[];
+  warning?: string;
   onDone: () => void;
 }) {
   const config = useConfig();
@@ -303,6 +306,14 @@ export function CreatedKeyDialog({
           </DialogTitle>
         </DialogHeader>
         <div className="space-y-4">
+          {warning && (
+            <div
+              role="alert"
+              className="p-3 text-sm text-destructive bg-destructive/10 rounded-md"
+            >
+              <I18nText text={warning} />
+            </div>
+          )}
           <div className="p-3 bg-warning/10 border border-warning/20 rounded-md">
             <p className="text-sm text-foreground">
               <I18nText

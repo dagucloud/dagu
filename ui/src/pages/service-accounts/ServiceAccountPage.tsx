@@ -9,6 +9,7 @@ import {
   MoreHorizontal,
   Pencil,
   Plus,
+  RotateCw,
   Trash2,
 } from 'lucide-react';
 import { components } from '@/api/v1/schema';
@@ -37,10 +38,11 @@ import { I18nText } from '@/i18n/I18nText';
 import { useI18n } from '@/i18n/I18nProvider';
 import dayjs from '@/lib/dayjs';
 import { surfaceLabel } from '../api-keys/keyForm';
-import { AccountDialog, KeyDialog } from './dialogs';
+import { AccountDialog, KeyDialog, RotateKeyDialog } from './dialogs';
 import {
   AccessSummary,
   AccountState,
+  KeyExpiry,
   NoPermission,
   orFailure,
   refusalMessage,
@@ -91,6 +93,7 @@ function AccountView({
   // undefined: no key dialog; null: a new key.
   const [keyDialog, setKeyDialog] = useState<APIKey | null | undefined>();
   const [deletingKey, setDeletingKey] = useState<APIKey | null>(null);
+  const [rotatingKey, setRotatingKey] = useState<APIKey | null>(null);
   const path = { serviceAccountId };
   // The newest read wins, and nothing lands once the view is gone.
   const latestRead = useRef(0);
@@ -126,6 +129,8 @@ function AccountView({
       // that found it gone stays on the page.
       setKeyDialog((open) => (kept(open) ? open : undefined));
       setDeletingKey((open) => (kept(open) ? open : null));
+      // Rotate stays open: it may hold a new key's only secret, and it reads
+      // the stored key before any write, so a gone key is refused there.
       return;
     }
     setNotFound(response.status === 404);
@@ -319,6 +324,9 @@ function AccountView({
                   <TableHead className="w-[180px]">
                     <I18nText text={'Last Used'} />
                   </TableHead>
+                  <TableHead className="w-[180px]">
+                    <I18nText text={'Expires'} />
+                  </TableHead>
                   <TableHead className="w-[80px]">
                     <span className="sr-only">
                       <I18nText text={'Actions'} />
@@ -330,7 +338,7 @@ function AccountView({
                 {keys.length === 0 ? (
                   <TableRow>
                     <TableCell
-                      colSpan={6}
+                      colSpan={7}
                       className="text-center text-muted-foreground py-8"
                     >
                       <I18nText text={'This account has no keys.'} />
@@ -373,6 +381,9 @@ function AccountView({
                           <I18nText text={'Never'} />
                         )}
                       </TableCell>
+                      <TableCell className="text-sm text-muted-foreground">
+                        <KeyExpiry apiKey={key} />
+                      </TableCell>
                       <TableCell>
                         <DropdownMenu>
                           <DropdownMenuTrigger asChild>
@@ -391,6 +402,16 @@ function AccountView({
                               <Pencil className="h-4 w-4 mr-2" />
                               <I18nText text={'Edit'} />
                             </DropdownMenuItem>
+                            {/* An expired key has nothing left to hand
+                                over; Create key replaces it. */}
+                            {!key.expired && (
+                              <DropdownMenuItem
+                                onClick={() => setRotatingKey(key)}
+                              >
+                                <RotateCw className="h-4 w-4 mr-2" />
+                                <I18nText text={'Rotate'} />
+                              </DropdownMenuItem>
+                            )}
                             <DropdownMenuItem
                               onClick={() => setDeletingKey(key)}
                               className="text-destructive"
@@ -435,6 +456,23 @@ function AccountView({
               }}
               onSaved={() => {
                 setKeyDialog(undefined);
+                setError(null);
+                void fetchAccount();
+              }}
+            />
+          )}
+
+          {rotatingKey && (
+            <RotateKeyDialog
+              accountId={account.id}
+              apiKey={rotatingKey}
+              onClose={() => setRotatingKey(null)}
+              onGone={(message) => {
+                setError(message);
+                void fetchAccount();
+              }}
+              onDone={() => {
+                setRotatingKey(null);
                 setError(null);
                 void fetchAccount();
               }}

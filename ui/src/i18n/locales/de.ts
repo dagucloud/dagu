@@ -3576,6 +3576,21 @@ export const baseGerman = {
   'Select at least one accepted surface':
     'Wählen Sie mindestens einen zugelassenen Bereich',
   'Select at least one workspace': 'Wählen Sie mindestens einen Arbeitsbereich',
+  'Rotate API Key': 'API-Schlüssel wechseln',
+  'Creates a key with the surfaces of "{name}": {surfaces}. Both keys work until the old one expires.':
+    'Erstellt einen Schlüssel mit den Schnittstellen von „{name}“: {surfaces}. Beide Schlüssel funktionieren, bis der alte abläuft.',
+  'Old key expires': 'Alter Schlüssel läuft ab',
+  'Pick a time in the future for the old key to expire.':
+    'Wählen Sie einen Zeitpunkt in der Zukunft, zu dem der alte Schlüssel abläuft.',
+  'The old key cannot expire later than it already does.':
+    'Der alte Schlüssel kann nicht später ablaufen als bisher.',
+  'The old key has expired. Create a new key instead.':
+    'Der alte Schlüssel ist abgelaufen. Erstellen Sie stattdessen einen neuen Schlüssel.',
+  'The old key was not set to expire. It keeps its previous expiry. Delete it once the new key is in use.':
+    'Für den alten Schlüssel wurde kein Ablauf gesetzt. Er behält seinen bisherigen Ablauf. Löschen Sie ihn, sobald der neue Schlüssel verwendet wird.',
+  'No expiry': 'Kein Ablauf',
+  "No answer came when setting the old key's expiry, so it may or may not expire. Check the old key, and delete it once the new key is in use.":
+    'Beim Setzen des Ablaufs des alten Schlüssels kam keine Antwort, daher ist offen, ob er abläuft. Prüfen Sie den alten Schlüssel und löschen Sie ihn, sobald der neue verwendet wird.',
 } as const satisfies Record<BaseStaticMessage, string>;
 
 // Base entries are listed last: an existing translation always wins over a

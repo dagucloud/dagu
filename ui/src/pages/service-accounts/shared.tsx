@@ -4,8 +4,10 @@
 import { components } from '@/api/v1/schema';
 import { RoleBadge } from '@/components/project/RoleBadge';
 import { I18nText } from '@/i18n/I18nText';
+import dayjs from '@/lib/dayjs';
 
 export type ServiceAccount = components['schemas']['ServiceAccount'];
+type APIKey = components['schemas']['APIKey'];
 
 /** The Service accounts page, which lists the accounts. */
 export const SERVICE_ACCOUNTS_PATH = '/service-accounts';
@@ -106,6 +108,26 @@ export function AccountState({ disabled }: { disabled: boolean }) {
     <span className="text-muted-foreground">
       <I18nText text={'Enabled'} />
     </span>
+  );
+}
+
+/** Shows when a key expires: Expired, the time in the browser's zone, or Never. */
+export function KeyExpiry({
+  apiKey,
+}: {
+  apiKey: Pick<APIKey, 'expiresAt' | 'expired'>;
+}) {
+  if (apiKey.expired) {
+    return (
+      <span className="text-destructive">
+        <I18nText text={'Expired'} />
+      </span>
+    );
+  }
+  return apiKey.expiresAt ? (
+    dayjs(apiKey.expiresAt).format('MMM D, YYYY HH:mm')
+  ) : (
+    <I18nText text={'No expiry'} />
   );
 }
 
