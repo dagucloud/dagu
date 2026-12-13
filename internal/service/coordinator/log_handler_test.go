@@ -41,6 +41,11 @@ func TestStreamTypeToExtension(t *testing.T) {
 			expected:   "scheduler.log",
 		},
 		{
+			name:       "AGENT_STREAM",
+			streamType: coordinatorv1.LogStreamType_LOG_STREAM_TYPE_AGENT_STREAM,
+			expected:   "stdout.log.stream.jsonl",
+		},
+		{
 			name:       "UNSPECIFIED",
 			streamType: coordinatorv1.LogStreamType_LOG_STREAM_TYPE_UNSPECIFIED,
 			expected:   "log",
@@ -253,6 +258,24 @@ func TestLogHandler_ContinuesLegacyLog(t *testing.T) {
 			}
 		})
 	}
+}
+
+// The stream file of an agent.run step sits next to the step's stdout log,
+// also when that log keeps the name of a released version.
+func TestLogHandler_AgentStreamFollowsStdoutLog(t *testing.T) {
+	t.Parallel()
+	logDir := t.TempDir()
+	legacy := filepath.Join(logDir, "etl_daily", "run-1", "attempt-1", "fetch_data.stdout.log")
+	require.NoError(t, os.MkdirAll(filepath.Dir(legacy), 0o750))
+	require.NoError(t, os.WriteFile(legacy, nil, 0o600))
+
+	h := newLogHandler(logDir)
+	h.stepNames = func(*coordinatorv1.LogChunk) []string { return []string{"fetch data", "parse"} }
+	chunk := &coordinatorv1.LogChunk{DagName: "etl.daily", DagRunId: "run-1", AttemptId: "attempt-1", StepName: "fetch data"}
+	chunk.StreamType = coordinatorv1.LogStreamType_LOG_STREAM_TYPE_STDOUT
+	require.Equal(t, legacy, h.logFilePath(chunk))
+	chunk.StreamType = coordinatorv1.LogStreamType_LOG_STREAM_TYPE_AGENT_STREAM
+	assert.Equal(t, legacy+".stream.jsonl", h.logFilePath(chunk))
 }
 
 func TestLogHandler_GetOrCreateWriter(t *testing.T) {

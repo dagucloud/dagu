@@ -16,6 +16,7 @@ import (
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
+	"github.com/dagucloud/dagu/v2/internal/cmn/logpath"
 	coordinatorv1 "github.com/dagucloud/dagu/v2/proto/coordinator/v1"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -197,6 +198,16 @@ func (h *logHandler) getOrCreateWriter(chunk *coordinatorv1.LogChunk) (*streamLo
 		return w, nil
 	}
 
+	w, err := h.openWriter(chunk)
+	if err != nil {
+		return nil, err
+	}
+	h.writers[key] = w
+	return w, nil
+}
+
+// openWriter opens the log file of chunk's stream, creating it when missing.
+func (h *logHandler) openWriter(chunk *coordinatorv1.LogChunk) (*streamLogWriter, error) {
 	// Create the log file path
 	logPath := h.logFilePath(chunk)
 
@@ -222,15 +233,12 @@ func (h *logHandler) getOrCreateWriter(chunk *coordinatorv1.LogChunk) (*streamLo
 		return nil, fmt.Errorf("failed to inspect log file: %w", err)
 	}
 
-	w := &streamLogWriter{
+	return &streamLogWriter{
 		file:       file,
 		path:       logPath,
 		positioned: chunk.HasByteOffset(),
 		size:       info.Size(),
-	}
-
-	h.writers[key] = w
-	return w, nil
+	}, nil
 }
 
 // closeWriter closes and removes a writer.
@@ -244,7 +252,15 @@ func (h *logHandler) closeWriter(chunk *coordinatorv1.LogChunk) error {
 	}
 	h.writersMu.Unlock()
 	if !ok {
-		return nil
+		// A stream file is cut back to the end of its earlier records after
+		// a record failed in another stream, by a final chunk alone.
+		if chunk.StreamType != coordinatorv1.LogStreamType_LOG_STREAM_TYPE_AGENT_STREAM || !chunk.HasByteOffset() {
+			return nil
+		}
+		var err error
+		if w, err = h.openWriter(chunk); err != nil {
+			return err
+		}
 	}
 	if !w.positioned {
 		return w.close(nil)
@@ -279,6 +295,12 @@ func (h *logHandler) logFilePath(chunk *coordinatorv1.LogChunk) string {
 			return nil
 		}
 		return h.stepNames(chunk)
+	}
+	// The stream file of an agent.run step follows the name of its stdout
+	// log, as in a local run, also when that log keeps a released name.
+	if chunk.StreamType == coordinatorv1.LogStreamType_LOG_STREAM_TYPE_AGENT_STREAM {
+		stdout := StreamTypeToExtension(coordinatorv1.LogStreamType_LOG_STREAM_TYPE_STDOUT)
+		return stepLogPath(h.logDir, dagName, dagRunID, attemptDir, chunk.StepName, stdout, steps) + logpath.AgentStreamSuffix
 	}
 	return stepLogPath(h.logDir, dagName, dagRunID, attemptDir, chunk.StepName, StreamTypeToExtension(chunk.StreamType), steps)
 }
@@ -348,6 +370,8 @@ func StreamTypeToExtension(streamType coordinatorv1.LogStreamType) string {
 		return "stderr.log"
 	case coordinatorv1.LogStreamType_LOG_STREAM_TYPE_SCHEDULER:
 		return "scheduler.log"
+	case coordinatorv1.LogStreamType_LOG_STREAM_TYPE_AGENT_STREAM:
+		return "stdout.log" + logpath.AgentStreamSuffix
 	case coordinatorv1.LogStreamType_LOG_STREAM_TYPE_UNSPECIFIED:
 		return "log"
 	}

@@ -556,6 +556,10 @@ enum LogStreamType {
   LOG_STREAM_TYPE_STDOUT = 1;
   LOG_STREAM_TYPE_STDERR = 2;
   LOG_STREAM_TYPE_SCHEDULER = 3;  // Scheduler/DAG run log
+  // Stream file of an agent.run step, kept next to its stdout log. Each
+  // chunk has a byte_offset, and the final chunk truncates the file at its
+  // byte_offset.
+  LOG_STREAM_TYPE_AGENT_STREAM = 4;
 }
 
 // Response message for log streaming.
