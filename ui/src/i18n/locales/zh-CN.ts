@@ -1656,6 +1656,8 @@ export const baseChinese = {
   'This step name is not valid.': '此步骤名称无效。',
   'This dependency makes a cycle.': '此依赖关系会形成循环。',
   'The step YAML is not valid.': '步骤 YAML 无效。',
+  'This key has an anchor. Rename it in the YAML.':
+    '此键带有锚点。请在 YAML 中重命名。',
   'A handler cannot be duplicated.': '无法复制处理器。',
   Undo: '撤销',
   Redo: '重做',

@@ -147,6 +147,8 @@ export type DagEditOp =
       step: StepKey;
       path: (string | number)[];
       name: string;
+      /** A new value, set in the same edit as the rename. */
+      value?: unknown;
     }
   | { kind: 'replaceStepYaml'; step: StepKey; yaml: string }
   | {
@@ -197,6 +199,7 @@ export type EditErrorCode =
   | 'handlerStep'
   | 'restartConflict'
   | 'invalidValue'
+  | 'anchoredKey'
   | 'noop';
 export type EditResult =
   | { ok: true; text: string; edits: TextEdit[]; select?: StepKey }

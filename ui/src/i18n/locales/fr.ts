@@ -1749,6 +1749,8 @@ export const baseFrench = {
   'This step name is not valid.': 'Ce nom d’étape n’est pas valide.',
   'This dependency makes a cycle.': 'Cette dépendance crée un cycle.',
   'The step YAML is not valid.': 'Le YAML de l’étape n’est pas valide.',
+  'This key has an anchor. Rename it in the YAML.':
+    'Cette clé a une ancre. Renommez-la dans le YAML.',
   'A handler cannot be duplicated.':
     'Un gestionnaire ne peut pas être dupliqué.',
   Undo: 'Annuler',

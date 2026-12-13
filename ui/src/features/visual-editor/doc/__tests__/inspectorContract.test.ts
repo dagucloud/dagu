@@ -419,6 +419,42 @@ describe('form edits that replace the keys of a map', () => {
     );
   });
 
+  // A cleared field stays in the form as a key without a value.
+  it('keeps a with and its comment when cleared fields empty a map', () => {
+    const input = `steps:
+  - name: a
+    # request
+    with:
+      headers:
+        X: "1"
+    run: y
+`;
+    const out = runAll(
+      input,
+      diff({ headers: { X: '1' } }, { headers: { X: undefined }, url: 'u' })
+    );
+    expect(out).toBe(
+      input.replace('      headers:\n        X: "1"\n', '      url: u\n')
+    );
+  });
+
+  // The editor sends a rename and a new value of one row in one commit.
+  it('writes nothing of an env row whose rename is refused', () => {
+    const input = `steps:
+  - name: a
+    env:
+      &k A: "1"
+      B: *k
+    run: y
+`;
+    const ops = env(input, { A2: '2', B: 'A' });
+    const out = ops.reduce((text, op) => {
+      const result = applyEdit(text, op);
+      return result.ok ? result.text : text;
+    }, input);
+    expect(out).toBe(input);
+  });
+
   it('reaches the form value when values change kind', () => {
     const input = `steps:
   - name: a

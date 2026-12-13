@@ -929,11 +929,41 @@ describe('opRenameStepField', () => {
   });
 
   // An alias of the key would read the new name.
-  it('gives unsupportedForm for a key with an anchor', () => {
+  it('gives anchoredKey for a key with an anchor', () => {
     const input =
       'steps:\n  - name: a\n    env:\n      &k A: "1"\n      B: *k\n';
-    expect(failure(rename(input, ['env', 'A'], 'A2'))).toBe('unsupportedForm');
+    expect(failure(rename(input, ['env', 'A'], 'A2'))).toBe('anchoredKey');
   });
+
+  it('sets the value given with the name', () => {
+    const result = opRenameStepField(env, {
+      kind: 'renameStepField',
+      step: 'steps[0]',
+      path: ['env', 'HOST'],
+      name: 'API_HOST',
+      value: 'example.org',
+    });
+    expect(textOf(env, result)).toBe(
+      env.replace('"HOST": example.com', '"API_HOST": example.org')
+    );
+  });
+
+  it.each(['true', '1.5', 'null'])(
+    'sets the value of the key %s that it renames',
+    (key) => {
+      const input = `steps:\n  - name: a\n    env:\n      ${key}: x\n`;
+      const result = opRenameStepField(input, {
+        kind: 'renameStepField',
+        step: 'steps[0]',
+        path: ['env', key],
+        name: 'PORT',
+        value: 'y',
+      });
+      expect(textOf(input, result)).toBe(
+        'steps:\n  - name: a\n    env:\n      PORT: y\n'
+      );
+    }
+  );
 
   // The tag of a key that held a boolean would turn the name back into one.
   it('drops the tag of a key that was not a string', () => {
