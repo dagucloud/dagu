@@ -145,12 +145,15 @@ func (a *API) ShareOAuthApp(ctx context.Context, request api.ShareOAuthAppReques
 	}
 	// Workspace deletes and renames hold the write lock while they check
 	// for connections, and the store does not know workspaces, so each is
-	// checked here and stays until the share ends.
+	// checked here and stays until the share ends. The store checks
+	// projects.
 	a.workspaceWikiMu.RLock()
 	defer a.workspaceWikiMu.RUnlock()
-	for _, owner := range owners {
-		if err := a.requireWorkspaceExists(ctx, owner); err != nil {
-			return nil, err
+	if !a.sharesWithProjects() {
+		for _, owner := range owners {
+			if err := a.requireWorkspaceExists(ctx, owner); err != nil {
+				return nil, err
+			}
 		}
 	}
 	created, err := a.connectionStore.ShareApp(ctx, app.ID, owners, all)
@@ -235,7 +238,7 @@ func (a *API) shareOwners(names []string) ([]string, error) {
 	owners := make([]string, 0, len(names))
 	for _, name := range names {
 		owner := strings.TrimSpace(name)
-		if a.connectionProject() == "" {
+		if !a.sharesWithProjects() {
 			var err error
 			if owner, err = parseConnectionWorkspace(&owner); err != nil {
 				return nil, err
@@ -253,10 +256,18 @@ func (a *API) shareOwners(names []string) ([]string, error) {
 // ownerToAPI names owner as requests name it: a project while projects are
 // on, and otherwise a workspace, or global.
 func (a *API) ownerToAPI(owner string) string {
-	if a.connectionProject() != "" {
+	if a.sharesWithProjects() {
 		return owner
 	}
 	return connectionWorkspaceToAPI(owner)
+}
+
+// sharesWithProjects reports whether a shared key is shared with projects,
+// which own the connections while projects are on, rather than workspaces.
+// The share routes serve no project of their own, so the request's project
+// does not tell.
+func (a *API) sharesWithProjects() bool {
+	return a.config != nil && a.config.ProjectsEnabled
 }
 
 // setSharedKeyFields sets what resp shows of app when it is a shared key:

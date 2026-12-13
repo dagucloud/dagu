@@ -279,6 +279,13 @@ func TestSharedKeyInProjects(t *testing.T) {
 			ExpectStatus(http.StatusOK).Send(t).Unmarshal(t, &conn)
 		return conn.Status
 	}
+	catalog := func(name string) apigen.ModelCatalog {
+		t.Helper()
+		var models apigen.ModelCatalog
+		server.Client().Get("/api/v1/connections/"+name+"/models?project=infra").WithBearerToken(token).
+			ExpectStatus(http.StatusOK).Send(t).Unmarshal(t, &models)
+		return models
+	}
 	keyRequest := func(name string) apigen.CreateOAuthAppRequest {
 		return apigen.CreateOAuthAppRequest{
 			Name: name, Provider: apigen.CreateOAuthAppRequestProviderModel, Preset: new("vllm"), Key: new(testModelKey),
@@ -331,6 +338,7 @@ func TestSharedKeyInProjects(t *testing.T) {
 	assert.Equal(t, http.StatusUnauthorized, callGateway())
 	assert.Equal(t, apigen.ConnectionStatusNeedsReconnect, connectionStatus("infra", "local-team"))
 	assert.Equal(t, apigen.ConnectionStatusNeedsReconnect, connectionStatus("default", "local-team"))
+	rotatedAt := time.Now()
 	resp := server.Client().Patch("/api/v1/oauth-apps/"+app.Id, apigen.UpdateOAuthAppRequest{Key: new(testModelKey2)}).
 		WithBearerToken(token).ExpectStatus(http.StatusOK).Send(t)
 	var rotated apigen.OAuthApp
@@ -339,6 +347,13 @@ func TestSharedKeyInProjects(t *testing.T) {
 	assert.Equal(t, apigen.ConnectionStatusConnected, connectionStatus("infra", "local-team"))
 	assert.Equal(t, apigen.ConnectionStatusConnected, connectionStatus("default", "local-team"))
 	assert.Equal(t, http.StatusOK, callGateway(), "the gateway sends the new key")
+	// The new key's models are read in the background. Waiting for that
+	// read, and for the one of the key created below, keeps them from
+	// writing after the test ends.
+	require.Eventually(t, func() bool {
+		refreshed := catalog("local-team").RefreshedAt
+		return refreshed != nil && refreshed.After(rotatedAt)
+	}, 5*time.Second, 20*time.Millisecond)
 
 	var everyone apigen.OAuthApp
 	post("/api/v1/oauth-apps", keyRequest("everyone"), http.StatusCreated, &everyone)
@@ -355,4 +370,6 @@ func TestSharedKeyInProjects(t *testing.T) {
 	assert.Equal(t, apigen.OAuthAppShares{All: true, Projects: []string{"default", "infra", "ops", "payments"}}, shares)
 
 	server.Client().Delete("/api/v1/oauth-apps/" + app.Id).WithBearerToken(token).ExpectStatus(http.StatusConflict).Send(t)
+	// The provider refuses the key of everyone.
+	require.Eventually(t, func() bool { return catalog("everyone").Error != nil }, 5*time.Second, 20*time.Millisecond)
 }

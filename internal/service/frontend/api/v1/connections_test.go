@@ -945,6 +945,14 @@ func TestConnectionEndpointRoles(t *testing.T) {
 			_, err := f.api.DeleteOAuthApp(ctx, apigen.DeleteOAuthAppRequestObject{AppId: missing})
 			return err
 		}},
+		{"ShareOAuthApp", auth.RoleAdmin, func(f *connectionsFixture, ctx context.Context) error {
+			_, err := f.api.ShareOAuthApp(ctx, apigen.ShareOAuthAppRequestObject{AppId: missing, Body: &apigen.ShareOAuthAppRequest{All: new(true)}})
+			return err
+		}},
+		{"ListOAuthAppShares", auth.RoleAdmin, func(f *connectionsFixture, ctx context.Context) error {
+			_, err := f.api.ListOAuthAppShares(ctx, apigen.ListOAuthAppSharesRequestObject{AppId: missing})
+			return err
+		}},
 		{"ListConnections", auth.RoleViewer, func(f *connectionsFixture, ctx context.Context) error {
 			_, err := f.api.ListConnections(ctx, apigen.ListConnectionsRequestObject{Params: apigen.ListConnectionsParams{Workspace: ops}})
 			return err
