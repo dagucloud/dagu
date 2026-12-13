@@ -74,6 +74,30 @@ func TestRemoteReporterSavesAgentStream(t *testing.T) {
 	require.ErrorContains(t, err, "the coordinator keeps no logs of this run")
 }
 
+// A record above the buffer of a step log whose acknowledgment is lost loses
+// its oldest bytes, as stdout does in an outage, and fails its save. The next
+// save ends the file at its own record, so no byte of the first stream stays
+// after it.
+func TestRemoteReporterAgentStreamAfterLostAckAboveCap(t *testing.T) {
+	t.Parallel()
+	logDir := t.TempDir()
+	coord := &handlerCoordinator{handler: coordinator.NewHandler(coordinator.HandlerConfig{LogDir: logDir})}
+	reporter := newRemoteRunReporter(coord.client(), "worker-1", remoteRunMetadata{
+		dagRunID: "run-1", dagName: "release", attemptID: "attempt-1",
+	}, serviceregistry.HostInfo{})
+	file := filepath.Join(logDir, "release", "run-1", "attempt-1", "review.stdout.log.stream.jsonl")
+
+	large := bytes.Repeat([]byte("x"), 17<<20)
+	large[len(large)-1] = '\n'
+	coord.loseAcks.Store(1)
+	err := reporter.SaveAgentStream(context.Background(), "review", bytes.NewReader(large))
+	require.ErrorContains(t, err, "part of the stream was dropped")
+
+	short := "{\"n\":2}\n"
+	require.NoError(t, reporter.SaveAgentStream(context.Background(), "review", strings.NewReader(short)))
+	assert.Equal(t, string(large[1<<20:])+short, readText(t, file))
+}
+
 // A save of one step does not wait for a save of another step that its
 // coordinator holds.
 func TestRemoteReporterAgentStreamStepsApart(t *testing.T) {
