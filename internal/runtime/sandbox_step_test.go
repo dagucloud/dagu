@@ -63,7 +63,10 @@ func (a agentAction) Run(ctx context.Context) error {
 	if !a.startCLI {
 		return errBeforeCLI
 	}
-	process, err := sandbox.StartManagedProcess(ctx, exec.Command("true"))
+	// An agent.run step starts its CLI in the working directory of the step.
+	cmd := exec.Command("true")
+	cmd.Dir = runtime.GetEnv(ctx).WorkingDir
+	process, err := sandbox.StartManagedProcess(ctx, cmd)
 	if err != nil {
 		return err
 	}
