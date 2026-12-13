@@ -2,7 +2,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { useContext, useState } from 'react';
-import { APIKeyAllowedSurfaces, components } from '@/api/v1/schema';
+import {
+  APIKeyAllowedSurfaces,
+  components,
+  CreateServiceAccountKeyRequestAllowedSurfaces,
+  UpdateServiceAccountKeyRequestAllowedSurfaces,
+} from '@/api/v1/schema';
 import { Button } from '@/components/ui/button';
 import {
   Dialog,
@@ -268,40 +273,49 @@ export function KeyDialog({
     }
     setSaving(true);
     setError(null);
-    const body = { name, description, allowedSurfaces: surfaces };
+    // Each request names its own surface enum; the values are the same.
+    const allowedSurfaces = surfaces as string[];
+    const params = {
+      path: { serviceAccountId: accountId },
+      query: { remoteNode },
+    };
+    if (apiKey) {
+      const result = await orFailure(
+        client.PATCH('/service-accounts/{serviceAccountId}/keys/{keyId}', {
+          params: { ...params, path: { ...params.path, keyId: apiKey.id } },
+          body: {
+            name,
+            description,
+            allowedSurfaces:
+              allowedSurfaces as UpdateServiceAccountKeyRequestAllowedSurfaces[],
+          },
+        })
+      );
+      setSaving(false);
+      if (!result.data) {
+        setError(refusalMessage(result, 'key', isFreeLicense(license)));
+        return;
+      }
+      onSaved();
+      return;
+    }
     const result = await orFailure(
-      apiKey
-        ? client.PATCH('/service-accounts/{serviceAccountId}/keys/{keyId}', {
-            params: {
-              path: { serviceAccountId: accountId, keyId: apiKey.id },
-              query: { remoteNode },
-            },
-            body,
-          })
-        : client.POST('/service-accounts/{serviceAccountId}/keys', {
-            params: {
-              path: { serviceAccountId: accountId },
-              query: { remoteNode },
-            },
-            body: { ...body, description: description || undefined },
-          })
+      client.POST('/service-accounts/{serviceAccountId}/keys', {
+        params,
+        body: {
+          name,
+          description: description || undefined,
+          allowedSurfaces:
+            allowedSurfaces as CreateServiceAccountKeyRequestAllowedSurfaces[],
+        },
+      })
     );
     setSaving(false);
     if (!result.data) {
-      setError(
-        refusalMessage(
-          result,
-          apiKey ? 'key' : 'createKey',
-          isFreeLicense(license)
-        )
-      );
+      setError(refusalMessage(result, 'createKey', isFreeLicense(license)));
       return;
     }
-    if ('key' in result.data) {
-      setSecret(result.data.key);
-      return;
-    }
-    onSaved();
+    setSecret(result.data.key);
   };
 
   if (secret) {
