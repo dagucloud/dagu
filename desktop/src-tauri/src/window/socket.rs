@@ -50,6 +50,8 @@ const PAUSE_REASON: &str = "Paused from Dagu Desktop";
 /// The route of the server's event stream, which carries the topics that
 /// a request names.
 const EVENT_STREAM: &str = "events/stream";
+/// The first event of the stream, which says which topics it subscribed.
+const STREAM_CONTROL: &str = "control";
 /// The event of the stream that carries a payload of a topic.
 const TOPIC_MESSAGE: &str = "message";
 /// The event of the stream that ends a topic that the server closed.
@@ -231,6 +233,16 @@ struct User {
 #[derive(Deserialize)]
 struct ApiError {
     message: String,
+}
+
+/// The control event of the event stream: the topics it subscribed, as
+/// the server names them, and why it refused the others.
+#[derive(Deserialize)]
+struct StreamControl {
+    #[serde(default)]
+    subscribed: Vec<String>,
+    #[serde(default)]
+    errors: Vec<ApiError>,
 }
 
 /// A message of the event stream: a payload of one of its topics.
@@ -432,7 +444,8 @@ impl Locator {
     /// Follows topic on the server's event stream as the desktop user, and
     /// gives receive each payload of the topic until receive returns false.
     /// It returns when the stream ends, as when Dagu stops or restarts, and
-    /// fails when the server refuses the stream or closes the topic.
+    /// fails when the server refuses the stream or the topic, or closes the
+    /// topic.
     pub(crate) fn follow<T: DeserializeOwned>(
         &self,
         topic: &str,
@@ -464,6 +477,8 @@ impl Locator {
             return Err(api_message(&reply, head.status));
         }
         let mut parser = EventParser::default();
+        // The topic as the server names it, once the stream subscribed it.
+        let mut subscribed = None;
         for line in BufReader::new(body).lines() {
             let Some(StreamEvent::Event { name, data, .. }) =
                 parser.line(&line.map_err(unanswered)?)
@@ -471,9 +486,20 @@ impl Locator {
                 continue;
             };
             match name.as_str() {
+                STREAM_CONTROL => {
+                    let control: StreamControl = serde_json::from_str(&data).map_err(badly)?;
+                    if let Some(error) = control.errors.into_iter().next() {
+                        return Err(error.message);
+                    }
+                    // The stream asked for the topic alone.
+                    subscribed = control.subscribed.into_iter().next();
+                    if subscribed.is_none() {
+                        return Err(format!("Dagu did not subscribe to {topic}"));
+                    }
+                }
                 TOPIC_MESSAGE => {
                     let message: TopicMessage<T> = serde_json::from_str(&data).map_err(badly)?;
-                    if message.topic == topic && !receive(message.payload) {
+                    if subscribed.as_ref() == Some(&message.topic) && !receive(message.payload) {
                         return Ok(());
                     }
                 }
@@ -481,7 +507,7 @@ impl Locator {
                     let error: ApiError = serde_json::from_str(&data).map_err(badly)?;
                     return Err(error.message);
                 }
-                // The control event and the heartbeats.
+                // The heartbeats.
                 _ => {}
             }
         }
@@ -1056,6 +1082,13 @@ mod tests {
             .to_vec()
     }
 
+    fn refused_topic(_: &testing::Received) -> Vec<u8> {
+        b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\r\n\
+        event: control\ndata: {\"sessionID\": \"s\", \"subscribed\": [], \"errors\": [{\"topic\": \"t:1\", \"code\": \"invalid_project\", \"message\": \"Projects are unavailable\"}]}\n\n\
+        : heartbeat\n\n"
+            .to_vec()
+    }
+
     #[test]
     fn follow_reads_the_payloads_of_a_topic() {
         let desktop = Desktop::new(PROFILE, topic_stream);
@@ -1086,6 +1119,12 @@ mod tests {
         });
         assert_eq!(stopped, Ok(()));
         assert_eq!(payloads, [1]);
+
+        // A stream that refuses the topic fails at once, rather than
+        // waiting on its heartbeats.
+        let refused = Desktop::new(PROFILE, refused_topic);
+        let err = refused.locator().follow("t:1", |_: u32| true).unwrap_err();
+        assert_eq!(err, "Projects are unavailable");
     }
 
     #[test]
