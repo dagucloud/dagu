@@ -109,14 +109,18 @@ func (s *Server) Message(w http.ResponseWriter, r *http.Request) {
 	// it cannot decode, such as a part with no content or absent params, with
 	// a parse error. These requests are answered here instead.
 	if valid {
-		switch call.Method {
-		case "SendMessage":
+		omitted := len(call.Params) == 0
+		switch {
+		case call.Method == "SendMessage":
 			var req a2a.SendMessageRequest
 			if err := json.Unmarshal(call.Params, &req); err != nil {
 				writeRPCError(r, w, call.ID, invalidParamsCode, invalid("%v", err))
 				return
 			}
-		case "GetExtendedAgentCard":
+		case omitted && (call.Method == "GetTask" || call.Method == "CancelTask"):
+			writeRPCError(r, w, call.ID, invalidParamsCode, invalid("id is required"))
+			return
+		case call.Method == "GetExtendedAgentCard" || omitted && unsupportedMethods[call.Method]:
 			writeRPCError(r, w, call.ID, unsupportedCode, unsupported(call.Method))
 			return
 		}
@@ -125,6 +129,14 @@ func (s *Server) Message(w http.ResponseWriter, r *http.Request) {
 	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(s.MaxWait + writeSlack))
 	r.Body = io.NopCloser(bytes.NewReader(body))
 	a2asrv.NewJSONRPCHandler(NewHandler(entry, s.Backend, s.MaxWait)).ServeHTTP(w, r)
+}
+
+// unsupportedMethods are the A2A methods every agent answers with
+// UnsupportedOperationError.
+var unsupportedMethods = map[string]bool{
+	"ListTasks": true, "SubscribeToTask": true, "SendStreamingMessage": true, "GetExtendedAgentCard": true,
+	"CreateTaskPushNotificationConfig": true, "GetTaskPushNotificationConfig": true,
+	"ListTaskPushNotificationConfigs": true, "DeleteTaskPushNotificationConfig": true,
 }
 
 // JSON-RPC codes of the errors answered before the SDK.

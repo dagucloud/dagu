@@ -426,8 +426,12 @@ func TestUnsupportedMethods(t *testing.T) {
 		require.NotNil(t, out.Error, method)
 		assert.Equal(t, -32004, out.Error.Code, method)
 	}
-	// The method takes no params.
-	requireErr(t, g.rawCall(t, `{"jsonrpc":"2.0","id":1,"method":"GetExtendedAgentCard"}`), -32004)
+	// Params may be omitted; the answer is still the method's own.
+	for method, code := range map[string]int{"GetExtendedAgentCard": -32004, "ListTasks": -32004, "GetTask": -32602, "CancelTask": -32602} {
+		out := g.rawCall(t, `{"jsonrpc":"2.0","id":1,"method":"`+method+`"}`)
+		require.NotNil(t, out.Error, method)
+		assert.Equal(t, code, out.Error.Code, method)
+	}
 }
 
 func TestEndpointStatus(t *testing.T) {
