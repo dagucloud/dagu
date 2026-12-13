@@ -51,9 +51,9 @@ const (
 	// ConnectionConsumerModelPi is an attempt of the pi CLI on a model
 	// connection, which its adapter points at the gateway.
 	ConnectionConsumerModelPi = "model.pi"
-	// ConnectionConsumerAgentRun is an agent.run step on a model connection,
-	// which a worker runs under the contract of Spec 092, "agent.run on a
-	// worker".
+	// ConnectionConsumerAgentRun is an agent.run step, which a worker runs
+	// under the contract of Spec 092, "agent.run on a worker". A DAG uses it
+	// with or without a connection.
 	ConnectionConsumerAgentRun = "agent.run"
 )
 
@@ -144,7 +144,7 @@ func ChatConnections(step ir.Step) []ChatModelConnection {
 
 // ConnectionConsumers returns the connection consumers that dag and its
 // local DAGs use, sorted and each once. A DAG that declares no connection
-// uses none.
+// uses none but ConnectionConsumerAgentRun.
 func ConnectionConsumers(dag *ir.DAG) []string {
 	var consumers []string
 	add := func(consumer string) {
@@ -164,7 +164,7 @@ func ConnectionConsumers(dag *ir.DAG) []string {
 					add(consumer)
 				}
 			}
-			if step.AgentRun != nil && len(harnessUses) > 0 {
+			if step.AgentRun != nil {
 				add(ConnectionConsumerAgentRun)
 			}
 			consumer, ok := connectionStepConsumers[step.ExecutorConfig.Type]

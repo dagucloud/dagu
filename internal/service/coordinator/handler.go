@@ -2317,11 +2317,13 @@ func (h *Handler) writeHeldAttemptStatus(ctx context.Context, dagRunID string, a
 
 // heldDispatchError is the run error for a held dispatch no worker took. A
 // run that needs a sandbox, and that only a worker with a sandbox mode could
-// take now, gets the error of Spec 092. A run outside the default project's
-// own DAGs whose matching workers all lack projects is told so. Neither names
-// a worker, since the run's readers need not see the worker list.
+// take now, gets the error of Spec 092, and so does a run with an agent.run
+// step whose matching workers lack only agent.run. A run outside the default
+// project's own DAGs whose matching workers all lack projects is told so.
+// None names a worker, since the run's readers need not see the worker list.
 func (h *Handler) heldDispatchError(ctx context.Context, task *dispatch.DispatchTask) string {
-	if task.NeedsSandbox || task.Project != (dispatch.ProjectScope{}) {
+	if task.NeedsSandbox || task.Project != (dispatch.ProjectScope{}) ||
+		slices.Contains(task.ConnectionConsumers, spec.ConnectionConsumerAgentRun) {
 		workers, err := h.listHealthyWorkers(ctx)
 		current := &coordinatorv1.Task{WorkerSelector: task.WorkerSelector, TargetWorkerId: task.TargetWorkerID, Project: convert.ProjectScopeToProto(task.Project)}
 		needs := func() taskNeeds {
@@ -2329,6 +2331,8 @@ func (h *Handler) heldDispatchError(ctx context.Context, task *dispatch.Dispatch
 		}
 		if err == nil {
 			switch shortfall := workerShortfall(workers, current, needs); {
+			case errors.Is(shortfall, errNoAgentRunWorkers):
+				return errNoAgentRunWorkers.Error()
 			case errors.Is(shortfall, errNoSandboxWorkers):
 				return errNoSandboxWorkers.Error()
 			case errors.Is(shortfall, errNoProjectWorkers):

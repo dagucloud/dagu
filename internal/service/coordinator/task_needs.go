@@ -5,6 +5,7 @@ package coordinator
 
 import (
 	"context"
+	"slices"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/dispatch"
@@ -61,10 +62,13 @@ func runNeedsSandbox(dag *ir.DAG, nodeStep string) bool {
 	return err == nil && child.NeedsSandbox()
 }
 
-// apply records the needs on task, where a claim reads them.
+// apply records the needs on task, where a claim reads them. agent.run
+// alone needs no connection token.
 func (n taskNeeds) apply(task *coordinatorv1.Task) {
 	task.ConnectionConsumers = n.connectionConsumers
-	task.NeedsConnectionTokens = len(n.connectionConsumers) > 0
+	task.NeedsConnectionTokens = slices.ContainsFunc(n.connectionConsumers, func(consumer string) bool {
+		return consumer != spec.ConnectionConsumerAgentRun
+	})
 	task.NeedsSandbox = n.sandbox
 }
 

@@ -1730,10 +1730,7 @@ func workerAvailableInSnapshot(
 	otherProject bool,
 ) (bool, []queuedConditionDef) {
 	targetWorkerID := ir.RetryAgentOwnerWorkerID(status, "", false)
-	var consumers []string
-	if dag.DeclaresConnections() {
-		consumers = spec.ConnectionConsumers(dag)
-	}
+	consumers := spec.ConnectionConsumers(dag)
 	// The consumers other than agent.run tell a worker that lacks only
 	// agent.run from one that lacks more.
 	others := slices.DeleteFunc(slices.Clone(consumers), func(consumer string) bool {
