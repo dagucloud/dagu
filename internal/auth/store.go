@@ -54,6 +54,9 @@ var (
 	ErrInvalidAPIKeySurface = errors.New("invalid API key surface")
 	// ErrInvalidAPIKeyAttribution is returned when API key attribution metadata is invalid.
 	ErrInvalidAPIKeyAttribution = errors.New("invalid API key attribution")
+	// ErrInvalidAPIKeyExpiry is returned when a new key's expiry is not in
+	// the future.
+	ErrInvalidAPIKeyExpiry = errors.New("API key expiry must be in the future")
 	// ErrInvalidRole is returned when the role is not a valid role.
 	ErrInvalidRole = errors.New("invalid role")
 )

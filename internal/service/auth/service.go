@@ -115,6 +115,8 @@ type Service struct {
 	webhookStore        auth.WebhookStore
 	config              Config
 	apiKeyMigrationMu   sync.Mutex
+	// now gives the time that key expiry is checked against.
+	now func() time.Time
 }
 
 // Option is a functional option for configuring the Service.
@@ -153,6 +155,7 @@ func New(store auth.UserStore, config Config, opts ...Option) *Service {
 	svc := &Service{
 		store:  store,
 		config: config,
+		now:    time.Now,
 	}
 	for _, opt := range opts {
 		opt(svc)
@@ -536,6 +539,9 @@ type CreateAPIKeyInput struct {
 	// ProjectGrants limit the key to projects. With them, workspace access
 	// limited to no workspace leaves the key no server-wide role.
 	ProjectGrants []auth.ProjectGrant
+	// ExpiresAt, when set, is the time from which the key fails. It must be
+	// in the future.
+	ExpiresAt *time.Time
 	// Admit, when set, runs once the key is stored. An error from it removes
 	// the key and its account, and is returned.
 	Admit func(ctx context.Context) error
@@ -567,6 +573,10 @@ func (s *Service) CreateAPIKey(ctx context.Context, input CreateAPIKeyInput, cre
 	if creatorID == "" {
 		return nil, ErrInvalidCreatorID
 	}
+	expiresAt, err := s.newKeyExpiry(input.ExpiresAt)
+	if err != nil {
+		return nil, err
+	}
 
 	// Generate API key
 	keyParts, err := generateAPIKey(s.config.BcryptCost)
@@ -579,6 +589,7 @@ func (s *Service) CreateAPIKey(ctx context.Context, input CreateAPIKeyInput, cre
 		return nil, err
 	}
 	apiKey.KeyDigest = keyParts.keyDigest
+	apiKey.ExpiresAt = expiresAt
 	apiKey.WorkspaceAccess = auth.CloneWorkspaceAccess(input.WorkspaceAccess)
 	apiKey.ProjectGrants = slices.Clone(input.ProjectGrants)
 	if err := s.applyAPIKeyCreateMetadata(ctx, apiKey, input); err != nil {
@@ -731,6 +742,11 @@ type UpdateAPIKeyInput struct {
 	ServiceAccountName *string
 	// ProjectGrants, when non-nil, replaces the key's project grants.
 	ProjectGrants *[]auth.ProjectGrant
+	// ExpiresAt, when non-nil, replaces the key's expiry. Any time is
+	// accepted; a past one expires the key at once.
+	ExpiresAt *time.Time
+	// ClearExpiresAt removes the key's expiry.
+	ClearExpiresAt bool
 	// Check, when set and the change writes a service-account key's account,
 	// is given the account as stored and as it would be stored, and an error
 	// from it refuses the change. It may run more than once; the last run
@@ -799,6 +815,13 @@ func (s *Service) UpdateAPIKey(ctx context.Context, id string, input UpdateAPIKe
 	}
 	if input.ProjectGrants != nil {
 		apiKey.ProjectGrants = slices.Clone(*input.ProjectGrants)
+	}
+	if input.ClearExpiresAt {
+		apiKey.ExpiresAt = nil
+	}
+	if input.ExpiresAt != nil {
+		expiresAt := input.ExpiresAt.UTC()
+		apiKey.ExpiresAt = &expiresAt
 	}
 	if err := s.applyAPIKeyUpdateMetadata(ctx, apiKey); err != nil {
 		return nil, err
@@ -913,11 +936,12 @@ func (s *Service) validateLegacyAPIKey(ctx context.Context, keySecret, digest st
 	return nil, ErrInvalidAPIKey
 }
 
-// finishAPIKeyValidation checks the owner of a found key. A service-account
-// key is returned with its account's access and name, and a user's key with
-// its effective access, which decide what the request may do.
+// finishAPIKeyValidation checks the expiry and the owner of a found key. A
+// service-account key is returned with its account's access and name, and a
+// user's key with its effective access, which decide what the request may do.
 func (s *Service) finishAPIKeyValidation(ctx context.Context, key *auth.APIKey) (*auth.APIKey, error) {
-	if key == nil {
+	// An expired key fails as an unknown key does.
+	if key == nil || key.Expired(s.now()) {
 		return nil, ErrInvalidAPIKey
 	}
 	key = auth.NormalizeAPIKeyMetadata(key)
@@ -937,6 +961,19 @@ func (s *Service) finishAPIKeyValidation(ctx context.Context, key *auth.APIKey) 
 	}
 	s.updateAPIKeyLastUsed(ctx, key)
 	return key, nil
+}
+
+// newKeyExpiry returns the expiry of a new key in UTC, refusing one that is
+// not in the future.
+func (s *Service) newKeyExpiry(expiresAt *time.Time) (*time.Time, error) {
+	if expiresAt == nil {
+		return nil, nil
+	}
+	if !expiresAt.After(s.now()) {
+		return nil, auth.ErrInvalidAPIKeyExpiry
+	}
+	utc := expiresAt.UTC()
+	return &utc, nil
 }
 
 func (s *Service) updateAPIKeyLastUsed(ctx context.Context, key *auth.APIKey) {

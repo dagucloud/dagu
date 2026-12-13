@@ -285,6 +285,9 @@ type CreateServiceAccountKeyInput struct {
 	Name            string
 	Description     string
 	AllowedSurfaces []auth.APIKeySurface
+	// ExpiresAt, when set, is the time from which the key fails. It must be
+	// in the future.
+	ExpiresAt *time.Time
 	// Check, when set, is given the account as stored once its key count is
 	// checked, and an error from it refuses the create.
 	Check func(ctx context.Context, account *auth.ServiceAccount) error
@@ -307,6 +310,10 @@ func (s *Service) CreateServiceAccountKey(
 		return nil, ErrInvalidCreatorID
 	}
 	if err := validateAPIKeySurfaces(input.AllowedSurfaces); err != nil {
+		return nil, err
+	}
+	expiresAt, err := s.newKeyExpiry(input.ExpiresAt)
+	if err != nil {
 		return nil, err
 	}
 	// The secret is hashed before the account is held, so a slow hash does
@@ -336,6 +343,7 @@ func (s *Service) CreateServiceAccountKey(
 			return err
 		}
 		key.KeyDigest = keyParts.keyDigest
+		key.ExpiresAt = expiresAt
 		key.AllowedSurfaces = auth.CloneAPIKeySurfaces(input.AllowedSurfaces)
 		key.ServiceAccountID = account.ID
 		// The key keeps a copy of the account's access for older releases.
