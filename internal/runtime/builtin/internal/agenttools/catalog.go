@@ -23,11 +23,13 @@ func BuildToolRegistry(ctx context.Context, cfg *ir.LLMConfig) (*ToolRegistry, e
 }
 
 // BuildAgentToolRegistry builds the effective catalog of the tool bridge of an
-// agent.run step from the entries of its key dags. The limits come from the
-// configuration. Each tool DAG also gets the checks of a tool DAG of agent.run.
-// It returns nil when the step has no entry.
-func BuildAgentToolRegistry(ctx context.Context, entries []ir.ToolEntry) (*ToolRegistry, error) {
-	return buildToolRegistry(ctx, &ir.LLMConfig{ToolEntries: entries}, func(_ ir.ToolEntry, index int) string {
+// agent.run step from the entries of its key dags, with the tools load_skill
+// and read_skill_file for skills, the skills that the bridge serves. The
+// limits come from the configuration. Each tool DAG also gets the checks of a
+// tool DAG of agent.run. It returns nil when the step has no entry and no
+// such skill.
+func BuildAgentToolRegistry(ctx context.Context, entries []ir.ToolEntry, skills []ir.SkillEntry) (*ToolRegistry, error) {
+	return buildToolRegistry(ctx, &ir.LLMConfig{ToolEntries: entries, Skills: skills}, func(_ ir.ToolEntry, index int) string {
 		return fmt.Sprintf("with.dags[%d]", index)
 	}, true)
 }

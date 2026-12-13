@@ -15,12 +15,12 @@ import (
 
 // LoadSkillToolName is the name of the tool that returns the instructions of
 // a skill. A tool of the map cannot have this name.
-const LoadSkillToolName = "load_skill"
+const LoadSkillToolName = ir.LoadSkillToolName
 
 // ReadSkillFileToolName is the name of the tool that returns a file of the
 // folders references/ or scripts/ of a skill (Spec 090). A tool of the map
 // cannot have this name.
-const ReadSkillFileToolName = "read_skill_file"
+const ReadSkillFileToolName = ir.ReadSkillFileToolName
 
 // maxListedSkillFiles bounds the list of files that load_skill returns.
 const maxListedSkillFiles = 100
@@ -28,8 +28,8 @@ const maxListedSkillFiles = 100
 // skillToolSource is the source of the skill tools in the catalog record.
 const skillToolSource = "skills"
 
-// SkillSet is the list of skills of a chat.completion step, in order. The
-// tool load_skill serves each of them.
+// SkillSet is the list of skills of a step whose tools serve them, in order.
+// The tool load_skill serves each of them.
 type SkillSet struct {
 	skills []ir.SkillEntry
 }
@@ -135,6 +135,21 @@ func (s *SkillSet) Apply(msgs []llmpkg.Message, mask func(string) string) []llmp
 		}
 	}
 	return append([]llmpkg.Message{{Role: llmpkg.RoleSystem, Content: text}}, msgs...)
+}
+
+// AppendSection returns system, the system text of a step, with the section
+// Skills after it, or the section alone when system is empty. mask hides the
+// secret values of the run in the section, as Apply does.
+func (s *SkillSet) AppendSection(system string, mask func(string) string) string {
+	text := s.systemText()
+	if text == "" {
+		return system
+	}
+	text = mask(text)
+	if system == "" {
+		return text
+	}
+	return strings.TrimRight(system, "\n") + "\n\n" + text
 }
 
 // Definitions returns the record of the skills of the step, for the run. mask

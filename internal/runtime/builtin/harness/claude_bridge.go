@@ -35,16 +35,24 @@ const maxCLIToolNameLen = 64
 // bridgeToolPrefix starts the name that the CLI gives a tool of the bridge.
 const bridgeToolPrefix = "mcp__" + agenttools.BridgeServerName + "__"
 
-// bridgeCatalog builds the effective catalog of the DAG tools of the step. It
-// returns nil when the step has no DAG tool. An error fails the step before
-// its CLI starts, also when a tool or DAG name holds one of secrets: the
-// record and the arguments of the CLI hold these names.
+// bridgeCatalog builds the effective catalog of the DAG tools of the step,
+// with the tools of its skills for a provider that reads them through tools.
+// It returns nil when the step has no such tool. An error fails the step
+// before its CLI starts, also when a tool or DAG name holds one of secrets:
+// the record and the arguments of the CLI hold these names.
 func (a *agentHarness) bridgeCatalog(ctx context.Context, secrets []string) (*agenttools.ToolRegistry, error) {
 	cli := a.step.AgentRun.CLI
-	if cli == nil || len(cli.Tools) == 0 {
+	if cli == nil {
 		return nil, nil
 	}
-	registry, err := agenttools.BuildAgentToolRegistry(ctx, cli.Tools)
+	var skills []ir.SkillEntry
+	if ir.HasAgentSkillTools(a.step.AgentRun.Provider) {
+		skills = cli.Skills
+	}
+	if len(cli.Tools) == 0 && len(skills) == 0 {
+		return nil, nil
+	}
+	registry, err := agenttools.BuildAgentToolRegistry(ctx, cli.Tools, skills)
 	if err != nil {
 		return nil, fmt.Errorf("agent.run: %w", err)
 	}

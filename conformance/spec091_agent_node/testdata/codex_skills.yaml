@@ -1,0 +1,20 @@
+working_dir: .
+labels: [workspace=ops]
+steps:
+  - id: review
+    action: agent.run
+    stdout: review.out
+    with:
+      provider: codex
+      connection: openai-main
+      model: gpt-5
+      system: Be brief.
+      prompt: skills
+      skills: [review-guide]
+  - id: check
+    depends: [review]
+    env:
+      - TOOL_CALLS: ${steps.review.outputs.tool_calls}
+    with: { shell: bash }
+    run: printf '%s\n' "$TOOL_CALLS"
+    stdout: check.out

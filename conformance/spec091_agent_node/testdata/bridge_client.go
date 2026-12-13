@@ -13,11 +13,13 @@ import (
 // The MCP client of the tool bridge that each fake CLI runs for the bridge
 // scenario, so that both providers make the same calls.
 
-// bridgeCall is a call that the bridge scenario makes, with its result.
+// bridgeCall is a call that a bridge scenario makes, with its arguments and
+// its result.
 type bridgeCall struct {
-	Name    string `json:"name"`
-	IsError bool   `json:"isError"`
-	Text    string `json:"text"`
+	Name    string         `json:"name"`
+	Args    map[string]any `json:"args,omitempty"`
+	IsError bool           `json:"isError"`
+	Text    string         `json:"text"`
 }
 
 // bridgeCalls are the calls of the bridge scenario, in order.
@@ -47,7 +49,11 @@ func callBridge(url string, header headers, names []bridgeCall, started func(n i
 	calls := make([]bridgeCall, 0, len(names))
 	for n, call := range names {
 		started(n, call.Name)
-		result, err := session.CallTool(ctx, &mcpsdk.CallToolParams{Name: call.Name})
+		params := &mcpsdk.CallToolParams{Name: call.Name}
+		if call.Args != nil {
+			params.Arguments = call.Args
+		}
+		result, err := session.CallTool(ctx, params)
 		check(err)
 		call.IsError = result.IsError
 		for _, content := range result.Content {

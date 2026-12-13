@@ -176,8 +176,8 @@ type agentInvocation struct {
 	model   string
 	// effort is empty when the step has no key effort.
 	effort string
-	// system is empty when the step has no key system, or one that adds no
-	// text.
+	// system is the text of the key system with the list of the skills that
+	// the tool bridge serves. It is empty when the step has neither.
 	system string
 	// tools holds the tool keys of the step. It is nil when the step has
 	// none.
@@ -383,6 +383,11 @@ func (a *agentHarness) run(ctx context.Context) error {
 		secrets = append(secrets, bridge.Secret())
 	}
 	masker := masking.NewValueMasker(secrets)
+	// The system text lists the skills that the bridge serves, as the system
+	// message of Spec 090 does.
+	if skillSet := registry.SkillSet(); skillSet != nil {
+		system = skillSet.AppendSection(system, masker.MaskString)
+	}
 
 	bridgeConfig, removeBridgeConfig, err := a.dialect.bridgeConfig(sandbox.FromContext(ctx), conn.configDir, bridge)
 	if err != nil {
