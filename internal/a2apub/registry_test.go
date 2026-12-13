@@ -270,12 +270,12 @@ func TestOneFileOrRunHistoryIsADuplicatePublication(t *testing.T) {
 		write(t, dir, "a.yaml", "dag: incident\n")
 		write(t, dir, "b.yaml", "dag: "+ref+"\n")
 		write(t, dir, "c.yaml", "dag: other\n")
-		identify := func(ctx context.Context, ref string) (string, string, error) {
+		identify := func(ctx context.Context, ref string) (string, string, string, error) {
 			dag, err := fakeResolver(ctx, ref)
 			if err != nil {
-				return "", "", err
+				return "", "", "", err
 			}
-			return dag.Location, filedagrun.DAGDirName(dir, dag.Name), nil
+			return "", dag.Location, filedagrun.DAGDirName(dir, dag.Name), nil
 		}
 		reg := New(dir, fakeResolver, identify)
 		res, err := reg.Load(t.Context())
@@ -292,15 +292,15 @@ func TestInvalidDAGIsNoDuplicate(t *testing.T) {
 	dir := t.TempDir()
 	write(t, dir, "a.yaml", "dag: incident\n")
 	write(t, dir, "b.yaml", "dag: nosteps\n")
-	reg := New(dir, fakeResolver, func(ctx context.Context, ref string) (string, string, error) {
+	reg := New(dir, fakeResolver, func(ctx context.Context, ref string) (string, string, string, error) {
 		if ref == "nosteps" {
-			return "/d/nosteps.yaml", "incident", nil
+			return "", "/d/nosteps.yaml", "incident", nil
 		}
 		dag, err := fakeResolver(ctx, ref)
 		if err != nil {
-			return "", "", err
+			return "", "", "", err
 		}
-		return dag.Location, dag.Name, nil
+		return "", dag.Location, dag.Name, nil
 	})
 
 	res, err := reg.Load(t.Context())
@@ -324,13 +324,13 @@ func TestLookupsOfOneReadShareAScope(t *testing.T) {
 	reg := New(dir, func(ctx context.Context, name string) (*ir.DAG, error) {
 		walk(ctx)
 		return fakeResolver(ctx, name)
-	}, func(ctx context.Context, ref string) (string, string, error) {
+	}, func(ctx context.Context, ref string) (string, string, string, error) {
 		walk(ctx)
 		dag, err := fakeResolver(ctx, ref)
 		if err != nil {
-			return "", "", err
+			return "", "", "", err
 		}
-		return dag.Location, dag.Name, nil
+		return "", dag.Location, dag.Name, nil
 	})
 
 	_, err := reg.Get(t.Context(), "a")
@@ -353,13 +353,13 @@ func TestGetResolvesOnlyTheRequestedFile(t *testing.T) {
 	reg := New(dir, func(ctx context.Context, name string) (*ir.DAG, error) {
 		resolved = append(resolved, name)
 		return fakeResolver(ctx, name)
-	}, func(ctx context.Context, ref string) (string, string, error) {
+	}, func(ctx context.Context, ref string) (string, string, string, error) {
 		identified++
 		dag, err := fakeResolver(ctx, ref)
 		if err != nil {
-			return "", "", err
+			return "", "", "", err
 		}
-		return dag.Location, dag.Name, nil
+		return "", dag.Location, dag.Name, nil
 	})
 
 	e, err := reg.Get(t.Context(), "a")
@@ -385,14 +385,15 @@ func TestGetConfirmsOnlyItsOwnCollisions(t *testing.T) {
 	reg := New(dir, func(ctx context.Context, name string) (*ir.DAG, error) {
 		resolved = append(resolved, name)
 		return fakeResolver(ctx, name)
-	}, func(ctx context.Context, ref string) (string, string, error) {
+	}, func(ctx context.Context, ref string) (string, string, string, error) {
 		identified++
 		dag, err := fakeResolver(ctx, ref)
 		if err != nil {
-			return "", "", err
+			return "", "", "", err
 		}
 		// A real file, so the registry can tell when it changes.
-		return write(t, dags, ref+".yaml", "name: "+dag.Name+"\n"), dag.Name, nil
+		file := write(t, dags, ref+".yaml", "name: "+dag.Name+"\n")
+		return file, file, dag.Name, nil
 	})
 
 	_, err := reg.Get(t.Context(), "c")
@@ -405,6 +406,86 @@ func TestGetConfirmsOnlyItsOwnCollisions(t *testing.T) {
 	require.ErrorIs(t, err, ErrInvalid)
 	assert.ElementsMatch(t, []string{"incident", "twin"}, resolved)
 	assert.Equal(t, 3, identified, "unchanged DAG files are not identified again")
+}
+
+// fileDAGs serves DAGs from real files in dir, so their identity follows the
+// files: ref names dir/ref.yaml, and a file holding "name: X" is the DAG X.
+type fileDAGs struct {
+	dir        string
+	identified map[string]int
+}
+
+func (f *fileDAGs) read(ref string) (entry, file, name string, err error) {
+	entry = filepath.Join(f.dir, ref+".yaml")
+	if file, err = filepath.EvalSymlinks(entry); err != nil {
+		return "", "", "", err
+	}
+	data, err := os.ReadFile(file)
+	if err != nil {
+		return entry, "", "", err
+	}
+	name, ok := strings.CutPrefix(strings.TrimSpace(string(data)), "name: ")
+	if !ok {
+		return entry, "", "", errors.New("malformed DAG")
+	}
+	return entry, file, name, nil
+}
+
+func (f *fileDAGs) registry(dir string) *Registry {
+	return New(dir, func(_ context.Context, ref string) (*ir.DAG, error) {
+		_, file, name, err := f.read(ref)
+		if err != nil {
+			return nil, err
+		}
+		return &ir.DAG{Name: name, Location: file}, nil
+	}, func(_ context.Context, ref string) (string, string, string, error) {
+		f.identified[ref]++
+		return f.read(ref)
+	})
+}
+
+// A kept identity follows the DAG reference itself, so a link repointed at
+// another published DAG's file makes both one agent on the next request.
+func TestRepointedDAGLinkIsSeen(t *testing.T) {
+	dir, dags := t.TempDir(), t.TempDir()
+	write(t, dags, "alpha-v1.yaml", "name: alpha\n")
+	write(t, dags, "beta-v1.yaml", "name: beta\n")
+	for name, target := range map[string]string{"alpha": "alpha-v1.yaml", "beta": "beta-v1.yaml"} {
+		if err := os.Symlink(filepath.Join(dags, target), filepath.Join(dags, name+".yaml")); err != nil {
+			t.Skipf("symlinks unavailable: %v", err)
+		}
+	}
+	write(t, dir, "a.yaml", "dag: alpha\n")
+	write(t, dir, "b.yaml", "dag: beta\n")
+	reg := (&fileDAGs{dir: dags, identified: map[string]int{}}).registry(dir)
+	_, err := reg.Get(t.Context(), "a")
+	require.NoError(t, err)
+
+	require.NoError(t, os.Remove(filepath.Join(dags, "beta.yaml")))
+	require.NoError(t, os.Symlink(filepath.Join(dags, "alpha-v1.yaml"), filepath.Join(dags, "beta.yaml")))
+	_, err = reg.Get(t.Context(), "a")
+	require.ErrorIs(t, err, ErrInvalid)
+}
+
+// An unchanged malformed DAG is identified once, and again once it changes.
+func TestMalformedDAGIsNotReread(t *testing.T) {
+	dir, dags := t.TempDir(), t.TempDir()
+	write(t, dags, "alpha.yaml", "name: alpha\n")
+	write(t, dags, "broken.yaml", "oops\n")
+	write(t, dir, "a.yaml", "dag: alpha\n")
+	write(t, dir, "c.yaml", "dag: broken\n")
+	f := &fileDAGs{dir: dags, identified: map[string]int{}}
+	reg := f.registry(dir)
+	for range 2 {
+		_, err := reg.Get(t.Context(), "a")
+		require.NoError(t, err)
+	}
+	assert.Equal(t, 1, f.identified["broken"])
+
+	write(t, dags, "broken.yaml", "still broken\n")
+	_, err := reg.Get(t.Context(), "a")
+	require.NoError(t, err)
+	assert.Equal(t, 2, f.identified["broken"])
 }
 
 func TestGetReportsDuplicatePublication(t *testing.T) {

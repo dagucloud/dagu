@@ -91,7 +91,7 @@ type Result struct {
 type Registry struct {
 	dir      string
 	resolve  Resolver
-	identify func(ctx context.Context, ref string) (file, runs string, err error)
+	identify func(ctx context.Context, ref string) (entry, file, runs string, err error)
 
 	mu     sync.Mutex
 	cache  map[string]cached
@@ -102,13 +102,14 @@ type Registry struct {
 // its runs are stored, folded to lower case.
 type identity struct{ file, runs string }
 
-// identified is the identity of a publishing file's DAG, kept while the
-// reference and the DAG file stay unchanged.
+// identified is the identity of a publishing file's DAG, or the failure to
+// identify it, kept while the reference and what it finds stay unchanged.
 type identified struct {
-	ref     string
-	id      identity
-	modTime time.Time
-	size    int64
+	ref   string
+	entry string
+	info  os.FileInfo
+	id    identity
+	ok    bool
 }
 
 type cached struct {
@@ -122,18 +123,21 @@ type cached struct {
 // New returns a registry of the publishing files in dir. The directory may be
 // absent, which means no agent is published.
 //
-// identify names the DAG file that a reference resolves to and where its runs
-// are stored; two publications that share either are the same DAG. It is
-// called for every publishing file on each read, so it should be cheap. With
-// nil, resolve is used, with the DAG's name as where its runs are stored.
-func New(dir string, resolve Resolver, identify func(ctx context.Context, ref string) (file, runs string, err error)) *Registry {
+// identify names the path that a reference finds before following links
+// (entry), the DAG file it resolves to, and where its runs are stored; two
+// publications that share the file or the runs are the same DAG. It returns
+// entry, when known, even when the DAG cannot be identified. An identity is
+// kept while entry, followed, stays the same file with the same mtime and
+// size. With nil, resolve is used, with the DAG's name as where its runs are
+// stored, and nothing is kept.
+func New(dir string, resolve Resolver, identify func(ctx context.Context, ref string) (entry, file, runs string, err error)) *Registry {
 	if identify == nil {
-		identify = func(ctx context.Context, ref string) (string, string, error) {
+		identify = func(ctx context.Context, ref string) (string, string, string, error) {
 			dag, err := resolve(ctx, ref)
 			if err != nil {
-				return "", "", err
+				return "", "", "", err
 			}
-			return dag.Location, dag.Name, nil
+			return "", dag.Location, dag.Name, nil
 		}
 	}
 	return &Registry{dir: dir, resolve: resolve, identify: identify, cache: map[string]cached{}, idents: map[string]identified{}}
@@ -418,32 +422,35 @@ func (r *Registry) check(ctx context.Context, files []parsedFile, only string) p
 }
 
 // identityOf identifies the DAG of a publishing file. Unless fresh, it uses
-// the cache while the reference and the DAG file are unchanged; a full read
-// of the directory refreshes the cache, which catches a reference that now
-// resolves to another file.
+// the kept identity, or kept failure, while the reference is unchanged and
+// the path it finds still leads to the same, unchanged file. A full read of
+// the directory refreshes it, which catches a reference that now finds
+// another path.
 func (r *Registry) identityOf(ctx context.Context, pf parsedFile, fresh bool) (identity, bool) {
 	r.mu.Lock()
-	c, ok := r.idents[pf.path]
+	c, kept := r.idents[pf.path]
 	r.mu.Unlock()
-	if ok && !fresh && c.ref == pf.fields.DAG {
-		if info, err := os.Stat(c.id.file); err == nil && info.Size() == c.size && info.ModTime().Equal(c.modTime) {
-			return c.id, true
-		}
+	if kept && !fresh && c.ref == pf.fields.DAG && unchanged(c.entry, c.info) {
+		return c.id, c.ok
 	}
-	file, runs, err := r.identify(ctx, pf.fields.DAG)
-	if err != nil {
-		r.mu.Lock()
-		delete(r.idents, pf.path)
-		r.mu.Unlock()
-		return identity{}, false
-	}
+	entry, file, runs, err := r.identify(ctx, pf.fields.DAG)
 	it := identity{file, strings.ToLower(runs)}
-	if info, err := os.Stat(file); err == nil && time.Since(info.ModTime()) > racyWindow {
-		r.mu.Lock()
-		r.idents[pf.path] = identified{ref: pf.fields.DAG, id: it, modTime: info.ModTime(), size: info.Size()}
-		r.mu.Unlock()
+	info, statErr := os.Stat(entry)
+	r.mu.Lock()
+	if entry != "" && statErr == nil && time.Since(info.ModTime()) > racyWindow {
+		r.idents[pf.path] = identified{ref: pf.fields.DAG, entry: entry, info: info, id: it, ok: err == nil}
+	} else {
+		delete(r.idents, pf.path)
 	}
-	return it, true
+	r.mu.Unlock()
+	return it, err == nil
+}
+
+// unchanged reports whether path, links followed, is still the file kept,
+// with the same mtime and size.
+func unchanged(path string, kept os.FileInfo) bool {
+	now, err := os.Stat(path)
+	return err == nil && os.SameFile(kept, now) && now.Size() == kept.Size() && now.ModTime().Equal(kept.ModTime())
 }
 
 // entry resolves the DAG of one file, or returns why the file is invalid.

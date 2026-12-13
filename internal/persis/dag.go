@@ -46,7 +46,10 @@ type DAGDefinition struct {
 	ID string
 	// SourcePath is the optional path where the definition was authored.
 	SourcePath string
-	Source     []byte
+	// EntryPath is the optional path a lookup found, before links are
+	// followed to SourcePath.
+	EntryPath string
+	Source    []byte
 }
 
 // DAGListItem contains a stable storage identity, metadata, and suspension state.

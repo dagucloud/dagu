@@ -38,14 +38,18 @@ func (srv *Server) setupA2ARoute(r *chi.Mux) {
 		return srv.dagRepository.GetDetails(ctx, name, persis.DAGLoadOptions{})
 	}
 	// The registry reads within one DAG lookup scope, so the lookups of a
-	// request share one walk of the DAG directory, and the DAG store caches
-	// the metadata of each file.
-	identify := func(ctx context.Context, name string) (string, string, error) {
+	// request share one walk of the DAG directory. It keeps each identity
+	// while the path that the reference finds stays unchanged.
+	identify := func(ctx context.Context, name string) (string, string, string, error) {
+		entry, err := srv.dagRepository.Locate(ctx, name)
+		if err != nil {
+			return "", "", "", err
+		}
 		dag, err := srv.dagRepository.GetMetadata(ctx, name)
 		if err != nil {
-			return "", "", err
+			return entry, "", "", err
 		}
-		return dag.Location, filedagrun.DAGDirName(srv.config.Paths.DAGRunsDir, dag.Name), nil
+		return entry, dag.Location, filedagrun.DAGDirName(srv.config.Paths.DAGRunsDir, dag.Name), nil
 	}
 	agents := &a2ainbound.Server{
 		Registry: a2apub.New(srv.config.Paths.A2ADir, a2apub.ValidatingResolver(load), identify),

@@ -70,12 +70,12 @@ func selectPublishing(ctx *Context, args []string) ([]publishingFile, error) {
 	load := func(ctx context.Context, name string) (*ir.DAG, error) {
 		return dags.GetDetails(ctx, name, persis.DAGLoadOptions{})
 	}
-	identify := func(ctx context.Context, name string) (string, string, error) {
+	identify := func(ctx context.Context, name string) (string, string, string, error) {
 		dag, err := dags.GetMetadata(ctx, name)
 		if err != nil {
-			return "", "", err
+			return "", "", "", err
 		}
-		return dag.Location, filedagrun.DAGDirName(defaultCtx.Config.Paths.DAGRunsDir, dag.Name), nil
+		return "", dag.Location, filedagrun.DAGDirName(defaultCtx.Config.Paths.DAGRunsDir, dag.Name), nil
 	}
 	registry := a2apub.New(ctx.Config.Paths.A2ADir, a2apub.ValidatingResolver(load), identify)
 	result, err := registry.Load(ctx)
