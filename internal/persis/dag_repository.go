@@ -138,6 +138,16 @@ func (r *DAGRepository) loadDetails(ctx context.Context, id string, definition D
 	return dag, nil
 }
 
+// Locate returns the path that a lookup of id finds, before links are
+// followed, or "" when the store keeps DAGs in no file.
+func (r *DAGRepository) Locate(ctx context.Context, id string) (string, error) {
+	definition, err := r.store.Get(ctx, id)
+	if err != nil {
+		return "", err
+	}
+	return definition.EntryPath, nil
+}
+
 func (r *DAGRepository) GetSpec(ctx context.Context, id string) (string, error) {
 	definition, err := r.store.Get(ctx, id)
 	if err != nil {

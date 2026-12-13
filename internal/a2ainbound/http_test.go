@@ -5,6 +5,7 @@ package a2ainbound
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -40,6 +41,9 @@ type fakeBackend struct {
 	// Queued before.
 	flipAt time.Time
 	busy   bool
+	// endOnCancel, when set, is the status a cancel leaves in place of
+	// Aborted: the run ended on its own after the cancel's last check.
+	endOnCancel ir.Status
 }
 
 type fakeRun struct {
@@ -96,11 +100,12 @@ func (b *fakeBackend) Cancel(ctx context.Context, e a2apub.Entry, id string) err
 	if err != nil {
 		return err
 	}
-	if run.Status.Status.IsTerminal() {
+	// As REST, a run that is still starting can be neither dequeued nor stopped.
+	if run.Status.Status.IsTerminal() || run.Status.Status == ir.NotStarted {
 		return ErrNotCancelable
 	}
 	b.mu.Lock()
-	b.runs[id].status = ir.Aborted
+	b.runs[id].status = cmp.Or(b.endOnCancel, ir.Aborted)
 	b.mu.Unlock()
 	return nil
 }
@@ -139,7 +144,7 @@ func newRig(t *testing.T, maxWait time.Duration) *rig {
 	}
 	backend := newBackend()
 	agents := &Server{
-		Registry: a2apub.New(dir, resolve), Backend: backend, MaxWait: maxWait,
+		Registry: a2apub.New(dir, resolve, nil), Backend: backend, MaxWait: maxWait,
 		AgentURL: func(id string) string { return "https://dagu.example.com/base/a2a/agents/" + id },
 	}
 	r := chi.NewRouter()
@@ -365,6 +370,43 @@ func TestGetAndCancelTask(t *testing.T) {
 	assert.Equal(t, -32001, missing.Error.Code)
 }
 
+// A run that completes after the cancel's last check is answered as a task
+// that cannot be canceled, and no cancellation is audited.
+func TestCancelOfARunThatEndsMeanwhile(t *testing.T) {
+	g := newRig(t, time.Second)
+	g.backend.endOnCancel = ir.Succeeded
+	id, _ := taskOf(t, g.call(t, "incident", "", "SendMessage", send("m1", map[string]any{"PROMPT": "x"}, true)))
+
+	requireErr(t, g.call(t, "incident", "", "CancelTask", map[string]any{"id": id}), -32002)
+	assert.NotContains(t, g.backend.audits, "a2a_cancel_task:"+id)
+}
+
+// The SDK cannot decode a part with no content or with two kinds of content;
+// the answer is still InvalidParamsError, not a parse error.
+func TestUndecodablePartIsInvalidParams(t *testing.T) {
+	g := newRig(t, time.Second)
+	for name, part := range map[string]any{
+		"empty": map[string]any{},
+		"two":   map[string]any{"text": "x", "data": map[string]any{"PROMPT": "x"}},
+	} {
+		msg := map[string]any{"message": map[string]any{"messageId": "m1", "role": "ROLE_USER", "parts": []any{part}}}
+		out := g.call(t, "incident", "", "SendMessage", msg)
+		require.NotNil(t, out.Error, name)
+		assert.Equal(t, -32602, out.Error.Code, name)
+	}
+	assert.Zero(t, g.backend.admitted)
+}
+
+// A run that is still starting cannot be canceled yet, as on REST.
+func TestCancelOfAStartingRunIsRefused(t *testing.T) {
+	g := newRig(t, time.Second)
+	g.backend.status = ir.NotStarted
+	id, _ := taskOf(t, g.call(t, "incident", "", "SendMessage", send("m1", map[string]any{"PROMPT": "x"}, true)))
+
+	requireErr(t, g.call(t, "incident", "", "CancelTask", map[string]any{"id": id}), -32002)
+	assert.NotContains(t, g.backend.audits, "a2a_cancel_task:"+id)
+}
+
 func TestGetTaskNeedsNoExecute(t *testing.T) {
 	g := newRig(t, time.Second)
 	id, _ := taskOf(t, g.call(t, "incident", "", "SendMessage", send("m1", map[string]any{"PROMPT": "x"}, true)))
@@ -383,6 +425,12 @@ func TestUnsupportedMethods(t *testing.T) {
 		out := g.call(t, "incident", "", method, map[string]any{"id": "x"})
 		require.NotNil(t, out.Error, method)
 		assert.Equal(t, -32004, out.Error.Code, method)
+	}
+	// Params may be omitted; the answer is still the method's own.
+	for method, code := range map[string]int{"GetExtendedAgentCard": -32004, "ListTasks": -32004, "GetTask": -32602, "CancelTask": -32602} {
+		out := g.rawCall(t, `{"jsonrpc":"2.0","id":1,"method":"`+method+`"}`)
+		require.NotNil(t, out.Error, method)
+		assert.Equal(t, code, out.Error.Code, method)
 	}
 }
 
@@ -404,7 +452,12 @@ func TestEndpointStatus(t *testing.T) {
 	// Without permission to run the agent, a batch or a malformed body is
 	// answered like a message: as if the agent did not exist.
 	g.backend.mayRun = false
-	for _, raw := range []string{`[{"jsonrpc":"2.0","id":1,"method":"SendMessage"}]`, `{not json`} {
+	for _, raw := range []string{
+		`[{"jsonrpc":"2.0","id":1,"method":"SendMessage"}]`, `{not json`,
+		`{"method":"GetTask","id":1,"params":{"id":"x"}}`,
+		`{"jsonrpc":"2.0","method":"CancelTask","params":{"id":"x"}}`,
+		`{"jsonrpc":"2.0","id":1,"method":"GetTask","params":"x"}`,
+	} {
 		resp = g.post(t, "incident", "", []byte(raw))
 		_ = resp.Body.Close()
 		assert.Equal(t, http.StatusNotFound, resp.StatusCode, raw)
@@ -421,6 +474,25 @@ func TestEndpointStatus(t *testing.T) {
 	_ = resp.Body.Close()
 	assert.Equal(t, http.StatusRequestEntityTooLarge, resp.StatusCode)
 	assert.Zero(t, g.backend.admitted)
+
+	// A null id is a valid request id.
+	empty := g.rawCall(t, `{"jsonrpc":"2.0","id":null,"method":"SendMessage","params":{"message":{"messageId":"m1","role":"ROLE_USER","parts":[{}]}}}`)
+	requireErr(t, empty, -32602)
+	id, _ := taskOf(t, g.rawCall(t, `{"jsonrpc":"2.0","id":1,"method":"SendMessage","params":{"message":{"messageId":"m1","role":"ROLE_USER","parts":[{"data":{"PROMPT":"x"}}]},"configuration":{"returnImmediately":true}}}`))
+	g.backend.mayRun = false
+	got, _ := taskOf(t, g.rawCall(t, fmt.Sprintf(`{"jsonrpc":"2.0","id":null,"method":"GetTask","params":{"id":%q}}`, id)))
+	assert.Equal(t, id, got)
+}
+
+// rawCall posts body to the incident agent and decodes the JSON-RPC answer.
+func (g *rig) rawCall(t *testing.T, body string) rpcResponse {
+	t.Helper()
+	resp := g.post(t, "incident", "", []byte(body))
+	defer func() { _ = resp.Body.Close() }()
+	require.Equal(t, http.StatusOK, resp.StatusCode)
+	var out rpcResponse
+	require.NoError(t, json.NewDecoder(resp.Body).Decode(&out))
+	return out
 }
 
 func (g *rig) card(t *testing.T, agent string) (int, a2a.AgentCard) {

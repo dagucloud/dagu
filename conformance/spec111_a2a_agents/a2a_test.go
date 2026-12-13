@@ -403,3 +403,35 @@ func TestRetirementAndDeletion(t *testing.T) {
 	code, body := in.do(t, http.MethodGet, "/api/v1/dag-runs/hello/"+first.ID, in.admin, "")
 	require.Equal(t, http.StatusOK, code, body)
 }
+
+// TestSharedDAGNamePublishesNothing proves Spec 111 "Endpoints" and "AI
+// Catalog": a second DAG file that declares the name of a published DAG,
+// once published too, makes both publishing files invalid, so neither agent
+// reaches the other's tasks. Removing the second file serves the first again.
+func TestSharedDAGNamePublishesNothing(t *testing.T) {
+	t.Parallel()
+	in := start(t, true)
+	in.login(t)
+	key := in.key(t, "agent", "a2a")
+	first, errCode := in.rpc(t, key, "SendMessage", message("m1", map[string]any{"PROMPT": "hi"}))
+	require.Zero(t, errCode)
+
+	twin := filepath.Join(in.publishing, "twin.yaml")
+	require.NoError(t, os.WriteFile(filepath.Join(filepath.Dir(in.publishing), "twin.yaml"), []byte("name: hello\n"+helloDAG), 0o600))
+	require.NoError(t, os.WriteFile(twin, []byte("dag: twin\n"), 0o600))
+	getTask := fmt.Sprintf(`{"jsonrpc":"2.0","id":1,"method":"GetTask","params":{"id":%q}}`, first.ID)
+	for _, agent := range []string{"hello", "twin"} {
+		code, _ := in.do(t, http.MethodGet, "/a2a/agents/"+agent+"/.well-known/agent-card.json", key, "")
+		require.Equal(t, http.StatusNotFound, code, agent)
+		code, _ = in.do(t, http.MethodPost, "/a2a/agents/"+agent, key, getTask)
+		require.Equal(t, http.StatusNotFound, code, agent)
+	}
+	code, body := in.do(t, http.MethodGet, "/.well-known/ai-catalog.json", key, "")
+	require.Equal(t, http.StatusOK, code, body)
+	require.Contains(t, body, `"entries":[]`)
+
+	require.NoError(t, os.Remove(twin))
+	got, errCode := in.rpc(t, key, "GetTask", map[string]any{"id": first.ID})
+	require.Zero(t, errCode)
+	require.Equal(t, first.ID, got.ID)
+}

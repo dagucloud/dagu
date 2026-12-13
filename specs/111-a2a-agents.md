@@ -2,13 +2,7 @@
 
 ## Status
 
-Partially implemented. The server still differs from this spec in five ways:
-
-- Two DAG files that declare the same `name` share their tasks: a task of one agent is found through the other.
-- A `GetTask` body without `jsonrpc` answers a JSON-RPC error, not HTTP 404, to a caller who may not run the agent.
-- A message part with no content answers a JSON-RPC parse error, not `InvalidParamsError`.
-- If an API key fails validation and `Bearer` uses different capitalization, the audit action is `auth_request_denied`.
-- When the run ends after the cancel's last status check, `CancelTask` can answer the ended task instead of `TaskNotCancelableError`.
+Implemented.
 
 ## Scope
 
@@ -29,7 +23,7 @@ All paths are under the server's base path.
 | `GET /.well-known/ai-catalog.json` | AI Catalog v0.9 |
 
 - While `a2a.enabled` is false, every path under `/a2a/` and the AI Catalog path answer HTTP 404, not the UI.
-- `{id}` is the base name of a publishing file. An unknown agent, an invalid publishing file, and a deleted file answer HTTP 404 on both paths, so a client cannot tell an invalid file from a missing agent; an operator finds the reason with `dagu validate` on the file or in the server log. Every request loads the agent's DAG once, as a REST enqueue does; the handler does not load it again. Deleting the file revokes both paths and deletes no run.
+- `{id}` is the base name of a publishing file. An unknown agent, an invalid publishing file, and a deleted file answer HTTP 404 on both paths, so a client cannot tell an invalid file from a missing agent; an operator finds the reason with `dagu validate` on the file or in the server log. A request loads the agent's DAG as a REST enqueue does. Deleting the file revokes both paths and deletes no run.
 - Agent lookup precedes the body limit: an unknown agent answers 404 whatever the body. For an existing agent, a request body over 1 MiB is refused with HTTP 413 before any parsing or admission, except that a caller who may not run the agent gets 404.
 - The JSON-RPC handler is the SDK's `a2asrv.NewJSONRPCHandler` with a Dagu-owned `RequestHandler`. The server keeps no task state of its own.
 
@@ -50,7 +44,7 @@ All paths are under the server's base path.
 | `CancelTask` | the run's `triggerSubject` equals the subject, and permission to run the DAG |
 
 - A card, `SendMessage`, or any request other than a single `GetTask` or `CancelTask` without permission to run the DAG answers HTTP 404 (a batch or malformed body included). A body over 1 MiB answers 413 and an unreadable one 400.
-- A card or `SendMessage` without permission answers HTTP 404. A `GetTask` or `CancelTask` without ownership or permission answers `TaskNotFoundError`. A task of another agent's DAG is not found through this agent.
+- A card or `SendMessage` without permission answers HTTP 404. A `GetTask` or `CancelTask` without ownership or permission answers `TaskNotFoundError`. A task of another agent's DAG is not found through this agent. Runs are found by DAG name, so two publishing files are both invalid when their DAGs are one file or keep their runs under one name. Names are compared as run storage keeps them, without a YAML extension, and without regard to letter case on every system. A DAG that fails validation publishes nothing, so it makes no other file invalid. A DAG name that the DAG store cannot resolve to one file publishes no agent. A DAG that takes the name of a deleted or renamed DAG inherits its tasks, each still readable only by its own subject.
 - `GetTask` does not require permission to run the DAG.
 
 ### Agent Card
@@ -58,7 +52,7 @@ All paths are under the server's base path.
 The card is `application/json` with `Cache-Control: private, no-store`. A retired agent has none (HTTP 404).
 
 - One JSON-RPC interface, protocol version `1.0`, at the absolute URL `public_url` + `/a2a/agents/{id}`. `public_url` includes the base path, as in every link Dagu generates.
-- `version` is a short digest of the publication fields, the DAG's parameter schema, its output types, and its YAML, so any change to the DAG changes it.
+- `version` is a short digest of the publication fields, the DAG's parameter schema, its output types, and its YAML, so any change to the DAG other than leading or trailing whitespace changes it.
 - One skill with the agent's ID, name, description, and tags. Name and description default to those of the DAG. Tags come only from the publishing file and are empty when it sets none.
 - `defaultInputModes` is `application/json`, plus `text/plain` only when the publication sets `text_param`. `defaultOutputModes` is `application/json`.
 - `capabilities` set `streaming` and `pushNotifications` to false and carry the extension `urn:dagu:a2a:workflow:v1` with `inputSchema` (the DAG's parameter schema as Dagu keeps it: the schema of the params its UI can render, else one built from the parameter definitions; a richer schema is still enforced by `SendMessage` but not shown), `outputs` (name to type; `json` for an output whose step does not declare it, since its source keeps the JSON value it published), and `maxWaitSeconds` (`a2a.max_wait`).
@@ -70,7 +64,7 @@ The card is `application/json` with `Cache-Control: private, no-store`. A retire
 
 - The document is `{"specVersion":"0.9","host":{"displayName":"Dagu"},"entries":[...]}`. `entries` is `[]` when there is none, never null.
 - Each entry has `identifier` and `url`, both the absolute Agent Card URL (`public_url` + `/a2a/agents/{id}/.well-known/agent-card.json`), `type` `application/a2a-agent-card+json`, `displayName` and `description` as on the card, and `tags` (`[]` when none). Entries are ordered by agent ID.
-- It lists only agents the caller may run. A retired agent, an invalid or missing-DAG publishing file, and an agent the caller may not run are left out. Invalid files are never reported to the client; the server logs a warning once per change of the file.
+- It lists only agents the caller may run. A retired agent, an invalid or missing-DAG publishing file, and an agent the caller may not run are left out. Invalid files are never reported to the client; the server logs a warning once for each problem of a file, and again when the problem changes.
 - An unreadable publishing directory answers HTTP 500.
 - A request that ends while the publishing files and their DAGs are read, as on server shutdown, answers HTTP 503 and logs no invalid file.
 
@@ -81,9 +75,9 @@ Admission rules: A new message answers `UnsupportedOperationError` while the DAG
 1. **Validate.** The message has `messageId`, role `ROLE_USER`, and exactly one part. A data part holds a JSON object and becomes the params, as compact JSON. Numbers in a data part pass through the SDK's JSON decoder as 64-bit floats, so an integer beyond 2^53 loses precision; send such values as strings. A text part becomes `{"<text_param>": "<text>"}` and is invalid when the publication has no `text_param`. `taskId` answers `UnsupportedOperationError`. `referenceTaskIds` is ignored. `messageId` and `contextId` are at most 256 characters. Any other failure, including params that fail ordinary enqueue validation, answers `InvalidParamsError` and starts no run. A refusal by ordinary enqueue validation names no cause, since parameter evaluators may print private output.
 2. **Run ID.** The run ID is the base62 form of the UUIDv5 over the JSON array `[subject type, subject ID, messageId]`, 22 characters. Run IDs are scoped to the DAG.
 3. **Admit.** The run is enqueued as REST enqueue does, with `triggerType: a2a`, `triggerSubject`, `retryDisabled: true`, and `a2aContextId` when the message has a `contextId`.
-4. **Duplicate.** When the run ID exists, its stored `triggerSubject` must equal the subject, and the resolved params of the message must equal the stored ones. Equal params answer with the existing task. Params resolve against the DAG as it is when the replay arrives, so a replay after the DAG's parameter defaults changed, or one whose parameter default is computed when the DAG loads (an `eval`), can read as other params. Params the run computes as it starts (deferred params, dates) are left out of the comparison. Other params answer `InvalidParamsError`. A replay never enqueues a run. A replay that finds a run still being admitted waits up to 5 seconds for its status, then answers `InternalError`. A crash after the queued status was written but before the queue item was inserted leaves a run that replays as its submitted task and never starts; only an attempt with no status at all answers `InternalError`. A run left admitted but never queued is never enqueued again: the replay answers `InternalError` with no cause in the message, and so does every later replay of that message.
+4. **Duplicate.** When the run ID exists, its stored `triggerSubject` must equal the subject, and the resolved params of the message must equal the stored ones. Equal params answer with the existing task. Params resolve against the DAG as it is when the replay arrives, so a replay after the DAG's parameter defaults changed, or one whose parameter default is computed when the DAG loads (an `eval`), can read as other params. Params the run computes as it starts (deferred params, dates) are left out of the comparison. Other params answer `InvalidParamsError`. A replay never enqueues a run. A replay that finds a run still being admitted waits up to 5 seconds for its status, then answers `InternalError`. A crash after the queued status was written but before the queue item was inserted leaves a run that replays as its submitted task and never starts; only an attempt with no status at all answers `InternalError`. An attempt left with no status is never enqueued again: the replay answers `InternalError` with no cause in the message, and so does every later replay of that message.
 5. **Retired agent.** A matching replay answers as above. A new message answers `UnsupportedOperationError` and starts no run.
-6. **Answer.** The answer is always the task variant. With `returnImmediately: true` it answers at once. Otherwise it polls the run's status (100 ms, doubling to 2 s) until the task is terminal or waits for a person, `a2a.max_wait` passes, or the client disconnects, and answers with the task as it is. Answering a task that is still running at the limit deviates from A2A 1.0, which expects a blocking call to wait. The response write deadline is extended to `a2a.max_wait` plus 15 seconds.
+6. **Answer.** The answer is always the task variant. With `returnImmediately: true` it answers at once. Otherwise it polls the run's status (100 ms, doubling to 2 s) until the task is terminal or waits for a person, or `a2a.max_wait` passes, and answers with the task as it is. It stops when the client disconnects. Answering a task that is still running at the limit deviates from A2A 1.0, which expects a blocking call to wait. The response write deadline is extended to `a2a.max_wait` plus 15 seconds.
 7. **Failure.** A store or queue failure answers `InternalError` with no cause in the message. The cause is logged.
 
 ### Task
@@ -108,7 +102,8 @@ Admission rules: A new message answers `UnsupportedOperationError` while the DAG
 
 ### CancelTask
 
-- A queued or not-started run is dequeued as REST dequeue does. A running or waiting run is stopped as REST stop does. The answer is the task, which can still be `TASK_STATE_WORKING`.
+- A queued run is dequeued as REST dequeue does. A running or waiting run is stopped as REST stop does. The answer is the task, which can still be `TASK_STATE_WORKING`.
+- A run that is still starting (`not_started`, for example while its container or SSH connection is set up) answers `TaskNotCancelableError`, as REST stop refuses it. The client can cancel it once it runs.
 - A dequeued run stays visible as `TASK_STATE_CANCELED`, and a replay of its message answers that task.
 - A terminal task answers `TaskNotCancelableError`. When the run ends while the cancel is on its way, the same answer applies.
 - A run with `retryDisabled` is refused any retry once terminal, on every surface. A run waiting for a person still resumes.
@@ -140,4 +135,4 @@ A request refused with HTTP 401 records the entry REST records for its own refus
 
 - `internal/a2ainbound` tests: run-ID derivation, message validation, state mapping, output projection, endpoints, concurrent duplicates, and unsupported methods.
 - `internal/intg` `TestA2A*`: disabled routes, the credential matrix and its audit entries, the task lifecycle against real runs with a replay after the run ended, closed admission, cancellation of queued and active runs, ownership with narrowed permissions, failed tasks, retirement and deletion, the body limit, and concurrent duplicates.
-- `conformance/spec111_a2a_agents`: against the binary, the endpoints, the credential matrix, the AI Catalog, the task lifecycle, retirement and deletion, and a task that a second key of the same service account reads and cancels, also after the first key is deleted, while a key of another account gets `TaskNotFoundError`.
+- `conformance/spec111_a2a_agents`: against the binary, the endpoints, the credential matrix, the AI Catalog, the task lifecycle, retirement and deletion, two publishing files whose DAGs share a name, and a task that a second key of the same service account reads and cancels, also after the first key is deleted, while a key of another account gets `TaskNotFoundError`.

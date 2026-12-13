@@ -320,7 +320,7 @@ func (store *Store) Get(ctx context.Context, id string) (persis.DAGDefinition, e
 		return persis.DAGDefinition{}, err
 	}
 	entryName := fileutil.TrimYAMLFileExtension(filepath.Base(resolved.EntryPath))
-	return persis.DAGDefinition{ID: entryName, Source: source, SourcePath: resolved.ResolvedPath}, nil
+	return persis.DAGDefinition{ID: entryName, Source: source, SourcePath: resolved.ResolvedPath, EntryPath: resolved.EntryPath}, nil
 }
 
 // GetSaved is Get that never scans the DAG directories or writes the index:

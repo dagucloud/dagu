@@ -20,6 +20,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
+	"github.com/dagucloud/dagu/v2/internal/persis"
 	"github.com/dagucloud/dagu/v2/internal/persis/file/dag/dagindex"
 	"github.com/dagucloud/dagu/v2/internal/project"
 	indexv1 "github.com/dagucloud/dagu/v2/proto/index/v1"
@@ -37,7 +38,20 @@ type catalog struct {
 	skippedLinks map[string]struct{}
 }
 
+// catalogKey names a store's catalog in a DAG lookup scope.
+type catalogKey struct {
+	store              *Store
+	includeSearchPaths bool
+}
+
+// loadCatalog lists the store's DAGs, once per DAG lookup scope of ctx.
 func (store *Store) loadCatalog(ctx context.Context, includeSearchPaths bool) (*catalog, error) {
+	return persis.SharedDAGLookup(ctx, catalogKey{store, includeSearchPaths}, func() (*catalog, error) {
+		return store.scanCatalog(ctx, includeSearchPaths)
+	})
+}
+
+func (store *Store) scanCatalog(ctx context.Context, includeSearchPaths bool) (*catalog, error) {
 	scannedAt := time.Now()
 	recorded, err := store.recordedInPlace(ctx)
 	if err != nil {
