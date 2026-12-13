@@ -175,8 +175,9 @@ func TestPoolStepsOnOneFolderTakeTurns(t *testing.T) {
 
 // Spec 103, "Pool of restricted users": two isolated steps of one process on
 // two private folders run at the same time, as two restricted users. A third
-// step waits while they hold the range. The end of one step leaves the other
-// running as its own user, and the third step takes the user it gave back.
+// step waits while they hold the range. The end of one step leaves the
+// process of the other running, and the third step takes the user it gave
+// back.
 func TestPoolOneProcessRunsTwoSteps(t *testing.T) {
 	requireIsolation(t)
 	// The deadline bounds a Begin that would wait for the end of the other
@@ -192,18 +193,33 @@ func TestPoolOneProcessRunsTwoSteps(t *testing.T) {
 		steps[i] = step
 	}
 	assert.ElementsMatch(t, []uint32{first, first + 1}, []uint32{steps[0].iso.uid, steps[1].iso.uid})
+	sleeper := exec.Command("sleep", "30")
+	sleeper.Dir = workDirs[1]
+	sleeper.Env = []string{"PATH=/usr/bin:/bin"}
+	process, err := StartManagedProcess(WithStep(ctx, steps[1]), sleeper)
+	require.NoError(t, err)
+	defer func() { _ = process.Release() }()
+	ended := make(chan error, 1)
+	go func() { ended <- process.Wait() }()
 
 	req := poolRequest(t, testWorkDir(t), first)
 	var log bytes.Buffer
 	req.Log = &log
 	waitCtx, stopWait := context.WithTimeout(ctx, 300*time.Millisecond)
 	defer stopWait()
-	_, err := beginStep(t, waitCtx, req)
+	_, err = beginStep(t, waitCtx, req)
 	require.ErrorIs(t, err, context.DeadlineExceeded)
 	assert.Contains(t, log.String(), WaitingLine)
 
 	freed := steps[0].iso.uid
 	require.NoError(t, steps[0].End(ctx))
+	// The end of a step waits until no process of its user is left, so a
+	// process that it stopped would have ended by now.
+	select {
+	case err := <-ended:
+		t.Fatalf("the end of the other step stopped the process: %v", err)
+	case <-time.After(200 * time.Millisecond):
+	}
 	kept := steps[1].iso.uid
 	assert.Equal(t, strconv.FormatUint(uint64(kept), 10)+"\n", runAs(t, WithStep(ctx, steps[1]), workDirs[1], "id -u"))
 	third, err := beginStep(t, ctx, poolRequest(t, testWorkDir(t), first))
@@ -211,6 +227,7 @@ func TestPoolOneProcessRunsTwoSteps(t *testing.T) {
 	assert.Equal(t, freed, third.iso.uid)
 	require.NoError(t, third.End(ctx))
 	require.NoError(t, steps[1].End(ctx))
+	<-ended
 }
 
 // Spec 103, "Which steps still take turns": two isolated steps of one

@@ -4,6 +4,7 @@
 package runtime_test
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -255,10 +256,30 @@ func TestLaterStepGetsAPrivateHome(t *testing.T) {
 	assert.Contains(t, string(stderr), "the restricted user can write or replace "+shared)
 }
 
+// homeAgent is the action of an agent.run step whose CLI gets the variables
+// of the step and prints its HOME and XDG_CONFIG_HOME to out.
+type homeAgent struct{ out *bytes.Buffer }
+
+func (homeAgent) SetStdout(io.Writer)  {}
+func (homeAgent) SetStderr(io.Writer)  {}
+func (homeAgent) Kill(os.Signal) error { return nil }
+func (a homeAgent) Run(ctx context.Context) error {
+	cmd := exec.Command("/bin/sh", "-c", `printf '%s\n%s' "$HOME" "$XDG_CONFIG_HOME"`)
+	cmd.Dir = runtime.GetEnv(ctx).WorkingDir
+	cmd.Env = runtime.AllEnvs(ctx)
+	cmd.Stdout = a.out
+	process, err := sandbox.StartManagedProcess(ctx, cmd)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = process.Release() }()
+	return process.Wait()
+}
+
 // An agent.run step without sandbox: true runs as the Dagu user. As a later
-// step of a run with isolation, it gets a private HOME when the restricted
-// user can write its HOME, as any other later step does (Spec 103,
-// "Protections for later steps").
+// step of a run with isolation, its CLI gets a private HOME and XDG folders
+// when the restricted user can write its HOME, as any other later step does
+// (Spec 103, "Protections for later steps").
 func TestTrustedAgentStepGetsAPrivateHome(t *testing.T) {
 	t.Parallel()
 	if goruntime.GOOS != "linux" {
@@ -267,18 +288,36 @@ func TestTrustedAgentStepGetsAPrivateHome(t *testing.T) {
 
 	shared := t.TempDir()
 	require.NoError(t, os.Chmod(shared, os.ModeSticky|0o777)) //nolint:gosec // a folder that any user can write, as /tmp
+	var out bytes.Buffer
+	executorType := "test-home-agent-" + t.Name()
+	runtimeexec.RegisterExecutor(executorType, func(context.Context, ir.Step) (runtimeexec.Executor, error) {
+		return homeAgent{out: &out}, nil
+	}, nil, registry.ExecutorCapabilities{})
+	t.Cleanup(func() { runtimeexec.UnregisterExecutor(executorType) })
+	homeAgentStep := func(step *ir.Step) {
+		step.AgentRun = &ir.AgentRun{Provider: "claude"}
+		step.ExecutorConfig.Type = executorType
+	}
 	cfg := config.SandboxConfig{Mode: config.SandboxModeUser, UID: 64011, Size: 1}
 	ph := sandboxPlan(t, cfg, t.TempDir(),
-		newStep("agent", withEnvVars("HOME="+shared), withAgentRunAction(t, true), withCommand("true")),
+		newStep("agent", withEnvVars("HOME="+shared), homeAgentStep, withCommand("true")),
 		// The sandboxed agent.run step makes the run isolated and does not run.
 		newStep("verify", withDepends("agent"), withSandboxedAgentRunMarker(), withCommand("true")),
 	)
 	ph.contextOpts = append(ph.contextOpts, runtime.WithAgentStart(runtime.NewAgentStart(true)))
 	result := ph.assertRun(t, ir.Succeeded)
 
+	homes := strings.Split(out.String(), "\n")
+	require.Len(t, homes, 2)
+	tmp, err := filepath.EvalSymlinks(os.TempDir())
+	require.NoError(t, err)
+	tmp, err = filepath.Abs(tmp)
+	require.NoError(t, err)
+	assert.True(t, strings.HasPrefix(homes[0], filepath.Join(tmp, "dagu-home-")), homes[0])
+	assert.Equal(t, filepath.Join(homes[0], ".config"), homes[1])
 	stderr, err := os.ReadFile(result.nodeByName(t, "agent").NodeData().State.Stderr)
 	require.NoError(t, err)
-	assert.Contains(t, string(stderr), "sandbox: this step runs with the private HOME ")
+	assert.Contains(t, string(stderr), "sandbox: this step runs with the private HOME "+homes[0])
 	assert.Contains(t, string(stderr), "the restricted user can write or replace "+shared)
 }
 
