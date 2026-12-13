@@ -152,7 +152,7 @@ func (r *remoteRunReporter) NewStepWriter(ctx context.Context, stepName string, 
 
 // SaveAgentStream implements runtime.AgentStreamSaver through the log
 // streamer of the run of ctx.
-func (r *remoteRunReporter) SaveAgentStream(ctx context.Context, stepName string, record io.ReadSeeker) error {
+func (r *remoteRunReporter) SaveAgentStream(ctx context.Context, stepName string, record io.Reader) error {
 	streamer := r.logStreamerFor(r.metadataFromContext(ctx))
 	if streamer == nil {
 		return errors.New("the run has no log stream to its coordinator")

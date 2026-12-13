@@ -24,10 +24,7 @@ import (
 
 // logHandler handles log streaming from workers
 type logHandler struct {
-	logDir string
-	// stageDir holds the staged records of stream files, or is empty for the
-	// temp folder.
-	stageDir         string
+	logDir           string
 	attemptValidator func(context.Context, attemptIdentity) error
 	// stepNames returns the names of the steps of a chunk's run, or none
 	// when the run cannot be read.
@@ -111,8 +108,6 @@ func (h *logHandler) handleStream(stream coordinatorv1.CoordinatorService_Stream
 	var chunksReceived uint64
 	var bytesWritten uint64
 	var validatedIdentity *attemptIdentity
-	uploads := newAgentStreamUploads(h)
-	defer uploads.discard()
 
 	for {
 		chunk, err := stream.Recv()
@@ -144,16 +139,6 @@ func (h *logHandler) handleStream(stream coordinatorv1.CoordinatorService_Stream
 				}
 				validatedIdentity = &identity
 			}
-		}
-
-		// The stream file of an agent.run step takes whole records only.
-		if chunk.StreamType == coordinatorv1.LogStreamType_LOG_STREAM_TYPE_AGENT_STREAM {
-			n, err := uploads.receive(chunk)
-			if err != nil {
-				return err
-			}
-			bytesWritten += uint64(n) // #nosec G115 -- n is non-negative
-			continue
 		}
 
 		// Handle final marker

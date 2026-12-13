@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -28,12 +29,12 @@ import (
 )
 
 // The log factory that a worker task installs saves the stream file of an
-// agent.run step at its coordinator, next to the step's stdout log, one whole
-// record for each save, in order. A stream cut after the data arrived, or an
-// acknowledgment lost after the record was added, is sent again and the
-// record is added once. A record that cannot be sent leaves the file as it
-// was. A record larger than the buffer of a step log arrives whole, and a
-// coordinator that keeps no logs fails the save.
+// agent.run step at its coordinator, next to the step's stdout log, as it
+// streams the stdout log: each save adds its record after the earlier ones,
+// a stream cut in the middle or an acknowledgment lost after the write is
+// sent again at the same offsets, so the record is in the file once, and a
+// record larger than the buffer of a step log arrives whole. A coordinator
+// that keeps no logs fails the save.
 func TestRemoteReporterSavesAgentStream(t *testing.T) {
 	t.Parallel()
 	logDir := t.TempDir()
@@ -45,35 +46,23 @@ func TestRemoteReporterSavesAgentStream(t *testing.T) {
 	require.True(t, ok, "the factory of a worker task keeps stream files")
 	file := filepath.Join(logDir, "release", "run-1", "attempt-1", "review.stdout.log.stream.jsonl")
 	var want string
-	save := func(record string) error {
-		return saver.SaveAgentStream(context.Background(), "review", strings.NewReader(record))
-	}
-
-	for _, record := range []string{"{\"n\":1}\n", "{\"n\":2}\n"} {
-		require.NoError(t, save(record))
+	save := func(record string) {
+		t.Helper()
+		require.NoError(t, saver.SaveAgentStream(context.Background(), "review", strings.NewReader(record)))
 		want += record
+		assert.Equal(t, want, readText(t, file))
 	}
-	assert.Equal(t, want, readText(t, file))
 
-	coord.cutAtFinal.Store(1)
-	coord.cutCode.Store(int32(codes.Unavailable))
-	require.NoError(t, save("{\"n\":3}\n"), "a cut stream is sent again")
-	want += "{\"n\":3}\n"
-	assert.Equal(t, want, readText(t, file))
-
+	save("{\"n\":1}\n")
+	save("{\"n\":2}\n")
+	coord.cutSends.Store(1)
+	save("{\"n\":3}\n")
 	coord.loseAcks.Store(1)
-	require.NoError(t, save("{\"n\":4}\n"), "a lost acknowledgment is sent again")
-	want += "{\"n\":4}\n"
-	assert.Equal(t, want, readText(t, file), "the record is added once")
-
-	coord.cutAtFinal.Store(1)
-	coord.cutCode.Store(int32(codes.Internal))
-	require.Error(t, save("{\"n\":5,\"partial\":true}\n"))
-	assert.Equal(t, want, readText(t, file), "a record that failed leaves the file as it was")
+	save("{\"n\":4}\n")
 
 	large := bytes.Repeat([]byte("x"), 17<<20)
 	large[len(large)-1] = '\n'
-	require.NoError(t, save(string(large)))
+	require.NoError(t, saver.SaveAgentStream(context.Background(), "review", bytes.NewReader(large)))
 	data, err := os.ReadFile(file)
 	require.NoError(t, err)
 	require.Len(t, data, len(want)+len(large))
@@ -91,11 +80,14 @@ func TestRemoteReporterAgentStreamStepsApart(t *testing.T) {
 	t.Parallel()
 	logDir := t.TempDir()
 	held, release := make(chan struct{}), make(chan struct{})
+	var once sync.Once
 	coord := &handlerCoordinator{handler: coordinator.NewHandler(coordinator.HandlerConfig{LogDir: logDir})}
 	coord.hold = func(chunk *coordinatorv1.LogChunk) {
-		if chunk.StepName == "slow" && chunk.IsFinal {
-			close(held)
-			<-release
+		if chunk.StepName == "slow" {
+			once.Do(func() {
+				close(held)
+				<-release
+			})
 		}
 	}
 	reporter := newRemoteRunReporter(coord.client(), "worker-1", remoteRunMetadata{
@@ -126,15 +118,14 @@ func readText(t *testing.T, path string) string {
 }
 
 // handlerCoordinator serves the log streams of a worker with handler in this
-// process. It can cut the next streams at their final chunk with cutCode,
-// lose the acknowledgment of the next streams after handler answered, and
+// process. It can cut the next cutSends streams at a send, lose the
+// acknowledgment of the next loseAcks streams after handler answered, and
 // hold a chunk before handler gets it.
 type handlerCoordinator struct {
-	handler    *coordinator.Handler
-	cutAtFinal atomic.Int32
-	cutCode    atomic.Int32
-	loseAcks   atomic.Int32
-	hold       func(*coordinatorv1.LogChunk)
+	handler  *coordinator.Handler
+	cutSends atomic.Int32
+	loseAcks atomic.Int32
+	hold     func(*coordinatorv1.LogChunk)
 }
 
 func (c *handlerCoordinator) client() *mockRemoteCoordinatorClient {
@@ -145,24 +136,26 @@ func (c *handlerCoordinator) client() *mockRemoteCoordinatorClient {
 	return client
 }
 
-// handlerStream is one log stream to the handler of a handlerCoordinator. A
-// cut ends the stream on both sides as gRPC ends it: the send gets io.EOF and
-// CloseAndRecv the error.
+// handlerStream is one log stream to the handler of a handlerCoordinator. As
+// on gRPC, a send is buffered and does not see the end of the stream, a cut
+// ends the stream on both sides with io.EOF at the send, and CloseAndRecv
+// gives the outcome.
 type handlerStream struct {
 	grpc.ClientStream
-	coord  *handlerCoordinator
-	ctx    context.Context
-	cancel context.CancelFunc
-	chunks chan *coordinatorv1.LogChunk
-	done   chan struct{}
-	resp   *coordinatorv1.StreamLogsResponse
-	err    error
-	cut    error
+	coord     *handlerCoordinator
+	ctx       context.Context
+	cancel    context.CancelFunc
+	chunks    chan *coordinatorv1.LogChunk
+	closeOnce sync.Once
+	done      chan struct{}
+	resp      *coordinatorv1.StreamLogsResponse
+	err       error
+	cut       bool
 }
 
 func newHandlerStream(ctx context.Context, coord *handlerCoordinator) *handlerStream {
 	ctx, cancel := context.WithCancel(ctx)
-	s := &handlerStream{coord: coord, ctx: ctx, cancel: cancel, chunks: make(chan *coordinatorv1.LogChunk), done: make(chan struct{})}
+	s := &handlerStream{coord: coord, ctx: ctx, cancel: cancel, chunks: make(chan *coordinatorv1.LogChunk, 64), done: make(chan struct{})}
 	go func() {
 		defer close(s.done)
 		s.err = coord.handler.StreamLogs(handlerServer{s})
@@ -171,8 +164,8 @@ func newHandlerStream(ctx context.Context, coord *handlerCoordinator) *handlerSt
 }
 
 func (s *handlerStream) Send(chunk *coordinatorv1.LogChunk) error {
-	if chunk.IsFinal && s.coord.cutAtFinal.Add(-1) >= 0 {
-		s.cut = status.Error(codes.Code(s.coord.cutCode.Load()), "the stream was cut")
+	if s.coord.cutSends.Add(-1) >= 0 {
+		s.cut = true
 		s.cancel()
 		<-s.done
 		return io.EOF
@@ -182,22 +175,17 @@ func (s *handlerStream) Send(chunk *coordinatorv1.LogChunk) error {
 	}
 	select {
 	case s.chunks <- proto.Clone(chunk).(*coordinatorv1.LogChunk):
-		return nil
 	case <-s.done:
-		return io.EOF
 	}
+	return nil
 }
 
 func (s *handlerStream) CloseAndRecv() (*coordinatorv1.StreamLogsResponse, error) {
-	select {
-	case <-s.done:
-	default:
-		close(s.chunks)
-		<-s.done
-	}
+	s.closeOnce.Do(func() { close(s.chunks) })
+	<-s.done
 	switch {
-	case s.cut != nil:
-		return nil, s.cut
+	case s.cut:
+		return nil, status.Error(codes.Unavailable, "the stream was cut")
 	case s.err == nil && s.coord.loseAcks.Add(-1) >= 0:
 		return nil, status.Error(codes.Unavailable, "the acknowledgment was lost")
 	}

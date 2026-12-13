@@ -753,7 +753,7 @@ type streamLogs struct {
 	records chan string
 }
 
-func (s streamLogs) SaveAgentStream(_ context.Context, step string, record io.ReadSeeker) error {
+func (s streamLogs) SaveAgentStream(_ context.Context, step string, record io.Reader) error {
 	data, err := io.ReadAll(record)
 	if err != nil {
 		return err

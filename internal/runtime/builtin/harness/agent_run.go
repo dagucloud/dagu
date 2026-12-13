@@ -739,9 +739,9 @@ func saveStream(ctx context.Context, step, stdout string, spool *os.File, masker
 // sendStream sends the stream of the CLI in spool, masked, as one record of
 // the stream file of step to the host that keeps the logs of the run, through
 // logs. A host that keeps no stream file fails the save, so no stream is lost
-// unseen. The record is masked in a file of this host first, since a send
-// can start over. A stop of the step does not stop the send, as the stream
-// of an interrupted attempt is kept too.
+// unseen. The record is masked in a file of this host first, as appendMasked
+// ends it with a line end as in a local run. A stop of the step does not stop
+// the send, as the stream of an interrupted attempt is kept too.
 func sendStream(ctx context.Context, logs runtime.LogWriterFactory, step string, spool *os.File, masker *masking.Masker) error {
 	saver, ok := logs.(runtime.AgentStreamSaver)
 	if !ok {
