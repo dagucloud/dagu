@@ -13,6 +13,10 @@ import (
 // has after trimming spaces.
 const MaxServiceAccountNameLength = 64
 
+// MaxServiceAccountDescriptionLength is the most characters a service
+// account description has.
+const MaxServiceAccountDescriptionLength = 500
+
 // NumberedServiceAccountName returns the nth name tried for an account named
 // from name: name itself for n below 2, and name followed by "-n" after that.
 // It cuts name so that the result has at most MaxServiceAccountNameLength

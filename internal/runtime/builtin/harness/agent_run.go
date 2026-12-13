@@ -97,8 +97,8 @@ type agentDialect struct {
 	// attempt that the adapter made, or in a new folder of step that the CLI
 	// can read and cannot change. It returns what launch passes to the CLI,
 	// or "" for nothing, with the func that removes what it wrote. That func
-	// is never nil: it removes nothing when bridgeConfig wrote nothing of its
-	// own.
+	// may be nil when the dialect has nothing to remove, such as a file in
+	// configDir, which the adapter removes.
 	bridgeConfig func(step *untrusted.Step, configDir string, bridge *agenttools.Bridge) (string, func() error, error)
 	// bridgeToolPrefix starts the name that the CLI gives a tool of the
 	// bridge, and maxToolNameLen is the longest such name that it accepts.
@@ -334,7 +334,9 @@ func (a *agentHarness) run(ctx context.Context) error {
 	if err != nil {
 		return executor.NewAgentError(executor.AgentKindError, 1, reasonMCPConfig, err)
 	}
-	defer func() { _ = removeBridgeConfig() }()
+	if removeBridgeConfig != nil {
+		defer func() { _ = removeBridgeConfig() }()
+	}
 
 	var skills []ir.SkillEntry
 	if run.CLI != nil {

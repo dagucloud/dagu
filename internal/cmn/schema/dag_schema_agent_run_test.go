@@ -10,9 +10,10 @@ import (
 )
 
 // The schema of agent.run accepts what the checks of the loader accept, and
-// refuses what they refuse: the keys of a later version, a key that the
-// provider cannot run, the rules of Spec 093 that need neither a catalog nor
-// the harnesses entries, and an output_schema that is not closed.
+// refuses what they refuse: a provider that is not an agent provider, the
+// keys of a later version, a built-in tool that the provider lacks, the
+// rules of Spec 093 that need no catalog, and an output_schema that is not
+// closed. Each key of the with is valid for every agent provider.
 func TestDAGSchemaAgentRun(t *testing.T) {
 	t.Parallel()
 
@@ -23,14 +24,12 @@ func TestDAGSchemaAgentRun(t *testing.T) {
 	for _, doc := range []string{
 		step("", "provider: claude, system: Be brief., connection: cle1, model: sonnet, effort: max, max_tool_iterations: 20, max_tool_calls: 5"),
 		step("    timeout_sec: 60\n", "provider: codex, connection: openai-team, model: '${MODEL}', effort: high"),
-		step("", "provider: pi, effort: xhigh"),
-		step("", "provider: copilot, model: m"),
+		step("", "provider: codex, system: Be brief., dags: [{ name: lookup }], tools: {}, skills: [tone], max_tool_iterations: 3, max_tool_calls: 5"),
+		step("    output_schema: { type: object, additionalProperties: false, properties: {} }\n", "provider: codex"),
+		// The loader trims the provider with strings.TrimSpace.
+		step("", "provider: ' claude '"),
+		step("", "provider: \"\\u0085claude\\u3000\""),
 		step("", "provider: claude, dags: [{ name: lookup, params: { A: b, Q: { from_ai: true } } }], tools: { builtin: { read: true, search: true, shell: { allow: ['git diff *'], deny: ['git push *'] } } }, skills: [tone]"),
-		// A harnesses entry, of the DAG or of the base config, can take the
-		// name of a built-in CLI, so the loader alone checks the rules of
-		// Spec 093 that depend on the CLI.
-		step("", "provider: copilot, connection: cle1, model: m"),
-		step("", "provider: pi, effort: max"),
 		step("    untrusted: true\n", "provider: claude"),
 		step("    output_schema: { type: object, additionalProperties: false, properties: {} }\n", "provider: claude"),
 		step("    output_schema: { type: object, additionalProperties: false, required: [a], properties: { a: { type: array, items: { $ref: '#/$defs/item' } } }, "+
@@ -44,16 +43,20 @@ func TestDAGSchemaAgentRun(t *testing.T) {
 		"steps:\n  - action: agent.run\n    with: { provider: claude }\n",
 		"steps:\n  - action: agent.run\n    with: { prompt: hi }\n",
 		step("", "provider: '${PROVIDER}'"),
+		step("", "provider: anthropic"),
+		step("", "provider: pi"),
+		step("", "provider: my-cli"),
 		step("", "provider: claude, bogus: 1"),
-		step("", "provider: codex, dags: [{ name: lookup }]"),
+		step("", "provider: ' pi '"),
 		step("", "provider: codex, tools: { builtin: { read: true } }"),
-		step("", "provider: codex, skills: [tone]"),
+		step("", "provider: ' codex ', tools: { builtin: { read: true } }"),
+		step("", "provider: \"\\u0085codex\", tools: { builtin: { read: true } }"),
+		// A byte order mark is not a space that the loader trims.
+		step("", "provider: \"\\ufeffclaude\""),
 		step("", "provider: claude, mcp_servers: [{ connection: tracker }]"),
 		step("", "provider: claude, connection: '${CONN}', model: m"),
 		step("", "provider: claude, connection: cle1"),
 		step("", "provider: claude, effort: extreme"),
-		step("", "provider: codex, system: Be brief."),
-		step("", "provider: codex, max_tool_calls: 5"),
 		step("    output_schema: { type: object }\n", "provider: claude"),
 		step("    output_schema: { type: string }\n", "provider: claude"),
 		step("    output_schema: { type: object, properties: { a: { type: string } } }\n", "provider: claude"),
@@ -62,7 +65,6 @@ func TestDAGSchemaAgentRun(t *testing.T) {
 		step("    output_schema: { type: object, additionalProperties: false, properties: { a: { additionalProperties: { type: string } } } }\n", "provider: claude"),
 		step("    output_schema: { type: object, additionalProperties: false, properties: { a: { anyOf: [{ type: object }] } } }\n", "provider: claude"),
 		step("    output_schema: { type: object, additionalProperties: false, properties: { a: { contentSchema: { type: object } } } }\n", "provider: claude"),
-		step("    output_schema: { type: object, additionalProperties: false, properties: {} }\n", "provider: codex"),
 		step("    container: { image: alpine }\n", "provider: claude"),
 		step("    secrets: [TOKEN]\n", "provider: claude"),
 		step("    untrusted: false\n", "provider: claude"),
