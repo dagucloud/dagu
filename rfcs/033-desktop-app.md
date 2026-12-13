@@ -788,11 +788,13 @@ instruction.
   endpoint every 10 seconds while open, and while Dagu runs also reads the
   scheduler pause state, one more local GET. It reads no run or DAG
   folders.
-- For the tray's runs and the notifications, the app follows the run
-  activity topic of the web UI over one event stream. The server reads the
-  activity again only after runs change, at most every 5 seconds and at
-  least every 30, once for the app and every open web UI. A stream that
-  ends is opened again after 10 seconds.
+- For the tray's runs and the notifications, the app follows one event
+  stream topic of the runs that need the user. The server loads those runs
+  once, then keeps them from the run events it already reads each second,
+  so the topic reads no runs. Only a change of a run's state sends it again,
+  at most once a second. While no run changes, the server reads it from
+  memory every 10 minutes. A stream that ends is opened again after 10
+  seconds.
 - On Linux, lingering keeps the user's systemd manager running with no
   session, a few megabytes of memory and no CPU while idle. The host and
   `start-all` keep running after logout as they do while the user is

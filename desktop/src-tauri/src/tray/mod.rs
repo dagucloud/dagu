@@ -313,16 +313,23 @@ fn menu(app: &AppHandle, view: &View, in_window: bool) -> tauri::Result<Menu<Wry
             "Waiting for Approval",
             SHOW_ALL_WAITING,
             &view.runs.waiting,
+            view.runs.waiting_count,
             true,
         ),
-        ("Failed Runs", SHOW_ALL_FAILED, &view.runs.failed, false),
+        (
+            "Failed Runs",
+            SHOW_ALL_FAILED,
+            &view.runs.failed,
+            view.runs.failed_count,
+            false,
+        ),
     ];
-    if runs.iter().any(|(_, _, runs, _)| !runs.is_empty()) {
+    if runs.iter().any(|(_, _, runs, _, _)| !runs.is_empty()) {
         separator()?;
     }
-    for (label, show_all, runs, approval) in runs {
+    for (label, show_all, runs, count, approval) in runs {
         if !runs.is_empty() {
-            add(&runs_menu(app, label, show_all, runs, approval)?)?;
+            add(&runs_menu(app, label, show_all, runs, count, approval)?)?;
         }
     }
     separator()?;
@@ -367,18 +374,19 @@ fn menu(app: &AppHandle, view: &View, in_window: bool) -> tauri::Result<Menu<Wry
     Ok(menu)
 }
 
-/// Returns the submenu label of runs, with how many there are. Each item
-/// opens its run, at its approval with approval; show_all is the ID of the
-/// item that opens Dagu when more runs need the user than the submenu
-/// lists.
+/// Returns the submenu label of runs, with count, how many there are, also
+/// beyond runs. Each item opens its run, at its approval with approval;
+/// show_all is the ID of the item that opens Dagu when more runs need the
+/// user than the submenu lists.
 fn runs_menu(
     app: &AppHandle,
     label: &str,
     show_all: &str,
     runs: &[Run],
+    count: usize,
     approval: bool,
 ) -> tauri::Result<Submenu<Wry>> {
-    let submenu = Submenu::new(app, format!("{label} ({})", runs.len()), true)?;
+    let submenu = Submenu::new(app, format!("{label} ({count})"), true)?;
     for run in runs.iter().take(MAX_LISTED_RUNS) {
         let text = match &run.failed_step {
             Some(step) => format!("{} — {step}", run.name),
@@ -394,7 +402,7 @@ fn runs_menu(
             None::<&str>,
         )?)?;
     }
-    if runs.len() > MAX_LISTED_RUNS {
+    if count > MAX_LISTED_RUNS.min(runs.len()) {
         submenu.append(&PredefinedMenuItem::separator(app)?)?;
         submenu.append(&MenuItem::with_id(
             app,

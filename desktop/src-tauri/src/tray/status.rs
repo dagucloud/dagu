@@ -157,7 +157,7 @@ impl View {
 
     /// Returns how many runs need the user, or None when none does.
     pub(super) fn runs_line(&self) -> Option<String> {
-        let (waiting, failed) = (self.runs.waiting.len(), self.runs.failed.len());
+        let (waiting, failed) = (self.runs.waiting_count, self.runs.failed_count);
         let line = match (waiting, failed) {
             (0, 0) => return None,
             (waiting, 0) => format!("{waiting} waiting for approval"),
