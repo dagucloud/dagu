@@ -265,9 +265,9 @@ func codexToolCalls(transcript agentTranscript, bridge *agenttools.Bridge) []str
 // names of the calls that the bridge admitted in their order. An item of the
 // server of the bridge stands for the next call of its name that the bridge
 // admitted, which comes after each earlier call of the bridge that no item
-// named. Every other item, such as a tool of the CLI itself or a call that
-// never reached the bridge, stays <server>/<tool>, which no tool of the
-// bridge is named.
+// named. Every other item, such as a tool of the CLI itself, whose names no
+// tool of the bridge takes, or a call that never reached the bridge, stays
+// <server>/<tool>, which no tool of the bridge is named.
 func mergeCodexCalls(items, calls []string) []string {
 	merged := make([]string, 0, len(items)+len(calls))
 	next := 0

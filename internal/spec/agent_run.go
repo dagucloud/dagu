@@ -362,8 +362,9 @@ func readAgentRun(ctx stepBuildContext, src agentRunSource, s *step) (*ir.AgentR
 }
 
 // compileAgentRunToolKeys checks the keys dags, tools and skills of a step,
-// and fills the compiled form. It reports the error of each key, and of each
-// built-in tool that the provider of the step does not have.
+// and fills the compiled form. It reports the error of each key, of each
+// built-in tool that the provider of the step does not have, and of each
+// tool of dags whose name the provider reserves.
 func compileAgentRunToolKeys(ctx stepBuildContext, src agentRunSource, run *ir.AgentRun) ir.ErrorList {
 	var errs ir.ErrorList
 	cli := &ir.AgentCLIConfig{}
@@ -374,6 +375,12 @@ func compileAgentRunToolKeys(ctx stepBuildContext, src agentRunSource, run *ir.A
 		}
 		if err != nil {
 			errs = append(errs, err)
+		}
+		for i, entry := range cli.Tools {
+			if name := entry.ToolName(); ir.IsAgentReservedToolName(run.Provider, name) {
+				errs = append(errs, ir.NewValidationError(src.field(fmt.Sprintf("dags[%d]", i)), nil,
+					fmt.Errorf("the tool name %q is reserved for a tool of the provider %q", name, run.Provider)))
+			}
 		}
 	}
 	if raw, present := src.raw["tools"]; present {

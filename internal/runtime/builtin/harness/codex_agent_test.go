@@ -469,8 +469,9 @@ func TestAgentRunCodexToolNames(t *testing.T) {
 // The calls that the bridge admitted are the calls of its tools, in their
 // order. An item of the stream of the server dagu stands for the next such
 // call of its name, so no call is listed twice; any other item stays
-// <server>/<tool>: a tool of the CLI, also one with the name of a tool of the
-// bridge, and a call of a tool of the bridge that the bridge never got.
+// <server>/<tool>: a tool of the CLI, also a resource tool that the stream
+// reports under the server dagu, and a call of a tool of the bridge that the
+// bridge never got.
 func TestMergeCodexCalls(t *testing.T) {
 	t.Parallel()
 	for name, tc := range map[string]struct {
@@ -483,9 +484,9 @@ func TestMergeCodexCalls(t *testing.T) {
 			[]string{"dagu/a", "codex/list_mcp_resources", "dagu/read_mcp_resource", "dagu/b"}, []string{"a", "b"},
 			[]string{"a", "codex/list_mcp_resources", "dagu/read_mcp_resource", "b"},
 		},
-		"bridge tool with the name of a tool of the CLI": {
-			[]string{"dagu/read_mcp_resource", "dagu/read_mcp_resource"}, []string{"read_mcp_resource"},
-			[]string{"read_mcp_resource", "dagu/read_mcp_resource"},
+		"resource tool with a dropped call": {
+			[]string{"dagu/read_mcp_resource"}, []string{"lookup"},
+			[]string{"dagu/read_mcp_resource", "lookup"},
 		},
 		"call that never reached the bridge": {[]string{"dagu/a", "dagu/a"}, []string{"a"}, []string{"a", "dagu/a"}},
 	} {

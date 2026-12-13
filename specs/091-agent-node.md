@@ -741,7 +741,9 @@ of [Spec 090](090-agent-tools.md), so no tool of the bridge is too long.
 
 While the CLI has an MCP server, the model has the tools `list_mcp_resources`,
 `list_mcp_resource_templates` and `read_mcp_resource` of the CLI. They reach only the bridge, which
-has no resource, so they read nothing. A call of one is not a call of a tool of the bridge.
+has no resource, so they read nothing. A call of one is not a call of a tool of the bridge. The
+stream reports these tools under the server `dagu`, so a step of `codex` cannot have a tool of the
+bridge with one of their names: the loader refuses it with an error that names the tool.
 
 **Check at start.** A failed start of the CLI writes no event. When the attempt fails and the bridge
 got no request with the secret of the attempt before the CLI ended, the reason is

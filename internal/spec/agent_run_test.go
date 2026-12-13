@@ -779,6 +779,21 @@ func TestAgentRunBuiltinToolsOfTheProvider(t *testing.T) {
 	}
 }
 
+// A step of codex cannot name a tool like a tool of the CLI that its stream
+// reports under the server of the tool bridge, also in another spelling of
+// the same tool name. A step of claude can.
+func TestAgentRunReservedToolNames(t *testing.T) {
+	t.Parallel()
+
+	for _, name := range []string{"list_mcp_resources", "list_mcp_resource_templates", "read_mcp_resource", "read.mcp.resource"} {
+		_, err := loadAgentRunStep(t, t.TempDir(), "{ provider: codex, prompt: hello, dags: [{ name: lookup }, { name: '"+name+"' }] }")
+		require.Error(t, err, name)
+		assert.Contains(t, err.Error(), "field 'with.dags[1]': the tool name \""+strings.ReplaceAll(name, ".", "_")+"\" is reserved for a tool of the provider \"codex\"", name)
+	}
+	_, err := loadAgentRunStep(t, t.TempDir(), "{ provider: claude, prompt: hello, dags: [{ name: read_mcp_resource }] }")
+	require.NoError(t, err)
+}
+
 // The entries of dags keep their order and their params.
 func TestAgentRunKeepsTheDaguTools(t *testing.T) {
 	t.Parallel()
