@@ -17,6 +17,7 @@ import (
 	"maps"
 	"net"
 	"net/http"
+	"os"
 	"strings"
 	"sync"
 	"time"
@@ -179,7 +180,7 @@ func (r *Relay) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	}
 	body := io.Reader(req.Body)
 	if r.turns != nil && req.Method == http.MethodPost {
-		read, failure, err := r.countTurn(req.Body)
+		read, failure, err := r.countTurn(http.NewResponseController(w), req.Body)
 		if err != nil {
 			// The client went away while it sent the body.
 			panic(http.ErrAbortHandler)
@@ -247,17 +248,22 @@ func (r *Relay) enter() bool {
 	return true
 }
 
-// countTurn reads body up to the request limit of the gateway, and counts
-// it when it asks the model for a turn. It returns the bytes that it read,
-// or the refusal of a turn over the limit. A body over the request limit
-// does not count: the gateway refuses it with request_too_large.
-func (r *Relay) countTurn(body io.Reader) ([]byte, *Failure, error) {
-	limit := defaultLimits().MaxRequestBytes
-	read, err := io.ReadAll(io.LimitReader(body, limit+1))
+// countTurn reads body up to the request limit of the gateway, within its
+// idle and total timeouts, and counts it when it asks the model for a turn.
+// It returns the bytes that it read, or the refusal of a turn over the limit
+// or of a body that stalls. A body over the request limit does not count:
+// the gateway refuses it with request_too_large.
+func (r *Relay) countTurn(rc *http.ResponseController, body io.Reader) ([]byte, *Failure, error) {
+	limits := defaultLimits()
+	read, err := readWithin(rc, body, limits)
+	if errors.Is(err, os.ErrDeadlineExceeded) {
+		return nil, Fail(ReasonUpstreamTimeout, "the request body did not come within %s of idle time or %s in all",
+			limits.IdleTimeout, limits.TotalTimeout), nil
+	}
 	if err != nil {
 		return nil, nil, err
 	}
-	if int64(len(read)) > limit || !r.turns.IsTurn(read) {
+	if int64(len(read)) > limits.MaxRequestBytes || !r.turns.IsTurn(read) {
 		return read, nil, nil
 	}
 	r.turnsMu.Lock()
@@ -267,6 +273,33 @@ func (r *Relay) countTurn(body io.Reader) ([]byte, *Failure, error) {
 	}
 	r.taken++
 	return read, nil, nil
+}
+
+// readWithin reads body up to one byte over the request limit of limits.
+// Each read must bring a byte within the idle timeout, and the whole read
+// must end within the total timeout. The rest of the body reads with no
+// deadline, as the gateway applies its own.
+func readWithin(rc *http.ResponseController, body io.Reader, limits Limits) ([]byte, error) {
+	defer func() { _ = rc.SetReadDeadline(time.Time{}) }()
+	end := time.Now().Add(limits.TotalTimeout)
+	var read bytes.Buffer
+	chunk := make([]byte, chunkBytes)
+	for int64(read.Len()) <= limits.MaxRequestBytes {
+		deadline := time.Now().Add(limits.IdleTimeout)
+		if deadline.After(end) {
+			deadline = end
+		}
+		_ = rc.SetReadDeadline(deadline)
+		n, err := body.Read(chunk[:min(int64(len(chunk)), limits.MaxRequestBytes+1-int64(read.Len()))])
+		read.Write(chunk[:n])
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			return nil, err
+		}
+	}
+	return read.Bytes(), nil
 }
 
 func (r *Relay) setFailure(err error) {
