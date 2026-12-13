@@ -848,6 +848,9 @@ No entry holds a key or a value derived from it.
 - `option_conflict`: a step that uses a model connection has a CLI option
   that changes the CLI's provider, base URL, credential, or server, or
   runs in a container
+- `connection_required`: an `agent.run` step with no `connection` that
+  takes none from `llm`, also with `ai.require_connections` off, as Spec
+  091 states
 
 Admission, at the start of a run and in the editor, fails with:
 
