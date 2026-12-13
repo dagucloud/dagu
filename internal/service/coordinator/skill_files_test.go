@@ -437,7 +437,9 @@ func TestFetchSkillFilesLeaseEnds(t *testing.T) {
 }
 
 // stalledServer starts a file and then sends nothing more until the call
-// ends.
+// ends. Like the coordinator, it then ends the stream with the status of
+// its context; a nil return would end the stream as complete, cutting the
+// file short.
 type stalledServer struct {
 	coordinatorv1.UnimplementedCoordinatorServiceServer
 }
@@ -447,7 +449,7 @@ func (stalledServer) FetchSkillFiles(_ *coordinatorv1.FetchSkillFilesRequest, st
 		return err
 	}
 	<-stream.Context().Done()
-	return nil
+	return status.FromContextError(stream.Context().Err()).Err()
 }
 
 // A coordinator that stops sending fails the transfer once its time is up.
