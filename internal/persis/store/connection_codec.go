@@ -187,6 +187,7 @@ type modelCatalogRecord struct {
 	RefreshedAt  time.Time            `json:"refreshed_at,omitzero"`
 	Error        string               `json:"error,omitempty"`
 	ErrorAt      time.Time            `json:"error_at,omitzero"`
+	Generation   int64                `json:"generation,omitempty"`
 }
 
 type catalogModelRecord struct {
@@ -593,6 +594,7 @@ func modelCatalogToRecord(connectionID string, catalog *connection.ModelCatalog)
 		RefreshedAt:  catalog.RefreshedAt,
 		Error:        catalog.Error,
 		ErrorAt:      catalog.ErrorAt,
+		Generation:   catalog.Generation,
 	}
 	for i, m := range catalog.Models {
 		rec.Models[i] = catalogModelRecord(m)
@@ -607,6 +609,7 @@ func modelCatalogFromRecord(rec *modelCatalogRecord) *connection.ModelCatalog {
 		RefreshedAt: rec.RefreshedAt,
 		Error:       rec.Error,
 		ErrorAt:     rec.ErrorAt,
+		Generation:  rec.Generation,
 	}
 	for i, m := range rec.Models {
 		catalog.Models[i] = connection.Model(m)

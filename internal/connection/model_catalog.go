@@ -19,6 +19,9 @@ type ModelCatalog struct {
 	// ErrorAt is the time of that read.
 	Error   string
 	ErrorAt time.Time
+	// Generation is the credential generation of the token state that the
+	// last read used. A catalog is saved only while it is current.
+	Generation int64
 }
 
 // Model is one model of a catalog.

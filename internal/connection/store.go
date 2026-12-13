@@ -14,6 +14,9 @@ var (
 	ErrAlreadyExists   = errors.New("connection already exists")
 	ErrAppNotFound     = errors.New("oauth app not found")
 	ErrCatalogNotFound = errors.New("tool catalog not found")
+	// ErrStaleCatalog reports a model catalog read with a credential that
+	// was replaced before it was saved.
+	ErrStaleCatalog = errors.New("the model catalog was read with a replaced credential")
 	// ErrInvalid reports a record or key that cannot be stored.
 	ErrInvalid = errors.New("invalid connection record")
 	// ErrReserved reports a value reserved for Dagu Cloud.
@@ -89,7 +92,10 @@ type Store interface {
 	ModelCatalog(ctx context.Context, conn *Connection) (*ModelCatalog, error)
 	// SaveModelCatalog replaces the model catalog of conn. It returns
 	// ErrNotFound when conn was removed or replaced by a connection with the
-	// same key.
+	// same key, and ErrStaleCatalog when the generation of conn's token
+	// state is no longer catalog.Generation. The check and the write hold
+	// the lock that Create and Delete hold, so no delete comes between
+	// them.
 	SaveModelCatalog(ctx context.Context, conn *Connection, catalog *ModelCatalog) error
 }
 

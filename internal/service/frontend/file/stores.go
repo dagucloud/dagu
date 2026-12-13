@@ -301,7 +301,7 @@ func initEncryptedStores(
 
 	if cfg.ConnectionsEnabled {
 		connectEvents := &frontend.ConnectEvents{}
-		connections, connectEngine, err := newConnectEngine(cfg, server, encryptor, connectEvents, stores)
+		connections, connectEngine, err := newConnectEngine(ctx, cfg, server, encryptor, connectEvents, stores)
 		if err != nil {
 			logger.Warn(ctx, "Failed to create connect engine", tag.Error(err))
 		} else {
@@ -368,10 +368,12 @@ func connectionEventsOf(cfg *config.Config, server *eventstore.Service, owner st
 // each status change and removal to events, and an engine that runs
 // connect sessions over it and reports to events. Providers register as
 // they are added. It sets the process's one tool catalog reader, which the
-// engine's probes save through, in stores. The status changes that the
-// server's broker, engine, and API make are recorded in the event store
-// and audit log of stores.
+// engine's probes save through, and its one model catalog reader, whose
+// reads end with ctx, in stores. The status changes that the server's
+// broker, engine, and API make are recorded in the event store and audit
+// log of stores.
 func newConnectEngine(
+	ctx context.Context,
 	cfg *config.Config,
 	server *persisfile.ServerStores,
 	encryptor *crypto.Encryptor,
@@ -417,14 +419,16 @@ func newConnectEngine(
 	if err != nil {
 		return nil, nil, err
 	}
-	models, err := aigateway.NewModelsReader(tokens, modelsReadTimeout)
+	models, err := aigateway.NewModelsReader(tokens)
 	if err != nil {
 		return nil, nil, err
 	}
 	stores.ModelCatalog, err = modelcatalog.New(modelcatalog.Config{
-		Store:   connections,
-		Locks:   server.ConnectionCatalogLocks(),
-		Fetcher: models,
+		Context:      ctx,
+		Store:        connections,
+		Locks:        server.ConnectionLocks(),
+		CatalogLocks: server.ConnectionCatalogLocks(),
+		Fetcher:      models,
 	})
 	if err != nil {
 		return nil, nil, err
@@ -453,10 +457,6 @@ func newConnectEngine(
 	stores.ToolCatalog = catalog
 	return connections, engine, nil
 }
-
-// modelsReadTimeout bounds one read of a model catalog, all its pages
-// together: the default of ai.models_timeout_sec of Spec 093.
-const modelsReadTimeout = 30 * time.Second
 
 // auditOpener returns a Config.Audit over store, or nil while audit
 // logging is off.

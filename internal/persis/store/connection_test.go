@@ -284,7 +284,8 @@ func TestStaleConnectionCannotReachReplacement(t *testing.T) {
 }
 
 // A model catalog reads back as saved, only for the connection that saved
-// it, and goes with that connection's delete.
+// it, and goes with that connection's delete. A catalog read with a
+// credential that was replaced since is not saved.
 func TestModelCatalog(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -314,6 +315,18 @@ func TestModelCatalog(t *testing.T) {
 	got, err := f.store.ModelCatalog(ctx, conn)
 	require.NoError(t, err)
 	assert.Equal(t, saved, got)
+
+	_, err = f.store.UpdateTokenState(ctx, conn, func(st *connection.TokenState) error {
+		st.Generation++
+		return nil
+	})
+	require.NoError(t, err)
+	stale := *saved
+	stale.Models = nil
+	require.ErrorIs(t, f.store.SaveModelCatalog(ctx, conn, &stale), connection.ErrStaleCatalog)
+	got, err = f.store.ModelCatalog(ctx, conn)
+	require.NoError(t, err)
+	assert.Equal(t, saved, got, "a stale read keeps the stored catalog")
 
 	require.NoError(t, f.store.Delete(ctx, conn.Key()))
 	left, err := f.catalogs.List(ctx, persis.ListQuery{})

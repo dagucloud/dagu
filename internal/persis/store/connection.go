@@ -591,11 +591,25 @@ func (s *ConnectionStore) SaveModelCatalog(ctx context.Context, conn *connection
 	if conn == nil || catalog == nil {
 		return errors.New("connection store: connection and model catalog cannot be nil")
 	}
-	if err := s.ensureCurrent(ctx, conn); err != nil {
-		return err
+	if !s.holds(conn.Key()) {
+		return connection.ErrNotFound
 	}
-	// As SaveCatalog: a catalog of a replaced connection keeps the old ID.
-	return s.catalogs.put(ctx, s.catalogRecordID(conn.Key(), modelCatalogID), modelCatalogToRecord(conn.ID, catalog))
+	return s.lifecycle.Do(ctx, func(held func() error) error {
+		if err := s.ensureCurrent(ctx, conn); err != nil {
+			return err
+		}
+		state, err := s.TokenState(ctx, conn)
+		if err != nil {
+			return err
+		}
+		if state.Generation != catalog.Generation {
+			return connection.ErrStaleCatalog
+		}
+		if err := held(); err != nil {
+			return err
+		}
+		return s.catalogs.put(ctx, s.catalogRecordID(conn.Key(), modelCatalogID), modelCatalogToRecord(conn.ID, catalog))
+	})
 }
 
 func (s *ConnectionStore) encodeApp(app *connection.App) ([]byte, error) {
