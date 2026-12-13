@@ -281,17 +281,21 @@ A failure that Spec 103 limits to one work directory does not stop the worker.
 ## `agent.run` on a worker
 
 A worker reports whether it supports the contract of this section. The coordinator sends a run of a
-DAG with an `agent.run` step on a model connection, counting the steps and the handler steps of the
-DAG and of each local DAG of its file, only to a worker that reports this support, and only when the
-coordinator supports it too. A sandbox alone does not show this support: a run that also needs a
-sandbox goes only to a worker that reports both. A worker runs an `agent.run` step only when it
-supports the contract and the coordinator that sent the run also states that it supports it, also
-in a child run that the worker runs in its own process. Otherwise the worker refuses the step before
-the CLI starts:
+DAG with an `agent.run` step, with or without a model connection, counting the steps and the handler
+steps of the DAG and of each local DAG of its file, only to a worker that reports this support, and
+only when the coordinator supports it too. This holds for a queued run, a run bound to a worker
+node and a retry. A sandbox alone does not show this support: a run that also needs a sandbox goes
+only to a worker that reports both. A worker runs an `agent.run` step only when it supports the
+contract and the coordinator that sent the run also states that it supports it. Otherwise the worker
+fails a run whose DAG or a local DAG of it has an `agent.run` step before any step runs, with the
+error:
 
 ```text
-step "<name>": the coordinator that sent this run does not run agent.run on a worker; upgrade the coordinator
+the coordinator that sent this run does not run agent.run on a worker; upgrade the coordinator
 ```
+
+A step that reaches its executor without that statement, as in a child run that the worker runs in
+its own process, fails before the CLI starts with `step "<name>": ` and the same error.
 
 How each side states its support is left to the implementation. A worker or a coordinator of an
 older release states none: a coordinator that supports the contract never sends a run with an
@@ -310,9 +314,10 @@ the matching workers, and a dispatch that fails has the error:
 no worker runs agent.run: upgrade the matching workers
 ```
 
-When no matching worker runs `agent.run` or has a sandbox, this error comes before the one of a
-missing sandbox. A run bound to a worker node that does not run `agent.run` fails at once, as with a
-missing sandbox.
+A held run whose wait passes while its matching workers still lack only `agent.run` fails with the
+same error. When no matching worker runs `agent.run` or has a sandbox, this error comes before the
+one of a missing sandbox. A run bound to a worker node that does not run `agent.run` fails at once,
+as with a missing sandbox.
 
 ### The contract
 
@@ -341,8 +346,9 @@ The contract adds to what main has, the status of each step and the skill snapsh
   coordinator process; a restart or another replica starts a fresh count.
 - A DAG of `dags` that the worker gets by name from the coordinator comes as its text alone,
   without the base config and the file that a local run gives it. The step fails when it starts,
-  before its CLI starts, with an error that names the DAG and says to put it in the file of the
-  step. A DAG of the file of the step, or of a DAG folder of the worker, keeps the rules of a local
+  before its CLI starts and before the other checks of a tool DAG, with an error that names the DAG
+  and says to put it in the file of the step. A local DAG of the file of the step, also of a child
+  DAG that the worker got as text, or a DAG of a DAG folder of the worker, keeps the rules of a local
   run ([Spec 091](091-agent-node.md#tool-bridge)).
 
 A step with a model connection sends its model requests through the relay to the gateway in the
@@ -398,11 +404,11 @@ never goes to the proxy. On main, Dagu adds `127.0.0.1` and `localhost` to `NO_P
 | Case | Result |
 | --- | --- |
 | A run that needs a sandbox, when workers match the other rules and none has a sandbox | The rules of [No worker with a sandbox](#no-worker-with-a-sandbox). |
-| A run with an `agent.run` step on a model connection, when workers match the other rules and none runs `agent.run` | The rules of [No worker that runs `agent.run`](#no-worker-that-runs-agentrun). |
+| A run with an `agent.run` step, when workers match the other rules and none runs `agent.run` | The rules of [No worker that runs `agent.run`](#no-worker-that-runs-agentrun). |
 | A failed check of [Start](#start) | The worker exits with code 1. |
 | An agent step with `sandbox: true` on a worker without a sandbox | The step fails before its CLI starts ([Spec 103](103-agent-sandbox.md#default-and-errors)). |
 | Isolation lost for a restricted user | The step fails and the run stops (Spec 103). On main, isolation stops for the whole process. With the pool, that user is out of use in the worker until the process exits, and the worker keeps polling. |
-| An `agent.run` step on a worker whose coordinator does not state that it runs [its contract](#agentrun-on-a-worker) | The step fails before its CLI starts. |
+| A run with an `agent.run` step on a worker whose coordinator does not state that it runs [its contract](#agentrun-on-a-worker) | The run fails before any step runs. |
 | A DAG of `dags` that a worker gets by name from the coordinator | The step fails before its CLI starts. |
 
 ## Examples

@@ -91,12 +91,14 @@ none: the step fails when it starts if an entry of `dags` leaves an input of its
 and a call of a DAG tool with arguments gets an error result. The step also fails when it starts if a step of a tool DAG
 is not a command step that runs on this host or has `approval`, if the DAG has `type: agent` or
 shares its file with another DAG, or if the child run would go to a worker. On a worker, the step
-also fails when it starts if the worker gets a DAG of `dags` by name from the coordinator, which
-sends its text without its base config and its file ([Spec 092](092-agent-workers.md#the-contract)).
+also fails when it starts, before these checks, if the worker gets a DAG of `dags` by name from the
+coordinator, which sends its text without its base config and its file ([Spec
+092](092-agent-workers.md#the-contract)).
 A child run of a call runs the definition and the base config
 that the step checked, in a work directory of its own.
 
-The key `with.sandbox` runs as [Spec 103](103-agent-sandbox.md#status) states.
+The key `with.sandbox` runs the CLI as [Spec 103](103-agent-sandbox.md#status) states, and a run
+that sets it goes only to a worker with a sandbox ([Spec 092](092-agent-workers.md#routing)).
 
 Not implemented: for [`codex`](#the-provider-codex), the typed result and `max_tool_iterations`, and `codex` on Windows; the MCP gateway of the step; the other admission errors of Spec 093; and
 the UI contract.
@@ -319,8 +321,9 @@ For each skill of the step, in the version that the run names ([Spec
 The section of each provider states how the skills reach the agent: [Skills of
 `claude`](#skills-of-claude) and [The provider `codex`](#the-provider-codex).
 
-On a worker, the agent gets every file of the version of each skill that the run names from the
-coordinator. See [Spec 092](092-agent-workers.md#the-contract).
+On a worker, the agent of a step of the DAG of the dispatched attempt gets every file of the version
+of each skill that the run names from the coordinator. A step of a child DAG that runs in the
+process of the worker fails with `skills_mount`. See [Spec 092](092-agent-workers.md#status).
 
 The record of the step lists the skills in `skillDefinitions`: the name, the description and the
 hash of each skill.
