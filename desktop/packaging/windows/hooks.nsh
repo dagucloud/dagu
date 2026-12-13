@@ -95,6 +95,10 @@ FunctionEnd
       MessageBox MB_ICONEXCLAMATION "$DaguText" /SD IDOK
     ${EndIf}
     !insertmacro DaguRun "--remove-from-path"
+    ; The app registers its ID for its notifications when it starts
+    ; (src-tauri/src/notify/windows.rs).
+    DeleteRegKey HKCU "Software\Classes\AppUserModelId\${BUNDLEID}"
+    Delete "$INSTDIR\notification-icon.png"
   ${EndIf}
   Delete "${DAGU_CLI}\dagu.exe"
   Delete "${DAGU_CLI}\desktop-profile"
