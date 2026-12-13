@@ -1147,7 +1147,7 @@ Workflows keep running on your servers whether or not Dagu Console can be reache
 
 - [Discussions](https://github.com/dagucloud/dagu/discussions): Questions, ideas, and what you run on Dagu
 - [GitHub Issues](https://github.com/dagucloud/dagu/issues): Bug reports and feature requests
-- [X](https://x.com/dagucockpit)
+- [X](https://x.com/dagu_sh)
 
 ## Development
 
