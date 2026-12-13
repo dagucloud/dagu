@@ -9322,6 +9322,12 @@ export interface components {
             connection?: components["schemas"]["NodeConnection"];
             /** @description Connections that caused the failure of the sub-DAG runs of the step's latest attempt, each named once. Set only when every failed sub-DAG run is in the step's workspace and failed on a connection that needs attention */
             connectionCause?: string[];
+            /** @description The connections of the step's mcp_servers in its latest attempt, in the order of mcp_servers */
+            mcpConnections?: components["schemas"]["NodeMCPConnection"][];
+            /** @description Calls of the MCP gateway in the step's latest attempt, refused calls included */
+            mcpCalls?: number;
+            /** @description Calls of the step's latest attempt that the MCP gateway did not send to a server */
+            mcpRefused?: number;
         };
         /** @description Durable state for a managed coding-agent session */
         AgentSession: {
@@ -9410,6 +9416,20 @@ export interface components {
              * @enum {string}
              */
             failure?: NodeConnectionFailure;
+        };
+        /** @description A connection of a step's mcp_servers */
+        NodeMCPConnection: {
+            /** @description Name of the connection */
+            name: string;
+            /** @description Account the connection acts as, such as an email address; empty when unknown */
+            account?: string;
+            /** @description Outcome of the latest call to the connection in the attempt: ok, or an error of the MCP gateway such as approval_required. Absent before a call */
+            lastOutcome?: string;
+            /**
+             * @description Why the connection failed the start of the attempt. Both values need the connection reconnected; needs_attention also sent connection.needs_attention
+             * @enum {string}
+             */
+            failure?: NodeMCPConnectionFailure;
         };
         /** @description What a step's calls to models used, over every attempt of the step in its run */
         StepModelUsage: {
@@ -34597,6 +34617,10 @@ export enum AgentSessionState {
     unavailable = "unavailable"
 }
 export enum NodeConnectionFailure {
+    reconnect_required = "reconnect_required",
+    needs_attention = "needs_attention"
+}
+export enum NodeMCPConnectionFailure {
     reconnect_required = "reconnect_required",
     needs_attention = "needs_attention"
 }

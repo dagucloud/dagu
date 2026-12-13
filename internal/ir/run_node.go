@@ -184,6 +184,15 @@ type Node struct {
 	// sub-DAG runs of the step's latest attempt, when each failed run had
 	// one, as DAGRunStatus.ConnectionCause gives it.
 	ConnectionCause []string `json:"connectionCause,omitempty"`
+	// MCPConnections are the connections of the step's mcp_servers in its
+	// latest attempt, in the order of mcp_servers.
+	MCPConnections []NodeMCPConnection `json:"mcpConnections,omitempty"`
+	// MCPCalls counts the calls of the MCP gateway in the step's latest
+	// attempt, refused calls included.
+	MCPCalls int `json:"mcpCalls,omitempty"`
+	// MCPRefused counts the calls of the latest attempt that the MCP
+	// gateway did not send to a server.
+	MCPRefused int `json:"mcpRefused,omitempty"`
 	// StdoutStart and StderrStart are the sizes of Stdout and Stderr when the
 	// latest execution started, in the status of the process that ran it. A
 	// stored status does not hold them.
@@ -215,6 +224,21 @@ func (c *NodeConnection) Clone() *NodeConnection {
 	}
 	clone := *c
 	return &clone
+}
+
+// NodeMCPConnection is a connection of a step's mcp_servers (Spec 107
+// §Run Records).
+type NodeMCPConnection struct {
+	Name string `json:"name"`
+	// Account is the account the connection acts as, such as an email
+	// address. It is empty when unknown.
+	Account string `json:"account,omitempty"`
+	// LastOutcome is the outcome of the latest call to the connection in
+	// the attempt, ok or an error of Spec 095, and empty before a call.
+	LastOutcome string `json:"lastOutcome,omitempty"`
+	// Failure is set when the attempt failed at its start because the
+	// connection could hand out no credential.
+	Failure ConnectionFailure `json:"failure,omitempty"`
 }
 
 // ConnectionFailure is why a connection handed a step no token. Either

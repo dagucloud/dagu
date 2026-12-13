@@ -79,12 +79,19 @@ Implemented so far:
   coordinator answers a connection that a DAG names only in
   `mcp_servers` to a check-only request alone, as Spec 107
   [Workers](107-connections.md#workers) states.
+- The node status of such a step records each connection of its
+  `mcp_servers`, with its account and the outcome of its last call, and
+  the counts of calls and of refused calls of the final attempt, which
+  the REST API returns, as [Records](#records) states. A step that fails
+  when it starts on a connection in `needs_reconnect`, or on an `invalid`
+  app, counts as failed on that connection for the failure cause of its
+  run, as Spec 107 [Run Records](107-connections.md#run-records) states.
 
 `mcp_servers` on `agent.run` and `harness.run`, the
 [Loopback Listener](#loopback-listener), `chat.completion` on a worker,
-the fields of [Records](#records) in node status, and the
-[User Interface](#user-interface) come later. Until then `dagu validate`
-refuses `mcp_servers` on `agent.run` and `harness.run` steps.
+and the [User Interface](#user-interface) come later. Until then
+`dagu validate` refuses `mcp_servers` on `agent.run` and `harness.run`
+steps.
 
 The gateway comes in this order, each step working on its own:
 
@@ -99,7 +106,7 @@ The gateway comes in this order, each step working on its own:
    when the step starts. Implemented.
 3. The calls of `chat.completion` in a local run. Implemented.
 4. The [Records](#records), `agent.run` of `claude` in a local run, and
-   `chat.completion` on a worker.
+   `chat.completion` on a worker. The Records are implemented.
 5. `harness.run` of `claude` in a local run, and the user interface.
 6. `harness.run` of `claude` on a worker, and `codex`.
 

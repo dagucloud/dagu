@@ -679,6 +679,31 @@ func TestDAGRunStatusConnectionCause(t *testing.T) {
 			},
 		},
 		{
+			// A step that failed at its start on a connection of its
+			// mcp_servers that needs attention names it beside its own.
+			name:   "MCPConnectionCause",
+			status: ir.Failed,
+			nodes: []*ir.Node{{
+				Step:       ir.Step{Name: "triage"},
+				Status:     ir.NodeFailed,
+				Connection: &ir.NodeConnection{Name: "openai"},
+				MCPConnections: []ir.NodeMCPConnection{
+					{Name: "docs"},
+					{Name: "tracker", Failure: ir.ConnectionNeedsAttention},
+				},
+			}},
+			want: []string{"tracker"},
+		},
+		{
+			name:   "PendingMCPConnection",
+			status: ir.Failed,
+			nodes: []*ir.Node{{
+				Step:           ir.Step{Name: "triage"},
+				Status:         ir.NodeFailed,
+				MCPConnections: []ir.NodeMCPConnection{{Name: "tracker", Failure: ir.ConnectionReconnectRequired}},
+			}},
+		},
+		{
 			// A pending connection sends no connection.needs_attention.
 			name:   "PendingConnection",
 			status: ir.Failed,
@@ -702,6 +727,58 @@ func TestDAGRunStatusConnectionCause(t *testing.T) {
 			assert.Equal(t, tt.want, st.ConnectionCause())
 		})
 	}
+}
+
+// A node record that an older release wrote, without the MCP fields, reads
+// as it is and writes back the same, and a record with them round-trips
+// (Spec 107 §Run Records).
+func TestNodeMCPRecordJSON(t *testing.T) {
+	t.Parallel()
+
+	t.Run("OlderRecord", func(t *testing.T) {
+		t.Parallel()
+		old := `{"step":{"name":"triage"},"stdout":"","stderr":"","startedAt":"","finishedAt":"",` +
+			`"status":2,"retriedAt":"","doneCount":0,"connection":{"name":"openai","account":"ops@example.com"}}`
+		var node ir.Node
+		require.NoError(t, json.Unmarshal([]byte(old), &node))
+		assert.Nil(t, node.MCPConnections)
+		assert.Zero(t, node.MCPCalls)
+		assert.Zero(t, node.MCPRefused)
+
+		data, err := json.Marshal(&node)
+		require.NoError(t, err)
+		var fields map[string]any
+		require.NoError(t, json.Unmarshal(data, &fields))
+		for _, key := range []string{"mcpConnections", "mcpCalls", "mcpRefused"} {
+			assert.NotContains(t, fields, key)
+		}
+		assert.Equal(t, map[string]any{"name": "openai", "account": "ops@example.com"}, fields["connection"])
+	})
+
+	t.Run("RoundTrip", func(t *testing.T) {
+		t.Parallel()
+		node := &ir.Node{
+			Step:       ir.Step{Name: "triage"},
+			Status:     ir.NodeFailed,
+			Connection: &ir.NodeConnection{Name: "openai"},
+			MCPConnections: []ir.NodeMCPConnection{
+				{Name: "docs", Account: "ops@example.com", LastOutcome: "approval_required"},
+				{Name: "tracker", Failure: ir.ConnectionNeedsAttention},
+			},
+			MCPCalls:   3,
+			MCPRefused: 1,
+		}
+		data, err := json.Marshal(node)
+		require.NoError(t, err)
+		assert.Contains(t, string(data), `"mcpConnections":[{"name":"docs","account":"ops@example.com","lastOutcome":"approval_required"},{"name":"tracker","failure":"needs_attention"}],"mcpCalls":3,"mcpRefused":1`)
+
+		var decoded ir.Node
+		require.NoError(t, json.Unmarshal(data, &decoded))
+		assert.Equal(t, node.MCPConnections, decoded.MCPConnections)
+		assert.Equal(t, 3, decoded.MCPCalls)
+		assert.Equal(t, 1, decoded.MCPRefused)
+		assert.Equal(t, node.Connection, decoded.Connection)
+	})
 }
 
 // The status stores the run times as strings with millisecond precision. A

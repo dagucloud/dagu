@@ -65,6 +65,7 @@ func (e *Executor) pinMCPTools(ctx context.Context, attempt runtime.MCPAttempt) 
 	for _, def := range e.toolRegistry.ToolDefinitions() {
 		sources[def.Name] = def.Source
 	}
+	record := runtime.MCPRecordFrom(ctx)
 	var pins []agenttools.MCPServer
 	for _, server := range e.step.LLM.MCPServers {
 		conn, err := rCtx.Connections.Connection(ctx, server.Connection)
@@ -72,6 +73,7 @@ func (e *Executor) pinMCPTools(ctx context.Context, attempt runtime.MCPAttempt) 
 			return nil, err
 		}
 		catalog, err := attempt.Tools(ctx, conn)
+		record.Started(ctx, conn, err)
 		if err != nil {
 			return nil, fmt.Errorf("mcp_servers: %w", err)
 		}

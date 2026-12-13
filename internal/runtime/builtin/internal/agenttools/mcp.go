@@ -21,6 +21,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/connection"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/runctx"
+	"github.com/dagucloud/dagu/v2/internal/runtime"
 )
 
 // The policy of the MCP gateway for one attempt (Spec 095 Tools, Limits).
@@ -84,6 +85,8 @@ type MCPTool struct {
 type MCPSession struct {
 	gateway runctx.MCPAttempt
 	stepLog io.Writer
+	// record, when set, records each call for the step's node status.
+	record  *runtime.MCPRecord
 	servers []*mcpServer
 	// deadline, when set, is the end of the step's time.
 	deadline time.Time
@@ -126,7 +129,7 @@ func NewMCPSession(ctx context.Context, gateway runctx.MCPAttempt, servers []MCP
 
 // newMCPSession is NewMCPSession on the clock now.
 func newMCPSession(ctx context.Context, gateway runctx.MCPAttempt, servers []MCPServer, stepLog io.Writer, now func() time.Time) *MCPSession {
-	s := &MCPSession{gateway: gateway, stepLog: stepLog, now: now}
+	s := &MCPSession{gateway: gateway, stepLog: stepLog, record: runtime.MCPRecordFrom(ctx), now: now}
 	if deadline, ok := ctx.Deadline(); ok {
 		s.deadline = deadline
 	}
@@ -228,7 +231,8 @@ func inputSchema(raw json.RawMessage) map[string]any {
 // fits resultMax bytes; 0 sets no limit.
 func (b *mcpBinding) call(ctx context.Context, args string, resultMax int) (string, error) {
 	start := time.Now()
-	text, outcome, err := b.session.decide(ctx, b, args, resultMax)
+	text, outcome, sent, err := b.session.decide(ctx, b, args, resultMax)
+	b.session.record.Called(b.server.conn.Name, outcome, sent)
 	if outcome == mcpBudgetExhausted {
 		return "", err
 	}
@@ -259,8 +263,9 @@ func jsonObject(text string) bool {
 }
 
 // decide returns the result of a call and its outcome: the first refusal
-// in the order of Spec 095 Credentials, or the server's answer.
-func (s *MCPSession) decide(ctx context.Context, b *mcpBinding, args string, resultMax int) (string, runctx.MCPOutcome, error) {
+// in the order of Spec 095 Credentials, or the server's answer. sent
+// reports that the call went to the server.
+func (s *MCPSession) decide(ctx context.Context, b *mcpBinding, args string, resultMax int) (_ string, _ runctx.MCPOutcome, sent bool, _ error) {
 	s.mu.Lock()
 	s.calls++
 	over := s.calls > mcpBudget
@@ -269,16 +274,16 @@ func (s *MCPSession) decide(ctx context.Context, b *mcpBinding, args string, res
 	}
 	s.mu.Unlock()
 	if over {
-		return "", mcpBudgetExhausted, refusal(mcpBudgetExhausted, fmt.Sprintf("the attempt made the %d calls that the gateway allows", mcpBudget))
+		return "", mcpBudgetExhausted, false, refusal(mcpBudgetExhausted, fmt.Sprintf("the attempt made the %d calls that the gateway allows", mcpBudget))
 	}
 	if len(args) > mcpMaxArguments {
-		return "", mcpRequestTooLarge, refusal(mcpRequestTooLarge, fmt.Sprintf("the arguments are over %d MiB", mcpMaxArguments>>20))
+		return "", mcpRequestTooLarge, false, refusal(mcpRequestTooLarge, fmt.Sprintf("the arguments are over %d MiB", mcpMaxArguments>>20))
 	}
 	if args != "" && !jsonObject(args) {
-		return "", mcpInvalidArguments, refusal(mcpInvalidArguments, "the arguments are not a JSON object")
+		return "", mcpInvalidArguments, false, refusal(mcpInvalidArguments, "the arguments are not a JSON object")
 	}
 	if !b.tool.Unattended {
-		return "", mcpApprovalRequired, refusal(mcpApprovalRequired,
+		return "", mcpApprovalRequired, false, refusal(mcpApprovalRequired,
 			fmt.Sprintf("the tool %q of connection %q is a write tool that unattended does not name", b.tool.Tool.Name, b.server.conn.Name))
 	}
 	ctx, cancel := context.WithTimeout(ctx, mcpCallTimeout)
@@ -288,19 +293,19 @@ func (s *MCPSession) decide(ctx context.Context, b *mcpBinding, args string, res
 	case server.turn <- struct{}{}:
 		defer func() { <-server.turn }()
 	case <-ctx.Done():
-		return "", runctx.MCPUpstreamUnavailable, refusal(runctx.MCPUpstreamUnavailable, "the call did not start in time")
+		return "", runctx.MCPUpstreamUnavailable, false, refusal(runctx.MCPUpstreamUnavailable, "the call did not start in time")
 	}
 	if err := s.check(ctx, server, b.tool); err != nil {
 		var cerr *runctx.MCPCallError
 		errors.As(err, &cerr)
-		return "", cerr.Outcome, err
+		return "", cerr.Outcome, false, err
 	}
 	if args == "" {
 		args = "{}"
 	}
 	res, err := s.gateway.Call(ctx, server.conn, server.generation, b.tool.Tool.Name, json.RawMessage(args))
 	if err != nil {
-		return "", s.failed(server, err), err
+		return "", s.failed(server, err), true, err
 	}
 	text := res.Text
 	limit := resultMax
@@ -310,7 +315,7 @@ func (s *MCPSession) decide(ctx context.Context, b *mcpBinding, args string, res
 	}
 	if len(res.Structured) > 0 {
 		if limit > 0 && len(res.Structured) > limit {
-			return "", runctx.MCPResultTooLarge, refusal(runctx.MCPResultTooLarge,
+			return "", runctx.MCPResultTooLarge, true, refusal(runctx.MCPResultTooLarge,
 				fmt.Sprintf("the structuredContent of the result is over the result limit of %d bytes", resultMax))
 		}
 		// The text is cut, never the JSON, which then stays valid.
@@ -329,9 +334,9 @@ func (s *MCPSession) decide(ctx context.Context, b *mcpBinding, args string, res
 		if text == "" {
 			text = mcpEmptyError
 		}
-		return "", mcpToolError, errors.New(text)
+		return "", mcpToolError, true, errors.New(text)
 	}
-	return text, mcpOK, nil
+	return text, mcpOK, true, nil
 }
 
 // check returns the refusal of a call of tool to server before it is sent,

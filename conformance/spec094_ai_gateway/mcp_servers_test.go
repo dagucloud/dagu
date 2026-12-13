@@ -96,7 +96,9 @@ func newStaticMCP(t *testing.T, calls *sync.Map) (*httptest.Server, []string) {
 // a static MCP connection through the gateway (Spec 095 MCP Gateway): a tool
 // in unattended runs and the model gets its result without the token, a
 // write tool outside unattended gets approval_required and is never sent,
-// and each call has a line in the step log. No file of the run holds the
+// and each call has a line in the step log. The node status records the
+// connection with the outcome of its last call, and the counts of calls
+// and of refused calls (Spec 107 Run Records). No file of the run holds the
 // token.
 func TestChatMCPServers(t *testing.T) {
 	t.Parallel()
@@ -148,15 +150,19 @@ steps:
 	require.False(t, deleted, "a write tool outside unattended is never sent")
 
 	home := strings.TrimPrefix(env[0], "DAGU_HOME=")
+	const record = `"mcpConnections":[{"name":"docs","lastOutcome":"approval_required"}],"mcpCalls":2,"mcpRefused":1`
 	var lines []string
+	recorded := false
 	for _, dir := range []string{dagu.ProjectPath("."), home} {
 		eachFile(t, dir, func(path, text string) {
 			require.NotContains(t, text, mcpSecret, path)
 			if strings.Contains(text, "mcp call docs ") {
 				lines = append(lines, text)
 			}
+			recorded = recorded || strings.Contains(text, record)
 		})
 	}
+	require.True(t, recorded, "the node status records the MCP gateway's calls")
 	joined := strings.Join(lines, "\n")
 	require.Contains(t, joined, "mcp call docs search: ok in ")
 	require.Contains(t, joined, "mcp call docs delete: approval_required in ")

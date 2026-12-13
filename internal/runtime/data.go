@@ -138,6 +138,14 @@ type NodeState struct {
 	// ConnectionCause names the connections that caused the failure of the
 	// sub-DAG runs of the step's latest attempt.
 	ConnectionCause []string
+	// MCPConnections are the connections of the step's mcp_servers in its
+	// latest attempt.
+	MCPConnections []ir.NodeMCPConnection
+	// MCPCalls counts the calls of the MCP gateway in the latest attempt.
+	MCPCalls int
+	// MCPRefused counts the calls of the latest attempt that the MCP gateway
+	// did not send to a server.
+	MCPRefused int
 	// ApprovalInputs stores key-value parameters provided during approval.
 	// These are available as environment variables in subsequent steps.
 	ApprovalInputs map[string]string
@@ -1015,6 +1023,15 @@ func (d *Data) SetConnectionCause(names []string) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	d.inner.State.ConnectionCause = slices.Clone(names)
+}
+
+// SetMCPUse records how the step's attempt used the MCP gateway.
+func (d *Data) SetMCPUse(use mcpUse) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.inner.State.MCPConnections = slices.Clone(use.connections)
+	d.inner.State.MCPCalls = use.calls
+	d.inner.State.MCPRefused = use.refused
 }
 
 // ModelUsage returns a detached copy of what the step's calls to models

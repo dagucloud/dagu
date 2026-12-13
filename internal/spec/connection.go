@@ -167,7 +167,7 @@ func ConnectionConsumers(dag *ir.DAG) []string {
 			if step.AgentRun != nil {
 				add(ConnectionConsumerAgentRun)
 			}
-			if stepMCPServers(step) != nil {
+			if step.MCPServers() != nil {
 				add(ConnectionConsumerMCPServers)
 			}
 			consumer, ok := connectionStepConsumers[step.ExecutorConfig.Type]

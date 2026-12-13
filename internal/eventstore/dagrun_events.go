@@ -76,6 +76,9 @@ type DAGRunNodeSnapshot struct {
 	// connection handed it no token, and holds no account.
 	Connection      *ir.NodeConnection `json:"connection,omitempty"`
 	ConnectionCause []string           `json:"connection_cause,omitempty"`
+	// MCPConnections holds the connections of the step's mcp_servers that
+	// failed its start, with no account or outcome.
+	MCPConnections []ir.NodeMCPConnection `json:"mcp_connections,omitempty"`
 }
 
 func newDAGRunNodeSnapshot(node *ir.Node) *DAGRunNodeSnapshot {
@@ -98,7 +101,20 @@ func newDAGRunNodeSnapshot(node *ir.Node) *DAGRunNodeSnapshot {
 		ApprovalIteration: node.ApprovalIteration,
 		Connection:        failedConnection(node.Connection),
 		ConnectionCause:   slices.Clone(node.ConnectionCause),
+		MCPConnections:    failedMCPConnections(node.MCPConnections),
 	}
+}
+
+// failedMCPConnections returns the part of conns that a run event carries:
+// the name and failure of each connection that failed the step's start.
+func failedMCPConnections(conns []ir.NodeMCPConnection) []ir.NodeMCPConnection {
+	var failed []ir.NodeMCPConnection
+	for _, conn := range conns {
+		if conn.Failure != "" {
+			failed = append(failed, ir.NodeMCPConnection{Name: conn.Name, Failure: conn.Failure})
+		}
+	}
+	return failed
 }
 
 // failedConnection returns the part of conn that a run event carries: its
@@ -130,6 +146,7 @@ func (s *DAGRunNodeSnapshot) Node() *ir.Node {
 		ApprovalIteration: s.ApprovalIteration,
 		Connection:        s.Connection.Clone(),
 		ConnectionCause:   slices.Clone(s.ConnectionCause),
+		MCPConnections:    slices.Clone(s.MCPConnections),
 	}
 }
 
