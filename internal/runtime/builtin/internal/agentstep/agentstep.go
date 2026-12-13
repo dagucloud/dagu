@@ -129,10 +129,15 @@ func StructuredAnswer(resp *llmpkg.ChatResponse) (json.RawMessage, error) {
 }
 
 // jsonAnswer returns text when it is JSON, after one markdown fence is removed.
+// The fence's json tag is matched in any case, as models also write JSON.
 func jsonAnswer(content string) (json.RawMessage, bool) {
 	text := strings.TrimSpace(content)
-	text = strings.TrimPrefix(text, "```json")
-	text = strings.TrimPrefix(text, "```")
+	if rest, ok := strings.CutPrefix(text, "```"); ok {
+		if len(rest) >= len("json") && strings.EqualFold(rest[:len("json")], "json") {
+			rest = rest[len("json"):]
+		}
+		text = rest
+	}
 	text = strings.TrimSuffix(text, "```")
 	text = strings.TrimSpace(text)
 	if text != "" && json.Valid([]byte(text)) {
