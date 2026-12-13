@@ -98,6 +98,8 @@ type fakeEngine struct {
 	pageLoss error
 	// onAct runs while an act asks the model, for what happens meanwhile.
 	onAct func()
+	// onGoto runs while a goto loads its page, for the time it takes.
+	onGoto func()
 	// actDialogs are the dialogs the next act opens and the browser answers.
 	actDialogs []dialog
 	// lateDialogs are the dialogs the page opens, and the browser answers,
@@ -315,6 +317,9 @@ func (e *fakeEngine) Goto(_ context.Context, url string, _ time.Duration) error 
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	e.load(url)
+	if e.onGoto != nil {
+		e.onGoto()
+	}
 	return nil
 }
 

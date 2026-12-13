@@ -210,7 +210,7 @@ func learnUserAgent(ctx context.Context, opts launchOptions, key string) (headed
 	defer func() { _ = fileutil.RemoveAll(dir) }()
 	started, err := onFreePort(func(port int) (startedBrowser, error) {
 		cdpURL := fmt.Sprintf("http://127.0.0.1:%d", port)
-		browser, err := stagehand.LaunchLocalBrowser(ctx, &stagehand.LocalBrowserLaunchOptions{
+		browser, err := launchLocal(ctx, &stagehand.LocalBrowserLaunchOptions{
 			ExecutablePath:  opts.Executable,
 			Headless:        true,
 			Port:            port,
