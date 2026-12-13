@@ -14,7 +14,9 @@ On main:
   prerequisites of an isolated step, that it can use each ID of its range of restricted users
   ([Spec 103](103-untrusted-steps.md#the-restricted-user)) as a user ID and a group ID, and that a
   child process can switch to the first ID of the range. A failure stops the worker with exit code
-  1. `dagu worker --check` runs the same check. An embedded worker checks when it starts.
+  1. While an isolated step of another Dagu process holds the first ID, the switch is not tried:
+  the start goes on and the worker enrolls. `dagu worker --check` runs the same check and reports
+  such a check as incomplete, with exit code 1. An embedded worker checks when it starts.
 
 - On a worker, an `agent.run` step fails when Dagu sets up its executor, before its CLI starts:
   `step "<name>": agent.run is not supported on a worker by this version of Dagu yet; run the DAG
@@ -232,7 +234,9 @@ With `sandbox.mode: user`, `dagu worker --check` runs this check too, beside its
 to the coordinator ([Spec 108](108-peer-transport.md)). On main, the check at start and `dagu
 worker --check` verify the kernel and privilege prerequisites, that the process can use each ID of
 the range, and the switch to the first ID of the range, and Dagu checks the prerequisites again when
-it sets up each isolated step. The checks of a user at assignment are planned. A process that is
+it sets up each isolated step. The switch is tried only while no isolated step of a Dagu process
+holds the first ID. Otherwise the check is incomplete: the start goes on and the worker enrolls,
+while `dagu worker --check` reports it as incomplete and exits with code 1. The checks of a user at assignment are planned. A process that is
 not a worker checks its own range at the entry of a command that can run steps, as [Spec
 103](103-untrusted-steps.md#checks-of-the-range) states.
 

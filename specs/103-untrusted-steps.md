@@ -672,13 +672,16 @@ process of the host holds that ID, so a check neither waits for another run nor 
 end of its step. A run starts after such a check without the switch, and its isolated step tries
 the switch when it starts.
 
-On main, these check before they load a workflow, open or migrate state, or change a run, and a
-failure stops them with exit code 1:
+On main, these check before they load a workflow, open or migrate state, or change a run. A failure
+stops a CLI command or a worker with exit code 1, and the embedded API returns it as an error to the
+caller:
 
 - `dagu start` in every form, `dagu retry`, `dagu restart`, `dagu exec`, and `dagu test` except
   `--init`. They check also when the run then goes to a coordinator or to a queue, as a retry of a
   run on a global queue does.
-- the embedded engine, before it loads the DAG of a run that is not a dry run.
+- the embedded engine, before it loads the DAG of a run. A dry run is not checked when it stays in
+  the process; a dry run that goes to a coordinator, by its mode or by the default mode of the
+  engine, is checked.
 - a worker, before it enrolls or polls ([Spec 092](092-agent-workers.md#start)).
 
 A command that never runs steps in its own process, such as `dagu config`, `dagu validate`, `dagu
@@ -779,8 +782,8 @@ These cases stop a process that loads the configuration at start with exit code 
   `sandbox.uid` with `sandbox.mode: off` or without a mode
 - the variable `DAGU_SANDBOX` in the environment
 
-These cases stop a command that can run steps in its own process, as [Checks of the
-range](#checks-of-the-range) states, with exit code 1:
+These cases stop a CLI command that can run steps in its own process, as [Checks of the
+range](#checks-of-the-range) states, with exit code 1; the embedded API returns them as an error:
 
 - a range of restricted users that leaves 1 to 4294967294 or holds an ID of the process
 - a range of restricted users that the process cannot use
