@@ -24,6 +24,9 @@ func fakeResolver(_ context.Context, name string) (*ir.DAG, error) {
 		return &ir.DAG{Name: "incident", Description: "Diagnose", Location: "/d/incident.yaml", ParamDefs: []ir.ParamDef{{Name: "PROMPT"}}}, nil
 	case "other":
 		return &ir.DAG{Name: "other", Location: "/d/other.yaml"}, nil
+	case "twin":
+		// Another file that declares the name of incident.
+		return &ir.DAG{Name: "incident", Location: "/d/twin.yaml"}, nil
 	}
 	return nil, errors.New("not found")
 }
@@ -245,47 +248,41 @@ func TestSubdirectoriesAndOversizeFiles(t *testing.T) {
 	assert.Equal(t, []string{"big"}, problemIDs(res))
 }
 
-func TestGetResolvesOnlyTheRequestedFile(t *testing.T) {
-	dir := t.TempDir()
-	write(t, dir, "a.yaml", "dag: incident\n")
-	write(t, dir, "b.yaml", "dag: other\n")
-	write(t, dir, "broken.yaml", "dag: nope\n")
-	var calls []string
-	reg := New(dir, func(ctx context.Context, name string) (*ir.DAG, error) {
-		calls = append(calls, name)
-		return fakeResolver(ctx, name)
-	})
-
-	e, err := reg.Get(t.Context(), "a")
-	require.NoError(t, err)
-	assert.Equal(t, "a", e.ID)
-	assert.Equal(t, []string{"incident"}, calls)
-
-	_, err = reg.Get(t.Context(), "broken")
-	require.ErrorIs(t, err, ErrInvalid)
-	assert.Equal(t, []string{"incident", "nope"}, calls)
-}
-
 func TestGetReportsDuplicatePublication(t *testing.T) {
 	dir := t.TempDir()
 	write(t, dir, "a.yaml", "dag: incident\n")
 	write(t, dir, "b.yaml", "dag: incident.yaml\nretired: true\n")
 	write(t, dir, "c.yaml", "dag: other\n")
-	calls := 0
-	reg := New(dir, func(ctx context.Context, name string) (*ir.DAG, error) {
-		calls++
-		return fakeResolver(ctx, name)
-	})
+	reg := New(dir, fakeResolver)
 
 	for _, id := range []string{"a", "b"} {
 		_, err := reg.Get(t.Context(), id)
 		require.ErrorIs(t, err, ErrInvalid, id)
 		assert.Contains(t, err.Error(), "more than one file")
 	}
-	assert.Zero(t, calls)
 	_, err := reg.Get(t.Context(), "c")
 	require.NoError(t, err)
-	assert.Equal(t, 1, calls)
+}
+
+// Runs are found by DAG name, so two DAG files that declare one name are one
+// DAG: publishing both would let one agent reach the tasks of the other.
+func TestSharedDAGNameIsADuplicatePublication(t *testing.T) {
+	dir := t.TempDir()
+	write(t, dir, "a.yaml", "dag: incident\n")
+	write(t, dir, "b.yaml", "dag: twin\n")
+	write(t, dir, "c.yaml", "dag: other\n")
+	reg := New(dir, fakeResolver)
+
+	res, err := reg.Load(t.Context())
+	require.NoError(t, err)
+	assert.Equal(t, []string{"a", "b"}, problemIDs(res))
+	for _, id := range []string{"a", "b"} {
+		_, err := reg.Get(t.Context(), id)
+		require.ErrorIs(t, err, ErrInvalid, id)
+		assert.Contains(t, err.Error(), "more than one file")
+	}
+	_, err = reg.Get(t.Context(), "c")
+	require.NoError(t, err)
 }
 
 func TestSymlinkTargetEditRefreshesCache(t *testing.T) {

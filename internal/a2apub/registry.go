@@ -14,7 +14,6 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"strings"
 	"sync"
 	"time"
 
@@ -118,48 +117,20 @@ func (r *Registry) List(ctx context.Context) ([]Entry, error) {
 }
 
 // Get returns the entry of an agent ID. It returns ErrNotFound when no file
-// has the ID, and an error wrapping ErrInvalid when the file is not valid.
-// It resolves only the requested file's DAG; another file that names the
-// same DAG, compared by its reference without the YAML extension, makes both
-// invalid, as in Load. References that differ in spelling but name one DAG,
-// such as a path and a name, are caught by Load and validate, not here.
+// has the ID, and an error wrapping ErrInvalid when the file is not valid,
+// as in Load.
 func (r *Registry) Get(ctx context.Context, id string) (Entry, error) {
-	parsed, problems, err := r.scan()
+	res, err := r.Load(ctx)
 	if err != nil {
 		return Entry{}, err
 	}
-	if i := slices.IndexFunc(problems, func(p Problem) bool { return p.ID == id }); i >= 0 {
-		return Entry{}, fmt.Errorf("%w: %w", ErrInvalid, problems[i])
+	if i := slices.IndexFunc(res.Problems, func(p Problem) bool { return p.ID == id }); i >= 0 {
+		return Entry{}, fmt.Errorf("%w: %w", ErrInvalid, res.Problems[i])
 	}
-	i := slices.IndexFunc(parsed, func(pf parsedFile) bool { return pf.id == id })
-	if i < 0 {
-		return Entry{}, fmt.Errorf("%w: %s", ErrNotFound, id)
+	if i := slices.IndexFunc(res.Entries, func(e Entry) bool { return e.ID == id }); i >= 0 {
+		return res.Entries[i], nil
 	}
-	pf := parsed[i]
-	invalid := func(err error) (Entry, error) {
-		return Entry{}, fmt.Errorf("%w: %w", ErrInvalid, Problem{File: pf.path, ID: pf.id, Err: err})
-	}
-	ref := dagRef(pf.fields.DAG)
-	for _, other := range parsed {
-		if other.id != pf.id && dagRef(other.fields.DAG) == ref {
-			return invalid(fmt.Errorf("dag %q is published by more than one file", pf.fields.DAG))
-		}
-	}
-	target, err := r.resolve(ctx, pf.fields.DAG)
-	if err != nil {
-		return invalid(fmt.Errorf("dag %q: %w", pf.fields.DAG, err))
-	}
-	if err := checkTextParam(pf.fields.TextParam, target); err != nil {
-		return invalid(err)
-	}
-	return entryOf(pf, target), nil
-}
-
-// dagRef normalizes a DAG reference for comparison without resolving it.
-func dagRef(ref string) string {
-	ref = strings.TrimSpace(ref)
-	ref = strings.TrimSuffix(ref, ".yaml")
-	return strings.TrimSuffix(ref, ".yml")
+	return Entry{}, fmt.Errorf("%w: %s", ErrNotFound, id)
 }
 
 // Load reads the directory and returns every file as an entry or a problem.
@@ -324,8 +295,8 @@ func (r *Registry) prune(seen map[string]struct{}) {
 }
 
 // resolveAll resolves each file's DAG and splits the files into entries and
-// problems. Files that publish the same DAG, or share an ID that differs only
-// in the extension, are all problems.
+// problems. Files whose DAGs share a name publish the same DAG, since runs
+// are found by DAG name, and are all problems.
 func (r *Registry) resolveAll(ctx context.Context, files []parsedFile, res *Result) {
 	type resolved struct {
 		file   parsedFile
@@ -339,11 +310,11 @@ func (r *Registry) resolveAll(ctx context.Context, files []parsedFile, res *Resu
 			res.Problems = append(res.Problems, Problem{File: pf.path, ID: pf.id, Err: fmt.Errorf("dag %q: %w", pf.fields.DAG, err)})
 			continue
 		}
-		byDAG[identity(target)]++
+		byDAG[target.Name]++
 		ok = append(ok, resolved{pf, target})
 	}
 	for _, rf := range ok {
-		if byDAG[identity(rf.target)] > 1 {
+		if byDAG[rf.target.Name] > 1 {
 			res.Problems = append(res.Problems, Problem{File: rf.file.path, ID: rf.file.id, Err: fmt.Errorf("dag %q is published by more than one file", rf.file.fields.DAG)})
 			continue
 		}
@@ -355,9 +326,6 @@ func (r *Registry) resolveAll(ctx context.Context, files []parsedFile, res *Resu
 		res.Entries = append(res.Entries, entryOf(rf.file, rf.target))
 	}
 }
-
-// identity names a DAG independent of how a file refers to it.
-func identity(dag *ir.DAG) string { return cmp.Or(dag.Location, dag.Name) }
 
 func checkTextParam(name string, dag *ir.DAG) error {
 	if name == "" {
