@@ -54,7 +54,10 @@ pub(super) fn setup(app: &AppHandle) {
     if NOTICES.set(sender).is_ok() {
         let app = app.clone();
         thread::spawn(move || {
-            while let Err(err) = serve(&app, &notices) {
+            // A notice that a failed connection could not show waits for
+            // the next one.
+            let mut unsent = None;
+            while let Err(err) = serve(&app, &notices, &mut unsent) {
                 eprintln!("Dagu Desktop: notifications stopped: {err}");
                 thread::sleep(RECONNECT);
             }
@@ -94,7 +97,11 @@ pub(super) fn open_settings() -> io::Result<()> {
 
 /// Shows each notice of notices, and opens what a clicked one tells of,
 /// until the app exits or the connection fails.
-fn serve(app: &AppHandle, notices: &Receiver<Notice>) -> Result<(), dbus::Error> {
+fn serve(
+    app: &AppHandle,
+    notices: &Receiver<Notice>,
+    unsent: &mut Option<Notice>,
+) -> Result<(), dbus::Error> {
     let bus = LocalConnection::new_session()?;
     let shown = Shown::default();
     let clicked = Rc::clone(&shown);
@@ -118,12 +125,15 @@ fn serve(app: &AppHandle, notices: &Receiver<Notice>) -> Result<(), dbus::Error>
             true
         },
     )?;
+    if let Some(notice) = unsent.take() {
+        keep(&shown, &bus, notice, unsent)?;
+    }
     loop {
         // No click comes while no notice shows, so the thread sleeps until
         // the next one.
         if shown.borrow().is_empty() {
             match notices.recv() {
-                Ok(notice) => keep(&shown, &bus, notice),
+                Ok(notice) => keep(&shown, &bus, notice, unsent)?,
                 Err(_) => return Ok(()),
             }
         } else {
@@ -132,7 +142,7 @@ fn serve(app: &AppHandle, notices: &Receiver<Notice>) -> Result<(), dbus::Error>
         // The notices that came meanwhile show at once.
         loop {
             match notices.try_recv() {
-                Ok(notice) => keep(&shown, &bus, notice),
+                Ok(notice) => keep(&shown, &bus, notice, unsent)?,
                 Err(TryRecvError::Empty) => break,
                 Err(TryRecvError::Disconnected) => return Ok(()),
             }
@@ -140,8 +150,14 @@ fn serve(app: &AppHandle, notices: &Receiver<Notice>) -> Result<(), dbus::Error>
     }
 }
 
-/// Shows notice, and keeps in shown what a click on it opens.
-fn keep(shown: &Shown, bus: &LocalConnection, notice: Notice) {
+/// Shows notice, and keeps in shown what a click on it opens. When the
+/// connection failed, it keeps notice in unsent and returns the error.
+fn keep(
+    shown: &Shown,
+    bus: &LocalConnection,
+    notice: Notice,
+    unsent: &mut Option<Notice>,
+) -> Result<(), dbus::Error> {
     match show(bus, &notice) {
         Ok(id) => {
             let mut shown = shown.borrow_mut();
@@ -152,8 +168,13 @@ fn keep(shown: &Shown, bus: &LocalConnection, notice: Notice) {
             }
             shown.push_back((id, notice.target));
         }
+        Err(err) if !bus.channel().is_connected() => {
+            *unsent = Some(notice);
+            return Err(err);
+        }
         Err(err) => eprintln!("Dagu Desktop: cannot show a notification: {err}"),
     }
+    Ok(())
 }
 
 /// Removes the notice id from shown, and returns what a click on it opens.
