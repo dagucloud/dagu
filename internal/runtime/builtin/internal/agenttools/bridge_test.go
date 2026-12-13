@@ -235,7 +235,8 @@ func call(t *testing.T, ctx context.Context, session *mcpsdk.ClientSession, name
 const initializeRequest = `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"t","version":"1"}}}`
 
 // The bridge listens on 127.0.0.1 at the path /mcp with a new secret of 32
-// random bytes, and answers 401 to a request without the secret.
+// random bytes, and answers 401 to a request without the secret. Only a
+// request with the secret counts as reaching the bridge.
 func TestBridgeAuth(t *testing.T) {
 	t.Parallel()
 
@@ -265,7 +266,10 @@ func TestBridgeAuth(t *testing.T) {
 	assert.Equal(t, http.StatusUnauthorized, post(""))
 	assert.Equal(t, http.StatusUnauthorized, post(first.Secret()), "the scheme Bearer is required")
 	assert.Equal(t, http.StatusUnauthorized, post("Bearer "+second.Secret()), "the secret of another attempt")
+	assert.False(t, first.Reached(), "a refused request does not reach the bridge")
 	assert.Equal(t, http.StatusOK, post("Bearer "+first.Secret()))
+	assert.True(t, first.Reached())
+	assert.False(t, second.Reached())
 	assert.Empty(t, lastSession, "the bridge keeps no session")
 }
 

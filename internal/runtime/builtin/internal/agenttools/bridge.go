@@ -119,6 +119,9 @@ type Bridge struct {
 	// subRuns records the child run of each call, in the order of the calls.
 	subRuns []ir.SubDAGRun
 
+	// reached is set by the first request that carries the secret.
+	reached atomic.Bool
+
 	closed    atomic.Bool
 	closeOnce sync.Once
 	closeErr  error
@@ -225,6 +228,10 @@ func (b *Bridge) URL() string { return b.url }
 // an error.
 func (b *Bridge) Secret() string { return b.secret }
 
+// Reached reports whether a request with the secret of the attempt has
+// arrived, so a caller can tell a CLI that never reached the bridge.
+func (b *Bridge) Reached() bool { return b.reached.Load() }
+
 // ToolNames lists the tools of the bridge in the order of the catalog.
 func (b *Bridge) ToolNames() []string { return append([]string(nil), b.names...) }
 
@@ -301,6 +308,7 @@ func (b *Bridge) authenticate(next http.Handler) http.Handler {
 			unauthorized(w)
 			return
 		}
+		b.reached.Store(true)
 		if r.URL.Path != BridgePath {
 			http.NotFound(w, r)
 			return
