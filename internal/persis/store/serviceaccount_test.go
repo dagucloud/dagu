@@ -357,6 +357,23 @@ func TestServiceAccountAddKeyConflictsModify(t *testing.T) {
 	assert.Equal(t, 2, runs)
 }
 
+// A key added while the clock is not ahead of the account's last write still
+// changes the account, so a Modify that read it before the key conflicts.
+func TestServiceAccountAddKeyAdvancesUpdatedAt(t *testing.T) {
+	ctx := context.Background()
+	s := newServiceAccountStore()
+	account := newServiceAccount("ci")
+	account.UpdatedAt = time.Now().UTC().Add(time.Hour)
+	require.NoError(t, s.Create(ctx, account))
+
+	require.NoError(t, s.AddKey(ctx, account.ID,
+		func(context.Context, *auth.ServiceAccount, func() error) error { return nil }))
+
+	stored, err := s.GetByID(ctx, account.ID)
+	require.NoError(t, err)
+	assert.True(t, stored.UpdatedAt.After(account.UpdatedAt), "stored %s, before %s", stored.UpdatedAt, account.UpdatedAt)
+}
+
 // A delete keeps the account when its keys cannot be deleted, and holds back
 // another process's key add from the deletion of the keys to the deletion of
 // the account, so no key outlives its account.
