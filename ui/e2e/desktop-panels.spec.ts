@@ -32,6 +32,13 @@ async function openPanel(
 }
 
 const settings = {
+  trayAvailable: true,
+  serviceHint: 'Run the server and scheduler when you sign in.',
+  startup: {
+    launchAtLogin: true,
+    startMinimized: true,
+    startDaguAutomatically: true,
+  },
   port: 8080,
   url: 'http://127.0.0.1:8080',
   coordinator: false,
@@ -97,6 +104,61 @@ test('desktop keeps the last shortcut if saving fails @webkit', async ({
   );
   await expect(help).toContainText('⇧⌘H');
   await expect(help).toBeEnabled();
+});
+
+test('desktop startup separates login, window and service choices @webkit', async ({
+  page,
+}) => {
+  let startup = settings.startup;
+  await openPanel(page, 'settings', (command, args) => {
+    if (command === 'read_settings') return { ...settings, startup };
+    if (command === 'save_startup') {
+      startup = args!.startup as typeof startup;
+    }
+  });
+  const login = page.getByRole('checkbox', { name: /Launch at login/ });
+  const minimized = page.getByRole('checkbox', { name: /Start minimized/ });
+  const service = page.getByRole('checkbox', {
+    name: /Start Dagu automatically/,
+  });
+  await expect(login).toBeChecked();
+  await expect(minimized).toBeChecked();
+  await expect(service).toBeChecked();
+  await minimized.uncheck();
+  await login.uncheck();
+  await expect(minimized).toBeDisabled();
+  await expect(service).toBeChecked();
+  await service.uncheck();
+  await expect(login).toBeEnabled();
+  await page.reload();
+  await expect(login).toBeEnabled();
+  await expect(login).not.toBeChecked();
+  await expect(service).not.toBeChecked();
+  await login.check();
+  await expect(minimized).toBeEnabled();
+  await expect(minimized).not.toBeChecked();
+  await expect(service).not.toBeChecked();
+});
+
+test('desktop startup restores the login choice on failure @webkit', async ({
+  page,
+}) => {
+  await openPanel(page, 'settings', (command) => {
+    if (command === 'read_settings') {
+      return { ...settings, trayAvailable: false };
+    }
+    throw new Error('Cannot update the login item');
+  });
+  const login = page.getByRole('checkbox', { name: /Launch at login/ });
+  await expect(
+    page.getByRole('checkbox', { name: /Start minimized/ })
+  ).toBeDisabled();
+  await login.uncheck();
+  await expect(page.getByRole('status')).toContainText(
+    'Cannot update the login item'
+  );
+  await expect(login).toBeChecked();
+  await expect(login).toBeEnabled();
 });
 
 test('desktop skips unchanged ports and protects edits on refocus @webkit', async ({

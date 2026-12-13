@@ -16,21 +16,19 @@ use rfd::MessageButtons;
 use serde::Serialize;
 use tauri::{AppHandle, Manager, State, Url, WebviewUrl, WebviewWindowBuilder};
 
-#[cfg(any(target_os = "linux", target_os = "macos"))]
-use super::login;
-use super::{poll_now, restart, save, tell};
+use super::{Tray, login, poll_now, restart, save, tell};
 use crate::service::credentials::{BROWSER_PASSWORD, Credentials, Keychain, Store};
-use crate::service::settings::{self, Settings};
+use crate::service::settings::{self, Settings, Startup};
 #[cfg(target_os = "linux")]
 use crate::service::systemd::removable;
-use crate::service::{desktop_folder, settings_file};
+use crate::service::{Registration, desktop_folder, settings_file};
 use crate::window::{self, Locator};
 
 const LABEL: &str = "settings";
 const PAGE: &str = "settings.html";
 const TITLE: &str = "Dagu Desktop Settings";
 // Windows has no developer tools or maintenance sections.
-const SIZE: (f64, f64) = (560.0, if cfg!(windows) { 460.0 } else { 760.0 });
+const SIZE: (f64, f64) = (560.0, if cfg!(windows) { 660.0 } else { 760.0 });
 /// The variable of the peer token, which the keychain keeps when the
 /// profile sets it (Spec 108).
 const PEER_TOKEN: &str = "DAGU_PEER_TOKEN";
@@ -69,6 +67,9 @@ const NOTICES: &str = "THIRD-PARTY-NOTICES.txt";
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct View {
+    startup: Startup,
+    tray_available: bool,
+    service_hint: &'static str,
     port: Option<u16>,
     /// The address a browser opens, while TCP listens.
     url: Option<String>,
@@ -149,8 +150,13 @@ fn is_page(url: &Url) -> bool {
 }
 
 #[tauri::command]
-pub(crate) async fn read_settings(locator: State<'_, Arc<Locator>>) -> Result<View, String> {
+pub(crate) async fn read_settings(
+    app: AppHandle,
+    locator: State<'_, Arc<Locator>>,
+) -> Result<View, String> {
     let settings = read()?;
+    let tray = app.state::<Tray>();
+    let registration = *tray.registration.lock().unwrap();
     let report = locator.report().ok();
     let username = settings
         .desktop_user
@@ -162,10 +168,35 @@ pub(crate) async fn read_settings(locator: State<'_, Arc<Locator>>) -> Result<Vi
         mcp_clients: crate::tools::mcp::clients(),
         ..view(
             &settings,
+            registration,
+            tray.shown,
             report.as_ref().and_then(|report| report.url.clone()),
             report.and_then(|report| report.coordinator),
         )
     })
+}
+
+/// Updates login immediately and leaves the current service alone.
+#[tauri::command]
+pub(crate) async fn save_startup(app: AppHandle, startup: Startup) -> Result<(), String> {
+    let tray = app.state::<Tray>();
+    let registration = tray.registration.lock().unwrap();
+    let previous = read()?.startup;
+    let login_changed = previous.launch_at_login != startup.launch_at_login
+        || (startup.launch_at_login && previous.start_minimized != startup.start_minimized);
+    if login_changed {
+        if matches!(*registration, Registration::Other(_)) {
+            return Err("Switch to this installation before changing login settings.".to_owned());
+        }
+        login::apply(startup).map_err(|err| format!("Cannot update the login item: {err}"))?;
+    }
+    if let Err(err) = save(|settings| settings::set_startup(settings, startup)) {
+        if login_changed && let Err(restore) = login::apply(previous) {
+            return Err(format!("{err} Cannot restore the login item: {restore}"));
+        }
+        return Err(err);
+    }
+    Ok(())
 }
 
 /// Saves port as the port of the service, which restarts to listen on it.
@@ -287,7 +318,7 @@ fn remove() -> Result<(), String> {
     #[cfg(target_os = "macos")]
     {
         crate::service::agent::remove()?;
-        login::apply(false).map_err(|err| format!("Cannot remove the login item: {err}"))?;
+        login::remove().map_err(|err| format!("Cannot remove the login item: {err}"))?;
     }
     Ok(())
 }
@@ -359,12 +390,31 @@ fn read() -> Result<Settings, String> {
 
 /// Returns what the page shows of settings, with the browser address and
 /// the coordinator address that the server reports.
-fn view(settings: &Settings, url: Option<String>, coordinator_address: Option<String>) -> View {
+fn view(
+    settings: &Settings,
+    registration: Registration,
+    tray_available: bool,
+    url: Option<String>,
+    coordinator_address: Option<String>,
+) -> View {
     let ca_file = settings
         .data_dir()
         .map(|data| in_folder(Path::new(data), &PEER_CA_FILE))
         .filter(|ca| ca.is_file());
     View {
+        startup: settings.startup,
+        tray_available,
+        service_hint: match registration {
+            Registration::NeedsApproval => "Allow Dagu Desktop in Login Items to run schedules.",
+            _ if !settings.should_start() => {
+                "Choose Start Dagu in the Dagu menu to run the server and scheduler."
+            }
+            Registration::WhileOpen => "Without systemd, Dagu runs only while the app is open.",
+            Registration::Registered if cfg!(target_os = "linux") => {
+                "Run the server and scheduler at system startup."
+            }
+            _ => "Run the server and scheduler when you sign in.",
+        },
         port: settings.port,
         url,
         coordinator: settings.coordinator.enabled,
@@ -457,8 +507,14 @@ mod tests {
         fs::write(coordinator.join("peer-ca.crt"), "ca").unwrap();
         let generated = settings(&dir.0, "OTHER");
 
-        let page = serde_json::to_value(view(&generated, None, Some("127.0.0.1:50055".to_owned())))
-            .unwrap();
+        let page = serde_json::to_value(view(
+            &generated,
+            Registration::Registered,
+            true,
+            None,
+            Some("127.0.0.1:50055".to_owned()),
+        ))
+        .unwrap();
 
         assert_eq!(page["coordinatorAddress"], "127.0.0.1:50055");
         assert_eq!(page["port"], 8080);

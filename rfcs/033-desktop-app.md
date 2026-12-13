@@ -130,8 +130,8 @@ dismisses the error.
   Dagu.
 - Quit Dagu Desktop stops Dagu as Stop Dagu does and quits. Dagu stays
   stopped, also across restarts of the service, until Dagu Desktop opens
-  again, by the user or at login, which starts it. A Dagu that Stop Dagu
-  stopped before stays stopped until Start Dagu. A logout, restart or
+  again, by the user or at login. It resumes if automatic startup is on.
+  An explicit Stop Dagu lasts until Start Dagu. A logout, restart or
   shutdown quits the app without stopping Dagu. Closing the window leaves
   the app in the tray.
 - On macOS, the menu bar icon stays available. While any window is open,
@@ -142,9 +142,14 @@ dismisses the error.
   palette, navigation or reload updates open windows. On macOS Settings
   and Keyboard Shortcuts can also be rebound. The app stores overrides
   in `shortcuts.json` in the Desktop folder, separate from service settings.
-- While the background service is registered, the app starts at login,
-  hidden in the tray, so that the icon shows whenever Dagu runs in the
-  login session.
+- Settings → Startup has three switches, all on by default. Launch at
+  login opens the app at sign-in. Start minimized keeps the window closed
+  on that launch when the desktop has a tray. The choice is remembered
+  when Launch at login is off.
+- Start Dagu automatically controls the server and scheduler independently
+  of the window. With it off, the host still answers Start Dagu but waits
+  for that command on its next start. Changing these settings leaves the
+  current service and any explicit Stop Dagu in effect.
 - The window acts as one Dagu user, the desktop user, and has no Sign out.
   Open in Browser reaches the same server through its normal sign-in page.
 - Without a tray, as on GNOME without an indicator extension, the app stays
@@ -247,9 +252,9 @@ The app never runs Dagu as its own child, so closing the window or a crash
 of the app leaves scheduling alone. The host answers `start`, `stop` and
 `status` from the app over private IPC.
 
-A per-user `settings.json` holds the desired state, whether Quit set it,
-the desktop profile, the desktop user binding, the port, the coordinator
-choice and the active version, and no credential. It lives in the
+A per-user `settings.json` holds startup choices, the desired state and
+whether Quit set it, the desktop profile and user binding, the port,
+coordinator choice and active version. It holds no credential and lives in the
 per-user Desktop folder: `~/Library/Application Support/Dagu Desktop`,
 `~/.local/share/dagu-desktop` or `%LOCALAPPDATA%\Dagu Desktop`.
 

@@ -4,6 +4,7 @@
   "windows": ["settings"],
   "permissions": [
     "allow-read-settings",
+    "allow-save-startup",
     "allow-save-port",
     "allow-save-coordinator",
     "allow-show-peer-token",

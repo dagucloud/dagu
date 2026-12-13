@@ -6,6 +6,9 @@
 'use strict';
 
 (() => {
+  const login = element('launch-at-login');
+  const minimized = element('start-minimized');
+  const automatic = element('start-dagu-automatically');
   const port = element('port');
   const coordinator = element('coordinator');
   const client = element('mcp-client');
@@ -26,6 +29,15 @@
   }
 
   function render(view) {
+    login.checked = view.startup.launchAtLogin;
+    minimized.checked = view.startup.startMinimized;
+    minimized.disabled = !login.checked || !view.trayAvailable;
+    element('minimized-hint').textContent = view.trayAvailable
+      ? 'Keep the window closed at login.'
+      : 'A system tray is required to hide the window.';
+    automatic.checked = view.startup.startDaguAutomatically;
+    element('service-hint').textContent = view.serviceHint;
+
     // Preserve an unfinished edit across window switches and other saves.
     if (!edited()) port.value = view.port ?? '';
     savedPort = String(view.port ?? '');
@@ -68,6 +80,19 @@
   }
 
   const run = desktopPanel('read_settings', render);
+  element('startup').addEventListener('change', () => {
+    const startup = {
+      launchAtLogin: login.checked,
+      startMinimized: minimized.checked,
+      startDaguAutomatically: automatic.checked,
+    };
+    run(
+      'save_startup',
+      { startup },
+      'Saving startup settings…',
+      'Saved. Changes apply at the next startup.',
+    );
+  });
   port.addEventListener('input', updateSave);
   port.addEventListener('keydown', (event) => {
     if (event.key === 'Escape') {

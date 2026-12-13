@@ -265,7 +265,11 @@ input[type="checkbox"] {
   height: 16px;
 }
 
-#coordinator {
+label.row:has(input[disabled]) {
+  opacity: 0.55;
+}
+
+input.switch {
   appearance: none;
   border: 0;
   width: 32px;
@@ -275,7 +279,7 @@ input[type="checkbox"] {
   background: var(--muted);
 }
 
-#coordinator::before {
+input.switch::before {
   content: '';
   display: block;
   width: 15px;
@@ -284,11 +288,11 @@ input[type="checkbox"] {
   background: white;
 }
 
-#coordinator:checked {
+input.switch:checked {
   background: var(--primary);
 }
 
-#coordinator:checked::before {
+input.switch:checked::before {
   margin-left: auto;
 }
 

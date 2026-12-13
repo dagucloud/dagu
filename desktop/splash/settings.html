@@ -20,6 +20,24 @@ SPDX-License-Identifier: GPL-3.0-or-later
       </header>
       <fieldset id="controls" disabled>
         <section>
+          <h2>Startup</h2>
+          <div class="group" id="startup">
+            <label class="row">
+              <span>Launch at login<span class="hint">Open Dagu Desktop when you sign in.</span></span>
+              <input type="checkbox" class="switch" id="launch-at-login" />
+            </label>
+            <label class="row">
+              <span>Start minimized<span class="hint" id="minimized-hint"></span></span>
+              <input type="checkbox" class="switch" id="start-minimized" />
+            </label>
+            <label class="row">
+              <span>Start Dagu automatically<span class="hint" id="service-hint"></span></span>
+              <input type="checkbox" class="switch" id="start-dagu-automatically" />
+            </label>
+          </div>
+        </section>
+
+        <section>
           <h2>Local service</h2>
           <div class="group">
             <form id="port-form">
@@ -55,7 +73,7 @@ SPDX-License-Identifier: GPL-3.0-or-later
                 <label for="coordinator">Coordinator<span class="hint">Connect workers on this computer.</span></label>
                 <div class="actions">
                   <button type="button" id="show-peer-token">Show peer token…</button>
-                  <input type="checkbox" id="coordinator" />
+                  <input type="checkbox" class="switch" id="coordinator" />
                 </div>
               </div>
               <div id="worker-details" hidden>

@@ -155,16 +155,19 @@ pub(crate) fn show_other_server(app: &AppHandle, url: String, pid: u32, record: 
     poll_now(app);
 }
 
-/// Shows how the OS service manager runs the host for this app, once the
-/// app registered the service, and makes the app start at login, hidden in
-/// the tray, until removing the service removes the login item. The login
-/// item starts an AppImage from the link that registering made, so that
-/// deleting the downloaded image leaves it working.
+/// Refreshes the login item after registration creates the stable AppImage
+/// link. Order the refresh with edits in Settings.
 pub(crate) fn show_registration(app: &AppHandle, registration: Registration) {
-    if let Err(err) = login::apply(true) {
+    let tray = app.state::<Tray>();
+    let mut current = tray.registration.lock().unwrap();
+    *current = registration;
+    if !matches!(registration, Registration::Other(_))
+        && let Some(settings) = read_settings()
+        && let Err(err) = login::apply(settings.startup)
+    {
         eprintln!("Dagu Desktop: cannot update the login item: {err}");
     }
-    *app.state::<Tray>().registration.lock().unwrap() = registration;
+    drop(current);
     poll_now(app);
 }
 
@@ -654,7 +657,7 @@ pub(crate) fn start_after_quit() -> Result<(), String> {
         quit
     })
     .map_err(|err| err.to_string())?;
-    if !quit {
+    if !quit || !read_settings().is_some_and(|settings| settings.should_start()) {
         return Ok(());
     }
     match service::send(Command::Start) {

@@ -18,6 +18,7 @@ const COMMANDS: &[&str] = &[
     "save_download",
     "save_file",
     "read_settings",
+    "save_startup",
     "read_shortcuts",
     "save_shortcuts",
     "save_port",

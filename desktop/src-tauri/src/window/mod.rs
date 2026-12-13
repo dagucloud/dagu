@@ -146,6 +146,7 @@ pub(crate) fn build(builder: tauri::Builder<Wry>) -> App<Wry> {
             shortcuts::read_shortcuts,
             shortcuts::save_shortcuts,
             tray::settings::read_settings,
+            tray::settings::save_startup,
             tray::settings::save_port,
             tray::settings::save_coordinator,
             tray::settings::show_peer_token,
