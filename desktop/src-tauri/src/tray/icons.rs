@@ -171,11 +171,14 @@ mod tests {
     fn paused_schedules_badge_the_icon() {
         let (plain, paused) = (tray(false).unwrap(), tray(true).unwrap());
         let (width, height) = (paused.width(), paused.height());
-        let radius = (width.min(height) as f32 * BADGE_RADIUS) as u32;
+        // The pixel at the center of the badge, between its bars, at any
+        // size of the icon.
+        let radius = width.min(height) as f32 * BADGE_RADIUS;
+        let center = |side: u32| (side as f32 - radius).floor() as u32;
 
         let [red, green, blue] = BADGE;
         assert_eq!(
-            pixel(&paused, width - radius, height - radius),
+            pixel(&paused, center(width), center(height)),
             [red, green, blue, 255]
         );
         assert_eq!(pixel(&paused, 0, 0), pixel(&plain, 0, 0));

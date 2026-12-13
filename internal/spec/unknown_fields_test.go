@@ -69,6 +69,13 @@ func TestUnknownFieldErrors(t *testing.T) {
 			yaml: "steps:\n  - name: a\n    run: echo a\n    dir: /tmp\n",
 			want: []string{`Step "a": unknown field "dir". It is no longer supported; use "working_dir".`},
 		},
+		{
+			// Spec 103 removed the key: the action decides whether a step is
+			// an agent step.
+			name: "UntrustedKey",
+			yaml: "steps:\n  - name: a\n    run: echo a\n    untrusted: true\n",
+			want: []string{`Step "a": unknown field "untrusted".`},
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()

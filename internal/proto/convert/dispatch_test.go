@@ -202,6 +202,20 @@ func TestDispatchTaskPassedEnvRoundTrips(t *testing.T) {
 	assert.Equal(t, []string{"TODAY=2026-01-01", "GH_USER=octocat"}, got.PassedEnv)
 }
 
+func TestDispatchTaskParentSecretsRoundTrips(t *testing.T) {
+	t.Parallel()
+
+	task := &dispatch.DispatchTask{ParentSecrets: []string{"s3cr3t", "other"}}
+
+	protoTask, err := convert.DispatchTaskToProto(task)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"s3cr3t", "other"}, protoTask.ParentSecrets)
+
+	got, err := convert.ProtoToDispatchTask(protoTask)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"s3cr3t", "other"}, got.ParentSecrets)
+}
+
 func TestDispatchTaskTargetNodesRoundTrips(t *testing.T) {
 	t.Parallel()
 

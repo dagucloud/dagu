@@ -85,8 +85,8 @@ func endsWithGitSafety(params string) bool {
 	return ok && (rest == "" || strings.HasSuffix(rest, " "))
 }
 
-// withGitSafety returns env with the variables of GitSafetyEntries.
-func withGitSafety(env []string) []string {
+// WithGitSafety returns env with the variables of GitSafetyEntries.
+func WithGitSafety(env []string) []string {
 	lookup := func(name string) (string, bool) {
 		for _, e := range slices.Backward(env) {
 			key, value, ok := strings.Cut(e, "=")
@@ -109,7 +109,7 @@ func withGitSafety(env []string) []string {
 type gitSafetyKeyType struct{}
 
 // WithGitSafetyContext marks ctx as the context of a trusted step of a run with
-// an untrusted step: StartManagedProcess adds the variables of withGitSafety.
+// an untrusted step: StartManagedProcess adds the variables of WithGitSafety.
 func WithGitSafetyContext(ctx context.Context) context.Context {
 	return context.WithValue(ctx, gitSafetyKeyType{}, true)
 }

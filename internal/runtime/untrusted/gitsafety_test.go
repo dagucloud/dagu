@@ -20,22 +20,22 @@ import (
 func TestWithGitSafety(t *testing.T) {
 	t.Parallel()
 
-	got := withGitSafety([]string{"PATH=/bin"})
+	got := WithGitSafety([]string{"PATH=/bin"})
 	assert.ElementsMatch(t, []string{
 		"PATH=/bin", "GIT_CONFIG_COUNT=1", "GIT_CONFIG_KEY_0=safe.bareRepository", "GIT_CONFIG_VALUE_0=explicit",
 	}, got)
 
-	got = withGitSafety([]string{"GIT_CONFIG_COUNT=1", "GIT_CONFIG_KEY_0=user.name", "GIT_CONFIG_VALUE_0=dagu"})
+	got = WithGitSafety([]string{"GIT_CONFIG_COUNT=1", "GIT_CONFIG_KEY_0=user.name", "GIT_CONFIG_VALUE_0=dagu"})
 	assert.ElementsMatch(t, []string{
 		"GIT_CONFIG_KEY_0=user.name", "GIT_CONFIG_VALUE_0=dagu",
 		"GIT_CONFIG_COUNT=2", "GIT_CONFIG_KEY_1=safe.bareRepository", "GIT_CONFIG_VALUE_1=explicit",
 	}, got)
 
-	again := withGitSafety(got)
+	again := WithGitSafety(got)
 	assert.ElementsMatch(t, got, again, "the setting is added once")
 
 	// Git applies the last entry of a key, so a later "all" turns it off.
-	got = withGitSafety([]string{
+	got = WithGitSafety([]string{
 		"GIT_CONFIG_COUNT=2",
 		"GIT_CONFIG_KEY_0=safe.bareRepository", "GIT_CONFIG_VALUE_0=explicit",
 		"GIT_CONFIG_KEY_1=safe.bareRepository", "GIT_CONFIG_VALUE_1=all",
@@ -47,12 +47,12 @@ func TestWithGitSafety(t *testing.T) {
 	}, got)
 
 	// Git reads GIT_CONFIG_PARAMETERS after the counted entries.
-	got = withGitSafety([]string{"GIT_CONFIG_PARAMETERS='core.editor=vi' 'safe.bareRepository=all'"})
+	got = WithGitSafety([]string{"GIT_CONFIG_PARAMETERS='core.editor=vi' 'safe.bareRepository=all'"})
 	assert.ElementsMatch(t, []string{
 		"GIT_CONFIG_PARAMETERS='core.editor=vi' 'safe.bareRepository=all' 'safe.bareRepository=explicit'",
 		"GIT_CONFIG_COUNT=1", "GIT_CONFIG_KEY_0=safe.bareRepository", "GIT_CONFIG_VALUE_0=explicit",
 	}, got)
-	assert.ElementsMatch(t, got, withGitSafety(got), "the setting is added once")
+	assert.ElementsMatch(t, got, WithGitSafety(got), "the setting is added once")
 }
 
 // Git refuses a count with a missing entry, so the check stops at the first
@@ -81,7 +81,7 @@ func TestGitSafetyOverridesParameters(t *testing.T) {
 	}
 
 	cmd := exec.Command("git", "config", "--get", gitSafetyKey)
-	cmd.Env = withGitSafety(append(cmd.Environ(), "GIT_CONFIG_PARAMETERS='safe.bareRepository=all'"))
+	cmd.Env = WithGitSafety(append(cmd.Environ(), "GIT_CONFIG_PARAMETERS='safe.bareRepository=all'"))
 	out, err := cmd.Output()
 	require.NoError(t, err)
 	assert.Equal(t, gitSafetyValue, strings.TrimSpace(string(out)))

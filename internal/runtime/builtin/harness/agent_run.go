@@ -11,7 +11,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"slices"
 	"strings"
 	"time"
 
@@ -23,6 +22,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logpath"
 	"github.com/dagucloud/dagu/v2/internal/cmn/masking"
+	"github.com/dagucloud/dagu/v2/internal/cmn/runenv"
 	cmnvalue "github.com/dagucloud/dagu/v2/internal/cmn/value"
 	"github.com/dagucloud/dagu/v2/internal/connection"
 	"github.com/dagucloud/dagu/v2/internal/ir"
@@ -326,7 +326,10 @@ func (a *agentHarness) run(ctx context.Context) error {
 	// output of another step can carry one that the load cannot see, and a
 	// shell pattern passes as written.
 	secrets := runSecrets(ctx)
-	checked := []struct{ field, text string }{{"prompt", prompt}, {"system", system}}
+	// The adapter gave the attempt the model of its connection, with its
+	// references resolved.
+	model, _ := a.configs[0].flags["model"].(string)
+	checked := []struct{ field, text string }{{"prompt", prompt}, {"system", system}, {"model", model}}
 	if run.CLI != nil && run.CLI.Builtin != nil && run.CLI.Builtin.Shell != nil {
 		for _, list := range []struct {
 			field    string
@@ -349,7 +352,7 @@ func (a *agentHarness) run(ctx context.Context) error {
 		}
 		// The schema argument is checked as it is passed, in each spelling
 		// of a secret that the masker knows, its JSON escapes included.
-		if text := string(jsonSchema); masking.NewValueMasker(secrets).MaskString(text) != text {
+		if holdsSecret(string(jsonSchema), secrets) {
 			return errors.New("agent.run: the output_schema holds the value of a secret of the run, which never goes in the arguments of the CLI")
 		}
 	}
@@ -410,9 +413,6 @@ func (a *agentHarness) run(ctx context.Context) error {
 	}
 	defer func() { _ = cleanupStdoutSpool(spool) }()
 
-	// The adapter gave the attempt the model of its connection, with its
-	// references resolved.
-	model, _ := cfg.flags["model"].(string)
 	// The dialect gets the options that point the CLI at the relay, as
 	// harness.run passes them.
 	cfg.flags = conn.flags(cfg.flags)
@@ -589,9 +589,44 @@ func runSecrets(ctx context.Context) []string {
 	return values
 }
 
-// holdsSecret reports whether text holds one of secrets.
+// requiredEnv names the variables that the CLI needs to run. One that holds
+// a secret stays, and the start of the CLI then fails (Spec 103).
+var requiredEnv = map[string]bool{
+	"HOME": true, "TMPDIR": true, "PATH": true, runenv.EnvKeyDAGUOutputFile: true,
+}
+
+// withoutSecretValues returns env without each variable whose value holds one
+// of secrets (Spec 103). Such a variable can come from a step of the run that
+// the agent step never names, such as the output: variable of an earlier
+// step, so the CLI runs without it, and log names each variable once, never
+// its value. A variable of requiredEnv stays: the final check of the
+// environment of the CLI fails its start instead.
+func withoutSecretValues(env, secrets []string, log io.Writer) []string {
+	if len(secrets) == 0 {
+		return env
+	}
+	masker := masking.NewValueMasker(secrets)
+	kept := make([]string, 0, len(env))
+	dropped := make(map[string]bool)
+	for _, entry := range env {
+		key, value, _ := strings.Cut(entry, "=")
+		if requiredEnv[key] || !masker.Matches(value) {
+			kept = append(kept, entry)
+			continue
+		}
+		if !dropped[key] {
+			dropped[key] = true
+			_, _ = fmt.Fprintf(log, "agent: the variable %s holds the value of a secret of the run and does not reach the CLI\n", key)
+		}
+	}
+	return kept
+}
+
+// holdsSecret reports whether text holds one of secrets, in any spelling that
+// masking knows, a value equal to the mask included. It is the one test of a
+// secret at the boundary of an agent step (Spec 103).
 func holdsSecret(text string, secrets []string) bool {
-	return slices.ContainsFunc(secrets, func(secret string) bool { return strings.Contains(text, secret) })
+	return masking.NewValueMasker(secrets).Matches(text)
 }
 
 // keepsAgentKind reports whether a failure of kind keeps its kind when the
@@ -628,6 +663,7 @@ func (a *agentHarness) runCLI(ctx context.Context, cfg providerConfig, command a
 		a.mu.Unlock()
 		return 0, nil, err
 	}
+	cmd.Env = withoutSecretValues(cmd.Env, runSecrets(ctx), conn.stepLog)
 	// A variable of the command replaces each of its name: a start under
 	// isolation passes the list as it is, and a CLI reads the first.
 	cmd.Env = conn.environ(cmd.Env)
@@ -637,6 +673,10 @@ func (a *agentHarness) runCLI(ctx context.Context, cfg providerConfig, command a
 	}
 	if command.dir != "" {
 		cmd.Dir = command.dir
+	}
+	if holdsSecret(cmd.Dir, runSecrets(ctx)) {
+		a.mu.Unlock()
+		return 0, nil, errors.New("agent.run: the working directory holds the value of a secret of the run, which never reaches the CLI")
 	}
 	if cmd.Dir != "" {
 		if err := os.MkdirAll(cmd.Dir, 0o750); err != nil {

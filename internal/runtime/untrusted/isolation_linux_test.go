@@ -29,6 +29,7 @@ import (
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/cmdutil"
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
+	"github.com/dagucloud/dagu/v2/internal/cmn/masking"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"golang.org/x/sys/unix"
@@ -338,6 +339,104 @@ func TestIsolatedStepRunsAsTheRestrictedUser(t *testing.T) {
 	output, err := os.ReadFile(outputFile)
 	require.NoError(t, err)
 	assert.Equal(t, "answer=42\n", string(output))
+}
+
+// runEnv starts /usr/bin/env as a process of step and returns the variables
+// that it printed.
+func runEnv(t *testing.T, ctx context.Context, step *Step, dir string, env ...string) (map[string]string, error) {
+	t.Helper()
+	cmd := exec.Command("/usr/bin/env") //nolint:gosec
+	cmd.Dir = dir
+	cmd.Env = env
+	var stdout bytes.Buffer
+	cmd.Stdout = &stdout
+	process, err := StartManagedProcess(WithStep(ctx, step), cmd)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = process.Release() }()
+	require.NoError(t, process.Wait())
+	got := map[string]string{}
+	for line := range strings.SplitSeq(strings.TrimSpace(stdout.String()), "\n") {
+		name, value, _ := strings.Cut(line, "=")
+		got[name] = value
+	}
+	return got, nil
+}
+
+// A process of an untrusted step gets exactly the variables of its command
+// but those whose names start with DAGU_, DAGU_OUTPUT_FILE kept. With
+// isolation it also gets its own HOME and TMPDIR. The first process marks the
+// start of the step, once (Spec 103).
+func TestUntrustedStepEnvironment(t *testing.T) {
+	for name, sandbox := range map[string]bool{
+		"sandbox off":  false,
+		"sandbox user": true,
+	} {
+		t.Run(name, func(t *testing.T) {
+			if sandbox {
+				requireIsolation(t)
+			}
+			ctx := context.Background()
+			workDir := testWorkDir(t)
+			req := testRequest(t, workDir, workDir)
+			req.Sandbox = sandbox
+			starts := 0
+			req.OnStart = func() { starts++ }
+			step, err := beginStep(t, ctx, req)
+			require.NoError(t, err)
+
+			env := []string{"PATH=/usr/bin:/bin", "PLAIN=kept", "DAGU_OUTPUT_FILE=/tmp/step.out", "DAGU_SECRET=hidden"}
+			got, err := runEnv(t, ctx, step, workDir, env...)
+			require.NoError(t, err)
+			_, err = runEnv(t, ctx, step, workDir, env...)
+			require.NoError(t, err)
+
+			want := map[string]string{"PATH": "/usr/bin:/bin", "PLAIN": "kept", "DAGU_OUTPUT_FILE": "/tmp/step.out"}
+			if sandbox {
+				want["HOME"], want["TMPDIR"] = step.Home(), step.Home()
+			}
+			assert.Equal(t, want, got)
+			assert.Equal(t, 1, starts)
+		})
+	}
+}
+
+// A process of an untrusted step does not start while a variable of its
+// final environment, after isolation set HOME and TMPDIR, holds the value of
+// a secret of the run. The error names the variable, not the value, and the
+// step does not count as started (Spec 103).
+func TestUntrustedStepEnvironmentHoldsSecret(t *testing.T) {
+	for name, sandbox := range map[string]bool{
+		"sandbox off":  false,
+		"sandbox user": true,
+	} {
+		t.Run(name, func(t *testing.T) {
+			if sandbox {
+				requireIsolation(t)
+			}
+			ctx := context.Background()
+			workDir := testWorkDir(t)
+			req := testRequest(t, workDir, workDir)
+			req.Sandbox = sandbox
+			started := false
+			req.OnStart = func() { started = true }
+			req.Secrets = masking.NewValueMasker([]string{"s3cr3t"})
+			step, err := beginStep(t, ctx, req)
+			require.NoError(t, err)
+
+			_, err = runEnv(t, ctx, step, workDir, "PATH=/usr/bin:/bin", "PLAIN=has-s3cr3t")
+			require.ErrorContains(t, err, "the variable PLAIN that the process needs holds the value of a secret of the run")
+			assert.NotContains(t, err.Error(), "s3cr3t")
+			if sandbox {
+				// The HOME that isolation sets is checked too.
+				step.secrets = masking.NewValueMasker([]string{step.Home()})
+				_, err = runEnv(t, ctx, step, workDir, "PATH=/usr/bin:/bin")
+				require.ErrorContains(t, err, "the variable HOME that the process needs")
+			}
+			assert.False(t, started)
+		})
+	}
 }
 
 // An isolated step's folder is in its HOME and belongs to the restricted

@@ -101,3 +101,27 @@ func TestAgentResolvesSecretAtRunStart(t *testing.T) {
 	require.Equal(t, []string{"REG"}, resolver.runStarts)
 	assert.NotContains(t, dag.ReadOutputs(t)["response"], stepSecretValue)
 }
+
+// A child run masks each secret value of its parent run that reaches it, such
+// as a value that the parent passed in its params (Spec 103).
+func TestAgentMasksParentSecrets(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS == "windows" {
+		t.Skip("the steps use a POSIX shell")
+	}
+	const parentValue = "parent-value-xyz789"
+	th := test.Setup(t)
+	dag := th.DAG(t, `
+env:
+  - TOKEN: `+parentValue+`
+steps:
+  - name: main
+    run: echo "token ${TOKEN}"
+    output: RESPONSE
+`)
+	dag.Agent(test.WithAgentOptions(agent.Options{ParentSecrets: []string{parentValue}})).RunSuccess(t)
+
+	response := dag.ReadOutputs(t)["response"]
+	assert.NotContains(t, response, parentValue)
+	assert.Contains(t, response, "*******")
+}
