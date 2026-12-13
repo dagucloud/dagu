@@ -294,6 +294,58 @@ export interface paths {
         patch: operations["updateAPIKey"];
         trace?: never;
     };
+    "/service-accounts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List service accounts
+         * @description Returns the service accounts the caller manages, by name, each with its key count and the latest use of any of its keys.
+         */
+        get: operations["listServiceAccounts"];
+        put?: never;
+        /**
+         * Create service account
+         * @description Creates an enabled service account with no keys.
+         */
+        post: operations["createServiceAccount"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/service-accounts/{serviceAccountId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get service account
+         * @description Returns a service account with its keys, oldest first.
+         */
+        get: operations["getServiceAccount"];
+        put?: never;
+        post?: never;
+        /**
+         * Delete service account
+         * @description Deletes the service account and its keys.
+         */
+        delete: operations["deleteServiceAccount"];
+        options?: never;
+        head?: never;
+        /**
+         * Update service account
+         * @description Changes the name, description, access, or disabled state. Fields left out stay as they are. A disabled account's keys fail to authenticate.
+         */
+        patch: operations["updateServiceAccount"];
+        trace?: never;
+    };
     "/workers": {
         parameters: {
             query?: never;
@@ -10743,6 +10795,75 @@ export interface components {
             /** @description Service-account display name when attributionClass is service_account */
             serviceAccountName?: string;
         };
+        /** @description An identity that holds API keys. Its access applies to every request made with any of its keys. */
+        ServiceAccount: {
+            /** @description Unique identifier. Never changes. */
+            id: string;
+            /** @description Unique name, ignoring case */
+            name: string;
+            /** @description Purpose description */
+            description?: string;
+            role: components["schemas"]["UserRole"];
+            workspaceAccess: components["schemas"]["WorkspaceAccess"];
+            projectGrants?: components["schemas"]["ProjectGrants"];
+            /** @description True stops every key of the account */
+            disabled: boolean;
+            /** @description Number of keys the account holds */
+            keyCount: number;
+            /**
+             * Format: date-time
+             * @description Latest use of any key of the account
+             */
+            lastUsedAt?: string | null;
+            /**
+             * Format: date-time
+             * @description Creation timestamp
+             */
+            createdAt: string;
+            /** @description Creator user ID */
+            createdBy: string;
+            /**
+             * Format: date-time
+             * @description Last update timestamp
+             */
+            updatedAt: string;
+        };
+        /** @description Service account response */
+        ServiceAccountResponse: {
+            serviceAccount: components["schemas"]["ServiceAccount"];
+        };
+        /** @description Service account with its keys */
+        ServiceAccountDetailsResponse: {
+            serviceAccount: components["schemas"]["ServiceAccount"];
+            /** @description Keys of the account, oldest first */
+            apiKeys: components["schemas"]["APIKey"][];
+        };
+        /** @description List of service accounts */
+        ServiceAccountsListResponse: {
+            serviceAccounts: components["schemas"]["ServiceAccount"][];
+        };
+        /** @description Create service account request */
+        CreateServiceAccountRequest: {
+            /** @description 1 to 64 characters after trimming spaces. Unique, ignoring case. */
+            name: string;
+            /** @description Purpose description */
+            description?: string;
+            role: components["schemas"]["UserRole"];
+            workspaceAccess?: components["schemas"]["WorkspaceAccess"];
+            projectGrants?: components["schemas"]["ProjectGrants"];
+        };
+        /** @description Update service account request. Fields left out stay as they are. */
+        UpdateServiceAccountRequest: {
+            /** @description 1 to 64 characters after trimming spaces. Unique, ignoring case. */
+            name?: string;
+            /** @description New description */
+            description?: string;
+            role?: components["schemas"]["UserRole"];
+            workspaceAccess?: components["schemas"]["WorkspaceAccess"];
+            projectGrants?: components["schemas"]["ProjectGrants"];
+            /** @description True stops every key of the account; false restores them */
+            disabled?: boolean;
+        };
         /** @description Generic success response */
         SuccessResponse: {
             /** @description Success message */
@@ -12264,6 +12385,8 @@ export interface components {
         UserId: string;
         /** @description unique identifier of the API key */
         APIKeyId: string;
+        /** @description unique identifier of the service account */
+        ServiceAccountId: string;
         /** @description unique identifier of the webhook profile token */
         WebhookProfileTokenId: string;
         /** @description number of items per page (default is 30, max is 100) */
@@ -13483,6 +13606,322 @@ export interface operations {
                 };
             };
             /** @description Name already exists */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    listServiceAccounts: {
+        parameters: {
+            query?: {
+                /** @description name of the remote node */
+                remoteNode?: components["parameters"]["RemoteNode"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description List of service accounts */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceAccountsListResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Requires admin role, or the manager role in a project */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    createServiceAccount: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateServiceAccountRequest"];
+            };
+        };
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceAccountResponse"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The caller may not create an account with this access */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Name already exists, ignoring case */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    getServiceAccount: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description unique identifier of the service account */
+                serviceAccountId: components["parameters"]["ServiceAccountId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Service account details */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceAccountDetailsResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Requires admin role, or the manager role in a project */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Not found, or not managed by the caller */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    deleteServiceAccount: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description unique identifier of the service account */
+                serviceAccountId: components["parameters"]["ServiceAccountId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Service account deleted */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Requires admin role, or the manager role in a project */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Not found, or not managed by the caller */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    updateServiceAccount: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description unique identifier of the service account */
+                serviceAccountId: components["parameters"]["ServiceAccountId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateServiceAccountRequest"];
+            };
+        };
+        responses: {
+            /** @description Updated service account */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceAccountResponse"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The caller may not give the account this access */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Not found, or not managed by the caller */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Name already exists, ignoring case */
             409: {
                 headers: {
                     [name: string]: unknown;

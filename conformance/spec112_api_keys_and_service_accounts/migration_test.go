@@ -62,21 +62,23 @@ type instance struct {
 	admin string
 }
 
-func start(t *testing.T) *instance {
+// start runs a server on an install that holds the upgraded key, with env
+// added to its environment, and signs in as admin.
+func start(t *testing.T, env ...string) *instance {
 	t.Helper()
 	home := filepath.Join(t.TempDir(), "dagu")
 	require.NoError(t, os.MkdirAll(filepath.Join(home, "dags"), 0o750))
 	require.NoError(t, os.WriteFile(filepath.Join(home, "dags", "hello.yaml"), []byte("steps:\n  - run: echo hello\n"), 0o600))
 	writeUpgradedKey(t, home)
 	port := harness.FreePort(t)
-	server := harness.NewRunner(t).StartWithEnv([]string{
+	server := harness.NewRunner(t).StartWithEnv(append([]string{
 		"DAGU_HOME=" + home,
 		"DAGU_COORDINATOR_ENABLED=false",
 		"DAGU_AUTH_MODE=builtin",
 		"DAGU_AUTH_BUILTIN_TOKEN_SECRET=conformance-secret-conformance-secret",
 		"DAGU_AUTH_BUILTIN_INITIAL_ADMIN_USERNAME=admin",
 		"DAGU_AUTH_BUILTIN_INITIAL_ADMIN_PASSWORD=adminpass123",
-	}, "start-all", "--host=127.0.0.1", fmt.Sprintf("--port=%d", port))
+	}, env...), "start-all", "--host=127.0.0.1", fmt.Sprintf("--port=%d", port))
 	t.Cleanup(server.Stop)
 	in := &instance{base: fmt.Sprintf("http://127.0.0.1:%d", port)}
 	deadline := time.Now().Add(harness.WaitTimeout(t))
@@ -92,8 +94,13 @@ func start(t *testing.T) *instance {
 		require.True(t, time.Now().Before(deadline), "the server did not become healthy")
 		time.Sleep(100 * time.Millisecond)
 	}
-	code, body := in.do(t, http.MethodPost, "/api/v1/auth/login", "", `{"username":"admin","password":"adminpass123"}`)
-	require.Equal(t, http.StatusOK, code, body)
+	// A server with projects on answers 503 until it has moved its state.
+	var body string
+	require.EventuallyWithT(t, func(c *assert.CollectT) {
+		var code int
+		code, body = in.do(t, http.MethodPost, "/api/v1/auth/login", "", `{"username":"admin","password":"adminpass123"}`)
+		assert.Equal(c, http.StatusOK, code, body)
+	}, harness.WaitTimeout(t), 100*time.Millisecond)
 	var login struct {
 		Token string `json:"token"`
 	}
