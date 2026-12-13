@@ -3571,6 +3571,8 @@ export const baseJapanese = {
     '古いキーの有効期限には未来の日時を選んでください。',
   'The old key cannot expire later than it already does.':
     '古いキーの有効期限を今より後にはできません。',
+  'The old key has expired. Create a new key instead.':
+    '旧キーは期限切れです。代わりに新しいキーを作成してください。',
   'The old key was not set to expire. It keeps its previous expiry. Delete it once the new key is in use.':
     '古いキーに有効期限を設定できませんでした。以前の有効期限のままです。新しいキーに切り替えたら削除してください。',
   'No expiry': '期限なし',

@@ -450,6 +450,30 @@ export function RotateKeyDialog({
       path: { serviceAccountId: accountId },
       query: { remoteNode },
     };
+    // The page may be stale: another session may have shortened the old
+    // key's expiry or expired it. Setting a later time would bring it back,
+    // so the stored key decides before anything changes.
+    const read = await orFailure(
+      client.GET('/service-accounts/{serviceAccountId}', { params })
+    );
+    const stored = read.data?.apiKeys.find((key) => key.id === apiKey.id);
+    const refusal = !read.data
+      ? refusalMessage(read, 'account')
+      : !stored
+        ? refusalMessage({ response: { ok: false, status: 404 } }, 'key')
+        : stored.expired
+          ? 'The old key has expired. Create a new key instead.'
+          : stored.expiresAt && until > Date.parse(stored.expiresAt)
+            ? 'The old key cannot expire later than it already does.'
+            : null;
+    if (refusal) {
+      setSaving(false);
+      setError(refusal);
+      if (read.response.status === 404 || (read.data && !stored)) {
+        onGone?.(refusal);
+      }
+      return;
+    }
     // Each request names its own surface enum; the values are the same.
     const allowedSurfaces = apiKey.allowedSurfaces as string[];
     const result = await orFailure(

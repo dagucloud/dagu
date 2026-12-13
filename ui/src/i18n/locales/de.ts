@@ -3584,6 +3584,8 @@ export const baseGerman = {
     'Wählen Sie einen Zeitpunkt in der Zukunft, zu dem der alte Schlüssel abläuft.',
   'The old key cannot expire later than it already does.':
     'Der alte Schlüssel kann nicht später ablaufen als bisher.',
+  'The old key has expired. Create a new key instead.':
+    'Der alte Schlüssel ist abgelaufen. Erstellen Sie stattdessen einen neuen Schlüssel.',
   'The old key was not set to expire. It keeps its previous expiry. Delete it once the new key is in use.':
     'Für den alten Schlüssel wurde kein Ablauf gesetzt. Er behält seinen bisherigen Ablauf. Löschen Sie ihn, sobald der neue Schlüssel verwendet wird.',
   'No expiry': 'Kein Ablauf',

@@ -3536,6 +3536,8 @@ export const baseEnglish = {
     'Pick a time in the future for the old key to expire.',
   'The old key cannot expire later than it already does.':
     'The old key cannot expire later than it already does.',
+  'The old key has expired. Create a new key instead.':
+    'The old key has expired. Create a new key instead.',
   'The old key was not set to expire. It keeps its previous expiry. Delete it once the new key is in use.':
     'The old key was not set to expire. It keeps its previous expiry. Delete it once the new key is in use.',
   'No expiry': 'No expiry',

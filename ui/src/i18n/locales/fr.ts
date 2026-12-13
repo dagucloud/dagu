@@ -3642,6 +3642,8 @@ export const baseFrench = {
     'Choisissez une date future pour l’expiration de l’ancienne clé.',
   'The old key cannot expire later than it already does.':
     'L’ancienne clé ne peut pas expirer plus tard que prévu.',
+  'The old key has expired. Create a new key instead.':
+    'L’ancienne clé a expiré. Créez plutôt une nouvelle clé.',
   'The old key was not set to expire. It keeps its previous expiry. Delete it once the new key is in use.':
     'L’expiration de l’ancienne clé n’a pas été définie. Elle garde son expiration précédente. Supprimez-la quand la nouvelle clé est en service.',
   'No expiry': 'Sans expiration',

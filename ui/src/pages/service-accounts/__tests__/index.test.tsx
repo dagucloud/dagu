@@ -677,6 +677,31 @@ describe('Service accounts', () => {
     }
   });
 
+  // The page may be stale: a key that another session expired since it
+  // loaded must not be brought back by a later expiry.
+  it('refuses to rotate a key that expired since the page loaded', async () => {
+    await openAccount();
+    client.GET.mockResolvedValue(
+      answer(200, {
+        serviceAccount: ciBot,
+        apiKeys: [
+          { ...ciKey, expiresAt: '2026-01-01T00:00:00Z', expired: true },
+        ],
+      })
+    );
+
+    const dialog = await openRotate();
+    await userEvent
+      .setup()
+      .click(within(dialog).getByRole('button', { name: 'Rotate' }));
+
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent(
+      'The old key has expired. Create a new key instead.'
+    );
+    expect(client.POST).not.toHaveBeenCalled();
+    expect(client.PATCH).not.toHaveBeenCalled();
+  });
+
   // An expired key has nothing to hand over, so it offers no Rotate.
   it('shows when each key expires', async () => {
     const expiresAt = '2027-03-01T12:00:00Z';

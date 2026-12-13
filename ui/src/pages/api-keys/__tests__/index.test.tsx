@@ -823,6 +823,14 @@ describe('APIKeysPage', () => {
   // account; a user's key has no account to rotate within.
   it('rotates a service-account key and not a user key', async () => {
     const user = userEvent.setup();
+    // Rotate reads the stored key before it changes anything.
+    client.GET.mockResolvedValue({
+      data: {
+        serviceAccount: serviceAccount('sa-1', 'ci-bot', UserRole.operator),
+        apiKeys: [{ ...makeAPIKey('1'), serviceAccountId: 'sa-1' }],
+      },
+      response: { ok: true, status: 200 },
+    });
     client.POST.mockResolvedValue({
       data: { apiKey: makeAPIKey('2'), key: 'dagu_rotated' },
       response: { ok: true, status: 201 },

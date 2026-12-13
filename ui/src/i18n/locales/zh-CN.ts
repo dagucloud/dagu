@@ -3432,6 +3432,8 @@ export const baseChinese = {
     '请为旧密钥选择一个将来的到期时间。',
   'The old key cannot expire later than it already does.':
     '旧密钥的到期时间不能晚于当前的到期时间。',
+  'The old key has expired. Create a new key instead.':
+    '旧密钥已过期。请改为创建新密钥。',
   'The old key was not set to expire. It keeps its previous expiry. Delete it once the new key is in use.':
     '未能为旧密钥设置到期时间，它保留原来的到期设置。新密钥投入使用后，请删除旧密钥。',
   'No expiry': '永不过期',
