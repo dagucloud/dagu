@@ -942,7 +942,7 @@ function AppStep({
       {selected && (
         <CopyableValue
           label={ts('Client ID, which a Workspace admin may have to trust')}
-          value={selected.clientId}
+          value={selected.clientId ?? ''}
         />
       )}
 

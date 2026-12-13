@@ -15712,9 +15712,24 @@ paths:
     parameters:
       - $ref: "#/components/parameters/OAuthAppId"
       - $ref: "#/components/parameters/RemoteNode"
+    get:
+      summary: "List where a shared key is shared"
+      description: "Returns the projects that have a connection on the shared key, and whether the key is shared with all projects. While projects are off, the names are workspaces, global for DAGs without a workspace label. Needs admin."
+      operationId: "listOAuthAppShares"
+      tags:
+        - "connections"
+      responses:
+        "200":
+          description: "Where the shared key is shared"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OAuthAppShares"
+        default:
+          $ref: "#/components/responses/ConnectionError"
     post:
       summary: "Share a shared key with projects"
-      description: "Creates, in each project given, a model connection of the shared key's name with the grant api_key on the key. The connection holds no key, and takes the key's preset, protocols, and models URL. A project whose connection of that name is already on the key is left as it is. A project with another connection of that name refuses the whole request with 409, naming each such project. While projects are off, the names are workspaces, global for DAGs without a workspace label. Needs admin."
+      description: "Creates, in each project given, or with all in every project, a model connection of the shared key's name with the grant api_key on the key. With all, each project created later gets one too. The connection is connected at once, holds no key, and takes the key's preset, protocols, and models URL. A project with a connection of that name, also one on the key, refuses the whole request with 409, naming each such project, and a project that does not exist refuses it with 400. While projects are off, the names are workspaces, global for DAGs without a workspace label, and all is refused. Needs admin."
       operationId: "shareOAuthApp"
       tags:
         - "connections"
@@ -27504,7 +27519,6 @@ components:
         - id
         - name
         - provider
-        - clientId
         - agent
         - pkce
         - status
@@ -27527,7 +27541,7 @@ components:
             - dcr
         clientId:
           type: string
-          description: "Empty for a shared key."
+          description: "Absent for a shared key."
         clientType:
           $ref: "#/components/schemas/OAuthClientType"
         callbackUri:
@@ -27712,14 +27726,31 @@ components:
 
     ShareOAuthAppRequest:
       type: object
+      description: "Either projects or all."
       additionalProperties: false
-      required:
-        - projects
       properties:
         projects:
           type: array
           description: "The projects that get a connection on the shared key. While projects are off, workspaces, global for DAGs without a workspace label."
           minItems: 1
+          items:
+            type: string
+        all:
+          type: boolean
+          description: "Shares the key with every project, and with each project created later. Only while projects are on."
+
+    OAuthAppShares:
+      type: object
+      required:
+        - all
+        - projects
+      properties:
+        all:
+          type: boolean
+          description: "The key is shared with every project, and with each project created later."
+        projects:
+          type: array
+          description: "The projects that have a connection on the key, sorted."
           items:
             type: string
 

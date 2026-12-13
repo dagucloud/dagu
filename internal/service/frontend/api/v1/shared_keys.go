@@ -15,11 +15,10 @@ import (
 
 	"github.com/dagucloud/dagu/v2/api/v1"
 	"github.com/dagucloud/dagu/v2/internal/audit"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
 	"github.com/dagucloud/dagu/v2/internal/connection"
 	"github.com/dagucloud/dagu/v2/internal/connection/broker"
 	"github.com/dagucloud/dagu/v2/internal/connection/connect"
+	"github.com/dagucloud/dagu/v2/internal/project"
 )
 
 // errSharedKeyClientFields refuses a field of an OAuth client on a shared
@@ -103,7 +102,7 @@ func (a *API) updateSharedKey(ctx context.Context, current *connection.App, body
 	updated := change.Updated
 	details := sharedKeyAuditDetails(updated)
 	details["key_set"] = u.Key != ""
-	if before := sharedKeyOrigins(change.Previous); change.ModelsURLChanged || !maps.Equal(before, sharedKeyOrigins(updated)) {
+	if before := sharedKeyOrigins(change.Previous); change.ModelsURLChanged || change.EndpointsChanged || !maps.Equal(before, sharedKeyOrigins(updated)) {
 		details["previous_origins"] = before
 	}
 	a.logAudit(ctx, audit.CategoryConnection, "oauth_app_update", details)
@@ -120,22 +119,99 @@ func (a *API) updateSharedKey(ctx context.Context, current *connection.App, body
 	return api.UpdateOAuthApp200JSONResponse(toOAuthAppResponse(updated)), nil
 }
 
-// ShareOAuthApp creates, in each project that the request names, a
-// connection of the shared key's name on the key. A project whose
-// connection of that name is already on the key keeps it. A project that
-// does not exist, or has another connection of that name, refuses the whole
-// request before any create; the conflict names each such project. A create that fails stops the share
-// and leaves the connections created before it, which a repeated request
-// keeps.
+// ShareOAuthApp creates, in each project that the request names, or with
+// all in every project, a connection of the shared key's name on the key,
+// as the store's ShareApp does. A project with a connection of that name
+// refuses the whole request, naming each such project.
 func (a *API) ShareOAuthApp(ctx context.Context, request api.ShareOAuthAppRequestObject) (api.ShareOAuthAppResponseObject, error) {
 	if err := a.requireOAuthAppWrite(ctx); err != nil {
 		return nil, err
 	}
-	body := request.Body
-	if body == nil || len(body.Projects) == 0 {
-		return nil, badConnectionRequest("projects names at least one project")
+	var names []string
+	var all bool
+	if body := request.Body; body != nil {
+		names, all = valueOf(body.Projects), valueOf(body.All)
 	}
-	app, err := a.connectionStore.GetApp(ctx, request.AppId)
+	if all == (len(names) > 0) {
+		return nil, badConnectionRequest("Share takes either projects or all")
+	}
+	app, err := a.sharedKey(ctx, request.AppId)
+	if err != nil {
+		return nil, err
+	}
+	owners, err := a.shareOwners(names)
+	if err != nil {
+		return nil, err
+	}
+	// Workspace deletes and renames hold the write lock while they check
+	// for connections, and the store does not know workspaces, so each is
+	// checked here and stays until the share ends.
+	a.workspaceWikiMu.RLock()
+	defer a.workspaceWikiMu.RUnlock()
+	for _, owner := range owners {
+		if err := a.requireWorkspaceExists(ctx, owner); err != nil {
+			return nil, err
+		}
+	}
+	created, err := a.connectionStore.ShareApp(ctx, app.ID, owners, all)
+	if conflict, ok := errors.AsType[*connection.ShareConflictError](err); ok {
+		taken := make([]string, len(conflict.Owners))
+		for i, owner := range conflict.Owners {
+			taken[i] = a.ownerToAPI(owner)
+		}
+		return nil, &Error{
+			HTTPStatus: http.StatusConflict,
+			Code:       api.ErrorCodeAlreadyExists,
+			Message:    fmt.Sprintf("Connection %q already exists in %s. Remove it there first, or rename the shared key", app.Name, strings.Join(taken, ", ")),
+		}
+	}
+	if errors.Is(err, connection.ErrAppNotFound) {
+		return nil, errOAuthAppNotFound
+	}
+	if errors.Is(err, project.ErrLifecycleBusy) {
+		return nil, projectError(err)
+	}
+	if err != nil {
+		return nil, connectionWriteError("share the shared key", err)
+	}
+	resp := api.ShareOAuthApp200JSONResponse{Projects: make([]string, len(created))}
+	for i, conn := range created {
+		resp.Projects[i] = a.ownerToAPI(conn.Workspace)
+	}
+	details := sharedKeyAuditDetails(app)
+	details["projects"] = resp.Projects
+	details["all"] = all
+	a.logAudit(ctx, audit.CategoryConnection, "oauth_app_share", details)
+	return resp, nil
+}
+
+// ListOAuthAppShares returns the projects that have a connection on the
+// shared key, and whether it is shared with all projects.
+func (a *API) ListOAuthAppShares(ctx context.Context, request api.ListOAuthAppSharesRequestObject) (api.ListOAuthAppSharesResponseObject, error) {
+	if err := a.requireOAuthAppWrite(ctx); err != nil {
+		return nil, err
+	}
+	app, err := a.sharedKey(ctx, request.AppId)
+	if err != nil {
+		return nil, err
+	}
+	conns, err := a.connectionStore.ListAll(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("failed to list the connections of shared key %q: %w", app.Name, err)
+	}
+	projects := []string{}
+	for _, conn := range conns {
+		if conn.App == app.ID && conn.Workspace != "" {
+			projects = append(projects, a.ownerToAPI(conn.Workspace))
+		}
+	}
+	slices.Sort(projects)
+	return api.ListOAuthAppShares200JSONResponse{All: app.SharedWithAll, Projects: projects}, nil
+}
+
+// sharedKey returns the shared key with id.
+func (a *API) sharedKey(ctx context.Context, id string) (*connection.App, error) {
+	app, err := a.connectionStore.GetApp(ctx, id)
 	if errors.Is(err, connection.ErrAppNotFound) {
 		return nil, errOAuthAppNotFound
 	}
@@ -145,25 +221,7 @@ func (a *API) ShareOAuthApp(ctx context.Context, request api.ShareOAuthAppReques
 	if !app.Provider.HoldsModelKey() {
 		return nil, badConnectionRequest(fmt.Sprintf("OAuth app %q is no shared key; only a shared key is shared", app.Name))
 	}
-	owners, err := a.shareOwners(body.Projects)
-	if err != nil {
-		return nil, err
-	}
-	pending, err := a.unsharedOwners(ctx, app, owners)
-	if err != nil {
-		return nil, err
-	}
-	resp := api.ShareOAuthApp200JSONResponse{Projects: []string{}}
-	for _, owner := range pending {
-		if err := a.shareWith(ctx, app, owner); err != nil {
-			return nil, err
-		}
-		resp.Projects = append(resp.Projects, a.ownerToAPI(owner))
-	}
-	details := sharedKeyAuditDetails(app)
-	details["projects"] = resp.Projects
-	a.logAudit(ctx, audit.CategoryConnection, "oauth_app_share", details)
-	return resp, nil
+	return app, nil
 }
 
 // shareOwners returns the connection owners that names give, without
@@ -186,58 +244,6 @@ func (a *API) shareOwners(names []string) ([]string, error) {
 		}
 	}
 	return owners, nil
-}
-
-// unsharedOwners returns the owners that have no connection on app yet. An
-// owner that does not exist, or has another connection of app's name,
-// refuses the share.
-func (a *API) unsharedOwners(ctx context.Context, app *connection.App, owners []string) ([]string, error) {
-	var pending, taken []string
-	for _, owner := range owners {
-		if err := a.requireWorkspaceExists(ctx, owner); err != nil {
-			return nil, err
-		}
-		conn, err := a.connectionStore.Get(ctx, connection.Key{Workspace: owner, Name: app.Name})
-		switch {
-		case errors.Is(err, connection.ErrNotFound):
-			pending = append(pending, owner)
-		case err != nil:
-			return nil, fmt.Errorf("failed to read connection %q of %s: %w", app.Name, a.ownerToAPI(owner), err)
-		case conn.App != app.ID:
-			taken = append(taken, a.ownerToAPI(owner))
-		}
-	}
-	if len(taken) > 0 {
-		return nil, &Error{
-			HTTPStatus: http.StatusConflict,
-			Code:       api.ErrorCodeAlreadyExists,
-			Message:    fmt.Sprintf("Connection %q already exists in %s. Remove it there first, or rename the shared key", app.Name, strings.Join(taken, ", ")),
-		}
-	}
-	return pending, nil
-}
-
-// shareWith creates the connection on app in owner, connected at once. A
-// connection whose status write fails is removed again.
-func (a *API) shareWith(ctx context.Context, app *connection.App, owner string) error {
-	conn := &connection.Connection{
-		Workspace: owner, Name: app.Name, Provider: connection.ProviderModel, App: app.ID, Grant: connection.GrantAPIKey,
-	}
-	conn.UseSharedKey(app)
-	created, err := a.storeInWorkspace(ctx, owner, conn)
-	if err != nil {
-		if apiErr, ok := errors.AsType[*Error](err); ok && apiErr.Code == api.ErrorCodeAlreadyExists {
-			return &Error{HTTPStatus: apiErr.HTTPStatus, Code: apiErr.Code, Message: fmt.Sprintf("Connection %q already exists in %s", app.Name, a.ownerToAPI(owner))}
-		}
-		return err
-	}
-	if err := a.connectEngine.ConnectSharedKey(ctx, created); err != nil {
-		if removeErr := a.connectEngine.Remove(context.WithoutCancel(ctx), created); removeErr != nil {
-			logger.Warn(ctx, "Failed to remove a connection on a shared key that did not connect", tag.Name(created.Name), tag.Error(removeErr))
-		}
-		return fmt.Errorf("connection %q of %s: %w", app.Name, a.ownerToAPI(owner), err)
-	}
-	return nil
 }
 
 // ownerToAPI names owner as requests name it: a project while projects are

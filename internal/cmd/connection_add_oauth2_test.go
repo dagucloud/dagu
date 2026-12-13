@@ -25,7 +25,7 @@ const testClientSecret = "oauth2-client-secret"
 func testOAuth2App() api.OAuthApp {
 	return api.OAuthApp{
 		Id: "app-2", Name: "reports", Provider: api.ConnectionProviderNameOauth2,
-		ClientId: "dagu", ClientType: new(api.OAuthClientTypeWeb), Pkce: true, Status: api.OAuthAppStatusOk,
+		ClientId: new("dagu"), ClientType: new(api.OAuthClientTypeWeb), Pkce: true, Status: api.OAuthAppStatusOk,
 	}
 }
 

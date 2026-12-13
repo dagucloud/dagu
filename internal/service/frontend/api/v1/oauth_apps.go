@@ -17,6 +17,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/connection"
 	"github.com/dagucloud/dagu/v2/internal/connection/broker"
 	"github.com/dagucloud/dagu/v2/internal/connection/connect"
+	"github.com/dagucloud/dagu/v2/internal/project"
 )
 
 var errOAuthAppNotFound = &Error{
@@ -220,6 +221,13 @@ func (a *API) DeleteOAuthApp(ctx context.Context, request api.DeleteOAuthAppRequ
 	if errors.Is(err, connection.ErrAppNotFound) {
 		return nil, errOAuthAppNotFound
 	}
+	// A connection created after the check above.
+	if errors.Is(err, connection.ErrAppInUse) {
+		return nil, a.requireAppUnused(ctx, app, "delete it")
+	}
+	if errors.Is(err, project.ErrLifecycleBusy) {
+		return nil, projectError(err)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("failed to delete OAuth app: %w", err)
 	}
@@ -299,7 +307,7 @@ func toOAuthAppResponse(app *connection.App) api.OAuthApp {
 		Name:                   app.Name,
 		Provider:               api.ConnectionProviderName(app.Provider),
 		Kind:                   ptrOf(api.OAuthAppKind(app.Kind)),
-		ClientId:               app.ClientID,
+		ClientId:               ptrOf(app.ClientID),
 		ClientType:             ptrOf(api.OAuthClientType(app.ClientType)),
 		CallbackUri:            ptrOf(app.CallbackURI),
 		Agent:                  app.Agent,

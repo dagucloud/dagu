@@ -81,9 +81,11 @@ func TestClosedBodyMiddleware(t *testing.T) {
 		w := send(http.MethodPut, filePath, contentType, "\xff\x00")
 		assert.Equal(t, http.StatusBadRequest, w.Code, "Content-Type %q", contentType)
 	}
-	// The create and change of a connection, whose body can hold a key, are
-	// closed too, with a limit of 1 MiB.
+	// The create and change of a connection or an OAuth app, whose body can
+	// hold a key, and the share of a shared key are closed too, with a
+	// limit of 1 MiB.
 	longKey := strings.Repeat("k", maxConnectionRequestBodyBytes)
+	const appPath = "/api/v1/oauth-apps/00000000-0000-4000-8000-000000000001"
 	for _, req := range []struct {
 		method, path, body string
 		status             int
@@ -92,6 +94,11 @@ func TestClosedBodyMiddleware(t *testing.T) {
 		{http.MethodPatch, "/api/v1/connections/main", `{"key":"` + longKey + `"}`, http.StatusRequestEntityTooLarge},
 		{http.MethodPost, "/api/v1/connections", `{"name":"main","keys":"` + value + `"}`, http.StatusBadRequest},
 		{http.MethodPatch, "/api/v1/connections/main", `{"key":"x","provider":"` + value + `"}`, http.StatusBadRequest},
+		{http.MethodPost, "/api/v1/oauth-apps", `{"name":"k","provider":"model","key":"` + longKey + `"}`, http.StatusRequestEntityTooLarge},
+		{http.MethodPatch, appPath, `{"key":"` + longKey + `"}`, http.StatusRequestEntityTooLarge},
+		{http.MethodPost, "/api/v1/oauth-apps", `{"name":"k","provider":"model","keys":"` + value + `"}`, http.StatusBadRequest},
+		{http.MethodPatch, appPath, `{"key":"x","provider":"` + value + `"}`, http.StatusBadRequest},
+		{http.MethodPost, appPath + "/shares", `{"all":true,"everyone":"` + value + `"}`, http.StatusBadRequest},
 	} {
 		w := send(req.method, req.path, "application/json", req.body)
 		assert.Equal(t, req.status, w.Code, "%s %s", req.method, req.path)
@@ -132,9 +139,9 @@ func TestClosedBodyMiddleware(t *testing.T) {
 	assert.Equal(t, []string{"", ""}, reached)
 }
 
-// A connection write that sends a credential with the wrong JSON type, such
-// as a number out of range where a string is expected, is refused without
-// the value in the answer by the body check of the connection routes. The
+// A connection or OAuth app write that sends a credential with the wrong
+// JSON type, such as a number out of range where a string is expected, is
+// refused without the value in the answer by the body check of the routes. The
 // strict request validation still checks every other route as before, so a
 // skills write without a Content-Type is refused.
 func TestConnectionWriteErrorsHoldNoValue(t *testing.T) {
@@ -150,6 +157,8 @@ func TestConnectionWriteErrorsHoldNoValue(t *testing.T) {
 		{http.MethodPatch, "/api/v1/connections/docs", `{"token":` + number + `}`},
 		{http.MethodPost, "/api/v1/connections", `{"name":"main","provider":"model","preset":"anthropic","key":` + number + `}`},
 		{http.MethodPatch, "/api/v1/connections/main", `{"key":` + number + `}`},
+		{http.MethodPost, "/api/v1/oauth-apps", `{"name":"k","provider":"model","preset":"anthropic","key":` + number + `}`},
+		{http.MethodPatch, "/api/v1/oauth-apps/00000000-0000-4000-8000-000000000001", `{"key":` + number + `}`},
 	} {
 		w := sendRequest(closed, req.method, req.path, "application/json", req.body)
 		assert.Equal(t, http.StatusBadRequest, w.Code, req.body)

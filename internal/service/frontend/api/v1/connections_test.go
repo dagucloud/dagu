@@ -326,7 +326,7 @@ func TestCreateOAuthAppFromClientFile(t *testing.T) {
 	web, err := create(clientFile("web", "https://dagu.example.com/oauth/callback"), nil)
 	require.NoError(t, err)
 	assert.Equal(t, apigen.OAuthClientTypeWeb, *web.ClientType)
-	assert.Equal(t, "client-1.apps.googleusercontent.com", web.ClientId)
+	assert.Equal(t, "client-1.apps.googleusercontent.com", *web.ClientId)
 	assert.True(t, web.ClientSecretConfigured)
 	assert.NotContains(t, mustJSON(t, web), testClientSecret)
 	stored, err := f.store.GetApp(t.Context(), web.Id)

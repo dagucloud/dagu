@@ -5493,11 +5493,15 @@ export interface paths {
             };
             cookie?: never;
         };
-        get?: never;
+        /**
+         * List where a shared key is shared
+         * @description Returns the projects that have a connection on the shared key, and whether the key is shared with all projects. While projects are off, the names are workspaces, global for DAGs without a workspace label. Needs admin.
+         */
+        get: operations["listOAuthAppShares"];
         put?: never;
         /**
          * Share a shared key with projects
-         * @description Creates, in each project given, a model connection of the shared key's name with the grant api_key on the key. The connection holds no key, and takes the key's preset, protocols, and models URL. A project whose connection of that name is already on the key is left as it is. A project with another connection of that name refuses the whole request with 409, naming each such project. While projects are off, the names are workspaces, global for DAGs without a workspace label. Needs admin.
+         * @description Creates, in each project given, or with all in every project, a model connection of the shared key's name with the grant api_key on the key. With all, each project created later gets one too. The connection is connected at once, holds no key, and takes the key's preset, protocols, and models URL. A project with a connection of that name, also one on the key, refuses the whole request with 409, naming each such project, and a project that does not exist refuses it with 400. While projects are off, the names are workspaces, global for DAGs without a workspace label, and all is refused. Needs admin.
          */
         post: operations["shareOAuthApp"];
         delete?: never;
@@ -11578,8 +11582,8 @@ export interface components {
              * @enum {string}
              */
             kind?: OAuthAppKind;
-            /** @description Empty for a shared key. */
-            clientId: string;
+            /** @description Absent for a shared key. */
+            clientId?: string;
             clientType?: components["schemas"]["OAuthClientType"];
             /** @description A web client's localhost callback over plain HTTP. On a server without a public URL, the server records it from a request of this host, one from a loopback address to a localhost origin, when the client is registered or its client type changes to web. Other changes keep it. A session that such a request starts redirects to it, and the server listens there during consent when its own listener does not. */
             callbackUri?: string;
@@ -11686,8 +11690,17 @@ export interface components {
             /** @description Shared key only: rotates the key. A blank value keeps the stored one. */
             key?: string;
         };
+        /** @description Either projects or all. */
         ShareOAuthAppRequest: {
             /** @description The projects that get a connection on the shared key. While projects are off, workspaces, global for DAGs without a workspace label. */
+            projects?: string[];
+            /** @description Shares the key with every project, and with each project created later. Only while projects are on. */
+            all?: boolean;
+        };
+        OAuthAppShares: {
+            /** @description The key is shared with every project, and with each project created later. */
+            all: boolean;
+            /** @description The projects that have a connection on the key, sorted. */
             projects: string[];
         };
         ShareOAuthAppResponse: {
@@ -32480,6 +32493,32 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["OAuthApp"];
+                };
+            };
+            default: components["responses"]["ConnectionError"];
+        };
+    };
+    listOAuthAppShares: {
+        parameters: {
+            query?: {
+                /** @description name of the remote node */
+                remoteNode?: components["parameters"]["RemoteNode"];
+            };
+            header?: never;
+            path: {
+                appId: components["parameters"]["OAuthAppId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Where the shared key is shared */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OAuthAppShares"];
                 };
             };
             default: components["responses"]["ConnectionError"];
