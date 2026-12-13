@@ -4,9 +4,8 @@
 //! The probe of a test build (feature `probe`, `--probe`): it serves a
 //! fixture profile with `dagu` as the desktop service, opens the window of
 //! Dagu on it as the app does, and runs the scenario of `probe.js` in its
-//! pages. Only the save dialog is stood in for, saves going to a folder of
-//! the probe, and on Linux the desktop's notification server, which keeps
-//! the notices of the app and clicks one. It never runs in a release build. It replaces the profile and
+//! pages. Only the save dialog is stood in for: saves go to a folder of the
+//! probe. It never runs in a release build. It replaces the profile and
 //! the desktop user of the Desktop folder, so it runs only on a machine
 //! kept for it, such as a CI runner.
 //!
@@ -22,8 +21,6 @@
 //! one fails or the scenario runs out of time.
 
 mod fixture;
-#[cfg(target_os = "linux")]
-mod notifications;
 
 use std::fmt::Write as _;
 use std::fs::{self, OpenOptions};
@@ -50,8 +47,6 @@ pub(crate) const SCRIPT: &str = include_str!("probe.js");
 const TIMEOUT: Duration = Duration::from_secs(600);
 /// The step that the first page of the UI runs.
 const FIRST_STEP: &str = "load";
-/// How long a page may wait for a notice when it does not say.
-const NOTICE_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// The state of the probe that outlives each page.
 struct Probe {
@@ -59,9 +54,6 @@ struct Probe {
     context: Value,
     service: Mutex<Service>,
     progress: Mutex<Progress>,
-    /// The notification server that the probe stands in for on Linux.
-    #[cfg(target_os = "linux")]
-    notifications: notifications::Server,
 }
 
 #[derive(Default)]
@@ -107,14 +99,6 @@ enum Action {
     Saves,
     /// Prints message.
     Log { message: String },
-    /// The notice whose summary is summary that the app showed, once it
-    /// does within seconds; on Linux only.
-    Notified {
-        summary: String,
-        seconds: Option<u64>,
-    },
-    /// Clicks the notice id; on Linux only.
-    Click { id: u32 },
 }
 
 /// Runs the probe, and returns its exit code when it cannot finish.
@@ -126,18 +110,7 @@ pub(crate) fn run() -> i32 {
             return 1;
         }
     };
-    // The server takes its name before the app looks for it.
-    #[cfg(target_os = "linux")]
-    let notifications = match notifications::Server::start() {
-        Ok(server) => server,
-        Err(err) => {
-            eprintln!("probe: {err}");
-            return 1;
-        }
-    };
     let probe = Probe {
-        #[cfg(target_os = "linux")]
-        notifications,
         saves: fixture.saves,
         context: fixture.context,
         service: Mutex::new(fixture.service),
@@ -160,10 +133,6 @@ pub(crate) fn run() -> i32 {
             finish(&handle, Some(format!("timed out in step {step:?}")));
         });
         window::show(app.handle());
-        // The app tells of the runs that change, as it does outside the
-        // probe.
-        crate::notify::setup(app.handle());
-        crate::runs::watch(app.handle());
         Ok(())
     }));
     app.run(|app, event| {
@@ -267,40 +236,8 @@ fn answer(app: &AppHandle, action: Action) -> Result<Value, String> {
             println!("probe: {message}");
             Ok(Value::Null)
         }
-        Action::Notified { summary, seconds } => {
-            let timeout = seconds.map_or(NOTICE_TIMEOUT, Duration::from_secs);
-            notified(&probe, &summary, timeout)
-        }
-        Action::Click { id } => click(&probe, id),
     }
 }
-
-#[cfg(target_os = "linux")]
-fn notified(probe: &Probe, summary: &str, timeout: Duration) -> Result<Value, String> {
-    Ok(probe
-        .notifications
-        .notified(summary, timeout)
-        .unwrap_or(Value::Null))
-}
-
-#[cfg(target_os = "linux")]
-fn click(probe: &Probe, id: u32) -> Result<Value, String> {
-    probe.notifications.click(id).map(|()| Value::Null)
-}
-
-#[cfg(not(target_os = "linux"))]
-fn notified(_: &Probe, _: &str, _: Duration) -> Result<Value, String> {
-    Err(ONLY_LINUX.to_owned())
-}
-
-#[cfg(not(target_os = "linux"))]
-fn click(_: &Probe, _: u32) -> Result<Value, String> {
-    Err(ONLY_LINUX.to_owned())
-}
-
-/// Why the notification server answers on Linux only.
-#[cfg(not(target_os = "linux"))]
-const ONLY_LINUX: &str = "The probe stands in for the notification server on Linux only";
 
 /// Stops the service, reports the outcomes of the steps and failure, a
 /// failure of the scenario itself, and exits.

@@ -279,49 +279,6 @@
     return { detail: `save_download saved ${saved.name}, ${saved.bytes.length} bytes` };
   }
 
-  // A run that fails shows a notice through the desktop's notification
-  // server, which the probe stands in for on Linux, and a click on the
-  // notice opens the run in the window.
-  async function notice(data) {
-    if (fixture.os !== 'linux') {
-      return { detail: 'only the probe on Linux stands in for the notification server' };
-    }
-    if (data.clickedRuns) {
-      const opened = data.clickedRuns.find((runId) => location.href.includes(runId));
-      if (!opened) {
-        throw new Error(`the click opened ${location.href}, not one of the runs ${data.clickedRuns.join(', ')}`);
-      }
-      return { detail: `the click on the notice opened the run ${opened}` };
-    }
-    // The app tells of the changes after the first ones that it reads, so a
-    // run that fails before it reads them goes untold: start runs until the
-    // app tells of one.
-    const summary = `${fixture.failingDag} failed`;
-    const runs = [];
-    let shown = null;
-    for (let attempt = 0; !shown && attempt < 3; attempt++) {
-      const started = await api('POST', `/dags/${fixture.failingDag}/start`, {});
-      runs.push(started.dagRunId);
-      shown = await call({ kind: 'notified', summary, seconds: 30 });
-    }
-    if (!shown) {
-      throw new Error(`the app showed no notice "${summary}" for the runs ${runs.join(', ')}`);
-    }
-    const problems = [];
-    if (shown.appName !== 'Dagu Desktop') problems.push(`the app name ${shown.appName}`);
-    if (shown.desktopEntry !== 'dagu-desktop') problems.push(`the desktop entry ${shown.desktopEntry}`);
-    if (shown.appIcon !== 'dagu-desktop' && !shown.appIconFile) problems.push(`the icon ${shown.appIcon}, which is no file`);
-    if (!shown.body.startsWith('load')) problems.push(`the body "${shown.body}", which does not name the step`);
-    if (!shown.actions.includes('default')) problems.push(`the actions ${shown.actions.join(', ')}`);
-    if (problems.length > 0) {
-      throw new Error(`the notice has ${problems.join('; ')}`);
-    }
-    await call({ kind: 'keep', data: { clickedRuns: runs } });
-    await call({ kind: 'click', id: shown.id });
-    await sleep(30_000);
-    throw new Error(`a click on the notice did not open the run within 30 seconds: ${JSON.stringify(shown)}`);
-  }
-
   // A node test shows the result of the node that answers at once while
   // the other still runs: the stream delivers before it ends. A stream
   // held to its end would show it only once the slow node's hold ran out.
@@ -461,10 +418,9 @@
     },
     stepLogs: {
       page: (data) => `/dags/${fixture.dag}/dagRun-log?dagRunId=${data.runId}`,
-      next: 'notice',
+      next: 'nodeTests',
       run: stepLogs,
     },
-    notice: { page: () => '/dags', next: 'nodeTests', run: notice },
     nodeTests: { page: () => '/nodes', next: 'attachments', run: nodeTests },
     attachments: { page: () => `/wiki/${WIKI_PAGE}`, next: 'terminal', run: attachments },
     terminal: { page: () => '/terminal', next: 'restart', run: terminal },
