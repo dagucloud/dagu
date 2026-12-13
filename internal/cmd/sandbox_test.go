@@ -159,21 +159,21 @@ func TestRestartChecksSandboxBeforeStop(t *testing.T) {
 func TestSandboxCheckCommand(t *testing.T) {
 	t.Parallel()
 
-	for _, tc := range []struct {
-		name   string
-		config string
-		want   string
-	}{
-		{"None", "", "Sandbox: none, an agent step with sandbox: true fails before it starts\n"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
+	t.Run("None", func(t *testing.T) {
+		t.Parallel()
 
-			out, err := runSandboxCheck(t, tc.config)
-			require.NoError(t, err)
-			assert.Equal(t, tc.want, out)
-		})
-	}
+		out, err := runSandboxCheck(t, "")
+		require.NoError(t, err)
+		assert.Equal(t, "Sandbox: none, an agent step with sandbox: true fails before it starts\n", out)
+	})
+
+	// A block without a mode is no host without a sandbox: the command fails.
+	t.Run("BlockWithoutMode", func(t *testing.T) {
+		t.Parallel()
+
+		_, err := runSandboxCheck(t, "sandbox: {}\n")
+		require.ErrorContains(t, err, `config: key "sandbox.mode" is required in the block sandbox: set it to "user", or remove the block`)
+	})
 
 	t.Run("RangeHoldsOwnID", func(t *testing.T) {
 		t.Parallel()

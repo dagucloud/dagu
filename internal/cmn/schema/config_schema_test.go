@@ -193,7 +193,6 @@ func TestConfigSchemaSandbox(t *testing.T) {
 	for _, doc := range []string{
 		"sandbox:\n  mode: user\n",
 		"sandbox:\n  mode: user\n  uid: 10001\n",
-		"sandbox: {}\n",
 	} {
 		require.NoError(t, resolved.Validate(mustParseYAMLDocument(t, doc)), doc)
 	}
@@ -201,6 +200,7 @@ func TestConfigSchemaSandbox(t *testing.T) {
 		"sandbox:\n  mode: user\n  gid: 10001\n",
 		"sandbox:\n  mode: user\n  uid: 10001\n  gid: 10001\n",
 		"sandbox:\n  uid: 10001\n",
+		"sandbox: {}\n",
 		"sandbox:\n  mode: user\n  uid: 0\n",
 		"sandbox:\n  mode: user\n  uid: 4294967295\n",
 		"sandbox:\n  mode: user\n  uid: \"10001\"\n",

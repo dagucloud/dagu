@@ -238,7 +238,7 @@
           "description": "First user ID of the range of restricted users. The range holds worker.max_active_runs IDs for a worker and one ID for another process, and no ID of the process. The group ID of each restricted user is its user ID."
         }
       },
-      "dependencies": { "uid": ["mode"] },
+      "required": ["mode"],
       "description": "The sandbox of agent steps with sandbox: true (Spec 103). Read from the configuration file only."
     },
     "agent_tools": {

@@ -25,6 +25,7 @@ func TestSandboxConfigErrorsStopTheProcess(t *testing.T) {
 		{"sandbox_off_config.yaml", []string{`config: key "sandbox.mode": expected "user", got "off"`}},
 		{"sandbox_gid_config.yaml", []string{`key "sandbox.gid" is gone: the group ID of each restricted user is its user ID; remove the key`}},
 		{"sandbox_uid_without_mode_config.yaml", []string{`"sandbox.mode" is required with "sandbox.uid"`}},
+		{"sandbox_without_mode_config.yaml", []string{`config: key "sandbox.mode" is required in the block sandbox: set it to "user", or remove the block`}},
 	} {
 		t.Run(tc.fixture, func(t *testing.T) {
 			t.Parallel()
@@ -81,6 +82,17 @@ func TestSandboxCheckWithoutUser(t *testing.T) {
 	result := dagu.Run("sandbox", "check")
 	result.ExpectExitCode(0)
 	result.ExpectStdout("Sandbox: none, an agent step with sandbox: true fails before it starts\n")
+}
+
+// Spec 103, "Host configuration": dagu sandbox check fails with exit code 1
+// on a block sandbox without a mode, which is no host without a sandbox.
+func TestSandboxCheckRejectsBlockWithoutMode(t *testing.T) {
+	t.Parallel()
+
+	dagu := harness.NewRunner(t)
+	result := dagu.Run("sandbox", "check", "--config", "sandbox_without_mode_config.yaml")
+	result.ExpectExitCode(1)
+	result.ExpectStderrContains(`config: key "sandbox.mode" is required in the block sandbox: set it to "user", or remove the block`)
 }
 
 // Spec 103, "Default and errors": dagu validate rejects a value of

@@ -12,7 +12,7 @@ import (
 )
 
 // Spec 103, "The restricted user". The block sandbox has a closed schema. An unknown
-// key, a value of the wrong type, a value out of the range, or sandbox.uid
+// key, a value of the wrong type, a value out of the range, or a block
 // without a mode stops Dagu at start. The error names the key, the expected
 // range and the value. The load checks no range of restricted users: a
 // process checks its range before it runs steps itself (LocalRange,
@@ -211,7 +211,8 @@ func parseSandboxConfig(raw any) (SandboxConfig, error) {
 	case mode == "" && hasUID:
 		return SandboxConfig{}, fmt.Errorf("config: key %q is required with %q", "sandbox.mode", "sandbox.uid")
 	case mode == "":
-		return SandboxConfig{}, nil
+		return SandboxConfig{}, fmt.Errorf("config: key %q is required in the block sandbox: set it to %q, or remove the block",
+			"sandbox.mode", SandboxModeUser)
 	}
 	uid := uint32(defaultSandboxUID)
 	if hasUID {
