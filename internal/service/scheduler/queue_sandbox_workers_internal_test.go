@@ -41,6 +41,13 @@ func TestQueuedAgentRunWaitsForSandboxWorker(t *testing.T) {
 	available, _ = workerAvailableInSnapshot([]dispatch.WorkerHeartbeatRecord{worker}, now, time.Minute, unsandboxed, nil, false)
 	assert.True(t, available, "an agent.run step without sandbox: true takes a worker without a mode")
 
+	// A record that does not say, as an older coordinator writes it, is no
+	// worker that claims the run.
+	worker.SandboxMode = nil
+	available, defs = workerAvailableInSnapshot([]dispatch.WorkerHeartbeatRecord{worker}, now, time.Minute, agent, nil, false)
+	assert.False(t, available)
+	assert.Equal(t, noSandboxWorkerConditionDefs, defs)
+
 	worker.SandboxMode = new(string(config.SandboxModeUser))
 	available, _ = workerAvailableInSnapshot([]dispatch.WorkerHeartbeatRecord{worker}, now, time.Minute, agent, nil, false)
 	assert.True(t, available)
@@ -53,7 +60,7 @@ func TestQueuedAgentRunWaitsForSandboxWorker(t *testing.T) {
 	assert.False(t, available)
 	assert.Equal(t, noSandboxWorkerConditionDefs, defs)
 
-	refusal := errors.New("no worker has a sandbox: set sandbox.mode in the configuration of a worker that runs in a container")
+	refusal := errors.New("no worker has a sandbox: set the block sandbox in the configuration of a worker that runs in a container")
 	assert.Equal(t, noSandboxWorkerConditionDefs, queuedDispatchCondition(refusal))
 	// A run bound to a worker node fails rather than waits (Spec 089).
 	assert.True(t, isWorkerNodeUnreachable(fmt.Errorf(`worker node "gpu-1": %w`, refusal)))

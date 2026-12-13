@@ -505,7 +505,7 @@ func TestDispatchSandboxTaskWaitsForSandboxWorker(t *testing.T) {
 	refused := newHoldFixture(t, 0)
 	_, err = refused.h.Dispatch(ctx, &coordinatorv1.DispatchRequest{Task: sandboxTask("run-refused")})
 	assert.Equal(t, codes.FailedPrecondition, status.Code(err))
-	assert.Equal(t, "no worker has a sandbox: set sandbox.mode in the configuration of a worker that runs in a container", status.Convert(err).Message())
+	assert.Equal(t, "no worker has a sandbox: set the block sandbox in the configuration of a worker that runs in a container", status.Convert(err).Message())
 
 	require.NoError(t, refused.heartbeats.Upsert(ctx, dispatch.WorkerHeartbeatRecord{
 		WorkerID: "worker-user", Labels: gpu, LastHeartbeatAt: time.Now().UnixMilli(),
@@ -521,7 +521,7 @@ func TestDispatchSandboxTaskWaitsForSandboxWorker(t *testing.T) {
 	bound.TargetWorkerId, bound.BoundNode = "worker-gpu", "worker-gpu"
 	_, err = f.h.Dispatch(ctx, &coordinatorv1.DispatchRequest{Task: bound})
 	assert.Equal(t, codes.FailedPrecondition, status.Code(err))
-	assert.Equal(t, `worker node "worker-gpu": no worker has a sandbox: set sandbox.mode in the configuration of a worker that runs in a container`, status.Convert(err).Message())
+	assert.Equal(t, `worker node "worker-gpu": no worker has a sandbox: set the block sandbox in the configuration of a worker that runs in a container`, status.Convert(err).Message())
 
 	polled, err = refused.h.Poll(ctx, &coordinatorv1.PollRequest{
 		WorkerId: "worker-user", PollerId: "p2", Labels: gpu, SandboxMode: string(config.SandboxModeUser),
@@ -618,7 +618,7 @@ func TestHeldSandboxDispatchFailsWithSpecError(t *testing.T) {
 	ExpireHeldDispatchesForTest(f.h, time.Now().Add(2*holdWait))
 	runStatus := f.status(t, "run-sandbox")
 	assert.Equal(t, ir.Failed, runStatus.Status)
-	assert.Equal(t, "no worker has a sandbox: set sandbox.mode in the configuration of a worker that runs in a container", runStatus.Error)
+	assert.Equal(t, "no worker has a sandbox: set the block sandbox in the configuration of a worker that runs in a container", runStatus.Error)
 	assert.Equal(t, "no worker matched the selector {type: tpu} within 1m0s", f.status(t, "run-unmatched").Error)
 }
 
@@ -646,12 +646,12 @@ func TestSandboxShortfallAmongProjectWorkers(t *testing.T) {
 
 		_, err := f.h.Dispatch(t.Context(), &coordinatorv1.DispatchRequest{Task: task})
 		if wait == 0 {
-			assert.Equal(t, "no worker has a sandbox: set sandbox.mode in the configuration of a worker that runs in a container", status.Convert(err).Message())
+			assert.Equal(t, "no worker has a sandbox: set the block sandbox in the configuration of a worker that runs in a container", status.Convert(err).Message())
 			continue
 		}
 		require.NoError(t, err)
 		ExpireHeldDispatchesForTest(f.h, time.Now().Add(2*holdWait))
-		assert.Equal(t, "no worker has a sandbox: set sandbox.mode in the configuration of a worker that runs in a container", f.status(t, "run-project").Error)
+		assert.Equal(t, "no worker has a sandbox: set the block sandbox in the configuration of a worker that runs in a container", f.status(t, "run-project").Error)
 	}
 }
 
@@ -694,7 +694,7 @@ func TestDispatchRetryKeepsQueueForSandboxRefusal(t *testing.T) {
 		sandboxDefinition
 	_, err := f.h.Dispatch(t.Context(), &coordinatorv1.DispatchRequest{Task: task})
 	assert.Equal(t, codes.FailedPrecondition, status.Code(err), err)
-	assert.Equal(t, "no worker has a sandbox: set sandbox.mode in the configuration of a worker that runs in a container", status.Convert(err).Message())
+	assert.Equal(t, "no worker has a sandbox: set the block sandbox in the configuration of a worker that runs in a container", status.Convert(err).Message())
 }
 
 // A worker that reports a mode other than user counts, and is recorded, as
@@ -1025,7 +1025,7 @@ func TestBoundDispatchFailsWhenWorkerLosesSandbox(t *testing.T) {
 
 	runStatus := f.status(t, "run-bound")
 	assert.Equal(t, ir.Failed, runStatus.Status)
-	assert.Equal(t, `worker node "tokyo-gw": no worker has a sandbox: set sandbox.mode in the configuration of a worker that runs in a container`, runStatus.Error)
+	assert.Equal(t, `worker node "tokyo-gw": no worker has a sandbox: set the block sandbox in the configuration of a worker that runs in a container`, runStatus.Error)
 }
 
 // A run is not failed before its task has waited the grace, however long ago

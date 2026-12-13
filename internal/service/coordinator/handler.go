@@ -137,7 +137,7 @@ var (
 	errNoMatchingWorkers            = errors.New("no workers match the required selector")
 	errNoConnectionWorkers          = fmt.Errorf("%w: the DAG declares connections, which no matching worker supports; upgrade the matching workers", errNoMatchingWorkers)
 	errNoProjectWorkers             = fmt.Errorf("%w: the run belongs to another project than the default one, and no matching worker has projects on", errNoMatchingWorkers)
-	errNoSandboxWorkers             = noMatchError("no worker has a sandbox: set sandbox.mode in the configuration of a worker that runs in a container")
+	errNoSandboxWorkers             = noMatchError("no worker has a sandbox: set the block sandbox in the configuration of a worker that runs in a container")
 	errRunHeartbeatRepairSkipped    = errors.New("run heartbeat repair skipped")
 	errManualActionCheckpointChange = errors.New("completed manual action checkpoint changed")
 )
