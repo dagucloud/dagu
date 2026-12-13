@@ -316,11 +316,11 @@ existing API key, sent as `Authorization: Bearer`.
 - **Subject.** The owner of a task is the key's subject, not the key: the
   owner user for a `user_owned` key, or the service account for a
   `service_account` key. Rotating a key keeps the owner and its tasks.
-- **Service accounts.** Today a service-account key's account ID is derived
-  from the key (`api_key:<key id>`, `internal/auth/apikey.go`), so a new key
-  is a new account. RFC 036 makes a service account hold several keys under
-  one ID, and migrates each existing key to an account whose ID is its
-  current derived ID, so today's audit subjects stay valid. The A2A server
+- **Service accounts.** A service account holds several keys under one ID
+  (RFC 036), so a new key of the account is the same subject. A
+  service-account key stored before RFC 036 belongs to an account whose ID
+  is the one derived from the key (`api_key:<key id>`), so its audit
+  subjects stay valid. The A2A server
   ships after it.
 - **Run attribute.** The run status records the subject as
   `triggerSubject: {type, id}`, and every later attempt keeps it.
@@ -605,6 +605,8 @@ Order:
 1. Service accounts that own several API keys (RFC 036). Step 4 reads the
    subject the same way before and after it, so the two can be built in
    parallel. Step 4 ships after it, so a rotated key never loses its tasks.
+   Done: every key of an account runs as the account, and a task created
+   with one key is read and canceled with another.
 2. DAG-level `outputs` and its validation.
 3. `triggerSubject`, `retryDisabled`, and the retry admission rule.
 4. The A2A server: settings, publishing files with discovery, git sync, and

@@ -2,7 +2,13 @@
 
 ## Status
 
-Partially implemented: the release gate of RFC 036 (service-account key rotation) is pending.
+Partially implemented. The server still differs from this spec in five ways:
+
+- Two DAG files that declare the same `name` share their tasks: a task of one agent is found through the other.
+- A `GetTask` body without `jsonrpc` answers a JSON-RPC error, not HTTP 404, to a caller who may not run the agent.
+- A message part with no content answers a JSON-RPC parse error, not `InvalidParamsError`.
+- If an API key fails validation and `Bearer` uses different capitalization, the audit action is `auth_request_denied`.
+- When the run ends after the cancel's last status check, `CancelTask` can answer the ended task instead of `TaskNotCancelableError`.
 
 ## Scope
 
@@ -134,4 +140,4 @@ A request refused with HTTP 401 records the entry REST records for its own refus
 
 - `internal/a2ainbound` tests: run-ID derivation, message validation, state mapping, output projection, endpoints, concurrent duplicates, and unsupported methods.
 - `internal/intg` `TestA2A*`: disabled routes, the credential matrix and its audit entries, the task lifecycle against real runs with a replay after the run ended, closed admission, cancellation of queued and active runs, ownership with narrowed permissions, failed tasks, retirement and deletion, the body limit, and concurrent duplicates.
-- Pending: service-account key rotation (RFC 036) keeps task ownership.
+- `conformance/spec111_a2a_agents`: against the binary, the endpoints, the credential matrix, the AI Catalog, the task lifecycle, retirement and deletion, and a task that a second key of the same service account reads and cancels, also after the first key is deleted, while a key of another account gets `TaskNotFoundError`.
