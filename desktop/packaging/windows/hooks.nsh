@@ -57,6 +57,10 @@ FunctionEnd
 !macroend
 
 !macro NSIS_HOOK_POSTINSTALL
+  ; The uninstaller asks for its language unless the installer stored one,
+  ; which Modern UI does only when its pages run, not in a silent install.
+  ; A passive replacing install would then wait on that dialog.
+  WriteRegStr HKCU "${MANUPRODUCTKEY}" "Installer Language" $LANGUAGE
   SetOutPath "${DAGU_CLI}"
   File "/oname=dagu.exe" "$%DAGU_BINARY%"
   ; Spec 110: this dagu follows the desktop profile, and Dagu Desktop
