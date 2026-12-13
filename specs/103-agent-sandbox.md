@@ -135,7 +135,7 @@ agent step "fix": with.sandbox: true needs a sandbox on this host: set "sandbox:
 | | `sandbox: true` | `sandbox: false` |
 | --- | --- | --- |
 | Runs as | The restricted user. | The Dagu user. |
-| `HOME` and `TMPDIR` | A new private folder of the step. | Those of the Dagu user. Temporary folders of the step lie in the temp folder of the host. |
+| `HOME` and `TMPDIR` | A new private folder of the step. | Those of the Dagu user, except the `HOME` of `codex`, which is the config folder of its attempt ([Spec 091](091-agent-node.md#command-of-codex)). Temporary folders of the step lie in the temp folder of the host. |
 | Files of the CLI | Its config, MCP and skills files lie in private or read-only folders. The CLI works in a new folder in the work directory. | As Spec 091 states. |
 | `DAGU_OUTPUT_FILE` | A copy that the restricted user can write, copied back when the step ends. | The output file of the step. |
 | `WEBHOOK_PAYLOAD_FILE` | A read-only copy. | The payload file of the run. |
