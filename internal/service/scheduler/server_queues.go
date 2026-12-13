@@ -462,6 +462,12 @@ type pickedItem struct {
 	processor *QueueProcessor
 }
 
+// serverQueueCapacity is the capacity of a queue defined in config.yaml,
+// whose slots the runs in holding take.
+func serverQueueCapacity(maxConcurrency int, holding map[string]struct{}) queueCapacityGeneration {
+	return queueCapacityGeneration{maxConcurrency: maxConcurrency, localAliveCount: len(holding)}
+}
+
 // processServerQueue admits the next runs of a queue defined in config.yaml
 // and hands each to its project's processor.
 func (p *QueueProcessor) processServerQueue(
@@ -490,12 +496,11 @@ func (p *QueueProcessor) processServerQueue(
 	generation := queueScanGeneration{
 		queueRevision: revision,
 		workers:       workerGeneration,
-		capacity:      queueCapacityGeneration{maxConcurrency: maxConcurrency, localAliveCount: occupied},
+		capacity:      serverQueueCapacity(maxConcurrency, holding),
 		units:         p.server.units.Load(),
 	}
 	cursor, parked := q.scanPosition(generation, time.Now())
 	if parked {
-		p.wakeUp()
 		return
 	}
 	page, err := p.listQueueScanPage(ctx, queueName, cursor)
@@ -515,13 +520,16 @@ func (p *QueueProcessor) processServerQueue(
 		p.finishQueueScan(q, generation, false)
 		return
 	}
-	picked, retryScan := p.pickServerQueueItems(ctx, queueName, page.Items, free, holding, workerSnapshot)
+	picked, outcome := p.pickServerQueueItems(ctx, queueName, page.Items, free, holding, workerSnapshot)
+	if outcome.waitsForWorker {
+		q.waitForWorker()
+	}
 	if len(picked) == 0 {
 		if page.HasMore && page.NextCursor != "" {
-			q.advanceScan(generation, page.NextCursor, retryScan)
+			q.advanceScan(generation, page.NextCursor, outcome.retryScan)
 			p.wakeUp()
 		} else {
-			p.finishQueueScan(q, generation, retryScan)
+			p.finishQueueScan(q, generation, outcome.retryScan)
 		}
 		return
 	}
@@ -540,13 +548,13 @@ func (p *QueueProcessor) processServerQueue(
 	}
 	wg.Wait()
 	q.deferScan(generation, time.Now().Add(p.fallbackInterval))
-	p.wakeUp()
 }
 
 // pickServerQueueItems picks, in line, up to free items that can run now.
 // The items of a project whose processor does not run wait, and so does an
 // item whose run holds a slot already, which an earlier hand-off left
-// behind; it leaves the queue once that run ends.
+// behind; it leaves the queue once that run ends. It also returns what the
+// scan found besides.
 func (p *QueueProcessor) pickServerQueueItems(
 	ctx context.Context,
 	queueName string,
@@ -554,9 +562,9 @@ func (p *QueueProcessor) pickServerQueueItems(
 	free int,
 	holding map[string]struct{},
 	workerSnapshot *workerHeartbeatSnapshot,
-) ([]pickedItem, bool) {
+) ([]pickedItem, queueScanOutcome) {
 	var picked []pickedItem
-	retryScan := false
+	var outcome queueScanOutcome
 	for _, item := range items {
 		if len(picked) >= free {
 			break
@@ -570,23 +578,24 @@ func (p *QueueProcessor) pickServerQueueItems(
 		}
 		processor, presence := p.server.processorOf(projectID)
 		if presence != unitRunning {
-			retryScan = true
+			outcome.retryScan = true
 			continue
 		}
-		runnable, retry, err := processor.newQueueDispatcher().selectRunnableQueueItemsInQueue(
+		runnable, found, err := processor.newQueueDispatcher().selectRunnableQueueItemsInQueue(
 			p.server.inProject(ctx, projectID), queueName, []queuedomain.QueuedItemData{item}, 1, workerSnapshot)
-		retryScan = retryScan || retry
+		outcome.retryScan = outcome.retryScan || found.retryScan
+		outcome.waitsForWorker = outcome.waitsForWorker || found.waitsForWorker
 		if err != nil {
 			logger.Error(ctx, "Failed to check whether a queued run can start", tag.Error(err),
 				slog.String("project", projectLabel(projectID)))
-			retryScan = true
+			outcome.retryScan = true
 			continue
 		}
 		if len(runnable) == 1 {
 			picked = append(picked, pickedItem{item: item, projectID: projectID, processor: processor})
 		}
 	}
-	return picked, retryScan
+	return picked, outcome
 }
 
 // admitServerQueueItem admits the item's run and hands it to its project's
@@ -629,7 +638,7 @@ func (p *QueueProcessor) admitServerQueueItem(ctx context.Context, queueName str
 	// reservation for a worker guards the hand-off alone, so it counts
 	// against no limit of its own.
 	batch := queueDispatchBatch{maxConcurrency: math.MaxInt32}
-	if !dispatcher.dispatchQueuedItem(ctx, pick.item, queueName, batch, q.incInflight, q.decInflight, slot) {
+	if !dispatcher.dispatchQueuedItem(ctx, pick.item, queueName, batch, q, slot) {
 		return
 	}
 	// Through the project's own view, which deletes only its item, so an
