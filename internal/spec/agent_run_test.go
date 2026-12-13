@@ -504,7 +504,7 @@ func TestAgentRunErrorsPrintNoValue(t *testing.T) {
 		"{ provider: claude, prompt: hello, effort: " + secret + " }",
 		"{ provider: claude, prompt: hello, model: { name: " + secret + " } }",
 		"{ provider: claude, prompt: hello, max_tool_calls: " + secret + " }",
-		"{ provider: codex, prompt: hello, system: " + secret + " }",
+		"{ provider: codex, prompt: hello, system: " + secret + ", max_tool_calls: 5 }",
 		"{ provider: claude, prompt: hello, tools: " + secret + " }",
 		"{ provider: claude, prompt: hello, tools: [" + secret + "] }",
 		"{ provider: claude, prompt: hello, tools: { bogus: " + secret + " } }",
