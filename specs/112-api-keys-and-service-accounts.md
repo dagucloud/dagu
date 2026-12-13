@@ -255,9 +255,9 @@ the account and, for a key change, the key. No entry holds a secret.
 
 - A `PATCH` that changes `disabled` and other fields writes two entries.
 - Deleting an account writes only `service_account_delete`.
-- Deleting a project through the API writes `service_account_delete` for
-  each account it deletes, as the user who deleted the project.
-  `dagu project delete` writes no entry, as it writes none for the project.
+- Deleting a project writes `service_account_delete` for each account it
+  deletes, as the user who deleted the project. With
+  `dagu project delete`, that is the OS user who ran it.
 - Through `/api-keys`, creating a service-account key also writes
   `service_account_create`, and changing its account writes
   `service_account_update`.
