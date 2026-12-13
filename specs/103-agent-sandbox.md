@@ -4,8 +4,8 @@
 
 Partially implemented. A section marked "(planned)" is not on main.
 
-Main has step secrets as this spec states them, and [Isolation](#isolation) on Linux with one
-restricted user for each process. For a step of a child DAG that runs in the process of its parent,
+Main has [Step secrets](#step-secrets) and [Isolation](#isolation), on Linux with one restricted
+user for each process, except where the list below says otherwise. For a step of a child DAG that runs in the process of its parent,
 the coordinator checks that the attempt has no final status, but not the status of the step.
 
 Main picks the isolated steps by another model, which this spec replaces:
