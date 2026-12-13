@@ -50,7 +50,8 @@ func TestStaticCatalogScrubs(t *testing.T) {
 	f := newStaticFixture(t, listPages(
 		`{"name":"search","title":"Search token-secret-value",`+
 			`"description":"Searches with token-secret-value, key-secret-value, path-secret-value, and query-secret-value.",`+
-			`"inputSchema":{"type":"object","properties":{"q":{"type":"string","description":"Not key-secret-value","title":"Query path-secret-value"}}},`+
+			`"inputSchema":{"type":"object","properties":{"q":{"type":"string","description":"Not key-secret-value","title":"Query path-secret-value"},`+
+			`"default":{"type":"string","description":"Named default, not token-secret-value"}}},`+
 			`"annotations":{"title":"Search query-secret-value","readOnlyHint":true},`+
 			`"_meta":{"token":"token-secret-value"}}`,
 		// The server escapes a value in JSON.
@@ -64,7 +65,8 @@ func TestStaticCatalogScrubs(t *testing.T) {
 	assert.Equal(t, []string{"search", "fetch"}, toolNames(catalog.Tools))
 	assert.Equal(t, "Searches with *******, *******, *******, and *******.", catalog.Tools[0].Description)
 	assert.Equal(t, "Escaped *******", catalog.Tools[1].Description)
-	assert.JSONEq(t, `{"type":"object","properties":{"q":{"type":"string","description":"Not *******","title":"Query *******"}}}`, string(catalog.Tools[0].InputSchema))
+	assert.JSONEq(t, `{"type":"object","properties":{"q":{"type":"string","description":"Not *******","title":"Query *******"},`+
+		`"default":{"type":"string","description":"Named default, not *******"}}}`, string(catalog.Tools[0].InputSchema))
 	assert.JSONEq(t, `{"title":"Search *******","readOnlyHint":true}`, string(catalog.Tools[0].Annotations))
 	assertNoSecret(t, catalog)
 
@@ -233,6 +235,26 @@ func TestStaticCatalogRejected(t *testing.T) {
 	_, err = r.Catalog(testCtx(t), f.static, "")
 	require.ErrorIs(t, err, broker.ErrReconnectRequired)
 	assert.Len(t, f.srv.requests(), 3)
+}
+
+// A 401 to a credential that a rotation replaced during the listing fails
+// with connection_changed and leaves the new credential connected.
+func TestStaticCatalogRejectedAfterRotation(t *testing.T) {
+	t.Parallel()
+	var started atomic.Pointer[staticFixture]
+	f := newStaticFixture(t, func(w http.ResponseWriter, _ *http.Request, _ json.RawMessage, _ string) {
+		f := started.Load()
+		assert.NoError(t, f.rotate(f.static))
+		w.WriteHeader(http.StatusUnauthorized)
+	})
+	started.Store(f)
+
+	_, err := f.staticReader(t).Catalog(testCtx(t), f.static, "")
+	require.ErrorContains(t, err, "connection_changed")
+	st, err := f.store.TokenState(testCtx(t), f.static)
+	require.NoError(t, err)
+	assert.Equal(t, connection.TokenStatusConnected, st.Status)
+	assert.Equal(t, int64(2), st.Generation)
 }
 
 // A catalog serves readers for 10 minutes while its generation is stored;

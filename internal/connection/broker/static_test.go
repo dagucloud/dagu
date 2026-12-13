@@ -87,7 +87,7 @@ func TestStaticCredential(t *testing.T) {
 
 // A 401 to the stored credential makes the connection needs_reconnect
 // once, reported under the connection's lock; one to a credential that a
-// rotation replaced changes nothing.
+// rotation replaced changes nothing and says so.
 func TestStaticRejected(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t, nil)
@@ -99,7 +99,7 @@ func TestStaticRejected(t *testing.T) {
 		return nil
 	})
 	require.NoError(t, err)
-	require.NoError(t, f.process(t, changes.record).StaticRejected(f.ctx(t), conn, 1))
+	require.ErrorIs(t, f.process(t, changes.record).StaticRejected(f.ctx(t), conn, 1), broker.ErrStaticReplaced)
 	assert.Empty(t, changes.all())
 
 	for range 2 {

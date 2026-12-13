@@ -99,7 +99,11 @@ func (l *StaticMCPLister) ListStatic(ctx context.Context, conn *connection.Conne
 	case mcpprobe.OK:
 		return a.tools, key.Generation, nil
 	case mcpprobe.Rejected:
-		if err := l.source.StaticRejected(ctx, conn, key.Generation); err != nil {
+		err := l.source.StaticRejected(ctx, conn, key.Generation)
+		if errors.Is(err, broker.ErrStaticReplaced) {
+			return nil, 0, errConnectionChanged
+		}
+		if err != nil {
 			return nil, 0, errors.Join(errStaticRejected, err)
 		}
 		return nil, 0, errStaticRejected
@@ -162,6 +166,8 @@ func (a *assembly) add(page []json.RawMessage) error {
 var (
 	freeText = map[string]bool{"description": true, "title": true}
 	literals = map[string]bool{"enum": true, "const": true, "default": true, "examples": true}
+	// namedSchemas are the keywords whose object maps names to schemas.
+	namedSchemas = map[string]bool{"properties": true, "patternProperties": true, "$defs": true, "definitions": true, "dependentSchemas": true}
 )
 
 // scrubber removes a static connection's stored values from what its
@@ -174,9 +180,11 @@ type scrubber struct {
 // past the host with each decoded segment of its path and each value of
 // its query. The masker also finds each value as JSON escapes it.
 func newScrubber(cred connection.StaticCredential) *scrubber {
-	values := []string{cred.Token}
+	// HTTP sends a value without its outer spaces, so a server can echo
+	// that form.
+	values := []string{cred.Token, strings.TrimSpace(cred.Token)}
 	for _, v := range cred.Headers {
-		values = append(values, v)
+		values = append(values, v, strings.TrimSpace(v))
 	}
 	if u, err := url.Parse(cred.Resource); err == nil {
 		values = append(values, strings.TrimPrefix(cred.Resource, u.Scheme+"://"+u.Host))
@@ -282,6 +290,12 @@ func (s *scrubber) value(v any, free, literal bool) (any, error) {
 			if s.holds(key) {
 				return nil, errCatalogUnsafe
 			}
+			if schemas, ok := item.(map[string]any); ok && namedSchemas[key] && !literal {
+				if err := s.names(schemas); err != nil {
+					return nil, err
+				}
+				continue
+			}
 			scrubbed, err := s.value(item, freeText[key], literal || literals[key])
 			if err != nil {
 				return nil, err
@@ -290,4 +304,21 @@ func (s *scrubber) value(v any, free, literal bool) (any, error) {
 		}
 	}
 	return v, nil
+}
+
+// names scrubs schemas, a map from names to schemas, such as properties.
+// Each name is refused when it holds a stored value, and is no keyword,
+// so a property named default is a schema like any other.
+func (s *scrubber) names(schemas map[string]any) error {
+	for name, schema := range schemas {
+		if s.holds(name) {
+			return errCatalogUnsafe
+		}
+		scrubbed, err := s.value(schema, false, false)
+		if err != nil {
+			return err
+		}
+		schemas[name] = scrubbed
+	}
+	return nil
 }

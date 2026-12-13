@@ -16,6 +16,10 @@ import (
 // writes it.
 const staticRejectedReason = "the server rejected the credential (401)"
 
+// ErrStaticReplaced reports a rejection of a static credential that a
+// rotation, or a replacement of the connection, has replaced since.
+var ErrStaticReplaced = errors.New("the rejected credential is no longer stored")
+
 // StaticKey is what the requests of a static mcp connection carry.
 type StaticKey struct {
 	// Credential holds the values and the full resource saved with them.
@@ -57,8 +61,9 @@ func (b *Broker) StaticCredential(ctx context.Context, conn *connection.Connecti
 // StaticRejected reports that the server of conn, a static mcp connection,
 // answered 401 to the credential that StaticCredential returned with
 // generation. It makes a connected conn needs_reconnect, once, and only
-// while generation is still stored, so a rejection from before a rotation
-// changes nothing (Spec 095 Connection Status). It writes and reports the
+// while generation is still stored: a rejection from before a rotation
+// changes nothing and fails with ErrStaticReplaced (Spec 095 Connection
+// Status). It writes and reports the
 // change under the connection's lock, which the connect engine's status
 // writes take too, so changes are reported in the order written. Like
 // StaticCredential, it is not part of Source.
@@ -91,7 +96,9 @@ func (b *Broker) StaticRejected(ctx context.Context, conn *connection.Connection
 		return nil
 	})
 	switch {
-	case errors.Is(err, errStaleKey), errors.Is(err, errNoChange):
+	case errors.Is(err, errStaleKey), errors.Is(err, connection.ErrNotFound):
+		return fmt.Errorf("connection %q: %w", conn.Name, ErrStaticReplaced)
+	case errors.Is(err, errNoChange):
 		return nil
 	case err != nil:
 		return fmt.Errorf("connection %q: %w", conn.Name, err)
