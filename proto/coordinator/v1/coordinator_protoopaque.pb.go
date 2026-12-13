@@ -4489,11 +4489,12 @@ func (b0 ReportStatusRequest_builder) Build() *ReportStatusRequest {
 
 // Response message for reporting DAG run status.
 type ReportStatusResponse struct {
-	state               protoimpl.MessageState `protogen:"opaque.v1"`
-	xxx_hidden_Accepted bool                   `protobuf:"varint,1,opt,name=accepted,proto3"`
-	xxx_hidden_Error    string                 `protobuf:"bytes,2,opt,name=error,proto3"`
-	unknownFields       protoimpl.UnknownFields
-	sizeCache           protoimpl.SizeCache
+	state                     protoimpl.MessageState `protogen:"opaque.v1"`
+	xxx_hidden_Accepted       bool                   `protobuf:"varint,1,opt,name=accepted,proto3"`
+	xxx_hidden_Error          string                 `protobuf:"bytes,2,opt,name=error,proto3"`
+	xxx_hidden_SavedAttemptId string                 `protobuf:"bytes,3,opt,name=saved_attempt_id,json=savedAttemptId,proto3"`
+	unknownFields             protoimpl.UnknownFields
+	sizeCache                 protoimpl.SizeCache
 }
 
 func (x *ReportStatusResponse) Reset() {
@@ -4535,6 +4536,13 @@ func (x *ReportStatusResponse) GetError() string {
 	return ""
 }
 
+func (x *ReportStatusResponse) GetSavedAttemptId() string {
+	if x != nil {
+		return x.xxx_hidden_SavedAttemptId
+	}
+	return ""
+}
+
 func (x *ReportStatusResponse) SetAccepted(v bool) {
 	x.xxx_hidden_Accepted = v
 }
@@ -4543,11 +4551,18 @@ func (x *ReportStatusResponse) SetError(v string) {
 	x.xxx_hidden_Error = v
 }
 
+func (x *ReportStatusResponse) SetSavedAttemptId(v string) {
+	x.xxx_hidden_SavedAttemptId = v
+}
+
 type ReportStatusResponse_builder struct {
 	_ [0]func() // Prevents comparability and use of unkeyed literals for the builder.
 
 	Accepted bool
 	Error    string
+	// The attempt ID of the status the coordinator saved, when accepted.
+	// Coordinators that predate it leave it empty.
+	SavedAttemptId string
 }
 
 func (b0 ReportStatusResponse_builder) Build() *ReportStatusResponse {
@@ -4556,6 +4571,7 @@ func (b0 ReportStatusResponse_builder) Build() *ReportStatusResponse {
 	_, _ = b, x
 	x.xxx_hidden_Accepted = b.Accepted
 	x.xxx_hidden_Error = b.Error
+	x.xxx_hidden_SavedAttemptId = b.SavedAttemptId
 	return m0
 }
 
@@ -12256,10 +12272,11 @@ const file_proto_coordinator_v1_coordinator_proto_rawDesc = "" +
 	"\vsource_file\x18\x04 \x01(\tR\n" +
 	"sourceFile\x12\x16\n" +
 	"\x06labels\x18\x05 \x01(\tR\x06labels\x126\n" +
-	"\aproject\x18\x06 \x01(\v2\x1c.coordinator.v1.ProjectScopeR\aproject\"H\n" +
+	"\aproject\x18\x06 \x01(\v2\x1c.coordinator.v1.ProjectScopeR\aproject\"r\n" +
 	"\x14ReportStatusResponse\x12\x1a\n" +
 	"\baccepted\x18\x01 \x01(\bR\baccepted\x12\x14\n" +
-	"\x05error\x18\x02 \x01(\tR\x05error\"0\n" +
+	"\x05error\x18\x02 \x01(\tR\x05error\x12(\n" +
+	"\x10saved_attempt_id\x18\x03 \x01(\tR\x0esavedAttemptId\"0\n" +
 	"\x11DAGRunStatusProto\x12\x1b\n" +
 	"\tjson_data\x18\x01 \x01(\tR\bjsonData\"\xba\x04\n" +
 	"\bLogChunk\x12\x1b\n" +

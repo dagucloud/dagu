@@ -55,7 +55,6 @@ type Local struct {
 	profileResolver          func(*ir.DAG) profilepkg.RuntimeResolver
 	serviceRegistry          serviceregistry.ServiceRegistry
 	statusPusher             runtime.StatusPusher
-	statusReader             dispatch.Dispatcher
 	logWriterFactory         runctx.LogWriterFactory
 	artifactFinalizer        runtime.ArtifactFinalizer
 	subWorkflowRunnerFactory rtagent.SubWorkflowRunnerFactory
@@ -71,10 +70,6 @@ type Local struct {
 
 var _ executor.SubWorkflowRunner = (*Local)(nil)
 var _ executor.Enqueuer = (*Local)(nil)
-
-// recordLookupTimeout bounds the read of a pushed child status, which no
-// cancel of the parent ends.
-const recordLookupTimeout = 30 * time.Second
 
 // LocalOption configures Local.
 type LocalOption func(*Local)
@@ -197,14 +192,6 @@ func WithLocalServiceRegistry(registry serviceregistry.ServiceRegistry) LocalOpt
 func WithLocalStatusPusher(pusher runtime.StatusPusher) LocalOption {
 	return func(r *Local) {
 		r.statusPusher = pusher
-	}
-}
-
-// WithLocalStatusReader sets where the runner reads back the status that the
-// status pusher sends, to confirm the record of a child run.
-func WithLocalStatusReader(reader dispatch.Dispatcher) LocalOption {
-	return func(r *Local) {
-		r.statusReader = reader
 	}
 }
 
@@ -345,33 +332,13 @@ func (r *Local) Run(ctx context.Context, req executor.SubWorkflowRequest) (*ir.R
 // recordedAttempt returns the attempt of the child run of req whose status
 // the run lookup of the API reads back, or "" when it reads none, such as
 // for a child that failed before it wrote a status. The lookup finds the
-// attempt of the child below the attempt of its root run. A child that pushes
-// its status keeps its record where the push goes, not in the local store.
+// attempt of the child below the attempt of its root run.
 func (r *Local) recordedAttempt(ctx context.Context, req executor.SubWorkflowRequest) string {
-	if r.statusPusher != nil {
-		return r.pushedAttempt(ctx, req)
-	}
 	status, err := r.dagRunMgr.FindSubDAGRunStatus(ctx, req.RootDAGRun, req.RunID)
 	if err != nil || status == nil {
 		return ""
 	}
 	return status.AttemptID
-}
-
-// pushedAttempt returns the attempt of the child run of req whose pushed
-// status the status reader reads back, or "" when it reads none or cannot
-// answer within recordLookupTimeout.
-func (r *Local) pushedAttempt(ctx context.Context, req executor.SubWorkflowRequest) string {
-	if r.statusReader == nil {
-		return ""
-	}
-	ctx, cancel := context.WithTimeout(ctx, recordLookupTimeout)
-	defer cancel()
-	result, err := r.statusReader.GetDAGRunStatus(ctx, req.DAG.Name, req.RunID, &req.RootDAGRun)
-	if err != nil || result == nil || !result.Found || result.Status == nil {
-		return ""
-	}
-	return result.Status.AttemptID
 }
 
 // Enqueue admits a child workflow to the local control-plane queue.
