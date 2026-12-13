@@ -531,7 +531,9 @@ jobs:
       needs.changes.outputs.windows_specific == 'true' ||
       contains(github.event.pull_request.labels.*.name, 'full-ci'))))
     runs-on: windows-latest
-    timeout-minutes: 30
+    # The slower Windows runners take about 30 minutes with the Go cache, and
+    # a few minutes more without it.
+    timeout-minutes: 40
     steps:
       # Defender scans each file the job writes and each program it starts,
       # which slows the cache restore, the builds, and the processes that the
@@ -573,13 +575,37 @@ jobs:
 
       # The tests close browsers and other processes on deadlines, which they
       # miss while the compiler holds every CPU, so the packages compile,
-      # without linking, before any test runs. On main this also fills the
-      # cache that the job saves.
+      # without linking, before any test runs. On main they and the test
+      # tools fill the cache that the job saves.
       - name: Compile the test packages
         shell: bash
         run: |
+          # The tools install first, so the conformance suite still runs when
+          # a test package fails to compile.
+          go install gotest.tools/gotestsum ./internal/tools/gotestkeepwork
           mapfile -t packages < "${RUNNER_TEMP}/test-packages.txt"
           go list -export -test "${packages[@]}" > /dev/null
+
+      # Main saves the cache before the tests run, so a commit whose tests
+      # fail or run out of time still leaves its build to the next one.
+      # GitHub evicts caches when the repository holds too much, and the job
+      # takes several minutes longer without this one. Neither step can fail
+      # or hold up the tests, and an untrimmed cache is not saved.
+      - name: Trim Go caches
+        id: trim
+        if: ${{ github.ref == 'refs/heads/main' }}
+        continue-on-error: true
+        shell: bash
+        run: scripts/ci/trim-go-cache.sh
+
+      - name: Save Go caches
+        if: ${{ github.ref == 'refs/heads/main' && steps.trim.outcome == 'success' }}
+        continue-on-error: true
+        timeout-minutes: 6
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.go.outputs.cache-paths }}
+          key: ${{ steps.go.outputs.cache-key }}
 
       # A runner process (provjobd.exe) opens each program that starts and
       # can keep a test binary open for several seconds after it exits,
@@ -591,7 +617,10 @@ jobs:
       # cuts them short on Windows. The step deletes what it can once the
       # tests end; the runner is discarded after the job. GOTMPDIR is left
       # unset: go would also hand it to the tests as their temporary
-      # directory.
+      # directory. Neither test step vets: the Linux tests vet every package,
+      # and the lint job runs govet with GOOS=windows, tests included, on the
+      # packages whose files differ on Windows. The cache that main saves
+      # before the tests then holds all they read.
       - name: Test (Windows)
         shell: bash
         env:
@@ -603,11 +632,10 @@ jobs:
         # package take about as long as four, and the processes the tests
         # start wait less for a CPU.
         run: |
-          go install gotest.tools/gotestsum ./internal/tools/gotestkeepwork
           status=0
           scripts/ci/run-go-test-plan.sh "${RUNNER_TEMP}/go-test-plan.tsv" \
             gotestsum --format=standard-quiet --raw-command -- \
-            gotestkeepwork -json -timeout=20m -count=1 -parallel=2 -ldflags="${GO_LDFLAGS}" || status=$?
+            gotestkeepwork -json -timeout=20m -count=1 -parallel=2 -vet=off -ldflags="${GO_LDFLAGS}" || status=$?
           rm -rf "$(cygpath -u "${RUNNER_TEMP}")"/go-build* 2>/dev/null || true
           exit "${status}"
 
@@ -639,42 +667,38 @@ jobs:
           DAGU_BIN: ${{ github.workspace }}/.local/bin/dagu.exe
           ON_FAILURE: pwsh -NoProfile -NonInteractive -File scripts/ci/windows-socket-report.ps1
         run: |
-          go install gotest.tools/gotestsum ./internal/tools/gotestkeepwork
-          # As in the test step, go keeps its build directories.
+          # As in the test step, go keeps its build directories and does not
+          # vet.
           status=0
           scripts/ci/run-go-test-plan.sh "${RUNNER_TEMP}/conformance-plan.tsv" \
             gotestsum --format=testname --format-hide-empty-pkg --raw-command -- \
-            gotestkeepwork -json -v -count=1 -p=2 -parallel=4 -ldflags=-w || status=$?
+            gotestkeepwork -json -v -count=1 -p=2 -parallel=4 -vet=off -ldflags=-w || status=$?
           rm -rf "$(cygpath -u "${RUNNER_TEMP}")"/go-build* 2>/dev/null || true
           exit "${status}"
-
-      - name: Trim Go caches
-        if: ${{ github.ref == 'refs/heads/main' }}
-        shell: bash
-        run: scripts/ci/trim-go-cache.sh
-
-      - name: Save Go caches
-        if: ${{ github.ref == 'refs/heads/main' }}
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ${{ steps.go.outputs.cache-paths }}
-          key: ${{ steps.go.outputs.cache-key }}
 
   # Each commit on main saves its Go caches under keys of its own, and a
   # restore takes the newest, so the older ones only fill the 10 GB the
   # repository may keep, and GitHub then evicts caches still in use, such as
-  # the Windows one. This job keeps the newest Go cache of each kind and
-  # deletes the rest. It checks out no code, since its token may delete caches.
-  prune-go-caches:
-    name: Prune Go caches
-    needs: [golint, test-ubuntu, test-windows]
-    if: ${{ !cancelled() && github.ref == 'refs/heads/main' }}
+  # the Windows one. One commit's Go caches take most of that quota, so a
+  # prune job follows each job that saves one, rather than the last of them,
+  # and keeps the newest Go cache of each kind. A cache is deleted only once
+  # a newer one of its kind exists, after the jobs of the run restored
+  # theirs. The prune jobs check out no code, since their token may delete
+  # caches.
+  prune-go-caches-lint:
+    name: Prune Go caches after lint
+    needs: golint
+    if: ${{ !cancelled() && github.ref == 'refs/heads/main' && needs.golint.result != 'skipped' }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
       actions: write
     steps:
-      - name: Delete all but the newest Go cache of each kind
+      - &prune-go-caches
+        name: Delete all but the newest Go cache of each kind
+        # bash -eo pipefail: a failed list fails the job, as a failed delete
+        # does.
+        shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
@@ -687,9 +711,38 @@ jobs:
             while read -r id key; do
               kind="${key%-*-*}"
               if [[ "${seen}" == *" ${kind} "* ]]; then
-                gh cache delete "${id}"
-                echo "Deleted ${key}"
+                if gh cache delete "${id}"; then
+                  echo "Deleted ${key}"
+                else
+                  # Another prune job of the run may have deleted it first.
+                  ids="$(gh cache list --ref refs/heads/main --key "${key}" --json id --jq '.[].id')"
+                  if grep -qx "${id}" <<< "${ids}"; then
+                    exit 1
+                  fi
+                fi
               else
                 seen+="${kind} "
               fi
             done
+
+  prune-go-caches-ubuntu:
+    name: Prune Go caches after the Linux tests
+    needs: test-ubuntu
+    if: ${{ !cancelled() && github.ref == 'refs/heads/main' && needs.test-ubuntu.result != 'skipped' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      - *prune-go-caches
+
+  prune-go-caches-windows:
+    name: Prune Go caches after the Windows tests
+    needs: test-windows
+    if: ${{ !cancelled() && github.ref == 'refs/heads/main' && needs.test-windows.result != 'skipped' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      - *prune-go-caches

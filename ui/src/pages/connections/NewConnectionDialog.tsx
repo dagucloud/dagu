@@ -41,7 +41,6 @@ import { useI18n } from '@/i18n/I18nProvider';
 import { cn } from '@/lib/utils';
 import { ExternalLink, Loader2 } from 'lucide-react';
 import React, { useEffect, useRef, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
 import { ScopeList } from './ConnectDialog';
 import {
   EMPTY_MCP_DRAFT,
@@ -61,14 +60,13 @@ import {
 import { MCPClientChoice } from './mcp';
 import { fitsOAuth2, splitList, splitScopes } from './oauth2';
 import {
-  type ConnectionPageState,
+  type Connection,
   CopyableValue,
   LOCAL_NODE,
   NameField,
   PROVIDER_LABELS,
   TokenReadWarning,
   clientToRegister,
-  connectionPath,
   signInRedirect,
 } from './shared';
 
@@ -112,6 +110,13 @@ const WIZARD_STARTS: Partial<Record<ConnectionProviderName, Step>> = {
   [ConnectionProviderName.mcp]: 'mcp',
   [ConnectionProviderName.oauth2]: 'oauth2-app',
 };
+
+/** Whether the dialog has a wizard that adds connections of provider. */
+export function hasWizard(provider: ConnectionProviderName): boolean {
+  return WIZARD_STARTS[provider] !== undefined;
+}
+
+const EVERY_PROVIDER = () => true;
 
 /** The scopes the chosen services ask for, with the provider's own. */
 function requestedScopes(
@@ -183,25 +188,30 @@ function clientFileType(text: string): OAuthClientType | null {
  * Adds a connection to the current project: the provider gallery, then the
  * Google wizard's Services, Agents, and OAuth app steps, the OAuth2
  * wizard's OAuth app and connection steps, or the MCP wizard's one step,
- * whose client the server discovers as it creates the connection. Creating the
- * connection opens its page, where the Consent and Done steps run in the
- * connect dialog. A client credentials connection fetches its token as it
- * is created instead.
+ * whose client the server discovers as it creates the connection. Once
+ * created, the dialog closes and hands the connection to onCreated, whose
+ * Consent and Done steps run in the connect dialog. A client credentials
+ * connection fetches its token as it is created instead.
  */
 export function NewConnectionDialog({
   existing,
+  offers = EVERY_PROVIDER,
   open,
   onClose,
+  onCreated,
 }: {
   /** The names of the project's connections, which a new one cannot take. */
   existing: string[];
+  /** Whether the gallery offers provider; every provider by default. */
+  offers?: (provider: ConnectionProviderName) => boolean;
   open: boolean;
   onClose: () => void;
+  /** Called with the connection as the server created it, once closed. */
+  onCreated: (connection: Connection) => void;
 }): React.ReactElement {
   const { ts } = useI18n();
   const projectLabel = useProjectLabel();
   const client = useClient();
-  const navigate = useNavigate();
   const [step, setStep] = useState<Step>('gallery');
   const [name, setName] = useState('');
   const [chosen, setChosen] = useState<Record<string, ConnectionAccess>>({});
@@ -253,8 +263,8 @@ export function NewConnectionDialog({
   );
   const nameValid = NAME_PATTERN.test(name);
   const taken = existing.includes(name);
-  // A client credentials connection has its token once created, so its
-  // page opens without signing in.
+  // A client credentials connection has its token once created, so no
+  // sign-in follows.
   const signsIn =
     !oauth2Wizard ||
     oauth2.grant !== CreateConnectionRequestGrant.client_credentials;
@@ -314,11 +324,15 @@ export function NewConnectionDialog({
     setError(null);
     setDCROffered(false);
     try {
-      const { error: apiError, response } = await client.POST('/connections', {
+      const {
+        data,
+        error: apiError,
+        response,
+      } = await client.POST('/connections', {
         params: { query: { remoteNode: LOCAL_NODE } },
         body,
       });
-      if (apiError) {
+      if (apiError || !data) {
         // A CIMD client that the authorization server does not take, or
         // that this server has no public HTTPS URL for, fails with 400;
         // failed discovery answers 502.
@@ -327,12 +341,11 @@ export function NewConnectionDialog({
             response.status === 400
         );
         throw new Error(
-          apiError.message || ts('Could not create the connection.')
+          apiError?.message || ts('Could not create the connection.')
         );
       }
-      const target = connectionPath(name);
       reset();
-      navigate(target, { state: { connect: signsIn } as ConnectionPageState });
+      onCreated(data);
     } catch (err) {
       setError(
         err instanceof Error && err.message
@@ -434,7 +447,9 @@ export function NewConnectionDialog({
           )}
           {step === 'gallery' && providers && (
             <Gallery
-              providers={providers.providers}
+              providers={providers.providers.filter((provider) =>
+                offers(provider.name)
+              )}
               onPick={(start) => {
                 // Each wizard lists its own provider's apps, so an app
                 // picked in one never carries into the other.

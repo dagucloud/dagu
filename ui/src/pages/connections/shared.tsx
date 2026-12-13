@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import {
+  ConnectionGrant,
   ConnectionProviderName,
   ConnectionRedirectMode,
   ConnectionStatus,
@@ -16,9 +17,15 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { useAuth } from '@/contexts/AuthContext';
 import { useConfig } from '@/contexts/ConfigContext';
-import { useProjectRole, useProjects } from '@/contexts/ProjectContext';
+import {
+  useProjectRole,
+  useProjects,
+  useRequestProject,
+} from '@/contexts/ProjectContext';
+import { useClient } from '@/hooks/api';
 import { useI18n } from '@/i18n/I18nProvider';
 import dayjs from '@/lib/dayjs';
+import { projectLink } from '@/lib/project';
 import { cn } from '@/lib/utils';
 import { roleAtLeast } from '@/lib/roles';
 import { Plug } from 'lucide-react';
@@ -100,6 +107,57 @@ export function clientToRegister(providers: {
 /** The page of one connection of the current project. */
 export function connectionPath(name: string): string {
   return `${CONNECTIONS_PATH}/${encodeURIComponent(name)}`;
+}
+
+/**
+ * How a manager connects a connection that is not connected: `sign-in` in
+ * the connect dialog, or `token`, which fetches the token of a client
+ * credentials connection again. Null for a broken connection, which is
+ * removed and added again, and for one whose settings hold its credential,
+ * such as a model key or a static mcp token.
+ */
+export function connectRoute(
+  connection: Connection
+): 'sign-in' | 'token' | null {
+  if (connection.status === ConnectionStatus.broken) return null;
+  switch (connection.grant) {
+    case ConnectionGrant.authorization_code:
+    case ConnectionGrant.device_code:
+      return 'sign-in';
+    case ConnectionGrant.client_credentials:
+      return 'token';
+    default:
+      return null;
+  }
+}
+
+/**
+ * Fetches the token of a client credentials connection again, as its
+ * `token` route does. The returned function resolves to why the server
+ * could not, or to null once the connection holds a new token.
+ */
+export function useFetchToken(): (
+  connection: Connection
+) => Promise<string | null> {
+  const client = useClient();
+  const { ts } = useI18n();
+  return React.useCallback(
+    async (connection) => {
+      const failed = ts('Could not fetch a token.');
+      try {
+        const { error } = await client.POST('/connections/{name}/token', {
+          params: {
+            path: { name: connection.name },
+            query: { remoteNode: LOCAL_NODE },
+          },
+        });
+        return error ? error.message || failed : null;
+      } catch (err) {
+        return err instanceof Error && err.message ? err.message : failed;
+      }
+    },
+    [client, ts]
+  );
 }
 
 /**
@@ -235,7 +293,11 @@ export function SignInEnds({
   );
 }
 
-/** The name of a new connection, with why the project cannot take it. */
+/**
+ * The name of a new connection, with why the project cannot take it. The
+ * link to a connection that has the name opens in a new tab, so that the
+ * wizard and the page that hosts it, such as a DAG's editor, stay.
+ */
 export function NameField({
   name,
   nameValid,
@@ -250,6 +312,7 @@ export function NameField({
   placeholder: string;
 }): React.ReactElement {
   const { ts } = useI18n();
+  const project = useRequestProject();
   const invalid = name !== '' && !nameValid;
   return (
     <div className="space-y-1.5">
@@ -280,7 +343,12 @@ export function NameField({
           {ts('This project already has a connection named {name}.', {
             name,
           })}{' '}
-          <Link to={connectionPath(name)} className="font-medium underline">
+          <Link
+            to={projectLink(connectionPath(name), project)}
+            target="_blank"
+            rel="noreferrer"
+            className="font-medium underline"
+          >
             {ts('Open it')}
           </Link>
         </p>

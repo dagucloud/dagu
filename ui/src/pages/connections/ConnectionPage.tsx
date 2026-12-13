@@ -3,7 +3,6 @@
 
 import {
   ConnectionAccess,
-  ConnectionGrant,
   ConnectionProviderName,
   ConnectionStatus,
   type components,
@@ -38,7 +37,9 @@ import {
   PROVIDER_LABELS,
   RemoteNodeNotice,
   SignInEnds,
+  connectRoute,
   useConnectionAccess,
+  useFetchToken,
 } from './shared';
 
 type ConnectionProbe = components['schemas']['ConnectionProbe'];
@@ -148,29 +149,16 @@ function ConnectionView({
     query: { remoteNode: LOCAL_NODE },
   };
   const connected = connection.status === ConnectionStatus.connected;
-  const broken = connection.status === ConnectionStatus.broken;
-  // A client credentials connection reconnects by fetching the client's
-  // token again; it has no account to sign in.
-  const clientCredentials =
-    connection.grant === ConnectionGrant.client_credentials;
+  const route = connectRoute(connection);
+  const fetchToken = useFetchToken();
 
-  async function fetchToken() {
+  async function reconnectWithToken() {
     setFetching(true);
     setActionError(null);
-    const failed = ts('Could not fetch a token.');
-    try {
-      const { error } = await client.POST('/connections/{name}/token', {
-        params,
-      });
-      if (error) throw new Error(error.message || failed);
-      onChanged();
-    } catch (err) {
-      setActionError(
-        err instanceof Error && err.message ? err.message : failed
-      );
-    } finally {
-      setFetching(false);
-    }
+    const failed = await fetchToken(connection);
+    setFetching(false);
+    if (failed) setActionError(failed);
+    else onChanged();
   }
 
   async function test() {
@@ -218,13 +206,15 @@ function ConnectionView({
           <ConnectionStatusBadge status={connection.status} />
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          {canManage && !broken && (
+          {canManage && route && (
             <Button
               size="sm"
               variant="primary"
               disabled={fetching}
               onClick={() =>
-                clientCredentials ? void fetchToken() : setConnecting(true)
+                route === 'token'
+                  ? void reconnectWithToken()
+                  : setConnecting(true)
               }
             >
               {fetching ? (
@@ -363,7 +353,7 @@ function ConnectionView({
         </section>
       )}
 
-      {canManage && !broken && !clientCredentials && (
+      {canManage && route === 'sign-in' && (
         <ConnectDialog
           connection={connection}
           open={connecting}

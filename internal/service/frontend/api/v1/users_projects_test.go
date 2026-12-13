@@ -154,10 +154,11 @@ func TestUsers_ServerWideRole(t *testing.T) {
 	}).WithBearerToken(adminToken).ExpectStatus(http.StatusBadRequest).Send(t)
 }
 
-// A v2 client limits a user or an API key to some workspaces with
-// workspaceAccess, which v3.0 removed. Dropping the field would give the
-// role it sends in every project, so a create or change of either that
-// sends it is refused, and the account keeps the access it had.
+// A v2 client limits a user, an API key, or a service account to some
+// workspaces with workspaceAccess, which v3.0 removed. Dropping the field
+// would give the role it sends in every project, so a create or change of
+// any of them that sends it is refused, and the account keeps the access it
+// had.
 func TestUsers_RefuseWorkspaceAccess(t *testing.T) {
 	t.Parallel()
 	server := setupProjectsAuthServer(t, "payments")
@@ -166,6 +167,10 @@ func TestUsers_RefuseWorkspaceAccess(t *testing.T) {
 	grant := api.ProjectGrant{Project: "payments", Role: api.UserRoleDeveloper}
 	user := createUser(t, server, adminToken, newProjectUserRequest("alice", grant))
 	key := createAPIKey(t, server, adminToken, newProjectAPIKeyRequest("ci", grant)).ApiKey
+	var account api.ServiceAccountResponse
+	server.Client().Post("/api/v1/service-accounts", api.CreateServiceAccountRequest{
+		Name: "robot", ProjectGrants: &api.ProjectGrants{grant},
+	}).WithBearerToken(adminToken).ExpectStatus(http.StatusCreated).Send(t).Unmarshal(t, &account)
 	// withLegacyAccess adds the access of a v2 viewer limited to no
 	// workspace, with a grant on payments.
 	withLegacyAccess := func(fields map[string]any) map[string]any {
@@ -187,6 +192,11 @@ func TestUsers_RefuseWorkspaceAccess(t *testing.T) {
 			"attributionClass": "service_account",
 		})),
 		"UpdateAPIKey": server.Client().Patch("/api/v1/api-keys/"+key.Id, withLegacyAccess(map[string]any{})),
+		"CreateServiceAccount": server.Client().Post("/api/v1/service-accounts", withLegacyAccess(map[string]any{
+			"name": "builder",
+		})),
+		"UpdateServiceAccount": server.Client().Patch("/api/v1/service-accounts/"+account.ServiceAccount.Id,
+			withLegacyAccess(map[string]any{})),
 	} {
 		resp := request.WithBearerToken(adminToken).ExpectStatus(http.StatusBadRequest).Send(t)
 		var refused api.Error

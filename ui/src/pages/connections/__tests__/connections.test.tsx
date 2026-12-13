@@ -387,6 +387,38 @@ describe('ConnectionPage', () => {
     expect(screen.queryByRole('button', { name: 'Remove' })).toBeNull();
   });
 
+  // A model key and a static mcp token are the connection's own
+  // credential, which neither a sign-in nor a token fetch replaces.
+  it.each([
+    [
+      'a model key',
+      {
+        provider: ConnectionProviderName.model,
+        grant: ConnectionGrant.api_key,
+        status: ConnectionStatus.needs_reconnect,
+      },
+    ],
+    [
+      'a static mcp token',
+      {
+        provider: ConnectionProviderName.mcp,
+        grant: ConnectionGrant.static,
+        host: 'mcp.example.com',
+        status: ConnectionStatus.pending,
+      },
+    ],
+  ])('offers no connect to a connection with %s', async (_, overrides) => {
+    mocks.routes['GET /connections/{name}'] = () =>
+      connection({ app: '', services: [], account: undefined, ...overrides });
+
+    renderAt('/connections/work');
+
+    expect(await screen.findByRole('button', { name: 'Remove' })).toBeVisible();
+    expect(
+      screen.queryByRole('button', { name: /^(Connect|Reconnect)$/ })
+    ).toBeNull();
+  });
+
   // A paste session on a desktop client: the popup opens before the start
   // request, the redirect URI and client ID show before consent, and the
   // pasted address leads to the account to confirm.

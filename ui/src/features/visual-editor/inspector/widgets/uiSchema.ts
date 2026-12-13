@@ -8,6 +8,7 @@ import {
 } from '@/features/dags/components/dag-editor/connectionSchema';
 import type { JSONSchema } from '../../contracts';
 import { connectionUiSchema } from './ConnectionField';
+import { mcpCallUiSchema } from './mcpCall';
 import { isStringOrMap } from './StringOrMap';
 import { scalarUnionKind, suggestedValues } from './ValueOrReference';
 
@@ -50,7 +51,8 @@ function hasNoShape(schema: JSONSchema): boolean {
   );
 }
 
-function isLongText(name: string, schema: JSONSchema): boolean {
+/** Whether a string field takes long text, by its name or description. */
+export function isLongText(name: string, schema: JSONSchema): boolean {
   if (schema.type !== 'string' || schema.enum) {
     return false;
   }
@@ -113,12 +115,14 @@ function propertyUiSchema(
 /**
  * Builds the uiSchema of a flat `with` schema: a connection field, which
  * has connectionPattern, the pattern of the connectionName definition, uses
- * the Connection field, maps of strings use the KeyValue field,
- * string-or-map unions use the StringOrMap field, scalar-or-string unions
- * use the ValueOrReference field, string unions that list values use the
- * SuggestedText field, properties without a type use the FreeValue field
- * and long text uses a text area. Enums keep the select widgets of the
- * theme. Nested objects, and the objects of arrays, get their own entries.
+ * the Connection field, and the server, tool, and arguments of an mcp.call
+ * follow it with the fields of its tools (`mcpCallUiSchema`). Maps of
+ * strings use the KeyValue field, string-or-map unions use the StringOrMap
+ * field, scalar-or-string unions use the ValueOrReference field, string
+ * unions that list values use the SuggestedText field, properties without a
+ * type use the FreeValue field and long text uses a text area. Enums keep
+ * the select widgets of the theme. Nested objects, and the objects of
+ * arrays, get their own entries.
  */
 export function buildUiSchema(
   withSchema: JSONSchema,
@@ -139,6 +143,12 @@ export function buildUiSchema(
     if (entry) {
       uiSchema[name] = entry;
     }
+  }
+  if (connectionUse === 'mcp') {
+    Object.assign(
+      uiSchema,
+      mcpCallUiSchema(Object.keys(withSchema.properties ?? {}))
+    );
   }
   return uiSchema;
 }

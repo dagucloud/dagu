@@ -1342,6 +1342,34 @@ func (s *mockSMTPServer) handleConnection(conn net.Conn) {
 	}
 }
 
+// silentSMTPServer returns the host and port of a server that accepts
+// connections and never sends the SMTP greeting, until the test ends.
+func silentSMTPServer(t *testing.T) (host, port string) {
+	t.Helper()
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	done := make(chan struct{})
+	t.Cleanup(func() {
+		close(done)
+		_ = listener.Close()
+	})
+	go func() {
+		for {
+			conn, err := listener.Accept()
+			if err != nil {
+				return
+			}
+			go func() {
+				<-done
+				_ = conn.Close()
+			}()
+		}
+	}()
+	host, port, err = net.SplitHostPort(listener.Addr().String())
+	require.NoError(t, err)
+	return host, port
+}
+
 func TestMailerTimeout(t *testing.T) {
 	// Save original timeout and restore after test
 	originalTimeout := mailTimeout
@@ -1354,35 +1382,14 @@ func TestMailerTimeout(t *testing.T) {
 
 	t.Run("SendWithNoAuthTimeoutOnConnection", func(t *testing.T) {
 		mailTimeout = shortTimeout
-		// Create a listener that accepts connections but never responds
-		listener, err := net.Listen("tcp", "127.0.0.1:0")
-		require.NoError(t, err)
-		defer func() {
-			_ = listener.Close()
-		}()
-
-		// Get the address
-		host, port, err := net.SplitHostPort(listener.Addr().String())
-		require.NoError(t, err)
-
-		done := make(chan struct{})
-		defer close(done)
-		go func() {
-			conn, err := listener.Accept()
-			if err != nil {
-				return
-			}
-			// Accept connection but don't send SMTP greeting
-			<-done
-			_ = conn.Close()
-		}()
+		host, port := silentSMTPServer(t)
 
 		mailer := New(Config{
 			Host: host,
 			Port: port,
 		})
 
-		err = mailer.sendWithNoAuth(
+		err := mailer.sendWithNoAuth(
 			"from@example.com",
 			[]string{"to@example.com"},
 			"Test Subject",
@@ -1466,16 +1473,7 @@ func TestMailerTimeout(t *testing.T) {
 	t.Run("SendWithAuthTimeout", func(t *testing.T) {
 		// Set an even shorter timeout for this test
 		mailTimeout = 100 * time.Millisecond
-
-		// Create a listener that never responds
-		listener, err := net.Listen("tcp", "127.0.0.1:0")
-		require.NoError(t, err)
-
-		// Close the listener immediately to ensure connection fails
-		_ = listener.Close()
-
-		host, port, err := net.SplitHostPort(listener.Addr().String())
-		require.NoError(t, err)
+		host, port := silentSMTPServer(t)
 
 		mailer := New(Config{
 			Host:     host,
@@ -1485,7 +1483,7 @@ func TestMailerTimeout(t *testing.T) {
 		})
 
 		start := time.Now()
-		err = mailer.sendWithAuth(
+		err := mailer.sendWithAuth(
 			"from@example.com",
 			[]string{"to@example.com"},
 			"Test Subject",
@@ -1494,7 +1492,8 @@ func TestMailerTimeout(t *testing.T) {
 		)
 		elapsed := time.Since(start)
 
-		assert.Error(t, err)
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "timeout")
 		// Should timeout quickly
 		assert.Less(t, elapsed, 500*time.Millisecond)
 	})

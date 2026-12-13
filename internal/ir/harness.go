@@ -203,6 +203,26 @@ func HasHarnessAdapter(provider string, defs HarnessDefinitions) bool {
 	return slices.Contains(harnessAdapterProviders, provider) && IsEffectiveBuiltinCLIHarnessProvider(provider, defs)
 }
 
+// agentProviderBuiltinTools lists the agent providers of an agent.run step,
+// each with the names of the category builtin of tools that it has (Spec
+// 091 "Built-in tools").
+var agentProviderBuiltinTools = map[string][]string{
+	"claude": {"read", "write", "edit", "search", "shell"},
+	"codex":  nil,
+}
+
+// AgentProviderNames returns the agent providers that an agent.run step can
+// name, sorted.
+func AgentProviderNames() []string {
+	return slices.Sorted(maps.Keys(agentProviderBuiltinTools))
+}
+
+// HasAgentBuiltinTool reports whether the agent provider has the built-in
+// tool name.
+func HasAgentBuiltinTool(provider, name string) bool {
+	return slices.Contains(agentProviderBuiltinTools[provider], name)
+}
+
 // HarnessModelConnection is the model connection that one attempt of a
 // harness.run step uses.
 type HarnessModelConnection struct {
@@ -272,7 +292,7 @@ func HarnessModelConnections(step Step, defs HarnessDefinitions, dagLLM *LLMConf
 // setting-sources loads can set each of them.
 var harnessConflictOptions = map[string][]string{
 	"claude":   {"settings", "setting-sources"},
-	"codex":    {"config", "profile", "oss", "local-provider", "remote", "remote-auth-token-env"},
+	"codex":    {"config", "profile", "oss", "local-provider", "remote", "remote-auth-token-env", "cloud"},
 	"opencode": {"attach", "managed"},
 	"pi":       {"api-key", "approve", "extension"},
 }

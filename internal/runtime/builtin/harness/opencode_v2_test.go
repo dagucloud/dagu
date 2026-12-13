@@ -1070,12 +1070,13 @@ func TestV2ResumeErrors(t *testing.T) {
 				_, _ = fmt.Fprintf(w, `{"_tag":%q}`, tc.tag)
 			}))
 			defer server.Close()
+			host := server.URL
 			if tc.name == "host" {
-				server.Close()
+				host = unreachableHostURL
 			}
 			executor := &harnessExecutor{agentSession: &ir.AgentSession{SessionID: "ses_test", SessionOwned: false}}
 			ctx := runtime.WithEnv(t.Context(), runtime.Env{})
-			output, err := executor.runManagedOpenCode(ctx, providerConfig{}, opencodehost.Config{URL: server.URL, Version: "2.1.4"})
+			output, err := executor.runManagedOpenCode(ctx, providerConfig{}, opencodehost.Config{URL: host, Version: "2.1.4"})
 			if tc.state == ir.AgentSessionFailed {
 				require.ErrorContains(t, err, tc.tag)
 				require.Nil(t, output)

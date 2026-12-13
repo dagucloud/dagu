@@ -154,6 +154,10 @@ func (a runStateAttempt) MaterializeWorkDir(ctx context.Context) (string, error)
 	return a.repository.MaterializeWorkDir(ctx, a.workDirRef)
 }
 
+func (a runStateAttempt) MaterializePrivateWorkDir(ctx context.Context) (string, string, error) {
+	return a.repository.MaterializePrivateWorkDir(ctx, a.workDirRef)
+}
+
 func (a runStateAttempt) SnapshotWorkDir(ctx context.Context, localDir string) error {
 	return a.repository.SnapshotWorkDir(ctx, a.workDirRef, localDir)
 }

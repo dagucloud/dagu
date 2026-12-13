@@ -480,12 +480,17 @@ func TestRelayClientGone(t *testing.T) {
 	}
 }
 
-// Close ends the open requests and returns after them, closes the listener,
-// and can run twice.
+// Close ends the open requests and returns after them, closes the listener
+// and its connections, and can run twice. The server closes both together,
+// so a connection opened before Close shows it; a dial after Close could
+// reach a parallel test that took the freed port.
 func TestRelayClose(t *testing.T) {
 	t.Parallel()
 	started, ended := make(chan struct{}), make(chan struct{})
 	relay := startRelay(t, context.Background(), blockingDoer(started, ended), nil)
+	idle, err := net.DialTimeout("tcp", strings.TrimPrefix(relay.URL(), "http://"), time.Second)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = idle.Close() })
 	go func() {
 		req, _ := http.NewRequest(http.MethodPost, relay.URL()+"/v1/messages", strings.NewReader("{}"))
 		req.Header = withSecret(relay)
@@ -501,8 +506,9 @@ func TestRelayClose(t *testing.T) {
 	default:
 		t.Fatal("Close returned before the open request ended")
 	}
-	_, err := net.DialTimeout("tcp", strings.TrimPrefix(relay.URL(), "http://"), time.Second)
-	assert.Error(t, err, "the listener is closed")
+	require.NoError(t, idle.SetReadDeadline(time.Now().Add(5*time.Second)))
+	_, err = idle.Read(make([]byte, 1))
+	assert.ErrorIs(t, err, io.EOF, "Close closes the open connections")
 	require.NoError(t, relay.Close())
 }
 

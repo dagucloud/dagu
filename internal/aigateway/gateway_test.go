@@ -7,7 +7,6 @@ import (
 	"bytes"
 	"context"
 	"io"
-	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -22,6 +21,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/aigateway"
 	"github.com/dagucloud/dagu/v2/internal/connection"
 	"github.com/dagucloud/dagu/v2/internal/connection/broker"
+	"github.com/dagucloud/dagu/v2/internal/test/nettest"
 )
 
 const realKey = "sk-real-0123456789-SECRET"
@@ -591,11 +591,7 @@ func TestDo_Timeouts(t *testing.T) {
 
 func TestDo_UpstreamErrorHidesTheAddress(t *testing.T) {
 	t.Parallel()
-	listener, err := net.Listen("tcp", "127.0.0.1:0")
-	require.NoError(t, err)
-	addr := listener.Addr().String()
-	require.NoError(t, listener.Close())
-	src := sourceFor("http://"+addr, connection.ProtocolAnthropicMessages, connection.AuthXAPIKey)
+	src := sourceFor("http://"+nettest.RefusedAddr, connection.ProtocolAnthropicMessages, connection.AuthXAPIKey)
 	failure := failureOnly(newGateway(t, src, testLimits(), nil).Do(context.Background(), request("/v1/messages", `{}`), &recSink{}))
 	require.NotNil(t, failure)
 	assert.Equal(t, aigateway.ReasonUpstreamError, failure.Reason)

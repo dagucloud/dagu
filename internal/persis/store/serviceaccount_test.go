@@ -78,6 +78,9 @@ func TestServiceAccountCreateInvalid(t *testing.T) {
 	}{
 		{"BlankName", func(a *auth.ServiceAccount) { a.Name = "   " }, auth.ErrInvalidServiceAccountName},
 		{"LongName", func(a *auth.ServiceAccount) { a.Name = strings.Repeat("é", 65) }, auth.ErrInvalidServiceAccountName},
+		{"LongDescription", func(a *auth.ServiceAccount) {
+			a.Description = strings.Repeat("é", 501)
+		}, auth.ErrInvalidServiceAccountDescription},
 		{"AdminGrant", func(a *auth.ServiceAccount) {
 			a.ProjectGrants = []auth.ProjectGrant{{ProjectID: "p1", Role: auth.RoleAdmin}}
 		}, auth.ErrInvalidProjectGrant},
@@ -221,6 +224,54 @@ func TestServiceAccountUpdate(t *testing.T) {
 
 func TestServiceAccountUpdateNotFound(t *testing.T) {
 	err := newServiceAccountStore().Update(context.Background(), newServiceAccount("ci"))
+	assert.ErrorIs(t, err, auth.ErrServiceAccountNotFound)
+}
+
+// Modify changes the account as stored when it writes: a write by another
+// process after mutate read the account makes mutate run again on the
+// newer account, and an error from mutate stores nothing.
+func TestServiceAccountModify(t *testing.T) {
+	ctx := context.Background()
+	stores := newServiceAccountStores(2)
+	account := newServiceAccount("ci")
+	require.NoError(t, stores[0].Create(ctx, account))
+	require.NoError(t, stores[0].Create(ctx, newServiceAccount("deploy")))
+
+	var seen []auth.Role
+	got, err := stores[0].Modify(ctx, account.ID, func(stored *auth.ServiceAccount) error {
+		seen = append(seen, stored.Role)
+		if len(seen) == 1 {
+			other := *stored
+			other.Role = auth.RoleAdmin
+			require.NoError(t, stores[1].Update(ctx, &other))
+		}
+		stored.Description = "nightly"
+		return nil
+	})
+	require.NoError(t, err)
+	assert.Equal(t, []auth.Role{auth.RoleOperator, auth.RoleAdmin}, seen)
+	assert.Equal(t, auth.RoleAdmin, got.Role)
+	stored, err := stores[0].GetByID(ctx, account.ID)
+	require.NoError(t, err)
+	assert.Equal(t, got, stored)
+	assert.Equal(t, "nightly", stored.Description)
+
+	refused := errors.New("refused")
+	_, err = stores[0].Modify(ctx, account.ID, func(stored *auth.ServiceAccount) error {
+		stored.Description = "changed"
+		return refused
+	})
+	require.ErrorIs(t, err, refused)
+	_, err = stores[0].Modify(ctx, account.ID, func(stored *auth.ServiceAccount) error {
+		stored.Name = "DEPLOY"
+		return nil
+	})
+	require.ErrorIs(t, err, auth.ErrServiceAccountNameTaken)
+	after, err := stores[0].GetByID(ctx, account.ID)
+	require.NoError(t, err)
+	assert.Equal(t, stored, after)
+
+	_, err = stores[0].Modify(ctx, "missing", func(*auth.ServiceAccount) error { return nil })
 	assert.ErrorIs(t, err, auth.ErrServiceAccountNotFound)
 }
 

@@ -18,13 +18,15 @@ import { useQuery } from '@/hooks/api';
 import { useI18n } from '@/i18n/I18nProvider';
 import { Plus } from 'lucide-react';
 import React, { useContext, useEffect, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import {
+  type ConnectionPageState,
   ConnectionStatusBadge,
   LOCAL_NODE,
   PROVIDER_LABELS,
   RemoteNodeNotice,
   SignInEnds,
+  connectRoute,
   connectionPath,
   useConnectionAccess,
 } from './shared';
@@ -53,6 +55,7 @@ export default function ConnectionsPage(): React.ReactElement {
 
 function ConnectionList(): React.ReactElement {
   const { t, ts } = useI18n();
+  const navigate = useNavigate();
   const { data, error, isLoading, mutate } = useQuery('/connections', {
     params: { query: { remoteNode: LOCAL_NODE } },
   });
@@ -98,6 +101,15 @@ function ConnectionList(): React.ReactElement {
           existing={connections.map((connection) => connection.name)}
           open={adding}
           onClose={() => setAdding(false)}
+          // A new connection's page opens, signing in at once when it needs
+          // to.
+          onCreated={(created) =>
+            navigate(connectionPath(created.name), {
+              state: {
+                connect: connectRoute(created) === 'sign-in',
+              } as ConnectionPageState,
+            })
+          }
         />
       )}
 

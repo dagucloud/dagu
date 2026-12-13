@@ -350,6 +350,75 @@ describe('APIKeysPage', () => {
       await screen.findByText(/Community installs can manage up to 2 API keys/i)
     ).toBeVisible();
   });
+
+  // When a user's key's effective access differs from its own, the row
+  // shows the whole effective access: the server-wide role and every
+  // project the key reaches, each with the key's own role beside it where
+  // the owner lowers it. Equal access is not marked.
+  const OWNER_LIMIT = "Limited by the owner's access";
+  const userKey = (
+    access: Pick<APIKey, 'role' | 'projectGrants'>,
+    effectiveAccess: APIKey['effectiveAccess']
+  ): APIKey => ({
+    ...makeAPIKey('user'),
+    role: undefined,
+    ...access,
+    attributionClass: APIKeyAttributionClass.user_owned,
+    ownerUserId: 'user-alice',
+    effectiveAccess,
+  });
+
+  it.each([
+    {
+      name: 'server-wide role',
+      key: userKey({ role: UserRole.developer }, { role: UserRole.viewer }),
+      shown: ['Server-wide role: developer → viewer'],
+    },
+    {
+      name: 'project grant',
+      key: userKey(
+        { projectGrants: [{ project: 'intraday', role: UserRole.developer }] },
+        { projectGrants: [{ project: 'intraday', role: UserRole.viewer }] }
+      ),
+      shown: ['Project intraday: developer → viewer'],
+    },
+    {
+      name: 'project grant the owner lacks',
+      key: userKey(
+        { projectGrants: [{ project: 'intraday', role: UserRole.operator }] },
+        {}
+      ),
+      shown: ['No project roles'],
+    },
+    {
+      // The server-wide role becomes a grant on one project with the same
+      // role, which the row still names.
+      name: 'server-wide role kept in one project',
+      key: userKey(
+        { role: UserRole.viewer },
+        { projectGrants: [{ project: 'intraday', role: UserRole.viewer }] }
+      ),
+      shown: ['Project intraday: viewer'],
+    },
+  ])('shows an owner limit of a $name', async ({ key, shown }) => {
+    renderPage({ apiKeys: [key] });
+
+    const row = (await screen.findByText('api-key-user')).closest('tr');
+    expect(within(row!).getByText(OWNER_LIMIT)).toBeVisible();
+    for (const text of shown) {
+      expect(within(row!).getByText(text)).toBeVisible();
+    }
+  });
+
+  it('does not mark a user key its owner does not limit', async () => {
+    const access = {
+      projectGrants: [{ project: 'intraday', role: UserRole.operator }],
+    };
+    renderPage({ apiKeys: [userKey(access, access)] });
+
+    await screen.findByText('api-key-user');
+    expect(screen.queryByText(OWNER_LIMIT)).not.toBeInTheDocument();
+  });
 });
 
 describe('buildMCPServerURL', () => {
