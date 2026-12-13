@@ -5720,7 +5720,7 @@ export interface paths {
         };
         /**
          * List the model choices of a step
-         * @description Lists the model connections that a step of the DAG can name for consumer, those of the DAG's project, or of its workspace while projects are off, with the models of each one's stored catalog, and the connection and model of the DAG's llm block. A connection that the step cannot use is listed disabled, with the reason. It calls no provider: a stored catalog whose last good read is older than 24 hours starts a read in the background, as GET /connections/{name}/models does. No response holds key data or a base URL. A DAG that the project lacks is refused with 404, and a consumer that is neither chat.completion nor a CLI with an adapter with 400. Needs the role that edits the DAG.
+         * @description Lists the model connections that a step of the DAG can name for consumer, those of the DAG's project, or of its workspace while projects are off, with the models of each one's stored catalog, and the connection and model of the DAG's llm block. A connection that the step cannot use is listed disabled, with the reason. It reads the stored catalogs only and starts no read of a catalog, however old. No response holds key data or a base URL. A DAG that the project lacks is refused with 404, and a consumer that is neither chat.completion nor a CLI with an adapter with 400. Needs the role that edits the DAG and reads the connections of its project.
          */
         get: operations["listModelChoices"];
         put?: never;

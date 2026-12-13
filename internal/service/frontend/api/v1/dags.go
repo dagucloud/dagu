@@ -423,10 +423,7 @@ func (a *API) UpdateDAGSpec(ctx context.Context, request api.UpdateDAGSpecReques
 	if err != nil {
 		return nil, err
 	}
-	if err := a.requireDAGWriteForWorkspace(ctx, dagWorkspaceName(currentDAG)); err != nil {
-		return nil, err
-	}
-	if err := a.requireLibraryWrite(ctx, request.FileName, currentDAG); err != nil {
+	if err := a.requireDAGEdit(ctx, request.FileName, currentDAG); err != nil {
 		return nil, err
 	}
 	expected := request.Body.ExpectedSha256
@@ -494,6 +491,16 @@ func (a *API) UpdateDAGSpec(ctx context.Context, request api.UpdateDAGSpecReques
 		Errors: errs,
 		Sha256: specSHA256(written),
 	}, nil
+}
+
+// requireDAGEdit allows a change to the definition of dag, the DAG called
+// name: DAG write permission in its workspace, which a read-only Git sync
+// blocks, and an admin for a library DAG.
+func (a *API) requireDAGEdit(ctx context.Context, name string, dag *ir.DAG) error {
+	if err := a.requireDAGWriteForWorkspace(ctx, dagWorkspaceName(dag)); err != nil {
+		return err
+	}
+	return a.requireLibraryWrite(ctx, name, dag)
 }
 
 // specConflict answers a save of a spec that changed since the client read it.

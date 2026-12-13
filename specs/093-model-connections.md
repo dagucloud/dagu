@@ -116,15 +116,16 @@ Implemented so far:
   CLI step does not take `llm.connection` under the policy yet, step 2 of
   the CLI order of [Keys](#keys), so it needs its own `connection`.
 - `GET /model-choices` ([REST API](#rest-api)), for whoever may edit the
-  DAG ([Permissions](#permissions)): the model connections of the DAG's
-  project, or of its workspace while projects are off, for a consumer of
+  DAG and read its connections ([Permissions](#permissions)): the model
+  connections of the DAG's project, or of its workspace while projects
+  are off, for a consumer of
   [Choosing the Protocol](#choosing-the-protocol). A connection that
   serves none of the consumer's protocols is listed disabled, with the
-  reason. Each other one lists the models of its catalog, read as
-  [When Dagu Reads](#when-dagu-reads) states, with the effort levels that
-  both the CLI and the model accept, as [CLIs](#clis) states. The answer
-  also names the DAG's `llm.connection`, and `llm.model` when it is one
-  model.
+  reason. Each other one lists the models of its stored catalog, with
+  the effort levels that both the CLI and the model accept, as
+  [CLIs](#clis) states. It starts no read of a catalog, however old. The
+  answer also names the DAG's `llm.connection`, and `llm.model` when it
+  is one model. It has no aliases yet.
 
 Not implemented yet: shared keys, `models_url` of `custom`, the items 4
 and 6 of the
@@ -793,7 +794,7 @@ This spec adds to the routes of Spec 107:
 | `POST /oauth-apps/{id}/shares` | Share a shared key with projects, or with all projects |
 | `GET /connections/{name}/models` | The catalog. It calls no provider |
 | `POST /connections/{name}/models/reload` | Read the models now, and answer with the catalog |
-| `GET /model-choices?project=<name>&dag=<name>&consumer=<name>` | The connections that a step of the DAG can use, with models, display names, effort levels, aliases, and the reason a connection is disabled. `consumer` is a CLI or `chat.completion`, as in [Choosing the Protocol](#choosing-the-protocol). It resolves and authorizes the DAG in `project`, as Spec 102 states |
+| `GET /model-choices?project=<name>&dag=<name>&consumer=<name>` | The connections that a step of the DAG can use, with models, display names, effort levels, aliases (not implemented yet, see [Status](#status)), and the reason a connection is disabled. The models come from the stored catalogs: it starts no read. `consumer` is a CLI or `chat.completion`, as in [Choosing the Protocol](#choosing-the-protocol). It resolves and authorizes the DAG in `project`, as Spec 102 states |
 
 - No response holds a key or a value derived from it. A response holds
   `keySet` and `keyUpdatedAt`.
@@ -810,7 +811,7 @@ This spec adds to the routes of Spec 107:
 | Create, change, rotate, share, or delete a shared key | `admin` |
 | Create, change, rotate, or remove a model connection, or set its `allowed_models` | `manager` or above in its project |
 | Reload or test a model connection | `developer` or above in its project |
-| Read the model choices of a DAG | Whoever may edit the DAG |
+| Read the model choices of a DAG | Whoever may edit the DAG and read the connections of its project |
 
 ## Audit
 

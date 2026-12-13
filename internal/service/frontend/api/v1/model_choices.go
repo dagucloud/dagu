@@ -11,35 +11,53 @@ import (
 	"slices"
 
 	"github.com/dagucloud/dagu/v2/api/v1"
+	"github.com/dagucloud/dagu/v2/internal/auth"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
 	"github.com/dagucloud/dagu/v2/internal/connection"
-	"github.com/dagucloud/dagu/v2/internal/connection/modelcatalog"
-	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/persis"
 	"github.com/dagucloud/dagu/v2/internal/spec"
 )
 
 // ListModelChoices lists the model connections that a step of a DAG can
 // name for a consumer, with the models of each one's stored catalog, and
-// the connection and model of the DAG's llm block. It reads the records of
-// the connections of the DAG's owner and the catalog of each model
-// connection that the step can use, and calls no provider.
+// the connection and model of the DAG's llm block. The caller may edit the
+// DAG and read the connections of its owner. It finds the DAG through the
+// saved DAG listing, reads the records of the owner's connections and the
+// saved catalog of each one that the step can use, and starts no catalog
+// read.
 func (a *API) ListModelChoices(ctx context.Context, request api.ListModelChoicesRequestObject) (api.ListModelChoicesResponseObject, error) {
-	if a.connectionStore == nil || a.connectEngine == nil || a.modelCatalog == nil {
+	if a.connectionStore == nil || a.connectEngine == nil {
 		return nil, errConnectionsUnavailable
 	}
 	consumer := string(request.Params.Consumer)
 	if !connection.IsModelConsumer(consumer) {
 		return nil, badConnectionRequest(fmt.Sprintf("consumer %q is neither %s nor a CLI with an adapter", consumer, connection.ConsumerChatCompletion))
 	}
-	dag, err := a.editableDAG(ctx, request.Params.Dag)
+	name := request.Params.Dag
+	dag, err := a.dagRepository.GetSavedDetails(ctx, name, persis.DAGLoadOptions{AllowBuildErrors: true})
 	if err != nil {
+		return nil, a.dagNotFoundInProjectBy(ctx, name, &Error{
+			HTTPStatus: http.StatusNotFound,
+			Code:       api.ErrorCodeNotFound,
+			Message:    fmt.Sprintf("DAG %s not found", name),
+		}, hasSavedDAG)
+	}
+	if err := a.requireDAGEdit(ctx, name, dag); err != nil {
 		return nil, err
 	}
 	owner, ok := a.dagConnectionOwner(dag)
 	if !ok {
-		return nil, badConnectionRequest(fmt.Sprintf("DAG %q: its workspace labels name no single valid workspace", request.Params.Dag))
+		return nil, badConnectionRequest(fmt.Sprintf("DAG %q: its workspace labels name no single valid workspace", name))
+	}
+	// The caller reads the owner's connections as GET /connections does. A
+	// project's connections take no workspace.
+	var workspace *string
+	if a.connectionProject() == "" {
+		workspace = new(connectionWorkspaceToAPI(owner))
+	}
+	if _, err := a.connectionWorkspace(ctx, workspace, auth.Role.IsSet); err != nil {
+		return nil, err
 	}
 	conns, err := a.connectionStore.List(ctx, owner)
 	if err != nil {
@@ -61,30 +79,15 @@ func (a *API) ListModelChoices(ctx context.Context, request api.ListModelChoices
 	return resp, nil
 }
 
-// editableDAG returns the DAG called name, with the project's base config,
-// when the caller may edit it.
-func (a *API) editableDAG(ctx context.Context, name string) (*ir.DAG, error) {
-	dag, err := a.dagRepository.GetDetails(ctx, name, persis.DAGLoadOptions{AllowBuildErrors: true})
-	if err != nil {
-		return nil, a.dagNotFoundInProject(ctx, name, &Error{
-			HTTPStatus: http.StatusNotFound,
-			Code:       api.ErrorCodeNotFound,
-			Message:    fmt.Sprintf("DAG %s not found", name),
-		})
-	}
-	ws := dagWorkspaceName(dag)
-	if err := a.requireWorkspaceVisible(ctx, ws); err != nil {
-		return nil, err
-	}
-	if err := a.requireWorkspaceWrite(ctx, ws); err != nil {
-		return nil, err
-	}
-	return dag, nil
+// hasSavedDAG reports whether dags find the DAG called name in their saved
+// listing.
+func hasSavedDAG(ctx context.Context, dags *persis.DAGRepository, name string) bool {
+	return dags.HasSaved(ctx, name)
 }
 
 // modelChoice returns conn, a model connection, as a choice of a step of
 // consumer, whose effort levels are efforts. Only a connection that the step
-// can use reads its catalog.
+// can use reads its saved catalog.
 func (a *API) modelChoice(ctx context.Context, conn *connection.Connection, consumer string, efforts []api.EffortLevel) api.ModelChoice {
 	choice := api.ModelChoice{
 		Name:          conn.Name,
@@ -98,8 +101,11 @@ func (a *API) modelChoice(ctx context.Context, conn *connection.Connection, cons
 		return choice
 	}
 	choice.Protocol = new(api.ModelProtocolName(protocol))
-	catalog, err := a.modelCatalog.Catalog(ctx, conn)
-	if errors.Is(err, modelcatalog.ErrNoModelsURL) {
+	if _, ok := conn.Model.ModelsProtocol(); !ok {
+		return choice
+	}
+	catalog, err := a.connectionStore.ModelCatalog(ctx, conn)
+	if errors.Is(err, connection.ErrCatalogNotFound) {
 		return choice
 	}
 	if err != nil {
