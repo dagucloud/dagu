@@ -203,12 +203,6 @@ func (e *StepExecutor) execute(ctx context.Context, node *Node, onSetup []func()
 		defer flusher.Stop()
 	}
 
-	if err := checkUntrustedExecutor(ctx, node, cmd); err != nil {
-		node.SetError(err)
-		node.SetExitCode(1)
-		return err
-	}
-
 	flusher := node.startOutputFlusher()
 	defer func() {
 		node.stopOutputFlusher(flusher)

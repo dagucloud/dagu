@@ -104,15 +104,8 @@ func (h *Handler) ResolveConnectionToken(ctx context.Context, req *coordinatorv1
 		return nil, err
 	}
 	ref, ok := declaredConnection(dag, req.GetConnection())
-	// A harness.run step whose provider is a reference declares the model
-	// connection that it takes from llm only once the reference resolves,
-	// and then checks it against its CLI, so it asks only for the binding.
-	byReference := !ok && req.GetCheckOnly() && spec.ReferenceModelConnection(dag, req.GetConnection())
-	if !ok && !byReference {
+	if !ok {
 		return nil, status.Error(codes.PermissionDenied, connectionAccessDenied)
-	}
-	if byReference {
-		ref = ir.ConnectionRef{Name: req.GetConnection()}
 	}
 	owner, ok := h.connectionOwner(ctx, dag)
 	if !ok {
@@ -120,18 +113,12 @@ func (h *Handler) ResolveConnectionToken(ctx context.Context, req *coordinatorv1
 	}
 	key := connection.Key{Workspace: owner, Name: ref.Name}
 
-	if req.GetCheckOnly() && !byReference {
+	if req.GetCheckOnly() {
 		if err := h.admitConnection(ctx, owner, ref); err != nil {
 			return nil, connectionRPCError(err, codes.InvalidArgument)
 		}
 	}
 	conn, err := h.connectionStore.Get(ctx, key)
-	// The exception covers model connections alone, so for any other name the
-	// answer is the denial of an undeclared connection, which tells a missing
-	// connection from none of another provider.
-	if byReference && (errors.Is(err, connection.ErrNotFound) || (err == nil && !conn.Provider.HoldsModelKey())) {
-		return nil, status.Error(codes.PermissionDenied, connectionAccessDenied)
-	}
 	if err != nil {
 		return nil, connectionRPCError(fmt.Errorf("connection %q: %w", ref.Name, err), codes.Internal)
 	}

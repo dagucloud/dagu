@@ -101,8 +101,7 @@ var errNoModelGateway = errors.New("this run has no model gateway, which a model
 // option that conflicts with its connection, runs in a container, or has no
 // model or an effort its CLI does not accept, or when the run has no model
 // gateway, so that no attempt runs with the CLI's own sign-in or another
-// credential. The step's provider has resolved, so the checks of an attempt
-// whose provider was a reference run here.
+// credential.
 func checkModelConnections(ctx context.Context, step ir.Step, dag *ir.DAG) ([]ir.HarnessModelConnection, error) {
 	var defs ir.HarnessDefinitions
 	var llm *ir.LLMConfig
