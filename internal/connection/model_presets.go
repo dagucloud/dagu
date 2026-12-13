@@ -27,35 +27,39 @@ type modelPreset struct {
 	// local tells that the preset is a local model. It accepts the scheme
 	// http and a connection with no key.
 	local bool
+	// modelsPath is the path of the models URL below the base URL, or
+	// empty when the row has no models URL. A preset has at most one row
+	// with one.
+	modelsPath string
 }
 
 // modelPresets is the table of Spec 093. The values come from the
 // documentation of each provider. The spec lists the values that are still
 // to verify.
 var modelPresets = []modelPreset{
-	{"anthropic", ProtocolAnthropicMessages, "https://api.anthropic.com", AuthXAPIKey, false},
-	{"openai", ProtocolOpenAIResponses, "https://api.openai.com/v1", AuthBearer, false},
-	{"openai", ProtocolOpenAIChat, "https://api.openai.com/v1", AuthBearer, false},
-	{"google-gemini", ProtocolOpenAIChat, "https://generativelanguage.googleapis.com/v1beta/openai", AuthBearer, false},
-	{"mistral", ProtocolOpenAIChat, "https://api.mistral.ai/v1", AuthBearer, false},
-	{"deepseek", ProtocolOpenAIChat, "https://api.deepseek.com", AuthBearer, false},
-	{"deepseek", ProtocolAnthropicMessages, "https://api.deepseek.com/anthropic", AuthXAPIKey, false},
-	{"xai", ProtocolOpenAIChat, "https://api.x.ai/v1", AuthBearer, false},
-	{"xai", ProtocolOpenAIResponses, "https://api.x.ai/v1", AuthBearer, false},
-	{"groq", ProtocolOpenAIChat, "https://api.groq.com/openai/v1", AuthBearer, false},
-	{"openrouter", ProtocolOpenAIChat, "https://openrouter.ai/api/v1", AuthBearer, false},
-	{"openrouter", ProtocolAnthropicMessages, "https://openrouter.ai/api", AuthBearer, false},
-	{"openrouter", ProtocolOpenAIResponses, "https://openrouter.ai/api/v1", AuthBearer, false},
-	{"zai", ProtocolOpenAIChat, "https://api.z.ai/api/paas/v4", AuthBearer, false},
-	{"zai", ProtocolAnthropicMessages, "https://api.z.ai/api/anthropic", AuthBearer, false},
-	{"together", ProtocolOpenAIChat, "https://api.together.ai/v1", AuthBearer, false},
-	{"ollama", ProtocolOpenAIChat, "http://localhost:11434/v1", AuthBearer, true},
-	{"ollama", ProtocolAnthropicMessages, "http://localhost:11434", AuthBearer, true},
-	{"ollama", ProtocolOpenAIResponses, "http://localhost:11434/v1", AuthBearer, true},
-	{"vllm", ProtocolOpenAIChat, "", AuthBearer, true},
-	{"vllm", ProtocolAnthropicMessages, "", AuthXAPIKey, true},
-	{"litellm", ProtocolOpenAIChat, "", AuthBearer, true},
-	{"litellm", ProtocolAnthropicMessages, "", AuthXAPIKey, true},
+	{"anthropic", ProtocolAnthropicMessages, "https://api.anthropic.com", AuthXAPIKey, false, "/v1/models"},
+	{"openai", ProtocolOpenAIResponses, "https://api.openai.com/v1", AuthBearer, false, "/models"},
+	{"openai", ProtocolOpenAIChat, "https://api.openai.com/v1", AuthBearer, false, ""},
+	{"google-gemini", ProtocolOpenAIChat, "https://generativelanguage.googleapis.com/v1beta/openai", AuthBearer, false, "/models"},
+	{"mistral", ProtocolOpenAIChat, "https://api.mistral.ai/v1", AuthBearer, false, "/models"},
+	{"deepseek", ProtocolOpenAIChat, "https://api.deepseek.com", AuthBearer, false, "/models"},
+	{"deepseek", ProtocolAnthropicMessages, "https://api.deepseek.com/anthropic", AuthXAPIKey, false, ""},
+	{"xai", ProtocolOpenAIChat, "https://api.x.ai/v1", AuthBearer, false, "/models"},
+	{"xai", ProtocolOpenAIResponses, "https://api.x.ai/v1", AuthBearer, false, ""},
+	{"groq", ProtocolOpenAIChat, "https://api.groq.com/openai/v1", AuthBearer, false, "/models"},
+	{"openrouter", ProtocolOpenAIChat, "https://openrouter.ai/api/v1", AuthBearer, false, "/models"},
+	{"openrouter", ProtocolAnthropicMessages, "https://openrouter.ai/api", AuthBearer, false, ""},
+	{"openrouter", ProtocolOpenAIResponses, "https://openrouter.ai/api/v1", AuthBearer, false, ""},
+	{"zai", ProtocolOpenAIChat, "https://api.z.ai/api/paas/v4", AuthBearer, false, ""},
+	{"zai", ProtocolAnthropicMessages, "https://api.z.ai/api/anthropic", AuthBearer, false, ""},
+	{"together", ProtocolOpenAIChat, "https://api.together.ai/v1", AuthBearer, false, "/models"},
+	{"ollama", ProtocolOpenAIChat, "http://localhost:11434/v1", AuthBearer, true, "/models"},
+	{"ollama", ProtocolAnthropicMessages, "http://localhost:11434", AuthBearer, true, ""},
+	{"ollama", ProtocolOpenAIResponses, "http://localhost:11434/v1", AuthBearer, true, ""},
+	{"vllm", ProtocolOpenAIChat, "", AuthBearer, true, "/models"},
+	{"vllm", ProtocolAnthropicMessages, "", AuthXAPIKey, true, ""},
+	{"litellm", ProtocolOpenAIChat, "", AuthBearer, true, "/models"},
+	{"litellm", ProtocolAnthropicMessages, "", AuthXAPIKey, true, ""},
 }
 
 // IsPresetPath reports whether path, the part of a base URL past its origin,
@@ -92,6 +96,32 @@ func lookupModelPreset(name string, protocol Protocol) (modelPreset, bool) {
 		}
 	}
 	return modelPreset{}, false
+}
+
+// ModelsProtocol returns the protocol whose base URL and auth form a read of
+// s's models uses. It returns false when s has no models URL: its preset
+// lists none, or s no longer serves the protocol that the preset lists it
+// under (Spec 093 "Presets").
+func (s *ModelSettings) ModelsProtocol() (Protocol, bool) {
+	for _, p := range modelPresets {
+		if p.name == s.Preset && p.modelsPath != "" {
+			_, ok := s.Protocols[p.protocol]
+			return p.protocol, ok
+		}
+	}
+	return "", false
+}
+
+// ModelsURL returns the models URL of preset under baseURL, the
+// connection's base URL of protocol, or "" when that row of the preset has
+// no models URL. The URL shares baseURL's origin, so it is on the bound
+// hosts whenever baseURL is.
+func ModelsURL(preset string, protocol Protocol, baseURL string) string {
+	p, ok := lookupModelPreset(preset, protocol)
+	if !ok || p.modelsPath == "" {
+		return ""
+	}
+	return strings.TrimSuffix(baseURL, "/") + p.modelsPath
 }
 
 // modelPresetKnown tells if the table has a preset of this name, or if it is
