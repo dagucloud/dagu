@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/textproto"
 	"net/url"
 	"strings"
 
@@ -180,11 +181,11 @@ type scrubber struct {
 // past the host with each decoded segment of its path and each value of
 // its query. The masker also finds each value as JSON escapes it.
 func newScrubber(cred connection.StaticCredential) *scrubber {
-	// HTTP sends a value without its outer spaces, so a server can echo
-	// that form.
-	values := []string{cred.Token, strings.TrimSpace(cred.Token)}
+	// HTTP sends a value without its outer spaces and tabs, so a server
+	// can echo that form.
+	values := []string{cred.Token, textproto.TrimString(cred.Token)}
 	for _, v := range cred.Headers {
-		values = append(values, v, strings.TrimSpace(v))
+		values = append(values, v, textproto.TrimString(v))
 	}
 	if u, err := url.Parse(cred.Resource); err == nil {
 		values = append(values, strings.TrimPrefix(cred.Resource, u.Scheme+"://"+u.Host))
