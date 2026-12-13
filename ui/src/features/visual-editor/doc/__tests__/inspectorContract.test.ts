@@ -354,4 +354,47 @@ describe('form edits that replace the keys of a map', () => {
     const out = runAll(input, env(input, { B: '1' }));
     expect(out).toBe(input.replace('A: "1"', 'B: "1"'));
   });
+
+  // The editor shows a key with no value as the text null.
+  it('keeps the value of an env key that is not a string when renamed', () => {
+    const input = `steps:
+  - name: a
+    env:
+      A:
+      N: 1
+    run: y
+`;
+    const ops = env(input, { A2: 'null', N: '1' });
+    expect(ops).toEqual([
+      {
+        kind: 'renameStepField',
+        step: 'steps[0]',
+        path: ['env', 'A'],
+        name: 'A2',
+      },
+    ]);
+    expect(runAll(input, ops)).toBe(input.replace('A:', 'A2:'));
+  });
+
+  // The env editor sends nothing while two rows share a key, so one edit
+  // can remove rows and add one. The new key must come after the entries
+  // that stay, as its value may read them.
+  it('adds an env key after the entries that stay when rows go', () => {
+    const input = `steps:
+  - name: a
+    env:
+      TMP: /tmp
+      OLD: x
+      ROOT: /srv
+    run: y
+`;
+    const out = runAll(
+      input,
+      env(input, { ROOT: '/srv', DATA: '${ROOT}/data' })
+    );
+    expect(Object.keys(stepOf(out).value.env as object)).toEqual([
+      'ROOT',
+      'DATA',
+    ]);
+  });
 });

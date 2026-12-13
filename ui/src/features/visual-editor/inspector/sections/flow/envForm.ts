@@ -81,7 +81,9 @@ function itemOf(
 /**
  * The keys of `prev` that `next` renames, with their new names: a key that
  * `next` lacks where `next` has, at the same place, a key that `prev`
- * lacks. The key editor keeps the place of a row whose key changes.
+ * lacks. The key editor keeps the place of a row whose key changes, but
+ * its rows have no identity, so the search stops where the two key lists
+ * stop lining up; past that place, keys are removed and added.
  */
 function renamedKeys(
   prev: Record<string, string>,
@@ -89,14 +91,16 @@ function renamedKeys(
 ): Map<string, string> {
   const has = (object: object, key: string) =>
     Object.prototype.hasOwnProperty.call(object, key);
+  const before = Object.keys(prev);
   const after = Object.keys(next);
   const renames = new Map<string, string>();
-  Object.keys(prev).forEach((key, i) => {
+  for (let i = 0; i < before.length; i++) {
+    const key = before[i]!;
     const name = after[i];
-    if (name !== undefined && !has(next, key) && !has(prev, name)) {
-      renames.set(key, name);
-    }
-  });
+    if (name === key) continue;
+    if (name === undefined || has(next, key) || has(prev, name)) break;
+    renames.set(key, name);
+  }
   return renames;
 }
 
