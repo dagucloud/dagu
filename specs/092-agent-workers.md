@@ -44,9 +44,9 @@ On main:
   step on a worker is refused. Only a step of the DAG of the dispatched attempt gets them: a step of
   a child DAG that runs in the process of the worker fails its mount with `skills_mount`.
 
-Not implemented yet: one restricted user for each run
-([Spec 103](103-untrusted-steps.md#the-restricted-user)), the checks of a user before a run gets
-it, the [clean state between runs](#clean-state-between-runs), the stop of a worker [when isolation is
+Not implemented yet: the pool of restricted users, one for each isolated step
+([Spec 103](103-untrusted-steps.md#the-restricted-user)), the checks of a user before a step gets
+it, the [clean state between runs](#clean-state-between-runs), the handling of one user [when isolation is
 lost](#when-isolation-is-lost), and [`agent.run` on a worker](#agentrun-on-a-worker).
 
 ## Scope
@@ -106,8 +106,8 @@ Ordinary worker limits, such as `worker.max_active_runs`, apply to every mode.
  |  serves the relay and the tool bridge                              |
  |        ^ 127.0.0.1 only                                            |
  |  +-----+--------------------------------------------------------+  |
- |  | a restricted user for each run (Spec 103): the CLI agent,    |  |
- |  | every process it starts, untrusted steps                     |  |
+ |  | a restricted user for each isolated step (Spec 103): the CLI |  |
+ |  | agent, every process it starts, untrusted steps              |  |
  |  +--------------------------------------------------------------+  |
  +--------------------------------+-----------------------------------+
                                   | HTTP_PROXY, HTTPS_PROXY
@@ -169,9 +169,9 @@ on main, `agent.run` runs only in a local run.
 | The agent sends data out. | Deployment: the worker reaches only the coordinator and the proxy, and no DNS query of the worker leaves the deployment ([Network](#network)). Main: the proxy allows a list of destinations ([105](105-egress-proxy.md)). | Data can go to an allowed destination, such as the model API. |
 | The agent changes `.git` so that a later trusted step runs its code. | Main: the restricted user cannot write, rename or replace `.git` ([103](103-untrusted-steps.md#isolation)). | A trusted step that runs a file of the work directory runs agent code, with the rights of the worker user. |
 | Agent output becomes code that Dagu or a trusted step runs. | Main: the reference check of [104](104-agent-output.md), as far as its Status states. | A program that runs a value. Agent data that reaches a step without a reference, such as a file. |
-| The agent leaves a process to watch a later step. | Main: at the end of each untrusted step, Dagu attempts to kill every process of its restricted user ([103](103-untrusted-steps.md#isolation)). A failed kill loses isolation. Planned: the worker stops [when isolation is lost](#when-isolation-is-lost). | On main, a worker that lost isolation keeps polling and runs trusted-only runs. |
-| The agent leaves a file for a later run. | Main: Dagu attempts to remove the private `HOME` and `TMPDIR` of an untrusted step at its end ([103](103-untrusted-steps.md#isolation)), and the worker attempts to remove the work directory. Planned: before a restricted user serves another run, Dagu kills its processes and removes what it owns in the shared temporary folders ([103](103-untrusted-steps.md#the-restricted-user)). | On main, the isolated steps of every run of a process use its one restricted user, and outside the cleanup of a step and of a task, a file that user left can stay for a later run. A trusted step can read a file that a restricted user left readable. |
-| The agent reads a file of the worker or of another run. | Main, with `sandbox.mode: user` on Linux: during an untrusted step, only the worker user and the restricted user of the run can pass the private folder of the run, which holds its work directory, and the folder of the step, which holds the private step files; between steps, only the worker user can pass the private folder of a worker run ([103](103-untrusted-steps.md#isolation)). Planned: Dagu takes that access back after a stop of the process during a step, before the restricted user serves another run, and outermost runs that hold restricted users at the same time hold distinct users, and a child run in their process shares the user of its outermost run. Deployment: the worker files are not readable by a restricted user. | A file outside those private paths follows its Unix permissions: one that every user may read stays readable. A restricted user can read the arguments of other processes, those of other runs included, when `/proc` lets it see them ([103](103-untrusted-steps.md#limits)). |
+| The agent leaves a process to watch a later step. | Main: at the end of each untrusted step, Dagu attempts to kill every process of its restricted user ([103](103-untrusted-steps.md#isolation)). A failed kill loses isolation. Planned: only that restricted user stops, until the process restarts [when isolation is lost](#when-isolation-is-lost). | On main, a worker that lost isolation keeps polling and runs trusted-only runs. |
+| The agent leaves a file for a later run. | Main: Dagu attempts to remove the private `HOME` and `TMPDIR` of an untrusted step at its end ([103](103-untrusted-steps.md#isolation)), and the worker attempts to remove the work directory. Planned: each isolated step takes a restricted user from a pool and gives it back at its end ([103](103-untrusted-steps.md#the-restricted-user)). | Outside the cleanup of a step and of a task, a file that a restricted user left, such as one in a shared temporary folder, can stay for a later step of any run that runs as the same user ([103](103-untrusted-steps.md#limits)). A trusted step can read a file that a restricted user left readable. |
+| The agent reads a file of the worker or of another run. | Main, with `sandbox.mode: user` on Linux: during an untrusted step, only the worker user and the restricted user of the step can pass the private folder of the run, which holds its work directory, and the folder of the step, which holds the private step files; between steps, only the worker user can pass the private folder of a worker run ([103](103-untrusted-steps.md#isolation)). Planned: isolated steps that run at the same time run as distinct restricted users, and those of a run and of the child runs in its process run one at a time ([103](103-untrusted-steps.md#isolation)). Deployment: the worker files are not readable by a restricted user. | A file outside those private paths follows its Unix permissions: one that every user may read stays readable. A restricted user can read the arguments of other processes, those of other runs included, when `/proc` lets it see them ([103](103-untrusted-steps.md#limits)). After a stop of the process during a step, the private folder of that run keeps the group of its restricted user ([103](103-untrusted-steps.md#limits)). |
 | A run with an untrusted step goes to a worker without a sandbox. | Main: a run that needs a sandbox goes only to a worker that reports a mode ([Routing](#routing)), and a worker with no mode fails each untrusted step with `sandbox_required`. | A worker with `off` runs it with the access of the worker user. The coordinator trusts the mode that a worker reports. |
 | The agent calls the coordinator. | Deployment: TLS and `coordinator.require_token: true`, and the restricted user cannot read the token or the worker key ([Security settings](#security-settings)). | Health calls, and enrollment with an invite, follow their own rules ([108](108-peer-transport.md)). |
 | A worker credential is stolen, or a worker is compromised. | Main: a built-in worker certificate acts for a run only when it accepted the run, and can be revoked ([108](108-peer-transport.md)). Deployment: only user 0 can read the credential. | A compromised worker exposes its current and later runs, its readable volumes, its credentials and its network paths. A stolen certificate can act as that worker, including claiming work, until it expires or is revoked. A stolen peer token has broader scope, subject to the attempt checks. |
@@ -235,7 +235,7 @@ Before it enrolls or polls, a worker with `sandbox.mode: user` verifies the prer
 isolation ([Spec 103](103-untrusted-steps.md#isolation), [Security settings](#security-settings))
 and the range of restricted users of [Spec 103](103-untrusted-steps.md#the-restricted-user). A
 failure names the failed check and stops the worker with exit code 1. The checks of a user before a
-run gets it happen at assignment, as Spec 103 states.
+step gets it happen when the step starts, as Spec 103 states.
 
 With `sandbox.mode: user`, `dagu worker --check` runs this check too, beside its check of the link
 to the coordinator ([Spec 108](108-peer-transport.md)). On main, the check at start and `dagu
@@ -243,29 +243,25 @@ worker --check` verify the kernel and privilege prerequisites, that the process 
 the range, and the switch to the first ID of the range, and Dagu checks the prerequisites again when
 it sets up each isolated step. The switch is tried only while no isolated step of a Dagu process
 holds the first ID. Otherwise the check is incomplete: the start goes on and the worker enrolls,
-while `dagu worker --check` reports it as incomplete and exits with code 1. The checks of a user at assignment are planned. A process that is
+while `dagu worker --check` reports it as incomplete and exits with code 1. The checks of a user when a step gets it, and the switch to an ID that no step holds, are planned. A process that is
 not a worker checks its own range at the entry of a command that can run steps, as [Spec
 103](103-untrusted-steps.md#checks-of-the-range) states.
 
 ### Clean state between runs
 
 At the end of each run on a worker, Dagu removes the local work directory of that run. With
-`sandbox.mode: user`, when the use of a run's restricted user ends, Dagu cleans that user as
-[Spec 103](103-untrusted-steps.md#the-restricted-user) states.
+`sandbox.mode: user`, a run holds no restricted user between its isolated steps
+([Spec 103](103-untrusted-steps.md#the-restricted-user), planned), so the end of a run has no
+restricted user to clean.
 
-A waiting checkpoint of [Spec 031](031-human-task.md) ends the attempt, and so ends the use of the
-run's user on that worker. The worker keeps the state that the resume needs. Before it releases
-its capacity and the checkpoint becomes actionable, it removes the work directory of the attempt
-or keeps later attempts from using it, and finishes the cleanup of the run's user or, when that
-cleanup fails, keeps the user out of use.
+A waiting checkpoint of [Spec 031](031-human-task.md) ends the attempt. The worker keeps the state
+that the resume needs. Before it releases its capacity and the checkpoint becomes actionable, it
+removes the work directory of the attempt or keeps later attempts from using it.
 
 A step failure that meets the conditions of [When isolation is lost](#when-isolation-is-lost)
-triggers that policy; another step failure does not. When the final cleanup of a user at the end
-of its use fails, the user stays out of use for every Dagu process of the host, and the worker
-stops claiming runs, lets the runs that it holds finish, and exits with a nonzero exit code, so the
-deployment replaces it. At a waiting checkpoint, the worker still releases the checkpoint. On main,
-Dagu attempts its existing cleanup of a step and of a task; the cleanup of a restricted user outside
-the work directory is planned.
+triggers that policy; another step failure does not. Dagu attempts its existing cleanup of a step
+and of a task. What a restricted user leaves in a shared temporary folder stays
+([Spec 103](103-untrusted-steps.md#limits)).
 
 Before a replacement worker takes work on storage that an earlier worker used, Dagu or the
 deployment removes what the earlier worker left there. The data directory of the worker, which
@@ -273,12 +269,14 @@ keeps its credential, has its own lifecycle ([Spec 108](108-peer-transport.md)).
 
 ### When isolation is lost
 
-Isolation is lost for the whole process when, during an untrusted step or at its end, Dagu cannot
-clear the processes of the restricted user, or a protected `.git` entry or git folder entry changed
-or is missing
-([Spec 103](103-untrusted-steps.md#isolation)). The worker then stops claiming tasks and starting
-steps, cancels the runs that it holds, reports their outcome and the cause where it can, and exits
-with a nonzero exit code. The deployment replaces it.
+Isolation is lost for a restricted user when, during an untrusted step or at its end, Dagu cannot
+clear the processes of that user, a protected `.git` entry or git folder entry changed or is
+missing, or Dagu cannot take back the access of that user to the private folder of the run
+([Spec 103](103-untrusted-steps.md#isolation)). The run of the step fails. On main, isolation then
+stops for the whole process. With the pool, that user stays out of use in the worker until the
+process restarts, and the worker keeps claiming runs, which run their isolated steps as its other
+users. When every user of its range is out of use, each isolated step fails, and the deployment
+restarts the worker.
 
 A failure that Spec 103 limits to one work directory does not stop the worker.
 
@@ -373,8 +371,7 @@ never goes to the proxy. On main, Dagu adds `127.0.0.1` and `localhost` to `NO_P
 | A run that needs a sandbox, when workers match the other rules and none reports a mode | The rules of [No worker with a sandbox](#no-worker-with-a-sandbox). |
 | A failed check of [Start](#start) | The worker exits with code 1. |
 | An untrusted step on a worker with no mode | The step fails with the reason `sandbox_required` ([Spec 103](103-untrusted-steps.md#without-isolation)). |
-| Isolation lost for the whole process | The step fails and the run stops (Spec 103). The worker cancels the runs that it holds and exits with a nonzero exit code. |
-| A failed final cleanup of a restricted user | The user stays out of use on the host. The worker stops claiming runs, lets the runs that it holds finish, and exits with a nonzero exit code. |
+| Isolation lost for a restricted user | The step fails and the run stops (Spec 103). On main, isolation stops for the whole process. With the pool, that user is out of use in the worker until it restarts. |
 | An `agent.run` step on a worker that does not support [its contract](#agentrun-on-a-worker), or on main | The step fails before its CLI starts. |
 
 ## Examples
@@ -382,7 +379,7 @@ never goes to the proxy. On main, Dagu adds `127.0.0.1` and `localhost` to `NO_P
 ### DAG
 
 The DAG shows an agent step and an untrusted verify step on a worker. The agent writes a script,
-and the verify step runs it as the restricted user of the run, since it is untrusted by default in
+and the verify step runs it as a restricted user, since it is untrusted by default in
 a DAG with an `agent.run` step.
 
 ```yaml
@@ -443,8 +440,8 @@ No black-box test exists for this spec. `TestAgentRunClaudeRefused` covers the r
 `agent.run` on a worker at the executor.
 
 Planned black-box tests cover the match by sandbox mode and its condition, the check at start, the
-two runs with untrusted steps at once on the same worker, the residue of a restricted user before
-it serves another run, a failed cleanup, a run that
+two runs with untrusted steps at once on the same worker as two restricted users, a failed cleanup,
+a run that
 is active when isolation is lost, and `agent.run` on a worker with a fake `claude`. A test that
 switches to the restricted user needs Linux, user ID 0 and the no-new-privileges flag, like the
 tests of [Spec 103](103-untrusted-steps.md#conformance).
