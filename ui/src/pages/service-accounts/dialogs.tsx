@@ -62,8 +62,13 @@ function FormDialog({
   children: React.ReactNode;
 }) {
   const { ts } = useI18n();
+  // A pending request keeps the dialog open: its answer may hold the only
+  // copy of a new key's secret.
+  const close = () => {
+    if (!saving) onClose();
+  };
   return (
-    <Dialog open onOpenChange={onClose}>
+    <Dialog open onOpenChange={close}>
       <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-lg">
         <DialogHeader>
           <DialogTitle>
@@ -88,7 +93,12 @@ function FormDialog({
             {children}
           </div>
           <DialogFooter>
-            <Button type="button" variant="outline" onClick={onClose}>
+            <Button
+              type="button"
+              variant="outline"
+              onClick={close}
+              disabled={saving}
+            >
               <I18nText text={'Cancel'} />
             </Button>
             <Button
@@ -149,16 +159,19 @@ function NameFields({
 
 /**
  * Creates a service account, or edits the name, description, and access of
- * one. Calls onSaved with the account the server answers.
+ * one. Calls onSaved with the account the server answers, and onGone when
+ * the server no longer finds the account.
  */
 export function AccountDialog({
   account,
   onClose,
   onSaved,
+  onGone,
 }: {
   account?: ServiceAccount;
   onClose: () => void;
   onSaved: (account: ServiceAccount) => void;
+  onGone?: () => void;
 }) {
   const client = useClient();
   const { t } = useI18n();
@@ -213,6 +226,7 @@ export function AccountDialog({
     setSaving(false);
     if (!result.data) {
       setError(refusalMessage(result, 'account', isFreeLicense(license)));
+      if (result.response.status === 404) onGone?.();
       return;
     }
     onSaved(result.data.serviceAccount);
@@ -241,18 +255,21 @@ export function AccountDialog({
 
 /**
  * Creates a key of a service account and shows its secret once, or edits the
- * name, description, and surfaces of one. Calls onSaved after a change.
+ * name, description, and surfaces of one. Calls onSaved after a change, and
+ * onGone when the server no longer finds the key or its account.
  */
 export function KeyDialog({
   accountId,
   apiKey,
   onClose,
   onSaved,
+  onGone,
 }: {
   accountId: string;
   apiKey?: APIKey;
   onClose: () => void;
   onSaved: () => void;
+  onGone?: () => void;
 }) {
   const client = useClient();
   const license = useLicense();
@@ -294,6 +311,7 @@ export function KeyDialog({
       setSaving(false);
       if (!result.data) {
         setError(refusalMessage(result, 'key', isFreeLicense(license)));
+        if (result.response.status === 404) onGone?.();
         return;
       }
       onSaved();
@@ -313,6 +331,7 @@ export function KeyDialog({
     setSaving(false);
     if (!result.data) {
       setError(refusalMessage(result, 'createKey', isFreeLicense(license)));
+      if (result.response.status === 404) onGone?.();
       return;
     }
     setSecret(result.data.key);

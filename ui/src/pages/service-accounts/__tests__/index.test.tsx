@@ -29,7 +29,12 @@ const client = vi.hoisted(() => ({
 }));
 
 vi.mock('@/hooks/api', () => ({ useClient: () => client }));
-vi.mock('@/contexts/AuthContext', () => ({ useIsAdmin: () => true }));
+const auth = vi.hoisted(() => ({ manage: true }));
+
+vi.mock('@/contexts/AuthContext', () => ({
+  useIsAdmin: () => true,
+  useCanManageAPIKeys: () => auth.manage,
+}));
 vi.mock('@/hooks/useLicense', () => ({
   useLicense: () => ({ community: true, plan: '' }),
 }));
@@ -129,6 +134,7 @@ describe('Service accounts', () => {
 
   afterEach(() => {
     vi.clearAllMocks();
+    auth.manage = true;
   });
 
   it('lists accounts with their access, key count, last use, and state', async () => {
@@ -203,8 +209,16 @@ describe('Service accounts', () => {
     ],
     [
       'the license limit',
-      answer(403, { code: 'forbidden', message: 'limit' }),
+      answer(403, {
+        code: 'forbidden',
+        message: 'Community edition supports up to 2 API keys.',
+      }),
       'Community installs can manage up to 2 API keys.',
+    ],
+    [
+      'any other 403 in the words of the server',
+      answer(403, { code: 'forbidden', message: 'Insufficient permissions' }),
+      'Insufficient permissions',
     ],
   ])('names %s when a key is refused', async (_case, refusal, message) => {
     await openAccount();
@@ -247,6 +261,79 @@ describe('Service accounts', () => {
 
     expect(screen.queryByRole('heading', { name: /ci-bot/ })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Delete' })).toBeNull();
+  });
+
+  // The answer of a create holds the only copy of the secret, so the
+  // dialog cannot be dismissed until it arrives.
+  it('keeps the key dialog open until a slow create answers', async () => {
+    await openAccount();
+    let answerCreate: (value: unknown) => void = () => undefined;
+    client.POST.mockReturnValue(
+      new Promise((resolve) => {
+        answerCreate = resolve;
+      })
+    );
+    const user = userEvent.setup();
+
+    const dialog = await createKey('ci-bot-2');
+    expect(
+      within(dialog).getByRole('button', { name: 'Cancel' })
+    ).toBeDisabled();
+    await user.keyboard('{Escape}');
+    expect(screen.getByRole('dialog')).toBeVisible();
+
+    answerCreate(answer(201, { apiKey: ciKey, key: 'dagu_slow' }));
+    expect(await screen.findByText('dagu_slow')).toBeVisible();
+    await user.click(screen.getByRole('button', { name: 'Done' }));
+    await waitFor(() => expect(client.GET).toHaveBeenCalledTimes(2));
+  });
+
+  // A key deleted elsewhere answers 404; the page reads the account again
+  // so the gone key and its actions leave.
+  it('reads the account again when a delete finds the key gone', async () => {
+    await openAccount();
+    client.DELETE.mockResolvedValue(answer(404, { code: 'not_found' }));
+    const user = userEvent.setup();
+
+    await user.click(
+      screen.getByRole('button', { name: 'Actions for ci-bot-1' })
+    );
+    await user.click(await screen.findByRole('menuitem', { name: 'Delete' }));
+    await user.click(
+      within(await screen.findByRole('dialog')).getByRole('button', {
+        name: 'Delete',
+      })
+    );
+
+    await waitFor(() => expect(client.GET).toHaveBeenCalledTimes(2));
+  });
+
+  // While built-in auth is off the server serves no accounts, so the page
+  // offers nothing and reads nothing, as the API keys page.
+  it('offers nothing to a user who cannot manage accounts', async () => {
+    auth.manage = false;
+    renderAt('/service-accounts');
+
+    expect(
+      screen.getByText('You do not have permission to access this page.')
+    ).toBeVisible();
+    expect(screen.queryByRole('button', { name: 'Create account' })).toBeNull();
+    expect(client.GET).not.toHaveBeenCalled();
+  });
+
+  it('names the role select by its label', async () => {
+    client.GET.mockResolvedValue(answer(200, { serviceAccounts: [] }));
+    renderAt('/service-accounts');
+
+    await userEvent
+      .setup()
+      .click(await screen.findByRole('button', { name: 'Create account' }));
+
+    expect(
+      within(await screen.findByRole('dialog')).getByRole('combobox', {
+        name: 'Role',
+      })
+    ).toBeVisible();
   });
 
   it('names a taken account name', async () => {

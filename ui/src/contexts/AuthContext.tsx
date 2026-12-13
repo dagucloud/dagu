@@ -233,13 +233,16 @@ export function useIsAdmin(): boolean {
 }
 
 /**
- * Whether the user can open the API keys page: an admin, or while projects
- * are on, a manager of a project, who manages the keys limited to the
+ * Whether the user can open the API keys and service accounts pages: with
+ * built-in auth, which serves them, an admin, or while projects are on, a
+ * manager of a project, who manages the keys and accounts limited to the
  * projects they manage.
  */
 export function useCanManageAPIKeys(): boolean {
+  const config = useConfig();
   const isAdmin = useIsAdmin();
   const { enabled, projects } = useProjects();
+  if (config.authMode !== 'builtin') return false;
   return (
     isAdmin ||
     (enabled && projects.some((project) => project.role === UserRole.manager))

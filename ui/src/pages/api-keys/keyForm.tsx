@@ -173,7 +173,7 @@ export function AccessFields({
           onValueChange={(v) => onChange({ ...value, role: v as UserRole })}
           disabled={!value.workspaceAccess.all}
         >
-          <SelectTrigger>
+          <SelectTrigger id="role">
             <I18nProps>
               <SelectValue placeholder="Select role" />
             </I18nProps>

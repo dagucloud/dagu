@@ -30,6 +30,7 @@ import {
   TableRow,
 } from '@/components/ui/table';
 import { AppBarContext } from '@/contexts/AppBarContext';
+import { useCanManageAPIKeys } from '@/contexts/AuthContext';
 import { useClient } from '@/hooks/api';
 import { useLicense } from '@/hooks/useLicense';
 import { I18nProps } from '@/i18n/I18nProps';
@@ -43,6 +44,7 @@ import { AccountDialog, KeyDialog } from './dialogs';
 import {
   AccessSummary,
   AccountState,
+  NoPermission,
   orFailure,
   refusalMessage,
   type APIResult,
@@ -60,6 +62,8 @@ type APIKey = components['schemas']['APIKey'];
 export default function ServiceAccountPage() {
   const { serviceAccountId = '' } = useParams();
   const remoteNode = useContext(AppBarContext).selectedRemoteNode || 'local';
+  const canManage = useCanManageAPIKeys();
+  if (!canManage) return <NoPermission />;
   return (
     <AccountView
       key={`${remoteNode}/${serviceAccountId}`}
@@ -132,6 +136,8 @@ function AccountView({
   const settle = (result: APIResult, request: Request) => {
     if (!result.response.ok) {
       setError(refusalMessage(result, request, isFreeLicense(license)));
+      // A key or account gone, or out of reach, leaves the page stale.
+      if (result.response.status === 404) void fetchAccount();
       return;
     }
     setError(null);
@@ -367,7 +373,9 @@ function AccountView({
                             <Button
                               variant="ghost"
                               size="icon"
-                              aria-label={`Actions for ${key.name}`}
+                              aria-label={ts('Actions for {name}', {
+                                name: key.name,
+                              })}
                             >
                               <MoreHorizontal className="h-4 w-4" />
                             </Button>
@@ -398,6 +406,7 @@ function AccountView({
             <AccountDialog
               account={account}
               onClose={() => setEditing(false)}
+              onGone={() => void fetchAccount()}
               onSaved={() => {
                 setEditing(false);
                 setError(null);
@@ -411,6 +420,7 @@ function AccountView({
               accountId={account.id}
               apiKey={keyDialog ?? undefined}
               onClose={() => setKeyDialog(undefined)}
+              onGone={() => void fetchAccount()}
               onSaved={() => {
                 setKeyDialog(undefined);
                 setError(null);

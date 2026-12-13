@@ -527,10 +527,17 @@ export default function APIKeysPage() {
                             </Link>
                           </DropdownMenuItem>
                         ) : (
-                          <DropdownMenuItem onClick={() => setEditingKey(key)}>
-                            <Pencil className="h-4 w-4 mr-2" />
-                            <I18nText text={'Edit'} />
-                          </DropdownMenuItem>
+                          // A service-account key from a node older than
+                          // service accounts names no account; that node
+                          // edits it.
+                          !isServiceAccountKey(key) && (
+                            <DropdownMenuItem
+                              onClick={() => setEditingKey(key)}
+                            >
+                              <Pencil className="h-4 w-4 mr-2" />
+                              <I18nText text={'Edit'} />
+                            </DropdownMenuItem>
+                          )
                         )}
                         <DropdownMenuItem
                           onClick={() => setDeletingKey(key)}

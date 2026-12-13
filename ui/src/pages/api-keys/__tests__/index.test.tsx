@@ -516,6 +516,24 @@ describe('APIKeysPage', () => {
     ).not.toBeInTheDocument();
   });
 
+  // A node older than service accounts names no account for such a key, and
+  // the user-key form cannot edit it, so only Revoke is offered.
+  it('offers only Revoke for a service-account key with no account', async () => {
+    const user = userEvent.setup();
+    renderPage({
+      apiKeys: [{ ...makeAPIKey('1'), serviceAccountId: undefined }],
+    });
+
+    const row = (await screen.findAllByText('api-key-1'))[0]!.closest('tr')!;
+    await user.click(within(row).getByRole('button'));
+    expect(
+      await screen.findByRole('menuitem', { name: 'Revoke' })
+    ).toBeVisible();
+    expect(
+      screen.queryByRole('menuitem', { name: 'Edit' })
+    ).not.toBeInTheDocument();
+  });
+
   // A key never changes whom it belongs to, so editing a user's key sends
   // no attribution class.
   it('edits a user key without its attribution class', async () => {
@@ -662,6 +680,10 @@ describe('APIKeyFormModal', () => {
     if (!mcpSurface) {
       fireEvent.click(screen.getByRole('checkbox', { name: 'MCP' }));
     }
+    // A remote node has its own users, so the owner is named there.
+    const owner = screen.getByLabelText('Owner User ID');
+    expect(owner).toHaveValue(remoteNode === 'local' ? 'user-mgr1' : '');
+    fireEvent.change(owner, { target: { value: 'user-remote' } });
     fireEvent.click(screen.getByRole('button', { name: 'Create key' }));
     await screen.findByText('API Key Created');
   }

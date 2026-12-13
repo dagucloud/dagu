@@ -14,6 +14,7 @@ import {
   TableRow,
 } from '@/components/ui/table';
 import { AppBarContext } from '@/contexts/AppBarContext';
+import { useCanManageAPIKeys } from '@/contexts/AuthContext';
 import { useClient } from '@/hooks/api';
 import { I18nText } from '@/i18n/I18nText';
 import { useI18n } from '@/i18n/I18nProvider';
@@ -22,6 +23,7 @@ import { AccountDialog } from './dialogs';
 import {
   AccessSummary,
   AccountState,
+  NoPermission,
   orFailure,
   type ServiceAccount,
 } from './shared';
@@ -32,6 +34,8 @@ import {
  */
 export default function ServiceAccountsPage() {
   const remoteNode = useContext(AppBarContext).selectedRemoteNode || 'local';
+  const canManage = useCanManageAPIKeys();
+  if (!canManage) return <NoPermission />;
   return <AccountList key={remoteNode} remoteNode={remoteNode} />;
 }
 

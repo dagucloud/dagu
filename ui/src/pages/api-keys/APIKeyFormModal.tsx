@@ -89,12 +89,19 @@ export function APIKeyFormModal({
           ? apiKey.allowedSurfaces
           : DEFAULT_SURFACES
       );
-      // An admin owns a new key unless they name another user.
-      setOwnerUserId(apiKey ? apiKey.ownerUserId || '' : (user?.id ?? ''));
+      // An admin owns a new key unless they name another user. A remote
+      // node has its own users, so there the admin names one.
+      setOwnerUserId(
+        apiKey
+          ? apiKey.ownerUserId || ''
+          : remoteNode === 'local'
+            ? (user?.id ?? '')
+            : ''
+      );
       setError(null);
       setCreatedKey(null);
     }
-  }, [open, apiKey, isAdmin, user?.id]);
+  }, [open, apiKey, isAdmin, user?.id, remoteNode]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();

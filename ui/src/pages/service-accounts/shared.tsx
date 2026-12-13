@@ -28,6 +28,8 @@ export function orFailure<T>(request: Promise<T>): Promise<T | Failure> {
 /** The request a refusal answers, which decides how its status reads. */
 export type Request = 'account' | 'createKey' | 'key';
 
+const LICENSE_LIMIT = /up to 2 API keys/;
+
 /**
  * Plain words, in English for translation, for a refused request of the
  * service-account API.
@@ -49,7 +51,12 @@ export function refusalMessage(
         ? 'A service account holds at most 10 keys. Delete one of its keys to create another.'
         : 'An API key with this name already exists.';
     case 403:
-      if (request === 'createKey') {
+      // The install's key limit is a 403 whose message names it; any
+      // other 403 is a permission the server words itself.
+      if (
+        request === 'createKey' &&
+        LICENSE_LIMIT.test(result.error?.message ?? '')
+      ) {
         return freePlan
           ? 'The Free plan supports up to 2 API keys.'
           : 'Community installs can manage up to 2 API keys.';
@@ -105,5 +112,19 @@ export function AccountState({ disabled }: { disabled: boolean }) {
     <span className="text-muted-foreground">
       <I18nText text={'Enabled'} />
     </span>
+  );
+}
+
+/**
+ * Stands in for a page the user may not use, as the API keys page does, such
+ * as while built-in auth, which serves accounts, is off.
+ */
+export function NoPermission() {
+  return (
+    <div className="flex items-center justify-center h-64">
+      <p className="text-muted-foreground">
+        <I18nText text={'You do not have permission to access this page.'} />
+      </p>
+    </div>
   );
 }
