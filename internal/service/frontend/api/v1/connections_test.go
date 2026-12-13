@@ -571,6 +571,7 @@ func newConnectionsFixtureWith(t *testing.T, readsModels bool, opts ...apiv1.API
 		require.NoError(t, err)
 		modelCatalog, err := modelcatalog.New(modelcatalog.Config{
 			Store: watched, Locks: stores.ConnectionLocks(), CatalogLocks: stores.ConnectionCatalogLocks(), Fetcher: models,
+			RefreshAge: 24 * time.Hour, ReadTimeout: 30 * time.Second,
 		})
 		require.NoError(t, err)
 		opts = append(opts, apiv1.WithModelCatalog(modelCatalog))

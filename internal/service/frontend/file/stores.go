@@ -426,12 +426,15 @@ func newConnectEngine(
 	if err != nil {
 		return nil, nil, err
 	}
+	refreshAge, readTimeout := cfg.AI.ModelCatalog()
 	stores.ModelCatalog, err = modelcatalog.New(modelcatalog.Config{
 		Context:      ctx,
 		Store:        connections,
 		Locks:        server.ConnectionLocks(),
 		CatalogLocks: server.ConnectionCatalogLocks(),
 		Fetcher:      models,
+		RefreshAge:   refreshAge,
+		ReadTimeout:  readTimeout,
 	})
 	if err != nil {
 		return nil, nil, err

@@ -72,13 +72,14 @@ func TestSandboxDefaultUID(t *testing.T) {
 	assert.Equal(t, "61000-61099 (sandbox.uid 61000, worker.max_active_runs 100)", ids.String())
 }
 
-// The blocks sandbox and agent_tools are file only. A variable that names a
+// The blocks sandbox, agent_tools, and ai are file only. A variable that names a
 // whole block stops Dagu at start. The error names the variable and the key,
 // and never repeats the value.
 func TestFileOnlyBlockVariablesStopStart(t *testing.T) {
 	for _, tc := range []struct{ variable, block string }{
 		{"DAGU_SANDBOX", "sandbox"},
 		{"DAGU_AGENT_TOOLS", "agent_tools"},
+		{"DAGU_AI", "ai"},
 	} {
 		t.Run(tc.variable, func(t *testing.T) {
 			t.Setenv(tc.variable, "super-secret-value")

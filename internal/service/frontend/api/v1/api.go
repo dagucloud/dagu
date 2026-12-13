@@ -860,10 +860,17 @@ func (a *API) ConfigureRoutes(ctx context.Context, r chi.Router, writeTimeout ti
 	return nil
 }
 
-// TODO: Remove this workaround with the deprecated ExecuteDAGSync API.
+// syncOperations wait for work that can pass the server's write deadline:
+// ExecuteDAGSync, and the reads of a model catalog, which
+// ai.models_timeout_sec may let run up to 300 seconds.
+// TODO: Remove ExecuteDAGSync with the deprecated API.
+var syncOperations = []string{"ExecuteDAGSync", "ReloadConnectionModels", "TestConnection"}
+
+// resetSyncWriteDeadline gives the answer of each operation of
+// syncOperations a write deadline that starts when its handler returns.
 func resetSyncWriteDeadline(timeout time.Duration) api.StrictMiddlewareFunc {
 	return func(next api.StrictHandlerFunc, operationID string) api.StrictHandlerFunc {
-		if operationID != "ExecuteDAGSync" {
+		if !slices.Contains(syncOperations, operationID) {
 			return next
 		}
 

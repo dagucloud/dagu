@@ -23,11 +23,12 @@ import (
 const waitFor = 10 * time.Second
 
 // A reader gets the stored catalog. A missing catalog, and one whose last
-// good read is 24 hours old, start one read in the background, and a fresh
-// one starts none.
+// good read is as old as the refresh age, start one read in the background,
+// and a fresher one starts none.
 func TestCatalogReadsWhenDue(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
+	f.refreshAge = 6 * time.Hour
 	fetcher := &fakeFetcher{}
 	r := f.reader(t, fetcher)
 
@@ -35,9 +36,12 @@ func TestCatalogReadsWhenDue(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, catalog.Models)
 	waitModels(t, r, f.conn, "model-1")
+	f.clock.advance(6*time.Hour - time.Second)
+	_, err = r.Catalog(t.Context(), f.conn)
+	require.NoError(t, err)
 	assert.Equal(t, 1, fetcher.count(), "a fresh catalog starts no read")
 
-	f.clock.advance(24 * time.Hour)
+	f.clock.advance(time.Second)
 	catalog, err = r.Catalog(t.Context(), f.conn)
 	require.NoError(t, err)
 	assert.Equal(t, []connection.Model{{ID: "model-1"}}, catalog.Models, "a reader gets the old catalog at once")
@@ -155,6 +159,43 @@ func TestReadAfterDelete(t *testing.T) {
 	require.ErrorIs(t, err, connection.ErrCatalogNotFound)
 }
 
+// With no refresh age, a reader starts no read, also of a missing catalog,
+// and only a Reload or a Refresh reads.
+func TestNoRefreshAge(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	f.refreshAge = 0
+	fetcher := &fakeFetcher{}
+	r := f.reader(t, fetcher)
+
+	_, err := r.Catalog(t.Context(), f.conn)
+	require.NoError(t, err)
+	assert.Never(t, func() bool { return fetcher.count() > 0 }, 50*time.Millisecond, time.Millisecond)
+
+	catalog, err := reload(r, f.conn)
+	require.NoError(t, err)
+	assert.Equal(t, []connection.Model{{ID: "model-1"}}, catalog.Models)
+	f.clock.advance(720 * time.Hour)
+	_, err = r.Catalog(t.Context(), f.conn)
+	require.NoError(t, err)
+	assert.Never(t, func() bool { return fetcher.count() > 1 }, 50*time.Millisecond, time.Millisecond)
+}
+
+// The read timeout ends a read that the provider does not answer. The
+// catalog records the failure, and the Reload answers.
+func TestReadTimeout(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	f.readTimeout = 20 * time.Millisecond
+	// No read ever passes the gate.
+	r := f.reader(t, &fakeFetcher{gate: make(chan struct{})})
+
+	catalog, err := reload(r, f.conn)
+	require.NoError(t, err)
+	assert.Empty(t, catalog.Models)
+	assert.Contains(t, catalog.Error, context.DeadlineExceeded.Error())
+}
+
 // A connection with no models URL has no catalog, and nothing reads one.
 func TestNoModelsURL(t *testing.T) {
 	t.Parallel()
@@ -183,14 +224,19 @@ type fixture struct {
 	store connection.Store
 	conn  *connection.Connection
 	clock *clock
+	// refreshAge and readTimeout configure the readers of the fixture.
+	refreshAge  time.Duration
+	readTimeout time.Duration
 }
 
 // newFixture returns an anthropic model connection without a catalog.
 func newFixture(t *testing.T) *fixture {
 	t.Helper()
 	f := &fixture{
-		cfg:   &config.Config{Paths: config.PathsConfig{DataDir: t.TempDir()}},
-		clock: &clock{t: time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)},
+		cfg:         &config.Config{Paths: config.PathsConfig{DataDir: t.TempDir()}},
+		clock:       &clock{t: time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)},
+		refreshAge:  24 * time.Hour,
+		readTimeout: 30 * time.Second,
 	}
 	s, err := file.NewServerStores(f.cfg).ConnectionStore()
 	require.NoError(t, err)
@@ -211,7 +257,8 @@ func (f *fixture) reader(t *testing.T, fetcher modelcatalog.Fetcher) *modelcatal
 	s, err := stores.ConnectionStore()
 	require.NoError(t, err)
 	r, err := modelcatalog.New(modelcatalog.Config{
-		Store: s, Locks: stores.ConnectionLocks(), CatalogLocks: stores.ConnectionCatalogLocks(), Fetcher: fetcher, Now: f.clock.now,
+		Store: s, Locks: stores.ConnectionLocks(), CatalogLocks: stores.ConnectionCatalogLocks(), Fetcher: fetcher,
+		RefreshAge: f.refreshAge, ReadTimeout: f.readTimeout, Now: f.clock.now,
 	})
 	require.NoError(t, err)
 	return r
