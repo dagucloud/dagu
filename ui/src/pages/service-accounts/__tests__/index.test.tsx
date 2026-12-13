@@ -130,6 +130,13 @@ async function openAccount(account: ServiceAccount = ciBot) {
   await screen.findByRole('heading', { name: /ci-bot/ });
 }
 
+/** Opens the account dialog once the list has answered. */
+async function openCreateAccount() {
+  const button = await screen.findByRole('button', { name: 'Create account' });
+  await waitFor(() => expect(button).toBeEnabled());
+  await userEvent.setup().click(button);
+}
+
 /** Fills in the key dialog with a name and submits it. */
 async function createKey(name: string) {
   const user = userEvent.setup();
@@ -347,6 +354,28 @@ describe('Service accounts', () => {
     expect(screen.queryByRole('button', { name: 'Create account' })).toBeNull();
   });
 
+  // Until the node answers, no form can open that a 403 would then close
+  // with the user's input in it.
+  it('offers Create account only after the node answers', async () => {
+    let answerList: (value: unknown) => void = () => undefined;
+    client.GET.mockReturnValue(
+      new Promise((resolve) => {
+        answerList = resolve;
+      })
+    );
+    renderAt('/service-accounts', undefined, 'worker-1');
+
+    expect(
+      await screen.findByRole('button', { name: 'Create account' })
+    ).toBeDisabled();
+    answerList(answer(403, { code: 'forbidden', message: 'not available' }));
+
+    expect(
+      await screen.findByText('You do not have permission to access this page.')
+    ).toBeVisible();
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
   // Saving a key deleted elsewhere answers 404; once the account read shows
   // the key gone, the dialog closes so the same save cannot be sent again,
   // and the error stays on the page.
@@ -380,9 +409,7 @@ describe('Service accounts', () => {
     client.GET.mockResolvedValue(answer(200, { serviceAccounts: [] }));
     renderAt('/service-accounts');
 
-    await userEvent
-      .setup()
-      .click(await screen.findByRole('button', { name: 'Create account' }));
+    await openCreateAccount();
 
     expect(
       within(await screen.findByRole('dialog')).getByRole('combobox', {
@@ -399,9 +426,7 @@ describe('Service accounts', () => {
     renderAt('/service-accounts');
     const user = userEvent.setup();
 
-    await user.click(
-      await screen.findByRole('button', { name: 'Create account' })
-    );
+    await openCreateAccount();
     const dialog = await screen.findByRole('dialog');
     await user.type(within(dialog).getByLabelText('Name'), 'ci-bot');
     await user.click(

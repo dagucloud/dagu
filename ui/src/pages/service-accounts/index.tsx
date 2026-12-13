@@ -92,6 +92,8 @@ function AccountList({ remoteNode }: { remoteNode: string }) {
           size="sm"
           variant="primary"
           className="h-8"
+          // The node's answer decides whether the user may create here.
+          disabled={isLoading}
         >
           <Plus className="h-4 w-4 mr-1.5" />
           <I18nText text={'Create account'} />
