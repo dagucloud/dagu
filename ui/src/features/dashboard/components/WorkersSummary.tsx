@@ -101,42 +101,49 @@ function WorkersSummary({ workers, isLoading, errors }: WorkersSummaryProps) {
           the action below them. */}
       <div className="flex flex-shrink-0 flex-wrap items-center gap-2 border-b px-3 py-2">
         <Activity className="h-4 w-4 shrink-0 text-muted-foreground" />
+        {/* Counts of a list not read in full would pass for measured ones. */}
         <div className="flex min-w-0 flex-1 basis-64 flex-wrap items-center gap-x-5 gap-y-1 text-xs text-muted-foreground">
-          <div className="flex items-baseline gap-1">
-            <span className="text-sm font-light tabular-nums text-foreground">
-              {metrics.totalWorkers}
-            </span>
-            <span>{ts(metrics.totalWorkers === 1 ? 'worker' : 'workers')}</span>
-            <span className="text-muted-foreground">
-              {ts('({count} up)', { count: metrics.healthyWorkers })}
-            </span>
-          </div>
-          <div className="flex items-baseline gap-1">
-            <span className="text-sm font-light tabular-nums text-foreground">
-              {metrics.busyPollers}/{metrics.totalPollers}
-            </span>
-            <span>
-              <I18nText text={'pollers'} />
-            </span>
-          </div>
-          <div className="flex items-baseline gap-1">
-            <span className="text-sm font-light tabular-nums text-foreground">
-              {metrics.totalTasks}
-            </span>
-            <span>{ts(metrics.totalTasks === 1 ? 'task' : 'tasks')}</span>
-          </div>
-          <div className="flex items-baseline gap-1">
-            <span className="text-sm font-light tabular-nums text-foreground">
-              {metrics.utilization}%
-            </span>
-            <span>
-              <I18nText text={'util'} />
-            </span>
-          </div>
-          {metrics.behind > 0 && (
-            <span className="text-warning">
-              {ts('{count} on an older version', { count: metrics.behind })}
-            </span>
+          {!errors?.length && (
+            <>
+              <div className="flex items-baseline gap-1">
+                <span className="text-sm font-light tabular-nums text-foreground">
+                  {metrics.totalWorkers}
+                </span>
+                <span>
+                  {ts(metrics.totalWorkers === 1 ? 'worker' : 'workers')}
+                </span>
+                <span className="text-muted-foreground">
+                  {ts('({count} up)', { count: metrics.healthyWorkers })}
+                </span>
+              </div>
+              <div className="flex items-baseline gap-1">
+                <span className="text-sm font-light tabular-nums text-foreground">
+                  {metrics.busyPollers}/{metrics.totalPollers}
+                </span>
+                <span>
+                  <I18nText text={'pollers'} />
+                </span>
+              </div>
+              <div className="flex items-baseline gap-1">
+                <span className="text-sm font-light tabular-nums text-foreground">
+                  {metrics.totalTasks}
+                </span>
+                <span>{ts(metrics.totalTasks === 1 ? 'task' : 'tasks')}</span>
+              </div>
+              <div className="flex items-baseline gap-1">
+                <span className="text-sm font-light tabular-nums text-foreground">
+                  {metrics.utilization}%
+                </span>
+                <span>
+                  <I18nText text={'util'} />
+                </span>
+              </div>
+              {metrics.behind > 0 && (
+                <span className="text-warning">
+                  {ts('{count} on an older version', { count: metrics.behind })}
+                </span>
+              )}
+            </>
           )}
         </div>
         <div className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-2">
