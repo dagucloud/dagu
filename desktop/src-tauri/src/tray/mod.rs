@@ -252,7 +252,7 @@ fn tooltip(view: &View) -> String {
     .into_iter()
     .flatten()
     .collect();
-    format!("{TOOLTIP}: {}", lines.join(". "))
+    format!("{TOOLTIP}: {}", lines.join(t("status.join")))
 }
 
 /// Returns the menu that shows view: the tray's, or with in_window, the
@@ -467,7 +467,7 @@ pub(crate) fn app_menu(
                 &[
                     &MenuItem::with_id(app, SETTINGS, t("tray.settings"), true, settings_key)?,
                     &PredefinedMenuItem::separator(app)?,
-                    &PredefinedMenuItem::hide(app, None)?,
+                    &PredefinedMenuItem::hide(app, Some(t("menu.hide")))?,
                     &MenuItem::with_id(
                         app,
                         CLOSE_WINDOWS,
@@ -482,12 +482,12 @@ pub(crate) fn app_menu(
                 t("menu.edit"),
                 true,
                 &[
-                    &PredefinedMenuItem::undo(app, None)?,
-                    &PredefinedMenuItem::redo(app, None)?,
-                    &PredefinedMenuItem::cut(app, None)?,
-                    &PredefinedMenuItem::copy(app, None)?,
-                    &PredefinedMenuItem::paste(app, None)?,
-                    &PredefinedMenuItem::select_all(app, None)?,
+                    &PredefinedMenuItem::undo(app, Some(t("menu.undo")))?,
+                    &PredefinedMenuItem::redo(app, Some(t("menu.redo")))?,
+                    &PredefinedMenuItem::cut(app, Some(t("menu.cut")))?,
+                    &PredefinedMenuItem::copy(app, Some(t("menu.copy")))?,
+                    &PredefinedMenuItem::paste(app, Some(t("menu.paste")))?,
+                    &PredefinedMenuItem::select_all(app, Some(t("menu.selectAll")))?,
                 ],
             )?,
             &Submenu::with_items(
@@ -495,8 +495,8 @@ pub(crate) fn app_menu(
                 t("menu.window"),
                 true,
                 &[
-                    &PredefinedMenuItem::minimize(app, None)?,
-                    &PredefinedMenuItem::close_window(app, None)?,
+                    &PredefinedMenuItem::minimize(app, Some(t("menu.minimize")))?,
+                    &PredefinedMenuItem::close_window(app, Some(t("menu.closeWindow")))?,
                 ],
             )?,
             &Submenu::with_items(

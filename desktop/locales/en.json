@@ -345,5 +345,15 @@
   "keys.settings": "Desktop settings",
   "keys.help": "Keyboard shortcuts",
   "registration.package": "the Dagu Desktop package",
-  "registration.appImage": "the Dagu Desktop AppImage"
+  "registration.appImage": "the Dagu Desktop AppImage",
+  "menu.hide": "Hide Dagu Desktop",
+  "menu.undo": "Undo",
+  "menu.redo": "Redo",
+  "menu.cut": "Cut",
+  "menu.copy": "Copy",
+  "menu.paste": "Paste",
+  "menu.selectAll": "Select All",
+  "menu.minimize": "Minimize",
+  "menu.closeWindow": "Close Window",
+  "status.join": ". "
 }

@@ -345,5 +345,15 @@
   "keys.settings": "Réglages de Dagu Desktop",
   "keys.help": "Raccourcis clavier",
   "registration.package": "le paquet Dagu Desktop",
-  "registration.appImage": "l’AppImage Dagu Desktop"
+  "registration.appImage": "l’AppImage Dagu Desktop",
+  "menu.hide": "Masquer Dagu Desktop",
+  "menu.undo": "Annuler",
+  "menu.redo": "Rétablir",
+  "menu.cut": "Couper",
+  "menu.copy": "Copier",
+  "menu.paste": "Coller",
+  "menu.selectAll": "Tout sélectionner",
+  "menu.minimize": "Placer dans le Dock",
+  "menu.closeWindow": "Fermer la fenêtre",
+  "status.join": ". "
 }

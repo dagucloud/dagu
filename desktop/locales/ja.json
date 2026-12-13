@@ -345,5 +345,15 @@
   "keys.settings": "デスクトップ設定",
   "keys.help": "キーボードショートカット",
   "registration.package": "Dagu Desktop のパッケージ",
-  "registration.appImage": "Dagu Desktop の AppImage"
+  "registration.appImage": "Dagu Desktop の AppImage",
+  "menu.hide": "Dagu Desktop を非表示",
+  "menu.undo": "取り消す",
+  "menu.redo": "やり直す",
+  "menu.cut": "カット",
+  "menu.copy": "コピー",
+  "menu.paste": "ペースト",
+  "menu.selectAll": "すべてを選択",
+  "menu.minimize": "しまう",
+  "menu.closeWindow": "ウインドウを閉じる",
+  "status.join": "。"
 }

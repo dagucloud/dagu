@@ -345,5 +345,15 @@
   "keys.settings": "桌面设置",
   "keys.help": "键盘快捷键",
   "registration.package": "Dagu Desktop 软件包",
-  "registration.appImage": "Dagu Desktop AppImage"
+  "registration.appImage": "Dagu Desktop AppImage",
+  "menu.hide": "隐藏 Dagu Desktop",
+  "menu.undo": "撤销",
+  "menu.redo": "重做",
+  "menu.cut": "剪切",
+  "menu.copy": "拷贝",
+  "menu.paste": "粘贴",
+  "menu.selectAll": "全选",
+  "menu.minimize": "最小化",
+  "menu.closeWindow": "关闭窗口",
+  "status.join": "。"
 }

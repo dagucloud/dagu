@@ -345,5 +345,15 @@
   "keys.settings": "Desktop-Einstellungen",
   "keys.help": "Tastenkürzel",
   "registration.package": "dem Dagu-Desktop-Paket",
-  "registration.appImage": "dem Dagu-Desktop-AppImage"
+  "registration.appImage": "dem Dagu-Desktop-AppImage",
+  "menu.hide": "Dagu Desktop ausblenden",
+  "menu.undo": "Widerrufen",
+  "menu.redo": "Wiederholen",
+  "menu.cut": "Ausschneiden",
+  "menu.copy": "Kopieren",
+  "menu.paste": "Einsetzen",
+  "menu.selectAll": "Alles auswählen",
+  "menu.minimize": "Im Dock ablegen",
+  "menu.closeWindow": "Fenster schließen",
+  "status.join": ". "
 }
