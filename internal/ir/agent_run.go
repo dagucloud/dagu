@@ -33,6 +33,9 @@ type AgentRun struct {
 	MaxToolCalls int `json:"maxToolCalls,omitempty"`
 	// CLI holds the tool keys of the step.
 	CLI *AgentCLIConfig `json:"cli,omitempty"`
+	// Sandbox reports that the step runs its agent CLI as a restricted user
+	// (Spec 103). It is false when the step sets no sandbox.
+	Sandbox bool `json:"sandbox,omitempty"`
 	// PendingKeys lists the keys of the step that this version reads and
 	// does not run yet for its provider, in order. The loader refuses a step
 	// with one, so no saved DAG has it.
