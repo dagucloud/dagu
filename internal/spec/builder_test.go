@@ -3911,7 +3911,7 @@ steps:
 		},
 		{
 			name:  "InheritedFromDAGHarness",
-			field: "harness.mcp_servers",
+			field: "with.mcp_servers",
 			yaml: `
 harness:
   provider: claude
@@ -3941,7 +3941,7 @@ steps:
 		},
 		{
 			name:  "InheritedFallback",
-			field: "harness.fallback[0].mcp_servers",
+			field: "with.fallback[0].mcp_servers",
 			yaml: `
 harness:
   provider: claude
@@ -3989,22 +3989,65 @@ steps:
 		assert.Contains(t, err.Error(), want)
 	})
 
-	// Defaults that no harness step runs do not stop the DAG.
-	t.Run("CommandOnlyDAGWithBaseConfig", func(t *testing.T) {
-		t.Parallel()
-
-		base := createTempYAMLFile(t, `
+	// Only the steps and handlers that the concrete DAG keeps are refused: a
+	// base harness action that the child replaces, or a base handler that a
+	// sub-DAG run skips, does not stop it.
+	const base = `
 harness:
   provider: claude
   mcp_servers: [github]
-`)
-		child := createTempYAMLFile(t, `
+handler_on:
+  exit:
+    action: harness.run
+    with:
+      prompt: Summarize the run
+steps:
+  - action: harness.run
+    with:
+      prompt: Review this repository
+`
+	commandOnly := `
 steps:
   - run: echo hello
-`)
-		_, err := spec.Load(context.Background(), child, spec.WithBaseConfig(base))
-		require.NoError(t, err)
-	})
+`
+	baseTests := []struct {
+		name  string
+		child string
+		opts  []spec.LoadOption
+		field string
+	}{
+		{
+			name:  "BaseActionsDiscarded",
+			child: commandOnly,
+			opts:  []spec.LoadOption{spec.WithSkipBaseHandlers()},
+		},
+		{
+			name:  "BaseStepRetained",
+			child: "description: inherits the base steps\n",
+			opts:  []spec.LoadOption{spec.WithSkipBaseHandlers()},
+			field: ".with.mcp_servers",
+		},
+		{
+			name:  "BaseHandlerRetained",
+			child: commandOnly,
+			field: "handler_on.exit.with.mcp_servers",
+		},
+	}
+	for _, tt := range baseTests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			opts := append([]spec.LoadOption{spec.WithBaseConfig(createTempYAMLFile(t, base))}, tt.opts...)
+			_, err := spec.Load(context.Background(), createTempYAMLFile(t, tt.child), opts...)
+			if tt.field == "" {
+				require.NoError(t, err)
+				return
+			}
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), want)
+			assert.Contains(t, err.Error(), tt.field)
+		})
+	}
 
 	// Only the reserved spelling is refused: mcp-servers stays the author's
 	// own CLI flag, as does a key that option_flags maps.
