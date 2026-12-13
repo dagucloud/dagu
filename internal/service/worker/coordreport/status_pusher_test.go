@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package coordreport_test
@@ -162,6 +162,24 @@ func TestPush(t *testing.T) {
 		require.NotNil(t, s)
 		assert.Equal(t, "run-123", s.DAGRunID)
 		assert.Equal(t, "claim-key", s.ClaimKey)
+	})
+
+	// The pusher passes on the attempt the coordinator names as saved, and
+	// none from a coordinator that predates that answer.
+	t.Run("Acknowledged", func(t *testing.T) {
+		t.Parallel()
+
+		for _, saved := range []string{"attempt-1", ""} {
+			client := &mockCoordinatorClient{
+				reportStatusFunc: func(context.Context, *coordinatorv1.ReportStatusRequest) (*coordinatorv1.ReportStatusResponse, error) {
+					return &coordinatorv1.ReportStatusResponse{Accepted: true, SavedAttemptId: saved}, nil
+				},
+			}
+			pusher := coordreport.NewStatusPusher(client, "worker-1", "")
+			got, err := pusher.PushAcknowledged(context.Background(), ir.DAGRunStatus{Name: "test-dag", DAGRunID: "run-123", AttemptID: "attempt-1"})
+			require.NoError(t, err)
+			assert.Equal(t, saved, got)
+		}
 	})
 
 	t.Run("Rejected", func(t *testing.T) {

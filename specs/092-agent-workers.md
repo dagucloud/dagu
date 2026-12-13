@@ -161,6 +161,7 @@ on main, `agent.run` runs only in a local run.
 | --- | --- | --- |
 | The agent reads a DAG secret. | Main: untrusted steps receive no DAG secret, and the coordinator checks the step's list for a per-step registry request. A registry secret that a DAG field read only by Dagu refers to can resolve at run start ([103](103-untrusted-steps.md#step-scope)). | A secret that a trusted step writes to a file that the restricted user can read, or passes in a process argument. |
 | The agent reads or misuses the model API key. | Main: a step names a model connection, the key stays in the gateway, and the agent holds only the relay secret ([094](094-ai-gateway.md)). | The agent can send model requests billed to the key owner. |
+| The agent reads the credential of an MCP server. | Planned: the coordinator holds the credential and calls the server, no gateway request gives the worker the credential, and the agent holds only the gateway secret of its attempt ([095](095-mcp-servers.md#on-a-worker)). A connection that another consumer of the DAG names keeps that consumer's token answers ([107](107-connections.md#workers)). | The agent can call the tools that its step allows. |
 | The agent sends data out. | Deployment: the worker reaches only the coordinator and the proxy, and no DNS query of the worker leaves the deployment ([Network](#network)). Main: the proxy allows a list of destinations ([105](105-egress-proxy.md)). | Data can go to an allowed destination, such as the model API. |
 | The agent changes `.git` so that a later trusted step runs its code. | Main: the restricted user cannot write, rename or replace `.git` ([103](103-untrusted-steps.md#isolation)). | A trusted step that runs a file of the work directory runs agent code, with the rights of the worker user. |
 | Agent output becomes code that Dagu or a trusted step runs. | Main: the reference check of [104](104-agent-output.md), as far as its Status states. | A program that runs a value. Agent data that reaches a step without a reference, such as a file. |
@@ -196,7 +197,9 @@ no run to a worker: a run goes to a worker only by the rules that send it there 
 
 A child run that the coordinator dispatches matches by its own DAG. A child run that a worker runs
 in its own process uses the sandbox mode of that worker, and fails its untrusted step with
-`sandbox_required` when the worker has no mode.
+`sandbox_required` when the worker has no mode. Such a child run cannot use the MCP gateway: its
+step with `mcp_servers` fails when it starts, and the child DAG needs a dispatch of its own, such as
+with `worker_selector` ([Spec 095](095-mcp-servers.md#on-a-worker)).
 
 ### No worker with a sandbox
 

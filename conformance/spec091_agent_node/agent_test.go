@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 // Package spec091_agent_node holds black-box conformance tests for the
@@ -33,7 +33,8 @@ import (
 	filedagrun "github.com/dagucloud/dagu/v2/internal/persis/file/dagrun"
 )
 
-// fakeCLI builds testdata/<name>.go once for every test.
+// fakeCLI builds testdata/<name>.go, with the MCP client of the tool bridge
+// that every fake shares, once for every test.
 func fakeCLI(name string) func() ([]byte, error) {
 	return sync.OnceValues(func() ([]byte, error) {
 		dir, err := os.MkdirTemp("", "spec091-"+name+"-")
@@ -42,7 +43,7 @@ func fakeCLI(name string) func() ([]byte, error) {
 		}
 		defer func() { _ = fileutil.RemoveAll(dir) }()
 		path := filepath.Join(dir, name)
-		output, err := exec.Command("go", "build", "-o", path, "testdata/"+name+".go").CombinedOutput()
+		output, err := exec.Command("go", "build", "-o", path, "testdata/"+name+".go", "testdata/bridge_client.go").CombinedOutput()
 		if err != nil {
 			return nil, fmt.Errorf("build the fake %s: %w\n%s", name, err, output)
 		}

@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package harness
@@ -6,6 +6,7 @@ package harness
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -53,6 +54,34 @@ while [ ! -f "$OUT/exit" ]; do sleep 0.05; done
 if [ -f "$OUT/stream" ]; then cat "$OUT/stream"; fi
 exit "$(cat "$OUT/exit")"
 `
+
+// fakeCLIDirs holds, for each CLI of testCLIs, a folder with only its fake
+// CLI. TestMain writes them before any test starts: a child that another
+// test forks while a test writes an executable can hold the file open for
+// writing, and then starting it fails with "text file busy".
+var fakeCLIDirs = map[string]string{}
+
+func TestMain(m *testing.M) {
+	root, err := os.MkdirTemp("", "harness-fake-cli-")
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+	for name := range testCLIs {
+		dir := filepath.Join(root, name)
+		if err = os.Mkdir(dir, 0o750); err == nil {
+			err = os.WriteFile(filepath.Join(dir, name), []byte(fakeCLI), 0o755)
+		}
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		fakeCLIDirs[name] = dir
+	}
+	code := m.Run()
+	_ = os.RemoveAll(root)
+	os.Exit(code)
+}
 
 // testCLI is what a test of a CLI's adapter needs: the protocol and auth of
 // its connection, and the variable of its config directory.
@@ -191,8 +220,7 @@ func setUpStep(t *testing.T, name string, step ir.Step, allowedModels []string, 
 			cli.protocol: {Origin: provider.URL, Auth: cli.auth},
 		}},
 	}
-	binDir := t.TempDir()
-	require.NoError(t, os.WriteFile(filepath.Join(binDir, name), []byte(fakeCLI), 0o755))
+	binDir := fakeCLIDirs[name]
 
 	dag := &ir.DAG{Name: "release", WorkingDir: t.TempDir(), LLM: &ir.LLMConfig{Connection: "anthropic-main", Model: "claude-sonnet-4-6"}}
 	ctx := runtime.NewContext(context.Background(), dag, "run-1", "", append([]runtime.ContextOption{

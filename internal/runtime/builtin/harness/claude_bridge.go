@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package harness
@@ -166,6 +166,20 @@ func bridgeAllowRules(bridge *agenttools.Bridge) []string {
 		rules = append(rules, bridgeToolPrefix+name)
 	}
 	return rules
+}
+
+// claudeBridgeMissed is the bridgeMissed of claude, which tells in its event
+// system/init whether it connected to the bridge.
+func claudeBridgeMissed(transcript agentTranscript, _ *agenttools.Bridge) string {
+	if transcript.bridgeUnreached {
+		return "the CLI did not report the tool bridge as connected"
+	}
+	return ""
+}
+
+// claudeToolCalls is the toolCalls of claude, whose stream lists each call.
+func claudeToolCalls(transcript agentTranscript, _ *agenttools.Bridge) []string {
+	return transcript.toolCalls
 }
 
 const (

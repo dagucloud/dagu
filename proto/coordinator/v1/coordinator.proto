@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 syntax = "proto3";
@@ -514,6 +514,9 @@ message ReportStatusRequest {
 message ReportStatusResponse {
   bool accepted = 1;
   string error = 2;
+  // The attempt ID of the status the coordinator saved, when accepted.
+  // Coordinators that predate it leave it empty.
+  string saved_attempt_id = 3;
 }
 
 // Full DAG run status (JSON-serialized execution.DAGRunStatus).

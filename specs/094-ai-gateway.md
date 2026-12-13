@@ -156,8 +156,9 @@ For a step on a worker, the gateway runs in the coordinator, not in the
 worker or in the egress proxy:
 
 - The worker never holds the key (Spec 092), and a model connection never
-  exports it (Spec 093). An API key lives long, unlike the access token
-  that the MCP gateway of RFC 026 gets on a worker.
+  exports it (Spec 093). The MCP gateway of
+  [Spec 095](095-mcp-servers.md#on-a-worker) keeps its credentials in the
+  coordinator too.
 - The coordinator already checks the attempt, the lease, and the claim
   token of a worker for connection tokens (Spec 107). An egress proxy sees
   no run, step, or lease, and not every worker has a proxy.
