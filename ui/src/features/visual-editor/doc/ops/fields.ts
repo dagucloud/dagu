@@ -95,11 +95,12 @@ function entryMap(step: IndexedStep, create: boolean): YAMLMap | null {
 
 /**
  * Sets the text of a scalar and keeps its quote or block style. A scalar that
- * held a number or a boolean loses its number format.
+ * held a number or a boolean loses its number format and its tag.
  */
 function setScalarString(node: Scalar, value: string): void {
   if (node.value === value) return;
   if (typeof node.value !== 'string') {
+    delete node.tag;
     delete node.type;
     delete node.format;
     delete node.minFractionDigits;

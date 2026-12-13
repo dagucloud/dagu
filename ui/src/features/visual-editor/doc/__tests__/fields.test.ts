@@ -927,4 +927,12 @@ describe('opRenameStepField', () => {
     const input = 'shared: &e\n  A: "1"\nsteps:\n  - name: a\n    env: *e\n';
     expect(failure(rename(input, ['env', 'A'], 'A2'))).toBe('invalidYaml');
   });
+
+  // The tag of a key that held a boolean would turn the name back into one.
+  it('drops the tag of a key that was not a string', () => {
+    const input = 'steps:\n  - name: a\n    env:\n      !!bool true: x\n';
+    expect(textOf(input, rename(input, ['env', 'true'], 'PORT'))).toBe(
+      input.replace('!!bool true', 'PORT')
+    );
+  });
 });
