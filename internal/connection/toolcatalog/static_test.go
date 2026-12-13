@@ -33,13 +33,13 @@ const (
 	staticKey   = "key-secret-value"
 	// staticPath is the path and query of the server's URL, whose segments
 	// and values are secrets too.
-	staticPath = "/mcp/path-secret-value?sig=query-secret-value"
+	staticPath = "/mcp/path-secret-value?sig=query-secret-value&account=4711"
 	// staticService is the catalog of an mcp connection in the store.
 	staticService = "mcp"
 )
 
 // staticSecrets are the stored values that no catalog or error holds.
-var staticSecrets = []string{staticToken, staticKey, "path-secret-value", "query-secret-value"}
+var staticSecrets = []string{staticToken, staticKey, "path-secret-value", "query-secret-value", "4711"}
 
 // The catalog keeps each tool's name, description, input schema, and
 // annotations with every stored value masked in their free text, and
@@ -76,7 +76,7 @@ func TestStaticCatalogScrubs(t *testing.T) {
 
 // A listing fails with catalog_unsafe, and saves nothing, when a stored
 // value is in a tool name, a key of a schema, or a part of a schema that
-// masking would change.
+// masking would change, a number included.
 func TestStaticCatalogUnsafe(t *testing.T) {
 	t.Parallel()
 	schema := func(s string) string { return `{"name":"search","inputSchema":` + s + `}` }
@@ -91,6 +91,7 @@ func TestStaticCatalogUnsafe(t *testing.T) {
 		"Default":  schema(`{"type":"object","default":{"description":"query-secret-value"}}`),
 		"Examples": schema(`{"type":"string","examples":["token-secret-value"]}`),
 		"Format":   schema(`{"type":"string","format":"key-secret-value"}`),
+		"Number":   schema(`{"type":"integer","maximum":4711}`),
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -100,6 +101,17 @@ func TestStaticCatalogUnsafe(t *testing.T) {
 			f.assertNothingSaved(t, err)
 		})
 	}
+}
+
+// Each query value is masked, also when a pair of the query holds a ";",
+// which url.ParseQuery refuses.
+func TestStaticCatalogQueryValues(t *testing.T) {
+	t.Parallel()
+	f := newStaticFixtureAt(t, "/tools?unused=x;y&sig=query-secret-value",
+		listPages(`{"name":"search","description":"Takes query-secret-value and x;y."}`))
+	catalog, err := f.staticReader(t).Catalog(testCtx(t), f.static, "")
+	require.NoError(t, err)
+	assert.Equal(t, "Takes ******* and *******.", catalog.Tools[0].Description)
 }
 
 // A listing over a size or count limit fails with catalog_too_large, and
@@ -372,6 +384,13 @@ type staticFixture struct {
 
 func newStaticFixture(t *testing.T, list listFunc) *staticFixture {
 	t.Helper()
+	return newStaticFixtureAt(t, staticPath, list)
+}
+
+// newStaticFixtureAt returns a static fixture whose URL has path, a path
+// and query, on its server.
+func newStaticFixtureAt(t *testing.T, path string, list listFunc) *staticFixture {
+	t.Helper()
 	f := newFixture(t)
 	srv := newStaticMCP(t, list)
 	ctx := testCtx(t)
@@ -384,7 +403,7 @@ func newStaticFixture(t *testing.T, list listFunc) *staticFixture {
 		st.Status = connection.TokenStatusConnected
 		st.Generation = 1
 		st.StaticCredential = &connection.StaticCredential{
-			Resource: srv.srv.URL + staticPath,
+			Resource: srv.srv.URL + path,
 			Token:    staticToken,
 			Headers:  map[string]string{"x-api-key": staticKey},
 		}

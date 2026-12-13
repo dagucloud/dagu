@@ -187,9 +187,14 @@ func newScrubber(cred connection.StaticCredential) *scrubber {
 				values = append(values, decoded)
 			}
 		}
-		if query, err := url.ParseQuery(u.RawQuery); err == nil {
-			for _, vs := range query {
-				values = append(values, vs...)
+		// Each value counts as it is written between "&" and as decoded,
+		// also where url.ParseQuery would drop its pair, such as one with
+		// a ";".
+		for pair := range strings.SplitSeq(u.RawQuery, "&") {
+			_, value, _ := strings.Cut(pair, "=")
+			values = append(values, value)
+			if decoded, err := url.QueryUnescape(value); err == nil {
+				values = append(values, decoded)
 			}
 		}
 	}
@@ -248,9 +253,14 @@ func (s *scrubber) scrubJSON(raw json.RawMessage) (json.RawMessage, error) {
 }
 
 // value scrubs v, a string of free text when free is set. Under literal,
-// nothing is free text.
+// nothing is free text. A number is never free text, so one that holds a
+// stored value is refused.
 func (s *scrubber) value(v any, free, literal bool) (any, error) {
 	switch v := v.(type) {
+	case json.Number:
+		if s.holds(v.String()) {
+			return nil, errCatalogUnsafe
+		}
 	case string:
 		switch {
 		case !s.holds(v):

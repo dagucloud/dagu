@@ -32,9 +32,11 @@ Implemented so far:
   [Tool Catalog](107-connections.md#tool-catalog) and the removal of
   [Credentials](#credentials) for tool listings, with the outcomes
   `connection_changed`, `catalog_unsafe`, `catalog_too_large`, and
-  `upstream_unavailable`. A connection that is not `connected` lists
-  nothing and fails with `reconnect_required`, and a 401 changes the
-  status as [Connection Status](#connection-status) states.
+  `upstream_unavailable`. A listing of a connection that is not
+  `connected` sends no request and fails with `reconnect_required`, and
+  a 401 changes the status as [Connection Status](#connection-status)
+  states. A stored catalog of the credential's generation serves readers
+  whatever the status, as for an OAuth connection.
 - Try it (`POST /connections/{name}/tools/{tool}/call`) refuses a static
   connection before any request. A connection whose create stopped
   before its credential was written shows as `broken`.
