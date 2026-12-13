@@ -103,4 +103,28 @@ describe('envOps', () => {
   it('does not change another shape', () => {
     expect(envOps('steps[2]', 'A=1', { A: '2' })).toEqual([]);
   });
+
+  // The server reads env in order: a renamed key keeps its place.
+  it('renames a map key in its place', () => {
+    const rename = (key: string, name: string) => ({
+      kind: 'renameStepField',
+      step: 'steps[2]',
+      path: ['env', key],
+      name,
+    });
+    expect(envOps('steps[2]', { A: '1', B: '2' }, { C: '1', B: '2' })).toEqual([
+      rename('A', 'C'),
+    ]);
+    expect(envOps('steps[2]', { A: '1', B: '2' }, { A: '1', C: '3' })).toEqual([
+      rename('B', 'C'),
+      op(['env', 'C'], '3'),
+    ]);
+  });
+
+  it('adds a key before it removes another', () => {
+    expect(envOps('steps[2]', { A: '1', B: '2' }, { B: '2', C: '3' })).toEqual([
+      op(['env', 'C'], '3'),
+      op(['env', 'A'], undefined),
+    ]);
+  });
 });

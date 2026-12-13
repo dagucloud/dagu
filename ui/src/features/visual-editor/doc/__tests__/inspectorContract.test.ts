@@ -6,6 +6,7 @@
 import { describe, expect, it } from 'vitest';
 import type { DagEditOp, EditResult } from '../../contracts';
 import { diffFormData, toFieldOps } from '../../inspector/formDiff';
+import { envOps } from '../../inspector/sections/flow/envForm';
 import { yamlRouter } from '../../testing/fixtures';
 import { applyEdit, parseDagDoc } from '../index';
 import { applyTextEdits } from '../patch';
@@ -194,7 +195,9 @@ describe('setStepField that empties a map', () => {
 `;
     const out = reorder(input);
     expect(withOf(out)).toEqual(next);
-    expect(out).toContain('        - c: 3\n');
+    expect(out).toBe(
+      input.replace('- a: 1\n        - b: 2', '- b: 2\n        - a: 1')
+    );
   });
 
   it.each([
@@ -270,5 +273,181 @@ describe('setStepField that empties a map', () => {
     expect(remove(input, ['with', 'headers', 'X'])).toBe(
       'steps:\n  - name: a\n    run: x\n'
     );
+  });
+});
+
+describe('form edits that replace the keys of a map', () => {
+  const stepOf = (text: string) => parseDagDoc(text).steps[0]!;
+  const diff = (prev: unknown, next: unknown) =>
+    toFieldOps('steps[0]', diffFormData(prev, next, ['with']));
+  const env = (text: string, next: Record<string, string>) =>
+    envOps('steps[0]', stepOf(text).value.env, next);
+
+  it('keeps the place and the comment of a map whose keys all change', () => {
+    const input = `steps:
+  - name: a
+    action: http.request
+    with:
+      # auth
+      headers:
+        X-Old: "1" # legacy
+      url: http://x
+`;
+    const out = runAll(
+      input,
+      diff(
+        { headers: { 'X-Old': '1' }, url: 'http://x' },
+        { headers: { 'X-New': '1' }, url: 'http://x' }
+      )
+    );
+    expect(out).toBe(
+      input.replace('        X-Old: "1" # legacy\n', '        X-New: "1"\n')
+    );
+  });
+
+  it('keeps the place and the comment of a one-key with', () => {
+    const input = `steps:
+  - name: a
+    action: http.request
+    # request
+    with:
+      headers:
+        X-Old: "1"
+    timeout_sec: 5
+`;
+    const out = runAll(
+      input,
+      diff({ headers: { 'X-Old': '1' } }, { headers: { 'X-New': '1' } })
+    );
+    expect(out).toBe(input.replace('X-Old', 'X-New'));
+  });
+
+  // The server reads env in file order: a later entry can use an earlier one.
+  it('keeps the place of an env key that the env editor renames', () => {
+    const input = `steps:
+  - name: a
+    env:
+      # base
+      HOST: example.com
+      URL: https://\${HOST}/x
+    run: echo $URL
+`;
+    const out = runAll(
+      input,
+      env(input, { API_HOST: 'example.com', URL: 'https://${HOST}/x' })
+    );
+    expect(out).toBe(input.replace('HOST: example', 'API_HOST: example'));
+    expect(Object.keys(stepOf(out).value.env as object)).toEqual([
+      'API_HOST',
+      'URL',
+    ]);
+  });
+
+  it('keeps the place and the comment of a one-key env that is renamed', () => {
+    const input = `steps:
+  - name: a
+    # vars
+    env:
+      A: "1"
+    run: echo $B
+`;
+    const out = runAll(input, env(input, { B: '1' }));
+    expect(out).toBe(input.replace('A: "1"', 'B: "1"'));
+  });
+
+  // The editor shows a key with no value as the text null.
+  it('keeps the value of an env key that is not a string when renamed', () => {
+    const input = `steps:
+  - name: a
+    env:
+      A:
+      N: 1
+    run: y
+`;
+    const ops = env(input, { A2: 'null', N: '1' });
+    expect(ops).toEqual([
+      {
+        kind: 'renameStepField',
+        step: 'steps[0]',
+        path: ['env', 'A'],
+        name: 'A2',
+      },
+    ]);
+    expect(runAll(input, ops)).toBe(input.replace('A:', 'A2:'));
+  });
+
+  // The env editor sends nothing while two rows share a key, so one edit
+  // can remove rows and add one. The new key must come after the entries
+  // that stay, as its value may read them.
+  it('adds an env key after the entries that stay when rows go', () => {
+    const input = `steps:
+  - name: a
+    env:
+      TMP: /tmp
+      OLD: x
+      ROOT: /srv
+    run: y
+`;
+    const out = runAll(
+      input,
+      env(input, { ROOT: '/srv', DATA: '${ROOT}/data' })
+    );
+    expect(Object.keys(stepOf(out).value.env as object)).toEqual([
+      'ROOT',
+      'DATA',
+    ]);
+  });
+
+  it('keeps the place and the comment of a with whose map is emptied', () => {
+    const input = `steps:
+  - name: a
+    # request
+    with:
+      headers:
+        X: "1"
+    run: y
+`;
+    const out = runAll(
+      input,
+      diff({ headers: { X: '1' } }, { headers: {}, url: 'u' })
+    );
+    expect(out).toBe(
+      input.replace(
+        '      headers:\n        X: "1"\n',
+        '      headers: {}\n      url: u\n'
+      )
+    );
+  });
+
+  it('reaches the form value when values change kind', () => {
+    const input = `steps:
+  - name: a
+    with:
+      a: 1
+      b:
+        x: 1
+      h:
+        X: "1"
+    run: y
+`;
+    const prev = { a: 1, b: { x: 1 }, h: { X: '1' } };
+    const next = { a: { y: 2 }, b: 5, h: {}, u: 'u' };
+    expect(stepOf(runAll(input, diff(prev, next))).value.with).toEqual(next);
+  });
+
+  it('keeps the empty map of a list item that the form moves', () => {
+    const input = `steps:
+  - name: a
+    with:
+      items:
+        - x:
+            a: 1
+          k: 1
+        - x: {}
+          k: 2
+`;
+    const prev = { items: [{ x: { a: 1 }, k: 1 }, { x: {}, k: 2 }] };
+    const next = { items: [{ x: {}, k: 2 }, { x: { a: 1 }, k: 1 }] };
+    expect(stepOf(runAll(input, diff(prev, next))).value.with).toEqual(next);
   });
 });

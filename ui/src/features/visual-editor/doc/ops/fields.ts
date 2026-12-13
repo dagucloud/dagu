@@ -95,11 +95,12 @@ function entryMap(step: IndexedStep, create: boolean): YAMLMap | null {
 
 /**
  * Sets the text of a scalar and keeps its quote or block style. A scalar that
- * held a number or a boolean loses its number format.
+ * held a number or a boolean loses its number format and its tag.
  */
 function setScalarString(node: Scalar, value: string): void {
   if (node.value === value) return;
   if (typeof node.value !== 'string') {
+    delete node.tag;
     delete node.type;
     delete node.format;
     delete node.minFractionDigits;
@@ -252,6 +253,62 @@ export function opSetStepField(
       const node = doc.createNode(value);
       copyLeadingTrivia(existing, node);
       putChild(container, last, node);
+    })
+  );
+}
+
+/**
+ * Renames the map key at the end of a field path of a step entry. The value,
+ * the place of the key and the comments stay.
+ */
+export function opRenameStepField(
+  text: string,
+  op: Extract<DagEditOp, { kind: 'renameStepField' }>,
+  // Kept for the common op signature.
+  // eslint-disable-next-line @typescript-eslint/no-unused-vars
+  _options: ApplyEditOptions = {}
+): EditResult {
+  return editDocument(
+    text,
+    guarded((doc) => {
+      const step = requireStep(doc, op.step);
+      const { path, name } = op;
+      const last = path[path.length - 1];
+      if (typeof last !== 'string') {
+        throw new OpError('unsupportedForm', 'The path must end in a key.');
+      }
+      let container: unknown = entryMap(step, false);
+      for (const key of path.slice(0, -1)) {
+        if (!isMap(container) && !isSeq(container)) break;
+        container = childOf(container, key);
+        if (isAlias(container)) {
+          throw new OpError(
+            'invalidYaml',
+            `The path crosses an alias at "${key}".`
+          );
+        }
+      }
+      const pair = isMap(container)
+        ? container.items.find((p) => keyText(p.key) === last)
+        : undefined;
+      if (!pair) {
+        return { ok: false, code: 'noop', message: 'The field is absent.' };
+      }
+      if (name === last) {
+        return { ok: false, code: 'noop', message: 'The name is the same.' };
+      }
+      if ((container as YAMLMap).items.some((p) => keyText(p.key) === name)) {
+        throw new OpError('duplicateName', `The key "${name}" is already set.`);
+      }
+      // An alias of the key would read the new name.
+      if (isNode(pair.key) && pair.key.anchor) {
+        throw new OpError(
+          'unsupportedForm',
+          `The key "${last}" has an anchor.`
+        );
+      }
+      if (isScalar(pair.key)) setScalarString(pair.key, name);
+      else pair.key = doc.createNode(name);
     })
   );
 }

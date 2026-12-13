@@ -105,6 +105,33 @@ describe('diffFormData', () => {
       {},
       [{ path: ['with', 'toString'], value: undefined }],
     ],
+    // A step drops a map that removals empty, so an emptied map is one
+    // change; the outermost one is removed key by key, with its field.
+    [
+      'an emptied object, whole',
+      { headers: { X: '1' }, url: 'u' },
+      { headers: { X: undefined }, url: 'u' },
+      [{ path: ['with', 'headers'], value: {} }],
+    ],
+    [
+      'an emptied outermost object, key by key',
+      { a: 1, b: 2 },
+      {},
+      [
+        { path: ['with', 'a'], value: undefined },
+        { path: ['with', 'b'], value: undefined },
+      ],
+    ],
+    // An object that keeps a key is never empty between two edits.
+    [
+      'a replaced key, before the removal',
+      { headers: { X: '1' } },
+      { headers: { Y: '1' } },
+      [
+        { path: ['with', 'headers', 'Y'], value: '1' },
+        { path: ['with', 'headers', 'X'], value: undefined },
+      ],
+    ],
   ])('%s', (_, prev, next, expected) => {
     expect(diffFormData(prev, next, ['with'])).toEqual(expected);
   });
