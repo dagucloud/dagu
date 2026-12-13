@@ -7,8 +7,9 @@ name: Desktop
 # installs, upgrades, and removes.
 # Builds start from scratch: a Rust cache per target would evict the Go
 # caches that share the repository's cache quota.
-# Outside pull requests, the macos-signed job also builds a signed and
-# notarized DMG.
+# A manual run also builds a signed and notarized DMG in the macos-signed
+# job. Pushes to main run nothing: a pull request runs the bundles under
+# full-ci, and the release workflow builds and signs the installers.
 on:
   pull_request:
     types:
@@ -18,20 +19,6 @@ on:
       - ready_for_review
       - converted_to_draft # cancels the run in progress
       - labeled # the full-ci label runs these jobs
-    paths:
-      - desktop/**
-      # The installer check runs the bundled dagu, whose run isolation
-      # decides whether the service admits runs.
-      - internal/launcher/job_*.go
-      - internal/cmd/run_isolation.go
-      # Writes the notices of dagu that the bundles carry.
-      - scripts/notices/**
-      - .github/workflows/desktop.yaml
-      - .github/actions/desktop-notices/**
-      - .github/actions/macos-signing/**
-  push:
-    branches:
-      - main
     paths:
       - desktop/**
       # The installer check runs the bundled dagu, whose run isolation
