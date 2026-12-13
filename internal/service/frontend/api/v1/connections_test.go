@@ -564,9 +564,11 @@ func newConnectionsFixtureWith(t *testing.T, readsModels bool, opts ...apiv1.API
 		apiv1.WithAuditService(audit.New(f.audit)),
 	}, opts...)
 	if readsModels {
-		models, err := aigateway.NewModelsReader(tokens, 10*time.Second)
+		models, err := aigateway.NewModelsReader(tokens)
 		require.NoError(t, err)
-		modelCatalog, err := modelcatalog.New(modelcatalog.Config{Store: watched, Locks: stores.ConnectionCatalogLocks(), Fetcher: models})
+		modelCatalog, err := modelcatalog.New(modelcatalog.Config{
+			Store: watched, Locks: stores.ConnectionLocks(), CatalogLocks: stores.ConnectionCatalogLocks(), Fetcher: models,
+		})
 		require.NoError(t, err)
 		opts = append(opts, apiv1.WithModelCatalog(modelCatalog))
 	}

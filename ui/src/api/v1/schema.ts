@@ -5862,7 +5862,7 @@ export interface paths {
         put?: never;
         /**
          * Test a connection
-         * @description Probes each service with the connection's live token. With an app that has the agent flag, a service with an MCP server runs tools/list, which refreshes its tool catalog. Any other service reads its REST profile, which checks neither MCP access nor the catalog. A connection that needs a reconnect is refused with 409, and a refresh that fails for a reason that may pass returns 502 with the provider's error. A model connection reads its models, as POST .../models/reload does, and returns one result with an empty service; one with no models URL is refused with 400. Needs developer or above in the workspace.
+         * @description Probes each service with the connection's live token. With an app that has the agent flag, a service with an MCP server runs tools/list, which refreshes its tool catalog. Any other service reads its REST profile, which checks neither MCP access nor the catalog. A connection with tokens that needs a reconnect is refused with 409, and a refresh that fails for a reason that may pass returns 502 with the provider's error. A model connection reads its models instead, as POST .../models/reload does, and returns 200 with one result with an empty service, which fails, without calling the provider, while the connection's key needs a rotation; one with no models URL is refused with 400. Needs developer or above in the workspace.
          */
         post: operations["testConnection"];
         delete?: never;
@@ -5887,7 +5887,7 @@ export interface paths {
         };
         /**
          * Read a model connection's model catalog
-         * @description Returns the stored catalog and calls no provider. When its last good read is older than 24 hours, or missing, and no read failed in the last 60 seconds, a read starts in the background, and a later request returns its result. A connection that is not a model connection, or has no models URL, is refused with 400. Needs developer or above in the workspace.
+         * @description Returns the stored catalog and calls no provider. When its last good read is older than 24 hours, or missing, and no read of this server process failed in the last 60 seconds, a read starts in the background, and a later request returns its result. A connection that is not a model connection, or has no models URL, is refused with 400. Needs developer or above in the workspace.
          */
         get: operations["getConnectionModels"];
         put?: never;
@@ -5916,7 +5916,7 @@ export interface paths {
         put?: never;
         /**
          * Read a model connection's models now
-         * @description Reads the models from the provider with the connection's key, or joins a read in flight, and returns the catalog it saved. A failed read is no error of this route: the catalog keeps the last good models and holds the error. A read takes at most 30 seconds. A connection that is not a model connection, or has no models URL, is refused with 400. Each reload is audited with whether its read was good. Needs developer or above in the workspace.
+         * @description Reads the models from the provider with the connection's key and returns the catalog it saved. A read in flight, also one of another server process that shares the data directory, is joined instead. A failed read is no error of this route: the catalog keeps the last good models and holds the error. A read, its waits included, ends within 25 seconds, and a client that leaves does not end it. A read that a rotation overtakes saves nothing and reads again with the new key. A connection that is not a model connection, or has no models URL, is refused with 400. Each reload is audited once, when its read ends, with whether the read was good. Needs developer or above in the workspace.
          */
         post: operations["reloadConnectionModels"];
         delete?: never;

@@ -11,11 +11,13 @@ import (
 	"net/http/httptest"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	apigen "github.com/dagucloud/dagu/v2/api/v1"
+	"github.com/dagucloud/dagu/v2/internal/audit"
 	"github.com/dagucloud/dagu/v2/internal/auth"
 	"github.com/dagucloud/dagu/v2/internal/connection"
 )
@@ -295,6 +297,15 @@ func TestModelCatalogRoutes(t *testing.T) {
 	assert.Equal(t, []apigen.ConnectionProbe{{Service: "", Ok: true}}, tested.(apigen.TestConnection200JSONResponse).Services)
 	assert.Greater(t, calls.Load(), before, "Test reads the models")
 
+	before = calls.Load()
+	_, err = f.updateModel(manager, "local", &apigen.UpdateConnectionRequest{AllowedModels: &[]string{"llama-4"}})
+	require.NoError(t, err)
+	_, err = f.updateModel(manager, "local", &apigen.UpdateConnectionRequest{
+		Protocols: &map[string]apigen.ModelProtocolRequest{"openai-chat": {BaseUrl: new(provider.URL + testModelPath)}},
+	})
+	require.NoError(t, err)
+	assert.Equal(t, before, calls.Load(), "a change that keeps the credential reads nothing")
+
 	_, err = f.updateModel(manager, "local", &apigen.UpdateConnectionRequest{Key: new(testModelKey2)})
 	require.NoError(t, err)
 	rejected, err := f.reloadModels(developer, "local")
@@ -321,6 +332,45 @@ func TestModelCatalogRoutes(t *testing.T) {
 	viewer := asConnectionUser(auth.RoleViewer, &auth.WorkspaceAccess{Grants: []auth.WorkspaceGrant{{Workspace: "ops", Role: auth.RoleViewer}}})
 	_, err = f.getModels(viewer, "local")
 	requireStatus(t, http.StatusForbidden, err)
+}
+
+// A reload whose client leaves before the read ends is audited once the
+// read ends, with its outcome.
+func TestModelReloadAuditedAfterDisconnect(t *testing.T) {
+	t.Parallel()
+	release := make(chan struct{})
+	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		<-release
+		_, _ = io.WriteString(w, `{"data":[{"id":"llama-4"}]}`)
+	}))
+	t.Cleanup(provider.Close)
+	f := newConnectionsFixtureWith(t, true)
+	_, err := f.createModel(opsManager(), &apigen.CreateConnectionRequest{
+		Name: "local", Preset: new("vllm"), Key: new(testModelKey),
+		Protocols: &map[string]apigen.ModelProtocolRequest{"openai-chat": {BaseUrl: new(provider.URL + "/v1")}},
+	})
+	require.NoError(t, err)
+
+	// The create's read waits for the provider, and the reload joins it.
+	ctx, cancel := context.WithTimeout(opsManager(), 200*time.Millisecond)
+	defer cancel()
+	_, err = f.reloadModels(ctx, "local")
+	require.ErrorIs(t, err, context.DeadlineExceeded)
+	reloads := func() []string {
+		result, err := f.audit.Query(t.Context(), audit.QueryFilter{})
+		require.NoError(t, err)
+		var details []string
+		for _, entry := range result.Entries {
+			if entry.Action == "connection_models_reload" {
+				details = append(details, entry.Details)
+			}
+		}
+		return details
+	}
+	assert.Empty(t, reloads(), "the read has not ended")
+	close(release)
+	require.Eventually(t, func() bool { return len(reloads()) == 1 }, 10*time.Second, 10*time.Millisecond)
+	assert.Contains(t, reloads()[0], `"ok":true`)
 }
 
 // A connection with no models URL has no catalog: one of another provider,
