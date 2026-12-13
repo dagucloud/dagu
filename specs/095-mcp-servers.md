@@ -43,9 +43,12 @@ Implemented so far:
   [REST API](107-connections.md#rest-api), under
   [Credentials](#credentials): its requests go only to `resource`
   itself, and the values are removed from the result, the tool's errors,
-  and each form's message and schema. A form whose schema cannot be
-  cleaned is cancelled without being shown, and the call fails with
-  `confirmation_required`. A call of a connection that is not
+  and each form's message and schema. A content item other than text
+  becomes a line that names its type, and a result with a value in a
+  number, or with keys that removal would merge, fails with a fixed
+  error. A form over 64 KiB as the server sent it, or whose schema
+  cannot be cleaned, is cancelled without being shown; the latter fails
+  the call with `confirmation_required`. A 429 shows a fixed text. A call of a connection that is not
   `connected` sends nothing and fails with `reconnect_required`, and a
   401 changes the status as [Connection Status](#connection-status)
   states. A connection whose create stopped before its credential was

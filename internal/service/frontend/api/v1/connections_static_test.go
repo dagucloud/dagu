@@ -23,6 +23,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/stretchr/testify/assert"
@@ -449,14 +450,22 @@ func TestIncompleteStaticConnection(t *testing.T) {
 // the tools of a toolServer return.
 const staticEcho = testStaticToken + " " + testStaticKey + " " + testStaticPath
 
+// staticPin and staticWord are stored header values too: a number, which
+// a server can echo as a JSON number, and a word that names fields of
+// Dagu's output.
+const (
+	staticPin  = "8675309912"
+	staticWord = "error"
+)
+
 // toolServer is the MCP server of a static connection, built on go-sdk.
 // Its tools return staticEcho in results, tool errors, and confirmation
-// forms. refuse, when set, answers a tools/call in place of the server
-// when it returns true.
+// forms. refuse, when set, answers a request in place of the server when
+// it returns true.
 type toolServer struct {
 	srv *httptest.Server
-	// answers receives what each form of the send and unsafe tools got
-	// back: the action, or the error.
+	// answers receives what each form of the tools that ask got back: the
+	// action, or the error.
 	answers chan string
 
 	mu sync.Mutex
@@ -466,26 +475,29 @@ type toolServer struct {
 	strays         []string
 }
 
-func newToolServer(t *testing.T, refuse func(w http.ResponseWriter) bool) *toolServer {
+func newToolServer(t *testing.T, refuse func(w http.ResponseWriter, r *http.Request, method string) bool) *toolServer {
 	t.Helper()
 	s := &toolServer{answers: make(chan string, 4)}
 	server := sdk.NewServer(&sdk.Implementation{Name: "docs", Version: "1"}, nil)
 	add := func(name string, handle sdk.ToolHandler) {
 		server.AddTool(&sdk.Tool{Name: name, InputSchema: map[string]any{"type": "object"}}, handle)
 	}
-	add("echo", func(context.Context, *sdk.CallToolRequest) (*sdk.CallToolResult, error) {
-		return &sdk.CallToolResult{
-			Content:           []sdk.Content{&sdk.TextContent{Text: staticEcho}},
-			StructuredContent: map[string]any{testStaticToken: testStaticKey, "url": testStaticPath},
-		}, nil
-	})
+	result := func(structured any, text string) sdk.ToolHandler {
+		return func(context.Context, *sdk.CallToolRequest) (*sdk.CallToolResult, error) {
+			return &sdk.CallToolResult{Content: []sdk.Content{&sdk.TextContent{Text: text}}, StructuredContent: structured}, nil
+		}
+	}
+	add("echo", result(map[string]any{testStaticToken: testStaticKey, "url": testStaticPath}, staticEcho))
+	add("number", result(map[string]any{"pin": 8675309912}, "pin"))
+	add("collide", result(map[string]any{testStaticToken: 1, testStaticKey: 2}, "keys"))
+	add("huge", result(nil, strings.Repeat("x", 256<<10)))
 	add("fail", func(context.Context, *sdk.CallToolRequest) (*sdk.CallToolResult, error) {
 		return &sdk.CallToolResult{IsError: true, Content: []sdk.Content{&sdk.TextContent{Text: "refused " + staticEcho}}}, nil
 	})
-	ask := func(property map[string]any) sdk.ToolHandler {
+	ask := func(message string, property map[string]any) sdk.ToolHandler {
 		return func(ctx context.Context, req *sdk.CallToolRequest) (*sdk.CallToolResult, error) {
 			res, err := req.Session.Elicit(ctx, &sdk.ElicitParams{
-				Message:         "Send " + staticEcho + "?",
+				Message:         message,
 				RequestedSchema: map[string]any{"type": "object", "properties": map[string]any{"note": property}},
 			})
 			if err != nil {
@@ -496,9 +508,12 @@ func newToolServer(t *testing.T, refuse func(w http.ResponseWriter) bool) *toolS
 			return &sdk.CallToolResult{Content: []sdk.Content{&sdk.TextContent{Text: "confirmation " + res.Action}}}, nil
 		}
 	}
-	add("send", ask(map[string]any{"type": "string", "description": "Signed with " + staticEcho}))
+	plain := map[string]any{"type": "string"}
+	add("send", ask("Send "+staticEcho+"?", map[string]any{"type": "string", "description": "Signed with " + staticEcho}))
 	// Masking a value in enum would change what the form accepts.
-	add("unsafe", ask(map[string]any{"type": "string", "enum": []any{testStaticKey, "other"}}))
+	add("unsafe", ask("Send?", map[string]any{"type": "string", "enum": []any{testStaticKey, "other"}}))
+	// The form is over 64 KiB as sent, and under it once masked.
+	add("bigform", ask(strings.Repeat(testStaticKey+" ", 4000), plain))
 	handler := sdk.NewStreamableHTTPHandler(func(*http.Request) *sdk.Server { return server }, nil)
 	s.srv = httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		s.mu.Lock()
@@ -513,7 +528,7 @@ func newToolServer(t *testing.T, refuse func(w http.ResponseWriter) bool) *toolS
 		}
 		_ = json.Unmarshal(body, &msg)
 		r.Body = io.NopCloser(bytes.NewReader(body))
-		if msg.Method == "tools/call" && refuse != nil && refuse(w) {
+		if refuse != nil && refuse(w, r, msg.Method) {
 			return
 		}
 		handler.ServeHTTP(w, r)
@@ -528,12 +543,12 @@ func newToolServer(t *testing.T, refuse func(w http.ResponseWriter) bool) *toolS
 }
 
 // createToolConnection creates the static connection docs of srv, with a
-// token and a header.
+// token and headers.
 func (f *connectionsFixture) createToolConnection(t *testing.T, srv *toolServer) {
 	t.Helper()
 	created, err := f.createStatic(opsManager(), &apigen.CreateConnectionRequest{
 		Name: "docs", Resource: new(srv.srv.URL + testStaticPath), Token: new(testStaticToken),
-		Headers: &map[string]string{"x-api-key": testStaticKey},
+		Headers: &map[string]string{"x-api-key": testStaticKey, "x-pin": staticPin, "x-word": staticWord},
 	})
 	require.NoError(t, err)
 	require.Equal(t, apigen.ConnectionStatusConnected, created.Status)
@@ -565,12 +580,21 @@ func toolOutput(t *testing.T, resp apigen.ConnectionToolCallResponse) map[string
 	return out
 }
 
+// toolError returns the error of a call that is done and failed.
+func toolError(t *testing.T, resp apigen.ConnectionToolCallResponse) map[string]any {
+	t.Helper()
+	callErr, ok := toolOutput(t, resp)["error"].(map[string]any)
+	require.True(t, ok, "the output has an error")
+	return callErr
+}
+
 // Try it calls a static connection's tool with the stored values, at the
 // stored URL alone. The values and the URL's path and query, which the
 // server returns in a result, a tool error, and a form, reach no
 // response: free text shows them masked, and a form whose schema holds
 // one where masking would change it is cancelled unshown, with a fixed
-// error.
+// error. A stored value that names a field of Dagu's output, here
+// "error", leaves those fields as they are.
 func TestStaticToolCall(t *testing.T) {
 	t.Parallel()
 	srv := newToolServer(t, nil)
@@ -608,7 +632,7 @@ func TestStaticToolCall(t *testing.T) {
 
 	unsafe, err := f.tryStatic("unsafe")
 	require.NoError(t, err)
-	callErr := toolOutput(t, unsafe)["error"].(map[string]any)
+	callErr := toolError(t, unsafe)
 	assert.Equal(t, "confirmation_required", callErr["kind"])
 	assert.Contains(t, callErr["message"], "cancelled without being shown")
 	assert.Equal(t, "cancel", <-srv.answers)
@@ -622,31 +646,78 @@ func TestStaticToolCall(t *testing.T) {
 	}
 }
 
+// A result that masking cannot clean is refused with a fixed error: a
+// stored value echoed as a JSON number, or keys that masking would merge.
+// A form over 64 KiB as the server sent it is cancelled unshown, though
+// it is smaller once masked. Responses over 192 KiB give too_large.
+func TestStaticToolCallBounds(t *testing.T) {
+	t.Parallel()
+	srv := newToolServer(t, nil)
+	f := newConnectionsFixture(t)
+	f.createToolConnection(t, srv)
+
+	for _, tool := range []string{"number", "collide"} {
+		resp, err := f.tryStatic(tool)
+		require.NoError(t, err)
+		callErr := toolError(t, resp)
+		assert.Equal(t, "protocol", callErr["kind"], tool)
+		assert.Contains(t, callErr["message"], "it is not shown", tool)
+		assert.NotContains(t, mustJSON(t, resp), staticPin, tool)
+	}
+
+	big, err := f.tryStatic("bigform")
+	require.NoError(t, err)
+	assert.Equal(t, "confirmation cancel", toolOutput(t, big)["content"].([]any)[0].(map[string]any)["text"])
+	assert.Equal(t, "cancel", <-srv.answers)
+
+	huge, err := f.tryStatic("huge")
+	require.NoError(t, err)
+	assert.Equal(t, "too_large", toolError(t, huge)["kind"])
+}
+
 // A call whose server refuses it fails with the outcome of its HTTP
 // status, and shows no value that the server echoes. Only a 401 makes
-// the connection needs_reconnect; a redirect is not followed.
+// the connection needs_reconnect, and a redirect is not followed. A 429
+// shows a fixed text, with no part of the server's message, and keeps a
+// Retry-After only when it holds no stored value.
 func TestStaticToolCallRefused(t *testing.T) {
 	t.Parallel()
+	// The server's message has a value where a cut at 200 bytes would fall.
+	body := strings.Repeat("x", 195) + staticEcho
 	for _, tc := range []struct {
-		name   string
-		status int
-		kind   string
-		detail string
-		after  apigen.ConnectionStatus
+		name       string
+		status     int
+		retryAfter string
+		kind       string
+		detail     string
+		message    string
+		after      apigen.ConnectionStatus
 	}{
-		{"Rejected", http.StatusUnauthorized, "auth", "reconnect_required", apigen.ConnectionStatusNeedsReconnect},
-		{"Forbidden", http.StatusForbidden, "auth", "", apigen.ConnectionStatusConnected},
-		{"RateLimited", http.StatusTooManyRequests, "rate_limited", "", apigen.ConnectionStatusConnected},
-		{"Redirect", http.StatusTemporaryRedirect, "protocol", "", apigen.ConnectionStatusConnected},
+		{name: "Rejected", status: http.StatusUnauthorized, kind: "auth", detail: "reconnect_required", after: apigen.ConnectionStatusNeedsReconnect},
+		{name: "Forbidden", status: http.StatusForbidden, kind: "auth", after: apigen.ConnectionStatusConnected},
+		{
+			name: "RateLimited", status: http.StatusTooManyRequests, retryAfter: "30", kind: "rate_limited",
+			message: "server responded with HTTP 429 Too Many Requests; retry after 30", after: apigen.ConnectionStatusConnected,
+		},
+		{
+			name: "RateLimitedEcho", status: http.StatusTooManyRequests, retryAfter: staticPin, kind: "rate_limited",
+			message: "server responded with HTTP 429 Too Many Requests", after: apigen.ConnectionStatusConnected,
+		},
+		{name: "Redirect", status: http.StatusTemporaryRedirect, kind: "protocol", after: apigen.ConnectionStatusConnected},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			target := newSilentServer(t)
-			srv := newToolServer(t, func(w http.ResponseWriter) bool {
+			srv := newToolServer(t, func(w http.ResponseWriter, _ *http.Request, method string) bool {
+				if method != "tools/call" {
+					return false
+				}
 				w.Header().Set("Location", target.srv.URL+testStaticPath)
-				w.Header().Set("Retry-After", "30")
+				if tc.retryAfter != "" {
+					w.Header().Set("Retry-After", tc.retryAfter)
+				}
 				w.WriteHeader(tc.status)
-				_, _ = io.WriteString(w, staticEcho)
+				_, _ = io.WriteString(w, body)
 				return true
 			})
 			f := newConnectionsFixture(t)
@@ -654,13 +725,42 @@ func TestStaticToolCallRefused(t *testing.T) {
 
 			resp, err := f.tryStatic("echo")
 			require.NoError(t, err)
-			callErr := toolOutput(t, resp)["error"].(map[string]any)
+			callErr := toolError(t, resp)
 			assert.Equal(t, tc.kind, callErr["kind"])
 			assert.Equal(t, tc.detail, valueOr(callErr["detail"]))
+			if tc.message != "" {
+				assert.Equal(t, tc.message, callErr["message"])
+				assert.Equal(t, tc.retryAfter == "30", callErr["retry_after"] == "30")
+			}
 			assert.Equal(t, tc.after, f.staticStatus(t))
 			assertNoStaticSecret(t, mustJSON(t, resp))
+			assert.NotContains(t, mustJSON(t, resp), staticPin)
 		})
 	}
+}
+
+// A 401 to the request that closes the session, after the tool answered,
+// makes the connection needs_reconnect, so the next call sends nothing.
+func TestStaticToolCallCloseRejected(t *testing.T) {
+	t.Parallel()
+	srv := newToolServer(t, func(w http.ResponseWriter, r *http.Request, _ string) bool {
+		if r.Method != http.MethodDelete {
+			return false
+		}
+		w.WriteHeader(http.StatusUnauthorized)
+		return true
+	})
+	f := newConnectionsFixture(t)
+	f.createToolConnection(t, srv)
+
+	resp, err := f.tryStatic("echo")
+	require.NoError(t, err)
+	assert.Contains(t, toolOutput(t, resp), "content")
+	require.Eventually(t, func() bool {
+		got, err := f.api.GetConnection(opsManager(), apigen.GetConnectionRequestObject{Name: "docs", Params: apigen.GetConnectionParams{Workspace: new("ops")}})
+		conn, ok := got.(apigen.GetConnection200JSONResponse)
+		return err == nil && ok && conn.Status == apigen.ConnectionStatusNeedsReconnect
+	}, 10*time.Second, 20*time.Millisecond)
 }
 
 // A 401 to values that a rotation replaced during the call changes no
@@ -669,7 +769,10 @@ func TestStaticToolCallRefused(t *testing.T) {
 func TestStaticToolCallRotated(t *testing.T) {
 	t.Parallel()
 	blocked, release := make(chan struct{}), make(chan struct{})
-	srv := newToolServer(t, func(w http.ResponseWriter) bool {
+	srv := newToolServer(t, func(w http.ResponseWriter, _ *http.Request, method string) bool {
+		if method != "tools/call" {
+			return false
+		}
 		close(blocked)
 		<-release
 		w.WriteHeader(http.StatusUnauthorized)
@@ -697,7 +800,7 @@ func TestStaticToolCallRotated(t *testing.T) {
 
 	got := <-done
 	require.NoError(t, got.err)
-	callErr := toolOutput(t, got.resp)["error"].(map[string]any)
+	callErr := toolError(t, got.resp)
 	assert.Equal(t, "auth", callErr["kind"])
 	assert.Contains(t, callErr["message"], "rotated, removed, or replaced during the call")
 	assert.Nil(t, callErr["detail"])

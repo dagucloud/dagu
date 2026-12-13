@@ -112,6 +112,7 @@ func (a *API) CallConnectionTool(ctx context.Context, request api.CallConnection
 		MaxResponseBytes: maxToolCallResponses,
 	}
 	if conn.Grant == connection.GrantStatic {
+		tool.MaxFormBytes = maxToolCallForm
 		tool.Static = func(ctx context.Context) (mcp.StaticAccess, error) {
 			call, err := a.staticMCP.Call(ctx, conn)
 			if err != nil {

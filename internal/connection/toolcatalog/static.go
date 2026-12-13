@@ -26,6 +26,7 @@ var (
 	errConnectionChanged   = errors.New("connection_changed: the connection was rotated, removed, or replaced during the listing; read the tools again")
 	errCatalogTooLarge     = errors.New("catalog_too_large: the server's tools are over a size or count limit of a listing")
 	errCatalogUnsafe       = errors.New("catalog_unsafe: a stored value of the connection is in a tool name or in a part of a schema that removing it would change")
+	errResultUnsafe        = errors.New("result_unsafe: a stored value of the connection is in a number of the result, or masking would merge two of its keys")
 	errUpstreamUnavailable = errors.New("upstream_unavailable")
 	errStaticRejected      = fmt.Errorf("%w: the server rejected the credential (401); rotate the credentials", broker.ErrReconnectRequired)
 	errStaticNotMCP        = errors.New("the server did not answer as an MCP server")
@@ -167,6 +168,13 @@ func (c *StaticCall) Mask(text string) string { return c.scrub.mask(text) }
 // else, where masking it would change what the schema asks for.
 func (c *StaticCall) Schema(schema json.RawMessage) (json.RawMessage, error) {
 	return c.scrub.scrubJSON(schema)
+}
+
+// Result returns raw, JSON that the tool returned, with the stored values
+// masked in every string, keys included. It fails when a number holds a
+// value, or when masking makes two keys of one object equal.
+func (c *StaticCall) Result(raw json.RawMessage) (json.RawMessage, error) {
+	return c.scrub.scrubResult(raw)
 }
 
 // Rejected reports that the server answered 401 to the values, which makes

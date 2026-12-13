@@ -39,8 +39,13 @@ type ToolCall struct {
 	// Static, set for a static mcp connection, opens the call's access to
 	// its server in place of a token from Source. It fails, and the call
 	// sends nothing, while the connection is not connected. The stored
-	// values are masked in each form that reaches Answer and in the output.
+	// values are removed from each form that reaches Answer and from the
+	// output.
 	Static func(context.Context) (StaticAccess, error)
+	// MaxFormBytes bounds a static connection's form as JSON, as the
+	// server sent it. A larger one is cancelled without reaching Answer.
+	// Zero sets no bound.
+	MaxFormBytes int
 }
 
 // Run makes the call as an mcp.call step with connection and server makes
@@ -65,11 +70,9 @@ func (t ToolCall) Run(ctx context.Context) (output json.RawMessage, closed <-cha
 		maxResponseBytes: t.MaxResponseBytes,
 		closed:           done,
 		static:           t.Static,
+		maxForm:          t.MaxFormBytes,
 	}
 	_ = c.Run(ctx)
-	if c.mask != nil {
-		return maskOutput(out.Bytes(), c.mask), done
-	}
 	return out.Bytes(), done
 }
 

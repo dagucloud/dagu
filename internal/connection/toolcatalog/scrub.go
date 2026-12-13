@@ -366,3 +366,59 @@ func (s *scrubber) names(schemas map[string]any) error {
 	}
 	return nil
 }
+
+// scrubResult returns raw, JSON that a tool returned, with the stored
+// values masked in every string, keys included. It fails with
+// result_unsafe when a number holds a value, or when masking makes two
+// keys of one object equal.
+func (s *scrubber) scrubResult(raw json.RawMessage) (json.RawMessage, error) {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	var v any
+	if dec.Decode(&v) != nil {
+		return nil, errStaticNotMCP
+	}
+	v, err := s.resultValue(v)
+	if err != nil {
+		return nil, err
+	}
+	out, err := json.Marshal(v)
+	if err != nil {
+		return nil, errStaticNotMCP
+	}
+	return out, nil
+}
+
+func (s *scrubber) resultValue(v any) (any, error) {
+	switch v := v.(type) {
+	case json.Number:
+		if s.holds(v.String()) {
+			return nil, errResultUnsafe
+		}
+	case string:
+		return s.mask(v), nil
+	case []any:
+		for i, item := range v {
+			scrubbed, err := s.resultValue(item)
+			if err != nil {
+				return nil, err
+			}
+			v[i] = scrubbed
+		}
+	case map[string]any:
+		out := make(map[string]any, len(v))
+		for key, item := range v {
+			masked := s.mask(key)
+			if _, taken := out[masked]; taken {
+				return nil, errResultUnsafe
+			}
+			scrubbed, err := s.resultValue(item)
+			if err != nil {
+				return nil, err
+			}
+			out[masked] = scrubbed
+		}
+		return out, nil
+	}
+	return v, nil
+}

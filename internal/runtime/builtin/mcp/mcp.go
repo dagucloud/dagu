@@ -78,9 +78,9 @@ type caller struct {
 	// static, when set, opens the access of a call through a static mcp
 	// connection, which takes no token; nil in a step.
 	static func(context.Context) (StaticAccess, error)
-	// mask, once a static access is open, masks its stored values in the
-	// output.
-	mask func(string) string
+	// maxForm bounds a static connection's form as the server sent it; 0
+	// sets no bound.
+	maxForm int
 }
 
 func newCaller(ctx context.Context, step ir.Step) (executor.Executor, error) {
@@ -194,10 +194,10 @@ func (c *caller) call(ctx context.Context) (*sdk.CallToolResult, redactor, *call
 	switch {
 	case c.static != nil:
 		var cerr *callError
-		if sc, cerr = c.connectStatic(ctx); cerr != nil {
+		if sc, cerr = c.connectStatic(ctx, obs); cerr != nil {
 			return nil, redact, cerr
 		}
-		obs.base = sc.access.Transport()
+		obs.base = sc.transport()
 		transport.Endpoint = sc.access.Endpoint()
 		var answer mcpclient.Answer
 		if c.answer != nil {
@@ -224,14 +224,8 @@ func (c *caller) call(ctx context.Context) (*sdk.CallToolResult, redactor, *call
 
 	res, err := c.callTool(ctx, sessionCtx, client, transport, &end)
 	if sc != nil {
-		if cerr := sc.formError(); cerr != nil {
-			return nil, redact, cerr
-		}
-		if err != nil {
-			if cerr := sc.rejected(ctx, obs); cerr != nil {
-				return nil, redact, cerr
-			}
-		}
+		res, cerr := sc.finish(ctx, res, err)
+		return res, redact, cerr
 	}
 	if cc != nil {
 		redact = redact.with(cc.seen()...)
