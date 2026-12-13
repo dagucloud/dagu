@@ -40,6 +40,9 @@ const CALL_TIMEOUT: Duration = Duration::from_secs(5);
 const CLICK_WAIT: Duration = Duration::from_secs(2);
 /// The most notices whose clicks the thread waits for.
 const MAX_SHOWN: usize = 100;
+/// How long the thread waits to connect to the session bus again after
+/// the connection failed, as when the notification server restarts.
+const RECONNECT: Duration = Duration::from_secs(10);
 
 static NOTICES: OnceLock<Sender<Notice>> = OnceLock::new();
 
@@ -51,8 +54,9 @@ pub(super) fn setup(app: &AppHandle) {
     if NOTICES.set(sender).is_ok() {
         let app = app.clone();
         thread::spawn(move || {
-            if let Err(err) = serve(&app, &notices) {
+            while let Err(err) = serve(&app, &notices) {
                 eprintln!("Dagu Desktop: notifications stopped: {err}");
+                thread::sleep(RECONNECT);
             }
         });
     }
@@ -89,7 +93,7 @@ pub(super) fn open_settings() -> io::Result<()> {
 }
 
 /// Shows each notice of notices, and opens what a clicked one tells of,
-/// until the app exits.
+/// until the app exits or the connection fails.
 fn serve(app: &AppHandle, notices: &Receiver<Notice>) -> Result<(), dbus::Error> {
     let bus = LocalConnection::new_session()?;
     let shown = Shown::default();
