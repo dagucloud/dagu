@@ -323,6 +323,29 @@ func (store *Store) Get(ctx context.Context, id string) (persis.DAGDefinition, e
 	return persis.DAGDefinition{ID: entryName, Source: source, SourcePath: resolved.ResolvedPath}, nil
 }
 
+// GetSaved is Get that never scans the DAG directories or writes the index:
+// a store that discovers DAGs recursively finds a name in its saved index,
+// and looks for one that the index lacks as a file of its directories.
+func (store *Store) GetSaved(ctx context.Context, id string) (persis.DAGDefinition, error) {
+	return store.Get(context.WithValue(ctx, savedIndexLookupKey{}, true), id)
+}
+
+// savedIndexLookupKey marks the context of a lookup of GetSaved.
+type savedIndexLookupKey struct{}
+
+// lookupCatalog returns the catalog that a lookup by name reads: that of
+// the saved index when saved, empty when there is none, and otherwise a
+// current one.
+func (store *Store) lookupCatalog(ctx context.Context, saved bool) (*catalog, error) {
+	if !saved {
+		return store.loadCatalog(ctx, false)
+	}
+	if current, ok := store.savedCatalog(); ok {
+		return current, nil
+	}
+	return newCatalog(nil, nil, store.recursive), nil
+}
+
 func (store *Store) Catalog(ctx context.Context) (persis.DAGCatalog, error) {
 	return store.catalog(ctx, false)
 }
@@ -1272,12 +1295,13 @@ func (store *Store) locateDAG(ctx context.Context, nameOrPath string) (ResolvedF
 // looked up there in the catalog.
 func (store *Store) locateInDirs(ctx context.Context, nameOrPath string, dirs []string) (ResolvedFile, error) {
 	if store.recursive && !isExplicitPath(nameOrPath) && len(dirs) > 0 && dirs[0] == store.baseDir {
-		catalog, err := store.loadCatalog(ctx, false)
+		saved, _ := ctx.Value(savedIndexLookupKey{}).(bool)
+		current, err := store.lookupCatalog(ctx, saved)
 		if err != nil {
 			return ResolvedFile{}, fmt.Errorf("failed to discover DAGs: %w", err)
 		}
 		fileName := fileutil.TrimYAMLFileExtension(filepath.Base(filepath.FromSlash(nameOrPath)))
-		if entry, ok := catalog.byStem[fileName]; ok {
+		if entry, ok := current.byStem[fileName]; ok {
 			resolved, err := ResolveFile(
 				store.baseDir,
 				filepath.FromSlash(entry.FilePath),
@@ -1286,9 +1310,14 @@ func (store *Store) locateInDirs(ctx context.Context, nameOrPath string, dirs []
 				return resolved, nil
 			}
 		}
+		// A saved index may predate the DAG, so a lookup of GetSaved also
+		// looks for the DAG's file at the top of each directory.
+		if saved {
+			return locateDAGInDirectories(nameOrPath, dirs, store.symlinks, store.confineSymlinks, store.skipRoots)
+		}
 		dirs = dirs[1:]
 		if len(dirs) == 0 {
-			if _, skipped := catalog.skippedLinks[fileName]; skipped && store.confineSymlinks {
+			if _, skipped := current.skippedLinks[fileName]; skipped && store.confineSymlinks {
 				return ResolvedFile{}, externalSymlinkLookupError(nameOrPath, true)
 			}
 			return ResolvedFile{}, fmt.Errorf("DAG %s not found: %w", nameOrPath, os.ErrNotExist)

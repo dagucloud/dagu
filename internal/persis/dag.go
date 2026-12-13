@@ -69,6 +69,10 @@ type DAGDefinitionStore interface {
 	Create(ctx context.Context, id string, source []byte) error
 	Delete(ctx context.Context, id string) error
 	Get(ctx context.Context, id string) (DAGDefinition, error)
+	// GetSaved is Get that never scans the DAG directories or writes the
+	// listing it saved: a DAG that only a new listing would find is not
+	// found.
+	GetSaved(ctx context.Context, id string) (DAGDefinition, error)
 	Update(ctx context.Context, id string, source []byte) error
 	// UpdateIfMatch is Update for a source that is still the one with the
 	// SHA-256 expectedSHA256, in hex. Otherwise it writes nothing and returns an
