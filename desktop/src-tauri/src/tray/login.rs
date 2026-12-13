@@ -1,8 +1,7 @@
 // Copyright (C) 2026 Yota Hamada
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! Starts the app at login, hidden in the tray, so that the tray icon shows
-//! while the background service runs Dagu (RFC 033 §Everyday use).
+//! Controls whether the app opens at login and shows a window (RFC 033).
 //!
 //! | OS | Entry |
 //! | --- | --- |
@@ -13,14 +12,22 @@
 use std::io;
 use std::path::PathBuf;
 
-/// Makes the app start at login when enabled, and not when not. The entry
-/// names the running executable, so a moved app is found again on its next
-/// start. Debug builds leave the entry alone.
-pub(super) fn apply(enabled: bool) -> io::Result<()> {
+use crate::service::settings::Startup;
+
+/// Refreshes the path of a moved app. Debug builds leave the entry alone.
+pub(super) fn apply(startup: Startup) -> io::Result<()> {
     if cfg!(debug_assertions) {
         return Ok(());
     }
-    os::apply(&executable()?, enabled)
+    os::apply(&executable()?, startup)
+}
+
+#[cfg(target_os = "macos")]
+pub(super) fn remove() -> io::Result<()> {
+    apply(Startup {
+        launch_at_login: false,
+        ..Startup::default()
+    })
 }
 
 /// Removes the login item when it starts executable, and leaves one that
@@ -79,6 +86,7 @@ mod os {
         use std::path::Path;
 
         use crate::service::account_home;
+        use crate::service::settings::Startup;
         use crate::tray::HIDDEN;
 
         /// The label of the launchd job, the bundle ID of the app.
@@ -86,16 +94,25 @@ mod os {
 
         /// Writes or removes the launchd agent that starts the app at login.
         /// launchd reads it at the next login; nothing loads it now.
-        pub(in super::super) fn apply(executable: &Path, enabled: bool) -> io::Result<()> {
+        pub(in super::super) fn apply(executable: &Path, startup: Startup) -> io::Result<()> {
             let path = account_home()?
                 .join("Library/LaunchAgents")
                 .join(format!("{LABEL}.plist"));
-            super::write_or_remove(&path, &entry(executable), enabled)
+            super::write_or_remove(
+                &path,
+                &entry(executable, startup.start_minimized),
+                startup.launch_at_login,
+            )
         }
 
         /// Returns the property list of the agent, which starts executable
         /// once at login. Login Items names the app by its bundle ID.
-        pub(in super::super) fn entry(executable: &Path) -> String {
+        pub(in super::super) fn entry(executable: &Path, minimized: bool) -> String {
+            let argument = if minimized {
+                format!("\n    <string>{HIDDEN}</string>")
+            } else {
+                String::new()
+            };
             let executable = executable
                 .to_string_lossy()
                 .replace('&', "&amp;")
@@ -110,8 +127,7 @@ mod os {
   <string>{LABEL}</string>
   <key>ProgramArguments</key>
   <array>
-    <string>{executable}</string>
-    <string>{HIDDEN}</string>
+    <string>{executable}</string>{argument}
   </array>
   <key>RunAtLoad</key>
   <true/>
@@ -134,28 +150,37 @@ mod os {
         use std::path::Path;
 
         use crate::service::config_home;
+        use crate::service::settings::Startup;
         use crate::tray::HIDDEN;
 
         const ENTRY: &str = "dagu-desktop.desktop";
 
         /// Writes or removes the autostart entry of the desktop.
-        pub(in super::super) fn apply(executable: &Path, enabled: bool) -> io::Result<()> {
+        pub(in super::super) fn apply(executable: &Path, startup: Startup) -> io::Result<()> {
             let path = config_home()?.join("autostart").join(ENTRY);
-            super::write_or_remove(&path, &entry(executable), enabled)
+            super::write_or_remove(
+                &path,
+                &entry(executable, startup.start_minimized),
+                startup.launch_at_login,
+            )
         }
 
         /// Removes the autostart entry when it starts executable.
         #[cfg(target_os = "linux")]
         pub(in super::super) fn remove_if_starts(executable: &Path) -> io::Result<()> {
             let path = config_home()?.join("autostart").join(ENTRY);
-            if std::fs::read(&path).is_ok_and(|current| current == entry(executable).as_bytes()) {
+            if std::fs::read(&path).is_ok_and(|current| {
+                [true, false]
+                    .into_iter()
+                    .any(|minimized| current == entry(executable, minimized).as_bytes())
+            }) {
                 super::write_or_remove(&path, "", false)?;
             }
             Ok(())
         }
 
         /// Returns the autostart entry, which starts executable at login.
-        pub(in super::super) fn entry(executable: &Path) -> String {
+        pub(in super::super) fn entry(executable: &Path, minimized: bool) -> String {
             // The Exec key quotes an argument, escapes its quote, backquote,
             // dollar, and backslash with a backslash, and doubles percent
             // signs; the string escapes of the file then double each
@@ -173,11 +198,15 @@ mod os {
                 }
             }
             quoted.push('"');
+            if minimized {
+                quoted.push(' ');
+                quoted.push_str(HIDDEN);
+            }
             format!(
                 "[Desktop Entry]\n\
                  Type=Application\n\
                  Name=Dagu Desktop\n\
-                 Exec={quoted} {HIDDEN}\n\
+                 Exec={quoted}\n\
                  Terminal=false\n\
                  X-GNOME-Autostart-enabled=true\n"
             )
@@ -197,6 +226,7 @@ mod os {
         HKEY_CURRENT_USER, REG_SZ, RegDeleteKeyValueW, RegSetKeyValueW,
     };
 
+    use crate::service::settings::Startup;
     use crate::tray::HIDDEN;
 
     const RUN_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
@@ -204,10 +234,10 @@ mod os {
 
     /// Sets or deletes the value of the user's Run key that starts the app
     /// at login.
-    pub(super) fn apply(executable: &Path, enabled: bool) -> io::Result<()> {
+    pub(super) fn apply(executable: &Path, startup: Startup) -> io::Result<()> {
         let (key, value) = (wide(OsStr::new(RUN_KEY)), wide(OsStr::new(VALUE)));
-        let code = if enabled {
-            let command = wide(OsStr::new(&command(executable)));
+        let code = if startup.launch_at_login {
+            let command = wide(OsStr::new(&command(executable, startup.start_minimized)));
             // SAFETY: key, value, and command are NUL-terminated and outlive
             // the call, which reads command with its NUL.
             unsafe {
@@ -233,10 +263,14 @@ mod os {
         Ok(())
     }
 
-    /// Returns the command line that starts executable, whose path holds no
-    /// quote, hidden.
-    pub(super) fn command(executable: &Path) -> String {
-        format!("\"{}\" {HIDDEN}", executable.display())
+    /// Returns the command line that starts executable, whose path holds no quote.
+    pub(super) fn command(executable: &Path, minimized: bool) -> String {
+        let mut command = format!("\"{}\"", executable.display());
+        if minimized {
+            command.push(' ');
+            command.push_str(HIDDEN);
+        }
+        command
     }
 
     fn wide(text: &OsStr) -> Vec<u16> {
@@ -250,29 +284,38 @@ mod tests {
 
     #[cfg(target_os = "macos")]
     #[test]
-    fn entry_starts_the_app_hidden() {
-        let entry = super::os::macos::entry(Path::new("/Applications/A&B.app/Contents/MacOS/x"));
+    fn startup_login_window_mode() {
+        let path = Path::new("/Applications/A&B.app/Contents/MacOS/x");
+        let entry = super::os::macos::entry(path, true);
 
         assert!(entry.contains("<string>/Applications/A&amp;B.app/Contents/MacOS/x</string>"));
         assert!(entry.contains("<string>--hidden</string>"));
+        assert!(super::os::macos::entry(path, false).contains("MacOS/x</string>\n  </array>"));
     }
 
     #[cfg(all(unix, not(target_os = "macos")))]
     #[test]
-    fn entry_starts_the_app_hidden() {
-        let entry = super::os::xdg::entry(Path::new("/opt/Dagu $1/100%/dagu-desktop"));
+    fn startup_login_window_mode() {
+        let path = Path::new("/opt/Dagu $1/100%/dagu-desktop");
+        let entry = super::os::xdg::entry(path, true);
 
         assert!(
             entry.contains("Exec=\"/opt/Dagu \\\\$1/100%%/dagu-desktop\" --hidden\n"),
             "{entry}"
         );
+        assert!(super::os::xdg::entry(path, false).contains("dagu-desktop\"\n"));
     }
 
     #[cfg(windows)]
     #[test]
-    fn entry_starts_the_app_hidden() {
-        let command = super::os::command(Path::new(r"C:\Users\a b\Dagu Desktop.exe"));
+    fn startup_login_window_mode() {
+        let path = Path::new(r"C:\Users\a b\Dagu Desktop.exe");
+        let command = super::os::command(path, true);
 
         assert_eq!(command, r#""C:\Users\a b\Dagu Desktop.exe" --hidden"#);
+        assert_eq!(
+            super::os::command(path, false),
+            r#""C:\Users\a b\Dagu Desktop.exe""#
+        );
     }
 }

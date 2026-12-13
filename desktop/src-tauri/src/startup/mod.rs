@@ -110,19 +110,16 @@ impl From<String> for Quit {
     }
 }
 
-/// Decides, on a thread of its own, whether the app runs the profile. When
-/// the user cancels, or the start fails, the app quits once the user
-/// dismisses the reason; the background service keeps running.
+/// Decides whether the app runs the profile. This waits for native dialogs
+/// and must run off the main thread. Cancelling or failing quits the app
+/// and leaves the background service running.
 pub(crate) fn begin(app: &AppHandle) {
-    let app = app.clone();
-    thread::spawn(move || {
-        if let Err(quit) = start(&app) {
-            if let Quit::Failed(reason) = quit {
-                ask(&app, reason, MessageButtons::Ok);
-            }
-            app.exit(0);
+    if let Err(quit) = start(app) {
+        if let Quit::Failed(reason) = quit {
+            ask(app, reason, MessageButtons::Ok);
         }
-    });
+        app.exit(0);
+    }
 }
 
 fn start(app: &AppHandle) -> Result<(), Quit> {
@@ -237,7 +234,7 @@ pub(crate) fn open(app: &AppHandle) {
         && bind_desktop_user(app, &desktop, &locator).is_some()
     {
         // A window may show the splash.
-        window::reload(app);
+        window::refresh_splash(app);
     }
     show_dagu(app, &locator, true);
 }
@@ -261,7 +258,8 @@ fn show_dagu(app: &AppHandle, locator: &Locator, asked: bool) {
             }
         }
         _ if asked => window::show(app),
-        _ => window::reload(app),
+        Ok(_) => window::refresh_splash(app),
+        Err(_) => {}
     }
 }
 

@@ -218,6 +218,10 @@ pub(crate) fn log_file(desktop: &Path) -> PathBuf {
     desktop.join("logs").join("service.log")
 }
 
+fn host_lock_file(desktop: &Path) -> PathBuf {
+    desktop.join("service-host.lock")
+}
+
 /// The files of the host: those of the Desktop folder and the `dagu` it runs.
 struct Paths {
     /// The settings file, which the app writes.
@@ -242,7 +246,7 @@ impl Paths {
             launch: desktop.join("service-launch.json"),
             log: log_file(desktop),
             dagu,
-            lock: desktop.join("service-host.lock"),
+            lock: host_lock_file(desktop),
         }
     }
 }

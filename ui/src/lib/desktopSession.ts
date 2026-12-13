@@ -39,6 +39,12 @@ export type SaveOutcome = 'saved' | 'cancelled';
  * request for url, a URL on the page's origin, with headers.
  */
 export interface DesktopBridge {
+  /** A custom command palette binding, when the user has set one. */
+  readonly paletteShortcut?: {
+    keys: string;
+    label: string;
+    matches(event: KeyboardEvent): boolean;
+  };
   /** Opens a server-sent event stream that behaves as an EventSource. */
   openEventSource(
     url: string,

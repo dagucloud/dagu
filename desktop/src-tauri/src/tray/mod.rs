@@ -61,11 +61,12 @@ const RESTART_POLL: Duration = Duration::from_millis(500);
 /// Where Dagu releases are, until the app updates itself.
 const RELEASES: &str = "https://github.com/dagucloud/dagu/releases";
 const STOP_BUTTON: &str = "Stop Dagu";
+const SETTINGS_LABEL: &str = "Settings…";
+const SHORTCUTS_LABEL: &str = "Keyboard Shortcuts…";
 const CANCEL: &str = "Cancel";
 
 // The IDs of the menu items.
 const OPEN: &str = "open";
-const OPEN_IN_BROWSER: &str = "open-in-browser";
 const PAUSE: &str = "pause";
 const RESUME: &str = "resume";
 const START: &str = "start";
@@ -82,9 +83,12 @@ const RESTART_TO_UPDATE: &str = "restart-to-update";
 const SWITCH: &str = "switch";
 const ALLOW: &str = "allow-login-items";
 const SETTINGS: &str = "settings";
+const SHORTCUTS: &str = "shortcuts";
 const QUIT: &str = "quit";
 #[cfg(target_os = "macos")]
 const CLOSE_WINDOWS: &str = "close-windows";
+#[cfg(target_os = "macos")]
+const UNINSTALL: &str = "prepare-to-uninstall";
 
 /// The tray of the app, which the app manages.
 struct Tray {
@@ -144,7 +148,7 @@ pub(crate) fn shown(app: &AppHandle) -> bool {
 }
 
 /// Shows that another Dagu, the process pid, serves the profile at url
-/// without the local socket, and offers it in the browser while its
+/// without the local socket, and shows its address while its
 /// discovery record, at record, remains, until the process ends (RFC 033
 /// §Existing Dagu install).
 pub(crate) fn show_other_server(app: &AppHandle, url: String, pid: u32, record: PathBuf) {
@@ -152,16 +156,19 @@ pub(crate) fn show_other_server(app: &AppHandle, url: String, pid: u32, record: 
     poll_now(app);
 }
 
-/// Shows how the OS service manager runs the host for this app, once the
-/// app registered the service, and makes the app start at login, hidden in
-/// the tray, until removing the service removes the login item. The login
-/// item starts an AppImage from the link that registering made, so that
-/// deleting the downloaded image leaves it working.
+/// Refreshes the login item after registration creates the stable AppImage
+/// link. Order the refresh with edits in Settings.
 pub(crate) fn show_registration(app: &AppHandle, registration: Registration) {
-    if let Err(err) = login::apply(true) {
+    let tray = app.state::<Tray>();
+    let mut current = tray.registration.lock().unwrap();
+    *current = registration;
+    if !matches!(registration, Registration::Other(_))
+        && let Some(settings) = read_settings()
+        && let Err(err) = login::apply(settings.startup)
+    {
         eprintln!("Dagu Desktop: cannot update the login item: {err}");
     }
-    *app.state::<Tray>().registration.lock().unwrap() = registration;
+    drop(current);
     poll_now(app);
 }
 
@@ -171,7 +178,13 @@ pub(crate) fn on_run_event(app: &AppHandle, event: RunEvent) {
         // Closing the last window leaves the app in the tray; Quit exits.
         RunEvent::ExitRequested {
             code: None, api, ..
-        } if shown(app) => api.prevent_exit(),
+        } if shown(app) => {
+            api.prevent_exit();
+            #[cfg(target_os = "macos")]
+            if let Err(err) = app.set_activation_policy(tauri::ActivationPolicy::Accessory) {
+                eprintln!("Dagu Desktop: cannot hide the Dock icon: {err}");
+            }
+        }
         #[cfg(target_os = "macos")]
         RunEvent::Reopen { .. } => {
             let app = app.clone();
@@ -269,12 +282,6 @@ fn menu(app: &AppHandle, view: &View, in_window: bool) -> tauri::Result<Menu<Wry
     }
     separator()?;
     action(OPEN, "Open Dagu", true, Icon::AppWindow)?;
-    action(
-        OPEN_IN_BROWSER,
-        "Open in Browser",
-        view.url.is_some(),
-        Icon::Globe,
-    )?;
     separator()?;
     match view.paused {
         Some(true) => action(RESUME, "Resume Schedules", true, Icon::Play)?,
@@ -300,7 +307,8 @@ fn menu(app: &AppHandle, view: &View, in_window: bool) -> tauri::Result<Menu<Wry
         Offer::PackageManager(manager) => line(&format!("Update with {manager}"))?,
         Offer::Releases | Offer::Check => item(UPDATES, "Check for Updates…", true)?,
     }
-    item(SETTINGS, "Settings…", true)?;
+    item(SETTINGS, SETTINGS_LABEL, true)?;
+    item(SHORTCUTS, SHORTCUTS_LABEL, true)?;
     separator()?;
     // The tray's Quit stops Dagu; the window's only ends the app.
     let quit = if !in_window {
@@ -314,12 +322,14 @@ fn menu(app: &AppHandle, view: &View, in_window: bool) -> tauri::Result<Menu<Wry
     Ok(menu)
 }
 
-/// Returns the menu of the macOS app. The app has no menu bar, so the menu
-/// never shows, but it handles the key equivalents of the app's windows.
-/// Cmd+Q closes every window: the app keeps running in the menu bar, and
-/// its tray's Quit ends it.
+/// Returns the macOS app menu. Cmd+Q closes all windows and leaves the
+/// menu bar icon running until the user quits from its menu.
 #[cfg(target_os = "macos")]
-pub(crate) fn app_menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
+pub(crate) fn app_menu(
+    app: &AppHandle,
+    settings_key: Option<&str>,
+    help_key: Option<&str>,
+) -> tauri::Result<Menu<Wry>> {
     Menu::with_items(
         app,
         &[
@@ -328,6 +338,15 @@ pub(crate) fn app_menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
                 app.package_info().name.clone(),
                 true,
                 &[
+                    &MenuItem::with_id(app, SETTINGS, SETTINGS_LABEL, true, settings_key)?,
+                    &MenuItem::with_id(
+                        app,
+                        UNINSTALL,
+                        "Prepare to Uninstall Dagu Desktop…",
+                        true,
+                        None::<&str>,
+                    )?,
+                    &PredefinedMenuItem::separator(app)?,
                     &PredefinedMenuItem::hide(app, None)?,
                     &MenuItem::with_id(
                         app,
@@ -359,6 +378,18 @@ pub(crate) fn app_menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
                     &PredefinedMenuItem::minimize(app, None)?,
                     &PredefinedMenuItem::close_window(app, None)?,
                 ],
+            )?,
+            &Submenu::with_items(
+                app,
+                "Help",
+                true,
+                &[&MenuItem::with_id(
+                    app,
+                    SHORTCUTS,
+                    SHORTCUTS_LABEL,
+                    true,
+                    help_key,
+                )?],
             )?,
         ],
     )
@@ -512,27 +543,12 @@ fn act(app: &AppHandle, id: &str) -> Result<(), String> {
     let view = app.state::<Tray>().view.lock().unwrap().clone();
     match id {
         OPEN => startup::open(app),
-        OPEN_IN_BROWSER => {
-            if let Some(url) = view.url {
-                window::open(url).map_err(|err| format!("Cannot open the browser: {err}"))?;
-            }
-        }
         START => {
             service::send(Command::Start)?;
             poll_now(app);
         }
         STOP => confirm_stop(app),
-        PAUSE | RESUME => {
-            let (pause, verb) = if id == PAUSE {
-                (true, "pause")
-            } else {
-                (false, "resume")
-            };
-            app.state::<Arc<Locator>>()
-                .set_scheduler_paused(pause)
-                .map_err(|err| format!("Cannot {verb} the schedules: {err}"))?;
-            poll_now(app);
-        }
+        PAUSE | RESUME => set_schedules_paused(app, id == PAUSE)?,
         RETRY => {
             restart()?;
             poll_now(app);
@@ -580,11 +596,23 @@ fn act(app: &AppHandle, id: &str) -> Result<(), String> {
         #[cfg(target_os = "macos")]
         ALLOW => service::agent::open_login_items(),
         SETTINGS => settings::open(app),
+        SHORTCUTS => settings::open_shortcuts(app),
         QUIT => quit(app),
         #[cfg(target_os = "macos")]
         CLOSE_WINDOWS => close_windows(app),
+        #[cfg(target_os = "macos")]
+        UNINSTALL => settings::remove_app(app.clone())?,
         _ => {}
     }
+    Ok(())
+}
+
+fn set_schedules_paused(app: &AppHandle, paused: bool) -> Result<(), String> {
+    let verb = if paused { "pause" } else { "resume" };
+    app.state::<Arc<Locator>>()
+        .set_scheduler_paused(paused)
+        .map_err(|err| format!("Cannot {verb} the schedules: {err}"))?;
+    poll_now(app);
     Ok(())
 }
 

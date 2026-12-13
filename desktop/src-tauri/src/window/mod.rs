@@ -26,14 +26,16 @@ mod http;
 mod os;
 mod policy;
 mod protocol;
+mod shortcuts;
 mod socket;
 mod streams;
 #[cfg(windows)]
 mod webview2;
 
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{Arc, OnceLock};
 use std::thread;
+use std::time::Instant;
 
 use tauri::webview::{NewWindowResponse, PageLoadEvent};
 use tauri::{
@@ -71,6 +73,9 @@ const LABEL_PREFIX: &str = "dagu-";
 /// Numbers the windows of Dagu.
 static NEXT_WINDOW: AtomicU32 = AtomicU32::new(0);
 
+/// The first window can open before the background service starts.
+static STARTED: OnceLock<Instant> = OnceLock::new();
+
 /// Runs the app until the user quits it from the tray, or closes its last
 /// window when it has no tray. With hidden, it starts in the tray without a
 /// window.
@@ -79,7 +84,7 @@ pub(crate) fn run(hidden: bool) {
     webview2::clear_arguments_variable();
     let builder = tauri::Builder::default();
     #[cfg(target_os = "macos")]
-    let builder = builder.menu(tray::app_menu);
+    let builder = builder.menu(shortcuts::menu);
     #[cfg_attr(not(target_os = "macos"), allow(unused_mut))]
     let mut app = build(
         builder
@@ -93,22 +98,24 @@ pub(crate) fn run(hidden: bool) {
             .plugin(crate::update::plugin())
             .setup(move |app| {
                 crate::update::setup(app.handle());
+                STARTED.get_or_init(Instant::now);
                 // Without a tray, nothing but the window shows the app.
                 if !tray::setup(app.handle()) || !hidden {
                     show(app.handle());
                 }
                 crate::update::start(app.handle());
-                startup::begin(app.handle());
+                let handle = app.handle().clone();
+                thread::spawn(move || startup::begin(&handle));
                 #[cfg(unix)]
                 thread::spawn(crate::tools::refresh);
                 Ok(())
             }),
     );
-    // The app lives in the menu bar, as LSUIElement in Info.plist starts it.
-    // tao sets the activation policy as the app launches, Regular unless
-    // told otherwise, which would add the app to the Dock.
+    // Keep login launches in the menu bar until a window opens.
     #[cfg(target_os = "macos")]
-    app.set_activation_policy(tauri::ActivationPolicy::Accessory);
+    if hidden {
+        app.set_activation_policy(tauri::ActivationPolicy::Accessory);
+    }
     app.run(tray::on_run_event);
 }
 
@@ -121,6 +128,7 @@ pub(crate) fn build(builder: tauri::Builder<Wry>) -> App<Wry> {
     let (loading, closing) = (Arc::clone(&open_streams), Arc::clone(&open_streams));
     builder
         .manage(locator)
+        .manage(shortcuts::Shortcuts::load())
         .manage(open_streams)
         .register_asynchronous_uri_scheme_protocol(SCHEME, move |_, request, responder| {
             let locator = Arc::clone(&protocol_locator);
@@ -135,12 +143,17 @@ pub(crate) fn build(builder: tauri::Builder<Wry>) -> App<Wry> {
             streams::pull_stream,
             downloads::save_download,
             downloads::save_file,
+            shortcuts::read_shortcuts,
+            shortcuts::save_shortcuts,
             tray::settings::read_settings,
+            tray::settings::save_startup,
+            tray::settings::set_schedules_paused,
             tray::settings::save_port,
             tray::settings::save_coordinator,
             tray::settings::show_peer_token,
             tray::settings::show_browser_password,
             tray::settings::change_browser_password,
+            #[cfg(not(target_os = "macos"))]
             tray::settings::remove_app,
             tray::settings::show_notices,
             startup::welcome::read_welcome,
@@ -155,9 +168,15 @@ pub(crate) fn build(builder: tauri::Builder<Wry>) -> App<Wry> {
         .on_page_load(move |webview, payload| {
             if matches!(payload.event(), PageLoadEvent::Started) {
                 loading.close_page(webview.label());
+            } else if webview.label().starts_with(LABEL_PREFIX) || webview.label() == "welcome" {
+                let _ = webview.eval(webview.state::<shortcuts::Shortcuts>().script());
             }
         })
         .on_window_event(move |window, event| {
+            #[cfg(target_os = "macos")]
+            if window.label() == "shortcuts" {
+                shortcuts::on_window_event(window.app_handle(), event);
+            }
             if matches!(event, WindowEvent::Destroyed) {
                 closing.close_page(window.label());
             }
@@ -198,20 +217,22 @@ pub(crate) fn present(
         Some(window) => window,
         None => open()?,
     };
-    // macOS opens a window without activating the app, which stays behind
-    // the active one until set_focus activates it.
+    // Restore the Dock, app switcher and menu before requesting focus.
+    #[cfg(target_os = "macos")]
+    window
+        .app_handle()
+        .set_activation_policy(tauri::ActivationPolicy::Regular)?;
     let _ = window.unminimize();
     let _ = window.show();
     let _ = window.set_focus();
     Ok(())
 }
 
-/// Loads the page of each window of Dagu again, as when the server it
-/// shows changed.
-pub(crate) fn reload(app: &AppHandle) {
+/// Wakes waiting splash pages without interrupting an already loaded UI.
+pub(crate) fn refresh_splash(app: &AppHandle) {
     for (label, window) in app.webview_windows() {
         if label.starts_with(LABEL_PREFIX) {
-            let _ = window.reload();
+            let _ = window.eval("window.dispatchEvent(new Event('dagu:startup'))");
         }
     }
 }
@@ -268,13 +289,17 @@ fn open_window(app: &AppHandle, url: WebviewUrl, visible: bool) -> tauri::Result
         .title(TITLE)
         .inner_size(SIZE.0, SIZE.1)
         .min_inner_size(MIN_SIZE.0, MIN_SIZE.1)
+        .prevent_overflow()
         .center()
         .visible(visible)
         .devtools(cfg!(debug_assertions))
         // Tauri's handler takes file drops from the page on every platform,
         // and the app uses none of its events: the page gets HTML5 drops.
         .disable_drag_drop_handler()
-        .initialization_script(BRIDGE.replace("__ORIGIN__", &origin))
+        .initialization_script(BRIDGE.replace("__ORIGIN__", &origin).replace(
+            "/* desktop keys */",
+            include_str!("../../../splash/keys.js"),
+        ))
         .on_navigation(move |url| match policy::destination(url) {
             // The first page of the window on Windows is blank, until the
             // runtime check navigates it to the UI.

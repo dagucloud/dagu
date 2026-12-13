@@ -39,7 +39,7 @@ pub(super) enum Decision {
     /// it.
     Open,
     /// A server of the profile without the local socket, the process pid,
-    /// answers at url; the app leaves it alone and offers it in the browser
+    /// answers at url. The app leaves it alone and shows its address
     /// while it runs and its discovery record, at record, remains.
     Browser {
         url: String,

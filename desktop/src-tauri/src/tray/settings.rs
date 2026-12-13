@@ -16,20 +16,19 @@ use rfd::MessageButtons;
 use serde::Serialize;
 use tauri::{AppHandle, Manager, State, Url, WebviewUrl, WebviewWindowBuilder};
 
-#[cfg(any(target_os = "linux", target_os = "macos"))]
-use super::login;
-use super::{poll_now, restart, save, tell};
+use super::{Tray, login, poll_now, restart, save, tell};
 use crate::service::credentials::{BROWSER_PASSWORD, Credentials, Keychain, Store};
-use crate::service::settings::{self, Settings};
+use crate::service::settings::{self, Settings, Startup};
 #[cfg(target_os = "linux")]
 use crate::service::systemd::removable;
-use crate::service::{desktop_folder, settings_file};
+use crate::service::{Registration, desktop_folder, settings_file};
 use crate::window::{self, Locator};
 
 const LABEL: &str = "settings";
 const PAGE: &str = "settings.html";
 const TITLE: &str = "Dagu Desktop Settings";
-const SIZE: (f64, f64) = (560.0, 760.0);
+// Windows has no developer tools or maintenance sections.
+const SIZE: (f64, f64) = (560.0, if cfg!(windows) { 660.0 } else { 760.0 });
 /// The variable of the peer token, which the keychain keeps when the
 /// profile sets it (Spec 108).
 const PEER_TOKEN: &str = "DAGU_PEER_TOKEN";
@@ -41,21 +40,14 @@ const PEER_CA_FILE: [&str; 2] = ["coordinator", "peer-ca.crt"];
 const PASSWORD_LENGTH: usize = 20;
 const PASSWORD_ALPHABET: &[u8] = b"abcdefghijkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 const CHANGE: &str = "Set New Password";
-const REMOVE: &str = "Remove";
-/// What removing takes away: on macOS, which keeps the app until the user
-/// deletes it, only the background service (RFC 033 §Uninstall).
-const REMOVE_LABEL: &str = if cfg!(target_os = "macos") {
-    "Remove Background Service…"
-} else {
-    "Remove Dagu Desktop…"
-};
+const REMOVE: &str = "Remove and Quit";
 const REMOVE_QUESTION: &str = if cfg!(target_os = "macos") {
-    "Remove the background service?"
+    "Prepare to uninstall Dagu Desktop?"
 } else {
     "Remove Dagu Desktop?"
 };
 const REMOVE_ENDING: &str = if cfg!(target_os = "macos") {
-    "Dagu Desktop then quits and no longer opens at login; open it again to bring the service back."
+    "Dagu Desktop will quit and remove its background service. Move the app to the Trash to finish. Reopening it restores the service."
 } else {
     "Dagu Desktop then quits. Delete the AppImage to finish."
 };
@@ -68,6 +60,9 @@ const NOTICES: &str = "THIRD-PARTY-NOTICES.txt";
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct View {
+    startup: Startup,
+    tray_available: bool,
+    schedules_paused: Option<bool>,
     port: Option<u16>,
     /// The address a browser opens, while TCP listens.
     url: Option<String>,
@@ -90,8 +85,6 @@ pub(crate) struct View {
     mcp_clients: Vec<&'static crate::tools::mcp::Client>,
     /// Whether the page offers Remove Dagu Desktop.
     removable: bool,
-    /// The label of the button that removes.
-    remove_label: &'static str,
     /// Whether the app bundles the third-party notices, as on macOS and
     /// Linux.
     notices: bool,
@@ -99,10 +92,31 @@ pub(crate) struct View {
 
 /// Shows the Settings window, and opens it when it is not open.
 pub(super) fn open(app: &AppHandle) {
-    let shown = window::present(app.get_webview_window(LABEL), || {
-        let builder = WebviewWindowBuilder::new(app, LABEL, WebviewUrl::App(PAGE.into()))
-            .title(TITLE)
-            .inner_size(SIZE.0, SIZE.1)
+    open_panel(app, LABEL, PAGE, TITLE, SIZE);
+}
+
+/// Opens the key bindings even when the local service is unavailable.
+pub(super) fn open_shortcuts(app: &AppHandle) {
+    let height = if cfg!(target_os = "macos") {
+        644.0
+    } else {
+        416.0
+    };
+    open_panel(
+        app,
+        super::SHORTCUTS,
+        "shortcuts.html",
+        "Keyboard Shortcuts",
+        (520.0, height),
+    );
+}
+
+fn open_panel(app: &AppHandle, label: &str, page: &str, title: &str, size: (f64, f64)) {
+    let shown = window::present(app.get_webview_window(label), || {
+        let builder = WebviewWindowBuilder::new(app, label, WebviewUrl::App(page.into()))
+            .title(title)
+            .inner_size(size.0, size.1)
+            .prevent_overflow()
             .resizable(false)
             .center()
             .devtools(cfg!(debug_assertions))
@@ -113,7 +127,7 @@ pub(super) fn open(app: &AppHandle) {
         builder.build()
     });
     if let Err(err) = shown {
-        eprintln!("Dagu Desktop: cannot open Settings: {err}");
+        eprintln!("Dagu Desktop: cannot open {title}: {err}");
     }
 }
 
@@ -127,9 +141,17 @@ fn is_page(url: &Url) -> bool {
 }
 
 #[tauri::command]
-pub(crate) async fn read_settings(locator: State<'_, Arc<Locator>>) -> Result<View, String> {
+pub(crate) async fn read_settings(
+    app: AppHandle,
+    locator: State<'_, Arc<Locator>>,
+) -> Result<View, String> {
     let settings = read()?;
+    let tray = app.state::<Tray>();
     let report = locator.report().ok();
+    let schedules_paused = report
+        .as_ref()
+        .filter(|report| report.refused.is_none() && !report.health.migrating())
+        .and_then(|_| locator.scheduler_paused().ok());
     let username = settings
         .desktop_user
         .as_ref()
@@ -140,10 +162,41 @@ pub(crate) async fn read_settings(locator: State<'_, Arc<Locator>>) -> Result<Vi
         mcp_clients: crate::tools::mcp::clients(),
         ..view(
             &settings,
+            schedules_paused,
+            tray.shown,
             report.as_ref().and_then(|report| report.url.clone()),
             report.and_then(|report| report.coordinator),
         )
     })
+}
+
+/// Updates login immediately and leaves the current service alone.
+#[tauri::command]
+pub(crate) async fn save_startup(app: AppHandle, startup: Startup) -> Result<(), String> {
+    let tray = app.state::<Tray>();
+    let registration = tray.registration.lock().unwrap();
+    let previous = read()?.startup;
+    let login_changed = previous.launch_at_login != startup.launch_at_login
+        || (startup.launch_at_login && previous.start_minimized != startup.start_minimized);
+    if login_changed {
+        if matches!(*registration, Registration::Other(_)) {
+            return Err("Switch to this installation before changing login settings.".to_owned());
+        }
+        login::apply(startup).map_err(|err| format!("Cannot update the login item: {err}"))?;
+    }
+    if let Err(err) = save(|settings| settings::set_startup(settings, startup)) {
+        if login_changed && let Err(restore) = login::apply(previous) {
+            return Err(format!("{err} Cannot restore the login item: {restore}"));
+        }
+        return Err(err);
+    }
+    Ok(())
+}
+
+/// Pauses or resumes scheduled runs without stopping the local service.
+#[tauri::command]
+pub(crate) async fn set_schedules_paused(app: AppHandle, paused: bool) -> Result<(), String> {
+    super::set_schedules_paused(&app, paused)
 }
 
 /// Saves port as the port of the service, which restarts to listen on it.
@@ -227,8 +280,8 @@ pub(crate) async fn change_browser_password(app: AppHandle) -> Result<(), String
 /// Removes Dagu Desktop once the user confirms in a native dialog: its
 /// background service, its copies, and its login item. The app then quits.
 /// Runs in progress keep running, and the data stays.
-#[tauri::command]
-pub(crate) async fn remove_app(app: AppHandle) -> Result<(), String> {
+#[cfg_attr(not(target_os = "macos"), tauri::command)]
+pub(crate) fn remove_app(app: AppHandle) -> Result<(), String> {
     if !removable() {
         return Err("Remove Dagu Desktop with the way you installed it.".to_owned());
     }
@@ -265,7 +318,7 @@ fn remove() -> Result<(), String> {
     #[cfg(target_os = "macos")]
     {
         crate::service::agent::remove()?;
-        login::apply(false).map_err(|err| format!("Cannot remove the login item: {err}"))?;
+        login::remove().map_err(|err| format!("Cannot remove the login item: {err}"))?;
     }
     Ok(())
 }
@@ -337,12 +390,21 @@ fn read() -> Result<Settings, String> {
 
 /// Returns what the page shows of settings, with the browser address and
 /// the coordinator address that the server reports.
-fn view(settings: &Settings, url: Option<String>, coordinator_address: Option<String>) -> View {
+fn view(
+    settings: &Settings,
+    schedules_paused: Option<bool>,
+    tray_available: bool,
+    url: Option<String>,
+    coordinator_address: Option<String>,
+) -> View {
     let ca_file = settings
         .data_dir()
         .map(|data| in_folder(Path::new(data), &PEER_CA_FILE))
         .filter(|ca| ca.is_file());
     View {
+        startup: settings.startup,
+        tray_available,
+        schedules_paused,
         port: settings.port,
         url,
         coordinator: settings.coordinator.enabled,
@@ -356,8 +418,7 @@ fn view(settings: &Settings, url: Option<String>, coordinator_address: Option<St
         command_line_tool: cfg!(unix),
         #[cfg(unix)]
         mcp_clients: Vec::new(),
-        removable: removable(),
-        remove_label: REMOVE_LABEL,
+        removable: cfg!(target_os = "linux") && removable(),
         notices: cfg!(unix),
     }
 }
@@ -435,10 +496,17 @@ mod tests {
         fs::write(coordinator.join("peer-ca.crt"), "ca").unwrap();
         let generated = settings(&dir.0, "OTHER");
 
-        let page = serde_json::to_value(view(&generated, None, Some("127.0.0.1:50055".to_owned())))
-            .unwrap();
+        let page = serde_json::to_value(view(
+            &generated,
+            Some(false),
+            true,
+            None,
+            Some("127.0.0.1:50055".to_owned()),
+        ))
+        .unwrap();
 
         assert_eq!(page["coordinatorAddress"], "127.0.0.1:50055");
+        assert_eq!(page["schedulesPaused"], false);
         assert_eq!(page["port"], 8080);
         let ca = coordinator.join("peer-ca.crt");
         assert_eq!(page["caFile"], ca.to_str().unwrap());
