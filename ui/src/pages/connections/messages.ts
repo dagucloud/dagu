@@ -397,6 +397,8 @@ export const connectionMessages = defineMessages({
       'Remove {name}? Its key and model list are deleted, and DAGs that name it fail when they start.',
     'Key rejected': 'Key rejected',
     'Works with {consumers}': 'Works with {consumers}',
+    'Pick the protocol that reads the models URL.':
+      'Pick the protocol that reads the models URL.',
   },
   'zh-CN': {
     'Accounts that DAGs in this workspace use by name. Dagu keeps and refreshes their tokens.':
@@ -776,6 +778,8 @@ export const connectionMessages = defineMessages({
       '移除 {name}？其密钥和模型列表将被删除，引用它的 DAG 将在启动时失败。',
     'Key rejected': '密钥被拒绝',
     'Works with {consumers}': '可用于 {consumers}',
+    'Pick the protocol that reads the models URL.':
+      '请选择读取模型列表 URL 的协议。',
   },
   ja: {
     'Accounts that DAGs in this workspace use by name. Dagu keeps and refreshes their tokens.':
@@ -1173,6 +1177,8 @@ export const connectionMessages = defineMessages({
       '{name} を削除しますか？キーとモデル一覧が削除され、この接続を指定する DAG は開始時に失敗します。',
     'Key rejected': 'キーが拒否されました',
     'Works with {consumers}': '{consumers} で使用可能',
+    'Pick the protocol that reads the models URL.':
+      'モデル一覧 URL を読み取るプロトコルを選んでください。',
   },
   de: {
     'Accounts that DAGs in this workspace use by name. Dagu keeps and refreshes their tokens.':
@@ -1577,6 +1583,8 @@ export const connectionMessages = defineMessages({
       '{name} entfernen? Schlüssel und Modellliste werden gelöscht, und DAGs, die die Verbindung nennen, schlagen beim Start fehl.',
     'Key rejected': 'Schlüssel abgelehnt',
     'Works with {consumers}': 'Funktioniert mit {consumers}',
+    'Pick the protocol that reads the models URL.':
+      'Wählen Sie das Protokoll, das die Modell-URL liest.',
   },
   fr: {
     'Accounts that DAGs in this workspace use by name. Dagu keeps and refreshes their tokens.':
@@ -1983,5 +1991,7 @@ export const connectionMessages = defineMessages({
       'Supprimer {name}\u00a0? Sa clé et sa liste de modèles sont supprimées, et les DAG qui la nomment échouent au démarrage.',
     'Key rejected': 'Clé refusée',
     'Works with {consumers}': 'Fonctionne avec {consumers}',
+    'Pick the protocol that reads the models URL.':
+      'Choisissez le protocole qui lit l’URL des modèles.',
   },
 });

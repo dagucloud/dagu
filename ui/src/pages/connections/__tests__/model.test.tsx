@@ -29,7 +29,11 @@ const KEY = 'sk-test-0123456789';
 const mocks = vi.hoisted(() => ({
   routes: {} as Record<string, Handler>,
   bodies: {} as Record<string, unknown[]>,
+  // The fetch that each request asked the client to use in place of its
+  // own, by route.
+  fetches: {} as Record<string, unknown>,
   role: 'manager',
+  fetchWithTimeout: vi.fn(),
 }));
 
 /** A handler's answer that the client reports as an API error. */
@@ -41,9 +45,13 @@ class ApiFailure {
 }
 
 function call(method: string) {
-  return async (path: string, init: { params?: unknown; body?: unknown }) => {
+  return async (
+    path: string,
+    init: { params?: unknown; body?: unknown; fetch?: unknown }
+  ) => {
     const key = `${method} ${path}`;
     (mocks.bodies[key] ??= []).push(init?.body);
+    if (init?.fetch) mocks.fetches[key] = init.fetch;
     const handler = mocks.routes[key];
     if (!handler) {
       return {
@@ -89,6 +97,10 @@ vi.mock('@/contexts/AuthContext', () => ({
 vi.mock('@/contexts/ConfigContext', () => ({
   useConfig: () => ({ authMode: 'builtin' }),
 }));
+vi.mock('@/lib/requestTimeout', async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  fetchWithTimeout: mocks.fetchWithTimeout,
+}));
 
 const PROVIDERS = {
   redirects: [],
@@ -116,6 +128,14 @@ const PROVIDERS = {
               hasModelsUrl: false,
             },
           ],
+        },
+        {
+          name: 'custom',
+          local: false,
+          protocols: Object.values(ModelProtocolName).map((protocol) => ({
+            protocol,
+            hasModelsUrl: false,
+          })),
         },
         {
           name: 'ollama',
@@ -208,8 +228,27 @@ beforeEach(() => {
     'GET /connections': () => ({ connections: [] }),
   };
   mocks.bodies = {};
+  mocks.fetches = {};
   mocks.role = UserRole.manager;
+  mocks.fetchWithTimeout.mockReset();
 });
+
+/**
+ * Expects the request of route to wait for the server's longest read of
+ * the models: 300 seconds of ai.models_timeout_sec and 5 seconds more.
+ */
+function expectModelReadTimeout(route: string) {
+  const fetch = mocks.fetches[route] as (request: Request) => unknown;
+  const request = new Request('http://localhost/api');
+  void fetch(request);
+  const timeout = mocks.fetchWithTimeout.mock.calls.at(-1)?.[2] as number;
+  expect(mocks.fetchWithTimeout).toHaveBeenLastCalledWith(
+    request,
+    undefined,
+    timeout
+  );
+  expect(timeout).toBeGreaterThan(305_000);
+}
 
 /** Opens the model wizard, names the connection, and picks preset. */
 async function startWizard(
@@ -281,6 +320,63 @@ describe('model wizard', () => {
       },
     });
     expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  // A key entered for one preset is never sent with another.
+  it('asks for the key again after a preset change', async () => {
+    const user = userEvent.setup();
+
+    const dialog = await startWizard(user, 'openai');
+    await user.type(within(dialog).getByLabelText('API key'), KEY);
+    const create = within(dialog).getByRole('button', { name: 'Create' });
+    expect(create).toBeEnabled();
+    await user.click(within(dialog).getByRole('combobox', { name: 'Preset' }));
+    await user.click(await screen.findByRole('option', { name: 'ollama' }));
+
+    expect(within(dialog).getByLabelText('API key')).toHaveValue('');
+    expect(create).toBeDisabled();
+  });
+
+  // The models URL of custom reads through a protocol the connection
+  // serves, so unchecking the chosen one asks for another.
+  it('asks for a served protocol of a custom models URL', async () => {
+    const user = userEvent.setup();
+
+    const dialog = await startWizard(user, 'custom');
+    await user.click(within(dialog).getByLabelText('openai-chat'));
+    await user.type(
+      within(dialog).getByLabelText('Base URL of openai-chat'),
+      'https://llm.example.com/v1'
+    );
+    await user.type(
+      within(dialog).getByLabelText('Models URL'),
+      'https://llm.example.com/v1/models'
+    );
+    const protocol = within(dialog).getByRole('combobox', {
+      name: 'Protocol of the models URL',
+    });
+    expect(protocol).toHaveAccessibleDescription(
+      'Pick the protocol that reads the models URL.'
+    );
+    await user.click(protocol);
+    await user.click(
+      await screen.findByRole('option', { name: 'openai-chat' })
+    );
+    expect(protocol).not.toHaveAccessibleDescription();
+    await user.type(within(dialog).getByLabelText('API key'), KEY);
+    expect(
+      within(dialog).getByRole('button', { name: 'Create' })
+    ).toBeEnabled();
+
+    await user.click(within(dialog).getByLabelText('openai-chat'));
+
+    expect(protocol).toHaveTextContent('Protocol');
+    expect(protocol).toHaveAccessibleDescription(
+      'Pick the protocol that reads the models URL.'
+    );
+    expect(
+      within(dialog).getByRole('button', { name: 'Create' })
+    ).toBeDisabled();
   });
 
   // A local-model preset takes no key, and a key sent over http warns.
@@ -356,6 +452,47 @@ describe('model connection page', () => {
     await user.click(screen.getByRole('button', { name: 'Reload' }));
 
     expect(await screen.findByText(/^3 models, read/)).toBeVisible();
+    expectModelReadTimeout('POST /connections/{name}/models/reload');
+  });
+
+  // A developer reads and tests the models, even of a rejected key, which
+  // the test reports without calling the provider; a viewer does neither.
+  it.each([
+    [UserRole.developer, ['Reload', 'Test']],
+    [UserRole.viewer, []],
+  ])('offers a %s the actions of the role', async (role, actions) => {
+    const user = userEvent.setup();
+    mocks.role = role;
+    mocks.routes['GET /connections/{name}'] = () =>
+      connection({ status: ConnectionStatus.needs_reconnect });
+    mocks.routes['GET /connections/{name}/models'] = () => catalog(1);
+    mocks.routes['POST /connections/{name}/test'] = () => ({
+      services: [{ service: '', ok: false, error: 'Rotate the key.' }],
+    });
+
+    renderAt('/connections/openai-team?workspace=ops');
+    await screen.findByText('Key rejected');
+    await waitFor(() =>
+      expect(screen.queryAllByRole('button', { name: 'Test' })).toHaveLength(
+        actions.length > 0 ? 1 : 0
+      )
+    );
+
+    for (const action of ['Rotate key', 'Reload', 'Test', 'Remove']) {
+      if (actions.includes(action)) {
+        expect(screen.getByRole('button', { name: action })).toBeVisible();
+      } else {
+        expect(screen.queryByRole('button', { name: action })).toBeNull();
+      }
+    }
+    if (actions.length === 0) {
+      expect(screen.queryByText('Models')).toBeNull();
+      expect(mocks.bodies['GET /connections/{name}/models']).toBeUndefined();
+      return;
+    }
+    await user.click(screen.getByRole('button', { name: 'Test' }));
+    expect(await screen.findByText('Rotate the key.')).toBeVisible();
+    expectModelReadTimeout('POST /connections/{name}/test');
   });
 
   // Without the protocol that its preset reads the models with, the
@@ -382,32 +519,73 @@ describe('model connection page', () => {
     expect(mocks.bodies['GET /connections/{name}/models']).toBeUndefined();
   });
 
-  // A rejected key shows as such, and Rotate key sends the new key once
-  // and clears its field.
+  // A rejected key shows as such. Rotate key takes no blank key, which the
+  // server would ignore; a refused rotation clears the field and keeps the
+  // dialog open, and a good one sends the key once.
   it('rotates a rejected key', async () => {
     const user = userEvent.setup();
     let record = connection({ status: ConnectionStatus.needs_reconnect });
     mocks.routes['GET /connections/{name}'] = () => record;
     mocks.routes['GET /connections/{name}/models'] = () => catalog(1);
-    mocks.routes['PATCH /connections/{name}'] = () => {
-      record = connection();
-      return record;
-    };
+    mocks.routes['PATCH /connections/{name}'] = () =>
+      new ApiFailure(400, { code: 'bad_request', message: 'refused' });
 
     renderAt('/connections/openai-team?workspace=ops');
     expect(await screen.findByText('Key rejected')).toBeVisible();
     await user.click(screen.getByRole('button', { name: 'Rotate key' }));
     const dialog = await screen.findByRole('dialog');
     const key = within(dialog).getByLabelText('API key');
+    const rotate = within(dialog).getByRole('button', { name: 'Rotate key' });
     expect(key).toHaveAttribute('type', 'password');
+    await user.type(key, '   {Enter}');
+    expect(rotate).toBeDisabled();
+    expect(mocks.bodies['PATCH /connections/{name}']).toBeUndefined();
+
+    await user.clear(key);
     await user.type(key, KEY);
-    await user.click(
-      within(dialog).getByRole('button', { name: 'Rotate key' })
+    await user.click(rotate);
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent(
+      'refused'
     );
+    expect(key).toHaveValue('');
+    expect(rotate).toBeDisabled();
+
+    mocks.routes['PATCH /connections/{name}'] = () => {
+      record = connection();
+      return record;
+    };
+    await user.type(key, KEY);
+    await user.click(rotate);
 
     expect(await screen.findByText('Connected')).toBeVisible();
-    expect(mocks.bodies['PATCH /connections/{name}']).toEqual([{ key: KEY }]);
+    expect(mocks.bodies['PATCH /connections/{name}']).toEqual([
+      { key: KEY },
+      { key: KEY },
+    ]);
     expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  // The catalog read after a rotation sends the key to the models URL.
+  it('warns of an http models URL on rotation', async () => {
+    const user = userEvent.setup();
+    mocks.routes['GET /connections/{name}'] = () =>
+      connection({
+        preset: 'custom',
+        modelsUrl: {
+          origin: 'http://llm.internal:8000',
+          protocol: ModelProtocolName.openai_chat,
+        },
+      });
+    mocks.routes['GET /connections/{name}/models'] = () => catalog(1);
+
+    renderAt('/connections/openai-team?workspace=ops');
+    await user.click(await screen.findByRole('button', { name: 'Rotate key' }));
+
+    expect(
+      within(await screen.findByRole('dialog')).getByText(
+        /crosses the network unencrypted/
+      )
+    ).toBeVisible();
   });
 
   it('says what Remove deletes', async () => {

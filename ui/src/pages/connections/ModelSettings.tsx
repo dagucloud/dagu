@@ -16,15 +16,26 @@ import { useClient, useQuery } from '@/hooks/api';
 import { whenEnabled } from '@/hooks/queryUtils';
 import { useI18n } from '@/i18n/I18nProvider';
 import dayjs from '@/lib/dayjs';
+import { fetchWithTimeout } from '@/lib/requestTimeout';
 import { Loader2 } from 'lucide-react';
 import React, { useRef, useState } from 'react';
 import { KeyField, PlainHttpWarning } from './ModelSteps';
-import { CUSTOM_PRESET, isPlainHttp, worksWith } from './model';
+import {
+  CUSTOM_PRESET,
+  MODEL_READ_TIMEOUT_MS,
+  isPlainHttp,
+  worksWith,
+} from './model';
 import { type Connection, LOCAL_NODE } from './shared';
 
 type ModelCatalog = components['schemas']['ModelCatalog'];
 
 const DATE_FORMAT = 'MMM D, YYYY HH:mm';
+
+/** The fetch of a request that reads a model connection's models. */
+export function modelReadFetch(request: Request): Promise<Response> {
+  return fetchWithTimeout(request, undefined, MODEL_READ_TIMEOUT_MS);
+}
 
 /** When a model connection's key was set, or that it holds none. */
 export function KeyState({
@@ -82,7 +93,7 @@ export function useModelCatalog(
     try {
       const { data: catalog, error: apiError } = await client.POST(
         '/connections/{name}/models/reload',
-        { params }
+        { params, fetch: modelReadFetch }
       );
       if (apiError || !catalog) return apiError?.message || failed;
       void mutate(catalog, { revalidate: false });
@@ -288,9 +299,11 @@ export function RotateKeyDialog({
   const [keyEntered, setKeyEntered] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const plainHttp = Object.values(connection.protocols ?? {}).some((entry) =>
-    isPlainHttp(entry.origin)
-  );
+  // The catalog read after a rotation sends the key to the models URL too.
+  const plainHttp = [
+    ...Object.values(connection.protocols ?? {}).map((entry) => entry.origin),
+    connection.modelsUrl?.origin ?? '',
+  ].some(isPlainHttp);
 
   function close() {
     if (saving) return;
@@ -300,6 +313,8 @@ export function RotateKeyDialog({
   }
 
   async function rotate() {
+    const key = keyRef.current?.value ?? '';
+    if (key.trim() === '') return;
     const failed = ts('Could not rotate the key.');
     setSaving(true);
     setError(null);
@@ -310,7 +325,7 @@ export function RotateKeyDialog({
           path: { name: connection.name },
           query: { workspace: connection.workspace, remoteNode: LOCAL_NODE },
         },
-        body: { key: keyRef.current?.value ?? '' },
+        body: { key },
       });
       if (apiError) failure = apiError.message || failed;
     } catch (err) {

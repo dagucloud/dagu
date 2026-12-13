@@ -44,6 +44,7 @@ import { MCPSettings } from './MCPSettings';
 import {
   ModelSettings,
   RotateKeyDialog,
+  modelReadFetch,
   useModelCatalog,
 } from './ModelSettings';
 import { hasModelsUrl } from './model';
@@ -224,6 +225,9 @@ function ConnectionView({
     try {
       const { data, error } = await client.POST('/connections/{name}/test', {
         params,
+        // A model connection's test reads its models, which can outlast
+        // the default timeout.
+        ...(isModel ? { fetch: modelReadFetch } : {}),
       });
       if (error || !data) {
         throw new Error(error?.message || ts('The test failed.'));
@@ -322,7 +326,9 @@ function ConnectionView({
               {ts('Reload')}
             </Button>
           )}
-          {canTest && connected && (!isModel || hasModels) && (
+          {/* A model connection's test reads its models, which tells why a
+              rejected key fails, so it needs a models URL, not connected. */}
+          {canTest && (isModel ? hasModels : connected) && (
             <Button size="sm" disabled={testing} onClick={() => void test()}>
               {testing ? (
                 <Loader2 className="h-4 w-4 animate-spin" />

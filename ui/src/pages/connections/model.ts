@@ -18,6 +18,14 @@ type ModelProtocolRequest = components['schemas']['ModelProtocolRequest'];
 export const CUSTOM_PRESET = 'custom';
 
 /**
+ * How long the page waits for a Reload or a Test of a model connection:
+ * the server's longest read, ai.models_timeout_sec at its maximum of 300
+ * seconds and 5 seconds more for its waits and save (Spec 093 "Read"),
+ * and a little more, so the server's answer reaches the page.
+ */
+export const MODEL_READ_TIMEOUT_MS = (300 + 5 + 5) * 1000;
+
+/**
  * The protocols that each consumer of a model connection accepts, as Spec
  * 093 "Choosing the Protocol" lists them.
  */

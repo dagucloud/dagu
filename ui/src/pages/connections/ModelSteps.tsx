@@ -83,11 +83,19 @@ export function ModelConnectionStep({
   ) {
     const current = draft.protocols[protocol];
     if (!current) return;
+    // A models URL reads through a served protocol only, so dropping the
+    // chosen one asks for another.
+    const dropsModels =
+      change.served === false && draft.modelsProtocol === protocol;
     onDraft({
       ...draft,
       protocols: { ...draft.protocols, [protocol]: { ...current, ...change } },
+      modelsProtocol: dropsModels ? '' : draft.modelsProtocol,
     });
   }
+
+  const needsModelsProtocol =
+    draft.modelsUrl.trim() !== '' && draft.modelsProtocol === '';
 
   return (
     <div className="space-y-3">
@@ -105,7 +113,11 @@ export function ModelConnectionStep({
           value={draft.preset}
           onValueChange={(value) => {
             const picked = presets.find((item) => item.name === value);
-            if (picked) onDraft(draftForPreset(picked));
+            if (!picked) return;
+            // A key entered for one provider is never sent to another.
+            if (keyRef.current) keyRef.current.value = '';
+            onKeyEntered(false);
+            onDraft(draftForPreset(picked));
           }}
         >
           <SelectTrigger id="model-preset" className="h-8">
@@ -201,6 +213,11 @@ export function ModelConnectionStep({
         <Field
           id="model-models-url"
           label={ts('Models URL')}
+          error={
+            needsModelsProtocol
+              ? ts('Pick the protocol that reads the models URL.')
+              : undefined
+          }
           hint={ts(
             'Optional. Dagu reads the model list here with the key and auth of the protocol you pick. Without one, the connection has no model list.'
           )}
@@ -228,6 +245,10 @@ export function ModelConnectionStep({
               <SelectTrigger
                 className="h-8"
                 aria-label={ts('Protocol of the models URL')}
+                aria-invalid={needsModelsProtocol}
+                aria-describedby={
+                  needsModelsProtocol ? 'model-models-url-error' : undefined
+                }
               >
                 <SelectValue placeholder={ts('Protocol')} />
               </SelectTrigger>
@@ -332,7 +353,8 @@ export function KeyField({
         ref={keyRef}
         type="password"
         defaultValue=""
-        onChange={(event) => onKeyEntered(event.target.value !== '')}
+        // The server ignores a blank key, so only a nonblank one counts.
+        onChange={(event) => onKeyEntered(event.target.value.trim() !== '')}
         autoComplete="off"
         spellCheck={false}
         className="h-8"
