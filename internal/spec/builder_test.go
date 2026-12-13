@@ -3850,18 +3850,25 @@ steps:
 	})
 }
 
-// TestHarnessMCPServersNotYet covers every way mcp_servers can reach a
-// harness.run attempt: without the refusal, each one becomes a CLI flag.
+// TestHarnessMCPServersNotYet covers every way mcp_servers can reach an
+// attempt of a harness.run step: without the refusal, each one becomes a CLI
+// flag. The inherited values hold a dummy credential that the error must not
+// print.
 func TestHarnessMCPServersNotYet(t *testing.T) {
 	t.Parallel()
 
-	const want = `key "mcp_servers" of harness.run is not supported by this version of Dagu yet`
+	const (
+		want   = `key "mcp_servers" of harness.run is not supported by this version of Dagu yet`
+		secret = "dummy-secret"
+	)
 	tests := []struct {
-		name string
-		yaml string
+		name  string
+		yaml  string
+		field string
 	}{
 		{
-			name: "Step",
+			name:  "Step",
+			field: "with.mcp_servers",
 			yaml: `
 steps:
   - action: harness.run
@@ -3872,18 +3879,8 @@ steps:
 `,
 		},
 		{
-			name: "KebabAlias",
-			yaml: `
-steps:
-  - action: harness.run
-    with:
-      provider: codex
-      prompt: Review this repository
-      mcp-servers: [github]
-`,
-		},
-		{
-			name: "CustomHarnessOptionFlag",
+			name:  "CustomHarnessOptionFlag",
+			field: "with.mcp_servers",
 			yaml: `
 harnesses:
   gemini:
@@ -3899,7 +3896,8 @@ steps:
 `,
 		},
 		{
-			name: "ProviderReference",
+			name:  "ProviderReference",
+			field: "with.mcp_servers",
 			yaml: `
 params:
   - PROVIDER: claude
@@ -3912,11 +3910,15 @@ steps:
 `,
 		},
 		{
-			name: "InheritedFromDAGHarness",
+			name:  "InheritedFromDAGHarness",
+			field: "harness.mcp_servers",
 			yaml: `
 harness:
   provider: claude
-  mcp_servers: [github]
+  api-key: dummy-secret
+  mcp_servers:
+    - url: https://mcp.example.com
+      headers: {Authorization: Bearer dummy-secret}
 steps:
   - action: harness.run
     with:
@@ -3924,7 +3926,8 @@ steps:
 `,
 		},
 		{
-			name: "StepFallback",
+			name:  "StepFallback",
+			field: "with.fallback[0].mcp_servers",
 			yaml: `
 steps:
   - action: harness.run
@@ -3937,13 +3940,17 @@ steps:
 `,
 		},
 		{
-			name: "InheritedFallback",
+			name:  "InheritedFallback",
+			field: "harness.fallback[0].mcp_servers",
 			yaml: `
 harness:
   provider: claude
   fallback:
     - provider: codex
-      mcp_servers: [github]
+      api-key: dummy-secret
+      mcp_servers:
+        - url: https://mcp.example.com
+          headers: {Authorization: Bearer dummy-secret}
 steps:
   - action: harness.run
     with:
@@ -3958,6 +3965,8 @@ steps:
 			_, err := spec.LoadYAML(context.Background(), []byte(tt.yaml))
 			require.Error(t, err)
 			assert.Contains(t, err.Error(), want)
+			assert.Contains(t, err.Error(), tt.field)
+			assert.NotContains(t, err.Error(), secret)
 		})
 	}
 
@@ -3978,6 +3987,53 @@ steps:
 		_, err := spec.Load(context.Background(), child, spec.WithBaseConfig(base))
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), want)
+	})
+
+	// Defaults that no harness step runs do not stop the DAG.
+	t.Run("CommandOnlyDAGWithBaseConfig", func(t *testing.T) {
+		t.Parallel()
+
+		base := createTempYAMLFile(t, `
+harness:
+  provider: claude
+  mcp_servers: [github]
+`)
+		child := createTempYAMLFile(t, `
+steps:
+  - run: echo hello
+`)
+		_, err := spec.Load(context.Background(), child, spec.WithBaseConfig(base))
+		require.NoError(t, err)
+	})
+
+	// Only the reserved spelling is refused: mcp-servers stays the author's
+	// own CLI flag, as does a key that option_flags maps.
+	t.Run("RawFlagSpellingsLoad", func(t *testing.T) {
+		t.Parallel()
+
+		dag, err := spec.LoadYAML(context.Background(), []byte(`
+harnesses:
+  team-agent:
+    binary: team-agent
+    option_flags:
+      mcp-servers: --tag
+harness:
+  provider: claude
+  mcp-servers: inherited
+steps:
+  - action: harness.run
+    with:
+      prompt: Review this repository
+  - action: harness.run
+    with:
+      provider: team-agent
+      prompt: Review this repository
+      mcp-servers: release
+`))
+		require.NoError(t, err)
+		require.Len(t, dag.Steps, 2)
+		assert.Equal(t, "inherited", dag.Steps[0].ExecutorConfig.Config["mcp-servers"])
+		assert.Equal(t, "release", dag.Steps[1].ExecutorConfig.Config["mcp-servers"])
 	})
 }
 

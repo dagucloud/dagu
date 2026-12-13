@@ -2309,6 +2309,9 @@ func buildStepExecutor(ctx stepBuildContext, s *step, result *ir.Step) error {
 		if err := validateHarnessProviderConfig(defs, result.ExecutorConfig.Config); err != nil {
 			return err
 		}
+		if err := refuseHarnessMCPServers(result.ExecutorConfig.Config, stepConfig); err != nil {
+			return err
+		}
 		fallbacks, err := extractHarnessFallback(cloneMap(result.ExecutorConfig.Config))
 		if err != nil {
 			return err
@@ -2320,6 +2323,37 @@ func buildStepExecutor(ctx stepBuildContext, s *step, result *ir.Step) error {
 		}
 	}
 
+	return nil
+}
+
+// harnessMCPServersKey is the RFC 026 key of the MCP gateway, which this
+// version does not have.
+const harnessMCPServersKey = "mcp_servers"
+
+// refuseHarnessMCPServers rejects mcp_servers in any attempt of the effective
+// harness config, after the step has merged the harness defaults. stepConfig,
+// the step's own options, tells whether the key or the fallback list came
+// from the step or from the defaults. The error carries no value.
+func refuseHarnessMCPServers(config, stepConfig map[string]any) error {
+	_, ownFallback := stepConfig["fallback"]
+	for i, attempt := range ir.HarnessAttempts(config) {
+		if _, exists := attempt[harnessMCPServersKey]; !exists {
+			continue
+		}
+		var field string
+		switch _, own := stepConfig[harnessMCPServersKey]; {
+		case i == 0 && own:
+			field = "with." + harnessMCPServersKey
+		case i == 0:
+			field = "harness." + harnessMCPServersKey
+		case ownFallback:
+			field = fmt.Sprintf("with.fallback[%d].%s", i-1, harnessMCPServersKey)
+		default:
+			field = fmt.Sprintf("harness.fallback[%d].%s", i-1, harnessMCPServersKey)
+		}
+		return ir.NewValidationError(field, nil,
+			fmt.Errorf("key %q of harness.run is not supported by this version of Dagu yet", harnessMCPServersKey))
+	}
 	return nil
 }
 
