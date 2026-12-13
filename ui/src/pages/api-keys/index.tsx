@@ -38,6 +38,9 @@ import {
 } from 'lucide-react';
 import { useCallback, useContext, useEffect, useState } from 'react';
 import { APIKeyFormModal } from './APIKeyFormModal';
+import { surfaceLabel } from './keyForm';
+import { serviceAccountPath } from '../service-accounts/shared';
+import { KeyDialog } from '../service-accounts/dialogs';
 import { I18nText } from '@/i18n/I18nText';
 import { useI18n } from '@/i18n/I18nProvider';
 import { useProjects } from '@/contexts/ProjectContext';
@@ -204,18 +207,22 @@ function OwnerLimit({ apiKey }: { apiKey: APIKey }): React.ReactElement | null {
   );
 }
 
-function surfaceLabel(surface: string): string {
-  if (surface === 'rest_api') return 'REST';
-  if (surface === 'mcp') return 'MCP';
-  if (surface === 'a2a') return 'A2A';
-  return surface;
+function isServiceAccountKey(key: APIKey): boolean {
+  return key.attributionClass !== 'user_owned';
 }
 
 function attributionLabel(key: APIKey): string {
-  if (key.attributionClass === 'user_owned') {
+  if (!isServiceAccountKey(key)) {
     return key.ownerUsername || key.ownerUserId || 'User owned';
   }
   return key.serviceAccountName || 'Service account';
+}
+
+/** The page of a service-account key's account, where its keys are managed. */
+function accountPath(key: APIKey): string | undefined {
+  return isServiceAccountKey(key) && key.serviceAccountId
+    ? serviceAccountPath(key.serviceAccountId)
+    : undefined;
 }
 
 export default function APIKeysPage() {
@@ -223,6 +230,7 @@ export default function APIKeysPage() {
   const license = useLicense();
   const isAdmin = useIsAdmin();
   const canManage = useCanManageAPIKeys();
+  const { ts } = useI18n();
   const appBarContext = useContext(AppBarContext);
   const [apiKeys, setApiKeys] = useState<APIKey[]>([]);
   const [isLoading, setIsLoading] = useState(true);
@@ -468,9 +476,18 @@ export default function APIKeysPage() {
                           <I18nText text={'Service'} />
                         )}
                       </Badge>
-                      <span className="max-w-[140px] truncate text-xs text-muted-foreground">
-                        {attributionLabel(key)}
-                      </span>
+                      {accountPath(key) ? (
+                        <Link
+                          to={accountPath(key)!}
+                          className="max-w-[140px] truncate text-xs text-muted-foreground underline"
+                        >
+                          {attributionLabel(key)}
+                        </Link>
+                      ) : (
+                        <span className="max-w-[140px] truncate text-xs text-muted-foreground">
+                          {attributionLabel(key)}
+                        </span>
+                      )}
                     </div>
                   </TableCell>
                   <TableCell>
@@ -496,10 +513,16 @@ export default function APIKeysPage() {
                         </Button>
                       </DropdownMenuTrigger>
                       <DropdownMenuContent align="end">
-                        <DropdownMenuItem onClick={() => setEditingKey(key)}>
-                          <Pencil className="h-4 w-4 mr-2" />
-                          <I18nText text={'Edit'} />
-                        </DropdownMenuItem>
+                        {/* A service-account key from a node older than
+                            service accounts names no account; that node
+                            edits it. */}
+                        {(!isServiceAccountKey(key) ||
+                          key.serviceAccountId) && (
+                          <DropdownMenuItem onClick={() => setEditingKey(key)}>
+                            <Pencil className="h-4 w-4 mr-2" />
+                            <I18nText text={'Edit'} />
+                          </DropdownMenuItem>
+                        )}
                         <DropdownMenuItem
                           onClick={() => setDeletingKey(key)}
                           className="text-destructive"
@@ -527,9 +550,11 @@ export default function APIKeysPage() {
         }}
       />
 
-      {/* Edit API Key Modal */}
+      {/* Edit API Key Modal: a user's key here; a service account's key
+          changes only its name, description, and surfaces, since its access
+          is the account's. */}
       <APIKeyFormModal
-        open={!!editingKey}
+        open={!!editingKey && !isServiceAccountKey(editingKey)}
         apiKey={editingKey || undefined}
         onClose={() => setEditingKey(null)}
         onSuccess={() => {
@@ -537,6 +562,22 @@ export default function APIKeysPage() {
           fetchAPIKeys();
         }}
       />
+      {editingKey?.serviceAccountId && isServiceAccountKey(editingKey) && (
+        <KeyDialog
+          accountId={editingKey.serviceAccountId}
+          apiKey={editingKey}
+          onClose={() => setEditingKey(null)}
+          onSaved={() => {
+            setEditingKey(null);
+            fetchAPIKeys();
+          }}
+          onGone={(message) => {
+            setEditingKey(null);
+            setError(ts(message));
+            fetchAPIKeys();
+          }}
+        />
+      )}
 
       {/* Delete Confirmation */}
       <I18nProps>

@@ -1959,7 +1959,6 @@ export const baseEnglish = {
   'Select an artifact': 'Select an artifact',
   'Select at least one event before saving.':
     'Select at least one event before saving.',
-  'Select attribution': 'Select attribution',
   'Select channel': 'Select channel',
   'Select connection': 'Select connection',
   'Select one workspace in the sidebar.':
@@ -1980,7 +1979,10 @@ export const baseEnglish = {
   'Server Status': 'Server Status',
   Service: 'Service',
   'Service account': 'Service account',
-  'Service Account Name': 'Service Account Name',
+  Owner: 'Owner',
+  'Select a service account': 'Select a service account',
+  'New service account': 'New service account',
+  "The key uses the account's access:": "The key uses the account's access:",
   Services: 'Services',
   Session: 'Session',
   'Session scope:': 'Session scope:',
@@ -3491,6 +3493,41 @@ export const baseEnglish = {
   "Couldn't load inventories.": "Couldn't load inventories.",
   "Couldn't load node labels.": "Couldn't load node labels.",
   'Dagu restarted. Reload to continue.': 'Dagu restarted. Reload to continue.',
+  'The service account or key no longer exists, or you no longer manage it.':
+    'The service account or key no longer exists, or you no longer manage it.',
+  'A service account with this name already exists.':
+    'A service account with this name already exists.',
+  'A service account holds at most 10 keys. Delete one of its keys to create another.':
+    'A service account holds at most 10 keys. Delete one of its keys to create another.',
+  'An API key with this name already exists.':
+    'An API key with this name already exists.',
+  'Only an admin can give a service account a server-wide role, a workspace grant, or a grant on a project you do not manage.':
+    'Only an admin can give a service account a server-wide role, a workspace grant, or a grant on a project you do not manage.',
+  'The request failed.': 'The request failed.',
+  'Edit service account': 'Edit service account',
+  'Create service account': 'Create service account',
+  'Create account': 'Create account',
+  'Service Accounts': 'Service Accounts',
+  'Identities for automation. An account holds the access; its keys prove the caller is the account.':
+    'Identities for automation. An account holds the access; its keys prove the caller is the account.',
+  'Loading service accounts...': 'Loading service accounts...',
+  'No service accounts found. Create one to get started.':
+    'No service accounts found. Create one to get started.',
+  'Failed to load service accounts': 'Failed to load service accounts',
+  'Failed to load the service account': 'Failed to load the service account',
+  'This account has no keys.': 'This account has no keys.',
+  'Disable service account': 'Disable service account',
+  'Delete service account': 'Delete service account',
+  'Delete API key': 'Delete API key',
+  'Disable "{name}"? Its keys stop working until the account is enabled again.':
+    'Disable "{name}"? Its keys stop working until the account is enabled again.',
+  'Delete "{name}" and its keys? Anything using its keys loses access at once.':
+    'Delete "{name}" and its keys? Anything using its keys loses access at once.',
+  'Delete the key "{name}"? Anything using it loses access at once. The account and its other keys stay.':
+    'Delete the key "{name}"? Anything using it loses access at once. The account and its other keys stay.',
+  'Select at least one accepted surface':
+    'Select at least one accepted surface',
+  'Select at least one workspace': 'Select at least one workspace',
 } as const;
 
 export type BaseStaticMessage = keyof typeof baseEnglish;

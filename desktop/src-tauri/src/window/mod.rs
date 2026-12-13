@@ -386,6 +386,15 @@ pub(crate) fn is_open(app: &AppHandle) -> bool {
         .any(|label| label.starts_with(LABEL_PREFIX))
 }
 
+/// Loads the page of each window of Dagu again.
+pub(crate) fn reload(app: &AppHandle) {
+    for (label, window) in app.webview_windows() {
+        if label.starts_with(LABEL_PREFIX) {
+            let _ = window.reload();
+        }
+    }
+}
+
 /// Closes each window of Dagu, as when none can sign in.
 pub(crate) fn close(app: &AppHandle) {
     for (label, window) in app.webview_windows() {
