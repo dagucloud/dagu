@@ -983,6 +983,31 @@ func TestQueueProcessorWaitsWhileParked(t *testing.T) {
 	})
 }
 
+// A scan left for a retry passes at its deadline, though a wake that
+// changed nothing passed the queue before it.
+func TestQueueProcessorRetriesParkedScanOnTime(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		items := &pagedQueueScanStore{itemCount: 1, itemErr: errors.New("unreadable item")}
+		queues := &countingQueueListStore{QueueStore: items, names: []string{"main"}}
+		processor := NewQueueProcessor(queues, nil, &queueScanProcRepository{}, nil, config.Queues{})
+		notify := make(chan struct{})
+		processor.Start(t.Context(), notify)
+		defer processor.Stop()
+		synctest.Wait()
+		require.Equal(t, int32(1), items.scanCalls.Load())
+
+		time.Sleep(queueProcessFallbackInterval / 2)
+		notify <- struct{}{}
+		synctest.Wait()
+		require.Equal(t, int32(2), queues.lists.Load())
+		require.Equal(t, int32(1), items.scanCalls.Load(), "the retry is not due yet")
+
+		time.Sleep(queueProcessFallbackInterval / 2)
+		synctest.Wait()
+		require.Equal(t, int32(2), items.scanCalls.Load(), "the retry passes at its deadline")
+	})
+}
+
 func TestQueueProcessorWaitsForWorkerChange(t *testing.T) {
 	f := newQueueFixture(t).withDAG("waiting", 1).enqueueRuns(1)
 	workers := store.NewWorkerHeartbeatStore(file.NewCollection(filepath.Join(f.distributedDir, "workers")))
@@ -1312,6 +1337,8 @@ type pagedQueueScanStore struct {
 	revision  atomic.Int64
 	scanCalls atomic.Int32
 	itemCount int
+	// itemErr, when set, is the error each item's data reads with.
+	itemErr error
 }
 
 func (s *pagedQueueScanStore) Revision(context.Context, string) (int64, error) {
@@ -1336,7 +1363,7 @@ func (s *pagedQueueScanStore) ListCursor(
 	end := min(start+limit, s.itemCount)
 	items := make([]queuedomain.QueuedItemData, 0, end-start)
 	for i := start; i < end; i++ {
-		items = append(items, testQueuedItem{id: fmt.Sprintf("item-%03d", i)})
+		items = append(items, testQueuedItem{id: fmt.Sprintf("item-%03d", i), err: s.itemErr})
 	}
 	hasMore := end < s.itemCount
 	nextCursor := ""

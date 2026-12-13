@@ -258,6 +258,14 @@ func (q *queue) parkedWait(name string) (parkedWait, bool) {
 	return wait, wait.worker || wait.capacity
 }
 
+// retryAt returns when the queue's parked scan retries although nothing
+// changed, and false when it waits for a change alone.
+func (q *queue) retryAt() (time.Time, bool) {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	return q.scanRetryAt, q.parked && !q.scanRetryAt.IsZero()
+}
+
 func (q *queue) advanceScan(generation queueScanGeneration, cursor string, retryNeeded bool) {
 	q.mu.Lock()
 	defer q.mu.Unlock()
@@ -474,9 +482,15 @@ func (p *QueueProcessor) Stop() {
 func (p *QueueProcessor) loop(ctx context.Context) {
 	var fallback <-chan time.Time
 	var waits []parkedWait
+	var retryAt time.Time
 	for {
 		if fallback == nil {
-			fallback = time.After(p.fallbackInterval)
+			// A parked scan due for a retry sooner passes at its deadline.
+			delay := p.fallbackInterval
+			if !retryAt.IsZero() {
+				delay = min(delay, time.Until(retryAt))
+			}
+			fallback = time.After(delay)
 		}
 		var recheck <-chan time.Time
 		if len(waits) > 0 {
@@ -505,6 +519,7 @@ func (p *QueueProcessor) loop(ctx context.Context) {
 		}
 		fallback = nil
 		waits = nil
+		retryAt = time.Time{}
 
 		if !p.awaitMinInterval(ctx, minInterval) {
 			return
@@ -536,16 +551,16 @@ func (p *QueueProcessor) loop(ctx context.Context) {
 		// Remove inactive non-global queues
 		p.removeInactiveQueues(activeQueues)
 
-		waits = p.processActiveQueues(ctx, activeQueues)
+		waits, retryAt = p.processActiveQueues(ctx, activeQueues)
 	}
 }
 
 // processActiveQueues returns what the parked queues wait for that no event
-// reports.
-func (p *QueueProcessor) processActiveQueues(ctx context.Context, activeQueues map[string]struct{}) []parkedWait {
+// reports, and the earliest retry deadline of a parked scan, zero when none.
+func (p *QueueProcessor) processActiveQueues(ctx context.Context, activeQueues map[string]struct{}) ([]parkedWait, time.Time) {
 	workerCount := min(len(activeQueues), maxConcurrentQueueScans)
 	if workerCount == 0 {
-		return nil
+		return nil, time.Time{}
 	}
 	workerSnapshot := p.loadWorkerHeartbeatSnapshot(ctx)
 	workerGeneration := workerSnapshot.generation(p.workerHeartbeatStore != nil, p.workerStaleAfter)
@@ -585,17 +600,24 @@ sendQueues:
 	wg.Wait()
 	// A closed admission leaves every queue as it is.
 	if p.admissionClosed() {
-		return nil
+		return nil, time.Time{}
 	}
 	var waits []parkedWait
+	var retryAt time.Time
 	for name := range activeQueues {
-		if v, ok := p.queues.Load(name); ok {
-			if wait, ok := v.(*queue).parkedWait(name); ok {
-				waits = append(waits, wait)
-			}
+		v, ok := p.queues.Load(name)
+		if !ok {
+			continue
+		}
+		q := v.(*queue)
+		if wait, ok := q.parkedWait(name); ok {
+			waits = append(waits, wait)
+		}
+		if at, ok := q.retryAt(); ok && (retryAt.IsZero() || at.Before(retryAt)) {
+			retryAt = at
 		}
 	}
-	return waits
+	return waits, retryAt
 }
 
 // parkedWaitChanged reports whether what a parked queue waits for has
