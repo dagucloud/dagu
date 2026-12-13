@@ -67,7 +67,6 @@ const CANCEL: &str = "Cancel";
 
 // The IDs of the menu items.
 const OPEN: &str = "open";
-const OPEN_IN_BROWSER: &str = "open-in-browser";
 const PAUSE: &str = "pause";
 const RESUME: &str = "resume";
 const START: &str = "start";
@@ -147,7 +146,7 @@ pub(crate) fn shown(app: &AppHandle) -> bool {
 }
 
 /// Shows that another Dagu, the process pid, serves the profile at url
-/// without the local socket, and offers it in the browser while its
+/// without the local socket, and shows its address while its
 /// discovery record, at record, remains, until the process ends (RFC 033
 /// §Existing Dagu install).
 pub(crate) fn show_other_server(app: &AppHandle, url: String, pid: u32, record: PathBuf) {
@@ -281,12 +280,6 @@ fn menu(app: &AppHandle, view: &View, in_window: bool) -> tauri::Result<Menu<Wry
     }
     separator()?;
     action(OPEN, "Open Dagu", true, Icon::AppWindow)?;
-    action(
-        OPEN_IN_BROWSER,
-        "Open in Browser",
-        view.url.is_some(),
-        Icon::Globe,
-    )?;
     separator()?;
     match view.paused {
         Some(true) => action(RESUME, "Resume Schedules", true, Icon::Play)?,
@@ -540,11 +533,6 @@ fn act(app: &AppHandle, id: &str) -> Result<(), String> {
     let view = app.state::<Tray>().view.lock().unwrap().clone();
     match id {
         OPEN => startup::open(app),
-        OPEN_IN_BROWSER => {
-            if let Some(url) = view.url {
-                window::open(url).map_err(|err| format!("Cannot open the browser: {err}"))?;
-            }
-        }
         START => {
             service::send(Command::Start)?;
             poll_now(app);

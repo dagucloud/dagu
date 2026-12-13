@@ -117,7 +117,7 @@ dismisses the error.
   runs, yellow while it starts or stops or its schedules are paused, gray
   while it is stopped and red when it failed. A second line shows a
   scheduler that is not active while Dagu runs, such as one on standby.
-  The menu has Open Dagu, Open in Browser, Pause or Resume Schedules, Stop
+  The menu has Open Dagu, Pause or Resume Schedules, Stop
   or Start Dagu, Open Data Folder, Show Logs, Check for Updates, Settings
   and Quit Dagu Desktop. On macOS, the main actions have icons in the
   colors of the menu.
@@ -151,7 +151,7 @@ dismisses the error.
   for that command on its next start. Changing these settings leaves the
   current service and any explicit Stop Dagu in effect.
 - The window acts as one Dagu user, the desktop user, and has no Sign out.
-  Open in Browser reaches the same server through its normal sign-in page.
+  Settings shows the web address for the normal browser sign-in page.
 - Without a tray, as on GNOME without an indicator extension, the app stays
   a normal window whose menu holds the same controls. With no icon to keep,
   its Quit only ends the app.
@@ -163,8 +163,8 @@ LaunchAgent, a Homebrew service, the Windows service or a `dagu start-all`
 in a terminal, Dagu Desktop does not start its own server and never
 starts, stops or updates the other one. When it cannot tell whether
 another Dagu owns the profile, it asks before using it, and offers a
-separate profile. The tray names it ("Run by
-launchd") and offers Open in Browser. A server opens in the window only
+separate profile. The tray shows the address of a verified server.
+A server opens in the window only
 when it opted in to the local transport. A later phase adds "Let Dagu
 Desktop run Dagu".
 
@@ -220,9 +220,9 @@ All methods keep the data folder.
 | Dagu exits repeatedly | Restarts with backoff; after three failures in a minute, "Dagu keeps stopping" with Show Logs. |
 | Saved port taken | Window and scheduling keep working over the local socket; the tray names the port's holder and offers Retry and "Use another port". |
 | Scheduler on standby | The UI works; the tray names the active scheduler when known. |
-| Another server serves the profile | Opens it when it opted in, else offers Open in Browser. |
+| Another server serves the profile | Opens it when it opted in, else shows its address. |
 | Profile not eligible | Says why (for example "This profile is served at a fixed address") and keeps it on its existing service. |
-| Local transport unavailable | The window offers Open in Browser and says why, and shows Dagu once it answers again. |
+| Local transport unavailable | The tray explains the problem. The window shows Dagu once it answers again. |
 | Window cannot sign in | Dagu shows as running and the tray says why. With a tray, the window closes. Open Dagu asks an administrator to sign in once, or opens the browser when the profile uses basic authentication. |
 | Background items not allowed (macOS) | "Allow Dagu Desktop in Login Items", which opens System Settings. |
 | Run isolation unavailable (Windows) | Dagu does not start; the tray explains why. |
@@ -598,7 +598,7 @@ token to a server it has not identified through the OS.
   the OS attributes to that process.
 - **Startup decision** under the start-serialization lock: open a server
   of this profile that has the local transport; leave a verified server
-  without it alone and offer Open in Browser. When the profile shows
+  without it alone and show its address. When the profile shows
   another Dagu that cannot be verified, such as an older server without a
   discovery record, a held scheduler lock, a fresh entry in the service
   registry, or a known service definition (`installer.sh`, Homebrew, the
