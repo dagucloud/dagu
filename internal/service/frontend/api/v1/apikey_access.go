@@ -192,6 +192,13 @@ func (a *API) refuseGrantsOnDeleting(ctx context.Context, grants []auth.ProjectG
 func (m *apiKeyManager) toAPIKey(key *auth.APIKey) api.APIKey {
 	apiKey := toAPIKey(key)
 	apiKey.ProjectGrants = m.namedGrants(key.ProjectGrants)
+	if access := key.EffectiveAccess; access != nil {
+		apiKey.EffectiveAccess = &api.APIKeyAccess{
+			Role:            api.UserRole(access.Role),
+			WorkspaceAccess: toAPIWorkspaceAccess(access.WorkspaceAccess),
+			ProjectGrants:   m.namedGrants(access.ProjectGrants),
+		}
+	}
 	return apiKey
 }
 

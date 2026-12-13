@@ -417,11 +417,11 @@ func (a *API) requireCommunityAPIKeyLimit(ctx context.Context) error {
 		return nil
 	}
 
-	keys, err := a.authService.ListAPIKeys(ctx)
+	count, err := a.authService.CountAPIKeys(ctx)
 	if err != nil {
 		return err
 	}
-	if len(keys) < communityAPIKeyLimit {
+	if count < communityAPIKeyLimit {
 		return nil
 	}
 

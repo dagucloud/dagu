@@ -25989,6 +25989,8 @@ components:
           $ref: "#/components/schemas/WorkspaceAccess"
         projectGrants:
           $ref: "#/components/schemas/ProjectGrants"
+        effectiveAccess:
+          $ref: "#/components/schemas/APIKeyAccess"
         allowedSurfaces:
           type: array
           minItems: 1
@@ -26046,6 +26048,20 @@ components:
         - createdAt
         - updatedAt
         - createdBy
+
+    APIKeyAccess:
+      type: object
+      description: "Access of a user's API key under its owner's current access: in the server, each workspace, and each project, the lower of the key's role and the owner's, and no role where either has none. Present only on a user's key whose owner exists, is enabled, and can be read."
+      properties:
+        role:
+          $ref: "#/components/schemas/UserRole"
+        workspaceAccess:
+          $ref: "#/components/schemas/WorkspaceAccess"
+        projectGrants:
+          $ref: "#/components/schemas/ProjectGrants"
+      required:
+        - role
+        - workspaceAccess
 
     APIKeyResponse:
       type: object

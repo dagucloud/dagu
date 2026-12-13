@@ -87,15 +87,28 @@ func startWith(t *testing.T, seed func(home string), env ...string) *instance {
 	if seed != nil {
 		seed(home)
 	}
-	port := harness.FreePort(t)
-	server := harness.NewRunner(t).StartWithEnv(append([]string{
+	return serve(t, harness.NewRunner(t), append(serverEnv(home), env...), "start-all")
+}
+
+// serverEnv returns the environment of a server in home with built-in
+// authentication and an admin.
+func serverEnv(home string) []string {
+	return []string{
 		"DAGU_HOME=" + home,
 		"DAGU_COORDINATOR_ENABLED=false",
 		"DAGU_AUTH_MODE=builtin",
 		"DAGU_AUTH_BUILTIN_TOKEN_SECRET=conformance-secret-conformance-secret",
 		"DAGU_AUTH_BUILTIN_INITIAL_ADMIN_USERNAME=admin",
 		"DAGU_AUTH_BUILTIN_INITIAL_ADMIN_PASSWORD=adminpass123",
-	}, env...), "start-all", "--host=127.0.0.1", fmt.Sprintf("--port=%d", port))
+	}
+}
+
+// serve starts command, a server command, with env, waits until it is
+// healthy, and signs the admin in.
+func serve(t *testing.T, dagu *harness.Runner, env []string, command string) *instance {
+	t.Helper()
+	port := harness.FreePort(t)
+	server := dagu.StartWithEnv(env, command, "--host=127.0.0.1", fmt.Sprintf("--port=%d", port))
 	t.Cleanup(server.Stop)
 	in := &instance{base: fmt.Sprintf("http://127.0.0.1:%d", port)}
 	deadline := time.Now().Add(harness.WaitTimeout(t))
