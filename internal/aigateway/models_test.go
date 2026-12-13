@@ -208,8 +208,13 @@ func TestReadModelsErrors(t *testing.T) {
 				preset = "anthropic"
 			}
 			conn, src := modelsConnection(srv, preset, tt.protocol, connection.AuthBearer)
-			ctx, cancel := context.WithTimeout(t.Context(), 500*time.Millisecond)
-			defer cancel()
+			ctx := t.Context()
+			if tt.name == "Slow" {
+				// Only the slow provider meets this deadline; the others answer.
+				var cancel context.CancelFunc
+				ctx, cancel = context.WithTimeout(ctx, 500*time.Millisecond)
+				defer cancel()
+			}
 			_, _, err := newModelsReader(t, src).ReadModels(ctx, conn)
 			require.Error(t, err)
 			assert.Contains(t, err.Error(), tt.want)

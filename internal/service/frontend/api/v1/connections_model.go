@@ -87,14 +87,14 @@ func (a *API) createModelConnection(ctx context.Context, ws string, body *api.Cr
 	if err != nil {
 		return nil, err
 	}
-	updated, _, _, err := a.connectEngine.UpdateModel(ctx, created, connect.ModelUpdate{Key: key, Endpoints: endpoints})
+	change, err := a.connectEngine.UpdateModel(ctx, created, connect.ModelUpdate{Key: key, Endpoints: endpoints})
 	if err != nil {
 		if removeErr := a.connectEngine.Remove(context.WithoutCancel(ctx), created); removeErr != nil {
 			logger.Warn(ctx, "Failed to remove a model connection whose key was not saved", tag.Name(created.Name), tag.Error(removeErr))
 		}
 		return nil, connectionWriteError("save the connection's key", err)
 	}
-	return updated, nil
+	return change.Updated, nil
 }
 
 // storeInWorkspace stores conn, a new connection of ws. Workspace deletes
@@ -124,20 +124,21 @@ func (a *API) updateModelConnection(ctx context.Context, conn *connection.Connec
 		}
 		u.Endpoints = endpoints
 	}
-	updated, previous, written, err := a.connectEngine.UpdateModel(ctx, conn, u)
+	change, err := a.connectEngine.UpdateModel(ctx, conn, u)
 	if errors.Is(err, connection.ErrNotFound) {
 		return api.Connection{}, errConnectionNotFound
 	}
 	if err != nil {
 		return api.Connection{}, connectionWriteError("update connection", err)
 	}
+	updated := change.Updated
 	details := connectionAuditDetails(updated)
 	details["key_set"] = u.Key != ""
-	if before := modelOrigins(previous); !maps.Equal(before, modelOrigins(updated)) {
+	if before := modelOrigins(change.Previous); !maps.Equal(before, modelOrigins(updated)) {
 		details["previous_origins"] = before
 	}
 	a.logAudit(ctx, audit.CategoryConnection, "connection_update", details)
-	if written {
+	if change.Written {
 		a.refreshModels(updated)
 	}
 	return a.connectionResponse(ctx, updated)
