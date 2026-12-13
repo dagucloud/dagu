@@ -376,6 +376,8 @@ fn runs_menu(
             Some(step) => format!("{} — {step}", run.name),
             None => run.name.clone(),
         };
+        // A menu reads & as the mark of a mnemonic, and && as an &.
+        let text = text.replace('&', "&&");
         submenu.append(&MenuItem::with_id(
             app,
             run_item(run),
