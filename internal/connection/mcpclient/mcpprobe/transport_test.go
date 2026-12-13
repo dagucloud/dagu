@@ -20,16 +20,21 @@ func TestTransport(t *testing.T) {
 	f := newFixture(t, func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusTeapot) })
 	client := &http.Client{Transport: f.client.Transport(f.credential())}
 
-	resp, err := client.Post(f.srv.URL+testPath, "application/json", strings.NewReader(`{}`))
+	post := func(url string) (int, error) {
+		resp, err := client.Post(url, "application/json", strings.NewReader(`{}`))
+		if err != nil {
+			return 0, err
+		}
+		defer func() { _ = resp.Body.Close() }()
+		return resp.StatusCode, nil
+	}
+
+	status, err := post(f.srv.URL + testPath)
 	require.NoError(t, err)
-	require.NoError(t, resp.Body.Close())
-	assert.Equal(t, http.StatusTeapot, resp.StatusCode)
+	assert.Equal(t, http.StatusTeapot, status)
 
 	for _, other := range []string{f.srv.URL + "/mcp", f.srv.URL + "/mcp/path-secret?sig=other", "https://example.com" + testPath} {
-		resp, err := client.Post(other, "application/json", strings.NewReader(`{}`))
-		if err == nil {
-			_ = resp.Body.Close()
-		}
+		_, err := post(other)
 		require.ErrorIs(t, err, errOtherURL, other)
 	}
 

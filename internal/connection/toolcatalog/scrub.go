@@ -370,15 +370,16 @@ func (s *scrubber) names(schemas map[string]any) error {
 // scrubResult returns raw, JSON that a tool returned, with the stored
 // values masked in every string, keys included. It fails with
 // result_unsafe when a number holds a value, or when masking makes two
-// keys of one object equal.
-func (s *scrubber) scrubResult(raw json.RawMessage) (json.RawMessage, error) {
+// keys of one object equal. Under decoded, raw was decoded before, which
+// can rewrite a number, so any number fails when a value could be one.
+func (s *scrubber) scrubResult(raw json.RawMessage, decoded bool) (json.RawMessage, error) {
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.UseNumber()
 	var v any
 	if dec.Decode(&v) != nil {
 		return nil, errStaticNotMCP
 	}
-	v, err := s.resultValue(v)
+	v, err := s.resultValue(v, decoded && s.numeric())
 	if err != nil {
 		return nil, err
 	}
@@ -389,17 +390,18 @@ func (s *scrubber) scrubResult(raw json.RawMessage) (json.RawMessage, error) {
 	return out, nil
 }
 
-func (s *scrubber) resultValue(v any) (any, error) {
+// resultValue scrubs v. Under noNumbers, any number fails.
+func (s *scrubber) resultValue(v any, noNumbers bool) (any, error) {
 	switch v := v.(type) {
 	case json.Number:
-		if s.holds(v.String()) {
+		if noNumbers || s.holds(v.String()) {
 			return nil, errResultUnsafe
 		}
 	case string:
 		return s.mask(v), nil
 	case []any:
 		for i, item := range v {
-			scrubbed, err := s.resultValue(item)
+			scrubbed, err := s.resultValue(item, noNumbers)
 			if err != nil {
 				return nil, err
 			}
@@ -412,7 +414,7 @@ func (s *scrubber) resultValue(v any) (any, error) {
 			if _, taken := out[masked]; taken {
 				return nil, errResultUnsafe
 			}
-			scrubbed, err := s.resultValue(item)
+			scrubbed, err := s.resultValue(item, noNumbers)
 			if err != nil {
 				return nil, err
 			}
@@ -421,4 +423,15 @@ func (s *scrubber) resultValue(v any) (any, error) {
 		return out, nil
 	}
 	return v, nil
+}
+
+// numeric reports whether a stored value could be written as a JSON
+// number.
+func (s *scrubber) numeric() bool {
+	for _, v := range slices.Concat(s.parts, s.wholes) {
+		if v != "" && strings.Trim(v, "0123456789+-.eE") == "" {
+			return true
+		}
+	}
+	return false
 }

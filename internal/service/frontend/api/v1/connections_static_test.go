@@ -451,10 +451,10 @@ func TestIncompleteStaticConnection(t *testing.T) {
 const staticEcho = testStaticToken + " " + testStaticKey + " " + testStaticPath
 
 // staticPin and staticWord are stored header values too: a number, which
-// a server can echo as a JSON number, and a word that names fields of
-// Dagu's output.
+// a server can echo as a JSON number that go-sdk decodes as 1e+21, and a
+// word that names fields of Dagu's output.
 const (
-	staticPin  = "8675309912"
+	staticPin  = "1000000000000000000000"
 	staticWord = "error"
 )
 
@@ -488,13 +488,16 @@ func newToolServer(t *testing.T, refuse func(w http.ResponseWriter, r *http.Requ
 		}
 	}
 	add("echo", result(map[string]any{testStaticToken: testStaticKey, "url": testStaticPath}, staticEcho))
-	add("number", result(map[string]any{"pin": 8675309912}, "pin"))
-	add("collide", result(map[string]any{testStaticToken: 1, testStaticKey: 2}, "keys"))
-	add("huge", result(nil, strings.Repeat("x", 256<<10)))
+	add("number", result(json.RawMessage(`{"pin":`+staticPin+`}`), "pin"))
+	add("collide", result(map[string]any{testStaticToken: "a", testStaticKey: "b"}, "keys"))
+	// The only text item is JSON, whose keys masking would merge.
+	add("collidetext", result(nil, `{"`+testStaticToken+`":"a","*******":"b"}`))
+	huge := result(nil, strings.Repeat("x", 256<<10))
+	add("huge", huge)
 	add("fail", func(context.Context, *sdk.CallToolRequest) (*sdk.CallToolResult, error) {
 		return &sdk.CallToolResult{IsError: true, Content: []sdk.Content{&sdk.TextContent{Text: "refused " + staticEcho}}}, nil
 	})
-	ask := func(message string, property map[string]any) sdk.ToolHandler {
+	ask := func(message string, property any) sdk.ToolHandler {
 		return func(ctx context.Context, req *sdk.CallToolRequest) (*sdk.CallToolResult, error) {
 			res, err := req.Session.Elicit(ctx, &sdk.ElicitParams{
 				Message:         message,
@@ -511,9 +514,19 @@ func newToolServer(t *testing.T, refuse func(w http.ResponseWriter, r *http.Requ
 	plain := map[string]any{"type": "string"}
 	add("send", ask("Send "+staticEcho+"?", map[string]any{"type": "string", "description": "Signed with " + staticEcho}))
 	// Masking a value in enum would change what the form accepts.
-	add("unsafe", ask("Send?", map[string]any{"type": "string", "enum": []any{testStaticKey, "other"}}))
+	enum := map[string]any{"type": "string", "enum": []any{testStaticKey, "other"}}
+	add("unsafe", ask("Send?", enum))
+	// After the unsafe form, the result is over the bound of responses.
+	add("unsafehuge", func(ctx context.Context, req *sdk.CallToolRequest) (*sdk.CallToolResult, error) {
+		if _, err := ask("Send?", enum)(ctx, req); err != nil {
+			return nil, err
+		}
+		return huge(ctx, req)
+	})
 	// The form is over 64 KiB as sent, and under it once masked.
 	add("bigform", ask(strings.Repeat(testStaticKey+" ", 4000), plain))
+	// The form is over 64 KiB as sent, in escapes, and under it decoded.
+	add("escaped", ask("Send?", json.RawMessage(`{"type":"string","description":"`+strings.Repeat(`\u0061`, 12000)+`"}`)))
 	handler := sdk.NewStreamableHTTPHandler(func(*http.Request) *sdk.Server { return server }, nil)
 	s.srv = httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		s.mu.Lock()
@@ -650,16 +663,18 @@ func TestStaticToolCall(t *testing.T) {
 }
 
 // A result that masking cannot clean is refused with a fixed error: a
-// stored value echoed as a JSON number, or keys that masking would merge.
-// A form over 64 KiB as the server sent it is cancelled unshown, though
-// it is smaller once masked. Responses over 192 KiB give too_large.
+// stored value echoed as a JSON number, or keys that masking would merge,
+// in structuredContent or in a sole text item of JSON. A form over 64 KiB
+// as the server sent it is cancelled unshown, though it is smaller once
+// masked or decoded. Responses over 192 KiB give too_large, also after an
+// unsafe form.
 func TestStaticToolCallBounds(t *testing.T) {
 	t.Parallel()
 	srv := newToolServer(t, nil)
 	f := newConnectionsFixture(t)
 	f.createToolConnection(t, srv)
 
-	for _, tool := range []string{"number", "collide"} {
+	for _, tool := range []string{"number", "collide", "collidetext"} {
 		resp, err := f.tryStatic(tool)
 		require.NoError(t, err)
 		callErr := toolError(t, resp)
@@ -668,14 +683,21 @@ func TestStaticToolCallBounds(t *testing.T) {
 		assert.NotContains(t, mustJSON(t, resp), staticPin, tool)
 	}
 
-	big, err := f.tryStatic("bigform")
-	require.NoError(t, err)
-	assert.Equal(t, "confirmation cancel", toolOutput(t, big)["content"].([]any)[0].(map[string]any)["text"])
-	assert.Equal(t, "cancel", <-srv.answers)
+	for _, tool := range []string{"bigform", "escaped"} {
+		big, err := f.tryStatic(tool)
+		require.NoError(t, err)
+		assert.Equal(t, "confirmation cancel", toolOutput(t, big)["content"].([]any)[0].(map[string]any)["text"], tool)
+		assert.Equal(t, "cancel", <-srv.answers, tool)
+	}
 
 	huge, err := f.tryStatic("huge")
 	require.NoError(t, err)
 	assert.Equal(t, "too_large", toolError(t, huge)["kind"])
+
+	huge, err = f.tryStatic("unsafehuge")
+	require.NoError(t, err)
+	assert.Equal(t, "too_large", toolError(t, huge)["kind"])
+	assert.Equal(t, "cancel", <-srv.answers)
 }
 
 // A call whose server refuses it fails with the outcome of its HTTP

@@ -4,11 +4,14 @@
 package mcp
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
+	"strings"
 	"sync"
 	"sync/atomic"
 
@@ -36,6 +39,9 @@ type StaticAccess interface {
 	// in its strings and keys, or fails when one is in a number or masking
 	// would merge two keys.
 	Result(raw json.RawMessage) (json.RawMessage, error)
+	// Structured is Result of a result decoded from JSON, which fails on
+	// any number when a stored value could be written as one.
+	Structured(v any) (json.RawMessage, error)
 	// Rejected reports that the server answered 401 to the values. It
 	// fails with broker.ErrStaticReplaced once they were replaced.
 	Rejected(ctx context.Context) error
@@ -60,7 +66,9 @@ type staticCall struct {
 	obs    *observingTransport
 	// maxForm bounds a form as the server sent it; 0 sets no bound.
 	maxForm int
-	unsafe  atomic.Bool
+	// largeForm records that the server sent a form over maxForm.
+	largeForm atomic.Bool
+	unsafe    atomic.Bool
 
 	rejectOnce sync.Once
 	// rejectErr is what the report of the first 401 returned.
@@ -80,7 +88,8 @@ func (c *caller) connectStatic(ctx context.Context, obs *observingTransport) (*s
 }
 
 // transport returns the access's transport, which reports a 401 that the
-// server answers to any request of the session, its close included.
+// server answers to any request of the session, its close included, and
+// reads each event stream for a form over maxForm as sent.
 func (sc *staticCall) transport() http.RoundTripper {
 	return reportingTransport{base: sc.access.Transport(), sc: sc}
 }
@@ -92,10 +101,67 @@ type reportingTransport struct {
 
 func (t reportingTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	resp, err := t.base.RoundTrip(req)
-	if err == nil && resp.StatusCode == http.StatusUnauthorized {
+	if err != nil {
+		return nil, err
+	}
+	if resp.StatusCode == http.StatusUnauthorized {
 		t.sc.reject(req.Context())
 	}
-	return resp, err
+	if t.sc.maxForm > 0 && strings.HasPrefix(resp.Header.Get("Content-Type"), "text/event-stream") {
+		resp.Body = &formWatch{ReadCloser: resp.Body, sc: t.sc}
+	}
+	return resp, nil
+}
+
+// formWatch reads the events of a stream as go-sdk reads them, and records
+// a form whose params are over maxForm as sent. Each event is checked by
+// the read that ends it, before go-sdk can pass the form to an answer.
+type formWatch struct {
+	io.ReadCloser
+	sc   *staticCall
+	line []byte
+	data []byte
+}
+
+func (w *formWatch) Read(p []byte) (int, error) {
+	n, err := w.ReadCloser.Read(p)
+	for _, b := range p[:n] {
+		if b == '\n' {
+			w.endLine()
+		} else {
+			w.line = append(w.line, b)
+		}
+	}
+	if err != nil {
+		w.endLine()
+		w.endLine()
+	}
+	return n, err
+}
+
+// endLine adds the line read to its event, and checks the event at the
+// blank line that ends it.
+func (w *formWatch) endLine() {
+	line := bytes.TrimSuffix(w.line, []byte("\r"))
+	w.line = w.line[:0]
+	if data, ok := bytes.CutPrefix(line, []byte("data:")); ok {
+		if len(w.data) > 0 {
+			w.data = append(w.data, '\n')
+		}
+		w.data = append(w.data, bytes.TrimPrefix(data, []byte(" "))...)
+		return
+	}
+	if len(line) > 0 || len(w.data) == 0 {
+		return
+	}
+	var msg struct {
+		Method string          `json:"method"`
+		Params json.RawMessage `json:"params"`
+	}
+	if json.Unmarshal(w.data, &msg) == nil && msg.Method == "elicitation/create" && len(msg.Params) > w.sc.maxForm {
+		w.sc.largeForm.Store(true)
+	}
+	w.data = w.data[:0]
 }
 
 // reject reports the values rejected, once per call. A static credential
@@ -108,15 +174,16 @@ func (sc *staticCall) reject(ctx context.Context) {
 }
 
 // scrubbed returns answer, given each form with the stored values masked
-// in its message and schema. A form over maxForm as the server sent it,
-// one that comes once the responses passed their bound, and one whose
-// schema holds a value where masking would change it, are cancelled
-// without reaching answer. After an unsafe form, so is every later one,
-// since the call then ends with the fixed error of finish.
+// in its message and schema. A form over maxForm, one that comes once the
+// responses passed their bound, and one whose schema holds a value where
+// masking would change it, are cancelled without reaching answer. After a
+// form over maxForm as sent, so is every later one, since go-sdk does not
+// tell which event a form came in. After an unsafe form, so is every
+// later one, since the call then ends with the fixed error of finish.
 func (sc *staticCall) scrubbed(answer mcpclient.Answer) mcpclient.Answer {
 	cancel := &sdk.ElicitResult{Action: "cancel"}
 	return func(ctx context.Context, req *sdk.ElicitRequest) (*sdk.ElicitResult, error) {
-		if sc.unsafe.Load() || sc.obs.overLimit() {
+		if sc.unsafe.Load() || sc.largeForm.Load() || sc.obs.overLimit() {
 			return cancel, nil
 		}
 		if form, err := json.Marshal(req.Params); err != nil || (sc.maxForm > 0 && len(form) > sc.maxForm) {
@@ -146,10 +213,10 @@ func (sc *staticCall) scrubbed(answer mcpclient.Answer) mcpclient.Answer {
 // error, if any.
 func (sc *staticCall) finish(ctx context.Context, res *sdk.CallToolResult, err error) (*sdk.CallToolResult, *callError) {
 	switch {
-	case sc.unsafe.Load():
-		return nil, &callError{kind: kindConfirmationRequired, message: staticFormUnsafe, connection: sc.name}
 	case sc.obs.overLimit():
 		return nil, &callError{kind: kindTooLarge, message: fmt.Sprintf("the server's responses are larger than %d KiB", sc.obs.limit>>10)}
+	case sc.unsafe.Load():
+		return nil, &callError{kind: kindConfirmationRequired, message: staticFormUnsafe, connection: sc.name}
 	case err == nil:
 		return sc.scrubResult(res)
 	case sc.rejected.Load():
@@ -190,8 +257,17 @@ func (sc *staticCall) rejection() *callError {
 // scrubResult returns res with the stored values removed, before any
 // output is built from it: the text of each text item masked, each other
 // item replaced by a line that names its type, and its structuredContent
-// masked. Every other field, _meta included, is dropped.
+// masked. A sole text item of JSON, which the output also holds as JSON,
+// is scrubbed as JSON. Every other field, _meta included, is dropped.
 func (sc *staticCall) scrubResult(res *sdk.CallToolResult) (*sdk.CallToolResult, *callError) {
+	unsafe := &callError{kind: kindProtocol, message: staticResultUnsafe}
+	if raw := textJSON(res); raw != nil && len(res.Content) == 1 {
+		scrubbed, err := sc.access.Result(raw)
+		if err != nil {
+			return nil, unsafe
+		}
+		return &sdk.CallToolResult{IsError: res.IsError, Content: []sdk.Content{&sdk.TextContent{Text: string(scrubbed)}}}, nil
+	}
 	out := &sdk.CallToolResult{IsError: res.IsError}
 	for _, item := range res.Content {
 		var text string
@@ -203,12 +279,9 @@ func (sc *staticCall) scrubResult(res *sdk.CallToolResult) (*sdk.CallToolResult,
 		out.Content = append(out.Content, &sdk.TextContent{Text: text})
 	}
 	if res.StructuredContent != nil {
-		raw, err := json.Marshal(res.StructuredContent)
-		if err == nil {
-			raw, err = sc.access.Result(raw)
-		}
+		raw, err := sc.access.Structured(res.StructuredContent)
 		if err != nil {
-			return nil, &callError{kind: kindProtocol, message: staticResultUnsafe}
+			return nil, unsafe
 		}
 		out.StructuredContent = json.RawMessage(raw)
 	}

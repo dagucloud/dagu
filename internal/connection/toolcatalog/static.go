@@ -174,7 +174,18 @@ func (c *StaticCall) Schema(schema json.RawMessage) (json.RawMessage, error) {
 // masked in every string, keys included. It fails when a number holds a
 // value, or when masking makes two keys of one object equal.
 func (c *StaticCall) Result(raw json.RawMessage) (json.RawMessage, error) {
-	return c.scrub.scrubResult(raw)
+	return c.scrub.scrubResult(raw, false)
+}
+
+// Structured returns v, a result decoded from JSON, scrubbed as Result
+// does. Decoding can rewrite a number, so any number fails when a value
+// could be written as one.
+func (c *StaticCall) Structured(v any) (json.RawMessage, error) {
+	raw, err := json.Marshal(v)
+	if err != nil {
+		return nil, errResultUnsafe
+	}
+	return c.scrub.scrubResult(raw, true)
 }
 
 // Rejected reports that the server answered 401 to the values, which makes
