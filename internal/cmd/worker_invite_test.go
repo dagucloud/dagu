@@ -621,6 +621,19 @@ func TestWorkerInviteConfiguredCoordinators(t *testing.T) {
 	assert.Len(t, fake.createRequests(), 1)
 }
 
+// A service registry with no coordinator, as on a server host whose shell
+// lacks the service's DAGU_HOME, is named in the error with the remedy.
+func TestWorkerInviteNoCoordinator(t *testing.T) {
+	t.Parallel()
+
+	home := configHome(t, "")
+
+	_, _, err := runWorkerInvite(t, home, "--address", testInviteAddress)
+
+	require.EqualError(t, err, "no coordinator found in "+filepath.Join(home, "data", "service-registry")+
+		": run this as the coordinator's user with its DAGU_HOME, or set worker.coordinators and the coordinators' peer.token")
+}
+
 // A worker.coordinators that holds no usable address fails, and the
 // coordinator in the service registry gets no create in its place.
 func TestWorkerInviteInvalidCoordinators(t *testing.T) {
