@@ -79,8 +79,8 @@ func (w *stepLogWriter) deliver() error {
 	defer func() {
 		// Later streams of w end with their own deadlines.
 		w.parentCtx = base
+		w.cancelStream()
 		if w.stream != nil {
-			w.cancelStream()
 			w.stream = nil
 			w.remoteSent, w.remoteChunks = 0, 0
 		}
