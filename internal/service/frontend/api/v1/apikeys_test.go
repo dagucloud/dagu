@@ -5,6 +5,7 @@ package api_test
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -18,6 +19,7 @@ import (
 	persisfile "github.com/dagucloud/dagu/v2/internal/persis/file"
 	"github.com/dagucloud/dagu/v2/internal/service/frontend"
 	"github.com/dagucloud/dagu/v2/internal/test"
+	"github.com/oapi-codegen/nullable"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -631,4 +633,66 @@ func TestAPIKeys_LastUsedAtUpdated(t *testing.T) {
 		resp.Unmarshal(t, &result)
 		return result.ApiKey.LastUsedAt != nil
 	}, 5*time.Second, 50*time.Millisecond, "last_used_at should be populated after API key usage")
+}
+
+// A key works until its expiresAt and is listed with it. Set to a past time,
+// the key answers as an unknown key does, status and body, and stays listed
+// as expired; null removes the expiry and the key works again. A create with
+// a past time answers 400, and each update's audit entry records the expiry.
+// No answer but the create and no entry holds the secret.
+func TestAPIKeys_Expiry(t *testing.T) {
+	t.Parallel()
+	server := setupBuiltinAuthServer(t, func(cfg *config.Config) { cfg.Server.Audit.Enabled = true })
+	admin := getAdminToken(t, server)
+	past := time.Now().Add(-time.Minute).UTC().Truncate(time.Second)
+	future := time.Now().Add(time.Hour).UTC().Truncate(time.Second)
+
+	request := newCreateAPIKeyRequest("expiring", api.UserRoleViewer)
+	request.ExpiresAt = &past
+	server.Client().Post("/api/v1/api-keys", request).WithBearerToken(admin).ExpectStatus(http.StatusBadRequest).Send(t)
+	request.ExpiresAt = &future
+	created := createAPIKey(t, server, admin, request)
+	require.NotNil(t, created.ApiKey.ExpiresAt)
+	assert.True(t, future.Equal(*created.ApiKey.ExpiresAt))
+	assert.Equal(t, false, valueOf(created.ApiKey.Expired))
+	server.Client().Get("/api/v1/dag-runs").WithBearerToken(created.Key).ExpectStatus(http.StatusOK).Send(t)
+
+	keyPath := "/api/v1/api-keys/" + created.ApiKey.Id
+	expiring := server.Client().Patch(keyPath, api.UpdateAPIKeyRequest{ExpiresAt: nullable.NewNullableWithValue(past)}).
+		WithBearerToken(admin).ExpectStatus(http.StatusOK).Send(t)
+	expired := server.Client().Get("/api/v1/dag-runs").WithBearerToken(created.Key).ExpectStatus(http.StatusUnauthorized).Send(t)
+	unknown := server.Client().Get("/api/v1/dag-runs").WithBearerToken("dagu_unknownKey").ExpectStatus(http.StatusUnauthorized).Send(t)
+	assert.Equal(t, unknown.Body, expired.Body)
+	var list api.APIKeysListResponse
+	listed := server.Client().Get("/api/v1/api-keys").WithBearerToken(admin).ExpectStatus(http.StatusOK).Send(t)
+	listed.Unmarshal(t, &list)
+	require.Len(t, list.ApiKeys, 1)
+	assert.Equal(t, true, valueOf(list.ApiKeys[0].Expired))
+
+	server.Client().Patch(keyPath, api.UpdateAPIKeyRequest{ExpiresAt: nullable.NewNullNullable[time.Time]()}).
+		WithBearerToken(admin).ExpectStatus(http.StatusOK).Send(t)
+	var got api.APIKeyResponse
+	server.Client().Get(keyPath).WithBearerToken(admin).ExpectStatus(http.StatusOK).Send(t).Unmarshal(t, &got)
+	assert.Nil(t, got.ApiKey.ExpiresAt)
+	assert.Equal(t, false, valueOf(got.ApiKey.Expired))
+	server.Client().Get("/api/v1/dag-runs").WithBearerToken(created.Key).ExpectStatus(http.StatusOK).Send(t)
+
+	var logs api.AuditLogsResponse
+	audited := server.Client().Get("/api/v1/audit?category=api_key").WithBearerToken(admin).ExpectStatus(http.StatusOK).Send(t)
+	audited.Unmarshal(t, &logs)
+	var expiries []any
+	for _, entry := range logs.Entries {
+		if entry.Action != "api_key_update" {
+			continue
+		}
+		var details map[string]any
+		require.NoError(t, json.Unmarshal([]byte(*entry.Details), &details))
+		expiry, ok := details["expires_at"]
+		require.True(t, ok, *entry.Details)
+		expiries = append(expiries, expiry)
+	}
+	assert.ElementsMatch(t, []any{past.Format(time.RFC3339), nil}, expiries)
+	for _, body := range []string{expiring.Body, listed.Body, audited.Body} {
+		assert.NotContains(t, body, created.Key)
+	}
 }

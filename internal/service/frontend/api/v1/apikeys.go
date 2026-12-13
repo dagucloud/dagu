@@ -8,12 +8,14 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"time"
 
 	"github.com/dagucloud/dagu/v2/api/v1"
 	"github.com/dagucloud/dagu/v2/internal/audit"
 	"github.com/dagucloud/dagu/v2/internal/auth"
 	"github.com/dagucloud/dagu/v2/internal/license"
 	authservice "github.com/dagucloud/dagu/v2/internal/service/auth"
+	"github.com/oapi-codegen/nullable"
 )
 
 // communityAPIKeyLimit caps the API keys of a server without a license that
@@ -129,6 +131,7 @@ func (a *API) CreateAPIKey(ctx context.Context, request api.CreateAPIKeyRequestO
 		OwnerUserID:        valueOf(request.Body.OwnerUserId),
 		ServiceAccountName: valueOf(request.Body.ServiceAccountName),
 		ProjectGrants:      projectGrants,
+		ExpiresAt:          request.Body.ExpiresAt,
 		// A delete from another process, which marks the project before it
 		// removes its grants, may have removed them since the check above,
 		// so a key that would keep a grant on such a project is not kept.
@@ -147,6 +150,9 @@ func (a *API) CreateAPIKey(ctx context.Context, request api.CreateAPIKeyRequestO
 	createDetails["attribution_class"] = string(result.APIKey.AttributionClass)
 	if len(projectGrants) > 0 {
 		createDetails["project_grants"] = projectGrants
+	}
+	if result.APIKey.ExpiresAt != nil {
+		createDetails["expires_at"] = result.APIKey.ExpiresAt
 	}
 	a.logAudit(ctx, audit.CategoryAPIKey, "api_key_create", createDetails)
 
@@ -276,6 +282,7 @@ func (a *API) UpdateAPIKey(ctx context.Context, request api.UpdateAPIKeyRequestO
 	if request.Body.ServiceAccountName != nil {
 		input.ServiceAccountName = request.Body.ServiceAccountName
 	}
+	setExpiryChange(&input, request.Body.ExpiresAt)
 	if !manager.admin {
 		updated := *currentKey
 		if input.WorkspaceAccess != nil {
@@ -331,6 +338,7 @@ func (a *API) UpdateAPIKey(ctx context.Context, request api.UpdateAPIKeyRequestO
 	if input.ProjectGrants != nil {
 		updateDetails["project_grants"] = *input.ProjectGrants
 	}
+	auditExpiryChange(updateDetails, input, key)
 	a.logAudit(ctx, audit.CategoryAPIKey, "api_key_update", updateDetails)
 	if accountChange.seen {
 		a.logServiceAccountUpdate(ctx, &accountChange.before, &accountChange.after)
@@ -470,6 +478,12 @@ func apiKeyError(err error) error {
 		return invalidAPIKeySurfaceError()
 	case errors.Is(err, auth.ErrInvalidAPIKeyAttribution):
 		return invalidAPIKeyAttributionError()
+	case errors.Is(err, auth.ErrInvalidAPIKeyExpiry):
+		return &Error{
+			Code:       api.ErrorCodeBadRequest,
+			Message:    "API key expiry must be in the future",
+			HTTPStatus: http.StatusBadRequest,
+		}
 	}
 	return err
 }
@@ -482,6 +496,27 @@ func sharedAccountError(account *auth.ServiceAccount) *Error {
 		Message: fmt.Sprintf("The key belongs to service account %q (%s), which holds other keys. "+
 			"Change the account's access or name through /service-accounts/%s.", account.Name, account.ID, account.ID),
 		HTTPStatus: http.StatusConflict,
+	}
+}
+
+// setExpiryChange puts a requested change of a key's expiry into input: a
+// time sets the expiry and null removes it.
+func setExpiryChange(input *authservice.UpdateAPIKeyInput, expiresAt nullable.Nullable[time.Time]) {
+	switch {
+	case !expiresAt.IsSpecified():
+	case expiresAt.IsNull():
+		input.ClearExpiresAt = true
+	default:
+		value := expiresAt.MustGet()
+		input.ExpiresAt = &value
+	}
+}
+
+// auditExpiryChange records the key's expiry in details when input changed
+// it, as null when it was removed.
+func auditExpiryChange(details map[string]any, input authservice.UpdateAPIKeyInput, key *auth.APIKey) {
+	if input.ExpiresAt != nil || input.ClearExpiresAt {
+		details["expires_at"] = key.ExpiresAt
 	}
 }
 
@@ -533,6 +568,8 @@ func toAPIKey(key *auth.APIKey) api.APIKey {
 		UpdatedAt:                normalized.UpdatedAt,
 		CreatedBy:                normalized.CreatedBy,
 		LastUsedAt:               normalized.LastUsedAt,
+		ExpiresAt:                normalized.ExpiresAt,
+		Expired:                  new(normalized.Expired(time.Now())),
 	}
 }
 

@@ -279,6 +279,7 @@ func (a *API) CreateServiceAccountKey(ctx context.Context, request api.CreateSer
 		Name:            request.Body.Name,
 		Description:     valueOf(request.Body.Description),
 		AllowedSurfaces: toAuthAPIKeySurfaces(request.Body.AllowedSurfaces),
+		ExpiresAt:       request.Body.ExpiresAt,
 		// Another process may have changed the account since the check
 		// above, so the account as stored when the key is written decides.
 		Check: func(ctx context.Context, account *auth.ServiceAccount) error {
@@ -301,6 +302,9 @@ func (a *API) CreateServiceAccountKey(ctx context.Context, request api.CreateSer
 
 	details := keyAuditDetails(result.APIKey)
 	details["allowed_surfaces"] = auth.APIKeySurfaceStrings(result.APIKey.AllowedSurfaces)
+	if result.APIKey.ExpiresAt != nil {
+		details["expires_at"] = result.APIKey.ExpiresAt
+	}
 	a.logAudit(ctx, audit.CategoryAPIKey, "api_key_create", details)
 	return api.CreateServiceAccountKey201JSONResponse{
 		ApiKey: manager.toAPIKey(result.APIKey),
@@ -308,8 +312,9 @@ func (a *API) CreateServiceAccountKey(ctx context.Context, request api.CreateSer
 	}, nil
 }
 
-// UpdateServiceAccountKey changes the name, description, or allowed surfaces
-// of a key of a service account the caller manages (see apiKeyManager).
+// UpdateServiceAccountKey changes the name, description, allowed surfaces,
+// or expiry of a key of a service account the caller manages (see
+// apiKeyManager).
 func (a *API) UpdateServiceAccountKey(ctx context.Context, request api.UpdateServiceAccountKeyRequestObject) (api.UpdateServiceAccountKeyResponseObject, error) {
 	if err := a.requireAPIKeyManagement(); err != nil {
 		return nil, err
@@ -330,6 +335,7 @@ func (a *API) UpdateServiceAccountKey(ctx context.Context, request api.UpdateSer
 		surfaces := toAuthAPIKeySurfaces(*body.AllowedSurfaces)
 		input.AllowedSurfaces = &surfaces
 	}
+	setExpiryChange(&input, body.ExpiresAt)
 
 	a.apiKeyWriteMu.Lock()
 	defer a.apiKeyWriteMu.Unlock()
@@ -351,6 +357,7 @@ func (a *API) UpdateServiceAccountKey(ctx context.Context, request api.UpdateSer
 	if input.AllowedSurfaces != nil {
 		details["allowed_surfaces"] = auth.APIKeySurfaceStrings(key.AllowedSurfaces)
 	}
+	auditExpiryChange(details, input, key)
 	a.logAudit(ctx, audit.CategoryAPIKey, "api_key_update", details)
 	return api.UpdateServiceAccountKey200JSONResponse{ApiKey: manager.toAPIKey(key)}, nil
 }
