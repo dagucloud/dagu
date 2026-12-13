@@ -167,18 +167,18 @@ Implemented so far:
   `harness.run` step names the CLI's own sign-in also under
   [Policy](#policy), which the editor does not read. The forms read the
   DAG's own `harness` and `harnesses`, not those of the base config.
-- [Shared Keys](#shared-keys) on picked projects, or workspaces while
-  projects are off: `POST /oauth-apps` with `provider: model`, `PATCH
-  /oauth-apps/{id}` for its name, key, `protocols`, and `models_url`,
-  and `POST /oauth-apps/{id}/shares`, all admin only. A share keeps a
-  project's connection already on the key. A connection on the key is
+- [Shared Keys](#shared-keys): `POST /oauth-apps` with `provider: model`,
+  `PATCH /oauth-apps/{id}` for its name, key, `protocols`, and
+  `models_url`, `POST /oauth-apps/{id}/shares` with picked projects, or
+  with all projects while projects are on, and `GET
+  /oauth-apps/{id}/shares`, the share list, all admin only. While
+  projects are off, a share picks workspaces. A connection on the key is
   `connected` at once, shows the key's name and status, and serves the
   key lookup, its catalog, which all its connections share, Test, and
   `GET /model-choices`. A 401 to the key sets the app's status, and a
   new key sets it back.
 
-Not implemented yet: Share with all projects, the share list, the items
-4 and 6 of the
+Not implemented yet: the items 4 and 6 of the
 adapter [Contract](#contract), the item 5 beyond an `agent.run` step of
 `codex`, the gateway of Spec 094 beyond `chat.completion`, `claude`, `codex`,
 `opencode`, and `pi`, Shared key and Share on the
