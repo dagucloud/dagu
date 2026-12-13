@@ -515,6 +515,39 @@ func TestWorkerRefusesUnusableSandbox(t *testing.T) {
 	require.ErrorContains(t, w.Start(context.Background()), `sandbox.mode is "user", but an untrusted step cannot run as the restricted user`)
 }
 
+// A worker runs each task with the configuration it checked, also when the
+// context of its caller carries none, as an embedded worker's does: without
+// it, an untrusted step would see no sandbox.mode.
+func TestWorkerRunsTasksWithItsConfig(t *testing.T) {
+	t.Parallel()
+
+	cli := newMockCoordinatorCli()
+	var polls atomic.Int32
+	cli.SetPollFunc(func(ctx context.Context, _ backoff.RetryPolicy, _ *coordinatorv1.PollRequest) (*coordinatorv1.Task, error) {
+		if polls.Add(1) == 1 {
+			return &coordinatorv1.Task{DagRunId: "run-1", Target: "test.yaml"}, nil
+		}
+		<-ctx.Done()
+		return nil, ctx.Err()
+	})
+	cfg := &config.Config{Sandbox: config.SandboxConfig{Mode: config.SandboxModeOff}}
+	w := worker.NewWorker("own-config", 1, cli, nil, cfg, nil)
+	got := make(chan config.SandboxMode, 1)
+	w.SetHandler(&mockHandler{ExecuteFunc: func(ctx context.Context, _ *coordinatorv1.Task) error {
+		got <- config.GetConfig(ctx).Sandbox.Mode
+		return nil
+	}})
+	go func() { _ = w.Start(context.Background()) }()
+
+	select {
+	case mode := <-got:
+		assert.Equal(t, config.SandboxModeOff, mode)
+	case <-time.After(5 * time.Second):
+		t.Fatal("worker did not run the task")
+	}
+	require.NoError(t, w.Stop(context.Background()))
+}
+
 func TestWorkerHeartbeat(t *testing.T) {
 	t.Run("SendsHeartbeats", func(t *testing.T) {
 		// Setup test environment
