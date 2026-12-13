@@ -169,7 +169,9 @@ function isNullScalar(node: unknown): boolean {
 /**
  * Sets (or, with an undefined value, removes) one field of a step entry.
  * Missing maps on the path are created and new keys go last. A string that
- * replaces a string keeps the quote or block style of the old scalar.
+ * replaces a string keeps the quote or block style of the old scalar. A
+ * removal also removes the maps that it leaves empty, up to the step entry
+ * or a list item, which stays as `{}`.
  */
 export function opSetStepField(
   text: string,
@@ -228,13 +230,15 @@ export function opSetStepField(
           : container.delete(last as number);
         if (!deleted)
           return { ok: false, code: 'noop', message: 'The field is absent.' };
-        // Remove maps that the removal left empty. The step entry stays.
+        // Remove maps that the removal left empty. The step entry stays, and
+        // so does a list item: removing it would shift the items after it.
         for (let i = trail.length - 1; i > 0; i--) {
           const parent = trail[i - 1] as Container;
           const current = trail[i] as Container;
-          if (!isMap(current) || current.items.length > 0) break;
-          if (isMap(parent)) parent.delete(path[i - 1] as string);
-          else parent.delete(path[i - 1] as number);
+          if (!isMap(current) || current.items.length > 0 || !isMap(parent)) {
+            break;
+          }
+          parent.delete(path[i - 1] as string);
         }
         return;
       }
