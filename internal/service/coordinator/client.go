@@ -1302,12 +1302,8 @@ func answered(err error) bool {
 	if RefusalReason(err) != "" {
 		return true
 	}
-	switch status.Code(err) {
-	case codes.Unavailable, codes.DeadlineExceeded, codes.Unknown:
-		return false
-	default:
-		return true
-	}
+	code := status.Code(err)
+	return code != codes.Unavailable && code != codes.DeadlineExceeded && code != codes.Unknown
 }
 
 func sortCoordinatorMembers(members []serviceregistry.HostInfo) []serviceregistry.HostInfo {
