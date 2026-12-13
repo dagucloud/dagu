@@ -678,8 +678,8 @@ For `max_tool_iterations` set to N, the relay of the attempt counts the model re
 request counts unless the CLI marks it as a compaction of the history, a prewarm or a memory
 request, so a retry of a turn by the CLI and a request of a kind that Dagu does not know count too.
 The relay passes N requests that count, and refuses each later one with the reason
-`max_tool_iterations` of [Spec 094](094-ai-gateway.md#failure-reasons) before it reaches the
-gateway. The CLI then fails, and the attempt fails with the kind `error` and that reason, also when
+`max_tool_iterations` of [Spec 094](094-ai-gateway.md#failure-reasons), so no provider gets it.
+The CLI then fails, and the attempt fails with the kind `error` and that reason, also when
 a request that was open before the refusal ends after it.
 
 A setting of the attempt that decides the model route, the tools or the tool bridge MUST reach the

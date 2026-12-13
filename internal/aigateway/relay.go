@@ -17,7 +17,6 @@ import (
 	"maps"
 	"net"
 	"net/http"
-	"os"
 	"strings"
 	"sync"
 	"time"
@@ -180,18 +179,7 @@ func (r *Relay) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	}
 	body := io.Reader(req.Body)
 	if r.turns != nil && req.Method == http.MethodPost {
-		read, failure, err := r.countTurn(http.NewResponseController(w), req)
-		if err != nil {
-			// The client went away while it sent the body.
-			panic(http.ErrAbortHandler)
-		}
-		if failure != nil {
-			writeRefusalLine(r.stepLog, req.Method, req.URL.Path, failure)
-			r.setFailure(failure)
-			r.refuse(w, failure)
-			return
-		}
-		body = io.MultiReader(bytes.NewReader(read), req.Body)
+		body = &turnBody{relay: r, body: req.Body}
 	}
 
 	rc := http.NewResponseController(w)
@@ -248,62 +236,45 @@ func (r *Relay) enter() bool {
 	return true
 }
 
-// countTurn reads the body of req up to the request limit of the gateway,
-// within its idle and total timeouts, and counts it when it asks the model
-// for a turn. It returns the bytes that it read, or the refusal of a turn
-// over the limit, of a body that stalls, or, as the gateway refuses it from
-// its headers, of a body that declares more than the request limit. A body
-// that brings more than the limit does not count: the gateway refuses it.
-func (r *Relay) countTurn(rc *http.ResponseController, req *http.Request) ([]byte, *Failure, error) {
-	limits := defaultLimits()
-	if req.ContentLength > limits.MaxRequestBytes {
-		return nil, Fail(ReasonRequestTooLarge, "the request body has more than %d bytes", limits.MaxRequestBytes), nil
-	}
-	read, err := readWithin(rc, req.Body, limits)
-	if errors.Is(err, os.ErrDeadlineExceeded) {
-		return nil, Fail(ReasonUpstreamTimeout, "the request body did not come within %s of idle time or %s in all",
-			limits.IdleTimeout, limits.TotalTimeout), nil
-	}
-	if err != nil {
-		return nil, nil, err
-	}
-	if int64(len(read)) > limits.MaxRequestBytes || !r.turns.IsTurn(read) {
-		return read, nil, nil
-	}
-	r.turnsMu.Lock()
-	defer r.turnsMu.Unlock()
-	if r.taken >= r.turns.Max {
-		return nil, Fail(ReasonTurnLimit, "the attempt reached its limit of %d model turns", r.turns.Max), nil
-	}
-	r.taken++
-	return read, nil, nil
+// turnBody is the body of a POST of an attempt with a limit of model turns.
+// It passes the body on as the gateway reads it, within the stream slot and
+// the timeouts of the request, and keeps a copy up to the request limit. At
+// the end of the body it counts the request when it asks the model for a
+// turn, and ends with the refusal of a turn over the limit instead, so the
+// gateway calls no provider. A body over the request limit does not count:
+// the gateway refuses it.
+type turnBody struct {
+	relay *Relay
+	body  io.Reader
+	copy  bytes.Buffer
+	over  bool
+	// refused is the refusal that each read returns once the body ended.
+	refused *Failure
 }
 
-// readWithin reads body up to one byte over the request limit of limits.
-// Each read must bring a byte within the idle timeout, and the whole read
-// must end within the total timeout. The rest of the body reads with no
-// deadline, as the gateway applies its own.
-func readWithin(rc *http.ResponseController, body io.Reader, limits Limits) ([]byte, error) {
-	defer func() { _ = rc.SetReadDeadline(time.Time{}) }()
-	end := time.Now().Add(limits.TotalTimeout)
-	var read bytes.Buffer
-	chunk := make([]byte, chunkBytes)
-	for int64(read.Len()) <= limits.MaxRequestBytes {
-		deadline := time.Now().Add(limits.IdleTimeout)
-		if deadline.After(end) {
-			deadline = end
-		}
-		_ = rc.SetReadDeadline(deadline)
-		n, err := body.Read(chunk[:min(int64(len(chunk)), limits.MaxRequestBytes+1-int64(read.Len()))])
-		read.Write(chunk[:n])
-		if errors.Is(err, io.EOF) {
-			break
-		}
-		if err != nil {
-			return nil, err
-		}
+func (b *turnBody) Read(p []byte) (int, error) {
+	if b.refused != nil {
+		return 0, b.refused
 	}
-	return read.Bytes(), nil
+	n, err := b.body.Read(p)
+	if !b.over && int64(b.copy.Len()+n) > defaultLimits().MaxRequestBytes {
+		b.over = true
+	}
+	if !b.over {
+		b.copy.Write(p[:n])
+	}
+	if !errors.Is(err, io.EOF) || b.over || !b.relay.turns.IsTurn(b.copy.Bytes()) {
+		return n, err
+	}
+	turns := b.relay.turns
+	b.relay.turnsMu.Lock()
+	defer b.relay.turnsMu.Unlock()
+	if b.relay.taken >= turns.Max {
+		b.refused = Fail(ReasonTurnLimit, "the attempt reached its limit of %d model turns", turns.Max)
+		return n, b.refused
+	}
+	b.relay.taken++
+	return n, err
 }
 
 // setFailure records err as the reason of the latest request. The refusal

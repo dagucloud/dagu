@@ -243,14 +243,13 @@ process.
 - It copies the body, and caches nothing.
 - The relay of an `agent.run` attempt with a limit of model turns
   ([Spec 091](091-agent-node.md#the-provider-codex), for a CLI with no
-  limit of its own) reads the body of each `POST` with the secret, up to
-  the request limit and within the idle and total timeouts of [Limits and
-  Timeouts](#limits-and-timeouts), before it passes the request on. A
-  request that declares a body over the request limit gets
-  `request_too_large` from its headers, and a body that does not come in
-  time gets `upstream_timeout`. It counts each request that asks the model
-  for a turn, and refuses each one after the limit with
-  `max_tool_iterations`, which stays the reason of the attempt.
+  limit of its own) passes the body of each `POST` with the secret to the
+  gateway as the gateway reads it, under the stream limits and within the
+  timeouts of [Limits and Timeouts](#limits-and-timeouts). At the end of
+  the body it counts a request that asks the model for a turn, and ends
+  the body of each one after the limit with the refusal
+  `max_tool_iterations`, so the gateway calls no provider for it. That
+  refusal stays the reason of the attempt.
 - Dagu adds `127.0.0.1` and `localhost` to `NO_PROXY` and `no_proxy` of a
   CLI that uses the relay.
 
@@ -620,9 +619,9 @@ The line is a line of the process log, with the message
 "model relay request" and the attribute `action=model_relay_request`. It
 does not go to the audit store, which a coordinator often lacks.
 
-A request that the relay refuses itself, with `relay_unauthorized`,
-`host_not_allowed` or `max_tool_iterations`, never reaches the gateway, so
-it gets no audit line, only the line of the step log.
+A request that the relay refuses itself, with `relay_unauthorized` or
+`host_not_allowed`, never reaches the gateway, so it gets no audit line,
+only the line of the step log.
 
 ### The Egress Proxy
 

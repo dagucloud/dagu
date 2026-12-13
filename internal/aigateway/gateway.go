@@ -498,6 +498,11 @@ func (g *Gateway) readBody(parent, call context.Context, r io.Reader, declared i
 				if call.Err() != nil {
 					return nil, g.classify(parent, call, "", call.Err())
 				}
+				// A body that refuses the request, such as a turn over the
+				// limit of an attempt, gives the reason.
+				if failure, ok := errors.AsType[*Failure](res.err); ok {
+					return nil, failure
+				}
 				return nil, Fail(ReasonRelayUnavailable, "the request body could not be read: %s", res.err.Error())
 			}
 			if int64(len(res.data)) > limit {
