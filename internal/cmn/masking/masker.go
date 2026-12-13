@@ -181,6 +181,13 @@ func (m *Masker) MaskString(input string) string {
 	return m.mask(input, false)
 }
 
+// Matches reports whether a value or pattern of m appears in text, in any
+// spelling that MaskString masks. Unlike a comparison with the masked text,
+// it also finds a value that equals the mask.
+func (m *Masker) Matches(text string) bool {
+	return len(m.spans(text, false)) > 0
+}
+
 // mask masks input as MaskString does, and also masks provider token
 // formats when tokens is set.
 func (m *Masker) mask(input string, tokens bool) string {

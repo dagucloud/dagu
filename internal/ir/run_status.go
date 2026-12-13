@@ -273,16 +273,20 @@ type DAGRunStatus struct {
 	// ModelUsageRecorded marks a status written by an engine that records
 	// each step's model usage, so a run that shows none used no model
 	// rather than ran before the engine recorded it.
-	ModelUsageRecorded bool   `json:"modelUsageRecorded,omitempty"`
-	OnInit             *Node  `json:"onInit,omitempty"`
-	OnExit             *Node  `json:"onExit,omitempty"`
-	OnSuccess          *Node  `json:"onSuccess,omitempty"`
-	OnFailure          *Node  `json:"onFailure,omitempty"`
-	OnAbort            *Node  `json:"onAbort,omitempty"`
-	OnWait             *Node  `json:"onWait,omitempty"`
-	CreatedAt          int64  `json:"createdAt,omitempty"`
-	QueuedAt           string `json:"queuedAt,omitempty"`
-	ScheduleTime       string `json:"scheduleTime,omitempty"`
+	ModelUsageRecorded bool `json:"modelUsageRecorded,omitempty"`
+	// AgentStepRan records that the CLI of an agent.run step of the run
+	// started, in this attempt or an earlier one, so that a retry keeps the
+	// protections for later steps of Spec 103.
+	AgentStepRan bool   `json:"agentStepRan,omitempty"`
+	OnInit       *Node  `json:"onInit,omitempty"`
+	OnExit       *Node  `json:"onExit,omitempty"`
+	OnSuccess    *Node  `json:"onSuccess,omitempty"`
+	OnFailure    *Node  `json:"onFailure,omitempty"`
+	OnAbort      *Node  `json:"onAbort,omitempty"`
+	OnWait       *Node  `json:"onWait,omitempty"`
+	CreatedAt    int64  `json:"createdAt,omitempty"`
+	QueuedAt     string `json:"queuedAt,omitempty"`
+	ScheduleTime string `json:"scheduleTime,omitempty"`
 	// IntervalStart, NextScheduledAt, and ScheduleTimezone describe the
 	// window the run's schedule slot owns. See ScheduleWindow.
 	IntervalStart    string `json:"intervalStart,omitempty"`

@@ -40,7 +40,9 @@ func (*isolation) started(int) error { return nil }
 
 func (*isolation) abandon() {}
 
-func (*isolation) prepare(*exec.Cmd, []string) (func(), error) { return nil, errNeedsLinux }
+func (*isolation) prepare(*exec.Cmd, []string, func([]string) error) (func(), error) {
+	return nil, errNeedsLinux
+}
 
 func (*isolation) setOutputTarget(target string) string { return target }
 

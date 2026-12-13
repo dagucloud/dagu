@@ -28,6 +28,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/cmdutil"
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
+	"github.com/dagucloud/dagu/v2/internal/cmn/masking"
 	"github.com/dagucloud/dagu/v2/internal/cmn/runenv"
 )
 
@@ -92,12 +93,23 @@ type Request struct {
 	LockDir string
 	// Log is the step log for the lines of this package.
 	Log io.Writer
+	// Secrets finds the values of the secrets of the run. A process of the
+	// step does not start while a variable of its final environment, after
+	// isolation set HOME, TMPDIR and the output file, holds one. Nil finds
+	// none.
+	Secrets *masking.Masker
+	// OnStart is called once, right before the first process of the step
+	// starts. Nil calls nothing.
+	OnStart func()
 }
 
 // Step is one untrusted step between Begin and End.
 type Step struct {
-	name string
-	iso  *isolation
+	name    string
+	iso     *isolation
+	secrets *masking.Masker
+	onStart func()
+	started sync.Once
 
 	endOnce sync.Once
 	endErr  error
@@ -179,7 +191,7 @@ func Begin(ctx context.Context, req Request) (*Step, error) {
 		// agent of the parent chose the input of this step.
 		return nil, fmt.Errorf("agent step %q cannot run inside the sandboxed agent step %q", req.StepName, parent)
 	}
-	step := &Step{name: req.StepName}
+	step := &Step{name: req.StepName, secrets: req.Secrets, onStart: req.OnStart}
 	if !req.Sandbox {
 		writeLine(req.Log, SandboxOffLine)
 		return step, nil
@@ -411,13 +423,16 @@ func StartManagedProcess(ctx context.Context, cmd *exec.Cmd) (*cmdutil.ManagedPr
 	if step == nil || cmd == nil {
 		if cmd != nil && gitSafetyFrom(ctx) {
 			// Environ also gives the variables that a nil Env inherits.
-			cmd.Env = withGitSafety(cmd.Environ())
+			cmd.Env = WithGitSafety(cmd.Environ())
 		}
 		return cmdutil.StartManagedProcess(cmd)
 	}
 	release, err := step.prepare(cmd)
 	if err != nil {
 		return nil, err
+	}
+	if step.onStart != nil {
+		step.started.Do(step.onStart)
 	}
 	process, err := cmdutil.StartManagedProcess(cmd)
 	release()
@@ -455,10 +470,29 @@ func StartManagedProcess(ctx context.Context, cmd *exec.Cmd) (*cmdutil.ManagedPr
 func (s *Step) prepare(cmd *exec.Cmd) (release func(), err error) {
 	env := filterEnv(cmd.Env)
 	if s.iso == nil {
+		if err := s.checkEnv(env); err != nil {
+			return nil, err
+		}
 		cmd.Env = env
 		return func() {}, nil
 	}
-	return s.iso.prepare(cmd, env)
+	return s.iso.prepare(cmd, env, s.checkEnv)
+}
+
+// checkEnv fails when a variable of env, the final environment of a process
+// of the step, holds the value of a secret of the run. The error names the
+// variable and never the value.
+func (s *Step) checkEnv(env []string) error {
+	if s.secrets == nil {
+		return nil
+	}
+	for _, entry := range env {
+		key, value, _ := strings.Cut(entry, "=")
+		if s.secrets.Matches(value) {
+			return fmt.Errorf("untrusted step %q: the variable %s that the process needs holds the value of a secret of the run; the process does not start", s.name, key)
+		}
+	}
+	return nil
 }
 
 // filterEnv returns the variables without those whose names start with DAGU_,

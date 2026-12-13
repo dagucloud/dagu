@@ -675,14 +675,22 @@ func (oc *OutputCoordinator) setupFile(ctx context.Context, stepName, filePath s
 		absFilePath = moved
 	}
 
-	open := fileutil.OpenOrCreateFile
+	var open func(string) (*os.File, error)
 	if artifact {
 		// Keep existing content until an attempt starts, and avoid append mode:
 		// Windows does not allow truncating an append-mode file.
 		open = fileutil.OpenOrCreateFileForRandomWrite
-	} else if guardedStepFiles(ctx) {
+	} else {
+		// The check and the open hold off the start of an agent CLI, so an
+		// agent that starts at the same time cannot put a link in between
+		// (Spec 103).
 		open = func(path string) (*os.File, error) {
-			return OpenStepFile(ctx, path, os.O_CREATE|os.O_WRONLY|os.O_APPEND|fileutil.SyncWritesFlag(), 0o600)
+			agentRan, release := holdAgentStart(ctx)
+			defer release()
+			if stepFilesGuarded(ctx, agentRan) {
+				return openStepFile(ctx, agentRan, path, os.O_CREATE|os.O_WRONLY|os.O_APPEND|fileutil.SyncWritesFlag(), 0o600)
+			}
+			return fileutil.OpenOrCreateFile(path)
 		}
 	}
 	file, err := open(absFilePath)

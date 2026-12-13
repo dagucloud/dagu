@@ -22,6 +22,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/mailer"
 	cmnvalue "github.com/dagucloud/dagu/v2/internal/cmn/value"
 	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v2/internal/runtime/untrusted"
 )
 
 // Env holds information about the DAG and the current step to execute
@@ -83,7 +84,14 @@ func (e Env) AllEnvs() []string {
 	if e.Scope == nil {
 		return nil
 	}
-	return e.Scope.ToSlice()
+	envs := e.Scope.ToSlice()
+	// The record is read when the process gets its variables, not when the
+	// step built its scope, so a step that waited for an agent step gets the
+	// git setting of Spec 103, "Protections for later steps".
+	if e.Step.AgentRun == nil && e.AgentStepRan() {
+		envs = untrusted.WithGitSafety(envs)
+	}
+	return envs
 }
 
 // UserEnvsMap returns user-defined environment variables as a map,

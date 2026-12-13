@@ -5,6 +5,7 @@ package runtime_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -27,14 +28,14 @@ import (
 )
 
 // withAgentRunMarker makes the step an agent.run step that never runs: a
-// precondition skips it. The tests that use it cover what such a step changes
-// for the other steps of its run (the HOME, git and step files), which the
-// runtime decides from the run alone. The agent.run step itself runs with a
-// fake CLI in the conformance suite of Spec 091.
+// precondition skips it, and the steps that depend on it still run. The
+// agent.run step itself runs with a fake CLI in the conformance suite of
+// Spec 091.
 func withAgentRunMarker() stepOption {
 	return func(step *ir.Step) {
 		step.AgentRun = &ir.AgentRun{Provider: "claude"}
 		step.Preconditions = append(step.Preconditions, &ir.Condition{Condition: "false"})
+		step.ContinueOn.Skipped = true
 	}
 }
 
@@ -43,6 +44,46 @@ func withSandboxedAgentRunMarker() stepOption {
 	return func(step *ir.Step) {
 		withAgentRunMarker()(step)
 		step.AgentRun.Sandbox = true
+	}
+}
+
+// errBeforeCLI is the error of an agent action that fails before its CLI
+// starts.
+var errBeforeCLI = errors.New("failed before the CLI started")
+
+// agentAction is the action of an agent.run step. With startCLI, it starts
+// its CLI, the command true, as an agent.run step starts its CLI; else it
+// fails before it starts one.
+type agentAction struct{ startCLI bool }
+
+func (agentAction) SetStdout(io.Writer)  {}
+func (agentAction) SetStderr(io.Writer)  {}
+func (agentAction) Kill(os.Signal) error { return nil }
+func (a agentAction) Run(ctx context.Context) error {
+	if !a.startCLI {
+		return errBeforeCLI
+	}
+	process, err := untrusted.StartManagedProcess(ctx, exec.Command("true"))
+	if err != nil {
+		return err
+	}
+	defer func() { _ = process.Release() }()
+	return process.Wait()
+}
+
+// withAgentRunAction makes the step an agent.run step whose action starts its
+// CLI or, without startCLI, fails before it does. A step that starts after
+// the CLI gets the protections for later steps (Spec 103).
+func withAgentRunAction(t *testing.T, startCLI bool) stepOption {
+	t.Helper()
+	executorType := fmt.Sprintf("test-agent-%s-%t", t.Name(), startCLI)
+	runtimeexec.RegisterExecutor(executorType, func(context.Context, ir.Step) (runtimeexec.Executor, error) {
+		return agentAction{startCLI: startCLI}, nil
+	}, nil, registry.ExecutorCapabilities{})
+	t.Cleanup(func() { runtimeexec.UnregisterExecutor(executorType) })
+	return func(step *ir.Step) {
+		step.AgentRun = &ir.AgentRun{Provider: "claude"}
+		step.ExecutorConfig.Type = executorType
 	}
 }
 
@@ -130,28 +171,50 @@ func TestSandboxedStepNeedsHostSandbox(t *testing.T) {
 	assert.Zero(t, action.runs.Load())
 }
 
-// In a run with an agent.run step, git in another step opens a bare repository
-// only when the command names it (Spec 103, "Protections for later trusted
-// steps").
-func TestStepOfAgentRunGetsGitSafety(t *testing.T) {
+// Once the CLI of an agent.run step of the run has started, in this attempt
+// or in the attempt that a retry retries, git in a later step opens a bare
+// repository only when the command names it. An agent.run step that is
+// skipped, or fails before its CLI starts, changes nothing for the other
+// steps (Spec 103, "Protections for later steps").
+func TestStepAfterAgentRunGetsGitSafety(t *testing.T) {
 	t.Parallel()
 	skipWithoutPosixShell(t)
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("git is not installed")
 	}
 
-	result := untrustedPlan(t, config.SandboxConfig{}, t.TempDir(),
-		newStep("verify", withAgentRunMarker(), withCommand("true")),
-		newStep("check", withCommand("git config --get safe.bareRepository"), withOutput("SETTING")),
-	).assertRun(t, ir.Succeeded)
+	for name, tc := range map[string]struct {
+		agent stepOption
+		// retried seeds the record of the start, as a retry takes it from
+		// the saved status.
+		retried bool
+		status  ir.Status
+		want    string
+	}{
+		"CLI started":             {agent: withAgentRunAction(t, true), status: ir.Succeeded, want: "explicit"},
+		"failed before CLI":       {agent: withAgentRunAction(t, false), status: ir.PartiallySucceeded, want: "unset"},
+		"agent skipped":           {agent: withAgentRunMarker(), status: ir.Succeeded, want: "unset"},
+		"retry after a CLI start": {agent: withAgentRunMarker(), retried: true, status: ir.Succeeded, want: "explicit"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			ph := untrustedPlan(t, config.SandboxConfig{}, t.TempDir(),
+				newStep("verify", tc.agent, withCommand("true"), withContinueOn(ir.ContinueOn{Failure: true, Skipped: true})),
+				newStep("check", withDepends("verify"), withScript("git config --get safe.bareRepository || echo unset"), withOutput("SETTING")),
+			)
+			ph.contextOpts = append(ph.contextOpts, runtime.WithAgentStart(runtime.NewAgentStart(tc.retried)))
+			result := ph.assertRun(t, tc.status)
 
-	assert.Equal(t, "explicit", result.nodeByName(t, "check").OutputVariablesMap()["SETTING"])
+			assert.Equal(t, tc.want, result.nodeByName(t, "check").OutputVariablesMap()["SETTING"])
+		})
+	}
 }
 
-// In a run with isolation, a trusted step whose HOME the restricted user can
-// write gets a new private HOME and XDG folders, which Dagu removes when the
-// step ends, and its log names the folder that caused it (Spec 103,
-// "Protections for later trusted steps").
+// In a retry of a run with isolation whose agent CLI started in an earlier
+// attempt, a trusted step whose HOME the restricted user can write gets a new
+// private HOME and XDG folders, which Dagu removes when the step ends, and its
+// log names the folder that caused it (Spec 103, "Protections for later
+// steps").
 func TestTrustedStepGetsAPrivateHome(t *testing.T) {
 	t.Parallel()
 	if goruntime.GOOS != "linux" {
@@ -161,11 +224,13 @@ func TestTrustedStepGetsAPrivateHome(t *testing.T) {
 	shared := t.TempDir()
 	require.NoError(t, os.Chmod(shared, os.ModeSticky|0o777)) //nolint:gosec // a folder that any user can write, as /tmp
 	cfg := config.SandboxConfig{Mode: config.SandboxModeUser, UID: 64011}
-	result := untrustedPlan(t, cfg, t.TempDir(),
+	ph := untrustedPlan(t, cfg, t.TempDir(),
 		newStep("check", withEnvVars("HOME="+shared), withScript(`touch "$HOME/planted"; printf '%s\n%s' "$HOME" "$XDG_CONFIG_HOME"`), withOutput("HOMES")),
-		// The agent.run step makes the run isolated and does not run.
+		// The agent.run step makes the run isolated and does not run again.
 		newStep("verify", withDepends("check"), withSandboxedAgentRunMarker(), withCommand("true")),
-	).assertRun(t, ir.Succeeded)
+	)
+	ph.contextOpts = append(ph.contextOpts, runtime.WithAgentStart(runtime.NewAgentStart(true)))
+	result := ph.assertRun(t, ir.Succeeded)
 
 	result.assertNodeStatus(t, "check", ir.NodeSucceeded)
 	check := result.nodeByName(t, "check")
@@ -207,10 +272,10 @@ func TestUnsandboxedRunKeepsTheHome(t *testing.T) {
 	assert.Equal(t, shared, result.nodeByName(t, "check").OutputVariablesMap()["H"])
 }
 
-// A run whose only agent.run step is a handler is a run with an agent.run
-// step: with isolation, another step and another handler whose HOME the
-// restricted user can write each get a private HOME.
-func TestAgentRunHandlerIsolatesTheRun(t *testing.T) {
+// A sandboxed agent.run handler that does not run gives no private HOME to
+// another step or handler, even with isolation and a HOME that the restricted
+// user could write: they keep the CLI sign-ins of the Dagu user.
+func TestSkippedAgentRunHandlerKeepsHome(t *testing.T) {
 	t.Parallel()
 	if goruntime.GOOS != "linux" {
 		t.Skip("the restricted user exists on Linux only")
@@ -228,35 +293,50 @@ func TestAgentRunHandlerIsolatesTheRun(t *testing.T) {
 
 	result.assertNodeStatus(t, "cleanup", ir.NodeSkipped)
 	for _, name := range []string{"check", "notify"} {
-		home := result.nodeByName(t, name).OutputVariablesMap()["H"]
-		assert.True(t, strings.HasPrefix(filepath.Base(home), "dagu-home-"), "%s: %s", name, home)
+		assert.Equal(t, shared, result.nodeByName(t, name).OutputVariablesMap()["H"], name)
 	}
 }
 
-// In a run with an agent.run step, a redirect into the work directory does not
-// follow a link that the agent could have made to a file of the worker.
+// After the CLI of an agent.run step of the run started, a redirect into the
+// work directory does not follow a link that the agent could have made to a
+// file of the worker. When the agent.run step is skipped, the redirect
+// follows a link as in any run.
 func TestAgentRunRedirectRefusesLink(t *testing.T) {
 	t.Parallel()
 	if goruntime.GOOS != "linux" {
 		t.Skip("the link checks need Linux")
 	}
 
-	work := t.TempDir()
-	outside := filepath.Join(t.TempDir(), "worker-file")
-	require.NoError(t, os.WriteFile(outside, []byte("kept"), 0o600))
-	link := filepath.Join(work, "report.txt")
-	require.NoError(t, os.Symlink(outside, link))
+	for name, tc := range map[string]struct {
+		agent  stepOption
+		status ir.Status
+	}{
+		"agent ran":     {withAgentRunAction(t, true), ir.Failed},
+		"agent skipped": {withAgentRunMarker(), ir.Succeeded},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			work := t.TempDir()
+			outside := filepath.Join(t.TempDir(), "worker-file")
+			require.NoError(t, os.WriteFile(outside, []byte("kept"), 0o600))
+			link := filepath.Join(work, "report.txt")
+			require.NoError(t, os.Symlink(outside, link))
 
-	result := untrustedPlan(t, config.SandboxConfig{}, work,
-		newStep("verify", withAgentRunMarker(), withCommand("true")),
-		newStep("report", withCommand("echo report"), withStdout(link)),
-	).assertRun(t, ir.Failed)
+			result := untrustedPlan(t, config.SandboxConfig{}, work,
+				newStep("verify", tc.agent, withCommand("true")),
+				newStep("report", withDepends("verify"), withCommand("echo report"), withStdout(link)),
+			).assertRun(t, tc.status)
 
-	result.assertNodeStatus(t, "report", ir.NodeFailed)
-	assert.ErrorContains(t, result.nodeByName(t, "report").Error(), "symbolic link")
-	data, err := os.ReadFile(outside)
-	require.NoError(t, err)
-	assert.Equal(t, "kept", string(data))
+			data, err := os.ReadFile(outside)
+			require.NoError(t, err)
+			if tc.status == ir.Failed {
+				assert.ErrorContains(t, result.nodeByName(t, "report").Error(), "symbolic link")
+				assert.Equal(t, "kept", string(data))
+			} else {
+				assert.Equal(t, "keptreport\n", string(data), "the redirect follows the link")
+			}
+		})
+	}
 }
 
 // A work directory that an agent.run step got and that no restore made safe,

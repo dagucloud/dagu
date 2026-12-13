@@ -101,6 +101,24 @@ DAG of `type: agent` has none while its attempt runs. Otherwise the step fails w
 `PermissionDenied`, naming the step and the secret. When a step ends, the worker removes its
 secrets from the variables of every later process.
 
+### Values at the agent step
+
+An agent step also gets no value of a secret of the run, however the value reached the step, such
+as in the `output:` variable of an earlier step or in a param. A child run gets the secret values
+of its parent run, masks them, and applies this rule with them. A value matches in each spelling
+that masking knows.
+
+- Each variable of the agent step whose value holds a secret value does not reach the CLI. The
+  step log names the variable, never the value.
+- The step fails before the CLI starts when a variable that the CLI needs holds a secret value:
+  `HOME`, `TMPDIR`, `PATH`, `DAGU_OUTPUT_FILE`, or one that Dagu sets for the CLI, as the sandbox
+  sets them.
+- The step fails before the CLI starts when its `prompt`, `system`, model, shell patterns,
+  `output_schema` or working directory holds a secret value. The error names the field.
+
+Matching has no length floor. A short or common secret value, such as `1`, also drops an unrelated
+variable or fails a field with ordinary text.
+
 ## The sandbox of an agent step
 
 In short:
@@ -304,9 +322,10 @@ In short:
 - A file that Dagu opens for a step in the work directory, such as a redirect of stdout, cannot be
   reached through a link.
 
-These apply to the other steps of a run with an agent step, and to the steps of a child run that
-an agent step started, such as a DAG tool of its tool bridge. The private `HOME` applies only when
-the agent step is sandboxed.
+These apply to the steps of a run that start after the CLI of an agent step of the run started,
+in this attempt or an earlier one, and to the steps of a child run that an agent step started, such as a
+DAG tool of its tool bridge. A skipped agent step changes no other step. The private `HOME` applies
+only when the agent step is sandboxed.
 
 **Private `HOME`.** When the restricted user could write or replace the Dagu user's `HOME` or an
 `XDG_` folder, through any folder, link or ACL on the way or because it lies in the work directory,
@@ -314,9 +333,9 @@ each later step gets a new `HOME` of the Dagu user with the mode `0700`, and `XD
 it. The step then does not see the CLI's own sign-in ([Spec 093](093-model-connections.md#policy)).
 Its log names the folder and the fix: keep `HOME` where only the Dagu user can write.
 
-**Bare repositories.** Every process of the run gets the git setting `safe.bareRepository=explicit`,
-appended to `GIT_CONFIG_COUNT`, `GIT_CONFIG_KEY_<n>` and `GIT_CONFIG_VALUE_<n>`, and to
-`GIT_CONFIG_PARAMETERS` when it is set.
+**Bare repositories.** Every process of such a step gets the git setting
+`safe.bareRepository=explicit`, appended to `GIT_CONFIG_COUNT`, `GIT_CONFIG_KEY_<n>` and
+`GIT_CONFIG_VALUE_<n>`, and to `GIT_CONFIG_PARAMETERS` when it is set.
 
 ## Pool of restricted users (planned)
 
