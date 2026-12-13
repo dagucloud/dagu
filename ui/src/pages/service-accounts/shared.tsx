@@ -127,7 +127,7 @@ export function KeyExpiry({
   return apiKey.expiresAt ? (
     dayjs(apiKey.expiresAt).format('MMM D, YYYY HH:mm')
   ) : (
-    <I18nText text={'Never'} />
+    <I18nText text={'No expiry'} />
   );
 }
 

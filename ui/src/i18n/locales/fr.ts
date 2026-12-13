@@ -3644,6 +3644,9 @@ export const baseFrench = {
     'L’ancienne clé ne peut pas expirer plus tard que prévu.',
   'The old key was not set to expire. It keeps its previous expiry. Delete it once the new key is in use.':
     'L’expiration de l’ancienne clé n’a pas été définie. Elle garde son expiration précédente. Supprimez-la quand la nouvelle clé est en service.',
+  'No expiry': 'Sans expiration',
+  "No answer came when setting the old key's expiry, so it may or may not expire. Check the old key, and delete it once the new key is in use.":
+    'Aucune réponse n’est arrivée lors du réglage de l’expiration de l’ancienne clé, elle peut donc expirer ou non. Vérifiez l’ancienne clé et supprimez-la dès que la nouvelle est utilisée.',
 } as const satisfies Record<BaseStaticMessage, string>;
 
 // Base entries are listed last: an existing translation always wins over a

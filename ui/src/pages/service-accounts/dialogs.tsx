@@ -414,23 +414,28 @@ export function RotateKeyDialog({
   const id = useId();
   const [name, setName] = useState(() => rotatedName(apiKey.name));
   const [description, setDescription] = useState(apiKey.description ?? '');
-  const [expiresAt, setExpiresAt] = useState(() => {
+  // The default instant is kept, so an untouched field sends it exactly:
+  // a local time read back from the field is ambiguous in a repeated hour.
+  const [suggested] = useState(() => {
     const grace = dayjs().add(ROTATION_GRACE_DAYS, 'day');
     const current = apiKey.expiresAt ? dayjs(apiKey.expiresAt) : undefined;
-    return (current?.isBefore(grace) ? current : grace).format(
-      TIME_INPUT_FORMAT
-    );
+    const instant = current?.isBefore(grace) ? current : grace;
+    return { value: instant.format(TIME_INPUT_FORMAT), at: instant.valueOf() };
   });
+  const [expiresAt, setExpiresAt] = useState(suggested.value);
   const [created, setCreated] = useState<{
     secret: string;
-    expirySet: boolean;
+    // set: the old key now expires; refused: the server refused, so it
+    // keeps its expiry; unknown: no answer came, so either may be true.
+    expiry: 'set' | 'refused' | 'unknown';
   } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
   const submit = async () => {
     // A datetime-local value has no offset, so it reads as local time.
-    const until = Date.parse(expiresAt);
+    const until =
+      expiresAt === suggested.value ? suggested.at : Date.parse(expiresAt);
     if (!Number.isFinite(until) || until <= Date.now()) {
       setError('Pick a time in the future for the old key to expire.');
       return;
@@ -474,7 +479,14 @@ export function RotateKeyDialog({
       })
     );
     setSaving(false);
-    setCreated({ secret: result.data.key, expirySet: expiry.response.ok });
+    setCreated({
+      secret: result.data.key,
+      expiry: expiry.response.ok
+        ? 'set'
+        : expiry.response.status === 0
+          ? 'unknown'
+          : 'refused',
+    });
   };
 
   if (created) {
@@ -483,9 +495,11 @@ export function RotateKeyDialog({
         secret={created.secret}
         surfaces={apiKey.allowedSurfaces}
         warning={
-          created.expirySet
+          created.expiry === 'set'
             ? undefined
-            : 'The old key was not set to expire. It keeps its previous expiry. Delete it once the new key is in use.'
+            : created.expiry === 'refused'
+              ? 'The old key was not set to expire. It keeps its previous expiry. Delete it once the new key is in use.'
+              : "No answer came when setting the old key's expiry, so it may or may not expire. Check the old key, and delete it once the new key is in use."
         }
         onDone={onDone}
       />

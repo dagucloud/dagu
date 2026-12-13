@@ -602,6 +602,81 @@ describe('Service accounts', () => {
     );
   });
 
+  // No answer to the expiry update leaves it unknown whether the old key
+  // expires, so the warning says so instead of claiming it does not.
+  it('says the old expiry is unknown when its update gets no answer', async () => {
+    await openAccount();
+    client.POST.mockResolvedValue(
+      answer(201, { apiKey: { ...ciKey, id: 'key-2' }, key: 'dagu_rotated' })
+    );
+    client.PATCH.mockRejectedValue(new TypeError('Failed to fetch'));
+
+    const dialog = await openRotate();
+    await userEvent
+      .setup()
+      .click(within(dialog).getByRole('button', { name: 'Rotate' }));
+
+    expect(await screen.findByText('dagu_rotated')).toBeVisible();
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      "No answer came when setting the old key's expiry, so it may or may not expire."
+    );
+  });
+
+  // Either answer may hold the only copy of the secret, so the dialog stays
+  // open while the create or the expiry update is pending.
+  it('stays open while the create or the expiry update is pending', async () => {
+    await openAccount();
+    let created: (value: unknown) => void = () => undefined;
+    let expired: (value: unknown) => void = () => undefined;
+    client.POST.mockReturnValue(new Promise((resolve) => (created = resolve)));
+    client.PATCH.mockReturnValue(new Promise((resolve) => (expired = resolve)));
+    const user = userEvent.setup();
+
+    const dialog = await openRotate();
+    await user.click(within(dialog).getByRole('button', { name: 'Rotate' }));
+    await user.keyboard('{Escape}');
+    expect(screen.getByRole('dialog')).toBe(dialog);
+
+    created(
+      answer(201, { apiKey: { ...ciKey, id: 'key-2' }, key: 'dagu_rotated' })
+    );
+    await waitFor(() => expect(client.PATCH).toHaveBeenCalled());
+    await user.keyboard('{Escape}');
+    expect(screen.getByRole('dialog')).toBe(dialog);
+
+    expired(answer(200, { apiKey: ciKey }));
+    expect(await screen.findByText('dagu_rotated')).toBeVisible();
+  });
+
+  // In a repeated hour after the clocks go back, a local time names two
+  // instants; an untouched default sends the instant it was made from.
+  it('keeps the default expiry instant across a repeated hour', async () => {
+    const zone = process.env.TZ;
+    process.env.TZ = 'America/New_York';
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-10-30T12:00:00Z'));
+    try {
+      // 06:30 UTC is the second 01:30 in New York on this day.
+      const expiresAt = '2026-11-01T06:30:00.000Z';
+      await openAccount(ciBot, [{ ...ciKey, expiresAt }]);
+      client.POST.mockResolvedValue(
+        answer(201, { apiKey: { ...ciKey, id: 'key-2' }, key: 'dagu_rotated' })
+      );
+      client.PATCH.mockResolvedValue(answer(200, { apiKey: ciKey }));
+
+      const dialog = await openRotate();
+      await userEvent
+        .setup()
+        .click(within(dialog).getByRole('button', { name: 'Rotate' }));
+
+      expect(await screen.findByText('dagu_rotated')).toBeVisible();
+      expect(client.PATCH.mock.calls[0]![1].body).toEqual({ expiresAt });
+    } finally {
+      vi.useRealTimers();
+      process.env.TZ = zone;
+    }
+  });
+
   // An expired key has nothing to hand over, so it offers no Rotate.
   it('shows when each key expires', async () => {
     const expiresAt = '2027-03-01T12:00:00Z';
@@ -619,7 +694,7 @@ describe('Service accounts', () => {
       )
     ).toBeVisible();
     expect(within(row('old')).getByText('Expired')).toBeVisible();
-    expect(within(row('forever')).getByText('Never')).toBeVisible();
+    expect(within(row('forever')).getByText('No expiry')).toBeVisible();
     await userEvent
       .setup()
       .click(within(row('old')).getByRole('button', { name: /Actions/ }));

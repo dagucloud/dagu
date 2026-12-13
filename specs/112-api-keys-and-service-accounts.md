@@ -256,16 +256,18 @@ key whose answer names no account.
 Rotate creates a key on the same account with the old key's surfaces and
 description, and a name the operator gives. It then sets the old key to
 expire in 7 days, or at a time the operator gives, but never later than its
-current expiry. It shows the new secret once. Both keys work until the old
-one expires.
+current expiry. It shows the new secret once. While the account is enabled,
+both keys work until the old one expires.
 
-- When the account already holds 10 keys, Rotate answers 409 and changes
-  nothing.
+- When the account already holds 10 keys, the create answers 409, the UI
+  shows the refusal, and nothing changes.
 - A time that is not in the future, or is later than the old key's current
   expiry, is refused in the form, before any request.
 - If the new key is created but the old key's expiry cannot be set, the new
   key stays created, the old key keeps its previous expiry, and the UI
-  shows the new secret and says the old key was not set to expire.
+  shows the new secret and says the old key was not set to expire. When no
+  answer comes, the UI shows the new secret and says the old key's expiry
+  is not known.
 
 ### Audit
 

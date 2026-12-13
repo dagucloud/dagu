@@ -3586,6 +3586,9 @@ export const baseGerman = {
     'Der alte Schlüssel kann nicht später ablaufen als bisher.',
   'The old key was not set to expire. It keeps its previous expiry. Delete it once the new key is in use.':
     'Für den alten Schlüssel wurde kein Ablauf gesetzt. Er behält seinen bisherigen Ablauf. Löschen Sie ihn, sobald der neue Schlüssel verwendet wird.',
+  'No expiry': 'Kein Ablauf',
+  "No answer came when setting the old key's expiry, so it may or may not expire. Check the old key, and delete it once the new key is in use.":
+    'Beim Setzen des Ablaufs des alten Schlüssels kam keine Antwort, daher ist offen, ob er abläuft. Prüfen Sie den alten Schlüssel und löschen Sie ihn, sobald der neue verwendet wird.',
 } as const satisfies Record<BaseStaticMessage, string>;
 
 // Base entries are listed last: an existing translation always wins over a

@@ -3434,6 +3434,9 @@ export const baseChinese = {
     '旧密钥的到期时间不能晚于当前的到期时间。',
   'The old key was not set to expire. It keeps its previous expiry. Delete it once the new key is in use.':
     '未能为旧密钥设置到期时间，它保留原来的到期设置。新密钥投入使用后，请删除旧密钥。',
+  'No expiry': '永不过期',
+  "No answer came when setting the old key's expiry, so it may or may not expire. Check the old key, and delete it once the new key is in use.":
+    '设置旧密钥过期时间时没有收到响应，因此无法确定它是否会过期。请检查旧密钥，并在新密钥投入使用后将其删除。',
 } as const satisfies Record<BaseStaticMessage, string>;
 
 // Base entries are listed last: an existing translation always wins over a
