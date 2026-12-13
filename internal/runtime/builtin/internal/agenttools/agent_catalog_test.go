@@ -78,10 +78,10 @@ func TestBuildAgentToolRegistryRefuses(t *testing.T) {
 
 // On a worker, a tool DAG of agent.run that the worker got by name from the
 // coordinator, which sends only its text, is refused, since it lacks the
-// base config and the file of a local run, also when its child run would go
-// to a worker. A tool DAG with a file is kept on a worker, a DAG without one
-// in a local run, and a local DAG of a parent loaded from text, which runs as
-// its parent does.
+// base config and the file of a local run, before any other check, such as
+// of its inputs or of where its child run would go. A tool DAG with a file
+// is kept on a worker, a DAG without one in a local run, and a local DAG of
+// a parent loaded from text, which runs as its parent does.
 func TestBuildAgentToolRegistryOnWorker(t *testing.T) {
 	t.Parallel()
 
@@ -89,6 +89,7 @@ func TestBuildAgentToolRegistryOnWorker(t *testing.T) {
 	fetched := toolDAG("tool", "A tool")
 	routed := toolDAG("tool", "A tool")
 	routed.WorkerSelector = map[string]string{"gpu": "true"}
+	withInput := toolDAG("tool", "A tool", "query")
 	stored := toolDAG("tool", "A tool")
 	stored.Location = "/dags/tool.yaml"
 	for _, tc := range []struct {
@@ -100,6 +101,7 @@ func TestBuildAgentToolRegistryOnWorker(t *testing.T) {
 	}{
 		{"fetched on a worker", fetched, false, true, fetchedErr},
 		{"fetched with a selector on a worker", routed, false, true, fetchedErr},
+		{"fetched with an unfixed input on a worker", withInput, false, true, fetchedErr},
 		{"with a file on a worker", stored, false, true, ""},
 		{"without a file in a local run", fetched, false, false, ""},
 		{"local DAG of a parent loaded from text on a worker", fetched, true, true, ""},

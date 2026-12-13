@@ -95,6 +95,11 @@ func (b *catalogBuilder) addDAG(entry ir.ToolEntry, path string) error {
 	if err != nil {
 		return err
 	}
+	if b.agent {
+		if err := checkAgentToolFile(b.ctx, dag, local); err != nil {
+			return fmt.Errorf("%s: %w", path, err)
+		}
+	}
 	name := entry.ToolName()
 	if entry.NameFromDAG && dag.Name != "" {
 		// The tool name of the list form of tools is the name of the loaded DAG.
@@ -115,7 +120,7 @@ func (b *catalogBuilder) addDAG(entry ir.ToolEntry, path string) error {
 		return err
 	}
 	if b.agent {
-		if err := checkAgentToolDAG(b.ctx, dag, local, visible); err != nil {
+		if err := checkAgentToolDAG(b.ctx, dag, visible); err != nil {
 			return fmt.Errorf("%s: %w", path, err)
 		}
 	}
