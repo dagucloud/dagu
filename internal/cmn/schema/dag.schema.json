@@ -8064,6 +8064,7 @@
     "harnessRunActionConfig": {
       "allOf": [
         { "$ref": "#/definitions/harnessExecutorConfig" },
+        { "$ref": "#/definitions/harnessRunReservedKeys" },
         {
           "type": "object",
           "oneOf": [
@@ -8090,6 +8091,16 @@
         }
       ],
       "description": "Configuration for action: harness.run."
+    },
+    "harnessRunReservedKeys": {
+      "propertyNames": { "not": { "const": "mcp_servers" } },
+      "not": {
+        "required": ["fallback"],
+        "properties": {
+          "fallback": { "type": "array", "contains": { "type": "object", "required": ["mcp_servers"] } }
+        }
+      },
+      "description": "A harness.run step does not take mcp_servers in this version, in its with or a fallback. dagu validate also refuses it when inherited from harness defaults."
     },
     "humanTaskActionConfig": {
       "type": "object",
@@ -10796,6 +10807,13 @@
           "type": "object",
           "additionalProperties": true
         }
+      },
+      "if": {
+        "properties": { "action": { "const": "harness.run" } },
+        "required": ["action"]
+      },
+      "then": {
+        "properties": { "with": { "$ref": "#/definitions/harnessRunReservedKeys" } }
       }
     },
     "legacyExecutionDefinitions": {

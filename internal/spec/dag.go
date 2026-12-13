@@ -1143,6 +1143,34 @@ func harnessWorkingDirWarnings(dag *ir.DAG) []string {
 	return warnings
 }
 
+// harnessMCPServersKey is the RFC 026 key of the MCP gateway, which this
+// version does not have.
+const harnessMCPServersKey = "mcp_servers"
+
+// validateHarnessMCPServers refuses mcp_servers in any attempt of a harness
+// step or handler that the DAG keeps, with the harness defaults merged in.
+// The errors carry no value.
+func validateHarnessMCPServers(dag *ir.DAG) ir.ErrorList {
+	var errs ir.ErrorList
+	walkSteps(dag, func(step ir.Step, path string) {
+		if step.ExecutorConfig.Type != "harness" {
+			return
+		}
+		for i, attempt := range ir.HarnessAttempts(step.ExecutorConfig.Config) {
+			if _, exists := attempt[harnessMCPServersKey]; !exists {
+				continue
+			}
+			field := path + ".with." + harnessMCPServersKey
+			if i > 0 {
+				field = fmt.Sprintf("%s.with.fallback[%d].%s", path, i-1, harnessMCPServersKey)
+			}
+			errs = append(errs, ir.NewValidationError(field, nil,
+				fmt.Errorf("key %q of harness.run is not supported by this version of Dagu yet", harnessMCPServersKey)))
+		}
+	})
+	return errs
+}
+
 // harnessRunsRemotely reports whether every provider attempt of a harness step
 // connects to a remote ACP agent, which has no local workspace.
 func harnessRunsRemotely(config map[string]any, defs ir.HarnessDefinitions) bool {
@@ -1326,6 +1354,7 @@ func (s *dagBuildState) validateResult() {
 			if err := inferHarnessSkillTools(s.result); err != nil {
 				s.errs = append(s.errs, err)
 			}
+			s.errs = append(s.errs, validateHarnessMCPServers(s.result)...)
 		}
 		if err := ValidateSteps(s.result); err != nil {
 			s.errs = append(s.errs, err)

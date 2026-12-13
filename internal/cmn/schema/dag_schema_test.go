@@ -2965,6 +2965,66 @@ steps:
 `,
 			wantErr: "harness",
 		},
+		{
+			name: "RejectMCPServersOnStep",
+			spec: `
+steps:
+  - action: harness.run
+    with:
+      prompt: Implement the plan
+      provider: claude
+      mcp_servers: [github]
+`,
+			wantErr: "steps",
+		},
+		{
+			name: "RejectMCPServersInStepFallback",
+			spec: `
+steps:
+  - action: harness.run
+    with:
+      prompt: Implement the plan
+      provider: claude
+      fallback:
+        - provider: codex
+          mcp_servers: [github]
+`,
+			wantErr: "steps",
+		},
+		{
+			name: "RejectMCPServersInHarnessTemplate",
+			spec: `
+actions:
+  review:
+    input_schema: {type: object}
+    template:
+      action: harness.run
+      with:
+        provider: claude
+        prompt: Review
+        mcp_servers: [github]
+steps:
+  - action: review
+`,
+			wantErr: "actions",
+		},
+		{
+			// Defaults reach only the harness steps that run them, which
+			// dagu validate checks; mcp-servers is a raw CLI flag.
+			name: "AcceptMCPServersInDefaultsAndRawFlag",
+			spec: `
+harness:
+  provider: claude
+  mcp_servers: [github]
+
+steps:
+  - run: echo hello
+  - action: harness.run
+    with:
+      prompt: Implement the plan
+      mcp-servers: [github]
+`,
+		},
 	}
 
 	for _, tt := range tests {

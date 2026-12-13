@@ -387,9 +387,11 @@ func canonicalBuiltinHarnessFlagKey(key string) string {
 	return strings.ReplaceAll(key, "_", "-")
 }
 
+// isBuiltinHarnessReservedKey reports keys that Dagu reads itself, so their
+// spelling is kept: mcp_servers stays distinct from a raw mcp-servers flag.
 func isBuiltinHarnessReservedKey(key string) bool {
 	switch key {
-	case "provider", "fallback", "acp_permission":
+	case "provider", "fallback", "acp_permission", "mcp_servers":
 		return true
 	default:
 		return false
