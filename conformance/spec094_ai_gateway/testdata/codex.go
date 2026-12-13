@@ -1,11 +1,13 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
 	"os"
 	"regexp"
+	"slices"
 	"strings"
 )
 
@@ -18,8 +20,26 @@ var providerConfig = regexp.MustCompile(`^model_providers\.dagu=\{.*base_url="([
 // the model of --model to the base_url of the provider dagu that a
 // --config value defines, with the variable of its env_key as the bearer
 // key. It prints the answer to stdout, and exits 1 when the answer is not
-// 200.
+// 200. With --json, as an agent.run step runs it, it reads its prompt from
+// stdin, adds a line to calls.txt, and prints the answer as the agent
+// message of a stream of JSON events instead. The fake of Spec 091 covers
+// the rest of agent.run.
 func main() {
+	events := slices.Contains(os.Args, "--json")
+	input := "Review."
+	if events {
+		prompt, err := io.ReadAll(os.Stdin)
+		if err != nil {
+			fail(err)
+		}
+		input = string(prompt)
+		calls, err := os.OpenFile("calls.txt", os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+		if err != nil {
+			fail(err)
+		}
+		_, _ = fmt.Fprintln(calls, "call")
+		_ = calls.Close()
+	}
 	var baseURL, keyEnv, model string
 	for i := 1; i+1 < len(os.Args); i++ {
 		switch os.Args[i] {
@@ -52,8 +72,11 @@ func main() {
 	}
 	fmt.Fprintf(os.Stderr, "relay secret %s\n", secret)
 
-	req, err := http.NewRequest(http.MethodPost, baseURL+"/responses",
-		strings.NewReader(`{"model":"`+model+`","stream":true,"input":"Review."}`))
+	request, err := json.Marshal(map[string]any{"model": model, "stream": true, "input": input})
+	if err != nil {
+		fail(err)
+	}
+	req, err := http.NewRequest(http.MethodPost, baseURL+"/responses", strings.NewReader(string(request)))
 	if err != nil {
 		fail(err)
 	}
@@ -68,10 +91,32 @@ func main() {
 	if err != nil {
 		fail(err)
 	}
+	if events {
+		printEvents(resp.StatusCode, string(body))
+		return
+	}
 	if resp.StatusCode != http.StatusOK {
 		fail(fmt.Errorf("unexpected status: %d %s", resp.StatusCode, body))
 	}
 	fmt.Println(string(body))
+}
+
+// printEvents prints a stream of one turn whose agent message is text, and
+// a failed turn that exits 1 when status, the status of the answer, is not
+// 200.
+func printEvents(status int, text string) {
+	fmt.Println(`{"type":"thread.started","thread_id":"t-1"}`)
+	fmt.Println(`{"type":"turn.started"}`)
+	if status != http.StatusOK {
+		fmt.Printf(`{"type":"turn.failed","error":{"message":"unexpected status %d"}}`+"\n", status)
+		os.Exit(1)
+	}
+	message, err := json.Marshal(map[string]any{"type": "item.completed", "item": map[string]any{"id": "item_1", "type": "agent_message", "text": text}})
+	if err != nil {
+		fail(err)
+	}
+	fmt.Println(string(message))
+	fmt.Println(`{"type":"turn.completed","usage":{"input_tokens":11,"output_tokens":7}}`)
 }
 
 func fail(err error) {
