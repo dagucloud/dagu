@@ -4,8 +4,10 @@
 // Release builds run without a console window on Windows.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod notify;
 #[cfg(feature = "probe")]
 mod probe;
+mod runs;
 mod service;
 mod startup;
 #[cfg(unix)]

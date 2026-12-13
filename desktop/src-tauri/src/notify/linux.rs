@@ -1,0 +1,181 @@
+// Copyright (C) 2026 Yota Hamada
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! Notifications on Linux, through the notification server of the desktop
+//! on the session bus (Desktop Notifications Specification). One thread
+//! owns the connection, since the server tells a click only to the
+//! connection that posted the notice. The specification has no permission:
+//! a desktop with a notification server shows the notices.
+
+use std::cell::RefCell;
+use std::collections::VecDeque;
+use std::io;
+use std::rc::Rc;
+use std::sync::OnceLock;
+use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
+use std::thread;
+use std::time::Duration;
+
+use dbus::Message;
+use dbus::arg::{PropMap, RefArg, Variant};
+use dbus::blocking::LocalConnection;
+use dbus::message::MatchRule;
+use tauri::AppHandle;
+
+use super::{Notice, Permission, Target};
+
+/// The desktop has no settings that turn the notices of the app on.
+pub(super) const SETTINGS: Option<&str> = None;
+
+const BUS: &str = "org.freedesktop.Notifications";
+const PATH: &str = "/org/freedesktop/Notifications";
+const APP_NAME: &str = "Dagu Desktop";
+/// The icon and the desktop entry of the app, as its packages install them.
+const APP_ID: &str = "dagu-desktop";
+/// The action of a click on a notice.
+const DEFAULT_ACTION: &str = "default";
+const OPEN_LABEL: &str = "Open";
+const CALL_TIMEOUT: Duration = Duration::from_secs(5);
+/// How often the thread takes new notices while it waits for a click.
+const CLICK_WAIT: Duration = Duration::from_secs(2);
+/// The most notices whose clicks the thread waits for.
+const MAX_SHOWN: usize = 100;
+
+static NOTICES: OnceLock<Sender<Notice>> = OnceLock::new();
+
+/// The shown notices, oldest first, with what a click on each opens.
+type Shown = Rc<RefCell<VecDeque<(u32, Target)>>>;
+
+pub(super) fn setup(app: &AppHandle) {
+    let (sender, notices) = mpsc::channel();
+    if NOTICES.set(sender).is_ok() {
+        let app = app.clone();
+        thread::spawn(move || {
+            if let Err(err) = serve(&app, &notices) {
+                eprintln!("Dagu Desktop: notifications stopped: {err}");
+            }
+        });
+    }
+}
+
+pub(super) fn post(notice: &Notice) {
+    if let Some(notices) = NOTICES.get() {
+        let _ = notices.send(notice.clone());
+    }
+}
+
+pub(super) fn permission() -> Permission {
+    let answered = LocalConnection::new_session().and_then(|bus| {
+        bus.with_proxy(BUS, PATH, CALL_TIMEOUT)
+            .method_call::<(String, String, String, String), _, _, _>(
+                BUS,
+                "GetServerInformation",
+                (),
+            )
+    });
+    match answered {
+        Ok(_) => Permission::Allowed,
+        Err(_) => Permission::Unavailable,
+    }
+}
+
+/// Calls answered at once: the desktop asks nothing.
+pub(super) fn request(answered: impl FnOnce(bool) + Send + 'static) {
+    answered(permission() == Permission::Allowed);
+}
+
+pub(super) fn open_settings() -> io::Result<()> {
+    Err(io::ErrorKind::Unsupported.into())
+}
+
+/// Shows each notice of notices, and opens what a clicked one tells of,
+/// until the app exits.
+fn serve(app: &AppHandle, notices: &Receiver<Notice>) -> Result<(), dbus::Error> {
+    let bus = LocalConnection::new_session()?;
+    let shown = Shown::default();
+    let clicked = Rc::clone(&shown);
+    let app = app.clone();
+    bus.add_match(
+        MatchRule::new_signal(BUS, "ActionInvoked"),
+        move |(id, action): (u32, String), _: &LocalConnection, _: &Message| {
+            if let Some(target) = take(&clicked, id)
+                && action == DEFAULT_ACTION
+            {
+                super::open(&app, target);
+            }
+            true
+        },
+    )?;
+    let closed = Rc::clone(&shown);
+    bus.add_match(
+        MatchRule::new_signal(BUS, "NotificationClosed"),
+        move |(id, _reason): (u32, u32), _: &LocalConnection, _: &Message| {
+            take(&closed, id);
+            true
+        },
+    )?;
+    loop {
+        // No click comes while no notice shows, so the thread sleeps until
+        // the next one.
+        let notice = if shown.borrow().is_empty() {
+            match notices.recv() {
+                Ok(notice) => notice,
+                Err(_) => return Ok(()),
+            }
+        } else {
+            bus.process(CLICK_WAIT)?;
+            match notices.try_recv() {
+                Ok(notice) => notice,
+                Err(TryRecvError::Empty) => continue,
+                Err(TryRecvError::Disconnected) => return Ok(()),
+            }
+        };
+        match show(&bus, &notice) {
+            Ok(id) => {
+                let mut shown = shown.borrow_mut();
+                if shown.len() == MAX_SHOWN {
+                    shown.pop_front();
+                }
+                shown.push_back((id, notice.target));
+            }
+            Err(err) => eprintln!("Dagu Desktop: cannot show a notification: {err}"),
+        }
+    }
+}
+
+/// Removes the notice id from shown, and returns what a click on it opens.
+fn take(shown: &Shown, id: u32) -> Option<Target> {
+    let mut shown = shown.borrow_mut();
+    let index = shown.iter().position(|(shown, _)| *shown == id)?;
+    shown.remove(index).map(|(_, target)| target)
+}
+
+/// Shows notice, and returns its ID on the server.
+fn show(bus: &LocalConnection, notice: &Notice) -> Result<u32, dbus::Error> {
+    let mut hints = PropMap::new();
+    let entry: Box<dyn RefArg> = Box::new(APP_ID.to_owned());
+    hints.insert("desktop-entry".to_owned(), Variant(entry));
+    let (id,): (u32,) = bus.with_proxy(BUS, PATH, CALL_TIMEOUT).method_call(
+        BUS,
+        "Notify",
+        (
+            APP_NAME,
+            0u32,
+            APP_ID,
+            notice.title.as_str(),
+            escape(&notice.body),
+            vec![DEFAULT_ACTION, OPEN_LABEL],
+            hints,
+            // The server decides how long the notice shows.
+            -1i32,
+        ),
+    )?;
+    Ok(id)
+}
+
+/// Escapes text for a body, which a server may read as markup.
+fn escape(text: &str) -> String {
+    text.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+}

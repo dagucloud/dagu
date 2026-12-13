@@ -7,6 +7,7 @@
 
 use std::time::Duration;
 
+use crate::runs::Attention;
 use crate::service::{Registration, State, Status};
 use crate::update::Offer;
 use crate::window::Report;
@@ -85,6 +86,8 @@ pub(super) struct View {
     /// The release that the menu offers in place of an update that is not
     /// ready.
     pub(super) previous_release: Option<String>,
+    /// The runs that need the user, while Dagu runs.
+    pub(super) runs: Attention,
 }
 
 /// What a poll found.
@@ -119,6 +122,7 @@ impl Default for View {
             update: Offer::default(),
             migrating: false,
             previous_release: None,
+            runs: Attention::default(),
         }
     }
 }
@@ -149,6 +153,18 @@ impl View {
             Scheduler::NotRunning => Some("Scheduler: not running"),
             Scheduler::Unknown => Some("Scheduler: unknown"),
         }
+    }
+
+    /// Returns how many runs need the user, or None when none does.
+    pub(super) fn runs_line(&self) -> Option<String> {
+        let (waiting, failed) = (self.runs.waiting.len(), self.runs.failed.len());
+        let line = match (waiting, failed) {
+            (0, 0) => return None,
+            (waiting, 0) => format!("{waiting} waiting for approval"),
+            (0, failed) => format!("{failed} failed"),
+            (waiting, failed) => format!("{waiting} waiting for approval, {failed} failed"),
+        };
+        Some(line)
     }
 }
 
@@ -282,6 +298,7 @@ pub(super) fn describe(seen: &Observation<'_>) -> View {
         update: Offer::default(),
         migrating,
         previous_release: None,
+        runs: Attention::default(),
     }
 }
 
@@ -387,6 +404,7 @@ mod tests {
             update: Offer::default(),
             migrating: false,
             previous_release: None,
+            runs: Attention::default(),
         };
         assert_eq!(view, ready);
 

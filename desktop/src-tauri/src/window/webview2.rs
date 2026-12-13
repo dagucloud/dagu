@@ -77,7 +77,7 @@ pub(super) fn open(app: &AppHandle, locator: &Arc<Locator>) -> tauri::Result<()>
         // which runs on the main thread.
         let core = unsafe { webview.controller().CoreWebView2() };
         if core.is_ok_and(|core| core.cast::<ICoreWebView2_22>().is_ok()) {
-            let _ = checked.navigate(super::start_url());
+            let _ = checked.navigate(super::first_url());
             let _ = checked.show();
             return;
         }

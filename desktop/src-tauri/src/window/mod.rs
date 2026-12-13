@@ -33,10 +33,11 @@ mod streams;
 mod webview2;
 
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::thread;
 use std::time::Instant;
 
+use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
 use tauri::webview::{NewWindowResponse, PageLoadEvent};
 use tauri::{
     App, AppHandle, Manager, Url, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent, Wry,
@@ -76,6 +77,28 @@ static NEXT_WINDOW: AtomicU32 = AtomicU32::new(0);
 /// The first window can open before the background service starts.
 static STARTED: OnceLock<Instant> = OnceLock::new();
 
+/// The page that the next window of Dagu opens, in place of the start page.
+static FIRST_PAGE: Mutex<Option<String>> = Mutex::new(None);
+
+/// The characters that a segment of a page's path escapes.
+const PATH_SEGMENT: &AsciiSet = &NON_ALPHANUMERIC
+    .remove(b'-')
+    .remove(b'.')
+    .remove(b'_')
+    .remove(b'~');
+
+/// Goes to the page __PATH__ as a link of the UI does, without a reload that
+/// would lose unsaved edits. React Router reads the entry it finds on
+/// popstate, as after Back, so the entry has the shape of its own.
+const GO_TO_PAGE: &str = r"(() => {
+  const to = __PATH__;
+  if (location.pathname + location.search === to) return;
+  const state = history.state;
+  const idx = state && typeof state.idx === 'number' ? state.idx + 1 : 0;
+  history.pushState({ usr: null, key: Math.random().toString(36).slice(2, 10), idx }, '', to);
+  window.dispatchEvent(new PopStateEvent('popstate', { state: history.state }));
+})();";
+
 /// Runs the app until the user quits it from the tray, or closes its last
 /// window when it has no tray. With hidden, it starts in the tray without a
 /// window.
@@ -103,6 +126,8 @@ pub(crate) fn run(hidden: bool) {
                 if !tray::setup(app.handle()) || !hidden {
                     show(app.handle());
                 }
+                crate::notify::setup(app.handle());
+                crate::runs::watch(app.handle());
                 crate::update::start(app.handle());
                 let handle = app.handle().clone();
                 thread::spawn(move || startup::begin(&handle));
@@ -156,6 +181,7 @@ pub(crate) fn build(builder: tauri::Builder<Wry>) -> App<Wry> {
             #[cfg(not(target_os = "macos"))]
             tray::settings::remove_app,
             tray::settings::show_notices,
+            crate::notify::set_up_notifications,
             startup::welcome::read_welcome,
             startup::welcome::keep_credentials,
             #[cfg(unix)]
@@ -187,10 +213,7 @@ pub(crate) fn build(builder: tauri::Builder<Wry>) -> App<Wry> {
 
 /// Shows the window of Dagu, and opens one when none is open.
 pub(crate) fn show(app: &AppHandle) {
-    let open = app
-        .webview_windows()
-        .into_iter()
-        .find_map(|(label, window)| label.starts_with(LABEL_PREFIX).then_some(window));
+    let open = dagu_window(app);
     // WebView2 shows a new window once its runtime check passes.
     #[cfg(windows)]
     if open.is_none() {
@@ -200,11 +223,44 @@ pub(crate) fn show(app: &AppHandle) {
         return;
     }
     let shown = present(open, || {
-        open_window(app, WebviewUrl::CustomProtocol(start_url()), true)
+        open_window(app, WebviewUrl::CustomProtocol(first_url()), true)
     });
     if let Err(err) = shown {
         eprintln!("Dagu Desktop: cannot open the window: {err}");
     }
+}
+
+/// Shows the page of the run dag_run_id of the DAG name in the window of
+/// Dagu, and opens Dagu at that page when no window shows it.
+pub(crate) fn show_run(app: &AppHandle, name: &str, dag_run_id: &str) {
+    let Ok(base_path) = app.state::<Arc<Locator>>().base_path() else {
+        // Opening Dagu says why it is not available.
+        startup::open(app);
+        return;
+    };
+    let path = format!(
+        "{}/dag-runs/{}/{}",
+        base_path.trim_end_matches('/'),
+        utf8_percent_encode(name, PATH_SEGMENT),
+        utf8_percent_encode(dag_run_id, PATH_SEGMENT)
+    );
+    let Some(window) = dagu_window(app) else {
+        *FIRST_PAGE.lock().unwrap() = Some(path);
+        startup::open(app);
+        return;
+    };
+    let path = serde_json::to_string(&path).expect("a string is JSON");
+    if let Err(err) = window.eval(GO_TO_PAGE.replace("__PATH__", &path)) {
+        eprintln!("Dagu Desktop: cannot show the run: {err}");
+    }
+    show(app);
+}
+
+/// Returns an open window of Dagu.
+fn dagu_window(app: &AppHandle) -> Option<WebviewWindow> {
+    app.webview_windows()
+        .into_iter()
+        .find_map(|(label, window)| label.starts_with(LABEL_PREFIX).then_some(window))
 }
 
 /// Brings window to the front of every app, or the one that open opens when
@@ -264,9 +320,20 @@ pub(crate) fn shared_settings(
         .additional_browser_args(webview2::BROWSER_ARGUMENTS)
 }
 
-/// Returns the address that the window opens first.
+/// Returns the address of the start page of the window.
 fn start_url() -> Url {
     Url::parse(&format!("{ORIGIN}/")).expect("the origin is a URL")
+}
+
+/// Returns the address that a new window opens: the page that a click on a
+/// run asked for, or the start page.
+fn first_url() -> Url {
+    FIRST_PAGE
+        .lock()
+        .unwrap()
+        .take()
+        .and_then(|path| Url::parse(&format!("{ORIGIN}{path}")).ok())
+        .unwrap_or_else(start_url)
 }
 
 /// Reports whether url is on the window's origin.

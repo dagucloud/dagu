@@ -7,12 +7,13 @@
 //! same controls.
 //!
 //! ```text
-//! poller, every 10 s and after each action
+//! poller, every 10 s and after each action or change of the runs
 //!   |--- status ----------> service host (IPC)
 //!   |--- health ----------> server (local socket), unless the host stopped it
 //!   |--- scheduler pause -> server, as the desktop user, while Dagu runs
+//!   |--- runs ------------> the watcher's runs that need the user (crate::runs)
 //!   v
-//! view: web UI and scheduler states, pause, failures --> menu and tooltip
+//! view: web UI and scheduler states, pause, failures, runs --> menu and tooltip
 //! ```
 
 mod icons;
@@ -41,6 +42,7 @@ use tauri::menu::{
 use tauri::tray::TrayIconBuilder;
 use tauri::{AppHandle, Manager, RunEvent, Wry};
 
+use crate::runs::{Attention, Run};
 use crate::service::{self, Command, Registration, State, Status};
 use crate::startup;
 use crate::update::{self, Offer};
@@ -60,6 +62,8 @@ const RESTART_WAIT: Duration = Duration::from_secs(60);
 const RESTART_POLL: Duration = Duration::from_millis(500);
 /// Where Dagu releases are, until the app updates itself.
 const RELEASES: &str = "https://github.com/dagucloud/dagu/releases";
+/// The most runs that a submenu of runs lists.
+const MAX_LISTED_RUNS: usize = 10;
 const STOP_BUTTON: &str = "Stop Dagu";
 const SETTINGS_LABEL: &str = "Settings…";
 const SHORTCUTS_LABEL: &str = "Keyboard Shortcuts…";
@@ -89,6 +93,11 @@ const QUIT: &str = "quit";
 const CLOSE_WINDOWS: &str = "close-windows";
 #[cfg(target_os = "macos")]
 const UNINSTALL: &str = "prepare-to-uninstall";
+const SHOW_ALL_WAITING: &str = "show-all-waiting";
+const SHOW_ALL_FAILED: &str = "show-all-failed";
+/// The start of the ID of an item that opens a run, which the name of its
+/// DAG and its ID follow, each on its own line.
+const RUN_ITEM: &str = "run\n";
 
 /// The tray of the app, which the app manages.
 struct Tray {
@@ -103,6 +112,8 @@ struct Tray {
     other: Mutex<Option<OtherServer>>,
     /// How the OS service manager runs the host for this app.
     registration: Mutex<Registration>,
+    /// The runs that need the user, as the watcher last found them.
+    runs: Mutex<Attention>,
 }
 
 /// A server of the profile that another Dagu runs, which the app leaves
@@ -133,6 +144,7 @@ pub(crate) fn setup(app: &AppHandle) -> bool {
         poll,
         other: Mutex::default(),
         registration: Mutex::default(),
+        runs: Mutex::default(),
     });
     app.on_menu_event(on_menu_event);
     #[cfg(target_os = "macos")]
@@ -170,6 +182,17 @@ pub(crate) fn show_registration(app: &AppHandle, registration: Registration) {
     }
     drop(current);
     poll_now(app);
+}
+
+/// Lists runs, the runs that need the user, in the menu while Dagu runs.
+pub(crate) fn show_runs(app: &AppHandle, runs: Attention) {
+    let tray = app.state::<Tray>();
+    let mut current = tray.runs.lock().unwrap();
+    if *current != runs {
+        *current = runs;
+        drop(current);
+        poll_now(app);
+    }
 }
 
 /// Handles the events of the app that concern the tray.
@@ -228,7 +251,11 @@ fn add_tray(app: &AppHandle, view: &View) -> tauri::Result<()> {
 }
 
 fn tooltip(view: &View) -> String {
-    format!("{TOOLTIP}: {}", view.status().1)
+    let status = view.status().1;
+    match view.runs_line() {
+        Some(runs) => format!("{TOOLTIP}: {status}. {runs}"),
+        None => format!("{TOOLTIP}: {status}"),
+    }
 }
 
 /// Returns the menu that shows view: the tray's, or with in_window, the
@@ -280,6 +307,18 @@ fn menu(app: &AppHandle, view: &View, in_window: bool) -> tauri::Result<Menu<Wry
     if view.registration == Registration::NeedsApproval {
         item(ALLOW, "Allow Dagu Desktop in Login Items", true)?;
     }
+    let runs = [
+        ("Waiting for Approval", SHOW_ALL_WAITING, &view.runs.waiting),
+        ("Failed Runs", SHOW_ALL_FAILED, &view.runs.failed),
+    ];
+    if runs.iter().any(|(_, _, runs)| !runs.is_empty()) {
+        separator()?;
+    }
+    for (label, show_all, runs) in runs {
+        if !runs.is_empty() {
+            add(&runs_menu(app, label, show_all, runs)?)?;
+        }
+    }
     separator()?;
     action(OPEN, "Open Dagu", true, Icon::AppWindow)?;
     separator()?;
@@ -320,6 +359,53 @@ fn menu(app: &AppHandle, view: &View, in_window: bool) -> tauri::Result<Menu<Wry
     };
     action(QUIT, quit, true, Icon::Power)?;
     Ok(menu)
+}
+
+/// Returns the submenu label of runs, with how many there are. Each item
+/// opens its run; show_all is the ID of the item that opens Dagu when more
+/// runs need the user than the submenu lists.
+fn runs_menu(
+    app: &AppHandle,
+    label: &str,
+    show_all: &str,
+    runs: &[Run],
+) -> tauri::Result<Submenu<Wry>> {
+    let submenu = Submenu::new(app, format!("{label} ({})", runs.len()), true)?;
+    for run in runs.iter().take(MAX_LISTED_RUNS) {
+        let text = match &run.failed_step {
+            Some(step) => format!("{} — {step}", run.name),
+            None => run.name.clone(),
+        };
+        submenu.append(&MenuItem::with_id(
+            app,
+            run_item(run),
+            text,
+            true,
+            None::<&str>,
+        )?)?;
+    }
+    if runs.len() > MAX_LISTED_RUNS {
+        submenu.append(&PredefinedMenuItem::separator(app)?)?;
+        submenu.append(&MenuItem::with_id(
+            app,
+            show_all,
+            "Show All in Dagu",
+            true,
+            None::<&str>,
+        )?)?;
+    }
+    Ok(submenu)
+}
+
+/// Returns the ID of the item that opens run.
+fn run_item(run: &Run) -> String {
+    format!("{RUN_ITEM}{}\n{}", run.name, run.dag_run_id)
+}
+
+/// Returns the name of the DAG and the ID of the run that the item id
+/// opens, or None when it opens no run.
+fn item_run(id: &str) -> Option<(&str, &str)> {
+    id.strip_prefix(RUN_ITEM)?.split_once('\n')
 }
 
 /// Returns the macOS app menu. Cmd+Q closes all windows and leaves the
@@ -443,6 +529,9 @@ fn run_poller(app: &AppHandle, polls: &Receiver<()>) {
             let overdue = handoff.at.elapsed() >= status::HANDOFF_READY;
             status::after_handoff(&mut view, &handoff.previous, overdue, migrated);
         }
+        if view.web == Web::Ready {
+            view.runs = tray.runs.lock().unwrap().clone();
+        }
         view.update = update::offer(app);
         view.notices.extend(update::failure(app));
         show_view(app, view);
@@ -540,9 +629,13 @@ fn on_menu_event(app: &AppHandle, event: MenuEvent) {
 }
 
 fn act(app: &AppHandle, id: &str) -> Result<(), String> {
+    if let Some((name, dag_run_id)) = item_run(id) {
+        window::show_run(app, name, dag_run_id);
+        return Ok(());
+    }
     let view = app.state::<Tray>().view.lock().unwrap().clone();
     match id {
-        OPEN => startup::open(app),
+        OPEN | SHOW_ALL_WAITING | SHOW_ALL_FAILED => startup::open(app),
         START => {
             service::send(Command::Start)?;
             poll_now(app);
@@ -747,4 +840,24 @@ pub(crate) fn poll_now(app: &AppHandle) {
 /// Shows message in a native dialog.
 fn tell(app: &AppHandle, message: String) {
     window::ask(app, message, MessageButtons::Ok, |_| {});
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_run_item_opens_its_run() {
+        let run = Run {
+            name: "etl-daily".to_owned(),
+            dag_run_id: "019b1f6e-8a2c-7d41".to_owned(),
+            failed_step: Some("load".to_owned()),
+        };
+
+        assert_eq!(
+            item_run(&run_item(&run)),
+            Some(("etl-daily", "019b1f6e-8a2c-7d41"))
+        );
+        assert_eq!(item_run(OPEN), None);
+    }
 }

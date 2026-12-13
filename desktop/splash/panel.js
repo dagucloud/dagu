@@ -11,6 +11,24 @@ function showValue(id, value, placeholder) {
   field.nextElementSibling.hidden = !value;
 }
 
+// Shows whether the OS shows the app's notifications, and what turns them
+// on: the OS's question while the user was never asked, else its settings.
+function showNotifications({ permission, settings }) {
+  const hint = element('notifications-hint');
+  const button = element('notifications');
+  element('notifications-section').hidden = permission === 'unavailable';
+  if (permission === 'notAsked') {
+    hint.textContent = 'Get notified when a run fails or waits for your approval.';
+    button.textContent = 'Turn On…';
+  } else {
+    hint.textContent = permission === 'allowed'
+      ? 'On. Dagu Desktop notifies you when a run fails or waits for your approval.'
+      : `Off. Turn on notifications for Dagu Desktop in ${settings}.`;
+    button.textContent = `Open ${settings}…`;
+  }
+  button.hidden = permission !== 'notAsked' && !settings;
+}
+
 // Each panel reads its own view. Commands that restart Dagu can fail after
 // saving, so read back the actual state even when the command fails.
 function desktopPanel(read, render) {
@@ -37,6 +55,7 @@ function desktopPanel(read, render) {
       const view = await invoke(read);
       if (request !== revision) return;
       render(view);
+      showNotifications(view.notifications);
       if (!retry.hidden) say('');
       retry.hidden = true;
       controls.disabled = false;
@@ -78,6 +97,9 @@ function desktopPanel(read, render) {
   element('install-cli').addEventListener('click', () =>
     run('install_cli', {}, 'Installing the command line tool…'),
   );
+  element('notifications').addEventListener('click', () =>
+    run('set_up_notifications', {}, 'Opening…'),
+  );
   for (const button of document.querySelectorAll('.copy')) {
     button.addEventListener('click', async () => {
       const field = button.previousElementSibling;
@@ -100,6 +122,12 @@ function desktopPanel(read, render) {
     });
   }
   retry.addEventListener('click', refresh);
+  // The app tells the panel once the user answers the OS's question.
+  window.addEventListener('dagu:refresh', () => {
+    if (busy) return;
+    say('');
+    refresh();
+  });
   window.addEventListener('focus', () => {
     if (!busy) refresh();
   });

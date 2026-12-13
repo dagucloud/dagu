@@ -23,6 +23,19 @@ SPDX-License-Identifier: GPL-3.0-or-later
         </p>
       </header>
       <fieldset id="controls" disabled>
+        <section id="notifications-section" hidden>
+          <h2>Notifications</h2>
+          <div class="group">
+            <div class="row">
+              <div>
+                <h3>Failed and waiting runs</h3>
+                <p class="hint" id="notifications-hint"></p>
+              </div>
+              <button type="button" id="notifications" aria-describedby="notifications-hint" hidden></button>
+            </div>
+          </div>
+        </section>
+
         <section>
           <h2>Local profile</h2>
           <div class="group">

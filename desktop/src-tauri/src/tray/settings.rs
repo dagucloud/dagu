@@ -17,6 +17,7 @@ use serde::Serialize;
 use tauri::{AppHandle, Manager, State, Url, WebviewUrl, WebviewWindowBuilder};
 
 use super::{Tray, login, poll_now, restart, save, tell};
+use crate::notify::{self, Notifications};
 use crate::service::credentials::{BROWSER_PASSWORD, Credentials, Keychain, Store};
 use crate::service::settings::{self, Settings, Startup};
 #[cfg(target_os = "linux")]
@@ -88,6 +89,7 @@ pub(crate) struct View {
     /// Whether the app bundles the third-party notices, as on macOS and
     /// Linux.
     notices: bool,
+    notifications: Notifications,
 }
 
 /// Shows the Settings window, and opens it when it is not open.
@@ -166,6 +168,7 @@ pub(crate) async fn read_settings(
             tray.shown,
             report.as_ref().and_then(|report| report.url.clone()),
             report.and_then(|report| report.coordinator),
+            notify::notifications(),
         )
     })
 }
@@ -389,13 +392,14 @@ fn read() -> Result<Settings, String> {
 }
 
 /// Returns what the page shows of settings, with the browser address and
-/// the coordinator address that the server reports.
+/// the coordinator address that the server reports, and the notifications.
 fn view(
     settings: &Settings,
     schedules_paused: Option<bool>,
     tray_available: bool,
     url: Option<String>,
     coordinator_address: Option<String>,
+    notifications: Notifications,
 ) -> View {
     let ca_file = settings
         .data_dir()
@@ -420,6 +424,7 @@ fn view(
         mcp_clients: Vec::new(),
         removable: cfg!(target_os = "linux") && removable(),
         notices: cfg!(unix),
+        notifications,
     }
 }
 
@@ -461,6 +466,7 @@ fn in_folder(folder: &Path, parts: &[&str]) -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::notify::Permission;
     use crate::service::testing::TestDir;
 
     const TOKEN: &str = "token-1";
@@ -502,12 +508,20 @@ mod tests {
             true,
             None,
             Some("127.0.0.1:50055".to_owned()),
+            Notifications {
+                permission: Permission::Allowed,
+                settings: Some("System Settings"),
+            },
         ))
         .unwrap();
 
         assert_eq!(page["coordinatorAddress"], "127.0.0.1:50055");
         assert_eq!(page["schedulesPaused"], false);
         assert_eq!(page["port"], 8080);
+        assert_eq!(
+            page["notifications"],
+            serde_json::json!({"permission": "allowed", "settings": "System Settings"})
+        );
         let ca = coordinator.join("peer-ca.crt");
         assert_eq!(page["caFile"], ca.to_str().unwrap());
         assert!(!page.to_string().contains("generated-1"));
