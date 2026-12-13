@@ -14,7 +14,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/runtime/executor"
 	"github.com/dagucloud/dagu/v2/internal/runtime/modelusage"
-	"github.com/dagucloud/dagu/v2/internal/runtime/untrusted"
+	"github.com/dagucloud/dagu/v2/internal/runtime/sandbox"
 )
 
 var errNodeExecutionAborted = errors.New("node execution aborted before start")
@@ -105,9 +105,9 @@ func (e *StepExecutor) execute(ctx context.Context, node *Node, onSetup []func()
 	}
 	defer leaveGate()
 	if guardedStepFiles(ctx) && node.Step().AgentRun == nil {
-		ctx = untrusted.WithGitSafetyContext(ctx)
+		ctx = sandbox.WithGitSafetyContext(ctx)
 		var removeHome func()
-		if ctx, removeHome, err = withTrustedHome(ctx, node); err != nil {
+		if ctx, removeHome, err = withPrivateHome(ctx, node); err != nil {
 			node.SetError(err)
 			node.SetExitCode(1)
 			return err
@@ -115,13 +115,13 @@ func (e *StepExecutor) execute(ctx context.Context, node *Node, onSetup []func()
 		defer removeHome()
 	}
 
-	ctx, untrustedStep, err := beginUntrustedStep(ctx, node)
+	ctx, agentStep, err := beginAgentStep(ctx, node)
 	if err != nil {
 		node.SetError(err)
 		node.SetExitCode(1)
 		return err
 	}
-	// Registered before End, so that End copies the output of an untrusted
+	// Registered before End, so that End copies the output of an agent
 	// step into the file before the file is removed.
 	defer func() {
 		if cleanupErr := node.cleanupStepOutputFile(); cleanupErr != nil {
@@ -130,14 +130,14 @@ func (e *StepExecutor) execute(ctx context.Context, node *Node, onSetup []func()
 				tag.Error(cleanupErr))
 		}
 	}()
-	untrustedEnded := false
-	if untrustedStep != nil {
+	agentStepEnded := false
+	if agentStep != nil {
 		// End runs once; this call covers an early return and a panic.
 		defer func() {
-			if untrustedEnded {
+			if agentStepEnded {
 				return
 			}
-			if endErr := untrustedStep.End(ctx); endErr != nil {
+			if endErr := agentStep.End(ctx); endErr != nil {
 				retErr = errors.Join(retErr, endErr)
 				node.SetError(retErr)
 			}
@@ -214,10 +214,10 @@ func (e *StepExecutor) execute(ctx context.Context, node *Node, onSetup []func()
 	}()
 
 	exitCode, err := node.runCommand(ctx, cmd, stepTimeout)
-	if untrustedStep != nil {
-		// The end of an untrusted step comes before Dagu reads its outputs.
-		untrustedEnded = true
-		if endErr := untrustedStep.End(ctx); endErr != nil {
+	if agentStep != nil {
+		// The end of an agent step comes before Dagu reads its outputs.
+		agentStepEnded = true
+		if endErr := agentStep.End(ctx); endErr != nil {
 			err = errors.Join(err, endErr)
 			if exitCode == 0 {
 				exitCode = 1
@@ -233,7 +233,7 @@ func (e *StepExecutor) execute(ctx context.Context, node *Node, onSetup []func()
 		// its action published before it failed.
 		node.clearOutputsValue()
 		node.clearStepOutputsValue()
-		if errors.Is(err, untrusted.ErrRunAborted) || executor.IsUnsettled(err) {
+		if errors.Is(err, sandbox.ErrRunAborted) || executor.IsUnsettled(err) {
 			// The run still stops, or an unsettled step is not retried.
 			return errors.Join(err, outputErr)
 		}

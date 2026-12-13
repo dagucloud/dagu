@@ -12,7 +12,7 @@ import (
 
 	cmnvalue "github.com/dagucloud/dagu/v2/internal/cmn/value"
 	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/runtime/untrusted"
+	"github.com/dagucloud/dagu/v2/internal/runtime/sandbox"
 	secretref "github.com/dagucloud/dagu/v2/internal/secret/ref"
 )
 
@@ -22,7 +22,7 @@ import (
 const withheldSecretPrefix = "withheld-secret:" //nolint:gosec // A mask label prefix, not a credential.
 
 // StepContext returns the context of the run for one step. Its scope keeps
-// only the secrets that the step gets (Spec 103): an untrusted step gets no
+// only the secrets that the step gets (Spec 103): an agent step gets no
 // secret, and a step of a DAG with step scope gets the secrets of its list. A
 // step with no name stands for the DAG itself and keeps the scope. AllSecrets
 // of the scope still returns every secret of the run, so that each masker
@@ -35,7 +35,7 @@ func (e Context) StepContext(step ir.Step) Context {
 	}
 	e = e.withSecretScope(e.DAG.SecretScopeOf(step))
 	if step.AgentRun == nil && e.AgentStepRan() {
-		e.EnvScope = e.EnvScope.WithEntries(untrusted.GitSafetyEntries(e.EnvScope.Get), cmnvalue.EnvSourceDAGEnv)
+		e.EnvScope = e.EnvScope.WithEntries(sandbox.GitSafetyEntries(e.EnvScope.Get), cmnvalue.EnvSourceDAGEnv)
 	}
 	return e
 }

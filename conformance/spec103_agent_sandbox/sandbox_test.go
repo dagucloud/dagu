@@ -1,7 +1,7 @@
 // Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-package spec103_untrusted_steps_test
+package spec103_agent_sandbox_test
 
 import (
 	"fmt"

@@ -3,7 +3,7 @@
 
 //go:build linux
 
-package untrusted
+package sandbox
 
 import (
 	"bytes"
@@ -28,7 +28,7 @@ import (
 // restricted user cannot rename or replace them.
 //
 // The restore gives the work directory back to the worker. It fails the step
-// for what an agent could leave for a later trusted step:
+// for what an agent could leave for a later step:
 //
 //   - a new .git, or a new folder that git opens as a repository, the work
 //     directory included: Dagu removes the .git, or the files HEAD, commondir
@@ -134,7 +134,7 @@ func readGitPointer(path string) ([]byte, error) {
 func (iso *isolation) discoverGit() error {
 	addDir := func(dir, from string) error {
 		if !iso.insideWork(dir) {
-			return fmt.Errorf("untrusted step %q: %s names the git folder %s, which is not in the work directory of the run", iso.step, from, dir)
+			return fmt.Errorf("agent step %q: %s names the git folder %s, which is not in the work directory of the run", iso.step, from, dir)
 		}
 		info, err := os.Lstat(dir)
 		if err != nil {
@@ -151,7 +151,7 @@ func (iso *isolation) discoverGit() error {
 				return stepError(iso.step, "read", common, err)
 			}
 			if !iso.insideWork(target) {
-				return fmt.Errorf("untrusted step %q: %s names the git folder %s, which is not in the work directory of the run", iso.step, common, target)
+				return fmt.Errorf("agent step %q: %s names the git folder %s, which is not in the work directory of the run", iso.step, common, target)
 			}
 			iso.gitDirs[target] = true
 		}
@@ -322,7 +322,7 @@ func (iso *isolation) markHandoff() error {
 		fd, err = unix.Open(marker, flags, 0o600)
 	}
 	if errors.Is(err, unix.EEXIST) {
-		return fmt.Errorf("untrusted step %q: %w", iso.step, notGivenBack(iso.lexicalWork, marker))
+		return fmt.Errorf("agent step %q: %w", iso.step, notGivenBack(iso.lexicalWork, marker))
 	}
 	if err != nil {
 		return stepError(iso.step, "make the file", marker, err)
@@ -465,7 +465,7 @@ func (iso *isolation) restore(verifyGit bool) error {
 						fail(fmt.Errorf("%w: %w", ErrRunAborted, stepError(iso.step, "remove", filepath.Join(e.path, marker), err)))
 					}
 				}
-				fail(fmt.Errorf("untrusted step %q: the restricted user made the git folder %s; Dagu removed its files %s",
+				fail(fmt.Errorf("agent step %q: the restricted user made the git folder %s; Dagu removed its files %s",
 					iso.step, e.path, strings.Join(gitMarkers, ", ")))
 			}
 			if e.uid() != int(iso.uid) && e.gid() != int(iso.gid) {
@@ -498,7 +498,7 @@ func (iso *isolation) restore(verifyGit bool) error {
 			}
 			// The owner of an entry can set its ACLs: one that names the
 			// restricted user would let it write the entry, and a default ACL
-			// would pass to a .git that a later trusted step makes there.
+			// would pass to a .git that a later step makes there.
 			if verifyGit && !e.isLink() {
 				if err := removeACLs(e); err != nil {
 					fail(stepError(iso.step, "remove the ACLs of", e.path, err))
@@ -513,7 +513,7 @@ func (iso *isolation) restore(verifyGit bool) error {
 		})
 		switch {
 		case walkErr != nil:
-			// A part of the tree was not checked: no trusted step may run on it.
+			// A part of the tree was not checked: no later step may run on it.
 			// A git entry in that part is not gone.
 			fail(fmt.Errorf("%w: %w", ErrRunAborted, stepError(iso.step, "read the work directory", iso.workDir, walkErr)))
 		case verifyGit:
@@ -612,12 +612,12 @@ func followLinks(path string, visit func(path string)) (string, error) {
 // removeEntry removes the entry and returns the error of the step. format has
 // a %s for the path, then a verb for each of args.
 func (iso *isolation) removeEntry(e *fsEntry, format string, args ...any) error {
-	msg := fmt.Sprintf("untrusted step %q: "+format, append([]any{iso.step, e.path}, args...)...)
+	msg := fmt.Sprintf("agent step %q: "+format, append([]any{iso.step, e.path}, args...)...)
 	if e.parent < 0 {
 		return fmt.Errorf("%s; Dagu cannot remove it: %w", msg, ErrRunAborted)
 	}
 	if err := removeAt(e.parent, filepath.Dir(e.path), e.name); err != nil {
-		// The entry stays in the work directory: no trusted step may run on it.
+		// The entry stays in the work directory: no later step may run on it.
 		return fmt.Errorf("%s; Dagu cannot remove it: %w: %w", msg, err, ErrRunAborted)
 	}
 	return errors.New(msg + "; Dagu removed it")
@@ -638,7 +638,7 @@ func (iso *isolation) checkGitEntry(e *fsEntry, fail func(error)) {
 	}
 	iso.seenGit[e.path] = true
 	if after := sigOf(&e.st); !sameSig(before, after) {
-		fail(fmt.Errorf("untrusted step %q: the git entry %s changed: %s: %w",
+		fail(fmt.Errorf("agent step %q: the git entry %s changed: %s: %w",
 			iso.step, e.path, describeSig(before, after), errGitChanged))
 		return
 	}
@@ -688,7 +688,7 @@ func (iso *isolation) checkGitRemoved() error {
 	var errs []error
 	for path := range iso.gitSnapshot {
 		if !iso.seenGit[path] {
-			errs = append(errs, fmt.Errorf("untrusted step %q: the git entry %s is gone: %w", iso.step, path, errGitChanged))
+			errs = append(errs, fmt.Errorf("agent step %q: the git entry %s is gone: %w", iso.step, path, errGitChanged))
 		}
 	}
 	return errors.Join(errs...)

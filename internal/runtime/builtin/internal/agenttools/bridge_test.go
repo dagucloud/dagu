@@ -22,7 +22,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/runctx"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
 	"github.com/dagucloud/dagu/v2/internal/runtime/executor"
-	"github.com/dagucloud/dagu/v2/internal/runtime/untrusted"
+	"github.com/dagucloud/dagu/v2/internal/runtime/sandbox"
 	mcpsdk "github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -52,9 +52,10 @@ type childRuns struct {
 
 type childRun struct {
 	dag, params string
-	// trusted is true when the child run has no untrusted step in its context.
-	trusted bool
-	// parentWorkDir is the work directory of the run of the untrusted step
+	// outsideStep is true when the child run has no agent step in its
+	// context.
+	outsideStep bool
+	// parentWorkDir is the work directory of the run of the agent step
 	// that started the child run.
 	parentWorkDir string
 	// workDir is the work directory that the parent gives the child run.
@@ -73,8 +74,8 @@ func (c *childRuns) Run(ctx context.Context, req executor.SubWorkflowRequest) (*
 	for seen := c.peak.Load(); now > seen && !c.peak.CompareAndSwap(seen, now); seen = c.peak.Load() {
 	}
 	c.mu.Lock()
-	parentWorkDir, _ := untrusted.ParentWorkDir(ctx)
-	c.runs = append(c.runs, childRun{dag: req.DAG.Name, params: req.Params, trusted: untrusted.FromContext(ctx) == nil,
+	parentWorkDir, _ := sandbox.ParentWorkDir(ctx)
+	c.runs = append(c.runs, childRun{dag: req.DAG.Name, params: req.Params, outsideStep: sandbox.FromContext(ctx) == nil,
 		parentWorkDir: parentWorkDir, workDir: req.WorkDir, definition: string(req.DAG.YamlData),
 		baseConfig: string(req.DAG.BaseConfigData), location: req.DAG.Location, sourceFile: req.DAG.SourceFile})
 	c.runIDs = append(c.runIDs, req.RunID)
@@ -151,7 +152,7 @@ func definedDAG(name, description string, params ...string) *ir.DAG {
 }
 
 // startTestBridge starts a bridge for the local DAGs lookup, quiet and boom,
-// as the tools of an untrusted step. The entry lookup fixes the input ID.
+// as the tools of an agent step. The entry lookup fixes the input ID.
 func startTestBridge(t *testing.T, runs *childRuns) *Bridge {
 	t.Helper()
 	bridge, _ := startTestBridgeWith(t, runs, 0)
@@ -172,9 +173,9 @@ func startTestBridgeWith(t *testing.T, runs *childRuns, maxToolCalls int) (*Brid
 	ctx := runctx.NewContext(base, &ir.DAG{Name: "parent", LocalDAGs: locals}, "run-1", "/tmp/log",
 		runctx.WithRootDAGRun(ir.NewDAGRunRef("parent", "run-1")), runctx.WithWorkDir(testWorkDir))
 	ctx = runtime.WithEnv(ctx, runtime.NewEnv(ctx, ir.Step{Name: "ask"}))
-	step, err := untrusted.Begin(ctx, untrusted.Request{StepName: "ask", Log: io.Discard})
+	step, err := sandbox.Begin(ctx, sandbox.Request{StepName: "ask", Log: io.Discard})
 	require.NoError(t, err)
-	ctx = untrusted.WithStep(ctx, step)
+	ctx = sandbox.WithStep(ctx, step)
 
 	registry, err := BuildAgentToolRegistry(ctx, []ir.ToolEntry{
 		{Kind: ir.ToolEntryDAG, Name: "lookup", DAG: "lookup", Params: map[string]ir.ToolParam{"ID": {Value: "c-42"}}},
@@ -273,11 +274,11 @@ func TestBridgeAuth(t *testing.T) {
 }
 
 // tools/list returns the catalog with no input, since the entries fix every
-// input. A call runs the DAG that the catalog checked as a trusted child run in
-// a work directory of its own, with the fixed inputs, and returns the outputs
-// as JSON, {} for none. An unknown tool, a call with arguments and a failed
-// child run give a result with isError true that holds no secret, and the
-// bridge keeps serving.
+// input. A call runs the DAG that the catalog checked as a child run outside
+// the sandbox, in a work directory of its own, with the fixed inputs, and
+// returns the outputs as JSON, {} for none. An unknown tool, a call with
+// arguments and a failed child run give a result with isError true that holds
+// no secret, and the bridge keeps serving.
 func TestBridgeCallsTheTools(t *testing.T) {
 	t.Parallel()
 
@@ -327,7 +328,7 @@ func TestBridgeCallsTheTools(t *testing.T) {
 
 	recorded := runs.recorded()
 	require.Len(t, recorded, 3, "a refused call starts no child run")
-	assert.Equal(t, childRun{dag: "lookup", params: `{"ID":"c-42"}`, trusted: true, parentWorkDir: testWorkDir,
+	assert.Equal(t, childRun{dag: "lookup", params: `{"ID":"c-42"}`, outsideStep: true, parentWorkDir: testWorkDir,
 		definition: "name: lookup\nsteps:\n  - run: echo lookup\n", baseConfig: "{}\n", sourceFile: "/srv/dags/lookup.yaml"}, recorded[0])
 	assert.Equal(t, "boom", recorded[2].dag)
 

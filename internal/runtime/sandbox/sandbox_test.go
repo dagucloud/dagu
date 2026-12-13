@@ -1,7 +1,7 @@
 // Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-package untrusted
+package sandbox
 
 import (
 	"context"
@@ -27,7 +27,7 @@ import (
 // sandbox: true: the parent step holds the restricted user, and its agent
 // chose the input. Inside an agent step without the sandbox, an agent step
 // starts (Spec 103, "Limits").
-func TestNestedUntrustedStep(t *testing.T) {
+func TestNestedAgentStep(t *testing.T) {
 	t.Parallel()
 
 	user := config.SandboxConfig{Mode: config.SandboxModeUser}
@@ -80,7 +80,7 @@ func TestBeginWithRestrictedUserFails(t *testing.T) {
 	for _, cfg := range configs {
 		step, err := Begin(context.Background(), Request{StepName: "verify", Sandbox: true, Config: cfg, Log: io.Discard})
 		assert.Nil(t, step)
-		assert.ErrorContains(t, err, `untrusted step "verify": sandbox.uid must not be 0 or an ID of the worker user`)
+		assert.ErrorContains(t, err, `agent step "verify": sandbox.uid must not be 0 or an ID of the worker user`)
 	}
 }
 
@@ -186,13 +186,13 @@ func TestCheckWorkDirFindsBothMarkers(t *testing.T) {
 	}
 }
 
-// A trusted step and a step without isolation get an empty private folder
-// in the system temp folder, which the remove func removes with all it
-// holds.
+// A step that is not an agent step and a step without isolation get an empty
+// private folder in the system temp folder, which the remove func removes with
+// all it holds.
 func TestTempDir(t *testing.T) {
 	t.Parallel()
 
-	for name, step := range map[string]*Step{"Trusted": nil, "SandboxOff": {name: "verify"}} {
+	for name, step := range map[string]*Step{"NoStep": nil, "SandboxOff": {name: "verify"}} {
 		dir, remove, err := step.TempDir("dagu-test-")
 		require.NoError(t, err, name)
 		entries, err := os.ReadDir(dir)
@@ -267,7 +267,7 @@ func TestCheckSandbox(t *testing.T) {
 		return
 	}
 	cfg := &config.Config{Sandbox: config.SandboxConfig{Mode: config.SandboxModeUser, UID: freeRange(t, 10001, 3)}}
-	const needsLinux = `sandbox.mode is "user", but an untrusted step cannot run as the restricted user: the change to the restricted user needs Linux`
+	const needsLinux = `sandbox.mode is "user", but a sandboxed agent step cannot run as the restricted user: the change to the restricted user needs Linux`
 	ids, err = CheckLocalSandbox(cfg)
 	require.EqualError(t, err, needsLinux)
 	uid := cfg.Sandbox.UID
@@ -288,7 +288,7 @@ func TestCheckLocalSandboxOwnID(t *testing.T) {
 	}
 	cfg := &config.Config{Sandbox: config.SandboxConfig{Mode: config.SandboxModeUser, UID: uint32(own)}} //nolint:gosec // a positive user ID
 	ids, err := CheckLocalSandbox(cfg)
-	require.EqualError(t, err, fmt.Sprintf(`sandbox.mode is "user", but an untrusted step cannot run as the restricted user: `+
+	require.EqualError(t, err, fmt.Sprintf(`sandbox.mode is "user", but a sandboxed agent step cannot run as the restricted user: `+
 		"the range of restricted user IDs %d-%d (sandbox.uid %d) holds %d, a user ID of the process: each restricted user needs its own ID", own, own, own, own))
 	assert.Zero(t, ids)
 }

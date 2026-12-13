@@ -3,7 +3,7 @@
 
 //go:build linux
 
-package untrusted
+package sandbox
 
 import (
 	"errors"
@@ -40,7 +40,7 @@ import (
 // execve could be stopped there by a process of that user, and Go would wait
 // for that execve forever; so the helper changes to the user itself, after its
 // execve. The change also makes it non-dumpable.
-const killHelperArg = "__dagu-untrusted-kill-all__"
+const killHelperArg = "__dagu-sandbox-kill-all__"
 
 func init() {
 	if len(os.Args) == 4 && os.Args[1] == killHelperArg {

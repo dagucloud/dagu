@@ -3,7 +3,7 @@
 
 //go:build !linux
 
-package untrusted
+package sandbox
 
 import (
 	"context"
@@ -16,12 +16,12 @@ import (
 var errNeedsLinux = errors.New("the change to the restricted user needs Linux")
 
 // isolation is not available on this system. A configuration with a restricted
-// user makes each untrusted step fail.
+// user makes each sandboxed agent step fail.
 type isolation struct{ home string }
 
 // isolate fails: the restricted user exists on Linux only.
 func isolate(_ context.Context, req Request, _ *Step) (*Step, error) {
-	return nil, fmt.Errorf("untrusted step %q: %w: the configuration sets sandbox.mode: user", req.StepName, errNeedsLinux)
+	return nil, fmt.Errorf("agent step %q: %w: the configuration sets sandbox.mode: user", req.StepName, errNeedsLinux)
 }
 
 // checkIsolationSupport fails: the restricted user exists on Linux only.

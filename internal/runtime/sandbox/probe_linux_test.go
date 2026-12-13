@@ -3,7 +3,7 @@
 
 //go:build linux
 
-package untrusted
+package sandbox
 
 import (
 	"testing"

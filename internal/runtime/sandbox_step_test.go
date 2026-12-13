@@ -22,7 +22,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
 	runtimeexec "github.com/dagucloud/dagu/v2/internal/runtime/executor"
-	"github.com/dagucloud/dagu/v2/internal/runtime/untrusted"
+	"github.com/dagucloud/dagu/v2/internal/runtime/sandbox"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -63,7 +63,7 @@ func (a agentAction) Run(ctx context.Context) error {
 	if !a.startCLI {
 		return errBeforeCLI
 	}
-	process, err := untrusted.StartManagedProcess(ctx, exec.Command("true"))
+	process, err := sandbox.StartManagedProcess(ctx, exec.Command("true"))
 	if err != nil {
 		return err
 	}
@@ -87,10 +87,10 @@ func withAgentRunAction(t *testing.T, startCLI bool) stepOption {
 	}
 }
 
-// untrustedPlan plans steps with the sandbox block cfg. The DAG of the run
+// sandboxPlan plans steps with the sandbox block cfg. The DAG of the run
 // context holds the steps, and workDir is both the work directory of the run
 // and the working directory of its steps.
-func untrustedPlan(t *testing.T, cfg config.SandboxConfig, workDir string, steps ...ir.Step) planHelper {
+func sandboxPlan(t *testing.T, cfg config.SandboxConfig, workDir string, steps ...ir.Step) planHelper {
 	t.Helper()
 	r := setupRunner(t)
 	r.Config.Sandbox = cfg
@@ -101,9 +101,9 @@ func untrustedPlan(t *testing.T, cfg config.SandboxConfig, workDir string, steps
 	return ph
 }
 
-// untrustedHandlerPlan is untrustedPlan with the handlers of the run: both
-// the runner and the DAG of the run context get them.
-func untrustedHandlerPlan(t *testing.T, cfg config.SandboxConfig, handlers ir.HandlerOn, steps ...ir.Step) planHelper {
+// sandboxHandlerPlan is sandboxPlan with the handlers of the run: both the
+// runner and the DAG of the run context get them.
+func sandboxHandlerPlan(t *testing.T, cfg config.SandboxConfig, handlers ir.HandlerOn, steps ...ir.Step) planHelper {
 	t.Helper()
 	r := setupRunner(t, func(c *runtime.Config) {
 		c.OnInit, c.OnSuccess, c.OnFailure = handlers.Init, handlers.Success, handlers.Failure
@@ -146,7 +146,7 @@ func (e *errorExecutor) Run(ctx context.Context) error {
 // registerErrorExecutor registers action under a type of its own for the test.
 func registerErrorExecutor(t *testing.T, action *errorExecutor) string {
 	t.Helper()
-	executorType := "test-untrusted-" + t.Name()
+	executorType := "test-sandbox-" + t.Name()
 	runtimeexec.RegisterExecutor(executorType, func(context.Context, ir.Step) (runtimeexec.Executor, error) {
 		return action, nil
 	}, nil, registry.ExecutorCapabilities{})
@@ -162,7 +162,7 @@ func TestSandboxedStepNeedsHostSandbox(t *testing.T) {
 
 	action := &errorExecutor{}
 	agentRun := func(step *ir.Step) { step.AgentRun = &ir.AgentRun{Provider: "claude", Sandbox: true} }
-	result := untrustedPlan(t, config.SandboxConfig{}, t.TempDir(),
+	result := sandboxPlan(t, config.SandboxConfig{}, t.TempDir(),
 		newStep("fix", agentRun, withExecutorType(registerErrorExecutor(t, action)))).assertRun(t, ir.Failed)
 
 	result.assertNodeStatus(t, "fix", ir.NodeFailed)
@@ -198,7 +198,7 @@ func TestStepAfterAgentRunGetsGitSafety(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			ph := untrustedPlan(t, config.SandboxConfig{}, t.TempDir(),
+			ph := sandboxPlan(t, config.SandboxConfig{}, t.TempDir(),
 				newStep("verify", tc.agent, withCommand("true"), withContinueOn(ir.ContinueOn{Failure: true, Skipped: true})),
 				newStep("check", withDepends("verify"), withScript("git config --get safe.bareRepository || echo unset"), withOutput("SETTING")),
 			)
@@ -211,11 +211,11 @@ func TestStepAfterAgentRunGetsGitSafety(t *testing.T) {
 }
 
 // In a retry of a run with isolation whose agent CLI started in an earlier
-// attempt, a trusted step whose HOME the restricted user can write gets a new
+// attempt, a later step whose HOME the restricted user can write gets a new
 // private HOME and XDG folders, which Dagu removes when the step ends, and its
 // log names the folder that caused it (Spec 103, "Protections for later
 // steps").
-func TestTrustedStepGetsAPrivateHome(t *testing.T) {
+func TestLaterStepGetsAPrivateHome(t *testing.T) {
 	t.Parallel()
 	if goruntime.GOOS != "linux" {
 		t.Skip("the restricted user exists on Linux only")
@@ -224,7 +224,7 @@ func TestTrustedStepGetsAPrivateHome(t *testing.T) {
 	shared := t.TempDir()
 	require.NoError(t, os.Chmod(shared, os.ModeSticky|0o777)) //nolint:gosec // a folder that any user can write, as /tmp
 	cfg := config.SandboxConfig{Mode: config.SandboxModeUser, UID: 64011}
-	ph := untrustedPlan(t, cfg, t.TempDir(),
+	ph := sandboxPlan(t, cfg, t.TempDir(),
 		newStep("check", withEnvVars("HOME="+shared), withScript(`touch "$HOME/planted"; printf '%s\n%s' "$HOME" "$XDG_CONFIG_HOME"`), withOutput("HOMES")),
 		// The agent.run step makes the run isolated and does not run again.
 		newStep("verify", withDepends("check"), withSandboxedAgentRunMarker(), withCommand("true")),
@@ -248,7 +248,7 @@ func TestTrustedStepGetsAPrivateHome(t *testing.T) {
 	assert.NoDirExists(t, homes[0], "the private HOME is removed after the step")
 	stderr, err := os.ReadFile(check.NodeData().State.Stderr)
 	require.NoError(t, err)
-	assert.Contains(t, string(stderr), "untrusted: this trusted step runs with the private HOME "+homes[0])
+	assert.Contains(t, string(stderr), "sandbox: this step runs with the private HOME "+homes[0])
 	assert.Contains(t, string(stderr), "the restricted user can write or replace "+shared)
 }
 
@@ -264,7 +264,7 @@ func TestUnsandboxedRunKeepsTheHome(t *testing.T) {
 	shared := t.TempDir()
 	require.NoError(t, os.Chmod(shared, os.ModeSticky|0o777)) //nolint:gosec // a folder that any user can write, as /tmp
 	cfg := config.SandboxConfig{Mode: config.SandboxModeUser, UID: 64011}
-	result := untrustedPlan(t, cfg, t.TempDir(),
+	result := sandboxPlan(t, cfg, t.TempDir(),
 		newStep("check", withEnvVars("HOME="+shared), withScript(`printf '%s' "$HOME"`), withOutput("H")),
 		newStep("verify", withDepends("check"), withAgentRunMarker(), withCommand("true")),
 	).assertRun(t, ir.Succeeded)
@@ -288,7 +288,7 @@ func TestSkippedAgentRunHandlerKeepsHome(t *testing.T) {
 	// The agent.run handler makes the run isolated and does not run.
 	cleanup := newStep("cleanup", withSandboxedAgentRunMarker(), withCommand("true"))
 	cfg := config.SandboxConfig{Mode: config.SandboxModeUser, UID: 64011}
-	result := untrustedHandlerPlan(t, cfg, ir.HandlerOn{Success: &notify, Exit: &cleanup},
+	result := sandboxHandlerPlan(t, cfg, ir.HandlerOn{Success: &notify, Exit: &cleanup},
 		newStep("check", withEnvVars("HOME="+shared), printHome, withOutput("H"))).assertRun(t, ir.Succeeded)
 
 	result.assertNodeStatus(t, "cleanup", ir.NodeSkipped)
@@ -322,7 +322,7 @@ func TestAgentRunRedirectRefusesLink(t *testing.T) {
 			link := filepath.Join(work, "report.txt")
 			require.NoError(t, os.Symlink(outside, link))
 
-			result := untrustedPlan(t, config.SandboxConfig{}, work,
+			result := sandboxPlan(t, config.SandboxConfig{}, work,
 				newStep("verify", tc.agent, withCommand("true")),
 				newStep("report", withDepends("verify"), withCommand("echo report"), withStdout(link)),
 			).assertRun(t, tc.status)
@@ -341,8 +341,9 @@ func TestAgentRunRedirectRefusesLink(t *testing.T) {
 
 // A work directory that an agent.run step got and that no restore made safe,
 // as after a stop of the process during the step, keeps each step of the run
-// from running, also a trusted step and a DAG precondition, and stops the run.
-// A marker that appears during the run stops the next step at its gate.
+// from running, also a step that is not an agent step and a DAG precondition,
+// and stops the run. A marker that appears during the run stops the next step
+// at its gate.
 func TestWorkDirNotGivenBackStopsTheRun(t *testing.T) {
 	t.Parallel()
 	skipWithoutPosixShell(t)
@@ -351,12 +352,12 @@ func TestWorkDirNotGivenBackStopsTheRun(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			work := t.TempDir()
-			marker := work + ".untrusted-handoff"
+			marker := work + ".sandbox-handoff"
 			if atStart {
 				require.NoError(t, os.WriteFile(marker, nil, 0o600))
 			}
 			ran := t.TempDir()
-			ph := untrustedPlan(t, config.SandboxConfig{}, work,
+			ph := sandboxPlan(t, config.SandboxConfig{}, work,
 				newStep("mark", withCommand("touch "+marker)),
 				newStep("check", withDepends("mark"), withCommand("touch "+filepath.Join(ran, "step"))),
 				newStep("verify", withDepends("check"), withAgentRunMarker(), withCommand("true")),
@@ -369,7 +370,7 @@ func TestWorkDirNotGivenBackStopsTheRun(t *testing.T) {
 
 			err := ph.runner.Run(ctx, ph.Plan, nil)
 
-			require.ErrorIs(t, err, untrusted.ErrRunAborted)
+			require.ErrorIs(t, err, sandbox.ErrRunAborted)
 			assert.ErrorContains(t, err, "not given back safely")
 			assert.Equal(t, ir.Aborted, ph.runner.Status(ctx, ph.Plan))
 			if atStart {
@@ -402,7 +403,7 @@ func TestRunAbortedStopsTheRun(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 
-			action := &errorExecutor{err: fmt.Errorf("end: %w", untrusted.ErrRunAborted), wait: tc.timeout > 0}
+			action := &errorExecutor{err: fmt.Errorf("end: %w", sandbox.ErrRunAborted), wait: tc.timeout > 0}
 			actionType := registerErrorExecutor(t, action)
 			continueOn := withContinueOn(ir.ContinueOn{Failure: true})
 			verify := newStep("verify", withExecutorType(actionType), continueOn)
@@ -414,7 +415,7 @@ func TestRunAbortedStopsTheRun(t *testing.T) {
 					Steps:         []ir.Step{newStep("agent", withExecutorType(actionType))},
 				}
 			}
-			ph := untrustedPlan(t, config.SandboxConfig{}, t.TempDir(),
+			ph := sandboxPlan(t, config.SandboxConfig{}, t.TempDir(),
 				verify,
 				newStep("next", withDepends("verify"), withCommand("true")),
 			)
@@ -423,7 +424,7 @@ func TestRunAbortedStopsTheRun(t *testing.T) {
 
 			err := ph.runner.Run(ctx, ph.Plan, nil)
 
-			require.ErrorIs(t, err, untrusted.ErrRunAborted)
+			require.ErrorIs(t, err, sandbox.ErrRunAborted)
 			assert.Equal(t, int32(1), action.runs.Load())
 			assert.Equal(t, ir.Aborted, ph.runner.Status(ctx, ph.Plan))
 			assert.Equal(t, ir.NodeFailed, ph.GetNodeByName("verify").State().Status)

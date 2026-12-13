@@ -20,7 +20,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/runenv"
 	cmnvalue "github.com/dagucloud/dagu/v2/internal/cmn/value"
 	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/runtime/untrusted"
+	"github.com/dagucloud/dagu/v2/internal/runtime/sandbox"
 	"github.com/stretchr/testify/require"
 )
 
@@ -69,7 +69,7 @@ func isolatedContext(steps ...ir.Step) context.Context {
 	return NewContext(ctx, &ir.DAG{Steps: steps}, "run-1", "dag.log")
 }
 
-// holdRun lets an isolated untrusted step hold the run of ctx until the test
+// holdRun lets a sandboxed agent step hold the run of ctx until the test
 // ends.
 func holdRun(t *testing.T, ctx context.Context, step ir.Step) {
 	t.Helper()
@@ -88,9 +88,9 @@ func assertWaits(t *testing.T, in <-chan func()) {
 	}
 }
 
-// Spec 103, "Isolation", rule 1: in a run with an isolated untrusted step, the
-// untrusted step waits for the running steps of its run and then holds the run
-// alone. A trusted step, its preconditions included, waits for its end.
+// Spec 103, "Isolation", rule 1: in a run with a sandboxed agent step, that
+// step waits for the running steps of its run and then holds the run alone.
+// Another step, its preconditions included, waits for its end.
 func TestStepGateOrdersIsolatedRun(t *testing.T) {
 	t.Parallel()
 
@@ -104,11 +104,11 @@ func TestStepGateOrdersIsolatedRun(t *testing.T) {
 
 	agent, agentLog := gateNode(agentStep)
 	agentIn := enterAsync(ctx, enterStepGate, agent)
-	require.Eventually(t, func() bool { return agentLog.has(untrusted.WaitingRunLine) }, 5*time.Second, 5*time.Millisecond)
+	require.Eventually(t, func() bool { return agentLog.has(sandbox.WaitingRunLine) }, 5*time.Second, 5*time.Millisecond)
 
 	later, laterLog := gateNode(checkStep)
-	laterIn := enterAsync(ctx, enterTrustedGate, later)
-	require.Eventually(t, func() bool { return laterLog.has(untrusted.WaitingTrustedLine) }, 5*time.Second, 5*time.Millisecond)
+	laterIn := enterAsync(ctx, enterReaderGate, later)
+	require.Eventually(t, func() bool { return laterLog.has(sandbox.WaitingAgentLine) }, 5*time.Second, 5*time.Millisecond)
 
 	leaveRunning()
 	leaveAgent := <-agentIn
@@ -121,7 +121,7 @@ func TestStepGateOrdersIsolatedRun(t *testing.T) {
 // An agent step without sandbox: true, and any agent step without a
 // restricted user, does not hold its run: the other steps run as the DAG
 // schedules them (Spec 103, "What an agent step gets"). A foreach step takes
-// no place, so it does not wait for an isolated untrusted step: its item
+// no place, so it does not wait for a sandboxed agent step: its item
 // bodies take their own places.
 func TestStepGateLetsStepsPass(t *testing.T) {
 	t.Parallel()
@@ -155,9 +155,9 @@ func TestStepGateLetsStepsPass(t *testing.T) {
 	}
 }
 
-// A call or parallel step waits for an isolated untrusted step like any
-// trusted step: its child runs have gates of their own, so no other step of
-// the run runs while the untrusted step holds it (Spec 103, "Isolation",
+// A call or parallel step waits for a sandboxed agent step like any
+// other step: its child runs have gates of their own, so no other step of
+// the run runs while the agent step holds it (Spec 103, "Isolation",
 // rule 1).
 func TestStepGateHoldsChildRunStep(t *testing.T) {
 	t.Parallel()
@@ -176,7 +176,7 @@ func TestStepGateHoldsChildRunStep(t *testing.T) {
 			require.NoError(t, err)
 			sub, subLog := gateNode(step)
 			subIn := enterAsync(ctx, enterStepGate, sub)
-			require.Eventually(t, func() bool { return subLog.has(untrusted.WaitingTrustedLine) }, 5*time.Second, 5*time.Millisecond)
+			require.Eventually(t, func() bool { return subLog.has(sandbox.WaitingAgentLine) }, 5*time.Second, 5*time.Millisecond)
 
 			leaveAgent()
 			leaveSub := <-subIn
@@ -185,8 +185,8 @@ func TestStepGateHoldsChildRunStep(t *testing.T) {
 	}
 }
 
-// A stop of the run that ends the wait of a precondition for an isolated
-// untrusted step interrupts the check: the step is aborted, not failed.
+// A stop of the run that ends the wait of a precondition for a sandboxed
+// agent step interrupts the check: the step is aborted, not failed.
 func TestStepGateStopInterruptsPrecondition(t *testing.T) {
 	t.Parallel()
 
@@ -204,15 +204,15 @@ func TestStepGateStopInterruptsPrecondition(t *testing.T) {
 		_, err := New(&Config{}).meetsPreconditions(stepCtx, check, nil)
 		done <- err
 	}()
-	require.Eventually(t, func() bool { return checkLog.has(untrusted.WaitingTrustedLine) }, 5*time.Second, 5*time.Millisecond)
+	require.Eventually(t, func() bool { return checkLog.has(sandbox.WaitingAgentLine) }, 5*time.Second, 5*time.Millisecond)
 	stop()
 
 	require.ErrorIs(t, <-done, errConditionInterrupted)
 	require.Equal(t, ir.NodeAborted, check.State().Status)
 }
 
-// A repeat condition waits for an isolated untrusted step. A step with no
-// repeat condition runs no trusted code after its attempt, so it does not
+// A repeat condition waits for a sandboxed agent step. A step with no
+// repeat condition runs no code of Dagu after its attempt, so it does not
 // wait.
 func TestStepGateHoldsRepeatCondition(t *testing.T) {
 	t.Parallel()
@@ -234,7 +234,7 @@ func TestStepGateHoldsRepeatCondition(t *testing.T) {
 	case repeat := <-onceDone:
 		require.False(t, repeat)
 	case <-time.After(5 * time.Second):
-		t.Fatal("a step with no repeat condition waited for the untrusted step")
+		t.Fatal("a step with no repeat condition waited for the sandboxed agent step")
 	}
 
 	// A stop or a timeout that ends the wait interrupts the check.
@@ -244,13 +244,13 @@ func TestStepGateHoldsRepeatCondition(t *testing.T) {
 	defer stop()
 	pollDone := make(chan bool, 1)
 	go func() { pollDone <- r.shouldRepeatNode(pollCtx, poll, nil) }()
-	require.Eventually(t, func() bool { return pollLog.has(untrusted.WaitingTrustedLine) }, 5*time.Second, 5*time.Millisecond)
+	require.Eventually(t, func() bool { return pollLog.has(sandbox.WaitingAgentLine) }, 5*time.Second, 5*time.Millisecond)
 	stop()
 	require.False(t, <-pollDone)
 	require.Equal(t, ir.NodeAborted, poll.State().Status)
 }
 
-// A step timeout that ends the wait for an isolated untrusted step fails the
+// A step timeout that ends the wait for a sandboxed agent step fails the
 // step as a timeout, as at any other point of its attempt.
 func TestStepGateWaitTimesOut(t *testing.T) {
 	t.Parallel()
@@ -274,7 +274,7 @@ func TestRunAbortedSurvivesFailedCapture(t *testing.T) {
 
 	executorType := registerOutputTestExecutor(t, func(ctx context.Context, exec *outputTestExecutor) error {
 		_ = writeRepeatedX(ctx, exec.stdout, 4*1024)
-		return fmt.Errorf("end: %w", untrusted.ErrRunAborted)
+		return fmt.Errorf("end: %w", sandbox.ErrRunAborted)
 	})
 	step := ir.Step{Name: "verify", Output: "RESULT", ExecutorConfig: ir.ExecutorConfig{Type: executorType}}
 	ctx := NewContext(context.Background(), &ir.DAG{Name: "test", MaxOutputSize: 1024}, "run-1", "test.log")
@@ -284,7 +284,7 @@ func TestRunAbortedSurvivesFailedCapture(t *testing.T) {
 
 	err := node.Execute(ctx)
 	require.ErrorContains(t, err, "output exceeded maximum size limit")
-	require.ErrorIs(t, err, untrusted.ErrRunAborted)
+	require.ErrorIs(t, err, sandbox.ErrRunAborted)
 }
 
 // An isolated step reads the webhook payload through a copy, since the
@@ -292,7 +292,7 @@ func TestRunAbortedSurvivesFailedCapture(t *testing.T) {
 func TestShareWebhookPayload(t *testing.T) {
 	t.Parallel()
 
-	const payloadFile, sharedFile = "/tmp/dagu-webhook-1/payload", "/tmp/dagu-untrusted-1/shared-1"
+	const payloadFile, sharedFile = "/tmp/dagu-webhook-1/payload", "/tmp/dagu-sandbox-1/shared-1"
 	envWith := func(value string, source cmnvalue.EnvSource) Env {
 		scope := cmnvalue.NewEnvScope(nil, false).WithEntry(runenv.EnvKeyWebhookPayloadFile, value, source)
 		return Env{Scope: scope}
@@ -313,7 +313,7 @@ func TestShareWebhookPayload(t *testing.T) {
 		require.Contains(t, env.AllEnvs(), runenv.EnvKeyWebhookPayloadFile+"="+sharedFile)
 	})
 
-	// A path from the workflow, which the output of an untrusted step can
+	// A path from the workflow, which the output of an agent step can
 	// set, names no file to copy.
 	t.Run("KeepsAPathOfTheWorkflow", func(t *testing.T) {
 		t.Parallel()
@@ -345,7 +345,7 @@ func TestShareWebhookPayload(t *testing.T) {
 func TestCopyWebhookPayload(t *testing.T) {
 	t.Parallel()
 
-	session, err := untrusted.Begin(context.Background(), untrusted.Request{
+	session, err := sandbox.Begin(context.Background(), sandbox.Request{
 		StepName: "verify",
 		Log:      io.Discard,
 	})

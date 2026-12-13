@@ -8,11 +8,11 @@ import (
 	"sync"
 )
 
-// StepGate lets an isolated untrusted step hold its run alone (Spec 103,
-// "Isolation"). A trusted step is a reader: trusted steps run at the same time.
-// An isolated untrusted step is the writer: it waits for the end of the
+// StepGate lets a sandboxed agent step hold its run alone (Spec 103,
+// "Isolation"). Another step is a reader: readers run at the same time. A
+// sandboxed agent step is the writer: it waits for the end of the
 // running steps of its run, then no other step of the run starts until it
-// ends. A waiting writer stops new readers, so that a stream of trusted steps
+// ends. A waiting writer stops new readers, so that a stream of other steps
 // cannot delay it for ever. A nil gate lets each step pass.
 type StepGate struct {
 	mu      sync.Mutex
@@ -33,9 +33,9 @@ func (g *StepGate) notify() {
 	g.changed = make(chan struct{})
 }
 
-// Read waits until no untrusted step holds or waits for the run, and takes a
-// place for a trusted step. onWait runs once when the step must wait. The
-// returned function gives the place back. Read is not reentrant: a caller
+// Read waits until no sandboxed agent step holds or waits for the run, and
+// takes a place for another step. onWait runs once when the step must wait.
+// The returned function gives the place back. Read is not reentrant: a caller
 // that holds a place and calls Read again waits for ever once a writer waits.
 func (g *StepGate) Read(ctx context.Context, onWait func()) (func(), error) {
 	if g == nil {

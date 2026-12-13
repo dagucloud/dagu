@@ -1,7 +1,7 @@
 // Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-package untrusted
+package sandbox
 
 import (
 	"context"
@@ -10,8 +10,8 @@ import (
 	"strings"
 )
 
-// Spec 103, "Protections for later trusted steps". In a run with an untrusted
-// step, git in a trusted process opens a bare repository only when the command
+// Spec 103, "Protections for later steps". In a run with an agent step, git in
+// a process of a later step opens a bare repository only when the command
 // names it (safe.bareRepository=explicit). So a folder that an agent makes to
 // look like a repository does not give its config to git, for example
 // core.fsmonitor. The setting goes through the variables GIT_CONFIG_COUNT,
@@ -108,8 +108,8 @@ func WithGitSafety(env []string) []string {
 
 type gitSafetyKeyType struct{}
 
-// WithGitSafetyContext marks ctx as the context of a trusted step of a run with
-// an untrusted step: StartManagedProcess adds the variables of WithGitSafety.
+// WithGitSafetyContext marks ctx as the context of a later step of a run with
+// an agent step: StartManagedProcess adds the variables of WithGitSafety.
 func WithGitSafetyContext(ctx context.Context) context.Context {
 	return context.WithValue(ctx, gitSafetyKeyType{}, true)
 }

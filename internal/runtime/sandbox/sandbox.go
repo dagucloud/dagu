@@ -1,15 +1,16 @@
 // Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// Package untrusted runs an untrusted step (Spec 103, "Untrusted steps").
+// Package sandbox runs an agent step (Spec 103, "The sandbox of an agent
+// step").
 //
-// In each process, the process of an untrusted step gets no variable whose
+// In each process, the process of an agent step gets no variable whose
 // name starts with DAGU_, except DAGU_OUTPUT_FILE. A step with sandbox: true
 // also runs with isolation as the restricted user of the host.
 //
 // Begin prepares the step and End ends it. Between the two calls, each
 // process of the step starts through StartManagedProcess.
-package untrusted
+package sandbox
 
 import (
 	"context"
@@ -32,34 +33,34 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/runenv"
 )
 
-// ErrRunAborted marks an error of an untrusted step after which the run stops:
-// a process of the restricted user survives, or a git folder changed. Dagu
-// cannot give a safe work directory to a later step.
+// ErrRunAborted marks an error of a sandboxed agent step after which the run
+// stops: a process of the restricted user survives, or a git folder changed.
+// Dagu cannot give a safe work directory to a later step.
 var ErrRunAborted = errors.New("the run stops")
 
 // SandboxOffLine is the line of the step log of a step without sandbox: true.
 const SandboxOffLine = "sandbox: off (this step runs as the Dagu user)"
 
 // WaitingLine is the line of the step log while the step waits for the end of
-// another untrusted step.
-const WaitingLine = "untrusted: waiting for the restricted user"
+// another sandboxed agent step.
+const WaitingLine = "sandbox: waiting for the restricted user"
 
-// WaitingRunLine is the line of the step log while an isolated untrusted step
+// WaitingRunLine is the line of the step log while a sandboxed agent step
 // waits for the end of the other running steps of its run.
-const WaitingRunLine = "untrusted: waiting for the end of the other steps of the run"
+const WaitingRunLine = "sandbox: waiting for the end of the other steps of the run"
 
-// WaitingTrustedLine is the line of the step log while a step waits for the end
-// of an isolated untrusted step of its run.
-const WaitingTrustedLine = "untrusted: waiting for the end of the untrusted step"
+// WaitingAgentLine is the line of the step log while a step waits for the end
+// of a sandboxed agent step of its run.
+const WaitingAgentLine = "sandbox: waiting for the end of the sandboxed agent step"
 
 // WriteLine writes one line to a step log.
 func WriteLine(w io.Writer, line string) { writeLine(w, line) }
 
-// systemVarPrefix is the prefix of the variables that an untrusted process does
-// not get.
+// systemVarPrefix is the prefix of the variables that the process of an agent
+// step does not get.
 const systemVarPrefix = "DAGU_"
 
-// Request describes one untrusted step for Begin.
+// Request describes one agent step for Begin.
 type Request struct {
 	// StepName names the step in the errors.
 	StepName string
@@ -88,7 +89,7 @@ type Request struct {
 	// it looked for one when it read none (config.SandboxConfig.File). The
 	// error of a step with sandbox: true on a host without a sandbox names it.
 	ConfigFile string
-	// LockDir is the data directory of Dagu. Its folder untrusted holds the
+	// LockDir is the data directory of Dagu. Its folder sandbox holds the
 	// lock file of the host when /run/dagu is not available.
 	LockDir string
 	// Log is the step log for the lines of this package.
@@ -103,7 +104,7 @@ type Request struct {
 	OnStart func()
 }
 
-// Step is one untrusted step between Begin and End.
+// Step is one agent step between Begin and End.
 type Step struct {
 	name    string
 	iso     *isolation
@@ -121,7 +122,7 @@ type stepKey struct{}
 // that the step starts.
 type ancestorKey struct{}
 
-// WithStep returns ctx with the untrusted step.
+// WithStep returns ctx with the agent step.
 func WithStep(ctx context.Context, step *Step) context.Context {
 	ctx = context.WithValue(ctx, stepKey{}, step)
 	if step.Isolated() {
@@ -140,14 +141,14 @@ func InSandboxedStep(ctx context.Context) bool {
 	return ok
 }
 
-// childRunKey holds the work directory of the run of the untrusted step that
+// childRunKey holds the work directory of the run of the agent step that
 // started a child run.
 type childRunKey struct{}
 
-// ForChildRun returns ctx for a child run that an untrusted step starts, such
+// ForChildRun returns ctx for a child run that an agent step starts, such
 // as a DAG tool of the tool bridge. workDir is the work directory of the run
-// of the untrusted step. The child run is trusted: its processes do not get
-// the rules of the untrusted step. An untrusted step of the child run still
+// of the agent step. The child run runs outside the sandbox: its processes
+// do not get the rules of the agent step. An agent step of the child run still
 // cannot get isolation, because the parent step holds the restricted user.
 func ForChildRun(ctx context.Context, workDir string) context.Context {
 	if FromContext(ctx) == nil {
@@ -157,11 +158,11 @@ func ForChildRun(ctx context.Context, workDir string) context.Context {
 	return context.WithValue(ctx, stepKey{}, (*Step)(nil))
 }
 
-// ParentWorkDir returns the work directory of the run of the untrusted step
+// ParentWorkDir returns the work directory of the run of the agent step
 // that started the child run of ctx, and false outside such a child run. The
-// untrusted step can change that directory while the child run runs, so its
-// trusted steps get the protections of a trusted step of a run with an
-// untrusted step.
+// agent step can change that directory while the child run runs, so the steps
+// of the child run get the protections of a later step of a run with an agent
+// step.
 func ParentWorkDir(ctx context.Context) (string, bool) {
 	if ctx == nil {
 		return "", false
@@ -170,7 +171,7 @@ func ParentWorkDir(ctx context.Context) (string, bool) {
 	return workDir, ok
 }
 
-// FromContext returns the untrusted step of ctx, or nil for a trusted step.
+// FromContext returns the agent step of ctx, or nil for another step.
 func FromContext(ctx context.Context) *Step {
 	if ctx == nil {
 		return nil
@@ -179,7 +180,7 @@ func FromContext(ctx context.Context) *Step {
 	return step
 }
 
-// Begin prepares an untrusted step. Inside an isolated step, such as in a
+// Begin prepares an agent step. Inside an isolated step, such as in a
 // child run of its tool call, it fails the step. Without req.Sandbox, it
 // writes SandboxOffLine to the step log and the step runs without isolation.
 // With req.Sandbox, the step runs with isolation as the restricted user, and
@@ -202,7 +203,7 @@ func Begin(ctx context.Context, req Request) (*Step, error) {
 	if !separateUser(req.Config) {
 		// Begin stops each process of the restricted user: with these IDs, it
 		// would stop the processes of the worker.
-		return nil, fmt.Errorf("untrusted step %q: %w", req.StepName, errNotSeparateUser)
+		return nil, fmt.Errorf("agent step %q: %w", req.StepName, errNotSeparateUser)
 	}
 	return isolate(ctx, req, step)
 }
@@ -233,7 +234,7 @@ func CheckWorkerSandbox(cfg *config.Config, maxActiveRuns int) (SandboxResult, e
 }
 
 // CheckLocalSandbox checks, before a process that is not a worker runs steps
-// itself, that it can run untrusted steps with the sandbox of cfg. With
+// itself, that it can run agent steps with the sandbox of cfg. With
 // sandbox.mode: user, its range of restricted users
 // (config.SandboxConfig.LocalRange) must hold no ID of the process, and the
 // process must meet the prerequisites of isolation, use every ID of the range
@@ -329,7 +330,7 @@ func usableBy(dataDir string) func(config.SandboxRange) (bool, error) {
 
 // sandboxCheckError is the error of a failed check of the sandbox of mode.
 func sandboxCheckError(mode config.SandboxMode, err error) error {
-	return fmt.Errorf("sandbox.mode is %q, but an untrusted step cannot run as the restricted user: %w", mode, err)
+	return fmt.Errorf("sandbox.mode is %q, but a sandboxed agent step cannot run as the restricted user: %w", mode, err)
 }
 
 // MakeRunTempDir makes a new folder in the temp folder for the private
@@ -415,7 +416,7 @@ func (s *Step) End(ctx context.Context) error {
 }
 
 // StartManagedProcess starts cmd as cmdutil.StartManagedProcess does. For an
-// untrusted step in ctx, it first applies the rules of the step to cmd: the
+// agent step in ctx, it first applies the rules of the step to cmd: the
 // variables, and with isolation the user, the group, HOME, TMPDIR, the output
 // file and the place of the working directory.
 func StartManagedProcess(ctx context.Context, cmd *exec.Cmd) (*cmdutil.ManagedProcess, error) {
@@ -489,7 +490,7 @@ func (s *Step) checkEnv(env []string) error {
 	for _, entry := range env {
 		key, value, _ := strings.Cut(entry, "=")
 		if s.secrets.Matches(value) {
-			return fmt.Errorf("untrusted step %q: the variable %s that the process needs holds the value of a secret of the run; the process does not start", s.name, key)
+			return fmt.Errorf("agent step %q: the variable %s that the process needs holds the value of a secret of the run; the process does not start", s.name, key)
 		}
 	}
 	return nil
@@ -525,7 +526,7 @@ func setEnv(env []string, key, value string) []string {
 
 // handoffSuffix ends the name of the file next to the work directory that
 // exists from the handoff of the work directory until a restore makes it safe.
-const handoffSuffix = ".untrusted-handoff"
+const handoffSuffix = ".sandbox-handoff"
 
 // handoffMarker returns the path of the marker of the work directory: next to
 // it in the folder that holds it once the links resolve, where an isolated
@@ -550,10 +551,10 @@ func notGivenBack(workDir, marker string) error {
 }
 
 // CheckWorkDir fails when the restricted user got the work directory of a run
-// and no restore made it safe again: the process stopped during an untrusted
-// step, or the restore stopped the run. Each step of the run then fails, in any
-// process, until the operator removes the work directory. The error wraps
-// ErrRunAborted.
+// and no restore made it safe again: the process stopped during a sandboxed
+// agent step, or the restore stopped the run. Each step of the run then fails,
+// in any process, until the operator removes the work directory. The error
+// wraps ErrRunAborted.
 func CheckWorkDir(workDir string) error {
 	if strings.TrimSpace(workDir) == "" {
 		return nil
@@ -583,8 +584,8 @@ func CheckWorkDir(workDir string) error {
 // TempDir makes a new empty folder that only the user of the step's processes
 // can use, and returns it with the func that removes it. With isolation, the
 // folder is in the HOME of the step and belongs to the restricted user. A
-// step without isolation, and a trusted step (a nil Step), get a folder in
-// the temp folder of the system.
+// step without isolation, and a step that is not an agent step (a nil Step),
+// get a folder in the temp folder of the system.
 func (s *Step) TempDir(pattern string) (dir string, remove func() error, err error) {
 	if s.Isolated() {
 		return s.iso.tempDir(pattern)
@@ -599,9 +600,9 @@ func (s *Step) TempDir(pattern string) (dir string, remove func() error, err err
 // WorkTempDir makes a new empty folder in the work directory of the run that
 // the process of an isolated step can use as its working directory, and
 // returns it with the func that removes it. The folder belongs to the
-// restricted user. A step without isolation, and a trusted step (a nil
-// Step), get "" and a func that removes nothing: their processes can use a
-// working directory anywhere.
+// restricted user. A step without isolation, and a step that is not an agent
+// step (a nil Step), get "" and a func that removes nothing: their processes
+// can use a working directory anywhere.
 func (s *Step) WorkTempDir(pattern string) (dir string, remove func() error, err error) {
 	if !s.Isolated() {
 		return "", func() error { return nil }, nil
@@ -613,8 +614,8 @@ func (s *Step) WorkTempDir(pattern string) (dir string, remove func() error, err
 // the step's processes, which they can read and cannot write, rename, or
 // replace, and returns it with the func that removes it. With isolation, the
 // folder is in the private folder of the step and belongs to the user of the
-// worker. A step without isolation, and a trusted step (a nil Step), get a
-// folder in the temp folder of the system.
+// worker. A step without isolation, and a step that is not an agent step (a
+// nil Step), get a folder in the temp folder of the system.
 func (s *Step) ReadOnlyDir(pattern string) (dir string, remove func() error, err error) {
 	if s.Isolated() {
 		return s.iso.readOnlyDir(pattern)

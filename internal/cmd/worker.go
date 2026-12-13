@@ -15,7 +15,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
 	"github.com/dagucloud/dagu/v2/internal/inventory"
-	"github.com/dagucloud/dagu/v2/internal/runtime/untrusted"
+	"github.com/dagucloud/dagu/v2/internal/runtime/sandbox"
 	"github.com/dagucloud/dagu/v2/internal/service/healthcheck"
 	"github.com/dagucloud/dagu/v2/internal/service/resource"
 	"github.com/dagucloud/dagu/v2/internal/service/worker"
@@ -116,7 +116,7 @@ func runWorker(ctx *Context, _ []string) error {
 	}
 	// The worker checks its sandbox before it enrolls, so a worker that cannot
 	// use it spends no invite; Start reuses the result.
-	if _, err := untrusted.CheckWorkerSandbox(ctx.Config, ctx.Config.Worker.MaxActiveRuns); err != nil {
+	if _, err := sandbox.CheckWorkerSandbox(ctx.Config, ctx.Config.Worker.MaxActiveRuns); err != nil {
 		return err
 	}
 	signalCtx, stop := notifyShutdownContext(ctx.Context, syscall.SIGINT, syscall.SIGTERM)

@@ -17,7 +17,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
 	"github.com/dagucloud/dagu/v2/internal/runtime/executor"
-	"github.com/dagucloud/dagu/v2/internal/runtime/untrusted"
+	"github.com/dagucloud/dagu/v2/internal/runtime/sandbox"
 	"github.com/dagucloud/dagu/v2/internal/skill"
 )
 
@@ -58,7 +58,7 @@ type skillsDirFunc func(ctx context.Context, entry ir.SkillEntry) (string, error
 // fails the mount, and so does the end of ctx. It returns the agent directory,
 // or "" when there is no skill, and the func that removes the folder of the
 // attempt. The caller calls that func after a failed mount too.
-func mountSkills(ctx context.Context, step *untrusted.Step, skillsDir skillsDirFunc, skills []ir.SkillEntry) (string, func() error, error) {
+func mountSkills(ctx context.Context, step *sandbox.Step, skillsDir skillsDirFunc, skills []ir.SkillEntry) (string, func() error, error) {
 	if len(skills) == 0 {
 		return "", func() error { return nil }, nil
 	}
@@ -172,7 +172,7 @@ func (a *agentHarness) mountSkills(ctx context.Context, skills []ir.SkillEntry, 
 		a.skillCancel = nil
 		a.mu.Unlock()
 	}()
-	dir, remove, err := a.dialect.mountSkills(ctx, untrusted.FromContext(ctx), stepSkillsDir(ctx, a.step.Name), skills)
+	dir, remove, err := a.dialect.mountSkills(ctx, sandbox.FromContext(ctx), stepSkillsDir(ctx, a.step.Name), skills)
 	if err != nil {
 		reason := reasonSkillsMount
 		if ctx.Err() != nil {

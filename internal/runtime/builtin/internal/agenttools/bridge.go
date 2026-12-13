@@ -27,7 +27,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	llmpkg "github.com/dagucloud/dagu/v2/internal/llm"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
-	"github.com/dagucloud/dagu/v2/internal/runtime/untrusted"
+	"github.com/dagucloud/dagu/v2/internal/runtime/sandbox"
 	mcpsdk "github.com/modelcontextprotocol/go-sdk/mcp"
 	"golang.org/x/net/netutil"
 )
@@ -476,9 +476,9 @@ func (b *Bridge) handleCall(ctx context.Context, req *mcpsdk.CallToolRequest) (*
 		return b.errorResult("tool call refused: a tool of agent.run takes no arguments until D03 (#4189) decides how a tool DAG reads an input that the agent sets"), nil
 	}
 
-	// The call runs under the context of the step, as a trusted child run. A
-	// request that the client cancels ends the call too.
-	callCtx, cancel := context.WithCancel(untrusted.ForChildRun(b.ctx, runtime.GetDAGContext(b.ctx).RunWorkDir))
+	// The call runs under the context of the step, as a child run outside the
+	// sandbox. A request that the client cancels ends the call too.
+	callCtx, cancel := context.WithCancel(sandbox.ForChildRun(b.ctx, runtime.GetDAGContext(b.ctx).RunWorkDir))
 	defer cancel()
 	stop := context.AfterFunc(ctx, cancel)
 	defer stop()

@@ -18,7 +18,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/runtime"
 	"github.com/dagucloud/dagu/v2/internal/runtime/builtin/internal/agenttools"
 	"github.com/dagucloud/dagu/v2/internal/runtime/executor"
-	"github.com/dagucloud/dagu/v2/internal/runtime/untrusted"
+	"github.com/dagucloud/dagu/v2/internal/runtime/sandbox"
 )
 
 // Spec 091, "Tool bridge": what an attempt of the provider claude builds
@@ -133,7 +133,7 @@ func claudeMCPConfig(bridge *agenttools.Bridge) ([]byte, error) {
 // bridge when it is not nil, in a new folder of step that the CLI can read
 // and cannot change, and not in the config directory of the attempt. It
 // returns the path of the file with the func that removes the folder.
-func writeMCPConfig(step *untrusted.Step, _ string, bridge *agenttools.Bridge) (string, func() error, error) {
+func writeMCPConfig(step *sandbox.Step, _ string, bridge *agenttools.Bridge) (string, func() error, error) {
 	config, err := claudeMCPConfig(bridge)
 	if err != nil {
 		return "", nil, err

@@ -14,8 +14,8 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/runtime/executor"
 )
 
-// The tool bridge runs a tool DAG as a trusted child run while the CLI agent
-// of the step, an untrusted process, keeps running. Until D03 (#4189) decides
+// The tool bridge runs a tool DAG as a child run outside the sandbox while
+// the CLI agent of the step keeps running. Until D03 (#4189) decides
 // how a tool DAG reads an input that the agent sets, a tool of agent.run takes
 // no input from the agent, and its child run must end within the call.
 

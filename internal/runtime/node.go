@@ -37,7 +37,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/executor/registry"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/runtime/executor"
-	"github.com/dagucloud/dagu/v2/internal/runtime/untrusted"
+	"github.com/dagucloud/dagu/v2/internal/runtime/sandbox"
 	dagutools "github.com/dagucloud/dagu/v2/internal/tools"
 	"github.com/goccy/go-yaml"
 	"github.com/google/jsonschema-go/jsonschema"
@@ -336,7 +336,7 @@ func (n *Node) runCommand(ctx context.Context, cmd executor.Executor, stepTimeou
 		// Check if this is a timeout error
 		if stepTimeout > 0 && (errors.Is(err, context.DeadlineExceeded) || ctx.Err() == context.DeadlineExceeded || elapsed >= stepTimeout) {
 			exitCode, timeoutErr := n.handleTimeout(ctx, step, stepTimeout, elapsed)
-			if errors.Is(err, untrusted.ErrRunAborted) || executor.IsUnsettled(err) {
+			if errors.Is(err, sandbox.ErrRunAborted) || executor.IsUnsettled(err) {
 				// Keep run-abort and unsettled markers when the step also timed out.
 				timeoutErr = errors.Join(timeoutErr, err)
 				n.SetError(timeoutErr)
@@ -1044,7 +1044,7 @@ var errAgentRunReplaced = errors.New("a mock cannot run in place of an agent.run
 // place of the step's action. It reports whether override supplied it.
 func newExecutor(ctx context.Context, override ExecutorOverride, step ir.Step) (executor.Executor, bool, error) {
 	if cmd, ok := replacementExecutor(ctx, override, step); ok {
-		if step.AgentRun != nil && untrusted.FromContext(ctx) != nil {
+		if step.AgentRun != nil && sandbox.FromContext(ctx) != nil {
 			return nil, true, fmt.Errorf("agent.run step %q: %w", step.Name, errAgentRunReplaced)
 		}
 		return cmd, true, nil
@@ -1091,9 +1091,9 @@ func (n *Node) setupStepOutputFile(ctx context.Context) (context.Context, error)
 	}
 
 	env := GetEnv(ctx)
-	// The process of an isolated untrusted step writes a file of the restricted
+	// The process of a sandboxed agent step writes a file of the restricted
 	// user, which Dagu copies to path at the end of the step (Spec 103).
-	processPath := untrusted.FromContext(ctx).OutputFile(path)
+	processPath := sandbox.FromContext(ctx).OutputFile(path)
 	env.Scope = env.Scope.WithEntry(runenv.EnvKeyDAGUOutputFile, processPath, cmnvalue.EnvSourceStepEnv)
 	return WithEnv(ctx, env), nil
 }
@@ -2047,7 +2047,7 @@ func (node *Node) evalPreconditions(ctx context.Context, scripted *bool) error {
 	env := GetEnv(ctx)
 	shell := env.Shell(ctx)
 	checkCtx, stopCheck := node.watchPreconditionStop(ctx)
-	leaveGate, err := enterTrustedGate(checkCtx, node)
+	leaveGate, err := enterReaderGate(checkCtx, node)
 	if err != nil {
 		if checkCtx.Err() != nil {
 			// A stop or a timeout that ends the wait for the gate interrupts

@@ -31,7 +31,7 @@ import (
 	cmnvalue "github.com/dagucloud/dagu/v2/internal/cmn/value"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/runtime/executor"
-	"github.com/dagucloud/dagu/v2/internal/runtime/untrusted"
+	"github.com/dagucloud/dagu/v2/internal/runtime/sandbox"
 	"github.com/dagucloud/dagu/v2/internal/samples"
 	"github.com/dagucloud/dagu/v2/internal/telemetry"
 	"go.opentelemetry.io/otel"
@@ -880,7 +880,7 @@ ExecRepeat: // repeat execution
 		}
 		cont.beforeExecution(node)
 		execErr := r.execNode(attemptCtx, node, progressCh)
-		runAborted := errors.Is(execErr, untrusted.ErrRunAborted)
+		runAborted := errors.Is(execErr, sandbox.ErrRunAborted)
 		stoppedDuringAttempt = r.isCanceled()
 		if execErr == nil {
 			committed, commitErr := commitBuildAttempt(attemptCtx, node, buildSession, stagingPath)
@@ -1096,12 +1096,12 @@ func hasStepLocalEntry(scope *cmnvalue.EnvScope, key string) bool {
 	return ok && (entry.Source == cmnvalue.EnvSourceStepEnv || entry.Source == cmnvalue.EnvSourceOutput)
 }
 
-// abortRun stops the run after an untrusted step that Dagu could not end
-// safely (Spec 103, "Isolation"): a process of the restricted user survives, or a
-// git folder changed. The steps that run get a forced stop, and no other step
+// abortRun stops the run after a sandboxed agent step that Dagu could not end
+// safely (Spec 103, "Isolation"): a process of the restricted user survives, or
+// a git folder changed. The steps that run get a forced stop, and no other step
 // starts.
 func (r *Runner) abortRun(ctx context.Context, plan *Plan, err error) {
-	logger.Error(ctx, "Stopping the run after an untrusted step", tag.Error(err))
+	logger.Error(ctx, "Stopping the run after a sandboxed agent step", tag.Error(err))
 	r.setLastError(err)
 	r.Stop(ctx, plan, cmdutil.ForceTermination(), nil, false)
 }
@@ -2400,7 +2400,7 @@ func (r *Runner) handleNodeExecutionError(ctx context.Context, plan *Plan, node 
 		}
 		r.setLastError(execErr)
 
-	case r.runDeadlineEnded(ctx) && !errors.Is(execErr, untrusted.ErrRunAborted):
+	case r.runDeadlineEnded(ctx) && !errors.Is(execErr, sandbox.ErrRunAborted):
 		// The run's deadline passed (non-context error case), so the step
 		// is not retried and the deadline is the run's error. A step that
 		// broke its isolation still fails.
@@ -2537,9 +2537,9 @@ func (r *Runner) reloadNodeOutputs(ctx context.Context, node *Node) context.Cont
 // evalRepeatCondition evaluates the node's repeat condition. One that runs a
 // command takes the outcome the condition override scripts for the node's
 // latest execution, when it scripts one. It first waits for the end of an
-// isolated untrusted step of the run.
+// sandboxed agent step of the run.
 func (r *Runner) evalRepeatCondition(ctx context.Context, shell []string, node *Node, c *ir.Condition) error {
-	leaveGate, err := enterTrustedGate(ctx, node)
+	leaveGate, err := enterReaderGate(ctx, node)
 	if err != nil {
 		return err
 	}

@@ -512,7 +512,7 @@ steps:` + trustAgentStep + `
 			wants: []string{"field 'steps[0].action'", `agent.run step "code" cannot run in the container of the DAG`},
 		},
 		{
-			name: "output of an agent.run step in the command of a trusted step",
+			name: "output of an agent.run step in the command of a later step",
 			yaml: `
 steps:
   - id: verify
