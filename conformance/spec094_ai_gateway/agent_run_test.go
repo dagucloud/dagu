@@ -94,6 +94,40 @@ func TestLocalAgentRunCodex(t *testing.T) {
 	expectNoKey(t, dagu.ProjectPath("."), home)
 }
 
+// codex has no limit of turns of its own, so the relay of an agent.run
+// attempt with max_tool_iterations passes that many model turns of the CLI,
+// and a request of another kind, and refuses the next turn before it reaches
+// the provider. The attempt then fails with the kind error and the reason
+// max_tool_iterations (Spec 091 §The provider codex; Spec 094 §The Relay).
+func TestLocalAgentRunCodexTurnLimit(t *testing.T) {
+	t.Parallel()
+	skipCodexAgentRun(t)
+	for _, tc := range []struct {
+		turns   string
+		refused bool
+	}{
+		{"2", false},
+		{"3", true},
+	} {
+		t.Run(tc.turns, func(t *testing.T) {
+			t.Parallel()
+			fake := &provider{}
+			env := codexHome(t, fake.start(t))
+			dagu := harness.NewRunner(t)
+			result := dagu.RunWithEnv(codexEnv(t, dagu, env), "start", "agent_run_codex_turns.yaml", "--", "TURNS="+tc.turns)
+
+			// The compaction and two turns reach the provider.
+			require.Len(t, fake.requests(), 3)
+			if !tc.refused {
+				result.ExpectExitCode(0)
+				return
+			}
+			result.ExpectNonZeroExitCode()
+			require.Contains(t, result.Stdout()+result.Stderr(), "agent attempt ended error (max_tool_iterations)")
+		})
+	}
+}
+
 // A 401 of the provider ends the attempt of each agent provider
 // auth_required with the reason key_rejected, which the relay of the
 // attempt gives: the step fails with the exit code 77, which continue_on

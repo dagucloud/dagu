@@ -21,6 +21,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/runtime/builtin/internal/agenttools"
@@ -184,6 +185,9 @@ func codexLaunch(in agentInvocation) agentCommand {
 	for _, setting := range settings {
 		args = append(args, "--"+codexConfigFlag, setting)
 	}
+	if in.schemaFile != "" {
+		args = append(args, "--output-schema", in.schemaFile)
+	}
 	return agentCommand{
 		args:  append(args, "--", "-"),
 		env:   env,
@@ -323,6 +327,9 @@ type codexStream struct {
 	// Dagu could not read, which may have held the final answer.
 	text             string
 	answered, unread bool
+	// invalidText is the raw JSON string of the last agent message when it
+	// is not valid UTF-8, which the decode of text replaced.
+	invalidText json.RawMessage
 	// toolCalls are the items mcp_tool_call as <server>/<tool>, in the order
 	// in which they start, and calls the IDs of those items.
 	toolCalls []string
@@ -417,9 +424,12 @@ func (s *codexStream) readItem(event *codexEvent) {
 		}
 		// A text that is not a string loses the answer, so no earlier
 		// message stands in for it.
-		s.text, s.answered, s.unread = "", false, true
+		s.text, s.answered, s.unread, s.invalidText = "", false, true, nil
 		if err := json.Unmarshal(item.Text, &s.text); err == nil && len(item.Text) > 0 && item.Text[0] == '"' {
 			s.answered, s.unread = true, false
+			if !utf8.Valid(item.Text) {
+				s.invalidText = item.Text
+			}
 		}
 	case "mcp_tool_call":
 		if item.ID == "" || !s.calls[item.ID] {
@@ -438,9 +448,19 @@ func (u *codexUsage) add(other codexUsage) {
 }
 
 // transcript implements agentStream. The text result is the last agent
-// message.
+// message, and so is the typed result: the CLI asks the model for that
+// message in the output schema of the attempt.
 func (s *codexStream) transcript(exitCode int) agentTranscript {
 	transcript := agentTranscript{toolCalls: s.toolCalls, text: s.text, outcome: s.outcome(exitCode)}
+	if s.answered {
+		// The check of the typed result reads the message as claude's raw
+		// value: JSON whitespace around null is no result, and a text that
+		// is not valid UTF-8 reaches the check with its bytes.
+		transcript.structuredOutput = json.RawMessage(strings.Trim(s.text, " \t\r\n"))
+		if s.invalidText != nil {
+			transcript.structuredOutput = s.invalidText
+		}
+	}
 	if s.turns > 0 {
 		transcript.usage = &ir.ModelUsage{
 			Calls:             s.turns,

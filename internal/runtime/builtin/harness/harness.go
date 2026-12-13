@@ -482,7 +482,7 @@ func (e *harnessExecutor) runHostSubprocessOnce(ctx context.Context, cfg provide
 	var conn *modelConnection
 	if cfg.connection != "" {
 		var err error
-		if conn, err = e.startModelConnection(ctx, cfg); err != nil {
+		if conn, err = e.startModelConnection(ctx, cfg, nil); err != nil {
 			e.exitCode = 1
 			return nil, err
 		}

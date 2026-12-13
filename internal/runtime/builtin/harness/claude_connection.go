@@ -165,9 +165,10 @@ type modelConnection struct {
 }
 
 // startModelConnection starts the relay of cfg, an attempt on a model
-// connection, makes the step's logs mask its secret, and makes the
-// attempt's empty config directory. The relay ends with ctx.
-func (e *harnessExecutor) startModelConnection(ctx context.Context, cfg providerConfig) (*modelConnection, error) {
+// connection, with the limit of model turns turns, or nil for none, makes
+// the step's logs mask its secret, and makes the attempt's empty config
+// directory. The relay ends with ctx.
+func (e *harnessExecutor) startModelConnection(ctx context.Context, cfg providerConfig, turns *aigateway.TurnLimit) (*modelConnection, error) {
 	name, adapter := cfg.connection, cliAdapters[cfg.name]
 	rCtx := runtime.GetDAGContext(ctx)
 	conn, err := rCtx.Connections.Connection(ctx, name)
@@ -181,7 +182,7 @@ func (e *harnessExecutor) startModelConnection(ctx context.Context, cfg provider
 	stepLog := &lockedWriter{w: e.stderrWriter()}
 	relay, err := aigateway.StartRelay(ctx, protocol, func() aigateway.RelayTransport {
 		return rCtx.ModelGateway.Transport(e.step.Name, conn, protocol, stepLog)
-	}, stepLog)
+	}, stepLog, turns)
 	if err != nil {
 		return nil, fmt.Errorf("connection %q: %w", name, err)
 	}

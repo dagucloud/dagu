@@ -4,6 +4,7 @@
 package coordinator
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"io"
@@ -146,6 +147,16 @@ func (c *modelRelay) Do(ctx context.Context, req aigateway.Request, sink aigatew
 		_ = send(&coordinatorv1.RelayClientMessage{Kind: &coordinatorv1.RelayClientMessage_Cancel{Cancel: &coordinatorv1.RelayCancel{}}})
 		return "", aigateway.Fail(aigateway.ReasonRequestTooLarge, "the request body has more than %d bytes", maxRequest)
 	}
+	if req.Admit != nil && req.Body != nil {
+		// The check of Admit takes the whole body under the request limit of
+		// the gateway before any byte of it goes up, as the gateway does.
+		body, failure := admitBody(req, maxRequest)
+		if failure != nil {
+			_ = send(&coordinatorv1.RelayClientMessage{Kind: &coordinatorv1.RelayClientMessage_Cancel{Cancel: &coordinatorv1.RelayCancel{}}})
+			return "", failure
+		}
+		req.Body = bytes.NewReader(body)
+	}
 
 	// The body goes up while the loop below reads the answer. An error of the
 	// upload ends the call. The call does not wait for the upload: a read of
@@ -211,6 +222,26 @@ func (c *modelRelay) openMessage(req aigateway.Request) *coordinatorv1.RelayOpen
 		}
 	}
 	return open
+}
+
+// admitBody reads the whole body of req, of at most limit bytes when limit is
+// above 0, and returns it once req.Admit accepts it.
+func admitBody(req aigateway.Request, limit int64) ([]byte, *aigateway.Failure) {
+	reader := req.Body
+	if limit > 0 {
+		reader = io.LimitReader(reader, limit+1)
+	}
+	body, err := io.ReadAll(reader)
+	if err != nil {
+		return nil, aigateway.Fail(aigateway.ReasonCanceled, "the request body could not be read: %s", err.Error())
+	}
+	if limit > 0 && int64(len(body)) > limit {
+		return nil, aigateway.Fail(aigateway.ReasonRequestTooLarge, "the request body has more than %d bytes", limit)
+	}
+	if failure := req.Admit(body); failure != nil {
+		return nil, failure
+	}
+	return body, nil
 }
 
 // uploadBody sends the request body in chunks of at most relayChunkBytes,

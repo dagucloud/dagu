@@ -16,9 +16,6 @@ import (
 // (Spec 091 §Provider).
 const notAgentProvider = `field 'with.provider': agent.run runs the agent providers "claude" and "codex"`
 
-// codexRefused ends the refusal of a key that codex does not run yet.
-const codexRefused = `of agent.run is not supported by this version of Dagu yet for the provider "codex"`
-
 // dagu validate rejects an agent.run step with an error that names the key,
 // and prints no value of the with (Spec 091 §Errors).
 func TestValidateRejects(t *testing.T) {
@@ -36,13 +33,6 @@ func TestValidateRejects(t *testing.T) {
 		{"invalid_provider_reference.yaml", []string{"field 'with.provider': provider must be a literal name, not a reference"}},
 		{"invalid_codex_builtin.yaml", []string{`field 'with.tools.builtin.read': the provider "codex" has no built-in tool "read"`}},
 		{"invalid_mcp_servers.yaml", []string{`field 'steps.review.with.mcp_servers': key "mcp_servers" of agent.run is not supported by this version of Dagu yet`}},
-		// Each key that codex does not run yet is refused, after the keys
-		// that no provider runs yet.
-		{"invalid_codex_keys.yaml", []string{
-			`field 'steps.review.with.mcp_servers': key "mcp_servers" of agent.run is not supported by this version of Dagu yet`,
-			`field 'steps.review.with.max_tool_iterations': key "max_tool_iterations" ` + codexRefused,
-			`field 'steps.review.output_schema': key "output_schema" ` + codexRefused,
-		}},
 		{"invalid_tools_list.yaml", []string{"field 'with.tools': the list form of tools is valid on chat.completion only, and it is deprecated; an agent.run step lists its DAG tools in the key dags"}},
 		{"invalid_unknown_key.yaml", []string{`with.api_tokn: unknown field "api_tokn"`}},
 		{"invalid_no_prompt.yaml", []string{"field 'with.prompt': agent.run needs a prompt"}},
@@ -87,7 +77,7 @@ func TestValidateRejects(t *testing.T) {
 // dagu validate accepts the agent.run steps that the other tests run.
 func TestValidateAccepts(t *testing.T) {
 	t.Parallel()
-	for _, fixture := range []string{"flags.yaml", "minimal.yaml", "text.yaml", "bridge.yaml", "skills.yaml", "codex_text.yaml", "codex_minimal.yaml", "codex_bridge.yaml", "codex_skills.yaml"} {
+	for _, fixture := range []string{"flags.yaml", "minimal.yaml", "text.yaml", "bridge.yaml", "skills.yaml", "codex_text.yaml", "codex_minimal.yaml", "codex_bridge.yaml", "codex_skills.yaml", "codex_typed.yaml"} {
 		t.Run(fixture, func(t *testing.T) {
 			t.Parallel()
 			dagu := harness.NewRunner(t)

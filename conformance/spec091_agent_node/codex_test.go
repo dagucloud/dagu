@@ -172,6 +172,50 @@ func TestCodexSkills(t *testing.T) {
 	require.Empty(t, node.SubRuns, "a tool of skills starts no child run")
 }
 
+// A step of codex with output_schema passes the schema as a file of the
+// attempt with --output-schema, after the settings, and passes nothing for
+// max_tool_iterations. The file ends with the attempt. The last agent
+// message is the typed result: the step writes it as one line of JSON and
+// publishes its properties and tool_calls (Spec 091 §Command of codex,
+// §Stream of codex, §Typed result).
+func TestCodexTypedResult(t *testing.T) {
+	t.Parallel()
+	skipCodexLaunch(t)
+	p := newProject(t)
+	p.start("codex_typed.yaml").ExpectExitCode(0)
+
+	argv := p.argv(1)
+	schemaFile := flagValue(t, argv, "--output-schema")
+	require.Equal(t, codexArgs(t, argv, "gpt-5", false, "--output-schema", schemaFile), argv)
+	require.Equal(t, `{"additionalProperties":false,"properties":{"verdict":{"enum":["accept","reject"],"type":"string"}},"required":["verdict"],"type":"object"}`,
+		p.file("schema.1.json"))
+	require.NoFileExists(t, schemaFile, "the schema file ends with the attempt")
+	p.dagu.ExpectTextFileContent("review.out", `{"verdict":"accept"}`+"\n")
+	p.dagu.ExpectTextFileContent("check.out", "accept []\n")
+}
+
+// A last agent message of codex that is not a value of the schema fails the
+// attempt with the kind error and the reason of the check, and the step
+// writes no stdout (Spec 091 §Typed result).
+func TestCodexTypedResultFailures(t *testing.T) {
+	t.Parallel()
+	skipCodexLaunch(t)
+	for _, tc := range []struct{ scenario, reason string }{
+		{"mismatch", "schema_mismatch"},
+		{"untyped", "invalid_json"},
+	} {
+		t.Run(tc.scenario, func(t *testing.T) {
+			t.Parallel()
+			p := newProject(t)
+			result := p.start("codex_typed_failure.yaml", "SCENARIO="+tc.scenario)
+			result.ExpectExitCode(1)
+			require.Contains(t, result.Stdout()+result.Stderr(), "agent attempt ended error ("+tc.reason+")")
+			p.dagu.ExpectTextFileContent("review.out", "")
+			p.dagu.ExpectFileContains("review.err", "agent: attempt ended error\n")
+		})
+	}
+}
+
 // An attempt of codex that does not end with an agent message of a completed
 // turn fails with the kind error and a reason, writes no stdout, and writes
 // one line for the failed attempt to the stderr of the step (Spec 091

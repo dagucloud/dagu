@@ -25,7 +25,8 @@ import (
 // which it reads to the end, to stdin.<n>.txt. It then plays the scenario that the first word of
 // the prompt names, with attempt n. The scenario bridge calls the tool bridge
 // of its arguments, as the fake claude does, and the scenario skills calls
-// the tools of the skills there.
+// the tools of the skills there. The typed scenarios copy the file of
+// --output-schema to schema.<n>.json.
 func main() {
 	cwd, err := os.Stat(".")
 	check(err)
@@ -93,6 +94,16 @@ func play(scenario string, n int) {
 			completed)
 	case "quiet":
 		emit(0, started, turn, message("item_1", "done"), completed)
+	case "typed":
+		// An earlier message in the schema is not the result.
+		copySchema(n)
+		emit(0, started, turn, message("item_1", `{"verdict":"reject"}`), message("item_2", `{ "verdict" : "accept" }`), completed)
+	case "mismatch":
+		copySchema(n)
+		emit(0, started, turn, message("item_1", `{"verdict":"maybe"}`), completed)
+	case "untyped":
+		copySchema(n)
+		emit(0, started, turn, message("item_1", "Looks good."), completed)
 	case "silent":
 		emit(0, started, turn, completed)
 	case "failed":
@@ -183,6 +194,17 @@ func bridgeServer() (url, secret string) {
 		}
 	}
 	return "", ""
+}
+
+// copySchema copies the file of --output-schema to schema.<n>.json.
+func copySchema(n int) {
+	at := slices.Index(os.Args, "--output-schema")
+	if at < 0 || at+1 >= len(os.Args) {
+		check(fmt.Errorf("no --output-schema in %q", os.Args[1:]))
+	}
+	data, err := fileutil.ReadFile(os.Args[at+1])
+	check(err)
+	check(os.WriteFile(fmt.Sprintf("schema.%d.json", n), data, 0o600))
 }
 
 // emit prints lines and exits with code.

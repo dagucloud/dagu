@@ -9,7 +9,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
-	"path/filepath"
 	"slices"
 	"time"
 
@@ -151,20 +150,7 @@ func writeMCPConfig(step *sandbox.Step, _ string, bridge *agenttools.Bridge) (st
 	if err != nil {
 		return "", nil, err
 	}
-	dir, remove, err := step.ReadOnlyDir("dagu-claude-mcp-")
-	if err != nil {
-		return "", nil, err
-	}
-	path := filepath.Join(dir, "mcp.json")
-	if err := os.WriteFile(path, config, 0o400); err != nil {
-		_ = remove()
-		return "", nil, err
-	}
-	if err := step.ShareReadOnly(path); err != nil {
-		_ = remove()
-		return "", nil, err
-	}
-	return path, remove, nil
+	return writeReadOnlyFile(step, "dagu-claude-mcp-", "mcp.json", config)
 }
 
 // bridgeAllowRules returns the allow rule of each tool of bridge, or nil when

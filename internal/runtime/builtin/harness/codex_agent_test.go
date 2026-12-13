@@ -5,6 +5,7 @@ package harness
 
 import (
 	"context"
+	"encoding/json"
 	"io"
 	"net/http"
 	"os"
@@ -650,4 +651,65 @@ func TestCheckCodexHostOnWindows(t *testing.T) {
 		t.Skip("the refusal applies to Windows only")
 	}
 	require.ErrorIs(t, checkCodexHost(), errCodexOnWindows)
+}
+
+// A step of codex with output_schema passes the schema as a file of the
+// attempt, which ends with the attempt. The last agent message is the typed
+// result, which Dagu checks and writes as one line of JSON; an earlier
+// message is not, and a last message that fails the check fails the attempt
+// (Spec 091, "Stream of codex").
+func TestAgentRunCodexTypedResult(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		// text is the JSON string of the last agent message, or "" for
+		// message as one.
+		message, text, stdout, reason string
+	}{
+		"typed":     {message: `{ "verdict" : "accept" }`, stdout: `{"verdict":"accept"}` + "\n"},
+		"mismatch":  {message: `{"verdict":"maybe"}`, reason: "schema_mismatch"},
+		"text":      {message: "Looks good.", reason: "invalid_json"},
+		"null":      {message: " null\n", reason: "no_result"},
+		"not UTF-8": {text: "\"{\\\"verdict\\\":\\\"acc\xffept\\\"}\"", reason: "invalid_json"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			step := agentRunStepOf("codex", ir.AgentRun{Connection: "anthropic-main", Model: "gpt-5", Prompt: "Review."})
+			step.OutputSchema = map[string]any{
+				"type": "object", "additionalProperties": false, "required": []any{"verdict"},
+				"properties": map[string]any{"verdict": map[string]any{"type": "string", "enum": []any{"accept", "reject"}}},
+			}
+			run, err := setUpStep(t, "codex", step, nil)
+			require.NoError(t, err)
+			_, done := run.start(t, run.ctx)
+			args := strings.Split(strings.TrimSuffix(run.file(t, "args"), "\n"), "\n")
+			require.Greater(t, len(args), 4)
+			schemaFile := args[len(args)-3]
+			assert.Equal(t, []string{"--output-schema", schemaFile, "--", "-"}, args[len(args)-4:])
+			schema, err := os.ReadFile(schemaFile)
+			require.NoError(t, err)
+			assert.Equal(t, `{"additionalProperties":false,"properties":{"verdict":{"enum":["accept","reject"],"type":"string"}},"required":["verdict"],"type":"object"}`, string(schema))
+
+			message := []byte(tc.text)
+			if tc.text == "" {
+				message, err = json.Marshal(tc.message)
+				require.NoError(t, err)
+			}
+			run.finish(t, `{"type":"turn.started"}
+{"type":"item.completed","item":{"id":"item_1","type":"agent_message","text":"{\"verdict\":\"reject\"}"}}
+{"type":"item.completed","item":{"id":"item_2","type":"agent_message","text":`+string(message)+`}}
+{"type":"turn.completed","usage":{"input_tokens":1}}`, "0")
+			err = <-done
+			assert.NoFileExists(t, schemaFile, "the schema file ends with the attempt")
+			assert.Equal(t, tc.stdout, run.stdout.String())
+			if tc.reason == "" {
+				require.NoError(t, err)
+				assert.Equal(t, map[string]any{"tool_calls": []string{}}, run.exec.(executor.OutputsProvider).GetOutputs())
+				return
+			}
+			agentErr, ok := executor.AsAgentError(err)
+			require.True(t, ok, "%v", err)
+			assert.Equal(t, executor.AgentKindError, agentErr.Kind)
+			assert.Equal(t, tc.reason, agentErr.Reason)
+		})
+	}
 }

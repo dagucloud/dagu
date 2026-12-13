@@ -45,7 +45,8 @@ Implemented so far:
   secret, its checks and refusals, and its end with the attempt, in front
   of the gateway of the local mode in a local run, and of the RPC on a
   worker. An `agent.run` step of `claude` or `codex` uses the same relay
-  in a local run.
+  in a local run, and the relay of a `codex` step enforces its
+  `max_tool_iterations`.
 - [Version Check](#version-check): a worker reports the consumer `model`,
   so a DAG that uses a model connection goes only to a worker of this
   release. A worker under a coordinator without the RPC fails such a run
@@ -240,6 +241,15 @@ process.
 - It answers a refusal without reading the rest of the request body, and
   closes the connection after it.
 - It copies the body, and caches nothing.
+- The relay of an `agent.run` attempt with a limit of model turns
+  ([Spec 091](091-agent-node.md#the-provider-codex), for a CLI with no
+  limit of its own) counts each `POST` with the secret that asks the model
+  for a turn, once the gateway has accepted its whole body under the
+  limits and timeouts of [Limits and Timeouts](#limits-and-timeouts) and
+  before the call to the provider. A request that the gateway refuses
+  before then counts no turn. The relay refuses each turn after the limit
+  with `max_tool_iterations`, so no provider gets it. That refusal stays
+  the reason of the attempt.
 - Dagu adds `127.0.0.1` and `localhost` to `NO_PROXY` and `no_proxy` of a
   CLI that uses the relay.
 
@@ -531,6 +541,7 @@ output.
 | `relay_unavailable` | 503 | `error` | The relay cannot reach the gateway |
 | `upstream_error` | 502 | `error` | The connection, the TLS, or the protocol to the provider failed, the provider redirected, or its answer has a content encoding other than `identity` |
 | `upstream_timeout` | 504 | `error` | A timeout of the gateway ended the call |
+| `max_tool_iterations` | 400 | `error` | The relay refused a model turn of an attempt over its limit of model turns |
 
 An answer of the provider passes with its own status and body. It gives
 the attempt these reasons, as [Answers](#answers) states:
@@ -609,8 +620,8 @@ The line is a line of the process log, with the message
 does not go to the audit store, which a coordinator often lacks.
 
 A request that the relay refuses itself, with `relay_unauthorized` or
-`host_not_allowed`, never reaches the gateway, and any process of the host
-can send one, so it gets no audit line, only the line of the step log.
+`host_not_allowed`, never reaches the gateway, so it gets no audit line,
+only the line of the step log.
 
 ### The Egress Proxy
 
