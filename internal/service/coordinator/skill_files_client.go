@@ -143,7 +143,8 @@ func (s *skillFiles) fetch(ctx context.Context, dagName, stepName string, entry 
 	switch {
 	case err == nil:
 		return nil
-	case ctx.Err() == nil && errors.Is(transferCtx.Err(), context.DeadlineExceeded):
+	// The stream can report the deadline before transferCtx records it.
+	case ctx.Err() == nil && (errors.Is(transferCtx.Err(), context.DeadlineExceeded) || status.Code(err) == codes.DeadlineExceeded):
 		return fmt.Errorf("skill %q: the coordinator did not send the files within %s", entry.Name, s.timeout)
 	}
 	return skillFilesError(entry.Name, err)
