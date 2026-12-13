@@ -187,6 +187,26 @@ func TestTrustedStepGetsAPrivateHome(t *testing.T) {
 	assert.Contains(t, string(stderr), "the restricted user can write or replace "+shared)
 }
 
+// A run whose agent.run step does not set sandbox: true gives a later step
+// no private HOME, also on a host with a sandbox (Spec 103, "What an agent
+// step gets").
+func TestUnsandboxedRunKeepsTheHome(t *testing.T) {
+	t.Parallel()
+	if goruntime.GOOS != "linux" {
+		t.Skip("the restricted user exists on Linux only")
+	}
+
+	shared := t.TempDir()
+	require.NoError(t, os.Chmod(shared, os.ModeSticky|0o777)) //nolint:gosec // a folder that any user can write, as /tmp
+	cfg := config.SandboxConfig{Mode: config.SandboxModeUser, UID: 64011}
+	result := untrustedPlan(t, cfg, t.TempDir(),
+		newStep("check", withEnvVars("HOME="+shared), withScript(`printf '%s' "$HOME"`), withOutput("H")),
+		newStep("verify", withDepends("check"), withAgentRunMarker(), withCommand("true")),
+	).assertRun(t, ir.Succeeded)
+
+	assert.Equal(t, shared, result.nodeByName(t, "check").OutputVariablesMap()["H"])
+}
+
 // A run whose only agent.run step is a handler is a run with an agent.run
 // step: with isolation, another step and another handler whose HOME the
 // restricted user can write each get a private HOME.

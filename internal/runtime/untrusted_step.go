@@ -125,16 +125,17 @@ func copyFile(src, dst string) (err error) {
 	return err
 }
 
-// withTrustedHome gives a trusted step of an isolated run a private HOME when
-// the restricted user can write or replace the HOME of the worker or an XDG
-// folder (Spec 103, "Protections for later trusted steps"). Then a file that
-// an untrusted step planted there, such as a git config with hooks, does not
-// reach the trusted step. The step log names the private HOME and the reason.
+// withTrustedHome gives a trusted step of an isolated run, or of a child run
+// that a sandboxed agent step started, a private HOME when the restricted
+// user can write or replace the HOME of the worker or an XDG folder (Spec
+// 103, "Protections for later steps"). Then a file that an untrusted step
+// planted there, such as a git config with hooks, does not reach the trusted
+// step. The step log names the private HOME and the reason.
 // The caller calls the returned function at the end of the step, which
 // removes the private HOME.
 func withTrustedHome(ctx context.Context, node *Node) (context.Context, func(), error) {
 	cfg := config.GetConfig(ctx).Sandbox
-	if cfg.Mode != config.SandboxModeUser {
+	if !isolatedRun(ctx) && !untrusted.InSandboxedStep(ctx) {
 		return ctx, func() {}, nil
 	}
 	env, ok := LookupEnv(ctx)

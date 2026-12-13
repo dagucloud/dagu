@@ -118,6 +118,16 @@ func WithStep(ctx context.Context, step *Step) context.Context {
 	return ctx
 }
 
+// InSandboxedStep reports whether ctx is inside an isolated step, also in a
+// child run that the step starts.
+func InSandboxedStep(ctx context.Context) bool {
+	if ctx == nil {
+		return false
+	}
+	_, ok := ctx.Value(ancestorKey{}).(string)
+	return ok
+}
+
 // childRunKey holds the work directory of the run of the untrusted step that
 // started a child run.
 type childRunKey struct{}
