@@ -115,13 +115,24 @@ Implemented so far:
   configuration of the process that runs it, a worker's on a worker. A
   CLI step does not take `llm.connection` under the policy yet, step 2 of
   the CLI order of [Keys](#keys), so it needs its own `connection`.
+- `GET /model-choices` ([REST API](#rest-api)), for whoever may edit the
+  DAG ([Permissions](#permissions)): the model connections of the DAG's
+  project, or of its workspace while projects are off, for a consumer of
+  [Choosing the Protocol](#choosing-the-protocol). A connection that
+  serves none of the consumer's protocols is listed disabled, with the
+  reason. Each other one lists the models of its catalog, read as
+  [When Dagu Reads](#when-dagu-reads) states, with the effort levels that
+  both the CLI and the model accept, as [CLIs](#clis) states. The answer
+  also names the DAG's `llm.connection`, and `llm.model` when it is one
+  model.
 
 Not implemented yet: shared keys, `models_url` of `custom`, the items 4
 and 6 of the
 adapter [Contract](#contract), the item 5 beyond an `agent.run` step of
 `codex`, `llm.connection` for a CLI step under [Policy](#policy), the
 gateway of Spec 094 beyond `chat.completion`, `claude`, `codex`,
-`opencode`, and `pi`, `GET /model-choices`, and the
+`opencode`, and `pi`, the adapters' aliases, which
+`GET /model-choices` does not list yet, and the
 [User Interface](#user-interface).
 
 **Open items.** These points are not decided:

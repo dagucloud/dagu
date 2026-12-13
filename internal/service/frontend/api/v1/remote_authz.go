@@ -293,6 +293,7 @@ var remoteNodeOperationAccess = map[string]remoteNodeAccess{
 	"ImportConnection":                remoteNodeAccessDenied,
 	"ListConnectionTools":             remoteNodeAccessDenied,
 	"GetConnectionModels":             remoteNodeAccessDenied,
+	"ListModelChoices":                remoteNodeAccessDenied,
 	"ReloadConnectionModels":          remoteNodeAccessDenied,
 	"GetConnectionAttention":          remoteNodeAccessDenied,
 	"CallConnectionTool":              remoteNodeAccessDenied,

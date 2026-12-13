@@ -16025,6 +16025,44 @@ paths:
         default:
           $ref: "#/components/responses/ConnectionError"
 
+  /model-choices:
+    get:
+      summary: "List the model choices of a step"
+      description: "Lists the model connections that a step of the DAG can name for consumer, those of the DAG's project, or of its workspace while projects are off, with the models of each one's stored catalog, and the connection and model of the DAG's llm block. A connection that the step cannot use is listed disabled, with the reason. It calls no provider: a stored catalog whose last good read is older than 24 hours starts a read in the background, as GET /connections/{name}/models does. No response holds key data or a base URL. A DAG that the project lacks is refused with 404, and a consumer that is neither chat.completion nor a CLI with an adapter with 400. Needs the role that edits the DAG."
+      operationId: "listModelChoices"
+      tags:
+        - "connections"
+      parameters:
+        - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
+        - name: dag
+          in: query
+          required: true
+          description: "The name of the DAG whose step picks a model."
+          schema:
+            type: string
+        - name: consumer
+          in: query
+          required: true
+          description: "What uses the connection: chat.completion, or the CLI of an agent.run or harness.run step."
+          schema:
+            type: string
+            enum:
+              - chat.completion
+              - claude
+              - codex
+              - opencode
+              - pi
+      responses:
+        "200":
+          description: "The model choices"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ModelChoiceListResponse"
+        default:
+          $ref: "#/components/responses/ConnectionError"
+
   /connection-templates:
     get:
       summary: "List starter DAGs"
@@ -28252,6 +28290,93 @@ components:
         - anthropic-messages
         - openai-chat
         - openai-responses
+
+    EffortLevel:
+      type: string
+      description: "An effort level of a model step, from low to max."
+      enum:
+        - low
+        - medium
+        - high
+        - xhigh
+        - max
+
+    ModelChoiceListResponse:
+      type: object
+      required:
+        - efforts
+        - connections
+      properties:
+        llmConnection:
+          type: string
+          description: "The connection that the DAG's llm block names, from the DAG or the project's base config. Absent when it names none."
+        llmModel:
+          type: string
+          description: "The model of the llm block when it names one model and llmConnection. Absent otherwise."
+        efforts:
+          type: array
+          description: "The effort levels the consumer accepts, from the lowest. Empty for chat.completion, which takes thinking instead."
+          items:
+            $ref: "#/components/schemas/EffortLevel"
+        connections:
+          type: array
+          description: "The model connections, ordered by name."
+          items:
+            $ref: "#/components/schemas/ModelChoice"
+
+    ModelChoice:
+      type: object
+      required:
+        - name
+        - preset
+        - allowedModels
+        - models
+        - truncated
+      properties:
+        name:
+          type: string
+        preset:
+          type: string
+        protocol:
+          $ref: "#/components/schemas/ModelProtocolName"
+        disabledReason:
+          type: string
+          description: "Why the step cannot use the connection, such as a protocol_mismatch. Absent when it can, and then protocol is the protocol it uses."
+        allowedModels:
+          type: array
+          description: "The model IDs that requests may name. Empty allows every model."
+          items:
+            type: string
+        models:
+          type: array
+          description: "The models of the stored catalog, in the provider's order. Empty for a connection with no models URL, or before a good read."
+          items:
+            $ref: "#/components/schemas/ModelChoiceModel"
+        truncated:
+          type: boolean
+          description: "True when the catalog's last good read stopped at its limit, so models may lack a model the provider serves."
+        refreshedAt:
+          type: string
+          format: date-time
+          description: "When the catalog's last good read ended. Absent before one."
+
+    ModelChoiceModel:
+      type: object
+      required:
+        - id
+        - efforts
+      properties:
+        id:
+          type: string
+          description: "The model ID, which a step's model takes."
+        displayName:
+          type: string
+          description: "The provider's name for people. Absent when it gives none."
+        efforts:
+          type: array
+          description: "The effort levels that both the consumer and the model accept, from the lowest. The consumer's levels when the catalog gives none for the model."
+          items:
+            $ref: "#/components/schemas/EffortLevel"
 
     ConnectionProviderListResponse:
       type: object
