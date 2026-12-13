@@ -372,6 +372,9 @@ type llmConfig struct {
 	// MaxFileChars bounds the text of all the Files together, in characters
 	// (default: 1,000,000).
 	MaxFileChars *int `yaml:"max_file_chars,omitempty"`
+	// MCPServers names the MCP servers of a chat.completion step. The
+	// loader parses the raw value.
+	MCPServers any `yaml:"mcp_servers,omitempty"`
 }
 
 // llmMessage defines a message in the LLM session.
@@ -2953,6 +2956,10 @@ func llmConfigOf(ctx buildContext, cfg *llmConfig, dagLLM *ir.LLMConfig) (*ir.LL
 	if err := validateToolLimits(cfg); err != nil {
 		return nil, err
 	}
+	mcpServers, err := parseMCPServers(cfg.MCPServers, "llm.mcp_servers")
+	if err != nil {
+		return nil, err
+	}
 
 	return &ir.LLMConfig{
 		Provider:          cfg.Provider,
@@ -2974,6 +2981,7 @@ func llmConfigOf(ctx buildContext, cfg *llmConfig, dagLLM *ir.LLMConfig) (*ir.LL
 		WebSearch:         buildWebSearchConfig(cfg.WebSearch),
 		Files:             cfg.Files.Values(),
 		MaxFileChars:      cfg.MaxFileChars,
+		MCPServers:        mcpServers,
 
 		MaxTools:           cfg.MaxTools,
 		ToolResultMaxBytes: cfg.ToolResultMaxBytes,

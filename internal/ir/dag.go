@@ -312,6 +312,12 @@ type DAG struct {
 	// accounts name, each once. A run checks each before its first step,
 	// except those marked CheckAtUse.
 	Connections []ConnectionRef `json:"connections,omitempty"`
+	// MCPConnections lists the connections that steps name in mcp_servers
+	// and that Connections does not check before the first step, each once
+	// with the consumer mcp_servers. A run checks each before its first
+	// step. One that Connections lacks serves the MCP gateway alone, so no
+	// token request answers it (Spec 107 "Workers").
+	MCPConnections []ConnectionRef `json:"mcpConnections,omitempty"`
 	// Tools declares external CLI tools that must be installed before the DAG runs.
 	Tools *ToolConfig `json:"tools,omitempty"`
 }
@@ -319,7 +325,7 @@ type DAG struct {
 // DeclaresConnections reports whether d or one of its local DAGs declares
 // a connection.
 func (d *DAG) DeclaresConnections() bool {
-	if len(d.Connections) > 0 {
+	if len(d.Connections) > 0 || len(d.MCPConnections) > 0 {
 		return true
 	}
 	for _, child := range d.LocalDAGs {

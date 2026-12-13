@@ -3404,6 +3404,9 @@ func buildLLM(ctx buildContext, d *dag) (*ir.LLMConfig, error) {
 		return nil, ir.NewValidationError("llm.max_file_chars", *cfg.MaxFileChars,
 			fmt.Errorf("max_file_chars is not valid in a DAG-level llm block; set it on a chat.completion step, under with"))
 	}
+	if cfg.MCPServers != nil {
+		return nil, ir.NewValidationError("llm.mcp_servers", nil, errMCPServersChatOnly)
+	}
 
 	thinking, err := buildThinkingConfig(cfg.Thinking)
 	if err != nil {

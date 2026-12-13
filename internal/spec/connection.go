@@ -167,6 +167,9 @@ func ConnectionConsumers(dag *ir.DAG) []string {
 			if step.AgentRun != nil {
 				add(ConnectionConsumerAgentRun)
 			}
+			if len(stepMCPServers(step)) > 0 {
+				add(ConnectionConsumerMCPServers)
+			}
 			consumer, ok := connectionStepConsumers[step.ExecutorConfig.Type]
 			if !ok {
 				return
@@ -205,7 +208,8 @@ func ConnectionConsumers(dag *ir.DAG) []string {
 // chat.completion steps and the attempts of harness.run steps use as model
 // connections, each with its step's consumer, that secrets of
 // the connection provider name in key, and that mail accounts and smtp
-// name. Each connection is listed once, with the consumers that name it,
+// name. The connections of mcp_servers join them as
+// declareMCPConnections states. Each connection is listed once, with the consumers that name it,
 // the servers that steps name beside it, and the origins of the literal
 // http.request URLs that receive its token.
 // Names and servers must be literals, so that a run checks them before any
@@ -298,6 +302,7 @@ func (s *dagBuildState) collectConnections() {
 	if s.result.SMTP != nil {
 		addAtUse(s.result.SMTP.Connection)
 	}
+	s.result.MCPConnections = declareMCPConnections(refs, mcpServerConnections(s.result))
 	s.result.Connections = refs
 }
 
@@ -421,9 +426,13 @@ func checkModelEntryConnection(entry types.ModelEntry, index int) error {
 	return nil
 }
 
-// rejectLLMConnection refuses a connection in the llm block of a step other
-// than chat.completion, which is the only one that takes it.
+// rejectLLMConnection refuses a connection or mcp_servers in the llm block
+// of a step other than chat.completion, which is the only one that takes
+// them.
 func rejectLLMConnection(cfg *llmConfig) error {
+	if cfg.MCPServers != nil {
+		return ir.NewValidationError("llm.mcp_servers", nil, errMCPServersChatOnly)
+	}
 	if cfg.Connection != "" {
 		return ir.NewValidationError("llm.connection", nil, errLLMConnectionChatOnly)
 	}

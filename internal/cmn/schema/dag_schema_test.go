@@ -3695,6 +3695,20 @@ steps:
   - action: chat.completion
     with: {provider: openai, model: gpt-5, prompt: hi, files: logs/*.log, max_file_chars: 0}
 `, false},
+		{"chat mcp_servers", `
+steps:
+  - action: chat.completion
+    with:
+      provider: openai
+      model: gpt-5
+      prompt: hi
+      mcp_servers: [docs, {connection: tracker, tools: [search], unattended: [search]}]
+`, true},
+		{"chat mcp_servers entry without connection", `
+steps:
+  - action: chat.completion
+    with: {provider: openai, model: gpt-5, prompt: hi, mcp_servers: [{tools: [search]}]}
+`, false},
 		{"chat unknown provider", `
 steps:
   - action: chat.completion

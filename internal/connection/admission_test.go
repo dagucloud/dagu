@@ -185,6 +185,23 @@ func TestAdmitMCPConnection(t *testing.T) {
 	assert.ErrorContains(t, err, `connection "tracker": an mcp connection calls its one MCP server and takes no server (gmail)`)
 }
 
+// mcp_servers names only an mcp connection.
+func TestAdmitMCPServers(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	store := admissionStore(t)
+	_, err := store.Create(ctx, &connection.Connection{
+		Workspace: "ops", Name: "docs", Provider: connection.ProviderMCP, Grant: connection.GrantStatic,
+		Resource: "https://docs.example.com",
+	})
+	require.NoError(t, err)
+
+	mcpServers := []string{connection.ConsumerMCPServers}
+	require.NoError(t, connection.Admit(ctx, store, "ops", "docs", mcpServers, nil, nil))
+	err = connection.Admit(ctx, store, "ops", "work-google", mcpServers, nil, nil)
+	assert.ErrorContains(t, err, `connection "work-google": mcp_servers takes only an mcp connection, not one of the provider google`)
+}
+
 // A model connection's key goes only to model steps: every other consumer
 // is refused, with or without a server or URL, alone or beside a model
 // step, and so is a reference that names no consumer, as one from before
