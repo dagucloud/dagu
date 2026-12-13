@@ -359,12 +359,15 @@ func writeFileAtomic(filePath string, data []byte, perm os.FileMode, createTemp 
 	if err != nil {
 		return err
 	}
-	if err := checkStaged(check, tempPath); err != nil {
-		return err
-	}
 
-	if err := ReplaceFile(tempPath, filePath); err != nil {
+	// A retried rename checks again, so a check that fails while a sharing
+	// violation delays it stops the write.
+	attempt, rejected := checkedAttempt(check, func() error { return replaceFileOp(tempPath, filePath) })
+	if err := retryWindowsFileOp(attempt); err != nil {
 		_ = Remove(tempPath)
+		if *rejected != nil {
+			return *rejected
+		}
 		return fmt.Errorf("failed to rename %s to %s: %w", tempPath, filePath, err)
 	}
 	if !syncParentDir {
@@ -425,11 +428,12 @@ func writeFileAtomicExclusive(filePath string, data []byte, perm os.FileMode, ch
 	if err != nil {
 		return err
 	}
-	if err := checkStaged(check, tempPath); err != nil {
-		return err
-	}
-	if err := installFileNoReplace(tempPath, filePath); err != nil {
-		_ = os.Remove(tempPath)
+	attempt, rejected := checkedAttempt(check, func() error { return installFileNoReplace(tempPath, filePath) })
+	if err := attempt(); err != nil {
+		_ = Remove(tempPath)
+		if *rejected != nil {
+			return *rejected
+		}
 		return fmt.Errorf("failed to install %s as %s: %w", tempPath, filePath, err)
 	}
 	if err := SyncDir(dir); err != nil {
@@ -438,17 +442,28 @@ func writeFileAtomicExclusive(filePath string, data []byte, perm os.FileMode, ch
 	return nil
 }
 
-// checkStaged calls check, when set, on contents staged at tempPath, and
-// removes them when it fails.
-func checkStaged(check func() error, tempPath string) error {
-	if check == nil {
-		return nil
-	}
-	if err := check(); err != nil {
-		_ = os.Remove(tempPath)
-		return err
-	}
-	return nil
+// replaceFileOp is the rename of a staged file over its destination; tests
+// replace it to make an attempt fail.
+var replaceFileOp = replaceFile
+
+// errRejected ends the retries of an attempt whose check failed; its text
+// is no transient file error.
+var errRejected = errors.New("the write was rejected by its check")
+
+// checkedAttempt returns op preceded by check, when set, so each attempt of
+// a retried op runs with a fresh check. rejected holds check's error once
+// it fails, and the attempt then does not run op.
+func checkedAttempt(check, op func() error) (attempt func() error, rejected *error) {
+	rejected = new(error)
+	return func() error {
+		if check != nil {
+			if err := check(); err != nil {
+				*rejected = err
+				return errRejected
+			}
+		}
+		return op()
+	}, rejected
 }
 
 // RemoveFileDurable removes path and persists the directory entry change.
