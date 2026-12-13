@@ -552,6 +552,10 @@ message LogChunk {
   // coordinator adds a record to the file at its final chunk, at most once
   // for each identity, and drops a record whose stream ends before that.
   string upload_id = 16;
+  // Order of the record among the records of its stream file. The
+  // coordinator adds a record only when its order is above that of the last
+  // record it added, so a stream that ends late never adds an older record.
+  uint64 upload_order = 17;
 }
 
 // Type of log stream.

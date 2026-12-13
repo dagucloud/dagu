@@ -14,15 +14,15 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// agentStreamChunks returns the chunks of the upload uploadID of the record
-// data: one chunk for each part, then the final chunk when final is set.
-func agentStreamChunks(uploadID string, final bool, parts ...string) []*coordinatorv1.LogChunk {
+// agentStreamChunks returns the chunks of the upload uploadID of order: one
+// chunk for each part, then the final chunk when final is set.
+func agentStreamChunks(uploadID string, order uint64, final bool, parts ...string) []*coordinatorv1.LogChunk {
 	var chunks []*coordinatorv1.LogChunk
 	add := func(data string, last bool) {
 		chunks = append(chunks, &coordinatorv1.LogChunk{
 			DagName: "release", DagRunId: "run-1", AttemptId: "attempt-1", StepName: "review",
 			StreamType: coordinatorv1.LogStreamType_LOG_STREAM_TYPE_AGENT_STREAM,
-			UploadId:   uploadID, Data: []byte(data), IsFinal: last,
+			UploadId:   uploadID, UploadOrder: order, Data: []byte(data), IsFinal: last,
 		})
 	}
 	for _, part := range parts {
@@ -37,7 +37,8 @@ func agentStreamChunks(uploadID string, final bool, parts ...string) []*coordina
 // The coordinator adds a record of a stream file at its final chunk, whole
 // and in order. An upload whose stream ends first adds nothing and leaves no
 // staged file. An upload that arrives again after it was added is not added
-// twice, and a commit that stopped halfway is cut away by the next one.
+// twice, an upload that arrives after a later one is refused, and a commit
+// that stopped halfway is cut away by the next one.
 func TestLogHandler_AgentStreamUploads(t *testing.T) {
 	t.Parallel()
 	logDir, stageDir := t.TempDir(), t.TempDir()
@@ -54,15 +55,15 @@ func TestLogHandler_AgentStreamUploads(t *testing.T) {
 		return string(data)
 	}
 
-	require.NoError(t, send(agentStreamChunks("u1", true, "{\"n\":", "1}\n")))
-	require.NoError(t, send(agentStreamChunks("u2", false, "{\"n\":2,\"cut\":true}\n")))
+	require.NoError(t, send(agentStreamChunks("u1", 1, true, "{\"n\":", "1}\n")))
+	require.NoError(t, send(agentStreamChunks("u2", 2, false, "{\"n\":2,\"cut\":true}\n")))
 	assert.Equal(t, "{\"n\":1}\n", content(), "an upload cut before its final chunk adds nothing")
 	entries, err := os.ReadDir(stageDir)
 	require.NoError(t, err)
 	assert.Empty(t, entries, "the cut upload leaves no staged file")
 
-	require.NoError(t, send(agentStreamChunks("u2", true, "{\"n\":2}\n")))
-	require.NoError(t, send(agentStreamChunks("u2", true, "{\"n\":2}\n")))
+	require.NoError(t, send(agentStreamChunks("u2", 2, true, "{\"n\":2}\n")))
+	require.NoError(t, send(agentStreamChunks("u2", 2, true, "{\"n\":2}\n")))
 	assert.Equal(t, "{\"n\":1}\n{\"n\":2}\n", content(), "an upload sent again is added once")
 
 	// A commit that wrote its record and stopped before its commit record.
@@ -71,10 +72,14 @@ func TestLogHandler_AgentStreamUploads(t *testing.T) {
 	_, err = f.WriteString("{\"n\":3,\"halfway\"")
 	require.NoError(t, err)
 	require.NoError(t, f.Close())
-	require.NoError(t, send(agentStreamChunks("u3", true, "{\"n\":3}\n")))
+	require.NoError(t, send(agentStreamChunks("u3", 3, true, "{\"n\":3}\n")))
 	assert.Equal(t, "{\"n\":1}\n{\"n\":2}\n{\"n\":3}\n", content())
 
-	chunk := agentStreamChunks("u4", false, "x")[0]
+	// A stream of an earlier upload that ends late, after a later record.
+	require.ErrorContains(t, send(agentStreamChunks("late", 2, true, "{\"late\":true}\n")), "a later record of the agent stream was added already")
+	assert.Equal(t, "{\"n\":1}\n{\"n\":2}\n{\"n\":3}\n", content())
+
+	chunk := agentStreamChunks("u4", 4, false, "x")[0]
 	chunk.SetByteOffset(0)
 	require.Error(t, send([]*coordinatorv1.LogChunk{chunk}), "an agent stream chunk takes no byte offset")
 }

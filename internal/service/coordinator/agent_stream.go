@@ -26,8 +26,9 @@ import (
 // The stream file of an agent.run step on a worker. A worker sends each
 // record of the file as one upload, in one log stream. The coordinator stages
 // the upload in a file of its temp folder and adds it to the stream file at
-// its final chunk, at most once for each upload identity. An upload whose
-// stream ends before its final chunk is dropped with its staged file.
+// its final chunk, at most once for each upload identity, and only when its
+// order is above that of the last record added. An upload whose stream ends
+// before its final chunk is dropped with its staged file.
 //
 //	worker --chunks--> staged file --final chunk--> stream file + commit record
 //	                        |
@@ -46,13 +47,16 @@ type agentStreamUploads struct {
 // stagedAgentStream is an upload whose final chunk has not arrived yet.
 type stagedAgentStream struct {
 	uploadID string
+	order    uint64
 	file     *os.File
 }
 
 // agentStreamCommit is the content of the commit record of a stream file.
 type agentStreamCommit struct {
-	// Upload is the identity of the last record that the file received.
+	// Upload is the identity of the last record that the file received, and
+	// Order its order.
 	Upload string `json:"upload"`
+	Order  uint64 `json:"order"`
 	// Size is the size of the file with that record.
 	Size int64 `json:"size"`
 }
@@ -64,12 +68,12 @@ func newAgentStreamUploads(h *logHandler) *agentStreamUploads {
 // receive stages the data of chunk, or adds its upload to the stream file at
 // its final chunk. It returns the bytes that it staged.
 func (u *agentStreamUploads) receive(chunk *coordinatorv1.LogChunk) (int, error) {
-	if chunk.GetUploadId() == "" || chunk.HasByteOffset() {
-		return 0, status.Error(codes.InvalidArgument, "an agent stream chunk needs upload_id and no byte_offset")
+	if chunk.GetUploadId() == "" || chunk.GetUploadOrder() == 0 || chunk.HasByteOffset() {
+		return 0, status.Error(codes.InvalidArgument, "an agent stream chunk needs upload_id, upload_order and no byte_offset")
 	}
 	key := u.handler.streamKey(chunk)
 	upload := u.staged[key]
-	if upload != nil && upload.uploadID != chunk.GetUploadId() {
+	if upload != nil && (upload.uploadID != chunk.GetUploadId() || upload.order != chunk.GetUploadOrder()) {
 		return 0, status.Error(codes.InvalidArgument, "agent stream upload changed before its final chunk")
 	}
 	if chunk.IsFinal {
@@ -79,7 +83,11 @@ func (u *agentStreamUploads) receive(chunk *coordinatorv1.LogChunk) (int, error)
 			defer upload.remove()
 			record = upload.file
 		}
-		if err := commitAgentStream(u.handler.logFilePath(chunk), chunk.GetUploadId(), record); err != nil {
+		err := commitAgentStream(u.handler.logFilePath(chunk), chunk.GetUploadId(), chunk.GetUploadOrder(), record)
+		if errors.Is(err, errAgentStreamSuperseded) {
+			return 0, status.Error(codes.FailedPrecondition, err.Error())
+		}
+		if err != nil {
 			return 0, status.Errorf(codes.Internal, "failed to add the agent stream record: %v", err)
 		}
 		return 0, nil
@@ -92,7 +100,7 @@ func (u *agentStreamUploads) receive(chunk *coordinatorv1.LogChunk) (int, error)
 		if err != nil {
 			return 0, status.Errorf(codes.Internal, "failed to stage the agent stream record: %v", err)
 		}
-		upload = &stagedAgentStream{uploadID: chunk.GetUploadId(), file: file}
+		upload = &stagedAgentStream{uploadID: chunk.GetUploadId(), order: chunk.GetUploadOrder(), file: file}
 		u.staged[key] = upload
 	}
 	n, err := upload.file.Write(chunk.Data)
@@ -118,12 +126,17 @@ func (s *stagedAgentStream) remove() {
 // agentStreamLocks orders the commits to each stream file.
 var agentStreamLocks keyedMutex
 
+// errAgentStreamSuperseded refuses a record whose order is not above that of
+// the last record that the stream file received, such as one of a stream
+// that its worker gave up on before a later record arrived.
+var errAgentStreamSuperseded = errors.New("a later record of the agent stream was added already")
+
 // commitAgentStream adds record, or nothing when it is nil, to the stream
-// file at path as the upload uploadID, unless the last record that the file
-// received is that upload. The commit record next to the file names the last
-// upload with the size of the file after it, so a commit that stopped
-// halfway is cut away by the next one.
-func commitAgentStream(path, uploadID string, record *os.File) error {
+// file at path as the upload uploadID of order, unless the last record that
+// the file received is that upload. The commit record next to the file names
+// the last upload, its order, and the size of the file after it, so a commit
+// that stopped halfway is cut away by the next one.
+func commitAgentStream(path, uploadID string, order uint64, record *os.File) error {
 	unlock := agentStreamLocks.lock(path)
 	defer unlock()
 
@@ -132,8 +145,11 @@ func commitAgentStream(path, uploadID string, record *os.File) error {
 	if err != nil {
 		return err
 	}
-	if last.Upload == uploadID {
+	switch {
+	case last.Upload == uploadID && last.Order == order:
 		return nil
+	case last.Upload != "" && order <= last.Order:
+		return errAgentStreamSuperseded
 	}
 	if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
 		return err
@@ -146,7 +162,7 @@ func commitAgentStream(path, uploadID string, record *os.File) error {
 	if err = errors.Join(err, file.Close()); err != nil {
 		return err
 	}
-	data, err := json.Marshal(agentStreamCommit{Upload: uploadID, Size: size})
+	data, err := json.Marshal(agentStreamCommit{Upload: uploadID, Order: order, Size: size})
 	if err != nil {
 		return err
 	}

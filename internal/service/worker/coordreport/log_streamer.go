@@ -67,9 +67,11 @@ type LogStreamer struct {
 	schedulerWriter *schedulerLogWriter
 
 	// agentStreamLocks holds the lock of the stream file of each step, which
-	// orders its records, and agentStreamMu guards the map.
+	// orders its records, agentStreamOrder is the order of the last upload,
+	// and agentStreamMu guards both.
 	agentStreamMu    sync.Mutex
 	agentStreamLocks map[string]*sync.Mutex
+	agentStreamOrder uint64
 }
 
 // NewLogStreamer creates a new LogStreamer

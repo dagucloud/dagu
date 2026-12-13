@@ -24,9 +24,10 @@ import (
 var _ runctx.AgentStreamSaver = (*LogStreamer)(nil)
 
 // SaveAgentStream implements runctx.AgentStreamSaver. It sends record as one
-// upload, with an identity of its own, which the coordinator adds to the
-// stream file of the step at most once and only whole. A send that the
-// coordinator drops starts over with the same identity. The records of one
+// upload, with an identity of its own and an order above that of each earlier
+// upload of this process, which the coordinator adds to the stream file of
+// the step at most once, only whole, and never after a later record. A send
+// that the coordinator drops starts over with the same identity. The records of one
 // step go one at a time, and those of other steps do not wait for them. A
 // coordinator that keeps no logs fails the save.
 func (s *LogStreamer) SaveAgentStream(ctx context.Context, stepName string, record io.ReadSeeker) error {
@@ -37,10 +38,11 @@ func (s *LogStreamer) SaveAgentStream(ctx context.Context, stepName string, reco
 	if err != nil {
 		return err
 	}
+	order := s.nextAgentStreamOrder()
 	retryCtx, cancel := context.WithTimeout(ctx, finalDeliveryRetryTimeout)
 	defer cancel()
 	return backoff.Retry(retryCtx, func(ctx context.Context) error {
-		return s.sendAgentStream(ctx, stepName, uploadID, record)
+		return s.sendAgentStream(ctx, stepName, uploadID, order, record)
 	}, finalDeliveryRetryPolicy(), isRetryableStreamError)
 }
 
@@ -61,9 +63,19 @@ func (s *LogStreamer) lockAgentStream(stepName string) func() {
 	return lock.Unlock
 }
 
-// sendAgentStream sends record as the upload uploadID of the stream file of
-// stepName, in one stream.
-func (s *LogStreamer) sendAgentStream(ctx context.Context, stepName, uploadID string, record io.ReadSeeker) error {
+// nextAgentStreamOrder returns the order of a new upload: the time, kept above
+// the order of each earlier upload of the streamer.
+func (s *LogStreamer) nextAgentStreamOrder() uint64 {
+	s.agentStreamMu.Lock()
+	defer s.agentStreamMu.Unlock()
+	order := max(uint64(time.Now().UnixNano()), s.agentStreamOrder+1) // #nosec G115 -- the time is after 1970
+	s.agentStreamOrder = order
+	return order
+}
+
+// sendAgentStream sends record as the upload uploadID of order of the stream
+// file of stepName, in one stream.
+func (s *LogStreamer) sendAgentStream(ctx context.Context, stepName, uploadID string, order uint64, record io.ReadSeeker) error {
 	if _, err := record.Seek(0, io.SeekStart); err != nil {
 		return err
 	}
@@ -80,6 +92,7 @@ func (s *LogStreamer) sendAgentStream(ctx context.Context, stepName, uploadID st
 	newChunk := func(sequence uint64) *coordinatorv1.LogChunk {
 		chunk := s.newChunk(stepName, coordinatorv1.LogStreamType_LOG_STREAM_TYPE_AGENT_STREAM, sequence)
 		chunk.UploadId = uploadID
+		chunk.UploadOrder = order
 		return chunk
 	}
 

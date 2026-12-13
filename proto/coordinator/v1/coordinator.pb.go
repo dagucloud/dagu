@@ -4695,7 +4695,11 @@ type LogChunk struct {
 	// Identity of one record of a LOG_STREAM_TYPE_AGENT_STREAM stream. The
 	// coordinator adds a record to the file at its final chunk, at most once
 	// for each identity, and drops a record whose stream ends before that.
-	UploadId      string `protobuf:"bytes,16,opt,name=upload_id,json=uploadId,proto3" json:"upload_id,omitempty"`
+	UploadId string `protobuf:"bytes,16,opt,name=upload_id,json=uploadId,proto3" json:"upload_id,omitempty"`
+	// Order of the record among the records of its stream file. The
+	// coordinator adds a record only when its order is above that of the last
+	// record it added, so a stream that ends late never adds an older record.
+	UploadOrder   uint64 `protobuf:"varint,17,opt,name=upload_order,json=uploadOrder,proto3" json:"upload_order,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -4837,6 +4841,13 @@ func (x *LogChunk) GetUploadId() string {
 	return ""
 }
 
+func (x *LogChunk) GetUploadOrder() uint64 {
+	if x != nil {
+		return x.UploadOrder
+	}
+	return 0
+}
+
 func (x *LogChunk) SetWorkerId(v string) {
 	x.WorkerId = v
 }
@@ -4904,6 +4915,10 @@ func (x *LogChunk) SetUploadId(v string) {
 	x.UploadId = v
 }
 
+func (x *LogChunk) SetUploadOrder(v uint64) {
+	x.UploadOrder = v
+}
+
 func (x *LogChunk) HasByteOffset() bool {
 	if x == nil {
 		return false
@@ -4953,6 +4968,10 @@ type LogChunk_builder struct {
 	// coordinator adds a record to the file at its final chunk, at most once
 	// for each identity, and drops a record whose stream ends before that.
 	UploadId string
+	// Order of the record among the records of its stream file. The
+	// coordinator adds a record only when its order is above that of the last
+	// record it added, so a stream that ends late never adds an older record.
+	UploadOrder uint64
 }
 
 func (b0 LogChunk_builder) Build() *LogChunk {
@@ -4975,6 +4994,7 @@ func (b0 LogChunk_builder) Build() *LogChunk {
 	x.ByteOffset = b.ByteOffset
 	x.Project = b.Project
 	x.UploadId = b.UploadId
+	x.UploadOrder = b.UploadOrder
 	return m0
 }
 
@@ -12386,7 +12406,7 @@ const file_proto_coordinator_v1_coordinator_proto_rawDesc = "" +
 	"\x05error\x18\x02 \x01(\tR\x05error\x12(\n" +
 	"\x10saved_attempt_id\x18\x03 \x01(\tR\x0esavedAttemptId\"0\n" +
 	"\x11DAGRunStatusProto\x12\x1b\n" +
-	"\tjson_data\x18\x01 \x01(\tR\bjsonData\"\xd7\x04\n" +
+	"\tjson_data\x18\x01 \x01(\tR\bjsonData\"\xfa\x04\n" +
 	"\bLogChunk\x12\x1b\n" +
 	"\tworker_id\x18\x01 \x01(\tR\bworkerId\x12\x1c\n" +
 	"\n" +
@@ -12409,7 +12429,8 @@ const file_proto_coordinator_v1_coordinator_proto_rawDesc = "" +
 	"\vbyte_offset\x18\x0e \x01(\x04H\x00R\n" +
 	"byteOffset\x88\x01\x01\x126\n" +
 	"\aproject\x18\x0f \x01(\v2\x1c.coordinator.v1.ProjectScopeR\aproject\x12\x1b\n" +
-	"\tupload_id\x18\x10 \x01(\tR\buploadIdB\x0e\n" +
+	"\tupload_id\x18\x10 \x01(\tR\buploadId\x12!\n" +
+	"\fupload_order\x18\x11 \x01(\x04R\vuploadOrderB\x0e\n" +
 	"\f_byte_offset\"x\n" +
 	"\x12StreamLogsResponse\x12'\n" +
 	"\x0fchunks_received\x18\x01 \x01(\x04R\x0echunksReceived\x12#\n" +
