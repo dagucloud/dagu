@@ -13,6 +13,16 @@ import (
 // zeroSum is the digest that stands for an entry that is not a regular file.
 var zeroSum = strings.Repeat("0", 64)
 
+// HashFiles returns the hash of a valid skill whose files are files. Only the
+// path and the SHA-256 of each file count.
+func HashFiles(files []File) string {
+	lines := make([]hashLine, len(files))
+	for i, f := range files {
+		lines[i] = hashLine{path: f.Path, sum: f.SHA256}
+	}
+	return hashLines(lines)
+}
+
 type hashLine struct {
 	path string
 	sum  string

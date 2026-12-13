@@ -282,3 +282,20 @@ func catalogTokens(entries []ir.SkillEntry) int {
 	}
 	return skill.EstimateTokens(n)
 }
+
+// StepNamesSkill reports whether an agent.run step of dag named stepName,
+// among its steps, foreach bodies and handlers, names the version hash of
+// the skill name. A step that names more skills than a step may names none.
+func StepNamesSkill(dag *ir.DAG, stepName, name, hash string) bool {
+	named := false
+	walkSteps(dag, func(step ir.Step, _ string) {
+		if step.Name != stepName || step.AgentRun == nil || step.AgentRun.CLI == nil {
+			return
+		}
+		skills := step.AgentRun.CLI.Skills
+		named = named || len(skills) <= skill.MaxSkillsPerStep && slices.ContainsFunc(skills, func(entry ir.SkillEntry) bool {
+			return entry.Name == name && entry.Hash == hash
+		})
+	})
+	return named
+}

@@ -13,16 +13,6 @@ import (
 // MaxFrontMatterBytes is the size limit of the front matter.
 const MaxFrontMatterBytes = maxFrontMatterBytes
 
-// HashFiles computes the hash of a list of files with the canonical form of
-// Hash. Each file gives its path and its SHA-256.
-func HashFiles(files []File) string {
-	lines := make([]hashLine, len(files))
-	for i, f := range files {
-		lines[i] = hashLine{path: f.Path, sum: f.SHA256}
-	}
-	return hashLines(lines)
-}
-
 // ChangeTime is the status change time that the cache records for a file.
 func ChangeTime(info fs.FileInfo) time.Time { return changeTime(info) }
 
