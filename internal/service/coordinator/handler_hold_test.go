@@ -626,6 +626,24 @@ func TestDispatchAgentRunTaskWaitsForAgentRunWorker(t *testing.T) {
 	assert.Equal(t, `worker node "worker-gpu": no worker runs agent.run: upgrade the matching workers`, status.Convert(err).Message())
 }
 
+// A command step with nodes of a DAG that also has an agent.run step goes to
+// its bound worker node though that worker does not run agent.run: the
+// worker runs the step alone.
+func TestDispatchNodeStepOfAgentRunDAGToOlderWorker(t *testing.T) {
+	t.Parallel()
+
+	f := newHoldFixture(t, 0)
+	f.heartbeatWithoutAgentRun(t, "tokyo-gw", nil)
+	task := boundTask("run-deploy")
+	task.RootDagRunName, task.RootDagRunId = "rollout", "run-parent"
+	task.ParentDagRunName, task.ParentDagRunId = "rollout", "run-parent"
+	task.Target, task.NodeStep = "rollout", "deploy"
+	task.Definition = "name: rollout\nsteps:\n  - name: review\n    action: agent.run\n    with: {prompt: hello, provider: claude}\n" +
+		"  - name: deploy\n    run: echo deploy\n    nodes: web\n"
+	_, err := f.h.Dispatch(t.Context(), &coordinatorv1.DispatchRequest{Task: task})
+	require.NoError(t, err)
+}
+
 // A held run with an agent.run step fails, once its wait passes, with the
 // agent.run error while its matching workers still lack only agent.run.
 func TestHeldAgentRunDispatchFailsWithSpecError(t *testing.T) {
