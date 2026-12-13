@@ -1,6 +1,6 @@
 {
   "identifier": "window",
-  "description": "The commands of the stream adapter, of downloads and of the language, the only ones that pages of the Dagu window may call.",
+  "description": "The commands of the stream adapter, of downloads, of the language and of the app's update, the only ones that pages of the Dagu window may call.",
   "windows": ["dagu-*"],
   "permissions": [
     "allow-open-event-source",
@@ -11,6 +11,7 @@
     "allow-pull-stream",
     "allow-save-download",
     "allow-save-file",
-    "allow-set-locale"
+    "allow-set-locale",
+    "allow-update-app"
   ]
 }

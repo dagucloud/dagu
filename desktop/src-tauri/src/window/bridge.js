@@ -348,6 +348,8 @@
         return locale;
       },
       setLocale,
+      // Updates the app as its menu does, which tells the user in a dialog.
+      updateApp: () => invoke('update_app').catch(failWithError),
       openEventSource: (url, headers) => new DesktopEventSource(url, headers),
       openWebSocket: (url, headers) => new DesktopWebSocket(url, headers),
       postStream,

@@ -3,7 +3,7 @@
 
 /// The commands of the app. Each window may call only those that its
 /// capability grants: the window of Dagu those of the stream adapter, of
-/// downloads and of the language (`capabilities/window.json`, RFC 033
+/// downloads, of the language and of the update (`capabilities/window.json`, RFC 033
 /// §Desktop window), every panel the one that reads its texts, and
 /// Settings and the welcome panel their own (`capabilities/settings.json`,
 /// `capabilities/welcome.json`), both the commands that read and set up the
@@ -34,6 +34,7 @@ const COMMANDS: &[&str] = &[
     "show_shortcuts",
     "read_messages",
     "set_locale",
+    "update_app",
     "read_notifications",
     "set_up_notifications",
     "set_notified",

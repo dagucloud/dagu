@@ -741,11 +741,7 @@ fn act(app: &AppHandle, id: &str) -> Result<(), String> {
                     .map_err(|err| tf("error.openBrowser", &[("err", &err)]))?;
             }
         }
-        UPDATES if update::offer(app) == Offer::Check => update::check_now(app),
-        UPDATES => {
-            window::open(RELEASES).map_err(|err| tf("error.openBrowser", &[("err", &err)]))?;
-        }
-        RESTART_TO_UPDATE => update::restart(app)?,
+        UPDATES | RESTART_TO_UPDATE => update(app)?,
         #[cfg(target_os = "linux")]
         SWITCH => show_registration(app, service::systemd::switch()?),
         #[cfg(target_os = "macos")]
@@ -758,6 +754,32 @@ fn act(app: &AppHandle, id: &str) -> Result<(), String> {
         _ => {}
     }
     Ok(())
+}
+
+/// Updates the app as the update item of the menu does: it restarts with a
+/// downloaded update, checks for one and tells what it found, or opens the
+/// releases page where the app does not update itself.
+fn update(app: &AppHandle) -> Result<(), String> {
+    match update::offer(app) {
+        Offer::Restart(_) => update::restart(app),
+        Offer::Check => {
+            update::check_now(app);
+            Ok(())
+        }
+        Offer::PackageManager(manager) => Err(tf("tray.updateWith", &[("manager", &manager)])),
+        Offer::Releases => {
+            window::open(RELEASES).map_err(|err| tf("error.openBrowser", &[("err", &err)]))
+        }
+    }
+}
+
+/// Updates the app as its menu does, for the update notice of the web UI
+/// in its window. A failure shows in a dialog, as from the menu.
+#[tauri::command]
+pub(crate) fn update_app(app: AppHandle) {
+    if let Err(err) = update(&app) {
+        tell(&app, err);
+    }
 }
 
 fn set_schedules_paused(app: &AppHandle, paused: bool) -> Result<(), String> {

@@ -81,6 +81,11 @@ export interface DesktopBridge {
   readonly locale?: string;
   /** Tells the app the language that the user picked, for its menus. */
   setLocale?(locale: string): Promise<void>;
+  /**
+   * Updates the app as its menu does: it restarts with a downloaded update,
+   * or checks for one and tells the user in a dialog.
+   */
+  updateApp?(): Promise<void>;
 }
 
 declare global {

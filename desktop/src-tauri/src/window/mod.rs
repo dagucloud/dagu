@@ -199,6 +199,7 @@ pub(crate) fn build(builder: tauri::Builder<Wry>) -> App<Wry> {
             tray::settings::show_shortcuts,
             crate::i18n::read_messages,
             crate::i18n::set_locale,
+            crate::tray::update_app,
             crate::notify::read_notifications,
             crate::notify::set_up_notifications,
             crate::notify::set_notified,

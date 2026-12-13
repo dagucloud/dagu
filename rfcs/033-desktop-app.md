@@ -218,7 +218,10 @@ that the app sets up run the same copy.
   offers the previous release's installer if that release can still read
   the data.
 - The web UI's update banner and `dagu upgrade` point to the install's
-  owner ("Update from Dagu Desktop", "Update with apt").
+  owner ("Update from Dagu Desktop", "Update with apt"). In the Dagu
+  Desktop window, the banner has "Update now", which does what the menu's
+  update item does: it restarts with a downloaded update, or checks for
+  one and says what it found.
 
 ### Uninstall
 
