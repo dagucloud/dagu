@@ -5720,7 +5720,7 @@ export interface paths {
         };
         /**
          * List the model choices of a step
-         * @description Lists the model connections that a step of the DAG can name for consumer, those of the DAG's project, or of its workspace while projects are off, with the models of each one's stored catalog, and the connection and model of the DAG's llm block. A connection that the step cannot use is listed disabled, with the reason. It reads the stored catalogs only and starts no read of a catalog, however old. No response holds key data or a base URL. A DAG that the project lacks or that the caller cannot see is refused with 404, and a dag that is not a DAG name, or a consumer that is neither chat.completion nor a CLI with an adapter, with 400. Needs the role that edits the DAG and reads the connections of its project.
+         * @description Lists the model connections that a step of the DAG can name for consumer, those of the DAG's project, or of its workspace while projects are off, with the models of each one's stored catalog, the aliases of the consumer's CLI, and the connection and model of the DAG's llm block. A connection that the step cannot use is listed disabled, with the reason. It reads the stored catalogs only and starts no read of a catalog, however old. No response holds key data or a base URL. A DAG that the project lacks or that the caller cannot see is refused with 404, and a dag that is not a DAG name, or a consumer that is neither chat.completion nor a CLI with an adapter, with 400. Needs the role that edits the DAG and reads the connections of its project.
          */
         get: operations["listModelChoices"];
         put?: never;
@@ -11963,6 +11963,8 @@ export interface components {
             llmModel?: string;
             /** @description The effort levels the consumer accepts, from the lowest. Empty for chat.completion, which takes thinking instead. */
             efforts: components["schemas"]["EffortLevel"][];
+            /** @description The model aliases that the CLI's adapter lists, such as sonnet for claude. A step's model takes one, which passes to the CLI unchanged. Empty for chat.completion and for a CLI without aliases. */
+            aliases: string[];
             /** @description The model connections, ordered by name. */
             connections: components["schemas"]["ModelChoice"][];
         };

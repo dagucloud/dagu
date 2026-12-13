@@ -142,7 +142,11 @@ Implemented so far:
   the effort levels that both the CLI and the model accept, as
   [CLIs](#clis) states. It starts no read of a catalog, however old. The
   answer also names the DAG's `llm.connection`, and `llm.model` when it
-  is one model. It has no aliases yet.
+  is one model, and the aliases of the CLI's adapter.
+- The aliases of [CLIs](#clis): the `claude` adapter lists `fable`,
+  `haiku`, `opus`, and `sonnet`, which the CLI documents, and passes them
+  unchanged. `codex`, `opencode`, and `pi` document no aliases, so their
+  adapters list none.
 - The [Connections Page](#connections-page) for an own key and no key:
   Add offers Model API, whose preset fills the protocols, base URLs, and
   auth forms, with a password field for the key that each request clears,
@@ -156,8 +160,7 @@ Implemented so far:
 Not implemented yet: shared keys, the items 4 and 6 of the
 adapter [Contract](#contract), the item 5 beyond an `agent.run` step of
 `codex`, the gateway of Spec 094 beyond `chat.completion`, `claude`, `codex`,
-`opencode`, and `pi`, the adapters' aliases, which
-`GET /model-choices` does not list yet, Shared key and Share on the
+`opencode`, and `pi`, Shared key and Share on the
 [Connections Page](#connections-page), the DAGs that name a connection on
 its row and on Remove, and the [Step Forms](#step-forms).
 
@@ -828,7 +831,7 @@ This spec adds to the routes of Spec 107:
 | `POST /oauth-apps/{id}/shares` | Share a shared key with projects, or with all projects |
 | `GET /connections/{name}/models` | The catalog. It waits for no provider call, yet a catalog older than `ai.models_refresh_hours` starts a read in the background, as [When Dagu Reads](#when-dagu-reads) states |
 | `POST /connections/{name}/models/reload` | Read the models now, and answer with the catalog |
-| `GET /model-choices?project=<name>&dag=<name>&consumer=<name>` | The connections that a step of the DAG can use, with models, display names, effort levels, aliases (not implemented yet, see [Status](#status)), and the reason a connection is disabled. The models come from the stored catalogs: it starts no read. `consumer` is a CLI or `chat.completion`, as in [Choosing the Protocol](#choosing-the-protocol). It resolves and authorizes the DAG in `project`, as Spec 102 states |
+| `GET /model-choices?project=<name>&dag=<name>&consumer=<name>` | The connections that a step of the DAG can use, with models, display names, effort levels, aliases, and the reason a connection is disabled. The models come from the stored catalogs: it starts no read. `consumer` is a CLI or `chat.completion`, as in [Choosing the Protocol](#choosing-the-protocol). It resolves and authorizes the DAG in `project`, as Spec 102 states |
 
 - No response holds a key or a value derived from it. A response holds
   `keySet` and `keyUpdatedAt`.

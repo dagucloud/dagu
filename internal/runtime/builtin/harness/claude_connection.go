@@ -77,11 +77,22 @@ type cliAdapter struct {
 	// directory.
 	configFile    func(protocol connection.Protocol, baseURL string, flags map[string]any) (name string, content []byte)
 	configFileEnv string
+	// aliases are the model aliases that the CLI documents. Dagu passes an
+	// alias to the CLI unchanged, and the CLI resolves it.
+	aliases []string
 }
 
 // cliAdapters are the adapters of this version, by CLI.
+//
+// Of the four CLIs, only claude documents model aliases: fable, haiku,
+// opus, and sonnet. codex and opencode take a model ID, and pi matches a
+// pattern against the models of its provider, which for a model connection
+// lists only the step's model.
 var cliAdapters = map[string]cliAdapter{
-	connection.ConsumerClaude: {configDirPrefix: "dagu-claude-", options: useClaudeConnection, environ: claudeEnvironment},
+	connection.ConsumerClaude: {
+		configDirPrefix: "dagu-claude-", options: useClaudeConnection, environ: claudeEnvironment,
+		aliases: []string{"fable", "haiku", "opus", "sonnet"},
+	},
 	connection.ConsumerCodex: {
 		configDirPrefix: "dagu-codex-", options: useCodexConnection, relayFlags: codexRelayFlags, environ: codexEnvironment,
 	},
@@ -91,6 +102,12 @@ var cliAdapters = map[string]cliAdapter{
 	connection.ConsumerPi: {
 		configDirPrefix: "dagu-pi-", options: usePiConnection, environ: piEnvironment, configFile: piModels, configFileEnv: piAgentDirEnv,
 	},
+}
+
+// ModelAliases returns the model aliases that the adapter of cli lists
+// (Spec 093 "CLIs"). A CLI without an adapter or without aliases has none.
+func ModelAliases(cli string) []string {
+	return slices.Clone(cliAdapters[cli].aliases)
 }
 
 // errNoModelGateway refuses a model connection in a run without the model
