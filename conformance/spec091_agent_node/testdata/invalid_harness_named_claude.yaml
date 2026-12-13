@@ -1,8 +1,9 @@
+harnesses:
+  claude:
+    binary: my-claude
 steps:
   - id: review
     action: agent.run
     with:
-      provider: codex
-      model: gpt-5
+      provider: claude
       prompt: hi
-      system: Be brief.

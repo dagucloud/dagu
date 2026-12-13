@@ -536,6 +536,9 @@ type CreateAPIKeyInput struct {
 	// ProjectGrants limit the key to projects. With them, workspace access
 	// limited to no workspace leaves the key no server-wide role.
 	ProjectGrants []auth.ProjectGrant
+	// Admit, when set, runs once the key is stored. An error from it removes
+	// the key and its account, and is returned.
+	Admit func(ctx context.Context) error
 }
 
 // CreateAPIKeyResult contains the result of creating an API key.
@@ -592,12 +595,12 @@ func (s *Service) CreateAPIKey(ctx context.Context, input CreateAPIKeyInput, cre
 		applyServiceAccount(apiKey, account)
 	}
 	if err := s.apiKeyStore.Create(ctx, apiKey); err != nil {
-		if account != nil {
-			if deleteErr := s.serviceAccountStore.Delete(ctx, account.ID); deleteErr != nil {
-				return nil, errors.Join(err, deleteErr)
-			}
+		return nil, s.undoCreate(ctx, err, nil, account)
+	}
+	if input.Admit != nil {
+		if err := input.Admit(ctx); err != nil {
+			return nil, s.undoCreate(ctx, err, apiKey, account)
 		}
-		return nil, err
 	}
 
 	return &CreateAPIKeyResult{
@@ -728,6 +731,11 @@ type UpdateAPIKeyInput struct {
 	ServiceAccountName *string
 	// ProjectGrants, when non-nil, replaces the key's project grants.
 	ProjectGrants *[]auth.ProjectGrant
+	// Check, when set and the change writes a service-account key's account,
+	// is given the account as stored and as it would be stored, and an error
+	// from it refuses the change. It may run more than once; the last run
+	// decides.
+	Check func(before, after *auth.ServiceAccount) error
 }
 
 // UpdateAPIKey updates an existing API key.
@@ -805,15 +813,16 @@ func (s *Service) UpdateAPIKey(ctx context.Context, id string, input UpdateAPIKe
 	var restoreAccount func() error
 	if account != nil && (input.Role != nil || input.WorkspaceAccess != nil ||
 		input.ProjectGrants != nil || input.ServiceAccountName != nil) {
-		previous := *account
-		if err := s.updateServiceAccount(ctx, account, apiKey, input.ServiceAccountName); err != nil {
+		previous, err := s.updateServiceAccount(ctx, account, apiKey, input)
+		if err != nil {
 			return nil, err
 		}
 		// The key write and a restore finish even when the request goes away,
 		// so the account and the key's copy do not stay apart.
 		ctx = context.WithoutCancel(ctx)
 		applyServiceAccount(apiKey, account)
-		restoreAccount = func() error { return s.serviceAccountStore.Update(ctx, &previous) }
+		written := *account
+		restoreAccount = func() error { return s.restoreServiceAccount(ctx, &previous, &written) }
 	}
 
 	if err := s.apiKeyStore.Update(ctx, apiKey); err != nil {

@@ -41,6 +41,8 @@ tags:
     description: "User management operations (CRUD, password management)"
   - name: "api-keys"
     description: "API key management operations (admin only)"
+  - name: "service-accounts"
+    description: "Service account management operations"
   - name: "webhooks"
     description: "Webhook endpoints for triggering DAG execution"
   - name: "notifications"
@@ -860,6 +862,229 @@ paths:
                 $ref: "#/components/schemas/Error"
         "404":
           description: "Not found"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        default:
+          description: "Error"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+
+  # Service accounts. An admin manages every account. While projects are on,
+  # a manager of a project also manages each account whose only roles are
+  # grants on projects the caller manages; any other account is not found.
+  /service-accounts:
+    get:
+      summary: "List service accounts"
+      description: "Returns the service accounts the caller manages, by name, each with its key count and the latest use of any of its keys."
+      operationId: "listServiceAccounts"
+      tags:
+        - "service-accounts"
+      parameters:
+        - $ref: "#/components/parameters/RemoteNode"
+      responses:
+        "200":
+          description: "List of service accounts"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ServiceAccountsListResponse"
+        "401":
+          description: "Not authenticated"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "403":
+          description: "Requires admin role, or the manager role in a project"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        default:
+          description: "Error"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+
+    post:
+      summary: "Create service account"
+      description: "Creates an enabled service account with no keys."
+      operationId: "createServiceAccount"
+      tags:
+        - "service-accounts"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateServiceAccountRequest"
+      responses:
+        "201":
+          description: "Created"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ServiceAccountResponse"
+        "400":
+          description: "Invalid request"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "401":
+          description: "Not authenticated"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "403":
+          description: "The caller may not create an account with this access"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "409":
+          description: "Name already exists, ignoring case"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        default:
+          description: "Error"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+
+  /service-accounts/{serviceAccountId}:
+    get:
+      summary: "Get service account"
+      description: "Returns a service account with its keys, oldest first."
+      operationId: "getServiceAccount"
+      tags:
+        - "service-accounts"
+      parameters:
+        - $ref: "#/components/parameters/ServiceAccountId"
+      responses:
+        "200":
+          description: "Service account details"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ServiceAccountDetailsResponse"
+        "401":
+          description: "Not authenticated"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "403":
+          description: "Requires admin role, or the manager role in a project"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "404":
+          description: "Not found, or not managed by the caller"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        default:
+          description: "Error"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+
+    patch:
+      summary: "Update service account"
+      description: "Changes the name, description, access, or disabled state. Fields left out stay as they are. A disabled account's keys fail to authenticate."
+      operationId: "updateServiceAccount"
+      tags:
+        - "service-accounts"
+      parameters:
+        - $ref: "#/components/parameters/ServiceAccountId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateServiceAccountRequest"
+      responses:
+        "200":
+          description: "Updated service account"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ServiceAccountResponse"
+        "400":
+          description: "Invalid request"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "401":
+          description: "Not authenticated"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "403":
+          description: "The caller may not give the account this access"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "404":
+          description: "Not found, or not managed by the caller"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "409":
+          description: "Name already exists, ignoring case"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        default:
+          description: "Error"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+
+    delete:
+      summary: "Delete service account"
+      description: "Deletes the service account and its keys."
+      operationId: "deleteServiceAccount"
+      tags:
+        - "service-accounts"
+      parameters:
+        - $ref: "#/components/parameters/ServiceAccountId"
+      responses:
+        "204":
+          description: "Service account deleted"
+        "401":
+          description: "Not authenticated"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "403":
+          description: "Requires admin role, or the manager role in a project"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "404":
+          description: "Not found, or not managed by the caller"
           content:
             application/json:
               schema:
@@ -16429,6 +16654,15 @@ components:
         type: string
         minLength: 1
 
+    ServiceAccountId:
+      name: serviceAccountId
+      in: path
+      description: unique identifier of the service account
+      required: true
+      schema:
+        type: string
+        minLength: 1
+
     WebhookProfileTokenId:
       name: tokenId
       in: path
@@ -25786,6 +26020,135 @@ components:
         serviceAccountName:
           type: string
           description: "Service-account display name when attributionClass is service_account"
+
+    ServiceAccount:
+      type: object
+      description: "An identity that holds API keys. Its access applies to every request made with any of its keys."
+      properties:
+        id:
+          type: string
+          description: "Unique identifier. Never changes."
+        name:
+          type: string
+          description: "Unique name, ignoring case"
+        description:
+          type: string
+          description: "Purpose description"
+        role:
+          $ref: "#/components/schemas/UserRole"
+        workspaceAccess:
+          $ref: "#/components/schemas/WorkspaceAccess"
+        projectGrants:
+          $ref: "#/components/schemas/ProjectGrants"
+        disabled:
+          type: boolean
+          description: "True stops every key of the account"
+        keyCount:
+          type: integer
+          description: "Number of keys the account holds"
+        lastUsedAt:
+          type: string
+          format: date-time
+          nullable: true
+          description: "Latest use of any key of the account"
+        createdAt:
+          type: string
+          format: date-time
+          description: "Creation timestamp"
+        createdBy:
+          type: string
+          description: "Creator user ID"
+        updatedAt:
+          type: string
+          format: date-time
+          description: "Last update timestamp"
+      required:
+        - id
+        - name
+        - role
+        - workspaceAccess
+        - disabled
+        - keyCount
+        - createdAt
+        - createdBy
+        - updatedAt
+
+    ServiceAccountResponse:
+      type: object
+      description: "Service account response"
+      properties:
+        serviceAccount:
+          $ref: "#/components/schemas/ServiceAccount"
+      required:
+        - serviceAccount
+
+    ServiceAccountDetailsResponse:
+      type: object
+      description: "Service account with its keys"
+      properties:
+        serviceAccount:
+          $ref: "#/components/schemas/ServiceAccount"
+        apiKeys:
+          type: array
+          description: "Keys of the account, oldest first"
+          items:
+            $ref: "#/components/schemas/APIKey"
+      required:
+        - serviceAccount
+        - apiKeys
+
+    ServiceAccountsListResponse:
+      type: object
+      description: "List of service accounts"
+      properties:
+        serviceAccounts:
+          type: array
+          items:
+            $ref: "#/components/schemas/ServiceAccount"
+      required:
+        - serviceAccounts
+
+    CreateServiceAccountRequest:
+      type: object
+      description: "Create service account request"
+      properties:
+        name:
+          type: string
+          description: "1 to 64 characters after trimming spaces. Unique, ignoring case."
+        description:
+          type: string
+          maxLength: 500
+          description: "Purpose description"
+        role:
+          $ref: "#/components/schemas/UserRole"
+        workspaceAccess:
+          $ref: "#/components/schemas/WorkspaceAccess"
+        projectGrants:
+          $ref: "#/components/schemas/ProjectGrants"
+      required:
+        - name
+        - role
+
+    UpdateServiceAccountRequest:
+      type: object
+      description: "Update service account request. Fields left out stay as they are."
+      properties:
+        name:
+          type: string
+          description: "1 to 64 characters after trimming spaces. Unique, ignoring case."
+        description:
+          type: string
+          maxLength: 500
+          description: "New description"
+        role:
+          $ref: "#/components/schemas/UserRole"
+        workspaceAccess:
+          $ref: "#/components/schemas/WorkspaceAccess"
+        projectGrants:
+          $ref: "#/components/schemas/ProjectGrants"
+        disabled:
+          type: boolean
+          description: "True stops every key of the account; false restores them"
 
     SuccessResponse:
       type: object

@@ -15,6 +15,9 @@ Partially implemented. Implemented:
   `attributionClass` answers 400.
 - [Project Delete](#project-delete), and the conversion of an account's
   access by Spec 102.
+- The account paths of the [Management API](#management-api),
+  `/service-accounts` and `/service-accounts/{id}`, with who may manage an
+  account, and the account entries of [Audit](#audit).
 - [A User's Key Follows Its Owner](#a-users-key-follows-its-owner):
   requests with a user's key on REST, MCP, and A2A run with its
   `effectiveAccess`, which `/api-keys` answers.
@@ -22,10 +25,10 @@ Partially implemented. Implemented:
   differs from its own access, from the
   [User Interface](#user-interface).
 
-Not implemented: `expiresAt`, the [Management API](#management-api), the
-409 of `/api-keys` for an account with other keys, the 10-key limit,
-[Rotation](#rotation), the account entries of [Audit](#audit), and the
-rest of the [User Interface](#user-interface).
+Not implemented: `expiresAt`, the key paths of the
+[Management API](#management-api), the 409 of `/api-keys` for an account
+with other keys, the 10-key limit, [Rotation](#rotation), and the rest of
+the [User Interface](#user-interface).
 
 ## Scope
 

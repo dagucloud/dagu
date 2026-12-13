@@ -1725,6 +1725,8 @@ export const baseJapanese = {
   'This step name is not valid.': 'このステップ名は無効です。',
   'This dependency makes a cycle.': 'この依存関係は循環になります。',
   'The step YAML is not valid.': 'ステップの YAML が無効です。',
+  'This key has an anchor. Rename it in the YAML.':
+    'このキーにはアンカーがあります。YAML で名前を変更してください。',
   'A handler cannot be duplicated.': 'ハンドラーは複製できません。',
   Undo: '元に戻す',
   Redo: 'やり直す',

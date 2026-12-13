@@ -1706,6 +1706,8 @@ export const baseEnglish = {
   'This step name is not valid.': 'This step name is not valid.',
   'This dependency makes a cycle.': 'This dependency makes a cycle.',
   'The step YAML is not valid.': 'The step YAML is not valid.',
+  'This key has an anchor. Rename it in the YAML.':
+    'This key has an anchor. Rename it in the YAML.',
   'A handler cannot be duplicated.': 'A handler cannot be duplicated.',
   Undo: 'Undo',
   Redo: 'Redo',

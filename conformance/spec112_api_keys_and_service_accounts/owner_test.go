@@ -68,7 +68,7 @@ func projectID(t *testing.T, home, name string) string {
 func TestUserKeyFollowsOwner(t *testing.T) {
 	t.Parallel()
 	home := filepath.Join(t.TempDir(), "dagu")
-	environment := append(env(home), "DAGU_EXPERIMENTAL_PROJECTS=true")
+	environment := append(serverEnv(home), "DAGU_EXPERIMENTAL_PROJECTS=true")
 	dagu := harness.NewRunner(t)
 	dagu.RunWithEnv(environment, "project", "create", "intraday").ExpectExitCode(0)
 	dag := filepath.Join(home, "projects", "intraday", "forecast.yaml")

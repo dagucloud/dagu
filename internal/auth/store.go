@@ -72,6 +72,9 @@ var (
 	// ErrInvalidServiceAccountName is returned when a service account name is
 	// empty or longer than 64 characters after trimming spaces.
 	ErrInvalidServiceAccountName = errors.New("invalid service account name")
+	// ErrInvalidServiceAccountDescription is returned when a service account
+	// description is longer than 500 characters.
+	ErrInvalidServiceAccountDescription = errors.New("invalid service account description")
 )
 
 // Common errors for webhook store operations.
@@ -242,9 +245,10 @@ type APIKeyStore interface {
 // operations. Implementations must be safe for concurrent use, also by other
 // processes sharing the store.
 //
-// Create and Update store the name with surrounding spaces trimmed. They
-// return ErrInvalidServiceAccountName for an invalid name, and the errors of
-// ValidateAccess for invalid access.
+// Create, Update, and Modify store the name with surrounding spaces trimmed.
+// They return ErrInvalidServiceAccountName for an invalid name,
+// ErrInvalidServiceAccountDescription for a description that is too long,
+// and the errors of ValidateAccess for invalid access.
 type ServiceAccountStore interface {
 	// Create stores a new service account.
 	// Returns ErrServiceAccountIDTaken if an account with the same ID exists,
@@ -270,6 +274,15 @@ type ServiceAccountStore interface {
 	// Returns ErrServiceAccountNotFound if the account does not exist, and
 	// ErrServiceAccountNameTaken if another account has the new name.
 	Update(ctx context.Context, account *ServiceAccount) error
+
+	// Modify applies mutate to the stored account with the given ID and
+	// stores the result, atomically with respect to other writes, also by
+	// other processes, and returns it. mutate runs again on the newer account
+	// when another write intervenes, so it must only change the account it is
+	// given. An error from mutate stores nothing and is returned unchanged.
+	// Returns ErrServiceAccountNotFound if the account does not exist, and
+	// ErrServiceAccountNameTaken if another account has the new name.
+	Modify(ctx context.Context, id string, mutate func(*ServiceAccount) error) (*ServiceAccount, error)
 
 	// Delete removes a service account by its ID.
 	// Returns ErrServiceAccountNotFound if the account does not exist.

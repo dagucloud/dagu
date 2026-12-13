@@ -6,6 +6,9 @@ package auth
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"maps"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -346,6 +349,208 @@ func TestUpdateAPIKeyCanceledAfterAccountWrite(t *testing.T) {
 	}
 }
 
+// A change of a key's access through /api-keys writes only the account's
+// access and name, so a disable another process wrote after the change read
+// the account stays, also when a refused key write restores the account.
+func TestUpdateAPIKeyKeepsConcurrentDisable(t *testing.T) {
+	tests := []struct {
+		name     string
+		keyName  string
+		wantRole auth.Role
+	}{
+		{name: "KeyWritten", wantRole: auth.RoleAdmin},
+		{name: "KeyRefused", keyName: "taken", wantRole: auth.RoleViewer},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ctx := context.Background()
+			data := newKeyData()
+			svc := data.start(t)
+			created, err := svc.CreateAPIKey(ctx, CreateAPIKeyInput{Name: "ci", Role: auth.RoleViewer}, "admin-id")
+			require.NoError(t, err)
+			_, err = svc.CreateAPIKey(ctx, CreateAPIKeyInput{Name: "taken", Role: auth.RoleViewer}, "admin-id")
+			require.NoError(t, err)
+			accountID := created.APIKey.ServiceAccountID
+
+			// Another process disables the account just before this one writes it.
+			svc.serviceAccountStore = &beforeAccountWrite{ServiceAccountStore: svc.serviceAccountStore, hook: func() {
+				account, err := data.accounts().GetByID(ctx, accountID)
+				require.NoError(t, err)
+				account.Disabled = true
+				require.NoError(t, data.accounts().Update(ctx, account))
+			}}
+			input := UpdateAPIKeyInput{Role: new(auth.RoleAdmin)}
+			if tt.keyName != "" {
+				input.Name = &tt.keyName
+			}
+			_, _ = svc.UpdateAPIKey(ctx, created.APIKey.ID, input)
+
+			account, err := data.accounts().GetByID(ctx, accountID)
+			require.NoError(t, err)
+			assert.True(t, account.Disabled)
+			assert.Equal(t, tt.wantRole, account.Role)
+		})
+	}
+}
+
+// A /api-keys change writes only the account fields it sets: a rename keeps
+// a demotion another process wrote after the request read the account.
+func TestUpdateAPIKeyKeepsConcurrentAccess(t *testing.T) {
+	ctx := context.Background()
+	data := newKeyData()
+	svc := data.start(t)
+	created, err := svc.CreateAPIKey(ctx, CreateAPIKeyInput{Name: "ci", Role: auth.RoleOperator}, "admin-id")
+	require.NoError(t, err)
+	accountID := created.APIKey.ServiceAccountID
+
+	svc.serviceAccountStore = &beforeAccountWrite{ServiceAccountStore: svc.serviceAccountStore, hook: func() {
+		account, err := data.accounts().GetByID(ctx, accountID)
+		require.NoError(t, err)
+		account.Role = auth.RoleViewer
+		require.NoError(t, data.accounts().Update(ctx, account))
+	}}
+	key, err := svc.UpdateAPIKey(ctx, created.APIKey.ID, UpdateAPIKeyInput{ServiceAccountName: new("deploy")})
+	require.NoError(t, err)
+
+	account, err := data.accounts().GetByID(ctx, accountID)
+	require.NoError(t, err)
+	assert.Equal(t, "deploy", account.Name)
+	assert.Equal(t, auth.RoleViewer, account.Role)
+	assert.Equal(t, auth.RoleViewer, key.Role)
+	assert.Equal(t, auth.RoleViewer, data.storedKey(t, created.APIKey.ID).Role)
+}
+
+// A key's access change through /api-keys checks the account as stored: a
+// promotion another process wrote before the change refuses it, and a
+// refused key write does not undo a demotion written after the change.
+func TestUpdateAPIKeyAccountRaces(t *testing.T) {
+	ctx := context.Background()
+	refused := errors.New("refused")
+	setRole := func(data *keyData, id string, role auth.Role) func() {
+		return func() {
+			account, err := data.accounts().GetByID(ctx, id)
+			require.NoError(t, err)
+			account.Role = role
+			require.NoError(t, data.accounts().Update(ctx, account))
+		}
+	}
+	start := func(t *testing.T) (*keyData, *Service, *CreateAPIKeyResult) {
+		data := newKeyData()
+		svc := data.start(t)
+		created, err := svc.CreateAPIKey(ctx, CreateAPIKeyInput{Name: "ci", Role: auth.RoleViewer}, "admin-id")
+		require.NoError(t, err)
+		_, err = svc.CreateAPIKey(ctx, CreateAPIKeyInput{Name: "taken", Role: auth.RoleViewer}, "admin-id")
+		require.NoError(t, err)
+		return data, svc, created
+	}
+
+	t.Run("PromotedBeforeTheWrite", func(t *testing.T) {
+		data, svc, created := start(t)
+		accountID := created.APIKey.ServiceAccountID
+		svc.serviceAccountStore = &beforeAccountWrite{
+			ServiceAccountStore: svc.serviceAccountStore, hook: setRole(data, accountID, auth.RoleAdmin),
+		}
+		_, err := svc.UpdateAPIKey(ctx, created.APIKey.ID, UpdateAPIKeyInput{
+			Role: new(auth.RoleOperator),
+			Check: func(before, _ *auth.ServiceAccount) error {
+				if before.Role == auth.RoleAdmin {
+					return refused
+				}
+				return nil
+			},
+		})
+		require.ErrorIs(t, err, refused)
+		account, err := data.accounts().GetByID(ctx, accountID)
+		require.NoError(t, err)
+		assert.Equal(t, auth.RoleAdmin, account.Role)
+		assert.Equal(t, auth.RoleViewer, data.storedKey(t, created.APIKey.ID).Role, "the key is not written")
+	})
+
+	t.Run("DemotedAfterTheWrite", func(t *testing.T) {
+		data, svc, created := start(t)
+		accountID := created.APIKey.ServiceAccountID
+		svc.serviceAccountStore = &afterAccountWrite{
+			ServiceAccountStore: svc.serviceAccountStore, hook: setRole(data, accountID, auth.RoleOperator),
+		}
+		_, err := svc.UpdateAPIKey(ctx, created.APIKey.ID, UpdateAPIKeyInput{
+			Role: new(auth.RoleAdmin), Name: new("taken"),
+		})
+		require.ErrorIs(t, err, auth.ErrAPIKeyAlreadyExists)
+		account, err := data.accounts().GetByID(ctx, accountID)
+		require.NoError(t, err)
+		assert.Equal(t, auth.RoleOperator, account.Role, "the later demotion stays")
+	})
+}
+
+// A refused key write restores the account as it was stored just before
+// the change wrote it, so a demotion written after the change read the
+// account, but before it wrote it, stays.
+func TestUpdateAPIKeyRestoresStoredAccount(t *testing.T) {
+	ctx := context.Background()
+	data := newKeyData()
+	svc := data.start(t)
+	created, err := svc.CreateAPIKey(ctx, CreateAPIKeyInput{Name: "ci", Role: auth.RoleDeveloper}, "admin-id")
+	require.NoError(t, err)
+	_, err = svc.CreateAPIKey(ctx, CreateAPIKeyInput{Name: "taken", Role: auth.RoleViewer}, "admin-id")
+	require.NoError(t, err)
+	accountID := created.APIKey.ServiceAccountID
+
+	svc.serviceAccountStore = &beforeAccountWrite{ServiceAccountStore: svc.serviceAccountStore, hook: func() {
+		account, err := data.accounts().GetByID(ctx, accountID)
+		require.NoError(t, err)
+		account.Role = auth.RoleViewer
+		require.NoError(t, data.accounts().Update(ctx, account))
+	}}
+	_, err = svc.UpdateAPIKey(ctx, created.APIKey.ID, UpdateAPIKeyInput{Role: new(auth.RoleAdmin), Name: new("taken")})
+	require.ErrorIs(t, err, auth.ErrAPIKeyAlreadyExists)
+
+	account, err := data.accounts().GetByID(ctx, accountID)
+	require.NoError(t, err)
+	assert.Equal(t, auth.RoleViewer, account.Role, "the demotion stays")
+}
+
+// afterAccountWrite runs hook once, after the first account write.
+type afterAccountWrite struct {
+	auth.ServiceAccountStore
+	hook func()
+}
+
+func (s *afterAccountWrite) Modify(
+	ctx context.Context, id string, mutate func(*auth.ServiceAccount) error,
+) (*auth.ServiceAccount, error) {
+	account, err := s.ServiceAccountStore.Modify(ctx, id, mutate)
+	if s.hook != nil {
+		s.hook()
+		s.hook = nil
+	}
+	return account, err
+}
+
+// beforeAccountWrite runs hook once, before the first account write.
+type beforeAccountWrite struct {
+	auth.ServiceAccountStore
+	hook func()
+}
+
+func (s *beforeAccountWrite) run() {
+	if s.hook != nil {
+		s.hook()
+		s.hook = nil
+	}
+}
+
+func (s *beforeAccountWrite) Update(ctx context.Context, account *auth.ServiceAccount) error {
+	s.run()
+	return s.ServiceAccountStore.Update(ctx, account)
+}
+
+func (s *beforeAccountWrite) Modify(
+	ctx context.Context, id string, mutate func(*auth.ServiceAccount) error,
+) (*auth.ServiceAccount, error) {
+	s.run()
+	return s.ServiceAccountStore.Modify(ctx, id, mutate)
+}
+
 type cancelAfterUpdate struct {
 	auth.ServiceAccountStore
 	cancel context.CancelFunc
@@ -355,6 +560,286 @@ func (s *cancelAfterUpdate) Update(ctx context.Context, account *auth.ServiceAcc
 	err := s.ServiceAccountStore.Update(ctx, account)
 	s.cancel()
 	return err
+}
+
+func (s *cancelAfterUpdate) Modify(
+	ctx context.Context, id string, mutate func(*auth.ServiceAccount) error,
+) (*auth.ServiceAccount, error) {
+	account, err := s.ServiceAccountStore.Modify(ctx, id, mutate)
+	s.cancel()
+	return account, err
+}
+
+// A create refused after its account was stored, by the key store for a
+// taken key name or by the caller's Admit, leaves neither the key nor the
+// account, also when the request went away in between.
+func TestCreateAPIKeyRefusedLeavesNothing(t *testing.T) {
+	refused := errors.New("refused")
+	tests := []struct {
+		name    string
+		keyName string
+		admit   func(context.Context) error
+		wantErr error
+	}{
+		{name: "KeyNameTaken", keyName: "taken", wantErr: auth.ErrAPIKeyAlreadyExists},
+		{name: "AdmitRefuses", keyName: "ci-1", admit: func(context.Context) error { return refused }, wantErr: refused},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			data := newKeyData()
+			svc := data.start(t)
+			_, err := svc.CreateAPIKey(context.Background(), CreateAPIKeyInput{Name: "taken", Role: auth.RoleViewer}, "admin-id")
+			require.NoError(t, err)
+			accounts := data.records(t, persis.CollectionServiceAccounts)
+			keys := data.records(t, persis.CollectionAPIKeys)
+
+			ctx, cancel := context.WithCancel(context.Background())
+			svc.serviceAccountStore = &cancelAfterCreate{ServiceAccountStore: svc.serviceAccountStore, cancel: cancel}
+			_, err = svc.CreateAPIKey(ctx, CreateAPIKeyInput{
+				Name: tt.keyName, Role: auth.RoleViewer, ServiceAccountName: "ci-bot", Admit: tt.admit,
+			}, "admin-id")
+			require.ErrorIs(t, err, tt.wantErr)
+
+			assert.Equal(t, accounts, data.records(t, persis.CollectionServiceAccounts))
+			assert.Equal(t, keys, data.records(t, persis.CollectionAPIKeys))
+		})
+	}
+}
+
+// A new name or access is copied onto every key of the account, also when
+// the request goes away after the account write. Keys of other accounts
+// keep theirs.
+func TestUpdateServiceAccountCopiesToKeys(t *testing.T) {
+	data := newKeyData()
+	svc := data.start(t)
+	first, err := svc.CreateAPIKey(context.Background(), CreateAPIKeyInput{
+		Name: "ci-1", Role: auth.RoleOperator, ServiceAccountName: "ci-bot",
+	}, "admin-id")
+	require.NoError(t, err)
+	accountID := first.APIKey.ServiceAccountID
+	second := storedServiceAccountKey("ci-2", "ci-2", "ci-bot", auth.RoleOperator, time.Now().UTC())
+	second.ServiceAccountID = accountID
+	data.write(t, second)
+	other, err := svc.CreateAPIKey(context.Background(), CreateAPIKeyInput{Name: "other", Role: auth.RoleOperator}, "admin-id")
+	require.NoError(t, err)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	svc.serviceAccountStore = &cancelAfterUpdate{ServiceAccountStore: svc.serviceAccountStore, cancel: cancel}
+	updated, err := svc.UpdateServiceAccount(ctx, accountID, UpdateServiceAccountInput{
+		Name: new("deploy-bot"), Role: new(auth.RoleViewer),
+	})
+	require.NoError(t, err)
+	assert.Equal(t, "deploy-bot", updated.Name)
+
+	for _, id := range []string{first.APIKey.ID, "ci-2"} {
+		stored := data.storedKey(t, id)
+		assert.Equal(t, auth.RoleViewer, stored.Role, id)
+		assert.Equal(t, "deploy-bot", stored.ServiceAccountName, id)
+	}
+	assert.Equal(t, auth.RoleOperator, data.storedKey(t, other.APIKey.ID).Role)
+}
+
+// The account write is the change: a key copy that fails does not fail it,
+// and the other keys still get their copies.
+func TestUpdateServiceAccountCopyFails(t *testing.T) {
+	ctx := context.Background()
+	data := newKeyData()
+	svc := data.start(t)
+	newest, err := svc.CreateAPIKey(ctx, CreateAPIKeyInput{
+		Name: "ci-3", Role: auth.RoleOperator, ServiceAccountName: "ci-bot",
+	}, "admin-id")
+	require.NoError(t, err)
+	accountID := newest.APIKey.ServiceAccountID
+	for i, id := range []string{"ci-1", "ci-2"} {
+		key := storedServiceAccountKey(id, id, "ci-bot", auth.RoleOperator, time.Now().UTC().Add(time.Duration(i-2)*time.Hour))
+		key.ServiceAccountID = accountID
+		data.write(t, key)
+	}
+
+	svc.apiKeyStore = &failSecondCopy{APIKeyStore: svc.apiKeyStore}
+	updated, err := svc.UpdateServiceAccount(ctx, accountID, UpdateServiceAccountInput{Role: new(auth.RoleViewer)})
+	require.NoError(t, err)
+	assert.Equal(t, auth.RoleViewer, updated.Role)
+
+	account, err := data.accounts().GetByID(ctx, accountID)
+	require.NoError(t, err)
+	assert.Equal(t, auth.RoleViewer, account.Role)
+	assert.Equal(t, auth.RoleViewer, data.storedKey(t, "ci-1").Role)
+	assert.Equal(t, auth.RoleOperator, data.storedKey(t, "ci-2").Role, "the failed copy")
+	assert.Equal(t, auth.RoleViewer, data.storedKey(t, newest.APIKey.ID).Role)
+}
+
+// failSecondCopy fails the second key copy it is asked for.
+type failSecondCopy struct {
+	auth.APIKeyStore
+	copies int
+}
+
+func (s *failSecondCopy) CopyServiceAccount(ctx context.Context, id string, account *auth.ServiceAccount) error {
+	if s.copies++; s.copies == 2 {
+		return errors.New("disk full")
+	}
+	return s.APIKeyStore.CopyServiceAccount(ctx, id, account)
+}
+
+// Check sees the account as stored when the change is written, not as the
+// caller read it: a change another process made meanwhile is kept, and a
+// refusal stores nothing.
+func TestUpdateServiceAccountChecksStoredAccount(t *testing.T) {
+	ctx := context.Background()
+	data := newKeyData()
+	svc := data.start(t)
+	account, err := svc.CreateServiceAccount(ctx, CreateServiceAccountInput{Name: "ci-bot", Role: auth.RoleViewer}, "admin-id")
+	require.NoError(t, err)
+
+	// Another process promotes and disables the account.
+	promoted := *account
+	promoted.Role = auth.RoleAdmin
+	promoted.Disabled = true
+	require.NoError(t, data.accounts().Update(ctx, &promoted))
+
+	refused := errors.New("refused")
+	var seen auth.ServiceAccount
+	_, err = svc.UpdateServiceAccount(ctx, account.ID, UpdateServiceAccountInput{
+		Name: new("renamed"),
+		Check: func(before, _ *auth.ServiceAccount) error {
+			seen = *before
+			if before.Role == auth.RoleAdmin {
+				return refused
+			}
+			return nil
+		},
+	})
+	require.ErrorIs(t, err, refused)
+	assert.True(t, seen.Disabled)
+	stored, err := data.accounts().GetByID(ctx, account.ID)
+	require.NoError(t, err)
+	assert.Equal(t, "ci-bot", stored.Name)
+
+	updated, err := svc.UpdateServiceAccount(ctx, account.ID, UpdateServiceAccountInput{Name: new("renamed")})
+	require.NoError(t, err)
+	assert.True(t, updated.Disabled, "a rename keeps the disable another process wrote")
+}
+
+// The list carries each account's keys, oldest first, with the account's
+// access, and an account without keys.
+func TestListServiceAccounts(t *testing.T) {
+	ctx := context.Background()
+	data := newKeyData()
+	svc := data.start(t)
+	first, err := svc.CreateAPIKey(ctx, CreateAPIKeyInput{
+		Name: "ci-1", Role: auth.RoleOperator, ServiceAccountName: "ci-bot",
+	}, "admin-id")
+	require.NoError(t, err)
+	older := storedServiceAccountKey("ci-0", "ci-0", "stale", auth.RoleAdmin, time.Now().UTC().Add(-time.Hour))
+	older.ServiceAccountID = first.APIKey.ServiceAccountID
+	data.write(t, older)
+	_, err = svc.CreateServiceAccount(ctx, CreateServiceAccountInput{Name: "Alpha", Role: auth.RoleViewer}, "admin-id")
+	require.NoError(t, err)
+
+	list, err := svc.ListServiceAccounts(ctx)
+	require.NoError(t, err)
+	require.Len(t, list, 2)
+	assert.Equal(t, "Alpha", list[0].Account.Name)
+	assert.Empty(t, list[0].Keys)
+	assert.Equal(t, "ci-bot", list[1].Account.Name)
+	require.Len(t, list[1].Keys, 2)
+	assert.Equal(t, "ci-0", list[1].Keys[0].ID)
+	assert.Equal(t, first.APIKey.ID, list[1].Keys[1].ID)
+	assert.Equal(t, auth.RoleOperator, list[1].Keys[0].Role, "a key shows its account's access")
+	assert.Equal(t, "ci-bot", list[1].Keys[0].ServiceAccountName)
+}
+
+// Deleting an account deletes its keys first, so a delete stopped part way
+// leaves the account to delete again, and a start does not bring the
+// account back.
+func TestDeleteServiceAccount(t *testing.T) {
+	ctx := context.Background()
+	data := newKeyData()
+	svc := data.start(t)
+	first, err := svc.CreateAPIKey(ctx, CreateAPIKeyInput{
+		Name: "ci-1", Role: auth.RoleOperator, ServiceAccountName: "ci-bot",
+	}, "admin-id")
+	require.NoError(t, err)
+	accountID := first.APIKey.ServiceAccountID
+	second := storedServiceAccountKey("ci-2", "ci-2", "ci-bot", auth.RoleOperator, time.Now().UTC())
+	second.ServiceAccountID = accountID
+	data.write(t, second)
+	other, err := svc.CreateAPIKey(ctx, CreateAPIKeyInput{Name: "other", Role: auth.RoleOperator}, "admin-id")
+	require.NoError(t, err)
+
+	failing := &failSecondDelete{APIKeyStore: svc.apiKeyStore}
+	svc.apiKeyStore = failing
+	require.Error(t, svc.DeleteServiceAccount(ctx, accountID))
+	_, err = data.accounts().GetByID(ctx, accountID)
+	require.NoError(t, err, "the account stays while a key is left")
+
+	require.NoError(t, svc.DeleteServiceAccount(ctx, accountID))
+	assert.Equal(t, []string{other.APIKey.ID}, slices.Collect(maps.Keys(data.records(t, persis.CollectionAPIKeys))))
+	require.NoError(t, data.start(t).SyncServiceAccounts(ctx))
+	_, err = data.accounts().GetByID(ctx, accountID)
+	assert.ErrorIs(t, err, auth.ErrServiceAccountNotFound)
+	assert.ErrorIs(t, svc.DeleteServiceAccount(ctx, accountID), auth.ErrServiceAccountNotFound)
+}
+
+// failSecondDelete fails the second key delete it is asked for.
+type failSecondDelete struct {
+	auth.APIKeyStore
+	deletes int
+}
+
+func (s *failSecondDelete) Delete(ctx context.Context, id string) error {
+	if s.deletes++; s.deletes == 2 {
+		return errors.New("disk full")
+	}
+	return s.APIKeyStore.Delete(ctx, id)
+}
+
+// A refused create whose removal fails answers that failure, not the
+// refusal, so the caller does not take it for a request that changed
+// nothing.
+func TestCreateAPIKeyUndoFails(t *testing.T) {
+	data := newKeyData()
+	svc := data.start(t)
+	refused := errors.New("refused")
+	svc.serviceAccountStore = &failDelete{ServiceAccountStore: svc.serviceAccountStore}
+	_, err := svc.CreateAPIKey(context.Background(), CreateAPIKeyInput{
+		Name: "ci-1", Role: auth.RoleViewer,
+		Admit: func(context.Context) error { return refused },
+	}, "admin-id")
+	require.Error(t, err)
+	assert.NotErrorIs(t, err, refused)
+	assert.Len(t, data.records(t, persis.CollectionServiceAccounts), 1, "the account is left to delete")
+	assert.Empty(t, data.records(t, persis.CollectionAPIKeys))
+}
+
+// failDelete fails every account delete.
+type failDelete struct {
+	auth.ServiceAccountStore
+}
+
+func (failDelete) Delete(context.Context, string) error {
+	return errors.New("disk full")
+}
+
+// cancelAfterCreate cancels the request once an account is stored, and
+// refuses a delete for a request that went away, as a store on disk does.
+type cancelAfterCreate struct {
+	auth.ServiceAccountStore
+	cancel context.CancelFunc
+}
+
+func (s *cancelAfterCreate) CreateMissing(ctx context.Context, accounts []*auth.ServiceAccount) error {
+	err := s.ServiceAccountStore.CreateMissing(ctx, accounts)
+	s.cancel()
+	return err
+}
+
+func (s *cancelAfterCreate) Delete(ctx context.Context, id string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	return s.ServiceAccountStore.Delete(ctx, id)
 }
 
 // The read paths give a service-account key its account's access, also

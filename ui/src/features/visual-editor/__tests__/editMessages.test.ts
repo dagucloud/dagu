@@ -22,6 +22,7 @@ const codes: EditErrorCode[] = [
   'handlerStep',
   'restartConflict',
   'invalidValue',
+  'anchoredKey',
 ];
 
 describe('editErrorMessage', () => {

@@ -62,18 +62,20 @@ type instance struct {
 	admin string
 }
 
-func start(t *testing.T) *instance {
+// start runs a server on an install that holds the upgraded key, with env
+// added to its environment, and signs in as admin.
+func start(t *testing.T, env ...string) *instance {
 	t.Helper()
 	home := filepath.Join(t.TempDir(), "dagu")
 	require.NoError(t, os.MkdirAll(filepath.Join(home, "dags"), 0o750))
 	require.NoError(t, os.WriteFile(filepath.Join(home, "dags", "hello.yaml"), []byte("steps:\n  - run: echo hello\n"), 0o600))
 	writeUpgradedKey(t, home)
-	return serve(t, harness.NewRunner(t), env(home), "start-all")
+	return serve(t, harness.NewRunner(t), append(serverEnv(home), env...), "start-all")
 }
 
-// env returns the environment of a server in home with built-in
+// serverEnv returns the environment of a server in home with built-in
 // authentication and an admin.
-func env(home string) []string {
+func serverEnv(home string) []string {
 	return []string{
 		"DAGU_HOME=" + home,
 		"DAGU_COORDINATOR_ENABLED=false",
@@ -84,8 +86,8 @@ func env(home string) []string {
 	}
 }
 
-// serve starts command, a server command, waits until it is healthy, and
-// signs the admin in.
+// serve starts command, a server command, with env, waits until it is
+// healthy, and signs the admin in.
 func serve(t *testing.T, dagu *harness.Runner, env []string, command string) *instance {
 	t.Helper()
 	port := harness.FreePort(t)
@@ -105,8 +107,13 @@ func serve(t *testing.T, dagu *harness.Runner, env []string, command string) *in
 		require.True(t, time.Now().Before(deadline), "the server did not become healthy")
 		time.Sleep(100 * time.Millisecond)
 	}
-	code, body := in.do(t, http.MethodPost, "/api/v1/auth/login", "", `{"username":"admin","password":"adminpass123"}`)
-	require.Equal(t, http.StatusOK, code, body)
+	// A server with projects on answers 503 until it has moved its state.
+	var body string
+	require.EventuallyWithT(t, func(c *assert.CollectT) {
+		var code int
+		code, body = in.do(t, http.MethodPost, "/api/v1/auth/login", "", `{"username":"admin","password":"adminpass123"}`)
+		assert.Equal(c, http.StatusOK, code, body)
+	}, harness.WaitTimeout(t), 100*time.Millisecond)
 	var login struct {
 		Token string `json:"token"`
 	}
