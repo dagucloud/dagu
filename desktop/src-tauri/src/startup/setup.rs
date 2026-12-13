@@ -28,6 +28,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use super::prompt::Typed;
+use crate::i18n::{t, tf};
 use crate::service::credentials::{BROWSER_PASSWORD, Store};
 use crate::service::{self, Command, State, settings};
 use crate::window::{Binding, DesktopRoute, Locator, Refusal};
@@ -49,8 +50,6 @@ const NOT_FOUND: u16 = 404;
 const FORBIDDEN: u16 = 403;
 /// The status of a bind with a wrong username or password.
 const UNAUTHORIZED: u16 = 401;
-const BIND_MESSAGE: &str = "Dagu Desktop opens Dagu as one of its administrators. \
-    Sign in once as an administrator of this Dagu.";
 
 /// Orders the binds of this process, so that a bind after a restart does not
 /// race the first one with another browser password.
@@ -125,9 +124,9 @@ pub(super) fn bind(
             }
             // The kept password may still be the user's; the next start
             // tries again.
-            Err(refusal) => return Err(format!("Cannot set up Dagu: {}", refusal.message)),
+            Err(refusal) => return Err(tf("setup.cannotSetUp", &[("err", &refusal.message)])),
         },
-        Err(refusal) => return Err(format!("Cannot set up Dagu: {}", refusal.message)),
+        Err(refusal) => return Err(tf("setup.cannotSetUp", &[("err", &refusal.message)])),
     };
     settings::update(&service::settings_file(desktop), |settings| {
         settings::set_desktop_user(settings, &binding.store_id, &binding.user_id, created);
@@ -200,18 +199,18 @@ fn bind_administrator(
     username: &str,
     ask: Ask<'_>,
 ) -> Result<Option<Binding>, String> {
-    let mut message = BIND_MESSAGE.to_owned();
+    let mut message = t("setup.bindMessage").to_owned();
     let mut username = username.to_owned();
     loop {
-        let Some(typed) = ask(&message, &username)
-            .map_err(|err| format!("Cannot ask for the password: {err}"))?
+        let Some(typed) =
+            ask(&message, &username).map_err(|err| tf("setup.cannotAsk", &[("err", &err)]))?
         else {
             return Ok(None);
         };
         match locator.bind_desktop_user(DesktopRoute::Bind, &typed.username, &typed.password) {
             Ok(binding) => return Ok(Some(binding)),
             Err(refusal) => {
-                message = format!("{}\n\n{BIND_MESSAGE}", refusal.message);
+                message = format!("{}\n\n{}", refusal.message, t("setup.bindMessage"));
                 username = typed.username;
             }
         }

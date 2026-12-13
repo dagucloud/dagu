@@ -28,6 +28,7 @@ const PROFILE_ID: &str = "id";
 const PROFILE_CREDENTIALS: &str = "credentials";
 const DESKTOP_USER: &str = "desktopUser";
 const NOTIFICATIONS: &str = "notifications";
+const LOCALE: &str = "locale";
 const MUTED: &str = "muted";
 
 /// Orders the updates of this process, which share a temporary file name.
@@ -52,6 +53,9 @@ pub(crate) struct Settings {
     pub(crate) desktop_user: Option<DesktopUser>,
     #[serde(default)]
     pub(crate) notifications: Notifications,
+    /// The language that the user chose in the web UI of the window, for
+    /// the app's own text.
+    pub(crate) locale: Option<String>,
 }
 
 /// The notifications that the user turned off, by the key of the status of
@@ -197,6 +201,22 @@ pub(crate) fn set_startup(settings: &mut Map<String, Value>, startup: Startup) {
 /// Records port as the port of the service.
 pub(crate) fn set_port(settings: &mut Map<String, Value>, port: u16) {
     settings.insert(PORT.to_owned(), port.into());
+}
+
+/// Records locale as the language of the app's own text.
+pub(crate) fn set_locale(settings: &mut Map<String, Value>, locale: &str) {
+    settings.insert(LOCALE.to_owned(), locale.into());
+}
+
+/// Records locale as the language of the app's own text unless one is
+/// recorded, and reports whether it did.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub(crate) fn set_initial_locale(settings: &mut Map<String, Value>, locale: &str) -> bool {
+    if settings.contains_key(LOCALE) {
+        return false;
+    }
+    set_locale(settings, locale);
+    true
 }
 
 /// Turns the notifications of the status with key on or off.
@@ -398,6 +418,16 @@ mod tests {
             .unwrap();
         }
         assert_eq!(read(&path).unwrap().notifications.muted, ["aborted"]);
+    }
+
+    // The installer's language is the first one; a later install, as an
+    // update, keeps the language the user has.
+    #[test]
+    fn the_initial_locale_never_replaces_one() {
+        let mut settings = Map::new();
+        assert!(set_initial_locale(&mut settings, "ja"));
+        assert!(!set_initial_locale(&mut settings, "de"));
+        assert_eq!(settings[LOCALE], "ja");
     }
 
     #[test]

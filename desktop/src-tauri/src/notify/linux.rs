@@ -25,7 +25,7 @@ use tauri::AppHandle;
 use super::{Notice, Permission, Target};
 
 /// The desktop has no settings that turn the notices of the app on.
-pub(super) const SETTINGS: Option<&str> = None;
+pub(super) const SETTINGS: Option<&'static str> = None;
 
 const BUS: &str = "org.freedesktop.Notifications";
 const PATH: &str = "/org/freedesktop/Notifications";

@@ -5,6 +5,7 @@
   "permissions": [
     "allow-read-shortcuts",
     "allow-save-shortcuts",
-    "core:window:allow-close"
+    "core:window:allow-close",
+    "allow-read-messages"
   ]
 }

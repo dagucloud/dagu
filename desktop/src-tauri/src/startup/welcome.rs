@@ -14,12 +14,12 @@ use std::sync::{Arc, Mutex};
 use serde::Serialize;
 use tauri::{AppHandle, Manager, State, Url, WebviewUrl, WebviewWindowBuilder};
 
+use crate::i18n::{t, tf};
 use crate::service::{self, settings};
 use crate::window::Locator;
 
 const LABEL: &str = "welcome";
 const PAGE: &str = "welcome.html";
-const TITLE: &str = "Welcome to Dagu Desktop";
 const WIDTH: f64 = 560.0;
 
 /// What the first start found for the welcome panel.
@@ -68,7 +68,7 @@ pub(super) fn open(app: &AppHandle, welcome: Welcome) {
     }
     let shown = crate::window::present(app.get_webview_window(LABEL), || {
         let builder = WebviewWindowBuilder::new(app, LABEL, WebviewUrl::App(PAGE.into()))
-            .title(TITLE)
+            .title(t("welcome.title"))
             .inner_size(WIDTH, height)
             .prevent_overflow()
             .resizable(false)
@@ -99,8 +99,8 @@ pub(crate) async fn read_welcome(
     welcome: State<'_, Mutex<Welcome>>,
     locator: State<'_, Arc<Locator>>,
 ) -> Result<View, String> {
-    let desktop = service::desktop_folder()
-        .map_err(|err| format!("Cannot find the Dagu Desktop folder: {err}"))?;
+    let desktop =
+        service::desktop_folder().map_err(|err| tf("error.desktopFolder", &[("err", &err)]))?;
     let settings =
         settings::read(&service::settings_file(&desktop)).map_err(|err| err.to_string())?;
     let url = locator.report().ok().and_then(|report| report.url);
@@ -123,7 +123,7 @@ pub(crate) async fn keep_credentials(
             .collect()
     };
     if credentials.is_empty() {
-        return Err("Choose a credential to keep.".to_owned());
+        return Err(t("welcome.chooseCredential").to_owned());
     }
     service::keep(credentials)?;
     welcome

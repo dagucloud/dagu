@@ -19,14 +19,15 @@ function showNotifications({ permission, settings, muted }) {
   const button = element('notifications');
   const switches = document.querySelectorAll('[data-status]');
   element('notifications-section').hidden = permission === 'unavailable';
+  const t = desktopText.t;
   if (permission === 'notAsked') {
-    hint.textContent = 'Get notified when a run ends or waits for your approval.';
-    button.textContent = 'Turn On…';
+    hint.textContent = t('notifications.ask');
+    button.textContent = t('notifications.turnOn');
   } else {
     hint.textContent = permission === 'allowed'
-      ? `On. Choose ${switches.length ? 'below' : 'in Settings'} which runs you hear of.`
-      : `Off. Turn on notifications for Dagu Desktop in ${settings}.`;
-    button.textContent = `Open ${settings}…`;
+      ? t(switches.length ? 'notifications.onBelow' : 'notifications.onInSettings')
+      : t('notifications.off', { settings });
+    button.textContent = t('notifications.openSettings', { settings });
   }
   button.hidden = permission !== 'notAsked' && !settings;
   for (const status of switches) {
@@ -59,6 +60,7 @@ function desktopPanel(read, render) {
   }
 
   async function refresh() {
+    await desktopText.ready;
     const request = ++revision;
     try {
       const view = await invoke(read);
@@ -117,10 +119,10 @@ function desktopPanel(read, render) {
   }
 
   element('install-cli').addEventListener('click', () =>
-    run('install_cli', {}, 'Installing the command line tool…'),
+    run('install_cli', {}, desktopText.t('panel.installingCli')),
   );
   element('notifications').addEventListener('click', () =>
-    run('set_up_notifications', {}, 'Opening…', undefined, true),
+    run('set_up_notifications', {}, desktopText.t('panel.opening'), undefined, true),
   );
   for (const button of document.querySelectorAll('.copy')) {
     button.addEventListener('click', async () => {
@@ -132,13 +134,13 @@ function desktopPanel(read, render) {
         const selection = window.getSelection();
         selection.selectAllChildren(field);
         if (!document.execCommand?.('copy')) {
-          say('Use the Copy shortcut to copy the selected text.', 'error');
+          say(desktopText.t('panel.copyShortcut'), 'error');
           return;
         }
         selection.removeAllRanges();
       }
       if (!busy) {
-        say('Copied to clipboard.', 'success');
+        say(desktopText.t('panel.copied'), 'success');
         copyNotice = setTimeout(() => say(''), 2000);
       }
     });
@@ -163,6 +165,23 @@ function desktopPanel(read, render) {
   window.addEventListener('focus', () => {
     if (!busy) refresh();
   });
+  // The texts of the view follow a change of language, also one that a
+  // command of the panel made.
+  desktopText.onChange(() => {
+    if (busy) changed = true;
+    else refresh();
+  });
+  // The language of the app and of its window, which the panels offer
+  // first since a new install starts in the language of the OS.
+  const language = element('language');
+  const showLanguage = () => {
+    language.value = desktopText.locale();
+  };
+  desktopText.ready.then(showLanguage);
+  desktopText.onChange(showLanguage);
+  language.addEventListener('change', () =>
+    run('set_locale', { locale: language.value }, '', ''),
+  );
   refresh();
   return run;
 }

@@ -219,21 +219,21 @@ SPDX-License-Identifier: GPL-3.0-or-later
         <div class="ship">
           <div class="flight">
             <div class="exhaust"></div>
-            <img src="/.dagu-desktop/mascot.png" width="655" height="542" alt="Dagu's hamster flying a rocket" />
+            <img src="/.dagu-desktop/mascot.png" width="655" height="542" alt="{{splash.mascot}}" />
           </div>
-          <button class="boost" type="button" aria-label="Boost the rocket" title="Boost!"
+          <button class="boost" type="button" aria-label="{{splash.boost}}" title="{{splash.boostTitle}}"
             onclick="this.parentElement.classList.add('firing')"></button>
         </div>
       </div>
-      <div class="message" role="status">
+      <div class="message" role="status" data-cannot-check="{{splash.cannotCheck}}">
         <h1 id="reason"><!-- reason --></h1>
         <div class="starting">
-          <h1>Starting Dagu…</h1>
+          <h1>{{splash.starting}}</h1>
           <p id="stage"><!-- stage --></p>
         </div>
         <div class="retry">
-          <p>Retrying automatically. If Dagu is stopped, choose Start Dagu in the Dagu menu.</p>
-          <button type="button" id="retry">Try again</button>
+          <p>{{splash.retrying}}</p>
+          <button type="button" id="retry">{{splash.tryAgain}}</button>
         </div>
       </div>
     </main>
@@ -271,7 +271,7 @@ SPDX-License-Identifier: GPL-3.0-or-later
           if (state.stage) stage.textContent = state.stage;
           reason.textContent = state.error || '';
         } catch {
-          reason.textContent = 'Could not check the local service.';
+          reason.textContent = document.querySelector('.message').dataset.cannotCheck;
         }
         checking = false;
         retry.disabled = false;

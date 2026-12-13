@@ -13,6 +13,7 @@ use rfd::{AsyncMessageDialog, MessageButtons, MessageDialogResult};
 use tauri::{AppHandle, Url};
 
 use super::{TITLE, is_window_url};
+use crate::i18n::{t, tf};
 
 /// The Content-Security-Policy of every page: fetches, images, fonts,
 /// frames, and workers stay on the window's origin, and only Tauri's IPC,
@@ -32,9 +33,6 @@ pub(super) const CONTENT_SECURITY_POLICY: &str = "default-src 'self'; \
     style-src 'self' 'unsafe-inline'; \
     img-src 'self' data: blob:; font-src 'self' data:; worker-src 'self' blob:; \
     object-src 'none'; base-uri 'self'; form-action 'self'";
-
-const OPEN: &str = "Open";
-const CANCEL: &str = "Cancel";
 
 /// Where a page may go.
 #[derive(Debug, PartialEq, Eq)]
@@ -81,10 +79,11 @@ pub(super) fn is_api_route(path: &str, api_path: &str, routes: &[&str]) -> bool 
 /// when the user agrees.
 pub(super) fn offer_browser(app: &AppHandle, url: &Url) {
     let url = url.to_string();
-    let message = format!("Open this page in your browser?\n\n{url}");
-    let buttons = MessageButtons::OkCancelCustom(OPEN.to_owned(), CANCEL.to_owned());
+    let message = tf("policy.openInBrowser", &[("url", &url)]);
+    let buttons =
+        MessageButtons::OkCancelCustom(t("policy.open").to_owned(), t("dialog.cancel").to_owned());
     ask(app, message, buttons, move |result| {
-        if chose(&result, OPEN)
+        if chose(&result, t("policy.open"))
             && let Err(err) = open(&url)
         {
             eprintln!("Dagu Desktop: cannot open the browser: {err}");

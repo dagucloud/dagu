@@ -2,7 +2,16 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { expect, test, type Page } from '@playwright/test';
+import { readFileSync } from 'node:fs';
 import path from 'node:path';
+
+// The texts that the app gives the panels in English.
+const messages = {
+  locale: 'en',
+  messages: JSON.parse(
+    readFileSync(path.join(__dirname, '../../desktop/locales/en.json'), 'utf8')
+  ),
+};
 
 const notifications = {
   permission: 'allowed',
@@ -25,9 +34,11 @@ async function openPanel(
   await page.exposeFunction(
     'invoke',
     (command: string, args?: Record<string, unknown>) =>
-      command === 'read_notifications'
-        ? readNotifications()
-        : invoke(command, args)
+      command === 'read_messages'
+        ? messages
+        : command === 'read_notifications'
+          ? readNotifications()
+          : invoke(command, args)
   );
   await page.addInitScript(
     'window.__TAURI_INTERNALS__ = { invoke: window.invoke }'
@@ -384,6 +395,21 @@ test('welcome recovers from a failed read and closes on Escape @webkit', async (
   await expect(page.getByText('/data')).toBeVisible();
   await page.keyboard.press('Escape');
   await expect.poll(() => calls).toEqual(['plugin:window|close']);
+});
+
+// The panels show the language of the app, and a pick there sets it.
+test('settings picks the language of the app @webkit', async ({ page }) => {
+  const picked: unknown[] = [];
+  await openPanel(page, 'settings', (command, args) => {
+    if (command === 'read_settings') return settings;
+    if (command === 'set_locale') picked.push(args);
+    return null;
+  });
+  const language = page.getByRole('combobox', { name: /Display language/ });
+  await expect(language).toHaveValue('en');
+
+  await language.selectOption('ja');
+  await expect.poll(() => picked).toEqual([{ locale: 'ja' }]);
 });
 
 // Each status of a run has its own switch, on until the user turns it off.

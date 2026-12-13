@@ -4,7 +4,9 @@
 'use strict';
 
 (() => {
-  const { defaults, labels, mac, chord, display } = desktopKeys;
+  const t = desktopText.t;
+  const { defaults, mac, chord, display } = desktopKeys;
+  const label = (id) => t(`keys.${id}`);
   const invoke = (name, args) => window.__TAURI_INTERNALS__.invoke(name, args);
   const status = document.getElementById('status');
   const reset = document.getElementById('reset');
@@ -24,7 +26,7 @@
       button.disabled = saving;
       button.setAttribute('aria-pressed', String(recording === id));
       button.lastElementChild.textContent = recording === id
-        ? 'Press keys…' : display(bindings[id] || defaults[id]);
+        ? t('shortcuts.pressKeys') : display(bindings[id] || defaults[id]);
     }
   }
 
@@ -38,7 +40,7 @@
     const focus = document.activeElement;
     recording = undefined;
     saving = true;
-    render('Saving…', 'pending');
+    render(t('shortcuts.saving'), 'pending');
     let error;
     try {
       await invoke('save_shortcuts', { bindings: next });
@@ -47,7 +49,7 @@
       error = String(err);
     } finally {
       saving = false;
-      render(error || 'Saved', error ? 'error' : 'success');
+      render(error || t('shortcuts.saved'), error ? 'error' : 'success');
       if (focus.disabled) done.focus();
       else focus.focus();
     }
@@ -65,16 +67,16 @@
     const key = chord(event);
     const mod = mac ? 'Meta' : 'Control';
     if (!key?.startsWith(mod + '+') && !/^Alt\+Arrow(Left|Right)$/.test(key)) {
-      render('Include ' + (mac ? '⌘' : 'Ctrl') + ' and a letter, number or arrow.', 'error');
+      render(t('shortcuts.include', { key: mac ? '⌘' : 'Ctrl' }), 'error');
       return;
     }
     if (/^(Meta|Control)\+([ACHMQSVWXZ.]|Shift\+[QZ])$/.test(key)) {
-      render(display(key) + ' is reserved.', 'error');
+      render(t('shortcuts.reserved', { key: display(key) }), 'error');
       return;
     }
     const conflict = desktopKeys.actionFor(key, bindings);
     if (conflict && conflict !== recording) {
-      render('Already used by ' + labels[conflict] + '.', 'error');
+      render(t('shortcuts.usedBy', { action: label(conflict) }), 'error');
       return;
     }
     const next = { ...bindings, [recording]: key };
@@ -91,17 +93,21 @@
   reset.addEventListener('click', () => save({}));
   window.addEventListener('keydown', record);
   window.addEventListener('blur', cancel);
-  invoke('read_shortcuts').then(saved => {
+  desktopText.onChange(() => render());
+  desktopText.ready.then(() => invoke('read_shortcuts')).then(saved => {
     bindings = saved;
     for (const id of Object.keys(defaults)) {
       const button = document.createElement('button');
       button.type = 'button';
       button.className = 'row';
-      button.append(labels[id], document.createElement('kbd'));
+      const name = document.createElement('span');
+      name.dataset.i18n = `keys.${id}`;
+      name.textContent = label(id);
+      button.append(name, document.createElement('kbd'));
       button.addEventListener('click', () => {
         button.focus();
         recording = recording === id ? undefined : id;
-        render(recording ? (mac ? 'Hold ⌘ and press a key.' : 'Hold Ctrl and press a key.') : '');
+        render(recording ? t('shortcuts.hold', { key: mac ? '⌘' : 'Ctrl' }) : '');
       });
       button.addEventListener('blur', cancel);
       list.append(button);

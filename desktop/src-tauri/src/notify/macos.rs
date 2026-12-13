@@ -27,8 +27,9 @@ use tauri::AppHandle;
 use super::{Notice, Permission, Target};
 use crate::window;
 
-/// The OS settings that turn the notifications of the app on and off.
-pub(super) const SETTINGS: Option<&str> = Some("System Settings");
+/// The key of the name of the OS settings that turn the notifications of
+/// the app on and off.
+pub(super) const SETTINGS: Option<&'static str> = Some("notify.settingsMac");
 /// The pane of System Settings with the notifications of an app, whose
 /// bundle identifier follows.
 const SETTINGS_PANE: &str =

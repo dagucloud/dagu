@@ -167,6 +167,25 @@ dismisses the error.
   a normal window whose menu holds the same controls. With no icon to keep,
   its Quit only ends the app.
 
+### Language
+
+- The app's own text, which is the tray and its tooltip, the dialogs,
+  the panels, the startup page and the notifications, comes in the
+  languages of the web UI: English, Japanese, Simplified Chinese, German
+  and French.
+- The user picks the language at install: the Windows installer offers
+  the five languages and the app starts in the one chosen, and on every
+  OS the welcome panel, the first window of a new install, has a Language
+  row, as Settings does. Until a pick, the app starts in the language of
+  the OS, else in English.
+- The web UI of the window starts in the app's language until the user
+  picks one there. A pick in the panels or in the web UI of the window
+  tells the other, and the app keeps it in its settings file and shows its
+  menus, open panels and later notifications in it at once. An update of
+  the app keeps the pick. A browser keeps its own choice.
+- Messages that Dagu or the OS writes, such as the cause of an error,
+  stay in their own language.
+
 ### Existing Dagu install
 
 When another Dagu already serves the profile, such as the `installer.sh`
@@ -204,7 +223,10 @@ that the app sets up run the same copy.
   offers the previous release's installer if that release can still read
   the data.
 - The web UI's update banner and `dagu upgrade` point to the install's
-  owner ("Update from Dagu Desktop", "Update with apt").
+  owner ("Update from Dagu Desktop", "Update with apt"). In the Dagu
+  Desktop window, the banner has "Update now", which does what the menu's
+  update item does: it restarts with a downloaded update, or checks for
+  one and says what it found.
 
 ### Uninstall
 

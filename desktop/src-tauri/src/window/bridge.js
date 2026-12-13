@@ -318,6 +318,22 @@
     return invoke('save_file', bytes, { headers }).catch(failWithError);
   }
 
+  // The language of the app's own text, which the web UI starts with
+  // until the user chooses one there.
+  let locale = __LOCALE__;
+
+  // The app tells the page when the user picks a language in its panels.
+  window.addEventListener('dagu:locale', (event) => {
+    if (typeof event.detail === 'string') locale = event.detail;
+  });
+
+  // Tells the app the language that the user chose in the web UI, so that
+  // its menus and notices follow.
+  function setLocale(next) {
+    locale = next;
+    return invoke('set_locale', { locale: next }).catch(failWithError);
+  }
+
   const states = [
     [DesktopEventSource, ['CONNECTING', 'OPEN', 'CLOSED']],
     [DesktopWebSocket, ['CONNECTING', 'OPEN', 'CLOSING', 'CLOSED']],
@@ -333,6 +349,12 @@
       get paletteShortcut() {
         return paletteShortcut;
       },
+      get locale() {
+        return locale;
+      },
+      setLocale,
+      // Updates the app as its menu does, which tells the user in a dialog.
+      updateApp: () => invoke('update_app').catch(failWithError),
       openEventSource: (url, headers) => new DesktopEventSource(url, headers),
       openWebSocket: (url, headers) => new DesktopWebSocket(url, headers),
       postStream,

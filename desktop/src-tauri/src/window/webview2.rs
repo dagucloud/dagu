@@ -23,6 +23,7 @@ use windows_sys::Win32::System::Registry::{
 
 use super::policy;
 use super::socket::Locator;
+use crate::i18n::{t, tf};
 use crate::service::credentials::{BROWSER_PASSWORD, Credentials, Keychain};
 
 /// The browser arguments of the window: wry's defaults, which these replace,
@@ -36,8 +37,6 @@ const ARGUMENTS_VARIABLE: &str = "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS";
 /// The policy that sets browser arguments by executable name, or `*`.
 const ARGUMENTS_POLICY: &str =
     r"Software\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments";
-const OPEN_IN_BROWSER: &str = "Open in Browser";
-const CLOSE: &str = "Close";
 
 /// Removes the variable that would replace the window's browser arguments.
 /// The caller runs before any other thread starts.
@@ -50,11 +49,7 @@ pub(super) fn clear_arguments_variable() {
 /// request of the window, and otherwise offers the browser instead.
 pub(super) fn open(app: &AppHandle, locator: &Arc<Locator>) -> tauri::Result<()> {
     if policy_sets_arguments() {
-        browser_only(
-            app,
-            locator,
-            "A Microsoft Edge WebView2 policy sets browser arguments for Dagu Desktop.",
-        );
+        browser_only(app, locator, t("webview2.policy"));
         return Ok(());
     }
     let blank = Url::parse("about:blank").expect("about:blank is a URL");
@@ -62,11 +57,7 @@ pub(super) fn open(app: &AppHandle, locator: &Arc<Locator>) -> tauri::Result<()>
         Ok(window) => window,
         Err(err) => {
             eprintln!("Dagu Desktop: cannot open the window: {err}");
-            browser_only(
-                app,
-                locator,
-                "Dagu Desktop cannot start Microsoft Edge WebView2 to show Dagu.",
-            );
+            browser_only(app, locator, t("webview2.cannotStart"));
             return Ok(());
         }
     };
@@ -82,11 +73,7 @@ pub(super) fn open(app: &AppHandle, locator: &Arc<Locator>) -> tauri::Result<()>
             return;
         }
         // The hidden window keeps the app running until the dialog closes.
-        browser_only(
-            &app,
-            &locator,
-            "Dagu Desktop needs a newer Microsoft Edge WebView2 Runtime to show Dagu.",
-        );
+        browser_only(&app, &locator, t("webview2.tooOld"));
     })
 }
 
@@ -106,22 +93,28 @@ fn browser_only(app: &AppHandle, locator: &Arc<Locator>, reason: &'static str) {
             .get(BROWSER_PASSWORD)
             .ok()
             .flatten()
-            .map(|password| format!("\n\nSign in with the browser password:\n\n{password}"))
+            .map(|password| format!("\n\n{}", tf("webview2.signIn", &[("password", &password)])))
             .unwrap_or_default();
         let (message, buttons) = match &url {
             Some(url) => (
-                format!("{reason}\n\nOpen Dagu in your browser at {url}?{sign_in}"),
-                MessageButtons::OkCancelCustom(OPEN_IN_BROWSER.to_owned(), CLOSE.to_owned()),
+                format!(
+                    "{reason}\n\n{}{sign_in}",
+                    tf("webview2.openInBrowserAt", &[("url", url)])
+                ),
+                MessageButtons::OkCancelCustom(
+                    t("webview2.openInBrowser").to_owned(),
+                    t("dialog.close").to_owned(),
+                ),
             ),
             None => (
-                format!("{reason}\n\nDagu has no browser address now."),
-                MessageButtons::OkCustom(CLOSE.to_owned()),
+                format!("{reason}\n\n{}", t("webview2.noAddress")),
+                MessageButtons::OkCustom(t("dialog.close").to_owned()),
             ),
         };
         let quitting = app.clone();
         policy::ask(&app, message, buttons, move |result| {
             if let Some(url) = url
-                && policy::chose(&result, OPEN_IN_BROWSER)
+                && policy::chose(&result, t("webview2.openInBrowser"))
                 && let Err(err) = policy::open(&url)
             {
                 eprintln!("Dagu Desktop: cannot open the browser: {err}");

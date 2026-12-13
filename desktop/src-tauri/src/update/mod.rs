@@ -27,6 +27,7 @@ use semver::Version;
 use tauri::{AppHandle, Manager, Runtime};
 use tauri_plugin_updater::{Update, UpdaterExt};
 
+use crate::i18n::{t, tf};
 use crate::{service, tray, window};
 
 /// The updater key, which release builds pin. Without it the app does not
@@ -165,14 +166,12 @@ pub(crate) fn restart(app: &AppHandle) -> Result<(), String> {
         return Ok(());
     };
     tray::poll_now(app);
-    let payload = std::fs::read(&ready.payload)
-        .map_err(|err| format!("Cannot read the downloaded update: {err}"))?;
+    let payload =
+        std::fs::read(&ready.payload).map_err(|err| tf("update.cannotRead", &[("err", &err)]))?;
     // The file may have changed since the download: install only the
     // payload that the signed manifest names.
     if !ready.release.holds(&payload) {
-        return Err(
-            "The downloaded update changed. Check for Updates downloads it again.".to_owned(),
-        );
+        return Err(t("update.changed").to_owned());
     }
     #[cfg(target_os = "linux")]
     if let Some(copy) = service::systemd::install_update(&payload, &ready.update.version)? {
@@ -182,7 +181,7 @@ pub(crate) fn restart(app: &AppHandle) -> Result<(), String> {
     ready
         .update
         .install(payload)
-        .map_err(|err| format!("Cannot install the update: {err}"))?;
+        .map_err(|err| tf("update.cannotInstall", &[("err", &err)]))?;
     app.restart()
 }
 
@@ -199,7 +198,7 @@ fn restart_from(app: &AppHandle, image: PathBuf) -> Result<(), String> {
         restarting.cleanup_before_exit();
         tauri::process::restart(&env)
     })
-    .map_err(|err| format!("Cannot restart Dagu Desktop: {err}"))?;
+    .map_err(|err| tf("update.cannotRestart", &[("err", &err)]))?;
     // As with AppHandle::restart, the caller's guard holds until the exit.
     loop {
         thread::park();
@@ -237,12 +236,17 @@ fn run_checker(app: &AppHandle, public_key: &str, requests: &Receiver<bool>) {
         if asked {
             let told = match (&checked, offer(app)) {
                 (Err(err), _) => err.clone(),
-                (Ok(()), Offer::Restart(version)) => {
-                    format!(
-                        "Dagu Desktop {version} is ready. Choose Restart to Update in the menu."
-                    )
-                }
-                (Ok(()), _) => "Dagu Desktop is up to date.".to_owned(),
+                (Ok(()), Offer::Restart(version)) => tf(
+                    "update.ready",
+                    &[
+                        ("version", &version),
+                        (
+                            "item",
+                            &tf("tray.restartToUpdate", &[("version", &version)]),
+                        ),
+                    ],
+                ),
+                (Ok(()), _) => t("update.upToDate").to_owned(),
             };
             window::ask(app, told, MessageButtons::Ok, |_| {});
         }
@@ -264,11 +268,10 @@ fn run_checker(app: &AppHandle, public_key: &str, requests: &Receiver<bool>) {
 /// and than the update that is ready.
 fn check(app: &AppHandle, public_key: &str) -> Result<(), String> {
     let updates = app.state::<Updates>();
-    let target =
-        tauri_plugin_updater::target().ok_or("Updates are not offered for this system.")?;
+    let target = tauri_plugin_updater::target().ok_or(t("update.notOffered"))?;
     let channel = CHANNEL.unwrap_or(DEFAULT_CHANNEL);
     let mut current = Version::parse(&app.package_info().version.to_string())
-        .map_err(|err| format!("The app's version is invalid: {err}"))?;
+        .map_err(|err| tf("update.invalidVersion", &[("err", &err)]))?;
     let ready_version = updates
         .ready
         .lock()
@@ -282,8 +285,8 @@ fn check(app: &AppHandle, public_key: &str) -> Result<(), String> {
         let signature = fetch(&format!("{feed}.sig")).await?;
         Ok::<_, String>((data, signature))
     })?;
-    let signature = String::from_utf8(signature)
-        .map_err(|_| "The update's signature is invalid.".to_owned())?;
+    let signature =
+        String::from_utf8(signature).map_err(|_| t("update.invalidSignature").to_owned())?;
     let Some(release) =
         manifest::verify(&data, &signature, public_key, channel, &target, &current)?
     else {
@@ -295,22 +298,22 @@ fn check(app: &AppHandle, public_key: &str) -> Result<(), String> {
         .target(&target)
         .build()
         .and_then(|updater| updater.restore_update(release.manifest.clone()))
-        .map_err(|err| format!("Cannot prepare the update: {err}"))?
-        .ok_or("The update is not newer than this app.")?;
+        .map_err(|err| tf("update.cannotPrepare", &[("err", &err)]))?
+        .ok_or(t("update.notNewer"))?;
     update.timeout = Some(DOWNLOAD_TIMEOUT);
     let payload = tauri::async_runtime::block_on(update.download(|_, _| {}, || {}))
-        .map_err(|err| format!("Cannot download the update: {err}"))?;
+        .map_err(|err| tf("update.cannotDownload", &[("err", &err)]))?;
     // The download checked the payload's signature; the hash ties it to the
     // manifest, which names the release's channels.
     if !release.holds(&payload) {
-        return Err("The downloaded update does not match its manifest.".to_owned());
+        return Err(t("update.mismatch").to_owned());
     }
     let path = service::desktop_folder()
-        .map_err(|err| format!("Cannot find the Dagu Desktop folder: {err}"))?
+        .map_err(|err| tf("error.desktopFolder", &[("err", &err)]))?
         .join(PAYLOADS)
         .join(&update.version);
     service::write_private(&path, &payload)
-        .map_err(|err| format!("Cannot keep the downloaded update: {err}"))?;
+        .map_err(|err| tf("update.cannotKeep", &[("err", &err)]))?;
     let replaced = updates
         .ready
         .lock()
@@ -334,7 +337,7 @@ async fn fetch(url: &str) -> Result<Vec<u8>, String> {
         #[allow(deprecated)]
         let _ = rustls::crypto::ring::default_provider().install_default();
     }
-    let failed = |err: reqwest::Error| format!("Cannot check for updates: {err}");
+    let failed = |err: reqwest::Error| tf("update.cannotCheck", &[("err", &err)]);
     let client = reqwest::Client::builder()
         .timeout(FEED_TIMEOUT)
         .build()

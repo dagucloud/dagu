@@ -20,8 +20,9 @@ use windows_core::{HSTRING, IInspectable};
 use super::{Notice, Permission};
 use crate::window;
 
-/// The OS settings that turn the notifications of the app on and off.
-pub(super) const SETTINGS: Option<&str> = Some("Settings");
+/// The key of the name of the OS settings that turn the notifications of
+/// the app on and off.
+pub(super) const SETTINGS: Option<&'static str> = Some("notify.settingsWindows");
 const SETTINGS_URL: &str = "ms-settings:notifications";
 /// The most toasts that the app holds. A toast tells its click only while
 /// the app holds it.

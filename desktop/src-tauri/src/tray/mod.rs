@@ -41,6 +41,7 @@ use tauri::menu::{
 use tauri::tray::TrayIconBuilder;
 use tauri::{AppHandle, Manager, RunEvent, Wry};
 
+use crate::i18n::{t, tf};
 use crate::notify::{self, Target};
 use crate::runs::{Attention, Run};
 use crate::service::{self, Command, Registration, State, Status};
@@ -64,8 +65,6 @@ const RESTART_POLL: Duration = Duration::from_millis(500);
 const RELEASES: &str = "https://github.com/dagucloud/dagu/releases";
 /// The most runs that a submenu of runs lists.
 const MAX_LISTED_RUNS: usize = 10;
-const SETTINGS_LABEL: &str = "Settings…";
-const SHORTCUTS_LABEL: &str = "Keyboard Shortcuts…";
 
 // The IDs of the menu items.
 const OPEN: &str = "open";
@@ -253,7 +252,7 @@ fn tooltip(view: &View) -> String {
     .into_iter()
     .flatten()
     .collect();
-    format!("{TOOLTIP}: {}", lines.join(". "))
+    format!("{TOOLTIP}: {}", lines.join(t("status.join")))
 }
 
 /// Returns the menu that shows view: the tray's, or with in_window, the
@@ -297,39 +296,43 @@ fn menu(app: &AppHandle, view: &View, in_window: bool) -> tauri::Result<Menu<Wry
         line(notice)?;
     }
     if view.port_failed {
-        item(RETRY, "Retry", true)?;
-        item(OTHER_PORT, "Use Another Port", true)?;
+        item(RETRY, t("tray.retry"), true)?;
+        item(OTHER_PORT, t("tray.otherPort"), true)?;
     }
     if let Some(previous) = &view.previous_release {
-        item(PREVIOUS_RELEASE, &format!("Get Dagu {previous}…"), true)?;
+        item(
+            PREVIOUS_RELEASE,
+            &tf("tray.getRelease", &[("version", previous)]),
+            true,
+        )?;
     }
     if let Registration::Other(_) = view.registration {
-        item(SWITCH, "Switch to This Installation", true)?;
+        item(SWITCH, t("tray.switch"), true)?;
     }
     if view.registration == Registration::NeedsApproval {
-        item(ALLOW, "Allow Dagu Desktop in Login Items", true)?;
+        item(ALLOW, t("tray.allowLogin"), true)?;
     }
     // Dagu runs while the app runs, and Quit stops it. Only a service that
     // keeps failing waits for the user to try again.
     if view.control == Some(Control::Start) && !view.port_failed {
-        item(START, "Retry", true)?;
+        item(START, t("tray.retry"), true)?;
     }
     // The order follows Docker Desktop's: open the app, its settings and
     // troubleshooting, what needs the user, then the controls and Quit.
     separator()?;
-    action(OPEN, "Open Dagu", true, Icon::AppWindow)?;
+    action(OPEN, t("tray.open"), true, Icon::AppWindow)?;
     separator()?;
-    item(SETTINGS, SETTINGS_LABEL, true)?;
+    item(SETTINGS, t("tray.settings"), true)?;
     add(&Submenu::with_items(
         app,
-        "Troubleshoot",
+        t("tray.troubleshoot"),
         true,
         &[
-            &MenuItem::with_id(app, LOGS, "Show Logs", true, None::<&str>)?,
+            &MenuItem::with_id(app, LOGS, t("tray.showLogs"), true, None::<&str>)?,
             &MenuItem::with_id(
                 app,
                 DATA_FOLDER,
-                "Open Data Folder",
+                t("tray.openDataFolder"),
                 view.data_dir.is_some(),
                 None::<&str>,
             )?,
@@ -337,12 +340,17 @@ fn menu(app: &AppHandle, view: &View, in_window: bool) -> tauri::Result<Menu<Wry
     )?)?;
     let runs = [
         (
-            "Waiting for Approval",
+            t("tray.waitingForApproval"),
             SHOW_ALL_WAITING,
             &view.runs.waiting,
             true,
         ),
-        ("Failed Runs", SHOW_ALL_FAILED, &view.runs.failed, false),
+        (
+            t("tray.failedRuns"),
+            SHOW_ALL_FAILED,
+            &view.runs.failed,
+            false,
+        ),
     ];
     if runs.iter().any(|(_, _, runs, _)| !runs.is_empty()) {
         separator()?;
@@ -357,24 +365,29 @@ fn menu(app: &AppHandle, view: &View, in_window: bool) -> tauri::Result<Menu<Wry
         Offer::Restart(version) => {
             item(
                 RESTART_TO_UPDATE,
-                &format!("Restart to Update to {version}"),
+                &tf("tray.restartToUpdate", &[("version", version)]),
                 true,
             )?;
         }
-        Offer::PackageManager(manager) => line(&format!("Update with {manager}"))?,
-        Offer::Releases | Offer::Check => item(UPDATES, "Check for Updates…", true)?,
+        Offer::PackageManager(manager) => line(&tf("tray.updateWith", &[("manager", manager)]))?,
+        Offer::Releases | Offer::Check => item(UPDATES, t("tray.checkForUpdates"), true)?,
     }
     match view.paused {
-        Some(true) => action(RESUME, "Resume Schedules", true, Icon::Play)?,
-        paused => action(PAUSE, "Pause Schedules", paused.is_some(), Icon::Pause)?,
+        Some(true) => action(RESUME, t("tray.resumeSchedules"), true, Icon::Play)?,
+        paused => action(
+            PAUSE,
+            t("tray.pauseSchedules"),
+            paused.is_some(),
+            Icon::Pause,
+        )?,
     }
     // The tray's Quit stops Dagu; the window's only ends the app.
     let quit = if !in_window {
-        "Quit Dagu Desktop"
+        t("tray.quit")
     } else if view.registration == Registration::WhileOpen {
-        "Quit Dagu Desktop (Dagu stops)"
+        t("tray.quitStopsDagu")
     } else {
-        "Quit Dagu Desktop (Dagu keeps running)"
+        t("tray.quitKeepsDagu")
     };
     action(QUIT, quit, true, Icon::Power)?;
     Ok(menu)
@@ -412,7 +425,7 @@ fn runs_menu(
         submenu.append(&MenuItem::with_id(
             app,
             show_all,
-            "Show All in Dagu",
+            t("tray.showAll"),
             true,
             None::<&str>,
         )?)?;
@@ -452,13 +465,13 @@ pub(crate) fn app_menu(
                 app.package_info().name.clone(),
                 true,
                 &[
-                    &MenuItem::with_id(app, SETTINGS, SETTINGS_LABEL, true, settings_key)?,
+                    &MenuItem::with_id(app, SETTINGS, t("tray.settings"), true, settings_key)?,
                     &PredefinedMenuItem::separator(app)?,
-                    &PredefinedMenuItem::hide(app, None)?,
+                    &PredefinedMenuItem::hide(app, Some(t("menu.hide")))?,
                     &MenuItem::with_id(
                         app,
                         CLOSE_WINDOWS,
-                        "Close All Windows",
+                        t("menu.closeAllWindows"),
                         true,
                         Some("CmdOrCtrl+Q"),
                     )?,
@@ -466,34 +479,34 @@ pub(crate) fn app_menu(
             )?,
             &Submenu::with_items(
                 app,
-                "Edit",
+                t("menu.edit"),
                 true,
                 &[
-                    &PredefinedMenuItem::undo(app, None)?,
-                    &PredefinedMenuItem::redo(app, None)?,
-                    &PredefinedMenuItem::cut(app, None)?,
-                    &PredefinedMenuItem::copy(app, None)?,
-                    &PredefinedMenuItem::paste(app, None)?,
-                    &PredefinedMenuItem::select_all(app, None)?,
+                    &PredefinedMenuItem::undo(app, Some(t("menu.undo")))?,
+                    &PredefinedMenuItem::redo(app, Some(t("menu.redo")))?,
+                    &PredefinedMenuItem::cut(app, Some(t("menu.cut")))?,
+                    &PredefinedMenuItem::copy(app, Some(t("menu.copy")))?,
+                    &PredefinedMenuItem::paste(app, Some(t("menu.paste")))?,
+                    &PredefinedMenuItem::select_all(app, Some(t("menu.selectAll")))?,
                 ],
             )?,
             &Submenu::with_items(
                 app,
-                "Window",
+                t("menu.window"),
                 true,
                 &[
-                    &PredefinedMenuItem::minimize(app, None)?,
-                    &PredefinedMenuItem::close_window(app, None)?,
+                    &PredefinedMenuItem::minimize(app, Some(t("menu.minimize")))?,
+                    &PredefinedMenuItem::close_window(app, Some(t("menu.closeWindow")))?,
                 ],
             )?,
             &Submenu::with_items(
                 app,
-                "Help",
+                t("menu.help"),
                 true,
                 &[&MenuItem::with_id(
                     app,
                     SHORTCUTS,
-                    SHORTCUTS_LABEL,
+                    t("tray.shortcuts"),
                     true,
                     help_key,
                 )?],
@@ -616,6 +629,27 @@ fn observe(
     view
 }
 
+/// Shows the menu and the tooltip again in the language of the app.
+pub(crate) fn relabel(app: &AppHandle) {
+    let tray = app.state::<Tray>();
+    let view = tray.view.lock().unwrap().clone();
+    let shown = if tray.shown {
+        let Some(icon) = app.tray_by_id(TRAY) else {
+            return;
+        };
+        menu(app, &view, false)
+            .and_then(|menu| icon.set_menu(Some(menu)))
+            .and_then(|()| icon.set_tooltip(Some(tooltip(&view))))
+    } else {
+        menu(app, &view, true).and_then(|menu| app.set_menu(menu).map(drop))
+    };
+    if let Err(err) = shown {
+        eprintln!("Dagu Desktop: cannot update the menu: {err}");
+    }
+    // The notices of the view were written in the language before.
+    poll_now(app);
+}
+
 /// Shows view in the menu and the tooltip, when it changed.
 fn show_view(app: &AppHandle, view: View) {
     let tray = app.state::<Tray>();
@@ -677,7 +711,7 @@ fn act(app: &AppHandle, id: &str) -> Result<(), String> {
         OTHER_PORT => {
             let port = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
                 .and_then(|listener| listener.local_addr())
-                .map_err(|err| format!("Cannot find a free port: {err}"))?
+                .map_err(|err| tf("error.noFreePort", &[("err", &err)]))?
                 .port();
             save(|settings| service::settings::set_port(settings, port))?;
             restart()?;
@@ -685,14 +719,14 @@ fn act(app: &AppHandle, id: &str) -> Result<(), String> {
         }
         DATA_FOLDER => {
             if let Some(data) = view.data_dir {
-                window::open(data).map_err(|err| format!("Cannot open the data folder: {err}"))?;
+                window::open(data).map_err(|err| tf("error.openDataFolder", &[("err", &err)]))?;
             }
         }
         LOGS => {
             let desktop = service::desktop_folder()
-                .map_err(|err| format!("Cannot find the Dagu Desktop folder: {err}"))?;
+                .map_err(|err| tf("error.desktopFolder", &[("err", &err)]))?;
             window::open(service::log_file(&desktop))
-                .map_err(|err| format!("Cannot open the logs: {err}"))?;
+                .map_err(|err| tf("error.openLogs", &[("err", &err)]))?;
         }
         PREVIOUS_RELEASE => {
             let previous = app
@@ -704,14 +738,10 @@ fn act(app: &AppHandle, id: &str) -> Result<(), String> {
                 .clone();
             if let Some(previous) = previous {
                 window::open(format!("{RELEASES}/tag/v{previous}"))
-                    .map_err(|err| format!("Cannot open the browser: {err}"))?;
+                    .map_err(|err| tf("error.openBrowser", &[("err", &err)]))?;
             }
         }
-        UPDATES if update::offer(app) == Offer::Check => update::check_now(app),
-        UPDATES => {
-            window::open(RELEASES).map_err(|err| format!("Cannot open the browser: {err}"))?;
-        }
-        RESTART_TO_UPDATE => update::restart(app)?,
+        UPDATES | RESTART_TO_UPDATE => update(app)?,
         #[cfg(target_os = "linux")]
         SWITCH => show_registration(app, service::systemd::switch()?),
         #[cfg(target_os = "macos")]
@@ -726,11 +756,41 @@ fn act(app: &AppHandle, id: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// Updates the app as the update item of the menu does: it restarts with a
+/// downloaded update, checks for one and tells what it found, or opens the
+/// releases page where the app does not update itself.
+fn update(app: &AppHandle) -> Result<(), String> {
+    match update::offer(app) {
+        Offer::Restart(_) => update::restart(app),
+        Offer::Check => {
+            update::check_now(app);
+            Ok(())
+        }
+        Offer::PackageManager(manager) => Err(tf("tray.updateWith", &[("manager", &manager)])),
+        Offer::Releases => {
+            window::open(RELEASES).map_err(|err| tf("error.openBrowser", &[("err", &err)]))
+        }
+    }
+}
+
+/// Updates the app as its menu does, for the update notice of the web UI
+/// in its window. A failure shows in a dialog, as from the menu.
+#[tauri::command]
+pub(crate) fn update_app(app: AppHandle) {
+    if let Err(err) = update(&app) {
+        tell(&app, err);
+    }
+}
+
 fn set_schedules_paused(app: &AppHandle, paused: bool) -> Result<(), String> {
-    let verb = if paused { "pause" } else { "resume" };
+    let failed = if paused {
+        "error.pauseSchedules"
+    } else {
+        "error.resumeSchedules"
+    };
     app.state::<Arc<Locator>>()
         .set_scheduler_paused(paused)
-        .map_err(|err| format!("Cannot {verb} the schedules: {err}"))?;
+        .map_err(|err| tf(failed, &[("err", &err)]))?;
     poll_now(app);
     Ok(())
 }
@@ -767,8 +827,8 @@ fn close_windows(app: &AppHandle) {
 /// Starts the service again when Quit stopped it, as the app opens. A host
 /// that does not answer yet reads the desired state when it starts.
 pub(crate) fn start_after_quit() -> Result<(), String> {
-    let desktop = service::desktop_folder()
-        .map_err(|err| format!("Cannot find the Dagu Desktop folder: {err}"))?;
+    let desktop =
+        service::desktop_folder().map_err(|err| tf("error.desktopFolder", &[("err", &err)]))?;
     let mut quit = false;
     service::settings::update(&service::settings_file(&desktop), |settings| {
         quit = service::settings::start_after_quit(settings);
@@ -799,7 +859,7 @@ fn restart() -> Result<(), String> {
         || (status.state == State::Running && status.instance_id == before.instance_id)
     {
         if Instant::now() >= deadline {
-            return Err("Dagu has not started again yet; the tray shows when it does.".to_owned());
+            return Err(t("error.notRestartedYet").to_owned());
         }
         thread::sleep(RESTART_POLL);
         status = service::send(Command::Status)?;
@@ -809,24 +869,24 @@ fn restart() -> Result<(), String> {
             state: State::Failed,
             message,
             ..
-        } => Err(format!(
-            "Dagu keeps stopping. {}",
-            message.unwrap_or_default()
+        } => Err(tf(
+            "error.keepsStopping",
+            &[("message", &message.unwrap_or_default())],
         )),
         Status {
             state: State::Running,
             url: None,
             tcp_error: Some(err),
             ..
-        } => Err(format!("Browsers cannot reach Dagu: {err}")),
+        } => Err(tf("error.browsersCannotReach", &[("err", &err)])),
         _ => Ok(()),
     }
 }
 
 /// Applies change to the settings file of the user.
 fn save(change: impl FnOnce(&mut Map<String, Value>)) -> Result<(), String> {
-    let desktop = service::desktop_folder()
-        .map_err(|err| format!("Cannot find the Dagu Desktop folder: {err}"))?;
+    let desktop =
+        service::desktop_folder().map_err(|err| tf("error.desktopFolder", &[("err", &err)]))?;
     service::settings::update(&service::settings_file(&desktop), |settings| {
         change(settings);
         true

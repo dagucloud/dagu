@@ -6,6 +6,7 @@
 'use strict';
 
 (() => {
+  const t = desktopText.t;
   const login = element('launch-at-login');
   const minimized = element('start-minimized');
   const schedules = element('schedules');
@@ -23,9 +24,7 @@
     const hint = element('port-hint');
     hint.hidden = !edited();
     hint.classList.toggle('invalid', !port.validity.valid);
-    hint.textContent = port.validity.valid
-      ? 'Enter to save · Esc to undo'
-      : 'Enter a port from 1 to 65535.';
+    hint.textContent = t(port.validity.valid ? 'settings.portEdit' : 'settings.portInvalid');
     element('save-port').disabled = !port.validity.valid || !edited();
   }
 
@@ -33,17 +32,19 @@
     login.checked = view.startup.launchAtLogin;
     minimized.checked = view.startup.startMinimized;
     minimized.disabled = !login.checked || !view.trayAvailable;
-    element('minimized-hint').textContent = view.trayAvailable
-      ? 'Keep the window closed at login.'
-      : 'A system tray is required to hide the window.';
+    element('minimized-hint').textContent = t(
+      view.trayAvailable ? 'settings.startMinimizedHint' : 'settings.noTray',
+    );
     paused = view.schedulesPaused;
     schedules.disabled = paused == null;
-    schedules.textContent = paused ? 'Resume Schedules' : 'Pause Schedules';
-    element('schedule-hint').textContent = paused == null
-      ? 'Schedule status unavailable.'
-      : paused
-        ? 'Paused. You can still start runs manually.'
-        : 'Pause to skip scheduled runs. Active runs continue.';
+    schedules.textContent = t(paused ? 'tray.resumeSchedules' : 'tray.pauseSchedules');
+    element('schedule-hint').textContent = t(
+      paused == null
+        ? 'settings.schedulesUnknown'
+        : paused
+          ? 'settings.schedulesPausedHint'
+          : 'settings.schedulesRunningHint',
+    );
 
     // Preserve an unfinished edit across window switches and other saves.
     if (!edited()) port.value = view.port ?? '';
@@ -53,20 +54,19 @@
     const availability = element('availability');
     availability.hidden = false;
     availability.classList.toggle('online', Boolean(view.url));
-    availability.textContent = view.url
-      ? 'Browser available'
-      : 'Browser unavailable';
-    showValue('url', view.url, 'Check the Dagu menu for details.');
+    availability.textContent = t(view.url ? 'settings.browserAvailable' : 'settings.browserUnavailable');
+    showValue('url', view.url, t('settings.checkMenu'));
     coordinator.checked = view.coordinator;
     element('worker-details').hidden =
       !view.coordinator && !view.coordinatorAddress && !view.caFile;
-    showValue('coordinator-address', view.coordinatorAddress, 'Not running');
-    showValue('ca-file', view.caFile, 'Not created yet');
+    showValue('coordinator-address', view.coordinatorAddress, t('settings.notRunning'));
+    showValue('ca-file', view.caFile, t('settings.notCreated'));
 
-    const user = view.username ?? 'the desktop user';
-    element('sign-in').textContent = view.browserPassword
-      ? `Sign in as ${user}.`
-      : `Use the existing password for ${user}. Dagu Desktop does not store it.`;
+    const user = view.username ?? t('settings.desktopUser');
+    element('sign-in').textContent = t(
+      view.browserPassword ? 'settings.signInAs' : 'settings.existingPassword',
+      { user },
+    );
     element('sign-in-section').hidden = !view.browserPassword && !view.username;
     element('show-browser-password').hidden = !view.browserPassword;
     element('change-browser-password').hidden = !view.browserPassword;
@@ -84,8 +84,8 @@
         ...clients.map(({ id, name }) => new Option(name, id)),
       );
       if (clients.some(({ id }) => id === chosen)) client.value = chosen;
-      element('client-count').textContent = `${clients.length} detected`;
     }
+    element('client-count').textContent = t('settings.detected', { count: clients.length });
     element('mcp-form').hidden = clients.length === 0;
     element('tools').hidden = !view.commandLineTool && clients.length === 0;
     element('maintenance').hidden = !view.notices && !view.removable;
@@ -102,8 +102,8 @@
     run(
       'save_startup',
       { startup },
-      'Saving startup settings…',
-      'Saved. Changes apply at the next startup.',
+      t('settings.savingStartup'),
+      t('settings.savedStartup'),
     );
   });
   element('notified').addEventListener('change', (event) => {
@@ -112,8 +112,8 @@
     run(
       'set_notified',
       { key: status, on: event.target.checked },
-      'Saving notifications…',
-      'Saved.',
+      t('settings.savingNotifications'),
+      t('settings.saved'),
     );
   });
   schedules.addEventListener('click', () => {
@@ -121,8 +121,8 @@
     run(
       'set_schedules_paused',
       { paused: !paused },
-      paused ? 'Resuming schedules…' : 'Pausing schedules…',
-      paused ? 'Schedules resumed.' : 'Schedules paused.',
+      t(paused ? 'settings.resumingSchedules' : 'settings.pausingSchedules'),
+      t(paused ? 'settings.schedulesResumed' : 'settings.schedulesPaused'),
     );
   });
   port.addEventListener('input', updateSave);
@@ -139,16 +139,16 @@
     run(
       'save_port',
       { port: port.valueAsNumber },
-      'Saving port…',
-      'Port saved.',
+      t('settings.savingPort'),
+      t('settings.portSaved'),
     );
   });
   coordinator.addEventListener('change', () =>
     run(
       'save_coordinator',
       { enabled: coordinator.checked },
-      'Saving coordinator settings…',
-      'Coordinator settings saved.',
+      t('settings.savingCoordinator'),
+      t('settings.coordinatorSaved'),
     ),
   );
   element('mcp-form').addEventListener('submit', (event) => {
@@ -156,7 +156,7 @@
     run(
       'set_up_mcp_client',
       { client: client.value, role: element('mcp-role').value },
-      'Setting up MCP client…',
+      t('settings.settingUpMcp'),
     );
   });
 

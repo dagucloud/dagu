@@ -2,8 +2,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 /// The commands of the app. Each window may call only those that its
-/// capability grants: the window of Dagu those of the stream adapter and of
-/// downloads (`capabilities/window.json`, RFC 033 §Desktop window), and
+/// capability grants: the window of Dagu those of the stream adapter, of
+/// downloads, of the language and of the update (`capabilities/window.json`, RFC 033
+/// §Desktop window), every panel the one that reads its texts, and
 /// Settings and the welcome panel their own (`capabilities/settings.json`,
 /// `capabilities/welcome.json`), both the commands that read and set up the
 /// notifications, Settings alone the one that turns them off by status, and
@@ -31,6 +32,9 @@ const COMMANDS: &[&str] = &[
     "remove_app",
     "show_notices",
     "show_shortcuts",
+    "read_messages",
+    "set_locale",
+    "update_app",
     "read_notifications",
     "set_up_notifications",
     "set_notified",

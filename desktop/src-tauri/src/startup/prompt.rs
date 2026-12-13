@@ -31,6 +31,7 @@ mod os {
     use std::process::{Command, Stdio};
 
     use super::Typed;
+    use crate::i18n::tf;
 
     const OSASCRIPT: &str = "/usr/bin/osascript";
 
@@ -38,7 +39,12 @@ mod os {
         let Some(username) = ask(message, username, false)? else {
             return Ok(None);
         };
-        let Some(password) = ask(&format!("The password of {username}:"), "", true)? else {
+        let Some(password) = ask(
+            &tf("setup.passwordOf", &[("username", &username)]),
+            "",
+            true,
+        )?
+        else {
             return Ok(None);
         };
         Ok(Some(Typed { username, password }))
@@ -80,6 +86,7 @@ mod os {
     use std::process::{Command, Output, Stdio};
 
     use super::Typed;
+    use crate::i18n::{t, tf};
 
     const TITLE: &str = "Dagu";
 
@@ -89,9 +96,7 @@ mod os {
             typed => typed,
         }
         .map_err(|err| match err.kind() {
-            io::ErrorKind::NotFound => {
-                io::Error::other("Dagu Desktop needs zenity or kdialog to ask for the password.")
-            }
+            io::ErrorKind::NotFound => io::Error::other(t("setup.needsZenity")),
             _ => err,
         })
     }
@@ -126,7 +131,7 @@ mod os {
         else {
             return Ok(None);
         };
-        let prompt = format!("The password of {username}:");
+        let prompt = tf("setup.passwordOf", &[("username", &username)]);
         let Some(password) =
             run(Command::new("kdialog").args(["--title", TITLE, "--password", prompt.as_str()]))?
         else {

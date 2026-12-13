@@ -74,6 +74,18 @@ export interface DesktopBridge {
   ): Promise<SaveOutcome>;
   /** Saves data in a file that the user picks, named filename by default. */
   saveFile(data: Blob, filename: string): Promise<SaveOutcome>;
+  /**
+   * The language of the app's own text, which the page starts with until
+   * the user picks one. An app older than the language bridge has none.
+   */
+  readonly locale?: string;
+  /** Tells the app the language that the user picked, for its menus. */
+  setLocale?(locale: string): Promise<void>;
+  /**
+   * Updates the app as its menu does: it restarts with a downloaded update,
+   * or checks for one and tells the user in a dialog.
+   */
+  updateApp?(): Promise<void>;
 }
 
 declare global {

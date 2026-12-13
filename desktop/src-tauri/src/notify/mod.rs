@@ -24,6 +24,7 @@ use std::thread;
 use serde::Serialize;
 use tauri::{AppHandle, Manager};
 
+use crate::i18n::{t, tf};
 use crate::{runs, service, startup, window};
 
 // The pages that the text of a target names first.
@@ -33,8 +34,6 @@ const DAGU_PAGE: &str = "dagu";
 
 /// The windows of the app's panels, which show the permission.
 const PANELS: &[&str] = &["welcome", "settings"];
-/// What the user does once the OS asks to allow the notifications.
-const ASKED: &str = "Choose Allow in the notification that just appeared.";
 
 /// A notification, which opens target when the user clicks it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -139,7 +138,7 @@ pub(crate) fn post(notice: &Notice) {
 pub(crate) async fn read_notifications() -> Result<Notifications, String> {
     Ok(Notifications {
         permission: os::permission(),
-        settings: os::SETTINGS,
+        settings: os::SETTINGS.map(t),
         muted: read_settings()?.notifications.muted,
     })
 }
@@ -148,9 +147,7 @@ pub(crate) async fn read_notifications() -> Result<Notifications, String> {
 #[tauri::command]
 pub(crate) async fn set_notified(key: String, on: bool) -> Result<(), String> {
     if !runs::TOLD_STATUSES.iter().any(|(_, told)| *told == key) {
-        return Err(format!(
-            "Dagu Desktop does not tell of runs that are {key}."
-        ));
+        return Err(tf("notify.unknownStatus", &[("key", &key)]));
     }
     service::settings::update(&settings_file()?, |settings| {
         service::settings::set_notified(settings, &key, on);
@@ -160,8 +157,8 @@ pub(crate) async fn set_notified(key: String, on: bool) -> Result<(), String> {
 }
 
 fn settings_file() -> Result<std::path::PathBuf, String> {
-    let desktop = service::desktop_folder()
-        .map_err(|err| format!("Cannot find the Dagu Desktop folder: {err}"))?;
+    let desktop =
+        service::desktop_folder().map_err(|err| tf("error.desktopFolder", &[("err", &err)]))?;
     Ok(service::settings_file(&desktop))
 }
 
@@ -177,16 +174,19 @@ pub(crate) async fn set_up_notifications(app: AppHandle) -> Result<String, Strin
     match os::permission() {
         Permission::NotAsked => {
             os::request(move |_| refresh_panels(&app));
-            Ok(ASKED.to_owned())
+            Ok(t("notify.asked").to_owned())
         }
         Permission::Allowed | Permission::Denied => {
-            let settings = os::SETTINGS.ok_or("Your desktop has no notification settings.")?;
-            os::open_settings().map_err(|err| format!("Cannot open {settings}: {err}"))?;
+            let settings = os::SETTINGS.map(t).ok_or(t("notify.noSettings"))?;
+            os::open_settings().map_err(|err| {
+                tf(
+                    "notify.cannotOpenSettings",
+                    &[("settings", &settings), ("err", &err)],
+                )
+            })?;
             Ok(String::new())
         }
-        Permission::Unavailable => {
-            Err("This computer does not show notifications from Dagu Desktop.".to_owned())
-        }
+        Permission::Unavailable => Err(t("notify.unavailable").to_owned()),
     }
 }
 

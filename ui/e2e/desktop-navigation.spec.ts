@@ -101,8 +101,13 @@ test('desktop history shortcuts leave editors in control @webkit', async ({
   await expect(page).toHaveURL(origin + '/dags/backup');
 });
 
+const english: Record<string, string> = JSON.parse(
+  fs.readFileSync(path.join(__dirname, '../../desktop/locales/en.json'), 'utf8')
+);
+// The app fills each {{key}} mark of the startup page with its text.
 const splash = fs
   .readFileSync(path.join(__dirname, '../../desktop/splash/index.html'), 'utf8')
+  .replace(/\{\{([\w.]+)\}\}/g, (_, key: string) => english[key] ?? key)
   .replace('<!-- stage -->', 'Connecting to the local service');
 
 function serveMascot(page: Page) {
