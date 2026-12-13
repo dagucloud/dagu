@@ -19,7 +19,12 @@ import { I18nText } from '@/i18n/I18nText';
 import { useI18n } from '@/i18n/I18nProvider';
 import dayjs from '@/lib/dayjs';
 import { AccountDialog } from './dialogs';
-import { AccessSummary, AccountState, type ServiceAccount } from './shared';
+import {
+  AccessSummary,
+  AccountState,
+  orFailure,
+  type ServiceAccount,
+} from './shared';
 
 /** Lists the service accounts the user manages. */
 export default function ServiceAccountsPage() {
@@ -38,9 +43,9 @@ export default function ServiceAccountsPage() {
   }, [appBarContext]);
 
   const fetchAccounts = useCallback(async () => {
-    const { data, error } = await client.GET('/service-accounts', {
-      params: { query: { remoteNode } },
-    });
+    const { data, error } = await orFailure(
+      client.GET('/service-accounts', { params: { query: { remoteNode } } })
+    );
     if (data) {
       setAccounts(data.serviceAccounts);
       setError(null);

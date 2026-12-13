@@ -32,7 +32,7 @@ import {
   SurfaceFields,
   type AccessDraft,
 } from '../api-keys/keyForm';
-import { refusalMessage, type ServiceAccount } from './shared';
+import { orFailure, refusalMessage, type ServiceAccount } from './shared';
 
 type APIKey = components['schemas']['APIKey'];
 
@@ -187,22 +187,24 @@ export function AccountDialog({
       description,
       ...accessPayload(access, projectsOn, account),
     };
-    const result = account
-      ? await client.PATCH('/service-accounts/{serviceAccountId}', {
-          params: {
-            path: { serviceAccountId: account.id },
-            query: { remoteNode },
-          },
-          body: fields,
-        })
-      : await client.POST('/service-accounts', {
-          params: { query: { remoteNode } },
-          body: {
-            ...fields,
-            role: fields.role ?? access.role,
-            description: description || undefined,
-          },
-        });
+    const result = await orFailure(
+      account
+        ? client.PATCH('/service-accounts/{serviceAccountId}', {
+            params: {
+              path: { serviceAccountId: account.id },
+              query: { remoteNode },
+            },
+            body: fields,
+          })
+        : client.POST('/service-accounts', {
+            params: { query: { remoteNode } },
+            body: {
+              ...fields,
+              role: fields.role ?? access.role,
+              description: description || undefined,
+            },
+          })
+    );
     setSaving(false);
     if (!result.data) {
       setError(refusalMessage(result, 'account', isFreeLicense(license)));
@@ -267,24 +269,23 @@ export function KeyDialog({
     setSaving(true);
     setError(null);
     const body = { name, description, allowedSurfaces: surfaces };
-    const result = apiKey
-      ? await client.PATCH(
-          '/service-accounts/{serviceAccountId}/keys/{keyId}',
-          {
+    const result = await orFailure(
+      apiKey
+        ? client.PATCH('/service-accounts/{serviceAccountId}/keys/{keyId}', {
             params: {
               path: { serviceAccountId: accountId, keyId: apiKey.id },
               query: { remoteNode },
             },
             body,
-          }
-        )
-      : await client.POST('/service-accounts/{serviceAccountId}/keys', {
-          params: {
-            path: { serviceAccountId: accountId },
-            query: { remoteNode },
-          },
-          body: { ...body, description: description || undefined },
-        });
+          })
+        : client.POST('/service-accounts/{serviceAccountId}/keys', {
+            params: {
+              path: { serviceAccountId: accountId },
+              query: { remoteNode },
+            },
+            body: { ...body, description: description || undefined },
+          })
+    );
     setSaving(false);
     if (!result.data) {
       setError(

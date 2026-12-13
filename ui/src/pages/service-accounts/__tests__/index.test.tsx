@@ -1,7 +1,7 @@
 // Copyright (C) 2026 Yota Hamada
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import { Link, MemoryRouter, Route, Routes } from 'react-router-dom';
 import { render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -83,7 +83,7 @@ function answer(status: number, body?: unknown) {
   };
 }
 
-function renderAt(path: string) {
+function renderAt(path: string, extra?: React.ReactNode) {
   render(
     <ConfigContext.Provider value={{ basePath: '/' } as Config}>
       <AppBarContext.Provider value={appBarValue}>
@@ -95,6 +95,7 @@ function renderAt(path: string) {
               element={<ServiceAccountPage />}
             />
           </Routes>
+          {extra}
         </MemoryRouter>
       </AppBarContext.Provider>
     </ConfigContext.Provider>
@@ -208,6 +209,40 @@ describe('Service accounts', () => {
     const dialog = await createKey('ci-bot-2');
 
     expect(await within(dialog).findByRole('alert')).toHaveTextContent(message);
+  });
+
+  // A timeout makes the client throw; the dialog says so and can retry.
+  it('keeps a dialog usable when a request gets no answer', async () => {
+    await openAccount();
+    client.POST.mockRejectedValue(new Error('timeout'));
+
+    const dialog = await createKey('ci-bot-2');
+
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent(
+      'The request failed.'
+    );
+    expect(
+      within(dialog).getByRole('button', { name: 'Create key' })
+    ).toBeEnabled();
+  });
+
+  // Moving to another account starts a fresh view, so the previous
+  // account's name never stands beside an action on the next one.
+  it('shows nothing of the previous account while the next one loads', async () => {
+    client.GET.mockResolvedValueOnce(
+      answer(200, { serviceAccount: ciBot, apiKeys: [ciKey] })
+    );
+    client.GET.mockReturnValue(new Promise(() => undefined));
+    renderAt(
+      '/service-accounts/sa-1',
+      <Link to="/service-accounts/sa-2">next</Link>
+    );
+    await screen.findByRole('heading', { name: /ci-bot/ });
+
+    await userEvent.setup().click(screen.getByRole('link', { name: 'next' }));
+
+    expect(screen.queryByRole('heading', { name: /ci-bot/ })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Delete' })).toBeNull();
   });
 
   it('names a taken account name', async () => {

@@ -3,7 +3,6 @@
 
 import { components } from '@/api/v1/schema';
 import { RoleBadge } from '@/components/project/RoleBadge';
-import { useProjects } from '@/contexts/ProjectContext';
 import { I18nText } from '@/i18n/I18nText';
 
 export type ServiceAccount = components['schemas']['ServiceAccount'];
@@ -11,8 +10,20 @@ export type ServiceAccount = components['schemas']['ServiceAccount'];
 /** What the API client answers for a request that may be refused. */
 export type APIResult = {
   error?: { code?: string; message?: string };
-  response: Response;
+  response: Pick<Response, 'ok' | 'status'>;
 };
+
+/** A request that failed before the server answered, such as on a timeout. */
+type Failure = {
+  data?: undefined;
+  error?: undefined;
+  response: { ok: false; status: 0 };
+};
+
+/** The answer of a request, or a Failure when the server gave none. */
+export function orFailure<T>(request: Promise<T>): Promise<T | Failure> {
+  return request.catch((): Failure => ({ response: { ok: false, status: 0 } }));
+}
 
 /** The request a refusal answers, which decides how its status reads. */
 export type Request = 'account' | 'createKey' | 'key';
@@ -50,20 +61,22 @@ export function refusalMessage(
   return result.error?.message || 'The request failed.';
 }
 
-/** Shows an account's role, and its grants on projects or workspaces. */
+/** Shows an account's role, and each of its project and workspace grants. */
 export function AccessSummary({ account }: { account: ServiceAccount }) {
-  const { enabled: projectsOn } = useProjects();
-  const grants = projectsOn
-    ? (account.projectGrants ?? []).map((grant) => ({
-        name: grant.project,
+  const grants = [
+    ...(account.projectGrants ?? []).map((grant) => ({
+      type: 'Project',
+      name: grant.project,
+      role: grant.role,
+    })),
+    ...(account.workspaceAccess.all ? [] : account.workspaceAccess.grants).map(
+      (grant) => ({
+        type: 'Workspace',
+        name: grant.workspace,
         role: grant.role,
-      }))
-    : account.workspaceAccess.all
-      ? []
-      : account.workspaceAccess.grants.map((grant) => ({
-          name: grant.workspace,
-          role: grant.role,
-        }));
+      })
+    ),
+  ];
   return (
     <div className="flex flex-col items-start gap-0.5">
       <RoleBadge
@@ -72,10 +85,10 @@ export function AccessSummary({ account }: { account: ServiceAccount }) {
       />
       {grants.map((grant) => (
         <span
-          key={grant.name}
+          key={`${grant.type}:${grant.name}`}
           className="whitespace-normal break-words text-xs text-muted-foreground"
         >
-          {grant.name}: {grant.role}
+          <I18nText text={grant.type} /> {grant.name}: {grant.role}
         </span>
       ))}
     </div>

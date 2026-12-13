@@ -43,6 +43,7 @@ import { AccountDialog, KeyDialog } from './dialogs';
 import {
   AccessSummary,
   AccountState,
+  orFailure,
   refusalMessage,
   type APIResult,
   type Request,
@@ -51,15 +52,35 @@ import {
 
 type APIKey = components['schemas']['APIKey'];
 
-/** Shows a service account's access and keys, with their actions. */
+/**
+ * Shows a service account's access and keys, with their actions. Another
+ * account or node starts a fresh view, so no action reaches an account
+ * other than the one shown.
+ */
 export default function ServiceAccountPage() {
   const { serviceAccountId = '' } = useParams();
+  const remoteNode = useContext(AppBarContext).selectedRemoteNode || 'local';
+  return (
+    <AccountView
+      key={`${remoteNode}/${serviceAccountId}`}
+      serviceAccountId={serviceAccountId}
+      remoteNode={remoteNode}
+    />
+  );
+}
+
+function AccountView({
+  serviceAccountId,
+  remoteNode,
+}: {
+  serviceAccountId: string;
+  remoteNode: string;
+}) {
   const client = useClient();
   const navigate = useNavigate();
   const license = useLicense();
   const { ts } = useI18n();
   const appBarContext = useContext(AppBarContext);
-  const remoteNode = appBarContext.selectedRemoteNode || 'local';
   const [account, setAccount] = useState<ServiceAccount | null>(null);
   const [keys, setKeys] = useState<APIKey[]>([]);
   const [notFound, setNotFound] = useState(false);
@@ -77,9 +98,10 @@ export default function ServiceAccountPage() {
   }, [appBarContext]);
 
   const fetchAccount = useCallback(async () => {
-    const { data, error, response } = await client.GET(
-      '/service-accounts/{serviceAccountId}',
-      { params: { path: { serviceAccountId }, query: { remoteNode } } }
+    const { data, error, response } = await orFailure(
+      client.GET('/service-accounts/{serviceAccountId}', {
+        params: { path: { serviceAccountId }, query: { remoteNode } },
+      })
     );
     if (data) {
       setAccount(data.serviceAccount);
@@ -108,19 +130,23 @@ export default function ServiceAccountPage() {
   const setDisabled = async (disabled: boolean) => {
     setDisabling(false);
     settle(
-      await client.PATCH('/service-accounts/{serviceAccountId}', {
-        params: { path, query: { remoteNode } },
-        body: { disabled },
-      }),
+      await orFailure(
+        client.PATCH('/service-accounts/{serviceAccountId}', {
+          params: { path, query: { remoteNode } },
+          body: { disabled },
+        })
+      ),
       'account'
     );
   };
 
   const deleteAccount = async () => {
     setDeleting(false);
-    const result = await client.DELETE('/service-accounts/{serviceAccountId}', {
-      params: { path, query: { remoteNode } },
-    });
+    const result = await orFailure(
+      client.DELETE('/service-accounts/{serviceAccountId}', {
+        params: { path, query: { remoteNode } },
+      })
+    );
     if (result.response.ok) {
       navigate('/service-accounts');
       return;
@@ -133,9 +159,11 @@ export default function ServiceAccountPage() {
     setDeletingKey(null);
     if (!key) return;
     settle(
-      await client.DELETE('/service-accounts/{serviceAccountId}/keys/{keyId}', {
-        params: { path: { ...path, keyId: key.id }, query: { remoteNode } },
-      }),
+      await orFailure(
+        client.DELETE('/service-accounts/{serviceAccountId}/keys/{keyId}', {
+          params: { path: { ...path, keyId: key.id }, query: { remoteNode } },
+        })
+      ),
       'key'
     );
   };
