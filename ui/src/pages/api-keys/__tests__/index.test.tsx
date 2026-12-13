@@ -26,6 +26,7 @@ import {
 } from '@/contexts/ProjectContext';
 import APIKeysPage from '..';
 import { APIKeyFormModal } from '../APIKeyFormModal';
+import { accessDraftOf, accessError } from '../keyForm';
 import { buildMCPServerURL } from '../mcpSetupPrompt';
 import userEvent from '@/test/userEvent';
 
@@ -558,6 +559,32 @@ describe('APIKeysPage', () => {
 
     await screen.findByText('api-key-user');
     expect(screen.queryByText(OWNER_LIMIT)).not.toBeInTheDocument();
+  });
+});
+
+// While projects are on, the editor does not show workspace grants, and an
+// edit that keeps them sends no workspace access, so they still give a role.
+describe('accessError', () => {
+  const saved = {
+    role: UserRole.viewer,
+    workspaceAccess: {
+      all: false,
+      grants: [{ workspace: 'ops', role: UserRole.operator }],
+    },
+    projectGrants: [{ project: 'weather', role: UserRole.operator }],
+  };
+
+  it.each([
+    ['keeps a workspace grant', saved, null],
+    [
+      'leaves no role',
+      { ...saved, workspaceAccess: { all: false, grants: [] } },
+      'need a role',
+    ],
+  ])('lets an edit drop the last project grant when it %s', (_c, s, want) => {
+    const draft = accessDraftOf(s, true);
+    draft.projectAccess = { role: null, grants: [] };
+    expect(accessError(draft, true, 'need a role', s)).toBe(want);
   });
 });
 

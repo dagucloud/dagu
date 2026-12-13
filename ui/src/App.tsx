@@ -188,6 +188,7 @@ const STATIC_PAGE_TITLES = new Set([
   'Queues',
   'Remote Nodes',
   'Search',
+  'Service Accounts',
   'System Status',
   'Terminal',
   'Timeline',

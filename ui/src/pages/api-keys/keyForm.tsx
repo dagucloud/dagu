@@ -40,6 +40,7 @@ import { useProjects } from '@/contexts/ProjectContext';
 import { useCopyFeedback } from '@/hooks/useCopyFeedback';
 import { I18nProps } from '@/i18n/I18nProps';
 import { I18nText } from '@/i18n/I18nText';
+import { useI18n } from '@/i18n/I18nProvider';
 import { buildMCPServerURL, buildMCPSetupPrompt } from './mcpSetupPrompt';
 
 type WorkspaceAccess = components['schemas']['WorkspaceAccess'];
@@ -119,9 +120,16 @@ export function accessError(
 ): string | null {
   if (projectsOn) {
     // An edit that leaves access as saved sends none, so needs no check.
-    const changed =
-      Object.keys(projectAccessPayload(draft.projectAccess, saved)).length > 0;
-    return changed && !hasProjectAccess(draft.projectAccess) ? needRole : null;
+    // Workspace grants the editor does not show stay unless the edit sends
+    // workspace access, and they still give a role.
+    const payload = projectAccessPayload(draft.projectAccess, saved);
+    const keepsWorkspaces =
+      !payload.workspaceAccess &&
+      (saved?.workspaceAccess.grants.length ?? 0) > 0;
+    const changed = Object.keys(payload).length > 0;
+    return changed && !hasProjectAccess(draft.projectAccess) && !keepsWorkspaces
+      ? needRole
+      : null;
   }
   if (!draft.workspaceAccess.all && draft.workspaceAccess.grants.length === 0) {
     return 'Select at least one workspace';
@@ -278,6 +286,7 @@ export function CreatedKeyDialog({
   onDone: () => void;
 }) {
   const config = useConfig();
+  const { ts } = useI18n();
   const appBarContext = useContext(AppBarContext);
   const keyCopy = useCopyFeedback();
   const promptCopy = useCopyFeedback();
@@ -308,6 +317,7 @@ export function CreatedKeyDialog({
             <Button
               variant="outline"
               size="icon"
+              aria-label={ts('Copy')}
               onClick={() => void keyCopy.copy(secret)}
             >
               {keyCopy.copied ? (

@@ -1,7 +1,7 @@
 // Copyright (C) 2026 Yota Hamada
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-import { useCallback, useContext, useEffect, useState } from 'react';
+import { useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import {
   Ban,
@@ -92,17 +92,28 @@ function AccountView({
   const [keyDialog, setKeyDialog] = useState<APIKey | null | undefined>();
   const [deletingKey, setDeletingKey] = useState<APIKey | null>(null);
   const path = { serviceAccountId };
+  // The newest read wins, and nothing lands once the view is gone.
+  const latestRead = useRef(0);
+  const live = useRef(true);
+  useEffect(
+    () => () => {
+      live.current = false;
+    },
+    []
+  );
 
   useEffect(() => {
     appBarContext.setTitle('Service Accounts');
   }, [appBarContext]);
 
   const fetchAccount = useCallback(async () => {
+    const read = ++latestRead.current;
     const { data, error, response } = await orFailure(
       client.GET('/service-accounts/{serviceAccountId}', {
         params: { path: { serviceAccountId }, query: { remoteNode } },
       })
     );
+    if (read !== latestRead.current) return;
     if (data) {
       setAccount(data.serviceAccount);
       setKeys(data.apiKeys);
@@ -148,7 +159,7 @@ function AccountView({
       })
     );
     if (result.response.ok) {
-      navigate('/service-accounts');
+      if (live.current) navigate('/service-accounts');
       return;
     }
     settle(result, 'account');

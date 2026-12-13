@@ -26,13 +26,20 @@ import {
   type ServiceAccount,
 } from './shared';
 
-/** Lists the service accounts the user manages. */
+/**
+ * Lists the service accounts the user manages. Another node starts a fresh
+ * list, so no row of the previous node stays.
+ */
 export default function ServiceAccountsPage() {
+  const remoteNode = useContext(AppBarContext).selectedRemoteNode || 'local';
+  return <AccountList key={remoteNode} remoteNode={remoteNode} />;
+}
+
+function AccountList({ remoteNode }: { remoteNode: string }) {
   const client = useClient();
   const navigate = useNavigate();
   const { ts } = useI18n();
   const appBarContext = useContext(AppBarContext);
-  const remoteNode = appBarContext.selectedRemoteNode || 'local';
   const [accounts, setAccounts] = useState<ServiceAccount[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);

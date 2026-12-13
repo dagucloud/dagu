@@ -13,6 +13,7 @@ import {
 } from '@/api/v1/schema';
 import { AppBarContext } from '@/contexts/AppBarContext';
 import { ConfigContext, type Config } from '@/contexts/ConfigContext';
+import dayjs from '@/lib/dayjs';
 import userEvent from '@/test/userEvent';
 import ServiceAccountsPage from '..';
 import ServiceAccountPage from '../ServiceAccountPage';
@@ -144,7 +145,10 @@ describe('Service accounts', () => {
     const row = (await screen.findByText('ci-bot')).closest('tr')!;
     expect(within(row).getByText('operator')).toBeVisible();
     expect(within(row).getByText('2')).toBeVisible();
-    expect(within(row).getByText(/May 22, 2026/)).toBeVisible();
+    // The list shows times in the browser's zone.
+    expect(
+      within(row).getByText(dayjs(ciBot.lastUsedAt).format('MMM D, YYYY HH:mm'))
+    ).toBeVisible();
     expect(within(row).getByText('Enabled')).toBeVisible();
     expect(within(row).getByRole('link')).toHaveAttribute(
       'href',
