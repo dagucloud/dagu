@@ -234,6 +234,20 @@ func isolatedRun(ctx context.Context) bool {
 	return ok && rCtx.HasSandboxedStep && config.GetConfig(ctx).Sandbox.Mode == config.SandboxModeUser
 }
 
+// shareRunFolder holds the private folder of an isolated run shared, so that
+// a sandboxed agent step of another process on it ends first
+// (sandbox.ShareFolder). It returns the func that releases the folder.
+func shareRunFolder(ctx context.Context) (func(), error) {
+	if !isolatedRun(ctx) {
+		return func() {}, nil
+	}
+	unlock, err := sandbox.ShareFolder(ctx, GetDAGContext(ctx).RunPrivateDir, io.Discard)
+	if err != nil {
+		return func() {}, err
+	}
+	return unlock, nil
+}
+
 // gatedStep reports whether the step takes a place in the gate of its run. A
 // foreach step does not: its item bodies are steps of the run, which take
 // their own places. A human task runs no process. A call or parallel step
