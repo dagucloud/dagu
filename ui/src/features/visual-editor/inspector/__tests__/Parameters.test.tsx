@@ -531,6 +531,16 @@ describe.skipIf(!realSchema)('ParametersSection mcp.call', () => {
         filter: {},
         data: { type: 'object' },
         anys: { type: 'array', items: {} },
+        rows: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: {
+              n: { type: 'integer' },
+              kind: { type: 'string', enum: ['a', 'b'] },
+            },
+          },
+        },
         owner: { type: 'object', properties: { count: { type: 'integer' } } },
       },
     },
@@ -611,6 +621,24 @@ describe.skipIf(!realSchema)('ParametersSection mcp.call', () => {
     }
     wait();
     expect(view.argumentsOf()).toEqual({ filter: [1], anys: [[1]] });
+  });
+
+  // A move by the list's buttons is written key by key: items with other
+  // keys keep their places, and their keys stay with them.
+  it.each([
+    ['JSON items', 'anys', [{ a: 1 }, { b: 2 }, { c: 3 }]],
+    ['items shown as fields', 'rows', [{ n: 1 }, { kind: 'a' }, { n: 3 }]],
+  ])('moves %s with other keys down', (_, key, items) => {
+    const view = onQuery({ [key]: items });
+    const list = document.querySelector<HTMLElement>(
+      `[data-field-path="with.arguments.${key}"]`
+    )!;
+    const [down] = within(list).getAllByRole('button', { name: /move down/i });
+    fireEvent.click(down!);
+    wait();
+    expect(view.argumentsOf()).toEqual({
+      [key]: [items[1], items[0], items[2]],
+    });
   });
 
   // The step stores two own writes in another shape: an item added without
