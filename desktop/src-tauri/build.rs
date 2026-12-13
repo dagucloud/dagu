@@ -19,6 +19,7 @@ const COMMANDS: &[&str] = &[
     "save_file",
     "read_settings",
     "save_startup",
+    "set_schedules_paused",
     "read_shortcuts",
     "save_shortcuts",
     "save_port",

@@ -30,16 +30,20 @@ SPDX-License-Identifier: GPL-3.0-or-later
               <span>Start minimized<span class="hint" id="minimized-hint"></span></span>
               <input type="checkbox" class="switch" id="start-minimized" />
             </label>
-            <label class="row">
-              <span>Start Dagu automatically<span class="hint" id="service-hint"></span></span>
-              <input type="checkbox" class="switch" id="start-dagu-automatically" />
-            </label>
           </div>
         </section>
 
         <section>
           <h2>Local service</h2>
           <div class="group">
+            <div class="row">
+              <div>
+                <h3>Scheduled runs</h3>
+                <p class="hint" id="schedule-hint"></p>
+              </div>
+              <button type="button" id="schedules" aria-describedby="schedule-hint" disabled>Pause Schedules</button>
+            </div>
+
             <form id="port-form">
               <div class="row">
                 <div>
@@ -135,7 +139,7 @@ SPDX-License-Identifier: GPL-3.0-or-later
             </div>
             <div class="row" id="remove" hidden>
               <p class="hint">Stops scheduling, removes the service and quits Dagu Desktop. Active runs continue. Your data stays.</p>
-              <button type="button" id="remove-app" class="danger"></button>
+              <button type="button" id="remove-app" class="danger">Remove Dagu Desktop…</button>
             </div>
           </div>
         </section>

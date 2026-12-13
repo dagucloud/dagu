@@ -5,6 +5,7 @@
   "permissions": [
     "allow-read-settings",
     "allow-save-startup",
+    "allow-set-schedules-paused",
     "allow-save-port",
     "allow-save-coordinator",
     "allow-show-peer-token",

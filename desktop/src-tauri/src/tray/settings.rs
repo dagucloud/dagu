@@ -41,20 +41,13 @@ const PASSWORD_LENGTH: usize = 20;
 const PASSWORD_ALPHABET: &[u8] = b"abcdefghijkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 const CHANGE: &str = "Set New Password";
 const REMOVE: &str = "Remove and Quit";
-/// What removing takes away: on macOS, which keeps the app until the user
-/// deletes it, only the background service (RFC 033 §Uninstall).
-const REMOVE_LABEL: &str = if cfg!(target_os = "macos") {
-    "Remove Service and Quit…"
-} else {
-    "Remove Dagu Desktop…"
-};
 const REMOVE_QUESTION: &str = if cfg!(target_os = "macos") {
-    "Remove the background service and quit Dagu Desktop?"
+    "Prepare to uninstall Dagu Desktop?"
 } else {
     "Remove Dagu Desktop?"
 };
 const REMOVE_ENDING: &str = if cfg!(target_os = "macos") {
-    "Reopening Dagu Desktop restores the service."
+    "Dagu Desktop will quit and remove its background service. Move the app to the Trash to finish. Reopening it restores the service."
 } else {
     "Dagu Desktop then quits. Delete the AppImage to finish."
 };
@@ -69,7 +62,7 @@ const NOTICES: &str = "THIRD-PARTY-NOTICES.txt";
 pub(crate) struct View {
     startup: Startup,
     tray_available: bool,
-    service_hint: &'static str,
+    schedules_paused: Option<bool>,
     port: Option<u16>,
     /// The address a browser opens, while TCP listens.
     url: Option<String>,
@@ -92,8 +85,6 @@ pub(crate) struct View {
     mcp_clients: Vec<&'static crate::tools::mcp::Client>,
     /// Whether the page offers Remove Dagu Desktop.
     removable: bool,
-    /// The label of the button that removes.
-    remove_label: &'static str,
     /// Whether the app bundles the third-party notices, as on macOS and
     /// Linux.
     notices: bool,
@@ -156,8 +147,11 @@ pub(crate) async fn read_settings(
 ) -> Result<View, String> {
     let settings = read()?;
     let tray = app.state::<Tray>();
-    let registration = *tray.registration.lock().unwrap();
     let report = locator.report().ok();
+    let schedules_paused = report
+        .as_ref()
+        .filter(|report| report.refused.is_none() && !report.health.migrating())
+        .and_then(|_| locator.scheduler_paused().ok());
     let username = settings
         .desktop_user
         .as_ref()
@@ -168,7 +162,7 @@ pub(crate) async fn read_settings(
         mcp_clients: crate::tools::mcp::clients(),
         ..view(
             &settings,
-            registration,
+            schedules_paused,
             tray.shown,
             report.as_ref().and_then(|report| report.url.clone()),
             report.and_then(|report| report.coordinator),
@@ -197,6 +191,12 @@ pub(crate) async fn save_startup(app: AppHandle, startup: Startup) -> Result<(),
         return Err(err);
     }
     Ok(())
+}
+
+/// Pauses or resumes scheduled runs without stopping the local service.
+#[tauri::command]
+pub(crate) async fn set_schedules_paused(app: AppHandle, paused: bool) -> Result<(), String> {
+    super::set_schedules_paused(&app, paused)
 }
 
 /// Saves port as the port of the service, which restarts to listen on it.
@@ -280,8 +280,8 @@ pub(crate) async fn change_browser_password(app: AppHandle) -> Result<(), String
 /// Removes Dagu Desktop once the user confirms in a native dialog: its
 /// background service, its copies, and its login item. The app then quits.
 /// Runs in progress keep running, and the data stays.
-#[tauri::command]
-pub(crate) async fn remove_app(app: AppHandle) -> Result<(), String> {
+#[cfg_attr(not(target_os = "macos"), tauri::command)]
+pub(crate) fn remove_app(app: AppHandle) -> Result<(), String> {
     if !removable() {
         return Err("Remove Dagu Desktop with the way you installed it.".to_owned());
     }
@@ -392,7 +392,7 @@ fn read() -> Result<Settings, String> {
 /// the coordinator address that the server reports.
 fn view(
     settings: &Settings,
-    registration: Registration,
+    schedules_paused: Option<bool>,
     tray_available: bool,
     url: Option<String>,
     coordinator_address: Option<String>,
@@ -404,17 +404,7 @@ fn view(
     View {
         startup: settings.startup,
         tray_available,
-        service_hint: match registration {
-            Registration::NeedsApproval => "Allow Dagu Desktop in Login Items to run schedules.",
-            _ if !settings.should_start() => {
-                "Choose Start Dagu in the Dagu menu to run the server and scheduler."
-            }
-            Registration::WhileOpen => "Without systemd, Dagu runs only while the app is open.",
-            Registration::Registered if cfg!(target_os = "linux") => {
-                "Run the server and scheduler at system startup."
-            }
-            _ => "Run the server and scheduler when you sign in.",
-        },
+        schedules_paused,
         port: settings.port,
         url,
         coordinator: settings.coordinator.enabled,
@@ -428,8 +418,7 @@ fn view(
         command_line_tool: cfg!(unix),
         #[cfg(unix)]
         mcp_clients: Vec::new(),
-        removable: removable(),
-        remove_label: REMOVE_LABEL,
+        removable: cfg!(target_os = "linux") && removable(),
         notices: cfg!(unix),
     }
 }
@@ -509,7 +498,7 @@ mod tests {
 
         let page = serde_json::to_value(view(
             &generated,
-            Registration::Registered,
+            Some(false),
             true,
             None,
             Some("127.0.0.1:50055".to_owned()),
@@ -517,6 +506,7 @@ mod tests {
         .unwrap();
 
         assert_eq!(page["coordinatorAddress"], "127.0.0.1:50055");
+        assert_eq!(page["schedulesPaused"], false);
         assert_eq!(page["port"], 8080);
         let ca = coordinator.join("peer-ca.crt");
         assert_eq!(page["caFile"], ca.to_str().unwrap());

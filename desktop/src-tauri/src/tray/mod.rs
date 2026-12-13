@@ -87,6 +87,8 @@ const SHORTCUTS: &str = "shortcuts";
 const QUIT: &str = "quit";
 #[cfg(target_os = "macos")]
 const CLOSE_WINDOWS: &str = "close-windows";
+#[cfg(target_os = "macos")]
+const UNINSTALL: &str = "prepare-to-uninstall";
 
 /// The tray of the app, which the app manages.
 struct Tray {
@@ -337,6 +339,14 @@ pub(crate) fn app_menu(
                 true,
                 &[
                     &MenuItem::with_id(app, SETTINGS, SETTINGS_LABEL, true, settings_key)?,
+                    &MenuItem::with_id(
+                        app,
+                        UNINSTALL,
+                        "Prepare to Uninstall Dagu Desktop…",
+                        true,
+                        None::<&str>,
+                    )?,
+                    &PredefinedMenuItem::separator(app)?,
                     &PredefinedMenuItem::hide(app, None)?,
                     &MenuItem::with_id(
                         app,
@@ -538,17 +548,7 @@ fn act(app: &AppHandle, id: &str) -> Result<(), String> {
             poll_now(app);
         }
         STOP => confirm_stop(app),
-        PAUSE | RESUME => {
-            let (pause, verb) = if id == PAUSE {
-                (true, "pause")
-            } else {
-                (false, "resume")
-            };
-            app.state::<Arc<Locator>>()
-                .set_scheduler_paused(pause)
-                .map_err(|err| format!("Cannot {verb} the schedules: {err}"))?;
-            poll_now(app);
-        }
+        PAUSE | RESUME => set_schedules_paused(app, id == PAUSE)?,
         RETRY => {
             restart()?;
             poll_now(app);
@@ -600,8 +600,19 @@ fn act(app: &AppHandle, id: &str) -> Result<(), String> {
         QUIT => quit(app),
         #[cfg(target_os = "macos")]
         CLOSE_WINDOWS => close_windows(app),
+        #[cfg(target_os = "macos")]
+        UNINSTALL => settings::remove_app(app.clone())?,
         _ => {}
     }
+    Ok(())
+}
+
+fn set_schedules_paused(app: &AppHandle, paused: bool) -> Result<(), String> {
+    let verb = if paused { "pause" } else { "resume" };
+    app.state::<Arc<Locator>>()
+        .set_scheduler_paused(paused)
+        .map_err(|err| format!("Cannot {verb} the schedules: {err}"))?;
+    poll_now(app);
     Ok(())
 }
 
@@ -645,7 +656,7 @@ pub(crate) fn start_after_quit() -> Result<(), String> {
         quit
     })
     .map_err(|err| err.to_string())?;
-    if !quit || !read_settings().is_some_and(|settings| settings.should_start()) {
+    if !quit {
         return Ok(());
     }
     match service::send(Command::Start) {

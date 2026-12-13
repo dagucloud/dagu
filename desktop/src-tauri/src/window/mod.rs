@@ -147,11 +147,13 @@ pub(crate) fn build(builder: tauri::Builder<Wry>) -> App<Wry> {
             shortcuts::save_shortcuts,
             tray::settings::read_settings,
             tray::settings::save_startup,
+            tray::settings::set_schedules_paused,
             tray::settings::save_port,
             tray::settings::save_coordinator,
             tray::settings::show_peer_token,
             tray::settings::show_browser_password,
             tray::settings::change_browser_password,
+            #[cfg(not(target_os = "macos"))]
             tray::settings::remove_app,
             tray::settings::show_notices,
             startup::welcome::read_welcome,

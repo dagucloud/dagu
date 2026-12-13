@@ -33,11 +33,10 @@ async function openPanel(
 
 const settings = {
   trayAvailable: true,
-  serviceHint: 'Run the server and scheduler when you sign in.',
+  schedulesPaused: false,
   startup: {
     launchAtLogin: true,
     startMinimized: true,
-    startDaguAutomatically: true,
   },
   port: 8080,
   url: 'http://127.0.0.1:8080',
@@ -46,8 +45,7 @@ const settings = {
   commandLineTool: true,
   mcpClients: [{ id: 'cursor', name: 'Cursor' }],
   notices: true,
-  removable: true,
-  removeLabel: 'Remove Service and Quit…',
+  removable: false,
 };
 
 test('desktop shortcuts can be changed, cancelled and reset @webkit', async ({
@@ -106,7 +104,7 @@ test('desktop keeps the last shortcut if saving fails @webkit', async ({
   await expect(help).toBeEnabled();
 });
 
-test('desktop startup separates login, window and service choices @webkit', async ({
+test('desktop startup remembers the window choice across login changes @webkit', async ({
   page,
 }) => {
   let startup = settings.startup;
@@ -118,26 +116,54 @@ test('desktop startup separates login, window and service choices @webkit', asyn
   });
   const login = page.getByRole('checkbox', { name: /Launch at login/ });
   const minimized = page.getByRole('checkbox', { name: /Start minimized/ });
-  const service = page.getByRole('checkbox', {
-    name: /Start Dagu automatically/,
-  });
   await expect(login).toBeChecked();
   await expect(minimized).toBeChecked();
-  await expect(service).toBeChecked();
   await minimized.uncheck();
   await login.uncheck();
   await expect(minimized).toBeDisabled();
-  await expect(service).toBeChecked();
-  await service.uncheck();
   await expect(login).toBeEnabled();
   await page.reload();
   await expect(login).toBeEnabled();
   await expect(login).not.toBeChecked();
-  await expect(service).not.toBeChecked();
   await login.check();
   await expect(minimized).toBeEnabled();
   await expect(minimized).not.toBeChecked();
-  await expect(service).not.toBeChecked();
+});
+
+test('desktop settings pause and resume schedules without stopping Dagu @webkit', async ({
+  page,
+}) => {
+  const actions: unknown[] = [];
+  let schedulesPaused = false;
+  await openPanel(page, 'settings', (command, args) => {
+    if (command === 'read_settings') return { ...settings, schedulesPaused };
+    actions.push([command, args]);
+    schedulesPaused = args?.paused === true;
+  });
+  const pause = page.getByRole('button', { name: 'Pause Schedules' });
+  const resume = page.getByRole('button', { name: 'Resume Schedules' });
+  await pause.click();
+  await expect(resume).toBeEnabled();
+  await expect(page.getByText(settings.url)).toBeVisible();
+  await resume.click();
+  await expect(pause).toBeEnabled();
+  expect(actions).toEqual([
+    ['set_schedules_paused', { paused: true }],
+    ['set_schedules_paused', { paused: false }],
+  ]);
+});
+
+test('desktop settings report an unavailable scheduler @webkit', async ({
+  page,
+}) => {
+  await openPanel(page, 'settings', () => ({
+    ...settings,
+    schedulesPaused: null,
+  }));
+  await expect(page.getByText('Schedule status unavailable.')).toBeVisible();
+  await expect(
+    page.getByRole('button', { name: 'Pause Schedules' })
+  ).toBeDisabled();
 });
 
 test('desktop settings stay steady while a switch saves @webkit', async ({

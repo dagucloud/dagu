@@ -8,7 +8,8 @@
 (() => {
   const login = element('launch-at-login');
   const minimized = element('start-minimized');
-  const automatic = element('start-dagu-automatically');
+  const schedules = element('schedules');
+  let paused;
   const port = element('port');
   const coordinator = element('coordinator');
   const client = element('mcp-client');
@@ -35,8 +36,14 @@
     element('minimized-hint').textContent = view.trayAvailable
       ? 'Keep the window closed at login.'
       : 'A system tray is required to hide the window.';
-    automatic.checked = view.startup.startDaguAutomatically;
-    element('service-hint').textContent = view.serviceHint;
+    paused = view.schedulesPaused;
+    schedules.disabled = paused == null;
+    schedules.textContent = paused ? 'Resume Schedules' : 'Pause Schedules';
+    element('schedule-hint').textContent = paused == null
+      ? 'Schedule status unavailable.'
+      : paused
+        ? 'Paused. You can still start runs manually.'
+        : 'Pause to skip scheduled runs. Active runs continue.';
 
     // Preserve an unfinished edit across window switches and other saves.
     if (!edited()) port.value = view.port ?? '';
@@ -84,7 +91,6 @@
     element('maintenance').hidden = !view.notices && !view.removable;
     element('notices-section').hidden = !view.notices;
     element('remove').hidden = !view.removable;
-    element('remove-app').textContent = view.removeLabel;
   }
 
   const run = desktopPanel('read_settings', render);
@@ -92,13 +98,21 @@
     const startup = {
       launchAtLogin: login.checked,
       startMinimized: minimized.checked,
-      startDaguAutomatically: automatic.checked,
     };
     run(
       'save_startup',
       { startup },
       'Saving startup settings…',
       'Saved. Changes apply at the next startup.',
+    );
+  });
+  schedules.addEventListener('click', () => {
+    if (paused == null) return;
+    run(
+      'set_schedules_paused',
+      { paused: !paused },
+      paused ? 'Resuming schedules…' : 'Pausing schedules…',
+      paused ? 'Schedules resumed.' : 'Schedules paused.',
     );
   });
   port.addEventListener('input', updateSave);

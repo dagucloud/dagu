@@ -121,16 +121,15 @@ dismisses the error.
   or Start Dagu, Open Data Folder, Show Logs, Check for Updates, Settings
   and Quit Dagu Desktop. On macOS, the main actions have icons in the
   colors of the menu.
-- Pause Schedules pauses the scheduler as the desktop user, with the
-  reason "Paused from Dagu Desktop" that the web UI shows: schedules start
-  no runs, while runs started by hand or by webhook still start. Resume
-  Schedules resumes it.
+- Pause Schedules and Resume Schedules in Settings and the tray share
+  one scheduler state. A pause keeps the service running and allows
+  manual and webhook runs. The web UI shows "Paused from Dagu Desktop".
 - Stop Dagu stops admitting runs after a confirmation; runs in progress
   keep running. Dagu stays stopped across logins and restarts until Start
   Dagu.
 - Quit Dagu Desktop stops Dagu as Stop Dagu does and quits. Dagu stays
   stopped, also across restarts of the service, until Dagu Desktop opens
-  again, by the user or at login. It resumes if automatic startup is on.
+  again, by the user or at login.
   An explicit Stop Dagu lasts until Start Dagu. A logout, restart or
   shutdown quits the app without stopping Dagu. Closing the window leaves
   the app in the tray.
@@ -142,14 +141,11 @@ dismisses the error.
   palette, navigation or reload updates open windows. On macOS Settings
   and Keyboard Shortcuts can also be rebound. The app stores overrides
   in `shortcuts.json` in the Desktop folder, separate from service settings.
-- Settings → Startup has three switches, all on by default. Launch at
+- Settings → Startup has two switches, both on by default. Launch at
   login opens the app at sign-in. Start minimized keeps the window closed
   on that launch when the desktop has a tray. The choice is remembered
-  when Launch at login is off.
-- Start Dagu automatically controls the server and scheduler independently
-  of the window. With it off, the host still answers Start Dagu but waits
-  for that command on its next start. Changing these settings leaves the
-  current service and any explicit Stop Dagu in effect.
+  when Launch at login is off. These preferences leave the background
+  service and any explicit Stop Dagu in effect.
 - The window acts as one Dagu user, the desktop user, and has no Sign out.
   Settings shows the web address for the normal browser sign-in page.
 - Without a tray, as on GNOME without an indicator extension, the app stays
@@ -208,10 +204,10 @@ All methods keep the data folder.
   AppImage has "Remove Dagu Desktop" in Settings, which also turns off
   lingering that Dagu Desktop turned on. Package removal runs as root and
   leaves lingering on; `loginctl disable-linger` turns it off.
-- macOS: Settings has "Remove Service and Quit". It removes the login item
-  and the service, then quits the app. Reopening the app restores the
-  service. Deleting the app alone leaves its service running from its own
-  bundle, listed in System Settings under Login Items.
+- On macOS, choose Prepare to Uninstall Dagu Desktop in the application
+  menu to remove the login item and background service, then move the
+  app to the Trash. Reopening the app restores the service. Deleting
+  the app alone leaves its service running from its own bundle.
 
 ### Failures
 

@@ -50,13 +50,12 @@ pub(crate) struct Settings {
     pub(crate) desktop_user: Option<DesktopUser>,
 }
 
-/// App login and service startup are independent choices.
+/// Login preferences affect the window and tray only.
 #[derive(Clone, Copy, Debug, Deserialize, Serialize)]
 #[serde(default, rename_all = "camelCase")]
 pub(crate) struct Startup {
     pub(crate) launch_at_login: bool,
     pub(crate) start_minimized: bool,
-    pub(crate) start_dagu_automatically: bool,
 }
 
 impl Default for Startup {
@@ -64,7 +63,6 @@ impl Default for Startup {
         Self {
             launch_at_login: true,
             start_minimized: true,
-            start_dagu_automatically: true,
         }
     }
 }
@@ -115,11 +113,6 @@ pub(crate) struct Profile {
 }
 
 impl Settings {
-    /// A manual Stop persists even with automatic startup enabled.
-    pub(crate) fn should_start(&self) -> bool {
-        self.startup.start_dagu_automatically && self.desired_state == DesiredState::Running
-    }
-
     /// Returns the data folder that the profile records.
     pub(crate) fn data_dir(&self) -> Option<&str> {
         let profile = self.profile.as_ref()?;
@@ -327,8 +320,7 @@ mod tests {
         let previous = read(&path).unwrap();
         assert!(previous.startup.launch_at_login);
         assert!(previous.startup.start_minimized);
-        assert!(previous.startup.start_dagu_automatically);
-        assert!(!previous.should_start());
+        assert_eq!(previous.desired_state, DesiredState::Stopped);
 
         let mut startup = previous.startup;
         startup.launch_at_login = false;
@@ -340,7 +332,7 @@ mod tests {
         let saved = read(&path).unwrap();
         assert!(!saved.startup.launch_at_login);
         assert!(saved.startup.start_minimized);
-        assert!(!saved.should_start());
+        assert_eq!(saved.desired_state, DesiredState::Stopped);
         assert_eq!(saved.port, Some(8080));
     }
 

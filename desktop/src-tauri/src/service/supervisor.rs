@@ -178,10 +178,9 @@ impl Supervisor {
     ) -> (Self, Requests) {
         let (sender, events) = mpsc::channel();
         // Unreadable settings leave the service to start and fail with why.
-        let desired = match settings::read(&paths.settings) {
-            Ok(settings) if !settings.should_start() => DesiredState::Stopped,
-            _ => DesiredState::Running,
-        };
+        let desired = settings::read(&paths.settings)
+            .map(|settings| settings.desired_state)
+            .unwrap_or_default();
         let predecessor = launch::find_predecessor(&paths, PREDECESSOR_WAIT);
         let mut supervisor = Self {
             paths,
@@ -670,25 +669,6 @@ exit 1
 
     fn read_json(path: &Path) -> Value {
         serde_json::from_slice(&fs::read(path).unwrap()).unwrap()
-    }
-
-    #[test]
-    fn startup_waits_for_manual_start_when_disabled() {
-        let dir = TestDir::new();
-        let settings = r#"{
-            "desiredState": "running",
-            "startup": {"startDaguAutomatically": false}
-        }"#;
-        let run = start_host(&dir.0, SERVING_DAGU, settings);
-        let status = ipc::request(&run, r#"{"command": "status"}"#);
-        assert_eq!(status["status"]["state"], "stopped");
-
-        ipc::request(&run, r#"{"command": "start"}"#);
-        wait_for(&run, "running");
-        let saved = read_json(&dir.0.join("settings.json"));
-        assert_eq!(saved["startup"]["startDaguAutomatically"], false);
-        ipc::request(&run, r#"{"command": "stop"}"#);
-        wait_for(&run, "stopped");
     }
 
     #[test]
