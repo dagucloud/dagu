@@ -1,0 +1,485 @@
+// Copyright (C) 2026 Yota Hamada
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+import { Link, MemoryRouter, Route, Routes } from 'react-router-dom';
+import { render, screen, waitFor, within } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import {
+  APIKeyAllowedSurfaces,
+  APIKeyAttributionClass,
+  UserRole,
+  type components,
+} from '@/api/v1/schema';
+import { AppBarContext } from '@/contexts/AppBarContext';
+import { AuthProvider, useCanManageAPIKeys } from '@/contexts/AuthContext';
+import { ConfigContext, type Config } from '@/contexts/ConfigContext';
+import dayjs from '@/lib/dayjs';
+import userEvent from '@/test/userEvent';
+import ServiceAccountsPage from '..';
+import ServiceAccountPage from '../ServiceAccountPage';
+
+type ServiceAccount = components['schemas']['ServiceAccount'];
+type APIKey = components['schemas']['APIKey'];
+
+const client = vi.hoisted(() => ({
+  GET: vi.fn(),
+  POST: vi.fn(),
+  PATCH: vi.fn(),
+  DELETE: vi.fn(),
+}));
+
+vi.mock('@/hooks/api', () => ({ useClient: () => client }));
+
+const appBarValue = {
+  title: '',
+  setTitle: () => undefined,
+  remoteNodes: ['local'],
+  setRemoteNodes: () => undefined,
+  selectedRemoteNode: 'local',
+  selectRemoteNode: () => undefined,
+  workspaces: [],
+};
+
+const ciBot: ServiceAccount = {
+  id: 'sa-1',
+  name: 'ci-bot',
+  description: 'Deploys from CI',
+  role: UserRole.operator,
+  workspaceAccess: { all: true, grants: [] },
+  disabled: false,
+  keyCount: 2,
+  lastUsedAt: '2026-05-22T10:30:00Z',
+  createdAt: '2026-05-01T00:00:00Z',
+  createdBy: 'admin',
+  updatedAt: '2026-05-01T00:00:00Z',
+};
+
+const ciKey: APIKey = {
+  id: 'key-1',
+  name: 'ci-bot-1',
+  role: UserRole.operator,
+  workspaceAccess: { all: true, grants: [] },
+  allowedSurfaces: [APIKeyAllowedSurfaces.rest_api],
+  attributionClass: APIKeyAttributionClass.service_account,
+  serviceAccountId: 'sa-1',
+  serviceAccountName: 'ci-bot',
+  keyPrefix: 'dagu_abc',
+  createdAt: '2026-05-01T00:00:00Z',
+  updatedAt: '2026-05-01T00:00:00Z',
+  createdBy: 'admin',
+  lastUsedAt: null,
+};
+
+/** An answer of the API client: data on success, error otherwise. */
+function answer(status: number, body?: unknown) {
+  const ok = status < 300;
+  return {
+    data: ok ? body : undefined,
+    error: ok ? undefined : body,
+    response: { ok, status },
+  };
+}
+
+// Basic auth: the real auth hooks answer without a request, and the user
+// counts as an admin there, as on such a server.
+const config = {
+  basePath: '/',
+  apiURL: '/api/v1',
+  authMode: 'basic',
+  setupRequired: false,
+} as Config;
+
+function renderAt(path: string, extra?: React.ReactNode, remoteNode = 'local') {
+  render(
+    <ConfigContext.Provider value={config}>
+      <AuthProvider>
+        <AppBarContext.Provider
+          value={{ ...appBarValue, selectedRemoteNode: remoteNode }}
+        >
+          <MemoryRouter initialEntries={[path]}>
+            <Routes>
+              <Route
+                path="/service-accounts"
+                element={<ServiceAccountsPage />}
+              />
+              <Route
+                path="/service-accounts/:serviceAccountId"
+                element={<ServiceAccountPage />}
+              />
+            </Routes>
+            {extra}
+          </MemoryRouter>
+        </AppBarContext.Provider>
+      </AuthProvider>
+    </ConfigContext.Provider>
+  );
+}
+
+/** Shows whether the real permission hook lets the user open the pages. */
+function PermissionProbe() {
+  return useCanManageAPIKeys() ? <span>may manage</span> : null;
+}
+
+/** Opens ci-bot's page, whose account holds one key. */
+async function openAccount(account: ServiceAccount = ciBot) {
+  client.GET.mockResolvedValue(
+    answer(200, { serviceAccount: account, apiKeys: [ciKey] })
+  );
+  renderAt('/service-accounts/sa-1');
+  await screen.findByRole('heading', { name: /ci-bot/ });
+}
+
+/** Opens the account dialog once the list has answered. */
+async function openCreateAccount() {
+  const button = await screen.findByRole('button', { name: 'Create account' });
+  await waitFor(() => expect(button).toBeEnabled());
+  await userEvent.setup().click(button);
+}
+
+/** Fills in the key dialog with a name and submits it. */
+async function createKey(name: string) {
+  const user = userEvent.setup();
+  await user.click(screen.getByRole('button', { name: 'Create key' }));
+  const dialog = await screen.findByRole('dialog');
+  await user.type(within(dialog).getByLabelText('Name'), name);
+  await user.click(within(dialog).getByRole('button', { name: 'Create key' }));
+  return dialog;
+}
+
+describe('Service accounts', () => {
+  beforeEach(() => {
+    Object.values(client).forEach((fn) => fn.mockReset());
+  });
+
+  afterEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it('lists accounts with their access, key count, last use, and state', async () => {
+    client.GET.mockResolvedValue(
+      answer(200, {
+        serviceAccounts: [
+          ciBot,
+          { ...ciBot, id: 'sa-2', name: 'old-bot', disabled: true },
+        ],
+      })
+    );
+    renderAt('/service-accounts');
+
+    const row = (await screen.findByText('ci-bot')).closest('tr')!;
+    expect(within(row).getByText('operator')).toBeVisible();
+    expect(within(row).getByText('2')).toBeVisible();
+    // The list shows times in the browser's zone.
+    expect(
+      within(row).getByText(dayjs(ciBot.lastUsedAt).format('MMM D, YYYY HH:mm'))
+    ).toBeVisible();
+    expect(within(row).getByText('Enabled')).toBeVisible();
+    expect(within(row).getByRole('link')).toHaveAttribute(
+      'href',
+      '/service-accounts/sa-1'
+    );
+    const old = screen.getByText('old-bot').closest('tr')!;
+    expect(within(old).getByText('Disabled')).toBeVisible();
+    expect(client.GET).toHaveBeenCalledTimes(1);
+    expect(client.GET).toHaveBeenCalledWith('/service-accounts', {
+      params: { query: { remoteNode: 'local' } },
+    });
+  });
+
+  it('shows a new key once and refetches when it is closed', async () => {
+    await openAccount();
+    client.POST.mockResolvedValue(
+      answer(201, { apiKey: { ...ciKey, id: 'key-2' }, key: 'dagu_secret' })
+    );
+
+    await createKey('ci-bot-2');
+
+    expect(await screen.findByText('dagu_secret')).toBeVisible();
+    expect(client.POST).toHaveBeenCalledWith(
+      '/service-accounts/{serviceAccountId}/keys',
+      expect.objectContaining({
+        params: {
+          path: { serviceAccountId: 'sa-1' },
+          query: { remoteNode: 'local' },
+        },
+        body: expect.objectContaining({ name: 'ci-bot-2' }),
+      })
+    );
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Done' }));
+    await waitFor(() =>
+      expect(screen.queryByText('dagu_secret')).not.toBeInTheDocument()
+    );
+    expect(client.GET).toHaveBeenCalledTimes(2);
+  });
+
+  // The API answers 409 for a taken name or the 11th key, which the dialog
+  // names in plain words, and 403 for the install's key limit, which keeps
+  // the server's words.
+  it.each([
+    [
+      'a taken key name',
+      answer(409, { code: 'already_exists', message: 'exists' }),
+      'An API key with this name already exists.',
+    ],
+    [
+      'an 11th key',
+      answer(409, { code: 'conflict', message: 'limit' }),
+      'A service account holds at most 10 keys. Delete one of its keys to create another.',
+    ],
+    [
+      'the license limit',
+      answer(403, {
+        code: 'forbidden',
+        message: 'Community edition supports up to 2 API keys.',
+      }),
+      'Community edition supports up to 2 API keys.',
+    ],
+  ])('names %s when a key is refused', async (_case, refusal, message) => {
+    await openAccount();
+    client.POST.mockResolvedValue(refusal);
+
+    const dialog = await createKey('ci-bot-2');
+
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent(message);
+  });
+
+  // A timeout makes the client throw; the dialog says so and can retry.
+  it('keeps a dialog usable when a request gets no answer', async () => {
+    await openAccount();
+    client.POST.mockRejectedValue(new Error('timeout'));
+
+    const dialog = await createKey('ci-bot-2');
+
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent(
+      'The request failed.'
+    );
+    expect(
+      within(dialog).getByRole('button', { name: 'Create key' })
+    ).toBeEnabled();
+  });
+
+  // Moving to another account starts a fresh view, so the previous
+  // account's name never stands beside an action on the next one.
+  it('shows nothing of the previous account while the next one loads', async () => {
+    client.GET.mockResolvedValueOnce(
+      answer(200, { serviceAccount: ciBot, apiKeys: [ciKey] })
+    );
+    client.GET.mockReturnValue(new Promise(() => undefined));
+    renderAt(
+      '/service-accounts/sa-1',
+      <Link to="/service-accounts/sa-2">next</Link>
+    );
+    await screen.findByRole('heading', { name: /ci-bot/ });
+
+    await userEvent.setup().click(screen.getByRole('link', { name: 'next' }));
+
+    expect(screen.queryByRole('heading', { name: /ci-bot/ })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Delete' })).toBeNull();
+  });
+
+  // The answer of a create holds the only copy of the secret, so the
+  // dialog cannot be dismissed until it arrives.
+  it('keeps the key dialog open until a slow create answers', async () => {
+    await openAccount();
+    let answerCreate: (value: unknown) => void = () => undefined;
+    client.POST.mockReturnValue(
+      new Promise((resolve) => {
+        answerCreate = resolve;
+      })
+    );
+    const user = userEvent.setup();
+
+    const dialog = await createKey('ci-bot-2');
+    expect(
+      within(dialog).getByRole('button', { name: 'Cancel' })
+    ).toBeDisabled();
+    await user.keyboard('{Escape}');
+    expect(screen.getByRole('dialog')).toBeVisible();
+
+    answerCreate(answer(201, { apiKey: ciKey, key: 'dagu_slow' }));
+    expect(await screen.findByText('dagu_slow')).toBeVisible();
+    await user.click(screen.getByRole('button', { name: 'Done' }));
+    await waitFor(() => expect(client.GET).toHaveBeenCalledTimes(2));
+  });
+
+  // A key deleted elsewhere answers 404; the page reads the account again
+  // so the gone key and its actions leave.
+  it('reads the account again when a delete finds the key gone', async () => {
+    await openAccount();
+    client.DELETE.mockResolvedValue(answer(404, { code: 'not_found' }));
+    const user = userEvent.setup();
+
+    await user.click(
+      screen.getByRole('button', { name: 'Actions for ci-bot-1' })
+    );
+    await user.click(await screen.findByRole('menuitem', { name: 'Delete' }));
+    await user.click(
+      within(await screen.findByRole('dialog')).getByRole('button', {
+        name: 'Delete',
+      })
+    );
+
+    await waitFor(() => expect(client.GET).toHaveBeenCalledTimes(2));
+  });
+
+  // A server whose own auth is not built-in can still manage accounts on a
+  // selected node that serves them, through that node's credentials, so the
+  // permission hook lets the user in and the node's answer decides.
+  it('manages accounts on a remote node that serves them', async () => {
+    client.GET.mockResolvedValue(answer(200, { serviceAccounts: [ciBot] }));
+    renderAt('/service-accounts', <PermissionProbe />, 'worker-1');
+
+    expect(await screen.findByText('ci-bot')).toBeVisible();
+    expect(screen.getByText('may manage')).toBeInTheDocument();
+    expect(
+      screen.getByRole('button', { name: 'Create account' })
+    ).toBeVisible();
+    expect(client.GET).toHaveBeenCalledWith('/service-accounts', {
+      params: { query: { remoteNode: 'worker-1' } },
+    });
+  });
+
+  // A selected node that does not serve accounts answers 403; the page then
+  // offers no action.
+  it('offers no action when the selected node refuses the list', async () => {
+    client.GET.mockResolvedValue(
+      answer(403, { code: 'forbidden', message: 'not available' })
+    );
+    renderAt('/service-accounts', undefined, 'worker-1');
+
+    expect(
+      await screen.findByText('You do not have permission to access this page.')
+    ).toBeVisible();
+    expect(screen.queryByRole('button', { name: 'Create account' })).toBeNull();
+  });
+
+  // Until the node answers, no form can open that a 403 would then close
+  // with the user's input in it.
+  it('offers Create account only after the node answers', async () => {
+    let answerList: (value: unknown) => void = () => undefined;
+    client.GET.mockReturnValue(
+      new Promise((resolve) => {
+        answerList = resolve;
+      })
+    );
+    renderAt('/service-accounts', undefined, 'worker-1');
+
+    expect(
+      await screen.findByRole('button', { name: 'Create account' })
+    ).toBeDisabled();
+    answerList(answer(403, { code: 'forbidden', message: 'not available' }));
+
+    expect(
+      await screen.findByText('You do not have permission to access this page.')
+    ).toBeVisible();
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  // Saving a key deleted elsewhere answers 404; once the account read shows
+  // the key gone, the dialog closes so the same save cannot be sent again,
+  // and the error stays on the page.
+  it('closes the edit dialog of a key found gone', async () => {
+    await openAccount();
+    client.PATCH.mockResolvedValue(answer(404, { code: 'not_found' }));
+    const user = userEvent.setup();
+
+    await user.click(
+      screen.getByRole('button', { name: 'Actions for ci-bot-1' })
+    );
+    await user.click(await screen.findByRole('menuitem', { name: 'Edit' }));
+    client.GET.mockResolvedValue(
+      answer(200, { serviceAccount: { ...ciBot, keyCount: 0 }, apiKeys: [] })
+    );
+    await user.click(
+      within(await screen.findByRole('dialog')).getByRole('button', {
+        name: 'Save changes',
+      })
+    );
+
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      'The service account or key no longer exists, or you no longer manage it.'
+    );
+    expect(screen.queryByText('ci-bot-1')).toBeNull();
+    expect(client.PATCH).toHaveBeenCalledTimes(1);
+  });
+
+  it('names the role select by its label', async () => {
+    client.GET.mockResolvedValue(answer(200, { serviceAccounts: [] }));
+    renderAt('/service-accounts');
+
+    await openCreateAccount();
+
+    expect(
+      within(await screen.findByRole('dialog')).getByRole('combobox', {
+        name: 'Role',
+      })
+    ).toBeVisible();
+  });
+
+  it('names a taken account name', async () => {
+    client.GET.mockResolvedValue(answer(200, { serviceAccounts: [] }));
+    client.POST.mockResolvedValue(
+      answer(409, { code: 'already_exists', message: 'exists' })
+    );
+    renderAt('/service-accounts');
+    const user = userEvent.setup();
+
+    await openCreateAccount();
+    const dialog = await screen.findByRole('dialog');
+    await user.type(within(dialog).getByLabelText('Name'), 'ci-bot');
+    await user.click(
+      within(dialog).getByRole('button', { name: 'Create account' })
+    );
+
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent(
+      'A service account with this name already exists.'
+    );
+  });
+
+  it('disables an account after confirmation', async () => {
+    await openAccount();
+    client.PATCH.mockResolvedValue(
+      answer(200, { serviceAccount: { ...ciBot, disabled: true } })
+    );
+    const user = userEvent.setup();
+
+    await user.click(screen.getByRole('button', { name: 'Disable' }));
+    expect(client.PATCH).not.toHaveBeenCalled();
+    client.GET.mockResolvedValue(
+      answer(200, {
+        serviceAccount: { ...ciBot, disabled: true },
+        apiKeys: [ciKey],
+      })
+    );
+    const confirm = await screen.findByRole('dialog');
+    await user.click(within(confirm).getByRole('button', { name: 'Disable' }));
+
+    expect(client.PATCH).toHaveBeenCalledWith(
+      '/service-accounts/{serviceAccountId}',
+      {
+        params: {
+          path: { serviceAccountId: 'sa-1' },
+          query: { remoteNode: 'local' },
+        },
+        body: { disabled: true },
+      }
+    );
+    expect(await screen.findByText('Disabled')).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Enable' })).toBeVisible();
+  });
+
+  it('says an account is gone when the API answers 404', async () => {
+    client.GET.mockResolvedValue(
+      answer(404, { code: 'not_found', message: 'Service account not found' })
+    );
+    renderAt('/service-accounts/sa-9');
+
+    expect(
+      await screen.findByText(
+        'The service account or key no longer exists, or you no longer manage it.'
+      )
+    ).toBeVisible();
+  });
+});

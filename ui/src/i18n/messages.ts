@@ -123,6 +123,7 @@ export const messages = {
     'navigation.access': 'Access',
     'navigation.users': 'Users',
     'navigation.apiKeys': 'API Keys',
+    'navigation.serviceAccounts': 'Service Accounts',
     'navigation.projects': 'Projects',
     'navigation.migrationReport': 'Migration report',
     'navigation.library': 'Library',
@@ -166,6 +167,8 @@ export const messages = {
     'administration.projectsDescription':
       'Create and delete projects, and change their display names.',
     'administration.apiKeysDescription': 'Issue access tokens for automation.',
+    'administration.serviceAccountsDescription':
+      'Give automation its own identity, access, and keys.',
     'administration.profilesDescription':
       'Manage environment profiles and DAG secret refs.',
     'integrations.connectionsDescription':
@@ -322,6 +325,7 @@ export const messages = {
     'navigation.access': '访问控制',
     'navigation.users': '用户',
     'navigation.apiKeys': 'API 密钥',
+    'navigation.serviceAccounts': '服务账号',
     'navigation.projects': '项目',
     'navigation.migrationReport': '迁移报告',
     'navigation.library': '工作流库',
@@ -360,6 +364,8 @@ export const messages = {
     'administration.usersDescription': '管理账户和角色。',
     'administration.projectsDescription': '创建和删除项目，并更改其显示名称。',
     'administration.apiKeysDescription': '为自动化签发访问令牌。',
+    'administration.serviceAccountsDescription':
+      '为自动化提供独立的身份、权限和密钥。',
     'administration.profilesDescription': '管理环境配置和 DAG 密钥引用。',
     'integrations.connectionsDescription':
       '登录 Google 等账号，供 DAG 按名称使用。',
@@ -520,6 +526,7 @@ export const messages = {
     'navigation.access': 'アクセス',
     'navigation.users': 'ユーザー',
     'navigation.apiKeys': 'API キー',
+    'navigation.serviceAccounts': 'サービスアカウント',
     'navigation.projects': 'プロジェクト',
     'navigation.migrationReport': '移行レポート',
     'navigation.library': 'ライブラリ',
@@ -562,6 +569,8 @@ export const messages = {
       'プロジェクトを作成・削除し、表示名を変更します。',
     'administration.apiKeysDescription':
       '自動化用のアクセストークンを発行します。',
+    'administration.serviceAccountsDescription':
+      '自動化に専用の ID、権限、キーを与えます。',
     'administration.profilesDescription':
       '環境プロファイルと DAG シークレット参照を管理します。',
     'integrations.connectionsDescription':
@@ -725,6 +734,7 @@ export const messages = {
     'navigation.access': 'Zugriff',
     'navigation.users': 'Benutzer',
     'navigation.apiKeys': 'API-Schlüssel',
+    'navigation.serviceAccounts': 'Dienstkonten',
     'navigation.projects': 'Projekte',
     'navigation.migrationReport': 'Migrationsbericht',
     'navigation.library': 'Bibliothek',
@@ -770,6 +780,8 @@ export const messages = {
       'Projekte anlegen und löschen und ihre Anzeigenamen ändern.',
     'administration.apiKeysDescription':
       'Zugriffstoken für Automatisierung ausstellen.',
+    'administration.serviceAccountsDescription':
+      'Automatisierung eine eigene Identität, Berechtigungen und Schlüssel geben.',
     'administration.profilesDescription':
       'Umgebungsprofile und Geheimnis-Verweise der DAGs verwalten.',
     'integrations.connectionsDescription':
@@ -935,6 +947,7 @@ export const messages = {
     'navigation.access': 'Accès',
     'navigation.users': 'Utilisateurs',
     'navigation.apiKeys': 'Clés d’API',
+    'navigation.serviceAccounts': 'Comptes de service',
     'navigation.projects': 'Projets',
     'navigation.migrationReport': 'Rapport de migration',
     'navigation.library': 'Bibliothèque',
@@ -986,6 +999,8 @@ export const messages = {
       'Créer et supprimer des projets, et modifier leur nom d’affichage.',
     'administration.apiKeysDescription':
       'Émettre des jetons d’accès pour l’automatisation.',
+    'administration.serviceAccountsDescription':
+      'Donner à l’automatisation sa propre identité, ses accès et ses clés.',
     'administration.profilesDescription':
       'Gérer les profils d’environnement et les références de secrets des DAG.',
     'integrations.connectionsDescription':

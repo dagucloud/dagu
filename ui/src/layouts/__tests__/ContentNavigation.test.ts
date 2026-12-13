@@ -119,6 +119,14 @@ describe('getBreadcrumbItems', () => {
     ]);
   });
 
+  it('places a service account under the service accounts list', () => {
+    expect(getBreadcrumbItems('/service-accounts/sa-1')).toEqual([
+      { label: 'Home', to: '/home' },
+      { label: 'Administration', to: '/administration' },
+      { label: 'Service Accounts', to: '/service-accounts' },
+    ]);
+  });
+
   it('shows the projects page as not found while projects are off', () => {
     expect(getBreadcrumbItems('/projects')).toEqual([
       { label: 'Home', to: '/home' },
