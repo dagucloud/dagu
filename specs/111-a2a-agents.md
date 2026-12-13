@@ -2,7 +2,9 @@
 
 ## Status
 
-Implemented.
+Partially implemented. The server still differs from this spec in one way:
+
+- `CancelTask` of a `not_started` run, such as one whose container or SSH connection is still being set up, answers `TaskNotCancelableError`, and the run goes on to start.
 
 ## Scope
 
@@ -44,7 +46,7 @@ All paths are under the server's base path.
 | `CancelTask` | the run's `triggerSubject` equals the subject, and permission to run the DAG |
 
 - A card, `SendMessage`, or any request other than a single `GetTask` or `CancelTask` without permission to run the DAG answers HTTP 404 (a batch or malformed body included). A body over 1 MiB answers 413 and an unreadable one 400.
-- A card or `SendMessage` without permission answers HTTP 404. A `GetTask` or `CancelTask` without ownership or permission answers `TaskNotFoundError`. A task of another agent's DAG is not found through this agent. Runs are found by DAG name, so two publishing files whose DAGs declare the same name are both invalid.
+- A card or `SendMessage` without permission answers HTTP 404. A `GetTask` or `CancelTask` without ownership or permission answers `TaskNotFoundError`. A task of another agent's DAG is not found through this agent. Runs are found by DAG name, so two publishing files are both invalid when their DAGs are one file or keep their runs under one name, which ignores a YAML extension. A DAG that takes the name of a deleted or renamed DAG inherits its tasks, each still readable only by its own subject.
 - `GetTask` does not require permission to run the DAG.
 
 ### Agent Card
@@ -52,7 +54,7 @@ All paths are under the server's base path.
 The card is `application/json` with `Cache-Control: private, no-store`. A retired agent has none (HTTP 404).
 
 - One JSON-RPC interface, protocol version `1.0`, at the absolute URL `public_url` + `/a2a/agents/{id}`. `public_url` includes the base path, as in every link Dagu generates.
-- `version` is a short digest of the publication fields, the DAG's parameter schema, its output types, and its YAML, so any change to the DAG changes it.
+- `version` is a short digest of the publication fields, the DAG's parameter schema, its output types, and its YAML, so any change to the DAG other than leading or trailing whitespace changes it.
 - One skill with the agent's ID, name, description, and tags. Name and description default to those of the DAG. Tags come only from the publishing file and are empty when it sets none.
 - `defaultInputModes` is `application/json`, plus `text/plain` only when the publication sets `text_param`. `defaultOutputModes` is `application/json`.
 - `capabilities` set `streaming` and `pushNotifications` to false and carry the extension `urn:dagu:a2a:workflow:v1` with `inputSchema` (the DAG's parameter schema as Dagu keeps it: the schema of the params its UI can render, else one built from the parameter definitions; a richer schema is still enforced by `SendMessage` but not shown), `outputs` (name to type; `json` for an output whose step does not declare it, since its source keeps the JSON value it published), and `maxWaitSeconds` (`a2a.max_wait`).
