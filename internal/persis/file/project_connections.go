@@ -256,7 +256,9 @@ func (s *projectConnections) shareAllWith(ctx context.Context, owner string, hel
 	return err
 }
 
-// createAll creates conns, and removes those it created when one fails.
+// createAll creates conns, and removes those it created when one fails. A
+// connection of the same name that a manager created since the check, which
+// does not hold the project lifecycle lock, is a conflict too.
 func (s *projectConnections) createAll(ctx context.Context, conns []*connection.Connection, held func() error) ([]*connection.Connection, error) {
 	created := make([]*connection.Connection, 0, len(conns))
 	for _, conn := range conns {
@@ -264,6 +266,9 @@ func (s *projectConnections) createAll(ctx context.Context, conns []*connection.
 		var c *connection.Connection
 		if err == nil {
 			c, err = s.create(ctx, conn)
+		}
+		if errors.Is(err, connection.ErrAlreadyExists) {
+			err = &connection.ShareConflictError{Name: conn.Name, Owners: []string{conn.Workspace}}
 		}
 		if err != nil {
 			return nil, errors.Join(err, s.removeAll(ctx, created))

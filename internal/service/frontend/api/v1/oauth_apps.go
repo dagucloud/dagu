@@ -221,9 +221,13 @@ func (a *API) DeleteOAuthApp(ctx context.Context, request api.DeleteOAuthAppRequ
 	if errors.Is(err, connection.ErrAppNotFound) {
 		return nil, errOAuthAppNotFound
 	}
-	// A connection created after the check above.
+	// A connection created after the check above, which the error names
+	// when it is still there.
 	if errors.Is(err, connection.ErrAppInUse) {
-		return nil, a.requireAppUnused(ctx, app, "delete it")
+		if usedErr := a.requireAppUnused(ctx, app, "delete it"); usedErr != nil {
+			return nil, usedErr
+		}
+		return nil, &Error{HTTPStatus: http.StatusConflict, Code: api.ErrorCodeConflict, Message: fmt.Sprintf("Shared key %q is in use. Try again", app.Name)}
 	}
 	if errors.Is(err, project.ErrLifecycleBusy) {
 		return nil, projectError(err)
