@@ -480,9 +480,17 @@ describe('APIKeysPage', () => {
       },
       response: { ok: true, status: 200 },
     });
-    await waitFor(() =>
-      expect(within(form).queryByText('operator')).not.toBeInTheDocument()
+    // Both accounts are offered once the list is in, and the new one stays
+    // picked.
+    await user.click(
+      within(form).getByRole('combobox', { name: 'Service account' })
     );
+    expect(await screen.findByRole('option', { name: 'ci-bot' })).toBeVisible();
+    expect(screen.getByRole('option', { name: 'deploy-bot' })).toHaveAttribute(
+      'aria-selected',
+      'true'
+    );
+    await user.keyboard('{Escape}');
     expect(within(form).getByText('viewer')).toBeVisible();
   });
 

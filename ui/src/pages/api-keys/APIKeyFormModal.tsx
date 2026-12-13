@@ -427,13 +427,16 @@ function ServiceAccountPicker({
       client.GET('/service-accounts', { params: { query: { remoteNode } } })
     ).then((result) => {
       if (!live) return;
-      // An account created here before the list answered stays listed.
+      // An account created here before the list answered stays listed,
+      // unless the list says it is disabled by now.
       if (result.data) {
-        const listed = result.data.serviceAccounts.filter((a) => !a.disabled);
-        setAccounts((prev) => [
-          ...listed,
-          ...(prev ?? []).filter((a) => !listed.some((l) => l.id === a.id)),
-        ]);
+        const listed = result.data.serviceAccounts;
+        setAccounts((prev) =>
+          [
+            ...listed,
+            ...(prev ?? []).filter((a) => !listed.some((l) => l.id === a.id)),
+          ].filter((a) => !a.disabled)
+        );
       } else {
         setAccounts((prev) => prev ?? []);
         setError(result.error?.message || 'Failed to load service accounts');
