@@ -135,7 +135,7 @@ A host has a sandbox when the configuration of the Dagu process that runs the st
 
 The value is a literal `true` or `false`. `dagu validate` rejects any other value, a reference
 included, because Dagu places the run on a worker when it loads the DAG ([Spec
-092](092-agent-workers.md#routing)).
+092](092-agent-workers.md#routing-planned)).
 
 The error of `with.sandbox: true` on a host without a sandbox names the step and the configuration
 file that the process read, or the path where it looked for one:
