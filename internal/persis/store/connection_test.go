@@ -283,6 +283,48 @@ func TestStaleConnectionCannotReachReplacement(t *testing.T) {
 	assert.Equal(t, "new-refresh", state.RefreshToken)
 }
 
+// A model catalog reads back as saved, only for the connection that saved
+// it, and goes with that connection's delete.
+func TestModelCatalog(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	f := newConnectionFixture(t)
+	newConn := func() *connection.Connection {
+		conn, err := f.store.Create(ctx, &connection.Connection{
+			Workspace: "ops", Name: "main", Provider: connection.ProviderModel, Grant: connection.GrantAPIKey,
+			Model: &connection.ModelSettings{Preset: "anthropic", Protocols: map[connection.Protocol]connection.ModelProtocol{
+				connection.ProtocolAnthropicMessages: {Origin: "https://api.anthropic.com", Auth: connection.AuthXAPIKey},
+			}},
+		})
+		require.NoError(t, err)
+		return conn
+	}
+	conn := newConn()
+	_, err := f.store.ModelCatalog(ctx, conn)
+	require.ErrorIs(t, err, connection.ErrCatalogNotFound)
+
+	saved := &connection.ModelCatalog{
+		Models:      []connection.Model{{ID: "claude-a", DisplayName: "Claude A", Efforts: []string{"low", "high"}}, {ID: "claude-b"}},
+		Truncated:   true,
+		RefreshedAt: time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC),
+		Error:       "the provider answered 429 Too Many Requests",
+		ErrorAt:     time.Date(2026, 12, 2, 9, 0, 0, 0, time.UTC),
+	}
+	require.NoError(t, f.store.SaveModelCatalog(ctx, conn, saved))
+	got, err := f.store.ModelCatalog(ctx, conn)
+	require.NoError(t, err)
+	assert.Equal(t, saved, got)
+
+	require.NoError(t, f.store.Delete(ctx, conn.Key()))
+	left, err := f.catalogs.List(ctx, persis.ListQuery{})
+	require.NoError(t, err)
+	assert.Empty(t, left.Records)
+	replaced := newConn()
+	_, err = f.store.ModelCatalog(ctx, replaced)
+	require.ErrorIs(t, err, connection.ErrCatalogNotFound)
+	require.ErrorIs(t, f.store.SaveModelCatalog(ctx, conn, saved), connection.ErrNotFound, "a removed connection saves no catalog")
+}
+
 // Only Create writes token state, so a write that finds none, as one that
 // lands while Delete runs does, fails instead of bringing tokens back.
 func TestUpdateTokenStateNeverCreatesState(t *testing.T) {

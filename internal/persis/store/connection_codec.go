@@ -178,6 +178,23 @@ type catalogRecord struct {
 	Tools        []toolRecord `json:"tools"`
 }
 
+// modelCatalogRecord sits among the tool catalogs of its connection, so a
+// connection's delete removes it with them.
+type modelCatalogRecord struct {
+	ConnectionID string               `json:"connection_id"`
+	Models       []catalogModelRecord `json:"models"`
+	Truncated    bool                 `json:"truncated,omitempty"`
+	RefreshedAt  time.Time            `json:"refreshed_at,omitzero"`
+	Error        string               `json:"error,omitempty"`
+	ErrorAt      time.Time            `json:"error_at,omitzero"`
+}
+
+type catalogModelRecord struct {
+	ID          string   `json:"id"`
+	DisplayName string   `json:"display_name,omitempty"`
+	Efforts     []string `json:"efforts,omitempty"`
+}
+
 type toolRecord struct {
 	Name        string          `json:"name"`
 	Description string          `json:"description,omitempty"`
@@ -564,6 +581,35 @@ func catalogFromRecord(rec *catalogRecord) *connection.Catalog {
 	catalog := &connection.Catalog{Service: rec.Service, ListedAt: rec.ListedAt, Tools: make([]connection.Tool, 0, len(rec.Tools))}
 	for _, tool := range rec.Tools {
 		catalog.Tools = append(catalog.Tools, connection.Tool(tool))
+	}
+	return catalog
+}
+
+func modelCatalogToRecord(connectionID string, catalog *connection.ModelCatalog) *modelCatalogRecord {
+	rec := &modelCatalogRecord{
+		ConnectionID: connectionID,
+		Models:       make([]catalogModelRecord, len(catalog.Models)),
+		Truncated:    catalog.Truncated,
+		RefreshedAt:  catalog.RefreshedAt,
+		Error:        catalog.Error,
+		ErrorAt:      catalog.ErrorAt,
+	}
+	for i, m := range catalog.Models {
+		rec.Models[i] = catalogModelRecord(m)
+	}
+	return rec
+}
+
+func modelCatalogFromRecord(rec *modelCatalogRecord) *connection.ModelCatalog {
+	catalog := &connection.ModelCatalog{
+		Models:      make([]connection.Model, len(rec.Models)),
+		Truncated:   rec.Truncated,
+		RefreshedAt: rec.RefreshedAt,
+		Error:       rec.Error,
+		ErrorAt:     rec.ErrorAt,
+	}
+	for i, m := range rec.Models {
+		catalog.Models[i] = connection.Model(m)
 	}
 	return catalog
 }

@@ -83,6 +83,14 @@ type Store interface {
 	// modified. It returns ErrNotFound when conn was removed or replaced by
 	// a connection with the same key.
 	SaveCatalog(ctx context.Context, conn *Connection, catalog *Catalog) (*Catalog, error)
+
+	// ModelCatalog returns the model catalog that was saved for conn, a
+	// model connection, or ErrCatalogNotFound.
+	ModelCatalog(ctx context.Context, conn *Connection) (*ModelCatalog, error)
+	// SaveModelCatalog replaces the model catalog of conn. It returns
+	// ErrNotFound when conn was removed or replaced by a connection with the
+	// same key.
+	SaveModelCatalog(ctx context.Context, conn *Connection, catalog *ModelCatalog) error
 }
 
 func invalidf(format string, args ...any) error {
