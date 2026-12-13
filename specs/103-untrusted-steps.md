@@ -15,7 +15,7 @@ Dagu has the step key `untrusted`, the configuration block `sandbox`, and the ru
 untrusted step: its isolation as the restricted user on Linux and the handoff of the work directory
 to that user. On another system, an untrusted step runs only with `sandbox.mode: off`. On main,
 the block `sandbox` has the keys and the range of [The restricted user](#the-restricted-user), and a
-process checks its range before it runs steps itself, as [Checks of the
+command that can run steps in its own process checks its range at its entry, as [Checks of the
 range](#checks-of-the-range) states. The process uses the first ID of the range as its one restricted
 user for its isolated steps and runs those steps one at a time. Before each isolated step, it
 checks that the ID of that user is neither a user account nor a group of the host. During an
@@ -663,36 +663,36 @@ config: the environment variable DAGU_SANDBOX is not read: set the block sandbox
 
 ### Checks of the range
 
-With `sandbox.mode: user`, a process checks its range of restricted users where it is about to run
-steps itself, and not when it loads the configuration. The checks: the range lies from 1 to
-4294967294 and holds no user ID or group ID of the process, the process meets the prerequisites of
-[isolation](#isolation), and it can use each ID of the range as a user ID and a group ID and switch
-to the first ID. The switch is tried only while no isolated step of a Dagu process of the host holds
-that ID, so a check neither waits for another run nor is stopped by the end of its step.
+With `sandbox.mode: user`, a command that can run steps in its own process checks its range of
+restricted users at its entry, and not when it loads the configuration. The checks: the range lies
+from 1 to 4294967294 and holds no user ID or group ID of the process, the process meets the
+prerequisites of [isolation](#isolation), and it can use each ID of the range as a user ID and a
+group ID and switch to the first ID. The switch is tried only while no isolated step of a Dagu
+process of the host holds that ID, so a check neither waits for another run nor is stopped by the
+end of its step. A run starts after such a check without the switch, and its isolated step tries
+the switch when it starts.
 
-On main, these run the checks before they admit a run, and a failure stops them with exit code 1:
+On main, these check before they load a workflow, open or migrate state, or change a run, and a
+failure stops them with exit code 1:
 
-- `dagu start`, `dagu retry`, `dagu restart`, `dagu exec` and `dagu test` (except `--init`), when
-  they run the run in their own process. Such a command checks when it starts, before it opens any
-  state, if a Dagu process placed the run on this host, if no coordinator is enabled, or for `dagu
-  test`. Otherwise it checks once the run is placed: `dagu start` places it from the DAG as written,
-  before the load evaluates its parameters; `dagu retry` and `dagu restart` from the run's record,
-  before a retry changes the run's work directory or status and before a restart stops the running
-  run; `dagu exec` from its command line. A start of selected steps is checked as a start. A retry
-  that enqueues its run on this host is checked too, since this host runs it.
+- `dagu start` in every form, `dagu retry`, `dagu restart`, `dagu exec`, and `dagu test` except
+  `--init`. They check also when the run then goes to a coordinator or to a queue, as a retry of a
+  run on a global queue does.
 - the embedded engine, before it loads the DAG of a run that is not a dry run.
 - a worker, before it enrolls or polls ([Spec 092](092-agent-workers.md#start)).
 
-A command that runs no step in its process, such as `dagu config`, `dagu validate`, `dagu status`,
-`dagu dry`, or a command that dispatches its run to a coordinator, does not check the range. The
-scheduler, the server and `dagu start-all` start each local run as a process of its own, which
-checks itself.
+A command that never runs steps in its own process, such as `dagu config`, `dagu validate`, `dagu
+status`, `dagu dry`, or a command that only reads state or talks to a server, does not check the
+range. The scheduler, the server and `dagu start-all` start each local run as a process of its own,
+which checks itself. A process without `sandbox.mode: user` has nothing to check.
 
 `dagu sandbox check` reads only the configuration, runs the checks of a process that is not a
-worker, and prints the range and the result. It opens no state and changes no run. It exits with
-code 1 when a check fails. Without `sandbox.mode`, or with `off`, it has nothing to check, says
-what an untrusted step does, and exits with code 0. `dagu worker --check` runs the checks of a
-worker.
+worker, and prints the range and the result. It opens no state and changes no run; on Linux it may
+create the lock file of the restricted user that isolated steps share. It exits with code 1 when a
+check fails, and when another Dagu process holds the restricted user so that the switch was not
+tried: it then reports the check as incomplete. Without `sandbox.mode`, or with `off`, it has
+nothing to check, says what an untrusted step does, and exits with code 0. `dagu worker --check`
+runs the checks of a worker and reports them the same way.
 
 ### Without isolation
 
@@ -779,7 +779,7 @@ These cases stop a process that loads the configuration at start with exit code 
   `sandbox.uid` with `sandbox.mode: off` or without a mode
 - the variable `DAGU_SANDBOX` in the environment
 
-These cases stop a process that is about to run steps itself, as [Checks of the
+These cases stop a command that can run steps in its own process, as [Checks of the
 range](#checks-of-the-range) states, with exit code 1:
 
 - a range of restricted users that leaves 1 to 4294967294 or holds an ID of the process

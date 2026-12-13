@@ -233,7 +233,7 @@ to the coordinator ([Spec 108](108-peer-transport.md)). On main, the check at st
 worker --check` verify the kernel and privilege prerequisites, that the process can use each ID of
 the range, and the switch to the first ID of the range, and Dagu checks the prerequisites again when
 it sets up each isolated step. The checks of a user at assignment are planned. A process that is
-not a worker checks its own range before it runs steps itself, as [Spec
+not a worker checks its own range at the entry of a command that can run steps, as [Spec
 103](103-untrusted-steps.md#checks-of-the-range) states.
 
 ### Clean state between runs
