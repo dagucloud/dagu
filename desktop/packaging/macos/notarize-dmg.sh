@@ -1,5 +1,5 @@
 #!/bin/bash
-# Copyright (C) 2026 Yota Hamada
+# Copyright The Dagu Authors
 # SPDX-License-Identifier: GPL-3.0-or-later
 
 # Notarizes a DMG and staples the ticket to it. Prints the notary log when

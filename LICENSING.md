@@ -2,6 +2,8 @@
 
 Dagu is licensed under the GNU General Public License version 3 or later (`GPL-3.0-or-later`). See [LICENSE](./LICENSE).
 
+"The Dagu Authors" in copyright notices means everyone who has contributed to Dagu, as recorded in its git history.
+
 Anyone may run, study, modify, and distribute Dagu under those terms, including for commercial purposes such as selling copies or services. The [Licensing FAQ](https://docs.dagu.sh/overview/licensing-faq) covers common cases: running Dagu internally, delivering it to customers, and embedding it in a product.
 
 ## Embedded Go API

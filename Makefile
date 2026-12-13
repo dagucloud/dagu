@@ -309,7 +309,7 @@ addlicense:
 		-ignore "**/*.yaml" \
 		-ignore "**/filenotify/*" \
 		-ignore "**/testdata/**" \
-		-c "Yota Hamada" \
+		-c "The Dagu Authors" \
 		-f scripts/header.txt \
 		.
 
