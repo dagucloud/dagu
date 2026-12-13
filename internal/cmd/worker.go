@@ -115,8 +115,8 @@ func runWorker(ctx *Context, _ []string) error {
 		return runWorkerCheck(ctx)
 	}
 	// The worker checks its sandbox before it enrolls, so a worker that cannot
-	// use it spends no invite; Start checks it again for other callers.
-	if err := untrusted.CheckSandbox(ctx.Config.Sandbox, ctx.Config.Worker.MaxActiveRuns); err != nil {
+	// use it spends no invite; Start reuses the result.
+	if _, err := untrusted.CheckWorkerSandbox(ctx.Config, ctx.Config.Worker.MaxActiveRuns); err != nil {
 		return err
 	}
 	signalCtx, stop := notifyShutdownContext(ctx.Context, syscall.SIGINT, syscall.SIGTERM)

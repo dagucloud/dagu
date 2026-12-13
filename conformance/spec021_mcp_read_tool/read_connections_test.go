@@ -54,7 +54,7 @@ func requireNoSecret(t *testing.T, data map[string]any) {
 
 // While experimental_connections is off, both targets read as unknown.
 func TestReadConnectionTargetsOff(t *testing.T) {
-	server := mcptest.NewAuthServer(t)
+	server := mcptest.NewAuthServer(t, func(cfg *config.Config) { cfg.ConnectionsEnabled = false })
 	session := server.Connect(t, server.CreateAPIKey(t, "viewer", api.CreateAPIKeyRequestAllowedSurfacesMcp))
 
 	for _, args := range []map[string]any{

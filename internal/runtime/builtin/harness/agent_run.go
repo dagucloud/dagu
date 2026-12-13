@@ -27,6 +27,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/runtime/builtin/internal/agentrun"
 	"github.com/dagucloud/dagu/v2/internal/runtime/builtin/internal/agenttools"
 	"github.com/dagucloud/dagu/v2/internal/runtime/executor"
+	"github.com/dagucloud/dagu/v2/internal/runtime/modelusage"
 	"github.com/dagucloud/dagu/v2/internal/runtime/resourcelimit"
 	"github.com/dagucloud/dagu/v2/internal/runtime/untrusted"
 )
@@ -89,9 +90,13 @@ type agentHarness struct {
 // agent provider to another: the command of its CLI, how the CLI reaches the
 // tool bridge and the skills, and how its stdout reads.
 type agentDialect struct {
-	// launch returns the arguments of the CLI for one attempt, and the
-	// variables that its environment gets after those of the adapter.
-	launch func(in agentInvocation) (args, env []string)
+	// check, when set, fails the attempt before its CLI starts.
+	check func() error
+	// emptyWorkDir runs the CLI in an empty folder of the attempt, which the
+	// isolation of the step makes in the work directory of the run.
+	emptyWorkDir bool
+	// launch returns the command of the CLI for one attempt.
+	launch func(in agentInvocation) agentCommand
 	// bridgeConfig writes what tells the CLI about bridge, or about no bridge
 	// when it is nil, either in configDir, the config directory of the
 	// attempt that the adapter made, or in a new folder of step that the CLI
@@ -125,6 +130,21 @@ var agentDialects = map[string]agentDialect{
 		bridgeToolPrefix: bridgeToolPrefix, maxToolNameLen: maxCLIToolNameLen,
 		mountSkills: mountSkills, parse: parseClaudeStream, bridgeUnreached: bridgeUnreached,
 	},
+	connection.ConsumerCodex: {
+		check: checkCodexHost, emptyWorkDir: true, launch: codexLaunch, bridgeConfig: codexNoBridge, mountSkills: codexNoSkills, parse: parseCodexStream,
+	},
+}
+
+// agentCommand is the command of the CLI of one attempt.
+type agentCommand struct {
+	args []string
+	// env holds the variables that the environment of the CLI gets after
+	// those of the adapter.
+	env []string
+	// stdin is the stdin of the CLI, or nil for none.
+	stdin io.Reader
+	// dir is the working directory of the CLI, or "" for that of the step.
+	dir string
 }
 
 // agentInvocation is what the command of one attempt of an agent.run step
@@ -133,6 +153,13 @@ type agentInvocation struct {
 	// attempt is the config of the attempt: its provider, and its flags with
 	// the defaults of the provider and the options of the relay.
 	attempt providerConfig
+	// configDir is the empty config directory of the attempt that the
+	// adapter made.
+	configDir string
+	// workDir is the empty working directory of the attempt that the
+	// isolation of the step made, or "" without isolation or when the
+	// dialect asks for none.
+	workDir string
 	prompt  string
 	model   string
 	// effort is empty when the step has no key effort.
@@ -179,6 +206,9 @@ type agentTranscript struct {
 	// bridgeUnreached reports that the CLI told that it did not reach the
 	// tool bridge.
 	bridgeUnreached bool
+	// usage is the token usage that the CLI reported, with no provider and
+	// no model, or nil when it reported none.
+	usage *ir.ModelUsage
 }
 
 // agentOutcome is the class of one attempt.
@@ -260,6 +290,13 @@ func (a *agentHarness) Run(ctx context.Context) error {
 }
 
 func (a *agentHarness) run(ctx context.Context) error {
+	// The check depends on the host that runs the step, so it runs here and
+	// not when Dagu loads the DAG.
+	if a.dialect.check != nil {
+		if err := a.dialect.check(); err != nil {
+			return err
+		}
+	}
 	run := a.step.AgentRun
 	// The prompt and the system text have the value references of Spec 003
 	// and no command substitution.
@@ -365,13 +402,26 @@ func (a *agentHarness) run(ctx context.Context) error {
 	// The dialect gets the options that point the CLI at the relay, as
 	// harness.run passes them.
 	cfg.flags = conn.flags(cfg.flags)
-	args, env := a.dialect.launch(agentInvocation{
-		attempt: cfg, prompt: prompt, model: model, effort: run.Effort, system: system,
+	var workDir string
+	if a.dialect.emptyWorkDir {
+		dir, removeWorkDir, err := untrusted.FromContext(ctx).WorkTempDir("dagu-agent-")
+		if err != nil {
+			return fmt.Errorf("agent.run: make the working directory of the CLI: %w", err)
+		}
+		defer func() {
+			if err := removeWorkDir(); err != nil {
+				_, _ = fmt.Fprintf(conn.stepLog, "agent: remove the working directory %s of the CLI: %v\n", dir, err)
+			}
+		}()
+		workDir = dir
+	}
+	command := a.dialect.launch(agentInvocation{
+		attempt: cfg, configDir: conn.configDir, workDir: workDir, prompt: prompt, model: model, effort: run.Effort, system: system,
 		tools: run.CLI, bridge: bridge, bridgeConfig: bridgeConfig,
 		agentDir: agentDir, maxTurns: run.MaxToolIterations, jsonSchema: string(jsonSchema),
 	})
 	watchBridge := bridge != nil && a.dialect.bridgeUnreached != nil
-	exitCode, waitErr, err := a.runCLI(ctx, cfg, args, env, spool, watchBridge, conn)
+	exitCode, waitErr, err := a.runCLI(ctx, cfg, command, spool, watchBridge, conn)
 	if err != nil {
 		return err
 	}
@@ -381,11 +431,18 @@ func (a *agentHarness) run(ctx context.Context) error {
 	}
 	saveErr := saveStream(ctx, a.stdoutLog, spool, masker)
 
+	transcript := stream.transcript(exitCode)
+	if usage := transcript.usage; usage != nil {
+		// The tokens of an attempt count whatever its outcome, a stop
+		// included (Spec 093, "Runs").
+		used := *usage
+		used.Provider, used.Model = cfg.name, model
+		modelusage.FromContext(ctx).Add([]ir.ModelUsage{used})
+	}
 	if ctx.Err() != nil || a.isStopRequested() {
 		return a.endAttempt(conn, executor.NewAgentError(executor.AgentKindError, exitCode, reasonInterrupted,
 			errors.Join(ctx.Err(), waitErr, saveErr)))
 	}
-	transcript := stream.transcript(exitCode)
 	outcome := transcript.outcome
 	// The stream decides the check at start, so the result does not depend
 	// on whether the early stop of runCLI came first.
@@ -531,13 +588,13 @@ func (a *agentHarness) endAttempt(conn *modelConnection, failure *executor.Agent
 	return failure
 }
 
-// runCLI runs the CLI of cfg with args and the variables env on the relay
-// of conn, with its stdout in spool, and keeps the tail of its stderr in stderrTail. It returns the
+// runCLI runs command, the CLI of cfg, on the relay of conn, with its stdout
+// in spool, and keeps the tail of its stderr in stderrTail. It returns the
 // exit code and the error of the process, or err when the CLI did not
 // start. The step's timeout or cancel stops the CLI with the exit code 124.
 // With watchBridge, it also stops the CLI once it tells that it did not
 // reach the tool bridge (Spec 091, "Check at start").
-func (a *agentHarness) runCLI(ctx context.Context, cfg providerConfig, args, env []string, spool *os.File, watchBridge bool, conn *modelConnection) (exitCode int, waitErr, err error) {
+func (a *agentHarness) runCLI(ctx context.Context, cfg providerConfig, command agentCommand, spool *os.File, watchBridge bool, conn *modelConnection) (exitCode int, waitErr, err error) {
 	a.mu.Lock()
 	// Checked under the lock that registers the process, so a stop either
 	// keeps it from starting or finds it to stop.
@@ -547,12 +604,15 @@ func (a *agentHarness) runCLI(ctx context.Context, cfg providerConfig, args, env
 	}
 	tw := executor.NewTailWriterWithEncoding(conn.stepLog, 0, runtime.GetEnv(ctx).LogEncodingCharset)
 	a.stderrTail = tw
-	cmd, err := a.invocationCommand(ctx, cfg, args, nil, spool, tw)
+	cmd, err := a.invocationCommand(ctx, cfg, command.args, command.stdin, spool, tw)
 	if err != nil {
 		a.mu.Unlock()
 		return 0, nil, err
 	}
-	cmd.Env = append(conn.environ(cmd.Env), env...)
+	cmd.Env = append(conn.environ(cmd.Env), command.env...)
+	if command.dir != "" {
+		cmd.Dir = command.dir
+	}
 	if cmd.Dir != "" {
 		if err := os.MkdirAll(cmd.Dir, 0o750); err != nil {
 			a.mu.Unlock()

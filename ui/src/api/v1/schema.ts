@@ -10054,12 +10054,13 @@ export interface components {
             /** @description List of errors encountered during the request */
             errors: string[];
         };
-        /** @description Response object for listing distributed workers */
+        /** @description Response object for listing distributed workers. errorReason says why no coordinator listed the workers, as no_coordinator when none is configured, running, or reachable. It is absent when one listed them, also when another failed. */
         WorkersListResponse: {
             /** @description List of distributed workers */
             workers: components["schemas"]["Worker"][];
             /** @description List of errors encountered during the request */
             errors: string[];
+            errorReason?: components["schemas"]["WorkerAccessReason"];
         };
         /** @description Information about a distributed worker */
         Worker: {
@@ -10162,7 +10163,7 @@ export interface components {
          */
         WorkerInviteKind: WorkerInviteKind;
         /**
-         * @description Why a worker invite, removal, or join readiness call failed, in `Error.details.reason` and in a coordinator's `errorReason`, for a caller that picks an explanation. The message stays human-readable and may change; these names do not.
+         * @description Why a worker invite, removal, or join readiness call failed, in `Error.details.reason` and in a coordinator's `errorReason`, or why no coordinator listed the workers, in the workers list's `errorReason`, for a caller that picks an explanation. The message stays human-readable and may change; these names do not.
          *     - own_certificates: the coordinator uses peer.cert_file and peer.key_file, so it has no built-in CA.
          *     - ca_unavailable: the coordinator could not create or read its generated CA.
          *     - peer_token_missing: the server has no peer token. Set peer.token.
@@ -14252,15 +14253,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["WorkersListResponse"];
-                };
-            };
-            /** @description Coordinator service unavailable */
-            503: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
                 };
             };
             /** @description Generic error response */

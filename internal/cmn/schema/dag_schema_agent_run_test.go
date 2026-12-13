@@ -13,7 +13,7 @@ import (
 // refuses what they refuse: a provider that is not an agent provider, the
 // keys of a later version, a built-in tool that the provider lacks, the
 // rules of Spec 093 that need no catalog, and an output_schema that is not
-// closed. Each key of the with is valid for every agent provider.
+// closed. A codex step takes only the keys that this version runs for it.
 func TestDAGSchemaAgentRun(t *testing.T) {
 	t.Parallel()
 
@@ -24,8 +24,7 @@ func TestDAGSchemaAgentRun(t *testing.T) {
 	for _, doc := range []string{
 		step("", "provider: claude, system: Be brief., connection: cle1, model: sonnet, effort: max, max_tool_iterations: 20, max_tool_calls: 5"),
 		step("    timeout_sec: 60\n", "provider: codex, connection: openai-team, model: '${MODEL}', effort: high"),
-		step("", "provider: codex, system: Be brief., dags: [{ name: lookup }], tools: {}, skills: [tone], max_tool_iterations: 3, max_tool_calls: 5"),
-		step("    output_schema: { type: object, additionalProperties: false, properties: {} }\n", "provider: codex"),
+		step("", "provider: codex, system: Be brief."),
 		// The loader trims the provider with strings.TrimSpace.
 		step("", "provider: ' claude '"),
 		step("", "provider: \"\\u0085claude\\u3000\""),
@@ -51,6 +50,14 @@ func TestDAGSchemaAgentRun(t *testing.T) {
 		step("", "provider: codex, tools: { builtin: { read: true } }"),
 		step("", "provider: ' codex ', tools: { builtin: { read: true } }"),
 		step("", "provider: \"\\u0085codex\", tools: { builtin: { read: true } }"),
+		// Each key that codex does not run yet, also when empty or null.
+		step("", "provider: codex, dags: [{ name: lookup }]"),
+		step("", "provider: codex, tools: {}"),
+		step("", "provider: codex, skills: [tone]"),
+		step("", "provider: codex, max_tool_iterations: 3"),
+		step("", "provider: codex, max_tool_calls: 5"),
+		step("    output_schema: { type: object, additionalProperties: false, properties: {} }\n", "provider: codex"),
+		step("    output_schema: null\n", "provider: ' codex '"),
 		// A byte order mark is not a space that the loader trims.
 		step("", "provider: \"\\ufeffclaude\""),
 		step("", "provider: claude, mcp_servers: [{ connection: tracker }]"),

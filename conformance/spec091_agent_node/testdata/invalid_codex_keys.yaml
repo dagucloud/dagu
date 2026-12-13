@@ -1,0 +1,20 @@
+steps:
+  - id: review
+    action: agent.run
+    output_schema:
+      type: object
+      additionalProperties: false
+      properties: {}
+    with:
+      provider: codex
+      connection: openai-main
+      model: gpt-5
+      prompt: hi
+      dags: [{ name: lookup }]
+      tools: {}
+      skills: []
+      max_tool_iterations: 3
+      max_tool_calls: 5
+      mcp_servers:
+        - name: docs
+          url: http://127.0.0.1:1/mcp

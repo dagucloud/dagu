@@ -1268,12 +1268,6 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/WorkersListResponse"
-        "503":
-          description: "Coordinator service unavailable"
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Error"
         default:
           description: "Generic error response"
           content:
@@ -24774,7 +24768,7 @@ components:
 
     WorkersListResponse:
       type: object
-      description: "Response object for listing distributed workers"
+      description: "Response object for listing distributed workers. errorReason says why no coordinator listed the workers, as no_coordinator when none is configured, running, or reachable. It is absent when one listed them, also when another failed."
       properties:
         workers:
           type: array
@@ -24786,6 +24780,8 @@ components:
           description: "List of errors encountered during the request"
           items:
             type: string
+        errorReason:
+          $ref: "#/components/schemas/WorkerAccessReason"
       required:
         - workers
         - errors
@@ -24958,7 +24954,7 @@ components:
     WorkerAccessReason:
       type: string
       description: |
-        Why a worker invite, removal, or join readiness call failed, in `Error.details.reason` and in a coordinator's `errorReason`, for a caller that picks an explanation. The message stays human-readable and may change; these names do not.
+        Why a worker invite, removal, or join readiness call failed, in `Error.details.reason` and in a coordinator's `errorReason`, or why no coordinator listed the workers, in the workers list's `errorReason`, for a caller that picks an explanation. The message stays human-readable and may change; these names do not.
         - own_certificates: the coordinator uses peer.cert_file and peer.key_file, so it has no built-in CA.
         - ca_unavailable: the coordinator could not create or read its generated CA.
         - peer_token_missing: the server has no peer token. Set peer.token.

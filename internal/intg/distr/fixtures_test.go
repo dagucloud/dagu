@@ -119,10 +119,10 @@ func withConfigMutator(mutator func(*config.Config)) fixtureOption {
 	}
 }
 
-// withConnections turns experimental_connections on for the coordinator
+// withConnectionsOff turns experimental_connections off for the coordinator
 // and its workers.
-func withConnections() fixtureOption {
-	return withConfigMutator(func(c *config.Config) { c.ConnectionsEnabled = true })
+func withConnectionsOff() fixtureOption {
+	return withConfigMutator(func(c *config.Config) { c.ConnectionsEnabled = false })
 }
 
 func withDAGsDir(dir string) fixtureOption {

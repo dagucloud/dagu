@@ -294,32 +294,9 @@ func privateLockDir(dir string) error {
 // the user of the worker can reach. The file belongs to the user of the
 // worker; a file of another owner or a link stops the step.
 func lockHost(ctx context.Context, uid uint32, dataDir string, log io.Writer, waited bool) (*os.File, error) {
-	var dir string
-	var dirErrs []error
-	for _, candidate := range hostLockDirs(dataDir) {
-		if err := privateLockDir(candidate); err != nil {
-			dirErrs = append(dirErrs, fmt.Errorf("%s: %w", candidate, err))
-			continue
-		}
-		dir = candidate
-		break
-	}
-	if dir == "" {
-		return nil, fmt.Errorf("no folder for the lock file of the restricted user: %w", errors.Join(dirErrs...))
-	}
-	path := filepath.Join(dir, "untrusted-"+strconv.FormatUint(uint64(uid), 10)+".lock")
-	file, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE|syscall.O_NOFOLLOW, 0o600) // #nosec G304 -- a fixed name in a folder of the worker.
+	file, path, err := openHostLock(uid, dataDir)
 	if err != nil {
-		return nil, fmt.Errorf("open the lock file %s: %w", path, err)
-	}
-	info, err := file.Stat()
-	if err != nil {
-		_ = file.Close()
-		return nil, fmt.Errorf("read the lock file %s: %w", path, err)
-	}
-	if uid, _ := ownerOf(info); !info.Mode().IsRegular() || uid != os.Geteuid() {
-		_ = file.Close()
-		return nil, fmt.Errorf("the lock file %s does not belong to the user of the worker", path)
+		return nil, err
 	}
 	for {
 		err := unix.Flock(int(file.Fd()), unix.LOCK_EX|unix.LOCK_NB) // #nosec G115 -- a file descriptor fits in int.
@@ -343,10 +320,88 @@ func lockHost(ctx context.Context, uid uint32, dataDir string, log io.Writer, wa
 	}
 }
 
+// tryLockHost takes the lock file of the restricted user as lockHost does,
+// without waiting. It returns nil when another process holds the lock.
+func tryLockHost(uid uint32, dataDir string) (*os.File, error) {
+	file, path, err := openHostLock(uid, dataDir)
+	if err != nil {
+		return nil, err
+	}
+	err = unix.Flock(int(file.Fd()), unix.LOCK_EX|unix.LOCK_NB) // #nosec G115 -- a file descriptor fits in int.
+	if err == nil {
+		return file, nil
+	}
+	_ = file.Close()
+	if errors.Is(err, unix.EWOULDBLOCK) || errors.Is(err, unix.EINTR) {
+		return nil, nil
+	}
+	return nil, fmt.Errorf("lock the file %s: %w", path, err)
+}
+
+// unlockHost releases a lock file of lockHost or tryLockHost.
+func unlockHost(file *os.File) {
+	_ = unix.Flock(int(file.Fd()), unix.LOCK_UN) // #nosec G115 -- a file descriptor fits in int.
+	_ = file.Close()
+}
+
+// openHostLock opens the lock file of the restricted user, which belongs to
+// the user of the worker, in the first folder of hostLockDirs that only that
+// user can reach, and returns it with its path.
+func openHostLock(uid uint32, dataDir string) (*os.File, string, error) {
+	var dir string
+	var dirErrs []error
+	for _, candidate := range hostLockDirs(dataDir) {
+		if err := privateLockDir(candidate); err != nil {
+			dirErrs = append(dirErrs, fmt.Errorf("%s: %w", candidate, err))
+			continue
+		}
+		dir = candidate
+		break
+	}
+	if dir == "" {
+		return nil, "", fmt.Errorf("no folder for the lock file of the restricted user: %w", errors.Join(dirErrs...))
+	}
+	path := filepath.Join(dir, "untrusted-"+strconv.FormatUint(uint64(uid), 10)+".lock")
+	file, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE|syscall.O_NOFOLLOW, 0o600) // #nosec G304 -- a fixed name in a folder of the worker.
+	if err != nil {
+		return nil, "", fmt.Errorf("open the lock file %s: %w", path, err)
+	}
+	info, err := file.Stat()
+	if err != nil {
+		_ = file.Close()
+		return nil, "", fmt.Errorf("read the lock file %s: %w", path, err)
+	}
+	if uid, _ := ownerOf(info); !info.Mode().IsRegular() || uid != os.Geteuid() {
+		_ = file.Close()
+		return nil, "", fmt.Errorf("the lock file %s does not belong to the user of the worker", path)
+	}
+	return file, path, nil
+}
+
+// probeSwitch checks that a child process can switch to the restricted user
+// uid. It holds that user while the probe runs, so that the end of an
+// isolated step, which stops every process of the user, cannot stop the
+// probe. When an isolated step of this or another Dagu process holds the
+// user, it probes nothing and reports false: the probe would wait for the
+// end of that step.
+func probeSwitch(uid uint32, lockDir string) (bool, error) {
+	select {
+	case slot <- struct{}{}:
+	default:
+		return false, nil
+	}
+	defer func() { <-slot }()
+	lock, err := tryLockHost(uid, lockDir)
+	if err != nil || lock == nil {
+		return false, err
+	}
+	defer unlockHost(lock)
+	return true, checkSwitch(uid, uid)
+}
+
 func (iso *isolation) releaseSlot() {
 	if iso.hostLock != nil {
-		_ = unix.Flock(int(iso.hostLock.Fd()), unix.LOCK_UN) // #nosec G115 -- a file descriptor fits in int.
-		_ = iso.hostLock.Close()
+		unlockHost(iso.hostLock)
 		iso.hostLock = nil
 	}
 	<-slot
@@ -1012,6 +1067,23 @@ func (iso *isolation) tempDir(pattern string) (string, func() error, error) {
 	dir, err := os.MkdirTemp(iso.home, pattern)
 	if err != nil {
 		return "", nil, stepError(iso.step, "make a folder in", iso.home, err)
+	}
+	if err := os.Lchown(dir, int(iso.uid), int(iso.gid)); err != nil {
+		_ = os.Remove(dir)
+		return "", nil, stepError(iso.step, "change the owner of", dir, err)
+	}
+	return dir, func() error { return os.RemoveAll(dir) }, nil
+}
+
+// workTempDir makes a new empty folder in the work directory of the run that
+// belongs to the restricted user, so that a process of the step can use it
+// as its working directory, which prepare accepts only in the work
+// directory. The restricted user can replace the folder with a link;
+// os.RemoveAll then removes the link and never follows it.
+func (iso *isolation) workTempDir(pattern string) (string, func() error, error) {
+	dir, err := os.MkdirTemp(iso.workDir, pattern)
+	if err != nil {
+		return "", nil, stepError(iso.step, "make a folder in", iso.workDir, err)
 	}
 	if err := os.Lchown(dir, int(iso.uid), int(iso.gid)); err != nil {
 		_ = os.Remove(dir)

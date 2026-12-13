@@ -20,6 +20,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -46,9 +47,7 @@ const reasonSandboxRequired = "sandbox_required"
 // ErrSandboxRequired is the error of an untrusted step that cannot start
 // because the configuration sets no sandbox.mode. The step fails before it
 // starts.
-var ErrSandboxRequired = errors.New(reasonSandboxRequired +
-	": this step needs a sandbox: run Dagu in a container with sandbox.mode: user," +
-	" or set sandbox.mode: off to run without one")
+var ErrSandboxRequired = errors.New(reasonSandboxRequired + ": this step needs a sandbox")
 
 // WaitingLine is the line of the step log while the step waits for the end of
 // another untrusted step.
@@ -91,6 +90,10 @@ type Request struct {
 	WorkingDir string
 	// OutputLimit is the size limit of the output file.
 	OutputLimit int64
+	// ConfigFile is the configuration file that the process read, or where
+	// it looked for one when it read none (config.SandboxConfig.File).
+	// ErrSandboxRequired names it.
+	ConfigFile string
 	// LockDir is the data directory of Dagu. Its folder untrusted holds the
 	// lock file of the host when /run/dagu is not available.
 	LockDir string
@@ -174,7 +177,7 @@ func Begin(ctx context.Context, req Request) (*Step, error) {
 		writeLine(req.Log, SandboxOffLine)
 		return step, nil
 	default:
-		return nil, fmt.Errorf("untrusted step %q: %w", req.StepName, ErrSandboxRequired)
+		return nil, fmt.Errorf("untrusted step %q: %w. %s", req.StepName, ErrSandboxRequired, sandboxHint(req.ConfigFile))
 	}
 	if parent, ok := ctx.Value(ancestorKey{}).(string); ok {
 		// The parent step holds the restricted user until it ends: a wait for it
@@ -189,36 +192,129 @@ func Begin(ctx context.Context, req Request) (*Step, error) {
 	return isolate(ctx, req, step)
 }
 
-// CheckSandbox checks, when a worker starts, that it can run untrusted steps
-// with the sandbox of cfg for maxActiveRuns runs at once. With
+// sandboxHint tells how to give an untrusted step a sandbox in the
+// configuration file configFile. It is one line, since a step error shows
+// on one line in the status of a run.
+func sandboxHint(configFile string) string {
+	where := "the configuration file"
+	if configFile != "" {
+		where = strconv.Quote(configFile)
+	}
+	return `To run it as the Dagu user, set "sandbox: {mode: off}" in ` + where +
+		"; to isolate it as a restricted user, run Dagu in a container with mode: user instead."
+}
+
+// CheckWorkerSandbox runs the checks of CheckLocalSandbox for a worker that
+// runs at most maxActiveRuns runs at once, before it enrolls or polls, on its
+// range config.SandboxConfig.WorkerRange. A check of the range also names
+// worker.max_active_runs.
+func CheckWorkerSandbox(cfg *config.Config, maxActiveRuns int) (SandboxResult, error) {
+	size := uint64(1)
+	if maxActiveRuns > 1 {
+		size = uint64(maxActiveRuns) //nolint:gosec // positive
+	}
+	rangeOf := func() (config.SandboxRange, error) { return cfg.Sandbox.WorkerRange(maxActiveRuns) }
+	return checkSandbox(cfg.Sandbox.Mode, idRange{first: cfg.Sandbox.UID, size: size}, rangeOf, usableBy(cfg.Paths.DataDir))
+}
+
+// CheckLocalSandbox checks, before a process that is not a worker runs steps
+// itself, that it can run untrusted steps with the sandbox of cfg. With
 // sandbox.mode: user, its range of restricted users
-// (config.SandboxConfig.WorkerRange) must hold no ID of the process, and the
+// (config.SandboxConfig.LocalRange) must hold no ID of the process, and the
 // process must meet the prerequisites of isolation, use every ID of the range
 // as a user ID and a group ID, and switch to the first ID, which needs Linux.
-// Another mode needs no check. The error names the failed check, and a check
-// of the range names the range, sandbox.uid and worker.max_active_runs.
-func CheckSandbox(cfg config.SandboxConfig, maxActiveRuns int) error {
-	if cfg.Mode != config.SandboxModeUser {
-		return nil
+// The switch is not tried while an isolated step holds the first ID: the
+// result is then incomplete. Another mode needs no check. The error names
+// the failed check, and a check of the range names the range and
+// sandbox.uid.
+func CheckLocalSandbox(cfg *config.Config) (SandboxResult, error) {
+	return checkSandbox(cfg.Sandbox.Mode, idRange{first: cfg.Sandbox.UID, size: 1}, cfg.Sandbox.LocalRange, usableBy(cfg.Paths.DataDir))
+}
+
+// SandboxResult is the result of a sandbox check.
+type SandboxResult struct {
+	// Range is the range of restricted users that was checked. It is empty
+	// without one, or when the range itself failed.
+	Range config.SandboxRange
+	// Incomplete reports a check that passed without trying the switch,
+	// because an isolated step of a Dagu process held the restricted user.
+	// A run can start on it; a diagnostic cannot report success.
+	Incomplete bool
+}
+
+// idRange is a range of user IDs by its numbers alone.
+type idRange struct {
+	first uint32
+	size  uint64
+}
+
+// rangeCheck is the check of one idRange in this process. mu makes
+// concurrent checks of the range wait for one another, so that a range
+// passes its checks once.
+type rangeCheck struct {
+	mu     sync.Mutex
+	passed *SandboxResult
+}
+
+// rangeChecks holds a *rangeCheck for each idRange checked in this process.
+// The IDs and the privileges of a process do not change, and the switch
+// starts a process, so a range that passed is not checked again.
+var rangeChecks sync.Map
+
+// checkSandbox checks for mode the range ids: rangeOf checks it against the
+// IDs of the process, then use checks that the process can use it and
+// reports whether that check is complete. A complete pass is kept for the
+// process.
+func checkSandbox(mode config.SandboxMode, ids idRange, rangeOf func() (config.SandboxRange, error), use func(config.SandboxRange) (bool, error)) (SandboxResult, error) {
+	if mode != config.SandboxModeUser {
+		return SandboxResult{}, nil
 	}
-	ids, err := cfg.WorkerRange(maxActiveRuns)
-	if err == nil {
-		err = checkIsolationSupport()
+	entry, _ := rangeChecks.LoadOrStore(ids, &rangeCheck{})
+	check := entry.(*rangeCheck)
+	check.mu.Lock()
+	defer check.mu.Unlock()
+	if check.passed != nil {
+		return *check.passed, nil
 	}
-	if err == nil {
-		err = checkIDMaps(os.DirFS(procSelf), ids)
+	checked, err := rangeOf()
+	if err != nil {
+		return SandboxResult{}, sandboxCheckError(mode, err)
 	}
-	if err == nil {
+	complete, err := use(checked)
+	result := SandboxResult{Range: checked, Incomplete: !complete}
+	if err != nil {
+		return SandboxResult{Range: checked}, sandboxCheckError(mode, err)
+	}
+	if complete {
+		check.passed = &result
+	}
+	return result, nil
+}
+
+// usableBy returns the check that the process can use a range of restricted
+// users, with the lock of the restricted user in the data directory dataDir.
+// The check is not complete when it could not try the switch.
+func usableBy(dataDir string) func(config.SandboxRange) (bool, error) {
+	return func(ids config.SandboxRange) (bool, error) {
+		if err := checkIsolationSupport(); err != nil {
+			return false, err
+		}
+		if err := checkIDMaps(os.DirFS(procSelf), ids); err != nil {
+			return false, err
+		}
 		// The process uses the first ID of the range as its restricted user,
 		// whose group ID is its user ID.
-		if switchErr := checkSwitch(ids.First, ids.First); switchErr != nil {
-			err = fmt.Errorf("the range of restricted user IDs %s: %w", ids, switchErr)
+		probed, err := probeSwitch(ids.First, dataDir)
+		if err != nil {
+			return false, fmt.Errorf("the range of restricted user IDs %s: %w", ids, err)
 		}
+		return probed, nil
 	}
-	if err != nil {
-		return fmt.Errorf("sandbox.mode is %q, but an untrusted step cannot run as the restricted user: %w", cfg.Mode, err)
-	}
-	return nil
+}
+
+// sandboxCheckError is the error of a failed check of the sandbox of mode.
+func sandboxCheckError(mode config.SandboxMode, err error) error {
+	return fmt.Errorf("sandbox.mode is %q, but an untrusted step cannot run as the restricted user: %w", mode, err)
 }
 
 // MakeRunTempDir makes a new folder in the temp folder for the private
@@ -461,6 +557,19 @@ func (s *Step) TempDir(pattern string) (dir string, remove func() error, err err
 		return "", nil, err
 	}
 	return dir, func() error { return removeOwnDir(dir) }, nil
+}
+
+// WorkTempDir makes a new empty folder in the work directory of the run that
+// the process of an isolated step can use as its working directory, and
+// returns it with the func that removes it. The folder belongs to the
+// restricted user. A step without isolation, and a trusted step (a nil
+// Step), get "" and a func that removes nothing: their processes can use a
+// working directory anywhere.
+func (s *Step) WorkTempDir(pattern string) (dir string, remove func() error, err error) {
+	if !s.Isolated() {
+		return "", func() error { return nil }, nil
+	}
+	return s.iso.workTempDir(pattern)
 }
 
 // ReadOnlyDir makes a new empty folder for files that the worker writes for

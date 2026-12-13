@@ -170,7 +170,7 @@ func TestWorkerStopsWithUnusableSandbox(t *testing.T) {
 
 	home := sandboxHome(t)
 	configPath := filepath.Join(home, "config.yaml")
-	startErr := workerSandboxCheck(t, home)
+	_, startErr := workerSandboxCheck(t, home)
 	if startErr == nil {
 		t.Skip("the process can switch to the restricted user")
 	}
