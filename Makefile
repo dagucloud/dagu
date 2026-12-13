@@ -301,7 +301,7 @@ addlicense:
 		-ignore "bin/*" \
 		-ignore "local/*" \
 		-ignore "docs/**" \
-		-ignore "**/examples/*" \
+		-ignore "**/examples/**" \
 		-ignore ".github/*" \
 		-ignore ".github/**/*" \
 		-ignore ".*" \
@@ -309,7 +309,7 @@ addlicense:
 		-ignore "**/*.yaml" \
 		-ignore "**/filenotify/*" \
 		-ignore "**/testdata/**" \
-		-c "Yota Hamada" \
+		-c "The Dagu Authors" \
 		-f scripts/header.txt \
 		.
 

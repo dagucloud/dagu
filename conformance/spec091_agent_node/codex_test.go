@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package spec091_agent_node_test
@@ -84,7 +84,7 @@ func TestCodexTextResult(t *testing.T) {
 	require.Contains(t, env, "MODEL_RELAY_API_KEY")
 
 	p.dagu.ExpectTextFileContent("review.out", `{ "verdict" :  "from the text" }`+"\n")
-	p.dagu.ExpectTextFileContent("check.out", `["list_mcp_resources"]`+"\n")
+	p.dagu.ExpectTextFileContent("check.out", `["codex/list_mcp_resources"]`+"\n")
 	node := p.node("codex_text", "review")
 	require.NotNil(t, node.StepOutputsValue)
 	var outputs map[string]any

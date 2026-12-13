@@ -436,8 +436,11 @@ tasks:
 ## Compatibility and rollout
 
 - **Additive.** A DAG without `mcp_servers` behaves as before.
-- **Older binaries.** A DAG with `mcp_servers` fails validation on an older
-  binary, which rejects unknown keys there.
+- **Older binaries.** A release that refuses `mcp_servers` but has no
+  gateway fails a DAG that uses it at load: `agent.run` and `harness.run`
+  refuse the key as not supported yet, and `chat.completion` as an unknown
+  key. Earlier releases pass the key of a `harness.run` step to the CLI as a
+  flag.
 - **Version skew in distributed mode.** The coordinator dispatches a DAG
   with `mcp_servers` only to workers new enough for this RFC, as RFC 025
   gates DAGs that declare connections.
