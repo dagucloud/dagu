@@ -99,18 +99,25 @@ func (s *Server) Message(w http.ResponseWriter, r *http.Request) {
 	// who may not run the agent; any other body, a batch or a malformed one
 	// included, is answered as if the agent did not exist.
 	var call rpcRequest
-	valid := json.Unmarshal(body, &call) == nil && call.JSONRPC == "2.0" && validID(call.ID)
+	valid := json.Unmarshal(body, &call) == nil && call.valid()
 	known := valid && (call.Method == "GetTask" || call.Method == "CancelTask")
 	if !known && !s.Backend.MayRun(r.Context(), entry) {
 		http.NotFound(w, r)
 		return
 	}
-	// The SDK answers params it cannot decode, such as a part with no content,
-	// with a parse error; they are invalid params.
-	if valid && call.Method == "SendMessage" {
-		var req a2a.SendMessageRequest
-		if err := json.Unmarshal(call.Params, &req); err != nil {
-			writeInvalidParams(r, w, call.ID, err)
+	// The SDK decodes params before the handler sees them, and answers params
+	// it cannot decode, such as a part with no content or absent params, with
+	// a parse error. These requests are answered here instead.
+	if valid {
+		switch call.Method {
+		case "SendMessage":
+			var req a2a.SendMessageRequest
+			if err := json.Unmarshal(call.Params, &req); err != nil {
+				writeRPCError(r, w, call.ID, invalidParamsCode, invalid("%v", err))
+				return
+			}
+		case "GetExtendedAgentCard":
+			writeRPCError(r, w, call.ID, unsupportedCode, unsupported(call.Method))
 			return
 		}
 	}
@@ -120,38 +127,47 @@ func (s *Server) Message(w http.ResponseWriter, r *http.Request) {
 	a2asrv.NewJSONRPCHandler(NewHandler(entry, s.Backend, s.MaxWait)).ServeHTTP(w, r)
 }
 
-// invalidParamsCode is the JSON-RPC code of InvalidParamsError.
-const invalidParamsCode = -32602
+// JSON-RPC codes of the errors answered before the SDK.
+const (
+	invalidParamsCode = -32602
+	unsupportedCode   = -32004
+)
 
 // rpcRequest is the JSON-RPC 2.0 envelope of a request.
 type rpcRequest struct {
 	JSONRPC string          `json:"jsonrpc"`
-	ID      any             `json:"id"`
+	ID      json.RawMessage `json:"id"`
 	Method  string          `json:"method"`
 	Params  json.RawMessage `json:"params"`
 }
 
-// validID reports whether id identifies a request: a string or a number. A
-// request without one is a notification, which the server does not take.
-func validID(id any) bool {
-	switch id.(type) {
-	case string, float64:
-		return true
+// valid reports whether the envelope is a JSON-RPC 2.0 request: version
+// 2.0, an id that is a string, a number, or null, and params that are absent
+// or an object. A body without an id is a notification, which is not taken.
+func (c rpcRequest) valid() bool {
+	var id any
+	if c.JSONRPC != "2.0" || len(c.ID) == 0 || json.Unmarshal(c.ID, &id) != nil {
+		return false
 	}
-	return false
+	switch id.(type) {
+	case nil, string, float64:
+	default:
+		return false
+	}
+	return len(c.Params) == 0 || c.Params[0] == '{'
 }
 
-// writeInvalidParams answers the request id with InvalidParamsError.
-func writeInvalidParams(r *http.Request, w http.ResponseWriter, id any, cause error) {
+// writeRPCError answers the request id with a JSON-RPC error.
+func writeRPCError(r *http.Request, w http.ResponseWriter, id json.RawMessage, code int, cause error) {
 	type rpcError struct {
 		Code    int    `json:"code"`
 		Message string `json:"message"`
 	}
 	answer := struct {
-		JSONRPC string   `json:"jsonrpc"`
-		ID      any      `json:"id"`
-		Error   rpcError `json:"error"`
-	}{"2.0", id, rpcError{invalidParamsCode, invalid("%v", cause).Error()}}
+		JSONRPC string          `json:"jsonrpc"`
+		ID      json.RawMessage `json:"id"`
+		Error   rpcError        `json:"error"`
+	}{"2.0", id, rpcError{code, cause.Error()}}
 	w.Header().Set("Content-Type", "application/json")
 	if err := json.NewEncoder(w).Encode(answer); err != nil {
 		logger.Warn(r.Context(), "Failed to write A2A error", tag.Error(err))

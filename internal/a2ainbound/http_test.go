@@ -143,7 +143,7 @@ func newRig(t *testing.T, maxWait time.Duration) *rig {
 	}
 	backend := newBackend()
 	agents := &Server{
-		Registry: a2apub.New(dir, resolve), Backend: backend, MaxWait: maxWait,
+		Registry: a2apub.New(dir, resolve, nil), Backend: backend, MaxWait: maxWait,
 		AgentURL: func(id string) string { return "https://dagu.example.com/base/a2a/agents/" + id },
 	}
 	r := chi.NewRouter()
@@ -415,6 +415,8 @@ func TestUnsupportedMethods(t *testing.T) {
 		require.NotNil(t, out.Error, method)
 		assert.Equal(t, -32004, out.Error.Code, method)
 	}
+	// The method takes no params.
+	requireErr(t, g.rawCall(t, `{"jsonrpc":"2.0","id":1,"method":"GetExtendedAgentCard"}`), -32004)
 }
 
 func TestEndpointStatus(t *testing.T) {
@@ -439,6 +441,7 @@ func TestEndpointStatus(t *testing.T) {
 		`[{"jsonrpc":"2.0","id":1,"method":"SendMessage"}]`, `{not json`,
 		`{"method":"GetTask","id":1,"params":{"id":"x"}}`,
 		`{"jsonrpc":"2.0","method":"CancelTask","params":{"id":"x"}}`,
+		`{"jsonrpc":"2.0","id":1,"method":"GetTask","params":"x"}`,
 	} {
 		resp = g.post(t, "incident", "", []byte(raw))
 		_ = resp.Body.Close()
@@ -456,6 +459,25 @@ func TestEndpointStatus(t *testing.T) {
 	_ = resp.Body.Close()
 	assert.Equal(t, http.StatusRequestEntityTooLarge, resp.StatusCode)
 	assert.Zero(t, g.backend.admitted)
+
+	// A null id is a valid request id.
+	empty := g.rawCall(t, `{"jsonrpc":"2.0","id":null,"method":"SendMessage","params":{"message":{"messageId":"m1","role":"ROLE_USER","parts":[{}]}}}`)
+	requireErr(t, empty, -32602)
+	id, _ := taskOf(t, g.rawCall(t, `{"jsonrpc":"2.0","id":1,"method":"SendMessage","params":{"message":{"messageId":"m1","role":"ROLE_USER","parts":[{"data":{"PROMPT":"x"}}]},"configuration":{"returnImmediately":true}}}`))
+	g.backend.mayRun = false
+	got, _ := taskOf(t, g.rawCall(t, fmt.Sprintf(`{"jsonrpc":"2.0","id":null,"method":"GetTask","params":{"id":%q}}`, id)))
+	assert.Equal(t, id, got)
+}
+
+// rawCall posts body to the incident agent and decodes the JSON-RPC answer.
+func (g *rig) rawCall(t *testing.T, body string) rpcResponse {
+	t.Helper()
+	resp := g.post(t, "incident", "", []byte(body))
+	defer func() { _ = resp.Body.Close() }()
+	require.Equal(t, http.StatusOK, resp.StatusCode)
+	var out rpcResponse
+	require.NoError(t, json.NewDecoder(resp.Body).Decode(&out))
+	return out
 }
 
 func (g *rig) card(t *testing.T, agent string) (int, a2a.AgentCard) {
