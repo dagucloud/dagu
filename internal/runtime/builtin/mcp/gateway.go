@@ -80,8 +80,7 @@ type GatewayCall struct {
 func (c GatewayCall) Run(ctx context.Context) (*runctx.MCPResult, error) {
 	var dispatched bool
 	res, err := c.run(ctx, &dispatched)
-	var cerr *runctx.MCPCallError
-	if errors.As(err, &cerr) {
+	if cerr, ok := errors.AsType[*runctx.MCPCallError](err); ok {
 		// A copy, since an outcome that Access or Current returned can be
 		// shared.
 		failed := *cerr
