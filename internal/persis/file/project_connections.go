@@ -49,7 +49,7 @@ var _ connection.Store = (*projectConnections)(nil)
 // no project, such as a v2 workspace, holds no connection.
 type projectConnections struct {
 	// server keeps the OAuth apps and the notification connection.
-	server   connection.Store
+	server   *store.ConnectionStore
 	apps     persis.Collection
 	cfg      *config.Config
 	registry project.Registry
@@ -58,7 +58,7 @@ type projectConnections struct {
 	mu sync.Mutex
 	// projects holds the store of each project that has connections, by
 	// name.
-	projects map[string]connection.Store
+	projects map[string]*store.ConnectionStore
 }
 
 // projectConnectionDirs returns the directories of the connections, token
@@ -87,7 +87,7 @@ func projectConnectionNames(p config.ProjectPaths) ([]string, error) {
 // directory does not exist. Only create makes that directory, and it checks
 // the registry each time, so no connection is created for a project deleted
 // meanwhile, or marked deleting, whose delete checks that it owns none.
-func (s *projectConnections) storeOf(ctx context.Context, owner string, create bool) (connection.Store, error) {
+func (s *projectConnections) storeOf(ctx context.Context, owner string, create bool) (*store.ConnectionStore, error) {
 	if owner == "" {
 		return s.server, nil
 	}
@@ -174,11 +174,37 @@ func (s *projectConnections) DeleteApp(ctx context.Context, id string) error {
 				return connection.ErrAppInUse
 			}
 		}
-		if err := held(); err != nil {
+		return s.server.DeleteAppHeld(ctx, id, held)
+	})
+}
+
+// SharedKeyOwners reads the key and the projects of its connections under
+// the project lifecycle lock, which ShareApp and DeleteApp hold.
+func (s *projectConnections) SharedKeyOwners(ctx context.Context, id string) ([]string, bool, error) {
+	var owners []string
+	var all bool
+	err := withLifecycleLock(ctx, s.cfg, func(func() error) error {
+		app, err := s.server.GetApp(ctx, id)
+		if err != nil {
 			return err
 		}
-		return s.server.DeleteApp(ctx, id)
+		conns, err := s.ListAll(ctx)
+		if err != nil {
+			return err
+		}
+		all, owners = app.SharedWithAll, []string{}
+		for _, conn := range conns {
+			if conn.App == id && conn.Workspace != "" {
+				owners = append(owners, conn.Workspace)
+			}
+		}
+		slices.Sort(owners)
+		return nil
 	})
+	if err != nil {
+		return nil, false, err
+	}
+	return owners, all, nil
 }
 
 // ShareApp shares the key with projects under the project lifecycle lock,
@@ -203,21 +229,19 @@ func (s *projectConnections) ShareApp(ctx context.Context, id string, owners []s
 		if err != nil {
 			return err
 		}
-		if created, err = s.createAll(ctx, conns, held); err != nil {
-			return err
+		// The flag goes first, so a name that another key shared with all
+		// projects has refuses the share before any connection.
+		enable := all && !app.SharedWithAll
+		if enable {
+			if err := s.setSharedWithAll(ctx, id, true, held); err != nil {
+				return err
+			}
 		}
-		if !all || app.SharedWithAll {
-			return nil
-		}
-		if err = held(); err == nil {
-			_, err = s.server.UpdateApp(ctx, id, func(a *connection.App) error {
-				a.SharedWithAll = true
-				return nil
-			})
-		}
-		if err != nil {
-			err = errors.Join(err, s.removeAll(ctx, created))
-			created = nil
+		created, err = s.createAll(ctx, conns, held)
+		if err != nil && enable {
+			cleanupCtx, cancel := store.CleanupContext(ctx)
+			defer cancel()
+			err = errors.Join(err, s.setSharedWithAll(cleanupCtx, id, false, held))
 		}
 		return err
 	})
@@ -225,6 +249,19 @@ func (s *projectConnections) ShareApp(ctx context.Context, id string, owners []s
 		return nil, err
 	}
 	return created, nil
+}
+
+// setSharedWithAll sets whether the key with id is shared with all
+// projects.
+func (s *projectConnections) setSharedWithAll(ctx context.Context, id string, all bool, held func() error) error {
+	if err := held(); err != nil {
+		return err
+	}
+	_, err := s.server.UpdateApp(ctx, id, func(a *connection.App) error {
+		a.SharedWithAll = all
+		return nil
+	})
+	return err
 }
 
 // shareAllWith gives owner, a project just created, a connection on each
@@ -278,11 +315,19 @@ func (s *projectConnections) createAll(ctx context.Context, conns []*connection.
 	return created, nil
 }
 
-// removeAll removes conns.
+// removeAll removes conns, each only while its key still holds it, so a
+// connection that a manager put in its place since is kept. It runs on
+// after the request ends.
 func (s *projectConnections) removeAll(ctx context.Context, conns []*connection.Connection) error {
+	ctx, cancel := store.CleanupContext(ctx)
+	defer cancel()
 	var errs []error
 	for _, conn := range conns {
-		if err := s.Delete(context.WithoutCancel(ctx), conn.Key()); err != nil {
+		st, err := s.storeOf(ctx, conn.Workspace, false)
+		if err == nil && st != nil {
+			err = st.DeleteConnection(ctx, conn)
+		}
+		if err != nil {
 			errs = append(errs, fmt.Errorf("remove connection %q of project %s: %w", conn.Name, conn.Workspace, err))
 		}
 	}
@@ -478,7 +523,7 @@ func (s *projectConnections) SaveModelCatalog(ctx context.Context, conn *connect
 // modelCatalogStore returns the store of conn's model catalog: the server's
 // for a connection on a shared key, whose catalog the key's connections in
 // every project share, and otherwise that of conn's owner.
-func (s *projectConnections) modelCatalogStore(ctx context.Context, conn *connection.Connection) (connection.Store, error) {
+func (s *projectConnections) modelCatalogStore(ctx context.Context, conn *connection.Connection) (*store.ConnectionStore, error) {
 	if conn != nil && conn.App != "" {
 		return s.server, nil
 	}
@@ -487,7 +532,7 @@ func (s *projectConnections) modelCatalogStore(ctx context.Context, conn *connec
 
 // connStore returns the store of conn's owner, or the server's for a nil
 // conn, which it refuses.
-func (s *projectConnections) connStore(ctx context.Context, conn *connection.Connection) (connection.Store, error) {
+func (s *projectConnections) connStore(ctx context.Context, conn *connection.Connection) (*store.ConnectionStore, error) {
 	if conn == nil {
 		return s.server, nil
 	}

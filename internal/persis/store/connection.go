@@ -39,6 +39,17 @@ const upperCaseEscape = '~'
 // catalog of it shares the name.
 const modelCatalogID = "models"
 
+// cleanupTimeout bounds the undo of a failed write, which goes on after the
+// request that made the write ends.
+const cleanupTimeout = 30 * time.Second
+
+// CleanupContext returns the context of the undo of a failed write of ctx:
+// it keeps ctx's values, outlives its cancellation, and ends after
+// cleanupTimeout.
+func CleanupContext(ctx context.Context) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.WithoutCancel(ctx), cleanupTimeout)
+}
+
 // sharedKeySegment holds the catalogs of shared keys, by the key's ID. It is
 // not a valid workspace name, so no workspace shares it.
 const sharedKeySegment = ".shared-keys"
@@ -202,6 +213,13 @@ func (s *ConnectionStore) UpdateApp(ctx context.Context, id string, fn func(*con
 			if err := app.Validate(); err != nil {
 				return nil, err
 			}
+			// Each project created later gets one connection per key shared
+			// with all projects, named after the key.
+			if app.SharedWithAll && (!before.SharedWithAll || app.Name != before.Name) {
+				if err := s.requireSharedWithAllName(ctx, app); err != nil {
+					return nil, err
+				}
+			}
 			updated = app
 			return s.encodeApp(app)
 		})
@@ -212,6 +230,21 @@ func (s *ConnectionStore) UpdateApp(ctx context.Context, id string, fn func(*con
 	return updated, nil
 }
 
+// requireSharedWithAllName returns ErrInvalid when another key shared with
+// all projects has app's name.
+func (s *ConnectionStore) requireSharedWithAllName(ctx context.Context, app *connection.App) error {
+	apps, err := s.ListApps(ctx)
+	if err != nil {
+		return err
+	}
+	for _, other := range apps {
+		if other.ID != app.ID && other.SharedWithAll && other.Name == app.Name {
+			return fmt.Errorf("%w: shared key %q, which is shared with all projects, has the name %q already", connection.ErrInvalid, other.ID, app.Name)
+		}
+	}
+	return nil
+}
+
 // sameModelCredential reports whether a and b send the same key to the same
 // URLs in the same way.
 func sameModelCredential(a, b connection.ModelCredential) bool {
@@ -219,6 +252,13 @@ func sameModelCredential(a, b connection.ModelCredential) bool {
 }
 
 func (s *ConnectionStore) DeleteApp(ctx context.Context, id string) error {
+	return s.DeleteAppHeld(ctx, id, func() error { return nil })
+}
+
+// DeleteAppHeld is DeleteApp for a caller that holds a lock of its own:
+// held is called right before each delete, so a caller that lost its lock
+// deletes nothing more.
+func (s *ConnectionStore) DeleteAppHeld(ctx context.Context, id string, held func() error) error {
 	if uuid.Validate(id) != nil {
 		return connection.ErrAppNotFound
 	}
@@ -226,44 +266,78 @@ func (s *ConnectionStore) DeleteApp(ctx context.Context, id string) error {
 	// key's users and the delete. Its catalog goes first, under the lock
 	// that its save holds, so no save comes after, and a delete that fails
 	// on it leaves the key to delete again.
-	return s.lifecycle.Do(ctx, func(held func() error) error {
+	return s.lifecycle.Do(ctx, func(storeHeld func() error) error {
+		check := func() error { return errors.Join(storeHeld(), held()) }
 		app, err := s.GetApp(ctx, id)
 		if err != nil {
 			return err
 		}
 		if app.Provider.HoldsModelKey() {
-			if err := s.requireAppUnused(ctx, id); err != nil {
+			owners, err := s.appOwners(ctx, id)
+			if err != nil {
 				return err
 			}
+			if len(owners) > 0 {
+				return connection.ErrAppInUse
+			}
 		}
-		if err := held(); err != nil {
+		if err := check(); err != nil {
 			return err
 		}
 		err = s.catalogs.delete(ctx, sharedKeyCatalogID(id), persis.ErrNotFound, "model catalog")
 		if err != nil && !errors.Is(err, persis.ErrNotFound) {
 			return err
 		}
+		if err := check(); err != nil {
+			return err
+		}
 		return s.apps.delete(ctx, id, connection.ErrAppNotFound, "app")
 	})
 }
 
-// requireAppUnused returns ErrAppInUse when a connection of the store uses
-// the app with id. A record that cannot be read fails the check.
-func (s *ConnectionStore) requireAppUnused(ctx context.Context, id string) error {
+// SharedKeyOwners reads the key and its connections under the lock that
+// ShareApp and DeleteApp hold.
+func (s *ConnectionStore) SharedKeyOwners(ctx context.Context, id string) ([]string, bool, error) {
+	var owners []string
+	var all bool
+	err := s.lifecycle.Do(ctx, func(func() error) error {
+		app, err := s.GetApp(ctx, id)
+		if err != nil {
+			return err
+		}
+		all = app.SharedWithAll
+		if owners, err = s.appOwners(ctx, id); err != nil {
+			return err
+		}
+		// A connection without an owner is the server's own, not a share.
+		owners = slices.DeleteFunc(owners, func(owner string) bool { return owner == "" })
+		return nil
+	})
+	if err != nil {
+		return nil, false, err
+	}
+	return owners, all, nil
+}
+
+// appOwners returns the owners of the connections of the store that use
+// the app with id, sorted. A record that cannot be read fails the read.
+func (s *ConnectionStore) appOwners(ctx context.Context, id string) ([]string, error) {
 	recs, err := listAllStrict(ctx, s.conns.col, persis.ListQuery{})
 	if err != nil {
-		return fmt.Errorf("connection store: list connections: %w", err)
+		return nil, fmt.Errorf("connection store: list connections: %w", err)
 	}
+	owners := []string{}
 	for _, rec := range recs {
 		var stored connectionRecord
 		if err := persis.Decode(rec, &stored); err != nil {
-			return fmt.Errorf("connection store: decode connection %q: %w", rec.ID, err)
+			return nil, fmt.Errorf("connection store: decode connection %q: %w", rec.ID, err)
 		}
 		if stored.App == id {
-			return connection.ErrAppInUse
+			owners = append(owners, cmp.Or(s.project, stored.Workspace))
 		}
 	}
-	return nil
+	slices.Sort(owners)
+	return owners, nil
 }
 
 // ShareApp shares the key with workspaces, which hold the connections
@@ -285,8 +359,10 @@ func (s *ConnectionStore) ShareApp(ctx context.Context, id string, owners []stri
 		for _, conn := range conns {
 			c, err := s.create(ctx, conn, held)
 			if err != nil {
+				cleanupCtx, cancel := CleanupContext(ctx)
+				defer cancel()
 				for _, done := range created {
-					if rollbackErr := s.delete(ctx, done.Key(), held); rollbackErr != nil {
+					if rollbackErr := s.deleteCreated(cleanupCtx, done, held); rollbackErr != nil {
 						err = errors.Join(err, rollbackErr)
 					}
 				}
@@ -387,7 +463,9 @@ func (s *ConnectionStore) create(ctx context.Context, conn *connection.Connectio
 	// The metadata claims the key first, so a failed create never
 	// replaces the token state of a connection that holds the key.
 	if err := s.resetTokenState(ctx, &stored, held); err != nil {
-		if rollbackErr := s.conns.col.CompareAndDelete(ctx, rec); rollbackErr != nil {
+		cleanupCtx, cancel := CleanupContext(ctx)
+		defer cancel()
+		if rollbackErr := s.conns.col.CompareAndDelete(cleanupCtx, rec); rollbackErr != nil {
 			err = errors.Join(err, rollbackErr)
 		}
 		return nil, err
@@ -515,6 +593,30 @@ func (s *ConnectionStore) Delete(ctx context.Context, key connection.Key) error 
 	return s.lifecycle.Do(ctx, func(held func() error) error {
 		return s.delete(ctx, key, held)
 	})
+}
+
+// DeleteConnection removes conn, and keeps a connection that has replaced
+// it under its key.
+func (s *ConnectionStore) DeleteConnection(ctx context.Context, conn *connection.Connection) error {
+	if !s.holds(conn.Key()) {
+		return connection.ErrNotFound
+	}
+	return s.lifecycle.Do(ctx, func(held func() error) error {
+		return s.deleteCreated(ctx, conn, held)
+	})
+}
+
+// deleteCreated is DeleteConnection under the lifecycle lock, which Create
+// holds too, so the connection that it checks stays until the delete.
+func (s *ConnectionStore) deleteCreated(ctx context.Context, conn *connection.Connection, held func() error) error {
+	current, err := s.Get(ctx, conn.Key())
+	if errors.Is(err, connection.ErrNotFound) || (err == nil && current.ID != conn.ID) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	return s.delete(ctx, conn.Key(), held)
 }
 
 // delete is Delete under the lifecycle lock.

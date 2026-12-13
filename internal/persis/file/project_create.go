@@ -116,6 +116,10 @@ func createProject(
 	}
 	if err == nil {
 		err = shareKeysWithAll(ctx, cfg, registry, created.Name, held)
+		if err != nil {
+			// Only the records this create wrote go; a restore's stay.
+			err = errors.Join(err, removeProjectRecords(unrecorded, created))
+		}
 	}
 	if err != nil {
 		// The entry goes by its own ID, so no project made since under
@@ -138,11 +142,18 @@ func prepareProjectDirs(dagsDir string, recordDirs []string, p project.Project) 
 	record := projectrecord.Record{ID: p.ID, Name: p.Name}
 	for i, dir := range recordDirs {
 		if err := projectrecord.Write(dir, record); err != nil {
-			for _, written := range recordDirs[:i] {
-				err = errors.Join(err, projectrecord.Remove(written, record))
-			}
-			return err
+			return errors.Join(err, removeProjectRecords(recordDirs[:i], p))
 		}
 	}
 	return nil
+}
+
+// removeProjectRecords removes the record of p from each of dirs.
+func removeProjectRecords(dirs []string, p project.Project) error {
+	record := projectrecord.Record{ID: p.ID, Name: p.Name}
+	var errs []error
+	for _, dir := range dirs {
+		errs = append(errs, projectrecord.Remove(dir, record))
+	}
+	return errors.Join(errs...)
 }

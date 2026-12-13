@@ -63,6 +63,11 @@ type Store interface {
 	// connections. No share or delete of the key, and no create or delete
 	// of a project, runs at the same time.
 	ShareApp(ctx context.Context, id string, owners []string, all bool) ([]*Connection, error)
+	// SharedKeyOwners returns the owners that have a connection on the
+	// shared key with id, sorted, and whether the key is shared with all
+	// projects, read while no ShareApp or DeleteApp of it runs. It returns
+	// ErrAppNotFound.
+	SharedKeyOwners(ctx context.Context, id string) (owners []string, all bool, err error)
 
 	// Create stores a new connection, assigning its ID and an empty holder
 	// HolderLocal, and returns it. It returns ErrAlreadyExists when the key

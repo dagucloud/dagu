@@ -236,15 +236,22 @@ func (s *ServerStores) StoredConnectionStore() (connection.Store, error) {
 // While projects are on, each project's connections are in its settings
 // directory, and a connection's owner is its project.
 func (s *ServerStores) ConnectionStore() (connection.Store, error) {
+	var st connection.Store
+	var err error
 	if s.cfg.ProjectsEnabled {
-		return s.projectConnectionStore(projectregistry.New(s.cfg.Paths.DataDir))
+		st, err = s.projectConnectionStore(projectregistry.New(s.cfg.Paths.DataDir))
+	} else {
+		st, err = s.serverConnectionStore()
 	}
-	return s.serverConnectionStore()
+	if err != nil {
+		return nil, err
+	}
+	return st, nil
 }
 
 // serverConnectionStore opens the store of the connections in
 // paths.data_dir.
-func (s *ServerStores) serverConnectionStore() (connection.Store, error) {
+func (s *ServerStores) serverConnectionStore() (*store.ConnectionStore, error) {
 	enc, err := s.Encryptor()
 	if err != nil {
 		return nil, err
@@ -276,6 +283,6 @@ func (s *ServerStores) projectConnectionStore(registry project.Registry) (*proje
 		cfg:      s.cfg,
 		registry: registry,
 		enc:      enc,
-		projects: make(map[string]connection.Store),
+		projects: make(map[string]*store.ConnectionStore),
 	}, nil
 }

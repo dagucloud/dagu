@@ -284,6 +284,27 @@ func TestStaleConnectionCannotReachReplacement(t *testing.T) {
 	assert.Equal(t, "new-refresh", state.RefreshToken)
 }
 
+// DeleteConnection removes only the connection it is given, not one
+// created since under the same key.
+func TestDeleteConnectionKeepsReplacement(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	f := newConnectionFixture(t)
+	old, err := f.store.Create(ctx, newTestConnection("payments", "mail"))
+	require.NoError(t, err)
+	require.NoError(t, f.store.Delete(ctx, old.Key()))
+	created, err := f.store.Create(ctx, newTestConnection("payments", "mail"))
+	require.NoError(t, err)
+
+	require.NoError(t, f.store.DeleteConnection(ctx, old))
+	kept, err := f.store.Get(ctx, created.Key())
+	require.NoError(t, err)
+	assert.Equal(t, created.ID, kept.ID)
+	require.NoError(t, f.store.DeleteConnection(ctx, created))
+	_, err = f.store.Get(ctx, created.Key())
+	require.ErrorIs(t, err, connection.ErrNotFound)
+}
+
 // A model catalog reads back as saved, only for the connection that saved
 // it, and goes with that connection's delete. A catalog read with a
 // credential that was replaced since is not saved.
@@ -955,6 +976,10 @@ func TestShareApp(t *testing.T) {
 	assert.Equal(t, []string{"dev"}, conflict.Owners)
 	_, err = f.store.Get(ctx, connection.Key{Workspace: "qa", Name: app.Name})
 	require.ErrorIs(t, err, connection.ErrNotFound, "a refused share creates nothing")
+	owners, all, err := f.store.SharedKeyOwners(ctx, app.ID)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"dev", "ops"}, owners)
+	assert.False(t, all)
 
 	require.ErrorIs(t, f.store.DeleteApp(ctx, app.ID), connection.ErrAppInUse)
 	require.NoError(t, f.store.SaveModelCatalog(ctx, connection.SharedKeyConnection(app), &connection.ModelCatalog{Models: []connection.Model{}}, func() error { return nil }))
@@ -967,4 +992,33 @@ func TestShareApp(t *testing.T) {
 	assert.Empty(t, left.Records)
 	_, err = f.store.ShareApp(ctx, app.ID, []string{"ops"}, false)
 	require.ErrorIs(t, err, connection.ErrAppNotFound)
+}
+
+// Each project gets one connection per key shared with all projects, named
+// after the key, so two such keys never share a name.
+func TestSharedWithAllName(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	f := newConnectionFixture(t)
+	setAll := func(name string) func(*connection.App) error {
+		return func(a *connection.App) error {
+			a.Name, a.SharedWithAll = name, true
+			return nil
+		}
+	}
+	first, err := f.store.CreateApp(ctx, newSharedKey("sk-1", time.Now().UTC()))
+	require.NoError(t, err)
+	_, err = f.store.UpdateApp(ctx, first.ID, setAll("team"))
+	require.NoError(t, err)
+	second, err := f.store.CreateApp(ctx, newSharedKey("sk-2", time.Now().UTC()))
+	require.NoError(t, err)
+
+	_, err = f.store.UpdateApp(ctx, second.ID, setAll("team"))
+	require.ErrorIs(t, err, connection.ErrInvalid, "enabling share with all")
+	_, err = f.store.UpdateApp(ctx, second.ID, setAll("other"))
+	require.NoError(t, err)
+	_, err = f.store.UpdateApp(ctx, second.ID, setAll("team"))
+	require.ErrorIs(t, err, connection.ErrInvalid, "renaming a key shared with all")
+	_, err = f.store.UpdateApp(ctx, first.ID, setAll("team"))
+	require.NoError(t, err, "a key keeps its own name")
 }

@@ -6,6 +6,7 @@ package file
 import (
 	"context"
 	"errors"
+	"os"
 	"path/filepath"
 	"sync"
 	"testing"
@@ -126,6 +127,40 @@ func TestShareApp(t *testing.T) {
 	assert.Equal(t, all.ID, conn.App)
 	_, err = f.store.Get(ctx, connection.Key{Workspace: "rain", Name: "openai-team"})
 	require.ErrorIs(t, err, connection.ErrNotFound, "a key shared with picked projects reaches no later one")
+	owners, shared, err := f.store.SharedKeyOwners(ctx, all.ID)
+	require.NoError(t, err)
+	assert.Equal(t, []string{project.DefaultName, "rain", "weather"}, owners)
+	assert.True(t, shared)
+}
+
+// A create of a project that fails to get the connections of the keys
+// shared with all projects removes the project and its records, so a
+// retry succeeds.
+func TestCreateProjectRollsBackShare(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	f := newSharedKeyFixture(t)
+	app := f.createKey(t, "everyone")
+	_, err := f.store.ShareApp(ctx, app.ID, nil, true)
+	require.NoError(t, err)
+	paths, err := f.cfg.ProjectPaths("rain")
+	require.NoError(t, err)
+	connsDir, _, _ := projectConnectionDirs(paths)
+	// A file where the connections directory goes fails the connection.
+	require.NoError(t, os.MkdirAll(filepath.Dir(connsDir), 0o750))
+	require.NoError(t, os.WriteFile(connsDir, nil, 0o600))
+
+	_, err = CreateProject(ctx, f.cfg, f.registry, project.CreateInput{Name: "rain"})
+	require.Error(t, err)
+	_, err = f.registry.Get(ctx, "rain")
+	require.ErrorIs(t, err, project.ErrNotFound)
+
+	require.NoError(t, os.Remove(connsDir))
+	_, err = CreateProject(ctx, f.cfg, f.registry, project.CreateInput{Name: "rain"})
+	require.NoError(t, err)
+	conn, err := f.store.Get(ctx, connection.Key{Workspace: "rain", Name: "everyone"})
+	require.NoError(t, err)
+	assert.Equal(t, app.ID, conn.App)
 }
 
 // A delete of a key waits for a share in progress, then finds the

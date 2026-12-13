@@ -195,18 +195,22 @@ func (a *API) ListOAuthAppShares(ctx context.Context, request api.ListOAuthAppSh
 	if err != nil {
 		return nil, err
 	}
-	conns, err := a.connectionStore.ListAll(ctx)
-	if err != nil {
-		return nil, fmt.Errorf("failed to list the connections of shared key %q: %w", app.Name, err)
+	owners, all, err := a.connectionStore.SharedKeyOwners(ctx, app.ID)
+	if errors.Is(err, connection.ErrAppNotFound) {
+		return nil, errOAuthAppNotFound
 	}
-	projects := []string{}
-	for _, conn := range conns {
-		if conn.App == app.ID && conn.Workspace != "" {
-			projects = append(projects, a.ownerToAPI(conn.Workspace))
-		}
+	if errors.Is(err, project.ErrLifecycleBusy) {
+		return nil, projectError(err)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("failed to list the shares of shared key %q: %w", app.Name, err)
+	}
+	projects := make([]string, 0, len(owners))
+	for _, owner := range owners {
+		projects = append(projects, a.ownerToAPI(owner))
 	}
 	slices.Sort(projects)
-	return api.ListOAuthAppShares200JSONResponse{All: app.SharedWithAll, Projects: projects}, nil
+	return api.ListOAuthAppShares200JSONResponse{All: all, Projects: projects}, nil
 }
 
 // sharedKey returns the shared key with id.
