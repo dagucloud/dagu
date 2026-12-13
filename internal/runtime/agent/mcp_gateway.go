@@ -44,16 +44,22 @@ func (c *storeConnectionChecker) toolCatalog() (*toolcatalog.Reader, *broker.Bro
 		return nil, nil, errNoConnectionTokens
 	}
 	c.catalogOnce.Do(func() {
+		c.liveTokens, c.catalogErr = broker.New(broker.Config{
+			Store: c.store, Locks: c.locks, OnStatusChange: c.onStatusChange,
+		})
+		if c.catalogErr != nil {
+			return
+		}
 		c.catalog, c.catalogErr = toolcatalog.New(toolcatalog.Config{
 			Store:           c.store,
 			Locks:           c.catalogLocks,
 			Lister:          toolcatalog.NewMCPLister(c.tokens, nil),
-			Static:          toolcatalog.NewStaticMCPLister(c.tokens, mcpprobe.New(nil)),
-			Gateway:         toolcatalog.NewGatewayMCPLister(c.tokens, mcpprobe.New(nil)),
+			Static:          toolcatalog.NewStaticMCPLister(c.liveTokens, mcpprobe.New(nil)),
+			Gateway:         toolcatalog.NewGatewayMCPLister(c.liveTokens, mcpprobe.New(nil)),
 			ConnectionLocks: c.locks,
 		})
 	})
-	return c.catalog, c.tokens, c.catalogErr
+	return c.catalog, c.liveTokens, c.catalogErr
 }
 
 // storeMCPGateway is the MCP gateway of a local run, which reads the
@@ -62,9 +68,9 @@ type storeMCPGateway struct {
 	checker *storeConnectionChecker
 }
 
-// Tools checks that conn is connected and its app valid through the
-// broker, which reads the status as a token request does, and then
-// returns the catalog that the gateway reads.
+// Tools checks that conn is connected and its app valid through a broker
+// that reads the live status, as a token request without a kept token
+// does, and then returns the catalog that the gateway reads.
 func (g storeMCPGateway) Tools(ctx context.Context, conn *connection.Connection) (*connection.Catalog, error) {
 	catalogs, tokens, err := g.checker.toolCatalog()
 	if err != nil {
@@ -76,7 +82,7 @@ func (g storeMCPGateway) Tools(ctx context.Context, conn *connection.Connection)
 		_, _, err = tokens.Token(ctx, conn, "", broker.StepMinTTL)
 	}
 	if err != nil {
-		return nil, err
+		return nil, toolcatalog.CredentialFailure(conn, err)
 	}
 	return catalogs.GatewayCatalog(ctx, conn)
 }

@@ -119,7 +119,11 @@ type storeConnectionChecker struct {
 	// the checker's runs reads.
 	catalogOnce sync.Once
 	catalog     *toolcatalog.Reader
-	catalogErr  error
+	// liveTokens reads the token state on each request, unlike tokens, so
+	// the gateway checks the live status and lists with the token of the
+	// generation it lists for.
+	liveTokens *broker.Broker
+	catalogErr error
 }
 
 func (c *storeConnectionChecker) load() error {

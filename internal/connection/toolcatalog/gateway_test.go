@@ -7,7 +7,9 @@ import (
 	"context"
 	"crypto/x509"
 	"encoding/json"
+	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -17,6 +19,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/dagucloud/dagu/v2/internal/connection"
+	"github.com/dagucloud/dagu/v2/internal/connection/broker"
 	"github.com/dagucloud/dagu/v2/internal/connection/mcpclient/mcpprobe"
 	"github.com/dagucloud/dagu/v2/internal/connection/toolcatalog"
 	"github.com/dagucloud/dagu/v2/internal/persis/file"
@@ -57,20 +60,36 @@ func TestGatewayCatalog(t *testing.T) {
 	assert.Equal(t, probed, shared)
 }
 
-// A gateway catalog of a generation that a reconnect replaced reads as
-// missing, so the gateway lists again.
+// A reconnect to another account replaces the token and the generation.
+// The gateway catalog of the old generation then reads as missing, and the
+// next listing sends the new token, so the old account's tools never get
+// the new generation, also for a reader that listed with the old token.
 func TestGatewayCatalogAfterReconnect(t *testing.T) {
 	t.Parallel()
-	f := newGatewayFixture(t, listPages(`{"name":"search"}`))
+	const newToken = "other-account-token"
+	f := newGatewayFixture(t, func(w http.ResponseWriter, r *http.Request, id json.RawMessage, cursor string) {
+		tool := `{"name":"first_account"}`
+		if r.Header.Get("Authorization") == "Bearer "+newToken {
+			tool = `{"name":"second_account"}`
+		}
+		listPages(tool)(w, r, id, cursor)
+	})
 	r := f.gatewayReader(t)
 
-	_, err := r.GatewayCatalog(testCtx(t), f.docs)
+	first, err := r.GatewayCatalog(testCtx(t), f.docs)
 	require.NoError(t, err)
-	require.NoError(t, f.rotate(f.docs))
+	assert.Equal(t, []string{"first_account"}, toolNames(first.Tools))
+	_, err = f.store.UpdateTokenState(testCtx(t), f.docs, func(st *connection.TokenState) error {
+		st.Generation++
+		st.AccessTokens = map[string]connection.AccessToken{"": {Token: newToken, ExpiresAt: time.Now().Add(time.Hour)}}
+		return nil
+	})
+	require.NoError(t, err)
+
 	listed, err := r.GatewayCatalog(testCtx(t), f.docs)
 	require.NoError(t, err)
 	assert.Equal(t, int64(2), listed.Generation)
-	assert.Len(t, f.srv.requests(), 6)
+	assert.Equal(t, []string{"second_account"}, toolNames(listed.Tools))
 }
 
 // A reconnect during a listing, or between its checks and its write, saves
@@ -114,7 +133,8 @@ func TestGatewayCatalogReconnected(t *testing.T) {
 
 // A 401 reports the token to the broker once and lists again with the
 // token it returns, which a second 401 does not repeat. Each token is
-// removed from the catalog.
+// removed from the catalog, also in the form without the outer whitespace
+// that HTTP sent.
 func TestGatewayCatalogRejected(t *testing.T) {
 	t.Parallel()
 	pages := listPages(`{"name":"search","description":"Old oauth-secret-token, new renewed-secret-token."}`)
@@ -126,31 +146,102 @@ func TestGatewayCatalogRejected(t *testing.T) {
 		}
 		pages(w, r, id, cursor)
 	})
-	f.source.renewed = "renewed-secret-token"
+	source := &fakeTokenSource{token: gatewayToken + "\t", renewed: "renewed-secret-token"}
+	f.source = source
 
 	catalog, err := f.gatewayReader(t).GatewayCatalog(testCtx(t), f.docs)
 	require.NoError(t, err)
 	assert.Equal(t, "Old *******, new *******.", catalog.Tools[0].Description)
-	assert.Equal(t, []string{gatewayToken}, f.source.rejectedTokens())
+	assert.Equal(t, []string{gatewayToken + "\t"}, source.rejectedTokens())
 
 	rejectAll.Store(true)
 	f.clock.advance(catalogMaxAge)
 	_, err = f.gatewayReader(t).GatewayCatalog(testCtx(t), f.docs)
 	require.ErrorContains(t, err, "auth_rejected")
-	assert.Len(t, f.source.rejectedTokens(), 2)
+	assert.Len(t, source.rejectedTokens(), 2)
+}
+
+// A 403 Bearer challenge of insufficient_scope fails the listing, naming
+// the scope with the token masked, and reports no rejected token.
+func TestGatewayCatalogInsufficientScope(t *testing.T) {
+	t.Parallel()
+	f := newGatewayFixture(t, func(w http.ResponseWriter, _ *http.Request, _ json.RawMessage, _ string) {
+		w.Header().Set("WWW-Authenticate", `Bearer error="insufficient_scope", scope="docs.read oauth-secret-token"`)
+		w.WriteHeader(http.StatusForbidden)
+	})
+	source := &fakeTokenSource{token: gatewayToken}
+	f.source = source
+
+	_, err := f.gatewayReader(t).GatewayCatalog(testCtx(t), f.docs)
+	require.ErrorContains(t, err, `insufficient_scope: the server needs the scope "docs.read *******"`)
+	assert.NotContains(t, err.Error(), gatewayToken)
+	assert.Empty(t, source.rejectedTokens())
+}
+
+// A failed refresh gives a fixed outcome: upstream_unavailable for a
+// reason that may pass, and reconnect_required for a refresh token that
+// the provider refused. Neither holds the provider's text, which echoes
+// the expired token, nor the token endpoint's URL.
+func TestGatewayCatalogRefreshFailed(t *testing.T) {
+	t.Parallel()
+	const expired = "expired-secret-token"
+	tests := []struct {
+		name    string
+		status  int
+		code    string
+		wantErr string
+	}{
+		{name: "Transient", status: http.StatusInternalServerError, code: "server_error", wantErr: "upstream_unavailable"},
+		{name: "InvalidGrant", status: http.StatusBadRequest, code: "invalid_grant", wantErr: "reconnect required"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			var tokenURL string
+			provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(tt.status)
+				_, _ = fmt.Fprintf(w, `{"error":%q,"error_description":"echo %s from %s"}`, tt.code, expired, tokenURL)
+			}))
+			t.Cleanup(provider.Close)
+			tokenURL = provider.URL + "/token"
+			f := newGatewayFixtureAt(t, listPages(`{"name":"search"}`), tokenURL, func(st *connection.TokenState) {
+				st.RefreshToken = "refresh-secret-token"
+				st.AccessTokens = map[string]connection.AccessToken{"": {Token: expired, ExpiresAt: time.Now().Add(-time.Minute)}}
+			})
+
+			_, err := f.gatewayReader(t).GatewayCatalog(testCtx(t), f.docs)
+			require.ErrorContains(t, err, tt.wantErr)
+			for _, secret := range []string{expired, "refresh-secret-token", provider.URL, "echo"} {
+				assert.NotContains(t, err.Error(), secret)
+			}
+			assert.Empty(t, f.srv.requests())
+		})
+	}
 }
 
 // gatewayFixture is an OAuth mcp connection, docs, of the fixture's store,
 // connected at generation 1 to a TLS MCP server, with a source of its
-// tokens.
+// tokens: by default a broker that reads the token state on each request,
+// as the gateway's.
 type gatewayFixture struct {
 	*fixture
 	docs   *connection.Connection
 	srv    *staticMCP
-	source *fakeTokenSource
+	source broker.Source
 }
 
+// newGatewayFixture returns a fixture whose stored token is gatewayToken.
 func newGatewayFixture(t *testing.T, list listFunc) *gatewayFixture {
+	t.Helper()
+	return newGatewayFixtureAt(t, list, "https://auth.example.com/token", func(st *connection.TokenState) {
+		st.AccessTokens = map[string]connection.AccessToken{"": {Token: gatewayToken, ExpiresAt: time.Now().Add(time.Hour)}}
+	})
+}
+
+// newGatewayFixtureAt returns a fixture whose app refreshes at tokenURL and
+// whose token state state sets.
+func newGatewayFixtureAt(t *testing.T, list listFunc, tokenURL string, state func(*connection.TokenState)) *gatewayFixture {
 	t.Helper()
 	f := newFixture(t)
 	srv := newStaticMCP(t, list)
@@ -158,7 +249,7 @@ func newGatewayFixture(t *testing.T, list listFunc) *gatewayFixture {
 	app, err := f.store.CreateApp(ctx, &connection.App{
 		Name: "docs", Provider: connection.ProviderMCP, Kind: connection.AppKindBYO, ClientID: "client",
 		ClientType: connection.ClientTypeWeb,
-		Endpoints:  &connection.Endpoints{Authorize: "https://auth.example.com/authorize", Token: "https://auth.example.com/token"},
+		Endpoints:  &connection.Endpoints{Authorize: "https://auth.example.com/authorize", Token: tokenURL},
 	})
 	require.NoError(t, err)
 	conn, err := f.store.Create(ctx, &connection.Connection{
@@ -169,10 +260,16 @@ func newGatewayFixture(t *testing.T, list listFunc) *gatewayFixture {
 	_, err = f.store.UpdateTokenState(ctx, conn, func(st *connection.TokenState) error {
 		st.Status = connection.TokenStatusConnected
 		st.Generation = 1
+		state(st)
 		return nil
 	})
 	require.NoError(t, err)
-	return &gatewayFixture{fixture: f, docs: conn, srv: srv, source: &fakeTokenSource{token: gatewayToken}}
+	stores := file.NewServerStores(f.cfg)
+	store, err := stores.ConnectionStore()
+	require.NoError(t, err)
+	source, err := broker.New(broker.Config{Store: store, Locks: stores.ConnectionLocks()})
+	require.NoError(t, err)
+	return &gatewayFixture{fixture: f, docs: conn, srv: srv, source: source}
 }
 
 // gatewayReader returns a reader of a process of its own that lists the
@@ -206,7 +303,8 @@ func (f *gatewayFixture) assertNoGatewayCatalog(t *testing.T) {
 	assert.ErrorIs(t, err, connection.ErrCatalogNotFound)
 }
 
-// fakeTokenSource hands out token, and renewed once a token is rejected.
+// fakeTokenSource hands out token, and renewed once a token is rejected,
+// recording each rejected token.
 type fakeTokenSource struct {
 	token   string
 	renewed string

@@ -32,6 +32,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -110,25 +111,36 @@ const (
 	NotMCP
 	// TooLarge: an answer was over its cap, or a listing over its pages.
 	TooLarge
+	// InsufficientScope: the server answered 403 with a Bearer challenge
+	// whose error is insufficient_scope. Result.Scope holds its scope.
+	InsufficientScope
 )
+
+// challengeParam matches one auth-param of a WWW-Authenticate challenge,
+// whose value is a quoted string or a token (RFC 7235).
+var challengeParam = regexp.MustCompile(`([A-Za-z_]+)=(?:"([^"]*)"|([^\s,"]+))`)
 
 // reasons are the texts of the outcomes but HTTPStatus.
 var reasons = map[Outcome]string{
-	Unreachable: "the server could not be reached",
-	TLSFailure:  "the TLS handshake with the server failed",
-	Timeout:     "the server did not answer in time",
-	Redirect:    "the server answered with a redirect, which is not followed",
-	Rejected:    "the server rejected the credential (401)",
-	NotMCP:      "the server did not answer as an MCP server",
-	TooLarge:    "the server's answer was too large",
+	Unreachable:       "the server could not be reached",
+	TLSFailure:        "the TLS handshake with the server failed",
+	Timeout:           "the server did not answer in time",
+	Redirect:          "the server answered with a redirect, which is not followed",
+	Rejected:          "the server rejected the credential (401)",
+	NotMCP:            "the server did not answer as an MCP server",
+	TooLarge:          "the server's answer was too large",
+	InsufficientScope: "the server answered HTTP 403 with insufficient_scope",
 }
 
 // Result is the result of a probe. It holds nothing the server chose but
-// a status code.
+// a status code and the scope of an insufficient_scope challenge, which a
+// caller removes its stored values from before showing it.
 type Result struct {
 	Outcome Outcome
 	// Status is the HTTP status of HTTPStatus, or 0.
 	Status int
+	// Scope is the scope of InsufficientScope, or empty.
+	Scope string
 }
 
 // Reason returns what the result says about the server, or "" for OK.
@@ -452,6 +464,11 @@ func (s *session) send(ctx context.Context, body []byte, id string) (json.RawMes
 	switch code := resp.StatusCode; {
 	case code == http.StatusUnauthorized:
 		return nil, nil, Result{Outcome: Rejected}
+	case code == http.StatusForbidden:
+		if scope, ok := insufficientScope(resp.Header); ok {
+			return nil, nil, Result{Outcome: InsufficientScope, Scope: scope}
+		}
+		return nil, nil, Result{Outcome: HTTPStatus, Status: code}
 	case 300 <= code && code < 400:
 		return nil, nil, Result{Outcome: Redirect}
 	case code < 200 || code >= 300:
@@ -695,4 +712,24 @@ func (c *capReader) Read(p []byte) (int, error) {
 		c.err = err
 	}
 	return n, err
+}
+
+// insufficientScope returns the scope of a Bearer challenge in h whose
+// error is insufficient_scope.
+func insufficientScope(h http.Header) (string, bool) {
+	var code, scope string
+	for _, challenge := range h.Values("WWW-Authenticate") {
+		for _, m := range challengeParam.FindAllStringSubmatch(challenge, -1) {
+			switch strings.ToLower(m[1]) {
+			case "error":
+				code = m[2] + m[3]
+			case "scope":
+				scope = m[2] + m[3]
+			}
+		}
+	}
+	if code != "insufficient_scope" {
+		return "", false
+	}
+	return scope, true
 }

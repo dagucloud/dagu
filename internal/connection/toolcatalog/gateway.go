@@ -7,6 +7,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/textproto"
+	"strings"
 
 	"github.com/dagucloud/dagu/v2/internal/connection"
 	"github.com/dagucloud/dagu/v2/internal/connection/broker"
@@ -20,7 +22,13 @@ var (
 	// errAuthRejected reports a server that rejected a token again after the
 	// broker settled the first rejection.
 	errAuthRejected = errors.New("auth_rejected: the server rejected the connection's token again after a refresh")
+	// errInsufficientScope reports a server that answered a listing with a
+	// 403 Bearer challenge of insufficient_scope.
+	errInsufficientScope = errors.New("insufficient_scope")
 )
+
+// maxScopeBytes bounds the scope that an insufficient_scope error names.
+const maxScopeBytes = 1 << 10
 
 // GatewayLister lists the tools of an OAuth mcp connection's server for the
 // MCP gateway.
@@ -51,15 +59,20 @@ func NewGatewayMCPLister(source broker.Source, client *mcpprobe.Client) *Gateway
 
 // ListGateway lists the tools of conn's server with a token that stays
 // valid for broker.StepMinTTL. A 401 reports the token to the source once
-// and lists again with the token that the source returns, as Spec 107
-// Rejected Tokens states. The catalog holds at most 1,000 tools and 8 MiB,
-// names included, and each tool at most 64 KiB besides its name. Each token
-// is masked in free text, and a listing that holds one elsewhere fails with
+// and lists again with the token that the source returns, and a 403 of
+// insufficient_scope fails naming the scope, as Spec 107 Rejected Tokens
+// states. The catalog holds at most 1,000 tools and 8 MiB, names included,
+// and each tool at most 64 KiB besides its name. Each token is masked in
+// free text, and a listing that holds one elsewhere fails with
 // catalog_unsafe.
+//
+// The source must read the stored token state on each call, not a token
+// it keeps: current then binds the token to the generation that the
+// listing is for, since a reconnect after the read fails current.
 func (l *GatewayMCPLister) ListGateway(ctx context.Context, conn *connection.Connection, current func(context.Context) error) ([]connection.Tool, error) {
 	token, _, err := l.source.Token(ctx, conn, "", broker.StepMinTTL)
 	if err != nil {
-		return nil, err
+		return nil, CredentialFailure(conn, err)
 	}
 	var sent []string
 	for {
@@ -70,14 +83,18 @@ func (l *GatewayMCPLister) ListGateway(ctx context.Context, conn *connection.Con
 		if err != nil {
 			return nil, err
 		}
-		if result.Outcome != mcpprobe.Rejected {
+		switch result.Outcome {
+		case mcpprobe.Rejected:
+		case mcpprobe.InsufficientScope:
+			return nil, scopeFailure(a.scrub, result.Scope)
+		default:
 			return a.tools, listingFailure(result)
 		}
 		if len(sent) > 1 {
 			return nil, errAuthRejected
 		}
 		if token, _, err = l.source.Rejected(ctx, conn, "", token, broker.StepMinTTL); err != nil {
-			return nil, err
+			return nil, CredentialFailure(conn, err)
 		}
 	}
 }
@@ -86,9 +103,13 @@ func (l *GatewayMCPLister) ListGateway(ctx context.Context, conn *connection.Con
 // in tokens.
 func newTokenScrubber(cred connection.StaticCredential, tokens []string) *scrubber {
 	s := newScrubber(cred)
-	if extra := tokens[:len(tokens)-1]; len(extra) > 0 {
-		s.parts = append(s.parts, escapedForms(extra)...)
+	var extra []string
+	// HTTP sends a token without its outer spaces and tabs, so a server
+	// can echo that form.
+	for _, token := range tokens[:len(tokens)-1] {
+		extra = append(extra, token, textproto.TrimString(token))
 	}
+	s.parts = append(s.parts, escapedForms(extra)...)
 	return s
 }
 
@@ -107,7 +128,35 @@ func listingFailure(result mcpprobe.Result) error {
 		if result.Status >= 500 {
 			return fmt.Errorf("%w: %s", errUpstreamUnavailable, result.Reason())
 		}
-	case mcpprobe.Rejected, mcpprobe.Redirect, mcpprobe.NotMCP:
+	case mcpprobe.Rejected, mcpprobe.Redirect, mcpprobe.NotMCP, mcpprobe.InsufficientScope:
 	}
 	return errors.New(result.Reason())
+}
+
+// scopeFailure returns the insufficient_scope error of a listing, naming
+// scope with every stored value that s removes masked.
+func scopeFailure(s *scrubber, scope string) error {
+	masked := s.mask(scope)
+	if len(masked) > maxScopeBytes {
+		masked = strings.ToValidUTF8(masked[:maxScopeBytes], "")
+	}
+	return fmt.Errorf("%w: the server needs the scope %q", errInsufficientScope, masked)
+}
+
+// CredentialFailure returns the outcome of Spec 095 Errors for err, a
+// failure of a token source for conn: reconnect_required for a connection
+// that is pending or needs a reconnect, or whose app is invalid, and
+// upstream_unavailable for a refresh that failed for a reason that may
+// pass. The outcome holds no text of the provider. Any other error is
+// returned as it is.
+func CredentialFailure(conn *connection.Connection, err error) error {
+	switch {
+	case errors.Is(err, broker.ErrNeedsAttention):
+		return fmt.Errorf("%w: connection %q needs a reconnect, or its OAuth app is invalid", broker.ErrReconnectRequired, conn.Name)
+	case errors.Is(err, broker.ErrReconnectRequired):
+		return fmt.Errorf("%w: connection %q is not connected", broker.ErrReconnectRequired, conn.Name)
+	case errors.Is(err, broker.ErrRefreshFailed):
+		return fmt.Errorf("%w: connection %q could not refresh its token; try again later", errUpstreamUnavailable, conn.Name)
+	}
+	return err
 }

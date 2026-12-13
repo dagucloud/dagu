@@ -143,11 +143,8 @@ func New(cfg Config) (*Reader, error) {
 	if cfg.Store == nil || cfg.Locks == nil || cfg.Lister == nil {
 		return nil, errors.New("tool catalog: store, locks, and lister are required")
 	}
-	if (cfg.Static == nil) != (cfg.ConnectionLocks == nil) {
-		return nil, errors.New("tool catalog: a static lister needs the connection locks")
-	}
-	if cfg.Gateway != nil && cfg.ConnectionLocks == nil {
-		return nil, errors.New("tool catalog: a gateway lister needs the connection locks")
+	if (cfg.Static != nil || cfg.Gateway != nil) != (cfg.ConnectionLocks != nil) {
+		return nil, errors.New("tool catalog: a static or gateway lister needs the connection locks, which serve no other")
 	}
 	now := cfg.Now
 	if now == nil {
