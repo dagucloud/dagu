@@ -169,8 +169,9 @@ type LLMConfig struct {
 	// characters. Default is DefaultMaxFileChars.
 	MaxFileChars *int `json:"maxFileChars,omitempty"`
 	// MCPServers are the MCP servers of a chat.completion step, in the
-	// order written (Spec 095 "One Key").
-	MCPServers []MCPServer `json:"mcpServers,omitempty"`
+	// order written (Spec 095 "One Key"). Empty, not nil, when the key
+	// holds an empty list, which the snapshot keeps.
+	MCPServers []MCPServer `json:"mcpServers,omitzero"`
 }
 
 // MCPServer is an entry of mcp_servers that names an mcp connection.

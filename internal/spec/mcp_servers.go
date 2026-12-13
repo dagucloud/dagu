@@ -19,13 +19,17 @@ import (
 const ConnectionConsumerMCPServers = connection.ConsumerMCPServers
 
 const (
+	// mcpServersKey is the key of chat.completion's with.
+	mcpServersKey          = "mcp_servers"
 	mcpServerKeyConnection = "connection"
 	mcpServerKeyTools      = "tools"
 	mcpServerKeyUnattended = "unattended"
 	// mcpServerKeyServer names a Google preset beside connection.
 	mcpServerKeyServer = "server"
-	// mcpServerKeyURL makes an entry the inline entry of Spec 090.
-	mcpServerKeyURL = "url"
+	// mcpServerKeyURL makes an entry the inline entry of Spec 090, which
+	// mcpServerKeyName names.
+	mcpServerKeyURL  = "url"
+	mcpServerKeyName = "name"
 )
 
 // mcpServerKeys lists the keys of an entry that names a connection.
@@ -82,8 +86,7 @@ func parseMCPServer(item any, path string) (ir.MCPServer, error) {
 	}
 	name, _ := raw[mcpServerKeyConnection].(string)
 	if _, inline := raw[mcpServerKeyURL]; inline {
-		return ir.MCPServer{}, ir.NewValidationError(path, nil, errors.New(
-			"an inline entry, an entry with url, is not supported by this version of Dagu yet; add an mcp connection and name it in connection"))
+		return ir.MCPServer{}, ir.NewValidationError(path, nil, inlineUnsupported(raw))
 	}
 	if server, preset := raw[mcpServerKeyServer]; preset {
 		return ir.MCPServer{}, ir.NewValidationError(path, nil, presetUnsupported(fmt.Sprintf("%s/%v", name, server)))
@@ -160,8 +163,18 @@ func mcpServerConnections(dag *ir.DAG) []ir.ConnectionRef {
 	return refs
 }
 
+// inlineUnsupported refuses the inline entry raw by its name, and leaves out
+// its URL and headers, which can hold a secret.
+func inlineUnsupported(raw map[string]any) error {
+	const text = "an inline entry, an entry with url, which this version of Dagu does not support yet; add an mcp connection and name it in connection"
+	if name, ok := raw[mcpServerKeyName].(string); ok && name != "" {
+		return fmt.Errorf("the entry %q is %s", name, text)
+	}
+	return errors.New("the entry is " + text)
+}
+
 // stepMCPServers returns the entries of mcp_servers of step when it is a
-// chat.completion step.
+// chat.completion step: nil without the key, and empty with an empty list.
 func stepMCPServers(step ir.Step) []ir.MCPServer {
 	if step.ExecutorConfig.Type != ir.ExecutorTypeChat || step.LLM == nil {
 		return nil

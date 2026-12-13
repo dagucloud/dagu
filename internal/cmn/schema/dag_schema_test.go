@@ -3704,6 +3704,16 @@ steps:
       prompt: hi
       mcp_servers: [docs, {connection: tracker, tools: [search], unattended: [search]}]
 `, true},
+		{"chat mcp_servers name not a connection name", `
+steps:
+  - action: chat.completion
+    with: {provider: openai, model: gpt-5, prompt: hi, mcp_servers: [Docs]}
+`, false},
+		{"chat mcp_servers blank tool", `
+steps:
+  - action: chat.completion
+    with: {provider: openai, model: gpt-5, prompt: hi, mcp_servers: [{connection: docs, tools: [" "]}]}
+`, false},
 		{"chat mcp_servers entry without connection", `
 steps:
   - action: chat.completion

@@ -8824,8 +8824,7 @@
       "items": {
         "oneOf": [
           {
-            "type": "string",
-            "minLength": 1,
+            "$ref": "#/definitions/connectionName",
             "description": "The name of an mcp connection of the run's project."
           },
           {
@@ -8840,12 +8839,12 @@
               },
               "tools": {
                 "type": "array",
-                "items": { "type": "string", "minLength": 1 },
+                "items": { "type": "string", "pattern": "\\S" },
                 "description": "The tools that the step offers. Left out, every tool of the server; empty, none."
               },
               "unattended": {
                 "type": "array",
-                "items": { "type": "string", "minLength": 1 },
+                "items": { "type": "string", "pattern": "\\S" },
                 "description": "The offered tools that the step may call without a person."
               }
             }

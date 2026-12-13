@@ -971,6 +971,10 @@ func normalizeChatAction(normalized map[string]any, with map[string]any) error {
 	if !ok {
 		return ir.NewValidationError("with", with, fmt.Errorf("chat.completion requires with.prompt or with.messages"))
 	}
+	// A null mcp_servers would read as a missing key in the llm block.
+	if v, ok := with[mcpServersKey]; ok && v == nil {
+		return ir.NewValidationError("with."+mcpServersKey, nil, fmt.Errorf("%s must be a list of entries, got null", mcpServersKey))
+	}
 	normalized["messages"] = messages
 	delete(with, "prompt")
 	delete(with, "messages")

@@ -75,6 +75,26 @@ steps:
 	}, older.Connections)
 }
 
+// An empty mcp_servers offers no tool, keeps its presence in the snapshot,
+// and still keeps the DAG off workers.
+func TestMCPServersEmpty(t *testing.T) {
+	t.Parallel()
+
+	dag, err := spec.LoadYAML(context.Background(), []byte(
+		"steps:\n  - action: chat.completion\n    with: {provider: openai, model: gpt-5, prompt: Hi., mcp_servers: []}\n"))
+	require.NoError(t, err)
+	require.NotNil(t, dag.Steps[0].LLM.MCPServers)
+	assert.Empty(t, dag.Steps[0].LLM.MCPServers)
+	assert.Empty(t, dag.MCPConnections)
+	assert.Contains(t, spec.ConnectionConsumers(dag), spec.ConnectionConsumerMCPServers)
+
+	data, err := json.Marshal(dag)
+	require.NoError(t, err)
+	var snapshot ir.DAG
+	require.NoError(t, json.Unmarshal(data, &snapshot))
+	require.NotNil(t, snapshot.Steps[0].LLM.MCPServers)
+}
+
 // dagu validate refuses each malformed entry, naming it, and mcp_servers
 // outside a chat.completion step.
 func TestMCPServersErrors(t *testing.T) {
@@ -90,7 +110,8 @@ func TestMCPServersErrors(t *testing.T) {
 		{name: "NotAList", servers: "docs", wantErr: "mcp_servers must be a list of entries"},
 		{name: "Preset", servers: "[work/gmail]", field: "mcp_servers[0]", wantErr: `the entry "work/gmail" names a Google preset`},
 		{name: "PresetObject", servers: "[{connection: work, server: gmail}]", wantErr: `the entry "work/gmail" names a Google preset`},
-		{name: "Inline", servers: "[{name: docs, url: \"https://docs.example.com/mcp\"}]", field: "mcp_servers[0]", wantErr: "an inline entry, an entry with url, is not supported"},
+		{name: "Inline", servers: "[{name: docs, url: \"https://docs.example.com/mcp\", headers: {x-api-key: key-secret}}]", field: "mcp_servers[0]", wantErr: `the entry "docs" is an inline entry`},
+		{name: "Null", servers: "null", field: "with.mcp_servers", wantErr: "mcp_servers must be a list of entries, got null"},
 		{name: "Reference", servers: `["${CONN}"]`, wantErr: "must be a literal name, not a reference"},
 		{name: "BadName", servers: "[Docs]", wantErr: "must be up to 63 lowercase letters"},
 		{name: "Duplicate", servers: "[docs, {connection: docs}]", field: "mcp_servers[1]", wantErr: `two entries name the connection "docs"`},
@@ -108,6 +129,9 @@ func TestMCPServersErrors(t *testing.T) {
 			require.Error(t, err)
 			assert.Contains(t, err.Error(), tt.wantErr)
 			assert.Contains(t, err.Error(), tt.field)
+			for _, secret := range []string{"https://docs.example.com", "key-secret"} {
+				assert.NotContains(t, err.Error(), secret)
+			}
 		})
 	}
 

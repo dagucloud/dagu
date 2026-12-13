@@ -15,8 +15,10 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/connection"
 	"github.com/dagucloud/dagu/v2/internal/connection/broker"
 	"github.com/dagucloud/dagu/v2/internal/ir"
+	llmpkg "github.com/dagucloud/dagu/v2/internal/llm"
 	"github.com/dagucloud/dagu/v2/internal/runctx"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
+	"github.com/dagucloud/dagu/v2/internal/spec"
 )
 
 // A step whose mcp_servers pass the start checks pins the offered tools:
@@ -117,6 +119,27 @@ func TestMCPServersStartFailures(t *testing.T) {
 			assert.NotErrorIs(t, err, errMCPCallsNotEnabled)
 		})
 	}
+}
+
+// A step loaded with an empty mcp_servers offers no MCP tool and still
+// stops after its start checks, before any model request.
+func TestMCPServersEmptyStops(t *testing.T) {
+	t.Parallel()
+	dag, err := spec.LoadYAML(context.Background(), []byte(`
+steps:
+  - name: ask
+    action: chat.completion
+    with: {provider: openai, model: gpt-5, prompt: Find the release notes., mcp_servers: []}
+`))
+	require.NoError(t, err)
+	ctx := mcpContext(t, fakeMCPGateway{})
+	exec, err := newChatExecutor(ctx, dag.Steps[0])
+	require.NoError(t, err)
+	model := &scriptedProvider{responses: []*llmpkg.ChatResponse{{Content: "done"}}}
+	exec.(*Executor).newProvider = func(context.Context, *ir.LLMConfig) (llmpkg.Provider, error) { return model, nil }
+
+	require.ErrorIs(t, exec.Run(ctx), errMCPCallsNotEnabled)
+	assert.Empty(t, model.Requests())
 }
 
 // A run without the MCP gateway, such as a run on a worker, fails the step
