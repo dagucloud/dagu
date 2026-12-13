@@ -90,6 +90,9 @@ const PATH_SEGMENT: &AsciiSet = &NON_ALPHANUMERIC
 /// The project whose runs the app follows (crate::runs). A link names it, so
 /// that the UI opens the run there whichever project the user chose.
 const RUN_PROJECT: &str = "default";
+/// The node whose runs the app follows. A run link names it, so that the UI
+/// reads the run there whichever node the user chose.
+const RUN_NODE: &str = "local";
 /// The tab of a run page that shows its approval.
 const APPROVAL_TAB: &str = "approval";
 
@@ -241,7 +244,7 @@ pub(crate) fn show(app: &AppHandle) {
 /// Dagu, at its approval with approval.
 pub(crate) fn show_run(app: &AppHandle, name: &str, dag_run_id: &str, approval: bool) {
     let mut page = format!(
-        "/dag-runs/{}/{}?project={RUN_PROJECT}",
+        "/dag-runs/{}/{}?project={RUN_PROJECT}&remoteNode={RUN_NODE}",
         utf8_percent_encode(name, PATH_SEGMENT),
         utf8_percent_encode(dag_run_id, PATH_SEGMENT)
     );
