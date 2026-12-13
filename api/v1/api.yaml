@@ -917,6 +917,8 @@ paths:
       operationId: "createServiceAccount"
       tags:
         - "service-accounts"
+      parameters:
+        - $ref: "#/components/parameters/RemoteNode"
       requestBody:
         required: true
         content:
@@ -970,6 +972,7 @@ paths:
         - "service-accounts"
       parameters:
         - $ref: "#/components/parameters/ServiceAccountId"
+        - $ref: "#/components/parameters/RemoteNode"
       responses:
         "200":
           description: "Service account details"
@@ -1010,6 +1013,7 @@ paths:
         - "service-accounts"
       parameters:
         - $ref: "#/components/parameters/ServiceAccountId"
+        - $ref: "#/components/parameters/RemoteNode"
       requestBody:
         required: true
         content:
@@ -1068,6 +1072,7 @@ paths:
         - "service-accounts"
       parameters:
         - $ref: "#/components/parameters/ServiceAccountId"
+        - $ref: "#/components/parameters/RemoteNode"
       responses:
         "204":
           description: "Service account deleted"
@@ -1105,6 +1110,7 @@ paths:
         - "service-accounts"
       parameters:
         - $ref: "#/components/parameters/ServiceAccountId"
+        - $ref: "#/components/parameters/RemoteNode"
       requestBody:
         required: true
         content:
@@ -1165,6 +1171,7 @@ paths:
       parameters:
         - $ref: "#/components/parameters/ServiceAccountId"
         - $ref: "#/components/parameters/APIKeyId"
+        - $ref: "#/components/parameters/RemoteNode"
       requestBody:
         required: true
         content:
@@ -1224,6 +1231,7 @@ paths:
       parameters:
         - $ref: "#/components/parameters/ServiceAccountId"
         - $ref: "#/components/parameters/APIKeyId"
+        - $ref: "#/components/parameters/RemoteNode"
       responses:
         "204":
           description: "Key deleted"

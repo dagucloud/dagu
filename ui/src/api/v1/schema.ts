@@ -13747,7 +13747,10 @@ export interface operations {
     };
     createServiceAccount: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description name of the remote node */
+                remoteNode?: components["parameters"]["RemoteNode"];
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -13816,7 +13819,10 @@ export interface operations {
     };
     getServiceAccount: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description name of the remote node */
+                remoteNode?: components["parameters"]["RemoteNode"];
+            };
             header?: never;
             path: {
                 /** @description unique identifier of the service account */
@@ -13875,7 +13881,10 @@ export interface operations {
     };
     deleteServiceAccount: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description name of the remote node */
+                remoteNode?: components["parameters"]["RemoteNode"];
+            };
             header?: never;
             path: {
                 /** @description unique identifier of the service account */
@@ -13932,7 +13941,10 @@ export interface operations {
     };
     updateServiceAccount: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description name of the remote node */
+                remoteNode?: components["parameters"]["RemoteNode"];
+            };
             header?: never;
             path: {
                 /** @description unique identifier of the service account */
@@ -14013,7 +14025,10 @@ export interface operations {
     };
     createServiceAccountKey: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description name of the remote node */
+                remoteNode?: components["parameters"]["RemoteNode"];
+            };
             header?: never;
             path: {
                 /** @description unique identifier of the service account */
@@ -14094,7 +14109,10 @@ export interface operations {
     };
     deleteServiceAccountKey: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description name of the remote node */
+                remoteNode?: components["parameters"]["RemoteNode"];
+            };
             header?: never;
             path: {
                 /** @description unique identifier of the service account */
@@ -14153,7 +14171,10 @@ export interface operations {
     };
     updateServiceAccountKey: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description name of the remote node */
+                remoteNode?: components["parameters"]["RemoteNode"];
+            };
             header?: never;
             path: {
                 /** @description unique identifier of the service account */
