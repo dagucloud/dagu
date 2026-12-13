@@ -101,9 +101,10 @@ function WorkersSummary({ workers, isLoading, errors }: WorkersSummaryProps) {
           the action below them. */}
       <div className="flex flex-shrink-0 flex-wrap items-center gap-2 border-b px-3 py-2">
         <Activity className="h-4 w-4 shrink-0 text-muted-foreground" />
-        {/* Counts of a list not read in full would pass for measured ones. */}
+        {/* Counts of a list not yet read, or not read in full, would pass for
+            measured ones. */}
         <div className="flex min-w-0 flex-1 basis-64 flex-wrap items-center gap-x-5 gap-y-1 text-xs text-muted-foreground">
-          {!errors?.length && (
+          {!isLoading && !errors?.length && (
             <>
               <div className="flex items-baseline gap-1">
                 <span className="text-sm font-light tabular-nums text-foreground">
