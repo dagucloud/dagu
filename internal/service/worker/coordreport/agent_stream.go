@@ -5,9 +5,12 @@ package coordreport
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -20,43 +23,49 @@ import (
 
 var _ runctx.AgentStreamSaver = (*LogStreamer)(nil)
 
-// SaveAgentStream implements runctx.AgentStreamSaver. The coordinator keeps
-// the stream file of the step next to its stdout log. Each record starts at
-// the size of the file that the earlier records of this attempt left, and
-// ends the file, so a send that starts over, or the record after a failed
-// one, writes over what a failed send left. A coordinator that keeps no logs
-// fails the save.
+// SaveAgentStream implements runctx.AgentStreamSaver. It sends record as one
+// upload, with an identity of its own, which the coordinator adds to the
+// stream file of the step at most once and only whole. A send that the
+// coordinator drops starts over with the same identity. The records of one
+// step go one at a time, and those of other steps do not wait for them. A
+// coordinator that keeps no logs fails the save.
 func (s *LogStreamer) SaveAgentStream(ctx context.Context, stepName string, record io.ReadSeeker) error {
-	s.agentStreamMu.Lock()
-	defer s.agentStreamMu.Unlock()
-	start := s.agentStreamSizes[stepName]
+	unlock := s.lockAgentStream(stepName)
+	defer unlock()
 
+	uploadID, err := newUploadID()
+	if err != nil {
+		return err
+	}
 	retryCtx, cancel := context.WithTimeout(ctx, finalDeliveryRetryTimeout)
 	defer cancel()
-	var end uint64
-	err := backoff.Retry(retryCtx, func(ctx context.Context) error {
-		var err error
-		end, err = s.sendAgentStream(ctx, stepName, record, start)
-		return err
+	return backoff.Retry(retryCtx, func(ctx context.Context) error {
+		return s.sendAgentStream(ctx, stepName, uploadID, record)
 	}, finalDeliveryRetryPolicy(), isRetryableStreamError)
-	if err != nil {
-		// The next record writes over what a failed send left, so this
-		// cut only keeps the file as it was in the meantime.
-		_ = s.truncateAgentStream(ctx, stepName, start)
-		return err
-	}
-	if s.agentStreamSizes == nil {
-		s.agentStreamSizes = make(map[string]uint64)
-	}
-	s.agentStreamSizes[stepName] = end
-	return nil
 }
 
-// sendAgentStream sends record as the part of the stream file of stepName
-// that starts at start, and returns where the file ends.
-func (s *LogStreamer) sendAgentStream(ctx context.Context, stepName string, record io.ReadSeeker, start uint64) (uint64, error) {
+// lockAgentStream takes the lock of the stream file of stepName and returns
+// the func that releases it.
+func (s *LogStreamer) lockAgentStream(stepName string) func() {
+	s.agentStreamMu.Lock()
+	if s.agentStreamLocks == nil {
+		s.agentStreamLocks = make(map[string]*sync.Mutex)
+	}
+	lock := s.agentStreamLocks[stepName]
+	if lock == nil {
+		lock = &sync.Mutex{}
+		s.agentStreamLocks[stepName] = lock
+	}
+	s.agentStreamMu.Unlock()
+	lock.Lock()
+	return lock.Unlock
+}
+
+// sendAgentStream sends record as the upload uploadID of the stream file of
+// stepName, in one stream.
+func (s *LogStreamer) sendAgentStream(ctx context.Context, stepName, uploadID string, record io.ReadSeeker) error {
 	if _, err := record.Seek(0, io.SeekStart); err != nil {
-		return 0, err
+		return err
 	}
 	op := newStreamOperation(ctx)
 	defer op.cancel()
@@ -66,68 +75,51 @@ func (s *LogStreamer) sendAgentStream(ctx context.Context, stepName string, reco
 		stream, err = s.openStream(op.ctx)
 		return err
 	}); err != nil {
-		return 0, agentStreamError(err)
+		return agentStreamError(err)
+	}
+	newChunk := func(sequence uint64) *coordinatorv1.LogChunk {
+		chunk := s.newChunk(stepName, coordinatorv1.LogStreamType_LOG_STREAM_TYPE_AGENT_STREAM, sequence)
+		chunk.UploadId = uploadID
+		return chunk
 	}
 
-	offset := start
 	var sequence uint64
 	buf := make([]byte, maxChunkSize)
 	for {
 		n, readErr := io.ReadFull(record, buf)
 		if n > 0 {
 			sequence++
-			chunk := s.newChunk(stepName, coordinatorv1.LogStreamType_LOG_STREAM_TYPE_AGENT_STREAM, sequence)
+			chunk := newChunk(sequence)
 			chunk.Data = append([]byte(nil), buf[:n]...)
-			chunk.SetByteOffset(offset)
 			if err := op.run(func() error { return stream.Send(chunk) }); err != nil {
-				return 0, agentStreamError(closeAfterSendError(op, stream, err))
+				return agentStreamError(closeAfterSendError(op, stream, err))
 			}
-			offset += uint64(n) // #nosec G115 -- n is non-negative
 		}
 		if errors.Is(readErr, io.EOF) || errors.Is(readErr, io.ErrUnexpectedEOF) {
 			break
 		}
 		if readErr != nil {
-			return 0, readErr
+			return readErr
 		}
 	}
-	final := s.newChunk(stepName, coordinatorv1.LogStreamType_LOG_STREAM_TYPE_AGENT_STREAM, sequence+1)
+	final := newChunk(sequence + 1)
 	final.IsFinal = true
-	final.SetByteOffset(offset)
 	if err := op.run(func() error { return stream.Send(final) }); err != nil {
-		return 0, agentStreamError(closeAfterSendError(op, stream, err))
+		return agentStreamError(closeAfterSendError(op, stream, err))
 	}
-	if err := op.run(func() error {
+	return agentStreamError(op.run(func() error {
 		_, err := stream.CloseAndRecv()
 		return err
-	}); err != nil {
-		return 0, agentStreamError(err)
-	}
-	return offset, nil
+	}))
 }
 
-// truncateAgentStream ends the stream file of stepName at size.
-func (s *LogStreamer) truncateAgentStream(ctx context.Context, stepName string, size uint64) error {
-	op := newStreamOperation(ctx)
-	defer op.cancel()
-	var stream coordinatorv1.CoordinatorService_StreamLogsClient
-	if err := op.run(func() error {
-		var err error
-		stream, err = s.openStream(op.ctx)
-		return err
-	}); err != nil {
-		return err
+// newUploadID returns a new identity for an upload.
+func newUploadID() (string, error) {
+	var id [16]byte
+	if _, err := rand.Read(id[:]); err != nil {
+		return "", fmt.Errorf("make the identity of the upload: %w", err)
 	}
-	final := s.newChunk(stepName, coordinatorv1.LogStreamType_LOG_STREAM_TYPE_AGENT_STREAM, 1)
-	final.IsFinal = true
-	final.SetByteOffset(size)
-	if err := op.run(func() error { return stream.Send(final) }); err != nil {
-		return closeAfterSendError(op, stream, err)
-	}
-	return op.run(func() error {
-		_, err := stream.CloseAndRecv()
-		return err
-	})
+	return hex.EncodeToString(id[:]), nil
 }
 
 // closeAfterSendError returns the error of the coordinator that ended the
@@ -148,7 +140,7 @@ func closeAfterSendError(op *streamOperation, stream coordinatorv1.CoordinatorSe
 // agentStreamError names a coordinator that keeps no logs, which the save
 // does not wait for.
 func agentStreamError(err error) error {
-	if isLogStreamingNotConfigured(err) {
+	if err != nil && isLogStreamingNotConfigured(err) {
 		return fmt.Errorf("the coordinator keeps no logs of this run: %w", err)
 	}
 	return err

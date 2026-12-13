@@ -66,11 +66,10 @@ type LogStreamer struct {
 	schedulerMu     sync.RWMutex
 	schedulerWriter *schedulerLogWriter
 
-	// agentStreamMu orders the records of the stream files, and
-	// agentStreamSizes holds the size of the stream file of each step that
-	// this attempt has written.
+	// agentStreamLocks holds the lock of the stream file of each step, which
+	// orders its records, and agentStreamMu guards the map.
 	agentStreamMu    sync.Mutex
-	agentStreamSizes map[string]uint64
+	agentStreamLocks map[string]*sync.Mutex
 }
 
 // NewLogStreamer creates a new LogStreamer

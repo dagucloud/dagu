@@ -1,0 +1,232 @@
+// Copyright (C) 2026 Yota Hamada
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+package worker
+
+import (
+	"bytes"
+	"context"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/dagucloud/dagu/v2/internal/runtime"
+	"github.com/dagucloud/dagu/v2/internal/service/coordinator"
+	"github.com/dagucloud/dagu/v2/internal/serviceregistry"
+	coordinatorv1 "github.com/dagucloud/dagu/v2/proto/coordinator/v1"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/metadata"
+	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/proto"
+)
+
+// The log factory that a worker task installs saves the stream file of an
+// agent.run step at its coordinator, next to the step's stdout log, one whole
+// record for each save, in order. A stream cut after the data arrived, or an
+// acknowledgment lost after the record was added, is sent again and the
+// record is added once. A record that cannot be sent leaves the file as it
+// was. A record larger than the buffer of a step log arrives whole, and a
+// coordinator that keeps no logs fails the save.
+func TestRemoteReporterSavesAgentStream(t *testing.T) {
+	t.Parallel()
+	logDir := t.TempDir()
+	coord := &handlerCoordinator{handler: coordinator.NewHandler(coordinator.HandlerConfig{LogDir: logDir})}
+	var logs runtime.LogWriterFactory = newRemoteRunReporter(coord.client(), "worker-1", remoteRunMetadata{
+		dagRunID: "run-1", dagName: "release", attemptID: "attempt-1",
+	}, serviceregistry.HostInfo{})
+	saver, ok := logs.(runtime.AgentStreamSaver)
+	require.True(t, ok, "the factory of a worker task keeps stream files")
+	file := filepath.Join(logDir, "release", "run-1", "attempt-1", "review.stdout.log.stream.jsonl")
+	var want string
+	save := func(record string) error {
+		return saver.SaveAgentStream(context.Background(), "review", strings.NewReader(record))
+	}
+
+	for _, record := range []string{"{\"n\":1}\n", "{\"n\":2}\n"} {
+		require.NoError(t, save(record))
+		want += record
+	}
+	assert.Equal(t, want, readText(t, file))
+
+	coord.cutAtFinal.Store(1)
+	coord.cutCode.Store(int32(codes.Unavailable))
+	require.NoError(t, save("{\"n\":3}\n"), "a cut stream is sent again")
+	want += "{\"n\":3}\n"
+	assert.Equal(t, want, readText(t, file))
+
+	coord.loseAcks.Store(1)
+	require.NoError(t, save("{\"n\":4}\n"), "a lost acknowledgment is sent again")
+	want += "{\"n\":4}\n"
+	assert.Equal(t, want, readText(t, file), "the record is added once")
+
+	coord.cutAtFinal.Store(1)
+	coord.cutCode.Store(int32(codes.Internal))
+	require.Error(t, save("{\"n\":5,\"partial\":true}\n"))
+	assert.Equal(t, want, readText(t, file), "a record that failed leaves the file as it was")
+
+	large := bytes.Repeat([]byte("x"), 17<<20)
+	large[len(large)-1] = '\n'
+	require.NoError(t, save(string(large)))
+	data, err := os.ReadFile(file)
+	require.NoError(t, err)
+	require.Len(t, data, len(want)+len(large))
+	assert.True(t, bytes.Equal(large, data[len(want):]), "the large record arrives whole")
+
+	noLogs := newRemoteRunReporter((&handlerCoordinator{handler: coordinator.NewHandler(coordinator.HandlerConfig{})}).client(),
+		"worker-1", remoteRunMetadata{dagRunID: "run-1", dagName: "release", attemptID: "attempt-1"}, serviceregistry.HostInfo{})
+	err = noLogs.SaveAgentStream(context.Background(), "review", strings.NewReader("{}\n"))
+	require.ErrorContains(t, err, "the coordinator keeps no logs of this run")
+}
+
+// A save of one step does not wait for a save of another step that its
+// coordinator holds.
+func TestRemoteReporterAgentStreamStepsApart(t *testing.T) {
+	t.Parallel()
+	logDir := t.TempDir()
+	held, release := make(chan struct{}), make(chan struct{})
+	coord := &handlerCoordinator{handler: coordinator.NewHandler(coordinator.HandlerConfig{LogDir: logDir})}
+	coord.hold = func(chunk *coordinatorv1.LogChunk) {
+		if chunk.StepName == "slow" && chunk.IsFinal {
+			close(held)
+			<-release
+		}
+	}
+	reporter := newRemoteRunReporter(coord.client(), "worker-1", remoteRunMetadata{
+		dagRunID: "run-1", dagName: "release", attemptID: "attempt-1",
+	}, serviceregistry.HostInfo{})
+
+	slow := make(chan error, 1)
+	go func() { slow <- reporter.SaveAgentStream(context.Background(), "slow", strings.NewReader("{}\n")) }()
+	<-held
+	fast := make(chan error, 1)
+	go func() { fast <- reporter.SaveAgentStream(context.Background(), "fast", strings.NewReader("{}\n")) }()
+	select {
+	case err := <-fast:
+		require.NoError(t, err)
+	case <-time.After(10 * time.Second):
+		require.FailNow(t, "the save of one step waits for the save of another")
+	}
+	close(release)
+	require.NoError(t, <-slow)
+	assert.Equal(t, "{}\n", readText(t, filepath.Join(logDir, "release", "run-1", "attempt-1", "fast.stdout.log.stream.jsonl")))
+}
+
+func readText(t *testing.T, path string) string {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	require.NoError(t, err)
+	return string(data)
+}
+
+// handlerCoordinator serves the log streams of a worker with handler in this
+// process. It can cut the next streams at their final chunk with cutCode,
+// lose the acknowledgment of the next streams after handler answered, and
+// hold a chunk before handler gets it.
+type handlerCoordinator struct {
+	handler    *coordinator.Handler
+	cutAtFinal atomic.Int32
+	cutCode    atomic.Int32
+	loseAcks   atomic.Int32
+	hold       func(*coordinatorv1.LogChunk)
+}
+
+func (c *handlerCoordinator) client() *mockRemoteCoordinatorClient {
+	client := newMockRemoteCoordinatorClient()
+	client.StreamLogsFunc = func(ctx context.Context) (coordinatorv1.CoordinatorService_StreamLogsClient, error) {
+		return newHandlerStream(ctx, c), nil
+	}
+	return client
+}
+
+// handlerStream is one log stream to the handler of a handlerCoordinator. A
+// cut ends the stream on both sides as gRPC ends it: the send gets io.EOF and
+// CloseAndRecv the error.
+type handlerStream struct {
+	grpc.ClientStream
+	coord  *handlerCoordinator
+	ctx    context.Context
+	cancel context.CancelFunc
+	chunks chan *coordinatorv1.LogChunk
+	done   chan struct{}
+	resp   *coordinatorv1.StreamLogsResponse
+	err    error
+	cut    error
+}
+
+func newHandlerStream(ctx context.Context, coord *handlerCoordinator) *handlerStream {
+	ctx, cancel := context.WithCancel(ctx)
+	s := &handlerStream{coord: coord, ctx: ctx, cancel: cancel, chunks: make(chan *coordinatorv1.LogChunk), done: make(chan struct{})}
+	go func() {
+		defer close(s.done)
+		s.err = coord.handler.StreamLogs(handlerServer{s})
+	}()
+	return s
+}
+
+func (s *handlerStream) Send(chunk *coordinatorv1.LogChunk) error {
+	if chunk.IsFinal && s.coord.cutAtFinal.Add(-1) >= 0 {
+		s.cut = status.Error(codes.Code(s.coord.cutCode.Load()), "the stream was cut")
+		s.cancel()
+		<-s.done
+		return io.EOF
+	}
+	if s.coord.hold != nil {
+		s.coord.hold(chunk)
+	}
+	select {
+	case s.chunks <- proto.Clone(chunk).(*coordinatorv1.LogChunk):
+		return nil
+	case <-s.done:
+		return io.EOF
+	}
+}
+
+func (s *handlerStream) CloseAndRecv() (*coordinatorv1.StreamLogsResponse, error) {
+	select {
+	case <-s.done:
+	default:
+		close(s.chunks)
+		<-s.done
+	}
+	switch {
+	case s.cut != nil:
+		return nil, s.cut
+	case s.err == nil && s.coord.loseAcks.Add(-1) >= 0:
+		return nil, status.Error(codes.Unavailable, "the acknowledgment was lost")
+	}
+	return s.resp, s.err
+}
+
+// handlerServer is the coordinator's side of a handlerStream.
+type handlerServer struct{ s *handlerStream }
+
+func (h handlerServer) Recv() (*coordinatorv1.LogChunk, error) {
+	select {
+	case chunk, ok := <-h.s.chunks:
+		if !ok {
+			return nil, io.EOF
+		}
+		return chunk, nil
+	case <-h.s.ctx.Done():
+		return nil, h.s.ctx.Err()
+	}
+}
+
+func (h handlerServer) SendAndClose(resp *coordinatorv1.StreamLogsResponse) error {
+	h.s.resp = resp
+	return nil
+}
+
+func (handlerServer) Context() context.Context     { return context.Background() }
+func (handlerServer) SetHeader(metadata.MD) error  { return nil }
+func (handlerServer) SendHeader(metadata.MD) error { return nil }
+func (handlerServer) SetTrailer(metadata.MD)       {}
+func (handlerServer) SendMsg(any) error            { return nil }
+func (handlerServer) RecvMsg(any) error            { return nil }

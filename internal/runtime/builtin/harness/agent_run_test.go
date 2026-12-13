@@ -764,20 +764,24 @@ func (s streamLogs) SaveAgentStream(_ context.Context, step string, record io.Re
 
 // When the logs of the run go to a coordinator, as on a worker, the stream of
 // an attempt goes there too, masked, as one record of the stream file of the
-// step, and no file of this host keeps it. A stream that the coordinator does
-// not keep fails an otherwise successful attempt with the reason stdout, as
-// in a local run, also when the coordinator keeps no stream file at all. The
-// executor refuses agent.run on a worker, so the attempt runs here with the
-// logs of a worker set after its setup.
+// step, also for a failed execution, and no file of this host keeps it. A
+// stream that the coordinator does not keep fails an otherwise successful
+// attempt with the reason stdout, as in a local run, also when the
+// coordinator keeps no stream file at all. The executor refuses agent.run on
+// a worker, so the attempt runs here with the logs of a worker set after its
+// setup. TestRemoteReporterSavesAgentStream covers the factory of a worker.
 func TestAgentRunWorkerStream(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
 		name string
 		logs runtime.LogWriterFactory
+		// failed makes the CLI report a failed execution and exit with 1.
+		failed bool
 		// reason is the reason of the failed attempt, or "" for success.
 		reason string
 	}{
 		{name: "Saved", logs: streamLogs{records: make(chan string, 1)}},
+		{name: "CLIFailed", logs: streamLogs{records: make(chan string, 1)}, failed: true, reason: "error_during_execution"},
 		{name: "SaveFailed", logs: streamLogs{err: errors.New("coordinator unavailable"), records: make(chan string, 1)}, reason: reasonStdout},
 		{name: "NoStreamFile", logs: workerLogs{}, reason: reasonStdout},
 	} {
@@ -791,8 +795,12 @@ func TestAgentRunWorkerStream(t *testing.T) {
 			env, done := run.start(t, runtime.WithDAGContext(run.ctx, rCtx))
 
 			secret := env["ANTHROPIC_API_KEY"]
+			result, code := `{"type":"result","subtype":"success","is_error":false,"result":"Looks good."}`, "0"
+			if tc.failed {
+				result, code = `{"type":"result","subtype":"error_during_execution","is_error":true,"result":"Looks good."}`, "1"
+			}
 			run.finish(t, `{"type":"system","subtype":"init","apiKeySource":"`+secret+`"}
-{"type":"result","subtype":"success","is_error":false,"result":"Looks good."}`, "0")
+`+result, code)
 			err := <-done
 			assert.NoFileExists(t, stdoutLog+agentStreamSuffix, "no file of this host keeps the stream")
 			if logs, ok := tc.logs.(streamLogs); ok {
