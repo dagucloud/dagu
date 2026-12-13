@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package sse
@@ -14,24 +14,40 @@ import (
 	"strings"
 )
 
-// Bound one remote event, not the lifetime of the stream. Oversized or
-// malformed events end the proxy stream without forwarding a partial payload.
+// maxRemoteEventBytes bounds one event of a remote stream, not the stream.
 const maxRemoteEventBytes = 16 << 20
 
-func streamRemoteDAGResponse(ctx context.Context, w io.Writer, flusher http.Flusher, body io.Reader, redact func(context.Context, []byte) ([]byte, error)) error {
+var (
+	errRemoteEventTooLarge = errors.New("remote event exceeds the size limit")
+	// A browser also ends a line at a bare CR, so a line that holds one would
+	// reach it as fields this parser never saw. A Dagu node ends lines with LF.
+	errRemoteEventBareCR = errors.New("remote event has a bare CR")
+)
+
+// streamRemoteEvents forwards each event of a remote stream once it is
+// complete, with the payload of each dag topic message rewritten by redact.
+// An event that cannot be parsed or redacted ends the stream unsent.
+func streamRemoteEvents(ctx context.Context, w io.Writer, flusher http.Flusher, body io.Reader, redact func(context.Context, []byte) ([]byte, error)) error {
 	scanner := bufio.NewScanner(body)
-	scanner.Buffer(make([]byte, 4096), maxRemoteEventBytes)
-	scanner.Split(splitRemoteEventLine())
-	var lines [][]byte
-	size := 0
+	scanner.Buffer(nil, maxRemoteEventBytes)
+	var (
+		lines [][]byte
+		size  int
+	)
 	for scanner.Scan() {
-		line := bytes.Clone(scanner.Bytes())
-		size += len(line)
-		if size > maxRemoteEventBytes {
-			return errors.New("remote event exceeds size limit")
+		line := scanner.Bytes()
+		// ScanLines drops the CR of a CRLF, so any CR left is bare.
+		if bytes.IndexByte(line, '\r') >= 0 {
+			return errRemoteEventBareCR
 		}
-		lines = append(lines, line)
-		if len(bytes.TrimRight(line, "\r\n")) != 0 {
+		if len(line) > 0 {
+			if size += len(line); size > maxRemoteEventBytes {
+				return errRemoteEventTooLarge
+			}
+			lines = append(lines, bytes.Clone(line))
+			continue
+		}
+		if len(lines) == 0 {
 			continue
 		}
 		if err := ctx.Err(); err != nil {
@@ -45,95 +61,43 @@ func streamRemoteDAGResponse(ctx context.Context, w io.Writer, flusher http.Flus
 			return err
 		}
 		flusher.Flush()
-		lines, size = nil, 0
+		lines, size = lines[:0], 0
 	}
-	// An event without its final blank line is incomplete and not dispatched.
 	return scanner.Err()
 }
 
-// Recognize CR immediately, even when the upstream stays open without sending
-// another byte. A following LF belongs to that CR, not to a new empty line.
-func splitRemoteEventLine() bufio.SplitFunc {
-	skipLF := false
-	return func(data []byte, atEOF bool) (int, []byte, error) {
-		offset := 0
-		if skipLF && len(data) > 0 {
-			skipLF = false
-			if data[0] == '\n' {
-				offset = 1
-				data = data[1:]
-			}
-		}
-		for i, b := range data {
-			if b != '\r' && b != '\n' {
-				continue
-			}
-			end := i + 1
-			if b == '\r' {
-				if end < len(data) && data[end] == '\n' {
-					end++
-				} else if end == len(data) {
-					skipLF = true
-				}
-			}
-			return offset + end, data[:end], nil
-		}
-		if atEOF && len(data) > 0 {
-			return offset + len(data), data, nil
-		}
-		return offset, nil, nil
-	}
-}
-
-// Normalize delimiters even for passthrough frames: an optional LF consumed
-// after a fragmented CR must not coalesce with the next logical line ending.
-func joinRemoteEventLines(lines [][]byte) []byte {
-	var frame bytes.Buffer
-	for _, line := range lines {
-		frame.Write(bytes.TrimRight(line, "\r\n"))
-		frame.WriteByte('\n')
-	}
-	return frame.Bytes()
-}
-
-func remoteEventField(line []byte) (string, []byte) {
-	line = bytes.TrimRight(line, "\r\n")
-	field, value, _ := bytes.Cut(line, []byte(":"))
-	value = bytes.TrimPrefix(value, []byte(" "))
-	return string(field), value
-}
-
+// redactRemoteEvent returns the frame of the event that lines hold, with the
+// payload of a dag topic message rewritten by redact.
 func redactRemoteEvent(ctx context.Context, lines [][]byte, redact func(context.Context, []byte) ([]byte, error)) ([]byte, error) {
-	var data bytes.Buffer
-	event := ""
-	hasData := false
+	var (
+		event, data []byte
+		hasData     bool
+	)
 	for _, line := range lines {
-		field, value := remoteEventField(line)
-		switch field {
+		switch field, value := eventField(line); field {
 		case "event":
-			event = string(value)
+			event = value
 		case "data":
 			if hasData {
-				data.WriteByte('\n')
+				data = append(data, '\n')
 			}
-			data.Write(value)
+			data = append(data, value...)
 			hasData = true
 		}
 	}
-	if !hasData || (event != "" && event != "message") {
-		return joinRemoteEventLines(lines), nil
+	if !hasData || (len(event) > 0 && string(event) != "message") {
+		return eventFrame(lines, nil), nil
 	}
 	var envelope map[string]json.RawMessage
-	if err := json.Unmarshal(data.Bytes(), &envelope); err != nil {
+	if err := json.Unmarshal(data, &envelope); err != nil {
 		return nil, err
 	}
 	var topic string
 	if err := json.Unmarshal(envelope["topic"], &topic); err != nil {
 		return nil, err
 	}
-	topicType, _, _ := strings.Cut(topic, ":")
-	if TopicType(topicType) != TopicTypeDAG {
-		return joinRemoteEventLines(lines), nil
+	if topicType, _, _ := strings.Cut(topic, ":"); TopicType(topicType) != TopicTypeDAG {
+		return eventFrame(lines, nil), nil
 	}
 	payload, err := redact(ctx, envelope["payload"])
 	if err != nil {
@@ -144,23 +108,36 @@ func redactRemoteEvent(ctx context.Context, lines [][]byte, redact func(context.
 	if err != nil {
 		return nil, err
 	}
+	return eventFrame(lines, masked), nil
+}
+
+// eventFrame joins lines into the frame of an event. With data, one line that
+// carries it takes the place of the data lines.
+func eventFrame(lines [][]byte, data []byte) []byte {
 	var frame bytes.Buffer
 	written := false
 	for _, line := range lines {
-		field, _ := remoteEventField(line)
-		if field != "data" {
-			frame.Write(bytes.TrimRight(line, "\r\n"))
-			frame.WriteByte('\n')
+		if field, _ := eventField(line); data != nil && field == "data" {
+			if !written {
+				frame.WriteString("data: ")
+				frame.Write(data)
+				frame.WriteByte('\n')
+				written = true
+			}
 			continue
 		}
-		if !written {
-			frame.WriteString("data: ")
-			frame.Write(masked)
-			// Use consistent delimiters: removing data lines must not join
-			// a retained CR and a later LF into a single line ending.
-			frame.WriteByte('\n')
-			written = true
-		}
+		frame.Write(line)
+		frame.WriteByte('\n')
 	}
-	return frame.Bytes(), nil
+	frame.WriteByte('\n')
+	return frame.Bytes()
+}
+
+// eventField splits a line of an event stream into its field name and value.
+func eventField(line []byte) (string, []byte) {
+	field, value, found := bytes.Cut(line, []byte(":"))
+	if !found {
+		return string(line), nil
+	}
+	return string(field), bytes.TrimPrefix(value, []byte(" "))
 }
