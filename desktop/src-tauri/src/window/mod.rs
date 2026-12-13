@@ -215,7 +215,11 @@ pub(crate) fn build(builder: tauri::Builder<Wry>) -> App<Wry> {
         .on_page_load(move |webview, payload| {
             if matches!(payload.event(), PageLoadEvent::Started) {
                 loading.close_page(webview.label());
-            } else if webview.label().starts_with(LABEL_PREFIX) || webview.label() == "welcome" {
+                return;
+            }
+            #[cfg(windows)]
+            webview2::loaded(&webview.window(), payload.url());
+            if webview.label().starts_with(LABEL_PREFIX) || webview.label() == "welcome" {
                 let _ = webview.eval(webview.state::<shortcuts::Shortcuts>().script());
             }
         })
