@@ -151,6 +151,11 @@ function valueAt(data: unknown, path: FieldPath): unknown {
   return value;
 }
 
+/** Tells if value is an object without keys. */
+function isKeyless(value: unknown): boolean {
+  return isPlainObject(value) && Object.keys(value).length === 0;
+}
+
 /** Tells if path starts with prefix. */
 function startsWith(path: FieldPath, prefix: FieldPath): boolean {
   return (
@@ -165,8 +170,8 @@ function startsWith(path: FieldPath, prefix: FieldPath): boolean {
  * in the step other than the field shows it, since the step drops a map
  * that a removal empties.
  *
- * A map at one of emptied, the paths of maps whose rows the form removed,
- * that holds no key is removed rather than written as `{}`, unless it is a
+ * A map without keys at one of emptied, the paths of maps whose last row
+ * the form removed, is removed rather than written as `{}`, unless it is a
  * list item, so the step drops the maps that its removal empties too.
  */
 function formChanges(
@@ -196,8 +201,7 @@ function formChanges(
   const written = changes.flatMap((change) => {
     const { path, value } = change;
     const removesMap =
-      isPlainObject(value) &&
-      Object.keys(value).length === 0 &&
+      isKeyless(value) &&
       typeof path[path.length - 1] === 'string' &&
       emptiedKeys.has(JSON.stringify(path));
     if (!removesMap) {
@@ -299,9 +303,10 @@ export function ParametersSection({
   const pending = useRef<Record<string, unknown> | null>(null);
   // The paths of the values that fields wrote whole since the last send.
   const wholes = useRef(new Map<string, FieldPath>());
-  // The paths of the maps whose rows the form removed, kept until a value
-  // from outside: such a map counts as absent while it has no keys, also
-  // in a later send when the step never held it.
+  // The paths of the maps whose last row the form removed. Each holds
+  // until a later change at, under, or over its path, or a value from
+  // outside, so such a map counts as absent also in a later send when the
+  // step never held it.
   const emptied = useRef(new Map<string, FieldPath>());
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -332,6 +337,13 @@ export function ParametersSection({
     if (!next || readOnly) {
       return;
     }
+    // A record holds only while its map has no keys: a removal that left
+    // rows records nothing.
+    for (const [key, map] of emptied.current) {
+      if (!isKeyless(valueAt(next, map))) {
+        emptied.current.delete(key);
+      }
+    }
     const changes = formChanges(
       sent.current,
       next,
@@ -354,16 +366,15 @@ export function ParametersSection({
     wholes.current.set(JSON.stringify(path), path);
   }, []);
 
-  const removesRow = useCallback((path: FieldPath) => {
-    const map = path.slice(0, -1);
-    emptied.current.set(JSON.stringify(map), map);
-  }, []);
-
-  const replacesList = useCallback((path: FieldPath) => {
+  const changesAt = useCallback((path: FieldPath, removesRow: boolean) => {
     for (const [key, map] of emptied.current) {
-      if (startsWith(map, path)) {
+      if (startsWith(map, path) || startsWith(path, map)) {
         emptied.current.delete(key);
       }
+    }
+    if (removesRow) {
+      const map = path.slice(0, -1);
+      emptied.current.set(JSON.stringify(map), map);
     }
   }, []);
 
@@ -406,10 +417,9 @@ export function ParametersSection({
       connections,
       revision,
       writesWhole,
-      removesRow,
-      replacesList,
+      changesAt,
     }),
-    [candidates, connections, revision, writesWhole, removesRow, replacesList]
+    [candidates, connections, revision, writesWhole, changesAt]
   );
   const routes = isPlainObject(step.value.with)
     ? step.value.with.routes

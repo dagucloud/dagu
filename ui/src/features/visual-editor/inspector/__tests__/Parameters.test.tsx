@@ -783,6 +783,12 @@ describe.skipIf(!realSchema)('ParametersSection map rows', () => {
     act(() => input.focus());
     fireEvent.change(input, { target: { value: text } });
   };
+  /** Gives the map row at path a new name, as leaving its key box does. */
+  const rename = (path: Path, name: string) => {
+    const input = document.getElementById(`${idOf(path)}-key`)!;
+    act(() => input.focus());
+    fireEvent.blur(input, { target: { value: name } });
+  };
   /** Runs each edit, each sent on its own. */
   const run = (edits: (() => void)[]) => {
     for (const edit of edits) {
@@ -835,6 +841,28 @@ describe.skipIf(!realSchema)('ParametersSection map rows', () => {
         () => removeRow('codes', 'newKey'),
       ],
       { codes: { 'newKey-1': 'New Value' } },
+    ],
+    [
+      'the only row, a new row, and the new row in one send',
+      { codes: { a: 1 } },
+      [
+        () => {
+          removeRow('codes', 'a');
+          addRow('codes');
+          removeRow('codes', 'newKey');
+        },
+      ],
+      {},
+    ],
+    [
+      'the only row, a new row, and the new row',
+      { codes: { a: 1 } },
+      [
+        () => removeRow('codes', 'a'),
+        () => addRow('codes'),
+        () => removeRow('codes', 'newKey'),
+      ],
+      {},
     ],
     [
       'the only row, then a new row',
@@ -969,6 +997,103 @@ describe.skipIf(!realSchema)('ParametersSection map rows', () => {
     ]);
     const { rows } = view.withValue() as { rows: unknown[] };
     expect(rows[0]).toEqual({ label: 'b', codes: {} });
+  });
+
+  // A removal that leaves rows in its map, and a later change at the
+  // map's path, end what the form knows of the removal: a new {} at the
+  // path is written.
+  it.each<[string, Record<string, unknown>, (() => void)[], unknown]>([
+    [
+      'a row added to it in the same send',
+      { g: { x: 1 }, h: { y: 2 } },
+      [
+        () => {
+          removeRow('groups', 'g', 'x');
+          addRow('groups', 'g');
+        },
+        () => removeRow('groups', 'g'),
+        () => addRow('groups'),
+        () => rename(['groups', 'newKey'], 'g'),
+      ],
+      { h: { y: 2 }, g: {} },
+    ],
+    [
+      'a row left',
+      { g: { x: 1, z: 2 }, h: { y: 2 } },
+      [
+        () => removeRow('groups', 'g', 'x'),
+        () => removeRow('groups', 'g'),
+        () => addRow('groups'),
+        () => rename(['groups', 'newKey'], 'g'),
+      ],
+      { h: { y: 2 }, g: {} },
+    ],
+    [
+      'a rename onto its name',
+      { a: { x: 1, y: 2 }, b: {} },
+      [
+        () => removeRow('groups', 'a', 'x'),
+        () => rename(['groups', 'a'], 'c'),
+        () => rename(['groups', 'b'], 'a'),
+      ],
+      { c: { y: 2 }, a: {} },
+    ],
+  ])(
+    'keeps a new empty map where a row was removed, %s',
+    (_, groups, edits, expected) => {
+      const view = open(MAPS.name, { message: 'hi', groups });
+      run(edits);
+      expect(view.withValue()).toEqual({ message: 'hi', groups: expected });
+    }
+  );
+
+  // The action changes and keeps the parameters, and the map is a JSON
+  // editor there: an emptied editor writes {}.
+  it('writes {} from a JSON editor where rows were removed', () => {
+    const ARGS: EditorCustomActionHint = {
+      name: 'my.args',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          connection: { type: 'string' },
+          tool: { type: 'string' },
+          arguments: { type: 'object', properties: { data: INTS } },
+        },
+      },
+    };
+    const text = stringify({
+      steps: [
+        {
+          name: 'a',
+          action: ARGS.name,
+          with: {
+            connection: 'tracker',
+            tool: 'query',
+            arguments: { data: { a: 1, b: 2 } },
+          },
+        },
+      ],
+    });
+    const tool: ConnectionTool = {
+      name: 'query',
+      inputSchema: { type: 'object', properties: { data: { type: 'object' } } },
+    };
+    const view = setupYaml(text, {
+      schema: realSchema!,
+      customActions: [ARGS],
+      connections: ready([
+        tracker({ state: 'ready', servers: [{ server: '', tools: [tool] }] }),
+      ]),
+    });
+    run([() => removeRow('arguments', 'data', 'a')]);
+    view.setText(view.text().replace(ARGS.name, 'mcp.call'));
+    run([
+      () =>
+        fireEvent.change(screen.getByRole('textbox', { name: 'data' }), {
+          target: { value: '{}' },
+        }),
+    ]);
+    expect(view.withValue()).toMatchObject({ arguments: { data: {} } });
   });
 
   it('removes a required map with its only row', () => {

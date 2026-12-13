@@ -52,17 +52,13 @@ export interface InspectorFormContext {
    */
   writesWhole(path: FieldPathList): void;
   /**
-   * Takes the path of a map row that the form removes. A map that the
-   * removal of its rows leaves without keys is removed from the step, not
-   * written as `{}` as the empty map of a JSON editor is.
+   * Takes the path of each change that the form makes, before rjsf applies
+   * it, and whether the change removes a map row. A map whose last row the
+   * form removed is removed from the step, not written as `{}` as the empty
+   * map of a JSON editor is, until a later change at, under, or over its
+   * path.
    */
-  removesRow(path: FieldPathList): void;
-  /**
-   * Takes the path of a list that the form replaces, as on adding,
-   * removing, or moving an item: a path below it may now lead to another
-   * item.
-   */
-  replacesList(path: FieldPathList): void;
+  changesAt(path: FieldPathList, removesRow: boolean): void;
 }
 
 /** Widgets of the parameters form: the Dagu widgets with reference-aware text. */

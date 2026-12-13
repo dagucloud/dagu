@@ -10,9 +10,8 @@ const RjsfObjectField = getDefaultRegistry().fields.ObjectField!;
 
 /**
  * rjsf's object field. At the root of the form, which every change passes,
- * it tells the owner of the form data (`InspectorFormContext`) of each map
- * row that the form removes and each list that it replaces, before rjsf
- * applies the change.
+ * it tells the owner of the form data of each change before rjsf applies
+ * it (`InspectorFormContext.changesAt`).
  */
 export function ObjectField(props: FieldProps): ReactElement {
   const { fieldPathId, onChange, registry } = props;
@@ -27,11 +26,7 @@ export function ObjectField(props: FieldProps): ReactElement {
       {...props}
       onChange={(value, path, ...rest) => {
         // rjsf removes a map row with a symbol as the value at its path.
-        if (typeof value === 'symbol') {
-          owner?.removesRow?.(path);
-        } else if (Array.isArray(value)) {
-          owner?.replacesList?.(path);
-        }
+        owner?.changesAt?.(path, typeof value === 'symbol');
         onChange(value, path, ...rest);
       }}
     />
