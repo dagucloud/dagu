@@ -160,8 +160,9 @@ Implemented so far:
   /model-choices`: the Agent CLI, Connection, Model, and Effort fields of
   `chat.completion`, `agent.run`, and `harness.run`; the first item of the
   Connection select, and the connections that the step cannot use, listed
-  disabled with the reason; the models by display name; the effort levels;
-  the removal of a chat step's old keys at a pick; and the warnings. Each
+  disabled with the reason; the models by display name and the adapter's
+  aliases; the effort levels; the removal of a chat step's old keys at a
+  pick; and the warnings. Each
   `fallback` entry keeps the fields of its schema. The first item of a
   `harness.run` step names the CLI's own sign-in also under
   [Policy](#policy), which the editor does not read. The forms read the
@@ -170,8 +171,7 @@ Implemented so far:
 Not implemented yet: shared keys, the items 4 and 6 of the
 adapter [Contract](#contract), the item 5 beyond an `agent.run` step of
 `codex`, the gateway of Spec 094 beyond `chat.completion`, `claude`, `codex`,
-`opencode`, and `pi`, the adapters' aliases in the
-[Step Forms](#step-forms), Shared key and Share on the
+`opencode`, and `pi`, Shared key and Share on the
 [Connections Page](#connections-page), and the DAGs that name a
 connection on its row and on Remove.
 

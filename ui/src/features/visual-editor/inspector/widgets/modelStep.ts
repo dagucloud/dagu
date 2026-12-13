@@ -339,6 +339,11 @@ export function catalogModel(step: ModelStep): CatalogModel | undefined {
   return usableChoice(step)?.models.find((model) => model.id === id);
 }
 
+/** The model aliases of the step's CLI. */
+export function modelAliases(step: ModelStep): string[] {
+  return step.choices.state === 'ready' ? step.choices.choices.aliases : [];
+}
+
 /** The effort levels that the step's CLI and model accept, from the lowest. */
 export function effortLevels(step: ModelStep): string[] {
   if (step.choices.state !== 'ready') {
@@ -391,13 +396,18 @@ export function closestId(id: string, ids: string[]): string {
 /**
  * The warnings of the step's model, own or inherited, which block neither
  * a save nor a run: a model that `allowed_models` lacks, and one that the
- * catalog lacks, with its closest ID. A reference and a truncated catalog
- * get none.
+ * catalog lacks, with its closest ID. A reference, an alias of the CLI,
+ * and a truncated catalog get none.
  */
 export function modelWarnings(step: ModelStep): FieldWarning[] {
   const choice = usableChoice(step);
   const model = effectiveModel(step);
-  if (!choice || !isLiteral(model) || choice.truncated) {
+  if (
+    !choice ||
+    !isLiteral(model) ||
+    choice.truncated ||
+    modelAliases(step).includes(model)
+  ) {
     return [];
   }
   const warnings: FieldWarning[] = [];

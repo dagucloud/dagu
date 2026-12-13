@@ -114,6 +114,7 @@ function claudeChoices(extra: Partial<ModelChoices> = {}): ModelChoices {
     llmConnection: 'anthropic-main',
     llmModel: SONNET.id,
     efforts: ALL_EFFORTS,
+    aliases: [],
     connections: [
       choice('anthropic-main'),
       choice('openai-team', {
@@ -416,6 +417,16 @@ describe.skipIf(!realSchema)('Model section', () => {
         expect(screen.queryByText(/does not allow the model/)).toBeNull();
       }
     );
+
+    it('suggests the aliases of the CLI and gives them no warning', async () => {
+      api.choices.claude = claudeChoices({ aliases: ['opus', 'sonnet'] });
+      await shown({ connection: 'stale', model: 'sonnet' });
+
+      expect(screen.queryByText(/is not a model of/)).toBeNull();
+      expect(screen.queryByText(/does not allow the model/)).toBeNull();
+      await open('Model');
+      expect(screen.getByRole('option', { name: 'opus' })).toBeVisible();
+    });
 
     it('warns of an effort level that the model lacks', async () => {
       api.choices.claude = claudeChoices();

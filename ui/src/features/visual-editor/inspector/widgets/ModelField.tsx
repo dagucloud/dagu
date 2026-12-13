@@ -14,6 +14,7 @@ import { FieldWarnings, PlainField } from './modelParts';
 import {
   effortLevels,
   effortWarnings,
+  modelAliases,
   modelWarnings,
   usableChoice,
   useModelStep,
@@ -28,9 +29,13 @@ function takesConnection(step: ModelStep | null): step is ModelStep {
   return step !== null && step.consumer !== null && step.connection !== '';
 }
 
-/** A line of the model list: a catalog model, the value, or a typed ID. */
+/**
+ * A line of the model list: a catalog model, an alias of the CLI, the
+ * value, or a typed ID.
+ */
 type ModelRow =
   | { kind: 'listed'; model: CatalogModel }
+  | { kind: 'alias'; id: string }
   | { kind: 'current'; id: string }
   | { kind: 'typed'; id: string };
 
@@ -70,15 +75,17 @@ function ModelLine({ row }: { row: ModelRow }): ReactElement {
 }
 
 /**
- * The models of the step's connection by display name. A pick writes the
- * model ID. A value that the catalog lacks stays first until another one
- * is picked, and a typed ID or reference can be used as it is.
+ * The models of the step's connection by display name, then the aliases of
+ * its CLI. A pick writes the model ID or the alias. A value that neither
+ * lists stays first until another one is picked, and a typed ID or
+ * reference can be used as it is.
  */
 function ModelPicker({
   id,
   labelId,
   value,
   models,
+  aliases,
   placeholder,
   locked,
   describedBy,
@@ -88,6 +95,7 @@ function ModelPicker({
   labelId: string;
   value: string;
   models: CatalogModel[];
+  aliases: string[];
   placeholder: string;
   locked: boolean;
   describedBy?: string;
@@ -100,7 +108,9 @@ function ModelPicker({
     ? null
     : listed
       ? { kind: 'listed', model: listed }
-      : { kind: 'current', id: value };
+      : aliases.includes(value)
+        ? { kind: 'alias', id: value }
+        : { kind: 'current', id: value };
   return (
     <SearchPicker<ModelRow>
       id={id}
@@ -139,7 +149,17 @@ function ModelPicker({
             rows.push({ kind: 'listed', model });
           }
         }
-        if (text && text !== value && !models.some((m) => m.id === text)) {
+        for (const alias of aliases) {
+          if (alias.toLowerCase().includes(needle)) {
+            rows.push({ kind: 'alias', id: alias });
+          }
+        }
+        if (
+          text &&
+          text !== value &&
+          !models.some((m) => m.id === text) &&
+          !aliases.includes(text)
+        ) {
           rows.push({ kind: 'typed', id: text });
         }
         return rows;
@@ -166,7 +186,8 @@ function ModelPicker({
 /**
  * rjsf field for the `model` of a step of the Model section (Spec 093 Step
  * Forms). While the step takes a model connection, it suggests the models
- * of the connection's catalog by display name, and warns of a model that
+ * of the connection's catalog by display name and the CLI's aliases, and
+ * warns of a model that
  * the catalog or `allowed_models` lacks. A reference, a model without a
  * catalog, and the text box while it has the focus take text; a picked
  * reference moves the focus to the text box. A step that takes no
@@ -207,6 +228,7 @@ export function ModelField(props: FieldProps): ReactElement {
   const value = textOf(formData);
   const send = (next: string | undefined) => onChange(next, fieldPathId.path);
   const models = usableChoice(step)?.models ?? [];
+  const aliases = usableChoice(step) ? modelAliases(step) : [];
   const placeholder = step.inheritedModel
     ? ts('Project default model ({model})', { model: step.inheritedModel })
     : ts('Choose a model');
@@ -229,7 +251,7 @@ export function ModelField(props: FieldProps): ReactElement {
       />
     );
   } else if (
-    models.length > 0 &&
+    models.length + aliases.length > 0 &&
     !typing.focused &&
     findReferenceTokens(value).length === 0
   ) {
@@ -239,6 +261,7 @@ export function ModelField(props: FieldProps): ReactElement {
         labelId={labelId}
         value={value}
         models={models}
+        aliases={aliases}
         placeholder={placeholder}
         locked={locked}
         describedBy={describedBy}
