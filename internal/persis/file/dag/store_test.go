@@ -52,6 +52,26 @@ func newRepository(baseDir string, opts ...Option) *persis.DAGRepository {
 	})
 }
 
+// The lookups of one DAG lookup scope walk a recursive DAG directory once:
+// a DAG added after the first lookup stays unseen within the scope.
+func TestScopedLookupsShareOneWalk(t *testing.T) {
+	tmpDir := t.TempDir()
+	dag := func(name string) []byte { return []byte("name: " + name + "\nsteps:\n  - run: echo hi\n") }
+	require.NoError(t, os.MkdirAll(filepath.Join(tmpDir, "team"), 0o750))
+	require.NoError(t, os.WriteFile(filepath.Join(tmpDir, "team", "first.yaml"), dag("first"), 0o600))
+	store := newRepository(tmpDir, WithSkipExamples(true), WithRecursiveDiscovery(true))
+
+	ctx := persis.WithDAGLookupScope(context.Background())
+	_, err := store.GetMetadata(ctx, "first")
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(filepath.Join(tmpDir, "team", "second.yaml"), dag("second"), 0o600))
+	_, err = store.GetDetails(ctx, "second", persis.DAGLoadOptions{})
+	require.Error(t, err, "the scope reuses the first walk")
+
+	_, err = store.GetDetails(context.Background(), "second", persis.DAGLoadOptions{})
+	require.NoError(t, err, "a new lookup walks again")
+}
+
 func TestStore(t *testing.T) {
 	tmpDir := fileutil.MustTempDir("test-suspend-checker")
 	defer func() {
