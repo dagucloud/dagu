@@ -55,16 +55,18 @@ func TestScrubberMatches(t *testing.T) {
 	assert.ErrorIs(t, err, errCatalogUnsafe)
 }
 
-// A whole path whose "/" JSON escapes as "\/" is masked in free text and
-// refused in a schema literal.
+// A whole path with any of its "/" escaped as "\/" in JSON is masked in
+// free text and refused in a schema literal.
 func TestScrubberEscapedSlash(t *testing.T) {
 	t.Parallel()
 	s := newScrubber(connection.StaticCredential{Resource: "https://h/v1/mcp"})
-	schema, err := s.scrubJSON([]byte(`{"description":"See \\/v1\\/mcp here"}`))
-	assert.NoError(t, err)
-	assert.JSONEq(t, `{"description":"See ******* here"}`, string(schema))
-	_, err = s.scrubJSON([]byte(`{"const":"\\/v1\\/mcp"}`))
-	assert.ErrorIs(t, err, errCatalogUnsafe)
+	for _, path := range []string{`\\/v1\\/mcp`, `\\/v1/mcp`, `/v1\\/mcp`} {
+		schema, err := s.scrubJSON([]byte(`{"description":"See ` + path + ` here"}`))
+		assert.NoError(t, err, path)
+		assert.JSONEq(t, `{"description":"See ******* here"}`, string(schema), path)
+		_, err = s.scrubJSON([]byte(`{"const":"` + path + `"}`))
+		assert.ErrorIs(t, err, errCatalogUnsafe, path)
+	}
 }
 
 // A JSON-escaped whole query is masked in free text and refused in a

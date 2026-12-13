@@ -91,7 +91,7 @@ func longForms(forms []string) []string {
 
 // escapedForms returns the distinct non-empty values, each as written and
 // as it appears inside a JSON string: with and without HTML characters as
-// \u escapes, each of those as ASCII only, and each with "/" as "\/".
+// \u escapes, and each of those as ASCII only.
 func escapedForms(values []string) []string {
 	var forms []string
 	add := func(f string) {
@@ -109,11 +109,8 @@ func escapedForms(values []string) []string {
 			_ = enc.Encode(v)
 			quoted := strings.TrimSuffix(buf.String(), "\n")
 			body := quoted[1 : len(quoted)-1]
-			for _, form := range []string{body, asciiOnly(body)} {
-				add(form)
-				// JSON may also escape a "/" as "\/".
-				add(strings.ReplaceAll(form, "/", `\/`))
-			}
+			add(body)
+			add(asciiOnly(body))
 		}
 	}
 	return forms
@@ -137,20 +134,32 @@ func asciiOnly(body string) string {
 	return out.String()
 }
 
-// matches calls found with the range of each match in text, as given, of
-// a part, or of a whole that ends at a token boundary: the end of text, or
-// a byte other than a letter, a digit, or one of "-._~:". It stops once
-// found returns false. So the path /mcp matches a link to /mcp/docs but
-// not the word mcp or the name mcp_search.
+// matches calls found with the range in text of each match of a part, or
+// of a whole that ends at a token boundary: the end of text, or a byte
+// other than a letter, a digit, or one of "-._~:". It matches on a copy
+// of text in which each JSON escape "\/" reads as "/", wherever it
+// stands, and reports ranges of text itself. It stops once found returns
+// false. So the path /mcp matches a link to /mcp/docs but not the word
+// mcp or the name mcp_search.
 func (s *scrubber) matches(text string, found func(start, end int) bool) {
+	scan, offsets := unescapeSlashes(text)
+	original := func(at int) int {
+		switch {
+		case offsets == nil:
+			return at
+		case at == len(scan):
+			return len(text)
+		}
+		return offsets[at]
+	}
 	find := func(form string, bounded bool) bool {
 		for from := 0; ; {
-			at := strings.Index(text[from:], form)
+			at := strings.Index(scan[from:], form)
 			if at < 0 {
 				return true
 			}
 			start, end := from+at, from+at+len(form)
-			if (!bounded || end == len(text) || !tokenByte(text[end])) && !found(start, end) {
+			if (!bounded || end == len(scan) || !tokenByte(scan[end])) && !found(original(start), original(end)) {
 				return false
 			}
 			from = start + 1
@@ -166,6 +175,37 @@ func (s *scrubber) matches(text string, found func(start, end int) bool) {
 			return
 		}
 	}
+}
+
+// unescapeSlashes returns text with each JSON escape "\/" read as "/", and
+// for each byte of the copy the offset in text of the byte it comes from.
+// An escaped backslash stays as it is, so "\\/" keeps its "/". It returns
+// text and no offsets when text has no "\/".
+func unescapeSlashes(text string) (string, []int) {
+	if !strings.Contains(text, `\/`) {
+		return text, nil
+	}
+	var scan strings.Builder
+	offsets := make([]int, 0, len(text))
+	for i := 0; i < len(text); i++ {
+		if text[i] == '\\' && i+1 < len(text) {
+			switch text[i+1] {
+			case '/':
+				scan.WriteByte('/')
+				offsets = append(offsets, i)
+				i++
+				continue
+			case '\\':
+				scan.WriteString(`\\`)
+				offsets = append(offsets, i, i+1)
+				i++
+				continue
+			}
+		}
+		scan.WriteByte(text[i])
+		offsets = append(offsets, i)
+	}
+	return scan.String(), offsets
 }
 
 // holds reports whether text holds a stored value. It stops at the first

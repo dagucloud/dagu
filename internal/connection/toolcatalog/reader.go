@@ -370,15 +370,15 @@ func (r *Reader) commitStatic(ctx context.Context, conn *connection.Connection, 
 	defer lock.Unlock()
 	// The store calls current under the record's lock, right before the
 	// catalog becomes visible: it reads the stored generation then, and
-	// checks the listing's deadline and both leases last.
+	// checks both leases and the listing's deadline last.
 	current := func() error {
 		if err := r.staticCurrent(ctx, conn, catalog.Generation); err != nil {
 			return err
 		}
-		if err := ctx.Err(); err != nil {
+		if err := errors.Join(catalogLock.Held(), lock.Held()); err != nil {
 			return err
 		}
-		return errors.Join(catalogLock.Held(), lock.Held())
+		return ctx.Err()
 	}
 	if err := current(); err != nil {
 		return nil, err
@@ -474,14 +474,21 @@ func (r *Reader) staticCurrent(ctx context.Context, conn *connection.Connection,
 	}
 	st, err := r.staticState(ctx, conn)
 	switch {
-	case err != nil:
-		return err
-	case st.StaticCredential == nil:
-		return errStaticUnreadable
-	case st.Generation != generation:
+	case err == nil && st.StaticCredential != nil && st.Generation == generation:
+		return nil
+	case err == nil && st.StaticCredential != nil:
 		return errConnectionChanged
 	}
-	return nil
+	// The state of a connection removed or replaced since the first read
+	// is missing too, so the record is read again before the state counts
+	// as broken.
+	if again, getErr := r.store.Get(ctx, conn.Key()); getErr != nil || again.ID != conn.ID {
+		return errConnectionChanged
+	}
+	if err != nil {
+		return err
+	}
+	return errStaticUnreadable
 }
 
 // listed returns the catalog of t that a listing of another holder of
