@@ -313,17 +313,21 @@ func TestAgentLifecycle(t *testing.T) {
 // TestKeysOfOneAccountShareTasks proves Spec 111 "Access" with Spec 112
 // "Subject": a task belongs to the service account, not the key. A second
 // key of the account reads and cancels it, also after the first key is
-// deleted, and a key of another account finds no task. A server without a
-// license holds 2 keys, so the other account's key replaces the first key.
+// deleted, and a key of another account with the same access finds no task.
+// A server without a license holds 2 keys, so the other account's key
+// replaces the first key.
 func TestKeysOfOneAccountShareTasks(t *testing.T) {
 	t.Parallel()
 	in := start(t, true)
 	in.login(t)
 	install(t, "slow.yaml", filepath.Dir(in.publishing))
 	install(t, "a2a/slow.yaml", in.publishing)
+	accountKey := func(name, account string) createdKey {
+		return in.createKey(t, "/api/v1/api-keys", fmt.Sprintf(`{"name":%q,"role":"operator","allowedSurfaces":["a2a"],`+
+			`"attributionClass":"service_account","serviceAccountName":%q}`, name, account))
+	}
 
-	first := in.createKey(t, "/api/v1/api-keys", `{"name":"ci-1","role":"operator","allowedSurfaces":["a2a"],`+
-		`"attributionClass":"service_account","serviceAccountName":"ci"}`)
+	first := accountKey("ci-1", "ci")
 	second := in.createKey(t, "/api/v1/service-accounts/"+first.account+"/keys", `{"name":"ci-2","allowedSurfaces":["a2a"]}`)
 	require.Equal(t, first.account, second.account)
 
@@ -335,13 +339,23 @@ func TestKeysOfOneAccountShareTasks(t *testing.T) {
 
 	code, body := in.do(t, http.MethodDelete, "/api/v1/api-keys/"+first.id, in.admin, "")
 	require.Equal(t, http.StatusNoContent, code, body)
-	other := in.key(t, "other", "a2a")
+	code, _ = in.do(t, http.MethodPost, "/a2a/agents/slow", first.secret, `{"jsonrpc":"2.0","id":1,"method":"GetTask","params":{"id":"x"}}`)
+	require.Equal(t, http.StatusUnauthorized, code, "a deleted key fails")
+	other := accountKey("other-1", "other")
+	require.NotEqual(t, first.account, other.account)
 	for _, method := range []string{"GetTask", "CancelTask"} {
-		_, errCode = in.rpcTo(t, "slow", other, method, map[string]any{"id": created.ID})
+		_, errCode = in.rpcTo(t, "slow", other.secret, method, map[string]any{"id": created.ID})
 		require.Equal(t, -32001, errCode, "%s with a key of another account", method)
 	}
-	_, errCode = in.rpcTo(t, "slow", second.secret, "GetTask", map[string]any{"id": created.ID})
+	got, errCode = in.rpcTo(t, "slow", second.secret, "GetTask", map[string]any{"id": created.ID})
 	require.Zero(t, errCode, "the task outlives the key that created it")
+	require.Equal(t, created.ID, got.ID)
+	// A stop takes a moment to show in the task, so it is watched a while.
+	for end := time.Now().Add(2 * time.Second); time.Now().Before(end); time.Sleep(200 * time.Millisecond) {
+		got, _ = in.rpcTo(t, "slow", second.secret, "GetTask", map[string]any{"id": created.ID})
+		require.Contains(t, []string{"TASK_STATE_SUBMITTED", "TASK_STATE_WORKING"}, got.Status.State,
+			"the denied cancel left the task active")
+	}
 
 	_, errCode = in.rpcTo(t, "slow", second.secret, "CancelTask", map[string]any{"id": created.ID})
 	require.Zero(t, errCode, "a second key of the account cancels the task")
