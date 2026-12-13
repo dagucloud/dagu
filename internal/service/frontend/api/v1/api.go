@@ -31,6 +31,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/connection"
 	"github.com/dagucloud/dagu/v2/internal/connection/broker"
 	"github.com/dagucloud/dagu/v2/internal/connection/connect"
+	"github.com/dagucloud/dagu/v2/internal/connection/modelcatalog"
 	"github.com/dagucloud/dagu/v2/internal/connection/toolcatalog"
 	"github.com/dagucloud/dagu/v2/internal/dagpin"
 	"github.com/dagucloud/dagu/v2/internal/dagrun"
@@ -126,6 +127,7 @@ type API struct {
 	storedConnections    func() (connection.Store, error)
 	connectEngine        *connect.Engine
 	toolCatalog          *toolcatalog.Reader
+	modelCatalog         *modelcatalog.Reader
 	toolCalls            toolCalls // Try it calls in flight
 	connectionStatus     func(context.Context, broker.StatusChange)
 	attention            attentionCounts
@@ -405,6 +407,14 @@ func WithConnections(store connection.Store, engine *connect.Engine, catalog *to
 		a.connectionStore = store
 		a.connectEngine = engine
 		a.toolCatalog = catalog
+	}
+}
+
+// WithModelCatalog returns an APIOption that sets the reader of the model
+// catalogs of model connections.
+func WithModelCatalog(catalog *modelcatalog.Reader) APIOption {
+	return func(a *API) {
+		a.modelCatalog = catalog
 	}
 }
 

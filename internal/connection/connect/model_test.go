@@ -33,6 +33,12 @@ func (f *fixture) modelConnection(t *testing.T, grant connection.Grant, preset s
 	return conn
 }
 
+// updateModel applies u to conn and returns the records that UpdateModel read.
+func (f *fixture) updateModel(ctx context.Context, conn *connection.Connection, u connect.ModelUpdate) (updated, previous *connection.Connection, err error) {
+	change, err := f.engine.UpdateModel(ctx, conn, u)
+	return change.Updated, change.Previous, err
+}
+
 func (f *fixture) modelState(t *testing.T, conn *connection.Connection) *connection.TokenState {
 	t.Helper()
 	st, err := f.store.TokenState(context.Background(), conn)
@@ -49,7 +55,7 @@ func TestUpdateModelKey(t *testing.T) {
 	endpoints := modelEndpoints{connection.ProtocolAnthropicMessages: {BaseURL: anthropicURL, Auth: connection.AuthXAPIKey}}
 	conn := f.modelConnection(t, connection.GrantAPIKey, "anthropic", endpoints)
 
-	_, _, err := f.engine.UpdateModel(ctx, conn, connect.ModelUpdate{Key: "sk-1", Endpoints: endpoints})
+	_, _, err := f.updateModel(ctx, conn, connect.ModelUpdate{Key: "sk-1", Endpoints: endpoints})
 	require.NoError(t, err)
 	st := f.modelState(t, conn)
 	assert.Equal(t, connection.TokenStatusConnected, st.Status)
@@ -63,7 +69,7 @@ func TestUpdateModelKey(t *testing.T) {
 	})
 	require.NoError(t, err)
 	f.clock.advance(time.Hour)
-	_, _, err = f.engine.UpdateModel(ctx, conn, connect.ModelUpdate{Key: "sk-2"})
+	_, _, err = f.updateModel(ctx, conn, connect.ModelUpdate{Key: "sk-2"})
 	require.NoError(t, err)
 	st = f.modelState(t, conn)
 	assert.Equal(t, connection.TokenStatusConnected, st.Status)
@@ -88,13 +94,13 @@ func TestUpdateModelBaseURLNeedsKey(t *testing.T) {
 		connection.ProtocolAnthropicMessages: {BaseURL: "https://openrouter.ai/api", Auth: connection.AuthBearer},
 	}
 	conn := f.modelConnection(t, connection.GrantAPIKey, "openrouter", both)
-	conn, _, err := f.engine.UpdateModel(ctx, conn, connect.ModelUpdate{Key: "sk-1", Endpoints: both})
+	conn, _, err := f.updateModel(ctx, conn, connect.ModelUpdate{Key: "sk-1", Endpoints: both})
 	require.NoError(t, err)
 	keySetAt := f.clock.Now()
 	f.clock.advance(time.Hour)
 
 	moved := modelEndpoints{connection.ProtocolOpenAIChat: {BaseURL: "https://attacker.example.com/v1", Auth: connection.AuthBearer}}
-	_, _, err = f.engine.UpdateModel(ctx, conn, connect.ModelUpdate{Endpoints: moved})
+	_, _, err = f.updateModel(ctx, conn, connect.ModelUpdate{Endpoints: moved})
 	require.ErrorIs(t, err, connection.ErrInvalid)
 	assert.ErrorContains(t, err, "needs the key again")
 	assert.Equal(t, both, f.modelState(t, conn).ModelCredential.Endpoints, "a refused change writes nothing")
@@ -103,14 +109,14 @@ func TestUpdateModelBaseURLNeedsKey(t *testing.T) {
 	assert.Equal(t, connection.ModelProtocols(both), stored.Model.Protocols)
 
 	chatOnly := modelEndpoints{connection.ProtocolOpenAIChat: {BaseURL: "https://openrouter.ai/api/v1", Auth: connection.AuthXAPIKey}}
-	updated, _, err := f.engine.UpdateModel(ctx, conn, connect.ModelUpdate{Endpoints: chatOnly})
+	updated, _, err := f.updateModel(ctx, conn, connect.ModelUpdate{Endpoints: chatOnly})
 	require.NoError(t, err)
 	assert.Equal(t, connection.ModelProtocols(chatOnly), updated.Model.Protocols)
 	st := f.modelState(t, conn)
 	assert.Equal(t, &connection.ModelCredential{Key: "sk-1", Endpoints: chatOnly, KeyUpdatedAt: keySetAt}, st.ModelCredential)
 	assert.Equal(t, int64(2), st.Generation, "a late rejection of the old URLs no longer matches")
 
-	updated, _, err = f.engine.UpdateModel(ctx, conn, connect.ModelUpdate{Key: "sk-2", Endpoints: moved})
+	updated, _, err = f.updateModel(ctx, conn, connect.ModelUpdate{Key: "sk-2", Endpoints: moved})
 	require.NoError(t, err)
 	assert.Equal(t, map[connection.Protocol]connection.ModelProtocol{
 		connection.ProtocolOpenAIChat: {Origin: "https://attacker.example.com", Auth: connection.AuthBearer},
@@ -126,9 +132,9 @@ func TestUpdateModelRefuses(t *testing.T) {
 	f := newFixture(t)
 	local := modelEndpoints{connection.ProtocolOpenAIChat: {BaseURL: "http://localhost:11434/v1", Auth: connection.AuthBearer}}
 	none := f.modelConnection(t, connection.GrantNone, "ollama", local)
-	_, _, err := f.engine.UpdateModel(ctx, none, connect.ModelUpdate{Key: "sk-1"})
+	_, _, err := f.updateModel(ctx, none, connect.ModelUpdate{Key: "sk-1"})
 	require.ErrorIs(t, err, connection.ErrInvalid)
-	_, _, err = f.engine.UpdateModel(ctx, none, connect.ModelUpdate{Endpoints: local})
+	_, _, err = f.updateModel(ctx, none, connect.ModelUpdate{Endpoints: local})
 	require.NoError(t, err)
 	st := f.modelState(t, none)
 	assert.Equal(t, connection.TokenStatusConnected, st.Status)
@@ -140,16 +146,16 @@ func TestUpdateModelRefuses(t *testing.T) {
 		Model: &connection.ModelSettings{Preset: "anthropic", Protocols: connection.ModelProtocols(endpoints)},
 	})
 	require.NoError(t, err)
-	_, _, err = f.engine.UpdateModel(ctx, keyed, connect.ModelUpdate{Endpoints: endpoints})
+	_, _, err = f.updateModel(ctx, keyed, connect.ModelUpdate{Endpoints: endpoints})
 	require.ErrorIs(t, err, connection.ErrInvalid)
 	duplicates := []string{"a", "a"}
-	_, _, err = f.engine.UpdateModel(ctx, keyed, connect.ModelUpdate{Key: "sk-1", Endpoints: endpoints, AllowedModels: &duplicates})
+	_, _, err = f.updateModel(ctx, keyed, connect.ModelUpdate{Key: "sk-1", Endpoints: endpoints, AllowedModels: &duplicates})
 	require.ErrorIs(t, err, connection.ErrInvalid)
 	st = f.modelState(t, keyed)
 	assert.Equal(t, connection.TokenStatusPending, st.Status)
 	assert.Nil(t, st.ModelCredential)
 
-	_, _, err = f.engine.UpdateModel(ctx, f.conn, connect.ModelUpdate{Key: "sk-1"})
+	_, _, err = f.updateModel(ctx, f.conn, connect.ModelUpdate{Key: "sk-1"})
 	assert.ErrorIs(t, err, connect.ErrUnsupported)
 }
 
@@ -162,11 +168,11 @@ func TestUpdateModelKeepsGeneration(t *testing.T) {
 	f := newFixture(t)
 	endpoints := modelEndpoints{connection.ProtocolAnthropicMessages: {BaseURL: anthropicURL, Auth: connection.AuthXAPIKey}}
 	conn := f.modelConnection(t, connection.GrantAPIKey, "anthropic", endpoints)
-	conn, _, err := f.engine.UpdateModel(ctx, conn, connect.ModelUpdate{Key: "sk-1", Endpoints: endpoints})
+	conn, _, err := f.updateModel(ctx, conn, connect.ModelUpdate{Key: "sk-1", Endpoints: endpoints})
 	require.NoError(t, err)
 
 	allowed := []string{"claude-sonnet-4-6"}
-	updated, _, err := f.engine.UpdateModel(ctx, conn, connect.ModelUpdate{Endpoints: endpoints, AllowedModels: &allowed})
+	updated, _, err := f.updateModel(ctx, conn, connect.ModelUpdate{Endpoints: endpoints, AllowedModels: &allowed})
 	require.NoError(t, err)
 	assert.Equal(t, allowed, updated.Model.AllowedModels)
 	assert.Equal(t, int64(1), f.modelState(t, conn).Generation)
@@ -181,7 +187,7 @@ func TestUpdateModelRestoresCredential(t *testing.T) {
 	f := newFixture(t)
 	endpoints := modelEndpoints{connection.ProtocolAnthropicMessages: {BaseURL: anthropicURL, Auth: connection.AuthXAPIKey}}
 	conn := f.modelConnection(t, connection.GrantAPIKey, "anthropic", endpoints)
-	conn, _, err := f.engine.UpdateModel(ctx, conn, connect.ModelUpdate{Key: "sk-1", Endpoints: endpoints})
+	conn, _, err := f.updateModel(ctx, conn, connect.ModelUpdate{Key: "sk-1", Endpoints: endpoints})
 	require.NoError(t, err)
 	_, err = f.store.UpdateTokenState(ctx, conn, func(st *connection.TokenState) error {
 		st.Status, st.StatusReason = connection.TokenStatusNeedsReconnect, "key rejected"
@@ -192,7 +198,7 @@ func TestUpdateModelRestoresCredential(t *testing.T) {
 
 	f.writes.onUpdate = func() error { return errors.New("disk full") }
 	moved := modelEndpoints{connection.ProtocolAnthropicMessages: {BaseURL: "https://proxy.example.com", Auth: connection.AuthXAPIKey}}
-	_, _, err = f.engine.UpdateModel(ctx, conn, connect.ModelUpdate{Key: "sk-2", Endpoints: moved})
+	_, _, err = f.updateModel(ctx, conn, connect.ModelUpdate{Key: "sk-2", Endpoints: moved})
 	require.ErrorContains(t, err, "disk full")
 	after := f.modelState(t, conn)
 	assert.Equal(t, before.ModelCredential, after.ModelCredential)
@@ -211,21 +217,21 @@ func TestUpdateModelReturnsStoredRecord(t *testing.T) {
 	f := newFixture(t)
 	endpoints := modelEndpoints{connection.ProtocolAnthropicMessages: {BaseURL: anthropicURL, Auth: connection.AuthXAPIKey}}
 	conn := f.modelConnection(t, connection.GrantAPIKey, "anthropic", endpoints)
-	stale, _, err := f.engine.UpdateModel(ctx, conn, connect.ModelUpdate{Key: "sk-1", Endpoints: endpoints})
+	stale, _, err := f.updateModel(ctx, conn, connect.ModelUpdate{Key: "sk-1", Endpoints: endpoints})
 	require.NoError(t, err)
 
 	allowed := []string{"claude-sonnet-4-6"}
-	_, _, err = f.engine.UpdateModel(ctx, stale, connect.ModelUpdate{AllowedModels: &allowed})
+	_, _, err = f.updateModel(ctx, stale, connect.ModelUpdate{AllowedModels: &allowed})
 	require.NoError(t, err)
 	moved := modelEndpoints{connection.ProtocolAnthropicMessages: {BaseURL: "https://proxy.example.com", Auth: connection.AuthXAPIKey}}
-	updated, previous, err := f.engine.UpdateModel(ctx, stale, connect.ModelUpdate{Key: "sk-2", Endpoints: moved})
+	updated, previous, err := f.updateModel(ctx, stale, connect.ModelUpdate{Key: "sk-2", Endpoints: moved})
 	require.NoError(t, err)
 	assert.Equal(t, allowed, updated.Model.AllowedModels)
 	assert.Equal(t, connection.ModelProtocols(moved), updated.Model.Protocols)
 	assert.Equal(t, allowed, previous.Model.AllowedModels)
 	assert.Equal(t, connection.ModelProtocols(endpoints), previous.Model.Protocols)
 
-	rotated, _, err := f.engine.UpdateModel(ctx, stale, connect.ModelUpdate{Key: "sk-3"})
+	rotated, _, err := f.updateModel(ctx, stale, connect.ModelUpdate{Key: "sk-3"})
 	require.NoError(t, err)
 	assert.Equal(t, updated.Model, rotated.Model, "a rotation that leaves the record returns it as stored")
 }

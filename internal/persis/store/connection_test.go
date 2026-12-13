@@ -6,6 +6,7 @@ package store_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"maps"
 	"strings"
 	"sync"
@@ -281,6 +282,68 @@ func TestStaleConnectionCannotReachReplacement(t *testing.T) {
 	state, err := f.store.TokenState(ctx, created)
 	require.NoError(t, err)
 	assert.Equal(t, "new-refresh", state.RefreshToken)
+}
+
+// A model catalog reads back as saved, only for the connection that saved
+// it, and goes with that connection's delete. A catalog read with a
+// credential that was replaced since is not saved.
+func TestModelCatalog(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	f := newConnectionFixture(t)
+	newConn := func() *connection.Connection {
+		conn, err := f.store.Create(ctx, &connection.Connection{
+			Workspace: "ops", Name: "main", Provider: connection.ProviderModel, Grant: connection.GrantAPIKey,
+			Model: &connection.ModelSettings{Preset: "anthropic", Protocols: map[connection.Protocol]connection.ModelProtocol{
+				connection.ProtocolAnthropicMessages: {Origin: "https://api.anthropic.com", Auth: connection.AuthXAPIKey},
+			}},
+		})
+		require.NoError(t, err)
+		return conn
+	}
+	conn := newConn()
+	_, err := f.store.ModelCatalog(ctx, conn)
+	require.ErrorIs(t, err, connection.ErrCatalogNotFound)
+	noLock := func() error { return nil }
+
+	saved := &connection.ModelCatalog{
+		Models:      []connection.Model{{ID: "claude-a", DisplayName: "Claude A", Efforts: []string{"low", "high"}}, {ID: "claude-b"}},
+		Truncated:   true,
+		RefreshedAt: time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC),
+		Error:       "the provider answered 429 Too Many Requests",
+		ErrorAt:     time.Date(2026, 12, 2, 9, 0, 0, 0, time.UTC),
+	}
+	require.NoError(t, f.store.SaveModelCatalog(ctx, conn, saved, noLock))
+	got, err := f.store.ModelCatalog(ctx, conn)
+	require.NoError(t, err)
+	assert.Equal(t, saved, got)
+
+	_, err = f.store.UpdateTokenState(ctx, conn, func(st *connection.TokenState) error {
+		st.Generation++
+		return nil
+	})
+	require.NoError(t, err)
+	stale := *saved
+	stale.Models = nil
+	require.ErrorIs(t, f.store.SaveModelCatalog(ctx, conn, &stale, noLock), connection.ErrStaleCatalog)
+	got, err = f.store.ModelCatalog(ctx, conn)
+	require.NoError(t, err)
+	assert.Equal(t, saved, got, "a stale read keeps the stored catalog")
+	lost := errors.New("lock lost")
+	stale.Generation = saved.Generation + 1
+	require.ErrorIs(t, f.store.SaveModelCatalog(ctx, conn, &stale, func() error { return lost }), lost)
+	got, err = f.store.ModelCatalog(ctx, conn)
+	require.NoError(t, err)
+	assert.Equal(t, saved, got, "a writer that lost its lock writes nothing")
+
+	require.NoError(t, f.store.Delete(ctx, conn.Key()))
+	left, err := f.catalogs.List(ctx, persis.ListQuery{})
+	require.NoError(t, err)
+	assert.Empty(t, left.Records)
+	replaced := newConn()
+	_, err = f.store.ModelCatalog(ctx, replaced)
+	require.ErrorIs(t, err, connection.ErrCatalogNotFound)
+	require.ErrorIs(t, f.store.SaveModelCatalog(ctx, conn, saved, noLock), connection.ErrNotFound, "a removed connection saves no catalog")
 }
 
 // Only Create writes token state, so a write that finds none, as one that

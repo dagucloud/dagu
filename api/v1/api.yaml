@@ -16176,7 +16176,7 @@ paths:
       - $ref: "#/components/parameters/RemoteNode"
     post:
       summary: "Test a connection"
-      description: "Probes each service with the connection's live token. With an app that has the agent flag, a service with an MCP server runs tools/list, which refreshes its tool catalog. Any other service reads its REST profile, which checks neither MCP access nor the catalog. A connection that needs a reconnect is refused with 409, and a refresh that fails for a reason that may pass returns 502 with the provider's error. Needs developer or above in the workspace."
+      description: "Probes each service with the connection's live token. With an app that has the agent flag, a service with an MCP server runs tools/list, which refreshes its tool catalog. Any other service reads its REST profile, which checks neither MCP access nor the catalog. A connection with tokens that needs a reconnect is refused with 409, and a refresh that fails for a reason that may pass returns 502 with the provider's error. A model connection reads its models instead, as POST .../models/reload does, and returns 200 with one result with an empty service, which fails, without calling the provider, while the connection's key needs a rotation; one with no models URL is refused with 400. Needs developer or above in the workspace."
       operationId: "testConnection"
       tags:
         - "connections"
@@ -16189,6 +16189,52 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ConnectionTestResponse"
+        default:
+          $ref: "#/components/responses/ConnectionError"
+
+  /connections/{name}/models:
+    parameters:
+      - $ref: "#/components/parameters/ConnectionName"
+      - $ref: "#/components/parameters/ConnectionWorkspace"
+      - $ref: "#/components/parameters/RemoteNode"
+    get:
+      summary: "Read a model connection's model catalog"
+      description: "Returns the stored catalog and calls no provider. When its last good read is older than 24 hours, or missing, and no read of this server process failed in the last 60 seconds, a read starts in the background, and a later request returns its result. A connection that is not a model connection, or has no models URL, is refused with 400. Needs developer or above in the workspace."
+      operationId: "getConnectionModels"
+      tags:
+        - "connections"
+      parameters:
+        - $ref: "#/components/parameters/ProjectSelector"
+      responses:
+        "200":
+          description: "The catalog"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ModelCatalog"
+        default:
+          $ref: "#/components/responses/ConnectionError"
+
+  /connections/{name}/models/reload:
+    parameters:
+      - $ref: "#/components/parameters/ConnectionName"
+      - $ref: "#/components/parameters/ConnectionWorkspace"
+      - $ref: "#/components/parameters/RemoteNode"
+    post:
+      summary: "Read a model connection's models now"
+      description: "Reads the models from the provider with the connection's key and returns the catalog it saved. A read in flight in this server process is joined instead; another server process that shares the data directory reads after it. A failed read is no error of this route: the catalog keeps the last good models and holds the error. A read, its waits included, ends within 25 seconds, and the request runs to its end even when the client leaves. A read that a rotation overtakes saves nothing and reads again with the new key. A connection that is not a model connection, or has no models URL, is refused with 400. Each reload is audited once, before the answer, with whether its read was good. Needs developer or above in the workspace."
+      operationId: "reloadConnectionModels"
+      tags:
+        - "connections"
+      parameters:
+        - $ref: "#/components/parameters/ProjectSelector"
+      responses:
+        "200":
+          description: "The catalog after the read"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ModelCatalog"
         default:
           $ref: "#/components/responses/ConnectionError"
 
@@ -27678,6 +27724,57 @@ components:
           description: "Defaults to the preset's base URL. https with no user information, query, or fragment; a local-model preset and custom also take http."
         auth:
           $ref: "#/components/schemas/ModelAuth"
+
+    ModelCatalog:
+      type: object
+      description: "The models that a model connection's provider lists. It holds no secret."
+      required:
+        - models
+        - truncated
+      properties:
+        models:
+          type: array
+          description: "The models of the last good read, in the provider's order. Empty before one."
+          items:
+            $ref: "#/components/schemas/CatalogModel"
+        truncated:
+          type: boolean
+          description: "True when the last good read stopped at 5000 models or 10 pages."
+        refreshedAt:
+          type: string
+          format: date-time
+          description: "When the last good read ended. Absent before one."
+        error:
+          type: string
+          description: "Why the last read failed. Absent when it succeeded."
+        errorAt:
+          type: string
+          format: date-time
+          description: "When the failed read of error ended."
+
+    CatalogModel:
+      type: object
+      required:
+        - id
+        - efforts
+      properties:
+        id:
+          type: string
+          description: "The model ID as the provider gives it."
+        displayName:
+          type: string
+          description: "The provider's name for people. Absent when it gives none."
+        efforts:
+          type: array
+          description: "The effort levels the model supports, from the lowest. Empty when the provider gives none, as an OpenAI catalog does."
+          items:
+            type: string
+            enum:
+              - low
+              - medium
+              - high
+              - xhigh
+              - max
 
     ConnectionAttention:
       type: object

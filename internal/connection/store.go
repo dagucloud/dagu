@@ -14,6 +14,9 @@ var (
 	ErrAlreadyExists   = errors.New("connection already exists")
 	ErrAppNotFound     = errors.New("oauth app not found")
 	ErrCatalogNotFound = errors.New("tool catalog not found")
+	// ErrStaleCatalog reports a model catalog read with a credential that
+	// was replaced before it was saved.
+	ErrStaleCatalog = errors.New("the model catalog was read with a replaced credential")
 	// ErrInvalid reports a record or key that cannot be stored.
 	ErrInvalid = errors.New("invalid connection record")
 	// ErrReserved reports a value reserved for Dagu Cloud.
@@ -83,6 +86,19 @@ type Store interface {
 	// modified. It returns ErrNotFound when conn was removed or replaced by
 	// a connection with the same key.
 	SaveCatalog(ctx context.Context, conn *Connection, catalog *Catalog) (*Catalog, error)
+
+	// ModelCatalog returns the model catalog that was saved for conn, a
+	// model connection, or ErrCatalogNotFound.
+	ModelCatalog(ctx context.Context, conn *Connection) (*ModelCatalog, error)
+	// SaveModelCatalog replaces the model catalog of conn. It returns
+	// ErrNotFound when conn was removed or replaced by a connection with the
+	// same key, and ErrStaleCatalog when the generation of conn's token
+	// state is no longer catalog.Generation. The check and the write hold
+	// the lock that Create and Delete hold, so no delete comes between
+	// them. held is called under the record's lock right before the write,
+	// which an error of it prevents, so a caller that lost its own lock
+	// while it waited writes nothing.
+	SaveModelCatalog(ctx context.Context, conn *Connection, catalog *ModelCatalog, held func() error) error
 }
 
 func invalidf(format string, args ...any) error {
