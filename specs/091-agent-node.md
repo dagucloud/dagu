@@ -344,7 +344,7 @@ step also stops the child runs.
 `127.0.0.1` and a random free port. The CLI knows it as the server `dagu`, and sends the header
 `Authorization: Bearer <secret>`.
 A proxy of the environment must not get the requests of the CLI to the bridge or to the MCP
-gateway, which also serves on `127.0.0.1` ([Spec 095](095-mcp-servers.md#on-a-worker)): put
+gateway, which also serves on `127.0.0.1` ([Spec 095](095-mcp-servers.md#loopback-listener)): put
 `127.0.0.1` and `localhost` in `NO_PROXY` ([Spec
 092](092-agent-workers.md#environment-of-the-worker)).
 
@@ -370,7 +370,8 @@ starts.
 `agent_tools.tool_result_max_bytes` of the configuration and keeps valid UTF-8.
 `agent_tools.max_tools` limits the catalog. A call over `max_tool_calls` gets an error result, and
 the attempt continues. The built-in tools and the tools of `mcp_servers` do not count. Every call of
-a tool of the bridge counts.
+a tool of the bridge counts. The MCP gateway has a budget of its own
+([Spec 095](095-mcp-servers.md#limits)).
 
 **Check at start.** When the CLI did not connect to the bridge, the attempt fails with the kind
 `error` and the reason `bridge_unavailable`. When it did not connect to the MCP gateway of the
@@ -544,7 +545,7 @@ template](#prompt-template) refuses a secret reference in the prompt and the sys
 
 The MCP config has the server `dagu` of the tool bridge, with its URL and the header
 `Authorization: Bearer <secret>`, and the server `dagu_gateway` of the MCP gateway when the step has
-`mcp_servers`. The MCP config holds the secret of the bridge. The gateway names each tool
+`mcp_servers`. The MCP config holds the secrets of the bridge and of the gateway. The gateway names each tool
 `<connection>__<server>__<tool>`, `<connection>__<tool>` for an `mcp` connection, or
 `<name>__<tool>` for an inline entry, so two entries never give one name. The CLI takes at most 64
 characters for the name `mcp__dagu_gateway__<tool>`, so a gateway tool with a name of more than 45
@@ -591,7 +592,11 @@ A `claude` step has no tool `load_skill`, because the CLI reads the files.
 fails with the kind `error` and the reason `bridge_unavailable`. When the server `dagu_gateway`
 does not have the status `connected`, the attempt fails with the kind `error` and the reason
 `gateway_unavailable`. The check applies only to a server that the attempt configured. Dagu reads
-the first event `system/init`; a stream with no such event gets no check. When the check fails, a
+the first event `system/init`; a stream with no such event gets no check of the bridge. An attempt
+that configured `dagu_gateway` needs both: the first `system/init` gives `dagu_gateway` the status
+`connected`, and the MCP gateway accepted a request with the secret of the attempt before the CLI
+ended. Otherwise it fails with `gateway_unavailable`, also with no `system/init` and also after a
+result with `subtype: "success"`. When the check fails, a
 kind `auth_required` or `rate_limited`, of the CLI or of the gateway of Spec 094, stays the kind of
 the attempt. A failure of the gateway of the kind `error` does not replace the reason of the
 check.
@@ -1028,7 +1033,6 @@ Each item of this table has a default. The default applies until the owner decid
 | The place of the stream file. | Next to the stdout log. |
 | The match of a command pattern with no final ` *`, and of a command with a group or a control character. | The CLI decides. |
 | A property schema with no `type` and no `properties`, such as `{}`, accepts any value, an object with any keys included. | Accepted. The rules of [Typed result](#typed-result) apply to a schema with `type: object`, `properties`, `patternProperties`, `additionalProperties` or `unevaluatedProperties`. A schema with only keywords that restrict an object, such as `required`, is not an object schema. |
-| The server name of the MCP gateway and the names of its tools. Spec 095 does not state them. | `dagu_gateway`, with the tool names of [Flags of the claude provider](#flags-of-the-claude-provider). |
 
 The open points of `codex` have no default in force. Each row gives a proposal. The pull request
 that implements the part of `codex` that a row is about settles it, with its conformance tests.
@@ -1040,3 +1044,5 @@ that implements the part of `codex` that a row is about settles it, with its con
 | How Dagu learns that the CLI did not connect to the MCP gateway. | From the requests that the MCP gateway accepted from the CLI before it ended. |
 | The typed result, which the CLI sends to the model as a strict JSON schema. A model API can refuse a strict schema with a property that is not in `required`. | Dagu passes the schema as the step gives it, and checks the value itself. |
 | The retries of a model request by the CLI. | None, so the `retry_policy` of the step decides. |
+| The longest gateway tool name after the CLI rewrites it, and the rule for two names that collide once rewritten. | None yet. The change that brings the MCP gateway to `codex` settles them. |
+| How the CLI reaches the MCP gateway. | The server `dagu_gateway` beside `dagu`, required, with the secret of the gateway in an environment variable of the CLI that `bearer_token_env_var` names, its tools approved, and the timeout of a call of [Spec 095](095-mcp-servers.md#limits). |

@@ -93,7 +93,7 @@ It must not be treated as product behavior until implementation catches up.
 | [092: Agent Runs on Workers](092-agent-workers.md) | Partially implemented |
 | [093: Model Connections](093-model-connections.md) | Partially implemented |
 | [094: Model Gateway](094-ai-gateway.md) | Partially implemented |
-| [095: MCP Servers](095-mcp-servers.md) | Not implemented |
+| [095: MCP Servers](095-mcp-servers.md) | Partially implemented |
 | [096: Skills](096-skills.md) | Partially implemented |
 | [097: Derived Dates](097-derived-dates.md) | Implemented |
 | [098: MCP Call Action](098-mcp-call.md) | Implemented |

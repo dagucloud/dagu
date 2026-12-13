@@ -2,7 +2,15 @@
 
 ## Status
 
-Partially implemented.
+Partially implemented. [MCP servers](#mcp-servers) is not implemented
+yet: this version refuses `mcp_servers` at load, as
+[Step shape and invocation building](#step-shape-and-invocation-building)
+states. A run saved before the refusal meets it too: a retry, a restart,
+a start from the run, or the pickup of a queued run for execution loads
+its DAG from the saved YAML again, and fails before any step runs. A task that a coordinator
+dispatched before an upgrade can still reach an older worker, which
+passes the key to the CLI as a flag. [MCP servers](#mcp-servers)
+replaces the refusal for `claude`.
 
 ## Scope
 
@@ -265,6 +273,39 @@ settings of the step's environment, not workflow variables or secrets. Unless
 the DAG declares `nodejs/node` among its `tools`, Dagu adds Node.js for the
 installer and puts it on the `PATH` of the steps that declare skills only.
 
+### MCP servers
+
+`with.mcp_servers` names MCP servers, as
+[Spec 095](095-mcp-servers.md#one-key) states. Dagu points the CLI of each
+attempt at the MCP gateway of that attempt through the CLI's adapter
+([Spec 095](095-mcp-servers.md#clis)). A `claude` attempt gets
+`--strict-mcp-config`, `--mcp-config` with the file of the attempt, and
+`--allowedTools` with the rule `mcp__dagu_gateway__<tool>` of each tool
+that the gateway offers, as for `agent.run`
+([Spec 091](091-agent-node.md#flags-of-the-claude-provider)).
+
+The step fails before its first attempt starts when:
+
+- an attempt of the step, `fallback` entries included, runs a provider
+  without an MCP adapter, or a remote ACP agent
+- the step runs in a container
+- an option of an attempt names a setting of the CLI's MCP servers or tool
+  permissions. Dagu reads the options of the step, of each `fallback`
+  entry, and of DAG-level `harness:` defaults, each as the flag that
+  `option_flags` maps it to. It drops leading dashes and any `=` with what
+  follows, and compares the rest without case, `-`, or `_`. For `claude`,
+  the refused names are `mcpconfig`, `strictmcpconfig`, `allowedtools`,
+  `disallowedtools`, and `permissionprompttool`.
+
+An attempt whose CLI exits with 0 before the gateway accepted a request
+with the attempt's secret fails the step with
+`gateway_unavailable`, and no `fallback` entry runs, since the attempt may
+already have had effects. A CLI that exits non-zero falls back as
+[Fallback](#fallback) states. A coordinator that does not serve the
+gateway fails the step once, before any attempt, with no fallback.
+A `Retry-After` hold of a connection lasts across the step's `fallback`
+attempts, as Spec 095 [Limits](095-mcp-servers.md#limits) states.
+
 ### Result
 
 A harness step captures the provider process's stdout and stderr. A declared
@@ -336,6 +377,8 @@ exists on disk or in `PATH` -- that is deferred to run time.
 - A containerized step whose configured container daemon cannot be reached
   (wrong socket, daemon not running): the step fails with `harness: failed
   to initialize container client: ...`.
+- A step with `with.mcp_servers` fails as [MCP servers](#mcp-servers)
+  states, or with an error of [Spec 095](095-mcp-servers.md#errors).
 
 ## Related Specs
 
