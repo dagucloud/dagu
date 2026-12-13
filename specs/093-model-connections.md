@@ -792,7 +792,7 @@ This spec adds to the routes of Spec 107:
 | `POST /connections`, `PATCH /connections/{name}` | Create or change a model connection. A `key` field sets or rotates the key. A blank `key` keeps it. A request that names a `model` app is refused |
 | `POST /oauth-apps`, `PATCH /oauth-apps/{id}` | Create or change a shared key, with the provider `model`. `PATCH` rotates its key while connections use it |
 | `POST /oauth-apps/{id}/shares` | Share a shared key with projects, or with all projects |
-| `GET /connections/{name}/models` | The catalog. It calls no provider |
+| `GET /connections/{name}/models` | The catalog. It waits for no provider call, yet a catalog older than `ai.models_refresh_hours` starts a read in the background, as [When Dagu Reads](#when-dagu-reads) states |
 | `POST /connections/{name}/models/reload` | Read the models now, and answer with the catalog |
 | `GET /model-choices?project=<name>&dag=<name>&consumer=<name>` | The connections that a step of the DAG can use, with models, display names, effort levels, aliases (not implemented yet, see [Status](#status)), and the reason a connection is disabled. The models come from the stored catalogs: it starts no read. `consumer` is a CLI or `chat.completion`, as in [Choosing the Protocol](#choosing-the-protocol). It resolves and authorizes the DAG in `project`, as Spec 102 states |
 

@@ -372,6 +372,17 @@ func newCatalog(entries []*indexv1.DAGIndexEntry, scanErrors []error, checkConfl
 	return result
 }
 
+// conflicted reports whether stem matches a stem of conflictedStems. The
+// match ignores case, since a file system may.
+func (c *catalog) conflicted(stem string) bool {
+	for name := range c.conflictedStems {
+		if strings.EqualFold(name, stem) {
+			return true
+		}
+	}
+	return false
+}
+
 func entryStem(entry *indexv1.DAGIndexEntry) string {
 	base := filepath.Base(filepath.FromSlash(entry.FilePath))
 	return strings.TrimSuffix(base, filepath.Ext(base))

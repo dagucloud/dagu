@@ -1313,8 +1313,7 @@ func (store *Store) locateInDirs(ctx context.Context, nameOrPath string, dirs []
 		// A saved index may predate the DAG, so a lookup of GetSaved looks
 		// for a name the index lacks as a file at the top of each directory.
 		_, indexed := current.byStem[fileName]
-		_, conflicted := current.conflictedStems[fileName]
-		if saved && !indexed && !conflicted {
+		if saved && !indexed && !current.conflicted(fileName) {
 			return locateDAGInDirectories(nameOrPath, dirs, store.symlinks, store.confineSymlinks, store.skipRoots)
 		}
 		dirs = dirs[1:]
