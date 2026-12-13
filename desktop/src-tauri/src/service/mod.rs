@@ -194,8 +194,9 @@ pub(crate) enum Registration {
     /// registers none, as a development build does.
     #[default]
     Registered,
-    /// The service manager runs the host of the other installation, which
-    /// this names; the running app can take the service over.
+    /// The service manager runs the host of the other installation, whose
+    /// name for the user this gives by its key; the running app can take
+    /// the service over.
     Other(&'static str),
     /// No service manager: the app runs the host while it is open.
     WhileOpen,

@@ -167,6 +167,20 @@ dismisses the error.
   a normal window whose menu holds the same controls. With no icon to keep,
   its Quit only ends the app.
 
+### Language
+
+- The app's own text, which is the tray and its tooltip, the dialogs,
+  the panels, the startup page and the notifications, comes in the
+  languages of the web UI: English, Japanese, Simplified Chinese, German
+  and French.
+- The app starts in the language of the OS, else in English. The web UI
+  of its window starts in the app's language until the user picks one
+  there. A pick tells the app, which keeps it in its settings file and
+  shows its menus, open panels and later notifications in it at once. A
+  browser keeps its own choice.
+- Messages that Dagu or the OS writes, such as the cause of an error,
+  stay in their own language.
+
 ### Existing Dagu install
 
 When another Dagu already serves the profile, such as the `installer.sh`

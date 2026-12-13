@@ -646,6 +646,8 @@ pub(crate) fn relabel(app: &AppHandle) {
     if let Err(err) = shown {
         eprintln!("Dagu Desktop: cannot update the menu: {err}");
     }
+    // The notices of the view were written in the language before.
+    poll_now(app);
 }
 
 /// Shows view in the menu and the tooltip, when it changed.

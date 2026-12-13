@@ -287,11 +287,12 @@ impl Installation {
         }
     }
 
-    /// Returns the unit of the other installation, and its name for the user.
+    /// Returns the unit of the other installation, and the key of its name
+    /// for the user.
     fn other(&self) -> (&'static str, &'static str) {
         match self {
-            Self::Package => (APPIMAGE_UNIT, "the Dagu Desktop AppImage"),
-            Self::AppImage(_) => (PACKAGE_UNIT, "the Dagu Desktop package"),
+            Self::Package => (APPIMAGE_UNIT, "registration.appImage"),
+            Self::AppImage(_) => (PACKAGE_UNIT, "registration.package"),
         }
     }
 }
@@ -902,7 +903,7 @@ mod tests {
 
         assert_eq!(
             registered,
-            Ok(Registration::Other("the Dagu Desktop package"))
+            Ok(Registration::Other("registration.package"))
         );
         assert!(!places.desktop.exists());
         manager.commands();
@@ -928,7 +929,7 @@ mod tests {
         let registered = register_with(&Installation::Package, &places, &manager, "1.0.0", false);
         assert_eq!(
             registered,
-            Ok(Registration::Other("the Dagu Desktop AppImage"))
+            Ok(Registration::Other("registration.appImage"))
         );
 
         // A switch that fails leaves the service with the package.

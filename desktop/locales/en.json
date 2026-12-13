@@ -343,5 +343,7 @@
   "keys.forward": "Go forward",
   "keys.reload": "Reload page",
   "keys.settings": "Desktop settings",
-  "keys.help": "Keyboard shortcuts"
+  "keys.help": "Keyboard shortcuts",
+  "registration.package": "the Dagu Desktop package",
+  "registration.appImage": "the Dagu Desktop AppImage"
 }

@@ -286,7 +286,7 @@ pub(super) fn describe(seen: &Observation<'_>) -> View {
     }
     match seen.registration {
         Registration::Registered | Registration::NeedsApproval => {}
-        Registration::Other(owner) => notices.push(tf("status.runsFrom", &[("owner", &owner)])),
+        Registration::Other(owner) => notices.push(tf("status.runsFrom", &[("owner", &t(owner))])),
         Registration::WhileOpen => notices.push(t("status.whileOpen").to_owned()),
         Registration::UntilLogout => notices.push(t("status.untilLogout").to_owned()),
     }
@@ -418,7 +418,7 @@ mod tests {
         let view = describe(&seen);
         assert_eq!(view.registration, Registration::WhileOpen);
         assert_eq!(view.notices, [t("status.whileOpen")]);
-        seen.registration = Registration::Other("the Dagu Desktop package");
+        seen.registration = Registration::Other("registration.package");
         let view = describe(&seen);
         assert_eq!(view.notices, ["Dagu runs from the Dagu Desktop package"]);
         assert_eq!((view.web, view.control), (ready.web, ready.control));
