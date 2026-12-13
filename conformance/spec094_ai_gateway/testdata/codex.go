@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 )
 
@@ -23,10 +24,12 @@ var providerConfig = regexp.MustCompile(`^model_providers\.dagu=\{.*base_url="([
 // key. It prints the answer to stdout, and exits 1 when the answer is not
 // 200. With --json, as an agent.run step runs it, it reads its prompt from
 // stdin, adds a line to calls.txt, and prints the answer as the agent
-// message of a stream of JSON events instead. The fake of Spec 091 covers
-// the rest of agent.run. It writes its files in the project, the parent of
-// the folder of its executable, since an agent.run step runs it in a folder
-// of the attempt.
+// message of a stream of JSON events instead. A prompt turns:<n> makes it
+// send a request of the kind compaction, then n requests of the kind turn,
+// each kind in the turn metadata of codex, up to the first answer that is
+// not 200. The fake of Spec 091 covers the rest of agent.run. It writes its
+// files in the project, the parent of the folder of its executable, since
+// an agent.run step runs it in a folder of the attempt.
 func main() {
 	exe, err := os.Executable()
 	if err != nil {
@@ -82,11 +85,43 @@ func main() {
 	}
 	fmt.Fprintf(os.Stderr, "relay secret %s\n", secret)
 
-	request, err := json.Marshal(map[string]any{"model": model, "stream": true, "input": input})
+	request := map[string]any{"model": model, "stream": true, "input": input}
+	kinds := []string{""}
+	if count, ok := strings.CutPrefix(input, "turns:"); ok {
+		n, err := strconv.Atoi(count)
+		if err != nil {
+			fail(err)
+		}
+		kinds = append([]string{"compaction"}, slices.Repeat([]string{"turn"}, n)...)
+	}
+	var status int
+	var body string
+	for _, kind := range kinds {
+		if kind != "" {
+			request["client_metadata"] = map[string]string{"x-codex-turn-metadata": `{"request_kind":"` + kind + `"}`}
+		}
+		if status, body = send(baseURL, secret, request); status != http.StatusOK {
+			break
+		}
+	}
+	if events {
+		printEvents(status, body)
+		return
+	}
+	if status != http.StatusOK {
+		fail(fmt.Errorf("unexpected status: %d %s", status, body))
+	}
+	fmt.Println(body)
+}
+
+// send posts request to the Responses API at baseURL with secret as the
+// bearer key, and returns the status and the body of the answer.
+func send(baseURL, secret string, request map[string]any) (int, string) {
+	data, err := json.Marshal(request)
 	if err != nil {
 		fail(err)
 	}
-	req, err := http.NewRequest(http.MethodPost, baseURL+"/responses", strings.NewReader(string(request)))
+	req, err := http.NewRequest(http.MethodPost, baseURL+"/responses", strings.NewReader(string(data)))
 	if err != nil {
 		fail(err)
 	}
@@ -101,14 +136,7 @@ func main() {
 	if err != nil {
 		fail(err)
 	}
-	if events {
-		printEvents(resp.StatusCode, string(body))
-		return
-	}
-	if resp.StatusCode != http.StatusOK {
-		fail(fmt.Errorf("unexpected status: %d %s", resp.StatusCode, body))
-	}
-	fmt.Println(string(body))
+	return resp.StatusCode, string(body)
 }
 
 // printEvents prints a stream of one turn whose agent message is text, and

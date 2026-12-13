@@ -63,10 +63,17 @@ var relayConnection = &connection.Connection{Name: "anthropic-main", Workspace: 
 // startRelay starts the relay of an attempt whose requests go to gateway.
 func startRelay(t *testing.T, ctx context.Context, gateway aigateway.Doer, log io.Writer) *aigateway.Relay {
 	t.Helper()
+	return startLimitedRelay(t, ctx, gateway, log, nil)
+}
+
+// startLimitedRelay is startRelay for an attempt with the limit of model
+// turns turns.
+func startLimitedRelay(t *testing.T, ctx context.Context, gateway aigateway.Doer, log io.Writer, turns *aigateway.TurnLimit) *aigateway.Relay {
+	t.Helper()
 	protocol := connection.ProtocolAnthropicMessages
 	relay, err := aigateway.StartRelay(ctx, protocol, func() aigateway.RelayTransport {
 		return aigateway.NewTransport(gateway, aigateway.Subject{RunID: "run-1", DAGName: "fix-bug", StepName: "code"}, relayConnection, protocol, log)
-	}, log)
+	}, log, turns)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = relay.Close() })
 	return relay
@@ -396,6 +403,41 @@ func TestRelayRetryHeader(t *testing.T) {
 	_ = resp.Body.Close()
 	assert.Equal(t, http.StatusServiceUnavailable, resp.StatusCode)
 	assert.Empty(t, resp.Header.Get("X-Should-Retry"))
+}
+
+// A relay with a turn limit passes the first model turns up to the limit,
+// with their bodies, and refuses each later one with max_tool_iterations, a
+// 400 that the CLI does not retry, which becomes the reason of the attempt
+// and a line of the step log. A POST that is not a turn and a GET pass
+// beyond the limit.
+func TestRelayTurnLimit(t *testing.T) {
+	t.Parallel()
+	log := &syncBuffer{b: &bytes.Buffer{}}
+	gateway := &fakeDoer{}
+	const other = `{"kind":"compaction"}`
+	relay := startLimitedRelay(t, context.Background(), gateway, log, &aigateway.TurnLimit{
+		Max:    2,
+		IsTurn: func(body []byte) bool { return string(body) != other },
+	})
+	for _, req := range []struct{ method, body string }{
+		{http.MethodPost, `{"turn":1}`}, {http.MethodPost, other}, {http.MethodPost, `{"turn":2}`},
+		{http.MethodPost, other}, {http.MethodGet, ""},
+	} {
+		resp := do(t, relay, req.method, "/v1/messages", req.body, withSecret(relay))
+		_ = resp.Body.Close()
+		require.Equal(t, http.StatusOK, resp.StatusCode, req)
+	}
+
+	resp := do(t, relay, http.MethodPost, "/v1/messages", `{"turn":3}`, withSecret(relay))
+	data, _ := io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+	assert.Equal(t, http.StatusBadRequest, resp.StatusCode)
+	assert.Equal(t, "false", resp.Header.Get("X-Should-Retry"))
+	assert.Contains(t, string(data), "max_tool_iterations: the attempt reached its limit of 2 model turns")
+	assert.Equal(t, []string{`{"turn":1}`, other, `{"turn":2}`, other, ""}, gateway.bodies, "the refused turn never reaches the gateway")
+	assert.ErrorIs(t, relay.Failure(), &aigateway.Failure{Reason: aigateway.ReasonTurnLimit})
+	assert.Equal(t, aigateway.KindError, aigateway.ReasonTurnLimit.Kind())
+	assert.Contains(t, log.String(), "model request POST /v1/messages: max_tool_iterations: ")
 }
 
 // A client that reads nothing does not hold the call: the call ends with its

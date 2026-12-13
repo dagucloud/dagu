@@ -534,7 +534,7 @@ func TestAgentRunErrorsPrintNoValue(t *testing.T) {
 		"{ provider: claude, prompt: hello, effort: " + secret + " }",
 		"{ provider: claude, prompt: hello, model: { name: " + secret + " } }",
 		"{ provider: claude, prompt: hello, max_tool_calls: " + secret + " }",
-		"{ provider: codex, prompt: hello, system: " + secret + ", max_tool_iterations: 5 }",
+		"{ provider: codex, prompt: hello, system: " + secret + ", skills: [] }",
 		"{ provider: claude, prompt: hello, tools: " + secret + " }",
 		"{ provider: claude, prompt: hello, tools: [" + secret + "] }",
 		"{ provider: claude, prompt: hello, tools: { bogus: " + secret + " } }",
@@ -883,10 +883,8 @@ steps:
 // A step of claude loads, in the steps and in a handler, also with builtin
 // tools, DAG tools and max_tool_calls. A step of codex loads with the keys
 // prompt, system, connection, model, effort, dags, tools with no built-in
-// tool and max_tool_calls, and timeout_sec. Each other key of a codex step
-// is refused with an error that names the key and the provider, in the
-// steps and in a handler. A step with other errors gets its refusals after
-// them.
+// tool, max_tool_calls, max_tool_iterations and output_schema, and
+// timeout_sec. A step with other errors gets its refusals after them.
 func TestAgentRunIsRefused(t *testing.T) {
 	t.Parallel()
 
@@ -932,6 +930,10 @@ steps:
       max_tool_calls: 10
       tools: {}
       dags: [{ name: lookup, params: { TICKET: t-42 } }]
+  - id: typed
+    action: agent.run
+    output_schema: { type: object, additionalProperties: false, properties: { verdict: { type: string } } }
+    with: { provider: codex, prompt: review, max_tool_iterations: 3 }
 `)
 	require.NoError(t, err)
 	assert.Equal(t, "high", dag.Steps[0].ExecutorConfig.Config["effort"], "the CLI gets the effort of the step")
@@ -940,55 +942,23 @@ steps:
 	require.Len(t, tools.CLI.Tools, 1)
 	assert.Equal(t, "lookup", tools.CLI.Tools[0].DAG)
 	assert.Equal(t, "t-42", tools.CLI.Tools[0].Params["TICKET"].Value)
+	typed := dag.Steps[2]
+	assert.True(t, typed.HasOutputSchema())
+	require.NotNil(t, typed.AgentRun.MaxToolIterations)
+	assert.Equal(t, 3, *typed.AgentRun.MaxToolIterations)
 
-	const refused = "of agent.run is not supported by this version of Dagu yet for the provider \"codex\""
-	dag, err = loadAgentRun(t, t.TempDir(), `
-steps:
-  - id: s
-    action: agent.run
-    output_schema: { type: object, additionalProperties: false, properties: {} }
-    with:
-      provider: codex
-      prompt: hello
-      system: be brief
-      max_tool_calls: 10
-      max_tool_iterations: 3
-      skills: []
-      tools: {}
-      dags: [{ name: lookup }]
-`)
-	require.EqualError(t, err, strings.Join([]string{
-		"field 'steps.s.with.max_tool_iterations': key \"max_tool_iterations\" " + refused,
-		"field 'steps.s.output_schema': key \"output_schema\" " + refused,
-	}, "\n"))
-	require.NotNil(t, dag.Steps[0].AgentRun, "the compiled form stays for dagu validate")
-
-	// The key output_schema is refused as written, also with the value null.
-	_, err = loadAgentRun(t, t.TempDir(), "steps:\n  - id: s\n    action: agent.run\n    output_schema: null\n    with: { provider: codex, prompt: hello }\n")
-	require.EqualError(t, err, "field 'steps.s.output_schema': key \"output_schema\" "+refused)
-
-	_, err = loadAgentRun(t, t.TempDir(), "handler_on:\n  exit:\n    action: agent.run\n    with: { provider: codex, prompt: report, max_tool_iterations: 3 }\n")
-	require.EqualError(t, err, "field 'handler_on.exit.with.max_tool_iterations': key \"max_tool_iterations\" "+refused)
-
-	// The refusals also follow an error of the with block, an error outside
-	// it and an error of the outputs of the step.
-	const codex = `key "max_tool_iterations" ` + refused
-	const codexSchema = `key "output_schema" ` + refused
+	// A refusal follows an error of the with block, an error outside it and
+	// an error of the outputs of the step, and does not hide an error of a
+	// later check of the step.
 	const mcp = `key "mcp_servers" ` + agentRunNotYet
-	const schema = "\n    output_schema: { type: object, additionalProperties: false, properties: { verdict: { type: string } } }"
 	for _, tc := range []struct {
 		step string
 		want []string
 	}{
-		{"with: { provider: codex, max_tool_iterations: 5 }", []string{"agent.run needs a prompt", codex}},
-		{"timeout_sec: -1\n    with: { provider: codex, prompt: hello, max_tool_iterations: 5 }", []string{"timeout_sec must be >= 0", codex}},
-		{"stdout:\n      outputs: verdict" + schema + "\n    with: { provider: codex, prompt: hello }", []string{"an agent.run step with output_schema publishes each property", codexSchema}},
-		{"outputs:\n      - name: tool_calls\n    with: { provider: codex, prompt: hello, max_tool_iterations: 5 }", []string{`the output "tool_calls" of an agent.run step`, codex}},
+		{"with: { provider: codex, mcp_servers: [] }", []string{"agent.run needs a prompt", mcp}},
 		{"output_schema: { type: string }\n    with: { provider: claude, prompt: hello, mcp_servers: [] }", []string{"output_schema must declare type: object", mcp}},
-		{"output_schema: { type: string }\n    with: { provider: codex, prompt: hello, mcp_servers: [] }", []string{"output_schema must declare type: object", mcp, codexSchema}},
-		// A refusal does not hide an error of a later check of the step.
-		{"timeout_sec: -1\n    with: { provider: codex, prompt: hello, mcp_servers: [], max_tool_iterations: 5 }", []string{"timeout_sec must be >= 0", mcp, codex}},
-		{"outputs:\n      - name: tool_calls\n    with: { provider: codex, prompt: hello, mcp_servers: [], max_tool_iterations: 5 }", []string{`the output "tool_calls" of an agent.run step`, mcp, codex}},
+		{"timeout_sec: -1\n    with: { provider: codex, prompt: hello, mcp_servers: [] }", []string{"timeout_sec must be >= 0", mcp}},
+		{"outputs:\n      - name: tool_calls\n    with: { provider: codex, prompt: hello, mcp_servers: [] }", []string{`the output "tool_calls" of an agent.run step`, mcp}},
 	} {
 		_, err = loadAgentRun(t, t.TempDir(), "steps:\n  - id: s\n    action: agent.run\n    "+tc.step+"\n")
 		require.Error(t, err, tc.step)

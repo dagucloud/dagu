@@ -4,6 +4,7 @@
 package aigateway
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
@@ -60,14 +61,31 @@ type Relay struct {
 
 	failureMu sync.Mutex
 	failure   error
+
+	// turns is the limit of model turns of the attempt, or nil for none, and
+	// taken counts the turns that the relay passed.
+	turns   *TurnLimit
+	turnsMu sync.Mutex
+	taken   int
+}
+
+// TurnLimit is the limit of model turns of an attempt whose CLI has none of
+// its own (Spec 091, max_tool_iterations).
+type TurnLimit struct {
+	// Max is the number of model turns that the relay passes.
+	Max int
+	// IsTurn reports whether a POST request with body asks the model for a
+	// turn.
+	IsTurn func(body []byte) bool
 }
 
 // StartRelay starts the relay of an attempt on a random free port of
 // 127.0.0.1, for protocol, with a secret of 32 random bytes. newTransport
 // gives the transport of each request. Each refused request writes one line
-// to stepLog, which must take concurrent writes. The relay ends when ctx
-// ends or Close is called.
-func StartRelay(ctx context.Context, protocol connection.Protocol, newTransport func() RelayTransport, stepLog io.Writer) (*Relay, error) {
+// to stepLog, which must take concurrent writes. With turns, the relay
+// refuses each model turn after the first turns.Max with
+// max_tool_iterations. The relay ends when ctx ends or Close is called.
+func StartRelay(ctx context.Context, protocol connection.Protocol, newTransport func() RelayTransport, stepLog io.Writer, turns *TurnLimit) (*Relay, error) {
 	raw := make([]byte, relaySecretBytes)
 	if _, err := rand.Read(raw); err != nil {
 		return nil, fmt.Errorf("the model relay cannot make its secret: %w", err)
@@ -87,6 +105,7 @@ func StartRelay(ctx context.Context, protocol connection.Protocol, newTransport 
 		secret:       secret,
 		secretSum:    sha256.Sum256([]byte(secret)),
 		port:         port,
+		turns:        turns,
 		cancel:       cancel,
 		served:       make(chan struct{}),
 	}
@@ -158,6 +177,21 @@ func (r *Relay) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 		r.refuse(w, failure)
 		return
 	}
+	body := io.Reader(req.Body)
+	if r.turns != nil && req.Method == http.MethodPost {
+		read, failure, err := r.countTurn(req.Body)
+		if err != nil {
+			// The client went away while it sent the body.
+			panic(http.ErrAbortHandler)
+		}
+		if failure != nil {
+			writeRefusalLine(r.stepLog, req.Method, req.URL.Path, failure)
+			r.setFailure(failure)
+			r.refuse(w, failure)
+			return
+		}
+		body = io.MultiReader(bytes.NewReader(read), req.Body)
+	}
 
 	rc := http.NewResponseController(w)
 	// The answer can start while the body still arrives, so a refusal reaches
@@ -170,7 +204,7 @@ func (r *Relay) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	out.Header = header
 	// The server closes the request body after the answer, so no unread
 	// byte of it is read before a refusal goes out.
-	out.Body = io.NopCloser(req.Body)
+	out.Body = io.NopCloser(body)
 	transport := r.newTransport()
 	resp, err := transport.RoundTrip(out)
 	if err != nil {
@@ -211,6 +245,28 @@ func (r *Relay) enter() bool {
 	}
 	r.open.Add(1)
 	return true
+}
+
+// countTurn reads body up to the request limit of the gateway, and counts
+// it when it asks the model for a turn. It returns the bytes that it read,
+// or the refusal of a turn over the limit. A body over the request limit
+// does not count: the gateway refuses it with request_too_large.
+func (r *Relay) countTurn(body io.Reader) ([]byte, *Failure, error) {
+	limit := defaultLimits().MaxRequestBytes
+	read, err := io.ReadAll(io.LimitReader(body, limit+1))
+	if err != nil {
+		return nil, nil, err
+	}
+	if int64(len(read)) > limit || !r.turns.IsTurn(read) {
+		return read, nil, nil
+	}
+	r.turnsMu.Lock()
+	defer r.turnsMu.Unlock()
+	if r.taken >= r.turns.Max {
+		return nil, Fail(ReasonTurnLimit, "the attempt reached its limit of %d model turns", r.turns.Max), nil
+	}
+	r.taken++
+	return read, nil, nil
 }
 
 func (r *Relay) setFailure(err error) {

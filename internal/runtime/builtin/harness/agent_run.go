@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -126,6 +127,14 @@ type agentDialect struct {
 	// toolCalls returns the tool calls of an attempt with transcript and
 	// bridge, which is nil for an attempt with no bridge.
 	toolCalls func(transcript agentTranscript, bridge *agenttools.Bridge) []string
+	// schemaFile makes launch get the output_schema of the step as a file,
+	// not as one line of JSON.
+	schemaFile bool
+	// turnRequest, when set, reports whether a model request of the CLI
+	// with body asks the model for a turn. It is set for a CLI with no
+	// limit of turns of its own: the relay of the attempt then enforces
+	// max_tool_iterations.
+	turnRequest func(body []byte) bool
 }
 
 // agentDialects are the dialects of this version, by agent provider.
@@ -140,6 +149,7 @@ var agentDialects = map[string]agentDialect{
 		check: checkCodexHost, emptyWorkDir: true, launch: codexLaunch, bridgeConfig: codexBridgeConfig,
 		bridgeToolPrefix: bridgeToolPrefix, maxToolNameLen: maxCodexToolNameLen,
 		mountSkills: codexNoSkills, parse: parseCodexStream, bridgeMissed: codexBridgeMissed, toolCalls: codexToolCalls,
+		schemaFile: true, turnRequest: codexTurnRequest,
 	},
 }
 
@@ -189,9 +199,11 @@ type agentInvocation struct {
 	timeout time.Duration
 	// maxTurns is nil when the step has no key max_tool_iterations.
 	maxTurns *int
-	// jsonSchema is the output_schema of the step as one line of JSON. It
-	// is empty when the step has none.
+	// jsonSchema is the output_schema of the step as one line of JSON, and
+	// schemaFile a file that holds it, which only a dialect with schemaFile
+	// gets. Each is empty when the step has no output_schema.
 	jsonSchema string
+	schemaFile string
 }
 
 // agentStream is the parsed stdout of the CLI of an attempt.
@@ -360,7 +372,11 @@ func (a *agentHarness) run(ctx context.Context) error {
 	a.tools = toolDefinitions(registry, secrets)
 
 	cfg := a.configs[0]
-	conn, err := a.startModelConnection(ctx, cfg)
+	var turns *aigateway.TurnLimit
+	if run.MaxToolIterations != nil && a.dialect.turnRequest != nil {
+		turns = &aigateway.TurnLimit{Max: *run.MaxToolIterations, IsTurn: a.dialect.turnRequest}
+	}
+	conn, err := a.startModelConnection(ctx, cfg, turns)
 	if err != nil {
 		return err
 	}
@@ -395,6 +411,15 @@ func (a *agentHarness) run(ctx context.Context) error {
 	}
 	if removeBridgeConfig != nil {
 		defer func() { _ = removeBridgeConfig() }()
+	}
+	var schemaFile string
+	if a.dialect.schemaFile && jsonSchema != nil {
+		path, removeSchemaFile, err := writeReadOnlyFile(sandbox.FromContext(ctx), "dagu-agent-schema-", "schema.json", jsonSchema)
+		if err != nil {
+			return executor.NewAgentError(executor.AgentKindError, 1, reasonJSONSchema, err)
+		}
+		defer func() { _ = removeSchemaFile() }()
+		schemaFile = path
 	}
 
 	var skills []ir.SkillEntry
@@ -438,6 +463,7 @@ func (a *agentHarness) run(ctx context.Context) error {
 		attempt: cfg, configDir: conn.configDir, workDir: workDir, prompt: prompt, model: model, effort: run.Effort, system: system,
 		tools: run.CLI, bridge: bridge, bridgeConfig: bridgeConfig,
 		agentDir: agentDir, timeout: a.step.Timeout, maxTurns: run.MaxToolIterations, jsonSchema: string(jsonSchema),
+		schemaFile: schemaFile,
 	})
 	// An argument is checked as the CLI gets it: an encoding, such as a TOML
 	// string, can spell a secret that the text it encodes does not.
@@ -576,6 +602,26 @@ func publishedSize(line []byte, toolCalls []string) (int, error) {
 	outputs[ir.AgentToolCallsOutput] = toolCalls
 	data, err := jsonutil.MarshalUnescaped(outputs)
 	return len(data), err
+}
+
+// writeReadOnlyFile writes content to a file name in a new folder of step
+// that the CLI can read and cannot change. It returns the path of the file,
+// with the func that removes the folder.
+func writeReadOnlyFile(step *sandbox.Step, pattern, name string, content []byte) (string, func() error, error) {
+	dir, remove, err := step.ReadOnlyDir(pattern)
+	if err != nil {
+		return "", nil, err
+	}
+	path := filepath.Join(dir, name)
+	if err := os.WriteFile(path, content, 0o400); err != nil {
+		_ = remove()
+		return "", nil, err
+	}
+	if err := step.ShareReadOnly(path); err != nil {
+		_ = remove()
+		return "", nil, err
+	}
+	return path, remove, nil
 }
 
 // outputLimit returns the most bytes that a step of the run can publish.

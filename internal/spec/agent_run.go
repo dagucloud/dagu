@@ -33,19 +33,8 @@ var agentRunWithKeys = []string{
 // read yet. A step with one fails with an error that names the key.
 var agentRunPendingKeys = []string{"mcp_servers"}
 
-// codexPendingKeys lists the keys of Spec 091 that this version does not run
-// yet for the provider codex, in the order of its refusals. output_schema is
-// a key of the step, and the others are keys of the with.
-var codexPendingKeys = []string{"max_tool_iterations", outputSchemaKey}
-
 // agentRunAction is the name of the action.
 const agentRunAction = "agent.run"
-
-// codexProvider is the agent provider whose keys codexPendingKeys lists.
-const codexProvider = "codex"
-
-// outputSchemaKey is the step key of the typed result.
-const outputSchemaKey = "output_schema"
 
 // effortLevels are the values of the key effort of agent.run and
 // harness.run, from the lowest to the highest (Spec 093, "Keys").
@@ -72,9 +61,6 @@ func CLIEffortLevels(provider string) []string {
 type agentRunDraft struct {
 	with map[string]any
 	ok   bool
-	// outputSchema reports that the step has the key output_schema, also
-	// with the value null.
-	outputSchema bool
 }
 
 // normalizeAgentRunAction keeps the with of an agent.run step. The checks need
@@ -83,8 +69,7 @@ func normalizeAgentRunAction(normalized map[string]any, with map[string]any) err
 	if with == nil {
 		with = map[string]any{}
 	}
-	_, outputSchema := normalized[outputSchemaKey]
-	normalized["agent_run"] = &agentRunDraft{with: with, ok: true, outputSchema: outputSchema}
+	normalized["agent_run"] = &agentRunDraft{with: with, ok: true}
 	delete(normalized, "with")
 	delete(normalized, "action")
 	return nil
@@ -181,7 +166,7 @@ func compileAgentRun(ctx stepBuildContext, s *step) (*step, *ir.AgentRun, error)
 	src := agentRunSource{label: "with", raw: draft.with}
 	run, errs := readAgentRun(ctx, src, s)
 	if len(errs) > 0 {
-		return nil, nil, append(errs, agentRunRefusals("", run, true)...)
+		return nil, nil, append(errs, agentRunRefusals("", run)...)
 	}
 
 	compiled := *s
@@ -202,24 +187,13 @@ func compileAgentRun(ctx stepBuildContext, s *step) (*step, *ir.AgentRun, error)
 }
 
 // agentRunRefusals returns the errors that refuse the parts of an agent.run
-// step that this version checks and does not run yet: each pending key of
-// every provider, and, when providerValid, each pending key of the provider
-// of the step. The field of each error starts with at. A caller appends them
-// after every error of the step.
-func agentRunRefusals(at string, run *ir.AgentRun, providerValid bool) ir.ErrorList {
+// step that this version checks and does not run yet: each pending key. The
+// field of each error starts with at. A caller appends them after every
+// error of the step.
+func agentRunRefusals(at string, run *ir.AgentRun) ir.ErrorList {
 	var errs ir.ErrorList
 	for _, key := range run.PendingKeys {
-		switch {
-		case slices.Contains(agentRunPendingKeys, key):
-			errs = append(errs, agentRunNotYet(at+"with."+key, key))
-		case providerValid:
-			field := at + "with." + key
-			if key == outputSchemaKey {
-				field = at + key
-			}
-			errs = append(errs, ir.NewValidationError(field, nil, fmt.Errorf(
-				"key %q of agent.run is not supported by this version of Dagu yet for the provider %q", key, run.Provider)))
-		}
+		errs = append(errs, agentRunNotYet(at+"with."+key, key))
 	}
 	return errs
 }
@@ -231,7 +205,7 @@ func refuseFailedAgentRun(errs ir.ErrorList, run *ir.AgentRun) ir.ErrorList {
 	if run == nil {
 		return errs
 	}
-	return append(errs, agentRunRefusals("", run, true)...)
+	return append(errs, agentRunRefusals("", run)...)
 }
 
 // validateAgentRunSteps checks each agent.run step of the DAG, at any depth,
@@ -243,9 +217,8 @@ func validateAgentRunSteps(dag *ir.DAG) ir.ErrorList {
 	var errs ir.ErrorList
 	walkSteps(dag, func(step ir.Step, path string) {
 		if step.AgentRun != nil {
-			providerErr := checkAgentRunProvider(step.AgentRun.Provider, dag.Harnesses)
-			if providerErr != nil {
-				errs = append(errs, ir.NewValidationError(path+".with.provider", nil, providerErr))
+			if err := checkAgentRunProvider(step.AgentRun.Provider, dag.Harnesses); err != nil {
+				errs = append(errs, ir.NewValidationError(path+".with.provider", nil, err))
 			}
 			if declaresToolCalls(step) {
 				errs = append(errs, ir.NewValidationError(path+".outputs", nil, fmt.Errorf(
@@ -255,7 +228,7 @@ func validateAgentRunSteps(dag *ir.DAG) ir.ErrorList {
 				errs = append(errs, ir.NewValidationError(path+".outputs", nil, fmt.Errorf(
 					"an agent.run step with output_schema publishes each property of its result; it cannot also have stdout.outputs, the object form of output, or an output named as a property")))
 			}
-			errs = append(errs, agentRunRefusals(path+".", step.AgentRun, providerErr == nil)...)
+			errs = append(errs, agentRunRefusals(path+".", step.AgentRun)...)
 		}
 	})
 	return errs
@@ -356,17 +329,6 @@ func readAgentRun(ctx stepBuildContext, src agentRunSource, s *step) (*ir.AgentR
 	for _, key := range agentRunPendingKeys {
 		if src.has(key) {
 			run.PendingKeys = append(run.PendingKeys, key)
-		}
-	}
-	if run.Provider == codexProvider {
-		for _, key := range codexPendingKeys {
-			present := src.has(key)
-			if key == outputSchemaKey {
-				present = s.AgentRun.outputSchema
-			}
-			if present {
-				run.PendingKeys = append(run.PendingKeys, key)
-			}
 		}
 	}
 	return run, errs

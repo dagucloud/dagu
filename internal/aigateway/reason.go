@@ -43,6 +43,9 @@ const (
 	ReasonRelayUnavailable      Reason = "relay_unavailable"
 	ReasonUpstreamError         Reason = "upstream_error"
 	ReasonUpstreamTimeout       Reason = "upstream_timeout"
+	// ReasonTurnLimit refuses a model turn of an attempt that has taken
+	// its limit of model turns, max_tool_iterations of Spec 091.
+	ReasonTurnLimit Reason = "max_tool_iterations"
 	// ReasonCanceled is not a failure reason. It marks a request that the
 	// client or the end of the attempt ended.
 	ReasonCanceled Reason = "canceled"
@@ -86,6 +89,7 @@ var statusOf = map[Reason]int{
 	ReasonRelayUnavailable:      http.StatusServiceUnavailable,
 	ReasonUpstreamError:         http.StatusBadGateway,
 	ReasonUpstreamTimeout:       http.StatusGatewayTimeout,
+	ReasonTurnLimit:             http.StatusBadRequest,
 	// 499 is the status that proxies use for a client that went away.
 	ReasonCanceled: 499,
 }

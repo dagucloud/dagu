@@ -184,6 +184,9 @@ func codexLaunch(in agentInvocation) agentCommand {
 	for _, setting := range settings {
 		args = append(args, "--"+codexConfigFlag, setting)
 	}
+	if in.schemaFile != "" {
+		args = append(args, "--output-schema", in.schemaFile)
+	}
 	return agentCommand{
 		args:  append(args, "--", "-"),
 		env:   env,
@@ -438,9 +441,13 @@ func (u *codexUsage) add(other codexUsage) {
 }
 
 // transcript implements agentStream. The text result is the last agent
-// message.
+// message, and so is the typed result: the CLI asks the model for that
+// message in the output schema of the attempt.
 func (s *codexStream) transcript(exitCode int) agentTranscript {
 	transcript := agentTranscript{toolCalls: s.toolCalls, text: s.text, outcome: s.outcome(exitCode)}
+	if s.answered {
+		transcript.structuredOutput = json.RawMessage(s.text)
+	}
 	if s.turns > 0 {
 		transcript.usage = &ir.ModelUsage{
 			Calls:             s.turns,
