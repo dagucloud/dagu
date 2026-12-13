@@ -375,12 +375,13 @@ func TestSlowBodyStaysAlive(t *testing.T) {
 	limits.IdleTimeout = 500 * time.Millisecond
 	reader, writer := io.Pipe()
 	// A write returns once the gateway took the bytes, so the clock starts
-	// after the read began. Gaps of a tenth of the timeout leave room for a
-	// slow scheduler.
+	// after the read began. The read lasts twice the timeout, so the idle
+	// timer fires within it even when it starts a little after the read.
+	// Gaps of a tenth of the timeout leave room for a slow scheduler.
 	go func() {
 		_, _ = io.WriteString(writer, "{")
 		start := time.Now()
-		for time.Since(start) <= limits.IdleTimeout {
+		for time.Since(start) < 2*limits.IdleTimeout {
 			time.Sleep(limits.IdleTimeout / 10)
 			_, _ = io.WriteString(writer, " ")
 		}
