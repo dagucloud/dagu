@@ -247,7 +247,10 @@ func (a *API) managedServiceAccount(
 // logServiceAccountCreate writes the audit entry of a created account.
 func (a *API) logServiceAccountCreate(ctx context.Context, account *auth.ServiceAccount) {
 	details := serviceAccountAuditDetails(account)
-	details["role"] = string(account.Role)
+	// An account whose only roles are its project grants has no role.
+	if role := auth.ServerRole(account.Role, account.WorkspaceAccess); role.IsSet() {
+		details["role"] = string(role)
+	}
 	if len(account.ProjectGrants) > 0 {
 		details["project_grants"] = account.ProjectGrants
 	}
@@ -375,14 +378,6 @@ func invalidRequestBodyError() *Error {
 	return &Error{
 		Code:       api.ErrorCodeBadRequest,
 		Message:    "Invalid request body",
-		HTTPStatus: http.StatusBadRequest,
-	}
-}
-
-func invalidRoleError() *Error {
-	return &Error{
-		Code:       api.ErrorCodeBadRequest,
-		Message:    "Invalid role",
 		HTTPStatus: http.StatusBadRequest,
 	}
 }
