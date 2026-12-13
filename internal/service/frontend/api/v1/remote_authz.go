@@ -323,6 +323,8 @@ var remoteNodeProfileOperations = map[string]bool{
 // to find the runtime profile it names.
 const maxRemoteNodeProfileProbeBody = 10 << 20
 
+// remoteNodeOperationKey is the context key of the OpenAPI operation ID of a
+// remote node request.
 type remoteNodeOperationKey struct{}
 
 // remoteNodeAuthorization rejects remote node requests the caller could not

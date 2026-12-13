@@ -96,7 +96,7 @@ func (srv *Server) redactRemoteStreamDAG(ctx context.Context, body []byte) ([]by
 	if err != nil {
 		return nil, err
 	}
-	return srv.apiV1.RedactDAGDetailsData(ctx, body)
+	return srv.apiV1.RedactRemoteDAGEnv(ctx, body)
 }
 
 // streamValidate returns a validator that checks with the API of the
