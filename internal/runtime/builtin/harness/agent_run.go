@@ -389,17 +389,17 @@ func (a *agentHarness) run(ctx context.Context) error {
 	}
 	saveErr := saveStream(ctx, a.stdoutLog, spool, masker)
 
-	if ctx.Err() != nil || a.isStopRequested() {
-		return a.endAttempt(conn, executor.NewAgentError(executor.AgentKindError, exitCode, reasonInterrupted,
-			errors.Join(ctx.Err(), waitErr, saveErr)))
-	}
 	transcript := stream.transcript(exitCode)
 	if usage := transcript.usage; usage != nil {
-		// The tokens of an attempt count whatever its outcome (Spec 093,
-		// "Runs").
+		// The tokens of an attempt count whatever its outcome, a stop
+		// included (Spec 093, "Runs").
 		used := *usage
 		used.Provider, used.Model = cfg.name, model
 		modelusage.FromContext(ctx).Add([]ir.ModelUsage{used})
+	}
+	if ctx.Err() != nil || a.isStopRequested() {
+		return a.endAttempt(conn, executor.NewAgentError(executor.AgentKindError, exitCode, reasonInterrupted,
+			errors.Join(ctx.Err(), waitErr, saveErr)))
 	}
 	outcome := transcript.outcome
 	// The stream decides the check at start, so the result does not depend

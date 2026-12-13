@@ -38,15 +38,16 @@ const (
 // fakeCLI is a CLI that writes its arguments, a copy of the file of
 // --mcp-config, its stdin, the listing of the config directory that
 // $CONFIG_ENV names, and its environment to $OUT, prints $OUT/init when
-// there is one, then waits until $OUT/exit holds its exit code. It prints
-// $OUT/stream, when there is one, before it exits.
+// there is one and then writes $OUT/init.done, then waits until $OUT/exit
+// holds its exit code. It prints $OUT/stream, when there is one, before it
+// exits.
 const fakeCLI = `#!/bin/sh
 printf '%s\n' "$@" > "$OUT/args"
 cat > "$OUT/stdin"
 prev=; for arg; do [ "$prev" = --mcp-config ] && cp "$arg" "$OUT/mcp.json"; prev=$arg; done
 eval "ls -A \"\$$CONFIG_ENV\"" > "$OUT/config"
 env > "$OUT/env.tmp" && mv "$OUT/env.tmp" "$OUT/env"
-if [ -f "$OUT/init" ]; then cat "$OUT/init"; fi
+if [ -f "$OUT/init" ]; then cat "$OUT/init"; : > "$OUT/init.done"; fi
 while [ ! -f "$OUT/exit" ]; do sleep 0.05; done
 if [ -f "$OUT/stream" ]; then cat "$OUT/stream"; fi
 exit "$(cat "$OUT/exit")"

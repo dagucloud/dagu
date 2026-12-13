@@ -4,12 +4,14 @@
 package harness
 
 import (
+	"context"
 	"io"
 	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -154,6 +156,30 @@ func TestAgentRunCodexFailure(t *testing.T) {
 			assert.Nil(t, run.exec.(executor.OutputsProvider).GetOutputs())
 		})
 	}
+}
+
+// A stop of the step after a turn of codex completed still records the
+// token counts of that turn, and the attempt ends interrupted.
+func TestAgentRunCodexStopKeepsUsage(t *testing.T) {
+	t.Parallel()
+	run := newCodexAgentRun(t, ir.AgentRun{Connection: "anthropic-main", Model: "gpt-5", Prompt: "Review."}, nil)
+	require.NoError(t, os.WriteFile(filepath.Join(run.out, "init"),
+		[]byte(`{"type":"turn.completed","usage":{"input_tokens":11,"output_tokens":7}}`+"\n"), 0o600))
+	meter := modelusage.NewMeter(nil)
+	ctx, cancel := context.WithCancel(modelusage.WithMeter(run.ctx, meter))
+	_, done := run.start(t, ctx)
+	require.Eventually(t, func() bool {
+		_, err := os.Stat(filepath.Join(run.out, "init.done"))
+		return err == nil
+	}, 10*time.Second, 20*time.Millisecond, "the CLI printed the turn")
+	cancel()
+
+	agentErr, ok := executor.AsAgentError(<-done)
+	require.True(t, ok)
+	assert.Equal(t, reasonInterrupted, agentErr.Reason)
+	assert.Equal(t, &ir.StepModelUsage{Models: []ir.ModelUsage{{
+		Provider: "codex", Model: "gpt-5", Calls: 1, InputTokens: 11, OutputTokens: 7,
+	}}}, meter.Snapshot())
 }
 
 // The stream of codex gives the last agent message as the text, each MCP
