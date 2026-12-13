@@ -1,0 +1,197 @@
+// Copyright The Dagu Authors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+package agenttools
+
+import (
+	"context"
+	"fmt"
+	"net"
+	"net/http"
+	"strings"
+	"sync"
+
+	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
+	mcpsdk "github.com/modelcontextprotocol/go-sdk/mcp"
+)
+
+// The listener of the MCP gateway of Spec 095 gives the tools of the
+// gateway's session of one attempt to the CLI of the attempt. It serves only
+// tools, and passes each call to the session, which applies the policy of the
+// gateway.
+
+const (
+	// MCPGatewayServerName is the name of the server of the gateway in the
+	// MCP config of the CLI.
+	MCPGatewayServerName = "dagu_gateway"
+	// maxGatewayRequestBytes bounds the body of one request of the CLI, and
+	// maxGatewayHeaderBytes its headers.
+	maxGatewayRequestBytes = 1 << 20
+	maxGatewayHeaderBytes  = 32 << 10
+)
+
+// MCPListener serves the tools of an MCPSession to a CLI on the loopback
+// address. It refuses every request that does not carry the secret of the
+// attempt.
+type MCPListener struct {
+	*loopbackServer
+
+	session   *MCPSession
+	resultMax int
+	tools     []*mcpsdk.Tool
+	server    *mcpsdk.Server
+
+	ctx    context.Context
+	cancel context.CancelFunc
+	// calls tracks the open calls, so that Close returns after their end.
+	calls sync.WaitGroup
+
+	closeOnce sync.Once
+	closeErr  error
+}
+
+// StartMCPListener starts the listener of session on a random free port of
+// 127.0.0.1 with a new secret. ctx is the context of the step, and a call
+// ends when the listener closes. A result fits resultMax bytes; 0 sets no
+// limit.
+func StartMCPListener(ctx context.Context, session *MCPSession, resultMax int) (*MCPListener, error) {
+	srv, listener, err := listenLoopback("the MCP gateway")
+	if err != nil {
+		return nil, err
+	}
+	l := &MCPListener{loopbackServer: srv, session: session, resultMax: resultMax, tools: []*mcpsdk.Tool{}}
+	for _, tool := range session.offered() {
+		l.tools = append(l.tools, &mcpsdk.Tool{
+			Name:        tool.Name,
+			Description: tool.Tool.Description,
+			InputSchema: inputSchema(tool.Tool.InputSchema),
+		})
+	}
+	// The list of tools never changes within the attempt.
+	l.server = mcpsdk.NewServer(&mcpsdk.Implementation{Name: MCPGatewayServerName, Version: "v1"},
+		&mcpsdk.ServerOptions{Capabilities: &mcpsdk.ServerCapabilities{Tools: &mcpsdk.ToolCapabilities{}}})
+	l.server.AddReceivingMiddleware(l.route)
+	l.ctx, l.cancel = context.WithCancel(ctx)
+	// A stateless server keeps no session, so a request holds nothing of the
+	// listener after its response.
+	mcpHandler := mcpsdk.NewStreamableHTTPHandler(func(*http.Request) *mcpsdk.Server { return l.server },
+		&mcpsdk.StreamableHTTPOptions{Stateless: true, MaxRequestBodyBytes: maxGatewayRequestBytes})
+	l.serve(l.ctx, listener, screenGatewayRequest(l.authenticate(mcpHandler)), "the MCP gateway")
+	return l, nil
+}
+
+// ToolNames lists the tools of the listener in the order of the session.
+func (l *MCPListener) ToolNames() []string {
+	names := make([]string, 0, len(l.tools))
+	for _, tool := range l.tools {
+		names = append(names, tool.Name)
+	}
+	return names
+}
+
+// Close stops the listener: it refuses each later request and answers 401 to
+// each open request whose response has not started, ends the open calls, and
+// closes the listener and the connections. Close returns once no call is open
+// and no listener remains. It can run more than once.
+func (l *MCPListener) Close() error {
+	l.closeOnce.Do(func() {
+		l.markClosed()
+		l.cancel()
+		l.closeErr = l.shutdown()
+		l.calls.Wait()
+	})
+	return l.closeErr
+}
+
+// route answers initialize, ping, and tools/list itself, passes tools/call
+// to the session, and refuses any other request, such as one for resources,
+// prompts, completion, or logging (Spec 095 Calls). server/discover is the
+// initialize of the newer protocol.
+func (l *MCPListener) route(next mcpsdk.MethodHandler) mcpsdk.MethodHandler {
+	return func(ctx context.Context, method string, req mcpsdk.Request) (mcpsdk.Result, error) {
+		switch method {
+		case "tools/list":
+			return &mcpsdk.ListToolsResult{Tools: l.tools}, nil
+		case "tools/call":
+			if call, ok := req.(*mcpsdk.CallToolRequest); ok {
+				return l.call(ctx, call), nil
+			}
+		case "initialize", "ping", "server/discover":
+			return next(ctx, method, req)
+		}
+		if strings.HasPrefix(method, "notifications/") {
+			return next(ctx, method, req)
+		}
+		return nil, &jsonrpc.Error{Code: jsonrpc.CodeMethodNotFound, Message: fmt.Sprintf("the MCP gateway serves only tools, not %q", method)}
+	}
+}
+
+// call makes one tool call through the session. It ends when the CLI closes
+// its request or the listener closes.
+func (l *MCPListener) call(ctx context.Context, req *mcpsdk.CallToolRequest) *mcpsdk.CallToolResult {
+	if !l.begin() {
+		return &mcpsdk.CallToolResult{Content: []mcpsdk.Content{&mcpsdk.TextContent{Text: "the MCP gateway is closed"}}, IsError: true}
+	}
+	defer l.calls.Done()
+	callCtx, cancel := context.WithCancel(l.ctx)
+	defer cancel()
+	stop := context.AfterFunc(ctx, cancel)
+	defer stop()
+	text, isError := l.session.CallTool(callCtx, req.Params.Name, req.Params.Arguments, l.resultMax)
+	return &mcpsdk.CallToolResult{Content: []mcpsdk.Content{&mcpsdk.TextContent{Text: text}}, IsError: isError}
+}
+
+// begin admits a call, and reports false once the listener closed. An
+// admitted call ends with calls.Done.
+func (l *MCPListener) begin() bool {
+	l.connMu.Lock()
+	defer l.connMu.Unlock()
+	if l.closed.Load() {
+		return false
+	}
+	l.calls.Add(1)
+	return true
+}
+
+// screenGatewayRequest refuses, before it reads the secret, a request whose
+// headers are over maxGatewayHeaderBytes, whose Host is not a loopback name
+// or address, or that has an Origin header (Spec 095 Loopback Listener).
+func screenGatewayRequest(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case headerBytes(r.Header) > maxGatewayHeaderBytes:
+			http.Error(w, "request headers too large", http.StatusRequestEntityTooLarge)
+		case !loopbackHost(r.Host):
+			http.Error(w, "forbidden: the Host is not a loopback name or address", http.StatusForbidden)
+		case len(r.Header.Values("Origin")) > 0:
+			http.Error(w, "forbidden: a request with Origin", http.StatusForbidden)
+		default:
+			next.ServeHTTP(w, r)
+		}
+	})
+}
+
+// headerBytes returns the size of header as the request wrote it.
+func headerBytes(header http.Header) int {
+	size := 0
+	for name, values := range header {
+		for _, value := range values {
+			size += len(name) + len(": ") + len(value) + len("\r\n")
+		}
+	}
+	return size
+}
+
+// loopbackHost reports whether host, the Host of a request with or without
+// its port, is localhost or a loopback address.
+func loopbackHost(host string) bool {
+	if name, _, err := net.SplitHostPort(host); err == nil {
+		host = name
+	}
+	host = strings.TrimSuffix(strings.TrimPrefix(host, "["), "]")
+	if strings.EqualFold(host, "localhost") {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
+}

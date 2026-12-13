@@ -20,6 +20,7 @@ import (
 	llmpkg "github.com/dagucloud/dagu/v2/internal/llm"
 	"github.com/dagucloud/dagu/v2/internal/runctx"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
+	"github.com/dagucloud/dagu/v2/internal/runtime/builtin/internal/agenttools"
 	"github.com/dagucloud/dagu/v2/internal/spec"
 )
 
@@ -36,9 +37,7 @@ func TestMCPServersPinned(t *testing.T) {
 	)
 	ctx := mcpContext(t, gateway)
 
-	exec, err := newChatExecutor(ctx, step)
-	require.NoError(t, err)
-	servers, err := exec.(*Executor).pinMCPTools(ctx, gateway)
+	servers, err := agenttools.PinMCPServers(ctx, gateway, step.LLM.MCPServers, nil, "")
 	require.NoError(t, err)
 	pinned := make(map[string][]string)
 	for _, server := range servers {
@@ -186,7 +185,7 @@ func TestMCPServersWithoutGateway(t *testing.T) {
 	ctx := chatRuntimeContext(t, nil)
 	exec, err := newChatExecutor(ctx, mcpStep(ir.MCPServer{Connection: "docs"}))
 	require.NoError(t, err)
-	require.ErrorIs(t, exec.Run(ctx), errNoMCPGateway)
+	require.ErrorIs(t, exec.Run(ctx), agenttools.ErrNoMCPGateway)
 }
 
 func mcpStep(servers ...ir.MCPServer) ir.Step {

@@ -1,0 +1,123 @@
+// Copyright The Dagu Authors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+package agenttools
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"slices"
+
+	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
+	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
+	"github.com/dagucloud/dagu/v2/internal/connection"
+	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v2/internal/runctx"
+	"github.com/dagucloud/dagu/v2/internal/runtime"
+)
+
+// ErrNoMCPGateway refuses mcp_servers in a run without the MCP gateway, such
+// as a run on a worker.
+var ErrNoMCPGateway = errors.New("gateway_unavailable: this run has no MCP gateway; run the DAG locally")
+
+// StartMCP makes the start checks of servers, the mcp_servers of a step, and
+// returns the gateway's policy of the attempt, whose calls write their lines
+// to stepLog. sources maps each other tool name of the step to the source of
+// the tool, and prefix starts the name of a tool of the gateway as the model
+// or the CLI writes it. The caller closes the session when the attempt ends.
+func StartMCP(ctx context.Context, servers []ir.MCPServer, sources map[string]string, prefix string, stepLog io.Writer) (*MCPSession, error) {
+	rCtx := runtime.GetDAGContext(ctx)
+	if rCtx.MCPGateway == nil {
+		return nil, ErrNoMCPGateway
+	}
+	if err := rCtx.MCPGateway.Admit(ctx); err != nil {
+		return nil, err
+	}
+	// A run gets its connections when it declares one, so only an empty
+	// mcp_servers runs without them.
+	if len(servers) > 0 && rCtx.Connections == nil {
+		return nil, ErrNoMCPGateway
+	}
+	attempt := rCtx.MCPGateway.Attempt()
+	pinned, err := PinMCPServers(ctx, attempt, servers, sources, prefix)
+	if err != nil {
+		attempt.End()
+		return nil, err
+	}
+	return NewMCPSession(ctx, attempt, pinned, stepLog), nil
+}
+
+// PinMCPServers makes the start checks of servers (Spec 095 "Tools", "Tool
+// Names"): each connection is connected and its catalog readable, each name
+// in tools and unattended is in the catalog, each name in unattended is
+// offered, and each offered tool has a name, after prefix, of at most 64
+// characters that no other tool of the step has. sources maps each other
+// tool name of the step to its source. It returns each server with the
+// catalog that attempt read and the tools offered.
+func PinMCPServers(ctx context.Context, attempt runctx.MCPAttempt, servers []ir.MCPServer, sources map[string]string, prefix string) ([]MCPServer, error) {
+	rCtx := runtime.GetDAGContext(ctx)
+	// taken maps each name of the step's tools to the tool that gives it,
+	// for an error that names both.
+	taken := make(map[string]string, len(sources))
+	for name, source := range sources {
+		taken[name] = source
+	}
+	record := runtime.MCPRecordFrom(ctx)
+	var pins []MCPServer
+	for _, server := range servers {
+		conn, err := rCtx.Connections.Connection(ctx, server.Connection)
+		if err != nil {
+			return nil, err
+		}
+		catalog, err := attempt.Tools(ctx, conn)
+		if err != nil {
+			record.Started(conn.Name, "", err)
+			return nil, fmt.Errorf("mcp_servers: %w", err)
+		}
+		// A connection changed since the listing fails its calls, so its
+		// account is left out rather than failing the start.
+		account, err := attempt.Account(ctx, conn, catalog.Generation)
+		if err != nil {
+			logger.Debug(ctx, "Failed to read the account of an MCP connection", tag.Name(conn.Name), tag.Error(err))
+		}
+		record.Started(conn.Name, account, nil)
+		listed := func(name string) bool {
+			return slices.ContainsFunc(catalog.Tools, func(t connection.Tool) bool { return t.Name == name })
+		}
+		for _, name := range slices.Concat(server.Tools, server.Unattended) {
+			if !listed(name) {
+				return nil, fmt.Errorf("mcp_servers: connection %q lists no tool %q", server.Connection, name)
+			}
+		}
+		for _, name := range server.Unattended {
+			if server.Tools != nil && !slices.Contains(server.Tools, name) {
+				return nil, fmt.Errorf("mcp_servers: connection %q: unattended names %q, which tools does not offer", server.Connection, name)
+			}
+		}
+		pinned := MCPServer{Connection: conn, Catalog: catalog}
+		for _, tool := range catalog.Tools {
+			if server.Tools != nil && !slices.Contains(server.Tools, tool.Name) {
+				continue
+			}
+			name := server.ToolName(tool.Name)
+			source := fmt.Sprintf("the tool %q of mcp:%s", tool.Name, server.Connection)
+			if written := prefix + name; len(written) > ir.MaxToolNameLen {
+				return nil, fmt.Errorf("mcp_servers: %s gets the name %q, of %d characters, above the limit of %d",
+					source, written, len(written), ir.MaxToolNameLen)
+			}
+			if other, ok := taken[name]; ok {
+				return nil, fmt.Errorf("mcp_servers: the tool name %q comes from both %s and %s", name, other, source)
+			}
+			taken[name] = source
+			pinned.Tools = append(pinned.Tools, MCPTool{
+				Name:       name,
+				Tool:       tool,
+				Unattended: slices.Contains(server.Unattended, tool.Name),
+			})
+		}
+		pins = append(pins, pinned)
+	}
+	return pins, nil
+}
