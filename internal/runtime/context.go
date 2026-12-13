@@ -156,6 +156,9 @@ var (
 // LogWriterFactory is re-exported from execution package
 type LogWriterFactory = runctx.LogWriterFactory
 
+// AgentStreamSaver is re-exported from the runctx package.
+type AgentStreamSaver = runctx.AgentStreamSaver
+
 // GetDAGContext retrieves the DAGContext from the context.
 // This is a convenience wrapper for execution.GetContext.
 func GetDAGContext(ctx context.Context) Context {

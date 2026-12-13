@@ -201,6 +201,16 @@ const (
 	StreamTypeStderr = 2
 )
 
+// AgentStreamSaver keeps the stream file of an agent.run step on the host
+// that keeps the logs of the run. A LogWriterFactory whose logs go to
+// another host implements it, or the step keeps no stream file there.
+type AgentStreamSaver interface {
+	// SaveAgentStream appends record, the masked stream of one execution of
+	// the step stepName, to the stream file of the step. After an error, the
+	// next record of the step starts where the failed one started.
+	SaveAgentStream(ctx context.Context, stepName string, record io.ReadSeeker) error
+}
+
 // UserEnvsMap returns only user-defined environment variables as a map,
 // excluding OS environment (BaseEnv). Use this for isolated execution environments.
 func (e Context) UserEnvsMap() map[string]string {

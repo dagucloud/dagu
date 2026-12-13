@@ -6,6 +6,7 @@ package harness
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"os"
@@ -732,7 +733,7 @@ func TestSaveStream(t *testing.T) {
 		require.NoError(t, err)
 		_, err = spool.WriteString(stream)
 		require.NoError(t, err)
-		require.NoError(t, saveStream(context.Background(), stdoutLog, spool, masker))
+		require.NoError(t, saveStream(context.Background(), "review", stdoutLog, spool, masker))
 		_ = spool.Close()
 	}
 	data, err := os.ReadFile(stdoutLog + agentStreamSuffix)
@@ -741,4 +742,81 @@ func TestSaveStream(t *testing.T) {
 	lines := strings.Split(strings.TrimSuffix(string(data), "\n"), "\n")
 	require.Len(t, lines, 3, "%q", data)
 	assert.Equal(t, `{"type":"result"}`, lines[2], "the next attempt starts a new record")
+}
+
+// streamLogs stands in for the log stream of a run on a worker to a
+// coordinator that keeps the stream file of each agent.run step. It records
+// each record that it gets, and fails each save with err when it is set.
+type streamLogs struct {
+	workerLogs
+	err     error
+	records chan string
+}
+
+func (s streamLogs) SaveAgentStream(_ context.Context, step string, record io.ReadSeeker) error {
+	data, err := io.ReadAll(record)
+	if err != nil {
+		return err
+	}
+	s.records <- step + ": " + string(data)
+	return s.err
+}
+
+// When the logs of the run go to a coordinator, as on a worker, the stream of
+// an attempt goes there too, masked, as one record of the stream file of the
+// step, and no file of this host keeps it. A stream that the coordinator does
+// not keep fails an otherwise successful attempt with the reason stdout, as
+// in a local run, also when the coordinator keeps no stream file at all. The
+// executor refuses agent.run on a worker, so the attempt runs here with the
+// logs of a worker set after its setup.
+func TestAgentRunWorkerStream(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name string
+		logs runtime.LogWriterFactory
+		// reason is the reason of the failed attempt, or "" for success.
+		reason string
+	}{
+		{name: "Saved", logs: streamLogs{records: make(chan string, 1)}},
+		{name: "SaveFailed", logs: streamLogs{err: errors.New("coordinator unavailable"), records: make(chan string, 1)}, reason: reasonStdout},
+		{name: "NoStreamFile", logs: workerLogs{}, reason: reasonStdout},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			stdoutLog := filepath.Join(t.TempDir(), "review.out")
+			run := newAgentRun(t, ir.AgentRun{Connection: "anthropic-main", Model: "claude-sonnet-4-6", Prompt: "Review."}, nil)
+			run.exec.(executor.StdoutLogAware).SetStdoutLog(stdoutLog)
+			rCtx := runtime.GetDAGContext(run.ctx)
+			rCtx.LogWriterFactory = tc.logs
+			env, done := run.start(t, runtime.WithDAGContext(run.ctx, rCtx))
+
+			secret := env["ANTHROPIC_API_KEY"]
+			run.finish(t, `{"type":"system","subtype":"init","apiKeySource":"`+secret+`"}
+{"type":"result","subtype":"success","is_error":false,"result":"Looks good."}`, "0")
+			err := <-done
+			assert.NoFileExists(t, stdoutLog+agentStreamSuffix, "no file of this host keeps the stream")
+			if logs, ok := tc.logs.(streamLogs); ok {
+				// The attempt saves its stream before it ends.
+				var record string
+				select {
+				case record = <-logs.records:
+				default:
+					require.FailNow(t, "the coordinator got no record")
+				}
+				assert.True(t, strings.HasPrefix(record, `review: {"type":"system"`), record)
+				assert.Contains(t, record, `"result":"Looks good."`)
+				assert.True(t, strings.HasSuffix(record, "\n"), "the record ends its last line")
+				assert.NotContains(t, record, secret)
+			}
+			if tc.reason == "" {
+				require.NoError(t, err)
+				assert.Equal(t, "Looks good.\n", run.stdout.String())
+				return
+			}
+			agentErr, ok := executor.AsAgentError(err)
+			require.True(t, ok, "%v", err)
+			assert.Equal(t, tc.reason, agentErr.Reason)
+			assert.Empty(t, run.stdout.String(), "a failed attempt publishes no result")
+		})
+	}
 }
