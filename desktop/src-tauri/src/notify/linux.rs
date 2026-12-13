@@ -235,7 +235,13 @@ fn icon() -> &'static str {
 /// Writes the app's icon in its Desktop folder unless it is there, and
 /// returns the path of the file.
 fn own_icon() -> Option<String> {
-    let path = service::desktop_folder().ok()?.join(ICON_FILE);
+    own_icon_in(&service::desktop_folder().ok()?)
+}
+
+/// Writes the app's icon in folder unless it is there, and returns the path
+/// of the file.
+fn own_icon_in(folder: &Path) -> Option<String> {
+    let path = folder.join(ICON_FILE);
     if fs::read(&path).ok().as_deref() != Some(ICON) {
         service::write_private(&path, ICON).ok()?;
     }
@@ -247,4 +253,24 @@ fn escape(text: &str) -> String {
     text.replace('&', "&amp;")
         .replace('<', "&lt;")
         .replace('>', "&gt;")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::service::testing::TestDir;
+
+    // The app writes its icon where no package installed one, keeps a file
+    // that holds it, and replaces one that holds other bytes.
+    #[test]
+    fn own_icon_writes_the_icon_once() {
+        let dir = TestDir::new();
+        let path = own_icon_in(&dir.0).unwrap();
+        assert_eq!(fs::read(&path).unwrap(), ICON);
+
+        assert_eq!(own_icon_in(&dir.0).unwrap(), path);
+        fs::write(&path, b"other").unwrap();
+        assert_eq!(own_icon_in(&dir.0).unwrap(), path);
+        assert_eq!(fs::read(&path).unwrap(), ICON);
+    }
 }
