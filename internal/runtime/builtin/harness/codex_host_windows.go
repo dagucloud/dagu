@@ -24,11 +24,13 @@ const (
 	defaultProgramData = `C:\ProgramData`
 )
 
-// codexHostConfigPatterns returns the configuration files of the host that
-// codex loads on Windows, whatever its CODEX_HOME: config.toml in the system
-// folder, and the requirements file that the 64-bit machine policy names,
-// or else requirements.toml in the system folder. It resolves both as codex
-// does. A policy that Dagu cannot read is an error.
+// codexHostConfigPatterns returns the configuration files and the skill
+// folders of the host that codex reads on Windows, whatever its CODEX_HOME:
+// config.toml and the skills of the system folder, the requirements file
+// that the 64-bit machine policy names, or else requirements.toml in the
+// system folder, and the skills of the user in the profile folder, which
+// codex finds through the known folder and not through HOME. It resolves
+// each as codex does. A policy that Dagu cannot read is an error.
 func codexHostConfigPatterns() ([]string, error) {
 	programData, err := windows.KnownFolderPath(windows.FOLDERID_ProgramData, 0)
 	if err != nil || programData == "" {
@@ -50,5 +52,10 @@ func codexHostConfigPatterns() ([]string, error) {
 	case !errors.Is(err, registry.ErrNotExist):
 		return nil, err
 	}
-	return []string{filepath.Join(dir, "config.toml"), requirements}, nil
+	paths := []string{filepath.Join(dir, "config.toml"), requirements, filepath.Join(dir, "skills")}
+	profile, err := windows.KnownFolderPath(windows.FOLDERID_Profile, 0)
+	if err != nil {
+		return nil, err
+	}
+	return append(paths, filepath.Join(profile, ".agents", "skills")), nil
 }

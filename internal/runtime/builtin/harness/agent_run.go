@@ -92,10 +92,8 @@ type agentHarness struct {
 type agentDialect struct {
 	// check, when set, fails the attempt before its CLI starts.
 	check func() error
-	// launch returns the arguments of the CLI for one attempt, the
-	// variables that its environment gets after those of the adapter, and
-	// its stdin, or nil for none.
-	launch func(in agentInvocation) (args, env []string, stdin io.Reader)
+	// launch returns the command of the CLI for one attempt.
+	launch func(in agentInvocation) agentCommand
 	// bridgeConfig writes what tells the CLI about bridge, or about no bridge
 	// when it is nil, either in configDir, the config directory of the
 	// attempt that the adapter made, or in a new folder of step that the CLI
@@ -134,14 +132,29 @@ var agentDialects = map[string]agentDialect{
 	},
 }
 
+// agentCommand is the command of the CLI of one attempt.
+type agentCommand struct {
+	args []string
+	// env holds the variables that the environment of the CLI gets after
+	// those of the adapter.
+	env []string
+	// stdin is the stdin of the CLI, or nil for none.
+	stdin io.Reader
+	// dir is the working directory of the CLI, or "" for that of the step.
+	dir string
+}
+
 // agentInvocation is what the command of one attempt of an agent.run step
 // needs, in the terms of every provider.
 type agentInvocation struct {
 	// attempt is the config of the attempt: its provider, and its flags with
 	// the defaults of the provider and the options of the relay.
 	attempt providerConfig
-	prompt  string
-	model   string
+	// configDir is the empty config directory of the attempt that the
+	// adapter made.
+	configDir string
+	prompt    string
+	model     string
 	// effort is empty when the step has no key effort.
 	effort string
 	// system is empty when the step has no key system, or one that adds no
@@ -380,13 +393,13 @@ func (a *agentHarness) run(ctx context.Context) error {
 	// The dialect gets the options that point the CLI at the relay, as
 	// harness.run passes them.
 	cfg.flags = conn.flags(cfg.flags)
-	args, env, stdin := a.dialect.launch(agentInvocation{
-		attempt: cfg, prompt: prompt, model: model, effort: run.Effort, system: system,
+	command := a.dialect.launch(agentInvocation{
+		attempt: cfg, configDir: conn.configDir, prompt: prompt, model: model, effort: run.Effort, system: system,
 		tools: run.CLI, bridge: bridge, bridgeConfig: bridgeConfig,
 		agentDir: agentDir, maxTurns: run.MaxToolIterations, jsonSchema: string(jsonSchema),
 	})
 	watchBridge := bridge != nil && a.dialect.bridgeUnreached != nil
-	exitCode, waitErr, err := a.runCLI(ctx, cfg, args, env, stdin, spool, watchBridge, conn)
+	exitCode, waitErr, err := a.runCLI(ctx, cfg, command, spool, watchBridge, conn)
 	if err != nil {
 		return err
 	}
@@ -553,14 +566,13 @@ func (a *agentHarness) endAttempt(conn *modelConnection, failure *executor.Agent
 	return failure
 }
 
-// runCLI runs the CLI of cfg with args, the variables env and stdin, which
-// may be nil, on the relay of conn, with its stdout in spool, and keeps the
-// tail of its stderr in stderrTail. It returns the
+// runCLI runs command, the CLI of cfg, on the relay of conn, with its stdout
+// in spool, and keeps the tail of its stderr in stderrTail. It returns the
 // exit code and the error of the process, or err when the CLI did not
 // start. The step's timeout or cancel stops the CLI with the exit code 124.
 // With watchBridge, it also stops the CLI once it tells that it did not
 // reach the tool bridge (Spec 091, "Check at start").
-func (a *agentHarness) runCLI(ctx context.Context, cfg providerConfig, args, env []string, stdin io.Reader, spool *os.File, watchBridge bool, conn *modelConnection) (exitCode int, waitErr, err error) {
+func (a *agentHarness) runCLI(ctx context.Context, cfg providerConfig, command agentCommand, spool *os.File, watchBridge bool, conn *modelConnection) (exitCode int, waitErr, err error) {
 	a.mu.Lock()
 	// Checked under the lock that registers the process, so a stop either
 	// keeps it from starting or finds it to stop.
@@ -570,12 +582,15 @@ func (a *agentHarness) runCLI(ctx context.Context, cfg providerConfig, args, env
 	}
 	tw := executor.NewTailWriterWithEncoding(conn.stepLog, 0, runtime.GetEnv(ctx).LogEncodingCharset)
 	a.stderrTail = tw
-	cmd, err := a.invocationCommand(ctx, cfg, args, stdin, spool, tw)
+	cmd, err := a.invocationCommand(ctx, cfg, command.args, command.stdin, spool, tw)
 	if err != nil {
 		a.mu.Unlock()
 		return 0, nil, err
 	}
-	cmd.Env = append(conn.environ(cmd.Env), env...)
+	cmd.Env = append(conn.environ(cmd.Env), command.env...)
+	if command.dir != "" {
+		cmd.Dir = command.dir
+	}
 	if cmd.Dir != "" {
 		if err := os.MkdirAll(cmd.Dir, 0o750); err != nil {
 			a.mu.Unlock()

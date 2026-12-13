@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
@@ -23,8 +24,17 @@ var providerConfig = regexp.MustCompile(`^model_providers\.dagu=\{.*base_url="([
 // 200. With --json, as an agent.run step runs it, it reads its prompt from
 // stdin, adds a line to calls.txt, and prints the answer as the agent
 // message of a stream of JSON events instead. The fake of Spec 091 covers
-// the rest of agent.run.
+// the rest of agent.run. It writes its files in the project, the parent of
+// the folder of its executable, since an agent.run step runs it in a folder
+// of the attempt.
 func main() {
+	exe, err := os.Executable()
+	if err != nil {
+		fail(err)
+	}
+	if err := os.Chdir(filepath.Dir(filepath.Dir(exe))); err != nil {
+		fail(err)
+	}
 	events := slices.Contains(os.Args, "--json")
 	input := "Review."
 	if events {

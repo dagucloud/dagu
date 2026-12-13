@@ -54,18 +54,34 @@ var codexAgentSettings = []string{
 	`feedback.enabled=false`,
 	`otel.metrics_exporter="none"`,
 	`history.persistence="none"`,
+	// No folder above the working directory counts as a project, so the CLI
+	// loads no skill or configuration of a repository around it.
+	`project_root_markers=[]`,
+	// The permission profile of every tool denies each read, so a tool that
+	// reads a file, such as the verification of a patch, answers alike for
+	// every path, whether the file exists or not.
+	`default_permissions="` + codexPermissionProfile + `"`,
+	`permissions.` + codexPermissionProfile + `.filesystem={"/"="deny"}`,
 }
 
+// codexPermissionProfile names the permission profile of an attempt.
+const codexPermissionProfile = "dagu"
+
+// codexHomeVar names the home directory of the user for codex on Unix, below
+// which it looks for skills.
+const codexHomeVar = "HOME"
+
 // checkCodexHost fails a step of codex before its CLI starts while the host
-// has a configuration file that codex loads beside its arguments. Such a
-// file can add an MCP server, change the model route or rank above the
-// settings of the attempt, and no argument removes it.
+// has a configuration file or a skill folder that codex reads beside its
+// arguments. Such a file can add an MCP server, change the model route,
+// rank above the settings of the attempt or give the model a skill, and no
+// argument removes it.
 func checkCodexHost() error {
 	patterns, err := codexHostConfigPatterns()
 	if err == nil {
 		var path string
 		if path, err = firstCodexHostConfig(patterns); err == nil && path != "" {
-			return fmt.Errorf("agent.run: codex loads the configuration file %s of the host, which can change the model route or the tools of the CLI; a codex step does not run while it exists", path)
+			return fmt.Errorf("agent.run: codex reads %s of the host, which can change the model route, the tools or the skills of the CLI; a codex step does not run while it exists", path)
 		}
 	}
 	if err != nil {
@@ -96,12 +112,14 @@ func firstCodexHostConfig(paths []string) (string, error) {
 	return "", nil
 }
 
-// codexLaunch returns the arguments of an attempt of codex for in, and the
+// codexLaunch returns the command of an attempt of codex for in, with the
 // prompt as its stdin. The CLI reads the prompt from stdin, so a prompt that
 // starts with "-" is never an option, and it waits for the end of stdin, so
-// the reader ends.
-func codexLaunch(in agentInvocation) (args, env []string, stdin io.Reader) {
-	args = []string{"exec", "--json", "--ephemeral", "--skip-git-repo-check", "--strict-config"}
+// the reader ends. The CLI runs in the empty config directory of the attempt,
+// which is also its home directory, so it finds no skill of the user or of a
+// repository.
+func codexLaunch(in agentInvocation) agentCommand {
+	args := []string{"exec", "--json", "--ephemeral", "--skip-git-repo-check", "--strict-config"}
 	if in.model != "" {
 		args = append(args, "--model", in.model)
 	}
@@ -114,7 +132,12 @@ func codexLaunch(in agentInvocation) (args, env []string, stdin io.Reader) {
 	for _, setting := range settings {
 		args = append(args, "--"+codexConfigFlag, setting)
 	}
-	return append(args, "--", "-"), nil, strings.NewReader(in.prompt)
+	return agentCommand{
+		args:  append(args, "--", "-"),
+		env:   []string{codexHomeVar + "=" + in.configDir},
+		stdin: strings.NewReader(in.prompt),
+		dir:   in.configDir,
+	}
 }
 
 // tomlString returns text as a TOML basic string, the value form of a

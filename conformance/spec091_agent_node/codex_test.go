@@ -38,6 +38,9 @@ var codexSettings = []string{
 	"--config", `feedback.enabled=false`,
 	"--config", `otel.metrics_exporter="none"`,
 	"--config", `history.persistence="none"`,
+	"--config", `project_root_markers=[]`,
+	"--config", `default_permissions="dagu"`,
+	"--config", `permissions.dagu.filesystem={"/"="deny"}`,
 }
 
 // codexArgs returns the arguments of an attempt of codex with model, the
@@ -71,6 +74,9 @@ func TestCodexTextResult(t *testing.T) {
 	require.Equal(t, codexArgs(t, argv, "gpt-5", true, "--config", `developer_instructions="Be brief."`), argv)
 	require.Equal(t, "text", p.file("stdin.1.txt"))
 	require.Equal(t, "0", p.file("home.1.txt"), "CODEX_HOME holds no login and no config")
+	home := p.file("codex_home.1.txt")
+	require.Equal(t, home, p.file("user_home.1.txt"), "HOME is the empty folder of the attempt")
+	require.Equal(t, "true", p.file("cwd.1.txt"), "the CLI runs in the empty folder of the attempt")
 	env := strings.Split(p.file("env.1.txt"), "\n")
 	require.Contains(t, env, "CODEX_HOME")
 	require.Contains(t, env, "MODEL_RELAY_API_KEY")

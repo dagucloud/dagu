@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -12,16 +13,27 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 )
 
-// codex is a fake Codex CLI for Spec 091. It never calls the model API. Each
-// run is one attempt n, counted by the lines of calls.txt in its working
-// directory. It writes its arguments as a JSON array to argv.<n>.json, the
-// sorted names of its environment to env.<n>.txt, the path of its
-// CODEX_HOME to codex_home.<n>.txt and the number of entries in it to
-// home.<n>.txt, and its stdin, which it reads to the end, to stdin.<n>.txt.
-// It then plays the scenario that the first word of the prompt names, with
-// attempt n.
+// codex is a fake Codex CLI for Spec 091. It never calls the model API. It
+// writes its files in the project, the parent of the folder of its
+// executable, since it runs in a folder of the attempt. Each run is one
+// attempt n, counted by the lines of calls.txt. It writes its arguments as a
+// JSON array to argv.<n>.json, the sorted names of its environment to
+// env.<n>.txt, the path of its CODEX_HOME to codex_home.<n>.txt and the
+// number of entries in it to home.<n>.txt, whether its working directory is
+// that folder to cwd.<n>.txt, its HOME to user_home.<n>.txt, and its stdin,
+// which it reads to the end, to stdin.<n>.txt. It then plays the scenario that the first word of
+// the prompt names, with attempt n.
 func main() {
+	cwd, err := os.Stat(".")
+	check(err)
+	home, err := os.Stat(os.Getenv("CODEX_HOME"))
+	check(err)
+	exe, err := os.Executable()
+	check(err)
+	check(os.Chdir(filepath.Dir(filepath.Dir(exe))))
 	n := countAttempt()
+	check(os.WriteFile(fmt.Sprintf("cwd.%d.txt", n), []byte(fmt.Sprint(os.SameFile(cwd, home))), 0o600))
+	check(os.WriteFile(fmt.Sprintf("user_home.%d.txt", n), []byte(os.Getenv("HOME")), 0o600))
 	data, err := json.Marshal(os.Args[1:])
 	check(err)
 	check(os.WriteFile(fmt.Sprintf("argv.%d.json", n), data, 0o600))

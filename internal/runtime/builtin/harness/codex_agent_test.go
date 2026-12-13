@@ -74,6 +74,9 @@ func TestAgentRunCodex(t *testing.T) {
 		"--config", `feedback.enabled=false`,
 		"--config", `otel.metrics_exporter="none"`,
 		"--config", `history.persistence="none"`,
+		"--config", `project_root_markers=[]`,
+		"--config", `default_permissions="dagu"`,
+		"--config", `permissions.dagu.filesystem={"/"="deny"}`,
 		// The system text is one TOML string, also with a quote, a line end
 		// and a control character.
 		"--config", `developer_instructions="Be \"brief\".\n\tNo\u0001 nits."`,
@@ -83,6 +86,10 @@ func TestAgentRunCodex(t *testing.T) {
 	secret := env["MODEL_RELAY_API_KEY"]
 	assert.NotContains(t, args, secret)
 	assert.Empty(t, run.file(t, "config"), "CODEX_HOME holds no login and no config")
+	assert.Equal(t, env["CODEX_HOME"], env["HOME"], "HOME is the empty folder of the attempt")
+	home, err := filepath.EvalSymlinks(env["CODEX_HOME"])
+	require.NoError(t, err)
+	assert.Equal(t, home, strings.TrimSpace(run.file(t, "pwd")), "the CLI runs in the empty folder of the attempt")
 
 	run.finish(t, `{"type":"thread.started","thread_id":"t-1"}
 {"type":"item.completed","item":{"id":"item_0","type":"error","message":"Model metadata for gpt-5 not found."}}

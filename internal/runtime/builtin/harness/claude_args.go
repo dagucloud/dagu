@@ -4,7 +4,6 @@
 package harness
 
 import (
-	"io"
 	"slices"
 	"strconv"
 	"strings"
@@ -42,13 +41,14 @@ type claudeInvocation struct {
 }
 
 // claudeLaunch returns the arguments of an attempt of claude for in. claude
-// needs no variable beyond those of its adapter, and no stdin.
-func claudeLaunch(in agentInvocation) (args, env []string, stdin io.Reader) {
-	return claudeInvocation{
+// needs no variable beyond those of its adapter and no stdin, and runs in
+// the working directory of the step.
+func claudeLaunch(in agentInvocation) agentCommand {
+	return agentCommand{args: claudeInvocation{
 		prompt: in.prompt, model: in.model, effort: in.effort, system: in.system,
 		tools: in.tools, bridgeRules: bridgeAllowRules(in.bridge),
 		mcpConfig: in.bridgeConfig, agentDir: in.agentDir, maxTurns: in.maxTurns, jsonSchema: in.jsonSchema,
-	}.args(), nil, nil
+	}.args()}
 }
 
 // args returns the arguments in the order of Spec 091, "Flags of the claude
