@@ -39,8 +39,7 @@ const ASKED: &str = "Choose Allow in the notification that just appeared.";
 /// A notification, which opens target when the user clicks it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Notice {
-    /// What the notice tells of target, such as that it failed. A notice
-    /// replaces the earlier one of the same kind about the same target.
+    /// What the notice tells of target, such as that it failed.
     pub(crate) kind: &'static str,
     pub(crate) title: String,
     pub(crate) body: String,
@@ -61,9 +60,11 @@ pub(crate) enum Target {
     Dagu,
 }
 
-/// Whether the OS shows the notifications of the app.
+/// Whether the OS shows the notifications of the app. Only macOS asks the
+/// user, and Linux has no permission at all.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub(crate) enum Permission {
     /// The OS has not asked the user yet.
     NotAsked,
@@ -84,21 +85,6 @@ pub(crate) struct Notifications {
     /// The name of the OS settings that turn them on and off, where they
     /// have any.
     pub(crate) settings: Option<&'static str>,
-}
-
-impl Notice {
-    /// Returns the ID of the notice, from which target can be read again,
-    /// also by a later start of the app.
-    fn id(&self) -> String {
-        format!("{}\n{}", self.kind, self.target.text())
-    }
-}
-
-/// Returns the target of the notice with the ID id.
-fn target_of(id: &str) -> Target {
-    id.split_once('\n')
-        .and_then(|(_, target)| Target::read(target))
-        .unwrap_or(Target::Dagu)
 }
 
 impl Target {
@@ -207,20 +193,15 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_id_of_a_notice_names_its_target() {
+    fn the_text_of_a_target_reads_back() {
         let run = |approval| Target::Run {
             name: "etl".to_owned(),
             dag_run_id: "0193a".to_owned(),
             approval,
         };
         for target in [run(false), run(true), Target::Dagu] {
-            let notice = Notice {
-                kind: "failed",
-                title: String::new(),
-                body: String::new(),
-                target: target.clone(),
-            };
-            assert_eq!(target_of(&notice.id()), target);
+            assert_eq!(Target::read(&target.text()), Some(target));
         }
+        assert_eq!(Target::read("open"), None);
     }
 }

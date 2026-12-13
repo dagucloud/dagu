@@ -24,7 +24,7 @@ use objc2_user_notifications::{
 };
 use tauri::AppHandle;
 
-use super::{Notice, Permission};
+use super::{Notice, Permission, Target};
 use crate::window;
 
 /// The OS settings that turn the notifications of the app on and off.
@@ -71,7 +71,7 @@ define_class!(
             completion: &DynBlock<dyn Fn()>,
         ) {
             let id = response.notification().request().identifier().to_string();
-            super::open(self.ivars(), super::target_of(&id));
+            super::open(self.ivars(), target_of(&id));
             completion.call(());
         }
     }
@@ -162,6 +162,20 @@ pub(super) fn open_settings() -> io::Result<()> {
     window::open(format!("{SETTINGS_PANE}{id}"))
 }
 
+/// Returns the ID of notice, from which its target can be read again, also
+/// by a later start of the app. A notice replaces the earlier one of the
+/// same ID.
+fn id(notice: &Notice) -> String {
+    format!("{}\n{}", notice.kind, notice.target.text())
+}
+
+/// Returns the target of the notice with the ID id.
+fn target_of(id: &str) -> Target {
+    id.split_once('\n')
+        .and_then(|(_, target)| Target::read(target))
+        .unwrap_or(Target::Dagu)
+}
+
 fn bundle_id() -> Option<&'static str> {
     BUNDLE_ID.get().and_then(Option::as_deref)
 }
@@ -175,7 +189,7 @@ fn add(notice: &Notice) {
     // Notification Center groups the notices of one kind.
     content.setThreadIdentifier(&NSString::from_str(notice.kind));
     let request = UNNotificationRequest::requestWithIdentifier_content_trigger(
-        &NSString::from_str(&notice.id()),
+        &NSString::from_str(&id(notice)),
         &content,
         None,
     );
@@ -187,4 +201,27 @@ fn add(notice: &Notice) {
     });
     UNUserNotificationCenter::currentNotificationCenter()
         .addNotificationRequest_withCompletionHandler(&request, Some(&added));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_id_of_a_notice_names_its_target() {
+        let run = Target::Run {
+            name: "etl".to_owned(),
+            dag_run_id: "0193a".to_owned(),
+            approval: true,
+        };
+        for target in [run, Target::Dagu] {
+            let notice = Notice {
+                kind: "waiting",
+                title: String::new(),
+                body: String::new(),
+                target: target.clone(),
+            };
+            assert_eq!(target_of(&id(&notice)), target);
+        }
+    }
 }
