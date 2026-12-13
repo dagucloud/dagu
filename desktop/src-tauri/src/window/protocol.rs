@@ -8,8 +8,9 @@
 //! shows the splash page.
 
 use std::io::{self, BufReader, Read};
+use std::time::{Duration, Instant};
 
-use tauri::http::header::{ACCEPT, CONTENT_SECURITY_POLICY, CONTENT_TYPE};
+use tauri::http::header::{ACCEPT, CACHE_CONTROL, CONTENT_SECURITY_POLICY, CONTENT_TYPE};
 use tauri::http::{HeaderValue, Method, Request, Response, StatusCode};
 
 use super::http;
@@ -57,13 +58,11 @@ const REFUSED_ROUTES: &[&str] = &[
     "/users/*/reset-password",
 ];
 const REFUSED: &str = "The Dagu Desktop window does not take passwords or issue tokens. Open Dagu in your browser for this.";
-/// How many seconds the page that says why Dagu is not available waits
-/// before it loads its address again.
-const RETRY_SECONDS: u32 = 3;
-/// The page that the window shows while Dagu starts. It does not load its
-/// address again, as each load would be a refused request; the app loads
-/// the window again once the socket accepts the desktop user.
+/// Give the service time to start before showing a connection error.
+const STARTUP_GRACE: Duration = Duration::from_secs(3);
+const PREPARING: &str = "Preparing your desktop session";
 const SPLASH: &str = include_str!("../../../splash/index.html");
+const MASCOT: &[u8] = include_bytes!("../../../../assets/images/mascot.png");
 
 /// Answers request, a request of a page of the window.
 pub(super) fn answer(locator: &Locator, request: &Request<Vec<u8>>) -> Response<Vec<u8>> {
@@ -77,13 +76,39 @@ pub(super) fn answer(locator: &Locator, request: &Request<Vec<u8>>) -> Response<
 
 /// Returns the response to request, before the policy headers.
 fn respond(locator: &Locator, request: &Request<Vec<u8>>) -> Response<Vec<u8>> {
+    // The splash must load before there is a server to serve images.
+    if request.method() == Method::GET && request.uri().path() == "/.dagu-desktop/mascot.png" {
+        return Response::builder()
+            .header(CONTENT_TYPE, "image/png")
+            .header(CACHE_CONTROL, "private, max-age=86400")
+            .body(MASCOT.to_vec())
+            .expect("the response is valid");
+    }
+    // Readiness changes must not replace the splash and restart its animation.
+    if request.method() == Method::GET && request.uri().path() == "/.dagu-desktop/startup" {
+        let state = match locator.report() {
+            Ok(report) if report.refused.is_some() => serde_json::json!({ "stage": PREPARING }),
+            Ok(_) => serde_json::json!({ "ready": true }),
+            Err(err) => serde_json::json!({ "error": err.0 }),
+        };
+        return Response::builder()
+            .header(CONTENT_TYPE, "application/json")
+            .header(CACHE_CONTROL, "no-store")
+            .body(state.to_string().into_bytes())
+            .expect("the response is valid");
+    }
     // The web UI would show its sign-in forms, whose passwords the window
     // refuses.
     if wants_page(request) {
         match locator.report() {
             Ok(Report {
                 refused: Some(_), ..
-            }) => return html(StatusCode::SERVICE_UNAVAILABLE, SPLASH.to_owned()),
+            }) => {
+                return html(
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    SPLASH.replace("<!-- stage -->", PREPARING),
+                );
+            }
             Ok(_) => {}
             Err(err) => return unavailable(request, &err),
         }
@@ -150,26 +175,24 @@ fn wants_page(request: &Request<Vec<u8>>) -> bool {
         .is_some_and(|accept| accept.contains("text/html"))
 }
 
-/// Answers a request that cannot reach Dagu: a page that says why and
-/// loads its address again every RETRY_SECONDS until Dagu answers, or an
-/// API error for a request that is not for a page.
+/// Returns the splash for a page and an API error for other requests.
 fn unavailable(request: &Request<Vec<u8>>, reason: &Unavailable) -> Response<Vec<u8>> {
     if !wants_page(request) {
         return json_error(StatusCode::BAD_GATEWAY, "bad_gateway", &reason.0);
     }
-    let page = format!(
-        "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\">\
-         <meta http-equiv=\"refresh\" content=\"{}\"><title>{}</title>\
-         <style>:root{{color-scheme:light dark}}body{{font-family:-apple-system,BlinkMacSystemFont,\
-         'Segoe UI',Roboto,sans-serif;margin:0;min-height:100vh;display:flex;flex-direction:column;\
-         align-items:center;justify-content:center;gap:12px}}h1{{font-size:20px;margin:0}}\
-         p{{margin:0;font-size:14px}}</style></head><body><h1>Dagu is not available</h1>\
-         <p>{}</p><p><a href=\"/\">Try again</a></p></body></html>",
-        RETRY_SECONDS,
-        super::TITLE,
-        escape(&reason.0)
-    );
-    html(StatusCode::BAD_GATEWAY, page)
+    let elapsed = super::STARTED.get().map_or(Duration::MAX, Instant::elapsed);
+    html(StatusCode::BAD_GATEWAY, retry_page(reason, elapsed))
+}
+
+fn retry_page(reason: &Unavailable, elapsed: Duration) -> String {
+    let page = SPLASH.replace("<!-- stage -->", "Connecting to the local service");
+    // Only the first attempt hides errors. Service setup may still be
+    // waiting for launchd or a user decision when the page retries.
+    if elapsed < STARTUP_GRACE {
+        page
+    } else {
+        page.replace("<!-- reason -->", &escape(&reason.0))
+    }
 }
 
 /// Answers the root of the origin, where the window opens, with a page that
@@ -346,6 +369,7 @@ mod tests {
         let response = answer(&desktop.locator(), &page("/dags"));
 
         assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(startup_state(&desktop.locator())["stage"], PREPARING);
         let body = String::from_utf8(response.body().clone()).unwrap();
         assert!(body.contains("Starting Dagu"), "{body}");
         assert!(
@@ -355,6 +379,38 @@ mod tests {
                 .all(|request| !request.head.starts_with("GET /dags ")),
             "the page reached Dagu"
         );
+    }
+
+    #[test]
+    fn mascot_loads_without_a_service() {
+        let desktop = Desktop::new(PROFILE, echo);
+        let socket = desktop.run().join(format!("{}.sock", &PROFILE[..16]));
+        std::fs::remove_file(socket).unwrap();
+        let locator = desktop.locator();
+        let request = Request::get(format!("{}/.dagu-desktop/mascot.png", super::super::ORIGIN))
+            .body(Vec::new())
+            .unwrap();
+        let image = answer(&locator, &request);
+        assert_eq!(image.status(), StatusCode::OK);
+        assert_eq!(image.headers()[CONTENT_TYPE], "image/png");
+        assert!(image.body().starts_with(b"\x89PNG\r\n\x1a\n"));
+    }
+
+    #[test]
+    fn retry_during_startup() {
+        let reason = Unavailable("Dagu is not running.".to_owned());
+        let page = retry_page(&reason, Duration::ZERO);
+        assert!(page.contains("Starting Dagu"));
+        assert!(page.contains("Connecting to the local service"));
+        assert!(!page.contains(&reason.0));
+    }
+
+    #[test]
+    fn startup_retry_explains_a_missing_service() {
+        let reason = Unavailable("Dagu is not running.".to_owned());
+        let page = retry_page(&reason, STARTUP_GRACE);
+        assert!(page.contains(&reason.0));
+        assert!(page.contains("Try again"));
     }
 
     #[test]
@@ -372,9 +428,12 @@ mod tests {
         assert_eq!(error["code"], "bad_gateway");
     }
 
-    // The page that says Dagu is not running loads its own address again,
-    // so the window shows the UI once Dagu answers, with no click on Try
-    // again.
+    fn startup_state(locator: &Locator) -> serde_json::Value {
+        let response = answer(locator, &page("/.dagu-desktop/startup"));
+        assert_eq!(response.headers()[CACHE_CONTROL], "no-store");
+        serde_json::from_slice(response.body()).unwrap()
+    }
+
     #[test]
     fn answer_retries_an_unavailable_server() {
         let desktop = Desktop::new(PROFILE, echo);
@@ -387,11 +446,10 @@ mod tests {
         let response = answer(&locator, &dag);
 
         assert_eq!(response.status(), StatusCode::BAD_GATEWAY);
-        let body = String::from_utf8(response.body().clone()).unwrap();
-        let refresh = format!("<meta http-equiv=\"refresh\" content=\"{RETRY_SECONDS}\">");
-        assert!(body.contains(&refresh), "{body}");
+        assert_eq!(startup_state(&locator)["error"], "Dagu is not running.");
         // Dagu answers on its socket again: the same address shows the UI.
         std::fs::rename(&aside, &socket).unwrap();
+        assert_eq!(startup_state(&locator)["ready"], true);
         assert_eq!(answer(&locator, &dag).status(), StatusCode::CREATED);
         // The check of the desktop user comes first.
         let received = desktop.received.try_iter().last().unwrap();

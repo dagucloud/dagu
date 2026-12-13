@@ -9,7 +9,9 @@ import (
 	"testing"
 
 	"github.com/dagucloud/dagu/v2/api/v1"
+	"github.com/dagucloud/dagu/v2/internal/auth"
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
+	persisfile "github.com/dagucloud/dagu/v2/internal/persis/file"
 	"github.com/dagucloud/dagu/v2/internal/persis/file/projectregistry"
 	"github.com/dagucloud/dagu/v2/internal/project"
 	"github.com/dagucloud/dagu/v2/internal/test"
@@ -211,6 +213,34 @@ func TestAPIKeys_ProjectManagerManagesOnlyItsKeys(t *testing.T) {
 	assert.Empty(t, listAPIKeyNames(t, server, manager.Key))
 }
 
+// A service-account key is listed, read, and managed with its account's
+// access, also when the key's stored copy is narrower: a project manager
+// loses a key whose account gained a server-wide role.
+func TestAPIKeys_ProjectManagerUsesAccountAccess(t *testing.T) {
+	t.Parallel()
+	server := setupProjectsAuthServer(t, "payments", "infra")
+	adminToken := getAdminToken(t, server)
+	manager := createProjectManagerKey(t, server, adminToken)
+	runner := createAPIKey(t, server, adminToken,
+		newProjectAPIKeyRequest("payments-runner", api.ProjectGrant{Project: "payments", Role: api.UserRoleOperator}))
+	assert.Equal(t, []string{"payments-runner"}, listAPIKeyNames(t, server, manager.Key))
+
+	accounts := persisfile.NewServerStores(server.Config).ServiceAccountStore()
+	account, err := accounts.GetByID(context.Background(), *runner.ApiKey.ServiceAccountId)
+	require.NoError(t, err)
+	account.WorkspaceAccess = auth.AllWorkspaceAccess()
+	account.ProjectGrants = nil
+	require.NoError(t, accounts.Update(context.Background(), account))
+
+	assert.Empty(t, listAPIKeyNames(t, server, manager.Key))
+	runnerPath := "/api/v1/api-keys/" + runner.ApiKey.Id
+	server.Client().Get(runnerPath).WithBearerToken(manager.Key).ExpectStatus(http.StatusNotFound).Send(t)
+	server.Client().Delete(runnerPath).WithBearerToken(manager.Key).ExpectStatus(http.StatusNotFound).Send(t)
+	var got api.APIKeyResponse
+	server.Client().Get(runnerPath).WithBearerToken(adminToken).ExpectStatus(http.StatusOK).Send(t).Unmarshal(t, &got)
+	assert.True(t, got.ApiKey.WorkspaceAccess.All)
+}
+
 // A key owned by another user needs an admin, even when its grants name only
 // projects the caller manages: a manager must not change what a key acting
 // as that user may do.
@@ -277,4 +307,55 @@ func TestAPIKeys_ProjectGrantsIgnoredWhileProjectsOff(t *testing.T) {
 	resp.Unmarshal(t, &got)
 	assert.Nil(t, got.ApiKey.ProjectGrants)
 	assert.True(t, got.ApiKey.WorkspaceAccess.All)
+}
+
+// A user's key answers its effective access under its owner's current
+// access, and a request with the key has the roles that access gives: the
+// projects the key lists are those of its effective grants, with their roles.
+func TestAPIKeys_UserKeyEffectiveAccess(t *testing.T) {
+	t.Parallel()
+	server := setupProjectsAuthServer(t, "payments", "infra")
+	adminToken := getAdminToken(t, server)
+	ownerGrants := api.ProjectGrants{
+		{Project: "payments", Role: api.UserRoleViewer},
+		{Project: "infra", Role: api.UserRoleManager},
+	}
+	resp := server.Client().Post("/api/v1/users", api.CreateUserRequest{
+		Username:        "alice",
+		Password:        "alicepass123",
+		Role:            api.UserRoleViewer,
+		WorkspaceAccess: &api.WorkspaceAccess{All: false, Grants: []api.WorkspaceGrant{}},
+		ProjectGrants:   &ownerGrants,
+	}).WithBearerToken(adminToken).ExpectStatus(http.StatusCreated).Send(t)
+	var owner api.UserResponse
+	resp.Unmarshal(t, &owner)
+
+	request := newProjectAPIKeyRequest("alice-laptop",
+		api.ProjectGrant{Project: "payments", Role: api.UserRoleDeveloper},
+		api.ProjectGrant{Project: "infra", Role: api.UserRoleOperator})
+	request.AttributionClass = api.CreateAPIKeyRequestAttributionClassUserOwned
+	request.OwnerUserId = &owner.User.Id
+	created := createAPIKey(t, server, adminToken, request)
+
+	var got api.APIKeyResponse
+	server.Client().Get("/api/v1/api-keys/"+created.ApiKey.Id).
+		WithBearerToken(adminToken).ExpectStatus(http.StatusOK).Send(t).Unmarshal(t, &got)
+	require.NotNil(t, got.ApiKey.EffectiveAccess)
+	require.NotNil(t, got.ApiKey.EffectiveAccess.ProjectGrants)
+	effective := *got.ApiKey.EffectiveAccess.ProjectGrants
+	assert.ElementsMatch(t, api.ProjectGrants{
+		{Project: "payments", Role: api.UserRoleViewer},
+		{Project: "infra", Role: api.UserRoleOperator},
+	}, effective)
+	assert.ElementsMatch(t, *request.ProjectGrants, *got.ApiKey.ProjectGrants, "the key's own grants stay as set")
+	assert.Equal(t, created.ApiKey.EffectiveAccess, got.ApiKey.EffectiveAccess)
+
+	var projects api.ProjectListResponse
+	server.Client().Get("/api/v1/projects").
+		WithBearerToken(created.Key).ExpectStatus(http.StatusOK).Send(t).Unmarshal(t, &projects)
+	roles := make(api.ProjectGrants, 0, len(projects.Projects))
+	for _, project := range projects.Projects {
+		roles = append(roles, api.ProjectGrant{Project: project.Name, Role: project.Role})
+	}
+	assert.ElementsMatch(t, effective, roles)
 }

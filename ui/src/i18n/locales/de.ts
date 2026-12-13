@@ -243,7 +243,7 @@ export const baseGerman = {
   '(more available)': '(weitere vorhanden)',
   '(optional) can be used as an idempotency key.':
     '(optional) kann als Idempotenzschlüssel dienen.',
-  '(Parent)': '(Übergeordnet)',
+  main: 'Haupt-DAG',
   '(Running)': '(Läuft)',
   '(sha256=<hex>)': '(sha256=<hex>)',
   '(ungrouped)': '(ohne Gruppe)',
@@ -861,6 +861,12 @@ export const baseGerman = {
   Global: 'Global',
   '{project} project defaults inherited by its workflows':
     'Vorgaben des Projekts {project}, die seine Abläufe erben',
+  'Choose where the {project} project sends workflow updates, and when.':
+    'Wählen, wohin das Projekt {project} Ablauf-Meldungen sendet und wann.',
+  'Manage the environment profiles and secret references that runs in the {project} project use.':
+    'Umgebungsprofile und Geheimnis-Verweise der Läufe im Projekt {project} verwalten.',
+  'The secret ref belongs to project {project}.':
+    'Der Geheimnis-Verweis gehört zum Projekt {project}.',
   'Global defaults inherited by all workflows':
     'Globale Vorgaben, die alle Abläufe erben',
   'Global rules apply by default. Workspace and workflow settings override them only when configured.':
@@ -963,6 +969,7 @@ export const baseGerman = {
     'Einträge? Das lässt sich nicht rückgängig machen.',
   Iteration: 'Durchgang',
   'Jump to line:': 'Zu Zeile springen:',
+  'DAG list': 'DAG-Liste',
   'Keep Token and Add HMAC': 'Token behalten und HMAC hinzufügen',
   'Keep your changes (you may overwrite external changes when saving)':
     'Deine Änderungen behalten (beim Speichern werden externe Änderungen evtl. überschrieben)',
@@ -1170,6 +1177,8 @@ export const baseGerman = {
   'No path information available': 'Keine Pfadangaben vorhanden',
   'No profile': 'Kein Profil',
   'No profiles found.': 'Keine Profile gefunden.',
+  'No project roles': 'Keine Projektrollen',
+  'No workspace roles': 'Keine Arbeitsbereichsrollen',
   'No queued items in this queue.':
     'Keine wartenden Einträge in dieser Warteschlange.',
   'No remote nodes configured': 'Keine entfernten Knoten eingerichtet',
@@ -1344,6 +1353,7 @@ export const baseGerman = {
   Overview: 'Übersicht',
   'Overview views': 'Übersichtsansichten',
   'Owner User ID': 'Benutzer-ID des Besitzers',
+  "Limited by the owner's access": 'Durch den Zugriff des Besitzers begrenzt',
   Page: 'Seite',
   'Page 1': 'Seite 1',
   'page to activate one.': 'Seite, um eine zu aktivieren.',
@@ -1512,6 +1522,42 @@ export const baseGerman = {
   'Edit this field in YAML': 'Dieses Feld im YAML bearbeiten',
   Text: 'Text',
   'Key/value': 'Schlüssel/Wert',
+  Fields: 'Felder',
+  'Not in the inputs of {tool}': 'Nicht unter den Eingaben von {tool}',
+  'Remove {key}': '{key} entfernen',
+  '{tool} lists no inputs.': '{tool} hat keine Eingaben.',
+  'Choose a server': 'Server wählen',
+  'Search servers': 'Server suchen',
+  Servers: 'Server',
+  'No matching servers': 'Keine passenden Server',
+  'Unknown server': 'Unbekannter Server',
+  'Not used by this connection': 'Von dieser Verbindung nicht verwendet',
+  'Tools not listed': 'Tools nicht aufgelistet',
+  'Clear the server': 'Serverauswahl aufheben',
+  'Choose a tool': 'Tool wählen',
+  'Search tools': 'Tools suchen',
+  'No matching tools': 'Keine passenden Tools',
+  'Unknown tool': 'Unbekanntes Tool',
+  Destructive: 'Destruktiv',
+  "Couldn't list the tools of this connection.":
+    'Die Tools dieser Verbindung konnten nicht aufgelistet werden.',
+  "Couldn't list the tools of {server}: {error}":
+    'Die Tools von {server} konnten nicht aufgelistet werden: {error}',
+  "Couldn't list the tools: {error}":
+    'Die Tools konnten nicht aufgelistet werden: {error}',
+  JSON: 'JSON',
+  'Not valid JSON': 'Kein gültiges JSON',
+  'Expected type: {types}': 'Erwarteter Typ: {types}',
+  'The schema of this input is too large to show as fields.':
+    'Das Schema dieser Eingabe ist zu groß, um es als Felder anzuzeigen.',
+  'This tool has too many inputs to show all of them as fields.':
+    'Dieses Tool hat zu viele Eingaben, um alle als Felder anzuzeigen.',
+  'A reference is sent as text.': 'Ein Verweis wird als Text gesendet.',
+  'Add an argument': 'Argument hinzufügen',
+  'Argument name': 'Name des Arguments',
+  'This connection needs a server.': 'Diese Verbindung braucht einen Server.',
+  'Several servers list {tool}. Choose a server.':
+    'Mehrere Server führen {tool}. Wählen Sie einen Server.',
   'Step YAML': 'Schritt-YAML',
   'Line {line}, column {column}: {message}':
     'Zeile {line}, Spalte {column}: {message}',
@@ -1520,6 +1566,30 @@ export const baseGerman = {
   'Other keys': 'Andere Schlüssel',
   'No form for the parameters of this action. Edit them in the YAML section.':
     'Kein Formular für die Parameter dieser Aktion. Im YAML-Bereich bearbeiten.',
+  'Choose a connection': 'Verbindung wählen',
+  'Search connections': 'Verbindungen durchsuchen',
+  'No matching connections': 'Keine passenden Verbindungen',
+  'No connection that this field can use yet.':
+    'Noch keine Verbindung, die dieses Feld nutzen kann.',
+  'Unknown connection': 'Unbekannte Verbindung',
+  'Not for this field': 'Nicht für dieses Feld',
+  'Use the name {name}': 'Den Namen {name} verwenden',
+  'Clear the connection': 'Verbindungsauswahl aufheben',
+  'Open the connection to fix it': 'Verbindung zum Beheben öffnen',
+  'Open connection': 'Verbindung öffnen',
+  'Open connection {name}': 'Verbindung {name} öffnen',
+  '{name} was added but is not listed yet.':
+    '{name} wurde hinzugefügt, steht aber noch nicht in der Liste.',
+  '{name} was added but is not connected yet.':
+    '{name} wurde hinzugefügt, ist aber noch nicht verbunden.',
+  'Only a manager of this workspace adds or reconnects connections.':
+    'Nur ein Manager dieses Arbeitsbereichs fügt Verbindungen hinzu oder verbindet sie neu.',
+  'Only a manager of this project adds or reconnects connections.':
+    'Nur ein Manager dieses Projekts fügt Verbindungen hinzu oder verbindet sie neu.',
+  'Add a model connection with {command}.':
+    'Eine Modellverbindung mit {command} hinzufügen.',
+  "Couldn't load the connections.":
+    'Die Verbindungen konnten nicht geladen werden.',
   'Edit the other fields in YAML': 'Übrige Felder im YAML bearbeiten',
   Routes: 'Wege',
   'Add entry': 'Eintrag hinzufügen',
@@ -1660,6 +1730,8 @@ export const baseGerman = {
   'This step name is not valid.': 'Dieser Schrittname ist ungültig.',
   'This dependency makes a cycle.': 'Diese Abhängigkeit erzeugt einen Kreis.',
   'The step YAML is not valid.': 'Das Schritt-YAML ist ungültig.',
+  'This key has an anchor. Rename it in the YAML.':
+    'Dieser Schlüssel hat einen Anker. Benennen Sie ihn im YAML um.',
   'A handler cannot be duplicated.':
     'Ein Handler lässt sich nicht duplizieren.',
   Undo: 'Rückgängig',
@@ -1689,7 +1761,6 @@ export const baseGerman = {
     'Der Agent wählt den auszuführenden Schritt, daher haben die Schritte keine Reihenfolge.',
   'Hide YAML': 'YAML ausblenden',
   Handlers: 'Handler',
-  Document: 'Dokument',
   'Export graph': 'Graph exportieren',
   'Convert steps': 'Schritte umwandeln',
   'Run only the step {name} now? Its command runs for real.':

@@ -10,8 +10,10 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
 	"github.com/dagucloud/dagu/v2/conformance/harness"
+	"github.com/dagucloud/dagu/v2/internal/test/nettest"
 	"github.com/dagucloud/dagu/v2/internal/test/peercert"
 )
 
@@ -98,8 +100,9 @@ func TestWorkerCheckH2C(t *testing.T) {
 // An address that does not answer gets the message of Spec 108 §Messages.
 func TestWorkerCheckUnreachable(t *testing.T) {
 	t.Parallel()
-	port := strconv.Itoa(harness.FreePort(t))
-	addr := net.JoinHostPort("127.0.0.1", port)
+	addr := nettest.RefusedAddr
+	_, port, err := net.SplitHostPort(addr)
+	require.NoError(t, err)
 
 	result := harness.NewRunner(t).Run("worker", "--check", "--worker.coordinators="+addr)
 

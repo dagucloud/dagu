@@ -164,6 +164,7 @@ func TestDeleteProjectServiceAccounts(t *testing.T) {
 	gone := newAccount("gone", onWeather)
 	kept := newAccount("kept", onWeather, onIntraday)
 	unrelated := newAccount("unrelated", onIntraday)
+	stale := newAccount("stale", onWeather, onIntraday)
 
 	keys, err := f.server.APIKeyStore()
 	require.NoError(t, err)
@@ -188,6 +189,9 @@ func TestDeleteProjectServiceAccounts(t *testing.T) {
 	unrelatedKey := newKey("unrelated-1", unrelated, onIntraday)
 	userOnlyWeather := newKey("alice-weather", nil, onWeather)
 	userBoth := newKey("alice-both", nil, onWeather, onIntraday)
+	// Likewise a key stays while its account keeps a role, even when the
+	// key's copy, narrowed by an older binary, is left with none.
+	staleKey := newKey("stale-1", stale, onWeather)
 
 	_, err = f.delete("weather", persisfile.DeleteProjectOptions{})
 	require.NoError(t, err)
@@ -209,6 +213,73 @@ func TestDeleteProjectServiceAccounts(t *testing.T) {
 		require.NoError(t, err, key.Name)
 		assert.Equal(t, []auth.ProjectGrant{onIntraday}, stored.ProjectGrants, key.Name)
 	}
+	stored, err := keys.GetByID(ctx, staleKey.ID)
+	require.NoError(t, err, "a key of an account that keeps a role stays")
+	assert.Empty(t, stored.ProjectGrants)
+}
+
+// A key created on an account while a project delete removes another
+// account is deleted with its own account, so no key outlives its account.
+func TestDeleteProjectDeletesKeysCreatedMeanwhile(t *testing.T) {
+	ctx := context.Background()
+	f := newDeleteFixture(t)
+	onWeather := auth.ProjectGrant{ProjectID: f.weather.ID, Role: auth.RoleOperator}
+	noServerRole := &auth.WorkspaceAccess{Grants: []auth.WorkspaceGrant{}}
+	accounts := f.server.ServiceAccountStore()
+	keys, err := f.server.APIKeyStore()
+	require.NoError(t, err)
+	newAccount := func(name string) *auth.ServiceAccount {
+		account := &auth.ServiceAccount{
+			ID: "id-" + name, Name: name, Role: auth.RoleViewer,
+			WorkspaceAccess: noServerRole, ProjectGrants: []auth.ProjectGrant{onWeather},
+		}
+		require.NoError(t, accounts.Create(ctx, account))
+		return account
+	}
+	newKey := func(name string, account *auth.ServiceAccount, access *auth.WorkspaceAccess) *auth.APIKey {
+		key, err := auth.NewAPIKey(name, "", auth.RoleViewer, "hash-"+name, name, "admin")
+		require.NoError(t, err)
+		key.KeyDigest = "digest-" + name
+		key.WorkspaceAccess, key.ProjectGrants = access, []auth.ProjectGrant{onWeather}
+		key.ServiceAccountID = account.ID
+		require.NoError(t, keys.Create(ctx, key))
+		return key
+	}
+	first, second := newAccount("first"), newAccount("second")
+	firstKey := newKey("first-1", first, noServerRole)
+	newKey("second-1", second, noServerRole)
+
+	var late *auth.APIKey
+	hooked := &afterFirstKeyDelete{APIKeyStore: keys, hook: func(id string) {
+		other := first
+		if id == firstKey.ID {
+			other = second
+		}
+		// The key's copy holds a server-wide role, as an older binary may
+		// leave it, so only its account's delete removes it.
+		late = newKey("late", other, auth.AllWorkspaceAccess())
+	}}
+	_, err = f.delete("weather", persisfile.DeleteProjectOptions{APIKeys: hooked})
+	require.NoError(t, err)
+	require.NotNil(t, late)
+	_, err = keys.GetByID(ctx, late.ID)
+	assert.ErrorIs(t, err, auth.ErrAPIKeyNotFound)
+}
+
+// afterFirstKeyDelete runs hook with the ID of the first key it deletes.
+type afterFirstKeyDelete struct {
+	auth.APIKeyStore
+	hook func(id string)
+	done bool
+}
+
+func (s *afterFirstKeyDelete) Delete(ctx context.Context, id string) error {
+	err := s.APIKeyStore.Delete(ctx, id)
+	if !s.done {
+		s.done = true
+		s.hook(id)
+	}
+	return err
 }
 
 // TestDeleteProjectFinishesPartialRemoval: a delete run again after one
@@ -460,7 +531,7 @@ func TestDeleteProjectRefusals(t *testing.T) {
 		"EphemeralWaitingRun": {reason: "is waiting", setup: func(t *testing.T, f *deleteFixture) {
 			writeRunWithOptions(t, f.stores(t).DAGRunRepository, ir.Waiting, persis.DAGRunCreateAttemptOptions{Ephemeral: true})
 		}},
-		"DispatchedRun": {reason: "dispatched", setup: func(t *testing.T, f *deleteFixture) {
+		"DispatchedRun": {reason: "run run-1 of DAG forecast is dispatched to a worker", setup: func(t *testing.T, f *deleteFixture) {
 			require.NoError(t, f.server.DispatchTaskStore.Enqueue(ctx, &dispatch.DispatchTask{
 				DAGRunID: "run-1", Target: "forecast", AttemptID: "attempt-1", AttemptKey: "key-1",
 				Project: dispatch.ProjectScope{ID: f.weather.ID},

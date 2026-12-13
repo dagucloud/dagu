@@ -243,7 +243,7 @@ export const baseFrench = {
   '(more available)': '(autres lignes disponibles)',
   '(optional) can be used as an idempotency key.':
     '(facultatif) peut servir de clé d’idempotence.',
-  '(Parent)': '(Parent)',
+  main: 'DAG principal',
   '(Running)': '(En cours)',
   '(sha256=<hex>)': '(sha256=<hex>)',
   '(ungrouped)': '(sans groupe)',
@@ -869,6 +869,12 @@ export const baseFrench = {
   Global: 'Global',
   '{project} project defaults inherited by its workflows':
     'Valeurs par défaut du projet {project} héritées par ses workflows',
+  'Choose where the {project} project sends workflow updates, and when.':
+    'Choisir où le projet {project} envoie les notifications des workflows, et à quel moment.',
+  'Manage the environment profiles and secret references that runs in the {project} project use.':
+    'Gérer les profils d’environnement et les références de secrets utilisés par les exécutions du projet {project}.',
+  'The secret ref belongs to project {project}.':
+    'La référence de secret appartient au projet {project}.',
   'Global defaults inherited by all workflows':
     'Valeurs par défaut globales héritées par tous les workflows',
   'Global rules apply by default. Workspace and workflow settings override them only when configured.':
@@ -972,6 +978,7 @@ export const baseFrench = {
     'éléments\u00a0? Cette action est irréversible.',
   Iteration: 'Itération',
   'Jump to line:': 'Aller à la ligne\u00a0:',
+  'DAG list': 'Liste des DAG',
   'Keep Token and Add HMAC': 'Conserver le jeton et ajouter HMAC',
   'Keep your changes (you may overwrite external changes when saving)':
     'Conserver vos modifications (l’enregistrement risque d’écraser les modifications externes)',
@@ -1183,6 +1190,8 @@ export const baseFrench = {
   'No path information available': 'Aucune information de chemin disponible',
   'No profile': 'Aucun profil',
   'No profiles found.': 'Aucun profil trouvé.',
+  'No project roles': 'Aucun rôle de projet',
+  'No workspace roles': 'Aucun rôle d’espace de travail',
   'No queued items in this queue.': 'Aucun élément en file d’attente.',
   'No remote nodes configured': 'Aucun nœud distant configuré',
   'No running, retrying, or failed steps at the moment.':
@@ -1362,6 +1371,7 @@ export const baseFrench = {
   Overview: 'Vue d’ensemble',
   'Overview views': 'Onglets de la vue d’ensemble',
   'Owner User ID': 'ID de l’utilisateur propriétaire',
+  "Limited by the owner's access": 'Limité par l’accès du propriétaire',
   Page: 'Page',
   'Page 1': 'Page 1',
   'page to activate one.': 'pour en activer une.',
@@ -1533,6 +1543,43 @@ export const baseFrench = {
   'Edit this field in YAML': 'Modifiez ce champ dans le YAML',
   Text: 'Texte',
   'Key/value': 'Clé/valeur',
+  Fields: 'Champs',
+  'Not in the inputs of {tool}': 'Absents des entrées de {tool}',
+  'Remove {key}': 'Supprimer {key}',
+  '{tool} lists no inputs.': '{tool} n’a aucune entrée.',
+  'Choose a server': 'Choisir un serveur',
+  'Search servers': 'Rechercher des serveurs',
+  Servers: 'Serveurs',
+  'No matching servers': 'Aucun serveur correspondant',
+  'Unknown server': 'Serveur inconnu',
+  'Not used by this connection': 'Non utilisé par cette connexion',
+  'Tools not listed': 'Outils non listés',
+  'Clear the server': 'Effacer le serveur',
+  'Choose a tool': 'Choisir un outil',
+  'Search tools': 'Rechercher des outils',
+  'No matching tools': 'Aucun outil correspondant',
+  'Unknown tool': 'Outil inconnu',
+  Destructive: 'Destructif',
+  "Couldn't list the tools of this connection.":
+    'Impossible de lister les outils de cette connexion.',
+  "Couldn't list the tools of {server}: {error}":
+    'Impossible de lister les outils de {server}\u00a0: {error}',
+  "Couldn't list the tools: {error}":
+    'Impossible de lister les outils\u00a0: {error}',
+  JSON: 'JSON',
+  'Not valid JSON': 'JSON non valide',
+  'Expected type: {types}': 'Type attendu\u00a0: {types}',
+  'The schema of this input is too large to show as fields.':
+    'Le schéma de cette entrée est trop grand pour être affiché sous forme de champs.',
+  'This tool has too many inputs to show all of them as fields.':
+    'Cet outil a trop d’entrées pour les afficher toutes sous forme de champs.',
+  'A reference is sent as text.':
+    'Une référence est envoyée sous forme de texte.',
+  'Add an argument': 'Ajouter un argument',
+  'Argument name': 'Nom de l’argument',
+  'This connection needs a server.': 'Cette connexion nécessite un serveur.',
+  'Several servers list {tool}. Choose a server.':
+    'Plusieurs serveurs proposent {tool}. Choisissez un serveur.',
   'Step YAML': 'YAML de l’étape',
   'Line {line}, column {column}: {message}':
     'Ligne {line}, colonne {column}\u00a0: {message}',
@@ -1541,6 +1588,29 @@ export const baseFrench = {
   'Other keys': 'Autres clés',
   'No form for the parameters of this action. Edit them in the YAML section.':
     'Aucun formulaire pour les paramètres de cette action. Modifiez-les dans la section YAML.',
+  'Choose a connection': 'Choisir une connexion',
+  'Search connections': 'Rechercher des connexions',
+  'No matching connections': 'Aucune connexion correspondante',
+  'No connection that this field can use yet.':
+    'Aucune connexion utilisable par ce champ pour l’instant.',
+  'Unknown connection': 'Connexion inconnue',
+  'Not for this field': 'Inutilisable dans ce champ',
+  'Use the name {name}': 'Utiliser le nom {name}',
+  'Clear the connection': 'Effacer la connexion',
+  'Open the connection to fix it': 'Ouvrir la connexion pour la réparer',
+  'Open connection': 'Ouvrir la connexion',
+  'Open connection {name}': 'Ouvrir la connexion {name}',
+  '{name} was added but is not listed yet.':
+    '{name} a été ajoutée mais n’apparaît pas encore dans la liste.',
+  '{name} was added but is not connected yet.':
+    '{name} a été ajoutée mais n’est pas encore connectée.',
+  'Only a manager of this workspace adds or reconnects connections.':
+    'Seul un gestionnaire de cet espace de travail ajoute ou reconnecte des connexions.',
+  'Only a manager of this project adds or reconnects connections.':
+    'Seul un gestionnaire de ce projet ajoute ou reconnecte des connexions.',
+  'Add a model connection with {command}.':
+    'Ajoutez une connexion de modèle avec {command}.',
+  "Couldn't load the connections.": 'Impossible de charger les connexions.',
   'Edit the other fields in YAML': 'Modifiez les autres champs dans le YAML',
   Routes: 'Routes',
   'Add entry': 'Ajouter une entrée',
@@ -1682,6 +1752,8 @@ export const baseFrench = {
   'This step name is not valid.': 'Ce nom d’étape n’est pas valide.',
   'This dependency makes a cycle.': 'Cette dépendance crée un cycle.',
   'The step YAML is not valid.': 'Le YAML de l’étape n’est pas valide.',
+  'This key has an anchor. Rename it in the YAML.':
+    'Cette clé a une ancre. Renommez-la dans le YAML.',
   'A handler cannot be duplicated.':
     'Un gestionnaire ne peut pas être dupliqué.',
   Undo: 'Annuler',
@@ -1711,7 +1783,6 @@ export const baseFrench = {
     'L’agent choisit l’étape à exécuter\u00a0: les étapes n’ont donc pas d’ordre.',
   'Hide YAML': 'Masquer le YAML',
   Handlers: 'Gestionnaires',
-  Document: 'Document',
   'Export graph': 'Exporter le graphe',
   'Convert steps': 'Convertir les étapes',
   'Run only the step {name} now? Its command runs for real.':

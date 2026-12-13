@@ -181,21 +181,36 @@ func TestClaudeFailureKinds(t *testing.T) {
 	}
 }
 
-// timeout_sec stops the CLI, and the attempt fails with the kind error
-// (Spec 091 §Keys and flags of claude, §Failure kinds). The fake prints its
-// event system/init and then waits until it is stopped, so the run ends only
-// through the timeout; the limit leaves room for the start of the attempt
-// on a slow runner.
-func TestClaudeTimeout(t *testing.T) {
+// timeout_sec stops the CLI of each provider, and the attempt fails with
+// the kind error (Spec 091 §Keys and flags of claude, §The provider codex,
+// §Failure kinds). The fake prints its first event and then waits until it
+// is stopped, as codex does when its provider does not answer, so the run
+// ends only through the timeout; the limit leaves room for the start of the
+// attempt on a slow runner.
+func TestTimeout(t *testing.T) {
 	t.Parallel()
-	p := newProject(t)
-	result := p.start("timeout.yaml")
-	result.ExpectNonZeroExitCode()
-	require.Contains(t, result.Stdout()+result.Stderr(), "step timed out")
-	require.Equal(t, 1, p.attempts(), "the CLI started")
-	node := p.node("timeout", "review")
-	require.Contains(t, p.stream(node), `"subtype":"init"`, "the CLI ran until the timeout")
-	p.dagu.ExpectFileContains("review.err", "agent: attempt ended error\n")
+	for _, tc := range []struct {
+		fixture, dag, event string
+		codex               bool
+	}{
+		{"timeout.yaml", "timeout", `"subtype":"init"`, false},
+		{"codex_timeout.yaml", "codex_timeout", `"type":"thread.started"`, true},
+	} {
+		t.Run(tc.fixture, func(t *testing.T) {
+			t.Parallel()
+			if tc.codex {
+				skipCodexLaunch(t)
+			}
+			p := newProject(t)
+			result := p.start(tc.fixture)
+			result.ExpectNonZeroExitCode()
+			require.Contains(t, result.Stdout()+result.Stderr(), "step timed out")
+			require.Equal(t, 1, p.attempts(), "the CLI started")
+			node := p.node(tc.dag, "review")
+			require.Contains(t, p.stream(node), tc.event, "the CLI ran until the timeout")
+			p.dagu.ExpectFileContains("review.err", "agent: attempt ended error\n")
+		})
+	}
 }
 
 // retry_policy never retries auth_required, also when its exit_code selects
@@ -229,16 +244,21 @@ func TestClaudeRetryPolicy(t *testing.T) {
 	}
 }
 
-// A step with no model connection fails before its CLI starts with
-// connection_required: an agent node never uses the sign-in of the CLI
-// (Spec 091 §Status, §Model).
-func TestClaudeNeedsAConnection(t *testing.T) {
+// A step of each provider with no model connection fails before its CLI
+// starts with connection_required: an agent node never uses the sign-in of
+// the CLI (Spec 091 §Status, §Model).
+func TestNeedsAConnection(t *testing.T) {
 	t.Parallel()
-	p := newProject(t)
-	result := p.start("no_connection.yaml")
-	result.ExpectNonZeroExitCode()
-	require.Contains(t, result.Stdout()+result.Stderr(), "connection_required")
-	require.Zero(t, p.attempts(), "the CLI did not start")
+	for _, fixture := range []string{"no_connection.yaml", "codex_no_connection.yaml"} {
+		t.Run(fixture, func(t *testing.T) {
+			t.Parallel()
+			p := newProject(t)
+			result := p.start(fixture)
+			result.ExpectNonZeroExitCode()
+			require.Contains(t, result.Stdout()+result.Stderr(), "connection_required")
+			require.Zero(t, p.attempts(), "the CLI did not start")
+		})
+	}
 }
 
 // A step with skills mounts the whole folder of each skill, with the

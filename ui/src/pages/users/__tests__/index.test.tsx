@@ -111,7 +111,10 @@ const appBarValue = {
   workspaces: [{ id: 'payments', name: 'payments' }],
 };
 
-function renderPage(response: components['schemas']['UsersListResponse']) {
+function renderPage(
+  response: components['schemas']['UsersListResponse'],
+  { projectsOn = false }: { projectsOn?: boolean } = {}
+) {
   const fetchMock = vi.fn().mockResolvedValue({
     ok: true,
     json: async () => response,
@@ -122,7 +125,19 @@ function renderPage(response: components['schemas']['UsersListResponse']) {
     <MemoryRouter>
       <ConfigContext.Provider value={makeConfig()}>
         <AppBarContext.Provider value={appBarValue}>
-          <UsersPage />
+          <ProjectContext.Provider
+            value={{
+              enabled: projectsOn,
+              projects: [],
+              loaded: true,
+              error: null,
+              project: projectsOn ? 'default' : '',
+              selectProject: () => undefined,
+              refresh: () => undefined,
+            }}
+          >
+            <UsersPage />
+          </ProjectContext.Provider>
         </AppBarContext.Provider>
       </ConfigContext.Provider>
     </MemoryRouter>
@@ -234,6 +249,37 @@ describe('UsersPage', () => {
     expect(
       screen.queryByRole('menuitem', { name: 'Reset password' })
     ).not.toBeInTheDocument();
+  });
+
+  // While projects are on, a user limited to no workspace has roles in
+  // single projects only, though the API reports the role viewer.
+  it('shows the role of a user with project roles only', async () => {
+    const projectOnly = {
+      authProvider: UserAuthProvider.builtin,
+      workspaceAccess: { all: false, grants: [] },
+      projectGrants: [{ project: 'weather', role: UserRole.manager }],
+    };
+    renderPage(
+      {
+        users: [
+          makeUser({ id: 'mgr1', username: 'mgr1', ...projectOnly }),
+          makeUser({
+            id: 'ops',
+            username: 'ops',
+            role: UserRole.operator,
+            authProvider: UserAuthProvider.builtin,
+            workspaceAccess: { all: true, grants: [] },
+          }),
+        ],
+        managedRoleProviders: [],
+        managedWorkspaceAccessProviders: [],
+      },
+      { projectsOn: true }
+    );
+
+    expect(await screen.findByText('Project roles only')).toBeVisible();
+    expect(screen.getByText('operator')).toBeVisible();
+    expect(screen.queryByText('viewer')).not.toBeInTheDocument();
   });
 
   it('offers password reset for local users', async () => {

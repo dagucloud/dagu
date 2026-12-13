@@ -10,7 +10,6 @@
 
 /** English texts that French writes the same way. */
 export const SAME_IN_FRENCH: ReadonlySet<string> = new Set([
-  '(Parent)',
   '(sha256=<hex>)',
   'Action',
   'Actions',
@@ -38,7 +37,6 @@ export const SAME_IN_FRENCH: ReadonlySet<string> = new Set([
   'Date',
   'Dates',
   'Description',
-  'Document',
   'Documentation',
   'F',
   'Format',

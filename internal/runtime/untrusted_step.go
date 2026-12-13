@@ -35,14 +35,17 @@ func beginUntrustedStep(ctx context.Context, node *Node) (context.Context, *untr
 	if !ok {
 		env = NewEnv(ctx, step)
 	}
+	cfg := config.GetConfig(ctx)
 	session, err := untrusted.Begin(ctx, untrusted.Request{
 		StepName:    step.Name,
-		Config:      config.GetConfig(ctx).Sandbox,
+		Config:      cfg.Sandbox,
 		WorkDir:     GetDAGContext(ctx).RunWorkDir,
-		ManagedRoot: config.GetConfig(ctx).Paths.DAGRunWorkDir,
+		PrivateDir:  GetDAGContext(ctx).RunPrivateDir,
+		ManagedRoot: cfg.Paths.DAGRunWorkDir,
 		WorkingDir:  env.WorkingDir,
 		OutputLimit: maxOutputSize(ctx),
-		LockDir:     config.GetConfig(ctx).Paths.DataDir,
+		ConfigFile:  cfg.Sandbox.File(),
+		LockDir:     cfg.Paths.DataDir,
 		Log:         node.outputs.stderrLog(),
 	})
 	if err != nil {
@@ -139,7 +142,8 @@ func withTrustedHome(ctx context.Context, node *Node) (context.Context, func(), 
 		env = NewEnv(ctx, node.Step())
 	}
 	home, _ := env.Scope.Get("HOME")
-	private, err := untrusted.TrustedHome(cfg.UID, cfg.GID, GetDAGContext(ctx).RunWorkDir, env.WorkingDir, home, env.Scope.Get)
+	// The group ID of the restricted user is its user ID.
+	private, err := untrusted.TrustedHome(cfg.UID, cfg.UID, GetDAGContext(ctx).RunWorkDir, env.WorkingDir, home, env.Scope.Get)
 	if err != nil {
 		return ctx, nil, fmt.Errorf("step %q: make a private HOME for a trusted step: %w", node.Step().Name, err)
 	}

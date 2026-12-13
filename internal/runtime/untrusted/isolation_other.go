@@ -27,8 +27,12 @@ func isolate(_ context.Context, req Request, _ *Step) (*Step, error) {
 // checkIsolationSupport fails: the restricted user exists on Linux only.
 func checkIsolationSupport() error { return errNeedsLinux }
 
-// checkSwitch fails: the restricted user exists on Linux only.
-func checkSwitch(uint32, uint32) error { return errNeedsLinux }
+// makeCheckedTempDir makes nothing: no step runs with isolation on this
+// system, so the temp folder needs no check.
+func makeCheckedTempDir(string) (string, func() error, error) { return "", nil, nil }
+
+// probeSwitch fails: the restricted user exists on Linux only.
+func probeSwitch(uint32, string) (bool, error) { return false, errNeedsLinux }
 
 func (*isolation) end(context.Context) error { return nil }
 
@@ -47,6 +51,8 @@ func (*isolation) shareReadOnlyTree(context.Context, string) error { return errN
 func (*isolation) tempDir(string) (string, func() error, error) { return "", nil, errNeedsLinux }
 
 func (*isolation) readOnlyDir(string) (string, func() error, error) { return "", nil, errNeedsLinux }
+
+func (*isolation) workTempDir(string) (string, func() error, error) { return "", nil, errNeedsLinux }
 
 // Poisoned reports no failed end: a process outside Linux has no isolation.
 func Poisoned() error { return nil }

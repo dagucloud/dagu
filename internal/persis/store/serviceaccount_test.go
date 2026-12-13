@@ -78,6 +78,9 @@ func TestServiceAccountCreateInvalid(t *testing.T) {
 	}{
 		{"BlankName", func(a *auth.ServiceAccount) { a.Name = "   " }, auth.ErrInvalidServiceAccountName},
 		{"LongName", func(a *auth.ServiceAccount) { a.Name = strings.Repeat("é", 65) }, auth.ErrInvalidServiceAccountName},
+		{"LongDescription", func(a *auth.ServiceAccount) {
+			a.Description = strings.Repeat("é", 501)
+		}, auth.ErrInvalidServiceAccountDescription},
 		{"AdminGrant", func(a *auth.ServiceAccount) {
 			a.ProjectGrants = []auth.ProjectGrant{{ProjectID: "p1", Role: auth.RoleAdmin}}
 		}, auth.ErrInvalidProjectGrant},
@@ -146,6 +149,40 @@ func TestServiceAccountCreateUnreadableAccount(t *testing.T) {
 	assert.ErrorIs(t, err, auth.ErrServiceAccountNotFound)
 }
 
+// CreateMissing skips an account whose ID is stored, and numbers a name that
+// a stored or earlier account has, ignoring case, within 64 characters.
+func TestServiceAccountCreateMissing(t *testing.T) {
+	ctx := context.Background()
+	s := newServiceAccountStore()
+	require.NoError(t, s.Create(ctx, newServiceAccount("ci")))
+	long := strings.Repeat("é", 64)
+	require.NoError(t, s.Create(ctx, newServiceAccount(long)))
+
+	stored := newServiceAccount("ci")
+	stored.Name = "other"
+	second := newServiceAccount("CI")
+	second.ID = "id-second"
+	third := newServiceAccount("ci")
+	third.ID = "id-third"
+	cut := newServiceAccount(long)
+	cut.ID = "id-cut"
+	require.NoError(t, s.CreateMissing(ctx, []*auth.ServiceAccount{stored, second, third, cut}))
+
+	names := map[string]string{}
+	list, err := s.List(ctx)
+	require.NoError(t, err)
+	for _, account := range list {
+		names[account.ID] = account.Name
+	}
+	assert.Equal(t, map[string]string{
+		"id-ci":      "ci",
+		"id-" + long: long,
+		"id-second":  "CI-2",
+		"id-third":   "ci-3",
+		"id-cut":     strings.Repeat("é", 62) + "-2",
+	}, names)
+}
+
 func TestServiceAccountGetByIDNotFound(t *testing.T) {
 	_, err := newServiceAccountStore().GetByID(context.Background(), "missing")
 	assert.ErrorIs(t, err, auth.ErrServiceAccountNotFound)
@@ -190,6 +227,54 @@ func TestServiceAccountUpdateNotFound(t *testing.T) {
 	assert.ErrorIs(t, err, auth.ErrServiceAccountNotFound)
 }
 
+// Modify changes the account as stored when it writes: a write by another
+// process after mutate read the account makes mutate run again on the
+// newer account, and an error from mutate stores nothing.
+func TestServiceAccountModify(t *testing.T) {
+	ctx := context.Background()
+	stores := newServiceAccountStores(2)
+	account := newServiceAccount("ci")
+	require.NoError(t, stores[0].Create(ctx, account))
+	require.NoError(t, stores[0].Create(ctx, newServiceAccount("deploy")))
+
+	var seen []auth.Role
+	got, err := stores[0].Modify(ctx, account.ID, func(stored *auth.ServiceAccount) error {
+		seen = append(seen, stored.Role)
+		if len(seen) == 1 {
+			other := *stored
+			other.Role = auth.RoleAdmin
+			require.NoError(t, stores[1].Update(ctx, &other))
+		}
+		stored.Description = "nightly"
+		return nil
+	})
+	require.NoError(t, err)
+	assert.Equal(t, []auth.Role{auth.RoleOperator, auth.RoleAdmin}, seen)
+	assert.Equal(t, auth.RoleAdmin, got.Role)
+	stored, err := stores[0].GetByID(ctx, account.ID)
+	require.NoError(t, err)
+	assert.Equal(t, got, stored)
+	assert.Equal(t, "nightly", stored.Description)
+
+	refused := errors.New("refused")
+	_, err = stores[0].Modify(ctx, account.ID, func(stored *auth.ServiceAccount) error {
+		stored.Description = "changed"
+		return refused
+	})
+	require.ErrorIs(t, err, refused)
+	_, err = stores[0].Modify(ctx, account.ID, func(stored *auth.ServiceAccount) error {
+		stored.Name = "DEPLOY"
+		return nil
+	})
+	require.ErrorIs(t, err, auth.ErrServiceAccountNameTaken)
+	after, err := stores[0].GetByID(ctx, account.ID)
+	require.NoError(t, err)
+	assert.Equal(t, stored, after)
+
+	_, err = stores[0].Modify(ctx, "missing", func(*auth.ServiceAccount) error { return nil })
+	assert.ErrorIs(t, err, auth.ErrServiceAccountNotFound)
+}
+
 func TestServiceAccountRename(t *testing.T) {
 	ctx := context.Background()
 	s := newServiceAccountStore()
@@ -218,12 +303,108 @@ func TestServiceAccountDelete(t *testing.T) {
 	account := newServiceAccount("ci")
 	require.NoError(t, s.Create(ctx, account))
 
-	require.NoError(t, s.Delete(ctx, account.ID))
+	require.NoError(t, s.Delete(ctx, account.ID, nil))
 
 	_, err := s.GetByID(ctx, account.ID)
 	assert.ErrorIs(t, err, auth.ErrServiceAccountNotFound)
-	assert.ErrorIs(t, s.Delete(ctx, account.ID), auth.ErrServiceAccountNotFound)
+	assert.ErrorIs(t, s.Delete(ctx, account.ID, nil), auth.ErrServiceAccountNotFound)
 	assert.NoError(t, s.Create(ctx, newServiceAccount("ci")))
+}
+
+// A key added to an account holds back another process's delete of the
+// account until it is stored, so the delete then removes it too.
+func TestServiceAccountAddKeyHoldsDelete(t *testing.T) {
+	ctx := context.Background()
+	stores := newServiceAccountStores(2)
+	s, other := stores[0], stores[1]
+	account := newServiceAccount("ci")
+	require.NoError(t, s.Create(ctx, account))
+
+	var deleteErr error
+	require.NoError(t, s.AddKey(ctx, account.ID, func(ctx context.Context, got *auth.ServiceAccount, _ func() error) error {
+		assert.Equal(t, account.Name, got.Name)
+		waitCtx, cancel := context.WithTimeout(ctx, 100*time.Millisecond)
+		defer cancel()
+		deleteErr = other.Delete(waitCtx, account.ID, nil)
+		return nil
+	}))
+	require.ErrorIs(t, deleteErr, context.DeadlineExceeded, "the delete waits for the key")
+
+	refused := errors.New("refused")
+	assert.ErrorIs(t, s.AddKey(ctx, account.ID, func(context.Context, *auth.ServiceAccount, func() error) error { return refused }), refused)
+	assert.ErrorIs(t, s.AddKey(ctx, "missing", func(context.Context, *auth.ServiceAccount, func() error) error { return nil }),
+		auth.ErrServiceAccountNotFound)
+}
+
+// A key added after a Modify read the account makes the Modify read it
+// again, so a check in mutate sees the key.
+func TestServiceAccountAddKeyConflictsModify(t *testing.T) {
+	ctx := context.Background()
+	stores := newServiceAccountStores(2)
+	account := newServiceAccount("ci")
+	require.NoError(t, stores[0].Create(ctx, account))
+
+	runs := 0
+	_, err := stores[0].Modify(ctx, account.ID, func(stored *auth.ServiceAccount) error {
+		if runs++; runs == 1 {
+			require.NoError(t, stores[1].AddKey(ctx, account.ID,
+				func(context.Context, *auth.ServiceAccount, func() error) error { return nil }))
+		}
+		stored.Description = "nightly"
+		return nil
+	})
+	require.NoError(t, err)
+	assert.Equal(t, 2, runs)
+}
+
+// A key added while the clock is not ahead of the account's last write still
+// changes the account, so a Modify that read it before the key conflicts.
+func TestServiceAccountAddKeyAdvancesUpdatedAt(t *testing.T) {
+	ctx := context.Background()
+	s := newServiceAccountStore()
+	account := newServiceAccount("ci")
+	account.UpdatedAt = time.Now().UTC().Add(time.Hour)
+	require.NoError(t, s.Create(ctx, account))
+
+	require.NoError(t, s.AddKey(ctx, account.ID,
+		func(context.Context, *auth.ServiceAccount, func() error) error { return nil }))
+
+	stored, err := s.GetByID(ctx, account.ID)
+	require.NoError(t, err)
+	assert.True(t, stored.UpdatedAt.After(account.UpdatedAt), "stored %s, before %s", stored.UpdatedAt, account.UpdatedAt)
+}
+
+// A delete keeps the account when its keys cannot be deleted, and holds back
+// another process's key add from the deletion of the keys to the deletion of
+// the account, so no key outlives its account.
+func TestServiceAccountDeleteHoldsAddKey(t *testing.T) {
+	ctx := context.Background()
+	stores := newServiceAccountStores(2)
+	s, other := stores[0], stores[1]
+	account := newServiceAccount("ci")
+	require.NoError(t, s.Create(ctx, account))
+
+	failKeys := errors.New("keys not deleted")
+	require.ErrorIs(t, s.Delete(ctx, account.ID, func(context.Context, string) error { return failKeys }), failKeys)
+	_, err := s.GetByID(ctx, account.ID)
+	require.NoError(t, err, "the account stays while its keys do")
+
+	var addErr error
+	added := false
+	require.NoError(t, s.Delete(ctx, account.ID, func(ctx context.Context, id string) error {
+		assert.Equal(t, account.ID, id)
+		waitCtx, cancel := context.WithTimeout(ctx, 100*time.Millisecond)
+		defer cancel()
+		addErr = other.AddKey(waitCtx, account.ID, func(context.Context, *auth.ServiceAccount, func() error) error {
+			added = true
+			return nil
+		})
+		return nil
+	}))
+	require.ErrorIs(t, addErr, context.DeadlineExceeded, "the key add waits for the delete")
+	assert.False(t, added)
+	assert.ErrorIs(t, other.AddKey(ctx, account.ID, func(context.Context, *auth.ServiceAccount, func() error) error { return nil }),
+		auth.ErrServiceAccountNotFound)
 }
 
 // An account left with no role by the removal is deleted after its keys.
@@ -288,7 +469,7 @@ func TestServiceAccountRemoveProjectGrantsHoldsWrites(t *testing.T) {
 			return write(waitCtx)
 		}
 		updateErr = wait(func(ctx context.Context) error { return other.Update(ctx, &granted) })
-		deleteErr = wait(func(ctx context.Context) error { return other.Delete(ctx, account.ID) })
+		deleteErr = wait(func(ctx context.Context) error { return other.Delete(ctx, account.ID, nil) })
 		return nil
 	}))
 

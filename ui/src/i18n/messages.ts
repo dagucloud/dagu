@@ -61,6 +61,7 @@ export const messages = {
     'common.serverWideRole': 'Server-wide role',
     'common.serverWideRoleHint': 'Applies to every project.',
     'common.noServerWideRole': 'None, project roles only',
+    'common.projectRolesOnly': 'Project roles only',
     'common.projectRoles': 'Project roles',
     'common.noProjectRoles': 'No role in a single project.',
     'common.needRole':
@@ -262,6 +263,7 @@ export const messages = {
     'common.serverWideRole': '服务器级角色',
     'common.serverWideRoleHint': '适用于所有项目。',
     'common.noServerWideRole': '无，仅项目角色',
+    'common.projectRolesOnly': '仅项目角色',
     'common.projectRoles': '项目角色',
     'common.noProjectRoles': '没有单个项目中的角色。',
     'common.needRole': '请选择服务器级角色，或至少一个项目中的角色。',
@@ -456,6 +458,7 @@ export const messages = {
     'common.serverWideRole': 'サーバー全体のロール',
     'common.serverWideRoleHint': 'すべてのプロジェクトに適用されます。',
     'common.noServerWideRole': 'なし（プロジェクトのロールのみ）',
+    'common.projectRolesOnly': 'プロジェクトのロールのみ',
     'common.projectRoles': 'プロジェクトのロール',
     'common.noProjectRoles': '個別のプロジェクトでのロールはありません。',
     'common.needRole':
@@ -659,6 +662,7 @@ export const messages = {
     'common.serverWideRole': 'Serverweite Rolle',
     'common.serverWideRoleHint': 'Gilt für jedes Projekt.',
     'common.noServerWideRole': 'Keine, nur Projektrollen',
+    'common.projectRolesOnly': 'Nur Projektrollen',
     'common.projectRoles': 'Projektrollen',
     'common.noProjectRoles': 'Keine Rolle in einem einzelnen Projekt.',
     'common.needRole':
@@ -867,6 +871,7 @@ export const messages = {
     'common.serverWideRole': 'Rôle sur tout le serveur',
     'common.serverWideRoleHint': 'S’applique à chaque projet.',
     'common.noServerWideRole': 'Aucun, rôles de projet seulement',
+    'common.projectRolesOnly': 'Rôles de projet seulement',
     'common.projectRoles': 'Rôles de projet',
     'common.noProjectRoles': 'Aucun rôle dans un projet en particulier.',
     'common.needRole':

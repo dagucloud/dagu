@@ -20,7 +20,10 @@ import type { SSEState } from '@/hooks/useSSE';
 import { DAGContext } from '../../../contexts/DAGContext';
 import { PanelPlacementProvider } from '../../step-details/PanelShell';
 import { NO_ID_MESSAGE } from '@/features/visual-editor/doc/issueMessages';
+import { ConnectionProviderName, ConnectionStatus } from '@/api/v1/schema';
+import { NO_CONNECTIONS, type EditorConnections } from '../connectionSchema';
 import DAGSpec from '../DAGSpec';
+import { connectionHint } from './connectionHint';
 
 const mocks = vi.hoisted(() => {
   const get = vi.fn();
@@ -45,6 +48,7 @@ const mocks = vi.hoisted(() => {
     },
     editorMounts: 0,
     canWrite: true,
+    connections: null as EditorConnections | null,
   };
 });
 
@@ -53,6 +57,11 @@ vi.mock('@/hooks/api', () => ({
   useQuery: mocks.useQuery,
 }));
 
+// useEditorConnections has its own suite; here each test sets the
+// connections that the hook returns.
+vi.mock('../useEditorConnections', () => ({
+  useEditorConnections: () => mocks.connections,
+}));
 vi.mock('@/contexts/AuthContext', () => ({
   useCanWriteForWorkspace: () => mocks.canWrite,
 }));
@@ -263,6 +272,7 @@ type VisualProps = {
   workflowPanel?: React.ReactNode;
   canvasOverlay?: React.ReactNode;
   harnesses?: string[];
+  connections?: EditorConnections;
 };
 const visual = vi.hoisted(() => ({ props: null as VisualProps | null }));
 
@@ -433,6 +443,7 @@ beforeEach(() => {
   localStorage.clear();
   mocks.editorMounts = 0;
   mocks.canWrite = true;
+  mocks.connections = NO_CONNECTIONS;
   sse.args = [];
   sse.state = {
     data: null,
@@ -1422,6 +1433,29 @@ describe('DAGSpec visual view', () => {
     expect(visual.props?.harnesses).toEqual(['team-agent']);
   });
 
+  // The step form shows a connection picker only with the editor's list.
+  it('gives the visual editor the connections of the document', async () => {
+    const connections: EditorConnections = {
+      state: 'ready',
+      workspace: 'global',
+      list: [
+        connectionHint({
+          name: 'github',
+          provider: ConnectionProviderName.oauth2,
+          status: ConnectionStatus.connected,
+          tools: { state: 'none' },
+        }),
+      ],
+      refresh: vi.fn(),
+      readTools: vi.fn(),
+    };
+    mocks.connections = connections;
+    mocks.useQuery.mockReturnValue(specData());
+    await renderSpec();
+
+    expect(visual.props?.connections).toBe(connections);
+  });
+
   // An agent DAG is edited on the same canvas as every other DAG.
   it('shows an agent DAG in the visual editor, like any other', async () => {
     mocks.useQuery.mockReturnValue(
@@ -1462,46 +1496,59 @@ describe('DAGSpec visual view', () => {
       },
     ];
 
-    it('offers the parent and the sub-DAGs as tabs', async () => {
+    it('offers the parent and the sub-DAGs in the DAG list', async () => {
       await renderSpec({ localDags });
 
-      const tabs = within(
-        screen.getByRole('tablist', { name: 'Document' })
-      ).getAllByRole('tab');
-      expect(tabs.map((tab) => tab.textContent)).toEqual(['example', 'child']);
-      expect(tabs[0]).toHaveAttribute('aria-selected', 'true');
+      fireEvent.keyDown(screen.getByRole('button', { name: /^DAG list:/ }), {
+        key: 'Enter',
+      });
+      const tabs = screen.getAllByRole('menuitemradio');
+      expect(tabs.map((tab) => tab.textContent)).toEqual([
+        'examplemain',
+        'child',
+      ]);
+      expect(tabs[0]).toHaveAttribute('aria-checked', 'true');
       expect(screen.getByTestId('visual-editor-mock')).toBeInTheDocument();
     });
 
     it('shows a sub-DAG as a read-only canvas, with its step details', async () => {
       await renderSpec({ localDags });
 
-      fireEvent.click(screen.getByRole('tab', { name: 'child' }));
+      fireEvent.keyDown(screen.getByRole('button', { name: /^DAG list:/ }), {
+        key: 'Enter',
+      });
+      fireEvent.click(screen.getByRole('menuitemradio', { name: 'child' }));
       await settle();
 
       expect(
         screen.queryByTestId('visual-editor-mock')
       ).not.toBeInTheDocument();
       expect(screen.getByTestId('details-canvas')).toHaveTextContent('load');
-      // The same tabs and the YAML button stay in the canvas toolbar.
-      expect(screen.getByRole('tab', { name: 'child' })).toHaveAttribute(
-        'aria-selected',
-        'true'
-      );
+      // The DAG list and the YAML button stay in the canvas toolbar.
+      fireEvent.keyDown(screen.getByRole('button', { name: /^DAG list:/ }), {
+        key: 'Enter',
+      });
+      expect(
+        screen.getByRole('menuitemradio', { name: 'child' })
+      ).toHaveAttribute('aria-checked', 'true');
+      fireEvent.keyDown(screen.getByRole('menu'), { key: 'Escape' });
       fireEvent.click(screen.getByText('Pick load'));
       expect(screen.getByTestId('step-drawer')).toHaveTextContent('load');
     });
 
-    // The controls do not jump when a sub-DAG is picked: the tabs first,
+    // The controls do not jump when a sub-DAG is picked: the DAG list first,
     // the actions last, as for the parent.
     it('keeps the toolbar order of the parent in a sub-DAG', async () => {
       await renderSpec({ localDags });
-      fireEvent.click(screen.getByRole('tab', { name: 'child' }));
+      fireEvent.keyDown(screen.getByRole('button', { name: /^DAG list:/ }), {
+        key: 'Enter',
+      });
+      fireEvent.click(screen.getByRole('menuitemradio', { name: 'child' }));
       await settle();
 
       const toolbar = within(screen.getByTestId('details-canvas'));
       const order = [
-        toolbar.getByRole('tablist', { name: 'Document' }),
+        toolbar.getByRole('button', { name: /^DAG list:/ }),
         toolbar.getByRole('button', { name: 'YAML' }),
         toolbar.getByRole('button', { name: 'Save' }),
       ];
@@ -1517,7 +1564,10 @@ describe('DAGSpec visual view', () => {
     // open: a sub-DAG had a text button instead.
     it('gives a sub-DAG the YAML icon of the parent', async () => {
       await renderSpec({ localDags });
-      fireEvent.click(screen.getByRole('tab', { name: 'child' }));
+      fireEvent.keyDown(screen.getByRole('button', { name: /^DAG list:/ }), {
+        key: 'Enter',
+      });
+      fireEvent.click(screen.getByRole('menuitemradio', { name: 'child' }));
       await settle();
 
       const yaml = within(screen.getByTestId('details-canvas')).getByRole(
@@ -1534,7 +1584,10 @@ describe('DAGSpec visual view', () => {
     // The YAML of the drawer is the whole file: its edits need Save here.
     it('keeps Save in the toolbar of a sub-DAG, and Copy in the YAML panel', async () => {
       await renderSpec({ localDags });
-      fireEvent.click(screen.getByRole('tab', { name: 'child' }));
+      fireEvent.keyDown(screen.getByRole('button', { name: /^DAG list:/ }), {
+        key: 'Enter',
+      });
+      fireEvent.click(screen.getByRole('menuitemradio', { name: 'child' }));
       await settle();
       const toolbar = screen.getByTestId('details-canvas');
 
@@ -1560,7 +1613,10 @@ describe('DAGSpec visual view', () => {
       ['removed', []],
     ])('falls back to the parent when the sub-DAG is %s', async (_, next) => {
       const view = await renderSpec({ localDags });
-      fireEvent.click(screen.getByRole('tab', { name: 'child' }));
+      fireEvent.keyDown(screen.getByRole('button', { name: /^DAG list:/ }), {
+        key: 'Enter',
+      });
+      fireEvent.click(screen.getByRole('menuitemradio', { name: 'child' }));
       await settle();
 
       view.rerender(specTree({ localDags: next }));
@@ -1577,7 +1633,10 @@ describe('DAGSpec visual view', () => {
       fireEvent.click(screen.getByText('Open form'));
       expect(screen.getByLabelText('DAG spec')).not.toBeVisible();
 
-      fireEvent.click(screen.getByRole('tab', { name: 'child' }));
+      fireEvent.keyDown(screen.getByRole('button', { name: /^DAG list:/ }), {
+        key: 'Enter',
+      });
+      fireEvent.click(screen.getByRole('menuitemradio', { name: 'child' }));
       await settle();
 
       expect(screen.getByLabelText('DAG spec')).toBeVisible();
@@ -1597,7 +1656,10 @@ describe('DAGSpec visual view', () => {
       const editor = screen.getByLabelText('DAG spec');
       const parentEdit = twoDocs.replace('echo hello', 'echo bye');
       fireEvent.change(editor, { target: { value: parentEdit } });
-      fireEvent.click(screen.getByRole('tab', { name: 'child' }));
+      fireEvent.keyDown(screen.getByRole('button', { name: /^DAG list:/ }), {
+        key: 'Enter',
+      });
+      fireEvent.click(screen.getByRole('menuitemradio', { name: 'child' }));
       await settle();
 
       // Only the parent changed: the sub-DAG has nothing to revert.
@@ -1622,7 +1684,10 @@ describe('DAGSpec visual view', () => {
       fireEvent.change(screen.getByLabelText('DAG spec'), {
         target: { value: twoDocs.replace('echo load', 'echo unload') },
       });
-      fireEvent.click(screen.getByRole('tab', { name: 'child' }));
+      fireEvent.keyDown(screen.getByRole('button', { name: /^DAG list:/ }), {
+        key: 'Enter',
+      });
+      fireEvent.click(screen.getByRole('menuitemradio', { name: 'child' }));
       await settle();
       expect(visual.props?.revertable).toBe(true);
 
@@ -1633,11 +1698,11 @@ describe('DAGSpec visual view', () => {
       expect(visual.props?.revertable).toBe(false);
     });
 
-    it('shows no tabs for a file with one document', async () => {
+    it('shows no DAG list for a file with one document', async () => {
       await renderSpec();
 
       expect(
-        screen.queryByRole('tablist', { name: 'Document' })
+        screen.queryByRole('button', { name: /^DAG list:/ })
       ).not.toBeInTheDocument();
     });
   });

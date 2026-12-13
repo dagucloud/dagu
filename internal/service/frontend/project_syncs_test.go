@@ -70,8 +70,7 @@ func TestProjectSyncs(t *testing.T) {
 	// A create makes the DAG directory; a sync makes none.
 	require.NoError(t, os.MkdirAll(opsPaths.DAGsDir, 0o750))
 
-	// The test's remote is a local path, which a clone does not take as a
-	// URL, so each clone is made beforehand where the sync keeps it.
+	// Each clone is made beforehand where the sync keeps it.
 	for _, dir := range []string{cfg.Paths.DataDir, opsPaths.StateDir} {
 		_, err := git.PlainCloneContext(ctx, filepath.Join(dir, "gitsync", "repo"), false, &git.CloneOptions{
 			URL:           remote,
@@ -372,8 +371,7 @@ func TestProjectSyncsHandoff(t *testing.T) {
 	running, err := syncs.lookup(projects["ops"])
 	require.NoError(t, err)
 	opsPaths := running.stores.Paths
-	// The test's remote is a local path, which a clone does not take as a
-	// URL, so each clone is made beforehand where the sync keeps it.
+	// Each clone is made beforehand where the sync keeps it.
 	for _, dir := range []string{cfg.Paths.DataDir, opsPaths.StateDir} {
 		_, err := git.PlainClone(filepath.Join(dir, "gitsync", "repo"), false, &git.CloneOptions{
 			URL: remote, ReferenceName: plumbing.NewBranchReferenceName("main"), SingleBranch: true,

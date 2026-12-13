@@ -38,6 +38,10 @@ module.exports = merge(common, {
     new CopyWebpackPlugin({
       patterns: [
         {
+          from: 'apple-touch-icon.png',
+          to: 'apple-touch-icon.png',
+        },
+        {
           from: 'favicon.ico',
           to: '',
         },

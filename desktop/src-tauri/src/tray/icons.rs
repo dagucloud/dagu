@@ -25,7 +25,6 @@ const DOT_RADIUS: f32 = 8.0;
 #[derive(Clone, Copy)]
 pub(super) enum Icon {
     AppWindow,
-    Globe,
     Pause,
     Play,
     Square,
@@ -43,7 +42,6 @@ pub(super) fn action(
 ) -> tauri::Result<IconMenuItem<Wry>> {
     let png: &[u8] = match icon {
         Icon::AppWindow => include_bytes!("../../icons/menu/app-window.png"),
-        Icon::Globe => include_bytes!("../../icons/menu/globe.png"),
         Icon::Pause => include_bytes!("../../icons/menu/pause.png"),
         Icon::Play => include_bytes!("../../icons/menu/play.png"),
         Icon::Square => include_bytes!("../../icons/menu/square.png"),

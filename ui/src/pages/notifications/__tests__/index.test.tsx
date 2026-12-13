@@ -1230,6 +1230,11 @@ describe('NotificationRulesPage', () => {
     const user = userEvent.setup();
     renderRulesPage();
 
+    expect(
+      screen.getByText(
+        'Choose where the Payments project sends workflow updates, and when.'
+      )
+    ).toBeVisible();
     expect(screen.getByLabelText('Applies to')).toHaveTextContent(
       'Payments project'
     );

@@ -233,7 +233,7 @@ export const baseEnglish = {
   '(more available)': '(more available)',
   '(optional) can be used as an idempotency key.':
     '(optional) can be used as an idempotency key.',
-  '(Parent)': '(Parent)',
+  main: 'main',
   '(Running)': '(Running)',
   '(sha256=<hex>)': '(sha256=<hex>)',
   '(ungrouped)': '(ungrouped)',
@@ -840,6 +840,12 @@ export const baseEnglish = {
   Global: 'Global',
   '{project} project defaults inherited by its workflows':
     '{project} project defaults inherited by its workflows',
+  'Choose where the {project} project sends workflow updates, and when.':
+    'Choose where the {project} project sends workflow updates, and when.',
+  'Manage the environment profiles and secret references that runs in the {project} project use.':
+    'Manage the environment profiles and secret references that runs in the {project} project use.',
+  'The secret ref belongs to project {project}.':
+    'The secret ref belongs to project {project}.',
   'Global defaults inherited by all workflows':
     'Global defaults inherited by all workflows',
   'Global rules apply by default. Workspace and workflow settings override them only when configured.':
@@ -940,6 +946,7 @@ export const baseEnglish = {
   'items? This cannot be undone.': 'items? This cannot be undone.',
   Iteration: 'Iteration',
   'Jump to line:': 'Jump to line:',
+  'DAG list': 'DAG list',
   'Keep Token and Add HMAC': 'Keep Token and Add HMAC',
   'Keep your changes (you may overwrite external changes when saving)':
     'Keep your changes (you may overwrite external changes when saving)',
@@ -1145,6 +1152,8 @@ export const baseEnglish = {
   'No path information available': 'No path information available',
   'No profile': 'No profile',
   'No profiles found.': 'No profiles found.',
+  'No project roles': 'No project roles',
+  'No workspace roles': 'No workspace roles',
   'No queued items in this queue.': 'No queued items in this queue.',
   'No remote nodes configured': 'No remote nodes configured',
   'No running, retrying, or failed steps at the moment.':
@@ -1311,6 +1320,7 @@ export const baseEnglish = {
   Overview: 'Overview',
   'Overview views': 'Overview views',
   'Owner User ID': 'Owner User ID',
+  "Limited by the owner's access": "Limited by the owner's access",
   Page: 'Page',
   'Page 1': 'Page 1',
   'page to activate one.': 'page to activate one.',
@@ -1483,6 +1493,41 @@ export const baseEnglish = {
   'Edit this field in YAML': 'Edit this field in YAML',
   Text: 'Text',
   'Key/value': 'Key/value',
+  Fields: 'Fields',
+  'Not in the inputs of {tool}': 'Not in the inputs of {tool}',
+  'Remove {key}': 'Remove {key}',
+  '{tool} lists no inputs.': '{tool} lists no inputs.',
+  'Choose a server': 'Choose a server',
+  'Search servers': 'Search servers',
+  Servers: 'Servers',
+  'No matching servers': 'No matching servers',
+  'Unknown server': 'Unknown server',
+  'Not used by this connection': 'Not used by this connection',
+  'Tools not listed': 'Tools not listed',
+  'Clear the server': 'Clear the server',
+  'Choose a tool': 'Choose a tool',
+  'Search tools': 'Search tools',
+  'No matching tools': 'No matching tools',
+  'Unknown tool': 'Unknown tool',
+  Destructive: 'Destructive',
+  "Couldn't list the tools of this connection.":
+    "Couldn't list the tools of this connection.",
+  "Couldn't list the tools of {server}: {error}":
+    "Couldn't list the tools of {server}: {error}",
+  "Couldn't list the tools: {error}": "Couldn't list the tools: {error}",
+  JSON: 'JSON',
+  'Not valid JSON': 'Not valid JSON',
+  'Expected type: {types}': 'Expected type: {types}',
+  'The schema of this input is too large to show as fields.':
+    'The schema of this input is too large to show as fields.',
+  'This tool has too many inputs to show all of them as fields.':
+    'This tool has too many inputs to show all of them as fields.',
+  'A reference is sent as text.': 'A reference is sent as text.',
+  'Add an argument': 'Add an argument',
+  'Argument name': 'Argument name',
+  'This connection needs a server.': 'This connection needs a server.',
+  'Several servers list {tool}. Choose a server.':
+    'Several servers list {tool}. Choose a server.',
   'Step YAML': 'Step YAML',
   'Line {line}, column {column}: {message}':
     'Line {line}, column {column}: {message}',
@@ -1491,6 +1536,29 @@ export const baseEnglish = {
   'Other keys': 'Other keys',
   'No form for the parameters of this action. Edit them in the YAML section.':
     'No form for the parameters of this action. Edit them in the YAML section.',
+  'Choose a connection': 'Choose a connection',
+  'Search connections': 'Search connections',
+  'No matching connections': 'No matching connections',
+  'No connection that this field can use yet.':
+    'No connection that this field can use yet.',
+  'Unknown connection': 'Unknown connection',
+  'Not for this field': 'Not for this field',
+  'Use the name {name}': 'Use the name {name}',
+  'Clear the connection': 'Clear the connection',
+  'Open the connection to fix it': 'Open the connection to fix it',
+  'Open connection': 'Open connection',
+  'Open connection {name}': 'Open connection {name}',
+  '{name} was added but is not listed yet.':
+    '{name} was added but is not listed yet.',
+  '{name} was added but is not connected yet.':
+    '{name} was added but is not connected yet.',
+  'Only a manager of this workspace adds or reconnects connections.':
+    'Only a manager of this workspace adds or reconnects connections.',
+  'Only a manager of this project adds or reconnects connections.':
+    'Only a manager of this project adds or reconnects connections.',
+  'Add a model connection with {command}.':
+    'Add a model connection with {command}.',
+  "Couldn't load the connections.": "Couldn't load the connections.",
   'Edit the other fields in YAML': 'Edit the other fields in YAML',
   Routes: 'Routes',
   'Add entry': 'Add entry',
@@ -1638,6 +1706,8 @@ export const baseEnglish = {
   'This step name is not valid.': 'This step name is not valid.',
   'This dependency makes a cycle.': 'This dependency makes a cycle.',
   'The step YAML is not valid.': 'The step YAML is not valid.',
+  'This key has an anchor. Rename it in the YAML.':
+    'This key has an anchor. Rename it in the YAML.',
   'A handler cannot be duplicated.': 'A handler cannot be duplicated.',
   Undo: 'Undo',
   Redo: 'Redo',
@@ -1666,7 +1736,6 @@ export const baseEnglish = {
     'The agent chooses which step to run, so the steps have no order.',
   'Hide YAML': 'Hide YAML',
   Handlers: 'Handlers',
-  Document: 'Document',
   'Export graph': 'Export graph',
   'Convert steps': 'Convert steps',
   'Run only the step {name} now? Its command runs for real.':

@@ -296,8 +296,10 @@ func TestLoad_Env(t *testing.T) {
 			},
 			BaseEnv: cfg.Core.BaseEnv, // Dynamic, copy from actual
 		},
-		OpenCode:   OpenCodeConfig{Executable: "opencode", EnvPassthrough: []string{}},
-		Browser:    BrowserConfig{SlotsDir: userBrowserSlotsDir(t)},
+		OpenCode: OpenCodeConfig{Executable: "opencode", EnvPassthrough: []string{}},
+		Browser:  BrowserConfig{SlotsDir: userBrowserSlotsDir(t)},
+		// The block names the file it was read from (Spec 103).
+		Sandbox:    SandboxConfig{file: configFile},
 		AgentTools: defaultAgentTools(t),
 		Server: Server{
 			Host:         "test.example.com",
@@ -482,8 +484,9 @@ func TestLoad_Env(t *testing.T) {
 		Warnings: []string{fmt.Sprintf(
 			"paths.suspend_flags_dir %q is outside paths.data_dir %q; suspension state may diverge across Dagu processes",
 			filepath.Join(testPaths, "suspend"), filepath.Join(testPaths, "data"))},
-		Cache:   CacheModeNormal,
-		Sources: cfg.Sources, // TestLoadSources covers it
+		Cache:              CacheModeNormal,
+		Sources:            cfg.Sources, // TestLoadSources covers it
+		ConnectionsEnabled: true,
 	}
 
 	assert.Equal(t, expected, cfg)
@@ -1432,8 +1435,9 @@ scheduler:
 		Warnings: []string{fmt.Sprintf(
 			"paths.suspend_flags_dir %q is outside paths.data_dir %q; suspension state may diverge across Dagu processes",
 			resolvedTestPath(t, "/var/dagu/suspend"), resolvedTestPath(t, "/var/dagu/data"))},
-		Cache:   CacheModeNormal,
-		Sources: cfg.Sources, // TestLoadSources covers it
+		Cache:              CacheModeNormal,
+		Sources:            cfg.Sources, // TestLoadSources covers it
+		ConnectionsEnabled: true,
 	}
 
 	assert.Equal(t, expected, cfg)
@@ -1567,17 +1571,17 @@ func TestLoad_ProjectsSwitch(t *testing.T) {
 }
 
 func TestLoad_ConnectionsSwitch(t *testing.T) {
-	t.Run("OffByDefault", func(t *testing.T) {
-		assert.False(t, loadFromYAML(t, "# empty").ConnectionsEnabled)
+	t.Run("OnByDefault", func(t *testing.T) {
+		assert.True(t, loadFromYAML(t, "# empty").ConnectionsEnabled)
 	})
 
 	t.Run("Config", func(t *testing.T) {
-		assert.True(t, loadFromYAML(t, "experimental_connections: true\n").ConnectionsEnabled)
+		assert.False(t, loadFromYAML(t, "experimental_connections: false\n").ConnectionsEnabled)
 	})
 
 	t.Run("Environment", func(t *testing.T) {
-		cfg := loadWithEnv(t, "# empty", map[string]string{"DAGU_EXPERIMENTAL_CONNECTIONS": "true"})
-		assert.True(t, cfg.ConnectionsEnabled)
+		cfg := loadWithEnv(t, "# empty", map[string]string{"DAGU_EXPERIMENTAL_CONNECTIONS": "false"})
+		assert.False(t, cfg.ConnectionsEnabled)
 	})
 }
 
@@ -2086,6 +2090,7 @@ func loadFromYAML(t *testing.T, yamlContent string) *Config {
 	cfg.Paths.ConfigFileUsed = ""
 	cfg.Paths.ConfigFilesUsed = nil
 	cfg.Paths.DefaultConfigFile = ""
+	cfg.Sandbox.file = ""
 	return cfg
 }
 
@@ -2992,6 +2997,50 @@ queues:
 				assert.Equal(t, 2, cfg.QueueLimit("batch"))
 			} else {
 				assert.Nil(t, cfg.FindQueueConfig("batch"))
+			}
+		})
+	}
+}
+
+// A scheduler running on its own delivers notifications, so it sees the
+// public_url their links use and the permissions command channels need,
+// just as the server does for the same config.
+func TestLoad_SchedulerNotificationSettings(t *testing.T) {
+	tests := []struct {
+		name            string
+		yaml            string
+		env             string
+		wantPublicURL   string
+		wantPermissions map[Permission]bool
+	}{
+		{
+			name:            "Defaults",
+			wantPermissions: map[Permission]bool{PermissionWriteDAGs: true, PermissionRunDAGs: true},
+		},
+		{
+			name:            "YAML",
+			yaml:            "public_url: https://dagu.example.com/\npermissions:\n  run_dags: false\n",
+			wantPublicURL:   "https://dagu.example.com",
+			wantPermissions: map[Permission]bool{PermissionWriteDAGs: true, PermissionRunDAGs: false},
+		},
+		{
+			name:            "Env",
+			env:             "https://env.example.com",
+			wantPublicURL:   "https://env.example.com",
+			wantPermissions: map[Permission]bool{PermissionWriteDAGs: true, PermissionRunDAGs: true},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Setenv("DAGU_PUBLIC_URL", tt.env)
+			configFile := filepath.Join(t.TempDir(), "config.yaml")
+			require.NoError(t, os.WriteFile(configFile, []byte(tt.yaml), 0o600))
+
+			for _, service := range []Service{ServiceScheduler, ServiceServer} {
+				cfg := testLoad(t, WithConfigFile(configFile), WithService(service))
+				assert.Equal(t, tt.wantPublicURL, cfg.Server.PublicURL, "service %d", service)
+				assert.Equal(t, tt.wantPermissions, cfg.Server.Permissions, "service %d", service)
 			}
 		})
 	}

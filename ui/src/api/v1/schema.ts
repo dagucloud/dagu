@@ -294,6 +294,102 @@ export interface paths {
         patch: operations["updateAPIKey"];
         trace?: never;
     };
+    "/service-accounts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List service accounts
+         * @description Returns the service accounts the caller manages, by name, each with its key count and the latest use of any of its keys.
+         */
+        get: operations["listServiceAccounts"];
+        put?: never;
+        /**
+         * Create service account
+         * @description Creates an enabled service account with no keys.
+         */
+        post: operations["createServiceAccount"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/service-accounts/{serviceAccountId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get service account
+         * @description Returns a service account with its keys, oldest first.
+         */
+        get: operations["getServiceAccount"];
+        put?: never;
+        post?: never;
+        /**
+         * Delete service account
+         * @description Deletes the service account and its keys.
+         */
+        delete: operations["deleteServiceAccount"];
+        options?: never;
+        head?: never;
+        /**
+         * Update service account
+         * @description Changes the name, description, access, or disabled state. Fields left out stay as they are. A disabled account's keys fail to authenticate.
+         */
+        patch: operations["updateServiceAccount"];
+        trace?: never;
+    };
+    "/service-accounts/{serviceAccountId}/keys": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Create service account key
+         * @description Creates a key that runs as the account. The full key is returned only in this response. An account holds at most 10 keys. Community edition installs can create up to 2 API keys in all.
+         */
+        post: operations["createServiceAccountKey"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/service-accounts/{serviceAccountId}/keys/{keyId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Delete service account key
+         * @description Deletes a key of the account. The account and its other keys stay.
+         */
+        delete: operations["deleteServiceAccountKey"];
+        options?: never;
+        head?: never;
+        /**
+         * Update service account key
+         * @description Changes a key's name, description, or allowed surfaces. Fields left out stay as they are.
+         */
+        patch: operations["updateServiceAccountKey"];
+        trace?: never;
+    };
     "/workers": {
         parameters: {
             query?: never;
@@ -3036,7 +3132,7 @@ export interface paths {
         put?: never;
         /**
          * Create incident provider
-         * @description Creates an incident provider. Secret values are accepted in the request but are never returned. Developer, manager, or admin only.
+         * @description Creates an incident provider. Secret values are accepted in the request but are never returned. Admin only while projects are on, since providers serve every project; developer, manager, or admin otherwise.
          */
         post: operations["createIncidentProvider"];
         delete?: never;
@@ -3059,13 +3155,13 @@ export interface paths {
         get: operations["getIncidentProvider"];
         /**
          * Update incident provider
-         * @description Replaces an incident provider. Existing secret values are preserved when omitted. Developer, manager, or admin only.
+         * @description Replaces an incident provider. Existing secret values are preserved when omitted. Admin only while projects are on, since providers serve every project; developer, manager, or admin otherwise.
          */
         put: operations["updateIncidentProvider"];
         post?: never;
         /**
          * Delete incident provider
-         * @description Deletes an incident provider. Providers referenced by incident routing cannot be deleted.
+         * @description Deletes an incident provider. Providers referenced by incident routing cannot be deleted. Admin only while projects are on, since providers serve every project; developer, manager, or admin otherwise.
          */
         delete: operations["deleteIncidentProvider"];
         options?: never;
@@ -3084,7 +3180,7 @@ export interface paths {
         put?: never;
         /**
          * Send a test incident
-         * @description Sends a test trigger and resolve event to one incident provider. Developer, manager, or admin only.
+         * @description Sends a test trigger and resolve event to one incident provider. Admin only while projects are on, since providers serve every project; developer, manager, or admin otherwise.
          */
         post: operations["testIncidentProvider"];
         delete?: never;
@@ -3965,7 +4061,7 @@ export interface paths {
         };
         /**
          * List skills
-         * @description Lists the skill folders of the DAGs directory, sorted by name: at most the first 1000. A skill that is not in the Agent Skills format is listed too, with its errors: Dagu refuses to load it.
+         * @description Lists the skill folders of the project's DAG directory, sorted by name: at most the first 1000. A skill that is not in the Agent Skills format is listed too, with its errors: Dagu refuses to load it.
          */
         get: operations["listSkills"];
         put?: never;
@@ -5367,7 +5463,7 @@ export interface paths {
         };
         /**
          * Get the notification connection
-         * @description Experimental: needs experimental_connections. Returns the connection that the notification SMTP settings sign in with, which belongs to no workspace and that no DAG can name. Needs the role that changes the notification settings.
+         * @description Returns the connection that the notification SMTP settings sign in with, which belongs to no workspace and that no DAG can name. Needs the role that changes the notification settings.
          */
         get: operations["getNotificationConnection"];
         put?: never;
@@ -6820,7 +6916,7 @@ export interface components {
             code: components["schemas"]["ErrorCode"];
             /** @description Short error message */
             message: string;
-            /** @description Additional error details */
+            /** @description Additional error details. A 404 on a DAG path for a DAG that the addressed project lacks has projects, the names of the projects the caller can see that have a DAG of that name, when there is one. */
             details?: Record<string, never>;
         };
         /** @description Timeout error response with DAG run tracking information */
@@ -7158,7 +7254,7 @@ export interface components {
             /** @description Clear the stored SMTP password. */
             clearPassword?: boolean;
             oauth?: components["schemas"]["NotificationSMTPOAuthSettingsInput"] | null;
-            /** @description Experimental: needs experimental_connections. Sign in with XOAUTH2 through the notification connection, in place of password or oauth. Needs host, port, and username; the host must be one of the connection's bound hosts. */
+            /** @description Sign in with XOAUTH2 through the notification connection, in place of password or oauth. Needs host, port, and username; the host must be one of the connection's bound hosts. */
             connection?: boolean;
             /** @description Default sender address for notification email channels */
             from?: string;
@@ -9958,12 +10054,13 @@ export interface components {
             /** @description List of errors encountered during the request */
             errors: string[];
         };
-        /** @description Response object for listing distributed workers */
+        /** @description Response object for listing distributed workers. errorReason says why no coordinator listed the workers, as no_coordinator when none is configured, running, or reachable. It is absent when one listed them, also when another failed. */
         WorkersListResponse: {
             /** @description List of distributed workers */
             workers: components["schemas"]["Worker"][];
             /** @description List of errors encountered during the request */
             errors: string[];
+            errorReason?: components["schemas"]["WorkerAccessReason"];
         };
         /** @description Information about a distributed worker */
         Worker: {
@@ -10066,7 +10163,7 @@ export interface components {
          */
         WorkerInviteKind: WorkerInviteKind;
         /**
-         * @description Why a worker invite, removal, or join readiness call failed, in `Error.details.reason` and in a coordinator's `errorReason`, for a caller that picks an explanation. The message stays human-readable and may change; these names do not.
+         * @description Why a worker invite, removal, or join readiness call failed, in `Error.details.reason` and in a coordinator's `errorReason`, or why no coordinator listed the workers, in the workers list's `errorReason`, for a caller that picks an explanation. The message stays human-readable and may change; these names do not.
          *     - own_certificates: the coordinator uses peer.cert_file and peer.key_file, so it has no built-in CA.
          *     - ca_unavailable: the coordinator could not create or read its generated CA.
          *     - peer_token_missing: the server has no peer token. Set peer.token.
@@ -10202,6 +10299,8 @@ export interface components {
             rootDagRunId?: components["schemas"]["DAGRunId"];
             parentDagRunName?: components["schemas"]["DAGName"];
             parentDagRunId?: components["schemas"]["DAGRunId"];
+            /** @description The name of the project whose run the task runs. Set while projects are on; the list then leaves out the tasks of the projects the caller cannot see. */
+            project?: string;
         };
         /**
          * @description What a service DAG does, as its latest run shows it:
@@ -10648,6 +10747,7 @@ export interface components {
             role: components["schemas"]["UserRole"];
             workspaceAccess: components["schemas"]["WorkspaceAccess"];
             projectGrants?: components["schemas"]["ProjectGrants"];
+            effectiveAccess?: components["schemas"]["APIKeyAccess"];
             /** @description Interfaces where this API key may be accepted */
             allowedSurfaces: APIKeyAllowedSurfaces[];
             /**
@@ -10684,6 +10784,12 @@ export interface components {
              * @description Last authentication timestamp
              */
             lastUsedAt?: string | null;
+        };
+        /** @description Access of a user's API key under its owner's current access: in the server, each workspace, and each project, the lower of the key's role and the owner's, and no role where either has none. Present only on a user's key whose owner exists, is enabled, and can be read. */
+        APIKeyAccess: {
+            role: components["schemas"]["UserRole"];
+            workspaceAccess: components["schemas"]["WorkspaceAccess"];
+            projectGrants?: components["schemas"]["ProjectGrants"];
         };
         /** @description API key response */
         APIKeyResponse: {
@@ -10740,6 +10846,93 @@ export interface components {
             ownerUserId?: string;
             /** @description Service-account display name when attributionClass is service_account */
             serviceAccountName?: string;
+        };
+        /** @description An identity that holds API keys. Its access applies to every request made with any of its keys. */
+        ServiceAccount: {
+            /** @description Unique identifier. Never changes. */
+            id: string;
+            /** @description Unique name, ignoring case */
+            name: string;
+            /** @description Purpose description */
+            description?: string;
+            role: components["schemas"]["UserRole"];
+            workspaceAccess: components["schemas"]["WorkspaceAccess"];
+            projectGrants?: components["schemas"]["ProjectGrants"];
+            /** @description True stops every key of the account */
+            disabled: boolean;
+            /** @description Number of keys the account holds */
+            keyCount: number;
+            /**
+             * Format: date-time
+             * @description Latest use of any key of the account
+             */
+            lastUsedAt?: string | null;
+            /**
+             * Format: date-time
+             * @description Creation timestamp
+             */
+            createdAt: string;
+            /** @description Creator user ID */
+            createdBy: string;
+            /**
+             * Format: date-time
+             * @description Last update timestamp
+             */
+            updatedAt: string;
+        };
+        /** @description Service account response */
+        ServiceAccountResponse: {
+            serviceAccount: components["schemas"]["ServiceAccount"];
+        };
+        /** @description Service account with its keys */
+        ServiceAccountDetailsResponse: {
+            serviceAccount: components["schemas"]["ServiceAccount"];
+            /** @description Keys of the account, oldest first */
+            apiKeys: components["schemas"]["APIKey"][];
+        };
+        /** @description List of service accounts */
+        ServiceAccountsListResponse: {
+            serviceAccounts: components["schemas"]["ServiceAccount"][];
+        };
+        /** @description Create service account request */
+        CreateServiceAccountRequest: {
+            /** @description 1 to 64 characters after trimming spaces. Unique, ignoring case. */
+            name: string;
+            /** @description Purpose description */
+            description?: string;
+            role: components["schemas"]["UserRole"];
+            workspaceAccess?: components["schemas"]["WorkspaceAccess"];
+            projectGrants?: components["schemas"]["ProjectGrants"];
+        };
+        /** @description Update service account request. Fields left out stay as they are. */
+        UpdateServiceAccountRequest: {
+            /** @description 1 to 64 characters after trimming spaces. Unique, ignoring case. */
+            name?: string;
+            /** @description New description */
+            description?: string;
+            role?: components["schemas"]["UserRole"];
+            workspaceAccess?: components["schemas"]["WorkspaceAccess"];
+            projectGrants?: components["schemas"]["ProjectGrants"];
+            /** @description True stops every key of the account; false restores them */
+            disabled?: boolean;
+        };
+        /** @description Create service account key request. The key runs as the account and has its access. */
+        CreateServiceAccountKeyRequest: {
+            /** @description Human-readable name, unique across all keys */
+            name: string;
+            /** @description Purpose description */
+            description?: string;
+            /** @description Interfaces where this API key may be accepted */
+            allowedSurfaces: CreateServiceAccountKeyRequestAllowedSurfaces[];
+        };
+        /** @description Update service account key request. Fields left out stay as they are. */
+        UpdateServiceAccountKeyRequest: {
+            /** @description New name */
+            name?: string;
+            /** @description New description */
+            description?: string;
+            /** @description Interfaces where this API key may be accepted */
+            allowedSurfaces?: UpdateServiceAccountKeyRequestAllowedSurfaces[];
         };
         /** @description Generic success response */
         SuccessResponse: {
@@ -12204,12 +12397,22 @@ export interface components {
             artifactDir: string;
             /** @description The directory of the working directories of the project's runs, outside stateDir when a path in config.yaml sets it apart */
             runWorkDir: string;
+            /** @description The number of the workspace's own secrets that moved into the project */
+            secrets: number;
+            /** @description The number of the workspace's own profile defaults that moved into the project */
+            profileDefaults: number;
+            /** @description The number of the workspace's own notification routes that moved into the project */
+            notificationRoutes: number;
+            /** @description The number of the workspace's own incident policies that moved into the project */
+            incidentPolicies: number;
         };
         MigrationReportMove: {
             from: string;
             to: string;
             /** @description The directories in from that stayed where they were, such as the admin logs in the log directory */
             stays?: string[];
+            /** @description What happened to the entries after the move, as when those of each workspace moved on to its project */
+            note?: string;
         };
         MigrationAttentionGroup: {
             /**
@@ -12252,6 +12455,8 @@ export interface components {
         UserId: string;
         /** @description unique identifier of the API key */
         APIKeyId: string;
+        /** @description unique identifier of the service account */
+        ServiceAccountId: string;
         /** @description unique identifier of the webhook profile token */
         WebhookProfileTokenId: string;
         /** @description number of items per page (default is 30, max is 100) */
@@ -13470,7 +13675,546 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Name already exists */
+            /** @description Name already exists, or a change to the access or service account name of a key whose account holds other keys */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    listServiceAccounts: {
+        parameters: {
+            query?: {
+                /** @description name of the remote node */
+                remoteNode?: components["parameters"]["RemoteNode"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description List of service accounts */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceAccountsListResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Requires admin role, or the manager role in a project */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    createServiceAccount: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateServiceAccountRequest"];
+            };
+        };
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceAccountResponse"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The caller may not create an account with this access */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Name already exists, ignoring case */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    getServiceAccount: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description unique identifier of the service account */
+                serviceAccountId: components["parameters"]["ServiceAccountId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Service account details */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceAccountDetailsResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Requires admin role, or the manager role in a project */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Not found, or not managed by the caller */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    deleteServiceAccount: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description unique identifier of the service account */
+                serviceAccountId: components["parameters"]["ServiceAccountId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Service account deleted */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Requires admin role, or the manager role in a project */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Not found, or not managed by the caller */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    updateServiceAccount: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description unique identifier of the service account */
+                serviceAccountId: components["parameters"]["ServiceAccountId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateServiceAccountRequest"];
+            };
+        };
+        responses: {
+            /** @description Updated service account */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceAccountResponse"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The caller may not give the account this access */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Not found, or not managed by the caller */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Name already exists, ignoring case */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    createServiceAccountKey: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description unique identifier of the service account */
+                serviceAccountId: components["parameters"]["ServiceAccountId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateServiceAccountKeyRequest"];
+            };
+        };
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CreateAPIKeyResponse"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Requires admin role, or the manager role in a project, or community API key limit reached */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Not found, or not managed by the caller */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Key name already exists, or the account holds 10 keys */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    deleteServiceAccountKey: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description unique identifier of the service account */
+                serviceAccountId: components["parameters"]["ServiceAccountId"];
+                /** @description unique identifier of the API key */
+                keyId: components["parameters"]["APIKeyId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Key deleted */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Requires admin role, or the manager role in a project */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Not found, not a key of the account, or not managed by the caller */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    updateServiceAccountKey: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description unique identifier of the service account */
+                serviceAccountId: components["parameters"]["ServiceAccountId"];
+                /** @description unique identifier of the API key */
+                keyId: components["parameters"]["APIKeyId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateServiceAccountKeyRequest"];
+            };
+        };
+        responses: {
+            /** @description Updated key */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIKeyResponse"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Requires admin role, or the manager role in a project */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Not found, not a key of the account, or not managed by the caller */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Key name already exists */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -13509,15 +14253,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["WorkersListResponse"];
-                };
-            };
-            /** @description Coordinator service unavailable */
-            503: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
                 };
             };
             /** @description Generic error response */
@@ -25068,6 +25803,8 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
             path?: never;
@@ -25113,6 +25850,8 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
             path?: never;
@@ -25192,6 +25931,8 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
             path: {
@@ -25263,6 +26004,8 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                project?: components["parameters"]["ProjectSelector"];
             };
             header?: {
                 /** @description The hash of the skill that the client read (the field hash). The write applies only when the skill still has this hash. Every write needs this header, or If-None-Match: * to create. */
@@ -25373,6 +26116,8 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                project?: components["parameters"]["ProjectSelector"];
             };
             header?: {
                 /** @description The hash of the skill that the client read (the field hash). The request applies only when the skill still has this hash. The request needs this header. */
@@ -25465,6 +26210,8 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
             path: {
@@ -25540,6 +26287,8 @@ export interface operations {
             query: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                project?: components["parameters"]["ProjectSelector"];
                 /** @description Path of a file of the skill, relative to its folder, with / separators, for example references/guide.md */
                 path: components["parameters"]["SkillFilePath"];
             };
@@ -25626,6 +26375,8 @@ export interface operations {
             query: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                project?: components["parameters"]["ProjectSelector"];
                 /** @description Path of a file of the skill, relative to its folder, with / separators, for example references/guide.md */
                 path: components["parameters"]["SkillFilePath"];
             };
@@ -25735,6 +26486,8 @@ export interface operations {
             query: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                project?: components["parameters"]["ProjectSelector"];
                 /** @description Path of a file of the skill, relative to its folder, with / separators, for example references/guide.md */
                 path: components["parameters"]["SkillFilePath"];
             };
@@ -29262,6 +30015,8 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
             path?: never;
@@ -29303,6 +30058,8 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
             path?: never;
@@ -29366,6 +30123,8 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
             path: {
@@ -29418,6 +30177,8 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
             path: {
@@ -29492,6 +30253,8 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
             path: {
@@ -33490,6 +34253,16 @@ export enum UpdateAPIKeyRequestAllowedSurfaces {
 export enum UpdateAPIKeyRequestAttributionClass {
     user_owned = "user_owned",
     service_account = "service_account"
+}
+export enum CreateServiceAccountKeyRequestAllowedSurfaces {
+    rest_api = "rest_api",
+    mcp = "mcp",
+    a2a = "a2a"
+}
+export enum UpdateServiceAccountKeyRequestAllowedSurfaces {
+    rest_api = "rest_api",
+    mcp = "mcp",
+    a2a = "a2a"
 }
 export enum SyncStatus {
     synced = "synced",

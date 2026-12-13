@@ -16,7 +16,7 @@ use crate::window::Report;
 pub(super) const HANDOFF_READY: Duration = Duration::from_secs(60);
 const NOT_READY: &str = "The updated Dagu is not ready";
 const ADMISSION_CLOSED: &str = "closed";
-const OTHER_SERVER: &str = "Another Dagu serves this profile. Open it in the browser.";
+const OTHER_SERVER: &str = "Another Dagu serves this profile at";
 const WHILE_OPEN: &str =
     "Without a systemd user manager, Dagu runs only while Dagu Desktop is open";
 const UNTIL_LOGOUT: &str = "Without lingering, Dagu runs only while you are logged in";
@@ -66,8 +66,6 @@ pub(super) struct View {
     pub(super) scheduler: Scheduler,
     /// Lines that explain a failure or a wait.
     pub(super) notices: Vec<String>,
-    /// The address a browser opens, while TCP listens.
-    pub(super) url: Option<String>,
     /// Whether the web port failed, so that the menu offers Retry and
     /// another port.
     pub(super) port_failed: bool,
@@ -113,7 +111,6 @@ impl Default for View {
             web: Web::Starting,
             scheduler: Scheduler::Unknown,
             notices: Vec::new(),
-            url: None,
             port_failed: false,
             control: None,
             paused: None,
@@ -169,21 +166,19 @@ pub(super) fn describe(seen: &Observation<'_>) -> View {
     };
     let mut notices = Vec::new();
     let mut port_failed = false;
-    let (web, control, url) = match seen.host {
+    let (web, control) = match (seen.host, seen.other) {
         // Another server serves the profile while Dagu Desktop's service is
         // stopped or failed.
-        Ok(status)
-            if matches!(status.state, State::Stopped | State::Failed) && seen.other.is_some() =>
-        {
-            notices.push(OTHER_SERVER.to_owned());
+        (Ok(status), Some(url)) if matches!(status.state, State::Stopped | State::Failed) => {
+            notices.push(format!("{OTHER_SERVER} {url}"));
             let web = if status.state == State::Failed {
                 Web::Failed
             } else {
                 Web::Stopped
             };
-            (web, Some(Control::Start), seen.other.map(str::to_owned))
+            (web, Some(Control::Start))
         }
-        Ok(status) => {
+        (Ok(status), _) => {
             let web = match status.state {
                 State::Stopped => Web::Stopped,
                 State::Stopping => Web::Stopping,
@@ -214,21 +209,17 @@ pub(super) fn describe(seen: &Observation<'_>) -> View {
                     notices.push(format!("The window cannot reach Dagu: {err}"));
                 }
             }
-            (web, Some(control), status.url.clone())
+            (web, Some(control))
         }
-        Err(_) if health.is_none() && seen.other.is_some() => {
-            notices.push(OTHER_SERVER.to_owned());
-            (Web::Ready, None, seen.other.map(str::to_owned))
+        (Err(_), Some(url)) if health.is_none() => {
+            notices.push(format!("{OTHER_SERVER} {url}"));
+            (Web::Ready, None)
         }
-        Err(why) => {
+        (Err(why), _) => {
             if health.is_none() {
                 notices.push(why.to_owned());
             }
-            (
-                answered,
-                None,
-                seen.server.and_then(|server| server.url.clone()),
-            )
+            (answered, None)
         }
     };
     let scheduler = match health {
@@ -283,7 +274,6 @@ pub(super) fn describe(seen: &Observation<'_>) -> View {
         web,
         scheduler,
         notices,
-        url,
         port_failed,
         control,
         paused: None,
@@ -389,7 +379,6 @@ mod tests {
             web: Web::Ready,
             scheduler: Scheduler::Active,
             notices: Vec::new(),
-            url: Some("http://127.0.0.1:8080".to_owned()),
             port_failed: false,
             control: Some(Control::Stop),
             paused: None,
@@ -505,13 +494,12 @@ mod tests {
         assert_eq!(view.control, None);
         assert_eq!(view.notices, ["The Dagu Desktop service is not running."]);
 
-        // Another Dagu without the local socket opens in the browser, also
-        // while the user keeps Dagu Desktop's stopped.
+        // The address remains visible even while the desktop service is stopped.
         unreachable.other = Some("http://127.0.0.1:8090");
+        let notice = "Another Dagu serves this profile at http://127.0.0.1:8090";
         let view = describe(&unreachable);
         assert_eq!(view.web, Web::Ready);
-        assert_eq!(view.url.as_deref(), Some("http://127.0.0.1:8090"));
-        assert_eq!(view.notices, [OTHER_SERVER]);
+        assert_eq!(view.notices, [notice]);
         let stopped = host(json!({"state": "stopped", "url": null}));
         unreachable.host = Ok(&stopped);
         let view = describe(&unreachable);
@@ -519,8 +507,7 @@ mod tests {
             (view.web, view.control),
             (Web::Stopped, Some(Control::Start))
         );
-        assert_eq!(view.url.as_deref(), Some("http://127.0.0.1:8090"));
-        assert_eq!(view.notices, [OTHER_SERVER]);
+        assert_eq!(view.notices, [notice]);
     }
 
     // The status line names the state of Dagu with the color of its dot,

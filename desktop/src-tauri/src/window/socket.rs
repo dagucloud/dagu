@@ -960,6 +960,26 @@ mod tests {
     }
 
     #[test]
+    fn pause_and_resume_scheduled_runs() {
+        let desktop = Desktop::new(PROFILE, ok);
+        let locator = desktop.locator();
+        for paused in [true, false] {
+            locator.set_scheduler_paused(paused).unwrap();
+            let request = desktop.received.recv().unwrap();
+            assert!(
+                request
+                    .head
+                    .starts_with("POST /api/v1/services/scheduler/pause ")
+            );
+            let body: serde_json::Value = serde_json::from_slice(&request.body).unwrap();
+            assert_eq!(body["paused"], paused);
+            if paused {
+                assert_eq!(body["reason"], "Paused from Dagu Desktop");
+            }
+        }
+    }
+
+    #[test]
     fn reset_password_posts_the_password() {
         let desktop = Desktop::new(PROFILE, ok);
 

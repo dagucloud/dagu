@@ -310,12 +310,12 @@ func checkDeletable(
 // record runs, which create no DAG directory.
 func refuseUnfinishedRuns(ctx context.Context, cfg *config.Config, server *ServerStores, p project.Project) error {
 	// A dispatched run may record no status a worker has not started.
-	dispatched, err := server.DispatchTaskStore.HasProjectTask(ctx, p.ID)
+	dispatched, err := server.DispatchTaskStore.ProjectTask(ctx, p.ID)
 	if err != nil {
 		return fmt.Errorf("read the dispatched runs: %w", err)
 	}
-	if dispatched {
-		return fmt.Errorf("%w: a run of it is dispatched to a worker", project.ErrDeleteRefused)
+	if dispatched != nil {
+		return refuseRun(ir.DAGRunRef{Name: dispatched.Target, ID: dispatched.DAGRunID}, "dispatched to a worker")
 	}
 	// A worker that took a run holds its lease before it records a status.
 	leases, err := server.DAGRunLeaseStore.ListAll(ctx)
@@ -620,32 +620,40 @@ func removeGrants(ctx context.Context, server *ServerStores, id string, opts Del
 	if err := users.RemoveProjectGrants(ctx, id); err != nil {
 		return fmt.Errorf("remove the user grants: %w", err)
 	}
-	if err := server.ServiceAccountStore().RemoveProjectGrants(ctx, id, accountKeysDeleter(keys)); err != nil {
+	accounts := server.ServiceAccountStore()
+	if err := accounts.RemoveProjectGrants(ctx, id, accountKeysDeleter(keys)); err != nil {
 		return fmt.Errorf("remove the service account grants: %w", err)
 	}
-	if err := keys.RemoveProjectGrants(ctx, id); err != nil {
+	// An account that survives keeps its keys, whatever their copies hold.
+	survivors, err := accounts.List(ctx)
+	if err != nil {
+		return fmt.Errorf("read the service accounts: %w", err)
+	}
+	surviving := make(map[string]bool, len(survivors))
+	for _, account := range survivors {
+		surviving[account.ID] = true
+	}
+	hasAccount := func(accountID string) bool { return surviving[accountID] }
+	if err := keys.RemoveProjectGrants(ctx, id, hasAccount); err != nil {
 		return fmt.Errorf("remove the API key grants: %w", err)
 	}
 	return nil
 }
 
 // accountKeysDeleter returns what deletes every key of a service account.
-// It reads the keys once, on its first call, so that one removal reads them
-// once however many accounts it deletes.
+// It reads the keys on each call, which runs under the lock that holds back
+// a key create on that account, so a key created on an account after an
+// earlier account was deleted is not missed.
 func accountKeysDeleter(keys auth.APIKeyStore) func(ctx context.Context, accountID string) error {
-	var byAccount map[string][]*auth.APIKey
 	return func(ctx context.Context, accountID string) error {
-		if byAccount == nil {
-			list, err := keys.List(ctx)
-			if err != nil {
-				return fmt.Errorf("read the API keys: %w", err)
-			}
-			byAccount = make(map[string][]*auth.APIKey)
-			for _, key := range list {
-				byAccount[key.ServiceAccountID] = append(byAccount[key.ServiceAccountID], key)
-			}
+		list, err := keys.List(ctx)
+		if err != nil {
+			return fmt.Errorf("read the API keys: %w", err)
 		}
-		for _, key := range byAccount[accountID] {
+		for _, key := range list {
+			if key.ServiceAccountID != accountID {
+				continue
+			}
 			if err := keys.Delete(ctx, key.ID); err != nil && !errors.Is(err, auth.ErrAPIKeyNotFound) {
 				return fmt.Errorf("delete API key %s: %w", key.Name, err)
 			}

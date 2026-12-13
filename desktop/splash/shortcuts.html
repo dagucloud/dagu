@@ -1,0 +1,40 @@
+<!doctype html>
+<!--
+Copyright (C) 2026 Yota Hamada
+SPDX-License-Identifier: GPL-3.0-or-later
+-->
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Keyboard Shortcuts</title>
+    <link rel="stylesheet" href="settings.css" />
+    <script src="keys.js" defer></script>
+    <script src="shortcuts.js" defer></script>
+  </head>
+  <body>
+    <main>
+      <header>
+        <h1>Keyboard shortcuts</h1>
+        <p class="hint">Select a shortcut and press new keys. Esc cancels a change.</p>
+      </header>
+      <section>
+        <h2>Dagu Desktop</h2>
+        <div class="group" id="bindings"></div>
+      </section>
+      <section id="mac" hidden>
+        <h2>Window</h2>
+        <div class="group">
+          <div class="row">Close window <kbd>⌘W</kbd></div>
+          <div class="row">Close all windows <kbd>⌘Q</kbd></div>
+        </div>
+        <p class="hint">Dagu stays in the menu bar when you close all windows.</p>
+      </section>
+    </main>
+    <footer>
+      <button type="button" id="reset" disabled>Restore defaults</button>
+      <p role="status" id="status"></p>
+      <button type="button" id="done" class="primary">Done</button>
+    </footer>
+  </body>
+</html>

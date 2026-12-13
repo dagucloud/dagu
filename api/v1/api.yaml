@@ -41,6 +41,8 @@ tags:
     description: "User management operations (CRUD, password management)"
   - name: "api-keys"
     description: "API key management operations (admin only)"
+  - name: "service-accounts"
+    description: "Service account management operations"
   - name: "webhooks"
     description: "Webhook endpoints for triggering DAG execution"
   - name: "notifications"
@@ -823,7 +825,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/Error"
         "409":
-          description: "Name already exists"
+          description: "Name already exists, or a change to the access or service account name of a key whose account holds other keys"
           content:
             application/json:
               schema:
@@ -871,6 +873,385 @@ paths:
               schema:
                 $ref: "#/components/schemas/Error"
 
+  # Service accounts. An admin manages every account. While projects are on,
+  # a manager of a project also manages each account whose only roles are
+  # grants on projects the caller manages; any other account is not found.
+  /service-accounts:
+    get:
+      summary: "List service accounts"
+      description: "Returns the service accounts the caller manages, by name, each with its key count and the latest use of any of its keys."
+      operationId: "listServiceAccounts"
+      tags:
+        - "service-accounts"
+      parameters:
+        - $ref: "#/components/parameters/RemoteNode"
+      responses:
+        "200":
+          description: "List of service accounts"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ServiceAccountsListResponse"
+        "401":
+          description: "Not authenticated"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "403":
+          description: "Requires admin role, or the manager role in a project"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        default:
+          description: "Error"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+
+    post:
+      summary: "Create service account"
+      description: "Creates an enabled service account with no keys."
+      operationId: "createServiceAccount"
+      tags:
+        - "service-accounts"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateServiceAccountRequest"
+      responses:
+        "201":
+          description: "Created"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ServiceAccountResponse"
+        "400":
+          description: "Invalid request"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "401":
+          description: "Not authenticated"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "403":
+          description: "The caller may not create an account with this access"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "409":
+          description: "Name already exists, ignoring case"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        default:
+          description: "Error"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+
+  /service-accounts/{serviceAccountId}:
+    get:
+      summary: "Get service account"
+      description: "Returns a service account with its keys, oldest first."
+      operationId: "getServiceAccount"
+      tags:
+        - "service-accounts"
+      parameters:
+        - $ref: "#/components/parameters/ServiceAccountId"
+      responses:
+        "200":
+          description: "Service account details"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ServiceAccountDetailsResponse"
+        "401":
+          description: "Not authenticated"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "403":
+          description: "Requires admin role, or the manager role in a project"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "404":
+          description: "Not found, or not managed by the caller"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        default:
+          description: "Error"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+
+    patch:
+      summary: "Update service account"
+      description: "Changes the name, description, access, or disabled state. Fields left out stay as they are. A disabled account's keys fail to authenticate."
+      operationId: "updateServiceAccount"
+      tags:
+        - "service-accounts"
+      parameters:
+        - $ref: "#/components/parameters/ServiceAccountId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateServiceAccountRequest"
+      responses:
+        "200":
+          description: "Updated service account"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ServiceAccountResponse"
+        "400":
+          description: "Invalid request"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "401":
+          description: "Not authenticated"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "403":
+          description: "The caller may not give the account this access"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "404":
+          description: "Not found, or not managed by the caller"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "409":
+          description: "Name already exists, ignoring case"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        default:
+          description: "Error"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+
+    delete:
+      summary: "Delete service account"
+      description: "Deletes the service account and its keys."
+      operationId: "deleteServiceAccount"
+      tags:
+        - "service-accounts"
+      parameters:
+        - $ref: "#/components/parameters/ServiceAccountId"
+      responses:
+        "204":
+          description: "Service account deleted"
+        "401":
+          description: "Not authenticated"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "403":
+          description: "Requires admin role, or the manager role in a project"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "404":
+          description: "Not found, or not managed by the caller"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        default:
+          description: "Error"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+
+  /service-accounts/{serviceAccountId}/keys:
+    post:
+      summary: "Create service account key"
+      description: "Creates a key that runs as the account. The full key is returned only in this response. An account holds at most 10 keys. Community edition installs can create up to 2 API keys in all."
+      operationId: "createServiceAccountKey"
+      tags:
+        - "service-accounts"
+      parameters:
+        - $ref: "#/components/parameters/ServiceAccountId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateServiceAccountKeyRequest"
+      responses:
+        "201":
+          description: "Created"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CreateAPIKeyResponse"
+        "400":
+          description: "Invalid request"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "401":
+          description: "Not authenticated"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "403":
+          description: "Requires admin role, or the manager role in a project, or community API key limit reached"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "404":
+          description: "Not found, or not managed by the caller"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "409":
+          description: "Key name already exists, or the account holds 10 keys"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        default:
+          description: "Error"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+
+  /service-accounts/{serviceAccountId}/keys/{keyId}:
+    patch:
+      summary: "Update service account key"
+      description: "Changes a key's name, description, or allowed surfaces. Fields left out stay as they are."
+      operationId: "updateServiceAccountKey"
+      tags:
+        - "service-accounts"
+      parameters:
+        - $ref: "#/components/parameters/ServiceAccountId"
+        - $ref: "#/components/parameters/APIKeyId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateServiceAccountKeyRequest"
+      responses:
+        "200":
+          description: "Updated key"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/APIKeyResponse"
+        "400":
+          description: "Invalid request"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "401":
+          description: "Not authenticated"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "403":
+          description: "Requires admin role, or the manager role in a project"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "404":
+          description: "Not found, not a key of the account, or not managed by the caller"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "409":
+          description: "Key name already exists"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        default:
+          description: "Error"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+
+    delete:
+      summary: "Delete service account key"
+      description: "Deletes a key of the account. The account and its other keys stay."
+      operationId: "deleteServiceAccountKey"
+      tags:
+        - "service-accounts"
+      parameters:
+        - $ref: "#/components/parameters/ServiceAccountId"
+        - $ref: "#/components/parameters/APIKeyId"
+      responses:
+        "204":
+          description: "Key deleted"
+        "401":
+          description: "Not authenticated"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "403":
+          description: "Requires admin role, or the manager role in a project"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "404":
+          description: "Not found, not a key of the account, or not managed by the caller"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        default:
+          description: "Error"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+
   /workers:
     get:
       summary: "List distributed workers"
@@ -887,12 +1268,6 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/WorkersListResponse"
-        "503":
-          description: "Coordinator service unavailable"
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Error"
         default:
           description: "Generic error response"
           content:
@@ -7969,7 +8344,7 @@ paths:
 
     post:
       summary: "Create incident provider"
-      description: "Creates an incident provider. Secret values are accepted in the request but are never returned. Developer, manager, or admin only."
+      description: "Creates an incident provider. Secret values are accepted in the request but are never returned. Admin only while projects are on, since providers serve every project; developer, manager, or admin otherwise."
       operationId: "createIncidentProvider"
       tags:
         - "incidents"
@@ -8050,7 +8425,7 @@ paths:
 
     put:
       summary: "Update incident provider"
-      description: "Replaces an incident provider. Existing secret values are preserved when omitted. Developer, manager, or admin only."
+      description: "Replaces an incident provider. Existing secret values are preserved when omitted. Admin only while projects are on, since providers serve every project; developer, manager, or admin otherwise."
       operationId: "updateIncidentProvider"
       tags:
         - "incidents"
@@ -8101,7 +8476,7 @@ paths:
 
     delete:
       summary: "Delete incident provider"
-      description: "Deletes an incident provider. Providers referenced by incident routing cannot be deleted."
+      description: "Deletes an incident provider. Providers referenced by incident routing cannot be deleted. Admin only while projects are on, since providers serve every project; developer, manager, or admin otherwise."
       operationId: "deleteIncidentProvider"
       tags:
         - "incidents"
@@ -8143,7 +8518,7 @@ paths:
   /incident-providers/{providerId}/test:
     post:
       summary: "Send a test incident"
-      description: "Sends a test trigger and resolve event to one incident provider. Developer, manager, or admin only."
+      description: "Sends a test trigger and resolve event to one incident provider. Admin only while projects are on, since providers serve every project; developer, manager, or admin otherwise."
       operationId: "testIncidentProvider"
       tags:
         - "incidents"
@@ -10382,12 +10757,13 @@ paths:
   /skills:
     get:
       summary: "List skills"
-      description: "Lists the skill folders of the DAGs directory, sorted by name: at most the first 1000. A skill that is not in the Agent Skills format is listed too, with its errors: Dagu refuses to load it."
+      description: "Lists the skill folders of the project's DAG directory, sorted by name: at most the first 1000. A skill that is not in the Agent Skills format is listed too, with its errors: Dagu refuses to load it."
       operationId: "listSkills"
       tags:
         - "skills"
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
       responses:
         "200":
           description: "Skills"
@@ -10428,6 +10804,7 @@ paths:
         - "skills"
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
       requestBody:
         required: true
         content:
@@ -10503,6 +10880,7 @@ paths:
         - "skills"
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
         - $ref: "#/components/parameters/SkillName"
       responses:
         "200":
@@ -10550,6 +10928,7 @@ paths:
         - "skills"
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
         - $ref: "#/components/parameters/SkillName"
         - name: If-Match
           in: header
@@ -10640,6 +11019,7 @@ paths:
         - "skills"
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
         - $ref: "#/components/parameters/SkillName"
         - name: If-Match
           in: header
@@ -10708,6 +11088,7 @@ paths:
         - "skills"
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
         - $ref: "#/components/parameters/SkillName"
       responses:
         "200":
@@ -10766,6 +11147,7 @@ paths:
         - "skills"
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
         - $ref: "#/components/parameters/SkillName"
         - $ref: "#/components/parameters/SkillFilePath"
       responses:
@@ -10830,6 +11212,7 @@ paths:
         - "skills"
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
         - $ref: "#/components/parameters/SkillName"
         - $ref: "#/components/parameters/SkillFilePath"
         - name: If-Match
@@ -10917,6 +11300,7 @@ paths:
         - "skills"
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
         - $ref: "#/components/parameters/SkillName"
         - $ref: "#/components/parameters/SkillFilePath"
         - name: If-Match
@@ -13715,6 +14099,7 @@ paths:
         - "views"
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
       responses:
         "200":
           description: "List of views"
@@ -13742,6 +14127,7 @@ paths:
         - "views"
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
       requestBody:
         required: true
         content:
@@ -13793,6 +14179,7 @@ paths:
           schema:
             type: string
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
       responses:
         "200":
           description: "View"
@@ -13830,6 +14217,7 @@ paths:
           schema:
             type: string
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
       requestBody:
         required: true
         content:
@@ -13885,6 +14273,7 @@ paths:
           schema:
             type: string
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
       responses:
         "204":
           description: "View deleted"
@@ -15274,7 +15663,7 @@ paths:
       - $ref: "#/components/parameters/RemoteNode"
     get:
       summary: "Get the notification connection"
-      description: "Experimental: needs experimental_connections. Returns the connection that the notification SMTP settings sign in with, which belongs to no workspace and that no DAG can name. Needs the role that changes the notification settings."
+      description: "Returns the connection that the notification SMTP settings sign in with, which belongs to no workspace and that no DAG can name. Needs the role that changes the notification settings."
       operationId: "getNotificationConnection"
       tags:
         - "notifications"
@@ -16410,6 +16799,15 @@ components:
       name: keyId
       in: path
       description: unique identifier of the API key
+      required: true
+      schema:
+        type: string
+        minLength: 1
+
+    ServiceAccountId:
+      name: serviceAccountId
+      in: path
+      description: unique identifier of the service account
       required: true
       schema:
         type: string
@@ -18448,7 +18846,7 @@ components:
           description: "Short error message"
         details:
           type: object
-          description: "Additional error details"
+          description: "Additional error details. A 404 on a DAG path for a DAG that the addressed project lacks has projects, the names of the projects the caller can see that have a DAG of that name, when there is one."
       required:
         - code
         - message
@@ -19089,7 +19487,7 @@ components:
             - $ref: "#/components/schemas/NotificationSMTPOAuthSettingsInput"
         connection:
           type: boolean
-          description: "Experimental: needs experimental_connections. Sign in with XOAUTH2 through the notification connection, in place of password or oauth. Needs host, port, and username; the host must be one of the connection's bound hosts."
+          description: "Sign in with XOAUTH2 through the notification connection, in place of password or oauth. Needs host, port, and username; the host must be one of the connection's bound hosts."
         from:
           type: string
           description: "Default sender address for notification email channels"
@@ -24370,7 +24768,7 @@ components:
 
     WorkersListResponse:
       type: object
-      description: "Response object for listing distributed workers"
+      description: "Response object for listing distributed workers. errorReason says why no coordinator listed the workers, as no_coordinator when none is configured, running, or reachable. It is absent when one listed them, also when another failed."
       properties:
         workers:
           type: array
@@ -24382,6 +24780,8 @@ components:
           description: "List of errors encountered during the request"
           items:
             type: string
+        errorReason:
+          $ref: "#/components/schemas/WorkerAccessReason"
       required:
         - workers
         - errors
@@ -24554,7 +24954,7 @@ components:
     WorkerAccessReason:
       type: string
       description: |
-        Why a worker invite, removal, or join readiness call failed, in `Error.details.reason` and in a coordinator's `errorReason`, for a caller that picks an explanation. The message stays human-readable and may change; these names do not.
+        Why a worker invite, removal, or join readiness call failed, in `Error.details.reason` and in a coordinator's `errorReason`, or why no coordinator listed the workers, in the workers list's `errorReason`, for a caller that picks an explanation. The message stays human-readable and may change; these names do not.
         - own_certificates: the coordinator uses peer.cert_file and peer.key_file, so it has no built-in CA.
         - ca_unavailable: the coordinator could not create or read its generated CA.
         - peer_token_missing: the server has no peer token. Set peer.token.
@@ -24773,6 +25173,9 @@ components:
           $ref: "#/components/schemas/DAGName"
         parentDagRunId:
           $ref: "#/components/schemas/DAGRunId"
+        project:
+          type: string
+          description: "The name of the project whose run the task runs. Set while projects are on; the list then leaves out the tasks of the projects the caller cannot see."
       required:
         - dagRunId
         - dagName
@@ -25582,6 +25985,8 @@ components:
           $ref: "#/components/schemas/WorkspaceAccess"
         projectGrants:
           $ref: "#/components/schemas/ProjectGrants"
+        effectiveAccess:
+          $ref: "#/components/schemas/APIKeyAccess"
         allowedSurfaces:
           type: array
           minItems: 1
@@ -25639,6 +26044,20 @@ components:
         - createdAt
         - updatedAt
         - createdBy
+
+    APIKeyAccess:
+      type: object
+      description: "Access of a user's API key under its owner's current access: in the server, each workspace, and each project, the lower of the key's role and the owner's, and no role where either has none. Present only on a user's key whose owner exists, is enabled, and can be read."
+      properties:
+        role:
+          $ref: "#/components/schemas/UserRole"
+        workspaceAccess:
+          $ref: "#/components/schemas/WorkspaceAccess"
+        projectGrants:
+          $ref: "#/components/schemas/ProjectGrants"
+      required:
+        - role
+        - workspaceAccess
 
     APIKeyResponse:
       type: object
@@ -25753,6 +26172,182 @@ components:
         serviceAccountName:
           type: string
           description: "Service-account display name when attributionClass is service_account"
+
+    ServiceAccount:
+      type: object
+      description: "An identity that holds API keys. Its access applies to every request made with any of its keys."
+      properties:
+        id:
+          type: string
+          description: "Unique identifier. Never changes."
+        name:
+          type: string
+          description: "Unique name, ignoring case"
+        description:
+          type: string
+          description: "Purpose description"
+        role:
+          $ref: "#/components/schemas/UserRole"
+        workspaceAccess:
+          $ref: "#/components/schemas/WorkspaceAccess"
+        projectGrants:
+          $ref: "#/components/schemas/ProjectGrants"
+        disabled:
+          type: boolean
+          description: "True stops every key of the account"
+        keyCount:
+          type: integer
+          description: "Number of keys the account holds"
+        lastUsedAt:
+          type: string
+          format: date-time
+          nullable: true
+          description: "Latest use of any key of the account"
+        createdAt:
+          type: string
+          format: date-time
+          description: "Creation timestamp"
+        createdBy:
+          type: string
+          description: "Creator user ID"
+        updatedAt:
+          type: string
+          format: date-time
+          description: "Last update timestamp"
+      required:
+        - id
+        - name
+        - role
+        - workspaceAccess
+        - disabled
+        - keyCount
+        - createdAt
+        - createdBy
+        - updatedAt
+
+    ServiceAccountResponse:
+      type: object
+      description: "Service account response"
+      properties:
+        serviceAccount:
+          $ref: "#/components/schemas/ServiceAccount"
+      required:
+        - serviceAccount
+
+    ServiceAccountDetailsResponse:
+      type: object
+      description: "Service account with its keys"
+      properties:
+        serviceAccount:
+          $ref: "#/components/schemas/ServiceAccount"
+        apiKeys:
+          type: array
+          description: "Keys of the account, oldest first"
+          items:
+            $ref: "#/components/schemas/APIKey"
+      required:
+        - serviceAccount
+        - apiKeys
+
+    ServiceAccountsListResponse:
+      type: object
+      description: "List of service accounts"
+      properties:
+        serviceAccounts:
+          type: array
+          items:
+            $ref: "#/components/schemas/ServiceAccount"
+      required:
+        - serviceAccounts
+
+    CreateServiceAccountRequest:
+      type: object
+      description: "Create service account request"
+      properties:
+        name:
+          type: string
+          description: "1 to 64 characters after trimming spaces. Unique, ignoring case."
+        description:
+          type: string
+          maxLength: 500
+          description: "Purpose description"
+        role:
+          $ref: "#/components/schemas/UserRole"
+        workspaceAccess:
+          $ref: "#/components/schemas/WorkspaceAccess"
+        projectGrants:
+          $ref: "#/components/schemas/ProjectGrants"
+      required:
+        - name
+        - role
+
+    UpdateServiceAccountRequest:
+      type: object
+      description: "Update service account request. Fields left out stay as they are."
+      properties:
+        name:
+          type: string
+          description: "1 to 64 characters after trimming spaces. Unique, ignoring case."
+        description:
+          type: string
+          maxLength: 500
+          description: "New description"
+        role:
+          $ref: "#/components/schemas/UserRole"
+        workspaceAccess:
+          $ref: "#/components/schemas/WorkspaceAccess"
+        projectGrants:
+          $ref: "#/components/schemas/ProjectGrants"
+        disabled:
+          type: boolean
+          description: "True stops every key of the account; false restores them"
+
+    CreateServiceAccountKeyRequest:
+      type: object
+      description: "Create service account key request. The key runs as the account and has its access."
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 100
+          description: "Human-readable name, unique across all keys"
+        description:
+          type: string
+          maxLength: 500
+          description: "Purpose description"
+        allowedSurfaces:
+          type: array
+          minItems: 1
+          uniqueItems: true
+          description: "Interfaces where this API key may be accepted"
+          items:
+            type: string
+            enum: [rest_api, mcp, a2a]
+      required:
+        - name
+        - allowedSurfaces
+
+    UpdateServiceAccountKeyRequest:
+      type: object
+      description: "Update service account key request. Fields left out stay as they are."
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 100
+          description: "New name"
+        description:
+          type: string
+          maxLength: 500
+          description: "New description"
+        allowedSurfaces:
+          type: array
+          minItems: 1
+          uniqueItems: true
+          description: "Interfaces where this API key may be accepted"
+          items:
+            type: string
+            enum: [rest_api, mcp, a2a]
 
     SuccessResponse:
       type: object
@@ -28730,6 +29325,10 @@ components:
         - logDir
         - artifactDir
         - runWorkDir
+        - secrets
+        - profileDefaults
+        - notificationRoutes
+        - incidentPolicies
       properties:
         name:
           type: string
@@ -28764,6 +29363,18 @@ components:
         runWorkDir:
           type: string
           description: "The directory of the working directories of the project's runs, outside stateDir when a path in config.yaml sets it apart"
+        secrets:
+          type: integer
+          description: "The number of the workspace's own secrets that moved into the project"
+        profileDefaults:
+          type: integer
+          description: "The number of the workspace's own profile defaults that moved into the project"
+        notificationRoutes:
+          type: integer
+          description: "The number of the workspace's own notification routes that moved into the project"
+        incidentPolicies:
+          type: integer
+          description: "The number of the workspace's own incident policies that moved into the project"
 
     MigrationReportMove:
       type: object
@@ -28780,6 +29391,9 @@ components:
           description: "The directories in from that stayed where they were, such as the admin logs in the log directory"
           items:
             type: string
+        note:
+          type: string
+          description: "What happened to the entries after the move, as when those of each workspace moved on to its project"
 
     MigrationAttentionGroup:
       type: object

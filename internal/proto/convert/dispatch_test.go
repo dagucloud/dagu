@@ -4,6 +4,7 @@
 package convert_test
 
 import (
+	"encoding/json"
 	"testing"
 	"time"
 
@@ -267,4 +268,32 @@ func TestMachineSampleRoundTrips(t *testing.T) {
 
 	assert.Equal(t, sample, convert.ProtoToMachineSample(convert.MachineSampleToProto(sample)))
 	assert.Nil(t, convert.ProtoToMachineSample(nil))
+}
+
+// The worker heartbeat record keeps the project of each running task, and a
+// record that names none, as one an older coordinator wrote, reads as the
+// default project's.
+func TestWorkerStatsKeepRunningTaskProject(t *testing.T) {
+	t.Parallel()
+
+	stats := &coordinatorv1.WorkerStats{RunningTasks: []*coordinatorv1.RunningTask{
+		{DagRunId: "run-weather", Project: &coordinatorv1.ProjectScope{ProjectId: "weather-id", Library: true}},
+		{DagRunId: "run-default"},
+	}}
+	record := convert.ProtoToWorkerStats(stats)
+	data, err := json.Marshal(record)
+	require.NoError(t, err)
+	var stored dispatch.WorkerStats
+	require.NoError(t, json.Unmarshal(data, &stored))
+	assert.Equal(t, dispatch.ProjectScope{ID: "weather-id", Library: true}, stored.RunningTasks[0].Project)
+	assert.Equal(t, dispatch.ProjectScope{}, stored.RunningTasks[1].Project)
+	assert.NotContains(t, string(data), `"project":{}`)
+
+	back := convert.WorkerStatsToProto(&stored)
+	assert.True(t, proto.Equal(stats.RunningTasks[0].Project, back.RunningTasks[0].Project))
+	assert.Nil(t, back.RunningTasks[1].Project)
+
+	var older dispatch.WorkerStats
+	require.NoError(t, json.Unmarshal([]byte(`{"runningTasks":[{"dagRunId":"run-old"}]}`), &older))
+	assert.Equal(t, dispatch.ProjectScope{}, older.RunningTasks[0].Project)
 }

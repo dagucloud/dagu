@@ -1808,9 +1808,7 @@ func (h *Handler) prepareAttemptForDispatch(ctx context.Context, task *coordinat
 	held := h.runLocks.lock(h.runKey(ctx, task.DagRunId))
 	defer h.runLocks.unlock(h.runKey(ctx, task.DagRunId), held)
 
-	isRootRun := task.ParentDagRunId == "" &&
-		(task.RootDagRunId == "" || task.RootDagRunId == task.DagRunId)
-	if isRootRun {
+	if isRootTask(task) {
 		return h.createAttemptForTask(ctx, task)
 	}
 	if task.ParentDagRunId != "" {
@@ -2225,23 +2223,46 @@ func (h *Handler) dispatchOrphaned(ctx context.Context, task *dispatch.DispatchT
 	return runStatus.Status != ir.Queued && runStatus.Status != ir.NotStarted
 }
 
-// claimedAttemptMovedOn reports whether the run of a claimed task has a newer
-// attempt or has finished the claimed one. A run that cannot be read does not
-// count as moved on.
-func (h *Handler) claimedAttemptMovedOn(ctx context.Context, task *coordinatorv1.Task) bool {
+// claimedAttemptMovedOn reports whether the run of a claimed task no longer
+// waits for it: the run has a newer attempt, finished the claimed one, has a
+// stop request, or, for a task held for a worker, is gone, as a dequeue
+// removes a run that no worker took. A run with a stop request that no
+// worker started is cancelled here, as a cancel through the coordinator
+// ends it, since no claim of it remains. A run that cannot be read for
+// another reason does not count as moved on.
+func (h *Handler) claimedAttemptMovedOn(ctx context.Context, task *coordinatorv1.Task, held bool) bool {
 	ctx, err := h.inProjectOf(ctx, task.GetProject())
 	if err != nil {
 		return false
 	}
 	rootRef := ir.DAGRunRef{Name: task.RootDagRunName, ID: task.RootDagRunId}
 	attempt, runStatus, err := h.resolveLatestAttempt(ctx, task.Target, task.DagRunId, rootRef)
+	if errors.Is(err, dagrun.ErrDAGRunIDNotFound) || errors.Is(err, dagrun.ErrNoStatusData) {
+		// The coordinator wrote the attempt of a held root or child run when
+		// it took the dispatch, so only a removal can have taken it away.
+		return held && h.stores(ctx).DAGRunRepository != nil && (isRootTask(task) || task.ParentDagRunId != "")
+	}
 	if err != nil || runStatus == nil {
 		return false
 	}
 	if task.AttemptId != "" && attempt.ID() != task.AttemptId {
 		return true
 	}
-	return runStatus.Status.IsTerminal()
+	if runStatus.Status.IsTerminal() {
+		return true
+	}
+	if aborting, err := attempt.IsAborting(ctx); err != nil || !aborting {
+		return false
+	}
+	// A cancel that fails leaves the claim, so the worker starts the run
+	// and its first heartbeat stops it, rather than the run staying queued
+	// with no task.
+	return h.cancelAttempt(ctx, attempt).Accepted
+}
+
+// isRootTask reports whether task starts or retries a root run.
+func isRootTask(task *coordinatorv1.Task) bool {
+	return task.ParentDagRunId == "" && (task.RootDagRunId == "" || task.RootDagRunId == task.DagRunId)
 }
 
 // writeHeldAttemptStatus writes through the attempt handle kept open since the
@@ -2269,14 +2290,24 @@ func (h *Handler) writeHeldAttemptStatus(ctx context.Context, dagRunID string, a
 
 // heldDispatchError is the run error for a held dispatch no worker took. A
 // run that needs a sandbox, and that only a worker with a sandbox mode could
-// take now, gets the error of Spec 092.
+// take now, gets the error of Spec 092. A run outside the default project's
+// own DAGs whose matching workers all lack projects is told so. Neither names
+// a worker, since the run's readers need not see the worker list.
 func (h *Handler) heldDispatchError(ctx context.Context, task *dispatch.DispatchTask) string {
-	if task.NeedsSandbox {
+	if task.NeedsSandbox || task.Project != (dispatch.ProjectScope{}) {
 		workers, err := h.listHealthyWorkers(ctx)
 		current := &coordinatorv1.Task{WorkerSelector: task.WorkerSelector, TargetWorkerId: task.TargetWorkerID, Project: convert.ProjectScopeToProto(task.Project)}
-		needs := func() taskNeeds { return taskNeeds{connectionConsumers: task.ConnectionConsumers, sandbox: true} }
-		if err == nil && errors.Is(workerShortfall(workers, current, needs), errNoSandboxWorkers) {
-			return errNoSandboxWorkers.Error()
+		needs := func() taskNeeds {
+			return taskNeeds{connectionConsumers: task.ConnectionConsumers, sandbox: task.NeedsSandbox}
+		}
+		if err == nil {
+			switch shortfall := workerShortfall(workers, current, needs); {
+			case errors.Is(shortfall, errNoSandboxWorkers):
+				return errNoSandboxWorkers.Error()
+			case errors.Is(shortfall, errNoProjectWorkers):
+				return heldDispatchFailure(task, h.workerWaitTimeout) +
+					"; the run needs a worker that supports projects, and the matching workers do not: upgrade them"
+			}
 		}
 	}
 	return heldDispatchFailure(task, h.workerWaitTimeout)
@@ -2356,7 +2387,7 @@ func (h *Handler) GetWorkers(ctx context.Context, _ *coordinatorv1.GetWorkersReq
 			}
 			workers = append(workers, workerInfo)
 		}
-		return &coordinatorv1.GetWorkersResponse{Workers: workers}, nil
+		return &coordinatorv1.GetWorkersResponse{Workers: workers, Projects: h.servesProjects()}, nil
 	}
 
 	records, err := h.workerHeartbeatStore.List(context.Background())
@@ -2396,7 +2427,7 @@ func (h *Handler) GetWorkers(ctx context.Context, _ *coordinatorv1.GetWorkersReq
 		workers = append(workers, workerInfo)
 	}
 
-	return &coordinatorv1.GetWorkersResponse{Workers: workers}, nil
+	return &coordinatorv1.GetWorkersResponse{Workers: workers, Projects: h.servesProjects()}, nil
 }
 
 // addCertificate sets, on the listed worker, the certificate certID it
@@ -2596,7 +2627,7 @@ func (h *Handler) AckTaskClaim(ctx context.Context, req *coordinatorv1.AckTaskCl
 	}
 	// A duplicate task of an attempt that finished or was replaced must not
 	// start it again under that attempt's lease.
-	if h.claimedAttemptMovedOn(ctx, task) {
+	if h.claimedAttemptMovedOn(ctx, task, !claimed.Task.HoldUntil.IsZero()) {
 		if err := h.dispatchTaskStore.DeleteClaim(ctx, req.ClaimToken); err != nil {
 			return nil, status.Error(codes.Internal, "failed to drop task claim: "+err.Error())
 		}
@@ -3379,6 +3410,7 @@ func (h *Handler) ReportStatus(ctx context.Context, req *coordinatorv1.ReportSta
 			if err := h.transformArtifactPaths(ctx, bootstrappedAttempt, nil, dagRunStatus); err != nil {
 				return nil, status.Error(codes.Internal, "failed to resolve artifact path: "+err.Error())
 			}
+			recordRunOutputs(ctx, bootstrappedAttempt, dagRunStatus)
 			if err := bootstrappedAttempt.Write(ctx, *dagRunStatus); err != nil {
 				h.closeCachedAttemptForRun(ctx, context.WithoutCancel(ctx), dagRunStatus.DAGRunID, bootstrappedAttempt.ID())
 				return nil, status.Error(codes.Internal, "failed to write status: "+err.Error())
@@ -3386,11 +3418,7 @@ func (h *Handler) ReportStatus(ctx context.Context, req *coordinatorv1.ReportSta
 
 			h.persistChatMessages(ctx, bootstrappedAttempt, dagRunStatus)
 
-			ownership := h.attemptOwnership()
-			// Live tracking must complete after the status write even if the
-			// reporting worker disconnects.
-			ownership.syncFromStatus(context.WithoutCancel(ctx), req.WorkerId, dagRunStatus, bootstrappedAttempt.ID())
-			h.finalizeAdmissionForStatus(ctx, dagRunStatus, bootstrappedAttempt.ID())
+			h.syncReportedStatus(ctx, h.attemptOwnership(), req.WorkerId, dagRunStatus, bootstrappedAttempt.ID())
 			h.closeCachedInactiveAttempt(ctx, dagRunStatus, bootstrappedAttempt)
 
 			return &coordinatorv1.ReportStatusResponse{Accepted: true}, nil
@@ -3512,6 +3540,7 @@ func (h *Handler) ReportStatus(ctx context.Context, req *coordinatorv1.ReportSta
 		if err != nil {
 			return nil, status.Error(codes.Internal, "failed to get/open latest attempt: "+err.Error())
 		}
+		recordRunOutputs(ctx, attempt, dagRunStatus)
 		if err := attempt.Write(ctx, *dagRunStatus); err != nil {
 			h.closeCachedAttemptForRun(ctx, context.WithoutCancel(ctx), dagRunStatus.DAGRunID, attempt.ID())
 			return nil, status.Error(codes.Internal, "failed to write status: "+err.Error())
@@ -3521,13 +3550,19 @@ func (h *Handler) ReportStatus(ctx context.Context, req *coordinatorv1.ReportSta
 	// Persist chat messages for each node.
 	h.persistChatMessages(ctx, attempt, dagRunStatus)
 
-	// Live tracking must complete after the status write even if the reporting
-	// worker disconnects.
-	ownership.syncFromStatus(context.WithoutCancel(ctx), req.WorkerId, dagRunStatus, attempt.ID())
-	h.finalizeAdmissionForStatus(ctx, dagRunStatus, attempt.ID())
+	h.syncReportedStatus(ctx, ownership, req.WorkerId, dagRunStatus, attempt.ID())
 	h.closeCachedInactiveAttempt(ctx, dagRunStatus, attempt)
 
 	return &coordinatorv1.ReportStatusResponse{Accepted: true}, nil
+}
+
+// Once the status is persisted, finish tracking even if the worker disconnects.
+// Removing the lease wakes the scheduler, so the admission slot must be free first.
+func (h *Handler) syncReportedStatus(
+	ctx context.Context, ownership *attemptOwnership, workerID string, status *ir.DAGRunStatus, attemptID string,
+) {
+	h.finalizeAdmissionForStatus(ctx, status, attemptID)
+	ownership.syncFromStatus(context.WithoutCancel(ctx), workerID, status, attemptID)
 }
 
 // sameTimestamp reports whether two recorded times are the same instant. A
@@ -4956,10 +4991,6 @@ func (h *Handler) failCurrentRemoteAttempt(
 		return
 	}
 
-	h.attemptOwnership().deleteTracking(ctx, storeCtx, dagRun, attemptKey,
-		"Failed to delete stale distributed lease after failure",
-		"Failed to delete active distributed run after failure",
-	)
 	if h.dispatchAdmissionStore != nil && attemptKey != "" {
 		if err := h.dispatchAdmissionStore.FinalizeAdmissionAttempt(storeCtx, attemptKey); err != nil {
 			logger.Warn(ctx, "Failed to finalize dispatch admission after stale-run failure",
@@ -4968,6 +4999,10 @@ func (h *Handler) failCurrentRemoteAttempt(
 			)
 		}
 	}
+	h.attemptOwnership().deleteTracking(ctx, storeCtx, dagRun, attemptKey,
+		"Failed to delete stale distributed lease after failure",
+		"Failed to delete active distributed run after failure",
+	)
 
 	logger.Warn(ctx, "Marked stale distributed run as FAILED",
 		tag.DAG(dagRun.Name),
@@ -5181,7 +5216,8 @@ func (h *Handler) cancelAttempt(ctx context.Context, attempt dagrun.Attempt) *co
 }
 
 // dropHeldDispatch removes the pending task of a cancelled run that was
-// waiting for a worker, so a worker registering later does not run it.
+// waiting for a worker, so a worker registering later does not run it, and
+// closes the attempt held open for it since the dispatch.
 func (h *Handler) dropHeldDispatch(ctx context.Context, attempt dagrun.Attempt) {
 	if h.dispatchTaskStore == nil || attempt == nil {
 		return
@@ -5198,6 +5234,7 @@ func (h *Handler) dropHeldDispatch(ctx context.Context, attempt dagrun.Attempt) 
 		logger.Warn(ctx, "Failed to drop the pending task of a cancelled run",
 			tag.AttemptKey(attemptKey), tag.Error(err))
 	}
+	h.closeCachedAttemptForRun(ctx, context.WithoutCancel(ctx), runStatus.DAGRunID, attempt.ID())
 }
 
 // notStartedCancellationReason is the run error shown to users for a run

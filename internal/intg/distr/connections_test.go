@@ -69,8 +69,8 @@ func TestConnections_CheckedOnWorker(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			var opts []fixtureOption
-			if !tt.off {
-				opts = append(opts, withConnections())
+			if tt.off {
+				opts = append(opts, withConnectionsOff())
 			}
 			f := newTestFixture(t, connectionDAG, opts...)
 			if tt.create {
@@ -137,7 +137,7 @@ func TestConnections_ExportOnWorker(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			f := newTestFixture(t, exportDAG, withConnections(), withLogPersistence())
+			f := newTestFixture(t, exportDAG, withLogPersistence())
 			store, conn := createWorkGoogle(t, f)
 			ctx := f.coord.Context
 			_, err := store.Update(ctx, connection.Key{Workspace: "ops", Name: "work-google"}, func(c *connection.Connection) error {

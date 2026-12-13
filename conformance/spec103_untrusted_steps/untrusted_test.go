@@ -4,6 +4,8 @@
 package spec103_untrusted_steps_test
 
 import (
+	"fmt"
+	"os"
 	"testing"
 
 	"github.com/dagucloud/dagu/v2/conformance/harness"
@@ -17,7 +19,7 @@ var tokenEnv = []string{"SPEC103_TOKEN=spec103-token-value"}
 
 // Spec 103, "Without isolation": with no sandbox.mode, an untrusted step fails
 // before it starts with the reason sandbox_required. The message names the
-// keys to set.
+// line to add and the configuration file to add it to.
 func TestUntrustedStepFailsWithoutSandbox(t *testing.T) {
 	t.Parallel()
 
@@ -25,8 +27,9 @@ func TestUntrustedStepFailsWithoutSandbox(t *testing.T) {
 	result := dagu.RunWithEnv(tokenEnv, "start", "untrusted_plain.yaml")
 	result.ExpectNonZeroExitCode()
 	out := result.Stdout() + result.Stderr()
-	require.Contains(t, out, `untrusted step "verify": sandbox_required: this step needs a sandbox: `+
-		`run Dagu in a container with sandbox.mode: user, or set sandbox.mode: off to run without one`)
+	require.Contains(t, out, `untrusted step "verify": sandbox_required: this step needs a sandbox. `+
+		`To run it as the Dagu user, set "sandbox: {mode: off}" in "`)
+	require.Contains(t, out, `config.yaml"; to isolate it as a restricted user, run Dagu in a container with mode: user instead.`)
 	assert.Contains(t, out, "push:done", "the trusted step before it ran")
 	assert.NotContains(t, out, "verify:done", "the untrusted step did not start")
 	assert.NotContains(t, out, "after:done", "a step after the failed step did not run")
@@ -102,9 +105,9 @@ func TestSandboxConfigErrorsStopTheProcess(t *testing.T) {
 		message []string
 	}{
 		{"sandbox_mode_bad_config.yaml", []string{`"sandbox.mode"`, `expected "user" or "off"`, `got "maybe"`}},
-		{"sandbox_off_with_uid_config.yaml", []string{`"sandbox.mode" is "off"`, `"sandbox.uid"`, `"sandbox.gid"`, "the mode off has no restricted user"}},
-		{"sandbox_uid_only_config.yaml", []string{`"sandbox.gid" is required when "sandbox.mode" is "user"`}},
-		{"sandbox_ids_without_mode_config.yaml", []string{`"sandbox.mode" is required with "sandbox.uid" and "sandbox.gid"`}},
+		{"sandbox_off_with_uid_config.yaml", []string{`"sandbox.mode" is "off" with "sandbox.uid": the mode off has no restricted user`}},
+		{"sandbox_gid_config.yaml", []string{`key "sandbox.gid" is gone: the group ID of each restricted user is its user ID; remove the key`}},
+		{"sandbox_uid_without_mode_config.yaml", []string{`"sandbox.mode" is required with "sandbox.uid"`}},
 	} {
 		t.Run(tc.fixture, func(t *testing.T) {
 			t.Parallel()
@@ -115,6 +118,56 @@ func TestSandboxConfigErrorsStopTheProcess(t *testing.T) {
 			result.ExpectStderrContains(tc.message...)
 		})
 	}
+}
+
+// Spec 103, "The restricted user": a process checks its range of restricted
+// users before it runs steps itself, not when it loads the configuration.
+// With sandbox.uid equal to the user ID of the process, config, validate and
+// dry run, and start stops with the range error. dagu sandbox check reports
+// the same error and exits nonzero.
+func TestSandboxRangeCheckedAtExecution(t *testing.T) {
+	t.Parallel()
+
+	own := os.Getuid()
+	if own < 1 {
+		t.Skip("the test needs a process whose user ID can be a sandbox.uid")
+	}
+	rangeErr := fmt.Sprintf("the range of restricted user IDs %d-%d (sandbox.uid %d) holds %d, a user ID of the process", own, own, own, own)
+	dagu := harness.NewRunner(t)
+	dagu.WriteFile("own_uid_config.yaml", fmt.Sprintf("sandbox:\n  mode: user\n  uid: %d\n", own))
+
+	for _, args := range [][]string{
+		{"config", "--config", "own_uid_config.yaml"},
+		{"validate", "--config", "own_uid_config.yaml", "untrusted_plain.yaml"},
+		{"dry", "--config", "own_uid_config.yaml", "untrusted_plain.yaml"},
+	} {
+		dagu.RunWithEnv(tokenEnv, args...).ExpectExitCode(0)
+	}
+
+	start := dagu.RunWithEnv(tokenEnv, "start", "--config", "own_uid_config.yaml", "untrusted_plain.yaml")
+	start.ExpectNonZeroExitCode()
+	start.ExpectStderrContains(rangeErr)
+	assert.NotContains(t, start.Stdout()+start.Stderr(), "push:done", "no step ran")
+
+	check := dagu.Run("sandbox", "check", "--config", "own_uid_config.yaml")
+	check.ExpectExitCode(1)
+	assert.Contains(t, check.Stdout(), "Sandbox: user, check failed (")
+	assert.Contains(t, check.Stdout(), rangeErr)
+}
+
+// dagu sandbox check without sandbox.mode, or with off, has nothing to check
+// and says what an untrusted step does.
+func TestSandboxCheckWithoutUser(t *testing.T) {
+	t.Parallel()
+
+	dagu := harness.NewRunner(t)
+	result := dagu.Run("sandbox", "check")
+	result.ExpectExitCode(0)
+	result.ExpectStdout("Sandbox: none, an untrusted step fails with sandbox_required\n")
+
+	result = dagu.Run("sandbox", "check", "--config", "sandbox_off_config.yaml")
+	result.ExpectExitCode(0)
+	result.ExpectStdout("Sandbox: off, an untrusted step runs as the Dagu user\n")
 }
 
 // Spec 103, "The restricted user": the block sandbox is read from the file

@@ -22,16 +22,26 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/masking"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
+	"github.com/dagucloud/dagu/v2/internal/runtime/builtin/internal/agenttools"
 	"github.com/dagucloud/dagu/v2/internal/runtime/executor"
+	"github.com/dagucloud/dagu/v2/internal/runtime/untrusted"
 )
 
 // agentRunStep is an agent.run step of claude on the model connection
 // anthropic-main, as the loader compiles it.
 func agentRunStep(run ir.AgentRun) ir.Step {
-	run.Provider = "claude"
-	config := map[string]any{"provider": "claude"}
+	return agentRunStepOf("claude", run)
+}
+
+// agentRunStepOf is agentRunStep for the agent provider provider.
+func agentRunStepOf(provider string, run ir.AgentRun) ir.Step {
+	run.Provider = provider
+	config := map[string]any{"provider": provider}
 	if run.Connection != "" {
 		config["connection"], config["model"] = run.Connection, run.Model
+	}
+	if run.Effort != "" {
+		config["effort"] = run.Effort
 	}
 	return ir.Step{
 		Name:           "review",
@@ -521,6 +531,25 @@ func TestAgentRunClaudeTypedResult(t *testing.T) {
 	require.NoError(t, <-done)
 	assert.Equal(t, `{"verdict":"accept"}`+"\n", run.stdout.String())
 	assert.Equal(t, map[string]any{"tool_calls": []string{"search"}}, run.exec.(executor.OutputsProvider).GetOutputs())
+}
+
+// A dialect that writes its bridge config in the config directory of the
+// attempt, which the adapter removes, returns no cleanup of its own.
+func TestAgentRunNoBridgeCleanup(t *testing.T) {
+	t.Parallel()
+	run := newAgentRun(t, ir.AgentRun{Connection: "anthropic-main", Model: "claude-sonnet-4-6", Prompt: "Review."}, nil)
+	run.exec.(*agentHarness).dialect.bridgeConfig = func(_ *untrusted.Step, configDir string, bridge *agenttools.Bridge) (string, func() error, error) {
+		content, err := claudeMCPConfig(bridge)
+		if err != nil {
+			return "", nil, err
+		}
+		path := filepath.Join(configDir, "mcp.json")
+		return path, nil, os.WriteFile(path, content, 0o600)
+	}
+	_, done := run.start(t, run.ctx)
+	run.finish(t, `{"type":"result","subtype":"success","is_error":false,"result":"done"}`, "0")
+	require.NoError(t, <-done)
+	assert.Equal(t, "done", strings.TrimSpace(run.stdout.String()))
 }
 
 // A typed result that is missing, not valid JSON or off the schema fails the

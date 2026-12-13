@@ -459,6 +459,15 @@ Rules:
   URL, secret, or credentials. Of the notification settings they see whether
   SMTP and its secrets are set and the OAuth provider, never the SMTP host,
   account, or sender, or an OAuth tenant or client ID.
+- A notification of a run in a project other than the default project names
+  the project by its display name at the time it is sent: its default title,
+  such as an email's subject, reads `<display name> / <title>`, its default
+  text starts with `Project: <display name>`, and each run of a webhook's
+  default payload has `project`, the project's name. A subject or message
+  template that places no project token is led the same way. Templates
+  read `{{project.name}}` and `{{project.displayName}}` of every project,
+  and a command channel reads `PROJECT_NAME` and `PROJECT_DISPLAY_NAME`.
+  The default project's notifications read as on v2.
 - Changing a project's settings needs the role in that project that
   [Roles](#roles) lists.
 - A credential that every project uses belongs in a secret provider
@@ -524,10 +533,21 @@ Rules:
 - A DAG name resolves in the addressed project: in its DAG directory, then
   among its files that run in place. A name never resolves to a library
   DAG, which a command reaches by path.
+- A command given a DAG name that the addressed project lacks fails, when
+  other projects or the library have a DAG of that name, with the text of
+  the API's `404`: it names those projects, and the error says to pass
+  `--project` with one of them, or names the library DAG's file.
+- `dagu validate` reports a `dag.run` target given by the path of another
+  project's DAG file, with the load error that the run fails with.
 - A local run starts its child process with `--project`. `DAGU_HOME` stays
   the server's, so the child reads the same `config.yaml`.
 - `dagu server`, `dagu scheduler`, `dagu coordinator`, `dagu start-all`,
   and `dagu worker` serve every project and refuse `--project`.
+- `dagu ps` lists the runs in progress on the host: those of every project
+  and of the library DAGs that run in each, with each run's project, and a
+  library DAG's run marked as one. `--project` or `DAGU_PROJECT` narrows it
+  to that project and the library DAGs that run in it. The current
+  directory does not narrow it.
 - The control socket of a run is addressed by `<data_dir>`, its project,
   its DAG name, and its run ID, so runs of DAGs of the same name in two
   projects, or in two installs on one host, never share one. A lookup for a
@@ -538,6 +558,9 @@ Rules:
   <name>` deletes one, and `dagu project list` lists the registered
   projects with each one's display name, DAG directory, and state:
   `active`, `missing`, or `deleting`. See [Lifecycle](#lifecycle).
+- `dagu project delete` names what it removes and asks before it removes
+  anything. `--yes` deletes without asking. Without a terminal and without
+  `--yes`, it fails, says to pass `--yes`, and changes nothing.
 - `dagu test` with no argument selects the addressed project's DAG files,
   in its DAG directory and running in place as its, and the test files that
   test them, under its DAG directory and beside its files that run in
@@ -565,8 +588,9 @@ Rules:
 
 - API paths that address DAGs, runs, queues, secrets, profiles,
   notification routes, incident policies, base config, wiki pages, skills,
-  git sync, node inventories, or trusted host keys take a `project`
-  parameter. It takes a name and resolves it without regard to case.
+  git sync, saved views, node inventories, or trusted host keys take a
+  `project` parameter. It takes a name and resolves it without regard to
+  case.
 - Without `project`, a request addresses the default project.
 - A request that names a project the caller cannot see gets `404`, as for a
   project that does not exist.
@@ -980,6 +1004,11 @@ Rules:
 - A missing project is listed as missing and is not scheduled. It keeps its
   registry entry, grants, binding, and state until its DAG directory returns
   or an admin deletes it.
+- A missing project has no DAGs, and a wiki kept in its DAG directory has
+  no pages. Those lists and searches answer empty, also when the directory
+  goes away while the server runs, and a search of every project still
+  covers the others. Creating a wiki page there fails and makes no
+  directory.
 - A project whose DAG directory is gone but which has a file running in
   place that exists is not missing, and keeps running that file.
 - A DAG directory renamed outside Dagu is not a project until an admin
@@ -1016,6 +1045,10 @@ Rules:
 - A project created through any process starts scheduling without a
   restart. A project deleted, marked deleting, or missing is not
   scheduled.
+- A project's DAGs miss no slot before the project was created, so
+  `catchup_window` replays none of them, also for DAG files that were in
+  its DAG directory before the create. A project that migration made
+  keeps the window its DAGs had on v2.
 - Pausing the scheduler pauses every project.
 - Spec 085 applies to the scheduler process as a whole: one lock covers
   every project.
@@ -1118,6 +1151,9 @@ Rules:
 - A v3.0 coordinator gives a worker older than v3.0 only default-project
   tasks. A v3.0 worker does not connect to a coordinator older than v3.0.
   Each says why in its log, and the workers page shows it.
+- The workers page names the project of each run a worker runs, and opens
+  the run in that project. It leaves out the runs of the projects the
+  caller cannot see.
 - A project's runs wait in their queues until a worker that can take them
   connects. Default-project runs keep running on older workers.
 - Every coordinator that shares a data directory has the same projects
@@ -1267,6 +1303,9 @@ Rules:
   asks before the switch.
 - Every page and live update reads the selected project. A run started
   from the run progress stack opens in the project it started in.
+- While the selected project is missing, every page but the projects page
+  says that its DAG directory is missing. For an admin, the notice links
+  to the projects page.
 - The name of a project appears only where people type it: CLI hints,
   `project_mappings`, and links.
 - Creating a project asks for a display name and suggests a name from it,
@@ -1277,6 +1316,14 @@ Rules:
   shows the server's error and stays open.
 - The access editor, the base config page, and the pages for secrets,
   profiles, notification routes, and incident policies work on one project.
+  The base config page, the pages for secrets, profiles, and notification
+  routes, and the secret dialog name it.
+- A user who is `manager` in a project and not an admin finds API Keys in
+  the navigation. The page lists the keys that user manages, and its
+  dialog offers roles only in the projects where the user is `manager`,
+  with no server-wide role.
+- The users and API keys lists show a user or key with no server-wide role
+  as having project roles only.
 - The projects page shows admins:
   - missing projects
   - unattached state directories, to restore or delete
@@ -1289,7 +1336,10 @@ Rules:
   - for a migrated project that has a `base.yaml` of its own, the global
     base config settings to add to it
 - The Library page lists the library DAGs. Every user can read them; only
-  admins change them.
+  admins change them. A library DAG that sets a schedule carries the
+  warning `dagu validate` gives: the schedule never starts a run.
+- The git sync page of the default project names `git_sync` in
+  `config.yaml`, which sets that project's git sync.
 
 ### Migration
 
@@ -1357,7 +1407,13 @@ the default project's state moves too.
 Rules:
 
 - Migration moves no DAG file, base config file, wiki page, or skill, and
-  edits none. It writes the registry and moves state.
+  edits none. It writes the registry and moves state, and makes each
+  project's DAG directory, `<projects_dir>/<name>/`, as
+  [Create](#create) does. The directory starts empty, so a workspace with
+  no DAG files becomes an active project, not a missing one. When the
+  directory cannot be made, as in a read-only `<projects_dir>`, the
+  upgrade goes on: the server logs a warning that names the directory, and
+  the project's files still run in place.
 - A DAG outside the library that ran on v2 runs on v3.0 from the same file,
   in the same working directory, under the same name, with the same base
   config, secrets, profile, notification routes, and incident policies.
@@ -1428,6 +1484,10 @@ Rules:
   queued item whose run is gone.
 - A schedule slot gets the same run ID on v3.0 as on v2, so a slot that ran
   before the upgrade does not run again after it.
+- A DAG's scheduler watermark and its saved catch-up slots move with its
+  state, and each project that migration makes gets v2's last scheduler
+  tick. Its schedules, `catchup_window` included, go on from where v2 left
+  them, as the default project's do, instead of replaying the whole window.
 - Per-DAG webhook URLs keep their paths and tokens and reach the DAG in its
   project. See [Webhooks](#webhooks).
 
@@ -1671,6 +1731,9 @@ moved and each item that needs attention:
 - each run that migration cancelled
 - each project's files that run in place, and whether the project reads its
   base config in v2's order
+- the number of each kind of setting that moved into each project from its
+  workspace: secrets, profile defaults, notification routes, and incident
+  policies
 - each global entry copied into a workspace's project
 - each workspace whose name broke the name rules, with its project's name
 - each `dag.run` target that lands in another project
@@ -1817,7 +1880,8 @@ delete of a project runs for more than 10 seconds.
 ### Choosing a Project
 
 - A CLI command whose `--project` or `DAGU_PROJECT` names no registered
-  project fails and changes nothing.
+  project fails and changes nothing. The error says which of the two named
+  it and that `dagu project list` lists the projects.
 - A CLI command given by path a DAG file of a project other than the
   addressed one refuses it, and the error names the file's project.
 - A command that serves every project fails when given `--project`.

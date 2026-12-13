@@ -15,6 +15,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
 const DESIRED_STATE: &str = "desiredState";
+const STARTUP: &str = "startup";
 const PORT: &str = "port";
 const STORE_KEYS: &str = "storeKeys";
 const COORDINATOR: &str = "coordinator";
@@ -38,6 +39,8 @@ static UPDATES: Mutex<()> = Mutex::new(());
 pub(crate) struct Settings {
     #[serde(default)]
     pub(super) desired_state: DesiredState,
+    #[serde(default)]
+    pub(crate) startup: Startup,
     /// The port of the service, which its first start records.
     pub(crate) port: Option<u16>,
     #[serde(default)]
@@ -45,6 +48,23 @@ pub(crate) struct Settings {
     pub(crate) profile: Option<Profile>,
     /// The desktop user, which only the app reads here.
     pub(crate) desktop_user: Option<DesktopUser>,
+}
+
+/// Login preferences affect the window and tray only.
+#[derive(Clone, Copy, Debug, Deserialize, Serialize)]
+#[serde(default, rename_all = "camelCase")]
+pub(crate) struct Startup {
+    pub(crate) launch_at_login: bool,
+    pub(crate) start_minimized: bool,
+}
+
+impl Default for Startup {
+    fn default() -> Self {
+        Self {
+            launch_at_login: true,
+            start_minimized: true,
+        }
+    }
 }
 
 /// Whether the app wants the service running. Stop lasts across logins.
@@ -154,6 +174,11 @@ fn lock_updates(path: &Path) -> io::Result<File> {
 /// Records state as the desired state.
 pub(super) fn set_desired_state(settings: &mut Map<String, Value>, state: DesiredState) {
     settings.insert(DESIRED_STATE.to_owned(), serde_json::json!(state));
+}
+
+/// Saves future startup choices without changing the running service.
+pub(crate) fn set_startup(settings: &mut Map<String, Value>, startup: Startup) {
+    settings.insert(STARTUP.to_owned(), serde_json::json!(startup));
 }
 
 /// Records port as the port of the service.
@@ -286,6 +311,30 @@ fn unreadable(path: &Path, err: impl Display) -> io::Error {
 mod tests {
     use super::*;
     use crate::service::testing::TestDir;
+
+    #[test]
+    fn startup_preserves_manual_stop_and_login_defaults() {
+        let dir = TestDir::new();
+        let path = dir.0.join("settings.json");
+        fs::write(&path, r#"{"port":8080,"desiredState":"stopped"}"#).unwrap();
+        let previous = read(&path).unwrap();
+        assert!(previous.startup.launch_at_login);
+        assert!(previous.startup.start_minimized);
+        assert_eq!(previous.desired_state, DesiredState::Stopped);
+
+        let mut startup = previous.startup;
+        startup.launch_at_login = false;
+        update(&path, |settings| {
+            set_startup(settings, startup);
+            true
+        })
+        .unwrap();
+        let saved = read(&path).unwrap();
+        assert!(!saved.startup.launch_at_login);
+        assert!(saved.startup.start_minimized);
+        assert_eq!(saved.desired_state, DesiredState::Stopped);
+        assert_eq!(saved.port, Some(8080));
+    }
 
     #[test]
     fn update_keeps_other_members() {

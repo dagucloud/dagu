@@ -97,6 +97,9 @@ type ConfigLoader struct {
 	withoutDesktop bool
 	// desktopService is set for the desktop service.
 	desktopService bool
+	// fileRead is the configuration file that Load opened, as opened: the
+	// config file, else the legacy admin.yaml, else empty.
+	fileRead string
 	// stderr receives the lines about variables the desktop profile
 	// ignores; nil means os.Stderr.
 	stderr io.Writer
@@ -439,6 +442,7 @@ func (l *ConfigLoader) Load() (*Config, error) {
 	if l.v.ConfigFileUsed() != "" {
 		configFilesUsed = append(configFilesUsed, l.v.ConfigFileUsed())
 	}
+	l.fileRead = l.v.ConfigFileUsed()
 
 	if err := checkForLegacyKeys(l.v); err != nil {
 		return nil, err
@@ -463,6 +467,9 @@ func (l *ConfigLoader) Load() (*Config, error) {
 		}
 	} else {
 		adminFileUsed = l.v.ConfigFileUsed()
+		if l.fileRead == "" {
+			l.fileRead = adminFileUsed
+		}
 		if l.requires(SectionServer) {
 			configFilesUsed = append(configFilesUsed, adminFileUsed)
 			if err := l.mergeTrustedProxyMappingsFile(adminFileUsed); err != nil {
@@ -596,6 +603,7 @@ func (l *ConfigLoader) buildConfig(def Definition) (*Config, error) {
 		load    func()
 	}{
 		{SectionServer, func() { l.loadServerConfig(&cfg, def) }},
+		{SectionServer | SectionScheduler, func() { l.loadServerNotificationConfig(&cfg, def) }},
 		{SectionUI, func() { l.loadUIConfig(&cfg, def) }},
 		{SectionQueues, func() { l.loadQueuesConfig(&cfg, def) }},
 		{SectionCoordinator, func() { l.loadCoordinatorConfig(&cfg, def) }},
@@ -951,21 +959,28 @@ func (l *ConfigLoader) loadServerConfig(cfg *Config, def Definition) {
 	cfg.Server = Server{
 		Host:        def.Host,
 		Port:        def.Port,
-		PublicURL:   def.PublicURL,
 		BasePath:    def.BasePath,
 		APIBasePath: def.APIBasePath,
-		Permissions: map[Permission]bool{
-			PermissionWriteDAGs: true,
-			PermissionRunDAGs:   true,
-		},
 	}
 
-	l.loadServerPermissions(cfg, def)
 	l.loadServerRemoteNodes(cfg, def)
 	l.loadServerFlags(cfg, def)
 	l.loadServerTLS(cfg, def)
 	l.loadServerAuth(cfg, def)
 	l.loadServerDefaults(cfg, def)
+}
+
+// loadServerNotificationConfig loads the server settings that notification
+// delivery reads: the public URL their links use, and the permissions that
+// command channels need. The scheduler delivers notifications too, so it
+// loads them even when it runs without the server.
+func (l *ConfigLoader) loadServerNotificationConfig(cfg *Config, def Definition) {
+	cfg.Server.PublicURL = def.PublicURL
+	cfg.Server.Permissions = map[Permission]bool{
+		PermissionWriteDAGs: true,
+		PermissionRunDAGs:   true,
+	}
+	l.loadServerPermissions(cfg, def)
 }
 
 func (l *ConfigLoader) loadServerPermissions(cfg *Config, def Definition) {
@@ -2717,6 +2732,7 @@ func (l *ConfigLoader) setViperDefaultValues(paths Paths) {
 	l.v.SetDefault("base_path", "")
 	l.v.SetDefault("api_base_path", "/api/v1")
 	l.v.SetDefault("check_updates", true)
+	l.v.SetDefault(connectionsSwitchKey, true)
 	l.v.SetDefault("allow_web_upgrade", false)
 	l.v.SetDefault("latest_status_today", false)
 	l.v.SetDefault("metrics", "private")

@@ -8,8 +8,10 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	goruntime "runtime"
 	"testing"
 
+	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/runtime/workspacebundle"
 	coordinatorv1 "github.com/dagucloud/dagu/v2/proto/coordinator/v1"
 	"github.com/stretchr/testify/assert"
@@ -34,12 +36,35 @@ func (c stubWorkspaceBundleClient) GetWorkspaceBundle(context.Context, string) (
 
 // Targets whose names differ only in characters a file name cannot hold, such
 // as etl.daily and etl_daily, get separate work directories for one run ID.
-func TestRemoteWorkspaceWorkDirKeepsSimilarTargetsApart(t *testing.T) {
+func TestRemoteWorkspacePrefixKeepsSimilarTargetsApart(t *testing.T) {
 	t.Parallel()
 
-	dotted := remoteWorkspaceWorkDir(&coordinatorv1.Task{Target: "etl.daily", DagRunId: "run-1"})
-	underscored := remoteWorkspaceWorkDir(&coordinatorv1.Task{Target: "etl_daily", DagRunId: "run-1"})
+	dotted := remoteWorkspacePrefix(&coordinatorv1.Task{Target: "etl.daily", DagRunId: "run-1"})
+	underscored := remoteWorkspacePrefix(&coordinatorv1.Task{Target: "etl_daily", DagRunId: "run-1"})
 	assert.NotEqual(t, dotted, underscored)
+}
+
+// Each attempt of a run gets a new private folder that only the worker user
+// can pass, so that two attempts at once, or a folder that another user made
+// first, never share a workspace (Spec 103, "Isolation", rule 3).
+func TestRemoteWorkspacePrivateDir(t *testing.T) {
+	t.Parallel()
+
+	task := &coordinatorv1.Task{Target: "etl", DagRunId: "run-1"}
+	first, _, err := remoteWorkspacePrivateDir(task, config.SandboxConfig{})
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = os.RemoveAll(first) })
+	second, _, err := remoteWorkspacePrivateDir(task, config.SandboxConfig{})
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = os.RemoveAll(second) })
+
+	assert.NotEqual(t, first, second)
+	info, err := os.Lstat(first)
+	require.NoError(t, err)
+	assert.True(t, info.IsDir())
+	if goruntime.GOOS != "windows" {
+		assert.Equal(t, os.FileMode(0o700), info.Mode().Perm())
+	}
 }
 
 func TestMaterializeTaskWorkspaceCleansWorkDirOnExtractFailure(t *testing.T) {

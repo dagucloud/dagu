@@ -2,8 +2,9 @@
 
 ## Status
 
-Partly implemented, behind the `experimental_connections` switch of
-[Spec 107](107-connections.md#status).
+Partly implemented. The `experimental_connections` switch of
+[Spec 107](107-connections.md#status), on by default, turns it off with
+connections.
 
 Implemented so far:
 
@@ -43,8 +44,8 @@ Implemented so far:
   `opencode`, or `pi` in a `harness.run` step: the relay of the attempt, its
   secret, its checks and refusals, and its end with the attempt, in front
   of the gateway of the local mode in a local run, and of the RPC on a
-  worker. An `agent.run` step of `claude` uses the same relay in a local
-  run.
+  worker. An `agent.run` step of `claude` or `codex` uses the same relay
+  in a local run.
 - [Version Check](#version-check): a worker reports the consumer `model`,
   so a DAG that uses a model connection goes only to a worker of this
   release. A worker under a coordinator without the RPC fails such a run
@@ -512,9 +513,10 @@ A refusal has the header `cache-control: no-store`. A refusal with the
 status 401 also has `www-authenticate: Bearer realm="dagu"`.
 
 The kind is the kind of an `agent.run` attempt that fails with the reason
-([Spec 091](091-agent-node.md)). For a request that the gateway refused or
-recorded, the kind and the reason of these tables replace those that Spec
-091 reads from the CLI's output.
+([Spec 091](091-agent-node.md)). [Failure
+kinds](091-agent-node.md#failure-kinds) of Spec 091 states when the kind and
+the reason of these tables replace those that Spec 091 reads from the CLI's
+output.
 
 | Reason | Status | Kind | Case |
 | --- | --- | --- | --- |

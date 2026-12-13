@@ -75,8 +75,13 @@ vi.mock('../../../../../hooks/api', () => ({
   }),
 }));
 
+// The workspaces that the user may run DAGs in; null for every workspace.
+const execute = vi.hoisted(() => ({ workspaces: null as string[] | null }));
+
 vi.mock('../../../../../contexts/AuthContext', () => ({
   useCanManageProfiles: () => false,
+  useCanExecuteForWorkspace: (workspace?: string | null) =>
+    execute.workspaces === null || execute.workspaces.includes(workspace ?? ''),
 }));
 
 vi.mock('@/components/ui/error-modal', () => ({
@@ -101,6 +106,7 @@ function LocationProbe() {
 beforeEach(() => {
   vi.clearAllMocks();
   loadingPaths.clear();
+  execute.workspaces = null;
   client.GET.mockResolvedValue({ data: { dag: { name: 'example' } } });
   client.POST.mockResolvedValue({ data: { dagRunId: 'created-run' } });
 });
@@ -240,6 +246,41 @@ describe('DAGActions', () => {
     expect(
       await screen.findByRole('button', { name: 'Submit start' })
     ).toBeInTheDocument();
+  });
+
+  // A viewer may read a DAG but not run it; the server refuses the request.
+  it('shows no run actions to a user who cannot run the DAG', () => {
+    execute.workspaces = ['ops'];
+    const status = {
+      name: 'report',
+      dagRunId: 'run-1',
+      status: Status.Failed,
+      statusLabel: StatusLabel.failed,
+      artifactsAvailable: false,
+      autoRetryCount: 0,
+      startedAt: '',
+      finishedAt: '',
+    };
+    const view = render(
+      <MemoryRouter>
+        <DAGActions
+          status={status}
+          fileName="report"
+          dag={{ name: 'report', labels: ['workspace=billing'] }}
+          displayMode="full"
+        />
+        <DAGActions
+          status={status}
+          fileName="deploy"
+          dag={{ name: 'deploy', labels: ['workspace=ops'] }}
+          displayMode="full"
+        />
+      </MemoryRouter>
+    );
+
+    const queries = within(view.container);
+    expect(queries.getAllByRole('button', { name: 'Start' })).toHaveLength(1);
+    expect(queries.getAllByRole('button', { name: 'Retry' })).toHaveLength(1);
   });
 
   it('shows cancel for failed runs with pending auto retries', () => {

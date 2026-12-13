@@ -6,10 +6,12 @@ package cmd_test
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"io"
 	"net"
 	"os"
 	"path/filepath"
+	goruntime "runtime"
 	"strconv"
 	"testing"
 
@@ -26,6 +28,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/service/coordinator"
 	"github.com/dagucloud/dagu/v2/internal/service/worker"
 	"github.com/dagucloud/dagu/v2/internal/serviceregistry"
+	"github.com/dagucloud/dagu/v2/internal/test/nettest"
 	coordinatorv1 "github.com/dagucloud/dagu/v2/proto/coordinator/v1"
 )
 
@@ -35,7 +38,7 @@ func TestWorkerCheck(t *testing.T) {
 	t.Parallel()
 
 	reachable := startCheckCoordinator(t)
-	unreachable := unusedAddress(t)
+	unreachable := nettest.RefusedAddr
 	for _, tc := range []struct {
 		name         string
 		coordinators string
@@ -83,17 +86,16 @@ func TestWorkerCheck(t *testing.T) {
 func TestWorkerCheckSandbox(t *testing.T) {
 	t.Parallel()
 
-	sandbox := config.SandboxConfig{Mode: config.SandboxModeUser, UID: 64011, GID: 64011}
-	startErr := untrusted.CheckSandbox(sandbox)
+	home := sandboxHome(t)
+	ids, startErr := workerSandboxCheck(t, home)
 	if startErr == nil {
 		t.Skip("the process can switch to the restricted user")
 	}
-	home := t.TempDir()
-	require.NoError(t, os.WriteFile(filepath.Join(home, "config.yaml"), []byte("sandbox:\n  mode: user\n  uid: 64011\n  gid: 64011\n"), 0o600))
+	failed := "Sandbox: user, check failed for the restricted user IDs " + ids.String() + " (" + startErr.Error() + ")\n"
 
 	out, err := runWorkerCheckIn(t, home, "--worker.coordinators="+startCheckCoordinator(t))
 	require.ErrorContains(t, err, startErr.Error())
-	assert.Contains(t, out, "Sandbox: user, check failed ("+startErr.Error()+")\n")
+	assert.Contains(t, out, failed)
 	assert.Contains(t, out, "Every coordinator passed the check\n")
 
 	// A link check that ends early still leaves the sandbox
@@ -101,7 +103,7 @@ func TestWorkerCheckSandbox(t *testing.T) {
 	out, err = runWorkerCheckIn(t, home)
 	require.ErrorContains(t, err, startErr.Error())
 	require.ErrorIs(t, err, worker.ErrNoCoordinators)
-	assert.Contains(t, out, "Sandbox: user, check failed ("+startErr.Error()+")\n")
+	assert.Contains(t, out, failed)
 }
 
 // Without worker.coordinators, the check dials the coordinators in the
@@ -128,7 +130,7 @@ func TestWorkerCheckWithoutCoordinators(t *testing.T) {
 		t.Parallel()
 
 		home := checkHome(t)
-		addr := unusedAddress(t)
+		addr := nettest.RefusedAddr
 		registerCoordinator(t, home, addr)
 
 		out, err := runWorkerCheckIn(t, home)
@@ -180,6 +182,52 @@ func runWorkerCheckIn(t *testing.T, home string, args ...string) (string, error)
 	return out.String(), err
 }
 
+// sandboxHome returns a DAGU_HOME whose config file sets sandbox.mode: user
+// with a range of 100 IDs that holds no ID of the test process, so that only
+// the host decides whether the check passes.
+func sandboxHome(t *testing.T) string {
+	t.Helper()
+	home := t.TempDir()
+	content := fmt.Sprintf("sandbox:\n  mode: user\n  uid: %d\n", freeSandboxUID(t, 100))
+	require.NoError(t, os.WriteFile(filepath.Join(home, "config.yaml"), []byte(content), 0o600))
+	return home
+}
+
+// freeSandboxUID returns the first ID of a range of size IDs from 64011 on
+// that holds no real, effective or supplementary ID of the test process.
+func freeSandboxUID(t *testing.T, size int) int {
+	t.Helper()
+	groups, err := os.Getgroups()
+	if err != nil && goruntime.GOOS != "windows" {
+		require.NoError(t, err)
+	}
+	taken := append([]int{os.Getuid(), os.Geteuid(), os.Getgid(), os.Getegid()}, groups...)
+	first := 64011
+	for moved := true; moved; {
+		moved = false
+		for _, id := range taken {
+			if id >= first && id < first+size {
+				first, moved = id+1, true
+			}
+		}
+	}
+	return first
+}
+
+// workerSandboxCheck returns the range and the result of the check of a
+// worker at start for the config file of home, with the config that dagu
+// worker loads.
+func workerSandboxCheck(t *testing.T, home string) (config.SandboxRange, error) {
+	t.Helper()
+	command := cmd.CmdWorker()
+	command.SetContext(t.Context())
+	require.NoError(t, command.ParseFlags([]string{"--dagu-home", home, "--config", filepath.Join(home, "config.yaml")}))
+	ctx, err := cmd.NewContext(command, cmd.WorkerFlagsForTest)
+	require.NoError(t, err)
+	result, err := untrusted.CheckWorkerSandbox(ctx.Config, ctx.Config.Worker.MaxActiveRuns)
+	return result.Range, err
+}
+
 // checkHome returns a DAGU_HOME with an empty config file.
 func checkHome(t *testing.T) string {
 	t.Helper()
@@ -227,13 +275,4 @@ func startCheckCoordinator(t *testing.T) string {
 	go func() { _ = server.Serve(listener) }()
 	t.Cleanup(server.Stop)
 	return listener.Addr().String()
-}
-
-func unusedAddress(t *testing.T) string {
-	t.Helper()
-	listener, err := net.Listen("tcp", "127.0.0.1:0")
-	require.NoError(t, err)
-	addr := listener.Addr().String()
-	require.NoError(t, listener.Close())
-	return addr
 }

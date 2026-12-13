@@ -11,6 +11,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"net"
 	"os"
@@ -53,14 +54,110 @@ func requireIsolation(t *testing.T) {
 	}
 }
 
+// usableRange returns the first ID of a range of size IDs that the ID maps
+// of the process cover, as checkIDMaps judges them, and that holds no real,
+// effective or supplementary ID of the process, from testUID on and else
+// from 1. Without one, the test is skipped, or fails when
+// requireIsolationEnv is set.
+func usableRange(t *testing.T, size uint32) uint32 {
+	t.Helper()
+	var maps [][]idExtent
+	for _, file := range []string{uidMapFile, gidMapFile} {
+		content, err := os.ReadFile(filepath.Join(procSelf, file))
+		if errors.Is(err, fs.ErrNotExist) {
+			continue // a kernel without user namespaces, as checkIDMaps reads it
+		}
+		require.NoError(t, err)
+		extents, err := parseIDMap(string(content))
+		require.NoError(t, err)
+		maps = append(maps, extents)
+	}
+	groups, err := os.Getgroups()
+	require.NoError(t, err)
+	var taken []uint64
+	for _, id := range append([]int{os.Getuid(), os.Geteuid(), os.Getgid(), os.Getegid()}, groups...) {
+		taken = append(taken, uint64(idBits(id)))
+	}
+	for _, from := range []uint64{testUID, 1} {
+		if first, ok := nextUsableRange(maps, taken, from, uint64(size)); ok {
+			return uint32(first) //nolint:gosec // at most 4294967294
+		}
+	}
+	if os.Getenv(requireIsolationEnv) == "1" {
+		t.Fatalf("%s=1 and the ID maps of the process hold no %d free IDs", requireIsolationEnv, size)
+	}
+	t.Skipf("the ID maps of the process hold no %d free IDs", size)
+	return 0
+}
+
+// nextUsableRange returns the first ID from from on of a range of size IDs
+// that every map covers and that holds no ID of taken.
+func nextUsableRange(maps [][]idExtent, taken []uint64, from, size uint64) (uint64, bool) {
+	first := from
+	for moved := true; moved; {
+		moved = false
+		if first+size-1 > 4294967294 {
+			return 0, false
+		}
+		for _, extents := range maps {
+			id, missing := firstUnmapped(extents, first, first+size-1)
+			if !missing {
+				continue
+			}
+			// Move to the start of the next extent past the unmapped ID.
+			next := uint64(0)
+			for _, e := range extents {
+				if e.first > id && (next == 0 || e.first < next) {
+					next = e.first
+				}
+			}
+			if next == 0 {
+				return 0, false
+			}
+			first, moved = next, true
+		}
+		for _, id := range taken {
+			if id >= first && id < first+size {
+				first, moved = id+1, true
+			}
+		}
+	}
+	return first, true
+}
+
 // A process that can isolate a step passes the start check with a separate
 // restricted user, and fails it with its own IDs.
 func TestCheckSandboxPasses(t *testing.T) {
 	requireIsolation(t)
 
-	require.NoError(t, CheckSandbox(config.SandboxConfig{Mode: config.SandboxModeUser, UID: testUID, GID: testGID}))
-	own := config.SandboxConfig{Mode: config.SandboxModeUser, UID: uint32(os.Geteuid()), GID: uint32(os.Getegid())}
-	require.ErrorContains(t, CheckSandbox(own), "must not be 0 or the IDs of the worker user")
+	lockDir := t.TempDir()
+	_, err := CheckWorkerSandbox(sandboxConfig(usableRange(t, 100), lockDir), 100)
+	require.NoError(t, err)
+	_, err = CheckLocalSandbox(sandboxConfig(usableRange(t, 1), lockDir))
+	require.NoError(t, err)
+	_, err = CheckWorkerSandbox(sandboxConfig(uint32(os.Geteuid()), lockDir), 1)
+	require.ErrorContains(t, err, "the range of restricted user IDs")
+}
+
+// A start check while an isolated step holds the restricted user does not
+// try the switch, which the end of that step would stop, and passes as
+// incomplete; once the user is free, the check tries the switch.
+func TestCheckSandboxBusyUser(t *testing.T) {
+	requireIsolation(t)
+
+	dataDir := t.TempDir()
+	// A size of its own, so no pass of another test is reused.
+	const size = 7
+	uid := usableRange(t, size)
+	lock, err := lockHost(context.Background(), uid, dataDir, io.Discard, true)
+	require.NoError(t, err)
+	result, err := CheckWorkerSandbox(sandboxConfig(uid, dataDir), size)
+	require.NoError(t, err)
+	assert.True(t, result.Incomplete)
+	unlockHost(lock)
+	result, err = CheckWorkerSandbox(sandboxConfig(uid, dataDir), size)
+	require.NoError(t, err)
+	assert.False(t, result.Incomplete)
 }
 
 // A process that cannot change to the restricted user fails the start check
@@ -70,18 +167,28 @@ func TestCheckSandboxRefuses(t *testing.T) {
 	if reason == nil {
 		t.Skip("the process can change to the restricted user")
 	}
-	err := CheckSandbox(config.SandboxConfig{Mode: config.SandboxModeUser, UID: testUID, GID: testGID})
+	_, err := CheckLocalSandbox(sandboxConfig(freeRange(t, testUID, 1), t.TempDir()))
 	require.ErrorContains(t, err, reason.Error())
 }
 
-// testWorkDir makes a work directory of the mode 0755 below the system temp
-// folder, which any user can pass, with a repository: repo/.git/hooks,
-// repo/.git/config and repo/src/main.txt.
+// sandboxConfig is a configuration with sandbox.mode: user from uid, whose
+// data directory, which holds the lock of the restricted user, is dataDir.
+func sandboxConfig(uid uint32, dataDir string) *config.Config {
+	cfg := &config.Config{Sandbox: config.SandboxConfig{Mode: config.SandboxModeUser, UID: uid}}
+	cfg.Paths.DataDir = dataDir
+	return cfg
+}
+
+// testWorkDir makes a work directory of the mode 0755 in a private folder of
+// the mode 0700 below the system temp folder, as a worker makes them, with a
+// repository: repo/.git/hooks, repo/.git/config and repo/src/main.txt.
 func testWorkDir(t *testing.T) string {
 	t.Helper()
-	dir, err := os.MkdirTemp("", "dagu-untrusted-test-")
+	private, err := os.MkdirTemp("", "dagu-untrusted-test-")
 	require.NoError(t, err)
-	t.Cleanup(func() { _ = os.RemoveAll(dir); _ = os.Remove(dir + handoffSuffix) })
+	t.Cleanup(func() { _ = os.RemoveAll(private) })
+	dir := filepath.Join(private, "work")
+	require.NoError(t, os.Mkdir(dir, 0o755))
 	require.NoError(t, os.Chmod(dir, 0o755))
 	require.NoError(t, os.MkdirAll(filepath.Join(dir, "repo", ".git", "hooks"), 0o755))
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "repo", ".git", "config"), []byte("[core]\n"), 0o644))
@@ -106,8 +213,9 @@ func testRequest(t *testing.T, workDir, workingDir string) Request {
 	t.Helper()
 	return Request{
 		StepName:    "verify",
-		Config:      config.SandboxConfig{Mode: config.SandboxModeUser, UID: testUID, GID: testGID},
+		Config:      config.SandboxConfig{Mode: config.SandboxModeUser, UID: testUID},
 		WorkDir:     workDir,
+		PrivateDir:  filepath.Dir(workDir),
 		WorkingDir:  workingDir,
 		OutputLimit: 1 << 20,
 		Log:         &bytes.Buffer{},
@@ -255,6 +363,35 @@ func TestIsolatedStepTempDir(t *testing.T) {
 	assert.NoDirExists(t, dir)
 }
 
+// An isolated step's working folder is a new empty folder in the work
+// directory of the run that belongs to the restricted user. A process of the
+// step starts in it, with the private HOME of the step, as an agent.run step
+// of codex runs its CLI in a folder that holds no skill and no project.
+func TestIsolatedStepWorkTempDir(t *testing.T) {
+	requireIsolation(t)
+	ctx := context.Background()
+	workDir := testWorkDir(t)
+	step, err := beginStep(t, ctx, testRequest(t, workDir, workDir))
+	require.NoError(t, err)
+
+	dir, remove, err := step.WorkTempDir("dagu-agent-")
+	require.NoError(t, err)
+	assert.Equal(t, workDir, filepath.Dir(dir))
+	entries, err := os.ReadDir(dir)
+	require.NoError(t, err)
+	assert.Empty(t, entries)
+	info, err := os.Lstat(dir)
+	require.NoError(t, err)
+	assert.Equal(t, fs.FileMode(0o700), info.Mode().Perm())
+	uid, gid := ownerOf(info)
+	assert.Equal(t, []int{testUID, testGID}, []int{uid, gid})
+	out := runAs(t, WithStep(ctx, step), dir, `echo "cwd=$(pwd) home=$HOME"; touch state && echo write:allowed`, "HOME="+dir)
+	assert.Equal(t, "cwd="+dir+" home="+step.Home()+"\nwrite:allowed\n", out)
+
+	require.NoError(t, remove())
+	assert.NoDirExists(t, dir)
+}
+
 // An isolated step's read-only folder is outside its HOME and belongs to the
 // user of the worker. The restricted user's process reads a file that the
 // worker shares in it, and cannot write in the folder or rename it, so it
@@ -378,10 +515,10 @@ func TestIsolatedStepPlace(t *testing.T) {
 	assert.NoDirExists(t, filepath.Join(outside, "x"))
 }
 
-// runFolders makes root/dag/run as Dagu makes the work directory of a run
-// below paths.dag_run_work_dir (root), in a new folder with the mode 0755: each
-// folder from root down has the mode 0750, which the restricted user cannot
-// pass.
+// runFolders makes root/dag/tree/run as Dagu makes the work directory of a
+// run below paths.dag_run_work_dir (root), in a new folder with the mode 0755:
+// each folder from root down has the mode 0750, which the restricted user
+// cannot pass. tree is the private folder of the run.
 func runFolders(t *testing.T) (root, dag, run string) {
 	t.Helper()
 	base, err := os.MkdirTemp("", "dagu-untrusted-pass-")
@@ -390,13 +527,13 @@ func runFolders(t *testing.T) (root, dag, run string) {
 	require.NoError(t, os.Chmod(base, 0o755))
 	root = filepath.Join(base, "root")
 	dag = filepath.Join(root, "dag")
-	run = filepath.Join(dag, "run")
+	tree := filepath.Join(dag, "tree")
+	run = filepath.Join(tree, "run")
 	require.NoError(t, os.MkdirAll(run, 0o750))
 	// The umask must not decide the modes.
-	for _, dir := range []string{root, dag, run} {
+	for _, dir := range []string{root, dag, tree, run} {
 		require.NoError(t, os.Chmod(dir, 0o750))
 	}
-	t.Cleanup(func() { _ = os.Remove(run + handoffSuffix) })
 	return root, dag, run
 }
 
@@ -514,20 +651,22 @@ func assertRunFolders(t *testing.T, mode fs.FileMode, aclErr error, dirs ...stri
 }
 
 // A folder that the restricted user cannot pass fails Begin when it is above
-// paths.dag_run_work_dir or belongs to another user. The folders that got an
-// ACL before it get their modes back.
+// paths.dag_run_work_dir or belongs to another user, who could also rename it.
+// The folders that got an ACL before it get their modes back.
 func TestIsolatedStepRefusesOtherFolders(t *testing.T) {
 	requireIsolation(t)
 	for name, tc := range map[string]struct {
 		blocked func(t *testing.T, root string) string
 		mode    fs.FileMode
+		// want is the error, for a folder that is not the one of mode.
+		want string
 	}{
 		"above the root": {mode: 0o750, blocked: func(t *testing.T, root string) string {
 			base := filepath.Dir(root)
 			require.NoError(t, os.Chmod(base, 0o750))
 			return base
 		}},
-		"of another user": {mode: 0o750, blocked: func(t *testing.T, root string) string {
+		"of another user": {mode: 0o750, want: "must be a folder of root or of the user of the worker", blocked: func(t *testing.T, root string) string {
 			require.NoError(t, os.Chown(root, testUID+1, testGID+1))
 			return root
 		}},
@@ -546,11 +685,228 @@ func TestIsolatedStepRefusesOtherFolders(t *testing.T) {
 			req.ManagedRoot = root
 			_, err := beginStep(t, context.Background(), req)
 			require.Error(t, err)
-			assert.Contains(t, err.Error(), fmt.Sprintf("the folder %s has the mode %04o: the restricted user cannot pass it", blocked, tc.mode))
+			want := fmt.Sprintf("the folder %s has the mode %04o: the restricted user cannot pass it", blocked, tc.mode)
+			if tc.want != "" {
+				want = blocked + " " + tc.want
+			}
+			assert.Contains(t, err.Error(), want)
 			assert.Equal(t, tc.mode, permOf(t, blocked))
 			assertRunFolders(t, fs.FileMode(0o750), unix.ENODATA, dag)
 		})
 	}
+}
+
+// enterAs reports whether the user uid with the only group gid can enter
+// the folder dir.
+func enterAs(dir string, uid, gid uint32) error {
+	probe := exec.Command("/bin/sh", "-c", `cd "$1"`, "sh", dir)
+	probe.SysProcAttr = &syscall.SysProcAttr{Credential: &syscall.Credential{Uid: uid, Gid: gid}}
+	return probe.Run()
+}
+
+// Spec 103, "Isolation", rule 3: during the step, only the restricted user
+// passes the private folder of the run and the folder of the step, although
+// the work directory has the mode 1777. After End, the private folder has the
+// group of the worker and the mode 0700.
+func TestIsolatedStepPrivateFolder(t *testing.T) {
+	requireIsolation(t)
+	ctx := context.Background()
+	workDir := testWorkDir(t)
+	private := filepath.Dir(workDir)
+	step, err := beginStep(t, ctx, testRequest(t, workDir, workDir))
+	require.NoError(t, err)
+
+	assert.Equal(t, fs.FileMode(0o710), permOf(t, private))
+	for _, dir := range []string{workDir, filepath.Dir(step.Home())} {
+		require.NoError(t, enterAs(dir, testUID, testGID), "the restricted user cannot pass to %s", dir)
+		assert.Error(t, enterAs(dir, testUID+1, testGID+1), "another user passed to %s", dir)
+	}
+
+	require.NoError(t, step.End(ctx))
+	info, err := os.Lstat(private)
+	require.NoError(t, err)
+	assert.Equal(t, fs.FileMode(0o700), info.Mode().Perm())
+	uid, gid := ownerOf(info)
+	assert.Equal(t, []int{os.Geteuid(), os.Getegid()}, []int{uid, gid})
+}
+
+// A worker extracts the workspace of a bundled run into a private folder of
+// the mode 0700 in the system temp folder, outside paths.dag_run_work_dir. The
+// restricted user reaches the workspace through it.
+func TestIsolatedStepBundledWorkspace(t *testing.T) {
+	requireIsolation(t)
+	ctx := context.Background()
+	private, err := os.MkdirTemp("", "dagu_etl_run-1-")
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = os.RemoveAll(private) })
+	workDir := filepath.Join(private, "workspace")
+	require.NoError(t, os.Mkdir(workDir, 0o750))
+	req := testRequest(t, workDir, workDir)
+	req.ManagedRoot = t.TempDir()
+
+	step, err := beginStep(t, ctx, req)
+	require.NoError(t, err)
+	assert.Equal(t, "reached\n", runAs(t, WithStep(ctx, step), workDir, `touch file && echo reached`))
+	require.NoError(t, step.End(ctx))
+}
+
+// A work directory that is not directly in the private folder of the run
+// fails the step before Dagu marks or changes anything.
+func TestIsolatedStepNeedsAPrivateFolder(t *testing.T) {
+	requireIsolation(t)
+	workDir := testWorkDir(t)
+	for name, private := range map[string]string{
+		"none":    "",
+		"other":   t.TempDir(),
+		"too far": filepath.Dir(filepath.Dir(workDir)),
+	} {
+		req := testRequest(t, workDir, workDir)
+		req.PrivateDir = private
+		_, err := beginStep(t, context.Background(), req)
+		assert.EqualError(t, err, fmt.Sprintf(`untrusted step "verify": the work directory %s is not in a private folder of the run`, workDir), name)
+		assert.NoFileExists(t, workDir+handoffSuffix, name)
+		assert.Equal(t, fs.FileMode(0o700), permOf(t, filepath.Dir(workDir)), name)
+	}
+}
+
+// A private folder of another owner, or with an ACL, could let another user
+// pass it: it fails the step and keeps its mode.
+func TestIsolatedStepRefusesAPrivateFolder(t *testing.T) {
+	requireIsolation(t)
+	for name, tc := range map[string]struct {
+		change func(t *testing.T, dir string)
+		want   string
+	}{
+		"of another user": {want: "must be a folder of root or of the user of the worker", change: func(t *testing.T, dir string) {
+			require.NoError(t, os.Chown(dir, testUID+1, testGID+1))
+		}},
+		"with a default ACL": {want: "has an ACL", change: func(t *testing.T, dir string) {
+			setACL(t, dir, aclNames[1], [3]uint32{0x01, 7, ^uint32(0)}, [3]uint32{0x04, 0, ^uint32(0)}, [3]uint32{0x20, 0, ^uint32(0)})
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			workDir := testWorkDir(t)
+			private := filepath.Dir(workDir)
+			tc.change(t, private)
+			_, err := beginStep(t, context.Background(), testRequest(t, workDir, workDir))
+			require.ErrorContains(t, err, tc.want)
+			assert.Equal(t, fs.FileMode(0o700), permOf(t, private))
+			assert.NoFileExists(t, workDir+handoffSuffix)
+		})
+	}
+}
+
+// A project of a run below an explicit paths.dag_run_work_dir keeps its run
+// folders in root/.projects/<project>/<dag>/<root run>/. Each folder above the
+// private folder of the run gets the grant of rule 2 during a step of the run
+// and of its child run, and is as before after End.
+func TestIsolatedStepPassesProjectFolders(t *testing.T) {
+	requireIsolation(t)
+	ctx := context.Background()
+	base, err := os.MkdirTemp("", "dagu-untrusted-project-")
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = os.RemoveAll(base) })
+	require.NoError(t, os.Chmod(base, 0o755))
+	root := filepath.Join(base, "root")
+	folders := []string{root, filepath.Join(root, ".projects"), filepath.Join(root, ".projects", "team"), filepath.Join(root, ".projects", "team", "dag")}
+	tree := filepath.Join(folders[3], "tree")
+	rootWork, childWork := filepath.Join(tree, "root"), filepath.Join(tree, "child")
+	require.NoError(t, os.MkdirAll(rootWork, 0o750))
+	require.NoError(t, os.Mkdir(childWork, 0o700))
+	// The umask must not decide the modes.
+	for _, dir := range append(folders, tree, rootWork) {
+		require.NoError(t, os.Chmod(dir, 0o750))
+	}
+
+	for _, work := range []string{rootWork, childWork} {
+		req := testRequest(t, work, work)
+		req.ManagedRoot = root
+		step, err := beginStep(t, ctx, req)
+		require.NoError(t, err, work)
+		assert.Equal(t, "reached\n", runAs(t, WithStep(ctx, step), work, `touch file && echo reached`))
+		require.NoError(t, step.End(ctx))
+		assertRunFolders(t, fs.FileMode(0o750), unix.ENODATA, folders...)
+	}
+}
+
+// A private folder, or the folder of a step in the temp folder, that another
+// user could rename or replace fails the step: here, a folder above it that
+// any user can write and that is not sticky.
+func TestIsolatedStepNeedsFoldersThatStay(t *testing.T) {
+	requireIsolation(t)
+	open := func(t *testing.T) string {
+		t.Helper()
+		dir, err := os.MkdirTemp("", "dagu-untrusted-open-")
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = os.RemoveAll(dir) })
+		require.NoError(t, os.Chmod(dir, 0o777)) //nolint:gosec // a folder that any user can write, without the sticky bit
+		return dir
+	}
+
+	t.Run("private folder", func(t *testing.T) {
+		base := open(t)
+		work := filepath.Join(base, "run", "work")
+		require.NoError(t, os.MkdirAll(work, 0o700))
+		_, err := beginStep(t, context.Background(), testRequest(t, work, work))
+		require.ErrorContains(t, err, "another user could rename or replace the folder "+filepath.Dir(work)+": "+base)
+		assert.NoFileExists(t, work+handoffSuffix)
+	})
+	t.Run("folder of the step", func(t *testing.T) {
+		workDir := testWorkDir(t)
+		base := open(t)
+		t.Setenv("TMPDIR", base)
+		_, err := beginStep(t, context.Background(), testRequest(t, workDir, workDir))
+		require.ErrorContains(t, err, "make the folder of the step")
+		require.ErrorContains(t, err, ": "+base+" must be")
+	})
+}
+
+// With sandbox.mode: user, the folder of a run is made in the checked temp
+// folder as its links resolve, and its removal does not follow a link in it.
+// It needs no root.
+func TestMakeRunTempDir(t *testing.T) {
+	t.Parallel()
+	outside := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(outside, "keep"), nil, 0o600))
+	dir, remove, err := MakeRunTempDir(config.SandboxConfig{Mode: config.SandboxModeUser}, "dagu-run-", func(string) error {
+		return errors.New("the removal of another mode")
+	})
+	require.NoError(t, err)
+	tmp, err := resolvedTempDir()
+	require.NoError(t, err)
+	assert.Equal(t, tmp, filepath.Dir(dir))
+	require.NoError(t, os.Symlink(outside, filepath.Join(dir, "link")))
+
+	require.NoError(t, remove())
+	assert.NoDirExists(t, dir)
+	assert.FileExists(t, filepath.Join(outside, "keep"))
+}
+
+// A default ACL of the temp folder that names another user does not reach the
+// folder of the step: the folder loses it before the restricted group gets it.
+func TestIsolatedStepFolderDropsInheritedACLs(t *testing.T) {
+	requireIsolation(t)
+	tmp, err := os.MkdirTemp("", "dagu-untrusted-acl-")
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = os.RemoveAll(tmp) })
+	require.NoError(t, os.Chmod(tmp, 0o755))
+	setACL(t, tmp, aclNames[1], [3]uint32{0x01, 7, ^uint32(0)}, [3]uint32{0x02, 5, testUID + 1},
+		[3]uint32{0x04, 5, ^uint32(0)}, [3]uint32{0x10, 5, ^uint32(0)}, [3]uint32{0x20, 5, ^uint32(0)})
+	workDir := testWorkDir(t)
+	t.Setenv("TMPDIR", tmp)
+	ctx := context.Background()
+	step, err := beginStep(t, ctx, testRequest(t, workDir, workDir))
+	require.NoError(t, err)
+
+	stepDir := filepath.Dir(step.Home())
+	require.Equal(t, tmp, filepath.Dir(stepDir))
+	for _, name := range aclNames {
+		_, err := unix.Getxattr(stepDir, name, nil)
+		assert.ErrorIs(t, err, unix.ENODATA, name)
+	}
+	assert.Error(t, enterAs(stepDir, testUID+1, testGID+1), "the user of the inherited entry passed the folder of the step")
+	require.NoError(t, enterAs(stepDir, testUID, testGID))
+	require.NoError(t, step.End(ctx))
 }
 
 // A shared file, such as the script of a step, keeps the worker as owner and

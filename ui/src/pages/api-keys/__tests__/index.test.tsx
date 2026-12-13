@@ -2,24 +2,40 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { MemoryRouter } from 'react-router-dom';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
   APIKeyAllowedSurfaces,
   APIKeyAttributionClass,
+  ProjectState,
   UserRole,
   type components,
 } from '@/api/v1/schema';
 import { AppBarContext } from '@/contexts/AppBarContext';
 import { ConfigContext, type Config } from '@/contexts/ConfigContext';
+import {
+  ProjectContext,
+  type ProjectContextValue,
+} from '@/contexts/ProjectContext';
 import APIKeysPage from '..';
 import { APIKeyFormModal } from '../APIKeyFormModal';
 import { buildMCPServerURL } from '../mcpSetupPrompt';
+import userEvent from '@/test/userEvent';
+
+const auth = vi.hoisted(() => ({ admin: true }));
 
 vi.mock('@/contexts/AuthContext', () => ({
   TOKEN_KEY: 'daguToken',
-  useIsAdmin: () => true,
+  useIsAdmin: () => auth.admin,
+  useAuth: () => ({ user: { id: 'user-mgr1', username: 'mgr1' } }),
+  useCanManageAPIKeys: () => true,
 }));
 
 type APIKey = components['schemas']['APIKey'];
@@ -122,12 +138,24 @@ function makeAPIKey(id: string): APIKey {
   };
 }
 
+const NO_PROJECTS: ProjectContextValue = {
+  enabled: false,
+  projects: [],
+  loaded: false,
+  error: null,
+  project: '',
+  selectProject: () => undefined,
+  refresh: () => undefined,
+};
+
 function renderPage({
   license,
   apiKeys,
+  projects = NO_PROJECTS,
 }: {
   license?: Partial<Config['license']>;
   apiKeys: APIKey[];
+  projects?: ProjectContextValue;
 }) {
   const fetchMock = vi.fn().mockResolvedValue({
     ok: true,
@@ -138,9 +166,11 @@ function renderPage({
   render(
     <ConfigContext.Provider value={makeConfig(license)}>
       <AppBarContext.Provider value={appBarValue}>
-        <MemoryRouter>
-          <APIKeysPage />
-        </MemoryRouter>
+        <ProjectContext.Provider value={projects}>
+          <MemoryRouter>
+            <APIKeysPage />
+          </MemoryRouter>
+        </ProjectContext.Provider>
       </AppBarContext.Provider>
     </ConfigContext.Provider>
   );
@@ -156,6 +186,98 @@ describe('APIKeysPage', () => {
   afterEach(() => {
     vi.unstubAllGlobals();
     localStorage.clear();
+    auth.admin = true;
+  });
+
+  /**
+   * Opens the create dialog as a manager of weather, and a developer of
+   * infra, who is not an admin, with one key of weather listed.
+   */
+  async function openCreateAsManager() {
+    auth.admin = false;
+    const project = (name: string, displayName: string, role: UserRole) => ({
+      name,
+      displayName,
+      createdAt: '2026-01-01T00:00:00Z',
+      state: ProjectState.active,
+      role,
+    });
+    const { fetchMock } = renderPage({
+      apiKeys: [
+        {
+          ...makeAPIKey('1'),
+          workspaceAccess: { all: false, grants: [] },
+          projectGrants: [{ project: 'weather', role: UserRole.operator }],
+        },
+      ],
+      projects: {
+        ...NO_PROJECTS,
+        enabled: true,
+        loaded: true,
+        project: 'weather',
+        projects: [
+          project('weather', 'Weather', UserRole.manager),
+          project('infra', 'Infrastructure', UserRole.developer),
+        ],
+      },
+    });
+    expect(await screen.findByText('Project roles only')).toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: /create api key/i }));
+    const dialog = await screen.findByRole('dialog');
+    fireEvent.change(within(dialog).getByLabelText('Name'), {
+      target: { value: 'ci' },
+    });
+    fireEvent.click(within(dialog).getByRole('checkbox', { name: 'Weather' }));
+    fetchMock.mockResolvedValueOnce({
+      ok: true,
+      json: async () => ({ key: 'dagu_secret' }),
+    });
+    return { dialog, fetchMock };
+  }
+
+  /** Creates the key in dialog and returns the body of the request. */
+  async function createKey(
+    dialog: HTMLElement,
+    fetchMock: ReturnType<typeof vi.fn>
+  ) {
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Create key' }));
+    await screen.findByText('API Key Created');
+    const calls = fetchMock.mock.calls;
+    const [, init] = calls[calls.length - 1] as [string, RequestInit];
+    return JSON.parse(init.body as string);
+  }
+
+  // While projects are on, a manager of a project who is not an admin
+  // manages the keys limited to the projects they manage.
+  it('lets a project manager create a key for the projects they manage', async () => {
+    const { dialog, fetchMock } = await openCreateAsManager();
+
+    expect(within(dialog).getByLabelText('Server-wide role')).toBeDisabled();
+    expect(
+      within(dialog).queryByText('Infrastructure')
+    ).not.toBeInTheDocument();
+    expect(await createKey(dialog, fetchMock)).toMatchObject({
+      role: UserRole.viewer,
+      workspaceAccess: { all: false, grants: [] },
+      projectGrants: [{ project: 'weather', role: UserRole.viewer }],
+    });
+  });
+
+  // The server lets a manager own only the user-owned keys they create, so
+  // the dialog fills in the manager rather than ask for a user ID.
+  it('makes a project manager the owner of a user-owned key', async () => {
+    const user = userEvent.setup();
+    const { dialog, fetchMock } = await openCreateAsManager();
+
+    await user.click(within(dialog).getByLabelText('Attribution'));
+    await user.click(screen.getByRole('option', { name: 'User owned' }));
+    const owner = within(dialog).getByLabelText('Owner User ID');
+    expect(owner).toHaveValue('user-mgr1');
+    expect(owner).toHaveAttribute('readonly');
+    expect(await createKey(dialog, fetchMock)).toMatchObject({
+      attributionClass: APIKeyAttributionClass.user_owned,
+      ownerUserId: 'user-mgr1',
+    });
   });
 
   it('warns and disables creation when a community install reaches 2 API keys', async () => {
@@ -232,6 +354,152 @@ describe('APIKeysPage', () => {
     expect(
       await screen.findByText(/Community installs can manage up to 2 API keys/i)
     ).toBeVisible();
+  });
+
+  // When a user's key's effective access differs from its own, the row
+  // shows the whole effective access: the server-wide role and every
+  // workspace and project the key reaches, each with the key's own role
+  // beside it where the owner lowers it. Equal access is not marked.
+  const OWNER_LIMIT = "Limited by the owner's access";
+  const userKey = (
+    access: Pick<APIKey, 'role' | 'workspaceAccess' | 'projectGrants'>,
+    effectiveAccess: APIKey['effectiveAccess']
+  ): APIKey => ({
+    ...makeAPIKey('user'),
+    ...access,
+    attributionClass: APIKeyAttributionClass.user_owned,
+    ownerUserId: 'user-alice',
+    effectiveAccess,
+  });
+  const noWorkspace = { all: false, grants: [] };
+  const allWorkspaces = { all: true, grants: [] };
+  const projectsEnabled: ProjectContextValue = {
+    ...NO_PROJECTS,
+    enabled: true,
+    loaded: true,
+  };
+
+  it.each([
+    {
+      name: 'server-wide role',
+      key: userKey(
+        { role: UserRole.developer, workspaceAccess: allWorkspaces },
+        { role: UserRole.viewer, workspaceAccess: allWorkspaces }
+      ),
+      shown: ['Server-wide role: developer → viewer'],
+    },
+    {
+      name: 'project grant',
+      key: userKey(
+        {
+          role: UserRole.viewer,
+          workspaceAccess: noWorkspace,
+          projectGrants: [{ project: 'intraday', role: UserRole.developer }],
+        },
+        {
+          role: UserRole.viewer,
+          workspaceAccess: noWorkspace,
+          projectGrants: [{ project: 'intraday', role: UserRole.viewer }],
+        }
+      ),
+      shown: ['Project intraday: developer → viewer'],
+    },
+    {
+      name: 'project grant the owner lacks',
+      key: userKey(
+        {
+          role: UserRole.viewer,
+          workspaceAccess: noWorkspace,
+          projectGrants: [{ project: 'intraday', role: UserRole.operator }],
+        },
+        { role: UserRole.viewer, workspaceAccess: noWorkspace }
+      ),
+      projects: projectsEnabled,
+      shown: ['No project roles'],
+    },
+    {
+      name: 'workspace grant',
+      key: userKey(
+        {
+          role: UserRole.viewer,
+          workspaceAccess: {
+            all: false,
+            grants: [{ workspace: 'ops', role: UserRole.developer }],
+          },
+        },
+        {
+          role: UserRole.viewer,
+          workspaceAccess: {
+            all: false,
+            grants: [{ workspace: 'ops', role: UserRole.viewer }],
+          },
+        }
+      ),
+      shown: ['Workspace ops: developer → viewer'],
+    },
+    {
+      // The server-wide role becomes a grant on one project with the same
+      // role, which the row still names.
+      name: 'server-wide role kept in one project',
+      key: userKey(
+        { role: UserRole.viewer, workspaceAccess: allWorkspaces },
+        {
+          role: UserRole.viewer,
+          workspaceAccess: noWorkspace,
+          projectGrants: [{ project: 'intraday', role: UserRole.viewer }],
+        }
+      ),
+      projects: projectsEnabled,
+      shown: ['Project intraday: viewer'],
+    },
+    {
+      // A workspace and a project of the same name, as migration can
+      // leave them, are told apart by type.
+      name: 'workspace and project of the same name',
+      key: userKey(
+        { role: UserRole.developer, workspaceAccess: allWorkspaces },
+        {
+          role: UserRole.viewer,
+          workspaceAccess: {
+            all: false,
+            grants: [{ workspace: 'ops', role: UserRole.developer }],
+          },
+          projectGrants: [{ project: 'ops', role: UserRole.viewer }],
+        }
+      ),
+      projects: projectsEnabled,
+      shown: ['Workspace ops: developer', 'Project ops: developer → viewer'],
+    },
+    {
+      // While projects are off, a key for every workspace whose owner
+      // has no named workspace reaches none.
+      name: 'key left with no workspace',
+      key: userKey(
+        { role: UserRole.viewer, workspaceAccess: allWorkspaces },
+        { role: UserRole.viewer, workspaceAccess: noWorkspace }
+      ),
+      shown: ['No workspace roles'],
+    },
+  ])('shows an owner limit of a $name', async ({ key, projects, shown }) => {
+    renderPage({ apiKeys: [key], projects });
+
+    const row = (await screen.findByText('api-key-user')).closest('tr');
+    expect(within(row!).getByText(OWNER_LIMIT)).toBeVisible();
+    for (const text of shown) {
+      expect(within(row!).getByText(text)).toBeVisible();
+    }
+  });
+
+  it('does not mark a user key its owner does not limit', async () => {
+    const access = {
+      role: UserRole.viewer,
+      workspaceAccess: noWorkspace,
+      projectGrants: [{ project: 'intraday', role: UserRole.operator }],
+    };
+    renderPage({ apiKeys: [userKey(access, access)] });
+
+    await screen.findByText('api-key-user');
+    expect(screen.queryByText(OWNER_LIMIT)).not.toBeInTheDocument();
   });
 });
 

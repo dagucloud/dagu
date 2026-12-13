@@ -2,7 +2,33 @@
 
 ## Status
 
-Not implemented.
+Partially implemented. Implemented:
+
+- A service-account key runs as its account: checks 1, 3, and 4 of
+  [Authentication](#authentication), and the service-account row of
+  [Subject](#subject).
+- The [Migration](#migration) of service-account keys, and the key copies
+  of [Downgrade](#downgrade).
+- Through [`/api-keys`](#api-keys): creating a service-account key creates
+  its account, a change of the key's access or `serviceAccountName`
+  changes the account or answers 409 when the account has other keys,
+  deleting a key keeps the account, and a change of `attributionClass`
+  answers 400.
+- [Project Delete](#project-delete), and the conversion of an account's
+  access by Spec 102.
+- The [Management API](#management-api) without `expiresAt`, with who may
+  manage an account and the 10-key limit, and the entries of
+  [Audit](#audit) for these paths and `/api-keys`.
+- [A User's Key Follows Its Owner](#a-users-key-follows-its-owner):
+  requests with a user's key on REST, MCP, and A2A run with its
+  `effectiveAccess`, which `/api-keys` answers.
+- On the API keys page, the mark of a user's key whose `effectiveAccess`
+  differs from its own access, from the
+  [User Interface](#user-interface).
+
+Not implemented: `expiresAt`, [Rotation](#rotation), the audit entry of an
+account that a [Project Delete](#project-delete) deletes, and the rest of
+the [User Interface](#user-interface).
 
 ## Scope
 
@@ -51,12 +77,16 @@ An account is an identity with access and keys. It never signs in to the UI.
 | `disabled` | `true` stops every key of the account. New accounts are enabled. |
 | `createdAt`, `createdBy`, `updatedAt` | Bookkeeping. |
 
-- An account holds 0 to 10 keys. Expired keys count until deleted.
+- An account holds 0 to 10 keys. Expired keys count until deleted. An 11th
+  key answers 409, before the key limit of a server without a license is
+  checked. Creates that race, also from several processes, never leave
+  more than 10.
 - An account named from a key takes the key's `serviceAccountName`, else
   its name, else its ID, cut to 64 characters. A taken name gets `-2`,
   `-3`, and so on, within 64 characters.
 - Deleting an account deletes its keys. Runs, audit entries, and A2A tasks
-  keep its ID. Audit entries keep the name they recorded.
+  keep its ID. Audit entries keep the name they recorded. A key created
+  while its account is deleted is deleted with it, or answers 404.
 - A change to an account applies to the next request with any of its keys.
 
 ### Keys
@@ -68,7 +98,7 @@ across all keys. These fields are new or change meaning:
 | --- | --- |
 | `serviceAccountId` | The key's account. Set at creation, never changed. Absent on a user's key. |
 | `expiresAt` | Optional on any key. The key fails from this time on. Absent means no expiry. |
-| `effectiveAccess` | User's keys only: the key's access after the [owner cap](#a-users-key-follows-its-owner), in the shape of `role`, `workspaceAccess`, and `projectGrants`. |
+| `effectiveAccess` | User's keys only: the key's access after the [owner cap](#a-users-key-follows-its-owner), in the shape of `role`, `workspaceAccess`, and `projectGrants`. Absent while the owner is missing, disabled, or cannot be read, since the key then fails. |
 
 - A service-account key has no access of its own. Answers show its
   account's access, and `serviceAccountName` shows the account's current
@@ -193,7 +223,8 @@ and create and change accept `expiresAt`.
   request because of the account's name.
 - Resending a field's current value is not a change.
 - `ownerUserId` on a service-account key is ignored, as today.
-- Deleting the last key of an account keeps the account.
+- Deleting a key deletes only that key. The account stays, also when it
+  has no key left.
 
 `/api-keys` refuses two requests it accepted before:
 
@@ -257,8 +288,10 @@ an account to every service-account key that has none:
 - Running the migration again changes nothing. Processes that start
   together create each account once.
 - The migration reads only keys and accounts.
-- If an account cannot be stored, the process logs the key and does not
-  start, so no working key turns into a 401.
+- If the accounts cannot be stored, the process logs the error and does
+  not start, so no working key turns into a 401.
+- A key whose stored access is invalid gets no account. The process logs
+  the key's name and ID, and the key fails as an unknown key.
 - Users' keys do not migrate. After the upgrade, a user's key has its
   `effectiveAccess`.
 - Where Spec 102 converts or removes a key's workspace access or grants,
@@ -277,7 +310,7 @@ an account to every service-account key that has none:
   grant a fallback grant, or delete it when that leaves it no role.
 - A change an older binary makes to a service-account key's access is not
   carried to its account. After upgrading again, the account's access
-  applies.
+  applies, and each start rewrites a copy that differs from its account.
 - An older binary that edits a service-account key sets its subject ID to
   `api_key:<key id>`. The next start with this spec gives that key an
   account of that ID if none exists.

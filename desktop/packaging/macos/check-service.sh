@@ -104,6 +104,15 @@ no_windows() {
   [ "$(tell_app 'count windows of dagu')" = 0 ]
 }
 
+# LaunchServices lists foreground apps in the Dock and the app switcher.
+app_type() {
+  lsappinfo info -only ApplicationType "$(lsappinfo find pid="$(app_pid)")" | grep -q "\"$1\""
+}
+
+window_in_front_is() {
+  [ "$(tell_app 'name of front window of dagu')" = "$1" ]
+}
+
 # Reports whether the process $1 is the active app, as LaunchServices
 # reports it. System Events names Finder as frontmost while an app of the
 # menu bar is active.
@@ -205,13 +214,11 @@ wait_for 90 service_runs || fail "the host did not report Dagu running"
 wait_for 30 test -f "$login_item" || fail "the app added no login item once it registered the service"
 launchctl print "$job" | grep -E '^[[:space:]]*(state|program|path) =' || true
 
-# An app of the menu bar has no Dock tile and no place in the app switcher.
-lsappinfo info -only ApplicationType "$(lsappinfo find pid="$(app_pid)")" | grep -q '"UIElement"' ||
-  fail "the app shows in the Dock"
-
 wait_for 30 has_windows || fail "the app opened no window"
+wait_for 10 app_type Foreground || fail "the open app is missing from Cmd+Tab"
 osascript -e 'tell application id "sh.dagu.desktop" to quit' || fail "cannot send the quit Apple Event"
 wait_for 30 no_windows || fail "the quit Apple Event left a window open"
+wait_for 10 app_type UIElement || fail "the windowless app stayed in Cmd+Tab"
 kept_running "the quit Apple Event"
 
 # A window opens in front of the active app on the first click.
@@ -219,16 +226,24 @@ osascript -e 'tell application "Finder" to activate'
 wait_for 10 in_front "$(pgrep -x Finder)" || fail "Finder did not come to the front"
 choose_in_tray "Open Dagu" || fail "cannot choose Open Dagu in the menu bar"
 wait_for 30 window_in_front || fail "Open Dagu did not bring a window to the front"
+wait_for 10 app_type Foreground || fail "Open Dagu did not restore Cmd+Tab"
+
+tell_app 'keystroke "," using command down' || fail "cannot press Cmd+,"
+wait_for 10 window_in_front_is "Dagu Desktop Settings" || fail "Cmd+, did not open Settings"
+tell_app 'keystroke "w" using command down' || fail "cannot press Cmd+W"
+wait_for 10 window_in_front_is Dagu || fail "Cmd+W did not return to Dagu"
+app_type Foreground || fail "closing Settings removed the open app from Cmd+Tab"
 
 tell_app 'keystroke "q" using command down' || fail "cannot press Cmd+Q"
 wait_for 30 no_windows || fail "Cmd+Q left a window open"
+wait_for 10 app_type UIElement || fail "Cmd+Q left the app in Cmd+Tab"
 kept_running "Cmd+Q"
 
-# The Edit and Window menus handle their keys without a menu bar. The paste
-# waits until Settings has filled its page, which sets the port.
+# The paste waits until Settings has filled its page, which sets the port.
 choose_in_tray "Settings…" || fail "cannot choose Settings in the menu bar"
 wait_for 30 window_in_front || fail "Settings did not come to the front"
-wait_for 10 copies Browsers || fail "Cmd+A and Cmd+C did not copy the Settings page"
+wait_for 10 app_type Foreground || fail "Settings is missing from Cmd+Tab"
+wait_for 10 copies 'Web port' || fail "Cmd+A and Cmd+C did not copy the Settings page"
 printf 54321 | pbcopy
 # Tab focuses the port field, which nothing saves. The app handles the keys
 # in order, and the copy of two pastes differs from what was pasted.
@@ -239,6 +254,7 @@ tell_app 'key code 48' 'keystroke "a" using command down' \
 wait_for 30 pasteboard_holds 5432154321 || fail "Cmd+V did not paste into the port field"
 tell_app 'keystroke "w" using command down' || fail "cannot press Cmd+W"
 wait_for 30 no_windows || fail "Cmd+W did not close Settings"
+wait_for 10 app_type UIElement || fail "Cmd+W left the app in Cmd+Tab"
 
 # The desktop user, an administrator, pauses and resumes the scheduler.
 # The menu offers Resume once a poll found the pause.

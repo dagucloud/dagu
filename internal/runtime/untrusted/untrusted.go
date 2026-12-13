@@ -20,6 +20,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -46,9 +47,7 @@ const reasonSandboxRequired = "sandbox_required"
 // ErrSandboxRequired is the error of an untrusted step that cannot start
 // because the configuration sets no sandbox.mode. The step fails before it
 // starts.
-var ErrSandboxRequired = errors.New(reasonSandboxRequired +
-	": this step needs a sandbox: run Dagu in a container with sandbox.mode: user," +
-	" or set sandbox.mode: off to run without one")
+var ErrSandboxRequired = errors.New(reasonSandboxRequired + ": this step needs a sandbox")
 
 // WaitingLine is the line of the step log while the step waits for the end of
 // another untrusted step.
@@ -77,6 +76,11 @@ type Request struct {
 	Config config.SandboxConfig
 	// WorkDir is the work directory of the run (DAG_RUN_WORK_DIR).
 	WorkDir string
+	// PrivateDir is the private folder of the run: the folder directly above
+	// WorkDir, of the user of the worker, which holds files of the run only.
+	// Only the restricted user of the step can pass it during an isolated
+	// step. An isolated step fails without it.
+	PrivateDir string
 	// ManagedRoot is the root of the work directories that Dagu makes for
 	// its runs (paths.dag_run_work_dir). A folder of a run below it can get
 	// an ACL entry during the step that lets only the restricted user pass
@@ -86,6 +90,10 @@ type Request struct {
 	WorkingDir string
 	// OutputLimit is the size limit of the output file.
 	OutputLimit int64
+	// ConfigFile is the configuration file that the process read, or where
+	// it looked for one when it read none (config.SandboxConfig.File).
+	// ErrSandboxRequired names it.
+	ConfigFile string
 	// LockDir is the data directory of Dagu. Its folder untrusted holds the
 	// lock file of the host when /run/dagu is not available.
 	LockDir string
@@ -169,7 +177,7 @@ func Begin(ctx context.Context, req Request) (*Step, error) {
 		writeLine(req.Log, SandboxOffLine)
 		return step, nil
 	default:
-		return nil, fmt.Errorf("untrusted step %q: %w", req.StepName, ErrSandboxRequired)
+		return nil, fmt.Errorf("untrusted step %q: %w. %s", req.StepName, ErrSandboxRequired, sandboxHint(req.ConfigFile))
 	}
 	if parent, ok := ctx.Value(ancestorKey{}).(string); ok {
 		// The parent step holds the restricted user until it ends: a wait for it
@@ -179,38 +187,176 @@ func Begin(ctx context.Context, req Request) (*Step, error) {
 	if !separateUser(req.Config) {
 		// Begin stops each process of the restricted user: with these IDs, it
 		// would stop the processes of the worker.
-		return nil, fmt.Errorf("untrusted step %q: sandbox.uid and sandbox.gid must not be 0 or the IDs of the worker user", req.StepName)
+		return nil, fmt.Errorf("untrusted step %q: %w", req.StepName, errNotSeparateUser)
 	}
 	return isolate(ctx, req, step)
 }
 
-// CheckSandbox checks, when a process starts, that it can run an untrusted
-// step with the sandbox of cfg, as the first such step would check. With
-// sandbox.mode: user, the process must meet the prerequisites of isolation
-// and switch to sandbox.uid and sandbox.gid, which needs Linux. Another mode
-// needs no check. The error names the failed check.
-func CheckSandbox(cfg config.SandboxConfig) error {
-	if cfg.Mode != config.SandboxModeUser {
-		return nil
+// sandboxHint tells how to give an untrusted step a sandbox in the
+// configuration file configFile. It is one line, since a step error shows
+// on one line in the status of a run.
+func sandboxHint(configFile string) string {
+	where := "the configuration file"
+	if configFile != "" {
+		where = strconv.Quote(configFile)
 	}
-	err := checkIsolationSupport()
-	if err == nil && !separateUser(cfg) {
-		err = errors.New("sandbox.uid and sandbox.gid must not be 0 or the IDs of the worker user")
-	}
-	if err == nil {
-		err = checkSwitch(cfg.UID, cfg.GID)
-	}
-	if err != nil {
-		return fmt.Errorf("sandbox.mode is %q, but an untrusted step cannot run as the restricted user: %w", cfg.Mode, err)
-	}
-	return nil
+	return `To run it as the Dagu user, set "sandbox: {mode: off}" in ` + where +
+		"; to isolate it as a restricted user, run Dagu in a container with mode: user instead."
 }
 
-// separateUser reports whether the restricted user of cfg is neither the user
-// ID 0 nor the worker user, and its group neither 0 nor the group of the
-// worker.
+// CheckWorkerSandbox runs the checks of CheckLocalSandbox for a worker that
+// runs at most maxActiveRuns runs at once, before it enrolls or polls, on its
+// range config.SandboxConfig.WorkerRange. A check of the range also names
+// worker.max_active_runs.
+func CheckWorkerSandbox(cfg *config.Config, maxActiveRuns int) (SandboxResult, error) {
+	size := uint64(1)
+	if maxActiveRuns > 1 {
+		size = uint64(maxActiveRuns) //nolint:gosec // positive
+	}
+	rangeOf := func() (config.SandboxRange, error) { return cfg.Sandbox.WorkerRange(maxActiveRuns) }
+	return checkSandbox(cfg.Sandbox.Mode, idRange{first: cfg.Sandbox.UID, size: size}, rangeOf, usableBy(cfg.Paths.DataDir))
+}
+
+// CheckLocalSandbox checks, before a process that is not a worker runs steps
+// itself, that it can run untrusted steps with the sandbox of cfg. With
+// sandbox.mode: user, its range of restricted users
+// (config.SandboxConfig.LocalRange) must hold no ID of the process, and the
+// process must meet the prerequisites of isolation, use every ID of the range
+// as a user ID and a group ID, and switch to the first ID, which needs Linux.
+// The switch is not tried while an isolated step holds the first ID: the
+// result is then incomplete. Another mode needs no check. The error names
+// the failed check, and a check of the range names the range and
+// sandbox.uid.
+func CheckLocalSandbox(cfg *config.Config) (SandboxResult, error) {
+	return checkSandbox(cfg.Sandbox.Mode, idRange{first: cfg.Sandbox.UID, size: 1}, cfg.Sandbox.LocalRange, usableBy(cfg.Paths.DataDir))
+}
+
+// SandboxResult is the result of a sandbox check.
+type SandboxResult struct {
+	// Range is the range of restricted users that was checked. It is empty
+	// without one, or when the range itself failed.
+	Range config.SandboxRange
+	// Incomplete reports a check that passed without trying the switch,
+	// because an isolated step of a Dagu process held the restricted user.
+	// A run can start on it; a diagnostic cannot report success.
+	Incomplete bool
+}
+
+// idRange is a range of user IDs by its numbers alone.
+type idRange struct {
+	first uint32
+	size  uint64
+}
+
+// rangeCheck is the check of one idRange in this process. mu makes
+// concurrent checks of the range wait for one another, so that a range
+// passes its checks once.
+type rangeCheck struct {
+	mu     sync.Mutex
+	passed *SandboxResult
+}
+
+// rangeChecks holds a *rangeCheck for each idRange checked in this process.
+// The IDs and the privileges of a process do not change, and the switch
+// starts a process, so a range that passed is not checked again.
+var rangeChecks sync.Map
+
+// checkSandbox checks for mode the range ids: rangeOf checks it against the
+// IDs of the process, then use checks that the process can use it and
+// reports whether that check is complete. A complete pass is kept for the
+// process.
+func checkSandbox(mode config.SandboxMode, ids idRange, rangeOf func() (config.SandboxRange, error), use func(config.SandboxRange) (bool, error)) (SandboxResult, error) {
+	if mode != config.SandboxModeUser {
+		return SandboxResult{}, nil
+	}
+	entry, _ := rangeChecks.LoadOrStore(ids, &rangeCheck{})
+	check := entry.(*rangeCheck)
+	check.mu.Lock()
+	defer check.mu.Unlock()
+	if check.passed != nil {
+		return *check.passed, nil
+	}
+	checked, err := rangeOf()
+	if err != nil {
+		return SandboxResult{}, sandboxCheckError(mode, err)
+	}
+	complete, err := use(checked)
+	result := SandboxResult{Range: checked, Incomplete: !complete}
+	if err != nil {
+		return SandboxResult{Range: checked}, sandboxCheckError(mode, err)
+	}
+	if complete {
+		check.passed = &result
+	}
+	return result, nil
+}
+
+// usableBy returns the check that the process can use a range of restricted
+// users, with the lock of the restricted user in the data directory dataDir.
+// The check is not complete when it could not try the switch.
+func usableBy(dataDir string) func(config.SandboxRange) (bool, error) {
+	return func(ids config.SandboxRange) (bool, error) {
+		if err := checkIsolationSupport(); err != nil {
+			return false, err
+		}
+		if err := checkIDMaps(os.DirFS(procSelf), ids); err != nil {
+			return false, err
+		}
+		// The process uses the first ID of the range as its restricted user,
+		// whose group ID is its user ID.
+		probed, err := probeSwitch(ids.First, dataDir)
+		if err != nil {
+			return false, fmt.Errorf("the range of restricted user IDs %s: %w", ids, err)
+		}
+		return probed, nil
+	}
+}
+
+// sandboxCheckError is the error of a failed check of the sandbox of mode.
+func sandboxCheckError(mode config.SandboxMode, err error) error {
+	return fmt.Errorf("sandbox.mode is %q, but an untrusted step cannot run as the restricted user: %w", mode, err)
+}
+
+// MakeRunTempDir makes a new folder in the temp folder for the private
+// folder of a run, with pattern as os.MkdirTemp takes it, and returns it with
+// the func that removes it. With sandbox.mode: user on Linux, no other user
+// may be able to rename or replace the temp folder or a folder above it, each
+// a folder of root or of the user of the worker that no other user can write,
+// or a sticky folder, as /tmp is (Spec 103, "Isolation", rule 3). The folder
+// is then made in the checked temp folder, and the removal goes through it and
+// follows no link. Otherwise remove removes the folder.
+func MakeRunTempDir(cfg config.SandboxConfig, pattern string, remove func(string) error) (string, func() error, error) {
+	if cfg.Mode == config.SandboxModeUser {
+		dir, removeDir, err := makeCheckedTempDir(pattern)
+		if err != nil {
+			return "", nil, fmt.Errorf("sandbox.mode is %q: %w", cfg.Mode, err)
+		}
+		if dir != "" {
+			return dir, removeDir, nil
+		}
+	}
+	dir, err := os.MkdirTemp("", pattern)
+	if err != nil {
+		return "", nil, err
+	}
+	return dir, func() error { return remove(dir) }, nil
+}
+
+// errNotSeparateUser is the error of a restricted user that is the user ID 0
+// or has an ID of the worker user.
+var errNotSeparateUser = errors.New("sandbox.uid must not be 0 or an ID of the worker user")
+
+// separateUser reports whether the restricted user of cfg, whose group ID is
+// its user ID, is neither the ID 0 nor the user ID or the group ID of the
+// worker. The IDs compare as the 32 bits that the kernel uses.
 func separateUser(cfg config.SandboxConfig) bool {
-	return cfg.UID != 0 && cfg.GID != 0 && int64(cfg.UID) != int64(os.Geteuid()) && int64(cfg.GID) != int64(os.Getegid())
+	return cfg.UID != 0 && cfg.UID != idBits(os.Geteuid()) && cfg.UID != idBits(os.Getegid())
+}
+
+// idBits returns the 32 bits of an ID that os gives as an int, which is
+// negative for an ID above 2147483647 where int has 32 bits.
+func idBits(id int) uint32 {
+	return uint32(id) //nolint:gosec // keeps the 32 bits of the ID
 }
 
 // Isolated reports whether the step runs as the restricted user.
@@ -344,11 +490,18 @@ func setEnv(env []string, key, value string) []string {
 // exists from the handoff of the work directory until a restore makes it safe.
 const handoffSuffix = ".untrusted-handoff"
 
-// handoffMarker returns the path of the marker of the work directory.
+// handoffMarker returns the path of the marker of the work directory: next to
+// it in the folder that holds it once the links resolve, where an isolated
+// step makes the marker.
 func handoffMarker(workDir string) (string, error) {
 	abs, err := filepath.Abs(workDir)
 	if err != nil {
 		return "", err
+	}
+	if real, err := filepath.EvalSymlinks(abs); err == nil {
+		abs = real
+	} else if dir, err := filepath.EvalSymlinks(filepath.Dir(abs)); err == nil {
+		abs = filepath.Join(dir, filepath.Base(abs))
 	}
 	return abs + handoffSuffix, nil
 }
@@ -372,15 +525,22 @@ func CheckWorkDir(workDir string) error {
 	if err != nil {
 		return fmt.Errorf("resolve the work directory %s: %w", workDir, err)
 	}
-	_, err = os.Lstat(marker)
-	switch {
-	case err == nil:
-		return notGivenBack(workDir, marker)
-	case errors.Is(err, fs.ErrNotExist):
-		return nil
-	default:
-		return fmt.Errorf("read %s: %w: %w", marker, err, ErrRunAborted)
+	// An earlier release made the marker next to the work directory as the
+	// path names it, also when that path is a link.
+	lexical, err := filepath.Abs(workDir)
+	if err != nil {
+		return fmt.Errorf("resolve the work directory %s: %w", workDir, err)
 	}
+	for _, path := range []string{marker, lexical + handoffSuffix} {
+		_, err = os.Lstat(path)
+		switch {
+		case err == nil:
+			return notGivenBack(workDir, path)
+		case !errors.Is(err, fs.ErrNotExist):
+			return fmt.Errorf("read %s: %w: %w", path, err, ErrRunAborted)
+		}
+	}
+	return nil
 }
 
 // TempDir makes a new empty folder that only the user of the step's processes
@@ -397,6 +557,19 @@ func (s *Step) TempDir(pattern string) (dir string, remove func() error, err err
 		return "", nil, err
 	}
 	return dir, func() error { return removeOwnDir(dir) }, nil
+}
+
+// WorkTempDir makes a new empty folder in the work directory of the run that
+// the process of an isolated step can use as its working directory, and
+// returns it with the func that removes it. The folder belongs to the
+// restricted user. A step without isolation, and a trusted step (a nil
+// Step), get "" and a func that removes nothing: their processes can use a
+// working directory anywhere.
+func (s *Step) WorkTempDir(pattern string) (dir string, remove func() error, err error) {
+	if !s.Isolated() {
+		return "", func() error { return nil }, nil
+	}
+	return s.iso.workTempDir(pattern)
 }
 
 // ReadOnlyDir makes a new empty folder for files that the worker writes for

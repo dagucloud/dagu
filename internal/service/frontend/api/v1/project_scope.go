@@ -407,11 +407,15 @@ func (a *API) dagNotFoundInProject(ctx context.Context, name string, err error) 
 			others = append(others, access.Project.Name)
 		}
 	}
-	message := fmt.Sprintf("DAG %s not found in project %s", name, scope.Project.Name)
-	if len(others) > 0 {
-		message += "; projects with a DAG of that name: " + strings.Join(others, ", ")
+	notFound := &Error{
+		HTTPStatus: http.StatusNotFound,
+		Code:       api.ErrorCodeNotFound,
+		Message:    project.DAGNotFoundMessage(name, scope.Project.Name, others),
 	}
-	return &Error{HTTPStatus: http.StatusNotFound, Code: api.ErrorCodeNotFound, Message: message}
+	if len(others) > 0 {
+		notFound.Details = map[string]any{"projects": others}
+	}
+	return notFound
 }
 
 // errProjectSettingsUnreadable is what a check of checkProjects returns when

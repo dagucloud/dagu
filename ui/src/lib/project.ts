@@ -75,6 +75,53 @@ export function persistProject(name: string): void {
   }
 }
 
+// A page of one resource of a project: a workflow and its runs, a run, a
+// backfill, a queue, a wiki page, a connection, or a saved view.
+// The router matches paths without regard to case.
+const PROJECT_RESOURCE_PAGE =
+  /^\/(dags|dag-runs|backfills|queues|wiki|connections|views)\/[^/]/i;
+
+// The list page of each kind of resource page.
+const RESOURCE_LISTS: Record<string, string> = {
+  dags: '/dags',
+  'dag-runs': '/dag-runs',
+  backfills: '/dag-runs',
+  queues: '/queues',
+  wiki: '/wiki',
+  connections: '/connections',
+  // A saved view opens from the overview.
+  views: '/',
+};
+
+// A list page that shows one saved view with ?view=<id>, or all of its items
+// with ?view=all.
+const SAVED_VIEW_LIST_PAGE = /^\/(dags|dag-runs|artifacts)\/?$/i;
+const ALL_ITEMS_VIEW = 'all';
+
+/**
+ * Whether the page at pathname and search shows one resource of a project,
+ * so that its address names the project. A list page that shows a saved
+ * view does: the view is its project's.
+ */
+export function showsProjectResource(
+  pathname: string,
+  search: string
+): boolean {
+  if (PROJECT_RESOURCE_PAGE.test(pathname)) return true;
+  if (!SAVED_VIEW_LIST_PAGE.test(pathname)) return false;
+  const view = new URLSearchParams(search).get('view')?.trim() ?? '';
+  return view !== '' && view !== ALL_ITEMS_VIEW;
+}
+
+/**
+ * The list page of the kind of resource that the page at pathname shows, or
+ * '' when it shows no resource of a project.
+ */
+export function projectResourceList(pathname: string): string {
+  const kind = PROJECT_RESOURCE_PAGE.exec(pathname)?.[1]?.toLowerCase();
+  return kind ? (RESOURCE_LISTS[kind] ?? '') : '';
+}
+
 /**
  * Returns the URL of a page with ?project= naming project, so that the link
  * opens the page in that project. An empty project leaves it as it is.

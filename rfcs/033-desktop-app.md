@@ -117,31 +117,37 @@ dismisses the error.
   runs, yellow while it starts or stops or its schedules are paused, gray
   while it is stopped and red when it failed. A second line shows a
   scheduler that is not active while Dagu runs, such as one on standby.
-  The menu has Open Dagu, Open in Browser, Pause or Resume Schedules, Stop
+  The menu has Open Dagu, Pause or Resume Schedules, Stop
   or Start Dagu, Open Data Folder, Show Logs, Check for Updates, Settings
   and Quit Dagu Desktop. On macOS, the main actions have icons in the
   colors of the menu.
-- Pause Schedules pauses the scheduler as the desktop user, with the
-  reason "Paused from Dagu Desktop" that the web UI shows: schedules start
-  no runs, while runs started by hand or by webhook still start. Resume
-  Schedules resumes it.
+- Pause Schedules and Resume Schedules in Settings and the tray share
+  one scheduler state. A pause keeps the service running and allows
+  manual and webhook runs. The web UI shows "Paused from Dagu Desktop".
 - Stop Dagu stops admitting runs after a confirmation; runs in progress
   keep running. Dagu stays stopped across logins and restarts until Start
   Dagu.
 - Quit Dagu Desktop stops Dagu as Stop Dagu does and quits. Dagu stays
   stopped, also across restarts of the service, until Dagu Desktop opens
-  again, by the user or at login, which starts it. A Dagu that Stop Dagu
-  stopped before stays stopped until Start Dagu. A logout, restart or
+  again, by the user or at login.
+  An explicit Stop Dagu lasts until Start Dagu. A logout, restart or
   shutdown quits the app without stopping Dagu. Closing the window leaves
   the app in the tray.
-- On macOS, the app lives in the menu bar, with no Dock tile and no entry
-  in the app switcher. Cmd+Q and a quit Apple Event, as from a script,
-  close every window and leave the app running.
-- While the background service is registered, the app starts at login,
-  hidden in the tray, so that the icon shows whenever Dagu runs in the
-  login session.
+- On macOS, the menu bar icon stays available. While any window is open,
+  the app also appears in the Dock and the app switcher. Cmd+Q and a quit
+  Apple Event close every window and leave the app running in the menu bar.
+- Keyboard Shortcuts in the tray opens a bundled panel even while Dagu is
+  starting. On macOS the Help menu and Cmd+/ also open it. Rebinding the
+  palette, navigation or reload updates open windows. On macOS Settings
+  and Keyboard Shortcuts can also be rebound. The app stores overrides
+  in `shortcuts.json` in the Desktop folder, separate from service settings.
+- Settings → Startup has two switches, both on by default. Launch at
+  login opens the app at sign-in. Start minimized keeps the window closed
+  on that launch when the desktop has a tray. The choice is remembered
+  when Launch at login is off. These preferences leave the background
+  service and any explicit Stop Dagu in effect.
 - The window acts as one Dagu user, the desktop user, and has no Sign out.
-  Open in Browser reaches the same server through its normal sign-in page.
+  Settings shows the web address for the normal browser sign-in page.
 - Without a tray, as on GNOME without an indicator extension, the app stays
   a normal window whose menu holds the same controls. With no icon to keep,
   its Quit only ends the app.
@@ -153,8 +159,8 @@ LaunchAgent, a Homebrew service, the Windows service or a `dagu start-all`
 in a terminal, Dagu Desktop does not start its own server and never
 starts, stops or updates the other one. When it cannot tell whether
 another Dagu owns the profile, it asks before using it, and offers a
-separate profile. The tray names it ("Run by
-launchd") and offers Open in Browser. A server opens in the window only
+separate profile. The tray shows the address of a verified server.
+A server opens in the window only
 when it opted in to the local transport. A later phase adds "Let Dagu
 Desktop run Dagu".
 
@@ -198,9 +204,10 @@ All methods keep the data folder.
   AppImage has "Remove Dagu Desktop" in Settings, which also turns off
   lingering that Dagu Desktop turned on. Package removal runs as root and
   leaves lingering on; `loginctl disable-linger` turns it off.
-- macOS: Settings has "Remove Background Service". An app deleted without
-  it leaves the service running from its own bundle, listed in System
-  Settings under Login Items.
+- On macOS, choose Prepare to Uninstall Dagu Desktop in the application
+  menu to remove the login item and background service, then move the
+  app to the Trash. Reopening the app restores the service. Deleting
+  the app alone leaves its service running from its own bundle.
 
 ### Failures
 
@@ -209,9 +216,9 @@ All methods keep the data folder.
 | Dagu exits repeatedly | Restarts with backoff; after three failures in a minute, "Dagu keeps stopping" with Show Logs. |
 | Saved port taken | Window and scheduling keep working over the local socket; the tray names the port's holder and offers Retry and "Use another port". |
 | Scheduler on standby | The UI works; the tray names the active scheduler when known. |
-| Another server serves the profile | Opens it when it opted in, else offers Open in Browser. |
+| Another server serves the profile | Opens it when it opted in, else shows its address. |
 | Profile not eligible | Says why (for example "This profile is served at a fixed address") and keeps it on its existing service. |
-| Local transport unavailable | The window offers Open in Browser and says why, and shows Dagu once it answers again. |
+| Local transport unavailable | The tray explains the problem. The window shows Dagu once it answers again. |
 | Window cannot sign in | Dagu shows as running and the tray says why. With a tray, the window closes. Open Dagu asks an administrator to sign in once, or opens the browser when the profile uses basic authentication. |
 | Background items not allowed (macOS) | "Allow Dagu Desktop in Login Items", which opens System Settings. |
 | Run isolation unavailable (Windows) | Dagu does not start; the tray explains why. |
@@ -242,9 +249,9 @@ The app never runs Dagu as its own child, so closing the window or a crash
 of the app leaves scheduling alone. The host answers `start`, `stop` and
 `status` from the app over private IPC.
 
-A per-user `settings.json` holds the desired state, whether Quit set it,
-the desktop profile, the desktop user binding, the port, the coordinator
-choice and the active version, and no credential. It lives in the
+A per-user `settings.json` holds startup choices, the desired state and
+whether Quit set it, the desktop profile and user binding, the port,
+coordinator choice and active version. It holds no credential and lives in the
 per-user Desktop folder: `~/Library/Application Support/Dagu Desktop`,
 `~/.local/share/dagu-desktop` or `%LOCALAPPDATA%\Dagu Desktop`.
 
@@ -587,7 +594,7 @@ token to a server it has not identified through the OS.
   the OS attributes to that process.
 - **Startup decision** under the start-serialization lock: open a server
   of this profile that has the local transport; leave a verified server
-  without it alone and offer Open in Browser. When the profile shows
+  without it alone and show its address. When the profile shows
   another Dagu that cannot be verified, such as an older server without a
   discovery record, a held scheduler lock, a fresh entry in the service
   registry, or a known service definition (`installer.sh`, Homebrew, the
@@ -636,12 +643,12 @@ instruction.
 - `settings.json` records the active version, and the host runs the
   active version's copy, host and `dagu` together. Only the handoff changes
   it, so a restart before the handoff starts the previous Dagu.
-- **macOS:** the app copies the new service bundle and hands over
-  (unregister the old agent, register the new one), then removes the old
-  copy; when the new one fails to register, the old one is registered
-  again. The app bundle itself
-  is replaced by an atomic exchange; where that is unavailable or the
-  folder is not writable, the tray offers the DMG instead.
+- **macOS:** the app unregisters the old agent and waits for its host to
+  release the lock before registering the new copy. The old copy stays
+  available while approval is pending. If registration fails or the new
+  host does not answer, the app registers the old copy again. The app
+  bundle itself is replaced by an atomic exchange. Where that is
+  unavailable or the folder is not writable, the tray offers the DMG.
 - **Windows:** host and `dagu.exe` run from
   `%LOCALAPPDATA%\Dagu Desktop\versions\<version>`, so the installer
   replaces files nothing holds open. The new app, when it starts, copies

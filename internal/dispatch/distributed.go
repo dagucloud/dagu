@@ -134,11 +134,11 @@ type DispatchTaskStore interface {
 	// shared records, so it sees tasks other coordinators queued since the
 	// store last reconciled its cache.
 	HasOutstandingAttemptUncached(ctx context.Context, attemptKey string) (bool, error)
-	// HasProjectTask reports whether a pending, held, or claimed task starts
-	// or retries a run of the project with the given ID, or of its library
+	// ProjectTask returns a pending, held, or claimed task that starts or
+	// retries a run of the project with the given ID, or of its library
 	// DAGs, including tasks other coordinators queued since the store last
-	// reconciled its cache.
-	HasProjectTask(ctx context.Context, projectID string) (bool, error)
+	// reconciled its cache. It returns nil when there is none.
+	ProjectTask(ctx context.Context, projectID string) (*DispatchTask, error)
 	// ListExpiredHeld returns the pending tasks whose HoldUntil has passed at
 	// now. They are no longer claimable; the coordinator fails their runs and
 	// removes them with DeletePending.
@@ -160,6 +160,10 @@ type DispatchTaskStore interface {
 	// DeletePending removes the pending task of an attempt, if any. A task
 	// already claimed is left alone.
 	DeletePending(ctx context.Context, attemptKey string) error
+	// NotifyLeaseRelease tells the store that a run's lease was removed, so
+	// its next read sees the tasks other coordinators claimed or finished
+	// since the store last reconciled its cache.
+	NotifyLeaseRelease()
 }
 
 // WorkerHeartbeatRecord is the shared presence record for a worker.
@@ -269,6 +273,8 @@ type RunningTask struct {
 	ParentDAGRunName string `json:"parentDagRunName,omitempty"`
 	ParentDAGRunID   string `json:"parentDagRunId,omitempty"`
 	AttemptKey       string `json:"attemptKey,omitempty"`
+	// Project is the project whose run the task runs.
+	Project ProjectScope `json:"project,omitzero"`
 }
 
 // LastHeartbeatTime returns the last heartbeat as a time.
@@ -395,6 +401,16 @@ type DAGRunLeaseStore interface {
 	// and reports whether it did. A lease that names another certificate
 	// or none, or that is gone, stays as it is.
 	RequestStop(ctx context.Context, attemptKey, certificateID string) (bool, error)
+}
+
+// LeaseReleaseWatcher reports the removal of run leases, including those
+// another process removes.
+type LeaseReleaseWatcher interface {
+	// WatchReleases calls onRelease after a lease is removed, until ctx ends
+	// or the returned stop function is called. Several removals may share
+	// one call, and a removal may go unreported, so a caller must not rely
+	// on the calls alone.
+	WatchReleases(ctx context.Context, onRelease func()) (stop func(), err error)
 }
 
 // ActiveDistributedRun is the durable active-set record for a remote attempt.

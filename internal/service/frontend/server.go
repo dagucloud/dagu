@@ -172,6 +172,7 @@ type Server struct {
 	builtinOIDCCfg       *auth.BuiltinOIDCConfig
 	trustedProxyCfg      *auth.TrustedProxyLoginConfig
 	connectEngine        *connect.Engine
+	connectEvents        *ConnectEvents
 	oauthCallbacks       *callbackListeners
 	publicURL            func() string // The configured or tunnel URL, or empty
 	authService          *authservice.Service
@@ -613,7 +614,11 @@ func NewServer(setup ServerConfig, opts ...ServerOption) (*Server, error) {
 		apiOpts = append(apiOpts, apiv1.WithProjectAccess(projectaccess.New(stores.Projects)))
 	}
 	if stores.ProjectLifecycle != nil {
-		apiOpts = append(apiOpts, apiv1.WithProjectLifecycle(stores.ProjectLifecycle))
+		lifecycle := stores.ProjectLifecycle
+		if setup.ProjectStores != nil {
+			lifecycle = followingLifecycle{ProjectLifecycle: lifecycle, stores: setup.ProjectStores, wait: followWait}
+		}
+		apiOpts = append(apiOpts, apiv1.WithProjectLifecycle(lifecycle))
 	}
 
 	var externalAuthz *extauthz.Authorizer
@@ -838,6 +843,16 @@ func NewServer(setup ServerConfig, opts ...ServerOption) (*Server, error) {
 			notificationservice.WithConnections(stores.NotificationConnections),
 			notificationservice.WithProject(projectName),
 		}
+		if setup.ProjectStores != nil && stores.Projects != nil {
+			projects := projectSnapshot{Registry: stores.Projects, stores: setup.ProjectStores}
+			notificationOpts = append(notificationOpts, notificationservice.WithProjectDisplayName(func() string {
+				p, err := projects.Get(ctx, projectName)
+				if err != nil {
+					return ""
+				}
+				return p.DisplayName
+			}))
+		}
 		// Command channels run shell commands, so they need the same server
 		// permissions as writing and running DAGs.
 		if cfg.Server.Permissions[config.PermissionWriteDAGs] && cfg.Server.Permissions[config.PermissionRunDAGs] {
@@ -890,6 +905,7 @@ func NewServer(setup ServerConfig, opts ...ServerOption) (*Server, error) {
 		builtinOIDCCfg:       builtinOIDCCfg,
 		trustedProxyCfg:      trustedProxyCfg,
 		connectEngine:        stores.Connect,
+		connectEvents:        stores.ConnectEvents,
 		authService:          authSvc,
 		socketUser:           socketUser,
 		auditService:         auditSvc,
@@ -995,7 +1011,6 @@ func NewServer(setup ServerConfig, opts ...ServerOption) (*Server, error) {
 	apiOpts = append(apiOpts,
 		apiv1.WithDAGMutationNotifier(srv.dagMutationWakes("")),
 		apiv1.WithWikiMutationNotifier(srv.wikiMutationWakes("")))
-	apiOpts = append(apiOpts, apiv1.WithConnectionChangedNotifier(srv.wakeConnectionAttention))
 	// Pass license manager to API
 	if srv.licenseManager != nil {
 		apiOpts = append(apiOpts, apiv1.WithLicenseManager(srv.licenseManager))
@@ -1824,7 +1839,7 @@ func (srv *Server) setupOAuthCallbackRoute(r *chi.Mux, basePath string) {
 		return
 	}
 	callbackPath := pathutil.BuildPublicEndpointPath(basePath, connect.CallbackPath)
-	callback := oauthCallbackHandler(srv.connectEngine, srv.wakeConnectionAttention)
+	callback := oauthCallbackHandler(srv.connectEngine)
 	r.Get(callbackPath, callback)
 	// A callback-only listener checks requests as the main listener does,
 	// such as against the IP allowlist.
@@ -1918,6 +1933,12 @@ func (srv *Server) setupSSERoute(ctx context.Context, r *chi.Mux, apiV1BasePath 
 	streamConfig.RecheckStream = srv.streamRecheck()
 	srv.sseMultiplexer = sse.NewMultiplexer(streamConfig, sseMetrics)
 	srv.registerDedicatedSSEFetchers(srv.sseMultiplexer)
+	// The connection store reports the changes that this process makes, and
+	// the events below those of other processes. The handler is set once
+	// the topic exists; no count is read before the routes serve.
+	if srv.connectEvents != nil {
+		srv.connectEvents.HandleChanged(srv.wakeConnectionAttention)
+	}
 	srv.startAppStreamInvalidationBridge(ctx)
 	if srv.eventService != nil {
 		var serviceDAGs sse.ServiceDAGNames
@@ -2089,9 +2110,10 @@ func (srv *Server) connectionsChanged() {
 	srv.apiV1.ConnectionsChanged()
 }
 
-// wakeConnectionAttention refreshes the attention topic after a change that
-// records no connection event. Each project counts again, since every
-// count includes the server-wide notification connection.
+// wakeConnectionAttention refreshes the attention topic after this process
+// changes a connection's status or refresh token expiry, or removes one.
+// Each project counts again, since every count includes the server-wide
+// notification connection.
 func (srv *Server) wakeConnectionAttention() {
 	srv.connectionsChanged()
 	if srv.sseMultiplexer == nil {
@@ -2216,8 +2238,10 @@ func (srv *Server) registerDedicatedSSEFetchers(registrar *sse.Multiplexer) {
 		registrar.SetRefreshMode(sse.TopicTypeDAGRunChanges, sse.TopicRefreshModeOnDemand)
 		registrar.SetMinInterval(sse.TopicTypeDAGRunChanges, dagRunChangesMinInterval)
 		registrar.SetMaxInterval(sse.TopicTypeDAGRunChanges, dagRunChangesMaxInterval)
-		// Connection events and removals wake the attention topic. Without
-		// the event store it is unsupported, and the badge polls instead.
+		// The connection store's reports of this process's changes and the
+		// connection events of other processes wake the attention topic.
+		// Without the event store it is unsupported, and the badge polls
+		// instead.
 		// While connections are off, the topic does not exist.
 		if srv.config != nil && srv.config.ConnectionsEnabled {
 			registrar.RegisterFetcher(sse.TopicTypeConnectionAttention, srv.streamFetch((*apiv1.API).GetConnectionAttentionData))

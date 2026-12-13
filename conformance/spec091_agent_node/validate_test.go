@@ -12,6 +12,13 @@ import (
 	"github.com/dagucloud/dagu/v2/conformance/harness"
 )
 
+// notAgentProvider is the error of a provider that is not an agent provider
+// (Spec 091 §Provider).
+const notAgentProvider = `field 'with.provider': agent.run runs the agent providers "claude" and "codex"`
+
+// codexRefused ends the refusal of a key that codex does not run yet.
+const codexRefused = `of agent.run is not supported by this version of Dagu yet for the provider "codex"`
+
 // dagu validate rejects an agent.run step with an error that names the key,
 // and prints no value of the with (Spec 091 §Errors).
 func TestValidateRejects(t *testing.T) {
@@ -21,16 +28,29 @@ func TestValidateRejects(t *testing.T) {
 		message []string
 	}{
 		{"invalid_no_provider.yaml", []string{"field 'with.provider': agent.run needs a provider; it names the CLI provider"}},
-		{"invalid_chat_provider.yaml", []string{`field 'with.provider': the provider "anthropic" is a chat provider, and agent.run runs a CLI provider; use chat.completion to call a model API`}},
-		{"invalid_unknown_provider.yaml", []string{"field 'with.provider': the provider is not a CLI provider or a harnesses entry"}},
-		{"invalid_acp_provider.yaml", []string{`field 'with.provider': the provider "acp-agent" is an ACP harness, which agent.run does not run`}},
+		{"invalid_chat_provider.yaml", []string{notAgentProvider}},
+		{"invalid_unknown_provider.yaml", []string{notAgentProvider}},
+		{"invalid_acp_provider.yaml", []string{notAgentProvider}},
+		{"invalid_harness_provider.yaml", []string{notAgentProvider}},
+		{"invalid_harness_named_claude.yaml", []string{notAgentProvider}},
 		{"invalid_provider_reference.yaml", []string{"field 'with.provider': provider must be a literal name, not a reference"}},
-		// The error of the key comes before the refusal of the provider.
-		{"invalid_other_provider.yaml", []string{
-			`field 'with.system': key "system" is not supported by the provider "codex": `,
-			`field 'with.provider': the provider "codex" of agent.run is not supported by this version of Dagu yet`,
+		// The error of the key comes before the refusal of the key.
+		{"invalid_codex_builtin.yaml", []string{
+			`field 'with.tools.builtin.read': the provider "codex" has no built-in tool "read"`,
+			`field 'with.tools': key "tools" ` + codexRefused,
 		}},
-		{"invalid_mcp_servers.yaml", []string{`field 'with.mcp_servers': key "mcp_servers" of agent.run is not supported by this version of Dagu yet`}},
+		{"invalid_mcp_servers.yaml", []string{`field 'steps.review.with.mcp_servers': key "mcp_servers" of agent.run is not supported by this version of Dagu yet`}},
+		// Each key that codex does not run yet is refused, after the keys
+		// that no provider runs yet.
+		{"invalid_codex_keys.yaml", []string{
+			`field 'steps.review.with.mcp_servers': key "mcp_servers" of agent.run is not supported by this version of Dagu yet`,
+			`field 'steps.review.with.dags': key "dags" ` + codexRefused,
+			`field 'steps.review.with.tools': key "tools" ` + codexRefused,
+			`field 'steps.review.with.skills': key "skills" ` + codexRefused,
+			`field 'steps.review.with.max_tool_iterations': key "max_tool_iterations" ` + codexRefused,
+			`field 'steps.review.with.max_tool_calls': key "max_tool_calls" ` + codexRefused,
+			`field 'steps.review.output_schema': key "output_schema" ` + codexRefused,
+		}},
 		{"invalid_tools_list.yaml", []string{"field 'with.tools': the list form of tools is valid on chat.completion only, and it is deprecated; an agent.run step lists its DAG tools in the key dags"}},
 		{"invalid_unknown_key.yaml", []string{`with.api_tokn: unknown field "api_tokn"`}},
 		{"invalid_no_prompt.yaml", []string{"field 'with.prompt': agent.run needs a prompt"}},
@@ -72,7 +92,7 @@ func TestValidateRejects(t *testing.T) {
 // dagu validate accepts the agent.run steps that the other tests run.
 func TestValidateAccepts(t *testing.T) {
 	t.Parallel()
-	for _, fixture := range []string{"flags.yaml", "minimal.yaml", "text.yaml", "bridge.yaml", "skills.yaml"} {
+	for _, fixture := range []string{"flags.yaml", "minimal.yaml", "text.yaml", "bridge.yaml", "skills.yaml", "codex_text.yaml", "codex_minimal.yaml"} {
 		t.Run(fixture, func(t *testing.T) {
 			t.Parallel()
 			dagu := harness.NewRunner(t)

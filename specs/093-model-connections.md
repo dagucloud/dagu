@@ -2,8 +2,8 @@
 
 ## Status
 
-Partly implemented, behind the `experimental_connections` switch of
-Spec 107.
+Partly implemented. The `experimental_connections` switch of Spec 107,
+on by default, turns it off with connections.
 
 Implemented so far:
 
@@ -74,12 +74,14 @@ Implemented so far:
   `model.codex`, `model.opencode`, or `model.pi` of that CLI, so such a
   run goes only to a worker that runs that adapter. A custom harness
   passes `connection` as a flag.
-- The [Keys](#keys) of an `agent.run` step of the built-in `claude`: its
-  `connection` and `model`, or `llm.connection` and `llm.model`, which it
-  always takes as an untrusted step, are a declared connection with the
-  consumer `claude`, and the step runs in a local run through the relay
-  of its attempt, as the adapter of `claude` states. A `claude` step with
-  no connection fails before its CLI starts with `connection_required`.
+- The [Keys](#keys) of an `agent.run` step of the built-in `claude` or
+  `codex`: its `connection`, `model` and `effort`, or `llm.connection`
+  and `llm.model`, which it always takes as an untrusted step, are a
+  declared connection with the consumer of its CLI, and the step runs in
+  a local run through the relay of its attempt, as the adapter of its CLI
+  states. A step with no connection fails before its CLI starts with
+  `connection_required`. A `codex` step records the token counts that
+  the CLI reports, as [Runs](#runs) states.
 - The key lookup of the gateway: a request gets the stored key with the
   base URLs and auth saved with it, only while the connection is
   `connected` and each base URL is on its bound hosts. It fails with
@@ -92,10 +94,9 @@ Implemented so far:
   reports a 401.
 
 Not implemented yet: shared keys, `models_url` and the
-[Models List](#models-list), the runtime of the step keys of `agent.run`
-for a provider other than `claude` (Spec 091 checks them and refuses the
-step), the items 4 to 6 of the
-adapter [Contract](#contract), the rest of
+[Models List](#models-list), the items 4 and 6 of the
+adapter [Contract](#contract), the item 5 beyond an `agent.run` step of
+`codex`, the rest of
 [Policy](#policy), the gateway of Spec 094 beyond `chat.completion`,
 `claude`, `codex`, `opencode`, and `pi`,
 `GET /model-choices`, the `ai` [Configuration](#configuration), and the
@@ -109,8 +110,6 @@ adapter [Contract](#contract), the rest of
   subscription token in another product. A trusted step uses the CLI's
   own sign-in for a subscription. An untrusted step has no path for one
   yet.
-- Whether `agent.run` and `harness.run` become one action. Both run a CLI
-  agent, and this spec gives both the same keys.
 - Whether a page sums the token counts of [Runs](#runs) per connection,
   and through which index.
 - The protocols that each preset serves. A value marked "To verify" is
@@ -538,8 +537,10 @@ flowchart TD
   the CLI starts.
 - A step that uses a model connection, by any rule above, cannot have a
   CLI option that changes the CLI's provider, base URL, credential, or
-  server, such as `attach` or `managed: true` for `opencode`. Such a step
-  fails with `option_conflict`. Each adapter lists such options.
+  server, such as `attach` or `managed: true` for `opencode`, or
+  `cloud: true` for `codex`, since Codex Cloud uses its own sign-in.
+  Such a step fails with `option_conflict`. Each adapter lists such
+  options.
 
 ### Choosing the Protocol
 
@@ -559,10 +560,13 @@ admission with `protocol_mismatch`.
 
 ### Policy
 
-- An untrusted step (Spec 103), which includes every `agent.run` step with
-  a CLI provider, never uses a CLI's own sign-in. A CLI with an adapter
-  MUST use a model connection there. A CLI with no adapter gets its key
-  from the key injection of the egress proxy, as Spec 092 states.
+- An untrusted step (Spec 103), which includes every `agent.run` step,
+  never uses a CLI's own sign-in. A CLI with an adapter MUST use a model
+  connection there. Every agent provider of `agent.run` has an adapter
+  (Spec 091), so an `agent.run` step always uses a model connection. A
+  CLI with no adapter in a `harness.run` step gets its key from the key
+  injection of the egress proxy, as Spec 105
+  [Key injection](105-egress-proxy.md#key-injection) states.
 - A trusted step with no model connection uses the CLI's own sign-in, or
   the old keys of `chat.completion`.
 - With `ai.require_connections: true`, a trusted step that would use a
@@ -610,7 +614,7 @@ conformance test confirms them.
 | CLI | Gateway | Removed | Model | Effort |
 | --- | --- | --- | --- | --- |
 | `claude` | `ANTHROPIC_BASE_URL`, `ANTHROPIC_API_KEY` | Every other `ANTHROPIC_` variable, every `CLAUDE_CODE_USE_` variable, `CLAUDE_CODE_OAUTH_TOKEN`. A new, empty `CLAUDE_CONFIG_DIR` for each attempt, with `--setting-sources user`, so no project or local settings file loads. `CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST=1`, so the CLI ignores the provider, endpoint, and credential variables of any settings file | `--model` | `--effort`: `low` to `max` |
-| `codex` | `-c model_provider=dagu`, and `model_providers.dagu` with the relay `base_url`, `wire_api = "responses"`, and `env_key`, a variable that holds the relay secret | Every `OPENAI_` and `CODEX_` variable, `OPENAI_API_KEY`, `OPENAI_BASE_URL`, and `CODEX_API_KEY` among them. A new, empty `CODEX_HOME` for each attempt, so no login and no user config loads; a project config cannot set the provider | `-m` | `model_reasoning_effort`: the levels the model lists |
+| `codex` | `-c model_provider=dagu`, and `model_providers.dagu` with the relay `base_url`, `wire_api = "responses"`, and `env_key`, a variable that holds the relay secret, as command-line overrides, which the CLI reads above its user and project config files | Every `OPENAI_` and `CODEX_` variable, `OPENAI_API_KEY`, `OPENAI_BASE_URL`, and `CODEX_API_KEY` among them. A new, empty `CODEX_HOME` for each attempt, so no login and no user config loads; a project config cannot set the provider | `-m` | `model_reasoning_effort`: the levels the model lists |
 | `opencode` | A `dagu` provider in `OPENCODE_CONFIG_CONTENT`, the only one of `enabled_providers`, with the AI SDK package of the protocol, the relay `baseURL`, and the secret as `{env:<variable>}` | Every `OPENCODE_` variable but `OPENCODE_PERMISSION`, `OPENCODE_AUTH_CONTENT`, `OPENCODE_API_KEY`, `OPENCODE_CONFIG`, and `OPENCODE_CONFIG_DIR` among them. `OPENCODE_DISABLE_PROJECT_CONFIG=1`, so no project config or project `.opencode` folder loads. A new, empty folder for each attempt as `XDG_CONFIG_HOME` and `XDG_DATA_HOME`, so no login and no global config loads | `-m dagu/<model>` | `--variant`, with the model marked as one that reasons, since opencode applies a variant only to such a model |
 | `pi` | A `dagu` provider in a generated `models.json`, the only file of a new `PI_CODING_AGENT_DIR` for each attempt that the CLI can read and cannot write or replace, with the relay `baseUrl`, the `api` of the protocol, and the secret as `$<variable>`. Sessions go to another new folder of the attempt, `PI_CODING_AGENT_SESSION_DIR` | `PI_CODING_AGENT_DIR`, `PI_CODING_AGENT_SESSION_DIR`, and `PI_PACKAGE_DIR`, so no login and no user settings load. Project-local files, with `--no-approve`, so no project settings, extensions, packages, or project skills load | `--provider dagu --model <model>` | `--thinking`: `low` to `xhigh`, with the model marked as one that reasons, since pi applies a level only to such a model |
 
@@ -728,7 +732,9 @@ Effort      [high            v]   levels both the CLI and the model accept
   step cannot use is listed disabled, with the reason. Its first item
   names what the step takes with no `connection`, by
   [Keys](#keys): "Project default (`<name>`)" or "The CLI's own
-  sign-in".
+  sign-in". On an `agent.run` step, it names the inherited
+  `llm.connection` when the step can use it, and the step needs a
+  selection otherwise.
 - The Model field suggests the catalog's models by display name, and the
   adapter's aliases. A pick writes the model ID.
 - A pick of a connection on a `chat.completion` step on the old keys

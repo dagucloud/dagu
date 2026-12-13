@@ -1641,6 +1641,36 @@ func TestDispatchTaskStore_RepeatedNoMatchDoesNotRereadPendingRecords(t *testing
 	assert.LessOrEqual(t, col.GetCount(), int64(1), "repeated no-match claims should use indexed metadata instead of reading every pending record")
 }
 
+func TestLeaseReleasesCoalesce(t *testing.T) {
+	store.SetDispatchIndexReconcileIntervalForTest(t, time.Hour)
+	ctx := t.Context()
+	col := newCountingRecordIDsCollection(testutil.NewMemoryBackend().Collection("dispatch_tasks"))
+	tasks := store.NewDispatchTaskStore(col)
+	count := func(want int) {
+		t.Helper()
+		got, err := tasks.CountOutstandingByQueue(ctx, dispatch.ProjectScope{}, "queue", time.Minute)
+		require.NoError(t, err)
+		require.Equal(t, want, got)
+	}
+
+	count(0)
+	col.Reset()
+	tasks.NotifyLeaseRelease()
+	count(0)
+	require.Zero(t, col.RecordIDsCount(), "an empty index holds no reservations")
+
+	require.NoError(t, tasks.Enqueue(ctx, &dispatch.DispatchTask{
+		DAGRunID: "waiting", QueueName: "queue", AttemptKey: "attempt",
+	}))
+	col.Reset()
+	tasks.NotifyLeaseRelease()
+	tasks.NotifyLeaseRelease()
+	count(1)
+	count(1)
+	require.Equal(t, int64(2), col.RecordIDsCount(), "one check each for pending and claimed IDs")
+	require.Zero(t, col.ListCount(), "unchanged IDs need no rebuild")
+}
+
 func TestDispatchTaskStore_DueIDReconciliationSkipsRecordReadsWhenIDsUnchanged(t *testing.T) {
 	store.SetDispatchIndexReconcileIntervalForTest(t, 5*time.Millisecond)
 	ctx := context.Background()

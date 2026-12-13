@@ -17,7 +17,7 @@ import (
 	notificationservice "github.com/dagucloud/dagu/v2/internal/service/notification"
 )
 
-func newNotificationMonitor(cfg *config.Config, deps Dependencies, projectName string) *chatbridge.NotificationMonitor {
+func newNotificationMonitor(cfg *config.Config, deps Dependencies, projectName string, displayName func() string) *chatbridge.NotificationMonitor {
 	if deps.NotificationStore == nil || deps.NotificationState == nil {
 		return nil
 	}
@@ -27,7 +27,8 @@ func newNotificationMonitor(cfg *config.Config, deps Dependencies, projectName s
 	}
 	service := newNotificationService(cfg, deps.NotificationStore, deps.DAGRepository, deps.DAGRunRepository,
 		notificationservice.WithConnections(deps.NotificationConnections),
-		notificationservice.WithProject(projectName))
+		notificationservice.WithProject(projectName),
+		notificationservice.WithProjectDisplayName(displayName))
 	return chatbridge.NewNotificationMonitor(
 		deps.EventService,
 		deps.NotificationState,

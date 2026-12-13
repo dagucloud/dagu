@@ -15,6 +15,7 @@ import { opConvertStepsToExplicitForm } from './ops/convert';
 import {
   opReplaceStepYaml,
   opRenameStep,
+  opRenameStepField,
   opSetStepField,
   opSetStepId,
 } from './ops/fields';
@@ -135,6 +136,8 @@ function applyStrict(
       return opRemoveDependency(text, op, options);
     case 'setStepField':
       return opSetStepField(text, op, options);
+    case 'renameStepField':
+      return opRenameStepField(text, op, options);
     case 'replaceStepYaml':
       return opReplaceStepYaml(text, op, options);
     case 'setRouteTargets':

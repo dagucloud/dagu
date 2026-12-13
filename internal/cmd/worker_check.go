@@ -35,7 +35,7 @@ func isWorkerCheck(cmd *cobra.Command) bool {
 // registry, and fails since the worker does not start without them.
 func runWorkerCheck(ctx *Context) error {
 	out := ctx.Command.OutOrStdout()
-	return errors.Join(checkWorkerSandbox(out, ctx.Config.Sandbox), checkWorkerLink(ctx, out))
+	return errors.Join(checkWorkerSandbox(out, ctx.Config), checkWorkerLink(ctx, out))
 }
 
 // checkWorkerLink prints the worker's transport, then what each coordinator
@@ -71,16 +71,34 @@ func checkWorkerLink(ctx *Context, out io.Writer) error {
 
 // checkWorkerSandbox runs, for sandbox.mode: user, the check of a worker at
 // start (Spec 092) and prints its result. Another mode needs no check.
-func checkWorkerSandbox(out io.Writer, sandbox config.SandboxConfig) error {
-	if sandbox.Mode != config.SandboxModeUser {
+func checkWorkerSandbox(out io.Writer, cfg *config.Config) error {
+	if cfg.Sandbox.Mode != config.SandboxModeUser {
 		return nil
 	}
-	if err := untrusted.CheckSandbox(sandbox); err != nil {
+	result, err := untrusted.CheckWorkerSandbox(cfg, cfg.Worker.MaxActiveRuns)
+	return printUserSandboxCheck(out, result, err)
+}
+
+// errSandboxIncomplete is the error of a sandbox diagnostic that could not
+// try the switch to the restricted user.
+var errSandboxIncomplete = errors.New("the check is incomplete: another Dagu process holds the restricted user, so the switch to it was not tried; run the check again when no isolated step runs")
+
+// printUserSandboxCheck prints the result of the check of sandbox.mode: user
+// and returns its error. A check that could not try the switch is no
+// success, and returns errSandboxIncomplete.
+func printUserSandboxCheck(out io.Writer, result untrusted.SandboxResult, err error) error {
+	switch {
+	case err != nil && result.Range.Size == 0:
 		_, _ = fmt.Fprintf(out, "Sandbox: user, check failed (%v)\n", err)
-		return err
+	case err != nil:
+		_, _ = fmt.Fprintf(out, "Sandbox: user, check failed for the restricted user IDs %s (%v)\n", result.Range, err)
+	case result.Incomplete:
+		err = errSandboxIncomplete
+		_, _ = fmt.Fprintf(out, "Sandbox: user, check incomplete for the restricted user IDs %s (%v)\n", result.Range, err)
+	default:
+		_, _ = fmt.Fprintf(out, "Sandbox: user, can use the restricted user IDs %s\n", result.Range)
 	}
-	_, _ = fmt.Fprintf(out, "Sandbox: user, can switch to user ID %d and group ID %d\n", sandbox.UID, sandbox.GID)
-	return nil
+	return err
 }
 
 // workerCheckVerdict returns how the check ends after failed of total

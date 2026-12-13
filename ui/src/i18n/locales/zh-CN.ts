@@ -226,7 +226,7 @@ export const baseChinese = {
   '(estimated)': '(预估)',
   '(more available)': '(还有更多)',
   '(optional) can be used as an idempotency key.': '（可选）可用作幂等性键。',
-  '(Parent)': '(父级)',
+  main: '主 DAG',
   '(Running)': '(运行中)',
   '(sha256=<hex>)': '(sha256=<hex>)',
   '(ungrouped)': '(未分组)',
@@ -822,6 +822,12 @@ export const baseChinese = {
   Global: '全局',
   '{project} project defaults inherited by its workflows':
     '{project} 项目的默认设置，由其工作流继承',
+  'Choose where the {project} project sends workflow updates, and when.':
+    '选择 {project} 项目将工作流通知发送到哪里，以及何时发送。',
+  'Manage the environment profiles and secret references that runs in the {project} project use.':
+    '管理 {project} 项目中的运行使用的环境配置文件和密钥引用。',
+  'The secret ref belongs to project {project}.':
+    '该密钥引用属于项目 {project}。',
   'Global defaults inherited by all workflows': '所有工作流继承的全局默认值',
   'Global rules apply by default. Workspace and workflow settings override them only when configured.':
     '默认应用全局规则。仅当配置了工作区和工作流设置时，它们才会覆盖全局规则。',
@@ -921,6 +927,7 @@ export const baseChinese = {
   'items? This cannot be undone.': '项？此操作无法撤销。',
   Iteration: '迭代',
   'Jump to line:': '跳转到行：',
+  'DAG list': 'DAG 列表',
   'Keep Token and Add HMAC': '保留令牌并添加 HMAC',
   'Keep your changes (you may overwrite external changes when saving)':
     '保留更改（保存时可能会覆盖外部更改）',
@@ -1113,6 +1120,8 @@ export const baseChinese = {
   'No path information available': '无可用路径信息',
   'No profile': '无配置',
   'No profiles found.': '未找到配置文件。',
+  'No project roles': '无项目角色',
+  'No workspace roles': '无工作区角色',
   'No queued items in this queue.': '此队列中没有排队项。',
   'No remote nodes configured': '未配置远程节点',
   'No running, retrying, or failed steps at the moment.':
@@ -1274,6 +1283,7 @@ export const baseChinese = {
   Overview: '概览',
   'Overview views': '概览视图',
   'Owner User ID': '所有者用户 ID',
+  "Limited by the owner's access": '受所有者权限限制',
   Page: '页',
   'Page 1': '第 1 页',
   'page to activate one.': '页面以激活。',
@@ -1446,6 +1456,40 @@ export const baseChinese = {
   'Edit this field in YAML': '请在 YAML 中编辑此字段',
   Text: '文本',
   'Key/value': '键/值',
+  Fields: '字段',
+  'Not in the inputs of {tool}': '不在 {tool} 的输入中',
+  'Remove {key}': '删除 {key}',
+  '{tool} lists no inputs.': '{tool} 没有输入。',
+  'Choose a server': '选择服务器',
+  'Search servers': '搜索服务器',
+  Servers: '服务器',
+  'No matching servers': '没有匹配的服务器',
+  'Unknown server': '未知服务器',
+  'Not used by this connection': '此连接不使用',
+  'Tools not listed': '未列出工具',
+  'Clear the server': '清除服务器',
+  'Choose a tool': '选择工具',
+  'Search tools': '搜索工具',
+  'No matching tools': '没有匹配的工具',
+  'Unknown tool': '未知工具',
+  Destructive: '破坏性',
+  "Couldn't list the tools of this connection.": '无法列出此连接的工具。',
+  "Couldn't list the tools of {server}: {error}":
+    '无法列出 {server} 的工具：{error}',
+  "Couldn't list the tools: {error}": '无法列出工具：{error}',
+  JSON: 'JSON',
+  'Not valid JSON': '不是有效的 JSON',
+  'Expected type: {types}': '预期类型：{types}',
+  'The schema of this input is too large to show as fields.':
+    '此输入的模式过大，无法显示为字段。',
+  'This tool has too many inputs to show all of them as fields.':
+    '此工具的输入过多，无法全部显示为字段。',
+  'A reference is sent as text.': '引用以文本形式发送。',
+  'Add an argument': '添加参数',
+  'Argument name': '参数名',
+  'This connection needs a server.': '此连接需要指定服务器。',
+  'Several servers list {tool}. Choose a server.':
+    '多个服务器都列出了 {tool}。请选择一个服务器。',
   'Step YAML': '步骤 YAML',
   'Line {line}, column {column}: {message}':
     '第 {line} 行，第 {column} 列：{message}',
@@ -1454,6 +1498,25 @@ export const baseChinese = {
   'Other keys': '其他键',
   'No form for the parameters of this action. Edit them in the YAML section.':
     '此动作的参数没有表单。请在 YAML 部分中编辑。',
+  'Choose a connection': '选择连接',
+  'Search connections': '搜索连接',
+  'No matching connections': '没有匹配的连接',
+  'No connection that this field can use yet.': '还没有此字段可用的连接。',
+  'Unknown connection': '未知连接',
+  'Not for this field': '不适用于此字段',
+  'Use the name {name}': '使用名称 {name}',
+  'Clear the connection': '清除连接',
+  'Open the connection to fix it': '打开连接以修复',
+  'Open connection': '打开连接',
+  'Open connection {name}': '打开连接 {name}',
+  '{name} was added but is not listed yet.': '已添加 {name}，但尚未出现在列表中。',
+  '{name} was added but is not connected yet.': '已添加 {name}，但尚未连接。',
+  'Only a manager of this workspace adds or reconnects connections.':
+    '只有此工作区的管理者可以添加或重新连接连接。',
+  'Only a manager of this project adds or reconnects connections.':
+    '只有此项目的管理者可以添加或重新连接连接。',
+  'Add a model connection with {command}.': '使用 {command} 添加模型连接。',
+  "Couldn't load the connections.": '无法加载连接。',
   'Edit the other fields in YAML': '请在 YAML 中编辑其他字段',
   Routes: '路由',
   'Add entry': '添加条目',
@@ -1596,6 +1659,8 @@ export const baseChinese = {
   'This step name is not valid.': '此步骤名称无效。',
   'This dependency makes a cycle.': '此依赖关系会形成循环。',
   'The step YAML is not valid.': '步骤 YAML 无效。',
+  'This key has an anchor. Rename it in the YAML.':
+    '此键带有锚点。请在 YAML 中重命名。',
   'A handler cannot be duplicated.': '无法复制处理器。',
   Undo: '撤销',
   Redo: '重做',
@@ -1624,7 +1689,6 @@ export const baseChinese = {
     '由智能体选择运行哪个步骤，因此步骤没有顺序。',
   'Hide YAML': '隐藏 YAML',
   Handlers: '处理器',
-  Document: '文档',
   'Export graph': '导出图',
   'Convert steps': '转换步骤',
   'Run only the step {name} now? Its command runs for real.':

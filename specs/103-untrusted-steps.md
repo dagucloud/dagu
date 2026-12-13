@@ -14,13 +14,18 @@ not the status of the step.
 Dagu has the step key `untrusted`, the configuration block `sandbox`, and the runtime path of an
 untrusted step: its isolation as the restricted user on Linux and the handoff of the work directory
 to that user. On another system, an untrusted step runs only with `sandbox.mode: off`. On main,
-`sandbox.mode: user` requires `sandbox.uid` and `sandbox.gid`. The process uses that one restricted
-user for its isolated steps and runs those steps one at a time. With `sandbox.mode: off`, untrusted
-steps run without this gate. One restricted user for each run is planned: see [The restricted
+the block `sandbox` has the keys and the range of [The restricted user](#the-restricted-user), and a
+command that can run steps in its own process checks its range at its entry, as [Checks of the
+range](#checks-of-the-range) states. The process uses the first ID of the range as its one restricted
+user for its isolated steps and runs those steps one at a time. Before each isolated step, it
+checks that the ID of that user is neither a user account nor a group of the host. During an
+isolated step, only the worker user and that restricted user can pass the private folder of the
+run, which holds its work directory, and the folder of the step, which holds the private files of
+the step ([rule 3](#isolation)). With `sandbox.mode: off`, untrusted steps run without this gate. One restricted user for each run is planned: see [The restricted
 user](#the-restricted-user).
 
 Dagu applies the [default of the key](#default-of-the-key) in a DAG with an agent node, in
-`dagu validate` and in a run. Dagu runs an `agent.run` step of the provider `claude` ([Spec
+`dagu validate` and in a run. Dagu runs an `agent.run` step of the providers `claude` and `codex` ([Spec
 091](091-agent-node.md#status)), so such a run has steps that are untrusted by default. A child run
 of a tool call of its tool bridge is trusted and runs in a work directory of its own, and its trusted
 steps get the protections of [Protections for later trusted steps](#protections-for-later-trusted-steps).
@@ -403,9 +408,10 @@ The rules, in order:
    ```
 
    The restricted user MUST be able to pass each folder above the work directory, by its mode and
-   its access ACL, as the kernel checks them. A folder of the worker user at
-   `paths.dag_run_work_dir` or below it that it cannot pass gets, until the step ends, a grant of
-   the entry `user:<uid>:--x`, so only the restricted user gains access. On main, Dagu adds an
+   its access ACL, as the kernel checks them. The private folder of the run (rule 3) lets it pass
+   by its group. Another folder of the worker user at `paths.dag_run_work_dir` or below it that it
+   cannot pass gets, until the step ends, a grant of the entry `user:<uid>:--x`, so only the
+   restricted user gains access. On main, Dagu adds an
    access ACL only to a folder that has none, keeping the permissions of the owner, the group and
    others, and when the step ends it restores only the folders it changed: their mode, then no ACL.
    With a user for each run (planned), each grant keeps the effective permissions already present,
@@ -459,14 +465,43 @@ The rules, in order:
        `-- src/                 restricted user
    ```
 
-   With a user for each run (planned), the work directory of a run and the private files of its
-   steps (rules 4 and 6) stay behind a folder that the worker controls, for as long as they exist.
-   Only the worker user and the restricted user that the outermost run of the run holds at that
-   time can pass it, whatever the modes of the folders and files inside. Dagu revokes the access of
-   a restricted user before it gives the user to another run. So a mode of this section, such as
-   `1777` for the work directory, opens a path to that restricted user only. A file outside these
-   private paths follows its Unix permissions. On main, the process has one restricted user, and
-   these modes apply as stated.
+   The work directory of a run is directly in the private folder of the run: a folder of the worker
+   user that holds files of that run and its child runs only. The private files of a step (rules 4
+   and 6) are in a separate folder of the step, in the temp folder of the worker, which Dagu removes
+   when the step ends normally; after a failed kill of rule 7 it stays. During an untrusted step, only the worker user and the restricted user of
+   the run can pass either folder, whatever the modes of the folders and files inside. Dagu gives
+   the private folder the group of the restricted user for the step and takes it back when the step
+   ends. Between steps, only the worker user can pass the private folder, and the members of its
+   group too while a local run has had no isolated step: Dagu makes the folder of a local run with
+   the mode `0750` below `paths.dag_run_work_dir`, and leaves it with the mode `0700` after each
+   isolated step. So a mode of this section, such as `1777` for the work directory, opens a path to
+   that restricted user only. A file outside these private paths follows its Unix permissions.
+
+   No user but root and the worker user may be able to rename or replace either folder: each
+   folder above it is a folder of root or of the worker user that no other user can write, or a
+   sticky folder, as `/tmp` is. Dagu checks the folders from the root down. Before an untrusted
+   step, it acts in this order:
+
+   1. that the ID of the restricted user is free ([The restricted user](#the-restricted-user));
+   2. the private folder and each folder above it, and that the private folder belongs to the
+      worker user and has no POSIX ACL. A work directory that is not directly in a private folder
+      of the run, such as one of a run that an earlier release started, fails here;
+   3. Dagu makes the marker of this rule, gives the private folder its group and the folders above
+      it the grant of rule 2;
+   4. the temp folder of the worker and each folder above it, before Dagu makes the folder of the
+      step there. With `sandbox.mode: user`, a worker also checks the temp folder before it makes
+      the private folder of a run in it.
+
+   A failed check fails the step. A failure in step 1 or 2 changes nothing; a failure in step 4
+   comes after step 3, which Dagu undoes.
+
+   ```text
+   untrusted step "verify": the work directory /data/run is not in a private folder of the run
+   ```
+
+   When Dagu cannot take back the access to the private folder, the run stops. After a stop of the
+   process during an untrusted step, Dagu takes that access back before it gives the restricted
+   user to another run (planned).
 
 4. **Home.** Dagu creates a new folder for the step, owned by the restricted user, with the mode
    `0700`. `HOME` and `TMPDIR` name it. Dagu removes it when the step ends.
@@ -476,10 +511,10 @@ The rules, in order:
    terminal. It gets no descriptor of the worker but 0, 1 and 2, also none that the worker
    inherited from the process that started it.
 
-6. **Files of the attempt.** The MCP config of the attempt (Spec 091) holds the secret of the tool
-   bridge. It is in a folder of the worker user. The worker user owns it, and it gets the group of
-   the restricted user with the mode `0550`, as the script does, so the restricted user can read it
-   and cannot change or replace it. The restricted user can read and
+6. **Files of the attempt.** The MCP config of a `claude` attempt (Spec 091) holds the secret of
+   the tool bridge. It is in a folder of the worker user. The worker user owns it, and it gets the
+   group of the restricted user with the mode `0550`, as the script does, so the restricted user can
+   read it and cannot change or replace it. The restricted user can read and
    cannot write the skills folder (Spec 091) and the script of the step, and can run the script.
    The script keeps the worker user as owner and gets the group of the restricted user with the
    mode `0550`, so only the worker user and the members of that group can read it. The restricted
@@ -535,10 +570,11 @@ These failures also stop the run, because Dagu cannot give a safe work directory
 - An entry of a git folder, or a `.git` entry, changed or is gone. Another path of a file with
   more than one link changes its link count and its times, as another clone of the repository
   does, so these do not count for such a file.
+- Dagu cannot take back the access of the restricted user to the private folder of the run.
 - Dagu cannot read a part of the work directory, cannot remove an entry of rule 8, or finds a tree
   more than 256 folders deep.
 
-After a failure of the first two kinds, every later step of a run with an untrusted step fails in
+After a failure of the first three kinds, every later step of a run with an untrusted step fails in
 the same process. The restricted user can cause a failure of the last kind by itself, so it stops
 only the runs on that work directory, through the file of rule 3.
 
@@ -552,7 +588,8 @@ sandbox:
   mode: user
 ```
 
-This section is planned, except where it says main.
+The keys of the block, the range of user IDs and the errors at start are on main. The rest of this
+section is planned, except where it says main.
 
 With `user`, each outermost run in a process, a run that no other run of the process started, gets
 its own restricted user, for itself and for the child runs in its process. It gets the user at the
@@ -564,8 +601,8 @@ that share a user take turns ([rule 1](#isolation)). Runs with their own users r
 The range of user IDs starts at `sandbox.uid`, 61000 by default, and holds one ID for a local run
 and `worker.max_active_runs` IDs for a worker. If the process cannot use an ID of the range as both
 a user ID and a group ID, such as an ID above 65535 in a container with its own user namespace,
-Dagu stops at start with exit code 1, and the error names the range, `sandbox.uid` and
-`worker.max_active_runs`.
+the [checks of the range](#checks-of-the-range) fail, and the error names the range and
+`sandbox.uid`, and for a worker `worker.max_active_runs`.
 
 At most one run holds a given user ID of the host at a time, across the Dagu processes of the host,
 such as the local runs that the scheduler starts. The same ID inside two user namespaces may be
@@ -585,21 +622,30 @@ check above makes everything that the user owns there come from this use. A user
 fails stays out of use for every Dagu process of the host.
 
 `sandbox.gid` is no longer a key: like any unknown key of the closed block, it stops Dagu at start,
-with an error that names it.
+with an error that names it and says that the group ID of a restricted user is its user ID.
 
 | Key | Type | Rule |
 | --- | --- | --- |
 | `sandbox.mode` | `user` or `off` | No default. With `user`, an untrusted step runs as a restricted user. With `off`, it runs without isolation. Without a mode, an untrusted step fails. |
 | `sandbox.uid` | integer | Optional, and set only with `mode: user`. The first user ID of the range, 61000 by default. The range lies from 1 to 4294967294 and holds no user ID or group ID of the process. |
 
-On main, one restricted user serves the process. `sandbox.uid` and `sandbox.gid` set its user ID and
-group ID. Both are required with `mode: user` and set only with it, from 1 to 4294967294, and
-neither is an ID of the process. A value out of range, a value of the wrong type, `mode: user`
-without both IDs, or an ID with `mode: off` or without a mode stops Dagu at start. An error about
-the range or the type of an ID names the key and the expected range. Processes that use the same
+A value of `sandbox.uid` out of range or of the wrong type, or `sandbox.uid` with `mode: off` or
+without a mode, stops every Dagu command that loads the configuration, at start. An error about the value names the key and the
+expected range. A range that leaves 1 to 4294967294 or holds an ID of the process fails the [checks
+of the range](#checks-of-the-range). An error about the range names the range, `sandbox.uid` and,
+for a worker, `worker.max_active_runs`.
+
+Until each run gets its own restricted user, the process uses the first ID of the
+range as its one restricted user, whose group ID is its user ID. Before each isolated step, Dagu
+checks that no account of `/etc/passwd` has this ID as its user ID or its primary group ID and
+that no group of `/etc/group` has it, and the step fails otherwise, with an error that names the
+ID and `sandbox.uid`. Processes that use the same
 restricted user take turns when they use the same lock directory of the host.
 
-A restricted user needs no entry in `/etc/passwd`. Only untrusted steps use these user IDs.
+A restricted user needs no entry in `/etc/passwd`. Only untrusted steps use these user IDs. The
+operator reserves the range: no account and no group of the host, from any source of accounts,
+has an ID of the range as its user ID, primary group ID or group ID. Dagu checks the account files
+of the host and cannot check other sources, such as a directory service.
 
 Two Dagu processes that use the same user ID of the host at the same time, and do not take turns
 as this section states, could kill each other's untrusted step at its end, and an untrusted step of
@@ -615,14 +661,52 @@ config: the environment variable DAGU_SANDBOX is not read: set the block sandbox
 
 `dagu config` prints the values of the block.
 
+### Checks of the range
+
+With `sandbox.mode: user`, a command that can run steps in its own process checks its range of
+restricted users at its entry, and not when it loads the configuration. The checks: the range lies
+from 1 to 4294967294 and holds no user ID or group ID of the process, the process meets the
+prerequisites of [isolation](#isolation), and it can use each ID of the range as a user ID and a
+group ID and switch to the first ID. The switch is tried only while no isolated step of a Dagu
+process of the host holds that ID, so a check neither waits for another run nor is stopped by the
+end of its step. A run starts after such a check without the switch, and its isolated step tries
+the switch when it starts.
+
+On main, these check before they load a workflow, open or migrate state, or change a run. A failure
+stops a CLI command or a worker with exit code 1, and the embedded API returns it as an error to the
+caller:
+
+- `dagu start` in every form, `dagu retry`, `dagu restart`, `dagu exec`, and `dagu test` except
+  `--init`. They check also when the run then goes to a coordinator or to a queue, as a retry of a
+  run on a global queue does.
+- the embedded engine, before it loads the DAG of a run. A dry run is not checked when it stays in
+  the process; a dry run that goes to a coordinator, by its mode or by the default mode of the
+  engine, is checked.
+- a worker, before it enrolls or polls ([Spec 092](092-agent-workers.md#start)).
+
+A command that never runs steps in its own process, such as `dagu config`, `dagu validate`, `dagu
+status`, `dagu dry`, or a command that only reads state or talks to a server, does not check the
+range. The scheduler, the server and `dagu start-all` start each local run as a process of its own,
+which checks itself. A process without `sandbox.mode: user` has nothing to check.
+
+`dagu sandbox check` reads only the configuration, runs the checks of a process that is not a
+worker, and prints the range and the result. It opens no state and changes no run; on Linux it may
+create the lock file of the restricted user that isolated steps share. It exits with code 1 when a
+check fails, and when another Dagu process holds the restricted user so that the switch was not
+tried: it then reports the check as incomplete. Without `sandbox.mode`, or with `off`, it has
+nothing to check, says what an untrusted step does, and exits with code 0. `dagu worker --check`
+runs the checks of a worker and reports them the same way.
+
 ### Without isolation
 
 Isolation fails closed. Without `sandbox.mode`, Dagu does not run an untrusted step as the worker
 user, because the agent controls the code of the step. The step fails before it starts, with the
-reason `sandbox_required`, and the message names the keys to set:
+reason `sandbox_required`. The message names the setting and the configuration file that the
+process read, the legacy `admin.yaml` when it read only that one, or the path where it looked for one
+when it read none, as quoted text:
 
 ```text
-untrusted step "verify": sandbox_required: this step needs a sandbox: run Dagu in a container with sandbox.mode: user, or set sandbox.mode: off to run without one
+untrusted step "verify": sandbox_required: this step needs a sandbox. To run it as the Dagu user, set "sandbox: {mode: off}" in "/home/dagu/.config/dagu/config.yaml"; to isolate it as a restricted user, run Dagu in a container with mode: user instead.
 ```
 
 This failure is an error of the step, not a failure kind of an attempt. It applies to every
@@ -692,13 +776,17 @@ An untrusted step can leave files behind that a later trusted step reads. Dagu c
   step
 - `untrusted: false` on an `agent.run` step with a CLI provider
 
-These cases stop a process at start with exit code 1:
+These cases stop a process that loads the configuration at start with exit code 1:
 
-- an invalid `sandbox.mode` or `sandbox.uid`, or `sandbox.uid` with `sandbox.mode: off` or
-  without a mode. On main also an invalid `sandbox.gid`, `sandbox.mode: user` without both IDs,
-  and `sandbox.gid` with `sandbox.mode: off` or without a mode
-- a range of restricted users that the process cannot use (planned)
+- an invalid `sandbox.mode` or `sandbox.uid`, an unknown key such as `sandbox.gid`, or
+  `sandbox.uid` with `sandbox.mode: off` or without a mode
 - the variable `DAGU_SANDBOX` in the environment
+
+These cases stop a CLI command that can run steps in its own process, as [Checks of the
+range](#checks-of-the-range) states, with exit code 1; the embedded API returns them as an error:
+
+- a range of restricted users that leaves 1 to 4294967294 or holds an ID of the process
+- a range of restricted users that the process cannot use
 
 These cases fail a step or a run:
 
@@ -708,7 +796,7 @@ These cases fail a step or a run:
 | An untrusted step whose working directory is outside the work directory | The step fails. |
 | A failed action of [Isolation](#isolation), such as a change of owner | The step fails. The error names the action and the path. |
 | An untrusted step in a process without `sandbox.mode` | The step fails with the reason `sandbox_required`. |
-| A task of the restricted user alive 30 seconds after `SIGKILL`, or a changed or missing git entry | The step fails and the run stops. Every later step of a run with an untrusted step fails in the same process. |
+| A task of the restricted user alive 30 seconds after `SIGKILL`, a changed or missing git entry, or an access to the private folder of the run that Dagu cannot take back | The step fails and the run stops. Every later step of a run with an untrusted step fails in the same process. |
 | A step of a run with an untrusted step whose work directory has the file `<work directory>.untrusted-handoff` | The step fails and the run stops, in any process. |
 
 ## Limits
@@ -732,8 +820,9 @@ Each item has a default. The default applies until the owner decides.
 ## Conformance
 
 Black-box tests go in `conformance/spec103_untrusted_steps/`. They cover an untrusted step without
-a sandbox and with `sandbox.mode: off`, the errors of the block `sandbox`, and the errors of `dagu
-validate` for the key `untrusted`.
+a sandbox and with `sandbox.mode: off`, the errors of the block `sandbox`, the checks of the range
+at the start of a run and not at the load of the configuration, `dagu sandbox check`, and the errors
+of `dagu validate` for the key `untrusted`.
 
 A test that switches to the restricted user needs Linux, user ID 0 and the no-new-privileges flag.
 It skips on other hosts. Run these tests in a root container with the no-new-privileges flag.

@@ -6,6 +6,11 @@ import { defineMessages } from '@/features/workflow-workspace/messages/define';
 /** The static messages of the Projects pages. */
 export const projectMessages = defineMessages({
   en: {
+    'Project not found': 'Project not found',
+    'Open {project}': 'Open {project}',
+    '{project} has no workflow named {name}.':
+      '{project} has no workflow named {name}.',
+    'Open it in {project}': 'Open it in {project}',
     "Couldn't load the projects": "Couldn't load the projects",
     'Each project has its own DAGs, runs, settings, and access. Pages show its display name; links and the CLI use its name.':
       'Each project has its own DAGs, runs, settings, and access. Pages show its display name; links and the CLI use its name.',
@@ -76,6 +81,11 @@ export const projectMessages = defineMessages({
     'The install had no workspaces. Its DAGs stay in the default project.':
       'The install had no workspaces. Its DAGs stay in the default project.',
     'Files that run in place': 'Files that run in place',
+    'Settings from the workspace': 'Settings from the workspace',
+    'Secrets: {count}': 'Secrets: {count}',
+    'Profile defaults: {count}': 'Profile defaults: {count}',
+    'Notification routes: {count}': 'Notification routes: {count}',
+    'Incident policies: {count}': 'Incident policies: {count}',
     'Base config, in the order read': 'Base config, in the order read',
     'State directory': 'State directory',
     'From workspace {workspace}': 'From workspace {workspace}',
@@ -108,8 +118,18 @@ export const projectMessages = defineMessages({
       'These state directories hold the runs, logs, and settings of a project that the registry no longer has, as after it was restored from an older backup. A project of the same name cannot be created until you restore or delete them.',
     'Restore {name}': 'Restore {name}',
     'Delete the state of {name}': 'Delete the state of {name}',
+    'The DAG directory of {project} is missing, so it shows no DAGs or wiki pages and is not scheduled.':
+      'The DAG directory of {project} is missing, so it shows no DAGs or wiki pages and is not scheduled.',
+    'Open Projects': 'Open Projects',
+    'Ask an admin to restore its directory.':
+      'Ask an admin to restore its directory.',
   },
   'zh-CN': {
+    'Project not found': '找不到项目',
+    'Open {project}': '打开 {project}',
+    '{project} has no workflow named {name}.':
+      '{project} 中没有名为 {name} 的工作流。',
+    'Open it in {project}': '在 {project} 中打开',
     "Couldn't load the projects": '无法加载项目',
     'Each project has its own DAGs, runs, settings, and access. Pages show its display name; links and the CLI use its name.':
       '每个项目都有自己的 DAG、运行、设置和访问权限。页面显示其显示名称；链接和 CLI 使用其名称。',
@@ -175,14 +195,18 @@ export const projectMessages = defineMessages({
     'The install had no workspaces. Its DAGs stay in the default project.':
       '此安装没有工作区。其 DAG 保留在默认项目中。',
     'Files that run in place': '原地运行的文件',
+    'Settings from the workspace': '来自工作区的设置',
+    'Secrets: {count}': '密钥：{count}',
+    'Profile defaults: {count}': '配置文件默认值：{count}',
+    'Notification routes: {count}': '通知路由：{count}',
+    'Incident policies: {count}': '事件策略：{count}',
     'Base config, in the order read': '基础配置（按读取顺序）',
     'State directory': '状态目录',
     'From workspace {workspace}': '来自工作区 {workspace}',
     'Read in v2’s order until the project has a base.yaml of its own.':
       '在项目拥有自己的 base.yaml 之前，按 v2 的顺序读取。',
     'Run work directories': '运行工作目录',
-    'State that moved into projects: {count}':
-      '已移入项目的状态：{count}',
+    'State that moved into projects: {count}': '已移入项目的状态：{count}',
     'No state needed to move.': '没有需要移动的状态。',
     'moved to': '移至',
     'Stayed where they were:': '保留在原处：',
@@ -206,8 +230,17 @@ export const projectMessages = defineMessages({
       '这些状态目录保存着注册表中已不存在的项目的运行、日志和设置，例如注册表从较旧的备份恢复之后。在您恢复或删除它们之前，无法创建同名项目。',
     'Restore {name}': '恢复 {name}',
     'Delete the state of {name}': '删除 {name} 的状态',
+    'The DAG directory of {project} is missing, so it shows no DAGs or wiki pages and is not scheduled.':
+      '{project} 的 DAG 目录不存在，因此不显示 DAG 或 Wiki 页面，也不会被调度。',
+    'Open Projects': '打开项目页面',
+    'Ask an admin to restore its directory.': '请让管理员恢复其目录。',
   },
   ja: {
+    'Project not found': 'プロジェクトが見つかりません',
+    'Open {project}': '{project} を開く',
+    '{project} has no workflow named {name}.':
+      '{project} には {name} という名前のワークフローはありません。',
+    'Open it in {project}': '{project} で開く',
     "Couldn't load the projects": 'プロジェクトを読み込めませんでした',
     'Each project has its own DAGs, runs, settings, and access. Pages show its display name; links and the CLI use its name.':
       '各プロジェクトは独自の DAG、実行、設定、アクセス権を持ちます。ページには表示名が、リンクと CLI には名前が使われます。',
@@ -278,6 +311,11 @@ export const projectMessages = defineMessages({
     'The install had no workspaces. Its DAGs stay in the default project.':
       'このインストールにはワークスペースがありませんでした。DAG はデフォルトプロジェクトに残ります。',
     'Files that run in place': 'その場で実行されるファイル',
+    'Settings from the workspace': 'ワークスペースから移った設定',
+    'Secrets: {count}': 'シークレット: {count}',
+    'Profile defaults: {count}': 'プロファイルの既定値: {count}',
+    'Notification routes: {count}': '通知ルート: {count}',
+    'Incident policies: {count}': 'インシデントポリシー: {count}',
     'Base config, in the order read': 'ベース設定（読み込み順）',
     'State directory': '状態ディレクトリ',
     'From workspace {workspace}': 'ワークスペース {workspace} から',
@@ -310,8 +348,18 @@ export const projectMessages = defineMessages({
       'これらの状態ディレクトリには、レジストリにもう存在しないプロジェクトの実行、ログ、設定があります。レジストリを古いバックアップから戻した後などに起こります。復元または削除するまで、同じ名前のプロジェクトは作成できません。',
     'Restore {name}': '{name} を復元',
     'Delete the state of {name}': '{name} の状態を削除',
+    'The DAG directory of {project} is missing, so it shows no DAGs or wiki pages and is not scheduled.':
+      '{project} の DAG ディレクトリがないため、DAG と Wiki ページは表示されず、スケジュールもされません。',
+    'Open Projects': 'プロジェクトを開く',
+    'Ask an admin to restore its directory.':
+      '管理者にディレクトリの復元を依頼してください。',
   },
   de: {
+    'Project not found': 'Projekt nicht gefunden',
+    'Open {project}': '{project} öffnen',
+    '{project} has no workflow named {name}.':
+      '{project} hat keinen Workflow namens {name}.',
+    'Open it in {project}': 'In {project} öffnen',
     "Couldn't load the projects": 'Die Projekte konnten nicht geladen werden',
     'Each project has its own DAGs, runs, settings, and access. Pages show its display name; links and the CLI use its name.':
       'Jedes Projekt hat eigene DAGs, Läufe, Einstellungen und Zugriffe. Seiten zeigen seinen Anzeigenamen; Links und die CLI verwenden seinen Namen.',
@@ -385,6 +433,11 @@ export const projectMessages = defineMessages({
     'The install had no workspaces. Its DAGs stay in the default project.':
       'Die Installation hatte keine Arbeitsbereiche. Ihre DAGs bleiben im Standardprojekt.',
     'Files that run in place': 'Dateien, die an Ort und Stelle laufen',
+    'Settings from the workspace': 'Einstellungen aus dem Arbeitsbereich',
+    'Secrets: {count}': 'Geheimnisse: {count}',
+    'Profile defaults: {count}': 'Profilvorgaben: {count}',
+    'Notification routes: {count}': 'Benachrichtigungswege: {count}',
+    'Incident policies: {count}': 'Störungsrichtlinien: {count}',
     'Base config, in the order read': 'Grundkonfiguration, in Lesereihenfolge',
     'State directory': 'Statusverzeichnis',
     'From workspace {workspace}': 'Aus Arbeitsbereich {workspace}',
@@ -418,8 +471,18 @@ export const projectMessages = defineMessages({
       'Diese Statusverzeichnisse enthalten die Läufe, Logs und Einstellungen eines Projekts, das die Registry nicht mehr kennt, etwa nachdem sie aus einer älteren Sicherung wiederhergestellt wurde. Ein Projekt gleichen Namens kann erst erstellt werden, wenn Sie sie wiederherstellen oder löschen.',
     'Restore {name}': '{name} wiederherstellen',
     'Delete the state of {name}': 'Status von {name} löschen',
+    'The DAG directory of {project} is missing, so it shows no DAGs or wiki pages and is not scheduled.':
+      'Das DAG-Verzeichnis von {project} fehlt, daher zeigt es keine DAGs oder Wiki-Seiten und wird nicht geplant.',
+    'Open Projects': 'Projekte öffnen',
+    'Ask an admin to restore its directory.':
+      'Bitten Sie einen Administrator, sein Verzeichnis wiederherzustellen.',
   },
   fr: {
+    'Project not found': 'Projet introuvable',
+    'Open {project}': 'Ouvrir {project}',
+    '{project} has no workflow named {name}.':
+      '{project} n’a pas de workflow nommé {name}.',
+    'Open it in {project}': 'Ouvrir dans {project}',
     "Couldn't load the projects": 'Impossible de charger les projets',
     'Each project has its own DAGs, runs, settings, and access. Pages show its display name; links and the CLI use its name.':
       'Chaque projet a ses propres DAG, exécutions, réglages et accès. Les pages affichent son nom d’affichage\u00a0; les liens et la CLI utilisent son nom.',
@@ -492,6 +555,11 @@ export const projectMessages = defineMessages({
     'The install had no workspaces. Its DAGs stay in the default project.':
       'L’installation n’avait pas d’espaces de travail. Ses DAG restent dans le projet par défaut.',
     'Files that run in place': 'Fichiers exécutés sur place',
+    'Settings from the workspace': 'Paramètres de l’espace de travail',
+    'Secrets: {count}': 'Secrets\u00a0: {count}',
+    'Profile defaults: {count}': 'Valeurs par défaut du profil\u00a0: {count}',
+    'Notification routes: {count}': 'Routes de notification\u00a0: {count}',
+    'Incident policies: {count}': 'Politiques d’incident\u00a0: {count}',
     'Base config, in the order read':
       'Configuration de base, dans l’ordre de lecture',
     'State directory': 'Répertoire d’état',
@@ -526,5 +594,10 @@ export const projectMessages = defineMessages({
       'Ces répertoires d’état contiennent les exécutions, journaux et réglages d’un projet que le registre n’a plus, par exemple après sa restauration depuis une sauvegarde plus ancienne. Un projet du même nom ne peut être créé qu’après les avoir restaurés ou supprimés.',
     'Restore {name}': 'Restaurer {name}',
     'Delete the state of {name}': 'Supprimer l’état de {name}',
+    'The DAG directory of {project} is missing, so it shows no DAGs or wiki pages and is not scheduled.':
+      'Le répertoire de DAG de {project} est absent\u00a0: il n’affiche donc aucun DAG ni page wiki et n’est pas planifié.',
+    'Open Projects': 'Ouvrir les projets',
+    'Ask an admin to restore its directory.':
+      'Demandez à un administrateur de restaurer son répertoire.',
   },
 });
