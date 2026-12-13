@@ -18,7 +18,6 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/runenv"
 	cmnvalue "github.com/dagucloud/dagu/v2/internal/cmn/value"
 	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/runtime/executor"
 	"github.com/dagucloud/dagu/v2/internal/runtime/untrusted"
 )
 
@@ -259,18 +258,6 @@ func checkWorkDir(ctx context.Context) error {
 		return nil
 	}
 	return untrusted.CheckWorkDir(GetDAGContext(ctx).RunWorkDir)
-}
-
-// checkUntrustedExecutor fails an untrusted step whose executor does not start
-// its processes through untrusted.StartManagedProcess.
-func checkUntrustedExecutor(ctx context.Context, node *Node, cmd executor.Executor) error {
-	if untrusted.FromContext(ctx) == nil {
-		return nil
-	}
-	if _, ok := cmd.(executor.UntrustedRunner); !ok {
-		return fmt.Errorf("untrusted step %q: the action of the step cannot run as an untrusted step", node.Step().Name)
-	}
-	return nil
 }
 
 // OpenStepFile opens a file that Dagu reads or writes for a step, such as a

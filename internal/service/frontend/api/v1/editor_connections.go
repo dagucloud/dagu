@@ -274,12 +274,7 @@ func connectionFields(dag *ir.DAG, doc map[string]any) []connectionField {
 				fieldPath: chatConnectionPath(doc, path, use),
 			})
 		}
-		// An attempt whose provider is a reference has no consumer until the
-		// run resolves it.
 		for _, use := range ir.HarnessModelConnections(*step, dag.Harnesses, dag.LLM) {
-			if use.Provider == "" {
-				continue
-			}
 			fields = append(fields, connectionField{
 				ref: ir.ConnectionRef{Name: use.Name}, consumer: use.Provider,
 				label: fmt.Sprintf("step %q", step.Name), stepName: step.Name, stepPath: stepPath,

@@ -105,21 +105,6 @@ func registerErrorExecutor(t *testing.T, action *errorExecutor) string {
 	return executorType
 }
 
-// An agent.run step whose action does not start its processes through the
-// rules of an untrusted step fails before the action runs.
-func TestUntrustedStepNeedsUntrustedRunner(t *testing.T) {
-	t.Parallel()
-
-	action := &errorExecutor{}
-	agentRun := func(step *ir.Step) { step.AgentRun = &ir.AgentRun{Provider: "claude"} }
-	result := untrustedPlan(t, config.SandboxConfig{Mode: config.SandboxModeOff}, t.TempDir(),
-		newStep("verify", agentRun, withExecutorType(registerErrorExecutor(t, action)))).assertRun(t, ir.Failed)
-
-	result.assertNodeStatus(t, "verify", ir.NodeFailed)
-	assert.ErrorContains(t, result.nodeByName(t, "verify").Error(), "cannot run as an untrusted step")
-	assert.Zero(t, action.runs.Load())
-}
-
 // In a run with an agent.run step, git in another step opens a bare repository
 // only when the command names it (Spec 103, "Protections for later trusted
 // steps").

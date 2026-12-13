@@ -89,6 +89,39 @@ func TestCaseSetupFailure(t *testing.T) {
 	assert.Nil(t, status)
 }
 
+// A mock does not run in place of an agent.run step: it would not start the
+// agent's CLI through the rules of the agent step (Spec 103). sandbox.mode:
+// off lets the step begin them without a restricted user. The step fails as
+// its action would, with exit code 1, which an exit-code rule of continue_on
+// matches.
+func TestCaseRefusesMockedAgentRun(t *testing.T) {
+	t.Parallel()
+
+	const step = "steps:\n  - id: review\n    action: agent.run\n    with: {provider: claude, prompt: Review.}\n"
+	run := func(t *testing.T, yaml string) *ir.DAGRunStatus {
+		t.Helper()
+		ctx, _ := newCaseTestContext(t)
+		ctx.Config.Sandbox = config.SandboxConfig{Mode: config.SandboxModeOff}
+		dag := writeCaseDAG(t, ctx, "agent", yaml)
+		tc := openTestCase(t, ctx, caseOptions{
+			tempDir: t.TempDir(),
+			mocks:   map[string]stepmock.Step{"review": {Results: []stepmock.Result{{Stdout: "done\n"}}}},
+		})
+		status, err := tc.run(dag)
+		require.NoError(t, err)
+		return status
+	}
+
+	status := run(t, step)
+	assert.Equal(t, ir.Failed, status.Status)
+	assert.Contains(t, caseNode(t, status, "review").Error, `agent.run step "review": a mock cannot run in place of an agent.run step`)
+
+	status = run(t, step+"    continue_on: {exit_code: [1], mark_success: true}\n  - id: after\n    depends: [review]\n    run: echo after\n")
+	assert.Equal(t, ir.Succeeded, status.Status, status.Error)
+	assert.Equal(t, ir.NodeSucceeded, caseNode(t, status, "review").Status, "exit code 1 matches the rule")
+	assert.Equal(t, ir.NodeSucceeded, caseNode(t, status, "after").Status)
+}
+
 func TestCaseClose(t *testing.T) {
 	t.Parallel()
 

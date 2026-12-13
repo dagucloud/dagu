@@ -63,9 +63,7 @@ Implemented so far:
   keys, `adapter_missing`, `effort_unsupported`, and `option_conflict`.
   Each attempt's connection is a declared connection with the CLI as its
   consumer, so admission and the editor check its protocol, and the DAG
-  uses the consumer `model`. An attempt whose provider is a reference
-  declares nothing; its connection is found when the reference resolves.
-  In a local run and on a worker, an attempt of `claude`, `codex`,
+  uses the consumer `model`. In a local run and on a worker, an attempt of `claude`, `codex`,
   `opencode`, or `pi` runs through the relay of its attempt, as its
   adapter in [Adapters](#adapters) states, and a failure names the
   connection and the reason of Spec 094. A step in a run without a
@@ -548,10 +546,7 @@ flowchart TD
   `model` and `effort`, and passes neither as a flag of its own name.
   Without it, both keep their Spec 067 behavior. Each `fallback` entry
   takes the same keys. A step whose `provider` is a reference cannot
-  have `connection`, since its meaning depends on the provider. When it
-  would inherit `llm.connection`, the policy, protocol, model, effort,
-  and `option_conflict` checks run after the reference resolves, before
-  the CLI starts.
+  have `connection`, since its meaning depends on the provider.
 - A step that uses a model connection, by any rule above, cannot have a
   CLI option that changes the CLI's provider, base URL, credential, or
   server, such as `attach` or `managed: true` for `opencode`, or

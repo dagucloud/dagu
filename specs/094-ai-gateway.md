@@ -55,14 +55,6 @@ Implemented so far:
   worker reports `model.claude`, `model.codex`, `model.opencode`, and
   `model.pi` too, so a DAG with an attempt of one of those CLIs on a model
   connection goes only to a worker that runs that adapter.
-- For the [Open Items](#open-items) entry of a `harness.run` step whose
-  `provider` is a reference: the DAG needs the consumer `model` when the
-  step would take `llm.connection`, and the step finds its connection at
-  set-up, after the reference resolves, where the checks of its CLI run.
-  On a worker, the check-only request of Spec 107
-  [Workers](107-connections.md#workers) answers the binding of that
-  connection, which the DAG does not declare, and the check 7 takes any
-  protocol that the connection serves.
 
 Not implemented yet: the `ai.relay` keys of
 [Configuration](#configuration), and the gateway's use by `agent.run` on
@@ -564,9 +556,7 @@ Code repeats a 401 that lacks this header. See
   uses a model connection by Spec 093 [Keys](093-model-connections.md#keys).
 - Each CLI adapter of Spec 093 has a consumer of its own, `model.<cli>`,
   such as `model.claude`. A worker reports it when it runs that adapter. A
-  DAG uses it when an attempt of that CLI uses a model connection; an
-  attempt whose provider is a reference uses only `model`, and its
-  adapter is checked at set-up.
+  DAG uses it when an attempt of that CLI uses a model connection.
 - The coordinator dispatches such a DAG only to a worker that reports
   each consumer the DAG uses. A run that only other workers match waits
   or fails, saying the matching workers must be upgraded, as Spec 107
@@ -778,7 +768,6 @@ Each item has a default. The default applies until the owner decides.
 | Item | Default |
 | --- | --- |
 | A step on a worker in a project other than the default project | Refused. Spec 102 lets v3.0 workers serve every project, and neither Spec 102 nor Spec 107 limits connections to the default project, so this item closes when the gateway serves every project |
-| An inherited `llm.connection` on a `harness.run` step whose `provider` is a reference. The coordinator cannot read the consumer from the DAG | Check 7 checks only that the connection serves the protocol. The worker checks the consumer after the reference resolves, as Spec 093 [Keys](093-model-connections.md#keys) states |
 | An OpenAI Responses request with `background: true`, which keeps a billed response running after its stream ends | Refused with `request_not_allowed` |
 | Whether the gateway refuses a request that asks the provider to run a tool that calls other hosts, such as the MCP connector, web fetch, or web search | Not refused in v1 |
 | The path `GET /responses/{id}`, which some OpenAI clients use | Not served |

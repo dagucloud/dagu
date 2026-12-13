@@ -152,6 +152,11 @@ func (e *StepExecutor) execute(ctx context.Context, node *Node, onSetup []func()
 		logger.Info(ctx, "Step skipped: the run's node list names none of its nodes", tag.Step(node.Name()))
 		return nil
 	}
+	if errors.Is(err, errAgentRunReplaced) {
+		node.SetError(err)
+		node.SetExitCode(1)
+		return err
+	}
 	if err != nil {
 		// Setup can fail on starred text, which the masked read explains.
 		err = preferMaskedRead(ctx, node, wrapStepSetupError(err))
@@ -201,12 +206,6 @@ func (e *StepExecutor) execute(ctx context.Context, node *Node, onSetup []func()
 			onProgress()
 		})
 		defer flusher.Stop()
-	}
-
-	if err := checkUntrustedExecutor(ctx, node, cmd); err != nil {
-		node.SetError(err)
-		node.SetExitCode(1)
-		return err
 	}
 
 	flusher := node.startOutputFlusher()

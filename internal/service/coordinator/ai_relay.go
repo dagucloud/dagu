@@ -169,7 +169,10 @@ func (h *Handler) authorizeRelay(ctx context.Context, id relayIdentity, connName
 	// cannot tell which one sent it.
 	chosen := connection.Protocol(protocol)
 	stepChose := func(consumers []string) bool {
-		return slices.ContainsFunc(consumers, func(consumer string) bool { return choosesProtocol(conn, consumer, chosen) })
+		return slices.ContainsFunc(consumers, func(consumer string) bool {
+			protocol, err := conn.ProtocolFor(consumer)
+			return err == nil && protocol == chosen
+		})
 	}
 	if slices.ContainsFunc(steps, func(consumers []string) bool { return !stepChose(consumers) }) {
 		return nil, refuse(aigateway.ReasonProtocolMismatch, "the step %q does not use connection %q in %s", id.stepName, connName, protocol)
@@ -184,22 +187,6 @@ func (h *Handler) authorizeRelay(ctx context.Context, id relayIdentity, connName
 		attempt:  attempt,
 		dag:      dag,
 	}, nil
-}
-
-// choosesProtocol reports whether consumer chooses protocol on the model
-// connection conn. An attempt whose provider is a reference, the consumer
-// "", takes any protocol that conn serves: its worker checks the protocol
-// of its CLI once the reference resolves (Spec 094 "Open Items").
-func choosesProtocol(conn *connection.Connection, consumer string, protocol connection.Protocol) bool {
-	if consumer == "" {
-		if conn.Model == nil {
-			return false
-		}
-		_, served := conn.Model.Protocols[protocol]
-		return served
-	}
-	chosen, err := conn.ProtocolFor(consumer)
-	return err == nil && chosen == protocol
 }
 
 // relayLease runs the identity checks 1 and 2, as the connection token call

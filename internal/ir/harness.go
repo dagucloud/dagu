@@ -242,8 +242,7 @@ func IsAgentReservedToolName(provider, name string) bool {
 type HarnessModelConnection struct {
 	// Attempt is 0 for the step's own provider and i+1 for its fallback[i].
 	Attempt int
-	// Provider is the CLI of the attempt, which consumes the connection. It
-	// is empty while the provider is a reference.
+	// Provider is the CLI of the attempt, which consumes the connection.
 	Provider string
 	// Name is the connection's name.
 	Name string
@@ -255,9 +254,9 @@ type HarnessModelConnection struct {
 
 // HarnessModelConnections returns the model connections that step uses when
 // it is a harness.run step, an agent.run step included, one for each attempt
-// that uses one (Spec 093 "Keys"). An attempt whose provider has an adapter,
-// or is a reference, uses its own connection. A custom harness and a built-in
-// CLI with no adapter use none.
+// that uses one (Spec 093 "Keys"). An attempt whose provider has an adapter
+// uses its own connection. A custom harness, a built-in CLI with no adapter,
+// and a provider that is a reference use none.
 func HarnessModelConnections(step Step, defs HarnessDefinitions, dagLLM *LLMConfig) []HarnessModelConnection {
 	if step.ExecutorConfig.Type != "harness" {
 		return nil
@@ -266,18 +265,14 @@ func HarnessModelConnections(step Step, defs HarnessDefinitions, dagLLM *LLMConf
 	for i, attempt := range HarnessAttempts(step.ExecutorConfig.Config) {
 		provider, _ := attempt["provider"].(string)
 		provider = strings.TrimSpace(provider)
-		reference := strings.Contains(provider, "${")
-		if !reference && !HasHarnessAdapter(provider, defs) {
+		if strings.Contains(provider, "${") || !HasHarnessAdapter(provider, defs) {
 			continue
 		}
 		raw, own := attempt[HarnessConnectionKey]
 		if !own {
 			continue
 		}
-		use := HarnessModelConnection{Attempt: i}
-		if !reference {
-			use.Provider = provider
-		}
+		use := HarnessModelConnection{Attempt: i, Provider: provider}
 		// A value of another type is a load error; it still counts here, so
 		// that no attempt runs beside it.
 		if raw != nil {
