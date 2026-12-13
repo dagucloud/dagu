@@ -490,8 +490,7 @@ func waitForRunProgress(t *testing.T, server test.Server, ref ir.DAGRunRef, labe
 	deadline := time.Now().Add(budget)
 	last := "no saved status"
 	for {
-		status, err := server.DAGRunMgr.GetSavedStatus(server.Context, ref)
-		if err == nil && status != nil {
+		if status, ok := savedRunStatus(server, ref); ok {
 			if match(status) {
 				return status
 			}
@@ -504,6 +503,17 @@ func waitForRunProgress(t *testing.T, server test.Server, ref ir.DAGRunRef, labe
 		}
 		time.Sleep(100 * time.Millisecond)
 	}
+}
+
+// savedRunStatus reads the run's saved status as it is, without the repair
+// of a stale running status that the run manager's read makes.
+func savedRunStatus(server test.Server, ref ir.DAGRunRef) (*ir.DAGRunStatus, bool) {
+	attempt, err := server.DAGRunRepository.FindAttempt(server.Context, ref)
+	if err != nil {
+		return nil, false
+	}
+	status, err := attempt.ReadStatus(server.Context)
+	return status, err == nil
 }
 
 // runProgress describes how far the run has got: its status and the status
