@@ -189,12 +189,18 @@ func TestClaudeFailureKinds(t *testing.T) {
 // attempt on a slow runner.
 func TestTimeout(t *testing.T) {
 	t.Parallel()
-	for _, tc := range []struct{ fixture, dag, event string }{
-		{"timeout.yaml", "timeout", `"subtype":"init"`},
-		{"codex_timeout.yaml", "codex_timeout", `"type":"thread.started"`},
+	for _, tc := range []struct {
+		fixture, dag, event string
+		codex               bool
+	}{
+		{"timeout.yaml", "timeout", `"subtype":"init"`, false},
+		{"codex_timeout.yaml", "codex_timeout", `"type":"thread.started"`, true},
 	} {
 		t.Run(tc.fixture, func(t *testing.T) {
 			t.Parallel()
+			if tc.codex {
+				skipCodexLaunch(t)
+			}
 			p := newProject(t)
 			result := p.start(tc.fixture)
 			result.ExpectNonZeroExitCode()

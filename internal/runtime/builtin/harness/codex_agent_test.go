@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	goruntime "runtime"
 	"strings"
 	"testing"
 	"time"
@@ -337,4 +338,14 @@ func TestFirstCodexHostConfig(t *testing.T) {
 	found, err = firstCodexHostConfig(patterns)
 	require.NoError(t, err)
 	assert.Equal(t, system, found)
+}
+
+// On Windows, a step of codex fails before its CLI starts, whatever the host
+// holds (Spec 091, "Status").
+func TestCheckCodexHostOnWindows(t *testing.T) {
+	t.Parallel()
+	if goruntime.GOOS != "windows" {
+		t.Skip("the refusal applies to Windows only")
+	}
+	require.ErrorIs(t, checkCodexHost(), errCodexOnWindows)
 }

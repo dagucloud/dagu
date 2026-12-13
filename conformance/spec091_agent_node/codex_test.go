@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"maps"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -67,6 +68,7 @@ func codexArgs(t *testing.T, args []string, model string, effort bool, extra ...
 // codex, §Typed result).
 func TestCodexTextResult(t *testing.T) {
 	t.Parallel()
+	skipCodexLaunch(t)
 	p := newProject(t)
 	p.start("codex_text.yaml").ExpectExitCode(0)
 
@@ -103,6 +105,7 @@ func TestCodexTextResult(t *testing.T) {
 // codex, §Model).
 func TestCodexPromptOnStdin(t *testing.T) {
 	t.Parallel()
+	skipCodexLaunch(t)
 	p := newProject(t)
 	p.start("codex_minimal.yaml").ExpectExitCode(0)
 
@@ -118,6 +121,7 @@ func TestCodexPromptOnStdin(t *testing.T) {
 // §Detection with codex).
 func TestCodexFailureKinds(t *testing.T) {
 	t.Parallel()
+	skipCodexLaunch(t)
 	for _, tc := range []struct{ scenario, reason string }{
 		{"failed", "turn_failed"},
 		{"crash", "exit"},
@@ -139,6 +143,7 @@ func TestCodexFailureKinds(t *testing.T) {
 // ends with the attempt (Spec 091 §Command of codex, Spec 093 §CLIs).
 func TestCodexHomeOfEachAttempt(t *testing.T) {
 	t.Parallel()
+	skipCodexLaunch(t)
 	p := newProject(t)
 	p.start("codex_retry.yaml").ExpectExitCode(0)
 
@@ -150,4 +155,19 @@ func TestCodexHomeOfEachAttempt(t *testing.T) {
 		require.NoDirExists(t, home, "CODEX_HOME ends with the attempt")
 	}
 	p.dagu.ExpectTextFileContent("review.out", "done\n")
+}
+
+// On Windows, a step of codex on a valid model connection fails before its
+// CLI starts, with an error that says this version does not run codex
+// there (Spec 091 §Status).
+func TestCodexRefusedOnWindows(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS != "windows" {
+		t.Skip("the refusal applies to Windows only")
+	}
+	p := newProject(t)
+	result := p.start("codex_minimal.yaml")
+	result.ExpectNonZeroExitCode()
+	require.Contains(t, result.Stdout()+result.Stderr(), `this version of Dagu does not run the provider "codex" on Windows`)
+	require.Zero(t, p.attempts(), "the CLI did not start")
 }

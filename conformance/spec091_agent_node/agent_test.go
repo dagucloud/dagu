@@ -50,6 +50,16 @@ func fakeCLI(name string) func() ([]byte, error) {
 	})
 }
 
+// skipCodexLaunch skips a case that starts the codex CLI on Windows, where
+// this version refuses a codex step before its CLI starts (Spec 091
+// §Status). TestCodexRefusedOnWindows covers the refusal there.
+func skipCodexLaunch(t *testing.T) {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip(`this version does not run the provider "codex" on Windows`)
+	}
+}
+
 // fakeCLIs are the fake CLIs of the agent providers.
 var fakeCLIs = map[string]func() ([]byte, error){"claude": fakeCLI("claude"), "codex": fakeCLI("codex")}
 

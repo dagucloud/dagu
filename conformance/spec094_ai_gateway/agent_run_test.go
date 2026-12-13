@@ -67,6 +67,7 @@ func TestLocalAgentRun(t *testing.T) {
 // files of the run (Spec 091 §The provider codex; Spec 094 §The Relay).
 func TestLocalAgentRunCodex(t *testing.T) {
 	t.Parallel()
+	skipCodexAgentRun(t)
 	fake := &provider{}
 	env := codexHome(t, fake.start(t))
 	dagu := harness.NewRunner(t)
@@ -105,17 +106,21 @@ func TestLocalAgentRunKeyRejected(t *testing.T) {
 		fixture, connection string
 		home                func(t *testing.T, baseURL string) []string
 		cli                 func(t *testing.T, dagu *harness.Runner, env []string) []string
+		codex               bool
 	}{
 		{"agent_run_retry.yaml", "anthropic-main", func(t *testing.T, baseURL string) []string {
 			env, _, _ := gatewayHome(t, baseURL)
 			return env
-		}, claudeEnv},
+		}, claudeEnv, false},
 		{"agent_run_codex_retry.yaml", "openai-team", func(t *testing.T, baseURL string) []string {
 			return codexHome(t, baseURL)
-		}, codexEnv},
+		}, codexEnv, true},
 	} {
 		t.Run(tc.fixture, func(t *testing.T) {
 			t.Parallel()
+			if tc.codex {
+				skipCodexAgentRun(t)
+			}
 			fake := &provider{status: http.StatusUnauthorized}
 			env := tc.home(t, fake.start(t))
 			dagu := harness.NewRunner(t)
