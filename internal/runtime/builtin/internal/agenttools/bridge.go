@@ -436,8 +436,9 @@ func (b *Bridge) routeCalls(next mcpsdk.MethodHandler) mcpsdk.MethodHandler {
 }
 
 // handleCall runs one tool call, after each call admitted before it. A call
-// over the limit, an unknown tool, a call with arguments and a failed child run
-// give a result with isError true; the attempt goes on.
+// over the limit, an unknown tool, a call of a DAG tool with arguments, a
+// failed child run and a failed read of a skill give a result with isError
+// true; the attempt goes on.
 func (b *Bridge) handleCall(ctx context.Context, req *mcpsdk.CallToolRequest) (*mcpsdk.CallToolResult, error) {
 	b.mu.Lock()
 	if b.closed.Load() {
@@ -472,7 +473,12 @@ func (b *Bridge) handleCall(ctx context.Context, req *mcpsdk.CallToolRequest) (*
 	if _, ok := b.known[name]; !ok {
 		return b.errorResult(fmt.Sprintf("tool %q not found", name)), nil
 	}
-	if hasArguments(req.Params.Arguments) {
+	// A tool of skills reads the skill and the file from its arguments.
+	var arguments string
+	skillTool := b.executor.registry.isSkillTool(name)
+	if skillTool {
+		arguments = string(req.Params.Arguments)
+	} else if hasArguments(req.Params.Arguments) {
 		return b.errorResult("tool call refused: a tool of agent.run takes no arguments until D03 (#4189) decides how a tool DAG reads an input that the agent sets"), nil
 	}
 
@@ -486,7 +492,7 @@ func (b *Bridge) handleCall(ctx context.Context, req *mcpsdk.CallToolRequest) (*
 	results := b.executor.ExecuteToolCalls(callCtx, []llmpkg.ToolCall{{
 		ID:       "bridge",
 		Type:     "function",
-		Function: llmpkg.ToolCallFunction{Name: name},
+		Function: llmpkg.ToolCallFunction{Name: name, Arguments: arguments},
 	}})
 	call := results[0]
 	if call.Started {
@@ -498,7 +504,7 @@ func (b *Bridge) handleCall(ctx context.Context, req *mcpsdk.CallToolRequest) (*
 	switch {
 	case call.Result.Error != "":
 		text = call.Result.Error
-	case text == noOutputsText:
+	case !skillTool && text == noOutputsText:
 		text = emptyOutputs
 	}
 	return &mcpsdk.CallToolResult{

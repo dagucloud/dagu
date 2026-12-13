@@ -7411,7 +7411,7 @@
             { "type": "string", "enum": ["claude", "codex"] },
             { "type": "string", "pattern": "^[\u0009-\u000d\u0020\u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]*(claude|codex)[\u0009-\u000d\u0020\u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]*$" }
           ],
-          "description": "The agent provider: the CLI agent that runs the step. The value is a name, not a reference, and no harnesses entry of the DAG may take it. This version runs claude, and runs codex with prompt, system, connection, model, effort, dags, max_tool_calls and a tools map with no built-in tool; dagu validate refuses tools.builtin and each other key of a codex step. The step needs a provider."
+          "description": "The agent provider: the CLI agent that runs the step. The value is a name, not a reference, and no harnesses entry of the DAG may take it. This version runs claude, and runs codex with prompt, system, connection, model, effort, dags, skills, max_tool_calls and a tools map with no built-in tool; dagu validate refuses tools.builtin and each other key of a codex step. The step needs a provider."
         },
         "connection": {
           "type": "string",
@@ -7461,14 +7461,13 @@
             "properties": { "tools": { "not": { "required": ["builtin"] } } },
             "not": {
               "anyOf": [
-                { "required": ["skills"] },
                 { "required": ["max_tool_iterations"] }
               ]
             }
           }
         }
       ],
-      "description": "Configuration for action: agent.run. The action runs a CLI agent of an agent provider, claude or codex (Spec 091). Each key has the same meaning for every agent provider. This version runs claude, and runs codex with prompt, system, connection, model, effort, dags, max_tool_calls and a tools map with no built-in tool; dagu validate refuses tools.builtin and each other key of a codex step."
+      "description": "Configuration for action: agent.run. The action runs a CLI agent of an agent provider, claude or codex (Spec 091). Each key has the same meaning for every agent provider. This version runs claude, and runs codex with prompt, system, connection, model, effort, dags, skills, max_tool_calls and a tools map with no built-in tool; dagu validate refuses tools.builtin and each other key of a codex step."
     },
     "agentRunOutputSchema": {
       "allOf": [{ "$ref": "#/definitions/agentRunClosedSchema" }],

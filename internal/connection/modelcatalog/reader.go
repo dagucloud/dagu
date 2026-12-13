@@ -32,18 +32,11 @@ import (
 )
 
 const (
-	// refreshAge is how long a good read serves readers before a reader
-	// starts another (Spec 093 "When Dagu Reads").
-	refreshAge = 24 * time.Hour
 	// failureHold is how long a failed read of this process stops its
 	// readers from starting another.
 	failureHold = 60 * time.Second
-	// readBudget bounds a read, its waits for locks included, so a Reload
-	// answers within the CLI's 30-second timeout and the server's 60-second
-	// write deadline.
-	readBudget = 25 * time.Second
-	// saveReserve is the part of readBudget that the provider's read leaves
-	// for saving its result.
+	// saveReserve is the time that a read has beyond its read timeout for
+	// its waits for locks and for saving its result.
 	saveReserve = 5 * time.Second
 	// lockName names the catalog among the catalog locks of its connection.
 	lockName = "models"
@@ -71,6 +64,13 @@ type Config struct {
 	Locks        connection.Locks
 	CatalogLocks connection.CatalogLocks
 	Fetcher      Fetcher
+	// RefreshAge is how long a good read serves readers before a reader
+	// starts another (Spec 093 "When Dagu Reads"). Zero reads a catalog
+	// only through Refresh and Reload.
+	RefreshAge time.Duration
+	// ReadTimeout limits the provider's read of one catalog, all its pages
+	// together. It must be positive.
+	ReadTimeout time.Duration
 	// Now returns the current time. It defaults to time.Now.
 	Now func() time.Time
 }
@@ -82,6 +82,8 @@ type Reader struct {
 	locks        connection.Locks
 	catalogLocks connection.CatalogLocks
 	fetcher      Fetcher
+	refreshAge   time.Duration
+	readTimeout  time.Duration
 	now          func() time.Time
 
 	mu sync.Mutex
@@ -113,8 +115,12 @@ func New(cfg Config) (*Reader, error) {
 	if cfg.Store == nil || cfg.Locks == nil || cfg.CatalogLocks == nil || cfg.Fetcher == nil {
 		return nil, errors.New("model catalog: store, locks, and fetcher are required")
 	}
+	if cfg.RefreshAge < 0 || cfg.ReadTimeout <= 0 {
+		return nil, errors.New("model catalog: the refresh age must not be negative, and the read timeout must be positive")
+	}
 	r := &Reader{
-		ctx: cfg.Context, store: cfg.Store, locks: cfg.Locks, catalogLocks: cfg.CatalogLocks, fetcher: cfg.Fetcher, now: cfg.Now,
+		ctx: cfg.Context, store: cfg.Store, locks: cfg.Locks, catalogLocks: cfg.CatalogLocks, fetcher: cfg.Fetcher,
+		refreshAge: cfg.RefreshAge, readTimeout: cfg.ReadTimeout, now: cfg.Now,
 		reads: make(map[string]*read), failed: make(map[string]time.Time),
 	}
 	if r.ctx == nil {
@@ -128,10 +134,11 @@ func New(cfg Config) (*Reader, error) {
 
 // Catalog returns the stored catalog of conn, and never waits for the
 // provider. A catalog that no read saved yet has no models. When the last
-// good read is older than 24 hours, or missing, and no read of this process
-// failed in the last 60 seconds, Catalog starts a read in the background,
-// which callers see once it is saved. It fails with ErrNoModelsURL for a
-// connection with no models URL. Callers must not change the catalog.
+// good read is older than the refresh age, or missing, and no read of this
+// process failed in the last 60 seconds, Catalog starts a read in the
+// background, which callers see once it is saved. It fails with
+// ErrNoModelsURL for a connection with no models URL. Callers must not
+// change the catalog.
 func (r *Reader) Catalog(ctx context.Context, conn *connection.Connection) (*connection.ModelCatalog, error) {
 	if err := hasModels(conn); err != nil {
 		return nil, err
@@ -148,9 +155,9 @@ func (r *Reader) Catalog(ctx context.Context, conn *connection.Connection) (*con
 
 // Reload reads conn's models now, or joins a read of them in flight in
 // this process, and returns the catalog that the read saved. The read ends
-// within 25 seconds, its waits for locks included. A failed read of the
-// provider is no error: the catalog holds it. Callers must not change the
-// catalog.
+// within the read timeout and 5 seconds more, its waits for locks included.
+// A failed read of the provider is no error: the catalog holds it. Callers
+// must not change the catalog.
 func (r *Reader) Reload(ctx context.Context, conn *connection.Connection) (*connection.ModelCatalog, error) {
 	if err := hasModels(conn); err != nil {
 		return nil, err
@@ -199,9 +206,9 @@ func (r *Reader) start(conn *connection.Connection, force, renew bool) *read {
 
 // run reads conn's models, and once more while a caller asks for it, then
 // gives the result to every caller that joined. Every pass shares one
-// budget, so no caller waits longer than readBudget.
+// budget, so no caller waits longer than the read timeout and saveReserve.
 func (r *Reader) run(conn *connection.Connection, rd *read) {
-	ctx, cancel := context.WithTimeout(r.ctx, readBudget)
+	ctx, cancel := context.WithTimeout(r.ctx, r.readTimeout+saveReserve)
 	defer cancel()
 	for {
 		catalog, fetched, err := r.read(ctx, conn, rd)
@@ -298,10 +305,10 @@ func (r *Reader) snapshot(ctx context.Context, conn *connection.Connection) (*co
 // generation, the credential generation of the snapshot: the models of a
 // good read, or catalog's models with the error of a failed one.
 func (r *Reader) fetch(ctx context.Context, conn *connection.Connection, catalog *connection.ModelCatalog, generation int64) *connection.ModelCatalog {
-	fetchCtx := ctx
+	fetchCtx, cancel := context.WithTimeout(ctx, r.readTimeout)
+	defer cancel()
 	if deadline, ok := ctx.Deadline(); ok {
-		var cancel context.CancelFunc
-		fetchCtx, cancel = context.WithDeadline(ctx, deadline.Add(-saveReserve))
+		fetchCtx, cancel = context.WithDeadline(fetchCtx, deadline.Add(-saveReserve))
 		defer cancel()
 	}
 	models, truncated, readErr := r.fetcher.ReadModels(fetchCtx, conn)
@@ -363,14 +370,18 @@ func (r *Reader) stored(ctx context.Context, conn *connection.Connection) (*conn
 }
 
 // due reports whether a reader of catalog starts a read: its last good read
-// is old or missing, and no read of this process failed recently.
+// is old or missing, and no read of this process failed recently. With no
+// refresh age, no catalog is due.
 func (r *Reader) due(connectionID string, catalog *connection.ModelCatalog) bool {
+	if r.refreshAge == 0 {
+		return false
+	}
 	now := r.now()
 	r.mu.Lock()
 	failedAt, failed := r.failed[connectionID]
 	r.mu.Unlock()
 	held := failed && now.Before(failedAt.Add(failureHold))
-	return !now.Before(catalog.RefreshedAt.Add(refreshAge)) && !held
+	return !now.Before(catalog.RefreshedAt.Add(r.refreshAge)) && !held
 }
 
 // hasModels reports why conn has no catalog.

@@ -180,6 +180,7 @@ func (a *API) ValidateDAGSpecData(ctx context.Context, name, source string) (*ap
 		doc = firstDocument([]byte(source))
 	}
 	serverIssues = append(serverIssues, a.connectionIssues(ctx, dag, doc)...)
+	serverIssues = append(serverIssues, a.requiredConnectionIssues(dag)...)
 	serverIssues = append(serverIssues, a.oauthBlockIssues(doc)...)
 
 	response := &api.ValidateDAGSpec200JSONResponse{

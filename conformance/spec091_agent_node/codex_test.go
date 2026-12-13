@@ -115,6 +115,63 @@ func TestCodexPromptOnStdin(t *testing.T) {
 	p.dagu.ExpectTextFileContent("review.out", "done\n")
 }
 
+// The skills of a step of codex reach the agent through the tools load_skill
+// and read_skill_file of the tool bridge, and developer_instructions lists
+// them after the system text. No file of a skill reaches CODEX_HOME.
+// tool_calls lists the calls, which start no child run, and the record holds
+// the skills and the tools with the source skills (Spec 091 §The provider
+// codex, Spec 090 §Use at run time).
+func TestCodexSkills(t *testing.T) {
+	t.Parallel()
+	skipCodexLaunch(t)
+	p := newProject(t)
+	p.start("codex_skills.yaml").ExpectExitCode(0)
+
+	argv := p.argv(1)
+	at := slices.IndexFunc(argv, codexBridgeSetting.MatchString)
+	require.Positive(t, at, "the server of the bridge in %q", argv)
+	instructions := "developer_instructions=\"Be brief.\\n\\n## Skills\\n\\nThese skills hold instructions. " +
+		"Call the tool `load_skill` with a skill name to read the instructions of that skill.\\n\\n" +
+		"- review-guide: How to review a change. Use when asked for a review.\""
+	require.Equal(t, codexArgs(t, argv, "gpt-5", false, "--config", argv[at], "--config", instructions), argv)
+	require.Equal(t, "0", p.file("home.1.txt"), "CODEX_HOME holds no skill")
+
+	var bridge struct {
+		Tools []struct {
+			Name string `json:"name"`
+		} `json:"tools"`
+		Calls []struct {
+			IsError bool   `json:"isError"`
+			Text    string `json:"text"`
+		} `json:"calls"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(p.file("bridge.json")), &bridge))
+	var tools []string
+	for _, tool := range bridge.Tools {
+		tools = append(tools, tool.Name)
+	}
+	require.ElementsMatch(t, []string{"load_skill", "read_skill_file"}, tools)
+	require.Len(t, bridge.Calls, 2)
+	require.False(t, bridge.Calls[0].IsError, bridge.Calls[0].Text)
+	require.Contains(t, bridge.Calls[0].Text, "<skill_content name=\"review-guide\">\n# Review guide\n")
+	require.Contains(t, bridge.Calls[0].Text, "<file>references/checklist.md</file>")
+	require.False(t, bridge.Calls[1].IsError, bridge.Calls[1].Text)
+	require.Equal(t, "- Tests pass.\n- Names are clear.\n", bridge.Calls[1].Text)
+
+	p.dagu.ExpectTextFileContent("review.out", "done\n")
+	p.dagu.ExpectTextFileContent("check.out", `["load_skill","read_skill_file"]`+"\n")
+	node := p.node("codex_skills", "review")
+	sources := map[string]string{}
+	for _, tool := range node.ToolDefinitions {
+		sources[tool.Name] = tool.Source
+	}
+	require.Equal(t, map[string]string{"load_skill": "skills", "read_skill_file": "skills"}, sources)
+	require.Len(t, node.SkillDefinitions, 1)
+	require.Equal(t, "review-guide", node.SkillDefinitions[0].Name)
+	require.NotEmpty(t, node.SkillDefinitions[0].Hash)
+	require.Empty(t, node.SubRuns, "a tool of skills starts no child run")
+}
+
 // An attempt of codex that does not end with an agent message of a completed
 // turn fails with the kind error and a reason, writes no stdout, and writes
 // one line for the failed attempt to the stderr of the step (Spec 091

@@ -9,11 +9,12 @@
 use std::ffi::OsStr;
 use std::os::windows::ffi::OsStrExt;
 use std::ptr;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::thread;
+use std::time::Duration;
 
 use rfd::MessageButtons;
-use tauri::{AppHandle, Manager, Url, WebviewUrl};
+use tauri::{AppHandle, Manager, Url, WebviewUrl, Window};
 use webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2_22;
 use windows_core::Interface;
 use windows_sys::Win32::Foundation::ERROR_SUCCESS;
@@ -37,6 +38,13 @@ const ARGUMENTS_VARIABLE: &str = "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS";
 /// The policy that sets browser arguments by executable name, or `*`.
 const ARGUMENTS_POLICY: &str =
     r"Software\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments";
+
+/// How long the first window stays hidden while its first page loads.
+const FIRST_LOAD_DEADLINE: Duration = Duration::from_secs(2);
+
+/// The label of the window that open keeps hidden until its first page
+/// loads.
+static SHOW_ON_LOAD: Mutex<Option<String>> = Mutex::new(None);
 
 /// Removes the variable that would replace the window's browser arguments.
 /// The caller runs before any other thread starts.
@@ -68,13 +76,36 @@ pub(super) fn open(app: &AppHandle, locator: &Arc<Locator>) -> tauri::Result<()>
         // which runs on the main thread.
         let core = unsafe { webview.controller().CoreWebView2() };
         if core.is_ok_and(|core| core.cast::<ICoreWebView2_22>().is_ok()) {
+            // WebView2 paints white until the page draws, so the window
+            // shows once its first page has loaded, or after a deadline.
+            *SHOW_ON_LOAD.lock().unwrap() = Some(checked.label().to_owned());
             let _ = checked.navigate(super::first_url());
-            let _ = checked.show();
+            thread::spawn(move || {
+                thread::sleep(FIRST_LOAD_DEADLINE);
+                show_pending(&checked.as_ref().window());
+            });
             return;
         }
         // The hidden window keeps the app running until the dialog closes.
         browser_only(&app, &locator, t("webview2.tooOld"));
     })
+}
+
+/// Shows the window that open keeps hidden once it has loaded url, a page
+/// of the window's origin rather than the blank page of the runtime check.
+pub(super) fn loaded(window: &Window, url: &Url) {
+    if super::is_window_url(url) {
+        show_pending(window);
+    }
+}
+
+/// Shows window if open still keeps it hidden.
+fn show_pending(window: &Window) {
+    let mut pending = SHOW_ON_LOAD.lock().unwrap();
+    if pending.as_deref() == Some(window.label()) {
+        *pending = None;
+        let _ = window.show();
+    }
 }
 
 /// Offers to open Dagu in the browser, since the window cannot show it for

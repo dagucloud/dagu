@@ -237,6 +237,17 @@ func IsAgentReservedToolName(provider, name string) bool {
 	return slices.Contains(agentProviderReservedTools[provider], name)
 }
 
+// agentSkillToolProviders lists the agent providers whose skills reach the
+// agent through the tools load_skill and read_skill_file of the tool bridge,
+// and not through files that the CLI reads (Spec 091 "The provider codex").
+var agentSkillToolProviders = []string{"codex"}
+
+// HasAgentSkillTools reports whether the tool bridge of the agent provider
+// serves the skills of a step through tools.
+func HasAgentSkillTools(provider string) bool {
+	return slices.Contains(agentSkillToolProviders, provider)
+}
+
 // HarnessModelConnection is the model connection that one attempt of a
 // harness.run step uses.
 type HarnessModelConnection struct {

@@ -55,6 +55,12 @@ Implemented:
   [Spec 091](091-agent-node.md#skills-of-claude). For now the mount reads each skill
   from the skills directory when the attempt starts, and fails when the
   skill no longer has the version that the run names.
+- The runtime of the key `skills` of an `agent.run` step of the provider
+  `codex` in a local run: the tools `load_skill` and `read_skill_file` of
+  the tool bridge of [Spec 091](091-agent-node.md#the-provider-codex), the
+  section `Skills` in its system text, and their [Record](#record) with
+  the source `skills`. They serve the skills that the DAG of the run holds,
+  as for `chat.completion`.
 - The runtime of [The builtin category](#the-builtin-category) on a step of
   the provider `claude`: the flags of
   [Spec 091](091-agent-node.md#flags-of-the-claude-provider).

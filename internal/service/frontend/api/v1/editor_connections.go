@@ -101,6 +101,20 @@ func (a *API) connectionIssues(ctx context.Context, dag *ir.DAG, doc map[string]
 	return issues
 }
 
+// requiredConnectionIssues returns a warning for each model step of dag that
+// ai.require_connections refuses at admission (Spec 093 "Policy"). Each
+// names its step and key.
+func (a *API) requiredConnectionIssues(dag *ir.DAG) []api.ValidationIssue {
+	if dag == nil || a.config == nil || !a.config.AI.RequireConnections {
+		return nil
+	}
+	var issues []api.ValidationIssue
+	for _, err := range spec.MissingModelConnections(dag) {
+		issues = append(issues, connectionIssue(nil, err.Error()))
+	}
+	return issues
+}
+
 // dagConnectionOwner returns the owner of the connections that a run of dag
 // uses: the API's project while projects are on, and otherwise the DAG's
 // workspace, secretpkg.GlobalWorkspace for a DAG without the label. It
