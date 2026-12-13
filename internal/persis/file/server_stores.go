@@ -236,27 +236,45 @@ func (s *ServerStores) StoredConnectionStore() (connection.Store, error) {
 // While projects are on, each project's connections are in its settings
 // directory, and a connection's owner is its project.
 func (s *ServerStores) ConnectionStore() (connection.Store, error) {
+	if s.cfg.ProjectsEnabled {
+		return s.projectConnectionStore(projectregistry.New(s.cfg.Paths.DataDir))
+	}
+	return s.serverConnectionStore()
+}
+
+// serverConnectionStore opens the store of the connections in
+// paths.data_dir.
+func (s *ServerStores) serverConnectionStore() (connection.Store, error) {
 	enc, err := s.Encryptor()
 	if err != nil {
 		return nil, err
 	}
-	apps := s.backend.Collection(persis.CollectionOAuthApps)
-	server, err := NewConnectionStore(
-		apps,
+	return NewConnectionStore(
+		s.backend.Collection(persis.CollectionOAuthApps),
 		s.backend.Collection(persis.CollectionConnections),
 		s.backend.Collection(persis.CollectionConnectionTokens),
 		s.backend.Collection(persis.CollectionConnectionCatalogs),
 		s.backend.Lock(persis.CollectionConnections),
 		enc,
 	)
-	if err != nil || !s.cfg.ProjectsEnabled {
-		return server, err
+}
+
+// projectConnectionStore opens the store of the connections while projects
+// are on, with the projects that registry holds.
+func (s *ServerStores) projectConnectionStore(registry project.Registry) (*projectConnections, error) {
+	server, err := s.serverConnectionStore()
+	if err != nil {
+		return nil, err
+	}
+	enc, err := s.Encryptor()
+	if err != nil {
+		return nil, err
 	}
 	return &projectConnections{
 		server:   server,
-		apps:     apps,
+		apps:     s.backend.Collection(persis.CollectionOAuthApps),
 		cfg:      s.cfg,
-		registry: projectregistry.New(s.cfg.Paths.DataDir),
+		registry: registry,
 		enc:      enc,
 		projects: make(map[string]connection.Store),
 	}, nil

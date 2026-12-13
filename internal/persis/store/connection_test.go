@@ -929,3 +929,42 @@ func TestSharedKeyCatalog(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, left.Records)
 }
+
+// While projects are off, a share creates a connected connection on the
+// key in each workspace, and refuses all projects and a workspace with a
+// connection of the key's name. A key in use cannot be deleted, and the
+// delete of an unused one takes its catalog.
+func TestShareApp(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	f := newConnectionFixture(t)
+	app, err := f.store.CreateApp(ctx, newSharedKey("sk-key", time.Now().UTC()))
+	require.NoError(t, err)
+
+	_, err = f.store.ShareApp(ctx, app.ID, nil, true)
+	require.ErrorIs(t, err, connection.ErrInvalid)
+	created, err := f.store.ShareApp(ctx, app.ID, []string{"ops", "dev"}, false)
+	require.NoError(t, err)
+	require.Len(t, created, 2)
+	state, err := f.store.TokenState(ctx, created[0])
+	require.NoError(t, err)
+	assert.Equal(t, connection.TokenStatusConnected, state.Status)
+	_, err = f.store.ShareApp(ctx, app.ID, []string{"qa", "dev"}, false)
+	conflict, ok := errors.AsType[*connection.ShareConflictError](err)
+	require.True(t, ok, "%v", err)
+	assert.Equal(t, []string{"dev"}, conflict.Owners)
+	_, err = f.store.Get(ctx, connection.Key{Workspace: "qa", Name: app.Name})
+	require.ErrorIs(t, err, connection.ErrNotFound, "a refused share creates nothing")
+
+	require.ErrorIs(t, f.store.DeleteApp(ctx, app.ID), connection.ErrAppInUse)
+	require.NoError(t, f.store.SaveModelCatalog(ctx, connection.SharedKeyConnection(app), &connection.ModelCatalog{Models: []connection.Model{}}, func() error { return nil }))
+	for _, conn := range created {
+		require.NoError(t, f.store.Delete(ctx, conn.Key()))
+	}
+	require.NoError(t, f.store.DeleteApp(ctx, app.ID))
+	left, err := f.catalogs.List(ctx, persis.ListQuery{})
+	require.NoError(t, err)
+	assert.Empty(t, left.Records)
+	_, err = f.store.ShareApp(ctx, app.ID, []string{"ops"}, false)
+	require.ErrorIs(t, err, connection.ErrAppNotFound)
+}

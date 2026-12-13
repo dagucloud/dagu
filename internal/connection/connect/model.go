@@ -277,6 +277,9 @@ type SharedKeyChange struct {
 	// ModelsURLChanged reports whether the change wrote a new models URL,
 	// even within its origin.
 	ModelsURLChanged bool
+	// EndpointsChanged reports whether the change wrote a new base URL or
+	// auth form, even within its origin.
+	EndpointsChanged bool
 }
 
 // UpdateSharedKey renames the shared key with id when name is not empty,
@@ -318,6 +321,7 @@ func (e *Engine) UpdateSharedKey(ctx context.Context, id, name string, u ModelUp
 		}
 		change.Written = u.Key != "" || !maps.Equal(before.Endpoints, cred.Endpoints) || before.ModelsURL != cred.ModelsURL
 		change.ModelsURLChanged = before.ModelsURL.URL != cred.ModelsURL.URL
+		change.EndpointsChanged = !maps.Equal(before.Endpoints, cred.Endpoints)
 		app.ModelCredential = cred
 		model := *app.Model
 		model.Protocols = connection.ModelProtocols(cred.Endpoints)
@@ -330,18 +334,4 @@ func (e *Engine) UpdateSharedKey(ctx context.Context, id, name string, u ModelUp
 	}
 	change.Updated = updated
 	return change, nil
-}
-
-// ConnectSharedKey sets conn, a new connection on a shared key, connected.
-// It holds no key of its own: the key's status stands for its own.
-func (e *Engine) ConnectSharedKey(ctx context.Context, conn *connection.Connection) error {
-	if !conn.Provider.HoldsModelKey() || conn.App == "" {
-		return fmt.Errorf("%w: connection %q is not on a shared key", ErrUnsupported, conn.Name)
-	}
-	_, err := e.store.UpdateTokenState(ctx, conn, func(st *connection.TokenState) error {
-		st.Status, st.StatusReason = connection.TokenStatusConnected, ""
-		st.Generation++
-		return nil
-	})
-	return err
 }

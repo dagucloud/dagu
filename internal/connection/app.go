@@ -51,7 +51,11 @@ type App struct {
 	// Generation names the stored ModelCredential. The store increases it
 	// with each change of the credential, so a rejection or a catalog read
 	// of a replaced key changes nothing.
-	Generation   int64
+	Generation int64
+	// SharedWithAll is set only for ProviderModel: the key is shared with
+	// every project, also with each project created later.
+	SharedWithAll bool
+
 	Status       AppStatus
 	StatusReason string
 	CreatedAt    time.Time
@@ -142,7 +146,7 @@ func (a *App) Validate() error {
 	if a.Provider.HoldsModelKey() {
 		return a.validateSharedKey()
 	}
-	if a.Model != nil || a.ModelCredential != nil {
+	if a.Model != nil || a.ModelCredential != nil || a.SharedWithAll {
 		return invalidf("only a %s app holds a model key", ProviderModel)
 	}
 	switch a.Kind {

@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"log/slog"
 	"maps"
 	"os"
 	"path/filepath"
@@ -17,6 +18,8 @@ import (
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/cmn/crypto"
+	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
+	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
 	"github.com/dagucloud/dagu/v2/internal/connection"
 	"github.com/dagucloud/dagu/v2/internal/persis"
 	"github.com/dagucloud/dagu/v2/internal/persis/store"
@@ -150,11 +153,189 @@ func (s *projectConnections) UpdateApp(ctx context.Context, id string, fn func(*
 	return s.server.UpdateApp(ctx, id, fn)
 }
 
+// DeleteApp checks a shared key's users in every project under the project
+// lifecycle lock, which ShareApp, a create on a shared key, and a project's
+// create and delete hold too.
 func (s *projectConnections) DeleteApp(ctx context.Context, id string) error {
-	return s.server.DeleteApp(ctx, id)
+	app, err := s.server.GetApp(ctx, id)
+	if err != nil {
+		return err
+	}
+	if !app.Provider.HoldsModelKey() {
+		return s.server.DeleteApp(ctx, id)
+	}
+	return withLifecycleLock(ctx, s.cfg, func(held func() error) error {
+		conns, err := s.ListAll(ctx)
+		if err != nil {
+			return err
+		}
+		for _, conn := range conns {
+			if conn.App == id {
+				return connection.ErrAppInUse
+			}
+		}
+		if err := held(); err != nil {
+			return err
+		}
+		return s.server.DeleteApp(ctx, id)
+	})
 }
 
+// ShareApp shares the key with projects under the project lifecycle lock,
+// so no project is created or deleted, and the key is not deleted, while it
+// runs.
+func (s *projectConnections) ShareApp(ctx context.Context, id string, owners []string, all bool) ([]*connection.Connection, error) {
+	var created []*connection.Connection
+	err := withLifecycleLock(ctx, s.cfg, func(held func() error) error {
+		app, err := s.server.GetApp(ctx, id)
+		if err != nil {
+			return err
+		}
+		if all {
+			owners, err = s.projectNames(ctx)
+		} else {
+			err = s.requireProjects(ctx, owners)
+		}
+		if err != nil {
+			return err
+		}
+		conns, err := store.SharedKeyConnections(ctx, s, app, owners)
+		if err != nil {
+			return err
+		}
+		if created, err = s.createAll(ctx, conns, held); err != nil {
+			return err
+		}
+		if !all || app.SharedWithAll {
+			return nil
+		}
+		if err = held(); err == nil {
+			_, err = s.server.UpdateApp(ctx, id, func(a *connection.App) error {
+				a.SharedWithAll = true
+				return nil
+			})
+		}
+		if err != nil {
+			err = errors.Join(err, s.removeAll(ctx, created))
+			created = nil
+		}
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	return created, nil
+}
+
+// shareAllWith gives owner, a project just created, a connection on each
+// shared key that is shared with all projects. A key whose name a
+// connection of owner has already, as in a restored project, is skipped.
+// The caller holds the project lifecycle lock.
+func (s *projectConnections) shareAllWith(ctx context.Context, owner string, held func() error) error {
+	apps, err := s.server.ListApps(ctx)
+	if err != nil {
+		return err
+	}
+	var conns []*connection.Connection
+	for _, app := range apps {
+		if !app.SharedWithAll {
+			continue
+		}
+		planned, err := store.SharedKeyConnections(ctx, s, app, []string{owner})
+		if _, taken := errors.AsType[*connection.ShareConflictError](err); taken {
+			logger.Warn(ctx, "Project has a connection of a shared key's name already; the key is not shared with it",
+				tag.Name(app.Name), slog.String("project", owner))
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		conns = append(conns, planned...)
+	}
+	_, err = s.createAll(ctx, conns, held)
+	return err
+}
+
+// createAll creates conns, and removes those it created when one fails.
+func (s *projectConnections) createAll(ctx context.Context, conns []*connection.Connection, held func() error) ([]*connection.Connection, error) {
+	created := make([]*connection.Connection, 0, len(conns))
+	for _, conn := range conns {
+		err := held()
+		var c *connection.Connection
+		if err == nil {
+			c, err = s.create(ctx, conn)
+		}
+		if err != nil {
+			return nil, errors.Join(err, s.removeAll(ctx, created))
+		}
+		created = append(created, c)
+	}
+	return created, nil
+}
+
+// removeAll removes conns.
+func (s *projectConnections) removeAll(ctx context.Context, conns []*connection.Connection) error {
+	var errs []error
+	for _, conn := range conns {
+		if err := s.Delete(context.WithoutCancel(ctx), conn.Key()); err != nil {
+			errs = append(errs, fmt.Errorf("remove connection %q of project %s: %w", conn.Name, conn.Workspace, err))
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// projectNames returns the names of the default project and of each
+// registered project that is not being deleted.
+func (s *projectConnections) projectNames(ctx context.Context) ([]string, error) {
+	projects, err := s.registry.List(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("connection store: list projects: %w", err)
+	}
+	names := []string{project.DefaultName}
+	for _, p := range projects {
+		if p.Name != project.DefaultName && !p.Deleting {
+			names = append(names, p.Name)
+		}
+	}
+	return names, nil
+}
+
+// requireProjects returns ErrInvalid unless each of names is the default
+// project or a registered project, spelled as the registry spells it, that
+// is not being deleted.
+func (s *projectConnections) requireProjects(ctx context.Context, names []string) error {
+	for _, name := range names {
+		if name == project.DefaultName {
+			continue
+		}
+		p, err := s.registry.Get(ctx, name)
+		if errors.Is(err, project.ErrNotFound) || (err == nil && (p.Name != name || p.Deleting)) {
+			return fmt.Errorf("%w: project %q does not exist", connection.ErrInvalid, name)
+		}
+		if err != nil {
+			return fmt.Errorf("connection store: read project %s: %w", name, err)
+		}
+	}
+	return nil
+}
+
+// Create of a connection on a shared key holds the project lifecycle lock,
+// as DeleteApp does, so the key stays until the create ends.
 func (s *projectConnections) Create(ctx context.Context, conn *connection.Connection) (*connection.Connection, error) {
+	if conn == nil || conn.App == "" || !conn.Provider.HoldsModelKey() {
+		return s.create(ctx, conn)
+	}
+	var created *connection.Connection
+	err := withLifecycleLock(ctx, s.cfg, func(func() error) error {
+		var err error
+		created, err = s.create(ctx, conn)
+		return err
+	})
+	return created, err
+}
+
+// create is Create, with the lock it needs held.
+func (s *projectConnections) create(ctx context.Context, conn *connection.Connection) (*connection.Connection, error) {
 	if conn == nil {
 		return s.server.Create(ctx, conn)
 	}

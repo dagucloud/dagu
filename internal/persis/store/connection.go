@@ -222,21 +222,133 @@ func (s *ConnectionStore) DeleteApp(ctx context.Context, id string) error {
 	if uuid.Validate(id) != nil {
 		return connection.ErrAppNotFound
 	}
-	// A shared key's catalog goes with it, under the lock that its save
-	// holds, so no save comes after.
-	return s.lifecycle.Do(ctx, func(func() error) error {
-		if err := s.apps.delete(ctx, id, connection.ErrAppNotFound, "app"); err != nil {
+	// The lock keeps Create and ShareApp out between the check of a shared
+	// key's users and the delete. Its catalog goes first, under the lock
+	// that its save holds, so no save comes after, and a delete that fails
+	// on it leaves the key to delete again.
+	return s.lifecycle.Do(ctx, func(held func() error) error {
+		app, err := s.GetApp(ctx, id)
+		if err != nil {
 			return err
 		}
-		err := s.catalogs.delete(ctx, sharedKeyCatalogID(id), persis.ErrNotFound, "model catalog")
-		if errors.Is(err, persis.ErrNotFound) {
-			return nil
+		if app.Provider.HoldsModelKey() {
+			if err := s.requireAppUnused(ctx, id); err != nil {
+				return err
+			}
 		}
-		return err
+		if err := held(); err != nil {
+			return err
+		}
+		err = s.catalogs.delete(ctx, sharedKeyCatalogID(id), persis.ErrNotFound, "model catalog")
+		if err != nil && !errors.Is(err, persis.ErrNotFound) {
+			return err
+		}
+		return s.apps.delete(ctx, id, connection.ErrAppNotFound, "app")
 	})
 }
 
+// requireAppUnused returns ErrAppInUse when a connection of the store uses
+// the app with id. A record that cannot be read fails the check.
+func (s *ConnectionStore) requireAppUnused(ctx context.Context, id string) error {
+	recs, err := listAllStrict(ctx, s.conns.col, persis.ListQuery{})
+	if err != nil {
+		return fmt.Errorf("connection store: list connections: %w", err)
+	}
+	for _, rec := range recs {
+		var stored connectionRecord
+		if err := persis.Decode(rec, &stored); err != nil {
+			return fmt.Errorf("connection store: decode connection %q: %w", rec.ID, err)
+		}
+		if stored.App == id {
+			return connection.ErrAppInUse
+		}
+	}
+	return nil
+}
+
+// ShareApp shares the key with workspaces, which hold the connections
+// while projects are off. The caller checks that each workspace exists.
+func (s *ConnectionStore) ShareApp(ctx context.Context, id string, owners []string, all bool) ([]*connection.Connection, error) {
+	if all {
+		return nil, fmt.Errorf("%w: a shared key is shared with all projects only while projects are on", connection.ErrInvalid)
+	}
+	var created []*connection.Connection
+	err := s.lifecycle.Do(ctx, func(held func() error) error {
+		app, err := s.GetApp(ctx, id)
+		if err != nil {
+			return err
+		}
+		conns, err := SharedKeyConnections(ctx, s, app, owners)
+		if err != nil {
+			return err
+		}
+		for _, conn := range conns {
+			c, err := s.create(ctx, conn, held)
+			if err != nil {
+				for _, done := range created {
+					if rollbackErr := s.delete(ctx, done.Key(), held); rollbackErr != nil {
+						err = errors.Join(err, rollbackErr)
+					}
+				}
+				created = nil
+				return err
+			}
+			created = append(created, c)
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return created, nil
+}
+
+// SharedKeyConnections returns the connections that a share of app, a
+// shared key, creates in owners, whose connections store reads. It
+// returns ErrInvalid for an app that is no shared key, and a
+// *connection.ShareConflictError naming each owner that has a connection
+// of the key's name.
+func SharedKeyConnections(ctx context.Context, store connection.Store, app *connection.App, owners []string) ([]*connection.Connection, error) {
+	if !app.Provider.HoldsModelKey() {
+		return nil, fmt.Errorf("%w: app %q is no shared key", connection.ErrInvalid, app.Name)
+	}
+	conns := make([]*connection.Connection, 0, len(owners))
+	var taken []string
+	for _, owner := range owners {
+		_, err := store.Get(ctx, connection.Key{Workspace: owner, Name: app.Name})
+		switch {
+		case errors.Is(err, connection.ErrNotFound):
+		case err != nil:
+			return nil, fmt.Errorf("connection store: read connection %q of %s: %w", app.Name, owner, err)
+		default:
+			taken = append(taken, owner)
+			continue
+		}
+		conn := &connection.Connection{Workspace: owner, Name: app.Name, Provider: connection.ProviderModel, App: app.ID, Grant: connection.GrantAPIKey}
+		conn.UseSharedKey(app)
+		conns = append(conns, conn)
+	}
+	if len(taken) > 0 {
+		return nil, &connection.ShareConflictError{Name: app.Name, Owners: taken}
+	}
+	return conns, nil
+}
+
 func (s *ConnectionStore) Create(ctx context.Context, conn *connection.Connection) (*connection.Connection, error) {
+	var created *connection.Connection
+	err := s.lifecycle.Do(ctx, func(held func() error) error {
+		var err error
+		created, err = s.create(ctx, conn, held)
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	return created, nil
+}
+
+// create is Create under the lifecycle lock.
+func (s *ConnectionStore) create(ctx context.Context, conn *connection.Connection, held func() error) (*connection.Connection, error) {
 	if conn == nil {
 		return nil, errors.New("connection store: connection cannot be nil")
 	}
@@ -257,27 +369,27 @@ func (s *ConnectionStore) Create(ctx context.Context, conn *connection.Connectio
 	}
 	id := s.recordID(stored.Key())
 	rec := &persis.Record{ID: id, Data: data, CreatedAt: stored.CreatedAt, UpdatedAt: stored.UpdatedAt}
-	err = s.lifecycle.Do(ctx, func(held func() error) error {
-		if err := held(); err != nil {
-			return err
+	// DeleteApp holds the lock too, so the key stays until the create ends.
+	if stored.App != "" && stored.Provider.HoldsModelKey() {
+		if _, err := s.GetApp(ctx, stored.App); err != nil {
+			return nil, err
 		}
-		if err := s.conns.col.Create(ctx, rec); err != nil {
-			if errors.Is(err, persis.ErrConflict) {
-				return connection.ErrAlreadyExists
-			}
-			return fmt.Errorf("connection store: create connection: %w", err)
+	}
+	if err := held(); err != nil {
+		return nil, err
+	}
+	if err := s.conns.col.Create(ctx, rec); err != nil {
+		if errors.Is(err, persis.ErrConflict) {
+			return nil, connection.ErrAlreadyExists
 		}
-		// The metadata claims the key first, so a failed create never
-		// replaces the token state of a connection that holds the key.
-		if err := s.resetTokenState(ctx, &stored, held); err != nil {
-			if rollbackErr := s.conns.col.CompareAndDelete(ctx, rec); rollbackErr != nil {
-				err = errors.Join(err, rollbackErr)
-			}
-			return err
+		return nil, fmt.Errorf("connection store: create connection: %w", err)
+	}
+	// The metadata claims the key first, so a failed create never
+	// replaces the token state of a connection that holds the key.
+	if err := s.resetTokenState(ctx, &stored, held); err != nil {
+		if rollbackErr := s.conns.col.CompareAndDelete(ctx, rec); rollbackErr != nil {
+			err = errors.Join(err, rollbackErr)
 		}
-		return nil
-	})
-	if err != nil {
 		return nil, err
 	}
 	return &stored, nil
@@ -400,51 +512,56 @@ func (s *ConnectionStore) Delete(ctx context.Context, key connection.Key) error 
 	if !s.holds(key) {
 		return connection.ErrNotFound
 	}
-	id := s.recordID(key)
 	return s.lifecycle.Do(ctx, func(held func() error) error {
-		// The lock keeps Create out until every record of the connection
-		// is gone. Each removal also checks that the record still carries
-		// the connection's ID, so a delete that resumes after losing the
-		// lock never removes a later connection's records.
-		conn, err := s.Get(ctx, key)
-		if err != nil {
-			return err
-		}
-		// Secrets go first, so an interrupted delete leaves no tokens.
-		err = deleteConnectionRecord(ctx, s.tokens, id, conn.ID, held, func(rec *persis.Record) (string, error) {
-			var stored tokenStateRecord
+		return s.delete(ctx, key, held)
+	})
+}
+
+// delete is Delete under the lifecycle lock.
+func (s *ConnectionStore) delete(ctx context.Context, key connection.Key, held func() error) error {
+	id := s.recordID(key)
+	// The lock keeps Create out until every record of the connection
+	// is gone. Each removal also checks that the record still carries
+	// the connection's ID, so a delete that resumes after losing the
+	// lock never removes a later connection's records.
+	conn, err := s.Get(ctx, key)
+	if err != nil {
+		return err
+	}
+	// Secrets go first, so an interrupted delete leaves no tokens.
+	err = deleteConnectionRecord(ctx, s.tokens, id, conn.ID, held, func(rec *persis.Record) (string, error) {
+		var stored tokenStateRecord
+		err := persis.Decode(rec, &stored)
+		return stored.ConnectionID, err
+	})
+	if err != nil {
+		return fmt.Errorf("connection store: delete token state: %w", err)
+	}
+	// Catalogs are found by record ID, so one that cannot be read is
+	// removed too.
+	catalogs, err := recordIDs(ctx, s.catalogs.col, id+"/")
+	if err != nil {
+		return fmt.Errorf("connection store: list catalogs: %w", err)
+	}
+	for _, catalogID := range catalogs {
+		err := deleteConnectionRecord(ctx, s.catalogs.col, catalogID, conn.ID, held, func(rec *persis.Record) (string, error) {
+			var stored catalogRecord
 			err := persis.Decode(rec, &stored)
 			return stored.ConnectionID, err
 		})
 		if err != nil {
-			return fmt.Errorf("connection store: delete token state: %w", err)
+			return fmt.Errorf("connection store: delete catalog: %w", err)
 		}
-		// Catalogs are found by record ID, so one that cannot be read is
-		// removed too.
-		catalogs, err := recordIDs(ctx, s.catalogs.col, id+"/")
-		if err != nil {
-			return fmt.Errorf("connection store: list catalogs: %w", err)
-		}
-		for _, catalogID := range catalogs {
-			err := deleteConnectionRecord(ctx, s.catalogs.col, catalogID, conn.ID, held, func(rec *persis.Record) (string, error) {
-				var stored catalogRecord
-				err := persis.Decode(rec, &stored)
-				return stored.ConnectionID, err
-			})
-			if err != nil {
-				return fmt.Errorf("connection store: delete catalog: %w", err)
-			}
-		}
-		err = deleteConnectionRecord(ctx, s.conns.col, id, conn.ID, held, func(rec *persis.Record) (string, error) {
-			var stored connectionRecord
-			err := persis.Decode(rec, &stored)
-			return stored.ID, err
-		})
-		if err != nil {
-			return fmt.Errorf("connection store: delete connection: %w", err)
-		}
-		return nil
+	}
+	err = deleteConnectionRecord(ctx, s.conns.col, id, conn.ID, held, func(rec *persis.Record) (string, error) {
+		var stored connectionRecord
+		err := persis.Decode(rec, &stored)
+		return stored.ID, err
 	})
+	if err != nil {
+		return fmt.Errorf("connection store: delete connection: %w", err)
+	}
+	return nil
 }
 
 // deleteConnectionRecord removes record id of col while owner reads
@@ -786,6 +903,11 @@ func tokenStateError(err error) error {
 }
 
 func pendingTokenState(conn *connection.Connection) *connection.TokenState {
+	if conn.App != "" && conn.Provider.HoldsModelKey() {
+		// A connection on a shared key holds no key of its own: the key's
+		// status stands for its own.
+		return &connection.TokenState{ConnectionID: conn.ID, Status: connection.TokenStatusConnected}
+	}
 	return &connection.TokenState{ConnectionID: conn.ID, Status: connection.TokenStatusPending}
 }
 

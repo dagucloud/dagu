@@ -7,12 +7,15 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 )
 
 var (
-	ErrNotFound        = errors.New("connection not found")
-	ErrAlreadyExists   = errors.New("connection already exists")
-	ErrAppNotFound     = errors.New("oauth app not found")
+	ErrNotFound      = errors.New("connection not found")
+	ErrAlreadyExists = errors.New("connection already exists")
+	ErrAppNotFound   = errors.New("oauth app not found")
+	// ErrAppInUse reports an app that a connection uses.
+	ErrAppInUse        = errors.New("oauth app is used by a connection")
 	ErrCatalogNotFound = errors.New("tool catalog not found")
 	// ErrStaleCatalog reports a model catalog read with a credential that
 	// was replaced before it was saved.
@@ -44,12 +47,28 @@ type Store interface {
 	// increases its Generation, and a new key resets the status too.
 	UpdateApp(ctx context.Context, id string, fn func(*App) error) (*App, error)
 	// DeleteApp removes the app with id, with a shared key's model catalog,
-	// or returns ErrAppNotFound.
+	// or returns ErrAppNotFound. For a shared key, it returns ErrAppInUse
+	// while a connection uses the key, and no ShareApp or Create on the key
+	// comes between that check and the delete.
 	DeleteApp(ctx context.Context, id string) error
+	// ShareApp creates, in each owner of owners, a connection on the
+	// shared key with id, named after the key, with the grant api_key; or,
+	// with all, one in every project, and marks the key SharedWithAll, so
+	// each project created later gets one too. It refuses the whole share
+	// before any write: with ErrAppNotFound, with ErrInvalid for an app
+	// that is no shared key, for an owner that does not exist, or for all
+	// while projects are off, and with a *ShareConflictError naming each
+	// owner that has a connection of the key's name. A create that fails
+	// removes the connections created before it. It returns the created
+	// connections. No share or delete of the key, and no create or delete
+	// of a project, runs at the same time.
+	ShareApp(ctx context.Context, id string, owners []string, all bool) ([]*Connection, error)
 
 	// Create stores a new connection, assigning its ID and an empty holder
 	// HolderLocal, and returns it. It returns ErrAlreadyExists when the key
-	// is taken. The connection starts with pending token state and no
+	// is taken, and ErrAppNotFound for a connection on a shared key that
+	// does not exist. The connection starts with pending token state, or
+	// connected on a shared key, whose status stands for its own, and no
 	// catalogs, replacing any left under its key.
 	Create(ctx context.Context, conn *Connection) (*Connection, error)
 	// Get returns the connection with key, or ErrNotFound. Get and the
@@ -109,6 +128,21 @@ type Store interface {
 	// while it waited writes nothing.
 	SaveModelCatalog(ctx context.Context, conn *Connection, catalog *ModelCatalog, held func() error) error
 }
+
+// ShareConflictError reports the owners that have a connection of a shared
+// key's name already, which a share refuses.
+type ShareConflictError struct {
+	// Name is the shared key's name.
+	Name   string
+	Owners []string
+}
+
+func (e *ShareConflictError) Error() string {
+	return fmt.Sprintf("connection %q already exists in %s", e.Name, strings.Join(e.Owners, ", "))
+}
+
+// Is reports a ShareConflictError as ErrAlreadyExists.
+func (e *ShareConflictError) Is(target error) bool { return target == ErrAlreadyExists }
 
 func invalidf(format string, args ...any) error {
 	return fmt.Errorf("%w: %s", ErrInvalid, fmt.Sprintf(format, args...))

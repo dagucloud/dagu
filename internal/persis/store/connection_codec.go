@@ -47,6 +47,7 @@ type appRecord struct {
 	// as a connection's is.
 	ModelCredentialEnc string `json:"model_credential_enc,omitempty"`
 	Generation         int64  `json:"generation,omitempty"`
+	SharedWithAll      bool   `json:"shared_with_all,omitempty"`
 }
 
 type endpointsRecord struct {
@@ -258,7 +259,7 @@ func (c connectionCodec) appToRecord(app *connection.App) (*appRecord, error) {
 			Issuer: e.Issuer, IssuerInResponse: e.IssuerInResponse,
 		}
 	}
-	rec.Model, rec.Generation = modelToRecord(app.Model), app.Generation
+	rec.Model, rec.Generation, rec.SharedWithAll = modelToRecord(app.Model), app.Generation, app.SharedWithAll
 	if rec.ModelCredentialEnc, err = c.modelCredentialToRecord(app.ModelCredential); err != nil {
 		return nil, err
 	}
@@ -294,7 +295,7 @@ func (c connectionCodec) appFromRecord(rec *appRecord) (*connection.App, error) 
 			Issuer: e.Issuer, IssuerInResponse: e.IssuerInResponse,
 		}
 	}
-	app.Model, app.Generation = modelFromRecord(rec.Model), rec.Generation
+	app.Model, app.Generation, app.SharedWithAll = modelFromRecord(rec.Model), rec.Generation, rec.SharedWithAll
 	if app.ModelCredential, err = c.modelCredentialFromRecord(rec.ModelCredentialEnc); err != nil {
 		return nil, err
 	}
