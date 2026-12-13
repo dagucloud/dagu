@@ -302,10 +302,7 @@ export function opRenameStepField(
       }
       // An alias of the key would read the new name.
       if (isNode(pair.key) && pair.key.anchor) {
-        throw new OpError(
-          'unsupportedForm',
-          `The key "${last}" has an anchor.`
-        );
+        throw new OpError('invalidYaml', `The key "${last}" has an anchor.`);
       }
       if (isScalar(pair.key)) setScalarString(pair.key, name);
       else pair.key = doc.createNode(name);

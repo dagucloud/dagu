@@ -929,10 +929,10 @@ describe('opRenameStepField', () => {
   });
 
   // An alias of the key would read the new name.
-  it('gives unsupportedForm for a key with an anchor', () => {
+  it('gives invalidYaml for a key with an anchor', () => {
     const input =
       'steps:\n  - name: a\n    env:\n      &k A: "1"\n      B: *k\n';
-    expect(failure(rename(input, ['env', 'A'], 'A2'))).toBe('unsupportedForm');
+    expect(failure(rename(input, ['env', 'A'], 'A2'))).toBe('invalidYaml');
   });
 
   // The tag of a key that held a boolean would turn the name back into one.
