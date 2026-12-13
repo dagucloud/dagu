@@ -1062,6 +1062,9 @@ func (a *Agent) Run(ctx context.Context) (runErr error) {
 		if gateway := a.newModelGateway(); gateway != nil {
 			contextOpts = append(contextOpts, runtime.WithModelGateway(gateway))
 		}
+		if gateway := a.newMCPGateway(); gateway != nil {
+			contextOpts = append(contextOpts, runtime.WithMCPGateway(gateway))
+		}
 	}
 
 	if a.workDir != "" {

@@ -752,7 +752,7 @@ func (e *Engine) runtimeStores(ctx context.Context) RuntimeStores {
 	case stores.OpenConnectionStore != nil:
 		// The embedded engine has no event store, so its status changes
 		// record no event, as its runs record none.
-		stores.connectionChecker = rtagent.NewStoreConnectionChecker(stores.OpenConnectionStore, stores.ConnectionLocks, nil)
+		stores.connectionChecker = rtagent.NewStoreConnectionChecker(stores.OpenConnectionStore, stores.ConnectionLocks, stores.ConnectionCatalogLocks, nil)
 	}
 	if e.cfg.ProjectsEnabled {
 		if stores.SecretStore != nil {

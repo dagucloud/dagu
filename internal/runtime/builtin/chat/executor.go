@@ -465,6 +465,12 @@ func (e *Executor) Run(ctx context.Context) error {
 	if err := refuseWithoutGateway(ctx, e.step); err != nil {
 		return err
 	}
+	if len(e.step.LLM.MCPServers) > 0 {
+		if _, err := e.pinMCPTools(ctx); err != nil {
+			return err
+		}
+		return errMCPCallsNotEnabled
+	}
 	allMessages, err := e.executionMessages(ctx)
 	if err != nil {
 		return err

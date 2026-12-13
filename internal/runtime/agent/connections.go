@@ -16,6 +16,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/connection"
 	"github.com/dagucloud/dagu/v2/internal/connection/broker"
+	"github.com/dagucloud/dagu/v2/internal/connection/toolcatalog"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
 	"github.com/dagucloud/dagu/v2/internal/secret"
@@ -48,15 +49,17 @@ type ConnectionChecker interface {
 // NewStoreConnectionChecker returns a checker that admits connections
 // against the store open returns. Its runs take tokens from one broker
 // over that store and locks, which keeps the tokens it hands out, so a
-// run and its in-process sub-DAGs share them. It calls open once, on
-// first use. onStatusChange, when set, receives the status changes that
-// the broker's writes make.
+// run and its in-process sub-DAGs share them. Their MCP gateway lists
+// tool catalogs under catalogLocks; without them, runs have no MCP
+// gateway. It calls open once, on first use. onStatusChange, when set,
+// receives the status changes that the broker's writes make.
 func NewStoreConnectionChecker(
 	open func() (connection.Store, error),
 	locks connection.Locks,
+	catalogLocks connection.CatalogLocks,
 	onStatusChange func(context.Context, broker.StatusChange),
 ) ConnectionChecker {
-	return &storeConnectionChecker{open: open, locks: locks, onStatusChange: onStatusChange}
+	return &storeConnectionChecker{open: open, locks: locks, catalogLocks: catalogLocks, onStatusChange: onStatusChange}
 }
 
 // NewDisabledConnectionChecker returns a checker that refuses every
@@ -103,6 +106,7 @@ func (r refusedConnections) Account(context.Context, *connection.Connection) (st
 type storeConnectionChecker struct {
 	open           func() (connection.Store, error)
 	locks          connection.Locks
+	catalogLocks   connection.CatalogLocks
 	onStatusChange func(context.Context, broker.StatusChange)
 	once           sync.Once
 	store          connection.Store
@@ -111,6 +115,11 @@ type storeConnectionChecker struct {
 	// gatewayOnce makes gateway, which the runs of the checker share.
 	gatewayOnce sync.Once
 	gateway     *aigateway.Gateway
+	// catalogOnce makes catalog, the tool catalogs that the MCP gateway of
+	// the checker's runs reads.
+	catalogOnce sync.Once
+	catalog     *toolcatalog.Reader
+	catalogErr  error
 }
 
 func (c *storeConnectionChecker) load() error {
@@ -327,7 +336,8 @@ func (a *Agent) newRunConnections() runtime.Connections {
 	if a.connectionChecker == nil || a.testSideEffects != nil {
 		return nil
 	}
-	if len(a.dag.Connections) == 0 && !slices.Contains(spec.ConnectionConsumers(a.dag), spec.ConnectionConsumerModel) {
+	if len(a.dag.Connections) == 0 && len(a.dag.MCPConnections) == 0 &&
+		!slices.Contains(spec.ConnectionConsumers(a.dag), spec.ConnectionConsumerModel) {
 		return nil
 	}
 	if project := a.dagRunMgr.Project(); project != "" {
@@ -358,7 +368,7 @@ func (a *Agent) checkConnections(ctx context.Context) error {
 	}
 	project := a.dagRunMgr.Project()
 	name, state := workspace.WorkspaceLabelFromLabels(a.dag.Labels)
-	for _, ref := range a.dag.Connections {
+	for _, ref := range slices.Concat(a.dag.Connections, a.dag.MCPConnections) {
 		if ref.CheckAtUse {
 			continue
 		}

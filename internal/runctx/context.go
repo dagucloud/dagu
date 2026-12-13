@@ -83,6 +83,7 @@ type Context struct {
 	HostKeys             TrustedHostKeys     // Host keys trusted for nodes (RFC 012)
 	Connections          Connections         // Connections the DAG declares (Spec 107)
 	ModelGateway         ModelGateway        // Gateway of the model connections, in a local run (Spec 094)
+	MCPGateway           MCPGateway          // Gateway of the MCP servers of mcp_servers, in a local run (Spec 095)
 	Node                 *cmnvalue.BoundNode // The node a bound run reads as ${node.*} (RFC 013)
 	RedirectRoot         RedirectRoot
 	// SecretValues, when non-nil, holds the secret values the run resolved
@@ -666,6 +667,24 @@ type ModelTransport interface {
 func WithModelGateway(gateway ModelGateway) ContextOption {
 	return func(o *contextOptions) {
 		o.ModelGateway = gateway
+	}
+}
+
+// MCPGateway reaches the MCP servers that a run's steps name in
+// mcp_servers and holds their credentials, so no step holds one (Spec 095
+// "MCP Gateway").
+type MCPGateway interface {
+	// Tools returns the tool catalog of conn's MCP server that an attempt
+	// starts with. It fails with reconnect_required while conn is not
+	// connected or its app is invalid, and with an outcome of Spec 095
+	// Errors when a listing fails.
+	Tools(ctx context.Context, conn *connection.Connection) (*connection.Catalog, error)
+}
+
+// WithMCPGateway sets the gateway of the MCP servers of the run's steps.
+func WithMCPGateway(gateway MCPGateway) ContextOption {
+	return func(o *contextOptions) {
+		o.MCPGateway = gateway
 	}
 }
 
