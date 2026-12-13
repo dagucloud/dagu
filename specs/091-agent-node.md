@@ -86,8 +86,8 @@ shares its file with another DAG, or if the child run would go to a worker. A ch
 that the step checked, in a work directory of its own.
 
 Not implemented: for [`codex`](#the-provider-codex), the tool bridge, the skills, the typed result
-and `max_tool_iterations`, and the check of a requirements file that a Windows policy of the registry
-names; the MCP gateway of the step; the other admission errors of Spec 093; and
+and `max_tool_iterations`; the proof on Windows that the read policy of the CLI answers alike for
+every path ([Command of `codex`](#command-of-codex)), which is measured on Linux and macOS only; the MCP gateway of the step; the other admission errors of Spec 093; and
 the UI contract.
 
 [Spec 090](090-agent-tools.md) and [Spec 092](092-agent-workers.md) are its companions. Each open
@@ -676,8 +676,9 @@ replace. No secret is in the arguments of the CLI.
 
 Dagu runs `codex exec --json --ephemeral --skip-git-repo-check --strict-config`, then `--model`,
 then each setting of the attempt as one `--config key=value` argument, then `-- -`. A `--config`
-argument ranks above every configuration file of the CLI. The settings are those of the adapter,
-then these, then `developer_instructions`:
+argument ranks above every configuration file of the CLI. The CLI runs in the empty config folder
+of the attempt, which is also its `HOME`, not in the working directory of the step. The settings are
+those of the adapter, then these, then `developer_instructions`:
 
 | Settings | Effect |
 | --- | --- |
@@ -685,30 +686,37 @@ then these, then `developer_instructions`:
 | `web_search="disabled"`, `features.shell_tool=false`, `features.view_image=false`, `features.goals=false`, `features.sleep_tool=false`, `agents.enabled=false`, `tools.experimental_request_user_input.enabled=false` | The model gets none of these tools of the CLI. |
 | `features.plugins=false`, `skills.include_instructions=false`, `skills.bundled.enabled=false`, `project_doc_max_bytes=0` | No plugin, skill or instruction file of the host or the project reaches the model. |
 | `check_for_update_on_startup=false`, `features.statsig_gates=false`, `analytics.enabled=false`, `feedback.enabled=false`, `otel.metrics_exporter="none"`, `history.persistence="none"` | The CLI sends no other traffic and keeps no history. |
+| `project_root_markers=[]` | No folder around the working directory counts as a project. |
+| `default_permissions="dagu"`, `permissions.dagu.filesystem={"/"="deny"}` | The sandbox denies each read of a tool. |
 
-The rule for a tool of the CLI is its effect. A tool that the CLI keeps for a model, such as its
-file-edit tool or its JavaScript tool, has no effect: the read-only sandbox refuses each write, and
-the JavaScript tool reaches no file, network or process. `CODEX_HOME` is a new, empty folder of the
-attempt ([Spec 093](093-model-connections.md#clis)), so no configuration, sign-in or skill of the
-user loads, and no configuration of the project loads, since the empty folder trusts no project. A
-file that the CLI reads and that reaches neither the model nor the route, such as the description of
-a skill of the host, is not a tool.
+The rule for a tool of the CLI is its effect. Reading a file, learning whether a file exists or
+whether it holds a text, is an effect. A tool that the CLI keeps for a model, such as its file-edit
+tool or its JavaScript tool, has no effect: the sandbox denies each write and each read of a tool,
+so a tool that reads a file, such as the check of a patch, answers the same for every path, whether
+the file exists or not, and the JavaScript tool reaches no file, network or process.
+
+`CODEX_HOME` is a new, empty folder of the attempt ([Spec 093](093-model-connections.md#clis)), and
+the CLI runs in it with it as its `HOME`. So no configuration, sign-in or skill of the user loads,
+no configuration or skill of a repository loads, and no skill of the host, the user or the working
+directory reaches the model, also when the prompt names it with `$<name>`.
 
 #### Configuration of the host
 
-Some configuration of codex does not come from `CODEX_HOME`, and an argument cannot override all of
-it: a configuration of the system, a managed configuration that ranks above the arguments, and
-requirements that can name a provider, a model catalog or a configuration server. Such a
-configuration can add an MCP server or change the model route. While the host has one, a step of
-`codex` fails before its CLI starts, and the error names the file. Dagu looks for these files:
+Some configuration and some skills of codex do not come from `CODEX_HOME` or `HOME`, and an argument
+cannot override them: a configuration of the system, a managed configuration that ranks above the
+arguments, requirements that can name a provider, a model catalog or a configuration server, and
+the skills of the system. Such a file can add an MCP server, change the model route or give the
+model a skill. While the host has one, a step of `codex` fails before its CLI starts, and the error
+names the file. Dagu looks for these, as codex finds them:
 
-| OS | Files |
+| OS | Files and folders |
 | --- | --- |
-| Linux and macOS | `/etc/codex/config.toml`, `/etc/codex/managed_config.toml`, `/etc/codex/requirements.toml` |
+| Linux and macOS | `/etc/codex/config.toml`, `/etc/codex/managed_config.toml`, `/etc/codex/requirements.toml`, `/etc/codex/skills` |
 | macOS | Also the managed preferences of the domain `com.openai.codex` in `/Library/Managed Preferences` |
-| Windows | `config.toml` and `requirements.toml` in `%ProgramData%\OpenAI\Codex` |
+| Windows | `config.toml` and `skills` in the folder `OpenAI\Codex` of the known folder ProgramData; the requirements file that the machine policy `SOFTWARE\Policies\OpenAI\Codex` names in `RequirementsPath`, or else `requirements.toml` in that folder; and `.agents\skills` in the known folder of the profile of the user, which codex reads whatever `HOME` is |
 
-A file whose presence Dagu cannot read counts as present.
+A file whose presence Dagu cannot read counts as present, and so does a policy that Dagu cannot
+read.
 
 ### Stream of `codex`
 
