@@ -88,7 +88,10 @@ func (r *ModelsReader) ReadModels(ctx context.Context, conn *connection.Connecti
 		return nil, false, errors.New("the models URL of the connection is not valid")
 	}
 	anthropic := protocol == connection.ProtocolAnthropicMessages
-	echoes := credentialEchoes(key.Credential)
+	echoes, err := credentialEchoes(key.Credential)
+	if err != nil {
+		return nil, false, err
+	}
 	list := modelList{seen: map[string]bool{}, echoes: echoes}
 	after := ""
 	sent := map[string]bool{}
@@ -320,14 +323,30 @@ type echoes struct {
 	paths []string
 }
 
+// errUnsettledSecret refuses a read whose credential holds a secret that
+// still decodes after the passes of normalizeEcho, since the echo check
+// could not compare it whole.
+var errUnsettledSecret = errors.New("a secret of the connection has too many levels of escaping for the echo check")
+
 // credentialEchoes returns the secrets of cred: its key; each base URL
 // path past its origin that no preset publishes, without its outer
 // slashes; and each segment of such a path, split before decoding, of at
-// least 8 bytes that no preset publishes (Spec 093 "Binding").
-func credentialEchoes(cred connection.ModelCredential) echoes {
+// least 8 bytes that no preset publishes (Spec 093 "Binding"). It fails
+// with errUnsettledSecret when one of them does not settle.
+func credentialEchoes(cred connection.ModelCredential) (echoes, error) {
 	var out echoes
+	normalize := func(s string) (string, error) {
+		n, settled := normalizeEcho(s)
+		if !settled {
+			return "", errUnsettledSecret
+		}
+		return n, nil
+	}
 	if cred.Key != "" {
-		key, _ := normalizeEcho(cred.Key)
+		key, err := normalize(cred.Key)
+		if err != nil {
+			return echoes{}, err
+		}
 		out.parts = append(out.parts, key)
 	}
 	for _, endpoint := range cred.Endpoints {
@@ -339,15 +358,21 @@ func credentialEchoes(cred connection.ModelCredential) echoes {
 		if escaped == "" {
 			continue
 		}
-		path, _ := normalizeEcho(escaped)
+		path, err := normalize(escaped)
+		if err != nil {
+			return echoes{}, err
+		}
 		out.paths = append(out.paths, path)
 		for segment := range strings.SplitSeq(escaped, "/") {
-			if segment, _ = normalizeEcho(segment); len(segment) >= minEchoSegment && !connection.IsPresetPathSegment(segment) {
+			if segment, err = normalize(segment); err != nil {
+				return echoes{}, err
+			}
+			if len(segment) >= minEchoSegment && !connection.IsPresetPathSegment(segment) {
 				out.parts = append(out.parts, segment)
 			}
 		}
 	}
-	return out
+	return out, nil
 }
 
 // holds reports whether s echoes the credential, so s may be neither
@@ -355,12 +380,13 @@ func credentialEchoes(cred connection.ModelCredential) echoes {
 // normalized alike, lower-cased and percent-decoded until nothing more
 // decodes ("+" stays "+"). s counts as an echo, undecoded, when it has more
 // than 1024 bytes, the most that the 256 characters of a model ID take, or
-// when it still decodes after 3 passes. Otherwise s echoes the credential
-// when its normalized form contains the key or a secret path segment
-// anywhere, or contains a whole private path that starts and ends at a
-// token boundary: the start or end of s, or a byte other than a letter, a
-// digit, or one of "-._~:". So a base path /v2 drops echo/v2 but keeps
-// llama3:v2 and deepseek-ai/DeepSeek-V2.
+// when it still decodes after 3 passes; a credential with a secret that
+// still decodes after 3 passes fails the read instead. Otherwise s echoes
+// the credential when its normalized form contains the key or a secret
+// path segment anywhere, or contains a whole private path that starts and
+// ends at a token boundary: the start or end of s, or a byte other than a
+// letter, a digit, or one of "-._~:". So a base path /v2 drops echo/v2 but
+// keeps llama3:v2 and deepseek-ai/DeepSeek-V2.
 func (e echoes) holds(s string) bool {
 	if len(s) > maxEchoInput {
 		return true
@@ -391,8 +417,9 @@ func (e echoes) holds(s string) bool {
 }
 
 // normalizeEcho lower-cases s and percent-decodes it, at most 3 times, so
-// every escaping of a secret compares equal to it. settled is false when s
-// would still decode after that.
+// every escaping of a secret compares equal to it. One more unescape call
+// only probes whether s would still decode; settled is false when it would,
+// and its result is discarded.
 func normalizeEcho(s string) (normalized string, settled bool) {
 	s = strings.ToLower(s)
 	for range maxEchoDecodes + 1 {

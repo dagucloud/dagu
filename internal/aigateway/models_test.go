@@ -228,7 +228,8 @@ func TestReadModelsErrors(t *testing.T) {
 // segments match anywhere, a whole private path only between token
 // boundaries, after both sides are lower-cased and percent-decoded; a
 // string over 1024 bytes, or one that still decodes after 3 passes, counts
-// as an echo.
+// as an echo, and a secret that still decodes after 3 passes refuses the
+// check.
 func TestCredentialEchoRule(t *testing.T) {
 	t.Parallel()
 	const key = "sk-Key+Val/42xyz"
@@ -250,6 +251,7 @@ func TestCredentialEchoRule(t *testing.T) {
 		{"SecretSegmentDecoded", "/team/abc%2Fsecret-token-1", "x-abc/secret-token-1", true},
 		{"ShortSegmentAlone", "/team/abc%2Fsecret-token-1", "team-model", false},
 		{"EscapedThreeTimes", "/tenant/k9z2a1", "tenant%25252Fk9z2a1", true},
+		{"NoSecretEscapedThreeTimes", "/tenant/k9z2a1", "m%25252Fx", false},
 		{"StillDecodesAfterThreePasses", "/tenant/k9z2a1", "m%2525252Fx", true},
 		{"AtSizeLimit", "/v2", strings.Repeat("a", 1024), false},
 		{"OverSizeLimit", "/v2", strings.Repeat("a", 1025), true},
@@ -260,9 +262,21 @@ func TestCredentialEchoRule(t *testing.T) {
 			cred := connection.ModelCredential{Key: key, Endpoints: map[connection.Protocol]connection.ModelEndpoint{
 				connection.ProtocolOpenAIChat: {BaseURL: "https://models.example.com" + tt.path, Auth: connection.AuthBearer},
 			}}
-			assert.Equal(t, tt.echoes, aigateway.EchoesCredential(cred, tt.candidate))
+			echoes, err := aigateway.EchoesCredential(cred, tt.candidate)
+			require.NoError(t, err)
+			assert.Equal(t, tt.echoes, echoes)
 		})
 	}
+	// A private path that still decodes after 3 passes cannot be compared
+	// whole, so nothing is checked against it.
+	t.Run("SecretStillDecodes", func(t *testing.T) {
+		t.Parallel()
+		cred := connection.ModelCredential{Key: key, Endpoints: map[connection.Protocol]connection.ModelEndpoint{
+			connection.ProtocolOpenAIChat: {BaseURL: "https://models.example.com/x%2525252Fy-secret", Auth: connection.AuthBearer},
+		}}
+		_, err := aigateway.EchoesCredential(cred, "gpt-5")
+		require.Error(t, err)
+	})
 }
 
 // A whole base URL path matches only up to a path boundary, so a short

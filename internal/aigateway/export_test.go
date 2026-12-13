@@ -37,9 +37,10 @@ func NewWithAudit(cfg Config, audit AuditFunc) (*Gateway, error) {
 }
 
 // EchoesCredential reports whether s echoes cred, by the rule of the models
-// reader.
-func EchoesCredential(cred connection.ModelCredential, s string) bool {
-	return credentialEchoes(cred).holds(s)
+// reader, or why cred cannot be checked.
+func EchoesCredential(cred connection.ModelCredential, s string) (bool, error) {
+	echoes, err := credentialEchoes(cred)
+	return err == nil && echoes.holds(s), err
 }
 
 // OpenStreams returns the number of streams of g that are open now.
