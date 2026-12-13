@@ -26187,10 +26187,9 @@ components:
           type: string
           format: date-time
           nullable: true
-          x-go-type: nullable.Nullable[time.Time]
-          x-go-type-import:
-            path: github.com/oapi-codegen/nullable
+          x-go-type: NullableTime
           x-go-type-skip-optional-pointer: true
+          x-omitzero: true
           description: "New time from which the key fails. A past time expires the key at once; null removes the expiry."
 
     ServiceAccount:
@@ -26376,10 +26375,9 @@ components:
           type: string
           format: date-time
           nullable: true
-          x-go-type: nullable.Nullable[time.Time]
-          x-go-type-import:
-            path: github.com/oapi-codegen/nullable
+          x-go-type: NullableTime
           x-go-type-skip-optional-pointer: true
+          x-omitzero: true
           description: "New time from which the key fails. A past time expires the key at once; null removes the expiry."
 
     SuccessResponse:

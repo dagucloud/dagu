@@ -16,7 +16,6 @@ import (
 	"github.com/dagucloud/dagu/v2/api/v1"
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/test"
-	"github.com/oapi-codegen/nullable"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -374,7 +373,7 @@ func TestServiceAccounts_KeyExpiry(t *testing.T) {
 	second := createServiceAccountKey(t, server, admin, account.Id, "ci-2")
 
 	var updated api.APIKeyResponse
-	server.Client().Patch(keysPath+"/"+first.ApiKey.Id, api.UpdateServiceAccountKeyRequest{ExpiresAt: nullable.NewNullableWithValue(past)}).
+	server.Client().Patch(keysPath+"/"+first.ApiKey.Id, api.UpdateServiceAccountKeyRequest{ExpiresAt: api.NullableTime{Set: true, Time: &past}}).
 		WithBearerToken(admin).ExpectStatus(http.StatusOK).Send(t).Unmarshal(t, &updated)
 	require.NotNil(t, updated.ApiKey.ExpiresAt)
 	assert.True(t, past.Equal(*updated.ApiKey.ExpiresAt))

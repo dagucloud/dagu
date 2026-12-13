@@ -15,7 +15,6 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/auth"
 	"github.com/dagucloud/dagu/v2/internal/license"
 	authservice "github.com/dagucloud/dagu/v2/internal/service/auth"
-	"github.com/oapi-codegen/nullable"
 )
 
 // communityAPIKeyLimit caps the API keys of a server without a license that
@@ -501,14 +500,10 @@ func sharedAccountError(account *auth.ServiceAccount) *Error {
 
 // setExpiryChange puts a requested change of a key's expiry into input: a
 // time sets the expiry and null removes it.
-func setExpiryChange(input *authservice.UpdateAPIKeyInput, expiresAt nullable.Nullable[time.Time]) {
-	switch {
-	case !expiresAt.IsSpecified():
-	case expiresAt.IsNull():
-		input.ClearExpiresAt = true
-	default:
-		value := expiresAt.MustGet()
-		input.ExpiresAt = &value
+func setExpiryChange(input *authservice.UpdateAPIKeyInput, expiresAt api.NullableTime) {
+	if expiresAt.Set {
+		input.ExpiresAt = expiresAt.Time
+		input.ClearExpiresAt = expiresAt.Time == nil
 	}
 }
 

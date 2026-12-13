@@ -19,7 +19,6 @@ import (
 	persisfile "github.com/dagucloud/dagu/v2/internal/persis/file"
 	"github.com/dagucloud/dagu/v2/internal/service/frontend"
 	"github.com/dagucloud/dagu/v2/internal/test"
-	"github.com/oapi-codegen/nullable"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -658,7 +657,7 @@ func TestAPIKeys_Expiry(t *testing.T) {
 	server.Client().Get("/api/v1/dag-runs").WithBearerToken(created.Key).ExpectStatus(http.StatusOK).Send(t)
 
 	keyPath := "/api/v1/api-keys/" + created.ApiKey.Id
-	expiring := server.Client().Patch(keyPath, api.UpdateAPIKeyRequest{ExpiresAt: nullable.NewNullableWithValue(past)}).
+	expiring := server.Client().Patch(keyPath, api.UpdateAPIKeyRequest{ExpiresAt: api.NullableTime{Set: true, Time: &past}}).
 		WithBearerToken(admin).ExpectStatus(http.StatusOK).Send(t)
 	expired := server.Client().Get("/api/v1/dag-runs").WithBearerToken(created.Key).ExpectStatus(http.StatusUnauthorized).Send(t)
 	unknown := server.Client().Get("/api/v1/dag-runs").WithBearerToken("dagu_unknownKey").ExpectStatus(http.StatusUnauthorized).Send(t)
@@ -669,7 +668,7 @@ func TestAPIKeys_Expiry(t *testing.T) {
 	require.Len(t, list.ApiKeys, 1)
 	assert.Equal(t, true, valueOf(list.ApiKeys[0].Expired))
 
-	server.Client().Patch(keyPath, api.UpdateAPIKeyRequest{ExpiresAt: nullable.NewNullNullable[time.Time]()}).
+	server.Client().Patch(keyPath, api.UpdateAPIKeyRequest{ExpiresAt: api.NullableTime{Set: true}}).
 		WithBearerToken(admin).ExpectStatus(http.StatusOK).Send(t)
 	var got api.APIKeyResponse
 	server.Client().Get(keyPath).WithBearerToken(admin).ExpectStatus(http.StatusOK).Send(t).Unmarshal(t, &got)
