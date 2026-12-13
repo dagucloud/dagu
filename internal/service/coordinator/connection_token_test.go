@@ -48,8 +48,9 @@ import (
 // that declares the connection work, calling its service mail. Its local
 // DAG calendar calls work's calendar, which is not one of its services,
 // unlabeled declares notify, the name of the notification connection, and
-// models declares work for claude. The attempt was dispatched with the claim
-// token claim-1 and accepted with the worker certificate cert-a.
+// models declares work for claude. The DAG names docs only in mcp_servers.
+// The attempt was dispatched with the claim token claim-1 and accepted with
+// the worker certificate cert-a.
 type connectionRun struct {
 	handler    *coordinator.Handler
 	attemptKey string
@@ -113,9 +114,10 @@ func newConnectionRun(t *testing.T) connectionRun {
 	require.NoError(t, err)
 
 	dag := &ir.DAG{
-		Name:        "mail-dag",
-		Labels:      ir.NewLabels([]string{"workspace=ops"}),
-		Connections: []ir.ConnectionRef{{Name: "work", Servers: []string{"mail"}}},
+		Name:           "mail-dag",
+		Labels:         ir.NewLabels([]string{"workspace=ops"}),
+		Connections:    []ir.ConnectionRef{{Name: "work", Servers: []string{"mail"}}},
+		MCPConnections: []ir.ConnectionRef{{Name: "docs", Consumers: []string{connection.ConsumerMCPServers}}},
 		LocalDAGs: map[string]*ir.DAG{
 			"calendar": {
 				Name:        "calendar",
@@ -335,6 +337,47 @@ func TestResolveConnectionTokenStatic(t *testing.T) {
 	assert.ErrorContains(t, err, "a static mcp connection serves only mcp_servers")
 	assert.NotContains(t, err.Error(), "static-token")
 	assert.NotContains(t, err.Error(), "path-secret")
+}
+
+// A connection that the DAG names only in mcp_servers serves the MCP
+// gateway alone (Spec 107 "Workers"): a token request is denied as for an
+// undeclared connection, as a coordinator that does not know the field
+// denies it, and a check answers its provider, grant, and host, with no
+// token and nothing of its URL past the host.
+func TestResolveConnectionTokenGatewayOnly(t *testing.T) {
+	t.Parallel()
+	run := newConnectionRun(t)
+	ctx := context.Background()
+	app, err := run.conns.CreateApp(ctx, &connection.App{
+		Name: "docs", Provider: connection.ProviderMCP, Kind: connection.AppKindBYO, ClientID: "client",
+		ClientType: connection.ClientTypeWeb,
+		Endpoints:  &connection.Endpoints{Authorize: "https://auth.example.com/authorize", Token: "https://auth.example.com/token"},
+	})
+	require.NoError(t, err)
+	conn, err := run.conns.Create(ctx, &connection.Connection{
+		Workspace: "ops", Name: "docs", Provider: connection.ProviderMCP, App: app.ID,
+		Grant: connection.GrantAuthorizationCode, Resource: "https://docs.example.com/mcp/path-secret",
+	})
+	require.NoError(t, err)
+	_, err = run.conns.UpdateTokenState(ctx, conn, func(st *connection.TokenState) error {
+		st.Status = connection.TokenStatusConnected
+		st.AccessTokens = map[string]connection.AccessToken{"": {Token: "docs-token", ExpiresAt: time.Now().Add(time.Hour)}}
+		return nil
+	})
+	require.NoError(t, err)
+
+	resp, err := run.resolve(&coordinatorv1.ResolveConnectionTokenRequest{Connection: "docs"})
+	assert.Equal(t, codes.PermissionDenied, status.Code(err))
+	assert.ErrorContains(t, err, "connection access denied")
+	assert.Nil(t, resp)
+
+	resp, err = run.resolve(&coordinatorv1.ResolveConnectionTokenRequest{Connection: "docs", CheckOnly: true})
+	require.NoError(t, err)
+	assert.Empty(t, resp.GetAccessToken())
+	assert.True(t, proto.Equal(&coordinatorv1.ConnectionBinding{
+		Provider: string(connection.ProviderMCP), Grant: string(connection.GrantAuthorizationCode),
+		BoundHosts: []string{"docs.example.com"},
+	}, resp.GetBinding()), "binding: %v", resp.GetBinding())
 }
 
 // A connection that needs reconnecting fails with a detail that a pending

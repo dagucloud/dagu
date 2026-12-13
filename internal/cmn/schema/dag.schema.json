@@ -8803,6 +8803,9 @@
         "max_file_chars": {
           "$ref": "#/definitions/llmConfig/properties/max_file_chars"
         },
+        "mcp_servers": {
+          "$ref": "#/definitions/mcpServers"
+        },
         "provider": {
           "$ref": "#/definitions/llmConfig/properties/provider"
         },
@@ -8815,6 +8818,40 @@
       },
       "allOf": [{ "$ref": "#/definitions/chatConnectionRules" }],
       "description": "Configuration for action: chat.completion."
+    },
+    "mcpServers": {
+      "type": "array",
+      "items": {
+        "oneOf": [
+          {
+            "$ref": "#/definitions/connectionName",
+            "description": "The name of an mcp connection of the run's project."
+          },
+          {
+            "type": "object",
+            "required": ["connection"],
+            "additionalProperties": false,
+            "properties": {
+              "connection": {
+                "type": "string",
+                "minLength": 1,
+                "description": "The name of an mcp connection of the run's project."
+              },
+              "tools": {
+                "type": "array",
+                "items": { "type": "string", "pattern": "\\S" },
+                "description": "The tools that the step offers. Left out, every tool of the server; empty, none."
+              },
+              "unattended": {
+                "type": "array",
+                "items": { "type": "string", "pattern": "\\S" },
+                "description": "The offered tools that the step may call without a person."
+              }
+            }
+          }
+        ]
+      },
+      "description": "MCP servers that the step reaches through the MCP gateway, each an mcp connection. In this version a step with mcp_servers checks them when it starts and then fails with mcp_calls_not_enabled."
     },
     "modelFiles": {
       "oneOf": [

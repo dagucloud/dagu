@@ -168,6 +168,28 @@ type LLMConfig struct {
 	// MaxFileChars bounds the text of all the Files together, in
 	// characters. Default is DefaultMaxFileChars.
 	MaxFileChars *int `json:"maxFileChars,omitempty"`
+	// MCPServers are the MCP servers of a chat.completion step, in the
+	// order written (Spec 095 "One Key"). Empty, not nil, when the key
+	// holds an empty list, which the snapshot keeps.
+	MCPServers []MCPServer `json:"mcpServers,omitzero"`
+}
+
+// MCPServer is an entry of mcp_servers that names an mcp connection.
+type MCPServer struct {
+	// Connection names the mcp connection.
+	Connection string `json:"connection"`
+	// Tools are the tools that the step offers. Nil offers every tool of
+	// the server's catalog, and an empty list offers none.
+	Tools []string `json:"tools"`
+	// Unattended are the tools that run without a person.
+	Unattended []string `json:"unattended,omitempty"`
+}
+
+// ToolName returns the name that the MCP gateway gives tool, a tool of the
+// server: <connection>__<tool>, with each character outside [A-Za-z0-9_-]
+// replaced by an underscore (Spec 095 "Tool Names").
+func (s MCPServer) ToolName(tool string) string {
+	return toolName(s.Connection + "__" + tool)
 }
 
 // DefaultMaxFileChars bounds the text of a chat step's files when the step

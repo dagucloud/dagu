@@ -421,6 +421,20 @@ func TestStaticCatalogFreshness(t *testing.T) {
 	assert.Len(t, f.srv.requests(), 12)
 }
 
+// A 403 Bearer challenge of insufficient_scope fails a static listing,
+// naming the scope with the stored values masked.
+func TestStaticCatalogInsufficientScope(t *testing.T) {
+	t.Parallel()
+	f := newStaticFixture(t, func(w http.ResponseWriter, _ *http.Request, _ json.RawMessage, _ string) {
+		w.Header().Set("WWW-Authenticate", `Bearer error="insufficient_scope", scope="docs.write token-secret-value"`)
+		w.WriteHeader(http.StatusForbidden)
+	})
+
+	_, err := f.staticReader(t).Catalog(testCtx(t), f.static, "")
+	require.ErrorContains(t, err, `insufficient_scope: the server needs the scope "docs.write *******"`)
+	f.assertNothingSaved(t, err)
+}
+
 // A rotation during a listing leaves nothing saved, and the reader that
 // started the listing and one that joined it both fail with
 // connection_changed.

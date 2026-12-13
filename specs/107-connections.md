@@ -206,10 +206,14 @@ Implemented so far:
   `http.request`, a mail account, or `smtp`, as warnings that block no
   save. It does not yet warn on an app with `agent` set.
 
-Not implemented yet: the rules of this spec for `mcp_servers` and the MCP
-gateway of [Spec 095](095-mcp-servers.md#mcp-gateway), in
-[Tool Catalog](#tool-catalog) for the gateway's own catalog of an OAuth
-connection, [Workers](#workers), and [Run Records](#run-records).
+The rules of this spec for `mcp_servers` of a `chat.completion` step are
+implemented as far as [Spec 095](095-mcp-servers.md#status) states: its
+connections are declared and admitted, the MCP gateway reads its own
+catalog of an OAuth connection ([Tool Catalog](#tool-catalog)), and the
+coordinator answers a connection that a DAG names only in `mcp_servers`
+to a check-only request alone ([Workers](#workers)). Not implemented yet:
+a worker that reports the consumer `mcp_servers`, and
+[Run Records](#run-records).
 
 Google documents that revoking a token ends the account's grant to every
 client of the project, so [Token Cleanup](#token-cleanup) leaves Google's

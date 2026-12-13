@@ -32,6 +32,8 @@ type (
 	Connections = runctx.Connections
 	// ModelGateway sends the model requests of a run's steps.
 	ModelGateway = runctx.ModelGateway
+	// MCPGateway reaches the MCP servers of a run's steps.
+	MCPGateway = runctx.MCPGateway
 	// ModelTransport carries a step's model requests to the gateway.
 	ModelTransport = runctx.ModelTransport
 	// SkillFiles gives the files of a version of a skill.
@@ -132,6 +134,8 @@ var (
 	WithConnections = runctx.WithConnections
 	// WithModelGateway sets the gateway of the run's model requests.
 	WithModelGateway = runctx.WithModelGateway
+	// WithMCPGateway sets the gateway of the MCP servers of the run's steps.
+	WithMCPGateway = runctx.WithMCPGateway
 	// WithSkillsDir sets the skills directory of the run's project.
 	WithSkillsDir = runctx.WithSkillsDir
 	// WithSkillFiles sets the source of the files of the run's skills.

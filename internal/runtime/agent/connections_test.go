@@ -39,8 +39,9 @@ func (c *missingConnections) CheckConnection(_ context.Context, workspace string
 
 func (c *missingConnections) Connections(string) runtime.Connections { return nil }
 
-// Every declared connection is checked in the run's workspace, and a failed
-// check fails the run before its first step, naming each connection.
+// Every declared connection, those of mcp_servers included, is checked in
+// the run's workspace, and a failed check fails the run before its first
+// step, naming each connection.
 func TestAgent_ConnectionCheckFailsBeforeAnyStep(t *testing.T) {
 	t.Parallel()
 
@@ -57,12 +58,16 @@ steps:
   - name: send
     action: mcp.call
     with: {connection: ops-mail, tool: send}
+  - name: ask
+    action: chat.completion
+    with: {provider: openai, model: gpt-4o, prompt: Hi., mcp_servers: [docs]}
 `)
 	checker := &missingConnections{}
 	dagAgent := dag.Agent(test.WithAgentOptions(agent.Options{ConnectionChecker: checker}))
 	err := dagAgent.Run(dagAgent.Context)
 	require.ErrorContains(t, err, `connection "work-google" not found`)
 	require.ErrorContains(t, err, `connection "ops-mail" not found`)
+	require.ErrorContains(t, err, `connection "docs" not found`)
 	require.Equal(t, ir.Failed, dagAgent.Status(th.Context).Status)
 
 	// The stored status names the connections, so the run page shows them.
@@ -71,7 +76,7 @@ steps:
 	require.Contains(t, stored.Error, `connection "work-google" not found`)
 	require.Contains(t, stored.Error, `connection "ops-mail" not found`)
 
-	require.Equal(t, []string{"ops/work-google[gmail]", "ops/ops-mail[]"}, checker.checks)
+	require.Equal(t, []string{"ops/work-google[gmail]", "ops/ops-mail[]", "ops/docs[]"}, checker.checks)
 	for _, node := range dagAgent.Status(th.Context).Nodes {
 		require.Equal(t, ir.NodeNotStarted, node.Status, "step %q ran", node.Step.Name)
 	}
@@ -239,7 +244,7 @@ func TestStoreConnections(t *testing.T) {
 	}
 	setToken("at-1")
 
-	checker := agent.NewStoreConnectionChecker(stores.ConnectionStore, stores.ConnectionLocks(), nil)
+	checker := agent.NewStoreConnectionChecker(stores.ConnectionStore, stores.ConnectionLocks(), nil, nil)
 	conns := checker.Connections("ops")
 	conn, err := conns.Connection(ctx, "work")
 	require.NoError(t, err)
@@ -289,7 +294,7 @@ func TestRefusedConnectionGetsNoToken(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	checker := agent.NewStoreConnectionChecker(stores.ConnectionStore, stores.ConnectionLocks(), nil)
+	checker := agent.NewStoreConnectionChecker(stores.ConnectionStore, stores.ConnectionLocks(), nil, nil)
 	ctx = runtime.NewContext(ctx, &ir.DAG{Name: "refused"}, "run-1", "dag.log", runtime.WithConnections(checker.Connections("ops")))
 	node := runtime.NewNode(ir.Step{
 		Name: "get",
@@ -303,4 +308,56 @@ func TestRefusedConnectionGetsNoToken(t *testing.T) {
 
 	require.ErrorContains(t, err, `connection "work": with.connection cannot use an mcp connection`)
 	require.Zero(t, provider.TokenCalls())
+}
+
+// The MCP gateway checks a connection's status before it reads a catalog:
+// a pending connection fails with reconnect_required and is never listed.
+func TestMCPGatewayPending(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	stores := file.NewServerStores(&config.Config{Paths: config.PathsConfig{DataDir: t.TempDir()}})
+	store, err := stores.ConnectionStore()
+	require.NoError(t, err)
+	app, err := store.CreateApp(ctx, &connection.App{
+		Name: "docs", Provider: connection.ProviderMCP, Kind: connection.AppKindBYO,
+		ClientID: "client", ClientType: connection.ClientTypeWeb,
+		Endpoints: &connection.Endpoints{Authorize: "https://auth.example.com/authorize", Token: "https://auth.example.com/token"},
+	})
+	require.NoError(t, err)
+	conn, err := store.Create(ctx, &connection.Connection{
+		Workspace: "ops", Name: "docs", Provider: connection.ProviderMCP, Resource: "https://docs.example.com/mcp",
+		App: app.ID, Grant: connection.GrantAuthorizationCode,
+	})
+	require.NoError(t, err)
+
+	checker := agent.NewStoreConnectionChecker(stores.ConnectionStore, stores.ConnectionLocks(), stores.ConnectionCatalogLocks(), nil)
+	gateway := checker.(agent.MCPGatewaySource).MCPGateway()
+	_, err = gateway.Tools(ctx, conn)
+	require.ErrorIs(t, err, broker.ErrReconnectRequired)
+	_, err = store.Catalog(ctx, conn, "mcp-gateway")
+	require.ErrorIs(t, err, connection.ErrCatalogNotFound)
+}
+
+// A local chat step with an empty mcp_servers, in a run that declares no
+// connection, makes its start checks and fails with mcp_calls_not_enabled.
+func TestAgent_EmptyMCPServers(t *testing.T) {
+	t.Parallel()
+
+	th := test.Setup(t)
+	dag := th.DAG(t, `
+steps:
+  - name: ask
+    action: chat.completion
+    with: {provider: openai, model: gpt-4o, prompt: Hi., mcp_servers: []}
+`)
+	stores := file.NewServerStores(th.Config)
+	checker := agent.NewStoreConnectionChecker(stores.ConnectionStore, stores.ConnectionLocks(), stores.ConnectionCatalogLocks(), nil)
+	dagAgent := dag.Agent(test.WithAgentOptions(agent.Options{ConnectionChecker: checker}))
+	require.Error(t, dagAgent.Run(dagAgent.Context))
+
+	nodes := dagAgent.Status(th.Context).Nodes
+	require.Len(t, nodes, 1)
+	require.Equal(t, ir.NodeFailed, nodes[0].Status)
+	require.Contains(t, nodes[0].Error, "mcp_calls_not_enabled")
 }

@@ -96,6 +96,63 @@ func TestConnections_CheckedOnWorker(t *testing.T) {
 	}
 }
 
+// docsChildDAG is a child DAG, stored in a file of its own, whose chat step
+// names the mcp connection docs in mcp_servers. Its parent does not walk
+// it, so the parent goes to a worker, which runs it in process.
+const docsChildDAG = `
+name: docs-child
+labels:
+  - workspace=ops
+steps:
+  - name: ask
+    action: chat.completion
+    with:
+      provider: openai
+      model: gpt-5
+      prompt: Find the release notes.
+      mcp_servers: [docs]
+`
+
+// A step with mcp_servers in a child DAG that runs in the process of its
+// parent on a worker fails when it starts with connection_forbidden, and
+// says to dispatch the child to a worker of its own (Spec 095 "On a
+// Worker"). The coordinator admits the connection, so the step starts.
+func TestConnections_MCPServersInProcessChild(t *testing.T) {
+	t.Parallel()
+	f := newTestFixture(t, `
+worker_selector:
+  test: "true"
+labels:
+  - workspace=ops
+steps:
+  - name: child
+    action: dag.run
+    with:
+      dag: docs-child
+`)
+	f.coord.CreateDAGFile(t, f.coord.Config.Paths.DAGsDir, "docs-child", []byte(docsChildDAG))
+	store, err := persisfile.NewServerStores(f.coord.Config).ConnectionStore()
+	require.NoError(t, err)
+	_, err = store.Create(f.coord.Context, &connection.Connection{
+		Workspace: "ops", Name: "docs", Provider: connection.ProviderMCP, Grant: connection.GrantStatic,
+		Resource: "https://docs.example.com",
+	})
+	require.NoError(t, err)
+
+	_, err = f.dispatchDirect()
+	require.NoError(t, err)
+	status := f.waitForStatus(ir.Failed, executionStatusTimeout())
+	require.Len(t, status.Nodes, 1)
+	require.Len(t, status.Nodes[0].SubRuns, 1)
+
+	rootRef := ir.NewDAGRunRef(status.Name, status.DAGRunID)
+	child := readDistributedSubAttemptStatus(t, f, rootRef, status.Nodes[0].SubRuns[0].DAGRunID)
+	require.Equal(t, ir.Failed, child.Status)
+	require.Len(t, child.Nodes, 1, "child error: %s", child.Error)
+	require.Contains(t, child.Nodes[0].Error, "connection_forbidden")
+	require.Contains(t, child.Nodes[0].Error, "worker_selector")
+}
+
 // exportDAG puts work-google's token in the environment of a step on a
 // worker. The step prints the token in hex, which no mask hides, and as
 // it is.

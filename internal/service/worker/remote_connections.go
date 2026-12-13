@@ -55,7 +55,10 @@ type remoteConnections struct {
 	// claimToken is the claim token of the run's task, which proves to the
 	// coordinator that the attempt was dispatched to this worker.
 	claimToken string
-	now        func() time.Time
+	// inParentProcess marks the run of a child DAG in the process of its
+	// parent, whose steps cannot use the MCP gateway.
+	inParentProcess bool
+	now             func() time.Time
 
 	mu    sync.Mutex
 	gates map[tokenKey]*oauthrefresh.Gate
@@ -81,6 +84,10 @@ const coordinatorTTLMargin = 2 * time.Second
 // errNoModelRelay fails a model connection whose binding comes from a
 // coordinator that does not relay the model requests of workers, so the step
 // fails before any request and uses no other credential.
+// errChildMCPServers fails a step with mcp_servers in a child DAG that runs
+// in the process of its parent on a worker (Spec 095 "On a Worker").
+var errChildMCPServers = errors.New("connection_forbidden: a step with mcp_servers cannot run in a child DAG that runs in the process of its parent on a worker; dispatch the child DAG to a worker of its own, such as with worker_selector")
+
 var errNoModelRelay = aigateway.Fail(aigateway.ReasonRelayUnavailable,
 	"the coordinator does not relay the model requests of workers; upgrade the coordinator")
 
@@ -88,6 +95,7 @@ var (
 	_ runtime.Connections        = (*remoteConnections)(nil)
 	_ rtagent.ConnectionChecker  = (*remoteConnections)(nil)
 	_ rtagent.ModelGatewaySource = (*remoteConnections)(nil)
+	_ rtagent.MCPGatewaySource   = (*remoteConnections)(nil)
 )
 
 func newRemoteConnections(client coordinator.ConnectionTokenClient, owner serviceregistry.HostInfo, run coordinator.WorkerAttempt, claimToken string) *remoteConnections {
@@ -138,6 +146,27 @@ func (c *remoteConnections) ModelGateway(_, dagName string) runtime.ModelGateway
 		return nil
 	}
 	return relayGateway{relay: coordinator.NewModelRelay(client, c.owner, c.run, c.claimToken), run: c.run, dagName: dagName}
+}
+
+// MCPGateway returns the MCP gateway of the run: none for the run of a
+// dispatched attempt, as no worker serves the gateway yet, and for a child
+// DAG in the process of its parent one that refuses every step with
+// connection_forbidden.
+func (c *remoteConnections) MCPGateway() runtime.MCPGateway {
+	if c.inParentProcess {
+		return childMCPGateway{}
+	}
+	return nil
+}
+
+// childMCPGateway is the MCP gateway of a child DAG that runs in the
+// process of its parent.
+type childMCPGateway struct{}
+
+func (childMCPGateway) Admit(context.Context) error { return errChildMCPServers }
+
+func (childMCPGateway) Tools(context.Context, *connection.Connection) (*connection.Catalog, error) {
+	return nil, errChildMCPServers
 }
 
 // relayGateway is the model gateway of a run on a worker.

@@ -59,11 +59,24 @@ Implemented so far:
   static connection, and so do the token broker and the coordinator's
   token answers to workers. A run on a worker fails admission with a
   loopback `resource`.
+- `mcp_servers` on `chat.completion`, step 2 of the order below: `dagu
+  validate` checks each entry as [One Key](#one-key) states, admission
+  checks each connection, and the step makes the checks of
+  [Tools](#tools) and [Tool Names](#tool-names) when it starts, reading
+  the gateway's own catalog of an OAuth connection, before it fails with
+  `mcp_calls_not_enabled`. A run in which the gateway is not available
+  fails the step with `gateway_unavailable`, and a child DAG that runs in
+  the process of its parent on a worker with `connection_forbidden`. No
+  worker reports the consumer `mcp_servers` yet, so no worker runs such a
+  DAG. The
+  coordinator answers a connection that a DAG names only in
+  `mcp_servers` to a check-only request alone, as Spec 107
+  [Workers](107-connections.md#workers) states.
 
-`mcp_servers`, the [MCP Gateway](#mcp-gateway), the CLI, and the
+`mcp_servers` on `agent.run` and `harness.run`, the calls of the
+[MCP Gateway](#mcp-gateway), the CLI, and the
 [User Interface](#user-interface) come later. Until then `dagu validate`
-refuses `mcp_servers` on `agent.run`, `harness.run`, and `chat.completion`
-steps.
+refuses `mcp_servers` on `agent.run` and `harness.run` steps.
 
 The gateway comes in this order, each step working on its own:
 
@@ -76,7 +89,7 @@ The gateway comes in this order, each step working on its own:
    rejects a Google preset and an inline entry, naming the entry. A run
    makes the checks of [Tools](#tools) and [Tool Names](#tool-names)
    when the step starts, and then fails the step with
-   `mcp_calls_not_enabled`.
+   `mcp_calls_not_enabled`. Implemented.
 3. The calls of `chat.completion` in a local run.
 4. The [Records](#records), `agent.run` of `claude` in a local run, and
    `chat.completion` on a worker.

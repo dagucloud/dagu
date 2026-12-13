@@ -2,8 +2,11 @@
 
 ## Status
 
-Partially implemented. `with.mcp_servers` of [Tool calling](#tool-calling)
-is not implemented yet.
+Partially implemented. A step with `with.mcp_servers` of
+[Tool calling](#tool-calling) makes the checks of the step's start and then
+fails with `mcp_calls_not_enabled`, as
+[Spec 095](095-mcp-servers.md#status) states. Its MCP tools are not called
+yet.
 
 ## Scope
 

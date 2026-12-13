@@ -437,6 +437,9 @@ func decodeStep(raw map[string]any, location string) (*step, error) {
 	if err := validateStepConfigAliasRaw(raw); err != nil {
 		return nil, err
 	}
+	if err := rejectNullMCPServers(raw); err != nil {
+		return nil, err
+	}
 
 	var st step
 	md, _ := mapstructure.NewDecoder(&mapstructure.DecoderConfig{

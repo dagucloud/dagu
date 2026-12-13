@@ -465,6 +465,14 @@ func (e *Executor) Run(ctx context.Context) error {
 	if err := refuseWithoutGateway(ctx, e.step); err != nil {
 		return err
 	}
+	// The key stops the step after its start checks, also with an empty
+	// list, before any model request or tool.
+	if e.step.LLM.MCPServers != nil {
+		if _, err := e.pinMCPTools(ctx); err != nil {
+			return err
+		}
+		return errMCPCallsNotEnabled
+	}
 	allMessages, err := e.executionMessages(ctx)
 	if err != nil {
 		return err

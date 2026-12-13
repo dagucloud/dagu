@@ -110,25 +110,32 @@ const (
 	NotMCP
 	// TooLarge: an answer was over its cap, or a listing over its pages.
 	TooLarge
+	// InsufficientScope: the server answered 403 with a Bearer challenge
+	// whose error is insufficient_scope. Result.Scope holds its scope.
+	InsufficientScope
 )
 
 // reasons are the texts of the outcomes but HTTPStatus.
 var reasons = map[Outcome]string{
-	Unreachable: "the server could not be reached",
-	TLSFailure:  "the TLS handshake with the server failed",
-	Timeout:     "the server did not answer in time",
-	Redirect:    "the server answered with a redirect, which is not followed",
-	Rejected:    "the server rejected the credential (401)",
-	NotMCP:      "the server did not answer as an MCP server",
-	TooLarge:    "the server's answer was too large",
+	Unreachable:       "the server could not be reached",
+	TLSFailure:        "the TLS handshake with the server failed",
+	Timeout:           "the server did not answer in time",
+	Redirect:          "the server answered with a redirect, which is not followed",
+	Rejected:          "the server rejected the credential (401)",
+	NotMCP:            "the server did not answer as an MCP server",
+	TooLarge:          "the server's answer was too large",
+	InsufficientScope: "the server answered HTTP 403 with insufficient_scope",
 }
 
 // Result is the result of a probe. It holds nothing the server chose but
-// a status code.
+// a status code and the scope of an insufficient_scope challenge, which a
+// caller removes its stored values from before showing it.
 type Result struct {
 	Outcome Outcome
 	// Status is the HTTP status of HTTPStatus, or 0.
 	Status int
+	// Scope is the scope of InsufficientScope, or empty.
+	Scope string
 }
 
 // Reason returns what the result says about the server, or "" for OK.
@@ -452,6 +459,11 @@ func (s *session) send(ctx context.Context, body []byte, id string) (json.RawMes
 	switch code := resp.StatusCode; {
 	case code == http.StatusUnauthorized:
 		return nil, nil, Result{Outcome: Rejected}
+	case code == http.StatusForbidden:
+		if scope, ok := insufficientScope(resp.Header); ok {
+			return nil, nil, Result{Outcome: InsufficientScope, Scope: scope}
+		}
+		return nil, nil, Result{Outcome: HTTPStatus, Status: code}
 	case 300 <= code && code < 400:
 		return nil, nil, Result{Outcome: Redirect}
 	case code < 200 || code >= 300:
@@ -695,4 +707,91 @@ func (c *capReader) Read(p []byte) (int, error) {
 		c.err = err
 	}
 	return n, err
+}
+
+// insufficientScope returns the scope of a Bearer challenge in h whose
+// error is insufficient_scope.
+func insufficientScope(h http.Header) (string, bool) {
+	for _, value := range h.Values("WWW-Authenticate") {
+		for _, c := range parseChallenges(value) {
+			if strings.EqualFold(c.scheme, "Bearer") && c.params["error"] == "insufficient_scope" {
+				return c.params["scope"], true
+			}
+		}
+	}
+	return "", false
+}
+
+// challenge is one challenge of a WWW-Authenticate header: its scheme and
+// its auth-params, by lowercase name, with quoted values decoded.
+type challenge struct {
+	scheme string
+	params map[string]string
+}
+
+// parseChallenges reads the challenges of one WWW-Authenticate value (RFC
+// 7235): a scheme, then auth-params separated by commas, each a token, "=",
+// and a token or quoted string, with optional whitespace around "=". A
+// token that no "=" follows starts the next challenge.
+func parseChallenges(v string) []challenge {
+	var out []challenge
+	i := 0
+	skip := func(chars string) {
+		for i < len(v) && strings.IndexByte(chars, v[i]) >= 0 {
+			i++
+		}
+	}
+	token := func() string {
+		start := i
+		for i < len(v) && strings.IndexByte(" \t,=\"", v[i]) < 0 {
+			i++
+		}
+		return v[start:i]
+	}
+	for i < len(v) {
+		skip(" \t,")
+		name := token()
+		if name == "" {
+			if i < len(v) {
+				i++
+			}
+			continue
+		}
+		skip(" \t")
+		if i >= len(v) || v[i] != '=' {
+			out = append(out, challenge{scheme: name, params: map[string]string{}})
+			continue
+		}
+		i++
+		skip(" \t")
+		var value string
+		if i < len(v) && v[i] == '"' {
+			value = quoted(v, &i)
+		} else {
+			value = token()
+		}
+		if len(out) > 0 {
+			out[len(out)-1].params[strings.ToLower(name)] = value
+		}
+	}
+	return out
+}
+
+// quoted reads the quoted string that starts at v[*i], decoding each
+// quoted-pair, and moves *i past its closing quote.
+func quoted(v string, i *int) string {
+	var b strings.Builder
+	for *i++; *i < len(v); *i++ {
+		switch c := v[*i]; {
+		case c == '\\' && *i+1 < len(v):
+			*i++
+			b.WriteByte(v[*i])
+		case c == '"':
+			*i++
+			return b.String()
+		default:
+			b.WriteByte(c)
+		}
+	}
+	return b.String()
 }
