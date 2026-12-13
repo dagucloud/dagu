@@ -226,7 +226,9 @@ func TestReadModelsErrors(t *testing.T) {
 
 // The echo rule of the models reader, row by row: the key and secret
 // segments match anywhere, a whole private path only between token
-// boundaries, after both sides are lower-cased and percent-decoded.
+// boundaries, after both sides are lower-cased and percent-decoded; a
+// string over 1024 bytes, or one that still decodes after 3 passes, counts
+// as an echo.
 func TestCredentialEchoRule(t *testing.T) {
 	t.Parallel()
 	const key = "sk-Key+Val/42xyz"
@@ -247,6 +249,10 @@ func TestCredentialEchoRule(t *testing.T) {
 		{"SecretSegmentEscaped", "/team/abc%2Fsecret-token-1", "y-ABC%2Fsecret-token-1", true},
 		{"SecretSegmentDecoded", "/team/abc%2Fsecret-token-1", "x-abc/secret-token-1", true},
 		{"ShortSegmentAlone", "/team/abc%2Fsecret-token-1", "team-model", false},
+		{"EscapedThreeTimes", "/tenant/k9z2a1", "tenant%25252Fk9z2a1", true},
+		{"StillDecodesAfterThreePasses", "/tenant/k9z2a1", "m%2525252Fx", true},
+		{"AtSizeLimit", "/v2", strings.Repeat("a", 1024), false},
+		{"OverSizeLimit", "/v2", strings.Repeat("a", 1025), true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

@@ -302,6 +302,14 @@ func (l *modelList) full() bool { return len(l.models) == maxCatalogModels }
 // that holds it, and is too short to be a credential.
 const minEchoSegment = 8
 
+// The bounds of normalizing a provider's string. maxEchoInput is the most
+// bytes that the 256 characters of a model ID take; maxEchoDecodes is the
+// most percent-decoding passes.
+const (
+	maxEchoInput   = 4 * maxModelChars
+	maxEchoDecodes = 3
+)
+
 // echoes are the secrets of a connection's credential that a provider can
 // echo, normalized as normalizeEcho does.
 type echoes struct {
@@ -319,7 +327,8 @@ type echoes struct {
 func credentialEchoes(cred connection.ModelCredential) echoes {
 	var out echoes
 	if cred.Key != "" {
-		out.parts = append(out.parts, normalizeEcho(cred.Key))
+		key, _ := normalizeEcho(cred.Key)
+		out.parts = append(out.parts, key)
 	}
 	for _, endpoint := range cred.Endpoints {
 		u, err := url.Parse(endpoint.BaseURL)
@@ -330,9 +339,10 @@ func credentialEchoes(cred connection.ModelCredential) echoes {
 		if escaped == "" {
 			continue
 		}
-		out.paths = append(out.paths, normalizeEcho(escaped))
+		path, _ := normalizeEcho(escaped)
+		out.paths = append(out.paths, path)
 		for segment := range strings.SplitSeq(escaped, "/") {
-			if segment = normalizeEcho(segment); len(segment) >= minEchoSegment && !connection.IsPresetPathSegment(segment) {
+			if segment, _ = normalizeEcho(segment); len(segment) >= minEchoSegment && !connection.IsPresetPathSegment(segment) {
 				out.parts = append(out.parts, segment)
 			}
 		}
@@ -343,14 +353,22 @@ func credentialEchoes(cred connection.ModelCredential) echoes {
 // holds reports whether s echoes the credential, so s may be neither
 // stored nor sent back to the provider. The rule: s and every secret are
 // normalized alike, lower-cased and percent-decoded until nothing more
-// decodes ("+" stays "+"). s echoes the credential when its normalized form
-// contains the key or a secret path segment anywhere, or contains a whole
-// private path that starts and ends at a token boundary: the start or end
-// of s, or a byte other than a letter, a digit, or one of "-._~:". So a
-// base path /v2 drops echo/v2 but keeps llama3:v2 and
-// deepseek-ai/DeepSeek-V2.
+// decodes ("+" stays "+"). s counts as an echo, undecoded, when it has more
+// than 1024 bytes, the most that the 256 characters of a model ID take, or
+// when it still decodes after 3 passes. Otherwise s echoes the credential
+// when its normalized form contains the key or a secret path segment
+// anywhere, or contains a whole private path that starts and ends at a
+// token boundary: the start or end of s, or a byte other than a letter, a
+// digit, or one of "-._~:". So a base path /v2 drops echo/v2 but keeps
+// llama3:v2 and deepseek-ai/DeepSeek-V2.
 func (e echoes) holds(s string) bool {
-	n := normalizeEcho(s)
+	if len(s) > maxEchoInput {
+		return true
+	}
+	n, settled := normalizeEcho(s)
+	if !settled {
+		return true
+	}
 	for _, part := range e.parts {
 		if strings.Contains(n, part) {
 			return true
@@ -372,17 +390,19 @@ func (e echoes) holds(s string) bool {
 	return false
 }
 
-// normalizeEcho lower-cases s and percent-decodes it until nothing more
-// decodes, so every escaping of a secret compares equal to it.
-func normalizeEcho(s string) string {
+// normalizeEcho lower-cases s and percent-decodes it, at most 3 times, so
+// every escaping of a secret compares equal to it. settled is false when s
+// would still decode after that.
+func normalizeEcho(s string) (normalized string, settled bool) {
 	s = strings.ToLower(s)
-	for {
+	for range maxEchoDecodes + 1 {
 		decoded, err := url.PathUnescape(s)
 		if err != nil || decoded == s {
-			return s
+			return s, true
 		}
 		s = strings.ToLower(decoded)
 	}
+	return s, false
 }
 
 // tokenByte reports whether c continues a token of a model ID: a letter, a
