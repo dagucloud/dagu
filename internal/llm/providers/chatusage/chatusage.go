@@ -68,6 +68,7 @@ func (u Responses) LLM() llm.Usage {
 	}
 	if u.InputTokensDetails != nil {
 		usage.CachedPromptTokens = u.InputTokensDetails.CachedTokens
+		usage.CacheWritePromptTokens = u.InputTokensDetails.CacheWriteTokens
 	}
 	if u.OutputTokensDetails != nil {
 		usage.ReasoningTokens = u.OutputTokensDetails.ReasoningTokens
