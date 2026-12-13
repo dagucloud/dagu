@@ -67,7 +67,7 @@ func (a *API) createModelConnection(ctx context.Context, ws string, body *api.Cr
 	if err != nil {
 		return nil, badConnectionRequest(err.Error())
 	}
-	modelsURL, err := customModelsURL(body.ModelsUrl)
+	modelsURL, err := customModelsURL(valueOf(body.Preset), body.ModelsUrl)
 	if err != nil {
 		return nil, err
 	}
@@ -126,11 +126,14 @@ func (a *API) updateModelConnection(ctx context.Context, conn *connection.Connec
 	if body.Services != nil || body.Scopes != nil || body.BoundHosts != nil || body.AllowTokenExport != nil {
 		return api.Connection{}, badConnectionRequest("A model connection has no services, scopes, bound hosts, or token export")
 	}
-	modelsURL, err := customModelsURL(body.ModelsUrl)
-	if err != nil {
-		return api.Connection{}, err
+	u := connect.ModelUpdate{Key: strings.TrimSpace(valueOf(body.Key)), AllowedModels: body.AllowedModels}
+	if body.ModelsUrl != nil && conn.Model != nil {
+		modelsURL, err := customModelsURL(conn.Model.Preset, body.ModelsUrl)
+		if err != nil {
+			return api.Connection{}, err
+		}
+		u.ModelsURL = modelsURL
 	}
-	u := connect.ModelUpdate{Key: strings.TrimSpace(valueOf(body.Key)), AllowedModels: body.AllowedModels, ModelsURL: modelsURL}
 	if body.Protocols != nil && conn.Model != nil {
 		endpoints, err := connection.PresetEndpoints(conn.Model.Preset, modelEndpoints(body.Protocols))
 		if err != nil {
@@ -172,24 +175,21 @@ func hasModelFields(body *api.CreateConnectionRequest) bool {
 	return body.Preset != nil || body.Protocols != nil || body.ModelsUrl != nil || body.AllowedModels != nil || body.Key != nil
 }
 
-// customModelsURL returns the models URL that m sets, an empty one when m
-// removes it, or nil when m is nil. It fails for a URL without a protocol,
-// and for a URL that breaks the rules of a base URL of custom.
-func customModelsURL(m *api.ModelsUrlRequest) (*connection.CustomModelsURL, error) {
+// customModelsURL returns the models URL that m sets on a connection of
+// preset, an empty one when m removes it, or nil when m is nil. It fails as
+// connection.ValidateModelsURL does.
+func customModelsURL(preset string, m *api.ModelsUrlRequest) (*connection.CustomModelsURL, error) {
 	if m == nil {
 		return nil, nil
 	}
-	raw := strings.TrimSpace(m.Url)
-	switch {
-	case raw == "":
-		return &connection.CustomModelsURL{}, nil
-	case m.Protocol == nil:
-		return nil, badConnectionRequest("modelsUrl needs protocol, the protocol whose auth and response form a read of the models uses")
+	out := connection.CustomModelsURL{URL: strings.TrimSpace(m.Url)}
+	if out.URL != "" && m.Protocol != nil {
+		out.Protocol = connection.Protocol(*m.Protocol)
 	}
-	if err := connection.ValidateModelsURL(raw); err != nil {
+	if err := connection.ValidateModelsURL(preset, out); err != nil {
 		return nil, badConnectionRequest(err.Error())
 	}
-	return &connection.CustomModelsURL{URL: raw, Protocol: connection.Protocol(*m.Protocol)}, nil
+	return &out, nil
 }
 
 func modelEndpoints(protocols *map[string]api.ModelProtocolRequest) map[connection.Protocol]connection.ModelEndpoint {

@@ -453,6 +453,7 @@ func TestModelCatalogRefusals(t *testing.T) {
 // audit entries show only the URL's origin, and a model ID that echoes the
 // URL's path is dropped. A new models URL needs the key again, its protocol
 // must stay one that the connection serves, and a blank URL removes it.
+// Another preset refuses a models URL, even a blank one.
 func TestCustomModelsURL(t *testing.T) {
 	t.Parallel()
 	const modelsPath = "/catalog-secret-value/models"
@@ -513,6 +514,11 @@ func TestCustomModelsURL(t *testing.T) {
 	last := f.audit.entries[len(f.audit.entries)-1]
 	assert.Contains(t, last.Details, `"models_url":"`+provider.URL+`"`)
 	assert.Contains(t, last.Details, `"models_url":"`+other.URL+`"`)
+
+	_, err = f.createModel(manager, &apigen.CreateConnectionRequest{Name: "main", Preset: new("anthropic"), Key: new(testModelKey)})
+	require.NoError(t, err)
+	_, err = f.updateModel(manager, "main", &apigen.UpdateConnectionRequest{ModelsUrl: &apigen.ModelsUrlRequest{Url: ""}})
+	requireStatus(t, http.StatusBadRequest, err)
 
 	removed, err := f.updateModel(manager, "custom", &apigen.UpdateConnectionRequest{ModelsUrl: &apigen.ModelsUrlRequest{Url: ""}})
 	require.NoError(t, err)

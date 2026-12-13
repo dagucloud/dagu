@@ -227,11 +227,20 @@ func PresetEndpoints(preset string, given map[Protocol]ModelEndpoint) (map[Proto
 	return endpoints, nil
 }
 
-// ValidateModelsURL checks the models URL of a custom connection by the
-// rules of a base URL that custom accepts. An error names the URL's origin
-// only.
-func ValidateModelsURL(raw string) error {
-	return validateURL("models URL", raw, true)
+// ValidateModelsURL checks m, a models URL given to a connection on
+// preset: only custom takes one, even an empty one, which removes it. A URL
+// needs a protocol and follows the rules of a base URL that custom
+// accepts. An error names the URL's origin only.
+func ValidateModelsURL(preset string, m CustomModelsURL) error {
+	switch {
+	case preset != presetCustom:
+		return invalidf("only a %s connection takes a models URL; preset %q has its own", presetCustom, preset)
+	case m.URL == "":
+		return nil
+	case m.Protocol == "":
+		return invalidf("a models URL needs the protocol whose auth and response form a read of the models uses")
+	}
+	return validateURL("models URL", m.URL, true)
 }
 
 // ModelProtocols returns what a record shows of endpoints.
