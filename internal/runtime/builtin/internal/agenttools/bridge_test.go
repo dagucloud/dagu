@@ -341,16 +341,23 @@ func TestBridgeCallsTheTools(t *testing.T) {
 
 // The bridge serves the tools of skills after the DAG tools. A call reads the
 // skill and the file that its arguments name and starts no child run; a skill
-// or a file that the step does not have gives an error result (Spec 091 §The
-// provider codex).
+// or a file that the step does not have gives an error result. The text of a
+// file comes back as written, also one that reads like the result of a DAG
+// tool with no output or with a failed child run (Spec 091 §The provider
+// codex).
 func TestBridgeServesSkills(t *testing.T) {
 	t.Parallel()
 
-	guide := "Say please."
+	guide, empty, failed := "Say please.", noOutputsText, failedRunText+"failed"
+	file := func(path string, text *string) ir.SkillFile {
+		return ir.SkillFile{Path: path, Size: int64(len(*text)), Text: text}
+	}
 	runs := &childRuns{}
 	bridge, _ := startTestBridgeWith(t, runs, 0, []ir.SkillEntry{{
 		Name: "tone", Description: "Voice", Body: "Be kind.\n",
-		Files: []ir.SkillFile{{Path: "references/guide.md", Size: int64(len(guide)), Text: &guide}},
+		Files: []ir.SkillFile{
+			file("references/guide.md", &guide), file("references/empty.md", &empty), file("references/failed.md", &failed),
+		},
 	}})
 	assert.Equal(t, []string{"lookup", "boom", "quiet", LoadSkillToolName, ReadSkillFileToolName}, bridge.ToolNames())
 	ctx, session := connect(t, bridge)
@@ -362,6 +369,11 @@ func TestBridgeServesSkills(t *testing.T) {
 	text, isError = call(t, ctx, session, ReadSkillFileToolName, map[string]any{"name": "tone", "path": "references/guide.md"})
 	assert.False(t, isError, text)
 	assert.Equal(t, guide, text)
+	for path, want := range map[string]string{"references/empty.md": empty, "references/failed.md": failed} {
+		text, isError = call(t, ctx, session, ReadSkillFileToolName, map[string]any{"name": "tone", "path": path})
+		assert.False(t, isError, path)
+		assert.Equal(t, want, text, path)
+	}
 
 	text, isError = call(t, ctx, session, LoadSkillToolName, map[string]any{"name": "other"})
 	assert.True(t, isError)
@@ -370,7 +382,8 @@ func TestBridgeServesSkills(t *testing.T) {
 	assert.True(t, isError)
 	assert.Contains(t, text, `the skill "tone" has no file "SKILL.md"`)
 
-	assert.Equal(t, []string{LoadSkillToolName, ReadSkillFileToolName, LoadSkillToolName, ReadSkillFileToolName}, bridge.Calls())
+	assert.Equal(t, []string{LoadSkillToolName, ReadSkillFileToolName, ReadSkillFileToolName, ReadSkillFileToolName,
+		LoadSkillToolName, ReadSkillFileToolName}, bridge.Calls())
 	assert.Empty(t, runs.recorded(), "a tool of skills starts no child run")
 	assert.Empty(t, bridge.SubRuns())
 }

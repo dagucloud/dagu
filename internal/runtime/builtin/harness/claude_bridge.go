@@ -38,8 +38,8 @@ const bridgeToolPrefix = "mcp__" + agenttools.BridgeServerName + "__"
 // bridgeCatalog builds the effective catalog of the DAG tools of the step,
 // with the tools of its skills for a provider that reads them through tools.
 // It returns nil when the step has no such tool. An error fails the step
-// before its CLI starts, also when a tool or DAG name holds one of secrets:
-// the record and the arguments of the CLI hold these names.
+// before its CLI starts, also when a tool, DAG or skill name holds one of
+// secrets: the record and the tools of the CLI hold these names.
 func (a *agentHarness) bridgeCatalog(ctx context.Context, secrets []string) (*agenttools.ToolRegistry, error) {
 	cli := a.step.AgentRun.CLI
 	if cli == nil {
@@ -51,6 +51,11 @@ func (a *agentHarness) bridgeCatalog(ctx context.Context, secrets []string) (*ag
 	}
 	if len(cli.Tools) == 0 && len(skills) == 0 {
 		return nil, nil
+	}
+	for i, entry := range skills {
+		if holdsSecret(entry.Name, secrets) {
+			return nil, fmt.Errorf("agent.run: the name of with.skills[%d] holds the value of a secret of the run, which Dagu never records or passes to the CLI", i)
+		}
 	}
 	registry, err := agenttools.BuildAgentToolRegistry(ctx, cli.Tools, skills)
 	if err != nil {

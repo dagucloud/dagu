@@ -387,6 +387,10 @@ func (a *agentHarness) run(ctx context.Context) error {
 	// message of Spec 090 does.
 	if skillSet := registry.SkillSet(); skillSet != nil {
 		system = skillSet.AppendSection(system, masker.MaskString)
+		// The joined text can spell a secret that neither part holds.
+		if holdsSecret(system, runSecrets(ctx)) {
+			return errors.New("agent.run: the system text with the list of the skills holds the value of a secret of the run, which never goes in the arguments of the CLI")
+		}
 	}
 
 	bridgeConfig, removeBridgeConfig, err := a.dialect.bridgeConfig(sandbox.FromContext(ctx), conn.configDir, bridge)
@@ -439,6 +443,13 @@ func (a *agentHarness) run(ctx context.Context) error {
 		tools: run.CLI, bridge: bridge, bridgeConfig: bridgeConfig,
 		agentDir: agentDir, timeout: a.step.Timeout, maxTurns: run.MaxToolIterations, jsonSchema: string(jsonSchema),
 	})
+	// An argument is checked as the CLI gets it: an encoding, such as a TOML
+	// string, can spell a secret that the text it encodes does not.
+	for _, arg := range command.args {
+		if holdsSecret(arg, runSecrets(ctx)) {
+			return errors.New("agent.run: an argument of the CLI holds the value of a secret of the run, which never goes in the arguments of the CLI")
+		}
+	}
 	watchBridge := bridge != nil && a.dialect.bridgeUnreached != nil
 	exitCode, waitErr, err := a.runCLI(ctx, cfg, command, spool, watchBridge, conn)
 	if err != nil {

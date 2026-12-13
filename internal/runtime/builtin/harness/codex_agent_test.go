@@ -563,6 +563,39 @@ func TestAgentRunCodexBridgeUnreached(t *testing.T) {
 	}
 }
 
+// A step of codex fails before its CLI starts when a skill name holds the
+// value of a secret of the run, since the tools and the record of the step
+// name each skill; when the system text joined with the list of the skills
+// spells one that neither part holds; and when an argument, such as the
+// system text as a TOML string, spells one that the text does not. No error
+// names the value (Spec 103).
+func TestAgentRunCodexSkillSecrets(t *testing.T) {
+	t.Parallel()
+	skills := []ir.SkillEntry{{Name: "tone", Description: "Voice", Body: "Be kind.\n", Hash: "h1"}}
+	for _, tc := range []struct {
+		name, system, secret, want string
+		skills                     []ir.SkillEntry
+	}{
+		{"skill name", "", "tone", "agent.run: the name of with.skills[0] holds the value of a secret of the run, which Dagu never records or passes to the CLI", skills},
+		{"joined", "Be brief.", "brief.\n\n## Skills", "agent.run: the system text with the list of the skills holds the value of a secret of the run, which never goes in the arguments of the CLI", skills},
+		{"encoded", "Use tab\there.", `tab\there`, "agent.run: an argument of the CLI holds the value of a secret of the run, which never goes in the arguments of the CLI", nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			step := agentRunStepOf("codex", ir.AgentRun{
+				Connection: "anthropic-main", Model: "gpt-5", Prompt: "Review.", System: tc.system,
+				CLI: &ir.AgentCLIConfig{Skills: tc.skills},
+			})
+			run, err := setUpStep(t, "codex", step, nil,
+				runtime.WithSecrets([]string{"TOKEN=" + tc.secret}),
+				runtime.WithRootDAGRun(ir.NewDAGRunRef("release", "run-1")))
+			require.NoError(t, err)
+			require.EqualError(t, run.exec.Run(run.ctx), tc.want)
+			assert.NoFileExists(t, filepath.Join(run.out, "args"), "the CLI did not start")
+		})
+	}
+}
+
 // A step whose codex is not installed fails before the CLI starts, with an
 // error that names the CLI.
 func TestAgentRunCodexNotInstalled(t *testing.T) {

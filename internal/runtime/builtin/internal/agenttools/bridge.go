@@ -475,7 +475,8 @@ func (b *Bridge) handleCall(ctx context.Context, req *mcpsdk.CallToolRequest) (*
 	}
 	// A tool of skills reads the skill and the file from its arguments.
 	var arguments string
-	if b.executor.registry.tools[name].Skills != nil {
+	skillTool := b.executor.registry.isSkillTool(name)
+	if skillTool {
 		arguments = string(req.Params.Arguments)
 	} else if hasArguments(req.Params.Arguments) {
 		return b.errorResult("tool call refused: a tool of agent.run takes no arguments until D03 (#4189) decides how a tool DAG reads an input that the agent sets"), nil
@@ -503,7 +504,7 @@ func (b *Bridge) handleCall(ctx context.Context, req *mcpsdk.CallToolRequest) (*
 	switch {
 	case call.Result.Error != "":
 		text = call.Result.Error
-	case text == noOutputsText:
+	case !skillTool && text == noOutputsText:
 		text = emptyOutputs
 	}
 	return &mcpsdk.CallToolResult{

@@ -92,8 +92,9 @@ is not a command step that runs on this host or has `approval`, if the DAG has `
 shares its file with another DAG, or if the child run would go to a worker. A child run of a call runs the definition and the base config
 that the step checked, in a work directory of its own.
 
-Not implemented: the key `with.sandbox` ([Spec 103](103-agent-sandbox.md)); for
-[`codex`](#the-provider-codex), the typed result and `max_tool_iterations`, and `codex` on Windows; the MCP gateway of the step; the other admission errors of Spec 093; and
+The key `with.sandbox` runs as [Spec 103](103-agent-sandbox.md#status) states.
+
+Not implemented: for [`codex`](#the-provider-codex), the typed result and `max_tool_iterations`, and `codex` on Windows; the MCP gateway of the step; the other admission errors of Spec 093; and
 the UI contract.
 
 [Spec 090](090-agent-tools.md) and [Spec 092](092-agent-workers.md) are its companions. Each open
