@@ -13,12 +13,14 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"math"
 	"os"
 	"path/filepath"
 	goruntime "runtime"
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/runtime/builtin/internal/agenttools"
@@ -28,8 +30,9 @@ import (
 
 // The dialect of the agent provider codex (Spec 091, "The provider codex"):
 // `codex exec --json` reads the prompt from stdin and writes one JSON event
-// per line. A step of codex has no tool bridge and no skills in this
-// version, which the loader refuses.
+// per line. The CLI takes the tool bridge of the attempt as an MCP server of
+// its arguments. A step of codex has no skills in this version, which the
+// loader refuses.
 
 // codexAgentSettings are the settings of every attempt of codex beyond those
 // of its adapter. They leave the model no tool with an effect and keep the
@@ -72,6 +75,19 @@ const codexPermissionProfile = "dagu"
 // codexHomeVar names the home directory of the user for codex on Unix, below
 // which it looks for skills.
 const codexHomeVar = "HOME"
+
+const (
+	// codexBridgeAuthVar names the variable from which the CLI reads the
+	// secret of the tool bridge. A name that starts with DAGU_ would not
+	// reach an untrusted process.
+	codexBridgeAuthVar = "TOOL_BRIDGE_AUTH"
+	// maxCodexToolNameLen is the longest name of a tool of an MCP server,
+	// mcp__dagu__<name> for one of the bridge, that the CLI does not cut.
+	maxCodexToolNameLen = 128
+	// codexBridgeCallCeilingSec is the time limit of the CLI for one call of
+	// the bridge in a step with no timeout: one year.
+	codexBridgeCallCeilingSec = 365 * 24 * 60 * 60
+)
 
 // errCodexOnWindows refuses a step of codex in a process on Windows, where
 // this version has not shown that the settings of the attempt hold.
@@ -147,7 +163,8 @@ func firstCodexHostConfig(paths []string) (string, error) {
 // the reader ends. The CLI runs in the empty config directory of the attempt,
 // which is also its home directory, so it finds no skill of the user or of a
 // repository. With isolation, it runs in the empty working directory that
-// the isolation made, and the isolation gives it a private HOME.
+// the isolation made, and the isolation gives it a private HOME. An attempt
+// with a tool bridge gives the CLI its server, with the secret in a variable.
 func codexLaunch(in agentInvocation) agentCommand {
 	args := []string{"exec", "--json", "--ephemeral", "--skip-git-repo-check", "--strict-config"}
 	if in.model != "" {
@@ -156,6 +173,11 @@ func codexLaunch(in agentInvocation) agentCommand {
 	// The adapter's settings point the CLI at the relay and map effort.
 	adapter, _ := in.attempt.flags[codexConfigFlag].([]string)
 	settings := append(slices.Clone(adapter), codexAgentSettings...)
+	env := []string{codexHomeVar + "=" + in.configDir}
+	if in.bridge != nil {
+		settings = append(settings, codexBridgeSetting(in.bridge, in.timeout))
+		env = append(env, codexBridgeAuthVar+"="+in.bridge.Secret())
+	}
 	if in.system != "" {
 		settings = append(settings, "developer_instructions="+tomlString(in.system))
 	}
@@ -164,10 +186,25 @@ func codexLaunch(in agentInvocation) agentCommand {
 	}
 	return agentCommand{
 		args:  append(args, "--", "-"),
-		env:   []string{codexHomeVar + "=" + in.configDir},
+		env:   env,
 		stdin: strings.NewReader(in.prompt),
 		dir:   cmp.Or(in.workDir, in.configDir),
 	}
+}
+
+// codexBridgeSetting returns the setting of the MCP server of bridge in a
+// step with timeout, or 0 for none. The CLI reads the secret from
+// codexBridgeAuthVar, fails to start when it cannot reach the server, and
+// runs each call of its tools without asking anyone. Its time limit for a
+// call is the timeout of the step, which a call starts after, so the stop of
+// the step, not the CLI, ends a call.
+func codexBridgeSetting(bridge *agenttools.Bridge, timeout time.Duration) string {
+	limit := int64(codexBridgeCallCeilingSec)
+	if timeout > 0 {
+		limit = int64(math.Ceil(timeout.Seconds()))
+	}
+	return fmt.Sprintf(`mcp_servers.%s={url=%s,bearer_token_env_var=%s,required=true,default_tools_approval_mode="approve",tool_timeout_sec=%d}`,
+		agenttools.BridgeServerName, tomlString(bridge.URL()), tomlString(codexBridgeAuthVar), limit)
 }
 
 // tomlString returns text as a TOML basic string, the value form of a
@@ -196,10 +233,55 @@ func tomlString(text string) string {
 	return b.String()
 }
 
-// codexNoBridge is the bridgeConfig of codex, which takes no tool bridge in
-// this version.
-func codexNoBridge(*untrusted.Step, string, *agenttools.Bridge) (string, func() error, error) {
+// codexBridgeConfig is the bridgeConfig of codex, which writes nothing:
+// codexLaunch gives the CLI the bridge in its arguments and environment.
+func codexBridgeConfig(*untrusted.Step, string, *agenttools.Bridge) (string, func() error, error) {
 	return "", nil, nil
+}
+
+// codexBridgeMissed is the bridgeMissed of codex. Its stream tells nothing
+// of the bridge, and a failed start writes no event, so the bridge decides:
+// a failed attempt missed it when the bridge got no request with the secret.
+// A successful attempt needs no call of a tool, so it stays a success.
+func codexBridgeMissed(transcript agentTranscript, bridge *agenttools.Bridge) string {
+	if transcript.outcome.kind == executor.AgentKindOK || bridge.Reached() {
+		return ""
+	}
+	return "the CLI sent no request with the secret of the attempt to the tool bridge"
+}
+
+// codexToolCalls is the toolCalls of codex. The record of bridge is the
+// source of the calls of its tools, since the CLI can drop an event.
+func codexToolCalls(transcript agentTranscript, bridge *agenttools.Bridge) []string {
+	var calls []string
+	if bridge != nil {
+		calls = bridge.Calls()
+	}
+	return mergeCodexCalls(transcript.toolCalls, calls)
+}
+
+// mergeCodexCalls merges items, the MCP tool calls of the stream as
+// <server>/<tool> in the order in which they start, with calls, the tool
+// names of the calls that the bridge admitted in their order. An item of the
+// server of the bridge stands for the next call of its name that the bridge
+// admitted, which comes after each earlier call of the bridge that no item
+// named. Every other item, such as a tool of the CLI itself, whose names no
+// tool of the bridge takes, or a call that never reached the bridge, stays
+// <server>/<tool>, which no tool of the bridge is named.
+func mergeCodexCalls(items, calls []string) []string {
+	merged := make([]string, 0, len(items)+len(calls))
+	next := 0
+	for _, item := range items {
+		if server, name, _ := strings.Cut(item, "/"); server == agenttools.BridgeServerName {
+			if at := slices.Index(calls[next:], name); at >= 0 {
+				merged = append(merged, calls[next:next+at+1]...)
+				next += at + 1
+				continue
+			}
+		}
+		merged = append(merged, item)
+	}
+	return append(merged, calls[next:]...)
 }
 
 // codexNoSkills is the mountSkills of codex, which mounts no skill in this
@@ -216,8 +298,10 @@ type codexEvent struct {
 		Type string `json:"type"`
 		// Text is the text of an item agent_message, which must be a string.
 		Text json.RawMessage `json:"text"`
-		// Tool is the tool of an item mcp_tool_call.
-		Tool string `json:"tool"`
+		// Server and Tool name the server and the tool of an item
+		// mcp_tool_call.
+		Server string `json:"server"`
+		Tool   string `json:"tool"`
 	} `json:"item"`
 	// Usage is the usage of the event turn.completed.
 	Usage *codexUsage `json:"usage"`
@@ -239,8 +323,8 @@ type codexStream struct {
 	// Dagu could not read, which may have held the final answer.
 	text             string
 	answered, unread bool
-	// toolCalls are the tools of the items mcp_tool_call, in the order in
-	// which they start, and calls the IDs of those items.
+	// toolCalls are the items mcp_tool_call as <server>/<tool>, in the order
+	// in which they start, and calls the IDs of those items.
 	toolCalls []string
 	calls     map[string]bool
 	// completed and failed report the events turn.completed and
@@ -340,7 +424,7 @@ func (s *codexStream) readItem(event *codexEvent) {
 	case "mcp_tool_call":
 		if item.ID == "" || !s.calls[item.ID] {
 			s.calls[item.ID] = true
-			s.toolCalls = append(s.toolCalls, item.Tool)
+			s.toolCalls = append(s.toolCalls, item.Server+"/"+item.Tool)
 		}
 	}
 }

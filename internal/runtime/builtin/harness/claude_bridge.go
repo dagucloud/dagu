@@ -168,6 +168,20 @@ func bridgeAllowRules(bridge *agenttools.Bridge) []string {
 	return rules
 }
 
+// claudeBridgeMissed is the bridgeMissed of claude, which tells in its event
+// system/init whether it connected to the bridge.
+func claudeBridgeMissed(transcript agentTranscript, _ *agenttools.Bridge) string {
+	if transcript.bridgeUnreached {
+		return "the CLI did not report the tool bridge as connected"
+	}
+	return ""
+}
+
+// claudeToolCalls is the toolCalls of claude, whose stream lists each call.
+func claudeToolCalls(transcript agentTranscript, _ *agenttools.Bridge) []string {
+	return transcript.toolCalls
+}
+
 const (
 	// maxInitWatchBytes bounds the part of the stream that bridgeUnreached
 	// reads for the event system/init, which the CLI writes first.

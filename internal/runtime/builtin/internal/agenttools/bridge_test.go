@@ -235,7 +235,8 @@ func call(t *testing.T, ctx context.Context, session *mcpsdk.ClientSession, name
 const initializeRequest = `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"t","version":"1"}}}`
 
 // The bridge listens on 127.0.0.1 at the path /mcp with a new secret of 32
-// random bytes, and answers 401 to a request without the secret.
+// random bytes, and answers 401 to a request without the secret. Only a
+// request with the secret counts as reaching the bridge.
 func TestBridgeAuth(t *testing.T) {
 	t.Parallel()
 
@@ -265,7 +266,10 @@ func TestBridgeAuth(t *testing.T) {
 	assert.Equal(t, http.StatusUnauthorized, post(""))
 	assert.Equal(t, http.StatusUnauthorized, post(first.Secret()), "the scheme Bearer is required")
 	assert.Equal(t, http.StatusUnauthorized, post("Bearer "+second.Secret()), "the secret of another attempt")
+	assert.False(t, first.Reached(), "a refused request does not reach the bridge")
 	assert.Equal(t, http.StatusOK, post("Bearer "+first.Secret()))
+	assert.True(t, first.Reached())
+	assert.False(t, second.Reached())
 	assert.Empty(t, lastSession, "the bridge keeps no session")
 }
 
@@ -448,7 +452,7 @@ func TestBridgeRecordsOnlyLaunchedRuns(t *testing.T) {
 
 // The limit of max_tool_calls replaces the default: a call over it gets an
 // error result that names the limit and starts no child run, and the bridge
-// goes on answering.
+// goes on answering. The bridge records the name of every call it admits.
 func TestBridgeMaxToolCalls(t *testing.T) {
 	t.Parallel()
 
@@ -463,8 +467,11 @@ func TestBridgeMaxToolCalls(t *testing.T) {
 	text, isError := call(t, ctx, session, "lookup", nil)
 	assert.True(t, isError)
 	assert.Equal(t, "tool call refused: the attempt reached the limit of 2 tool calls", text)
+	_, isError = call(t, ctx, session, "nothing", nil)
+	assert.True(t, isError)
 	assert.Len(t, runs.recorded(), 2)
 	assert.Len(t, bridge.SubRuns(), 2)
+	assert.Equal(t, []string{"lookup", "lookup", "lookup", "nothing"}, bridge.Calls(), "the record has each call, a refused one included")
 	listed, err := session.ListTools(ctx, nil)
 	require.NoError(t, err)
 	assert.Len(t, listed.Tools, 3)

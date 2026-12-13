@@ -223,6 +223,20 @@ func HasAgentBuiltinTool(provider, name string) bool {
 	return slices.Contains(agentProviderBuiltinTools[provider], name)
 }
 
+// agentProviderReservedTools lists, for an agent provider, the tools of its
+// CLI that its stream reports under the server of the tool bridge, as it
+// reports a tool of the bridge: the MCP resource tools of codex (Spec 091
+// "Tool bridge of codex").
+var agentProviderReservedTools = map[string][]string{
+	"codex": {"list_mcp_resources", "list_mcp_resource_templates", "read_mcp_resource"},
+}
+
+// IsAgentReservedToolName reports whether the tool name is reserved for a
+// tool of the CLI of the agent provider, so no tool of the bridge takes it.
+func IsAgentReservedToolName(provider, name string) bool {
+	return slices.Contains(agentProviderReservedTools[provider], name)
+}
+
 // HarnessModelConnection is the model connection that one attempt of a
 // harness.run step uses.
 type HarnessModelConnection struct {
