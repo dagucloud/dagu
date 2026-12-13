@@ -338,8 +338,8 @@ func (r *Local) Run(ctx context.Context, req executor.SubWorkflowRequest) (*ir.R
 // the run lookup of the API reads back, or "" when it reads none, such as
 // for a child that failed before it wrote a status. The lookup finds the
 // attempt of the child below the attempt of its root run. A child that
-// pushes its status keeps no local record: the receiver of its last push
-// names the attempt it saved.
+// pushes its status keeps no local record: the receiver of its last push,
+// a final status, names the attempt it saved.
 func (r *Local) recordedAttempt(ctx context.Context, req executor.SubWorkflowRequest, pushed *savedStatusPusher) string {
 	if pushed != nil {
 		return pushed.savedAttempt()
@@ -353,8 +353,10 @@ func (r *Local) recordedAttempt(ctx context.Context, req executor.SubWorkflowReq
 
 // savedStatusPusher is the status pusher of one child run. It keeps the
 // attempt of the child that the receiver named as saved in its answer to
-// the last push, or none when that answer named another attempt or no
-// attempt, or the push failed.
+// the last push, when that push carried a final status. It keeps none when
+// the last push carried a status that is not final, such as Queued for a
+// child that waits for a retry, when the answer named another attempt or
+// no attempt, or when the push failed.
 type savedStatusPusher struct {
 	pusher runtime.StatusPusher
 
@@ -367,7 +369,7 @@ func (p *savedStatusPusher) Push(ctx context.Context, status ir.DAGRunStatus) er
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.saved = ""
-	if err == nil && saved != "" && saved == status.AttemptID {
+	if err == nil && status.Status.IsTerminal() && saved != "" && saved == status.AttemptID {
 		p.saved = saved
 	}
 	return err
