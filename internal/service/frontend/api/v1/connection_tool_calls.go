@@ -85,11 +85,6 @@ func (a *API) CallConnectionTool(ctx context.Context, request api.CallConnection
 	if err != nil {
 		return nil, err
 	}
-	// A static connection's call results are not yet cleaned of its
-	// values, so the call is refused before any request.
-	if conn.Grant == connection.GrantStatic {
-		return nil, badConnectionRequest("Try it does not call the tools of a static mcp connection yet")
-	}
 	body := valueOf(request.Body)
 	server := valueOf(body.Server)
 	if !slices.Contains(mcpServers(conn), server) {
@@ -115,6 +110,16 @@ func (a *API) CallConnectionTool(ctx context.Context, request api.CallConnection
 		Tool:             request.Tool,
 		Arguments:        args,
 		MaxResponseBytes: maxToolCallResponses,
+	}
+	if conn.Grant == connection.GrantStatic {
+		tool.MaxFormBytes = maxToolCallForm
+		tool.Static = func(ctx context.Context) (mcp.StaticAccess, error) {
+			call, err := a.staticMCP.Call(ctx, conn)
+			if err != nil {
+				return nil, err
+			}
+			return call, nil
+		}
 	}
 	event, err := a.toolCalls.run(ctx, call, func(ctx context.Context, answer mcpclient.Answer) (json.RawMessage, <-chan struct{}) {
 		tool.Answer = answer

@@ -366,3 +366,72 @@ func (s *scrubber) names(schemas map[string]any) error {
 	}
 	return nil
 }
+
+// scrubResult returns raw, JSON that a tool returned, with the stored
+// values masked in every string, keys included. It fails with
+// result_unsafe when a number holds a value, or when masking makes two
+// keys of one object equal. Under decoded, raw was decoded before, which
+// can rewrite a number, so any number fails when a value could be one.
+func (s *scrubber) scrubResult(raw json.RawMessage, decoded bool) (json.RawMessage, error) {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	var v any
+	if dec.Decode(&v) != nil {
+		return nil, errStaticNotMCP
+	}
+	v, err := s.resultValue(v, decoded && s.numeric())
+	if err != nil {
+		return nil, err
+	}
+	out, err := json.Marshal(v)
+	if err != nil {
+		return nil, errStaticNotMCP
+	}
+	return out, nil
+}
+
+// resultValue scrubs v. Under noNumbers, any number fails.
+func (s *scrubber) resultValue(v any, noNumbers bool) (any, error) {
+	switch v := v.(type) {
+	case json.Number:
+		if noNumbers || s.holds(v.String()) {
+			return nil, errResultUnsafe
+		}
+	case string:
+		return s.mask(v), nil
+	case []any:
+		for i, item := range v {
+			scrubbed, err := s.resultValue(item, noNumbers)
+			if err != nil {
+				return nil, err
+			}
+			v[i] = scrubbed
+		}
+	case map[string]any:
+		out := make(map[string]any, len(v))
+		for key, item := range v {
+			masked := s.mask(key)
+			if _, taken := out[masked]; taken {
+				return nil, errResultUnsafe
+			}
+			scrubbed, err := s.resultValue(item, noNumbers)
+			if err != nil {
+				return nil, err
+			}
+			out[masked] = scrubbed
+		}
+		return out, nil
+	}
+	return v, nil
+}
+
+// numeric reports whether a stored value could be written as a JSON
+// number.
+func (s *scrubber) numeric() bool {
+	for _, v := range slices.Concat(s.parts, s.wholes) {
+		if v != "" && strings.Trim(v, "0123456789+-.eE") == "" {
+			return true
+		}
+	}
+	return false
+}

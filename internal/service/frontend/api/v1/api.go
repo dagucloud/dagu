@@ -127,6 +127,7 @@ type API struct {
 	storedConnections    func() (connection.Store, error)
 	connectEngine        *connect.Engine
 	toolCatalog          *toolcatalog.Reader
+	staticMCP            *toolcatalog.StaticMCPLister // opens Try it calls of static mcp connections
 	modelCatalog         *modelcatalog.Reader
 	toolCalls            toolCalls // Try it calls in flight
 	connectionStatus     func(context.Context, broker.StatusChange)
@@ -401,13 +402,15 @@ func WithSecretStore(store secretpkg.Store) APIOption {
 }
 
 // WithConnections returns an APIOption that sets the store of OAuth apps
-// and connections, the engine that connects and removes them, and the
-// reader of their tool catalogs.
-func WithConnections(store connection.Store, engine *connect.Engine, catalog *toolcatalog.Reader) APIOption {
+// and connections, the engine that connects and removes them, the reader
+// of their tool catalogs, and the opener of Try it calls through static
+// mcp connections.
+func WithConnections(store connection.Store, engine *connect.Engine, catalog *toolcatalog.Reader, static *toolcatalog.StaticMCPLister) APIOption {
 	return func(a *API) {
 		a.connectionStore = store
 		a.connectEngine = engine
 		a.toolCatalog = catalog
+		a.staticMCP = static
 	}
 }
 

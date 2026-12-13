@@ -332,9 +332,22 @@ func NewClient(answer Answer) *sdk.Client {
 	if answer == nil {
 		answer = decline
 	}
-	return sdk.NewClient(&sdk.Implementation{Name: "dagu", Version: config.Version}, &sdk.ClientOptions{
+	client := sdk.NewClient(&sdk.Implementation{Name: "dagu", Version: config.Version}, &sdk.ClientOptions{
 		ElicitationHandler: answer,
 	})
+	client.AddReceivingMiddleware(requireFormParams)
+	return client
+}
+
+// requireFormParams refuses a confirmation request without params, which
+// go-sdk accepts and then reads through a nil pointer.
+func requireFormParams(next sdk.MethodHandler) sdk.MethodHandler {
+	return func(ctx context.Context, method string, req sdk.Request) (sdk.Result, error) {
+		if r, ok := req.(*sdk.ElicitRequest); ok && r.Params == nil {
+			return nil, &jsonrpc.Error{Code: jsonrpc.CodeInvalidParams, Message: "missing params"}
+		}
+		return next(ctx, method, req)
+	}
 }
 
 // decline is the Answer that declines a confirmation request.

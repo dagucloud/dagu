@@ -412,11 +412,12 @@ func newConnectEngine(
 	if err != nil {
 		return nil, nil, err
 	}
+	static := toolcatalog.NewStaticMCPLister(tokens, mcpprobe.New(nil))
 	catalog, err := toolcatalog.New(toolcatalog.Config{
 		Store:           connections,
 		Locks:           server.ConnectionCatalogLocks(),
 		Lister:          toolcatalog.NewMCPLister(tokens, nil),
-		Static:          toolcatalog.NewStaticMCPLister(tokens, mcpprobe.New(nil)),
+		Static:          static,
 		ConnectionLocks: server.ConnectionLocks(),
 	})
 	if err != nil {
@@ -461,6 +462,7 @@ func newConnectEngine(
 		return nil, nil, err
 	}
 	stores.ToolCatalog = catalog
+	stores.StaticMCP = static
 	return connections, engine, nil
 }
 

@@ -75,6 +75,12 @@ type caller struct {
 	// up to closeTimeout for it, and closed is closed once it ends. A step
 	// waits for the close.
 	closed chan struct{}
+	// static, when set, opens the access of a call through a static mcp
+	// connection, which takes no token; nil in a step.
+	static func(context.Context) (StaticAccess, error)
+	// maxForm bounds a static connection's form as the server sent it; 0
+	// sets no bound.
+	maxForm int
 }
 
 func newCaller(ctx context.Context, step ir.Step) (executor.Executor, error) {
@@ -183,8 +189,22 @@ func (c *caller) call(ctx context.Context) (*sdk.CallToolResult, redactor, *call
 	}
 	client := sdk.NewClient(&sdk.Implementation{Name: "dagu", Version: cmnconfig.Version}, nil)
 	var cc *connectionCall
+	var sc *staticCall
 	sessionCtx := ctx
-	if c.cfg.Connection != "" {
+	switch {
+	case c.static != nil:
+		var cerr *callError
+		if sc, cerr = c.connectStatic(ctx, obs); cerr != nil {
+			return nil, redact, cerr
+		}
+		obs.base = sc.transport()
+		transport.Endpoint = sc.access.Endpoint()
+		var answer mcpclient.Answer
+		if c.answer != nil {
+			answer, sessionCtx = askPerson(ctx, sc.scrubbed(c.answer), &end)
+		}
+		client = mcpclient.NewClient(answer)
+	case c.cfg.Connection != "":
 		var cerr *callError
 		cc, cerr = c.connect(ctx, base)
 		redact = redact.with(cc.seen()...)
@@ -197,16 +217,16 @@ func (c *caller) call(ctx context.Context) (*sdk.CallToolResult, redactor, *call
 		transport.OAuthHandler = cc.bearer
 		answer := mcpclient.Answer(cc.decline)
 		if c.answer != nil {
-			forms := &pendingForms{}
-			answer = forms.answer(ctx, cc.redacted(c.answer, redact))
-			var stop context.CancelFunc
-			sessionCtx, stop = forms.sessionContext(ctx)
-			end.add(stop)
+			answer, sessionCtx = askPerson(ctx, cc.redacted(c.answer, redact), &end)
 		}
 		client = mcpclient.NewClient(answer)
 	}
 
 	res, err := c.callTool(ctx, sessionCtx, client, transport, &end)
+	if sc != nil {
+		res, cerr := sc.finish(ctx, res, err)
+		return res, redact, cerr
+	}
 	if cc != nil {
 		redact = redact.with(cc.seen()...)
 		if cerr := cc.confirmationError(redact); cerr != nil {
@@ -217,6 +237,16 @@ func (c *caller) call(ctx context.Context) (*sdk.CallToolResult, redactor, *call
 		return nil, redact, classify(ctx, err, obs, cc, redact)
 	}
 	return res, redact, nil
+}
+
+// askPerson returns answer, made to dismiss a form still pending when ctx
+// ends, and the context of the call's session, which outlives ctx until
+// that dismissal reaches the server. The session's stop is added to end.
+func askPerson(ctx context.Context, answer mcpclient.Answer, end *teardown) (mcpclient.Answer, context.Context) {
+	forms := &pendingForms{}
+	session, stop := forms.sessionContext(ctx)
+	end.add(stop)
+	return forms.answer(ctx, answer), session
 }
 
 // pendingForms counts the confirmation requests that wait for a person's

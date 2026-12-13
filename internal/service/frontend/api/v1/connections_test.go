@@ -534,9 +534,10 @@ func newConnectionsFixtureWith(t *testing.T, readsModels bool, opts ...apiv1.API
 	})
 	tokens, err := broker.New(broker.Config{Store: watched, Locks: stores.ConnectionLocks()})
 	require.NoError(t, err)
+	static := toolcatalog.NewStaticMCPLister(tokens, mcpprobe.New(httptestRoots()))
 	catalog, err := toolcatalog.New(toolcatalog.Config{
 		Store: watched, Locks: stores.ConnectionCatalogLocks(), Lister: toolcatalog.NewMCPLister(tokens, nil),
-		Static: toolcatalog.NewStaticMCPLister(tokens, mcpprobe.New(httptestRoots())), ConnectionLocks: stores.ConnectionLocks(),
+		Static: static, ConnectionLocks: stores.ConnectionLocks(),
 	})
 	require.NoError(t, err)
 	googleProvider, err := google.New(google.Config{Catalog: catalog})
@@ -562,7 +563,7 @@ func newConnectionsFixtureWith(t *testing.T, readsModels bool, opts ...apiv1.API
 	})
 	require.NoError(t, err)
 	opts = append([]apiv1.APIOption{
-		apiv1.WithConnections(watched, engine, catalog),
+		apiv1.WithConnections(watched, engine, catalog, static),
 		apiv1.WithWorkspaceStore(workspaces),
 		apiv1.WithAuditService(audit.New(f.audit)),
 	}, opts...)

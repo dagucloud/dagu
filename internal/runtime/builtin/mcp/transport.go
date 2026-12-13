@@ -226,7 +226,9 @@ func (b *cancelBody) Read(p []byte) (int, error) {
 		b.obs.mu.Lock()
 		b.obs.over = true
 		b.obs.mu.Unlock()
-		return n, errResponseTooLarge
+		// The bytes of this read are dropped, so no reader decodes past
+		// the limit.
+		return 0, errResponseTooLarge
 	}
 	if err != nil && !errors.Is(err, io.EOF) {
 		b.obs.recordNetworkError(err)

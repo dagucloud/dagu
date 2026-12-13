@@ -200,7 +200,7 @@ func newConnectionReadFixture(t *testing.T) (*Service, connection.Store) {
 	})
 	require.NoError(t, err)
 	api := frontendapi.New(nil, nil, nil, nil, runtime.Manager{}, cfg, nil, nil, prometheus.NewRegistry(), nil,
-		frontendapi.WithConnections(store, engine, catalog), frontendapi.WithWorkspaceStore(workspaces))
+		frontendapi.WithConnections(store, engine, catalog, nil), frontendapi.WithWorkspaceStore(workspaces))
 
 	admin := auth.WithUser(context.Background(), &auth.User{
 		ID: "cloud:admin", Username: "admin", Role: auth.RoleAdmin, AuthProvider: auth.AuthProviderCloud,
