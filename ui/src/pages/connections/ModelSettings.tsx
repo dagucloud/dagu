@@ -29,6 +29,7 @@ import {
 import { type Connection, LOCAL_NODE } from './shared';
 
 type ModelCatalog = components['schemas']['ModelCatalog'];
+type OAuthApp = components['schemas']['OAuthApp'];
 
 const DATE_FORMAT = 'MMM D, YYYY HH:mm';
 
@@ -37,7 +38,10 @@ export function modelReadFetch(request: Request): Promise<Response> {
   return fetchWithTimeout(request, undefined, MODEL_READ_TIMEOUT_MS);
 }
 
-/** When a model connection's key was set, or that it holds none. */
+/**
+ * When a model connection's key was set, the name of the shared key it
+ * uses, or that it holds none.
+ */
 export function KeyState({
   connection,
 }: {
@@ -47,11 +51,31 @@ export function KeyState({
   if (connection.grant === ConnectionGrant.none) {
     return <>{ts('No key')}</>;
   }
-  if (!connection.keySet) return <>{ts('No key set')}</>;
-  return connection.keyUpdatedAt ? (
+  if (connection.sharedKey) {
+    return <>{ts('Shared key {name}', { name: connection.sharedKey })}</>;
+  }
+  return (
+    <KeySetAt
+      keySet={connection.keySet}
+      keyUpdatedAt={connection.keyUpdatedAt}
+    />
+  );
+}
+
+/** When a key was set, or that none is. */
+export function KeySetAt({
+  keySet,
+  keyUpdatedAt,
+}: {
+  keySet?: boolean;
+  keyUpdatedAt?: string;
+}): React.ReactElement {
+  const { ts } = useI18n();
+  if (!keySet) return <>{ts('No key set')}</>;
+  return keyUpdatedAt ? (
     <>
       {ts('Key set {time}', {
-        time: dayjs(connection.keyUpdatedAt).format(DATE_FORMAT),
+        time: dayjs(keyUpdatedAt).format(DATE_FORMAT),
       })}
     </>
   ) : (
@@ -279,16 +303,17 @@ function CatalogState({
 }
 
 /**
- * Asks for a new key and rotates the stored one. The key stays in its
- * field, which each request clears, and in no state.
+ * Asks for a new key and rotates the one that owner stores: a model
+ * connection or a shared key. The key stays in its field, which each
+ * request clears, and in no state.
  */
 export function RotateKeyDialog({
-  connection,
+  owner,
   open,
   onClose,
   onRotated,
 }: {
-  connection: Connection;
+  owner: Connection | OAuthApp;
   open: boolean;
   onClose: () => void;
   onRotated: () => void;
@@ -301,8 +326,8 @@ export function RotateKeyDialog({
   const [error, setError] = useState<string | null>(null);
   // The catalog read after a rotation sends the key to the models URL too.
   const plainHttp = [
-    ...Object.values(connection.protocols ?? {}).map((entry) => entry.origin),
-    connection.modelsUrl?.origin ?? '',
+    ...Object.values(owner.protocols ?? {}).map((entry) => entry.origin),
+    owner.modelsUrl?.origin ?? '',
   ].some(isPlainHttp);
 
   function close() {
@@ -320,13 +345,23 @@ export function RotateKeyDialog({
     setError(null);
     let failure: string | null = null;
     try {
-      const { error: apiError } = await client.PATCH('/connections/{name}', {
-        params: {
-          path: { name: connection.name },
-          query: { workspace: connection.workspace, remoteNode: LOCAL_NODE },
-        },
-        body: { key },
-      });
+      // Only a shared key, an app, has an ID.
+      const { error: apiError } =
+        'id' in owner
+          ? await client.PATCH('/oauth-apps/{appId}', {
+              params: {
+                path: { appId: owner.id },
+                query: { remoteNode: LOCAL_NODE },
+              },
+              body: { key },
+            })
+          : await client.PATCH('/connections/{name}', {
+              params: {
+                path: { name: owner.name },
+                query: { workspace: owner.workspace, remoteNode: LOCAL_NODE },
+              },
+              body: { key },
+            });
       if (apiError) failure = apiError.message || failed;
     } catch (err) {
       failure = err instanceof Error && err.message ? err.message : failed;
@@ -349,7 +384,7 @@ export function RotateKeyDialog({
       <DialogContent className="sm:max-w-md">
         <DialogHeader>
           <DialogTitle>
-            {ts('Rotate the key of {name}', { name: connection.name })}
+            {ts('Rotate the key of {name}', { name: owner.name })}
           </DialogTitle>
           <DialogDescription>
             {ts(

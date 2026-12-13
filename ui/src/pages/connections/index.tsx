@@ -21,8 +21,10 @@ import {
 } from '@/components/ui/table';
 import Title from '@/components/ui/title';
 import { AppBarContext } from '@/contexts/AppBarContext';
+import { useIsAdmin } from '@/contexts/AuthContext';
 import { useProjects } from '@/contexts/ProjectContext';
 import { useQuery } from '@/hooks/api';
+import { whenEnabled } from '@/hooks/queryUtils';
 import { useI18n } from '@/i18n/I18nProvider';
 import { Plus } from 'lucide-react';
 import React, { useContext, useEffect, useState } from 'react';
@@ -44,6 +46,7 @@ import {
 } from './shared';
 import { KeyState } from './ModelSettings';
 import { NewConnectionDialog } from './NewConnectionDialog';
+import { SharedKeyList } from './SharedKeys';
 import { worksWith } from './model';
 
 const COLUMN_COUNT = 4;
@@ -84,6 +87,15 @@ function ConnectionList(): React.ReactElement {
   const connections = data?.connections ?? [];
   const { canManage } = useConnectionAccess(workspace);
   const [adding, setAdding] = useState(false);
+  // Shared keys are apps of the server, which only an admin manages.
+  const isAdmin = useIsAdmin();
+  const { data: appList, mutate: reloadApps } = useQuery(
+    '/oauth-apps',
+    whenEnabled(isAdmin, { params: { query: { remoteNode: LOCAL_NODE } } })
+  );
+  const sharedKeys = (appList?.apps ?? []).filter(
+    (app) => app.provider === ConnectionProviderName.model
+  );
 
   function message(text: string): React.ReactElement {
     return (
@@ -148,7 +160,11 @@ function ConnectionList(): React.ReactElement {
           workspace={workspace}
           existing={connections.map((connection) => connection.name)}
           open={adding}
-          onClose={() => setAdding(false)}
+          onClose={() => {
+            setAdding(false);
+            // The dialog may have created a shared key, shared or not.
+            if (isAdmin) void reloadApps();
+          }}
           // A new connection's page opens, signing in at once when it needs
           // to.
           onCreated={(created) =>
@@ -158,6 +174,10 @@ function ConnectionList(): React.ReactElement {
               } as ConnectionPageState,
             })
           }
+          onShared={(shared) => {
+            if (shared.here) navigate(connectionPath(shared.name, workspace));
+            else void mutate();
+          }}
         />
       )}
 
@@ -241,6 +261,15 @@ function ConnectionList(): React.ReactElement {
           </TableBody>
         </Table>
       </div>
+      {isAdmin && (
+        <SharedKeyList
+          apps={sharedKeys}
+          onChanged={() => {
+            void reloadApps();
+            void mutate();
+          }}
+        />
+      )}
     </div>
   );
 }

@@ -34,7 +34,11 @@ import {
   SelectValue,
 } from '@/components/ui/select';
 import { useIsAdmin } from '@/contexts/AuthContext';
-import { useProjectLabel } from '@/contexts/ProjectContext';
+import {
+  useProjectLabel,
+  useProjects,
+  useRequestProject,
+} from '@/contexts/ProjectContext';
 import { useClient, useQuery } from '@/hooks/api';
 import { whenEnabled } from '@/hooks/queryUtils';
 import { useI18n } from '@/i18n/I18nProvider';
@@ -62,10 +66,15 @@ import { MCPClientChoice } from './mcp';
 import {
   EMPTY_MODEL_DRAFT,
   type ModelDraft,
+  SHARED_KEY,
+  type ShareTarget,
   modelDraftReady,
   modelRequest,
+  shareRequest,
+  sharedKeyRequest,
 } from './model';
 import { fitsOAuth2, splitList, splitScopes } from './oauth2';
+import { SharePicker, useShareKey } from './SharedKeys';
 import {
   type Connection,
   CopyableValue,
@@ -203,7 +212,10 @@ function clientFileType(text: string): OAuthClientType | null {
  * one step. Once created, the dialog closes and hands the connection to
  * onCreated, whose Consent and Done steps run in the connect dialog. A
  * client credentials connection fetches its token as it is created
- * instead, and a model connection holds its key once created.
+ * instead, and a model connection holds its key once created. With
+ * onShared, an admin may also create a shared key and share it, after
+ * which the dialog closes and hands onShared its name and whether the
+ * workspace got a connection on it.
  */
 export function NewConnectionDialog({
   workspace,
@@ -212,6 +224,7 @@ export function NewConnectionDialog({
   open,
   onClose,
   onCreated,
+  onShared,
 }: {
   workspace: string;
   /** The names of the workspace's connections, which a new one cannot take. */
@@ -222,6 +235,8 @@ export function NewConnectionDialog({
   onClose: () => void;
   /** Called with the connection as the server created it, once closed. */
   onCreated: (connection: Connection) => void;
+  /** Called once a shared key is shared, once closed. */
+  onShared?: (shared: { name: string; here: boolean }) => void;
 }): React.ReactElement {
   const { ts } = useI18n();
   const projectLabel = useProjectLabel();
@@ -237,6 +252,17 @@ export function NewConnectionDialog({
   // The model key stays in its field, out of any state, until it is sent.
   const keyRef = useRef<HTMLInputElement>(null);
   const [keyEntered, setKeyEntered] = useState(false);
+  const { enabled: projectsEnabled } = useProjects();
+  const requestProject = useRequestProject();
+  // The owner of the connections that the dialog adds, as Share names it.
+  const here = projectsEnabled ? requestProject : workspace;
+  // Until the person picks, a shared key goes to this owner alone.
+  const [pickedTarget, setShareTarget] = useState<ShareTarget | null>(null);
+  const shareTarget = pickedTarget ?? { all: false, projects: [here] };
+  // A shared key that the dialog created and has not yet shared, which a
+  // retry shares rather than creating it again.
+  const [unsharedKey, setUnsharedKey] = useState<OAuthApp | null>(null);
+  const shareKey = useShareKey();
   const [creating, setCreating] = useState(false);
   const [error, setError] = useState<string | null>(null);
   // Set when the server refused a CIMD client the user chose, which a DCR
@@ -265,6 +291,8 @@ export function NewConnectionDialog({
     )
   );
   const isAdmin = useIsAdmin();
+  const sharing =
+    modelWizard && isAdmin && !!onShared && model.grant === SHARED_KEY;
   // Only an app the OAuth app step offers can carry the wizard on.
   const oauth2App =
     oauth2Wizard && providers
@@ -284,7 +312,8 @@ export function NewConnectionDialog({
     (preset) => chosen[preset.name]
   );
   const nameValid = NAME_PATTERN.test(name);
-  const taken = existing.includes(name);
+  // A shared key may skip this workspace, so only Share refuses its name.
+  const taken = !sharing && existing.includes(name);
   // A client credentials connection has its token once created, and a
   // model connection its key, so no sign-in follows.
   const signsIn =
@@ -308,6 +337,8 @@ export function NewConnectionDialog({
     setMCP(EMPTY_MCP_DRAFT);
     setModel(EMPTY_MODEL_DRAFT);
     setKeyEntered(false);
+    setShareTarget(null);
+    setUnsharedKey(null);
     setError(null);
     setDCROffered(false);
     onClose();
@@ -345,7 +376,50 @@ export function NewConnectionDialog({
         };
   }
 
+  /**
+   * Creates the shared key, unless an earlier try did, and shares it. A
+   * refused share keeps the key, so the person may pick again.
+   */
+  async function createShared() {
+    setCreating(true);
+    setError(null);
+    try {
+      let app = unsharedKey;
+      if (!app) {
+        const { data, error: apiError } = await client.POST('/oauth-apps', {
+          params: { query: { remoteNode: LOCAL_NODE } },
+          body: sharedKeyRequest(name, model, keyRef.current?.value ?? ''),
+        });
+        if (apiError || !data) {
+          throw new Error(
+            apiError?.message || ts('Could not create the shared key.')
+          );
+        }
+        app = data;
+        setUnsharedKey(data);
+      }
+      const owners = await shareKey(app.id, shareTarget);
+      reset();
+      onShared?.({ name: app.name, here: owners.includes(here) });
+    } catch (err) {
+      setError(
+        err instanceof Error && err.message
+          ? err.message
+          : ts('Could not share the key.')
+      );
+    } finally {
+      setCreating(false);
+      // Each request clears the key field, so a retry asks for the key.
+      if (keyRef.current) keyRef.current.value = '';
+      setKeyEntered(false);
+    }
+  }
+
   async function create(draft: MCPDraft = mcp) {
+    if (sharing) {
+      await createShared();
+      return;
+    }
     const body = request(draft);
     if (!body) return;
     setCreating(true);
@@ -413,7 +487,13 @@ export function NewConnectionDialog({
         mcpDraftReady(mcp, appList?.apps, providers.redirects),
     },
     model: {
-      ready: nameValid && !taken && modelDraftReady(model, keyEntered),
+      ready:
+        unsharedKey !== null
+          ? shareRequest(shareTarget) !== null
+          : nameValid &&
+            !taken &&
+            modelDraftReady(model, keyEntered) &&
+            (!sharing || shareRequest(shareTarget) !== null),
     },
   };
   const back: Partial<Record<Step, Step>> = {
@@ -575,7 +655,18 @@ export function NewConnectionDialog({
               redirects={providers.redirects}
             />
           )}
-          {modelWizard && modelPresets && (
+          {modelWizard && unsharedKey && (
+            <>
+              <p role="status" className="rounded-md bg-muted p-2">
+                {ts(
+                  'Dagu created the shared key {name}. Pick where to share it, or close and share it later from Shared keys.',
+                  { name: unsharedKey.name }
+                )}
+              </p>
+              <SharePicker target={shareTarget} onTarget={setShareTarget} />
+            </>
+          )}
+          {modelWizard && modelPresets && !unsharedKey && (
             <ModelConnectionStep
               workspace={workspace}
               name={name}
@@ -587,12 +678,17 @@ export function NewConnectionDialog({
               onDraft={setModel}
               keyRef={keyRef}
               onKeyEntered={setKeyEntered}
+              share={
+                isAdmin && onShared ? (
+                  <SharePicker target={shareTarget} onTarget={setShareTarget} />
+                ) : undefined
+              }
             />
           )}
         </div>
 
         <DialogFooter>
-          {back[step] ? (
+          {back[step] && !unsharedKey ? (
             <Button
               type="button"
               variant="ghost"
@@ -613,7 +709,13 @@ export function NewConnectionDialog({
               onClick={() => void create()}
             >
               {creating && <Loader2 className="h-4 w-4 animate-spin" />}
-              {signsIn ? ts('Create and sign in') : ts('Create')}
+              {unsharedKey
+                ? ts('Share')
+                : sharing
+                  ? ts('Create and share')
+                  : signsIn
+                    ? ts('Create and sign in')
+                    : ts('Create')}
             </Button>
           ) : step !== 'gallery' ? (
             <Button

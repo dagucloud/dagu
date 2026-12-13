@@ -399,6 +399,40 @@ export const connectionMessages = defineMessages({
     'Works with {consumers}': 'Works with {consumers}',
     'Pick the protocol that reads the models URL.':
       'Pick the protocol that reads the models URL.',
+    'Shared key': 'Shared key',
+    'One key that several projects or workspaces use: each one you share it with gets a connection of this name.':
+      'One key that several projects or workspaces use: each one you share it with gets a connection of this name.',
+    'Shared key {name}': 'Shared key {name}',
+    'Remove {name}? DAGs that name it fail when they start. The shared key {key} and its other connections stay.':
+      'Remove {name}? DAGs that name it fail when they start. The shared key {key} and its other connections stay.',
+    'Could not share the key.': 'Could not share the key.',
+    'Share with': 'Share with',
+    'All projects, and each project created later':
+      'All projects, and each project created later',
+    'Each project gets a connection of the key’s name. A project that has a connection of that name refuses the share.':
+      'Each project gets a connection of the key’s name. A project that has a connection of that name refuses the share.',
+    'Each workspace gets a connection of the key’s name. A workspace that has a connection of that name refuses the share.':
+      'Each workspace gets a connection of the key’s name. A workspace that has a connection of that name refuses the share.',
+    'Shared keys': 'Shared keys',
+    'Model API keys of this server that an admin shares. Only admins see them.':
+      'Model API keys of this server that an admin shares. Only admins see them.',
+    'Could not delete the shared key.': 'Could not delete the shared key.',
+    'Every connection of this name that Share created uses this key.':
+      'Every connection of this name that Share created uses this key.',
+    'Shared with': 'Shared with',
+    'Could not read where the key is shared.':
+      'Could not read where the key is shared.',
+    'Not shared yet.': 'Not shared yet.',
+    Share: 'Share',
+    'Delete shared key': 'Delete shared key',
+    'Delete {name}? Dagu refuses while a project has a connection on it; remove those connections first.':
+      'Delete {name}? Dagu refuses while a project has a connection on it; remove those connections first.',
+    'Delete {name}? Dagu refuses while a workspace has a connection on it; remove those connections first.':
+      'Delete {name}? Dagu refuses while a workspace has a connection on it; remove those connections first.',
+    'Could not create the shared key.': 'Could not create the shared key.',
+    'Dagu created the shared key {name}. Pick where to share it, or close and share it later from Shared keys.':
+      'Dagu created the shared key {name}. Pick where to share it, or close and share it later from Shared keys.',
+    'Create and share': 'Create and share',
   },
   'zh-CN': {
     'Accounts that DAGs in this workspace use by name. Dagu keeps and refreshes their tokens.':
@@ -780,6 +814,39 @@ export const connectionMessages = defineMessages({
     'Works with {consumers}': '可用于 {consumers}',
     'Pick the protocol that reads the models URL.':
       '请选择读取模型列表 URL 的协议。',
+    'Shared key': '共享密钥',
+    'One key that several projects or workspaces use: each one you share it with gets a connection of this name.':
+      '供多个项目或工作区使用的一个密钥：共享到的每一处都会获得一个同名连接。',
+    'Shared key {name}': '共享密钥 {name}',
+    'Remove {name}? DAGs that name it fail when they start. The shared key {key} and its other connections stay.':
+      '移除 {name}？引用它的 DAG 将在启动时失败。共享密钥 {key} 及其其他连接保持不变。',
+    'Could not share the key.': '无法共享该密钥。',
+    'Share with': '共享给',
+    'All projects, and each project created later':
+      '所有项目，以及之后创建的每个项目',
+    'Each project gets a connection of the key’s name. A project that has a connection of that name refuses the share.':
+      '每个项目都会获得一个与密钥同名的连接。已有同名连接的项目会拒绝共享。',
+    'Each workspace gets a connection of the key’s name. A workspace that has a connection of that name refuses the share.':
+      '每个工作区都会获得一个与密钥同名的连接。已有同名连接的工作区会拒绝共享。',
+    'Shared keys': '共享密钥',
+    'Model API keys of this server that an admin shares. Only admins see them.':
+      '管理员共享的本服务器模型 API 密钥。仅管理员可见。',
+    'Could not delete the shared key.': '无法删除共享密钥。',
+    'Every connection of this name that Share created uses this key.':
+      'Share 创建的每个同名连接都使用此密钥。',
+    'Shared with': '已共享给',
+    'Could not read where the key is shared.': '无法读取该密钥的共享范围。',
+    'Not shared yet.': '尚未共享。',
+    Share: '共享',
+    'Delete shared key': '删除共享密钥',
+    'Delete {name}? Dagu refuses while a project has a connection on it; remove those connections first.':
+      '删除 {name}？只要有项目中的连接使用它，Dagu 就会拒绝；请先移除这些连接。',
+    'Delete {name}? Dagu refuses while a workspace has a connection on it; remove those connections first.':
+      '删除 {name}？只要有工作区中的连接使用它，Dagu 就会拒绝；请先移除这些连接。',
+    'Could not create the shared key.': '无法创建共享密钥。',
+    'Dagu created the shared key {name}. Pick where to share it, or close and share it later from Shared keys.':
+      'Dagu 已创建共享密钥 {name}。请选择共享范围，或关闭后从“共享密钥”中再共享。',
+    'Create and share': '创建并共享',
   },
   ja: {
     'Accounts that DAGs in this workspace use by name. Dagu keeps and refreshes their tokens.':
@@ -1179,6 +1246,40 @@ export const connectionMessages = defineMessages({
     'Works with {consumers}': '{consumers} で使用可能',
     'Pick the protocol that reads the models URL.':
       'モデル一覧 URL を読み取るプロトコルを選んでください。',
+    'Shared key': '共有キー',
+    'One key that several projects or workspaces use: each one you share it with gets a connection of this name.':
+      '複数のプロジェクトやワークスペースで使う 1 つのキーです。共有先ごとに同じ名前の接続ができます。',
+    'Shared key {name}': '共有キー {name}',
+    'Remove {name}? DAGs that name it fail when they start. The shared key {key} and its other connections stay.':
+      '{name} を削除しますか？この接続を指定する DAG は開始時に失敗します。共有キー {key} とその他の接続は残ります。',
+    'Could not share the key.': 'キーを共有できませんでした。',
+    'Share with': '共有先',
+    'All projects, and each project created later':
+      'すべてのプロジェクト（今後作成されるものを含む）',
+    'Each project gets a connection of the key’s name. A project that has a connection of that name refuses the share.':
+      '各プロジェクトにキーと同じ名前の接続ができます。その名前の接続を持つプロジェクトは共有を拒否します。',
+    'Each workspace gets a connection of the key’s name. A workspace that has a connection of that name refuses the share.':
+      '各ワークスペースにキーと同じ名前の接続ができます。その名前の接続を持つワークスペースは共有を拒否します。',
+    'Shared keys': '共有キー',
+    'Model API keys of this server that an admin shares. Only admins see them.':
+      '管理者が共有する、このサーバーのモデル API キーです。管理者にのみ表示されます。',
+    'Could not delete the shared key.': '共有キーを削除できませんでした。',
+    'Every connection of this name that Share created uses this key.':
+      'Share が作成したこの名前の接続はすべてこのキーを使います。',
+    'Shared with': '共有先',
+    'Could not read where the key is shared.':
+      'キーの共有先を読み取れませんでした。',
+    'Not shared yet.': 'まだ共有されていません。',
+    Share: '共有',
+    'Delete shared key': '共有キーを削除',
+    'Delete {name}? Dagu refuses while a project has a connection on it; remove those connections first.':
+      '{name} を削除しますか？プロジェクトにこのキーの接続がある間は拒否されます。先にそれらの接続を削除してください。',
+    'Delete {name}? Dagu refuses while a workspace has a connection on it; remove those connections first.':
+      '{name} を削除しますか？ワークスペースにこのキーの接続がある間は拒否されます。先にそれらの接続を削除してください。',
+    'Could not create the shared key.': '共有キーを作成できませんでした。',
+    'Dagu created the shared key {name}. Pick where to share it, or close and share it later from Shared keys.':
+      '共有キー {name} を作成しました。共有先を選ぶか、閉じて後で「共有キー」から共有してください。',
+    'Create and share': '作成して共有',
   },
   de: {
     'Accounts that DAGs in this workspace use by name. Dagu keeps and refreshes their tokens.':
@@ -1585,6 +1686,42 @@ export const connectionMessages = defineMessages({
     'Works with {consumers}': 'Funktioniert mit {consumers}',
     'Pick the protocol that reads the models URL.':
       'Wählen Sie das Protokoll, das die Modell-URL liest.',
+    'Shared key': 'Geteilter Schlüssel',
+    'One key that several projects or workspaces use: each one you share it with gets a connection of this name.':
+      'Ein Schlüssel für mehrere Projekte oder Arbeitsbereiche: Jeder, mit dem Sie ihn teilen, erhält eine Verbindung dieses Namens.',
+    'Shared key {name}': 'Geteilter Schlüssel {name}',
+    'Remove {name}? DAGs that name it fail when they start. The shared key {key} and its other connections stay.':
+      '{name} entfernen? DAGs, die die Verbindung nennen, schlagen beim Start fehl. Der geteilte Schlüssel {key} und seine anderen Verbindungen bleiben.',
+    'Could not share the key.': 'Der Schlüssel konnte nicht geteilt werden.',
+    'Share with': 'Teilen mit',
+    'All projects, and each project created later':
+      'Alle Projekte, auch später erstellte',
+    'Each project gets a connection of the key’s name. A project that has a connection of that name refuses the share.':
+      'Jedes Projekt erhält eine Verbindung mit dem Namen des Schlüssels. Ein Projekt, das bereits eine Verbindung dieses Namens hat, lehnt das Teilen ab.',
+    'Each workspace gets a connection of the key’s name. A workspace that has a connection of that name refuses the share.':
+      'Jeder Arbeitsbereich erhält eine Verbindung mit dem Namen des Schlüssels. Ein Arbeitsbereich, der bereits eine Verbindung dieses Namens hat, lehnt das Teilen ab.',
+    'Shared keys': 'Geteilte Schlüssel',
+    'Model API keys of this server that an admin shares. Only admins see them.':
+      'Modell-API-Schlüssel dieses Servers, die ein Admin teilt. Nur Admins sehen sie.',
+    'Could not delete the shared key.':
+      'Der geteilte Schlüssel konnte nicht gelöscht werden.',
+    'Every connection of this name that Share created uses this key.':
+      'Jede Verbindung dieses Namens, die Teilen erstellt hat, nutzt diesen Schlüssel.',
+    'Shared with': 'Geteilt mit',
+    'Could not read where the key is shared.':
+      'Es konnte nicht gelesen werden, mit wem der Schlüssel geteilt ist.',
+    'Not shared yet.': 'Noch nicht geteilt.',
+    Share: 'Teilen',
+    'Delete shared key': 'Geteilten Schlüssel löschen',
+    'Delete {name}? Dagu refuses while a project has a connection on it; remove those connections first.':
+      '{name} löschen? Dagu lehnt ab, solange ein Projekt eine Verbindung darauf hat; entfernen Sie diese Verbindungen zuerst.',
+    'Delete {name}? Dagu refuses while a workspace has a connection on it; remove those connections first.':
+      '{name} löschen? Dagu lehnt ab, solange ein Arbeitsbereich eine Verbindung darauf hat; entfernen Sie diese Verbindungen zuerst.',
+    'Could not create the shared key.':
+      'Der geteilte Schlüssel konnte nicht erstellt werden.',
+    'Dagu created the shared key {name}. Pick where to share it, or close and share it later from Shared keys.':
+      'Dagu hat den geteilten Schlüssel {name} erstellt. Wählen Sie, mit wem Sie ihn teilen, oder schließen Sie und teilen Sie ihn später unter Geteilte Schlüssel.',
+    'Create and share': 'Erstellen und teilen',
   },
   fr: {
     'Accounts that DAGs in this workspace use by name. Dagu keeps and refreshes their tokens.':
@@ -1993,5 +2130,40 @@ export const connectionMessages = defineMessages({
     'Works with {consumers}': 'Fonctionne avec {consumers}',
     'Pick the protocol that reads the models URL.':
       'Choisissez le protocole qui lit l’URL des modèles.',
+    'Shared key': 'Clé partagée',
+    'One key that several projects or workspaces use: each one you share it with gets a connection of this name.':
+      'Une clé pour plusieurs projets ou espaces de travail\u00a0: chacun avec qui vous la partagez reçoit une connexion de ce nom.',
+    'Shared key {name}': 'Clé partagée {name}',
+    'Remove {name}? DAGs that name it fail when they start. The shared key {key} and its other connections stay.':
+      'Supprimer {name}\u00a0? Les DAG qui la nomment échouent au démarrage. La clé partagée {key} et ses autres connexions restent.',
+    'Could not share the key.': 'Impossible de partager la clé.',
+    'Share with': 'Partager avec',
+    'All projects, and each project created later':
+      'Tous les projets, y compris ceux créés plus tard',
+    'Each project gets a connection of the key’s name. A project that has a connection of that name refuses the share.':
+      'Chaque projet reçoit une connexion du nom de la clé. Un projet qui a déjà une connexion de ce nom refuse le partage.',
+    'Each workspace gets a connection of the key’s name. A workspace that has a connection of that name refuses the share.':
+      'Chaque espace de travail reçoit une connexion du nom de la clé. Un espace de travail qui a déjà une connexion de ce nom refuse le partage.',
+    'Shared keys': 'Clés partagées',
+    'Model API keys of this server that an admin shares. Only admins see them.':
+      'Clés d’API de modèle de ce serveur qu’un administrateur partage. Seuls les administrateurs les voient.',
+    'Could not delete the shared key.':
+      'Impossible de supprimer la clé partagée.',
+    'Every connection of this name that Share created uses this key.':
+      'Chaque connexion de ce nom créée par le partage utilise cette clé.',
+    'Shared with': 'Partagée avec',
+    'Could not read where the key is shared.':
+      'Impossible de lire avec qui la clé est partagée.',
+    'Not shared yet.': 'Pas encore partagée.',
+    Share: 'Partager',
+    'Delete shared key': 'Supprimer la clé partagée',
+    'Delete {name}? Dagu refuses while a project has a connection on it; remove those connections first.':
+      'Supprimer {name}\u00a0? Dagu refuse tant qu’un projet a une connexion dessus\u00a0; supprimez d’abord ces connexions.',
+    'Delete {name}? Dagu refuses while a workspace has a connection on it; remove those connections first.':
+      'Supprimer {name}\u00a0? Dagu refuse tant qu’un espace de travail a une connexion dessus\u00a0; supprimez d’abord ces connexions.',
+    'Could not create the shared key.': 'Impossible de créer la clé partagée.',
+    'Dagu created the shared key {name}. Pick where to share it, or close and share it later from Shared keys.':
+      'Dagu a créé la clé partagée {name}. Choisissez avec qui la partager, ou fermez et partagez-la plus tard depuis Clés partagées.',
+    'Create and share': 'Créer et partager',
   },
 });

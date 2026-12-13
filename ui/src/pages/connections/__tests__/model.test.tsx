@@ -13,15 +13,21 @@ import {
   ConnectionStatus,
   ModelAuth,
   ModelProtocolName,
+  OAuthAppStatus,
   UserRole,
   type components,
 } from '@/api/v1/schema';
 import { AppBarContext } from '@/contexts/AppBarContext';
+import {
+  ProjectContext,
+  type ProjectContextValue,
+} from '@/contexts/ProjectContext';
 import ConnectionsPage from '..';
 import ConnectionPage from '../ConnectionPage';
 
 type Connection = components['schemas']['Connection'];
 type ModelCatalog = components['schemas']['ModelCatalog'];
+type OAuthApp = components['schemas']['OAuthApp'];
 type Handler = (init: { params?: unknown; body?: unknown }) => unknown;
 
 const KEY = 'sk-test-0123456789';
@@ -199,7 +205,15 @@ function catalog(count: number, overrides: Partial<ModelCatalog> = {}) {
   };
 }
 
-function renderAt(path: string) {
+function renderAt(path: string, projects?: ProjectContextValue) {
+  const routes = (
+    <MemoryRouter initialEntries={[path]}>
+      <Routes>
+        <Route path="/connections" element={<ConnectionsPage />} />
+        <Route path="/connections/:name" element={<ConnectionPage />} />
+      </Routes>
+    </MemoryRouter>
+  );
   return render(
     <SWRConfig value={{ provider: () => new Map(), dedupingInterval: 0 }}>
       <AppBarContext.Provider
@@ -211,12 +225,13 @@ function renderAt(path: string) {
           } as never
         }
       >
-        <MemoryRouter initialEntries={[path]}>
-          <Routes>
-            <Route path="/connections" element={<ConnectionsPage />} />
-            <Route path="/connections/:name" element={<ConnectionPage />} />
-          </Routes>
-        </MemoryRouter>
+        {projects ? (
+          <ProjectContext.Provider value={projects}>
+            {routes}
+          </ProjectContext.Provider>
+        ) : (
+          routes
+        )}
       </AppBarContext.Provider>
     </SWRConfig>
   );
@@ -252,9 +267,10 @@ function expectModelReadTimeout(route: string) {
 /** Opens the model wizard, names the connection, and picks preset. */
 async function startWizard(
   user: ReturnType<typeof userEvent.setup>,
-  preset: string
+  preset: string,
+  projects?: ProjectContextValue
 ) {
-  renderAt('/connections?workspace=ops');
+  renderAt('/connections?workspace=ops', projects);
   await user.click(
     await screen.findByRole('button', { name: 'New connection' })
   );
@@ -630,5 +646,258 @@ describe('connections list', () => {
       /Key set Nov \d, 2026 \d\d:\d\d · Works with chat.completion, claude, opencode, pi/
     );
     expect(within(row).getByText('Key rejected')).toBeVisible();
+  });
+});
+
+function sharedKey(overrides: Partial<OAuthApp> = {}): OAuthApp {
+  return {
+    id: 'app-1',
+    name: 'llm',
+    provider: ConnectionProviderName.model,
+    agent: false,
+    pkce: true,
+    preset: 'openai',
+    protocols: {
+      [ModelProtocolName.openai_responses]: {
+        origin: 'https://api.openai.com',
+        auth: ModelAuth.bearer,
+      },
+    },
+    keySet: true,
+    keyUpdatedAt: '2026-11-04T10:00:00Z',
+    status: OAuthAppStatus.ok,
+    clientSecretConfigured: false,
+    createdAt: '2026-11-04T10:00:00Z',
+    updatedAt: '2026-11-04T10:00:00Z',
+    ...overrides,
+  };
+}
+
+const PROJECTS_ON = {
+  enabled: true,
+  projects: [
+    { name: 'default', displayName: 'Main', role: UserRole.admin },
+    { name: 'research', displayName: 'Research', role: UserRole.admin },
+  ],
+  loaded: true,
+  error: null,
+  project: 'default',
+  selectProject: vi.fn(),
+  refresh: vi.fn(),
+} as unknown as ProjectContextValue;
+
+describe('shared keys', () => {
+  // A share refused for a project that has a connection of the name keeps
+  // the created key, so the next pick shares it without creating it again.
+  // The key field is cleared after the request and shows nowhere.
+  it('creates a shared key and shares it', async () => {
+    const user = userEvent.setup();
+    mocks.role = UserRole.admin;
+    mocks.routes['GET /oauth-apps'] = () => ({ apps: [] });
+    mocks.routes['POST /oauth-apps'] = () => {
+      mocks.routes['GET /oauth-apps'] = () => ({ apps: [sharedKey()] });
+      return sharedKey();
+    };
+    mocks.routes['POST /oauth-apps/{appId}/shares'] = () =>
+      new ApiFailure(409, {
+        code: 'already_exists',
+        message: 'Connection "llm" already exists in ops.',
+      });
+
+    const dialog = await startWizard(user, 'openai');
+    await user.click(within(dialog).getByRole('radio', { name: /Shared key/ }));
+    // The page's workspace is picked until the admin picks otherwise.
+    expect(within(dialog).getByLabelText('ops')).toBeChecked();
+    expect(within(dialog).getByLabelText('Global')).not.toBeChecked();
+    const key = within(dialog).getByLabelText('API key');
+    expect(key).toHaveAttribute('type', 'password');
+    const create = within(dialog).getByRole('button', {
+      name: 'Create and share',
+    });
+    expect(create).toBeDisabled();
+    await user.type(key, KEY);
+    await user.click(create);
+
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent(
+      'Connection "llm" already exists in ops.'
+    );
+    expect(within(dialog).queryByLabelText('API key')).toBeNull();
+    expect(document.body.textContent).not.toContain(KEY);
+
+    mocks.routes['POST /oauth-apps/{appId}/shares'] = () => ({
+      projects: ['global'],
+    });
+    await user.click(within(dialog).getByLabelText('ops'));
+    await user.click(within(dialog).getByLabelText('Global'));
+    await user.click(within(dialog).getByRole('button', { name: 'Share' }));
+
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(mocks.bodies['POST /oauth-apps']).toEqual([
+      {
+        name: 'llm',
+        provider: 'model',
+        preset: 'openai',
+        key: KEY,
+        protocols: {
+          'openai-responses': {
+            baseUrl: 'https://api.openai.com/v1',
+            auth: 'bearer',
+          },
+          'openai-chat': {
+            baseUrl: 'https://api.openai.com/v1',
+            auth: 'bearer',
+          },
+        },
+      },
+    ]);
+    expect(mocks.bodies['POST /oauth-apps/{appId}/shares']).toEqual([
+      { projects: ['ops'] },
+      { projects: ['global'] },
+    ]);
+    // The workspace got no connection, so the page lists the new key.
+    expect(await screen.findByRole('button', { name: 'llm' })).toBeVisible();
+  });
+
+  // While projects are on, all projects includes those created later, and
+  // a share that reaches this project opens its connection.
+  it('shares a key with all projects', async () => {
+    const user = userEvent.setup();
+    mocks.role = UserRole.admin;
+    mocks.routes['GET /oauth-apps'] = () => ({ apps: [] });
+    mocks.routes['POST /oauth-apps'] = () => sharedKey();
+    mocks.routes['POST /oauth-apps/{appId}/shares'] = () => ({
+      projects: ['default', 'research'],
+    });
+    mocks.routes['GET /connections/{name}'] = () =>
+      connection({ name: 'llm', app: 'app-1', sharedKey: 'llm' });
+    mocks.routes['GET /connections/{name}/models'] = () => catalog(1);
+
+    const dialog = await startWizard(user, 'openai', PROJECTS_ON);
+    await user.click(within(dialog).getByRole('radio', { name: /Shared key/ }));
+    await user.click(
+      within(dialog).getByLabelText(
+        'All projects, and each project created later'
+      )
+    );
+    expect(within(dialog).getByLabelText('Research')).toBeChecked();
+    await user.type(within(dialog).getByLabelText('API key'), KEY);
+    await user.click(
+      within(dialog).getByRole('button', { name: 'Create and share' })
+    );
+
+    expect(
+      await screen.findByRole('heading', { name: 'llm' })
+    ).toBeInTheDocument();
+    expect(mocks.bodies['POST /oauth-apps/{appId}/shares']).toEqual([
+      { all: true },
+    ]);
+  });
+
+  it('offers no shared key to a manager', async () => {
+    const user = userEvent.setup();
+    mocks.routes['GET /oauth-apps'] = () => ({ apps: [sharedKey()] });
+
+    const dialog = await startWizard(user, 'openai');
+
+    expect(
+      within(dialog).getByRole('radio', { name: /Own key/ })
+    ).toBeVisible();
+    expect(
+      within(dialog).queryByRole('radio', { name: /Shared key/ })
+    ).toBeNull();
+    expect(screen.queryByText('Shared keys')).toBeNull();
+    expect(mocks.bodies['GET /oauth-apps']).toBeUndefined();
+  });
+
+  // The row and the dialog show the key's origins and when it was set,
+  // never the key. Rotate key sends the new key to the app; Delete shows
+  // why the server refused it.
+  it('manages a shared key', async () => {
+    const user = userEvent.setup();
+    mocks.role = UserRole.admin;
+    mocks.routes['GET /oauth-apps'] = () => ({
+      apps: [
+        sharedKey({ status: OAuthAppStatus.invalid }),
+        sharedKey({ id: 'g', name: 'google', provider: 'google' as never }),
+      ],
+    });
+    mocks.routes['GET /oauth-apps/{appId}/shares'] = () => ({
+      all: false,
+      projects: ['global', 'ops'],
+    });
+    mocks.routes['PATCH /oauth-apps/{appId}'] = () => sharedKey();
+    mocks.routes['DELETE /oauth-apps/{appId}'] = () =>
+      new ApiFailure(409, {
+        code: 'conflict',
+        message: 'Shared key "llm" is used by connections ops/llm.',
+      });
+
+    renderAt('/connections?workspace=ops');
+    const name = await screen.findByRole('button', { name: 'llm' });
+    const row = name.closest('tr')!;
+    expect(row).toHaveTextContent('openai · https://api.openai.com');
+    expect(row).toHaveTextContent(/Key set Nov \d, 2026/);
+    expect(within(row).getByText('Key rejected')).toBeVisible();
+    expect(screen.queryByRole('button', { name: 'google' })).toBeNull();
+
+    await user.click(name);
+    const dialog = await screen.findByRole('dialog');
+    expect(await within(dialog).findByText('global, ops')).toBeVisible();
+
+    await user.click(
+      within(dialog).getByRole('button', { name: 'Rotate key' })
+    );
+    const rotate = await screen.findByRole('dialog', {
+      name: 'Rotate the key of llm',
+    });
+    await user.type(within(rotate).getByLabelText('API key'), KEY);
+    await user.click(
+      within(rotate).getByRole('button', { name: 'Rotate key' })
+    );
+    await waitFor(() =>
+      expect(mocks.bodies['PATCH /oauth-apps/{appId}']).toEqual([{ key: KEY }])
+    );
+
+    await user.click(
+      await within(await screen.findByRole('dialog')).findByRole('button', {
+        name: 'Delete',
+      })
+    );
+    const confirm = await screen.findByRole('dialog', {
+      name: 'Delete shared key',
+    });
+    await user.click(within(confirm).getByRole('button', { name: 'Delete' }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Shared key "llm" is used by connections ops/llm.'
+    );
+    expect(document.body.textContent).not.toContain(KEY);
+  });
+
+  // An admin rotates a shared key, not the connections on it; a manager
+  // still removes the connection from its project.
+  it('shows a connection on a shared key', async () => {
+    const user = userEvent.setup();
+    const onKey = connection({ app: 'app-1', sharedKey: 'team-openai' });
+    mocks.routes['GET /connections'] = () => ({ connections: [onKey] });
+    mocks.routes['GET /connections/{name}'] = () => onKey;
+    mocks.routes['GET /connections/{name}/models'] = () => catalog(1);
+
+    renderAt('/connections?workspace=ops');
+    const row = (
+      await screen.findByRole('link', { name: 'openai-team' })
+    ).closest('tr')!;
+    expect(row).toHaveTextContent(/^openai-team.*Shared key team-openai · /);
+    expect(row).not.toHaveTextContent('Key set');
+
+    await user.click(within(row).getByRole('link', { name: 'openai-team' }));
+    expect(await screen.findByText('Shared key team-openai')).toBeVisible();
+    expect(screen.queryByRole('button', { name: 'Rotate key' })).toBeNull();
+    await user.click(screen.getByRole('button', { name: 'Remove' }));
+    expect(
+      within(await screen.findByRole('dialog')).getByText(
+        /The shared key team-openai and its other connections stay/
+      )
+    ).toBeVisible();
   });
 });

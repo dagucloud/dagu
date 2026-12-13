@@ -23,6 +23,7 @@ import React from 'react';
 import { Field } from './OAuth2Steps';
 import {
   CUSTOM_PRESET,
+  SHARED_KEY,
   type ModelDraft,
   type ModelProtocolDraft,
   draftForPreset,
@@ -42,7 +43,8 @@ const AUTH_LABELS: Record<ModelAuth, string> = {
  * Names a new model connection and picks its preset, which fills the
  * protocols, base URLs, and auth forms, then its key. The key field is
  * uncontrolled, so its value lives only in the field; keyRef reads it to
- * send it, and onKeyEntered tells whether it holds one.
+ * send it, and onKeyEntered tells whether it holds one. With share, the
+ * key may also be a shared key, and share shows where Share attaches it.
  */
 export function ModelConnectionStep({
   workspace,
@@ -55,6 +57,7 @@ export function ModelConnectionStep({
   onDraft,
   keyRef,
   onKeyEntered,
+  share,
 }: {
   workspace: string;
   name: string;
@@ -66,14 +69,15 @@ export function ModelConnectionStep({
   onDraft: (draft: ModelDraft) => void;
   keyRef: React.RefObject<HTMLInputElement | null>;
   onKeyEntered: (entered: boolean) => void;
+  share?: React.ReactNode;
 }): React.ReactElement {
   const { ts } = useI18n();
   const preset = presets.find((item) => item.name === draft.preset);
   const custom = draft.preset === CUSTOM_PRESET;
   const served = servedProtocols(draft);
-  const ownKey = draft.grant === CreateConnectionRequestGrant.api_key;
+  const holdsKey = draft.grant !== CreateConnectionRequestGrant.none;
   const plainHttp =
-    ownKey &&
+    holdsKey &&
     (served.some(([, protocol]) => isPlainHttp(protocol.baseUrl)) ||
       (custom && isPlainHttp(draft.modelsUrl)));
 
@@ -275,6 +279,17 @@ export function ModelConnectionStep({
                 'Dagu keeps the key encrypted and never shows it again.'
               ),
             },
+            ...(share
+              ? [
+                  {
+                    grant: SHARED_KEY,
+                    label: ts('Shared key'),
+                    description: ts(
+                      'One key that several projects or workspaces use: each one you share it with gets a connection of this name.'
+                    ),
+                  },
+                ]
+              : []),
             // Only a local model runs without a key.
             ...(preset.local
               ? [
@@ -316,7 +331,7 @@ export function ModelConnectionStep({
               </span>
             </label>
           ))}
-          {ownKey && (
+          {holdsKey && (
             <KeyField
               id="model-key"
               keyRef={keyRef}
@@ -325,6 +340,7 @@ export function ModelConnectionStep({
           )}
         </fieldset>
       )}
+      {preset && draft.grant === SHARED_KEY && share}
       {plainHttp && <PlainHttpWarning />}
       <TokenReadWarning />
     </div>
