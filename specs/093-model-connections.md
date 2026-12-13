@@ -93,16 +93,19 @@ Implemented so far:
   "Key rejected" and points to Rotate. The gateway of a local run
   reports a 401.
 - The [Models List](#models-list) of a connection whose preset gives a
-  models URL: the [Read](#read), the [Catalog](#catalog) in
-  `connection-catalogs/`, and [When Dagu Reads](#when-dagu-reads), with
-  `GET /connections/{name}/models`, `POST
-  /connections/{name}/models/reload`, and Test, which reads the models,
-  with their [Permissions](#permissions) and the [Audit](#audit) of each
-  Reload. Until the `ai` [Configuration](#configuration), reads use the
-  defaults of `ai.models_refresh_hours` and `ai.models_timeout_sec`.
+  checked models URL, which `deepseek`'s is not yet: the [Read](#read),
+  the [Catalog](#catalog) in `connection-catalogs/`, and
+  [When Dagu Reads](#when-dagu-reads), with `GET
+  /connections/{name}/models`, `POST /connections/{name}/models/reload`,
+  and Test, which reads the models, with their
+  [Permissions](#permissions) and the [Audit](#audit) of each Reload. A
+  read that a rotation or a removal overtakes saves nothing. Until the
+  `ai` [Configuration](#configuration), a catalog is read again after 24
+  hours, and a read, its waits for another read included, ends within 25
+  seconds.
 
-Not implemented yet: shared keys, `models_url` of `custom`, the catalog
-summary in a connection's read, the items 4 and 6 of the
+Not implemented yet: shared keys, `models_url` of `custom`, the items 4
+and 6 of the
 adapter [Contract](#contract), the item 5 beyond an `agent.run` step of
 `codex`, the rest of
 [Policy](#policy), the gateway of Spec 094 beyond `chat.completion`,
@@ -122,6 +125,11 @@ adapter [Contract](#contract), the item 5 beyond an `agent.run` step of
   and through which index.
 - The protocols that each preset serves. A value marked "To verify" is
   not checked.
+- Whether a connection's read and the list of connections carry the
+  catalog's count, date, and last error, as the example of
+  [A Model Connection](#a-model-connection) and the
+  [Connections Page](#connections-page) show. Spec 107 lets a list read
+  only two records per connection, and the catalog is a third.
 
 This spec extends [Spec 107: Connections](107-connections.md) with the
 provider `model`. It uses [Spec 102: Projects](102-projects.md) for
