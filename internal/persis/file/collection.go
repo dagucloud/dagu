@@ -137,6 +137,9 @@ func (c *Collection) Create(ctx context.Context, rec *persis.Record) error {
 				return err
 			}
 		}
+		if err := persis.CheckWriteGuard(ctx); err != nil {
+			return err
+		}
 		return c.writeFile(path, rec, true)
 	})
 }
@@ -301,6 +304,9 @@ func (c *Collection) CompareAndSwap(ctx context.Context, id string, expected, ne
 			return persis.ErrConflict
 		}
 		if err := held(); err != nil {
+			return err
+		}
+		if err := persis.CheckWriteGuard(ctx); err != nil {
 			return err
 		}
 		rec.Data = next

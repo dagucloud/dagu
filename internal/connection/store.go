@@ -95,8 +95,9 @@ type Store interface {
 	// same key, and ErrStaleCatalog when the generation of conn's token
 	// state is no longer catalog.Generation. The check and the write hold
 	// the lock that Create and Delete hold, so no delete comes between
-	// them. held is called right before the write, which an error of it
-	// prevents, so a caller that lost its own lock writes nothing.
+	// them. held is called under the record's lock right before the write,
+	// which an error of it prevents, so a caller that lost its own lock
+	// while it waited writes nothing.
 	SaveModelCatalog(ctx context.Context, conn *Connection, catalog *ModelCatalog, held func() error) error
 }
 

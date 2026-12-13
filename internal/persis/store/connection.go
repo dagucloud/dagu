@@ -605,13 +605,10 @@ func (s *ConnectionStore) SaveModelCatalog(ctx context.Context, conn *connection
 		if state.Generation != catalog.Generation {
 			return connection.ErrStaleCatalog
 		}
-		if err := held(); err != nil {
-			return err
-		}
-		if err := callerHeld(); err != nil {
-			return err
-		}
-		return s.catalogs.put(ctx, s.catalogRecordID(conn.Key(), modelCatalogID), modelCatalogToRecord(conn.ID, catalog))
+		// The collection checks both leases under the record's lock, right
+		// before it writes.
+		guarded := persis.WithWriteGuard(ctx, func() error { return errors.Join(held(), callerHeld()) })
+		return s.catalogs.put(guarded, s.catalogRecordID(conn.Key(), modelCatalogID), modelCatalogToRecord(conn.ID, catalog))
 	})
 }
 
