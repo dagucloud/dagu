@@ -323,6 +323,12 @@ fn remove() -> Result<(), String> {
     Ok(())
 }
 
+/// Opens the panel of the keyboard shortcuts of the window.
+#[tauri::command]
+pub(crate) async fn show_shortcuts(app: AppHandle) {
+    open_shortcuts(&app);
+}
+
 /// Opens the third-party notices that the app bundles, with the app that
 /// the user chose for text files.
 #[tauri::command]

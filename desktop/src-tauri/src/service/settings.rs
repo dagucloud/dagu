@@ -238,8 +238,7 @@ pub(crate) fn set_coordinator(settings: &mut Map<String, Value>, enabled: bool) 
     }
 }
 
-/// Stops the service until the next start of the app, as Quit does, unless
-/// it is stopped already, which then lasts until Start.
+/// Stops the service until the next start of the app, as Quit does.
 pub(crate) fn stop_for_quit(settings: &mut Map<String, Value>) {
     if settings.get(DESIRED_STATE) == Some(&serde_json::json!(DesiredState::Stopped)) {
         return;
@@ -248,10 +247,16 @@ pub(crate) fn stop_for_quit(settings: &mut Map<String, Value>) {
     settings.insert(STOPPED_BY_QUIT.to_owned(), true.into());
 }
 
-/// Wants the service running again when Quit stopped it, and clears that
-/// record. It reports whether Quit stopped it.
+/// Wants the service running again when Quit, or the Stop of an earlier
+/// version, stopped it, and clears the record of Quit. It reports whether
+/// the service was meant to stay stopped.
 pub(crate) fn start_after_quit(settings: &mut Map<String, Value>) -> bool {
-    if settings.remove(STOPPED_BY_QUIT) != Some(Value::Bool(true)) {
+    let quit = settings.remove(STOPPED_BY_QUIT) == Some(Value::Bool(true));
+    let stopped = settings
+        .get(DESIRED_STATE)
+        .and_then(|state| serde_json::from_value(state.clone()).ok())
+        == Some(DesiredState::Stopped);
+    if !quit && !stopped {
         return false;
     }
     set_desired_state(settings, DesiredState::Running);
@@ -443,17 +448,17 @@ mod tests {
         }
     }
 
-    // Quit stops the service until the app starts again; Stop lasts.
+    // The service runs whenever the app does: a start of the app undoes
+    // Quit, and the Stop of an earlier version too.
     #[test]
-    fn start_after_quit_undoes_only_quit() {
+    fn start_after_quit_undoes_every_stop() {
         let mut settings = Map::new();
         set_desired_state(&mut settings, DesiredState::Stopped);
-        stop_for_quit(&mut settings);
 
+        assert!(start_after_quit(&mut settings));
+        assert_eq!(settings[DESIRED_STATE], "running");
         assert!(!start_after_quit(&mut settings));
-        assert_eq!(settings[DESIRED_STATE], "stopped");
 
-        set_desired_state(&mut settings, DesiredState::Running);
         stop_for_quit(&mut settings);
 
         assert_eq!(settings[DESIRED_STATE], "stopped");

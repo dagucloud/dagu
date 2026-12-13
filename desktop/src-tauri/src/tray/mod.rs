@@ -65,17 +65,14 @@ const RESTART_POLL: Duration = Duration::from_millis(500);
 const RELEASES: &str = "https://github.com/dagucloud/dagu/releases";
 /// The most runs that a submenu of runs lists.
 const MAX_LISTED_RUNS: usize = 10;
-const STOP_BUTTON: &str = "Stop Dagu";
 const SETTINGS_LABEL: &str = "Settings…";
 const SHORTCUTS_LABEL: &str = "Keyboard Shortcuts…";
-const CANCEL: &str = "Cancel";
 
 // The IDs of the menu items.
 const OPEN: &str = "open";
 const PAUSE: &str = "pause";
 const RESUME: &str = "resume";
 const START: &str = "start";
-const STOP: &str = "stop";
 const RETRY: &str = "retry";
 const OTHER_PORT: &str = "other-port";
 const DATA_FOLDER: &str = "data-folder";
@@ -308,6 +305,32 @@ fn menu(app: &AppHandle, view: &View, in_window: bool) -> tauri::Result<Menu<Wry
     if view.registration == Registration::NeedsApproval {
         item(ALLOW, "Allow Dagu Desktop in Login Items", true)?;
     }
+    // Dagu runs while the app runs, and Quit stops it. Only a service that
+    // keeps failing waits for the user to try again.
+    if view.control == Some(Control::Start) && !view.port_failed {
+        item(START, "Retry", true)?;
+    }
+    // The order follows Docker Desktop's: open the app, its settings and
+    // troubleshooting, what needs the user, then the controls and Quit.
+    separator()?;
+    action(OPEN, "Open Dagu", true, Icon::AppWindow)?;
+    separator()?;
+    item(SETTINGS, SETTINGS_LABEL, true)?;
+    add(&Submenu::with_items(
+        app,
+        "Troubleshoot",
+        true,
+        &[
+            &MenuItem::with_id(app, LOGS, "Show Logs", true, None::<&str>)?,
+            &MenuItem::with_id(
+                app,
+                DATA_FOLDER,
+                "Open Data Folder",
+                view.data_dir.is_some(),
+                None::<&str>,
+            )?,
+        ],
+    )?)?;
     let runs = [
         (
             "Waiting for Approval",
@@ -326,21 +349,6 @@ fn menu(app: &AppHandle, view: &View, in_window: bool) -> tauri::Result<Menu<Wry
         }
     }
     separator()?;
-    action(OPEN, "Open Dagu", true, Icon::AppWindow)?;
-    separator()?;
-    match view.paused {
-        Some(true) => action(RESUME, "Resume Schedules", true, Icon::Play)?,
-        paused => action(PAUSE, "Pause Schedules", paused.is_some(), Icon::Pause)?,
-    }
-    // Start shares its icon with Resume, which shows only while Dagu runs.
-    match view.control {
-        Some(Control::Start) => action(START, "Start Dagu", true, Icon::Play)?,
-        control => action(STOP, "Stop Dagu…", control.is_some(), Icon::Square)?,
-    }
-    separator()?;
-    item(DATA_FOLDER, "Open Data Folder", view.data_dir.is_some())?;
-    item(LOGS, "Show Logs", true)?;
-    separator()?;
     match &view.update {
         Offer::Restart(version) => {
             item(
@@ -352,9 +360,10 @@ fn menu(app: &AppHandle, view: &View, in_window: bool) -> tauri::Result<Menu<Wry
         Offer::PackageManager(manager) => line(&format!("Update with {manager}"))?,
         Offer::Releases | Offer::Check => item(UPDATES, "Check for Updates…", true)?,
     }
-    item(SETTINGS, SETTINGS_LABEL, true)?;
-    item(SHORTCUTS, SHORTCUTS_LABEL, true)?;
-    separator()?;
+    match view.paused {
+        Some(true) => action(RESUME, "Resume Schedules", true, Icon::Play)?,
+        paused => action(PAUSE, "Pause Schedules", paused.is_some(), Icon::Pause)?,
+    }
     // The tray's Quit stops Dagu; the window's only ends the app.
     let quit = if !in_window {
         "Quit Dagu Desktop"
@@ -656,7 +665,6 @@ fn act(app: &AppHandle, id: &str) -> Result<(), String> {
             service::send(Command::Start)?;
             poll_now(app);
         }
-        STOP => confirm_stop(app),
         PAUSE | RESUME => set_schedules_paused(app, id == PAUSE)?,
         RETRY => {
             restart()?;
@@ -772,25 +780,6 @@ pub(crate) fn start_after_quit() -> Result<(), String> {
         Err(err) if err != service::NOT_RUNNING => Err(err),
         _ => Ok(()),
     }
-}
-
-/// Stops the service once the user confirms. The host records the stop, so
-/// Dagu stays stopped across logins until Start.
-fn confirm_stop(app: &AppHandle) {
-    let message = "Stop Dagu?\n\n\
-        Schedules stop, and Dagu starts no new runs. Runs in progress keep running.\n\n\
-        Dagu stays stopped, also after you log in again, until you start it.";
-    let buttons = MessageButtons::OkCancelCustom(STOP_BUTTON.to_owned(), CANCEL.to_owned());
-    let stopping = app.clone();
-    window::ask(app, message.to_owned(), buttons, move |answer| {
-        if !window::chose(&answer, STOP_BUTTON) {
-            return;
-        }
-        if let Err(err) = service::send(Command::Stop) {
-            tell(&stopping, err);
-        }
-        poll_now(&stopping);
-    });
 }
 
 /// Restarts the service so that it reads its settings again, and returns

@@ -166,6 +166,7 @@
     'change_browser_password',
     'remove_app',
     'show_notices',
+    'show_shortcuts',
   ]) {
     element(command.replaceAll('_', '-')).addEventListener('click', () =>
       run(command, {}, ''),

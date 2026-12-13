@@ -30,6 +30,7 @@ const COMMANDS: &[&str] = &[
     "change_browser_password",
     "remove_app",
     "show_notices",
+    "show_shortcuts",
     "read_notifications",
     "set_up_notifications",
     "set_notified",

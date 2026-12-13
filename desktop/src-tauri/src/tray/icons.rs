@@ -27,7 +27,6 @@ pub(super) enum Icon {
     AppWindow,
     Pause,
     Play,
-    Square,
     Power,
 }
 
@@ -44,7 +43,6 @@ pub(super) fn action(
         Icon::AppWindow => include_bytes!("../../icons/menu/app-window.png"),
         Icon::Pause => include_bytes!("../../icons/menu/pause.png"),
         Icon::Play => include_bytes!("../../icons/menu/play.png"),
-        Icon::Square => include_bytes!("../../icons/menu/square.png"),
         Icon::Power => include_bytes!("../../icons/menu/power.png"),
     };
     let item = IconMenuItem::with_id(app, id, text, enabled, None, None::<&str>)?;
