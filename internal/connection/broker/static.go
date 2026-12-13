@@ -11,10 +11,10 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/connection"
 )
 
-// credentialRejectedReason is the status reason of a static mcp connection
+// staticRejectedReason is the status reason of a static mcp connection
 // whose server answered 401 to its values, as the connect engine's probe
 // writes it.
-const credentialRejectedReason = "the server rejected the credential (401)"
+const staticRejectedReason = "the server rejected the credential (401)"
 
 // StaticKey is what the requests of a static mcp connection carry.
 type StaticKey struct {
@@ -87,7 +87,7 @@ func (b *Broker) StaticRejected(ctx context.Context, conn *connection.Connection
 		}
 		from = st.Status
 		st.Status = connection.TokenStatusNeedsReconnect
-		st.StatusReason = credentialRejectedReason
+		st.StatusReason = staticRejectedReason
 		return nil
 	})
 	switch {
@@ -97,7 +97,7 @@ func (b *Broker) StaticRejected(ctx context.Context, conn *connection.Connection
 		return fmt.Errorf("connection %q: %w", conn.Name, err)
 	}
 	if b.onStatusChange != nil {
-		change := newStatusChange(conn, credentialRejectedReason)
+		change := newStatusChange(conn, staticRejectedReason)
 		change.ConnectionFrom, change.ConnectionTo = from, connection.TokenStatusNeedsReconnect
 		change.CredentialRejected = true
 		b.onStatusChange(ctx, *change)
