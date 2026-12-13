@@ -34,7 +34,6 @@ const DAGU_PAGE: &str = "dagu";
 
 /// The windows of the app's panels, which show the permission.
 const PANELS: &[&str] = &["welcome", "settings"];
-/// What the user does once the OS asks to allow the notifications.
 
 /// A notification, which opens target when the user clicks it.
 #[derive(Clone, Debug, PartialEq, Eq)]
