@@ -1072,29 +1072,6 @@ func TestIsolatedStepKeepsSockets(t *testing.T) {
 	assert.Equal(t, fs.FileMode(0o660), permOf(t, sock))
 }
 
-// Sandboxed agent steps run one at a time. The second step waits with a line in
-// its log.
-func TestIsolatedStepsOneAtATime(t *testing.T) {
-	requireIsolation(t)
-	workDir := testWorkDir(t)
-	first, err := beginStep(t, context.Background(), testRequest(t, workDir, workDir))
-	require.NoError(t, err)
-
-	req := testRequest(t, workDir, workDir)
-	log := &bytes.Buffer{}
-	req.Log = log
-	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
-	defer cancel()
-	_, err = beginStep(t, ctx, req)
-	require.Error(t, err)
-	assert.Contains(t, log.String(), WaitingLine)
-
-	require.NoError(t, first.End(context.Background()))
-	second, err := beginStep(t, context.Background(), testRequest(t, workDir, workDir))
-	require.NoError(t, err)
-	require.NoError(t, second.End(context.Background()))
-}
-
 // Begin with an ended context fails before it checks the process or stops a
 // process of the restricted user, also when both locks are free.
 func TestBeginWithEndedContext(t *testing.T) {

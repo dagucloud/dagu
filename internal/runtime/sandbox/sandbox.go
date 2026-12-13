@@ -81,7 +81,7 @@ type Request struct {
 	// WorkDir, of the user of the worker, which holds files of the run only.
 	// Only the restricted user of the step can pass it during an isolated
 	// step. An isolated step fails without it. Isolated steps on one private
-	// folder take turns, across the processes of the host.
+	// folder take turns, in one process and across the processes of the host.
 	PrivateDir string
 	// SearchDirs are folders above PrivateDir that hold nothing but folders
 	// of work directories. One that the restricted user cannot pass gets

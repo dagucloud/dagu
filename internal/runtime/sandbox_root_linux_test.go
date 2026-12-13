@@ -18,9 +18,12 @@ import (
 	"time"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
+	"github.com/dagucloud/dagu/v2/internal/executor/registry"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
+	runtimeexec "github.com/dagucloud/dagu/v2/internal/runtime/executor"
 	"github.com/dagucloud/dagu/v2/internal/runtime/sandbox"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
@@ -137,4 +140,91 @@ func TestIsolatedRootStepWaitsForTheFolder(t *testing.T) {
 	endHelper()
 	require.NoError(t, <-done)
 	require.Equal(t, ir.Succeeded, ph.runner.Status(ctx, ph.Plan))
+}
+
+// meetingAgent is the action of an agent.run step whose CLI marks its user in
+// the folder meet, which every user can write, and waits until two users
+// marked it. It fails after ten seconds: its step succeeds only while a step
+// of another run runs at the same time.
+type meetingAgent struct{ meet string }
+
+func (meetingAgent) SetStdout(io.Writer)  {}
+func (meetingAgent) SetStderr(io.Writer)  {}
+func (meetingAgent) Kill(os.Signal) error { return nil }
+func (a meetingAgent) Run(ctx context.Context) error {
+	const script = `touch "$MEET/$(id -u)"
+n=0
+until [ "$(ls "$MEET" | wc -l)" -ge 2 ]; do
+	n=$((n + 1))
+	[ "$n" -le 200 ] || exit 1
+	sleep 0.05
+done`
+	cmd := exec.Command("/bin/sh", "-c", script)
+	cmd.Dir = runtime.GetEnv(ctx).WorkingDir
+	cmd.Env = []string{"PATH=/usr/bin:/bin", "MEET=" + a.meet}
+	process, err := sandbox.StartManagedProcess(ctx, cmd)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = process.Release() }()
+	return process.Wait()
+}
+
+// Spec 103, "Pool of restricted users": the sandboxed agent steps of two runs
+// of one process, on two work directories, run at the same time, each as its
+// own restricted user.
+func TestIsolatedRootTwoRunsAtOnce(t *testing.T) {
+	requireRoot(t)
+	meet, err := os.MkdirTemp("", "dagu-runtime-meet-")
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = os.RemoveAll(meet) })
+	require.NoError(t, os.Chmod(meet, os.ModeSticky|0o777)) //nolint:gosec // a folder that both restricted users write, as /tmp
+	executorType := "test-meeting-agent-" + t.Name()
+	runtimeexec.RegisterExecutor(executorType, func(context.Context, ir.Step) (runtimeexec.Executor, error) {
+		return meetingAgent{meet: meet}, nil
+	}, nil, registry.ExecutorCapabilities{})
+	t.Cleanup(func() { runtimeexec.UnregisterExecutor(executorType) })
+	meetingStep := func(step *ir.Step) {
+		step.AgentRun = &ir.AgentRun{Provider: "claude", Sandbox: true}
+		step.ExecutorConfig.Type = executorType
+	}
+
+	type run struct {
+		ph   planHelper
+		ctx  context.Context
+		done chan error
+	}
+	runs := make([]run, 2)
+	for i := range runs {
+		private, err := os.MkdirTemp("", "dagu-runtime-root-")
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = os.RemoveAll(private) })
+		work := filepath.Join(private, "work")
+		require.NoError(t, os.Mkdir(work, 0o755))
+		require.NoError(t, os.Chmod(work, 0o755))
+		ph := sandboxPlan(t, rootSandbox, work, newStep("agent", meetingStep, withWorkingDir(work)))
+		ph.contextOpts = append(ph.contextOpts, runtime.WithPrivateDir(private))
+		dag := &ir.DAG{Name: "test_dag", WorkingDir: work, Steps: ph.steps}
+		runs[i] = run{
+			ph:   ph,
+			ctx:  runtime.NewContext(ph.Context, dag, ph.cfg.DAGRunID, filepath.Join(ph.cfg.LogDir, "run.log"), ph.contextOpts...),
+			done: make(chan error, 1),
+		}
+	}
+	for _, r := range runs {
+		go func() { r.done <- r.ph.runner.Run(r.ctx, r.ph.Plan, nil) }()
+	}
+	for _, r := range runs {
+		require.NoError(t, <-r.done)
+		assert.Equal(t, ir.Succeeded, r.ph.runner.Status(r.ctx, r.ph.Plan))
+	}
+	marks, err := os.ReadDir(meet)
+	require.NoError(t, err)
+	var users []string
+	for _, mark := range marks {
+		users = append(users, mark.Name())
+	}
+	first := strconv.FormatUint(uint64(rootSandbox.UID), 10)
+	second := strconv.FormatUint(uint64(rootSandbox.UID)+1, 10)
+	assert.ElementsMatch(t, []string{first, second}, users)
 }

@@ -173,6 +173,74 @@ func TestPoolStepsOnOneFolderTakeTurns(t *testing.T) {
 	require.NoError(t, step.End(ctx))
 }
 
+// Spec 103, "Pool of restricted users": two isolated steps of one process on
+// two private folders run at the same time, as two restricted users. A third
+// step waits while they hold the range. The end of one step leaves the other
+// running as its own user, and the third step takes the user it gave back.
+func TestPoolOneProcessRunsTwoSteps(t *testing.T) {
+	requireIsolation(t)
+	// The deadline bounds a Begin that would wait for the end of the other
+	// step.
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	first := usableRange(t, 2)
+	workDirs := []string{testWorkDir(t), testWorkDir(t)}
+	steps := make([]*Step, len(workDirs))
+	for i, workDir := range workDirs {
+		step, err := beginStep(t, ctx, poolRequest(t, workDir, first))
+		require.NoError(t, err)
+		steps[i] = step
+	}
+	assert.ElementsMatch(t, []uint32{first, first + 1}, []uint32{steps[0].iso.uid, steps[1].iso.uid})
+
+	req := poolRequest(t, testWorkDir(t), first)
+	var log bytes.Buffer
+	req.Log = &log
+	waitCtx, stopWait := context.WithTimeout(ctx, 300*time.Millisecond)
+	defer stopWait()
+	_, err := beginStep(t, waitCtx, req)
+	require.ErrorIs(t, err, context.DeadlineExceeded)
+	assert.Contains(t, log.String(), WaitingLine)
+
+	freed := steps[0].iso.uid
+	require.NoError(t, steps[0].End(ctx))
+	kept := steps[1].iso.uid
+	assert.Equal(t, strconv.FormatUint(uint64(kept), 10)+"\n", runAs(t, WithStep(ctx, steps[1]), workDirs[1], "id -u"))
+	third, err := beginStep(t, ctx, poolRequest(t, testWorkDir(t), first))
+	require.NoError(t, err)
+	assert.Equal(t, freed, third.iso.uid)
+	require.NoError(t, third.End(ctx))
+	require.NoError(t, steps[1].End(ctx))
+}
+
+// Spec 103, "Which steps still take turns": two isolated steps of one
+// process on one private folder take turns, here a step of a run and a step
+// of its child run.
+func TestPoolOneProcessTakesTurnsOnAFolder(t *testing.T) {
+	requireIsolation(t)
+	ctx := context.Background()
+	first := usableRange(t, 2)
+	workDir := testWorkDir(t)
+	child := filepath.Join(filepath.Dir(workDir), "child")
+	require.NoError(t, os.Mkdir(child, 0o700))
+	held, err := beginStep(t, ctx, poolRequest(t, workDir, first))
+	require.NoError(t, err)
+
+	req := poolRequest(t, child, first)
+	var log bytes.Buffer
+	req.Log = &log
+	waitCtx, cancel := context.WithTimeout(ctx, 300*time.Millisecond)
+	defer cancel()
+	_, err = beginStep(t, waitCtx, req)
+	require.ErrorIs(t, err, context.DeadlineExceeded)
+	assert.Contains(t, log.String(), WaitingFolderLine)
+
+	require.NoError(t, held.End(ctx))
+	step, err := beginStep(t, ctx, poolRequest(t, child, first))
+	require.NoError(t, err)
+	require.NoError(t, step.End(ctx))
+}
+
 // Spec 103, "When cleanup fails": a step that cannot stop the processes of
 // its restricted user, before it starts or at its end, cannot undo a Begin
 // that failed, cannot remove its folders or give the work directory back, or
