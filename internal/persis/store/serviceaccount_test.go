@@ -303,12 +303,91 @@ func TestServiceAccountDelete(t *testing.T) {
 	account := newServiceAccount("ci")
 	require.NoError(t, s.Create(ctx, account))
 
-	require.NoError(t, s.Delete(ctx, account.ID))
+	require.NoError(t, s.Delete(ctx, account.ID, nil))
 
 	_, err := s.GetByID(ctx, account.ID)
 	assert.ErrorIs(t, err, auth.ErrServiceAccountNotFound)
-	assert.ErrorIs(t, s.Delete(ctx, account.ID), auth.ErrServiceAccountNotFound)
+	assert.ErrorIs(t, s.Delete(ctx, account.ID, nil), auth.ErrServiceAccountNotFound)
 	assert.NoError(t, s.Create(ctx, newServiceAccount("ci")))
+}
+
+// A key added to an account holds back another process's delete of the
+// account until it is stored, so the delete then removes it too.
+func TestServiceAccountAddKeyHoldsDelete(t *testing.T) {
+	ctx := context.Background()
+	stores := newServiceAccountStores(2)
+	s, other := stores[0], stores[1]
+	account := newServiceAccount("ci")
+	require.NoError(t, s.Create(ctx, account))
+
+	var deleteErr error
+	require.NoError(t, s.AddKey(ctx, account.ID, func(ctx context.Context, got *auth.ServiceAccount, _ func() error) error {
+		assert.Equal(t, account.Name, got.Name)
+		waitCtx, cancel := context.WithTimeout(ctx, 100*time.Millisecond)
+		defer cancel()
+		deleteErr = other.Delete(waitCtx, account.ID, nil)
+		return nil
+	}))
+	require.ErrorIs(t, deleteErr, context.DeadlineExceeded, "the delete waits for the key")
+
+	refused := errors.New("refused")
+	assert.ErrorIs(t, s.AddKey(ctx, account.ID, func(context.Context, *auth.ServiceAccount, func() error) error { return refused }), refused)
+	assert.ErrorIs(t, s.AddKey(ctx, "missing", func(context.Context, *auth.ServiceAccount, func() error) error { return nil }),
+		auth.ErrServiceAccountNotFound)
+}
+
+// A key added after a Modify read the account makes the Modify read it
+// again, so a check in mutate sees the key.
+func TestServiceAccountAddKeyConflictsModify(t *testing.T) {
+	ctx := context.Background()
+	stores := newServiceAccountStores(2)
+	account := newServiceAccount("ci")
+	require.NoError(t, stores[0].Create(ctx, account))
+
+	runs := 0
+	_, err := stores[0].Modify(ctx, account.ID, func(stored *auth.ServiceAccount) error {
+		if runs++; runs == 1 {
+			require.NoError(t, stores[1].AddKey(ctx, account.ID,
+				func(context.Context, *auth.ServiceAccount, func() error) error { return nil }))
+		}
+		stored.Description = "nightly"
+		return nil
+	})
+	require.NoError(t, err)
+	assert.Equal(t, 2, runs)
+}
+
+// A delete keeps the account when its keys cannot be deleted, and holds back
+// another process's key add from the deletion of the keys to the deletion of
+// the account, so no key outlives its account.
+func TestServiceAccountDeleteHoldsAddKey(t *testing.T) {
+	ctx := context.Background()
+	stores := newServiceAccountStores(2)
+	s, other := stores[0], stores[1]
+	account := newServiceAccount("ci")
+	require.NoError(t, s.Create(ctx, account))
+
+	failKeys := errors.New("keys not deleted")
+	require.ErrorIs(t, s.Delete(ctx, account.ID, func(context.Context, string) error { return failKeys }), failKeys)
+	_, err := s.GetByID(ctx, account.ID)
+	require.NoError(t, err, "the account stays while its keys do")
+
+	var addErr error
+	added := false
+	require.NoError(t, s.Delete(ctx, account.ID, func(ctx context.Context, id string) error {
+		assert.Equal(t, account.ID, id)
+		waitCtx, cancel := context.WithTimeout(ctx, 100*time.Millisecond)
+		defer cancel()
+		addErr = other.AddKey(waitCtx, account.ID, func(context.Context, *auth.ServiceAccount, func() error) error {
+			added = true
+			return nil
+		})
+		return nil
+	}))
+	require.ErrorIs(t, addErr, context.DeadlineExceeded, "the key add waits for the delete")
+	assert.False(t, added)
+	assert.ErrorIs(t, other.AddKey(ctx, account.ID, func(context.Context, *auth.ServiceAccount, func() error) error { return nil }),
+		auth.ErrServiceAccountNotFound)
 }
 
 // An account left with no role by the removal is deleted after its keys.
@@ -373,7 +452,7 @@ func TestServiceAccountRemoveProjectGrantsHoldsWrites(t *testing.T) {
 			return write(waitCtx)
 		}
 		updateErr = wait(func(ctx context.Context) error { return other.Update(ctx, &granted) })
-		deleteErr = wait(func(ctx context.Context) error { return other.Delete(ctx, account.ID) })
+		deleteErr = wait(func(ctx context.Context) error { return other.Delete(ctx, account.ID, nil) })
 		return nil
 	}))
 

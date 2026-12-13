@@ -32,21 +32,28 @@ const (
 // derived from its ID.
 func writeUpgradedKey(t *testing.T, home string) {
 	t.Helper()
-	hash, err := bcrypt.GenerateFromPassword([]byte(keySecret), bcrypt.MinCost)
+	writeKey(t, home, keyID, "deploy", "api_key:"+keyID, "ci-bot", keySecret)
+}
+
+// writeKey stores an operator service-account key with the given secret, of
+// the account with the given ID and name.
+func writeKey(t *testing.T, home, id, name, accountID, accountName, secret string) {
+	t.Helper()
+	hash, err := bcrypt.GenerateFromPassword([]byte(secret), bcrypt.MinCost)
 	require.NoError(t, err)
-	digest := sha256.Sum256([]byte("dagu-api-key:v1\x00" + keySecret))
+	digest := sha256.Sum256([]byte("dagu-api-key:v1\x00" + secret))
 	created := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	record, err := json.Marshal(map[string]any{
-		"id":                   keyID,
-		"name":                 "deploy",
+		"id":                   id,
+		"name":                 name,
 		"role":                 "operator",
 		"allowed_surfaces":     []string{"rest_api"},
 		"attribution_class":    "service_account",
-		"service_account_id":   "api_key:" + keyID,
-		"service_account_name": "ci-bot",
+		"service_account_id":   accountID,
+		"service_account_name": accountName,
 		"key_hash":             string(hash),
 		"key_digest":           "sha256:v1:" + hex.EncodeToString(digest[:]),
-		"key_prefix":           keySecret[:8],
+		"key_prefix":           secret[:8],
 		"created_at":           created,
 		"updated_at":           created,
 		"created_by":           "admin",
@@ -54,7 +61,7 @@ func writeUpgradedKey(t *testing.T, home string) {
 	require.NoError(t, err)
 	dir := filepath.Join(home, "data", "apikeys")
 	require.NoError(t, os.MkdirAll(dir, 0o750))
-	require.NoError(t, os.WriteFile(filepath.Join(dir, keyID+".json"), record, 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, id+".json"), record, 0o600))
 }
 
 type instance struct {
@@ -66,10 +73,20 @@ type instance struct {
 // added to its environment, and signs in as admin.
 func start(t *testing.T, env ...string) *instance {
 	t.Helper()
+	return startWith(t, nil, env...)
+}
+
+// startWith is start with seed, when set, also run on the install's home
+// before the server starts.
+func startWith(t *testing.T, seed func(home string), env ...string) *instance {
+	t.Helper()
 	home := filepath.Join(t.TempDir(), "dagu")
 	require.NoError(t, os.MkdirAll(filepath.Join(home, "dags"), 0o750))
 	require.NoError(t, os.WriteFile(filepath.Join(home, "dags", "hello.yaml"), []byte("steps:\n  - run: echo hello\n"), 0o600))
 	writeUpgradedKey(t, home)
+	if seed != nil {
+		seed(home)
+	}
 	return serve(t, harness.NewRunner(t), append(serverEnv(home), env...), "start-all")
 }
 

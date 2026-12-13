@@ -283,6 +283,7 @@ type AuthService interface {
 	CreateServiceAccount(ctx context.Context, input authservice.CreateServiceAccountInput, creatorID string) (*auth.ServiceAccount, error)
 	UpdateServiceAccount(ctx context.Context, id string, input authservice.UpdateServiceAccountInput) (*auth.ServiceAccount, error)
 	DeleteServiceAccount(ctx context.Context, id string) error
+	CreateServiceAccountKey(ctx context.Context, accountID string, input authservice.CreateServiceAccountKeyInput, creatorID string) (*authservice.CreateAPIKeyResult, error)
 	// Webhook management
 	CreateWebhook(ctx context.Context, dagName, creatorID string) (*authservice.CreateWebhookResult, error)
 	GetWebhookByDAGName(ctx context.Context, dagName string) (*auth.Webhook, error)
@@ -1587,7 +1588,11 @@ func mergeAuditSourceDetails(details map[string]any, source *audit.SourceContext
 	put("credential_type", source.CredentialType)
 	put("attribution_class", source.AttributionClass)
 	put("credential_owner_id", source.CredentialOwnerID)
-	put("service_account_id", source.ServiceAccountID)
+	// An entry about a service account names it; the caller's account stays
+	// in subject_id.
+	if _, named := details["service_account_id"]; !named {
+		put("service_account_id", source.ServiceAccountID)
+	}
 	put("requested_workspace", source.RequestedWorkspace)
 	put("resolved_workspace", source.ResolvedWorkspace)
 	put("subject_type", source.SubjectType)

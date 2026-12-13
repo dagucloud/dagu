@@ -17,6 +17,9 @@ const MaxServiceAccountNameLength = 64
 // account description has.
 const MaxServiceAccountDescriptionLength = 500
 
+// MaxServiceAccountKeys is the most keys a service account holds.
+const MaxServiceAccountKeys = 10
+
 // NumberedServiceAccountName returns the nth name tried for an account named
 // from name: name itself for n below 2, and name followed by "-n" after that.
 // It cuts name so that the result has at most MaxServiceAccountNameLength
