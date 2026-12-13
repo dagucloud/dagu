@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/a2aproject/a2a-go/v2/a2a"
 	"github.com/a2aproject/a2a-go/v2/a2asrv"
 	"github.com/dagucloud/dagu/v2/internal/a2apub"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
@@ -94,19 +95,65 @@ func (s *Server) Message(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "cannot read request body", http.StatusBadRequest)
 		return
 	}
-	// Only a single GetTask or CancelTask is answered to a caller who may not
-	// run the agent; any other body, a batch or a malformed one included, is
-	// answered as if the agent did not exist.
-	var call struct {
-		Method string `json:"method"`
-	}
-	known := json.Unmarshal(body, &call) == nil && (call.Method == "GetTask" || call.Method == "CancelTask")
+	// Only a single valid GetTask or CancelTask request is answered to a caller
+	// who may not run the agent; any other body, a batch or a malformed one
+	// included, is answered as if the agent did not exist.
+	var call rpcRequest
+	valid := json.Unmarshal(body, &call) == nil && call.JSONRPC == "2.0" && validID(call.ID)
+	known := valid && (call.Method == "GetTask" || call.Method == "CancelTask")
 	if !known && !s.Backend.MayRun(r.Context(), entry) {
 		http.NotFound(w, r)
 		return
+	}
+	// The SDK answers params it cannot decode, such as a part with no content,
+	// with a parse error; they are invalid params.
+	if valid && call.Method == "SendMessage" {
+		var req a2a.SendMessageRequest
+		if err := json.Unmarshal(call.Params, &req); err != nil {
+			writeInvalidParams(r, w, call.ID, err)
+			return
+		}
 	}
 	// The wait limit, not the server's write timeout, bounds a blocking call.
 	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(s.MaxWait + writeSlack))
 	r.Body = io.NopCloser(bytes.NewReader(body))
 	a2asrv.NewJSONRPCHandler(NewHandler(entry, s.Backend, s.MaxWait)).ServeHTTP(w, r)
+}
+
+// invalidParamsCode is the JSON-RPC code of InvalidParamsError.
+const invalidParamsCode = -32602
+
+// rpcRequest is the JSON-RPC 2.0 envelope of a request.
+type rpcRequest struct {
+	JSONRPC string          `json:"jsonrpc"`
+	ID      any             `json:"id"`
+	Method  string          `json:"method"`
+	Params  json.RawMessage `json:"params"`
+}
+
+// validID reports whether id identifies a request: a string or a number. A
+// request without one is a notification, which the server does not take.
+func validID(id any) bool {
+	switch id.(type) {
+	case string, float64:
+		return true
+	}
+	return false
+}
+
+// writeInvalidParams answers the request id with InvalidParamsError.
+func writeInvalidParams(r *http.Request, w http.ResponseWriter, id any, cause error) {
+	type rpcError struct {
+		Code    int    `json:"code"`
+		Message string `json:"message"`
+	}
+	answer := struct {
+		JSONRPC string   `json:"jsonrpc"`
+		ID      any      `json:"id"`
+		Error   rpcError `json:"error"`
+	}{"2.0", id, rpcError{invalidParamsCode, invalid("%v", cause).Error()}}
+	w.Header().Set("Content-Type", "application/json")
+	if err := json.NewEncoder(w).Encode(answer); err != nil {
+		logger.Warn(r.Context(), "Failed to write A2A error", tag.Error(err))
+	}
 }
