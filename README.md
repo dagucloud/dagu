@@ -1213,4 +1213,4 @@ Dagu is maintained by Yota Hamada ([@yohamta0](https://github.com/yohamta0)) and
 
 ## License
 
-GNU GPLv3 or later: See [LICENSE](./LICENSE). [LICENSING.md](./LICENSING.md) covers the embedded Go API and dependency licenses.
+GNU GPLv3 or later: See [LICENSE](./LICENSE). [LICENSING.md](./LICENSING.md) covers the MIT-licensed API specification, schemas, and examples, the embedded Go API, and dependency licenses.

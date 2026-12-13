@@ -1,4 +1,6 @@
 # yaml-language-server: $schema=oapi_20241018_mod.json
+# Copyright The Dagu Authors
+# SPDX-License-Identifier: MIT
 openapi: "3.0.0"
 info:
   version: "1.0.0"
@@ -8,8 +10,8 @@ info:
     url: "https://dagu.sh"
   description: API for controlling and monitoring Dagu server.
   license:
-    name: "GPL-3.0"
-    url: "https://github.com/dagucloud/dagu/blob/main/LICENSE.md"
+    name: "MIT"
+    url: "https://opensource.org/license/mit"
 
 servers:
   - url: "{schema}://{host}/api/v1"

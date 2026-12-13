@@ -301,7 +301,7 @@ addlicense:
 		-ignore "bin/*" \
 		-ignore "local/*" \
 		-ignore "docs/**" \
-		-ignore "**/examples/*" \
+		-ignore "**/examples/**" \
 		-ignore ".github/*" \
 		-ignore ".github/**/*" \
 		-ignore ".*" \
