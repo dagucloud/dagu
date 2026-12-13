@@ -306,7 +306,10 @@ The contract adds to what main has, the status of each step and the skill snapsh
   [Spec 091](091-agent-node.md#skills-of-claude) for the configured mode. The coordinator sends an
   attempt only the skills that a step of its DAG names, each in the version that the step names, and
   only while the attempt and the step run. A skill that the worker cannot get in that version, whole,
-  fails the attempt with `skills_mount`.
+  fails the attempt with `skills_mount`. The worker keeps the files of a skill for the attempt in a
+  folder that only the worker user can write, and each execution of a step in the attempt mounts
+  them from there after it checks the version again. The coordinator sends each skill to an attempt
+  at most three times: once, and again after a transfer that failed.
 
 A step with a model connection sends its model requests through the relay to the gateway in the
 coordinator ([Spec 094](094-ai-gateway.md#where-the-gateway-runs)), not through the proxy. The

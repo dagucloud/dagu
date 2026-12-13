@@ -97,9 +97,9 @@ type Context struct {
 	// from which an agent.run step mounts its skills. It is empty when the
 	// run has none.
 	SkillsDir string
-	// SkillFiles gives the files of the skills of an agent.run step in place
-	// of SkillsDir. A run on a worker gets them from the coordinator. It is
-	// nil when the run reads SkillsDir.
+	// SkillFiles gives the skills of an agent.run step in place of
+	// SkillsDir. A run on a worker gets them from the coordinator. It is nil
+	// when the run reads SkillsDir.
 	SkillFiles SkillFiles
 	// RunWorkDir is the work directory of the run (DAG_RUN_WORK_DIR). Unlike
 	// the variable, a step cannot change it.
@@ -648,16 +648,12 @@ func WithSkillsDir(dir string) ContextOption {
 	}
 }
 
-// SkillFiles gives the files of a version of a skill to the mount of an
-// agent.run step (Spec 092).
+// SkillFiles gives a step the files of a version of a skill (Spec 092).
 type SkillFiles interface {
-	// ReadSkill passes each file of the version of entry that the step
-	// stepName of the DAG dagName names to file, with its path relative to
-	// the skill folder, its size, and its content. It fails when the skill
-	// is gone or has another version, or when file fails. The caller checks
-	// the paths, the sizes and the version of what it receives.
-	ReadSkill(ctx context.Context, dagName, stepName string, entry ir.SkillEntry,
-		file func(rel string, size int64, content io.Reader) error) error
+	// SkillsDir returns a skills directory that holds the version of entry
+	// that the step stepName of the DAG dagName names. The caller reads it as
+	// the skills directory of a local run, which checks the version again.
+	SkillsDir(ctx context.Context, dagName, stepName string, entry ir.SkillEntry) (string, error)
 }
 
 // WithSkillFiles sets the source of the files of the run's skills.

@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package coordinator
@@ -41,39 +41,43 @@ func TestSkillTransfersOpen(t *testing.T) {
 	release()
 }
 
-// A full ledger refuses a new attempt and keeps the counts of those it has,
-// until the lease of an attempt without an open transfer no longer
-// authorizes it: then the coordinator forgets the attempt and takes a new
-// one.
+// A full ledger refuses a new attempt. A call then reads the leases of a
+// few attempts without an open transfer and forgets those whose lease is
+// gone, as the coordinator removes it when an attempt ends. An attempt with
+// a lease keeps its counts, even a stale one, which a heartbeat can renew.
 func TestSkillLedgerReclaim(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	leases := store.NewDAGRunLeaseStore(testutil.NewMemoryBackend().Collection(persis.CollectionDAGRunLeases))
-	now := time.Now().UTC().UnixMilli()
-	for i := range maxSkillLedgers {
-		key := fmt.Sprintf("attempt-%d", i)
-		// attempt-0 has no lease; the others keep a fresh one.
-		if i > 0 {
-			require.NoError(t, leases.Upsert(ctx, dispatch.DAGRunLease{AttemptKey: key, AttemptID: key, WorkerID: "worker-1", ClaimedAt: now, LastHeartbeatAt: now}))
-		}
+	now, stale := time.Now().UTC().UnixMilli(), time.Now().Add(-time.Hour).UTC().UnixMilli()
+	for key, heartbeat := range map[string]int64{"fresh": now, "stale": stale} {
+		require.NoError(t, leases.Upsert(ctx, dispatch.DAGRunLease{AttemptKey: key, AttemptID: key, WorkerID: "worker-1", ClaimedAt: heartbeat, LastHeartbeatAt: heartbeat}))
 	}
 	h := NewHandler(HandlerConfig{DAGRunLeaseStore: leases, StaleLeaseThreshold: time.Minute})
-	for i := range maxSkillLedgers {
-		release, err := h.skillTransfers.open(fmt.Sprintf("attempt-%d", i))
+	keys := []string{"fresh", "stale"}
+	for i := range maxSkillLedgers - len(keys) {
+		keys = append(keys, fmt.Sprintf("ended-%d", i))
+	}
+	for _, key := range keys {
+		release, err := h.skillTransfers.open(key)
 		require.NoError(t, err)
-		require.True(t, h.skillTransfers.fetch(fmt.Sprintf("attempt-%d", i), skillFetch{step: "review", skill: "guide"}, 1))
+		for range maxSkillFetchesPerAttempt {
+			require.True(t, h.skillTransfers.fetch(key, "guide"))
+		}
 		release()
 	}
 	_, err := h.skillTransfers.open("new")
 	require.ErrorIs(t, err, errSkillLedgerFull)
 
 	h.reclaimSkillLedger(ctx)
+	assert.GreaterOrEqual(t, len(h.skillTransfers.attempts), maxSkillLedgers-maxSkillReclaimChecks, "one call reads a bounded number of leases")
 	release, err := h.skillTransfers.open("new")
-	require.NoError(t, err, "the attempt without a lease is forgotten")
+	require.NoError(t, err, "an attempt whose lease is gone is forgotten")
 	release()
-	assert.Len(t, h.skillTransfers.attempts, maxSkillLedgers)
-	release, err = h.skillTransfers.open("attempt-1")
-	require.NoError(t, err)
-	defer release()
-	assert.False(t, h.skillTransfers.fetch("attempt-1", skillFetch{step: "review", skill: "guide"}, 1), "an attempt with a fresh lease keeps its count")
+	for _, key := range []string{"fresh", "stale"} {
+		release, err := h.skillTransfers.open(key)
+		require.NoError(t, err)
+		assert.False(t, h.skillTransfers.fetch(key, "guide"), "%s keeps its counts", key)
+		release()
+	}
 }

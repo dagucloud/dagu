@@ -5,9 +5,6 @@ package harness
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
-	"fmt"
 	"io"
 	"io/fs"
 	"maps"
@@ -211,7 +208,7 @@ func TestMountSkillsCanceled(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 
-	_, remove, err := mountSkills(ctx, nil, readerOf(dirSkillFiles{store: skill.NewStore(skillsDir)}, "", ""), []ir.SkillEntry{guide})
+	_, remove, err := mountSkills(ctx, nil, localSkillsDir(skillsDir), []ir.SkillEntry{guide})
 	require.ErrorIs(t, err, context.Canceled)
 	require.NoError(t, remove())
 	entries, err := os.ReadDir(tmp)
@@ -219,153 +216,50 @@ func TestMountSkillsCanceled(t *testing.T) {
 	assert.Empty(t, entries)
 }
 
-// sourceFile is a file that a fake source of skill files gives: its path,
-// the size that the source announces, and its content.
-type sourceFile struct {
-	path    string
-	size    int64
-	content string
+// localSkillsDir finds every skill in the skills directory dir.
+func localSkillsDir(dir string) skillsDirFunc {
+	return func(context.Context, ir.SkillEntry) (string, error) { return dir, nil }
 }
 
-// fakeSource gives the files of each skill from memory, as a coordinator
-// can, and records the DAG, the step and the skill of each read.
-type fakeSource struct {
-	files map[string][]sourceFile
+// fakeSkillFiles gives the skills directory dir for every skill, as the
+// source of a worker gives the folder where it keeps them, and records the
+// DAG, the step and the skill of each call.
+type fakeSkillFiles struct {
+	dir string
 
 	mu    sync.Mutex
-	reads []string
+	calls []string
 }
 
-func (s *fakeSource) ReadSkill(_ context.Context, dagName, stepName string, entry ir.SkillEntry, file func(rel string, size int64, content io.Reader) error) error {
-	s.mu.Lock()
-	s.reads = append(s.reads, dagName+" "+stepName+" "+entry.Name)
-	s.mu.Unlock()
-	for _, f := range s.files[entry.Name] {
-		if err := file(f.path, f.size, strings.NewReader(f.content)); err != nil {
-			return err
-		}
-	}
-	return nil
+func (f *fakeSkillFiles) SkillsDir(_ context.Context, dagName, stepName string, entry ir.SkillEntry) (string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.calls = append(f.calls, dagName+" "+stepName+" "+entry.Name)
+	return f.dir, nil
 }
 
-// sourceFiles returns files as a source gives them, sorted by path.
-func sourceFiles(files map[string]string) []sourceFile {
-	var out []sourceFile
-	for _, rel := range slices.Sorted(maps.Keys(files)) {
-		out = append(out, sourceFile{path: rel, size: int64(len(files[rel])), content: files[rel]})
-	}
-	return out
-}
-
-// An attempt mounts the files of each skill from the source of the run, as
-// a worker gets them from the coordinator. The version that a skills
-// directory gives a skill is the version of its files.
-func TestMountSkillsFromSource(t *testing.T) {
-	t.Parallel()
-	guide := writeSkillFolder(t, t.TempDir(), "guide", guideFiles)
-	source := &fakeSource{files: map[string][]sourceFile{"guide": sourceFiles(guideFiles)}}
-
-	agentDir, remove, err := mountSkills(context.Background(), nil, readerOf(source, "release", "review"), []ir.SkillEntry{guide})
-	require.NoError(t, err)
-	defer func() { require.NoError(t, remove()) }()
-	for rel, content := range guideFiles {
-		data, err := os.ReadFile(filepath.Join(agentDir, ".claude", "skills", "guide", filepath.FromSlash(rel)))
-		require.NoError(t, err, rel)
-		assert.Equal(t, content, string(data), rel)
-	}
-	assert.Equal(t, []string{"release review guide"}, source.reads)
-}
-
-// A source on another host is not trusted: the mount takes from it only the
-// files of the version that the run names, at paths of the layout of a
-// skill and within its limits, each of the size that the source announces.
-// Otherwise the mount fails and its removal leaves no file behind.
-func TestMountSkillsFromSourceRefused(t *testing.T) {
-	guide := writeSkillFolder(t, t.TempDir(), "guide", guideFiles)
-	with := func(extra ...sourceFile) []sourceFile { return append(sourceFiles(guideFiles), extra...) }
-	changed := maps.Clone(guideFiles)
-	changed["assets/logo.bin"] = "\x00\x01\x02\xfe"
-	missing := maps.Clone(guideFiles)
-	delete(missing, "scripts/run.sh")
-	many := make([]sourceFile, skill.MaxFiles+1)
-	for i := range many {
-		many[i] = sourceFile{path: fmt.Sprintf("references/f%03d.md", i)}
-	}
-	for name, tc := range map[string]struct {
-		files []sourceFile
-		want  string
-	}{
-		"other content":      {files: sourceFiles(changed), want: `skill "guide": the files that Dagu received are not the version ` + guide.Hash},
-		"missing file":       {files: sourceFiles(missing), want: "are not the version"},
-		"extra file":         {files: with(sourceFile{path: "references/extra.md", size: 1, content: "x"}), want: "are not the version"},
-		"absolute path":      {files: with(sourceFile{path: "/etc/passwd", size: 1, content: "x"}), want: `the path "/etc/passwd" is not a path of a skill file`},
-		"parent path":        {files: with(sourceFile{path: "references/../../escape.md", size: 1, content: "x"}), want: "is not a path of a skill file"},
-		"backslash":          {files: with(sourceFile{path: `references\..\..\escape.md`, size: 1, content: "x"}), want: "is not a path of a skill file"},
-		"outside the layout": {files: with(sourceFile{path: "notes.md", size: 1, content: "x"}), want: "is not a path of a skill file"},
-		"hidden file":        {files: with(sourceFile{path: "references/.env", size: 1, content: "x"}), want: "is not a path of a skill file"},
-		"same path twice":    {files: with(sourceFile{path: "scripts/run.sh", size: 1, content: "x"}), want: `skill "guide": file scripts/run.sh: `},
-		"short file":         {files: with(sourceFile{path: "references/b.md", size: 10, content: "short"}), want: "the source gave 5 of the 10 bytes of the file"},
-		"long file":          {files: with(sourceFile{path: "references/b.md", size: 2, content: "longer"}), want: "the source gave more than the 2 bytes of the file"},
-		"file above the limit": {
-			files: with(sourceFile{path: "assets/big.bin", size: skill.MaxFileBytes + 1}),
-			want:  "the file assets/big.bin is 4194305 bytes; the limit is 4194304 bytes",
-		},
-		"too many files": {files: many, want: "the skill has more than 256 files"},
-	} {
-		t.Run(name, func(t *testing.T) {
-			tmp := t.TempDir()
-			for _, name := range []string{"TMPDIR", "TMP", "TEMP"} {
-				t.Setenv(name, tmp)
-			}
-			source := &fakeSource{files: map[string][]sourceFile{"guide": tc.files}}
-			_, remove, err := mountSkills(context.Background(), nil, readerOf(source, "release", "review"), []ir.SkillEntry{guide})
-			require.Error(t, err)
-			assert.Contains(t, err.Error(), tc.want)
-			require.NoError(t, remove())
-			entries, err := os.ReadDir(tmp)
-			require.NoError(t, err)
-			assert.Empty(t, entries, "no partial mount is left")
-		})
-	}
-}
-
-// The files of a skill stay within its limit, and those of an attempt
-// within what the skills of a step can hold, whatever the size of each file.
-func TestSkillMountLimits(t *testing.T) {
-	t.Parallel()
-	full := &skillMount{name: "guide", budget: maxMountBytes}
-	for i := range skill.MaxTotalBytes / skill.MaxFileBytes {
-		require.NoError(t, full.admit(fmt.Sprintf("assets/%d.bin", i), skill.MaxFileBytes))
-	}
-	assert.EqualError(t, full.admit("assets/more.bin", 1), "the files of the skill are above the limit of 16777216 bytes")
-
-	last := &skillMount{name: "tone", budget: skill.MaxFileBytes}
-	require.NoError(t, last.admit("assets/a.bin", skill.MaxFileBytes))
-	assert.EqualError(t, last.admit("assets/b.bin", 1), "the skills of the step are above the limit of 335544320 bytes")
-}
-
-// A run with a source of skill files mounts the skills of a step from it, in
-// place of its skills directory, and names the DAG and the step that ask. A
-// failure of the source fails the attempt with skills_mount before the CLI
-// starts.
+// A run with a source of skill files mounts the skills of a step from the
+// folder that the source gives, in place of its skills directory, and checks
+// the version there. The source learns the DAG and the step that ask.
 func TestAgentRunClaudeSkillsFromSource(t *testing.T) {
 	t.Parallel()
 	if goruntime.GOOS == "windows" {
 		t.Skip("the fake CLI is a shell script")
 	}
-	skillsDir := t.TempDir()
+	skillsDir, kept := t.TempDir(), t.TempDir()
 	guide := writeSkillFolder(t, skillsDir, "guide", guideFiles)
 	changed := maps.Clone(guideFiles)
 	changed["scripts/run.sh"] = "echo bye\n"
-	source := &fakeSource{files: map[string][]sourceFile{"guide": sourceFiles(changed)}}
+	writeSkillFolder(t, kept, "guide", changed)
+	source := &fakeSkillFiles{dir: kept}
 	run := newAgentRun(t, skillsStep(guide), nil, runtime.WithSkillsDir(skillsDir), runtime.WithSkillFiles(source))
 
 	err := run.exec.Run(run.ctx)
 	agentErr, ok := executor.AsAgentError(err)
 	require.True(t, ok, "%v", err)
 	assert.Equal(t, reasonSkillsMount, agentErr.Reason)
-	assert.ErrorContains(t, err, "are not the version")
-	assert.Equal(t, []string{"release review guide"}, source.reads)
+	assert.ErrorContains(t, err, `skill "guide" changed after the run took version`)
+	assert.Equal(t, []string{"release review guide"}, source.calls)
 	assert.NoFileExists(t, filepath.Join(run.out, "args"), "the CLI did not start")
 }
 
@@ -382,50 +276,33 @@ func TestMountSkillsChildOnWorker(t *testing.T) {
 	guide := writeSkillFolder(t, t.TempDir(), "guide", guideFiles)
 	ctx := runtime.NewContext(context.Background(), &ir.DAG{Name: "child"}, "run-1", "", runtime.WithLogWriterFactory(logFactory{}))
 
-	_, remove, err := mountSkills(ctx, nil, skillSource(ctx, "review"), []ir.SkillEntry{guide})
+	_, remove, err := mountSkills(ctx, nil, stepSkillsDir(ctx, "review"), []ir.SkillEntry{guide})
 	require.ErrorIs(t, err, errChildSkillsOnWorker)
 	require.NoError(t, remove())
 }
 
-// skillEntry returns the entry of the version of a skill with files.
-func skillEntry(name string, files map[string]string) ir.SkillEntry {
-	var hashed []skill.File
-	for rel, content := range files {
-		sum := sha256.Sum256([]byte(content))
-		hashed = append(hashed, skill.File{Path: rel, SHA256: hex.EncodeToString(sum[:])})
-	}
-	return ir.SkillEntry{Name: name, Hash: skill.HashFiles(hashed)}
-}
-
-// ignoresCase reports whether the file system of the temporary folders
-// tells names that differ only by case apart.
-func ignoresCase(t *testing.T) bool {
-	t.Helper()
-	dir := t.TempDir()
-	require.NoError(t, os.WriteFile(filepath.Join(dir, "a"), nil, 0o600))
-	_, err := os.Stat(filepath.Join(dir, "A"))
-	return err == nil
-}
-
-// Two folders whose names differ only by case stay apart where the file
-// system tells them apart, as in the folder of the skill. Where it would
-// merge them, the mount fails rather than mount another set of files than
-// the version.
-func TestMountSkillsCaseAliases(t *testing.T) {
+// A local mount copies two folders whose names differ only by case as the
+// file system of the skills directory keeps them. A file system that
+// ignores case cannot hold such a skill, so the case does not arise there.
+func TestMountSkillsLocalCaseAliases(t *testing.T) {
 	t.Parallel()
+	skillsDir := t.TempDir()
+	probe := filepath.Join(skillsDir, "probe")
+	require.NoError(t, os.WriteFile(probe, nil, 0o600))
+	if _, err := os.Stat(filepath.Join(skillsDir, "PROBE")); err == nil {
+		t.Skip("the file system ignores case")
+	}
+	require.NoError(t, os.Remove(probe))
 	files := map[string]string{
 		"SKILL.md":            guideFiles["SKILL.md"],
 		"references/API/a.md": "# A\n",
 		"references/api/b.md": "# B\n",
 	}
-	source := &fakeSource{files: map[string][]sourceFile{"guide": sourceFiles(files)}}
-	agentDir, remove, err := mountSkills(context.Background(), nil, readerOf(source, "release", "review"), []ir.SkillEntry{skillEntry("guide", files)})
-	defer func() { require.NoError(t, remove()) }()
-	if ignoresCase(t) {
-		assert.ErrorContains(t, err, "names a file or folder that the mount wrote under another spelling")
-		return
-	}
+	guide := writeSkillFolder(t, skillsDir, "guide", files)
+
+	agentDir, remove, err := mountSkills(context.Background(), nil, localSkillsDir(skillsDir), []ir.SkillEntry{guide})
 	require.NoError(t, err)
+	defer func() { require.NoError(t, remove()) }()
 	for rel, content := range files {
 		data, err := os.ReadFile(filepath.Join(agentDir, ".claude", "skills", "guide", filepath.FromSlash(rel)))
 		require.NoError(t, err, rel)

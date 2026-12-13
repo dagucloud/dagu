@@ -134,6 +134,9 @@ func (s *Store) ReadVersion(ctx context.Context, name, hash string) (*Skill, err
 		return nil, fmt.Errorf("skill %q is refused because it no longer follows the Agent Skills format: rules %s",
 			name, strings.Join(rules, ", "))
 	}
+	if hash == "" {
+		return nil, fmt.Errorf("the run names no version of the skill %q", name)
+	}
 	if sk.Hash != hash {
 		return nil, fmt.Errorf("skill %q changed after the run took version %s; start a new run to use the skill as it is now",
 			name, hash)

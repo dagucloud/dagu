@@ -110,11 +110,11 @@ type agentDialect struct {
 	// bridge, and maxToolNameLen is the longest such name that it accepts.
 	bridgeToolPrefix string
 	maxToolNameLen   int
-	// mountSkills mounts skills from read in a new folder of the attempt
+	// mountSkills mounts skills from skillsDir in a new folder of the attempt
 	// that the CLI of step can read and cannot change. It returns the agent
 	// directory, or "" when there is no skill, and the func that removes the
 	// folder, which the caller calls after a failed mount too.
-	mountSkills func(ctx context.Context, step *untrusted.Step, read skillReader, skills []ir.SkillEntry) (string, func() error, error)
+	mountSkills func(ctx context.Context, step *untrusted.Step, skillsDir skillsDirFunc, skills []ir.SkillEntry) (string, func() error, error)
 	// parse reads stdout, all that the CLI wrote there.
 	parse func(stdout io.Reader) (agentStream, error)
 	// bridgeUnreached, when set, follows the file at path, the stdout of the

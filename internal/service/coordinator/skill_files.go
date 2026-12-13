@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package coordinator
@@ -39,12 +39,16 @@ const (
 	skillTransferTimeout = 5 * time.Minute
 	// maxSkillStreamsPerAttempt bounds the open transfers of one attempt.
 	maxSkillStreamsPerAttempt = 4
-	// maxSkillFetchesPerStep bounds how many times a step of one attempt gets
-	// each of its skills, whatever its retry and repeat policies allow.
-	maxSkillFetchesPerStep = 8
+	// maxSkillFetchesPerAttempt bounds how many times one attempt gets each
+	// skill. The worker keeps the files of a skill for the attempt, so it
+	// fetches each once, and again only after a transfer that failed.
+	maxSkillFetchesPerAttempt = 3
 	// maxSkillLedgers bounds the attempts whose transfers the coordinator
 	// counts. A full ledger refuses a new attempt.
 	maxSkillLedgers = 1024
+	// maxSkillReclaimChecks bounds the leases that one call reads to find an
+	// attempt that has ended in a full ledger.
+	maxSkillReclaimChecks = 8
 )
 
 // errSkillLedgerFull refuses the first transfer of an attempt while the
@@ -173,15 +177,9 @@ func (h *Handler) authorizeSkillVersion(ctx context.Context, id relayIdentity, l
 		return nil, status.Errorf(codes.PermissionDenied, "%s: the step %q of the DAG %q does not name the version %s of the skill %q",
 			skillFilesDenied, id.stepName, dag.Name, hash, name)
 	}
-	// The definition, not a count that the worker reports, sets how many
-	// times the step runs.
-	limit := spec.StepExecutionLimit(dag, id.stepName)
-	if limit == 0 || limit > maxSkillFetchesPerStep {
-		limit = maxSkillFetchesPerStep
-	}
-	if !h.skillTransfers.fetch(id.attemptKey, skillFetch{step: id.stepName, skill: name}, limit) {
-		return nil, status.Errorf(codes.ResourceExhausted, "%s: the step %q got the skill %q %d times, as many as its retry and repeat policies allow, at most %d",
-			skillFilesDenied, id.stepName, name, limit, maxSkillFetchesPerStep)
+	if !h.skillTransfers.fetch(id.attemptKey, name) {
+		return nil, status.Errorf(codes.ResourceExhausted, "%s: the attempt got the skill %q %d times already",
+			skillFilesDenied, name, maxSkillFetchesPerAttempt)
 	}
 	sk, err := skill.NewStore(h.skillsDir).ReadVersion(ctx, name, hash)
 	if err != nil {
@@ -244,20 +242,15 @@ func (h *Handler) sendSkillChunk(ctx context.Context, stream coordinatorv1.Coord
 	}
 }
 
-// reclaimSkillLedger forgets the attempts without an open transfer whose
-// lease no longer authorizes them. A lease that cannot be read keeps its
-// attempt.
+// reclaimSkillLedger forgets up to maxSkillReclaimChecks attempts without
+// an open transfer that have ended for good: the coordinator removes the
+// lease of an attempt when it ends, while a stale lease can still be
+// renewed.
 func (h *Handler) reclaimSkillLedger(ctx context.Context) {
-	for _, key := range h.skillTransfers.idle() {
-		lease, err := h.dagRunLeaseStore.Get(ctx, key)
-		switch {
-		case errors.Is(err, dispatch.ErrDAGRunLeaseNotFound):
-		case err != nil:
-			continue
-		case lease.IsFresh(time.Now().UTC(), h.staleLeaseThreshold):
-			continue
+	for _, key := range h.skillTransfers.idle(maxSkillReclaimChecks) {
+		if _, err := h.dagRunLeaseStore.Get(ctx, key); errors.Is(err, dispatch.ErrDAGRunLeaseNotFound) {
+			h.skillTransfers.forget(key)
 		}
-		h.skillTransfers.forget(key)
 	}
 }
 
@@ -268,13 +261,11 @@ type skillTransfers struct {
 }
 
 // attemptTransfers are the open transfers of one attempt, and how many times
-// each of its steps got each skill.
+// it got each skill.
 type attemptTransfers struct {
 	open    int
-	fetches map[skillFetch]int
+	fetches map[string]int
 }
-
-type skillFetch struct{ step, skill string }
 
 // open counts a new transfer of the attempt. It refuses one beyond
 // maxSkillStreamsPerAttempt, and the first of an attempt while the ledger
@@ -290,7 +281,7 @@ func (t *skillTransfers) open(attemptKey string) (func(), error) {
 		if t.attempts == nil {
 			t.attempts = make(map[string]*attemptTransfers)
 		}
-		a = &attemptTransfers{fetches: make(map[skillFetch]int)}
+		a = &attemptTransfers{fetches: make(map[string]int)}
 		t.attempts[attemptKey] = a
 	}
 	if a.open >= maxSkillStreamsPerAttempt {
@@ -305,12 +296,16 @@ func (t *skillTransfers) open(attemptKey string) (func(), error) {
 	}, nil
 }
 
-// idle returns the attempts that have no open transfer.
-func (t *skillTransfers) idle() []string {
+// idle returns up to n attempts that have no open transfer, in no
+// particular order.
+func (t *skillTransfers) idle(n int) []string {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	var keys []string
 	for key, a := range t.attempts {
+		if len(keys) == n {
+			break
+		}
 		if a.open == 0 {
 			keys = append(keys, key)
 		}
@@ -328,16 +323,16 @@ func (t *skillTransfers) forget(attemptKey string) {
 	}
 }
 
-// fetch counts a transfer of f for the attempt, unless the step got the
-// skill limit times already. The attempt has a transfer open, so the ledger
-// keeps it.
-func (t *skillTransfers) fetch(attemptKey string, f skillFetch, limit int) bool {
+// fetch counts a transfer of the skill name for the attempt, unless the
+// attempt got it maxSkillFetchesPerAttempt times already. The attempt has a
+// transfer open, so the ledger keeps it.
+func (t *skillTransfers) fetch(attemptKey, name string) bool {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	a := t.attempts[attemptKey]
-	if a.fetches[f] >= limit {
+	if a.fetches[name] >= maxSkillFetchesPerAttempt {
 		return false
 	}
-	a.fetches[f]++
+	a.fetches[name]++
 	return true
 }

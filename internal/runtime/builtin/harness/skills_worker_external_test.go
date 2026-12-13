@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package harness_test
@@ -33,7 +33,8 @@ import (
 
 // A step on a worker mounts each skill that it names from the files that the
 // coordinator sends over gRPC, byte for byte, binary and large files
-// included (Spec 092).
+// included. A second mount in the attempt reads the files that the worker
+// kept (Spec 092).
 func TestMountSkillsFromCoordinator(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -88,8 +89,9 @@ func TestMountSkillsFromCoordinator(t *testing.T) {
 	client := coordinator.New(registry, coordinator.DefaultConfig())
 	t.Cleanup(func() { _ = client.Cleanup(context.Background()) })
 
-	source := coordinator.NewSkillFiles(client.(coordinator.SkillFilesClient), serviceregistry.HostInfo{},
+	source, removeSource := coordinator.NewSkillFiles(client.(coordinator.SkillFilesClient), serviceregistry.HostInfo{},
 		coordinator.WorkerAttempt{WorkerID: "worker-1", AttemptKey: attemptKey, AttemptID: attempt.ID()}, "claim-1")
+	defer func() { require.NoError(t, removeSource()) }()
 	mountCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	agentDir, remove, err := harness.MountSkillsForTest(mountCtx, source, "agent-dag", "review", []ir.SkillEntry{guide})
@@ -100,4 +102,9 @@ func TestMountSkillsFromCoordinator(t *testing.T) {
 		require.NoError(t, err, rel)
 		assert.Equal(t, content, string(data), rel)
 	}
+
+	server.Stop()
+	_, removeAgain, err := harness.MountSkillsForTest(mountCtx, source, "agent-dag", "review", []ir.SkillEntry{guide})
+	require.NoError(t, err, "the second mount needs no coordinator")
+	require.NoError(t, removeAgain())
 }
