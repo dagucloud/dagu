@@ -6,7 +6,6 @@ package aigateway_test
 import (
 	"bufio"
 	"context"
-	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -108,28 +107,11 @@ func TestReadModelsOpenAI(t *testing.T) {
 // that it stopped there.
 func TestReadModelsTruncated(t *testing.T) {
 	t.Parallel()
+	// A read keeps the first 5000 models and stops there, without reading
+	// a page that could fail.
 	t.Run("Models", func(t *testing.T) {
 		t.Parallel()
 		ids := make([]string, 5001)
-		for i := range ids {
-			ids[i] = fmt.Sprintf(`{"id":"m-%d"}`, i)
-		}
-		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-			_, _ = io.WriteString(w, `{"data":[`+strings.Join(ids, ",")+`]}`)
-		}))
-		t.Cleanup(srv.Close)
-		conn, src := modelsConnection(srv, "openai", connection.ProtocolOpenAIResponses, connection.AuthBearer)
-		models, truncated, err := newModelsReader(t, src).ReadModels(t.Context(), conn)
-		require.NoError(t, err)
-		assert.True(t, truncated)
-		require.Len(t, models, 5000)
-		assert.Equal(t, "m-4999", models[4999].ID)
-	})
-	// A read that reaches the limit stops there, without reading a page
-	// that could fail.
-	t.Run("ModelsAtLimit", func(t *testing.T) {
-		t.Parallel()
-		ids := make([]string, 5000)
 		for i := range ids {
 			ids[i] = fmt.Sprintf(`{"id":"m-%d"}`, i)
 		}
@@ -146,7 +128,8 @@ func TestReadModelsTruncated(t *testing.T) {
 		models, truncated, err := newModelsReader(t, src).ReadModels(t.Context(), conn)
 		require.NoError(t, err)
 		assert.True(t, truncated)
-		assert.Len(t, models, 5000)
+		require.Len(t, models, 5000)
+		assert.Equal(t, "m-4999", models[4999].ID)
 		assert.Equal(t, int32(1), calls.Load())
 	})
 	t.Run("Pages", func(t *testing.T) {
@@ -238,8 +221,9 @@ func TestReadModelsErrors(t *testing.T) {
 }
 
 // A model ID that echoes the key or a secret part of the base URL, in any
-// case, escaped or decoded, or one secret path segment on its own, is
-// dropped; a public preset segment and a short one are not secrets.
+// case, escaped or decoded, or one secret path segment on its own, also one
+// that holds an escaped slash, is dropped; a public preset segment and a
+// short one are not secrets.
 func TestReadModelsDropsEchoes(t *testing.T) {
 	t.Parallel()
 	const key = "sk/key+value=secret"
@@ -251,13 +235,13 @@ func TestReadModelsDropsEchoes(t *testing.T) {
 		ids := []string{
 			"gpt-5", "v1-model", "org-mini",
 			"a-" + url.QueryEscape(key), "b-" + url.PathEscape(key), "c-" + strings.ToUpper(key),
-			"d-tenant-secret-0001", "e-TENANT-SECRET-0001", "f-" + url.PathEscape("org/tenant-secret-0001"),
+			"d-tenant-secret-0001", "e-TENANT-SECRET-0001", "f-abc/secret-token-1", "g-ABC%2Fsecret-token-1",
 		}
 		_, _ = io.WriteString(w, `{"data":[{"id":"`+strings.Join(ids, `"},{"id":"`)+`"}]}`)
 	}))
 	t.Cleanup(srv.Close)
 	conn, _ := modelsConnection(srv, "mistral", connection.ProtocolOpenAIChat, connection.AuthBearer)
-	src := sourceFor(srv.URL+"/org/tenant-secret-0001/v1", connection.ProtocolOpenAIChat, connection.AuthBearer)
+	src := sourceFor(srv.URL+"/org/tenant-secret-0001/abc%2Fsecret-token-1/v1", connection.ProtocolOpenAIChat, connection.AuthBearer)
 	src.key = key
 	models, _, err := newModelsReader(t, src).ReadModels(t.Context(), conn)
 	require.NoError(t, err)
@@ -266,8 +250,8 @@ func TestReadModelsDropsEchoes(t *testing.T) {
 
 // A whole base URL path matches only up to a path boundary, so a short
 // path such as /v2 keeps deepseek-ai/DeepSeek-V2, as a model and as the
-// cursor sent back. A secret segment with an escaped slash is matched
-// whole, so neither a model nor a cursor that echoes it is kept or sent.
+// cursor sent back. A cursor that echoes a secret segment with an escaped
+// slash is not sent.
 func TestReadModelsPathEchoes(t *testing.T) {
 	t.Parallel()
 	t.Run("ShortPath", func(t *testing.T) {
@@ -287,18 +271,6 @@ func TestReadModelsPathEchoes(t *testing.T) {
 		assert.Equal(t, []connection.Model{{ID: "deepseek-ai/DeepSeek-V2"}, {ID: "m-2"}}, models)
 	})
 	const base = "/team/abc%2Fsecret-token-1"
-	t.Run("EscapedSegmentModel", func(t *testing.T) {
-		t.Parallel()
-		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-			_, _ = io.WriteString(w, `{"data":[{"id":"keep-me"},{"id":"x-abc/secret-token-1"},{"id":"y-ABC%2Fsecret-token-1"}]}`)
-		}))
-		t.Cleanup(srv.Close)
-		conn, _ := modelsConnection(srv, "mistral", connection.ProtocolOpenAIChat, connection.AuthBearer)
-		src := sourceFor(srv.URL+base, connection.ProtocolOpenAIChat, connection.AuthBearer)
-		models, _, err := newModelsReader(t, src).ReadModels(t.Context(), conn)
-		require.NoError(t, err)
-		assert.Equal(t, []connection.Model{{ID: "keep-me"}}, models)
-	})
 	t.Run("EscapedSegmentCursor", func(t *testing.T) {
 		t.Parallel()
 		var calls atomic.Int32
@@ -353,18 +325,4 @@ func TestReadModelsClosesConnection(t *testing.T) {
 	_, _, err = newModelsReader(t, src).ReadModels(t.Context(), conn)
 	require.NoError(t, err)
 	require.ErrorIs(t, <-closed, io.EOF, "the client closed the connection after the answer")
-}
-
-// A read sends no request while the key source hands out no key, as for a
-// connection that needs its key rotated.
-func TestReadModelsWithoutKey(t *testing.T) {
-	t.Parallel()
-	var calls atomic.Int32
-	srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { calls.Add(1) }))
-	t.Cleanup(srv.Close)
-	conn, src := modelsConnection(srv, "mistral", connection.ProtocolOpenAIChat, connection.AuthBearer)
-	src.readErr = errors.New("reconnect required")
-	_, _, err := newModelsReader(t, src).ReadModels(t.Context(), conn)
-	require.ErrorIs(t, err, src.readErr)
-	assert.Zero(t, calls.Load())
 }

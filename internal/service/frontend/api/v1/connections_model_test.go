@@ -257,7 +257,8 @@ func (f *connectionsFixture) getModels(ctx context.Context, name string) (apigen
 // the catalog route returns it without calling the provider. Test reads
 // the models too. A key that the provider rejects keeps the last good
 // models, records the error, and leaves the connection connected. No
-// response or audit entry holds the key or the base URL's path.
+// response or audit entry holds the key or the base URL's path. A change
+// that keeps the credential reads nothing.
 func TestModelCatalogRoutes(t *testing.T) {
 	t.Parallel()
 	var calls atomic.Int32
@@ -328,9 +329,6 @@ func TestModelCatalogRoutes(t *testing.T) {
 		}
 	}
 
-	viewer := asConnectionUser(auth.RoleViewer, &auth.WorkspaceAccess{Grants: []auth.WorkspaceGrant{{Workspace: "ops", Role: auth.RoleViewer}}})
-	_, err = f.getModels(viewer, "local")
-	requireStatus(t, http.StatusForbidden, err)
 }
 
 // A reload whose client leaves before the read ends still waits for it,

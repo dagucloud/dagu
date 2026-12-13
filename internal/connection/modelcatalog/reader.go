@@ -14,12 +14,9 @@
 // and callers in one process join it. It saves its result only while the
 // credential it read with is still stored:
 //
-//	catalog lock
-//	  -> connection lock: record and credential generation, one snapshot
-//	  -> provider, with no lock but the catalog's
-//	  -> connection lock, which a rotation holds
-//	     -> store, under the lock that a delete holds:
-//	        same connection and generation, locks still held? -> save
+//	catalog lock -> snapshot of record and generation (connection lock)
+//	  -> provider -> save under the connection lock, which a rotation
+//	     holds, and the store's lock, which a delete holds
 package modelcatalog
 
 import (
@@ -236,7 +233,7 @@ func (r *Reader) run(conn *connection.Connection, rd *read) {
 // reporting whether it called the provider. Without force, a catalog that
 // is not due once the lock is held is returned as it is.
 func (r *Reader) read(ctx context.Context, conn *connection.Connection, rd *read) (*connection.ModelCatalog, bool, error) {
-	catalogLock, err := r.lock(ctx, func() (connection.Lock, error) { return r.catalogLocks.TryLock(ctx, conn.Key(), lockName) },
+	catalogLock, err := takeLock(func() (connection.Lock, error) { return r.catalogLocks.TryLock(ctx, conn.Key(), lockName) },
 		func() error { return r.catalogLocks.WaitUnlocked(ctx, conn.Key(), lockName) })
 	if err != nil {
 		return nil, false, err
@@ -337,22 +334,19 @@ func (r *Reader) save(ctx context.Context, conn *connection.Connection, catalog 
 }
 
 func (r *Reader) connectionLock(ctx context.Context, key connection.Key) (connection.Lock, error) {
-	return r.lock(ctx, func() (connection.Lock, error) { return r.locks.TryLock(ctx, key) },
+	return takeLock(func() (connection.Lock, error) { return r.locks.TryLock(ctx, key) },
 		func() error { return r.locks.WaitUnlocked(ctx, key) })
 }
 
-// lock takes a lock with try, waiting with wait while another holder has
-// it.
-func (r *Reader) lock(ctx context.Context, try func() (connection.Lock, error), wait func() error) (connection.Lock, error) {
+// takeLock takes a lock with try, waiting with wait, which ends with its
+// context, while another holder has it.
+func takeLock(try func() (connection.Lock, error), wait func() error) (connection.Lock, error) {
 	for {
 		lock, err := try()
 		if !errors.Is(err, connection.ErrLocked) {
 			return lock, err
 		}
 		if err := wait(); err != nil {
-			return nil, err
-		}
-		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
 	}

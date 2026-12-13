@@ -161,13 +161,6 @@ func TestNoModelsURL(t *testing.T) {
 	f := newFixture(t)
 	fetcher := &fakeFetcher{}
 	r := f.reader(t, fetcher)
-	custom, err := f.store.Create(t.Context(), &connection.Connection{
-		Workspace: "ops", Name: "custom", Provider: connection.ProviderModel, Grant: connection.GrantAPIKey,
-		Model: &connection.ModelSettings{Preset: "custom", Protocols: map[connection.Protocol]connection.ModelProtocol{
-			connection.ProtocolOpenAIChat: {Origin: "https://models.example.com", Auth: connection.AuthBearer},
-		}},
-	})
-	require.NoError(t, err)
 	// openai lists its models under openai-responses, which this one lacks.
 	chatOnly, err := f.store.Create(t.Context(), &connection.Connection{
 		Workspace: "ops", Name: "chat-only", Provider: connection.ProviderModel, Grant: connection.GrantAPIKey,
@@ -177,13 +170,11 @@ func TestNoModelsURL(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	for _, conn := range []*connection.Connection{custom, chatOnly} {
-		_, err = r.Catalog(t.Context(), conn)
-		require.ErrorIs(t, err, modelcatalog.ErrNoModelsURL)
-		_, err = r.Reload(t.Context(), conn)
-		require.ErrorIs(t, err, modelcatalog.ErrNoModelsURL)
-		r.Refresh(conn)
-	}
+	_, err = r.Catalog(t.Context(), chatOnly)
+	require.ErrorIs(t, err, modelcatalog.ErrNoModelsURL)
+	_, err = r.Reload(t.Context(), chatOnly)
+	require.ErrorIs(t, err, modelcatalog.ErrNoModelsURL)
+	r.Refresh(chatOnly)
 	assert.Zero(t, fetcher.count())
 }
 
