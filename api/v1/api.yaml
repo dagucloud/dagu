@@ -3763,19 +3763,21 @@ paths:
               schema:
                 $ref: "#/components/schemas/Error"
 
-  /dag-run-attention:
+  /dag-run-notices:
     get:
-      summary: "List the runs that need the user"
+      summary: "List the latest changes of runs to notify of"
       description: |
-        Lists the root runs that wait for approval, and the latest run of
-        each DAG when it failed in the last 24 hours. The server keeps them
-        from the run events that it reads, so a read reads no runs once the
-        first read has. The `dagrunattention:all` topic of the stream gives
-        the same lists as the runs change. Runs of service DAGs are left
-        out. While projects are on, the lists are of the project that
-        `project` names. While they are off, a run is listed when the caller
-        can see it, by the workspace label of the run.
-      operationId: "getDAGRunAttention"
+        Lists the latest changes of root runs that this server read from the
+        run events: when a run is queued, starts, waits for approval, or ends.
+        It keeps the latest 100 in memory, so a read reads no runs, and a
+        server that starts holds none. A client tells the user of the
+        changes with a later `changedAt` than the last one it saw. The
+        `dagrunnotices:all` topic of the stream gives the same list as runs
+        change. Runs of service DAGs are left out. While projects are on, the
+        list is of the project that `project` names. While they are off, a
+        change is listed when the caller can see the run, by the workspace
+        label of the run.
+      operationId: "getDAGRunNotices"
       tags:
         - "dag-runs"
       parameters:
@@ -3787,9 +3789,9 @@ paths:
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/DAGRunAttention"
+                $ref: "#/components/schemas/DAGRunNotices"
         "501":
-          description: "The server does not run the event store, which alone keeps the lists"
+          description: "The server does not run the event store, which alone tells of the changes"
           content:
             application/json:
               schema:
@@ -22250,33 +22252,31 @@ components:
         - readAt
         - changes
 
-    DAGRunAttention:
+    DAGRunNotices:
       type: object
-      description: "The root runs that need the user. Each list holds at most 50 runs, the newest first; its count holds them all."
+      description: "The latest changes of root runs, the newest first"
       properties:
-        waiting:
+        changes:
           type: array
-          maxItems: 50
-          description: "Runs that wait for approval"
+          maxItems: 100
           items:
-            $ref: "#/components/schemas/DAGRunActivityRun"
-        waitingCount:
-          type: integer
-          description: "Every run that waits for approval"
-        failed:
-          type: array
-          maxItems: 50
-          description: "The latest run of each DAG when it failed in the last 24 hours, with its first failed step and error"
-          items:
-            $ref: "#/components/schemas/DAGRunActivityRun"
-        failedCount:
-          type: integer
-          description: "Every DAG whose latest run failed in the last 24 hours"
+            $ref: "#/components/schemas/DAGRunNotice"
       required:
-        - waiting
-        - waitingCount
-        - failed
-        - failedCount
+        - changes
+
+    DAGRunNotice:
+      type: object
+      description: "A change of a root run: queued, started, waiting for approval, or ended"
+      properties:
+        changedAt:
+          type: integer
+          format: int64
+          description: "When the server read the change, as Unix milliseconds. Each change has a later time than the one before it, also across restarts of the server while its clock does not go back."
+        run:
+          $ref: "#/components/schemas/DAGRunActivityRun"
+      required:
+        - changedAt
+        - run
 
     DAGRunChange:
       type: object

@@ -1335,11 +1335,11 @@ func TestRunChangesTopicNeedsTheEventService(t *testing.T) {
 	assert.Contains(t, body, topicEvent("dagrunchanges:all"))
 }
 
-// The run events alone keep the runs that need the user, so a server without
-// them refuses the topic.
-func TestRunAttentionTopicNeedsTheEventService(t *testing.T) {
+// The run events alone fill the notices of runs, so a server without them
+// refuses the topic.
+func TestRunNoticesTopicNeedsTheEventService(t *testing.T) {
 	t.Parallel()
-	body := firstTopicEvent(t, &Server{apiV1: &apiv1.API{}}, "dagrunattention:all")
+	body := firstTopicEvent(t, &Server{apiV1: &apiv1.API{}}, "dagrunnotices:all")
 	assert.Contains(t, body, `"code":"unsupported_topic"`)
 }
 

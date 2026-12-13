@@ -27,9 +27,9 @@ const dagRunChangesIdentifier = "all"
 // attention topic, whose subscribers each see their own workspaces.
 const connectionAttentionIdentifier = "all"
 
-// dagRunAttentionIdentifier is the only identifier of the topic of the runs
-// that need the user, whose subscribers each see their own workspaces.
-const dagRunAttentionIdentifier = "all"
+// dagRunNoticesIdentifier is the only identifier of the topic of the latest
+// changes of runs, whose subscribers each see their own workspaces.
+const dagRunNoticesIdentifier = "all"
 
 // ParsedTopic is the canonical representation of a topic string.
 type ParsedTopic struct {
@@ -106,9 +106,9 @@ func canonicalizeTopicIdentifier(topicType TopicType, identifier string) (string
 			return "", fmt.Errorf("topic %q takes only the identifier %q", topicType, dagRunChangesIdentifier)
 		}
 		return identifier, nil
-	case TopicTypeDAGRunAttention:
-		if identifier != dagRunAttentionIdentifier {
-			return "", fmt.Errorf("topic %q takes only the identifier %q", topicType, dagRunAttentionIdentifier)
+	case TopicTypeDAGRunNotices:
+		if identifier != dagRunNoticesIdentifier {
+			return "", fmt.Errorf("topic %q takes only the identifier %q", topicType, dagRunNoticesIdentifier)
 		}
 		return identifier, nil
 	case TopicTypeConnectionAttention:

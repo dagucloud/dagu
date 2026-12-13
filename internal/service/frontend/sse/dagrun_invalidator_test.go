@@ -683,12 +683,12 @@ func TestHandleDAGRunEventsTellsTheChangedRuns(t *testing.T) {
 }
 
 // A batch with a lifecycle event of a root run wakes the change feed and the
-// runs that need the user. A batch with no event, or with only updates that
+// notices of runs. A batch with no event, or with only updates that
 // keep the state of runs or only sub-DAG runs, does not.
 func TestHandleDAGRunEventsWakesRunChanges(t *testing.T) {
 	t.Parallel()
 
-	for _, topicType := range []TopicType{TopicTypeDAGRunChanges, TopicTypeDAGRunAttention} {
+	for _, topicType := range []TopicType{TopicTypeDAGRunChanges, TopicTypeDAGRunNotices} {
 		topic := string(topicType) + ":all"
 		mux, refreshes := countingTopics(t, topicType, topic)
 

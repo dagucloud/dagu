@@ -103,12 +103,9 @@ const (
 	// when no run changes: each read moves the readAt of the feed, so a list
 	// learns that its rows are still current.
 	dagRunChangesMaxInterval = time.Minute
-	// dagRunAttentionMinInterval merges a burst of run changes into one
-	// refetch of the runs that need the user.
-	dagRunAttentionMinInterval = time.Second
-	// dagRunAttentionMaxInterval drops, while no run changes, the failed
-	// runs that left the window. A refetch reads no runs.
-	dagRunAttentionMaxInterval = 10 * time.Minute
+	// dagRunNoticesMinInterval merges a burst of run changes into one
+	// refetch of the notices.
+	dagRunNoticesMinInterval = time.Second
 	// connectionAttentionMinInterval merges the wakes of a burst of
 	// connection status changes into one read of the connections.
 	connectionAttentionMinInterval = 5 * time.Second
@@ -2244,12 +2241,11 @@ func (srv *Server) registerDedicatedSSEFetchers(registrar *sse.Multiplexer) {
 		registrar.SetRefreshMode(sse.TopicTypeDAGRunChanges, sse.TopicRefreshModeOnDemand)
 		registrar.SetMinInterval(sse.TopicTypeDAGRunChanges, dagRunChangesMinInterval)
 		registrar.SetMaxInterval(sse.TopicTypeDAGRunChanges, dagRunChangesMaxInterval)
-		// The run events keep the runs that need the user, so a refetch
-		// reads no runs, and only a change of the runs wakes the topic.
-		registrar.RegisterFetcher(sse.TopicTypeDAGRunAttention, srv.streamFetch((*apiv1.API).GetDAGRunAttentionData))
-		registrar.SetRefreshMode(sse.TopicTypeDAGRunAttention, sse.TopicRefreshModeOnDemand)
-		registrar.SetMinInterval(sse.TopicTypeDAGRunAttention, dagRunAttentionMinInterval)
-		registrar.SetMaxInterval(sse.TopicTypeDAGRunAttention, dagRunAttentionMaxInterval)
+		// The run events alone fill the notices, so only a change of a run
+		// wakes the topic, and a refetch reads no runs.
+		registrar.RegisterFetcher(sse.TopicTypeDAGRunNotices, srv.streamFetch((*apiv1.API).GetDAGRunNoticesData))
+		registrar.SetRefreshMode(sse.TopicTypeDAGRunNotices, sse.TopicRefreshModeOnDemand)
+		registrar.SetMinInterval(sse.TopicTypeDAGRunNotices, dagRunNoticesMinInterval)
 		// The connection store's reports of this process's changes and the
 		// connection events of other processes wake the attention topic.
 		// Without the event store it is unsupported, and the badge polls

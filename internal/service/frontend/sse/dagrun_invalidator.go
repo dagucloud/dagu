@@ -109,7 +109,7 @@ var runTopicTypes = []TopicType{
 	TopicTypeDAGRuns,
 	TopicTypeDAGRunActivity,
 	TopicTypeDAGRunChanges,
-	TopicTypeDAGRunAttention,
+	TopicTypeDAGRunNotices,
 }
 
 // wakeAll wakes every topic of the scope that run events wake.
@@ -273,7 +273,7 @@ func handleDAGRunEvents(w runWakes, events []*eventstore.Event, serviceDAGs Serv
 	}
 	if len(changes) > 0 {
 		w.mux.WakeTopicType(w.scope, TopicTypeDAGRunChanges)
-		w.mux.WakeTopicType(w.scope, TopicTypeDAGRunAttention)
+		w.mux.WakeTopicType(w.scope, TopicTypeDAGRunNotices)
 	}
 	if len(events) == 0 {
 		return

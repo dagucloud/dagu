@@ -1302,7 +1302,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/dag-run-attention": {
+    "/dag-run-notices": {
         parameters: {
             query?: never;
             header?: never;
@@ -1310,18 +1310,20 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * List the runs that need the user
-         * @description Lists the root runs that wait for approval, and the latest run of
-         *     each DAG when it failed in the last 24 hours. The server keeps them
-         *     from the run events that it reads, so a read reads no runs once the
-         *     first read has. The `dagrunattention:all` topic of the stream gives
-         *     the same lists as the runs change. Runs of service DAGs are left
-         *     out. While projects are on, the lists are of the project that
-         *     `project` names. While they are off, a run is listed when the caller
-         *     can see it, by the workspace label of the run.
+         * List the latest changes of runs to notify of
+         * @description Lists the latest changes of root runs that this server read from the
+         *     run events: when a run is queued, starts, waits for approval, or ends.
+         *     It keeps the latest 100 in memory, so a read reads no runs, and a
+         *     server that starts holds none. A client tells the user of the
+         *     changes with a later `changedAt` than the last one it saw. The
+         *     `dagrunnotices:all` topic of the stream gives the same list as runs
+         *     change. Runs of service DAGs are left out. While projects are on, the
+         *     list is of the project that `project` names. While they are off, a
+         *     change is listed when the caller can see the run, by the workspace
+         *     label of the run.
          *
          */
-        get: operations["getDAGRunAttention"];
+        get: operations["getDAGRunNotices"];
         put?: never;
         post?: never;
         delete?: never;
@@ -8749,16 +8751,18 @@ export interface components {
             /** @description Each DAG file once, with its latest change, the newest first */
             changes: components["schemas"]["DAGRunChange"][];
         };
-        /** @description The root runs that need the user. Each list holds at most 50 runs, the newest first; its count holds them all. */
-        DAGRunAttention: {
-            /** @description Runs that wait for approval */
-            waiting: components["schemas"]["DAGRunActivityRun"][];
-            /** @description Every run that waits for approval */
-            waitingCount: number;
-            /** @description The latest run of each DAG when it failed in the last 24 hours, with its first failed step and error */
-            failed: components["schemas"]["DAGRunActivityRun"][];
-            /** @description Every DAG whose latest run failed in the last 24 hours */
-            failedCount: number;
+        /** @description The latest changes of root runs, the newest first */
+        DAGRunNotices: {
+            changes: components["schemas"]["DAGRunNotice"][];
+        };
+        /** @description A change of a root run: queued, started, waiting for approval, or ended */
+        DAGRunNotice: {
+            /**
+             * Format: int64
+             * @description When the server read the change, as Unix milliseconds. Each change has a later time than the one before it, also across restarts of the server while its clock does not go back.
+             */
+            changedAt: number;
+            run: components["schemas"]["DAGRunActivityRun"];
         };
         /** @description The latest change of the root runs of a DAG file */
         DAGRunChange: {
@@ -17033,7 +17037,7 @@ export interface operations {
             };
         };
     };
-    getDAGRunAttention: {
+    getDAGRunNotices: {
         parameters: {
             query?: {
                 /** @description name of the remote node */
@@ -17053,10 +17057,10 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["DAGRunAttention"];
+                    "application/json": components["schemas"]["DAGRunNotices"];
                 };
             };
-            /** @description The server does not run the event store, which alone keeps the lists */
+            /** @description The server does not run the event store, which alone tells of the changes */
             501: {
                 headers: {
                     [name: string]: unknown;

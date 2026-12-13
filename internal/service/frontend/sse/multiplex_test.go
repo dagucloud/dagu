@@ -51,12 +51,12 @@ func TestParseTopicSharesActivityAcrossConnections(t *testing.T) {
 	assert.Equal(t, "dagrunactivity:hours=24&workspace=ops", parsed.Key)
 }
 
-// The change feed and the runs that need the user each have one topic, with
+// The change feed and the notices of runs each have one topic, with
 // a fixed identifier that an older server rejects for that topic alone.
 func TestParseTopicTakesOneRunChangesTopic(t *testing.T) {
 	t.Parallel()
 
-	for _, topicType := range []TopicType{TopicTypeDAGRunChanges, TopicTypeDAGRunAttention} {
+	for _, topicType := range []TopicType{TopicTypeDAGRunChanges, TopicTypeDAGRunNotices} {
 		parsed, err := ParseTopic(string(topicType) + ":all")
 		require.NoError(t, err)
 		assert.Equal(t, topicType, parsed.Type)
