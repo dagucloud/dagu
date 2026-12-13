@@ -17,10 +17,10 @@ import (
 
 // Spec 091 defines the action agent.run. The loader checks a step with this
 // action, compiles it into harness.run and keeps an ir.AgentRun with the step.
-// This version runs a step of the built-in provider claude. The loader then
-// refuses a step that uses a part of the action that this version checks and
-// does not run yet (agentRunRefusals). dagu validate shows every error of the
-// step, and no DAG with such a step is saved, queued or run.
+// This version runs a step of the built-in providers claude and codex. The
+// loader then refuses a step that uses a part of the action that this version
+// checks and does not run yet (agentRunRefusals). dagu validate shows every
+// error of the step, and no DAG with such a step is saved, queued or run.
 
 // agentRunWithKeys lists the keys of the with of an agent.run step. Spec 093
 // gives connection, model and effort to every CLI provider.
@@ -33,11 +33,19 @@ var agentRunWithKeys = []string{
 // read yet. A step with one fails with an error that names the key.
 var agentRunPendingKeys = []string{"mcp_servers"}
 
+// codexPendingKeys lists the keys of Spec 091 that this version does not run
+// yet for the provider codex, in the order of its refusals. output_schema is
+// a key of the step, and the others are keys of the with.
+var codexPendingKeys = []string{"dags", "tools", "skills", "max_tool_iterations", "max_tool_calls", outputSchemaKey}
+
 // agentRunAction is the name of the action.
 const agentRunAction = "agent.run"
 
-// claudeProvider is the agent provider that this version runs.
-const claudeProvider = "claude"
+// codexProvider is the agent provider whose keys codexPendingKeys lists.
+const codexProvider = "codex"
+
+// outputSchemaKey is the step key of the typed result.
+const outputSchemaKey = "output_schema"
 
 // effortLevels are the values of the key effort of agent.run and
 // harness.run, from the lowest to the highest (Spec 093, "Keys").
@@ -174,24 +182,33 @@ func compileAgentRun(ctx stepBuildContext, s *step) (*step, *ir.AgentRun, error)
 	if run.Model != "" {
 		compiled.With["model"] = run.Model
 	}
+	if run.Effort != "" {
+		compiled.With["effort"] = run.Effort
+	}
 	return &compiled, run, nil
 }
 
 // agentRunRefusals returns the errors that refuse the parts of an agent.run
-// step that this version checks and does not run yet: each pending key, then
-// an agent provider other than claude when providerValid. The field of each
-// error starts with at. A caller appends them after every error of the step.
+// step that this version checks and does not run yet: each pending key of
+// every provider, and, when providerValid, each pending key of the provider
+// of the step. The field of each error starts with at. A caller appends them
+// after every error of the step.
 func agentRunRefusals(at string, run *ir.AgentRun, providerValid bool) ir.ErrorList {
 	var errs ir.ErrorList
 	for _, key := range run.PendingKeys {
-		errs = append(errs, agentRunNotYet(at+"with."+key, key))
+		switch {
+		case slices.Contains(agentRunPendingKeys, key):
+			errs = append(errs, agentRunNotYet(at+"with."+key, key))
+		case providerValid:
+			field := at + "with." + key
+			if key == outputSchemaKey {
+				field = at + key
+			}
+			errs = append(errs, ir.NewValidationError(field, nil, fmt.Errorf(
+				"key %q of agent.run is not supported by this version of Dagu yet for the provider %q", key, run.Provider)))
+		}
 	}
-	if !providerValid || run.Provider == "" || run.Provider == claudeProvider {
-		return errs
-	}
-	return append(errs, ir.NewValidationError(at+"with.provider", nil, fmt.Errorf(
-		"the provider %q of agent.run is not supported by this version of Dagu yet; it runs only the built-in provider %q",
-		run.Provider, claudeProvider)))
+	return errs
 }
 
 // refuseFailedAgentRun appends the refusals of a compiled agent.run step that
@@ -324,6 +341,17 @@ func readAgentRun(ctx stepBuildContext, src agentRunSource, s *step) (*ir.AgentR
 	for _, key := range agentRunPendingKeys {
 		if src.has(key) {
 			run.PendingKeys = append(run.PendingKeys, key)
+		}
+	}
+	if run.Provider == codexProvider {
+		for _, key := range codexPendingKeys {
+			present := src.has(key)
+			if key == outputSchemaKey {
+				present = s.OutputSchema != nil
+			}
+			if present {
+				run.PendingKeys = append(run.PendingKeys, key)
+			}
 		}
 	}
 	return run, errs
