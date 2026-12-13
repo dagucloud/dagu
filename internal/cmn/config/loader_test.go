@@ -296,8 +296,10 @@ func TestLoad_Env(t *testing.T) {
 			},
 			BaseEnv: cfg.Core.BaseEnv, // Dynamic, copy from actual
 		},
-		OpenCode:   OpenCodeConfig{Executable: "opencode", EnvPassthrough: []string{}},
-		Browser:    BrowserConfig{SlotsDir: userBrowserSlotsDir(t)},
+		OpenCode: OpenCodeConfig{Executable: "opencode", EnvPassthrough: []string{}},
+		Browser:  BrowserConfig{SlotsDir: userBrowserSlotsDir(t)},
+		// The block names the file it was read from (Spec 103).
+		Sandbox:    SandboxConfig{file: configFile},
 		AgentTools: defaultAgentTools(t),
 		Server: Server{
 			Host:         "test.example.com",
