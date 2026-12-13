@@ -27,6 +27,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/runtime/builtin/internal/agentrun"
 	"github.com/dagucloud/dagu/v2/internal/runtime/builtin/internal/agenttools"
 	"github.com/dagucloud/dagu/v2/internal/runtime/executor"
+	"github.com/dagucloud/dagu/v2/internal/runtime/modelusage"
 	"github.com/dagucloud/dagu/v2/internal/runtime/resourcelimit"
 	"github.com/dagucloud/dagu/v2/internal/runtime/untrusted"
 )
@@ -89,9 +90,10 @@ type agentHarness struct {
 // agent provider to another: the command of its CLI, how the CLI reaches the
 // tool bridge and the skills, and how its stdout reads.
 type agentDialect struct {
-	// launch returns the arguments of the CLI for one attempt, and the
-	// variables that its environment gets after those of the adapter.
-	launch func(in agentInvocation) (args, env []string)
+	// launch returns the arguments of the CLI for one attempt, the
+	// variables that its environment gets after those of the adapter, and
+	// its stdin, or nil for none.
+	launch func(in agentInvocation) (args, env []string, stdin io.Reader)
 	// bridgeConfig writes what tells the CLI about bridge, or about no bridge
 	// when it is nil, either in configDir, the config directory of the
 	// attempt that the adapter made, or in a new folder of step that the CLI
@@ -124,6 +126,9 @@ var agentDialects = map[string]agentDialect{
 		launch: claudeLaunch, bridgeConfig: writeMCPConfig,
 		bridgeToolPrefix: bridgeToolPrefix, maxToolNameLen: maxCLIToolNameLen,
 		mountSkills: mountSkills, parse: parseClaudeStream, bridgeUnreached: bridgeUnreached,
+	},
+	connection.ConsumerCodex: {
+		launch: codexLaunch, bridgeConfig: codexNoBridge, mountSkills: codexNoSkills, parse: parseCodexStream,
 	},
 }
 
@@ -179,6 +184,9 @@ type agentTranscript struct {
 	// bridgeUnreached reports that the CLI told that it did not reach the
 	// tool bridge.
 	bridgeUnreached bool
+	// usage is the token usage that the CLI reported, with no provider and
+	// no model, or nil when it reported none.
+	usage *ir.ModelUsage
 }
 
 // agentOutcome is the class of one attempt.
@@ -365,13 +373,13 @@ func (a *agentHarness) run(ctx context.Context) error {
 	// The dialect gets the options that point the CLI at the relay, as
 	// harness.run passes them.
 	cfg.flags = conn.flags(cfg.flags)
-	args, env := a.dialect.launch(agentInvocation{
+	args, env, stdin := a.dialect.launch(agentInvocation{
 		attempt: cfg, prompt: prompt, model: model, effort: run.Effort, system: system,
 		tools: run.CLI, bridge: bridge, bridgeConfig: bridgeConfig,
 		agentDir: agentDir, maxTurns: run.MaxToolIterations, jsonSchema: string(jsonSchema),
 	})
 	watchBridge := bridge != nil && a.dialect.bridgeUnreached != nil
-	exitCode, waitErr, err := a.runCLI(ctx, cfg, args, env, spool, watchBridge, conn)
+	exitCode, waitErr, err := a.runCLI(ctx, cfg, args, env, stdin, spool, watchBridge, conn)
 	if err != nil {
 		return err
 	}
@@ -386,6 +394,13 @@ func (a *agentHarness) run(ctx context.Context) error {
 			errors.Join(ctx.Err(), waitErr, saveErr)))
 	}
 	transcript := stream.transcript(exitCode)
+	if usage := transcript.usage; usage != nil {
+		// The tokens of an attempt count whatever its outcome (Spec 093,
+		// "Runs").
+		used := *usage
+		used.Provider, used.Model = cfg.name, model
+		modelusage.FromContext(ctx).Add([]ir.ModelUsage{used})
+	}
 	outcome := transcript.outcome
 	// The stream decides the check at start, so the result does not depend
 	// on whether the early stop of runCLI came first.
@@ -531,13 +546,14 @@ func (a *agentHarness) endAttempt(conn *modelConnection, failure *executor.Agent
 	return failure
 }
 
-// runCLI runs the CLI of cfg with args and the variables env on the relay
-// of conn, with its stdout in spool, and keeps the tail of its stderr in stderrTail. It returns the
+// runCLI runs the CLI of cfg with args, the variables env and stdin, which
+// may be nil, on the relay of conn, with its stdout in spool, and keeps the
+// tail of its stderr in stderrTail. It returns the
 // exit code and the error of the process, or err when the CLI did not
 // start. The step's timeout or cancel stops the CLI with the exit code 124.
 // With watchBridge, it also stops the CLI once it tells that it did not
 // reach the tool bridge (Spec 091, "Check at start").
-func (a *agentHarness) runCLI(ctx context.Context, cfg providerConfig, args, env []string, spool *os.File, watchBridge bool, conn *modelConnection) (exitCode int, waitErr, err error) {
+func (a *agentHarness) runCLI(ctx context.Context, cfg providerConfig, args, env []string, stdin io.Reader, spool *os.File, watchBridge bool, conn *modelConnection) (exitCode int, waitErr, err error) {
 	a.mu.Lock()
 	// Checked under the lock that registers the process, so a stop either
 	// keeps it from starting or finds it to stop.
@@ -547,7 +563,7 @@ func (a *agentHarness) runCLI(ctx context.Context, cfg providerConfig, args, env
 	}
 	tw := executor.NewTailWriterWithEncoding(conn.stepLog, 0, runtime.GetEnv(ctx).LogEncodingCharset)
 	a.stderrTail = tw
-	cmd, err := a.invocationCommand(ctx, cfg, args, nil, spool, tw)
+	cmd, err := a.invocationCommand(ctx, cfg, args, stdin, spool, tw)
 	if err != nil {
 		a.mu.Unlock()
 		return 0, nil, err

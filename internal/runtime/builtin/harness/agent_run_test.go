@@ -30,10 +30,18 @@ import (
 // agentRunStep is an agent.run step of claude on the model connection
 // anthropic-main, as the loader compiles it.
 func agentRunStep(run ir.AgentRun) ir.Step {
-	run.Provider = "claude"
-	config := map[string]any{"provider": "claude"}
+	return agentRunStepOf("claude", run)
+}
+
+// agentRunStepOf is agentRunStep for the agent provider provider.
+func agentRunStepOf(provider string, run ir.AgentRun) ir.Step {
+	run.Provider = provider
+	config := map[string]any{"provider": provider}
 	if run.Connection != "" {
 		config["connection"], config["model"] = run.Connection, run.Model
+	}
+	if run.Effort != "" {
+		config["effort"] = run.Effort
 	}
 	return ir.Step{
 		Name:           "review",
