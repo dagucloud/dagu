@@ -255,6 +255,33 @@ func TestLaterStepGetsAPrivateHome(t *testing.T) {
 	assert.Contains(t, string(stderr), "the restricted user can write or replace "+shared)
 }
 
+// An agent.run step without sandbox: true runs as the Dagu user. As a later
+// step of a run with isolation, it gets a private HOME when the restricted
+// user can write its HOME, as any other later step does (Spec 103,
+// "Protections for later steps").
+func TestTrustedAgentStepGetsAPrivateHome(t *testing.T) {
+	t.Parallel()
+	if goruntime.GOOS != "linux" {
+		t.Skip("the restricted user exists on Linux only")
+	}
+
+	shared := t.TempDir()
+	require.NoError(t, os.Chmod(shared, os.ModeSticky|0o777)) //nolint:gosec // a folder that any user can write, as /tmp
+	cfg := config.SandboxConfig{Mode: config.SandboxModeUser, UID: 64011, Size: 1}
+	ph := sandboxPlan(t, cfg, t.TempDir(),
+		newStep("agent", withEnvVars("HOME="+shared), withAgentRunAction(t, true), withCommand("true")),
+		// The sandboxed agent.run step makes the run isolated and does not run.
+		newStep("verify", withDepends("agent"), withSandboxedAgentRunMarker(), withCommand("true")),
+	)
+	ph.contextOpts = append(ph.contextOpts, runtime.WithAgentStart(runtime.NewAgentStart(true)))
+	result := ph.assertRun(t, ir.Succeeded)
+
+	stderr, err := os.ReadFile(result.nodeByName(t, "agent").NodeData().State.Stderr)
+	require.NoError(t, err)
+	assert.Contains(t, string(stderr), "sandbox: this step runs with the private HOME ")
+	assert.Contains(t, string(stderr), "the restricted user can write or replace "+shared)
+}
+
 // A run whose agent.run step does not set sandbox: true gives a later step
 // no private HOME, also on a host with a sandbox (Spec 103, "What an agent
 // step gets").

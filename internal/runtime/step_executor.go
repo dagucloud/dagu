@@ -104,7 +104,10 @@ func (e *StepExecutor) execute(ctx context.Context, node *Node, onSetup []func()
 		return err
 	}
 	defer leaveGate()
-	if guardedStepFiles(ctx) && node.Step().AgentRun == nil {
+	// A later step that runs as the Dagu user, an agent.run step without
+	// the sandbox included, gets the protections for later steps. A
+	// sandboxed agent step gets a HOME of its own.
+	if run := node.Step().AgentRun; guardedStepFiles(ctx) && (run == nil || !run.Sandbox) {
 		ctx = sandbox.WithGitSafetyContext(ctx)
 		var removeHome func()
 		if ctx, removeHome, err = withPrivateHome(ctx, node); err != nil {
