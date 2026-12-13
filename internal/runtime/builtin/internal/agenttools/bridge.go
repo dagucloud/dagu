@@ -118,6 +118,8 @@ type Bridge struct {
 	conns map[net.Conn]http.ConnState
 	// subRuns records the child run of each call, in the order of the calls.
 	subRuns []ir.SubDAGRun
+	// called records the tool name of each admitted call, in its order.
+	called []string
 
 	// reached is set by the first request that carries the secret.
 	reached atomic.Bool
@@ -234,6 +236,15 @@ func (b *Bridge) Reached() bool { return b.reached.Load() }
 
 // ToolNames lists the tools of the bridge in the order of the catalog.
 func (b *Bridge) ToolNames() []string { return append([]string(nil), b.names...) }
+
+// Calls lists the tool name of each call that the bridge admitted, in the
+// order of arrival: a refused call, a failed one and one of an unknown tool
+// included.
+func (b *Bridge) Calls() []string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return append([]string(nil), b.called...)
+}
 
 // SubRuns lists the child run of each call whose run exists, in the order of
 // the calls. Each names the run and its DAG, and holds no input value.
@@ -436,6 +447,7 @@ func (b *Bridge) handleCall(ctx context.Context, req *mcpsdk.CallToolRequest) (*
 	b.calls.Add(1)
 	b.attempted++
 	place := b.attempted
+	b.called = append(b.called, req.Params.Name)
 	for b.serving != place && !b.closed.Load() {
 		b.turn.Wait()
 	}

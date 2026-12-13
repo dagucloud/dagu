@@ -452,7 +452,7 @@ func TestBridgeRecordsOnlyLaunchedRuns(t *testing.T) {
 
 // The limit of max_tool_calls replaces the default: a call over it gets an
 // error result that names the limit and starts no child run, and the bridge
-// goes on answering.
+// goes on answering. The bridge records the name of every call it admits.
 func TestBridgeMaxToolCalls(t *testing.T) {
 	t.Parallel()
 
@@ -467,8 +467,11 @@ func TestBridgeMaxToolCalls(t *testing.T) {
 	text, isError := call(t, ctx, session, "lookup", nil)
 	assert.True(t, isError)
 	assert.Equal(t, "tool call refused: the attempt reached the limit of 2 tool calls", text)
+	_, isError = call(t, ctx, session, "nothing", nil)
+	assert.True(t, isError)
 	assert.Len(t, runs.recorded(), 2)
 	assert.Len(t, bridge.SubRuns(), 2)
+	assert.Equal(t, []string{"lookup", "lookup", "lookup", "nothing"}, bridge.Calls(), "the record has each call, a refused one included")
 	listed, err := session.ListTools(ctx, nil)
 	require.NoError(t, err)
 	assert.Len(t, listed.Tools, 3)

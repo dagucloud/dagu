@@ -13,6 +13,7 @@ import (
 	"os"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/dagucloud/dagu/v2/internal/aigateway"
 	"github.com/dagucloud/dagu/v2/internal/cmn/cmdutil"
@@ -124,6 +125,9 @@ type agentDialect struct {
 	// bridgeMissed tells, once the CLI exited, why the CLI of an attempt
 	// with transcript did not reach bridge, or "" when it reached it.
 	bridgeMissed func(transcript agentTranscript, bridge *agenttools.Bridge) string
+	// toolCalls returns the tool calls of an attempt with transcript and
+	// bridge, which is nil for an attempt with no bridge.
+	toolCalls func(transcript agentTranscript, bridge *agenttools.Bridge) []string
 }
 
 // agentDialects are the dialects of this version, by agent provider.
@@ -132,12 +136,12 @@ var agentDialects = map[string]agentDialect{
 		launch: claudeLaunch, bridgeConfig: writeMCPConfig,
 		bridgeToolPrefix: bridgeToolPrefix, maxToolNameLen: maxCLIToolNameLen,
 		mountSkills: mountSkills, parse: parseClaudeStream, bridgeUnreached: bridgeUnreached,
-		bridgeMissed: claudeBridgeMissed,
+		bridgeMissed: claudeBridgeMissed, toolCalls: claudeToolCalls,
 	},
 	connection.ConsumerCodex: {
 		check: checkCodexHost, emptyWorkDir: true, launch: codexLaunch, bridgeConfig: codexBridgeConfig,
 		bridgeToolPrefix: bridgeToolPrefix, maxToolNameLen: maxCodexToolNameLen,
-		mountSkills: codexNoSkills, parse: parseCodexStream, bridgeMissed: codexBridgeMissed,
+		mountSkills: codexNoSkills, parse: parseCodexStream, bridgeMissed: codexBridgeMissed, toolCalls: codexToolCalls,
 	},
 }
 
@@ -183,6 +187,8 @@ type agentInvocation struct {
 	// agentDir is the agent directory of the mounted skills. It is empty
 	// when the step has no skill.
 	agentDir string
+	// timeout is the timeout of the step, or 0 when it has none.
+	timeout time.Duration
 	// maxTurns is nil when the step has no key max_tool_iterations.
 	maxTurns *int
 	// jsonSchema is the output_schema of the step as one line of JSON. It
@@ -424,7 +430,7 @@ func (a *agentHarness) run(ctx context.Context) error {
 	command := a.dialect.launch(agentInvocation{
 		attempt: cfg, configDir: conn.configDir, workDir: workDir, prompt: prompt, model: model, effort: run.Effort, system: system,
 		tools: run.CLI, bridge: bridge, bridgeConfig: bridgeConfig,
-		agentDir: agentDir, maxTurns: run.MaxToolIterations, jsonSchema: string(jsonSchema),
+		agentDir: agentDir, timeout: a.step.Timeout, maxTurns: run.MaxToolIterations, jsonSchema: string(jsonSchema),
 	})
 	watchBridge := bridge != nil && a.dialect.bridgeUnreached != nil
 	exitCode, waitErr, err := a.runCLI(ctx, cfg, command, spool, watchBridge, conn)
@@ -462,8 +468,9 @@ func (a *agentHarness) run(ctx context.Context) error {
 			return a.endAttempt(conn, executor.NewAgentError(executor.AgentKindError, 1, reasonStdout, saveErr))
 		}
 		// A tool name comes from the agent, so it can hold the relay secret.
-		toolCalls := make([]string, 0, len(transcript.toolCalls))
-		for _, name := range transcript.toolCalls {
+		names := a.dialect.toolCalls(transcript, bridge)
+		toolCalls := make([]string, 0, len(names))
+		for _, name := range names {
 			toolCalls = append(toolCalls, masker.MaskString(name))
 		}
 		stdout, resultErr := a.resultText(transcript, masker, toolCalls, outputLimit(ctx))

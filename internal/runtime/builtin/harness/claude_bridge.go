@@ -177,6 +177,11 @@ func claudeBridgeMissed(transcript agentTranscript, _ *agenttools.Bridge) string
 	return ""
 }
 
+// claudeToolCalls is the toolCalls of claude, whose stream lists each call.
+func claudeToolCalls(transcript agentTranscript, _ *agenttools.Bridge) []string {
+	return transcript.toolCalls
+}
+
 const (
 	// maxInitWatchBytes bounds the part of the stream that bridgeUnreached
 	// reads for the event system/init, which the CLI writes first.
