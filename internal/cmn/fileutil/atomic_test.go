@@ -239,3 +239,38 @@ func TestWriteFileAtomicNoDirSync(t *testing.T) {
 		assert.Equal(t, 2, calls)
 	})
 }
+
+// A check that fails once the new contents are staged, as a lease that
+// lapsed while they were written, leaves the destination as it was and no
+// staged file behind, whether the write replaces or creates.
+func TestWriteFileAtomicChecked(t *testing.T) {
+	t.Parallel()
+	for _, exclusive := range []bool{false, true} {
+		t.Run(map[bool]string{false: "Replace", true: "Create"}[exclusive], func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			filePath := filepath.Join(dir, "record.json")
+			if !exclusive {
+				require.NoError(t, os.WriteFile(filePath, []byte("old"), 0o600))
+			}
+			lapsed := errors.New("lease lapsed")
+			err := WriteFileAtomicChecked(filePath, []byte("new"), 0o600, exclusive, func() error {
+				staged, err := filepath.Glob(filepath.Join(dir, "record.json.tmp.*"))
+				require.NoError(t, err)
+				require.Len(t, staged, 1, "the check runs once the contents are staged")
+				return lapsed
+			})
+			require.ErrorIs(t, err, lapsed)
+			entries, err := os.ReadDir(dir)
+			require.NoError(t, err)
+			if exclusive {
+				assert.Empty(t, entries)
+				return
+			}
+			require.Len(t, entries, 1)
+			data, err := os.ReadFile(filePath)
+			require.NoError(t, err)
+			assert.Equal(t, "old", string(data))
+		})
+	}
+}

@@ -323,7 +323,18 @@ func CreateTempDAGFile(subDir, dagName string, yamlData []byte, extraDocs ...[]b
 // the destination contains the complete new contents after a process or host
 // crash, provided the underlying filesystem honors fsync.
 func WriteFileAtomic(filePath string, data []byte, perm os.FileMode) error {
-	return writeFileAtomic(filePath, data, perm, os.CreateTemp, true)
+	return writeFileAtomic(filePath, data, perm, os.CreateTemp, true, nil)
+}
+
+// WriteFileAtomicChecked writes filePath as WriteFileAtomic does, or as
+// WriteFileAtomicExclusive does when exclusive is true, and calls check
+// once the new contents are written and synced, right before they become
+// visible. An error of check removes them and leaves filePath as it was.
+func WriteFileAtomicChecked(filePath string, data []byte, perm os.FileMode, exclusive bool, check func() error) error {
+	if exclusive {
+		return writeFileAtomicExclusive(filePath, data, perm, check)
+	}
+	return writeFileAtomic(filePath, data, perm, os.CreateTemp, true, check)
 }
 
 // CreateTempFunc creates a temporary file the way os.CreateTemp does.
@@ -337,15 +348,18 @@ type CreateTempFunc func(dir, pattern string) (*os.File, error)
 // the temporary file in the destination directory; pass os.CreateTemp unless a
 // caller needs to wrap it.
 func WriteFileAtomicNoDirSync(filePath string, data []byte, perm os.FileMode, createTemp CreateTempFunc) error {
-	return writeFileAtomic(filePath, data, perm, createTemp, false)
+	return writeFileAtomic(filePath, data, perm, createTemp, false, nil)
 }
 
-func writeFileAtomic(filePath string, data []byte, perm os.FileMode, createTemp CreateTempFunc, syncParentDir bool) error {
+func writeFileAtomic(filePath string, data []byte, perm os.FileMode, createTemp CreateTempFunc, syncParentDir bool, check func() error) error {
 	dir := filepath.Dir(filePath)
 	base := filepath.Base(filePath)
 
 	tempPath, err := writeSyncedTempFile(dir, base, data, perm, createTemp)
 	if err != nil {
+		return err
+	}
+	if err := checkStaged(check, tempPath); err != nil {
 		return err
 	}
 
@@ -400,11 +414,18 @@ var skipSync = testing.Testing()
 // existing file. It returns an error satisfying fs.ErrExist when the
 // destination already exists.
 func WriteFileAtomicExclusive(filePath string, data []byte, perm os.FileMode) error {
+	return writeFileAtomicExclusive(filePath, data, perm, nil)
+}
+
+func writeFileAtomicExclusive(filePath string, data []byte, perm os.FileMode, check func() error) error {
 	dir := filepath.Dir(filePath)
 	base := filepath.Base(filePath)
 
 	tempPath, err := writeSyncedTempFile(dir, base, data, perm, os.CreateTemp)
 	if err != nil {
+		return err
+	}
+	if err := checkStaged(check, tempPath); err != nil {
 		return err
 	}
 	if err := installFileNoReplace(tempPath, filePath); err != nil {
@@ -413,6 +434,19 @@ func WriteFileAtomicExclusive(filePath string, data []byte, perm os.FileMode) er
 	}
 	if err := SyncDir(dir); err != nil {
 		return fmt.Errorf("failed to sync directory %s: %w", dir, err)
+	}
+	return nil
+}
+
+// checkStaged calls check, when set, on contents staged at tempPath, and
+// removes them when it fails.
+func checkStaged(check func() error, tempPath string) error {
+	if check == nil {
+		return nil
+	}
+	if err := check(); err != nil {
+		_ = os.Remove(tempPath)
+		return err
 	}
 	return nil
 }
