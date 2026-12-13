@@ -127,8 +127,8 @@ func NoProjectWorkerConditions(checkedAt time.Time) []DAGRunCondition {
 }
 
 // NoSandboxWorkerConditions are the conditions a run of a DAG with an
-// agent.run step waits under when no healthy matching worker has a sandbox
-// mode. The scheduler's queue and the coordinator write the same pair.
+// agent.run step with sandbox: true waits under when no healthy matching
+// worker has a sandbox. The scheduler's queue and the coordinator write the same pair.
 func NoSandboxWorkerConditions(checkedAt time.Time) []DAGRunCondition {
 	return []DAGRunCondition{
 		NewDAGRunCondition(DAGRunConditionRunnable, DAGRunConditionStatusFalse, DAGRunReasonNoMatchingWorker,
@@ -140,8 +140,8 @@ func NoSandboxWorkerConditions(checkedAt time.Time) []DAGRunCondition {
 
 // Messages of NoSandboxWorkerConditions.
 const (
-	NoSandboxWorkerRunnableMessage = "The DAG-run cannot start because it has an agent.run step, and no healthy matching worker reports sandbox.mode user or off. Set sandbox.mode in the configuration of a worker that runs in a container."
-	NoSandboxWorkerReadyMessage    = "No healthy matching worker reports sandbox.mode user or off. Set sandbox.mode in the configuration of a worker that runs in a container."
+	NoSandboxWorkerRunnableMessage = "The DAG-run cannot start because it has an agent.run step with sandbox: true, and no healthy matching worker reports sandbox.mode user. Set sandbox.mode in the configuration of a worker that runs in a container."
+	NoSandboxWorkerReadyMessage    = "No healthy matching worker reports sandbox.mode user. Set sandbox.mode in the configuration of a worker that runs in a container."
 )
 
 // Messages of NoProjectWorkerConditions.

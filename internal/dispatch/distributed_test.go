@@ -128,13 +128,13 @@ func TestWorkerHeartbeatMatches(t *testing.T) {
 	}
 }
 
-// A record runs a task that needs a sandbox when its worker reported user
-// or off. One that reports no mode does not; one that does not say, as an
-// older coordinator writes it, counts as one that may.
+// A record runs a task that needs a sandbox when its worker reported user.
+// One that reports no mode or another value does not; one that does not
+// say, as an older coordinator writes it, counts as one that may.
 func TestWorkerHeartbeatRecordRunsSandboxNeed(t *testing.T) {
 	t.Parallel()
 
-	for mode, want := range map[string]bool{"user": true, "off": true, "": false} {
+	for mode, want := range map[string]bool{"user": true, "off": false, "": false} {
 		record := dispatch.WorkerHeartbeatRecord{SandboxMode: new(mode)}
 		assert.Equal(t, want, record.RunsSandboxNeed(true), mode)
 		assert.True(t, record.RunsSandboxNeed(false), mode)
