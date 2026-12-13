@@ -1,7 +1,7 @@
 // Copyright (C) 2026 Yota Hamada
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-import { expect, test } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -101,6 +101,44 @@ test('desktop history shortcuts leave editors in control @webkit', async ({
   await expect(page).toHaveURL(origin + '/dags/backup');
 });
 
+const splash = fs
+  .readFileSync(path.join(__dirname, '../../desktop/splash/index.html'), 'utf8')
+  .replace('<!-- stage -->', 'Connecting to the local service');
+
+function serveMascot(page: Page) {
+  return page.route(origin + '/.dagu-desktop/mascot.png', (route) =>
+    route.fulfill({
+      path: path.join(__dirname, '../../assets/images/mascot.png'),
+    })
+  );
+}
+
+test('desktop startup shows the mascot and respects reduced motion @webkit', async ({
+  page,
+}) => {
+  await page.route(origin + '/dags/backup', (route) =>
+    route.fulfill({ contentType: 'text/html', body: splash })
+  );
+  await serveMascot(page);
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await page.goto(origin + '/dags/backup');
+  const rocket = page.getByRole('button', { name: 'Boost the rocket' });
+  await expect(page.locator('img')).toHaveJSProperty('complete', true);
+  expect(
+    await page.locator('img').evaluate((img) => img.naturalWidth)
+  ).toBeGreaterThan(0);
+  await expect(rocket).toBeVisible();
+  await expect(page.getByRole('status')).toContainText('Connecting');
+  await expect(page.getByRole('button', { name: 'Try again' })).toBeHidden();
+  await rocket.click();
+  await expect(page).toHaveURL(origin + '/dags/backup');
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await expect
+    .poll(() => page.evaluate(() => document.getAnimations().length))
+    .toBe(0);
+  await expect(page.locator('img')).toBeVisible();
+});
+
 for (const retry of ['Try again', 'Meta+r']) {
   test(`desktop ${retry} keeps the full workflow URL @webkit`, async ({
     page,
@@ -109,10 +147,6 @@ for (const retry of ['Try again', 'Meta+r']) {
       content: bridge.replace('__ORIGIN__', JSON.stringify(origin)),
     });
     const url = origin + '/dagu/dags/backup?remoteNode=local#logs';
-    const splash = fs.readFileSync(
-      path.join(__dirname, '../../desktop/splash/index.html'),
-      'utf8'
-    );
     let available = false;
     await page.route(origin + '/**', (route) =>
       route.fulfill({
@@ -123,6 +157,7 @@ for (const retry of ['Try again', 'Meta+r']) {
           : splash.replace('<!-- reason -->', 'Dagu is not running.'),
       })
     );
+    await serveMascot(page);
     await page.goto(url);
     available = true;
     if (retry === 'Try again') {

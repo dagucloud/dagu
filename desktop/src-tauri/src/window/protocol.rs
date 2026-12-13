@@ -10,7 +10,7 @@
 use std::io::{self, BufReader, Read};
 use std::time::{Duration, Instant};
 
-use tauri::http::header::{ACCEPT, CONTENT_SECURITY_POLICY, CONTENT_TYPE};
+use tauri::http::header::{ACCEPT, CACHE_CONTROL, CONTENT_SECURITY_POLICY, CONTENT_TYPE};
 use tauri::http::{HeaderValue, Method, Request, Response, StatusCode};
 
 use super::http;
@@ -64,6 +64,7 @@ const RETRY_SECONDS: u64 = 3;
 /// Only an unavailable server gets a retry. While sign-in is pending the
 /// app reloads the page once the socket accepts the desktop user.
 const SPLASH: &str = include_str!("../../../splash/index.html");
+const MASCOT: &[u8] = include_bytes!("../../../../assets/images/mascot.png");
 
 /// Answers request, a request of a page of the window.
 pub(super) fn answer(locator: &Locator, request: &Request<Vec<u8>>) -> Response<Vec<u8>> {
@@ -77,13 +78,26 @@ pub(super) fn answer(locator: &Locator, request: &Request<Vec<u8>>) -> Response<
 
 /// Returns the response to request, before the policy headers.
 fn respond(locator: &Locator, request: &Request<Vec<u8>>) -> Response<Vec<u8>> {
+    // The splash must load before there is a server to serve images.
+    if request.method() == Method::GET && request.uri().path() == "/.dagu-desktop/mascot.png" {
+        return Response::builder()
+            .header(CONTENT_TYPE, "image/png")
+            .header(CACHE_CONTROL, "private, max-age=86400")
+            .body(MASCOT.to_vec())
+            .expect("the response is valid");
+    }
     // The web UI would show its sign-in forms, whose passwords the window
     // refuses.
     if wants_page(request) {
         match locator.report() {
             Ok(Report {
                 refused: Some(_), ..
-            }) => return html(StatusCode::SERVICE_UNAVAILABLE, SPLASH.to_owned()),
+            }) => {
+                return html(
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    SPLASH.replace("<!-- stage -->", "Preparing your desktop session"),
+                );
+            }
             Ok(_) => {}
             Err(err) => return unavailable(request, &err),
         }
@@ -162,10 +176,12 @@ fn unavailable(request: &Request<Vec<u8>>, reason: &Unavailable) -> Response<Vec
 }
 
 fn retry_page(reason: &Unavailable, elapsed: Duration) -> String {
-    let page = SPLASH.replace(
-        "<!-- refresh -->",
-        &format!("<meta http-equiv=\"refresh\" content=\"{RETRY_SECONDS}\">"),
-    );
+    let page = SPLASH
+        .replace("<!-- stage -->", "Connecting to the local service")
+        .replace(
+            "<!-- refresh -->",
+            &format!("<meta http-equiv=\"refresh\" content=\"{RETRY_SECONDS}\">"),
+        );
     // Only the first attempt hides errors. Service setup may still be
     // waiting for launchd or a user decision when the page retries.
     if elapsed < Duration::from_secs(RETRY_SECONDS) {
@@ -361,10 +377,26 @@ mod tests {
     }
 
     #[test]
+    fn mascot_loads_without_a_service() {
+        let desktop = Desktop::new(PROFILE, echo);
+        let socket = desktop.run().join(format!("{}.sock", &PROFILE[..16]));
+        std::fs::remove_file(socket).unwrap();
+        let locator = desktop.locator();
+        let request = Request::get(format!("{}/.dagu-desktop/mascot.png", super::super::ORIGIN))
+            .body(Vec::new())
+            .unwrap();
+        let image = answer(&locator, &request);
+        assert_eq!(image.status(), StatusCode::OK);
+        assert_eq!(image.headers()[CONTENT_TYPE], "image/png");
+        assert!(image.body().starts_with(b"\x89PNG\r\n\x1a\n"));
+    }
+
+    #[test]
     fn retry_during_startup() {
         let reason = Unavailable("Dagu is not running.".to_owned());
         let page = retry_page(&reason, Duration::ZERO);
         assert!(page.contains("Starting Dagu"));
+        assert!(page.contains("Connecting to the local service"));
         assert!(!page.contains(&reason.0));
         assert!(page.contains("http-equiv=\"refresh\""));
     }
