@@ -30,7 +30,7 @@ An `agent.run` step with `with.sandbox: true` runs its agent CLI as a restricted
 - The host sets `fs.protected_hardlinks` to 1 and `kernel.yama.ptrace_scope` to 1 or more, and `/proc` hides no process from the worker.
 - The worker image has the agent CLI, such as `claude`, on `PATH` in a folder that every user can read and run, such as `/usr/local/bin`. Set `DAGU_WORKER_IMAGE` to it.
 
-Each sandboxed agent step takes a free user of the range and gives it back when it ends. A worker process runs one sandboxed agent step at a time; another one waits for it. The example DAG needs a model connection named `cle1` for `claude`, which the coordinator keeps: the worker never holds the key. The example leaves out the egress proxy and the network limits of a production worker.
+Each sandboxed agent step takes a free user of the range and gives it back when it ends. Sandboxed agent steps of a worker process run at the same time, each as its own user; steps that share the private folder of a run take turns. The example DAG needs a model connection named `cle1` for `claude`, which the coordinator keeps: the worker never holds the key. The example leaves out the egress proxy and the network limits of a production worker.
 
 The Compose stacks mount `deploy/docker/dags/` read-write on server-side Dagu services so Dagu can seed first-run examples and save DAG edits. Add `:ro` to that mount only when using immutable DAG sources.
 
