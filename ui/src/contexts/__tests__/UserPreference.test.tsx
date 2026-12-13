@@ -99,6 +99,30 @@ describe('UserPreferencesProvider', () => {
     expect(result.current.preferences.locale).toBe('fr');
   });
 
+  // In the Dagu Desktop window the page starts in the app's language until
+  // the user picks one. A language other than English saved before picks
+  // were recorded was such a pick.
+  it.each([
+    [undefined, 'de'],
+    [{ locale: 'en' }, 'de'],
+    [{ locale: 'ja' }, 'ja'],
+    [{ locale: 'en', localeChosen: true }, 'en'],
+  ])('starts the desktop window from %j in %s', (saved, locale) => {
+    window.daguDesktop = {
+      openEventSource: vi.fn(),
+      openWebSocket: vi.fn(),
+      locale: 'de',
+    } as unknown as NonNullable<typeof window.daguDesktop>;
+    if (saved) localStorage.setItem('user_preferences', JSON.stringify(saved));
+    try {
+      const { result } = renderHook(() => useUserPreferences(), { wrapper });
+
+      expect(result.current.preferences.locale).toBe(locale);
+    } finally {
+      delete window.daguDesktop;
+    }
+  });
+
   it('drops a saved locale that is not supported', () => {
     localStorage.setItem('user_preferences', JSON.stringify({ locale: 'ko' }));
 
