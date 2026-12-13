@@ -56,9 +56,10 @@ Implemented so far:
 - The [Keys](#keys) of `harness.run`: `connection`, `model`, and `effort`
   of the step and of each `fallback` entry, also from the DAG-level
   `harness` block, on `claude`, `codex`, `opencode`, and `pi`; and
-  `llm.connection` and `llm.model` of the DAG for an untrusted step of
-  Spec 103 that names no connection, the one case of [Policy](#policy)
-  that applies yet. `dagu validate` gives the [Errors](#errors) of these
+  `llm.connection` and `llm.model` of the DAG for a step that main runs
+  isolated ([Spec 103](103-agent-sandbox.md#status)) and that names no
+  connection, the one case of [Policy](#policy) that applies
+  yet. `dagu validate` gives the [Errors](#errors) of these
   keys, `adapter_missing`, `effort_unsupported`, and `option_conflict`.
   Each attempt's connection is a declared connection with the CLI as its
   consumer, so admission and the editor check its protocol, and the DAG
@@ -76,7 +77,7 @@ Implemented so far:
   passes `connection` as a flag.
 - The [Keys](#keys) of an `agent.run` step of the built-in `claude` or
   `codex`: its `connection`, `model` and `effort`, or `llm.connection`
-  and `llm.model`, which it always takes as an untrusted step, are a
+  and `llm.model`, which it always takes, are a
   declared connection with the consumer of its CLI, and the step runs in
   a local run through the relay of its attempt, as the adapter of its CLI
   states. A step with no connection fails before its CLI starts with
@@ -118,9 +119,9 @@ adapter [Contract](#contract), the item 5 beyond an `agent.run` step of
 - Subscriptions, such as a Claude or ChatGPT plan. This draft stores no
   subscription credential: Spec 107 defines no OAuth app for the
   provider `model`, and Anthropic's terms restrict storing or relaying a
-  subscription token in another product. A trusted step uses the CLI's
-  own sign-in for a subscription. An untrusted step has no path for one
-  yet.
+  subscription token in another product. A `harness.run` step uses the
+  CLI's own sign-in for a subscription. An `agent.run` step has no path
+  for one yet.
 - Whether a page sums the token counts of [Runs](#runs) per connection,
   and through which index.
 - The protocols that each preset serves. A value marked "To verify" is
@@ -163,8 +164,8 @@ This spec does not define:
 - MCP servers. See Spec 095 and RFC 026.
 - the other keys of `chat.completion` (Spec 059), `harness.run`
   (Spec 067), and `agent.run` (Spec 091).
-- untrusted steps and the restricted user. See
-  [Spec 103](103-untrusted-steps.md).
+- the agent sandbox and the restricted user. See
+  [Spec 103](103-agent-sandbox.md).
 - the egress proxy and its key injection. See Spec 105.
 
 ## Goal
@@ -229,9 +230,9 @@ sequenceDiagram
   R-->>C: response
 ```
 
-A trusted step that names no connection keeps the CLI's own sign-in, so
-a personal machine needs no setup. [Policy](#policy) states when a step
-needs a connection.
+A step other than `agent.run` that names no connection keeps the CLI's
+own sign-in, so a personal machine needs no setup. [Policy](#policy)
+states when a step needs a connection.
 
 ## Terms
 
@@ -513,7 +514,7 @@ The same order for a CLI with an adapter, with [Policy](#policy):
 flowchart TD
   c{"with.connection set?"}
   c -- yes --> use["That connection"]
-  c -- no --> p{"Untrusted step, or<br/>ai.require_connections?"}
+  c -- no --> p{"agent.run step, or<br/>ai.require_connections?"}
   p -- no --> own["The CLI's own sign-in"]
   p -- yes --> l{"llm.connection serves<br/>a protocol of the CLI?"}
   l -- yes --> llm["llm.connection"]
@@ -576,26 +577,21 @@ admission with `protocol_mismatch`.
 
 ### Policy
 
-- An untrusted step (Spec 103), which includes every `agent.run` step,
-  never uses a CLI's own sign-in. A CLI with an adapter MUST use a model
-  connection there. Every agent provider of `agent.run` has an adapter
-  (Spec 091), so an `agent.run` step always uses a model connection. A
-  CLI with no adapter in a `harness.run` step gets its key from the key
-  injection of the egress proxy, as Spec 105
-  [Key injection](105-egress-proxy.md#key-injection) states.
-- A trusted step with no model connection uses the CLI's own sign-in, or
+- An `agent.run` step never uses a CLI's own sign-in, with or without
+  the sandbox. Every agent provider of `agent.run` has an adapter
+  (Spec 091), so an `agent.run` step always uses a model connection.
+- Any other step with no model connection uses the CLI's own sign-in, or
   the old keys of `chat.completion`.
-- With `ai.require_connections: true`, a trusted step that would use a
+- With `ai.require_connections: true`, a step that would use a
   CLI's own sign-in, and a `chat.completion` step on the old keys, fail
   admission with `connection_required`. The rule applies to each model
   entry of a chat step and to each `fallback` attempt of `harness.run`.
   It also fails an attempt of a custom harness, which no adapter can
   point at the gateway.
-- A step that runs with the Dagu user's access can read `<data_dir>`, which
-  holds `auth/encryption_key` by default, such as an untrusted step under
-  `sandbox.mode: off` (Spec 103). Spec 092 gives the open trusted-step
-  policy for `user` workers. For such a step, a connection does not
-  hide its key from the agent or from DAG authors. Creating a connection
+- A step that runs as the Dagu user, an `agent.run` step without the
+  sandbox included (Spec 103), can read `<data_dir>`, which holds
+  `auth/encryption_key` by default. For such a step, a connection does
+  not hide its key from the agent or from DAG authors. Creating a connection
   on such a server says so, as Spec 107 states.
 
 ## Adapters
@@ -944,7 +940,7 @@ its protocols, and that in a local run it sends its model request
 through the gateway with the connection's key, and never with another
 model entry, a provider beside the connection, or a key of the
 environment. For a `harness.run` step with its own connection, one that
-it takes from `llm` as an untrusted step, and one whose provider is a
+it takes from `llm`, and one whose provider is a
 reference: `dagu validate` takes them and rejects a CLI with no adapter,
 `codex` fails admission on an `anthropic-messages` connection, and a
 local run fails the step before a fake CLI starts, with a provider key in

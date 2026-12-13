@@ -369,9 +369,8 @@ exists on disk or in `PATH` -- that is deferred to run time.
   `provider: opencode` step sets `managed: true`: each fails as described
   above in Containerized execution, before any container daemon is
   contacted.
-- A step with skills that runs in a container, on a node target or as
-  untrusted execution fails with `harness: skills require trusted
-  host-local execution`. A skill that cannot be installed or published fails
+- A step with skills that runs in a container or on a node target fails
+  with `harness: skills require trusted host-local execution`. A skill that cannot be installed or published fails
   the step with `harness: provision skill "<name>": ...` before that
   provider attempt starts.
 - A containerized step whose configured container daemon cannot be reached
