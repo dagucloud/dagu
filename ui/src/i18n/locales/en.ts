@@ -1558,6 +1558,24 @@ export const baseEnglish = {
     'Only a manager of this project adds or reconnects connections.',
   "Couldn't load the connections.": "Couldn't load the connections.",
   'Edit the other fields in YAML': 'Edit the other fields in YAML',
+  'Project default ({name})': 'Project default ({name})',
+  "The CLI's own sign-in": "The CLI's own sign-in",
+  "No connection: the step's provider settings":
+    "No connection: the step's provider settings",
+  'Project default model ({model})': 'Project default model ({model})',
+  'Choose a model': 'Choose a model',
+  'Search models': 'Search models',
+  'No matching models': 'No matching models',
+  'Clear the model': 'Clear the model',
+  'Loading models…': 'Loading models…',
+  '{connection} does not allow the model {model}.':
+    '{connection} does not allow the model {model}.',
+  '{model} is not a model of {connection}. Did you mean {closest}?':
+    '{model} is not a model of {connection}. Did you mean {closest}?',
+  '{model} has no effort level {effort} on {connection}.':
+    '{model} has no effort level {effort} on {connection}.',
+  'The provider rejected the key of {connection}. A manager can rotate it on the Connections page.':
+    'The provider rejected the key of {connection}. A manager can rotate it on the Connections page.',
   Routes: 'Routes',
   'Add entry': 'Add entry',
   Targets: 'Targets',

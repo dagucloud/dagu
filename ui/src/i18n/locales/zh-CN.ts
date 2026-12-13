@@ -1518,6 +1518,23 @@ export const baseChinese = {
     '只有此项目的管理者可以添加或重新连接连接。',
   "Couldn't load the connections.": '无法加载连接。',
   'Edit the other fields in YAML': '请在 YAML 中编辑其他字段',
+  'Project default ({name})': '项目默认值 ({name})',
+  "The CLI's own sign-in": 'CLI 自己的登录',
+  "No connection: the step's provider settings": '无连接：步骤自己的提供商设置',
+  'Project default model ({model})': '项目默认模型 ({model})',
+  'Choose a model': '选择模型',
+  'Search models': '搜索模型',
+  'No matching models': '没有匹配的模型',
+  'Clear the model': '清除模型',
+  'Loading models…': '正在加载模型…',
+  '{connection} does not allow the model {model}.':
+    '{connection} 不允许模型 {model}。',
+  '{model} is not a model of {connection}. Did you mean {closest}?':
+    '{model} 不是 {connection} 的模型。您是指 {closest} 吗？',
+  '{model} has no effort level {effort} on {connection}.':
+    '{connection} 上的 {model} 没有推理强度 {effort}。',
+  'The provider rejected the key of {connection}. A manager can rotate it on the Connections page.':
+    '提供商拒绝了 {connection} 的密钥。管理员可以在“连接”页面轮换密钥。',
   Routes: '路由',
   'Add entry': '添加条目',
   Targets: '目标',

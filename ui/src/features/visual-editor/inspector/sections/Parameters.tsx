@@ -362,6 +362,25 @@ export function ParametersSection({
     }
   }, [readOnly, step.key, onEdit]);
 
+  const removeOtherKeys = useCallback(
+    (keys: string[]) => {
+      if (readOnly) {
+        return;
+      }
+      for (const [key] of other) {
+        if (keys.includes(key)) {
+          onEdit({
+            kind: 'setStepField',
+            step: step.key,
+            path: ['with', key],
+            value: undefined,
+          });
+        }
+      }
+    },
+    [readOnly, other, onEdit, step.key]
+  );
+
   const writesWhole = useCallback((path: FieldPath) => {
     wholes.current.set(JSON.stringify(path), path);
   }, []);
@@ -401,11 +420,15 @@ export function ParametersSection({
   const uiSchema = useMemo(
     () => ({
       ...(formSchema
-        ? buildUiSchema(formSchema, connectionNamePattern(schema))
+        ? buildUiSchema(
+            formSchema,
+            connectionNamePattern(schema),
+            action.trim()
+          )
         : {}),
       'ui:submitButtonOptions': { norender: true },
     }),
-    [formSchema, schema]
+    [formSchema, schema, action]
   );
   const extraErrors = useMemo(
     () => issuesToErrorSchema(fieldIssues),
@@ -418,8 +441,9 @@ export function ParametersSection({
       revision,
       writesWhole,
       changesAt,
+      removeOtherKeys,
     }),
-    [candidates, connections, revision, writesWhole, changesAt]
+    [candidates, connections, revision, writesWhole, changesAt, removeOtherKeys]
   );
   const routes = isPlainObject(step.value.with)
     ? step.value.with.routes

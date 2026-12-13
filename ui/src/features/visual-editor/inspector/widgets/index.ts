@@ -15,6 +15,7 @@ import { JsonValueField } from './JsonValueField';
 import { McpArgumentsField } from './McpArgumentsField';
 import { McpServerField } from './McpServerField';
 import { McpToolField } from './McpToolField';
+import { EffortField, ModelField } from './ModelField';
 import { ObjectField } from './ObjectField';
 import { CollapsibleObjectFieldTemplate } from './ObjectTemplate';
 import {
@@ -59,6 +60,11 @@ export interface InspectorFormContext {
    * path.
    */
   changesAt(path: FieldPathList, removesRow: boolean): void;
+  /**
+   * Removes keys of the step's `with` that the form does not show, such as
+   * the old keys of a chat step that a picked connection replaces.
+   */
+  removeOtherKeys(keys: string[]): void;
 }
 
 /** Widgets of the parameters form: the Dagu widgets with reference-aware text. */
@@ -83,6 +89,8 @@ export const inspectorFields: RegistryFieldsType = {
   McpServer: McpServerField,
   McpTool: McpToolField,
   McpArguments: McpArgumentsField,
+  ModelName: ModelField,
+  Effort: EffortField,
   JsonValue: JsonValueField,
 };
 

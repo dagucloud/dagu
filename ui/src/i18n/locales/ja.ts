@@ -1577,6 +1577,24 @@ export const baseJapanese = {
   "Couldn't load the connections.": '接続を読み込めませんでした。',
   'Edit the other fields in YAML':
     'その他のフィールドは YAML で編集してください',
+  'Project default ({name})': 'プロジェクトの既定 ({name})',
+  "The CLI's own sign-in": 'CLI 自身のサインイン',
+  "No connection: the step's provider settings":
+    '接続なし: ステップのプロバイダー設定',
+  'Project default model ({model})': 'プロジェクトの既定モデル ({model})',
+  'Choose a model': 'モデルを選択',
+  'Search models': 'モデルを検索',
+  'No matching models': '一致するモデルがありません',
+  'Clear the model': 'モデルをクリア',
+  'Loading models…': 'モデルを読み込み中…',
+  '{connection} does not allow the model {model}.':
+    '{connection} はモデル {model} を許可していません。',
+  '{model} is not a model of {connection}. Did you mean {closest}?':
+    '{model} は {connection} のモデルではありません。{closest} ですか？',
+  '{model} has no effort level {effort} on {connection}.':
+    '{connection} の {model} にはエフォートレベル {effort} がありません。',
+  'The provider rejected the key of {connection}. A manager can rotate it on the Connections page.':
+    'プロバイダーが {connection} のキーを拒否しました。マネージャーは接続ページでキーをローテーションできます。',
   Routes: 'ルート',
   'Add entry': 'エントリを追加',
   Targets: 'ターゲット',
