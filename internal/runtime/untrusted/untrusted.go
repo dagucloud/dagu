@@ -205,8 +205,13 @@ func sandboxHint(configFile string) string {
 // runs at most maxActiveRuns runs at once, before it enrolls or polls, on its
 // range config.SandboxConfig.WorkerRange. A check of the range also names
 // worker.max_active_runs.
-func CheckWorkerSandbox(cfg config.SandboxConfig, maxActiveRuns int) (config.SandboxRange, error) {
-	return checkSandbox(cfg.Mode, func() (config.SandboxRange, error) { return cfg.WorkerRange(maxActiveRuns) })
+func CheckWorkerSandbox(cfg *config.Config, maxActiveRuns int) (config.SandboxRange, error) {
+	size := uint64(1)
+	if maxActiveRuns > 1 {
+		size = uint64(maxActiveRuns) //nolint:gosec // positive
+	}
+	rangeOf := func() (config.SandboxRange, error) { return cfg.Sandbox.WorkerRange(maxActiveRuns) }
+	return checkSandbox(cfg.Sandbox.Mode, idRange{first: cfg.Sandbox.UID, size: size}, rangeOf, usableBy(cfg.Paths.DataDir))
 }
 
 // CheckLocalSandbox checks, before a process that is not a worker runs steps
@@ -215,46 +220,81 @@ func CheckWorkerSandbox(cfg config.SandboxConfig, maxActiveRuns int) (config.San
 // (config.SandboxConfig.LocalRange) must hold no ID of the process, and the
 // process must meet the prerequisites of isolation, use every ID of the range
 // as a user ID and a group ID, and switch to the first ID, which needs Linux.
-// Another mode needs no check. It returns the range it checked, which is
-// empty without one or when the range itself fails. The error names the
-// failed check, and a check of the range names the range and sandbox.uid.
-func CheckLocalSandbox(cfg config.SandboxConfig) (config.SandboxRange, error) {
-	return checkSandbox(cfg.Mode, cfg.LocalRange)
+// The switch is not tried while an isolated step holds the first ID. Another
+// mode needs no check. It returns the range it checked, which is empty
+// without one or when the range itself fails. The error names the failed
+// check, and a check of the range names the range and sandbox.uid.
+func CheckLocalSandbox(cfg *config.Config) (config.SandboxRange, error) {
+	return checkSandbox(cfg.Sandbox.Mode, idRange{first: cfg.Sandbox.UID, size: 1}, cfg.Sandbox.LocalRange, usableBy(cfg.Paths.DataDir))
 }
 
-// passedRanges holds each range whose check passed in this process. The
-// IDs and the privileges of a process do not change, and the switch starts
-// a process, so a range is checked once.
-var passedRanges sync.Map
+// idRange is a range of user IDs by its numbers alone.
+type idRange struct {
+	first uint32
+	size  uint64
+}
 
-// checkSandbox checks the range that rangeOf returns for mode.
-func checkSandbox(mode config.SandboxMode, rangeOf func() (config.SandboxRange, error)) (config.SandboxRange, error) {
+// rangeCheck is the check of one idRange in this process. mu makes
+// concurrent checks of the range wait for one another, so that a range
+// passes its checks once.
+type rangeCheck struct {
+	mu     sync.Mutex
+	passed *config.SandboxRange
+}
+
+// rangeChecks holds a *rangeCheck for each idRange checked in this process.
+// The IDs and the privileges of a process do not change, and the switch
+// starts a process, so a range that passed is not checked again.
+var rangeChecks sync.Map
+
+// checkSandbox checks for mode the range ids: rangeOf checks it against the
+// IDs of the process, then use checks that the process can use it and
+// reports whether that check is complete. A complete pass is kept for the
+// process.
+func checkSandbox(mode config.SandboxMode, ids idRange, rangeOf func() (config.SandboxRange, error), use func(config.SandboxRange) (bool, error)) (config.SandboxRange, error) {
 	if mode != config.SandboxModeUser {
 		return config.SandboxRange{}, nil
 	}
-	ids, err := rangeOf()
+	entry, _ := rangeChecks.LoadOrStore(ids, &rangeCheck{})
+	check := entry.(*rangeCheck)
+	check.mu.Lock()
+	defer check.mu.Unlock()
+	if check.passed != nil {
+		return *check.passed, nil
+	}
+	checked, err := rangeOf()
 	if err != nil {
 		return config.SandboxRange{}, sandboxCheckError(mode, err)
 	}
-	if _, passed := passedRanges.Load(ids); passed {
-		return ids, nil
+	complete, err := use(checked)
+	if err != nil {
+		return checked, sandboxCheckError(mode, err)
 	}
-	err = checkIsolationSupport()
-	if err == nil {
-		err = checkIDMaps(os.DirFS(procSelf), ids)
+	if complete {
+		check.passed = &checked
 	}
-	if err == nil {
+	return checked, nil
+}
+
+// usableBy returns the check that the process can use a range of restricted
+// users, with the lock of the restricted user in the data directory dataDir.
+// The check is not complete when it could not try the switch.
+func usableBy(dataDir string) func(config.SandboxRange) (bool, error) {
+	return func(ids config.SandboxRange) (bool, error) {
+		if err := checkIsolationSupport(); err != nil {
+			return false, err
+		}
+		if err := checkIDMaps(os.DirFS(procSelf), ids); err != nil {
+			return false, err
+		}
 		// The process uses the first ID of the range as its restricted user,
 		// whose group ID is its user ID.
-		if switchErr := checkSwitch(ids.First, ids.First); switchErr != nil {
-			err = fmt.Errorf("the range of restricted user IDs %s: %w", ids, switchErr)
+		probed, err := probeSwitch(ids.First, dataDir)
+		if err != nil {
+			return false, fmt.Errorf("the range of restricted user IDs %s: %w", ids, err)
 		}
+		return probed, nil
 	}
-	if err != nil {
-		return ids, sandboxCheckError(mode, err)
-	}
-	passedRanges.Store(ids, struct{}{})
-	return ids, nil
 }
 
 // sandboxCheckError is the error of a failed check of the sandbox of mode.

@@ -189,7 +189,7 @@ func handleRestartProcess(
 		if err := requireWorkerOnline(ctx, placement.client, placement.worker); err != nil {
 			return err
 		}
-	} else if _, err := untrusted.CheckLocalSandbox(ctx.Config.Sandbox); err != nil {
+	} else if _, err := untrusted.CheckLocalSandbox(ctx.Config); err != nil {
 		return err
 	}
 	opts.boundWorker = placement.worker

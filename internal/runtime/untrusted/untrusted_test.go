@@ -13,7 +13,10 @@ import (
 	"path/filepath"
 	goruntime "runtime"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/stretchr/testify/assert"
@@ -244,7 +247,8 @@ func freeRange(t *testing.T, from uint32, size uint32) uint32 {
 func TestCheckSandbox(t *testing.T) {
 	t.Parallel()
 
-	for _, cfg := range []config.SandboxConfig{{}, {Mode: config.SandboxModeOff}} {
+	for _, sandbox := range []config.SandboxConfig{{}, {Mode: config.SandboxModeOff}} {
+		cfg := &config.Config{Sandbox: sandbox}
 		ids, err := CheckLocalSandbox(cfg)
 		require.NoError(t, err)
 		assert.Zero(t, ids)
@@ -255,14 +259,15 @@ func TestCheckSandbox(t *testing.T) {
 	if goruntime.GOOS == "linux" {
 		return
 	}
-	cfg := config.SandboxConfig{Mode: config.SandboxModeUser, UID: freeRange(t, 10001, 3)}
+	cfg := &config.Config{Sandbox: config.SandboxConfig{Mode: config.SandboxModeUser, UID: freeRange(t, 10001, 3)}}
 	const needsLinux = `sandbox.mode is "user", but an untrusted step cannot run as the restricted user: the change to the restricted user needs Linux`
 	ids, err := CheckLocalSandbox(cfg)
 	require.EqualError(t, err, needsLinux)
-	assert.Equal(t, fmt.Sprintf("%d-%d (sandbox.uid %d)", cfg.UID, cfg.UID, cfg.UID), ids.String())
+	uid := cfg.Sandbox.UID
+	assert.Equal(t, fmt.Sprintf("%d-%d (sandbox.uid %d)", uid, uid, uid), ids.String())
 	ids, err = CheckWorkerSandbox(cfg, 3)
 	require.EqualError(t, err, needsLinux)
-	assert.Equal(t, fmt.Sprintf("%d-%d (sandbox.uid %d, worker.max_active_runs 3)", cfg.UID, cfg.UID+2, cfg.UID), ids.String())
+	assert.Equal(t, fmt.Sprintf("%d-%d (sandbox.uid %d, worker.max_active_runs 3)", uid, uid+2, uid), ids.String())
 }
 
 // A range that holds an ID of the process fails before any other check,
@@ -274,8 +279,38 @@ func TestCheckLocalSandboxOwnID(t *testing.T) {
 	if own < 1 {
 		t.Skip("the test needs a process whose user ID can be a sandbox.uid")
 	}
-	ids, err := CheckLocalSandbox(config.SandboxConfig{Mode: config.SandboxModeUser, UID: uint32(own)}) //nolint:gosec // a positive user ID
+	cfg := &config.Config{Sandbox: config.SandboxConfig{Mode: config.SandboxModeUser, UID: uint32(own)}} //nolint:gosec // a positive user ID
+	ids, err := CheckLocalSandbox(cfg)
 	require.EqualError(t, err, fmt.Sprintf(`sandbox.mode is "user", but an untrusted step cannot run as the restricted user: `+
 		"the range of restricted user IDs %d-%d (sandbox.uid %d) holds %d, a user ID of the process: each restricted user needs its own ID", own, own, own, own))
 	assert.Zero(t, ids)
+}
+
+// Concurrent checks of one range wait for one another: the range passes its
+// checks once, and every caller gets that result. A check that could not try
+// the switch is not kept, so the next check tries again.
+func TestCheckSandboxOncePerRange(t *testing.T) {
+	t.Parallel()
+
+	ids := idRange{first: 4000000001, size: 1}
+	want := config.SandboxRange{First: ids.first, Size: 1}
+	rangeOf := func() (config.SandboxRange, error) { return want, nil }
+	var uses atomic.Int32
+	use := func(config.SandboxRange) (bool, error) {
+		time.Sleep(20 * time.Millisecond)
+		return uses.Add(1) > 1, nil
+	}
+
+	_, err := checkSandbox(config.SandboxModeUser, ids, rangeOf, use)
+	require.NoError(t, err)
+	var wg sync.WaitGroup
+	for range 4 {
+		wg.Go(func() {
+			got, err := checkSandbox(config.SandboxModeUser, ids, rangeOf, use)
+			assert.NoError(t, err)
+			assert.Equal(t, want, got)
+		})
+	}
+	wg.Wait()
+	assert.Equal(t, int32(2), uses.Load(), "the incomplete first check is tried again once, then kept")
 }

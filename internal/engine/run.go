@@ -38,6 +38,9 @@ import (
 
 func (e *Engine) RunFile(ctx context.Context, path string, opts RunOptions) (*Run, error) {
 	ctx = e.context(ctx)
+	if err := e.checkSandbox(opts); err != nil {
+		return nil, err
+	}
 	dag, err := e.loadFile(ctx, path, opts)
 	if err != nil {
 		return nil, err
@@ -47,11 +50,38 @@ func (e *Engine) RunFile(ctx context.Context, path string, opts RunOptions) (*Ru
 
 func (e *Engine) RunYAML(ctx context.Context, data []byte, opts RunOptions) (*Run, error) {
 	ctx = e.context(ctx)
+	if err := e.checkSandbox(opts); err != nil {
+		return nil, err
+	}
 	dag, err := e.loadYAML(ctx, data, opts)
 	if err != nil {
 		return nil, err
 	}
 	return e.runLoaded(ctx, dag, opts)
+}
+
+// checkSandbox checks the sandbox of the untrusted steps of a run that runs
+// in this process, before the load of its DAG can evaluate parameters
+// (Spec 103). A dry run starts no step, and a distributed run runs on a
+// worker, which checks its own.
+func (e *Engine) checkSandbox(opts RunOptions) error {
+	if opts.DryRun || e.runMode(opts) != ExecutionModeLocal {
+		return nil
+	}
+	_, err := untrusted.CheckLocalSandbox(e.cfg)
+	return err
+}
+
+// runMode returns the execution mode of a run with opts.
+func (e *Engine) runMode(opts RunOptions) ExecutionMode {
+	mode := opts.Mode
+	if mode == "" {
+		mode = e.defaultMode
+	}
+	if mode == "" {
+		mode = ExecutionModeLocal
+	}
+	return mode
 }
 
 func (e *Engine) Status(ctx context.Context, ref RunRef) (*Status, error) {
@@ -400,14 +430,7 @@ func (e *Engine) runLoaded(ctx context.Context, dag *ir.DAG, opts RunOptions) (*
 	} else if err := ir.ValidateDAGRunID(runID); err != nil {
 		return nil, err
 	}
-	mode := opts.Mode
-	if mode == "" {
-		mode = e.defaultMode
-	}
-	if mode == "" {
-		mode = ExecutionModeLocal
-	}
-	switch mode {
+	switch mode := e.runMode(opts); mode {
 	case ExecutionModeLocal:
 		return e.runLocal(ctx, dag, runID, opts)
 	case ExecutionModeDistributed:
@@ -418,13 +441,6 @@ func (e *Engine) runLoaded(ctx context.Context, dag *ir.DAG, opts RunOptions) (*
 }
 
 func (e *Engine) runLocal(ctx context.Context, dag *ir.DAG, runID string, opts RunOptions) (*Run, error) {
-	// A dry run starts no step, so only a real run checks the sandbox of its
-	// untrusted steps (Spec 103).
-	if !opts.DryRun {
-		if _, err := untrusted.CheckLocalSandbox(e.cfg.Sandbox); err != nil {
-			return nil, err
-		}
-	}
 	logFile, err := e.openLogFile(ctx, dag, runID)
 	if err != nil {
 		return nil, err

@@ -23,7 +23,6 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/persis"
 	"github.com/dagucloud/dagu/v2/internal/runtime/stepmock"
-	"github.com/dagucloud/dagu/v2/internal/runtime/untrusted"
 	"github.com/dagucloud/dagu/v2/internal/spec"
 	"github.com/spf13/cobra"
 )
@@ -172,11 +171,6 @@ func runTest(ctx *Context, args []string) error {
 	ctx = ctx.WithContext(runCtx)
 	if opts.init {
 		return runTestInit(ctx, args[0], opts)
-	}
-	// The cases run their steps in this process, so a sandbox that it cannot
-	// use stops the command before the first case (Spec 103).
-	if _, err := untrusted.CheckLocalSandbox(ctx.Config.Sandbox); err != nil {
-		return err
 	}
 	selection, err := selectTestFiles(ctx, ctx.projectPaths().DAGsDir, args)
 	if err == nil && len(args) == 0 {

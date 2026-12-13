@@ -25,6 +25,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/queue"
 	"github.com/dagucloud/dagu/v2/internal/runtime/agent"
 	"github.com/dagucloud/dagu/v2/internal/runtime/executor"
+	"github.com/dagucloud/dagu/v2/internal/runtime/untrusted"
 	"github.com/dagucloud/dagu/v2/internal/spec"
 	"github.com/spf13/cobra"
 )
@@ -231,6 +232,21 @@ func runRetry(ctx *Context, args []string) error {
 	if err != nil {
 		return fmt.Errorf("failed to restore DAG from status: %w", err)
 	}
+	// A top-level run is retried where the rules place it. The queue places
+	// the runs it dispatches itself.
+	var placement runPlacement
+	if workerID == "local" && !queueDispatchRetry && status.Parent.Zero() {
+		if placement, err = placeRun(ctx, dag, status.TargetNodes, status.BoundWorker); err != nil {
+			return err
+		}
+	}
+	// A retry that runs or enqueues its run on this host checks the sandbox
+	// before it changes the run's work directory or status (Spec 103).
+	if !placement.dispatched() {
+		if _, err := untrusted.CheckLocalSandbox(ctx.Config); err != nil {
+			return err
+		}
+	}
 	// Fresh queue dispatches stage dependencies from the source workspace.
 	if !queueDispatchRetry || !shouldUseQueuedDispatchAttempt(status) {
 		workDirRef := retryWorkDirRef(status, ref, rootRun)
@@ -289,21 +305,13 @@ func runRetry(ctx *Context, args []string) error {
 		retryPath:           retryPath,
 	}
 
-	// A top-level run is retried where the rules place it. The queue places
-	// the runs it dispatches itself.
-	if workerID == "local" && !queueDispatchRetry && status.Parent.Zero() {
-		placement, err := placeRun(ctx, dag, status.TargetNodes, status.BoundWorker)
-		if err != nil {
-			return err
-		}
-		if placement.dispatched() {
-			run.boundWorker = placement.worker
-			run.retried = status
-			run.retriedSubRun = targetStatus
-			// The retried status keeps the run's slot.
-			run.scheduleTime = ""
-			return dispatchToCoordinatorAndWait(ctx, dag, dagRunID, run, placement.client)
-		}
+	if placement.dispatched() {
+		run.boundWorker = placement.worker
+		run.retried = status
+		run.retriedSubRun = targetStatus
+		// The retried status keeps the run's slot.
+		run.scheduleTime = ""
+		return dispatchToCoordinatorAndWait(ctx, dag, dagRunID, run, placement.client)
 	}
 
 	if workerID == "local" {

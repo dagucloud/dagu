@@ -166,7 +166,8 @@ steps:
 
 // An embedded engine loads a sandbox whose range of restricted users holds
 // the user ID of the process. A dry run starts no step and runs, while a
-// local run checks the sandbox before it starts and fails (Spec 103).
+// local run checks the sandbox before the load of its DAG evaluates a
+// parameter, and fails (Spec 103).
 func TestEngineChecksSandboxAtRun(t *testing.T) {
 	own := os.Getuid()
 	if own < 1 {
@@ -188,8 +189,11 @@ func TestEngineChecksSandboxAtRun(t *testing.T) {
 	_, err = engine.RunYAML(ctx, dag, dagu.WithDryRun(true))
 	require.NoError(t, err, "RunYAML() dry")
 
-	_, err = engine.RunYAML(ctx, dag)
+	marker := filepath.Join(home, "evaluated")
+	evalDAG := fmt.Appendf(nil, "name: embedded-sandbox-eval\nparams:\n  - name: stamp\n    eval: $(touch %s)\nsteps:\n  - name: hello\n    action: noop\n", marker)
+	_, err = engine.RunYAML(ctx, evalDAG)
 	require.ErrorContains(t, err, fmt.Sprintf("the range of restricted user IDs %d-%d (sandbox.uid %d) holds %d, a user ID of the process", own, own, own, own))
+	require.NoFileExists(t, marker, "the parameter was not evaluated")
 }
 
 // An embedded run reads the secret and profile default of the workspace its

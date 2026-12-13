@@ -49,7 +49,7 @@ func runSandboxCheck(ctx *Context, _ []string) error {
 	out := ctx.Command.OutOrStdout()
 	switch ctx.Config.Sandbox.Mode {
 	case config.SandboxModeUser:
-		ids, err := untrusted.CheckLocalSandbox(ctx.Config.Sandbox)
+		ids, err := untrusted.CheckLocalSandbox(ctx.Config)
 		return printUserSandboxCheck(out, ids, err)
 	case config.SandboxModeOff:
 		_, _ = fmt.Fprintln(out, "Sandbox: off, an untrusted step runs as the Dagu user")
