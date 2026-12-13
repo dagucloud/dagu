@@ -223,7 +223,7 @@ func TestLaterStepGetsAPrivateHome(t *testing.T) {
 
 	shared := t.TempDir()
 	require.NoError(t, os.Chmod(shared, os.ModeSticky|0o777)) //nolint:gosec // a folder that any user can write, as /tmp
-	cfg := config.SandboxConfig{Mode: config.SandboxModeUser, UID: 64011}
+	cfg := config.SandboxConfig{Mode: config.SandboxModeUser, UID: 64011, Size: 1}
 	ph := sandboxPlan(t, cfg, t.TempDir(),
 		newStep("check", withEnvVars("HOME="+shared), withScript(`touch "$HOME/planted"; printf '%s\n%s' "$HOME" "$XDG_CONFIG_HOME"`), withOutput("HOMES")),
 		// The agent.run step makes the run isolated and does not run again.
@@ -263,7 +263,7 @@ func TestUnsandboxedRunKeepsTheHome(t *testing.T) {
 
 	shared := t.TempDir()
 	require.NoError(t, os.Chmod(shared, os.ModeSticky|0o777)) //nolint:gosec // a folder that any user can write, as /tmp
-	cfg := config.SandboxConfig{Mode: config.SandboxModeUser, UID: 64011}
+	cfg := config.SandboxConfig{Mode: config.SandboxModeUser, UID: 64011, Size: 1}
 	result := sandboxPlan(t, cfg, t.TempDir(),
 		newStep("check", withEnvVars("HOME="+shared), withScript(`printf '%s' "$HOME"`), withOutput("H")),
 		newStep("verify", withDepends("check"), withAgentRunMarker(), withCommand("true")),
@@ -287,7 +287,7 @@ func TestSkippedAgentRunHandlerKeepsHome(t *testing.T) {
 	notify := newStep("notify", withEnvVars("HOME="+shared), printHome, withOutput("H"))
 	// The agent.run handler makes the run isolated and does not run.
 	cleanup := newStep("cleanup", withSandboxedAgentRunMarker(), withCommand("true"))
-	cfg := config.SandboxConfig{Mode: config.SandboxModeUser, UID: 64011}
+	cfg := config.SandboxConfig{Mode: config.SandboxModeUser, UID: 64011, Size: 1}
 	result := sandboxHandlerPlan(t, cfg, ir.HandlerOn{Success: &notify, Exit: &cleanup},
 		newStep("check", withEnvVars("HOME="+shared), printHome, withOutput("H"))).assertRun(t, ir.Succeeded)
 

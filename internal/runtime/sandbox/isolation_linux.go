@@ -22,6 +22,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/cmn/runenv"
 	"golang.org/x/sys/unix"
 )
@@ -39,9 +40,6 @@ const killTimeout = 30 * time.Second
 // pidfdOpen opens a descriptor that follows a process. A test replaces it.
 var pidfdOpen = unix.PidfdOpen
 
-// removexattr removes an extended attribute. A test replaces it.
-var removexattr = unix.Removexattr
-
 // listProcesses lists the processes of a user for killUser. A test replaces
 // it.
 var listProcesses = userProcesses
@@ -50,41 +48,6 @@ var listProcesses = userProcesses
 // hold an entry .git belong to the user of the worker, and git refuses a
 // repository of another owner without it.
 const gitConfig = "[safe]\n\tdirectory = *\n"
-
-var (
-	// slot holds one token: the process runs one sandboxed agent step at a
-	// time.
-	slot = make(chan struct{}, 1)
-
-	poisonMu  sync.Mutex
-	poisonErr error
-)
-
-// poison makes each later step of a run with a sandboxed agent step fail.
-// Dagu uses it when a process of the restricted user survives SIGKILL and when
-// a git entry changed during the step.
-func poison(err error) {
-	poisonMu.Lock()
-	defer poisonMu.Unlock()
-	if poisonErr == nil {
-		poisonErr = err
-	}
-}
-
-func poisoned() error {
-	poisonMu.Lock()
-	defer poisonMu.Unlock()
-	return poisonErr
-}
-
-// Poisoned returns the error that stopped the isolation of the process, or
-// nil. A step of a run with a sandboxed agent step does not run after it.
-func Poisoned() error {
-	if err := poisoned(); err != nil {
-		return fmt.Errorf("%w: %w", ErrRunAborted, err)
-	}
-	return nil
-}
 
 // hostAccounts opens the account files of the host for checkFreeID.
 var hostAccounts = accountFiles{
@@ -107,9 +70,6 @@ type isolation struct {
 	outputLimit int64
 	// protected keeps each folder that got the mode 1777, with its mode.
 	protected map[string]protectedDir
-	// passDirs keeps each folder above the work directory that got the ACL
-	// of passACL, with its mode.
-	passDirs map[string]protectedDir
 	// runFolder is the private folder of the run while the restricted user
 	// can pass it.
 	runFolder *runFolder
@@ -126,8 +86,10 @@ type isolation struct {
 	gitModes map[string]uint32
 	// givenLinks holds each link that the handoff gave, by its path.
 	givenLinks map[string]givenLink
-	// hostLock is the lock file of the restricted user on the host.
-	hostLock *os.File
+	// idLock is the lock file of the restricted user on the host.
+	idLock *os.File
+	// folderLock holds the lock of the private folder of the run.
+	folderLock *os.File
 	// marker is the marker of the work directory that this step made, until
 	// a restore makes the work directory safe.
 	marker string
@@ -180,19 +142,15 @@ func isolate(ctx context.Context, req Request, step *Step) (*Step, error) {
 }
 
 func beginIsolation(ctx context.Context, req Request) (iso *isolation, err error) {
-	hostLock, err := acquireSlot(ctx, req.Config.UID, req.LockDir, req.Log)
-	if err != nil {
-		return nil, stepError(req.StepName, "wait for the restricted user", "", err)
+	if err := acquireSlot(ctx, req.Log); err != nil {
+		return nil, stepError(req.StepName, "wait for a restricted user", "", err)
 	}
 	iso = &isolation{
 		step:        req.StepName,
-		uid:         req.Config.UID,
-		gid:         req.Config.UID, // the group ID of a restricted user is its user ID
 		workerUID:   os.Geteuid(),
 		workerGID:   os.Getegid(),
 		outputLimit: req.OutputLimit,
 		protected:   make(map[string]protectedDir),
-		passDirs:    make(map[string]protectedDir),
 		roots:       make(map[int]bool),
 		gitEntries:  make(map[string]bool),
 		gitDirs:     make(map[string]bool),
@@ -200,35 +158,45 @@ func beginIsolation(ctx context.Context, req Request) (iso *isolation, err error
 		seenGit:     make(map[string]bool),
 		gitModes:    make(map[string]uint32),
 		givenLinks:  make(map[string]givenLink),
-		hostLock:    hostLock,
 	}
 	defer func() {
 		if err != nil {
-			err = errors.Join(err, iso.abort())
+			err = errors.Join(err, iso.abort(err))
 			iso = nil
 		}
 	}()
 
-	// The locks can be free when ctx has ended: the step then does not run.
+	// The slot can be free when ctx has ended: the step then does not run.
 	if err := ctx.Err(); err != nil {
-		return iso, stepError(req.StepName, "wait for the restricted user", "", err)
-	}
-	if err := Poisoned(); err != nil {
-		return iso, stepError(req.StepName, "start", "", err)
+		return iso, stepError(req.StepName, "wait for a restricted user", "", err)
 	}
 	if err := checkIsolationSupport(); err != nil {
 		return iso, stepError(req.StepName, "check the process", "", err)
 	}
-	if err := checkFreeID(iso.uid, hostAccounts); err != nil {
-		return iso, stepError(req.StepName, "check the restricted user", "", err)
+	if err := iso.locate(req.WorkDir, req.PrivateDir); err != nil {
+		return iso, err
 	}
-	// A process of the restricted user that an earlier run left would watch
+	// The private folder comes before the restricted user: a step on it
+	// waits without holding a user.
+	if err := iso.lockRunFolder(ctx, req.Log); err != nil {
+		return iso, err
+	}
+	if err := iso.checkMarkers(); err != nil {
+		return iso, err
+	}
+	ids := config.SandboxRange{First: req.Config.UID, Size: req.Config.Size}
+	uid, lock, err := takeID(ctx, ids, req.Log)
+	if err != nil {
+		return iso, stepError(req.StepName, "take a restricted user", "", err)
+	}
+	// The group ID of a restricted user is its user ID.
+	iso.uid, iso.gid, iso.idLock = uid, uid, lock
+	// A process of the restricted user that an earlier step left would watch
 	// this step.
 	if err := killUser(iso.uid, iso.gid); err != nil {
-		poison(err)
 		return iso, fmt.Errorf("%w: %w", ErrRunAborted, stepError(req.StepName, "stop the processes of the restricted user", "", err))
 	}
-	if err := iso.place(req.WorkDir, req.PrivateDir, req.WorkingDir, req.ManagedRoot); err != nil {
+	if err := iso.place(req.WorkingDir, req.SearchDirs); err != nil {
 		return iso, err
 	}
 	if err := iso.makePrivateDir(); err != nil {
@@ -240,177 +208,9 @@ func beginIsolation(ctx context.Context, req Request) (iso *isolation, err error
 	return iso, nil
 }
 
-// acquireSlot waits for the end of the previous sandboxed agent step of the
-// process, then for the end of a sandboxed agent step of another Dagu process
-// of the host with the same restricted user. It returns the lock file of the
-// host.
-func acquireSlot(ctx context.Context, uid uint32, lockDir string, log io.Writer) (*os.File, error) {
-	waited := false
-	select {
-	case slot <- struct{}{}:
-	default:
-		writeLine(log, WaitingLine)
-		waited = true
-		select {
-		case slot <- struct{}{}:
-		case <-ctx.Done():
-			return nil, ctx.Err()
-		}
-	}
-	lock, err := lockHost(ctx, uid, lockDir, log, waited)
-	if err != nil {
-		<-slot
-		return nil, err
-	}
-	return lock, nil
-}
-
-// hostLockDirs lists the folders of the lock file of the host, in order:
-// /run/dagu, then the folder sandbox of the data directory.
-func hostLockDirs(dataDir string) []string {
-	dirs := []string{"/run/dagu"}
-	if dataDir != "" {
-		dirs = append(dirs, filepath.Join(dataDir, "sandbox"))
-	}
-	return dirs
-}
-
-// privateLockDir makes the folder, or checks the folder that exists: a folder
-// of the user of the worker, not a link, with no access for the group or
-// others.
-func privateLockDir(dir string) error {
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return err
-	}
-	info, err := os.Lstat(dir)
-	if err != nil {
-		return err
-	}
-	if uid, _ := ownerOf(info); !info.IsDir() || uid != os.Geteuid() || info.Mode().Perm()&0o077 != 0 {
-		return fmt.Errorf("the folder %s must be a folder of the user of the worker with the mode 0700", dir)
-	}
-	return nil
-}
-
-// lockHost takes the lock file of the restricted user in a folder that only
-// the user of the worker can reach. The file belongs to the user of the
-// worker; a file of another owner or a link stops the step.
-func lockHost(ctx context.Context, uid uint32, dataDir string, log io.Writer, waited bool) (*os.File, error) {
-	file, path, err := openHostLock(uid, dataDir)
-	if err != nil {
-		return nil, err
-	}
-	for {
-		err := unix.Flock(int(file.Fd()), unix.LOCK_EX|unix.LOCK_NB) // #nosec G115 -- a file descriptor fits in int.
-		if err == nil {
-			return file, nil
-		}
-		if !errors.Is(err, unix.EWOULDBLOCK) && !errors.Is(err, unix.EINTR) {
-			_ = file.Close()
-			return nil, fmt.Errorf("lock the file %s: %w", path, err)
-		}
-		if !waited {
-			writeLine(log, WaitingLine)
-			waited = true
-		}
-		select {
-		case <-ctx.Done():
-			_ = file.Close()
-			return nil, ctx.Err()
-		case <-time.After(100 * time.Millisecond):
-		}
-	}
-}
-
-// tryLockHost takes the lock file of the restricted user as lockHost does,
-// without waiting. It returns nil when another process holds the lock.
-func tryLockHost(uid uint32, dataDir string) (*os.File, error) {
-	file, path, err := openHostLock(uid, dataDir)
-	if err != nil {
-		return nil, err
-	}
-	err = unix.Flock(int(file.Fd()), unix.LOCK_EX|unix.LOCK_NB) // #nosec G115 -- a file descriptor fits in int.
-	if err == nil {
-		return file, nil
-	}
-	_ = file.Close()
-	if errors.Is(err, unix.EWOULDBLOCK) || errors.Is(err, unix.EINTR) {
-		return nil, nil
-	}
-	return nil, fmt.Errorf("lock the file %s: %w", path, err)
-}
-
-// unlockHost releases a lock file of lockHost or tryLockHost.
-func unlockHost(file *os.File) {
-	_ = unix.Flock(int(file.Fd()), unix.LOCK_UN) // #nosec G115 -- a file descriptor fits in int.
-	_ = file.Close()
-}
-
-// openHostLock opens the lock file of the restricted user, which belongs to
-// the user of the worker, in the first folder of hostLockDirs that only that
-// user can reach, and returns it with its path.
-func openHostLock(uid uint32, dataDir string) (*os.File, string, error) {
-	var dir string
-	var dirErrs []error
-	for _, candidate := range hostLockDirs(dataDir) {
-		if err := privateLockDir(candidate); err != nil {
-			dirErrs = append(dirErrs, fmt.Errorf("%s: %w", candidate, err))
-			continue
-		}
-		dir = candidate
-		break
-	}
-	if dir == "" {
-		return nil, "", fmt.Errorf("no folder for the lock file of the restricted user: %w", errors.Join(dirErrs...))
-	}
-	path := filepath.Join(dir, "sandbox-"+strconv.FormatUint(uint64(uid), 10)+".lock")
-	file, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE|syscall.O_NOFOLLOW, 0o600) // #nosec G304 -- a fixed name in a folder of the worker.
-	if err != nil {
-		return nil, "", fmt.Errorf("open the lock file %s: %w", path, err)
-	}
-	info, err := file.Stat()
-	if err != nil {
-		_ = file.Close()
-		return nil, "", fmt.Errorf("read the lock file %s: %w", path, err)
-	}
-	if uid, _ := ownerOf(info); !info.Mode().IsRegular() || uid != os.Geteuid() {
-		_ = file.Close()
-		return nil, "", fmt.Errorf("the lock file %s does not belong to the user of the worker", path)
-	}
-	return file, path, nil
-}
-
-// probeSwitch checks that a child process can switch to the restricted user
-// uid. It holds that user while the probe runs, so that the end of an
-// isolated step, which stops every process of the user, cannot stop the
-// probe. When an isolated step of this or another Dagu process holds the
-// user, it probes nothing and reports false: the probe would wait for the
-// end of that step.
-func probeSwitch(uid uint32, lockDir string) (bool, error) {
-	select {
-	case slot <- struct{}{}:
-	default:
-		return false, nil
-	}
-	defer func() { <-slot }()
-	lock, err := tryLockHost(uid, lockDir)
-	if err != nil || lock == nil {
-		return false, err
-	}
-	defer unlockHost(lock)
-	return true, checkSwitch(uid, uid)
-}
-
-func (iso *isolation) releaseSlot() {
-	if iso.hostLock != nil {
-		unlockHost(iso.hostLock)
-		iso.hostLock = nil
-	}
-	<-slot
-}
-
-// abort undoes a Begin that failed. No process of the restricted user started.
-func (iso *isolation) abort() error {
+// abort undoes a Begin that failed with cause. No process of the restricted
+// user started.
+func (iso *isolation) abort(cause error) error {
 	var restoreErr error
 	if iso.handedOff {
 		restoreErr = iso.restore(false)
@@ -424,15 +224,14 @@ func (iso *isolation) abort() error {
 			errs = append(errs, stepError(iso.step, "remove the folder", iso.privateDir, removeErr))
 		}
 	}
-	iso.releaseSlot()
-	return errors.Join(errs...)
+	err := errors.Join(errs...)
+	iso.release(errors.Join(cause, err))
+	return err
 }
 
-// place checks that the work directory of the run is directly in its private
-// folder and that the working directory of the step is in the work directory,
-// and makes the folders that are absent. No folder on the way can be a
-// symbolic link.
-func (iso *isolation) place(workDir, privateDir, workingDir, managedRoot string) error {
+// locate checks that the work directory of the run is directly in its private
+// folder, and opens that folder. No folder on the way can be a symbolic link.
+func (iso *isolation) locate(workDir, privateDir string) error {
 	if strings.TrimSpace(workDir) == "" {
 		return fmt.Errorf("agent step %q: the run has no work directory", iso.step)
 	}
@@ -451,7 +250,6 @@ func (iso *isolation) place(workDir, privateDir, workingDir, managedRoot string)
 	if private == "" || private != filepath.Dir(real) {
 		return fmt.Errorf("agent step %q: the work directory %s is not in a private folder of the run", iso.step, workDir)
 	}
-	// The private folder is checked before the marker, which Dagu makes in it.
 	if err := iso.openRunFolder(private); err != nil {
 		return stepError(iso.step, "reach the work directory", real, err)
 	}
@@ -464,22 +262,29 @@ func (iso *isolation) place(workDir, privateDir, workingDir, managedRoot string)
 	if !isDir {
 		return stepError(iso.step, "read the work directory", real, errors.New("not a folder"))
 	}
-	// The marker comes before the first grant: a grant that a crash or a
-	// failed restore leaves keeps the work directory marked.
 	iso.lexicalWork = lexical
 	iso.workDir = real
+	return nil
+}
+
+// place marks the work directory, lets the restricted user reach it, and
+// checks that the working directory of the step is in it, making the folders
+// that are absent. No folder on the way can be a symbolic link.
+func (iso *isolation) place(workingDir string, searchDirs []string) error {
+	// The marker comes before the first grant: a grant that a crash or a
+	// failed restore leaves keeps the work directory marked.
 	if err := iso.markHandoff(); err != nil {
 		return err
 	}
-	if err := iso.openPath(real, private, managedRoot); err != nil {
-		return stepError(iso.step, "reach the work directory", real, err)
+	if err := iso.openPath(iso.workDir, iso.runFolder.path, searchDirs); err != nil {
+		return stepError(iso.step, "reach the work directory", iso.workDir, err)
 	}
 
 	rel, ok := iso.relativeToWork(workingDir)
 	if !ok {
 		return fmt.Errorf("agent step %q: the working directory %s is not in the work directory of the run", iso.step, workingDir)
 	}
-	current := real
+	current := iso.workDir
 	for part := range strings.SplitSeq(rel, string(filepath.Separator)) {
 		if part == "" || part == "." {
 			continue
@@ -529,15 +334,13 @@ func (iso *isolation) checkTraversable(path string) error {
 
 // openPath lets the restricted user pass each folder above path. The private
 // folder of the run gets the group of the restricted user (grantRunFolder). A
-// folder of the user of the worker at managedRoot (paths.dag_run_work_dir) or
-// below it gets an ACL entry that lets only the restricted user pass it, until
-// the end of the step. Any other folder that the restricted user cannot pass
-// stops the step.
-func (iso *isolation) openPath(path, private, managedRoot string) error {
-	managed := ""
-	if managedRoot != "" {
-		if resolved, err := filepath.EvalSymlinks(managedRoot); err == nil {
-			managed = resolved
+// folder of searchDirs gets search permission for every user (passDir). Any
+// other folder that the restricted user cannot pass stops the step.
+func (iso *isolation) openPath(path, private string, searchDirs []string) error {
+	searchable := make(map[string]bool, len(searchDirs))
+	for _, dir := range searchDirs {
+		if resolved, err := filepath.EvalSymlinks(dir); err == nil {
+			searchable[resolved] = true
 		}
 	}
 	for dir := filepath.Dir(path); ; dir = filepath.Dir(dir) {
@@ -545,7 +348,7 @@ func (iso *isolation) openPath(path, private, managedRoot string) error {
 		if dir == private {
 			err = iso.grantRunFolder()
 		} else {
-			err = iso.passDir(dir, managed != "" && within(managed, dir))
+			err = iso.passDir(dir, searchable[dir])
 		}
 		if err != nil {
 			return err
@@ -558,20 +361,20 @@ func (iso *isolation) openPath(path, private, managedRoot string) error {
 
 // passDir checks that the restricted user can pass the folder dir, by its
 // mode and its access ACL (canPass). A folder that it cannot pass gets the
-// access ACL of passACL when managed is true, the folder belongs to the user
-// of the worker and it has no access ACL. The bit x for others would
-// let every user of the host reach the work directory, whose mode is 1777
-// during the step. The check and the change go through one descriptor, which
-// the isolation keeps for the restore, so a folder that replaces dir cannot
-// get the entry.
-func (iso *isolation) passDir(dir string, managed bool) error {
+// bit x for others, which it keeps, when searchable is true, the folder
+// belongs to the user of the worker and it has no access ACL: it holds only
+// folders of work directories, whose private folders keep other users out,
+// so the bit lets every user reach those folders by name and nothing else.
+// The check and the change go through one descriptor, so a folder that
+// replaces dir cannot get the bit.
+func (iso *isolation) passDir(dir string, searchable bool) error {
 	fd, err := unix.Open(dir, unix.O_PATH|unix.O_NOFOLLOW|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
 	if err != nil {
 		return &fs.PathError{Op: "open", Path: dir, Err: err}
 	}
+	defer func() { _ = unix.Close(fd) }()
 	var st unix.Stat_t
 	if err := unix.Fstat(fd, &st); err != nil {
-		_ = unix.Close(fd)
 		return &fs.PathError{Op: "stat", Path: dir, Err: err}
 	}
 	fdPath := "/proc/self/fd/" + strconv.Itoa(fd)
@@ -579,52 +382,26 @@ func (iso *isolation) passDir(dir string, managed bool) error {
 	acl, aclErr := readAccessACL(fdPath)
 	noACL := errors.Is(aclErr, unix.ENODATA) || errors.Is(aclErr, unix.EOPNOTSUPP)
 	if aclErr != nil && !noACL {
-		_ = unix.Close(fd)
 		return &fs.PathError{Op: "getxattr", Path: dir, Err: aclErr}
 	}
 	if canPass(&st, acl, iso.uid, iso.gid) {
-		_ = unix.Close(fd)
 		return nil
 	}
-	if !managed || int(st.Uid) != iso.workerUID {
-		_ = unix.Close(fd)
+	if !searchable || int(st.Uid) != iso.workerUID {
 		return fmt.Errorf("the folder %s has the mode %04o: the restricted user cannot pass it", dir, mode&0o777)
 	}
 	// A link that replaced a folder on the way since the work directory was
 	// resolved would lead the descriptor to another folder.
 	if real, err := os.Readlink(fdPath); err != nil || real != dir {
-		_ = unix.Close(fd)
 		return fmt.Errorf("the folder %s changed while Dagu opened it", dir)
 	}
 	if !noACL {
-		_ = unix.Close(fd)
 		return fmt.Errorf("the folder %s has an access ACL that does not let the restricted user pass it", dir)
 	}
-	if err := unix.Setxattr(fdPath, aclNames[0], passACL(mode, iso.uid), 0); err != nil {
-		_ = unix.Close(fd)
-		return fmt.Errorf("let the restricted user pass the folder %s: %w", dir, &fs.PathError{Op: "setxattr", Path: dir, Err: err})
+	if err := chmodFDPath(fd, dir, mode|0o001); err != nil {
+		return fmt.Errorf("let every user pass the folder %s: %w", dir, err)
 	}
-	iso.passDirs[dir] = protectedDir{fd: fd, mode: mode}
 	return nil
-}
-
-// restorePassDirs gives each folder above the work directory its mode back,
-// and then removes the access ACL that the folder got. The mode comes first:
-// with the ACL, it sets the mask, which the group bits keep once the ACL is
-// gone. An ACL or a mode that stays lets a user pass the folder, so either
-// error wraps ErrRunAborted.
-func (iso *isolation) restorePassDirs() error {
-	var errs []error
-	for path, dir := range iso.passDirs {
-		if err := chmodFDPath(dir.fd, path, dir.mode); err != nil {
-			errs = append(errs, fmt.Errorf("%w: %w", ErrRunAborted, stepError(iso.step, "change the mode of", path, err)))
-		} else if err := removexattr("/proc/self/fd/"+strconv.Itoa(dir.fd), aclNames[0]); err != nil && !errors.Is(err, unix.ENODATA) {
-			errs = append(errs, fmt.Errorf("%w: %w", ErrRunAborted, stepError(iso.step, "remove the ACL of", path, err)))
-		}
-		_ = unix.Close(dir.fd)
-		delete(iso.passDirs, path)
-	}
-	return errors.Join(errs...)
 }
 
 // runFolder is the private folder of the run at path, with the descriptor
@@ -696,10 +473,9 @@ func (iso *isolation) grantRunFolder() error {
 // folder of the run: the folder gets the mode 0700, then the group of the
 // worker. The group changes only once the mode is 0700, so that the worker's
 // group never gets the bit x. When either change fails, the restricted user
-// may still pass the folder: the error wraps ErrRunAborted, and no later
-// isolated step of the process runs (poison), so the restricted user does not
-// run again while it can reach the folder. The descriptor stays open for the
-// marker until dropRunFolder.
+// may still pass the folder: the error wraps ErrRunAborted, so the restricted
+// user stays out of use and does not run again while it can reach the
+// folder. The descriptor stays open for the marker until dropRunFolder.
 func (iso *isolation) closeRunFolder() error {
 	folder := iso.runFolder
 	if folder == nil || !folder.granted {
@@ -715,9 +491,7 @@ func (iso *isolation) closeRunFolder() error {
 	if err == nil {
 		return nil
 	}
-	err = stepError(iso.step, "take back the access of the restricted user to", folder.path, err)
-	poison(err)
-	return fmt.Errorf("%w: %w", ErrRunAborted, err)
+	return fmt.Errorf("%w: %w", ErrRunAborted, stepError(iso.step, "take back the access of the restricted user to", folder.path, err))
 }
 
 // dropRunFolder closes the descriptor of the private folder of the run.
@@ -877,14 +651,12 @@ func othersCanWrite(st *unix.Stat_t, acl []byte) bool {
 
 // The tags and the version of the xattr format of a POSIX ACL.
 const (
-	aclVersion     = 2
-	aclUserObj     = 0x01
-	aclUser        = 0x02
-	aclGroupObj    = 0x04
-	aclGroup       = 0x08
-	aclMask        = 0x10
-	aclOther       = 0x20
-	aclUndefinedID = ^uint32(0)
+	aclVersion  = 2
+	aclUser     = 0x02
+	aclGroupObj = 0x04
+	aclGroup    = 0x08
+	aclMask     = 0x10
+	aclOther    = 0x20
 	// aclEntrySize is the size of an entry: tag, permissions and ID.
 	aclEntrySize = 8
 )
@@ -944,27 +716,6 @@ func canPass(st *unix.Stat_t, acl []byte, uid, gid uint32) bool {
 		return (st.Gid == gid && groupObj&mask&1 != 0) || (group >= 0 && group&mask&1 != 0)
 	}
 	return st.Mode&0o001 != 0
-}
-
-// passACL returns the access ACL that keeps the permissions of the owner, the
-// group and others of mode, and lets the user uid pass the folder and nothing
-// more. The mask adds the bit x to the permissions of the group, which the
-// entry of the group keeps.
-func passACL(mode, uid uint32) []byte {
-	group := mode >> 3 & 7
-	acl := binary.LittleEndian.AppendUint32(nil, aclVersion)
-	for _, entry := range [][3]uint32{
-		{aclUserObj, mode >> 6 & 7, aclUndefinedID},
-		{aclUser, 1, uid},
-		{aclGroupObj, group, aclUndefinedID},
-		{aclMask, group | 1, aclUndefinedID},
-		{aclOther, mode & 7, aclUndefinedID},
-	} {
-		acl = binary.LittleEndian.AppendUint16(acl, uint16(entry[0])) // #nosec G115 -- small tags.
-		acl = binary.LittleEndian.AppendUint16(acl, uint16(entry[1])) // #nosec G115 -- small modes.
-		acl = binary.LittleEndian.AppendUint32(acl, entry[2])
-	}
-	return acl
 }
 
 // within reports whether path is root or a path below it.
@@ -1208,7 +959,7 @@ func (iso *isolation) prepare(cmd *exec.Cmd, env []string, check func([]string) 
 	// next start.
 	iso.settleEnded()
 	// Before the first start, no process of the step has run since Begin
-	// stopped every process of the restricted user while it held the slot.
+	// stopped every process of the restricted user while it held the user.
 	if running, starting := iso.otherProcesses(); iso.prepared && !running && !starting {
 		if err := iso.killLeftovers(); err != nil {
 			release()
@@ -1378,22 +1129,22 @@ func (iso *isolation) killLeftovers() error {
 }
 
 // end runs the actions of the end of the step (Spec 103, "Isolation", rule 7).
-// An error that wraps ErrRunAborted stops the run.
-func (iso *isolation) end(_ context.Context) error {
+// An error that wraps ErrRunAborted stops the run, and keeps the restricted
+// user out of use.
+func (iso *isolation) end(_ context.Context) (err error) {
 	iso.ended.Store(true)
-	defer iso.releaseSlot()
+	defer func() { iso.release(err) }()
 	defer iso.dropRunFolder()
 
 	iso.stopping.Store(true)
 	iso.watchers.Wait()
 	if killErr := killUser(iso.uid, iso.gid); killErr != nil {
 		// A live process of the restricted user could watch the later steps.
-		err := stepError(iso.step, "stop the processes of the restricted user", "", killErr)
-		poison(err)
+		killErr = stepError(iso.step, "stop the processes of the restricted user", "", killErr)
 		iso.closeProtected()
-		// Without the ACL entry and the group of the private folder, a
-		// process that survived cannot reach the work directory by its path.
-		return fmt.Errorf("%w: %w", ErrRunAborted, errors.Join(err, iso.restorePassDirs(), iso.closeRunFolder()))
+		// Without the group of the private folder, a process that survived
+		// cannot reach the work directory by its path.
+		return fmt.Errorf("%w: %w", ErrRunAborted, errors.Join(killErr, iso.closeRunFolder()))
 	}
 
 	// The HOME goes before the checks: a file that the step linked from it, such
@@ -1403,11 +1154,6 @@ func (iso *isolation) end(_ context.Context) error {
 		homeErr = stepError(iso.step, "remove the home folder", iso.home, err)
 	}
 	restoreErr := iso.restore(true)
-	if errors.Is(restoreErr, errGitChanged) {
-		// Spec 103, "Isolation". Another error that stops the run keeps the
-		// marker, which stops only the runs on this work directory.
-		poison(restoreErr)
-	}
 	errs := []error{homeErr, iso.unmarkUnlessAborted(restoreErr), iso.copyOutput()}
 	if err := os.RemoveAll(iso.privateDir); err != nil {
 		errs = append(errs, stepError(iso.step, "remove the folder", iso.privateDir, err))
@@ -1535,26 +1281,26 @@ func ownerOf(info fs.FileInfo) (uid, gid int) {
 	return int(stat.Uid), int(stat.Gid)
 }
 
-// writableBy reports whether the user uid or the group gid can write the
+// writableBy reports whether a user or a group of ids can write the
 // folder path or put another folder in its place: it can write the folder, it
 // can make the folder or a missing folder on the way, or it can rename a
 // folder or a link on the way. Each link that the path leads through counts,
 // and so do each entry that a ".." leaves and the folder that the last link
 // leads to. A sticky folder lets it make an entry and not rename one of
-// another owner. A folder or a link of the user counts as writable whatever
-// its mode: the owner can change the mode or replace the link. A folder with
+// another owner. A folder or a link of a user of ids counts as writable
+// whatever its mode: the owner can change the mode or replace the link. A folder with
 // an access ACL, a folder that cannot be read, and a path that resolveLinks
 // cannot resolve count as writable.
-func writableBy(path string, uid, gid uint32) bool {
+func writableBy(path string, ids idRange) bool {
 	path, err := absolute(path)
 	if err != nil {
 		return true
 	}
 	writable := false
 	real, err := followLinks(path, func(passed string) {
-		writable = writable || writableOnTheWay(passed, uid, gid)
+		writable = writable || writableOnTheWay(passed, ids)
 	})
-	return err != nil || writable || writableOnTheWay(real, uid, gid)
+	return err != nil || writable || writableOnTheWay(real, ids)
 }
 
 // inWorkDir reports whether the path reaches the work directory workDir or an
@@ -1600,7 +1346,7 @@ func absolute(path string) (string, error) {
 
 // writableOnTheWay checks path and each folder above it for writableBy. Only
 // path itself can be a link.
-func writableOnTheWay(path string, uid, gid uint32) bool {
+func writableOnTheWay(path string, ids idRange) bool {
 	missing := false
 	for dir := path; ; dir = filepath.Dir(dir) {
 		info, err := os.Lstat(dir)
@@ -1613,8 +1359,8 @@ func writableOnTheWay(path string, uid, gid uint32) bool {
 			owner, group := ownerOf(info)
 			mode := info.Mode()
 			canWrite := mode&fs.ModeSymlink == 0 &&
-				((group == int(gid) && mode&0o020 != 0) || mode&0o002 != 0 || dirHasACL(dir))
-			if owner == int(uid) || (canWrite && (dir == path || missing || mode&fs.ModeSticky == 0)) {
+				((ids.holds(group) && mode&0o020 != 0) || mode&0o002 != 0 || dirHasACL(dir))
+			if ids.holds(owner) || (canWrite && (dir == path || missing || mode&fs.ModeSticky == 0)) {
 				return true
 			}
 			missing = false

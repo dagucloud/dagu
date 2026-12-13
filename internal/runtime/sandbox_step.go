@@ -42,11 +42,10 @@ func beginAgentStep(ctx context.Context, node *Node) (context.Context, *sandbox.
 		Config:      cfg.Sandbox,
 		WorkDir:     GetDAGContext(ctx).RunWorkDir,
 		PrivateDir:  GetDAGContext(ctx).RunPrivateDir,
-		ManagedRoot: cfg.Paths.DAGRunWorkDir,
+		SearchDirs:  searchDirs(cfg, GetDAGContext(ctx)),
 		WorkingDir:  env.WorkingDir,
 		OutputLimit: maxOutputSize(ctx),
 		ConfigFile:  cfg.Sandbox.File(),
-		LockDir:     cfg.Paths.DataDir,
 		Log:         node.outputs.stderrLog(),
 		Secrets:     RunSecretMatcher(env.Scope),
 		// The protections for later steps start with the agent CLI itself
@@ -71,6 +70,64 @@ func beginAgentStep(ctx context.Context, node *Node) (context.Context, *sandbox.
 		ctx = WithEnv(ctx, env)
 	}
 	return ctx, session, nil
+}
+
+// searchDirs returns the folders from the root of the work directories of
+// the run down to the folder above its private folder, which hold nothing but
+// folders of work directories (Spec 103, "Folders above the work directory").
+// The root is paths.dag_run_work_dir, or the one of the project of the run
+// when it lies elsewhere. A folder of a project set apart below
+// paths.dag_run_work_dir also holds the record of the project, so it is not
+// one of them. A private folder outside these roots, such as the folder of a
+// bundled run in the temp folder, gets none.
+func searchDirs(cfg *config.Config, rCtx Context) []string {
+	private := rCtx.RunPrivateDir
+	roots := []string{cfg.Paths.DAGRunWorkDir}
+	var setApart string
+	if root := projectWorkRoot(cfg, rCtx); root != "" && root != cfg.Paths.DAGRunWorkDir {
+		if within(cfg.Paths.DAGRunWorkDir, root) {
+			setApart = root
+		} else {
+			roots = append(roots, root)
+		}
+	}
+	for _, root := range roots {
+		if root == "" || private == "" || private == root || !within(root, private) {
+			continue
+		}
+		var dirs []string
+		for dir := filepath.Dir(private); ; dir = filepath.Dir(dir) {
+			if dir != setApart {
+				dirs = append(dirs, dir)
+			}
+			if dir == root {
+				return dirs
+			}
+		}
+	}
+	return nil
+}
+
+// projectWorkRoot returns the root of the work directories of the project of
+// the run, or "" for a run without a project.
+func projectWorkRoot(cfg *config.Config, rCtx Context) string {
+	if rCtx.Project == "" {
+		return ""
+	}
+	paths, err := cfg.ProjectPaths(rCtx.Project)
+	if rCtx.Library {
+		paths, err = cfg.LibraryPaths(rCtx.Project)
+	}
+	if err != nil {
+		return ""
+	}
+	return paths.DAGRunWorkDir
+}
+
+// within reports whether path is below root, both clean absolute paths.
+func within(root, path string) bool {
+	rel, err := filepath.Rel(root, path)
+	return err == nil && rel != "." && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) && !filepath.IsAbs(rel)
 }
 
 // shareWebhookPayload points WEBHOOK_PAYLOAD_FILE of an isolated step at a
@@ -148,8 +205,7 @@ func withPrivateHome(ctx context.Context, node *Node) (context.Context, func(), 
 		env = NewEnv(ctx, node.Step())
 	}
 	home, _ := env.Scope.Get("HOME")
-	// The group ID of the restricted user is its user ID.
-	private, err := sandbox.MakePrivateHome(cfg.UID, cfg.UID, GetDAGContext(ctx).RunWorkDir, env.WorkingDir, home, env.Scope.Get)
+	private, err := sandbox.MakePrivateHome(cfg, GetDAGContext(ctx).RunWorkDir, env.WorkingDir, home, env.Scope.Get)
 	if err != nil {
 		return ctx, nil, fmt.Errorf("step %q: make a private HOME: %w", node.Step().Name, err)
 	}
@@ -191,8 +247,7 @@ func gatedStep(step ir.Step) bool {
 // "Isolation", rule 1). In a run with a sandboxed agent step, that step holds
 // the run alone, and another step waits for its end.
 // It returns the function that gives the place back. An error is the end of
-// ctx, the stop of the isolation of the process, or a work directory that was
-// not given back safely.
+// ctx or a work directory that was not given back safely.
 func enterStepGate(ctx context.Context, node *Node) (func(), error) {
 	if !isolatedRun(ctx) {
 		return func() {}, checkWorkDir(ctx)
@@ -200,17 +255,14 @@ func enterStepGate(ctx context.Context, node *Node) (func(), error) {
 	if !gatedStep(node.Step()) {
 		return func() {}, nil
 	}
-	if err := sandbox.Poisoned(); err != nil {
-		return nil, err
-	}
 	gate := GetDAGContext(ctx).StepGate
 	log := node.outputs.stderrLog()
 	var leave func()
 	var err error
 	if run := node.Step().AgentRun; run != nil && run.Sandbox {
-		leave, err = unlessPoisoned(gate.Write(ctx, func() { sandbox.WriteLine(log, sandbox.WaitingRunLine) }))
+		leave, err = gate.Write(ctx, func() { sandbox.WriteLine(log, sandbox.WaitingRunLine) })
 	} else {
-		leave, err = unlessPoisoned(gate.Read(ctx, func() { sandbox.WriteLine(log, sandbox.WaitingAgentLine) }))
+		leave, err = gate.Read(ctx, func() { sandbox.WriteLine(log, sandbox.WaitingAgentLine) })
 	}
 	return unlessUnsafeWorkDir(ctx, leave, err)
 }
@@ -222,26 +274,9 @@ func enterReaderGate(ctx context.Context, node *Node) (func(), error) {
 	if !isolatedRun(ctx) {
 		return func() {}, checkWorkDir(ctx)
 	}
-	if err := sandbox.Poisoned(); err != nil {
-		return nil, err
-	}
 	log := node.outputs.stderrLog()
-	leave, err := unlessPoisoned(GetDAGContext(ctx).StepGate.Read(ctx, func() { sandbox.WriteLine(log, sandbox.WaitingAgentLine) }))
+	leave, err := GetDAGContext(ctx).StepGate.Read(ctx, func() { sandbox.WriteLine(log, sandbox.WaitingAgentLine) })
 	return unlessUnsafeWorkDir(ctx, leave, err)
-}
-
-// unlessPoisoned gives back a place of the gate when the isolation of the
-// process stopped while the node waited: the step that held the gate can have
-// failed its End.
-func unlessPoisoned(leave func(), err error) (func(), error) {
-	if err != nil {
-		return nil, err
-	}
-	if err := sandbox.Poisoned(); err != nil {
-		leave()
-		return nil, err
-	}
-	return leave, nil
 }
 
 // unlessUnsafeWorkDir gives back a place of the gate when the work directory

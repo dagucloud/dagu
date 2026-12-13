@@ -25,6 +25,10 @@ func printSandbox(ctx *Context) error {
 		values["uid"] = strconv.FormatUint(uint64(sandbox.UID), 10)
 		sources["uid"] = "file"
 	}
+	if sandbox.SizeSet() {
+		values["size"] = strconv.FormatUint(uint64(sandbox.Size), 10)
+		sources["size"] = "file"
+	}
 	out := ctx.Command.OutOrStdout()
 	_, _ = fmt.Fprintln(out, "\nSandbox (key, value that applies, source):")
 	w := tabwriter.NewWriter(out, 0, 0, 3, ' ', 0)

@@ -217,7 +217,7 @@ func newContext(cmd *cobra.Command, flags []commandLineFlag, runPlaced bool) (*C
 	// agent steps before it loads a workflow or touches state, also when
 	// its run then goes to a coordinator or a queue (Spec 103).
 	if runsSteps(cmd) {
-		if _, err := sandbox.CheckLocalSandbox(cfg); err != nil {
+		if _, err := sandbox.CheckSandbox(cfg); err != nil {
 			return nil, err
 		}
 	}

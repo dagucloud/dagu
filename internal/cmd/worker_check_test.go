@@ -183,12 +183,12 @@ func runWorkerCheckIn(t *testing.T, home string, args ...string) (string, error)
 }
 
 // sandboxHome returns a DAGU_HOME whose config file sets sandbox.mode: user
-// with a range of 100 IDs that holds no ID of the test process, so that only
-// the host decides whether the check passes.
+// with a range of 128 IDs, the default sandbox.size, that holds no ID of the
+// test process, so that only the host decides whether the check passes.
 func sandboxHome(t *testing.T) string {
 	t.Helper()
 	home := t.TempDir()
-	content := fmt.Sprintf("sandbox:\n  mode: user\n  uid: %d\n", freeSandboxUID(t, 100))
+	content := fmt.Sprintf("sandbox:\n  mode: user\n  uid: %d\n", freeSandboxUID(t, 128))
 	require.NoError(t, os.WriteFile(filepath.Join(home, "config.yaml"), []byte(content), 0o600))
 	return home
 }
@@ -224,7 +224,7 @@ func workerSandboxCheck(t *testing.T, home string) (config.SandboxRange, error) 
 	require.NoError(t, command.ParseFlags([]string{"--dagu-home", home, "--config", filepath.Join(home, "config.yaml")}))
 	ctx, err := cmd.NewContext(command, cmd.WorkerFlagsForTest)
 	require.NoError(t, err)
-	result, err := sandbox.CheckWorkerSandbox(ctx.Config, ctx.Config.Worker.MaxActiveRuns)
+	result, err := sandbox.CheckSandbox(ctx.Config)
 	return result.Range, err
 }
 

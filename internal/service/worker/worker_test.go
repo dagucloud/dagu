@@ -468,11 +468,11 @@ func TestWorkerRejectsInvalidLabels(t *testing.T) {
 func TestWorkerReportsSandboxMode(t *testing.T) {
 	t.Parallel()
 
-	user := &config.Config{Sandbox: config.SandboxConfig{Mode: config.SandboxModeUser, UID: 64011}}
+	user := &config.Config{Sandbox: config.SandboxConfig{Mode: config.SandboxModeUser, UID: 64011, Size: 1}}
 	for name, cfg := range map[string]*config.Config{"none": {}, "user": user} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			if _, err := sandbox.CheckWorkerSandbox(cfg, 1); err != nil {
+			if _, err := sandbox.CheckSandbox(cfg); err != nil {
 				t.Skip("the process cannot change to the restricted user")
 			}
 
@@ -516,8 +516,8 @@ func TestWorkerReportsSandboxMode(t *testing.T) {
 func TestWorkerRefusesUnusableSandbox(t *testing.T) {
 	t.Parallel()
 
-	cfg := &config.Config{Sandbox: config.SandboxConfig{Mode: config.SandboxModeUser, UID: 64011}}
-	if _, err := sandbox.CheckWorkerSandbox(cfg, 1); err == nil {
+	cfg := &config.Config{Sandbox: config.SandboxConfig{Mode: config.SandboxModeUser, UID: 64011, Size: 1}}
+	if _, err := sandbox.CheckSandbox(cfg); err == nil {
 		t.Skip("the process can change to the restricted user")
 	}
 	w := worker.NewWorker("sandbox-user", 1, newMockCoordinatorCli(), nil, cfg, nil)

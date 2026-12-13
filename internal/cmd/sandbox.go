@@ -30,21 +30,20 @@ func sandboxCheckCommand() *cobra.Command {
 at their entry, and print the range of restricted user IDs and the result.
 
 With the block sandbox, the range must hold no user ID or group ID of the
-process, and the process must meet the prerequisites of isolation and
-switch to the restricted user, which needs Linux. Without the block, the
-host has no sandbox, and the command exits with code 0. Run it as the user and
-with the configuration of the Dagu process that runs steps.
+process, and the process must meet the prerequisites of isolation, use
+/run/dagu, and switch to a free restricted user, which needs Linux. Without
+the block, the host has no sandbox, and the command exits with code 0. Run it
+as the user and with the configuration of the Dagu process that runs steps.
 
 The command reads only the configuration: it opens no state and changes no
-run. On Linux it may create the lock file of the restricted user, in
-/run/dagu or the folder sandbox of the data directory, which sandboxed
-agent steps share.
+run. On Linux it may create the lock files of the restricted users in
+/run/dagu, which sandboxed agent steps share.
 
-The switch is tried only while no isolated step of a Dagu process holds the
-restricted user. Otherwise the check is incomplete and exits with code 1.
+The switch is tried only while some restricted user is free. Otherwise the
+check is incomplete and exits with code 1.
 
-dagu worker --check runs the check of a worker, whose range follows
-worker.max_active_runs, beside its check of the coordinators.
+dagu worker --check runs the same check, beside its check of the
+coordinators.
 
 Exits with code 1 when the check fails.`,
 		Example: `  dagu sandbox check
@@ -69,6 +68,6 @@ func runSandboxCheck(cmd *cobra.Command, _ []string) error {
 		_, _ = fmt.Fprintln(out, "Sandbox: none, an agent step with sandbox: true fails before it starts")
 		return nil
 	}
-	result, err := sandbox.CheckLocalSandbox(cfg)
+	result, err := sandbox.CheckSandbox(cfg)
 	return printUserSandboxCheck(out, result, err)
 }

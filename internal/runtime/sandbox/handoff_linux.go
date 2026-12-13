@@ -623,11 +623,6 @@ func (iso *isolation) removeEntry(e *fsEntry, format string, args ...any) error 
 	return errors.New(msg + "; Dagu removed it")
 }
 
-// errGitChanged stops the run as ErrRunAborted does and also poisons the
-// process: the restricted user cannot change a git entry, so a change shows a
-// write that the isolation did not keep out.
-var errGitChanged = fmt.Errorf("%w", ErrRunAborted)
-
 // checkGitEntry compares an entry .git or an entry of a git folder with its
 // state at the handoff.
 func (iso *isolation) checkGitEntry(e *fsEntry, fail func(error)) {
@@ -639,7 +634,7 @@ func (iso *isolation) checkGitEntry(e *fsEntry, fail func(error)) {
 	iso.seenGit[e.path] = true
 	if after := sigOf(&e.st); !sameSig(before, after) {
 		fail(fmt.Errorf("agent step %q: the git entry %s changed: %s: %w",
-			iso.step, e.path, describeSig(before, after), errGitChanged))
+			iso.step, e.path, describeSig(before, after), ErrRunAborted))
 		return
 	}
 	iso.restoreGitMode(e, fail)
@@ -688,17 +683,17 @@ func (iso *isolation) checkGitRemoved() error {
 	var errs []error
 	for path := range iso.gitSnapshot {
 		if !iso.seenGit[path] {
-			errs = append(errs, fmt.Errorf("agent step %q: the git entry %s is gone: %w", iso.step, path, errGitChanged))
+			errs = append(errs, fmt.Errorf("agent step %q: the git entry %s is gone: %w", iso.step, path, ErrRunAborted))
 		}
 	}
 	return errors.Join(errs...)
 }
 
-// restoreModes gives each folder whose mode or ACL the isolation changed its
-// mode back and removes the ACL, and takes back the access to the private
-// folder of the run, through the descriptors that the isolation kept.
+// restoreModes gives each folder whose mode the isolation changed its mode
+// back, and takes back the access to the private folder of the run, through
+// the descriptors that the isolation kept.
 func (iso *isolation) restoreModes() error {
-	return errors.Join(iso.restoreDirModes(iso.protected), iso.restorePassDirs(), iso.closeRunFolder())
+	return errors.Join(iso.restoreDirModes(iso.protected), iso.closeRunFolder())
 }
 
 // restoreDirModes gives each folder of dirs its mode back and forgets it.
