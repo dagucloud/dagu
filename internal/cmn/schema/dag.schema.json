@@ -3346,6 +3346,19 @@
         },
         {
           "if": {
+            "properties": {
+              "action": { "const": "agent.run" },
+              "with": {
+                "properties": { "provider": { "type": "string", "pattern": "^[\u0009-\u000d\u0020\u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]*codex[\u0009-\u000d\u0020\u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]*$" } },
+                "required": ["provider"]
+              }
+            },
+            "required": ["action", "with", "output_schema"]
+          },
+          "then": false
+        },
+        {
+          "if": {
             "properties": { "action": { "const": "browser.extract" } },
             "required": ["action"]
           },
@@ -7447,8 +7460,14 @@
             "required": ["provider"]
           },
           "then": {
-            "properties": {
-              "tools": { "not": { "required": ["builtin"] } }
+            "not": {
+              "anyOf": [
+                { "required": ["dags"] },
+                { "required": ["tools"] },
+                { "required": ["skills"] },
+                { "required": ["max_tool_iterations"] },
+                { "required": ["max_tool_calls"] }
+              ]
             }
           }
         }

@@ -63,6 +63,9 @@ var cliEffortLevels = map[string][]string{
 type agentRunDraft struct {
 	with map[string]any
 	ok   bool
+	// outputSchema reports that the step has the key output_schema, also
+	// with the value null.
+	outputSchema bool
 }
 
 // normalizeAgentRunAction keeps the with of an agent.run step. The checks need
@@ -71,7 +74,8 @@ func normalizeAgentRunAction(normalized map[string]any, with map[string]any) err
 	if with == nil {
 		with = map[string]any{}
 	}
-	normalized["agent_run"] = &agentRunDraft{with: with, ok: true}
+	_, outputSchema := normalized[outputSchemaKey]
+	normalized["agent_run"] = &agentRunDraft{with: with, ok: true, outputSchema: outputSchema}
 	delete(normalized, "with")
 	delete(normalized, "action")
 	return nil
@@ -347,7 +351,7 @@ func readAgentRun(ctx stepBuildContext, src agentRunSource, s *step) (*ir.AgentR
 		for _, key := range codexPendingKeys {
 			present := src.has(key)
 			if key == outputSchemaKey {
-				present = s.OutputSchema != nil
+				present = s.AgentRun.outputSchema
 			}
 			if present {
 				run.PendingKeys = append(run.PendingKeys, key)

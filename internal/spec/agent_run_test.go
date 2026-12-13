@@ -887,6 +887,10 @@ steps:
 	}, "\n"))
 	require.NotNil(t, dag.Steps[0].AgentRun, "the compiled form stays for dagu validate")
 
+	// The key output_schema is refused as written, also with the value null.
+	_, err = loadAgentRun(t, t.TempDir(), "steps:\n  - id: s\n    action: agent.run\n    output_schema: null\n    with: { provider: codex, prompt: hello }\n")
+	require.EqualError(t, err, "field 'steps.s.output_schema': key \"output_schema\" "+refused)
+
 	_, err = loadAgentRun(t, t.TempDir(), "handler_on:\n  exit:\n    action: agent.run\n    with: { provider: codex, prompt: report, dags: [{ name: lookup }] }\n")
 	require.EqualError(t, err, "field 'handler_on.exit.with.dags': key \"dags\" "+refused)
 
