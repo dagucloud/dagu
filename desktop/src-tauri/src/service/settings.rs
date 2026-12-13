@@ -28,6 +28,7 @@ const PROFILE_ID: &str = "id";
 const PROFILE_CREDENTIALS: &str = "credentials";
 const DESKTOP_USER: &str = "desktopUser";
 const NOTIFICATIONS: &str = "notifications";
+const LOCALE: &str = "locale";
 const MUTED: &str = "muted";
 
 /// Orders the updates of this process, which share a temporary file name.
@@ -52,6 +53,9 @@ pub(crate) struct Settings {
     pub(crate) desktop_user: Option<DesktopUser>,
     #[serde(default)]
     pub(crate) notifications: Notifications,
+    /// The language that the user chose in the web UI of the window, for
+    /// the app's own text.
+    pub(crate) locale: Option<String>,
 }
 
 /// The notifications that the user turned off, by the key of the status of
@@ -197,6 +201,11 @@ pub(crate) fn set_startup(settings: &mut Map<String, Value>, startup: Startup) {
 /// Records port as the port of the service.
 pub(crate) fn set_port(settings: &mut Map<String, Value>, port: u16) {
     settings.insert(PORT.to_owned(), port.into());
+}
+
+/// Records locale as the language of the app's own text.
+pub(crate) fn set_locale(settings: &mut Map<String, Value>, locale: &str) {
+    settings.insert(LOCALE.to_owned(), locale.into());
 }
 
 /// Turns the notifications of the status with key on or off.

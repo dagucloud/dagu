@@ -12,10 +12,6 @@ const desktopKeys = (() => {
     palette: 'Control+K', back: 'Alt+ArrowLeft', forward: 'Alt+ArrowRight',
     reload: 'Control+R',
   };
-  const labels = {
-    palette: 'Command palette', back: 'Go back', forward: 'Go forward',
-    reload: 'Reload page', settings: 'Desktop settings', help: 'Keyboard shortcuts',
-  };
   const symbols = { Meta: '⌘', Control: mac ? '⌃' : 'Ctrl', Shift: mac ? '⇧' : 'Shift',
     Alt: mac ? '⌥' : 'Alt', ArrowLeft: '←', ArrowRight: '→', ArrowUp: '↑', ArrowDown: '↓' };
   const punctuation = { Comma: ',', Slash: '/', Period: '.', BracketLeft: '[', BracketRight: ']' };
@@ -49,5 +45,5 @@ const desktopKeys = (() => {
     if (mac && !bindings.forward && key === 'Alt+ArrowRight') return 'forward';
   }
 
-  return { mac, defaults, labels, chord, display, actionFor };
+  return { mac, defaults, chord, display, actionFor };
 })();

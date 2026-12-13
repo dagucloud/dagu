@@ -18,6 +18,7 @@
     "allow-show-shortcuts",
     "allow-read-notifications",
     "allow-set-up-notifications",
-    "allow-set-notified"
+    "allow-set-notified",
+    "allow-read-messages"
   ]
 }

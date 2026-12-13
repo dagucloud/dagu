@@ -17,6 +17,7 @@ use serde::Serialize;
 use tauri::{AppHandle, Manager, State, Url, WebviewUrl, WebviewWindowBuilder};
 
 use super::{Tray, login, poll_now, restart, save, tell};
+use crate::i18n::{t, tf};
 use crate::service::credentials::{BROWSER_PASSWORD, Credentials, Keychain, Store};
 use crate::service::settings::{self, Settings, Startup};
 #[cfg(target_os = "linux")]
@@ -26,7 +27,6 @@ use crate::window::{self, Locator};
 
 const LABEL: &str = "settings";
 const PAGE: &str = "settings.html";
-const TITLE: &str = "Dagu Desktop Settings";
 // Windows has no developer tools or maintenance sections.
 const SIZE: (f64, f64) = (560.0, if cfg!(windows) { 660.0 } else { 760.0 });
 /// The variable of the peer token, which the keychain keeps when the
@@ -39,19 +39,13 @@ const PEER_CA_FILE: [&str; 2] = ["coordinator", "peer-ca.crt"];
 /// which leaves out characters that look alike: about 116 bits.
 const PASSWORD_LENGTH: usize = 20;
 const PASSWORD_ALPHABET: &[u8] = b"abcdefghijkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789";
-const CHANGE: &str = "Set New Password";
-const REMOVE: &str = "Remove and Quit";
-const REMOVE_QUESTION: &str = if cfg!(target_os = "macos") {
-    "Prepare to uninstall Dagu Desktop?"
-} else {
-    "Remove Dagu Desktop?"
-};
+/// The key of the end of the question that removes the app, which says
+/// how the user finishes.
 const REMOVE_ENDING: &str = if cfg!(target_os = "macos") {
-    "Dagu Desktop will quit and remove its background service. Move the app to the Trash to finish. Reopening it restores the service."
+    "settings.removeEndingMac"
 } else {
-    "Dagu Desktop then quits. Delete the AppImage to finish."
+    "settings.removeEndingAppImage"
 };
-const CANCEL: &str = "Cancel";
 /// The third-party notices that the bundles carry
 /// (`packaging/notices/generate.sh`).
 const NOTICES: &str = "THIRD-PARTY-NOTICES.txt";
@@ -92,7 +86,7 @@ pub(crate) struct View {
 
 /// Shows the Settings window, and opens it when it is not open.
 pub(super) fn open(app: &AppHandle) {
-    open_panel(app, LABEL, PAGE, TITLE, SIZE);
+    open_panel(app, LABEL, PAGE, t("settings.title"), SIZE);
 }
 
 /// Opens the key bindings even when the local service is unavailable.
@@ -106,7 +100,7 @@ pub(super) fn open_shortcuts(app: &AppHandle) {
         app,
         super::SHORTCUTS,
         "shortcuts.html",
-        "Keyboard Shortcuts",
+        t("shortcuts.title"),
         (520.0, height),
     );
 }
@@ -180,13 +174,16 @@ pub(crate) async fn save_startup(app: AppHandle, startup: Startup) -> Result<(),
         || (startup.launch_at_login && previous.start_minimized != startup.start_minimized);
     if login_changed {
         if matches!(*registration, Registration::Other(_)) {
-            return Err("Switch to this installation before changing login settings.".to_owned());
+            return Err(t("settings.switchFirst").to_owned());
         }
-        login::apply(startup).map_err(|err| format!("Cannot update the login item: {err}"))?;
+        login::apply(startup).map_err(|err| tf("settings.cannotUpdateLogin", &[("err", &err)]))?;
     }
     if let Err(err) = save(|settings| settings::set_startup(settings, startup)) {
         if login_changed && let Err(restore) = login::apply(previous) {
-            return Err(format!("{err} Cannot restore the login item: {restore}"));
+            return Err(tf(
+                "settings.cannotRestoreLogin",
+                &[("err", &err), ("restore", &restore)],
+            ));
         }
         return Err(err);
     }
@@ -203,7 +200,7 @@ pub(crate) async fn set_schedules_paused(app: AppHandle, paused: bool) -> Result
 #[tauri::command]
 pub(crate) async fn save_port(app: AppHandle, port: u16) -> Result<(), String> {
     if port == 0 {
-        return Err("Choose a port from 1 to 65535.".to_owned());
+        return Err(t("settings.portRange").to_owned());
     }
     save(|settings| settings::set_port(settings, port))?;
     restart()?;
@@ -224,16 +221,8 @@ pub(crate) async fn save_coordinator(app: AppHandle, enabled: bool) -> Result<()
 #[tauri::command]
 pub(crate) async fn show_peer_token(app: AppHandle) -> Result<(), String> {
     let settings = read()?;
-    let token = peer_token(&settings, &Keychain)?.ok_or(
-        "The coordinator has no peer token yet. Turn the coordinator on and start Dagu first.",
-    )?;
-    tell(
-        &app,
-        format!(
-            "Workers on this computer send this peer token to the coordinator, \
-             unless the Dagu config sets peer.token:\n\n{token}"
-        ),
-    );
+    let token = peer_token(&settings, &Keychain)?.ok_or(t("settings.noPeerToken"))?;
+    tell(&app, tf("settings.peerToken", &[("token", &token)]));
     Ok(())
 }
 
@@ -242,10 +231,10 @@ pub(crate) async fn show_peer_token(app: AppHandle) -> Result<(), String> {
 pub(crate) async fn show_browser_password(app: AppHandle) -> Result<(), String> {
     let password = Keychain
         .get(BROWSER_PASSWORD)?
-        .ok_or("Dagu Desktop keeps no browser password. Set a new one.")?;
+        .ok_or(t("settings.noBrowserPassword"))?;
     tell(
         &app,
-        format!("Browsers sign in to Dagu with this password:\n\n{password}"),
+        tf("settings.browserPassword", &[("password", &password)]),
     );
     Ok(())
 }
@@ -260,13 +249,15 @@ pub(crate) async fn change_browser_password(app: AppHandle) -> Result<(), String
         .desktop_user
         .filter(|user| user.created)
         .map(|user| user.user_id)
-        .ok_or("Dagu Desktop sets only the password of a desktop user that it created.")?;
-    let message =
-        "Set a new browser password?\n\nBrowsers then sign in with the new password only.";
-    let buttons = MessageButtons::OkCancelCustom(CHANGE.to_owned(), CANCEL.to_owned());
+        .ok_or(t("settings.notOwnPassword"))?;
+    let message = t("settings.newPasswordQuestion");
+    let buttons = MessageButtons::OkCancelCustom(
+        t("settings.setNewPassword").to_owned(),
+        t("dialog.cancel").to_owned(),
+    );
     let asking = app.clone();
     window::ask(&asking, message.to_owned(), buttons, move |answer| {
-        if !window::chose(&answer, CHANGE) {
+        if !window::chose(&answer, t("settings.setNewPassword")) {
             return;
         }
         let message = match set_browser_password(&app, &user_id) {
@@ -283,17 +274,16 @@ pub(crate) async fn change_browser_password(app: AppHandle) -> Result<(), String
 #[tauri::command]
 pub(crate) fn remove_app(app: AppHandle) -> Result<(), String> {
     if !removable() {
-        return Err("Remove Dagu Desktop with the way you installed it.".to_owned());
+        return Err(t("settings.removeElsewhere").to_owned());
     }
-    let message = format!(
-        "{REMOVE_QUESTION}\n\n\
-         Dagu stops and no longer starts at login. Runs in progress keep running, \
-         and your workflows and data stay.\n\n{REMOVE_ENDING}"
+    let message = format!("{}\n\n{}", t("settings.removeQuestion"), t(REMOVE_ENDING));
+    let buttons = MessageButtons::OkCancelCustom(
+        t("settings.removeAndQuit").to_owned(),
+        t("dialog.cancel").to_owned(),
     );
-    let buttons = MessageButtons::OkCancelCustom(REMOVE.to_owned(), CANCEL.to_owned());
     let asking = app.clone();
     window::ask(&asking, message, buttons, move |answer| {
-        if !window::chose(&answer, REMOVE) {
+        if !window::chose(&answer, t("settings.removeAndQuit")) {
             return;
         }
         match remove() {
@@ -308,7 +298,7 @@ pub(crate) fn remove_app(app: AppHandle) -> Result<(), String> {
 fn remove() -> Result<(), String> {
     #[cfg(target_os = "linux")]
     {
-        let not_removed = |err: std::io::Error| format!("Cannot remove the login item: {err}");
+        let not_removed = |err: std::io::Error| tf("settings.cannotRemoveLogin", &[("err", &err)]);
         // The login item may start the link that removing deletes.
         let started = login::executable().map_err(not_removed)?;
         crate::service::systemd::remove()?;
@@ -318,7 +308,7 @@ fn remove() -> Result<(), String> {
     #[cfg(target_os = "macos")]
     {
         crate::service::agent::remove()?;
-        login::remove().map_err(|err| format!("Cannot remove the login item: {err}"))?;
+        login::remove().map_err(|err| tf("settings.cannotRemoveLogin", &[("err", &err)]))?;
     }
     Ok(())
 }
@@ -333,10 +323,10 @@ pub(crate) async fn show_shortcuts(app: AppHandle) {
 /// the user chose for text files.
 #[tauri::command]
 pub(crate) async fn show_notices() -> Result<(), String> {
-    let executable = std::env::current_exe()
-        .map_err(|err| format!("Cannot find the Dagu Desktop executable: {err}"))?;
+    let executable =
+        std::env::current_exe().map_err(|err| tf("settings.noExecutable", &[("err", &err)]))?;
     window::open(notices_of(&executable))
-        .map_err(|err| format!("Cannot open the third-party notices: {err}"))
+        .map_err(|err| tf("settings.cannotOpenNotices", &[("err", &err)]))
 }
 
 /// Returns the third-party notices of the app at executable: in the app
@@ -357,13 +347,14 @@ fn set_browser_password(app: &AppHandle, user_id: &str) -> Result<String, String
     let password = new_password()?;
     app.state::<Arc<Locator>>()
         .reset_password(user_id, &password)
-        .map_err(|err| format!("Cannot set the browser password: {err}"))?;
+        .map_err(|err| tf("settings.cannotSetPassword", &[("err", &err)]))?;
     let kept = match Keychain.set(BROWSER_PASSWORD, &password) {
         Ok(()) => String::new(),
-        Err(err) => format!("\n\nThe keychain could not keep it ({err}), so note it now."),
+        Err(err) => format!("\n\n{}", tf("settings.keychainFailed", &[("err", &err)])),
     };
     Ok(format!(
-        "Browsers now sign in to Dagu with this password:\n\n{password}{kept}"
+        "{}{kept}",
+        tf("settings.newBrowserPassword", &[("password", &password)])
     ))
 }
 
@@ -375,7 +366,8 @@ pub(crate) fn new_password() -> Result<String, String> {
     let mut password = String::with_capacity(PASSWORD_LENGTH);
     while password.len() < PASSWORD_LENGTH {
         let mut bytes = [0u8; 2 * PASSWORD_LENGTH];
-        getrandom::fill(&mut bytes).map_err(|err| format!("Cannot make a password: {err}"))?;
+        getrandom::fill(&mut bytes)
+            .map_err(|err| tf("settings.cannotMakePassword", &[("err", &err)]))?;
         password.extend(
             bytes
                 .iter()
@@ -389,8 +381,7 @@ pub(crate) fn new_password() -> Result<String, String> {
 }
 
 fn read() -> Result<Settings, String> {
-    let desktop =
-        desktop_folder().map_err(|err| format!("Cannot find the Dagu Desktop folder: {err}"))?;
+    let desktop = desktop_folder().map_err(|err| tf("error.desktopFolder", &[("err", &err)]))?;
     settings::read(&settings_file(&desktop)).map_err(|err| err.to_string())
 }
 
@@ -454,7 +445,7 @@ fn peer_token(settings: &Settings, keychain: &dyn Credentials) -> Result<Option<
     match fs::read_to_string(in_folder(Path::new(data), &PEER_TOKEN_FILE)) {
         Ok(token) => Ok(Some(token.trim().to_owned()).filter(|token| !token.is_empty())),
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(err) => Err(format!("Cannot read the peer token: {err}")),
+        Err(err) => Err(tf("settings.cannotReadPeerToken", &[("err", &err)])),
     }
 }
 

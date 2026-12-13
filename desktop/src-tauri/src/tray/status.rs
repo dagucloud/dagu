@@ -7,6 +7,7 @@
 
 use std::time::Duration;
 
+use crate::i18n::{t, tf};
 use crate::runs::Attention;
 use crate::service::{Registration, State, Status};
 use crate::update::Offer;
@@ -15,12 +16,7 @@ use crate::window::Report;
 /// How long Dagu has to be ready after a handoff before the tray says it
 /// is not.
 pub(super) const HANDOFF_READY: Duration = Duration::from_secs(60);
-const NOT_READY: &str = "The updated Dagu is not ready";
 const ADMISSION_CLOSED: &str = "closed";
-const OTHER_SERVER: &str = "Another Dagu serves this profile at";
-const WHILE_OPEN: &str =
-    "Without a systemd user manager, Dagu runs only while Dagu Desktop is open";
-const UNTIL_LOGOUT: &str = "Without lingering, Dagu runs only while you are logged in";
 
 /// The state of the web UI.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -131,12 +127,12 @@ impl View {
     /// Returns the first line of the menu, with the color of its dot.
     pub(super) fn status(&self) -> (Dot, &'static str) {
         match self.web {
-            Web::Ready if self.paused == Some(true) => (Dot::Yellow, "Dagu is running"),
-            Web::Ready => (Dot::Green, "Dagu is running"),
-            Web::Starting => (Dot::Yellow, "Dagu is starting"),
-            Web::Stopping => (Dot::Yellow, "Dagu is stopping"),
-            Web::Stopped => (Dot::Gray, "Dagu is stopped"),
-            Web::Failed => (Dot::Red, "Dagu failed"),
+            Web::Ready if self.paused == Some(true) => (Dot::Yellow, t("status.running")),
+            Web::Ready => (Dot::Green, t("status.running")),
+            Web::Starting => (Dot::Yellow, t("status.starting")),
+            Web::Stopping => (Dot::Yellow, t("status.stopping")),
+            Web::Stopped => (Dot::Gray, t("status.stopped")),
+            Web::Failed => (Dot::Red, t("status.failed")),
         }
     }
 
@@ -148,12 +144,12 @@ impl View {
             return None;
         }
         let line = match (self.scheduler, self.paused) {
-            (_, Some(true)) => ("Schedules are paused", Some(true)),
-            (Scheduler::Active, _) => ("Schedules are running", Some(false)),
-            (Scheduler::Starting, _) => ("Scheduler: starting", None),
-            (Scheduler::Standby, _) => ("Scheduler: on standby", None),
-            (Scheduler::NotRunning, _) => ("Scheduler: not running", None),
-            (Scheduler::Unknown, _) => ("Scheduler: unknown", None),
+            (_, Some(true)) => (t("status.schedulesPaused"), Some(true)),
+            (Scheduler::Active, _) => (t("status.schedulesRunning"), Some(false)),
+            (Scheduler::Starting, _) => (t("status.schedulerStarting"), None),
+            (Scheduler::Standby, _) => (t("status.schedulerStandby"), None),
+            (Scheduler::NotRunning, _) => (t("status.schedulerNotRunning"), None),
+            (Scheduler::Unknown, _) => (t("status.schedulerUnknown"), None),
         };
         Some(line)
     }
@@ -163,9 +159,12 @@ impl View {
         let (waiting, failed) = (self.runs.waiting.len(), self.runs.failed.len());
         let line = match (waiting, failed) {
             (0, 0) => return None,
-            (waiting, 0) => format!("{waiting} waiting for approval"),
-            (0, failed) => format!("{failed} failed"),
-            (waiting, failed) => format!("{waiting} waiting for approval, {failed} failed"),
+            (waiting, 0) => tf("status.runsWaiting", &[("waiting", &waiting)]),
+            (0, failed) => tf("status.runsFailed", &[("failed", &failed)]),
+            (waiting, failed) => tf(
+                "status.runsWaitingAndFailed",
+                &[("waiting", &waiting), ("failed", &failed)],
+            ),
         };
         Some(line)
     }
@@ -189,7 +188,7 @@ pub(super) fn describe(seen: &Observation<'_>) -> View {
         // Another server serves the profile while Dagu Desktop's service is
         // stopped or failed.
         (Ok(status), Some(url)) if matches!(status.state, State::Stopped | State::Failed) => {
-            notices.push(format!("{OTHER_SERVER} {url}"));
+            notices.push(tf("status.otherServer", &[("url", &url)]));
             let web = if status.state == State::Failed {
                 Web::Failed
             } else {
@@ -213,25 +212,27 @@ pub(super) fn describe(seen: &Observation<'_>) -> View {
                 State::Starting | State::Running => Control::Stop,
             };
             if status.state == State::Failed {
-                notices.push("Dagu keeps stopping".to_owned());
+                notices.push(t("status.keepsStopping").to_owned());
                 notices.extend(status.message.clone());
             }
             if status.state == State::Running {
                 if let (None, Some(err)) = (&status.url, &status.tcp_error) {
                     port_failed = true;
                     notices.push(match (seen.port, seen.holder) {
-                        (Some(port), Some(holder)) => format!("Port {port} is in use by {holder}"),
-                        _ => format!("Browsers cannot reach Dagu: {err}"),
+                        (Some(port), Some(holder)) => {
+                            tf("status.portInUse", &[("port", &port), ("holder", &holder)])
+                        }
+                        _ => tf("error.browsersCannotReach", &[("err", &err)]),
                     });
                 }
                 if let Some(err) = &status.socket_error {
-                    notices.push(format!("The window cannot reach Dagu: {err}"));
+                    notices.push(tf("status.windowCannotReach", &[("err", &err)]));
                 }
             }
             (web, Some(control))
         }
         (Err(_), Some(url)) if health.is_none() => {
-            notices.push(format!("{OTHER_SERVER} {url}"));
+            notices.push(tf("status.otherServer", &[("url", &url)]));
             (Web::Ready, None)
         }
         (Err(why), _) => {
@@ -257,14 +258,14 @@ pub(super) fn describe(seen: &Observation<'_>) -> View {
     if let Some(health) = health {
         if scheduler == Scheduler::Standby {
             notices.push(match &health.active_scheduler {
-                Some(host) => format!("The scheduler on {host} runs the schedules"),
-                None => "Another scheduler runs the schedules".to_owned(),
+                Some(host) => tf("status.schedulerOnHost", &[("host", &host)]),
+                None => t("status.otherScheduler").to_owned(),
             });
         }
         if let Some(reason) = refused
             && !migrating
         {
-            notices.push(format!("The window cannot sign in: {reason}"));
+            notices.push(tf("status.windowCannotSignIn", &[("reason", &reason)]));
         }
         if migrating {
             let runs = health
@@ -272,22 +273,22 @@ pub(super) fn describe(seen: &Observation<'_>) -> View {
                 .as_ref()
                 .map_or(0, |migration| migration.waiting_for.len());
             notices.push(match runs {
-                0 => "Dagu is updating its data".to_owned(),
-                1 => "Update waiting for 1 run".to_owned(),
-                runs => format!("Update waiting for {runs} runs"),
+                0 => t("status.migrating").to_owned(),
+                1 => t("status.updateWaitingForOne").to_owned(),
+                runs => tf("status.updateWaitingFor", &[("runs", &runs)]),
             });
         } else if web != Web::Stopping
             && health.admission.as_deref() == Some(ADMISSION_CLOSED)
             && let Some(reason) = &health.admission_reason
         {
-            notices.push(format!("Dagu starts no runs: {reason}"));
+            notices.push(tf("status.admissionClosed", &[("reason", &reason)]));
         }
     }
     match seen.registration {
         Registration::Registered | Registration::NeedsApproval => {}
-        Registration::Other(owner) => notices.push(format!("Dagu runs from {owner}")),
-        Registration::WhileOpen => notices.push(WHILE_OPEN.to_owned()),
-        Registration::UntilLogout => notices.push(UNTIL_LOGOUT.to_owned()),
+        Registration::Other(owner) => notices.push(tf("status.runsFrom", &[("owner", &owner)])),
+        Registration::WhileOpen => notices.push(t("status.whileOpen").to_owned()),
+        Registration::UntilLogout => notices.push(t("status.untilLogout").to_owned()),
     }
     View {
         web,
@@ -314,7 +315,7 @@ pub(super) fn after_handoff(view: &mut View, previous: &str, overdue: bool, migr
     if !overdue || !matches!(view.web, Web::Starting | Web::Failed) || view.migrating {
         return;
     }
-    view.notices.push(NOT_READY.to_owned());
+    view.notices.push(t("status.notReady").to_owned());
     if !migrated {
         view.previous_release = Some(previous.to_owned());
     }
@@ -341,12 +342,12 @@ mod tests {
 
         let mut view = failed.clone();
         after_handoff(&mut view, "2.25.0", true, false);
-        assert_eq!(view.notices, [NOT_READY]);
+        assert_eq!(view.notices, [t("status.notReady")]);
         assert_eq!(view.previous_release.as_deref(), Some("2.25.0"));
 
         let mut view = failed.clone();
         after_handoff(&mut view, "2.25.0", true, true);
-        assert_eq!(view.notices, [NOT_READY]);
+        assert_eq!(view.notices, [t("status.notReady")]);
         assert_eq!(view.previous_release, None);
 
         for web in [Web::Ready, Web::Starting, Web::Stopped] {
@@ -416,7 +417,7 @@ mod tests {
         seen.registration = Registration::WhileOpen;
         let view = describe(&seen);
         assert_eq!(view.registration, Registration::WhileOpen);
-        assert_eq!(view.notices, [WHILE_OPEN]);
+        assert_eq!(view.notices, [t("status.whileOpen")]);
         seen.registration = Registration::Other("the Dagu Desktop package");
         let view = describe(&seen);
         assert_eq!(view.notices, ["Dagu runs from the Dagu Desktop package"]);

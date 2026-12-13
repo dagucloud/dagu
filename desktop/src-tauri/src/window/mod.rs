@@ -114,6 +114,13 @@ const GO_TO_PAGE: &str = r"(() => {
 pub(crate) fn run(hidden: bool) {
     #[cfg(windows)]
     webview2::clear_arguments_variable();
+    let chosen = crate::service::desktop_folder()
+        .and_then(|desktop| {
+            crate::service::settings::read(&crate::service::settings_file(&desktop))
+        })
+        .ok()
+        .and_then(|settings| settings.locale);
+    crate::i18n::init(chosen.as_deref());
     let builder = tauri::Builder::default();
     #[cfg(target_os = "macos")]
     let builder = builder.menu(shortcuts::menu);
@@ -190,6 +197,8 @@ pub(crate) fn build(builder: tauri::Builder<Wry>) -> App<Wry> {
             tray::settings::remove_app,
             tray::settings::show_notices,
             tray::settings::show_shortcuts,
+            crate::i18n::read_messages,
+            crate::i18n::set_locale,
             crate::notify::read_notifications,
             crate::notify::set_up_notifications,
             crate::notify::set_notified,
@@ -220,6 +229,28 @@ pub(crate) fn build(builder: tauri::Builder<Wry>) -> App<Wry> {
         })
         .build(tauri::generate_context!())
         .expect("Dagu Desktop failed to start")
+}
+
+/// Shows the menus again in the language of the app: the tray's, and on
+/// macOS the menu bar of the windows.
+pub(crate) fn relabel(app: &AppHandle) {
+    crate::tray::relabel(app);
+    #[cfg(target_os = "macos")]
+    if crate::tray::shown(app) {
+        // The menu bar of a focused window leaves its keys to the page.
+        let focused = app
+            .webview_windows()
+            .values()
+            .any(|window| window.is_focused().unwrap_or(false));
+        let menu = if focused {
+            crate::tray::app_menu(app, None, None)
+        } else {
+            shortcuts::menu(app)
+        };
+        if let Err(err) = menu.and_then(|menu| app.set_menu(menu)) {
+            eprintln!("Dagu Desktop: cannot update the menu bar: {err}");
+        }
+    }
 }
 
 /// Shows the window of Dagu, and opens one when none is open.
@@ -404,10 +435,18 @@ fn open_window(app: &AppHandle, url: WebviewUrl, visible: bool) -> tauri::Result
         // Tauri's handler takes file drops from the page on every platform,
         // and the app uses none of its events: the page gets HTML5 drops.
         .disable_drag_drop_handler()
-        .initialization_script(BRIDGE.replace("__ORIGIN__", &origin).replace(
-            "/* desktop keys */",
-            include_str!("../../../splash/keys.js"),
-        ))
+        .initialization_script(
+            BRIDGE
+                .replace("__ORIGIN__", &origin)
+                .replace(
+                    "__LOCALE__",
+                    &serde_json::to_string(crate::i18n::locale()).expect("a string is JSON"),
+                )
+                .replace(
+                    "/* desktop keys */",
+                    include_str!("../../../splash/keys.js"),
+                ),
+        )
         .on_navigation(move |url| match policy::destination(url) {
             // The first page of the window on Windows is blank, until the
             // runtime check navigates it to the UI.

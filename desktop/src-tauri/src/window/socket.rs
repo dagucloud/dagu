@@ -18,6 +18,7 @@ use serde::de::DeserializeOwned;
 use super::http;
 use super::os::{self, Socket};
 use super::streams::{EventParser, StreamEvent};
+use crate::i18n::{t, tf};
 
 /// How long connecting and checking a connection may take.
 const CHECK_TIMEOUT: Duration = Duration::from_secs(10);
@@ -290,7 +291,7 @@ impl Locator {
             Err(err) => Self {
                 desktop: PathBuf::new(),
                 run: PathBuf::new(),
-                profile: Mutex::new(Err(format!("Cannot find the Dagu Desktop folder: {err}"))),
+                profile: Mutex::new(Err(tf("error.desktopFolder", &[("err", &err)]))),
                 server: Mutex::default(),
             },
         }
@@ -387,12 +388,12 @@ impl Locator {
             connection.api_path.trim_end_matches('/')
         );
         let (status, reply) = exchange(&connection.socket, "GET", &target, &[], true)
-            .map_err(|err| format!("Dagu did not answer: {err}"))?;
+            .map_err(|err| tf("socket.noAnswer", &[("err", &err)]))?;
         if status != 200 {
             return Err(api_message(&reply, status));
         }
-        let current: CurrentUser =
-            serde_json::from_slice(&reply).map_err(|err| format!("Dagu answered badly: {err}"))?;
+        let current: CurrentUser = serde_json::from_slice(&reply)
+            .map_err(|err| tf("socket.badAnswer", &[("err", &err)]))?;
         Ok(current.user.username)
     }
 
@@ -421,12 +422,12 @@ impl Locator {
             connection.api_path.trim_end_matches('/')
         );
         let (status, reply) = exchange(&connection.socket, "GET", &target, &[], true)
-            .map_err(|err| format!("Dagu did not answer: {err}"))?;
+            .map_err(|err| tf("socket.noAnswer", &[("err", &err)]))?;
         if status != 200 {
             return Err(api_message(&reply, status));
         }
-        let pause: SchedulerPause =
-            serde_json::from_slice(&reply).map_err(|err| format!("Dagu answered badly: {err}"))?;
+        let pause: SchedulerPause = serde_json::from_slice(&reply)
+            .map_err(|err| tf("socket.badAnswer", &[("err", &err)]))?;
         Ok(pause.paused)
     }
 
@@ -446,11 +447,11 @@ impl Locator {
             true,
             MAX_ACTIVITY_SIZE,
         )
-        .map_err(|err| format!("Dagu did not answer: {err}"))?;
+        .map_err(|err| tf("socket.noAnswer", &[("err", &err)]))?;
         if status != 200 {
             return Err(api_message(&reply, status));
         }
-        serde_json::from_slice(&reply).map_err(|err| format!("Dagu answered badly: {err}"))
+        serde_json::from_slice(&reply).map_err(|err| tf("socket.badAnswer", &[("err", &err)]))
     }
 
     /// Pauses or resumes the scheduler as the desktop user, which needs
@@ -487,8 +488,8 @@ impl Locator {
             connection.api_path.trim_end_matches('/'),
             utf8_percent_encode(topic, NON_ALPHANUMERIC)
         );
-        let unanswered = |err: io::Error| format!("Dagu did not answer: {err}");
-        let badly = |err: serde_json::Error| format!("Dagu answered badly: {err}");
+        let unanswered = |err: io::Error| tf("socket.noAnswer", &[("err", &err)]);
+        let badly = |err: serde_json::Error| tf("socket.badAnswer", &[("err", &err)]);
         socket
             .set_read_timeout(Some(STREAM_TIMEOUT))
             .map_err(unanswered)?;
@@ -553,9 +554,9 @@ impl Locator {
             let connection = self.connect().map_err(|err| err.0)?;
             let target = format!("{}/{route}", connection.api_path.trim_end_matches('/'));
             exchange(&connection.socket, method, &target, body, true)
-                .map_err(|err| format!("Dagu did not answer: {err}"))
+                .map_err(|err| tf("socket.noAnswer", &[("err", &err)]))
         };
-        let badly = |err: serde_json::Error| format!("Dagu answered badly: {err}");
+        let badly = |err: serde_json::Error| tf("socket.badAnswer", &[("err", &err)]);
         let (status, reply) = send("GET", API_KEYS, &[])?;
         if status != 200 {
             return Err(api_message(&reply, status));
@@ -609,7 +610,7 @@ impl Locator {
         }))
         .map_err(|err| unanswered(err.to_string()))?;
         let (status, reply) = exchange(&connection.socket, "POST", &target, &body, true)
-            .map_err(|err| unanswered(format!("Dagu did not answer: {err}")))?;
+            .map_err(|err| unanswered(tf("socket.noAnswer", &[("err", &err)])))?;
         if status != 200 {
             return Err(Refusal {
                 status,
@@ -617,7 +618,7 @@ impl Locator {
             });
         }
         serde_json::from_slice(&reply)
-            .map_err(|err| unanswered(format!("Dagu answered badly: {err}")))
+            .map_err(|err| unanswered(tf("socket.badAnswer", &[("err", &err)])))
     }
 
     /// Returns a checked connection to the server, with the server and its
@@ -789,7 +790,7 @@ fn check(
 /// and returns Ok when the server answers 200, else the server's message.
 fn call(socket: &Socket, method: &str, target: &str, body: &[u8]) -> Result<(), String> {
     let (status, reply) = exchange(socket, method, target, body, false)
-        .map_err(|err| format!("Dagu did not answer: {err}"))?;
+        .map_err(|err| tf("socket.noAnswer", &[("err", &err)]))?;
     if status == 200 {
         return Ok(());
     }
@@ -809,7 +810,7 @@ fn is_route_id(id: &str) -> bool {
 pub(super) fn api_message(reply: &[u8], status: u16) -> String {
     serde_json::from_slice::<ApiError>(reply)
         .map(|err| err.message)
-        .unwrap_or_else(|_| format!("Dagu answered {status}"))
+        .unwrap_or_else(|_| tf("socket.answered", &[("status", &status)]))
 }
 
 /// Sends a request on socket, and returns the status of the reply, with
@@ -856,7 +857,7 @@ fn read_profile(path: &Path) -> Result<String, String> {
             path.display()
         )
     };
-    let no_profile = || "Dagu Desktop has no Dagu profile yet.".to_owned();
+    let no_profile = || t("socket.noProfile").to_owned();
     let data = match fs::read(path) {
         Ok(data) => data,
         Err(err) if err.kind() == io::ErrorKind::NotFound => return Err(no_profile()),

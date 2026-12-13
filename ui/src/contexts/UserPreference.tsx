@@ -5,6 +5,7 @@ import React, {
   useState,
   useSyncExternalStore,
 } from 'react';
+import { desktopBridge, isDesktopSession } from '@/lib/desktopSession';
 import { writeLocalStorage } from '@/lib/local-storage-migration';
 
 export type DAGRunsViewMode = 'list' | 'grouped';
@@ -26,6 +27,8 @@ export type UserPreferences = {
   logOrder: LogOrder;
   theme: ThemePreference;
   locale: Locale;
+  /** Set once the user picks a language, which then wins over the app's. */
+  localeChosen: boolean;
   safeMode: boolean;
   wikiSortField: WikiSortField;
   wikiSortOrder: WikiSortOrder;
@@ -47,6 +50,7 @@ const defaultPreferences: UserPreferences = {
   logOrder: 'oldToNew',
   theme: 'system',
   locale: 'en',
+  localeChosen: false,
   safeMode: false,
   wikiSortField: 'type',
   wikiSortOrder: 'asc',
@@ -75,6 +79,15 @@ function isLocale(value: unknown): value is Locale {
   );
 }
 
+/**
+ * Returns the language that the page starts with until the user picks one:
+ * in the Dagu Desktop window the app's, else English.
+ */
+function defaultLocale(): Locale {
+  const desktop = desktopBridge()?.locale;
+  return isLocale(desktop) ? desktop : defaultPreferences.locale;
+}
+
 function isThemePreference(value: unknown): value is ThemePreference {
   return value === 'light' || value === 'dark' || value === 'system';
 }
@@ -83,7 +96,7 @@ function loadPreferences(): UserPreferences {
   try {
     const saved = localStorage.getItem('user_preferences');
     if (!saved) {
-      return defaultPreferences;
+      return { ...defaultPreferences, locale: defaultLocale() };
     }
     const preferences = JSON.parse(saved) as Record<string, unknown>;
     delete preferences.workflowFilterViews;
@@ -97,9 +110,14 @@ function loadPreferences(): UserPreferences {
       logOrder: isLogOrder(preferences.logOrder)
         ? preferences.logOrder
         : defaultPreferences.logOrder,
-      locale: isLocale(preferences.locale)
-        ? preferences.locale
-        : defaultPreferences.locale,
+      localeChosen: preferences.localeChosen === true,
+      // In the Dagu Desktop window, a saved language that the user did not
+      // pick yields to the app's; a browser keeps it.
+      locale:
+        isLocale(preferences.locale) &&
+        (preferences.localeChosen === true || !isDesktopSession())
+          ? preferences.locale
+          : defaultLocale(),
       wikiSortField: isWikiSortField(preferences.wikiSortField)
         ? preferences.wikiSortField
         : isWikiSortField(preferences.docSortField)
@@ -120,7 +138,7 @@ function loadPreferences(): UserPreferences {
     );
     return migrated;
   } catch {
-    return defaultPreferences;
+    return { ...defaultPreferences, locale: defaultLocale() };
   }
 }
 

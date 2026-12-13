@@ -5,6 +5,7 @@
 'use strict';
 
 (() => {
+  const t = desktopText.t;
   const list = element('credentials');
   const selected = () =>
     [...list.querySelectorAll('input:checked')].map((box) => box.value);
@@ -14,13 +15,12 @@
   }
 
   function render(view) {
-    showValue('data-dir', view.dataDir, 'Not known yet');
-    showValue('url', view.url, 'Browser access unavailable');
-    const password = view.browserPassword
-      ? 'the browser password from Settings'
-      : 'your existing password';
+    showValue('data-dir', view.dataDir, t('welcome.notKnown'));
+    showValue('url', view.url, t('welcome.noBrowser'));
     element('sign-in').textContent = view.username
-      ? `In a browser, sign in as ${view.username} with ${password}.`
+      ? t(view.browserPassword ? 'welcome.signInWithBrowserPassword' : 'welcome.signInWithOwnPassword', {
+          user: view.username,
+        })
       : '';
 
     // Keep focus and selections when the window becomes active again.
@@ -70,8 +70,8 @@
     run(
       'keep_credentials',
       { names: selected() },
-      'Saving to Keychain…',
-      'Saved. Dagu is restarting.',
+      t('welcome.saving'),
+      t('welcome.saved'),
     ),
   );
 })();

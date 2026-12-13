@@ -27,6 +27,7 @@ use std::time::Duration;
 use serde::Deserialize;
 use tauri::{AppHandle, Manager};
 
+use crate::i18n::{t, tf};
 use crate::notify::{self, Notice, Target};
 use crate::service;
 use crate::tray;
@@ -285,7 +286,7 @@ fn notices_of(changes: &[&Change], muted: &[String]) -> Vec<Notice> {
             notices.push(Notice {
                 kind,
                 title: many(status, runs.len()),
-                body: "Open Dagu to see them.".to_owned(),
+                body: t("notice.openDagu").to_owned(),
                 target: Target::Dagu,
             });
             continue;
@@ -312,26 +313,29 @@ fn one(status: u8, run: &ActivityRun) -> (String, String) {
     let name = &run.name;
     match status {
         WAITING => (
-            format!("{name} is waiting for approval"),
-            "Open the run to approve or reject it.".to_owned(),
+            tf("notice.waiting", &[("name", name)]),
+            t("notice.waitingBody").to_owned(),
         ),
-        SUCCEEDED => (format!("{name} succeeded"), finished(run)),
-        PARTIALLY_SUCCEEDED => (format!("{name} partially succeeded"), failure(run)),
-        ABORTED => (format!("{name} was aborted"), failure(run)),
-        REJECTED => (format!("{name} was rejected"), failure(run)),
-        _ => (format!("{name} failed"), failure(run)),
+        SUCCEEDED => (tf("notice.succeeded", &[("name", name)]), finished(run)),
+        PARTIALLY_SUCCEEDED => (
+            tf("notice.partiallySucceeded", &[("name", name)]),
+            failure(run),
+        ),
+        ABORTED => (tf("notice.aborted", &[("name", name)]), failure(run)),
+        REJECTED => (tf("notice.rejected", &[("name", name)]), failure(run)),
+        _ => (tf("notice.failed", &[("name", name)]), failure(run)),
     }
 }
 
 /// Returns the title of the notice of count runs that reached status.
 fn many(status: u8, count: usize) -> String {
     match status {
-        WAITING => format!("{count} runs are waiting for approval"),
-        SUCCEEDED => format!("{count} runs succeeded"),
-        PARTIALLY_SUCCEEDED => format!("{count} runs partially succeeded"),
-        ABORTED => format!("{count} runs were aborted"),
-        REJECTED => format!("{count} runs were rejected"),
-        _ => format!("{count} runs failed"),
+        WAITING => tf("notice.manyWaiting", &[("count", &count)]),
+        SUCCEEDED => tf("notice.manySucceeded", &[("count", &count)]),
+        PARTIALLY_SUCCEEDED => tf("notice.manyPartiallySucceeded", &[("count", &count)]),
+        ABORTED => tf("notice.manyAborted", &[("count", &count)]),
+        REJECTED => tf("notice.manyRejected", &[("count", &count)]),
+        _ => tf("notice.manyFailed", &[("count", &count)]),
     }
 }
 
@@ -341,12 +345,12 @@ fn finished(run: &ActivityRun) -> String {
         (Some(started), Some(finished)) if finished >= started => {
             let seconds = finished - started;
             match (seconds / 3600, seconds / 60 % 60, seconds % 60) {
-                (0, 0, s) => format!("Finished in {s}s."),
-                (0, m, s) => format!("Finished in {m}m {s}s."),
-                (h, m, _) => format!("Finished in {h}h {m}m."),
+                (0, 0, s) => tf("notice.finishedSeconds", &[("s", &s)]),
+                (0, m, s) => tf("notice.finishedMinutes", &[("m", &m), ("s", &s)]),
+                (h, m, _) => tf("notice.finishedHours", &[("h", &h), ("m", &m)]),
             }
         }
-        _ => "Open the run to see its output.".to_owned(),
+        _ => t("notice.seeOutput").to_owned(),
     }
 }
 
@@ -354,9 +358,9 @@ fn finished(run: &ActivityRun) -> String {
 fn failure(run: &ActivityRun) -> String {
     match (&run.failed_step, &run.error) {
         (Some(step), Some(error)) => format!("{step}: {error}"),
-        (Some(step), None) => format!("Step {step} failed."),
+        (Some(step), None) => tf("notice.stepFailed", &[("step", step)]),
         (None, Some(error)) => error.clone(),
-        (None, None) => "Open the run to see why.".to_owned(),
+        (None, None) => t("notice.seeWhy").to_owned(),
     }
 }
 

@@ -2,7 +2,16 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { expect, test, type Page } from '@playwright/test';
+import { readFileSync } from 'node:fs';
 import path from 'node:path';
+
+// The texts that the app gives the panels in English.
+const messages = {
+  locale: 'en',
+  messages: JSON.parse(
+    readFileSync(path.join(__dirname, '../../desktop/locales/en.json'), 'utf8')
+  ),
+};
 
 const notifications = {
   permission: 'allowed',
@@ -25,9 +34,11 @@ async function openPanel(
   await page.exposeFunction(
     'invoke',
     (command: string, args?: Record<string, unknown>) =>
-      command === 'read_notifications'
-        ? readNotifications()
-        : invoke(command, args)
+      command === 'read_messages'
+        ? messages
+        : command === 'read_notifications'
+          ? readNotifications()
+          : invoke(command, args)
   );
   await page.addInitScript(
     'window.__TAURI_INTERNALS__ = { invoke: window.invoke }'

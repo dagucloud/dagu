@@ -30,6 +30,7 @@ use super::http;
 use super::policy;
 use super::socket::{self, Locator};
 use super::streams::{GENERATION_HEADER, StreamRequest};
+use crate::i18n::tf;
 
 /// The routes under the API path whose answers a page saves: the scheduler,
 /// step, and all-step logs of a run and of a sub-run.
@@ -128,7 +129,7 @@ fn download(
     if let Some(generation) = &request.generation {
         headers.push((GENERATION_HEADER, generation.as_bytes()));
     }
-    let unanswered = |err: io::Error| format!("Dagu did not answer: {err}");
+    let unanswered = |err: io::Error| tf("socket.noAnswer", &[("err", &err)]);
     http::write_request(&mut &socket, "GET", &request.target, &headers, &[], true)
         .map_err(unanswered)?;
     let mut reader = BufReader::new(&socket);
@@ -155,7 +156,12 @@ fn save(
     let Some(path) = choose(&name.replace(['/', '\\'], "_")) else {
         return Ok(Saved::Cancelled);
     };
-    write_file(&path, data).map_err(|err| format!("Cannot save {}: {err}", path.display()))?;
+    write_file(&path, data).map_err(|err| {
+        tf(
+            "downloads.cannotSave",
+            &[("path", &path.display()), ("err", &err)],
+        )
+    })?;
     Ok(Saved::Saved)
 }
 
