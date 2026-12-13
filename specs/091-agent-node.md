@@ -5,7 +5,7 @@
 Partially implemented.
 
 `dagu validate` and the loader check an `agent.run` step. Dagu runs a step of the built-in provider
-`claude` on a model connection in a local run, and a step of `codex` with a text result. The loader
+`claude` on a model connection in a local run and on a worker, and a step of `codex` with a text result. The loader
 refuses a step that uses a part of the action that has no runtime yet, with an error that names the
 part: the key `mcp_servers` of any provider, and for `codex` the key `max_tool_iterations` and the
 step key `output_schema`. A DAG with such a step does not load, so Dagu never saves, queues or runs
