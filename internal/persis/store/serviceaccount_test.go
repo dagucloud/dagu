@@ -449,6 +449,35 @@ func TestServiceAccountRemoveProjectGrants(t *testing.T) {
 	assert.Equal(t, []string{only.ID}, keysOf)
 }
 
+// A removal that fails after it deleted an account still returns that
+// account, so the caller can record its deletion.
+func TestServiceAccountRemoveProjectGrantsPartial(t *testing.T) {
+	ctx := context.Background()
+	s := newServiceAccountStore()
+	for _, name := range []string{"first", "second"} {
+		account := newServiceAccount(name)
+		account.Role = auth.RoleViewer
+		account.WorkspaceAccess = &auth.WorkspaceAccess{}
+		account.ProjectGrants = []auth.ProjectGrant{{ProjectID: "p1", Role: auth.RoleOperator}}
+		require.NoError(t, s.Create(ctx, account))
+	}
+
+	failKeys := errors.New("keys not deleted")
+	var keysOf []string
+	deleted, err := s.RemoveProjectGrants(ctx, "p1", func(_ context.Context, id string) error {
+		keysOf = append(keysOf, id)
+		if len(keysOf) > 1 {
+			return failKeys
+		}
+		return nil
+	})
+	require.ErrorIs(t, err, failKeys)
+	require.Len(t, deleted, 1)
+	assert.Equal(t, keysOf[0], deleted[0].ID)
+	_, err = s.GetByID(ctx, keysOf[0])
+	require.ErrorIs(t, err, auth.ErrServiceAccountNotFound)
+}
+
 // Another process's write of an account whose keys are being deleted, as
 // one that would give it a role, waits until the account is gone, so an
 // account never survives the deletion of its keys.
