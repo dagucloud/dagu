@@ -78,6 +78,10 @@ var (
 	// ErrProtocolMismatch reports a model connection that serves none of
 	// its consumer's protocols: protocol_mismatch.
 	ErrProtocolMismatch = errors.New("protocol_mismatch")
+	// ErrConnectionRequired reports a model step that would use a CLI's own
+	// sign-in or the provider keys of chat.completion where the policy
+	// needs a model connection: connection_required.
+	ErrConnectionRequired = errors.New("connection_required")
 )
 
 // ModelSettings are the fields of a model connection that its record
