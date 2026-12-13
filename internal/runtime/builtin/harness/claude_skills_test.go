@@ -5,6 +5,8 @@ package harness
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"io"
 	"io/fs"
@@ -302,17 +304,8 @@ func TestMountSkillsFromSourceRefused(t *testing.T) {
 		"outside the layout": {files: with(sourceFile{path: "notes.md", size: 1, content: "x"}), want: "is not a path of a skill file"},
 		"hidden file":        {files: with(sourceFile{path: "references/.env", size: 1, content: "x"}), want: "is not a path of a skill file"},
 		"same path twice":    {files: with(sourceFile{path: "scripts/run.sh", size: 1, content: "x"}), want: `skill "guide": file scripts/run.sh: `},
-		// A file system that ignores case or normalization would merge them.
-		"folder that differs by case": {
-			files: with(sourceFile{path: "references/Deep/b.md", size: 1, content: "x"}),
-			want:  `the path "references/Deep/b.md" collides with "references/deep" on a file system that ignores case`,
-		},
-		"file that differs by normalization": {
-			files: with(sourceFile{path: "references/caf\u00e9.md", size: 1, content: "x"}, sourceFile{path: "references/cafe\u0301.md", size: 1, content: "y"}),
-			want:  "collides with",
-		},
-		"short file": {files: with(sourceFile{path: "references/b.md", size: 10, content: "short"}), want: "the source gave 5 of the 10 bytes of the file"},
-		"long file":  {files: with(sourceFile{path: "references/b.md", size: 2, content: "longer"}), want: "the source gave more than the 2 bytes of the file"},
+		"short file":         {files: with(sourceFile{path: "references/b.md", size: 10, content: "short"}), want: "the source gave 5 of the 10 bytes of the file"},
+		"long file":          {files: with(sourceFile{path: "references/b.md", size: 2, content: "longer"}), want: "the source gave more than the 2 bytes of the file"},
 		"file above the limit": {
 			files: with(sourceFile{path: "assets/big.bin", size: skill.MaxFileBytes + 1}),
 			want:  "the file assets/big.bin is 4194305 bytes; the limit is 4194304 bytes",
@@ -392,4 +385,50 @@ func TestMountSkillsChildOnWorker(t *testing.T) {
 	_, remove, err := mountSkills(ctx, nil, skillSource(ctx, "review"), []ir.SkillEntry{guide})
 	require.ErrorIs(t, err, errChildSkillsOnWorker)
 	require.NoError(t, remove())
+}
+
+// skillEntry returns the entry of the version of a skill with files.
+func skillEntry(name string, files map[string]string) ir.SkillEntry {
+	var hashed []skill.File
+	for rel, content := range files {
+		sum := sha256.Sum256([]byte(content))
+		hashed = append(hashed, skill.File{Path: rel, SHA256: hex.EncodeToString(sum[:])})
+	}
+	return ir.SkillEntry{Name: name, Hash: skill.HashFiles(hashed)}
+}
+
+// ignoresCase reports whether the file system of the temporary folders
+// tells names that differ only by case apart.
+func ignoresCase(t *testing.T) bool {
+	t.Helper()
+	dir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "a"), nil, 0o600))
+	_, err := os.Stat(filepath.Join(dir, "A"))
+	return err == nil
+}
+
+// Two folders whose names differ only by case stay apart where the file
+// system tells them apart, as in the folder of the skill. Where it would
+// merge them, the mount fails rather than mount another set of files than
+// the version.
+func TestMountSkillsCaseAliases(t *testing.T) {
+	t.Parallel()
+	files := map[string]string{
+		"SKILL.md":            guideFiles["SKILL.md"],
+		"references/API/a.md": "# A\n",
+		"references/api/b.md": "# B\n",
+	}
+	source := &fakeSource{files: map[string][]sourceFile{"guide": sourceFiles(files)}}
+	agentDir, remove, err := mountSkills(context.Background(), nil, readerOf(source, "release", "review"), []ir.SkillEntry{skillEntry("guide", files)})
+	defer func() { require.NoError(t, remove()) }()
+	if ignoresCase(t) {
+		assert.ErrorContains(t, err, "names a file or folder that the mount wrote under another spelling")
+		return
+	}
+	require.NoError(t, err)
+	for rel, content := range files {
+		data, err := os.ReadFile(filepath.Join(agentDir, ".claude", "skills", "guide", filepath.FromSlash(rel)))
+		require.NoError(t, err, rel)
+		assert.Equal(t, content, string(data), rel)
+	}
 }

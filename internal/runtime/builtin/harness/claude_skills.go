@@ -21,8 +21,6 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/runtime/executor"
 	"github.com/dagucloud/dagu/v2/internal/runtime/untrusted"
 	"github.com/dagucloud/dagu/v2/internal/skill"
-	"golang.org/x/text/cases"
-	"golang.org/x/text/unicode/norm"
 )
 
 // Spec 091, "Skills": the agent directory of an attempt, with each skill of
@@ -141,9 +139,8 @@ type skillMount struct {
 	budget int64
 	total  int64
 	files  []skill.File
-	// folded maps the case-folded form of each path and folder of the skill
-	// to its spelling.
-	folded map[string]string
+	// written holds the paths of the folders and files that the mount wrote.
+	written map[string]bool
 }
 
 // file writes the file rel of size bytes from content.
@@ -165,9 +162,6 @@ func (m *skillMount) admit(rel string, size int64) error {
 	if _, err := skill.CheckPath(rel); err != nil {
 		return fmt.Errorf("the path %q is not a path of a skill file", rel)
 	}
-	if err := m.checkCase(rel); err != nil {
-		return err
-	}
 	switch {
 	case len(m.files) >= skill.MaxFiles:
 		return fmt.Errorf("the skill has more than %d files", skill.MaxFiles)
@@ -182,23 +176,30 @@ func (m *skillMount) admit(rel string, size int64) error {
 	return nil
 }
 
-// checkCase refuses a path whose file or a folder of which differs only by
-// case or Unicode normalization from one that the skill has already: a file
-// system that ignores them would merge the two.
-func (m *skillMount) checkCase(rel string) error {
-	if m.folded == nil {
-		m.folded = make(map[string]string)
+// claim records the folders and the file of rel as the mount's. A name
+// that the mount did not write and the destination has already is another
+// spelling of one that it wrote, on a file system that ignores case or
+// normalization, which would merge the two.
+func (m *skillMount) claim(rel string) error {
+	if m.written == nil {
+		m.written = make(map[string]bool)
 	}
 	for i := 0; i <= len(rel); i++ {
 		if i < len(rel) && rel[i] != '/' {
 			continue
 		}
 		prefix := rel[:i]
-		key := cases.Fold().String(norm.NFC.String(prefix))
-		if seen, ok := m.folded[key]; ok && seen != prefix {
-			return fmt.Errorf("the path %q collides with %q on a file system that ignores case", rel, seen)
+		if m.written[prefix] {
+			continue
 		}
-		m.folded[key] = prefix
+		_, err := m.root.Lstat(filepath.FromSlash(path.Join(m.folder, prefix)))
+		switch {
+		case err == nil:
+			return fmt.Errorf("the path %s names a file or folder that the mount wrote under another spelling, which this file system does not tell apart", prefix)
+		case !errors.Is(err, fs.ErrNotExist):
+			return err
+		}
+		m.written[prefix] = true
 	}
 	return nil
 }
@@ -206,6 +207,9 @@ func (m *skillMount) checkCase(rel string) error {
 // write copies size bytes of content to a new file at rel in the folder,
 // and returns their SHA-256. A source that gives another size fails it.
 func (m *skillMount) write(rel string, size int64, content io.Reader) (string, error) {
+	if err := m.claim(rel); err != nil {
+		return "", err
+	}
 	target := path.Join(m.folder, rel)
 	if err := m.root.MkdirAll(filepath.FromSlash(path.Dir(target)), mountDirPerm); err != nil {
 		return "", err
