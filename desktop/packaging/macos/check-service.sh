@@ -239,11 +239,12 @@ wait_for 30 no_windows || fail "Cmd+Q left a window open"
 wait_for 10 app_type UIElement || fail "Cmd+Q left the app in Cmd+Tab"
 kept_running "Cmd+Q"
 
-# The paste waits until Settings has filled its page, which sets the port.
+# The paste waits until Settings has filled its page, which sets the port
+# and enables its field. The browser's availability shows only then.
 choose_in_tray "Settings…" || fail "cannot choose Settings in the menu bar"
 wait_for 30 window_in_front || fail "Settings did not come to the front"
 wait_for 10 app_type Foreground || fail "Settings is missing from Cmd+Tab"
-wait_for 10 copies 'Web port' || fail "Cmd+A and Cmd+C did not copy the Settings page"
+wait_for 10 copies 'Browser .*available' || fail "Cmd+A and Cmd+C did not copy the Settings page"
 printf 54321 | pbcopy
 # Tab focuses the port field, which nothing saves. The app handles the keys
 # in order, and the copy of two pastes differs from what was pasted.
