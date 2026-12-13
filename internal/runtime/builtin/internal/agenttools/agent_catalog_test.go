@@ -117,7 +117,7 @@ func TestBuildAgentToolRegistryOnWorker(t *testing.T) {
 		ctx := runctx.NewContext(context.Background(), parent, "run-1", "/tmp/log", opts...)
 		ctx = runtime.WithEnv(ctx, runtime.NewEnv(ctx, ir.Step{Name: "ask"}))
 
-		_, err := BuildAgentToolRegistry(ctx, []ir.ToolEntry{{Kind: ir.ToolEntryDAG, Name: "tool", DAG: "tool"}})
+		_, err := BuildAgentToolRegistry(ctx, []ir.ToolEntry{{Kind: ir.ToolEntryDAG, Name: "tool", DAG: "tool"}}, nil)
 		if tc.want == "" {
 			assert.NoError(t, err, tc.name)
 			continue
