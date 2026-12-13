@@ -80,8 +80,8 @@ in an attempt, the check at start with `bridge_unavailable`, and the record of t
 and of references to the child runs of calls of DAG tools whose run status Dagu can read, as
 `chat.completion` records them. The check applies only when
 the attempt configured a bridge. For `claude`, it reads the first event `system/init` and stops the CLI when that event does not give the server `dagu` the status
-`connected`; a stream with no such event gets no check. For `codex`, it reads whether the bridge
-got a request with the secret of the attempt. Each
+`connected`; a stream with no such event gets no check. For `codex`, it applies to a failed attempt
+and reads whether the bridge got a request with the secret of the attempt. Each
 DAG of `dags` gets the check of a tool DAG of [Spec 059](059-chat-completion.md#tool-calling) when
 the step starts, not yet the check of [Spec 104](104-agent-output.md#when-dagu-checks). Until D03
 (#4189) decides how a tool DAG reads an input that the agent sets, a tool of the bridge takes none:
@@ -702,9 +702,11 @@ those of the adapter, then these, then the server of the [tool bridge](#tool-bri
 
 The rule for a tool of the CLI is its effect. Reading a file, learning whether a file exists or
 whether it holds a text, is an effect. A tool that the CLI keeps for a model, such as its file-edit
-tool or its JavaScript tool, has no effect: the sandbox denies each write and each read of a tool,
-so a tool that reads a file, such as the check of a patch, answers the same for every path, whether
-the file exists or not, and the JavaScript tool reaches no file, network or process.
+tool or its JavaScript tool, has no effect of its own: the sandbox denies each write and each read
+of a tool, so a tool that reads a file, such as the check of a patch, answers the same for every
+path, whether the file exists or not, and the JavaScript tool reaches no file, network or process.
+The JavaScript tool can call the tools of the [tool bridge](#tool-bridge-of-codex), which are tools
+that the step names.
 
 `CODEX_HOME` is a new, empty folder of the attempt ([Spec 093](093-model-connections.md#clis)), and
 the CLI runs in an empty folder with a `HOME` that holds no skill. So no configuration, sign-in or
@@ -717,33 +719,35 @@ directory reaches the model, also when the prompt names it with `$<name>`.
 An attempt with a tool bridge gives the CLI the server `dagu` in one setting:
 
 ```text
-mcp_servers.dagu={url="<url>",bearer_token_env_var="TOOL_BRIDGE_TOKEN",required=true,default_tools_approval_mode="approve",tool_timeout_sec=31536000}
+mcp_servers.dagu={url="<url>",bearer_token_env_var="TOOL_BRIDGE_AUTH",required=true,default_tools_approval_mode="approve",tool_timeout_sec=<seconds>}
 ```
 
 | Part | Effect |
 | --- | --- |
 | `url` | The address of the bridge. |
-| `bearer_token_env_var` | The CLI reads the secret of the bridge from the variable `TOOL_BRIDGE_TOKEN` of its environment, which Dagu sets for the attempt. No argument holds the secret. |
+| `bearer_token_env_var` | The CLI reads the secret of the bridge from the variable `TOOL_BRIDGE_AUTH` of its environment, which Dagu sets for the attempt. No argument holds the secret. |
 | `required=true` | The CLI does not start when it cannot connect to the bridge. |
 | `default_tools_approval_mode="approve"` | The CLI runs each call of a tool of the bridge and asks no one. |
-| `tool_timeout_sec` | One year: the timeout of the step, not the CLI, ends a call, as for `claude`. |
+| `tool_timeout_sec` | The time limit of the CLI for one call: `timeout_sec` of the step, rounded up to a second, or one year (31536000) for a step with no `timeout_sec`. A call starts after the step, so the timeout of the step, not the CLI, ends a call, and the stop of the step ends its child run. |
 
 The sandbox of the tools of the CLI does not limit the CLI itself, which connects to the bridge.
 The model reaches each tool of the bridge as `mcp__dagu__<name>`: a model that the CLI has no
 metadata for gets the tools of the namespace `mcp__dagu` directly, and a model of the catalog of
-the CLI calls them in its JavaScript tool. The name that the model sees has `_` for each `-`; the
-CLI calls the tool of the bridge by its own name. The CLI takes at most 128 characters for
-`mcp__dagu__<name>`, more than any tool name of [Spec 090](090-agent-tools.md), so no tool of the
-bridge is too long.
+the CLI calls them in its JavaScript tool. The name that the model sees has `_` for each `-`. When
+two tools of the bridge get the same such name, such as `a-b` and `a_b`, the CLI adds a hash of the
+tool to the name of each. The CLI calls a tool of the bridge by its own name, so each name reaches
+its own tool. The CLI takes at most 128 characters for `mcp__dagu__<name>`, more than any tool name
+of [Spec 090](090-agent-tools.md), so no tool of the bridge is too long.
 
 While the CLI has an MCP server, the model has the tools `list_mcp_resources`,
 `list_mcp_resource_templates` and `read_mcp_resource` of the CLI. They reach only the bridge, which
 has no resource, so they read nothing. A call of one is not a call of a tool of the bridge.
 
-**Check at start.** A failed start of the CLI writes no event. When the bridge got no request with
-the secret of the attempt before the CLI ended, the attempt fails with the kind `error` and the
-reason `bridge_unavailable`, also when the CLI reported success. A failure of the kind
-`auth_required` or `rate_limited` of the gateway of Spec 094 keeps its kind.
+**Check at start.** A failed start of the CLI writes no event. When the attempt fails and the bridge
+got no request with the secret of the attempt before the CLI ended, the reason is
+`bridge_unavailable`, with the kind `error`. A successful attempt stays a success, also when it
+called no tool. A failure of the kind `auth_required` or `rate_limited` of the gateway of Spec 094
+keeps its kind.
 
 #### Configuration of the host
 
@@ -770,9 +774,12 @@ text that is not a string, or a line after it is an object that does not decode 
 Dagu reads, the final answer is lost: the attempt fails with `no_result`, and no earlier message
 stands in for it.
 
-**tool_calls.** The list has the `tool` of each item `mcp_tool_call`, once, in the order in which
-the items start. For a tool of the bridge, it is the tool name. A call of a resource tool of the CLI
-is in the list with the name of that tool.
+**tool_calls.** The calls of the tools of the bridge come from the bridge, which records each call
+that it gets, a refused or failed one included, since the CLI can drop an event. An item
+`mcp_tool_call` of the server `dagu` stands for the next such call of its tool that the stream has
+not named, so no call is in the list twice. Every other item, such as a resource tool of the CLI or
+a call that never reached the bridge, is in the list as `<server>/<tool>`, a name that no tool of the
+bridge has, in the order in which the items start.
 
 **Token counts.** The step records the `usage` of each event `turn.completed`.
 
@@ -781,7 +788,7 @@ unless the relay of the attempt gives another ([Failure kinds](#failure-kinds)).
 
 | Kind | Case |
 | --- | --- |
-| `ok` | Exit code 0, an event `turn.completed`, an agent message, and, with a tool bridge, a request to it. |
+| `ok` | Exit code 0, an event `turn.completed`, and an agent message. |
 | `error` | Any other case. |
 
 | Reason | Case |
@@ -790,7 +797,7 @@ unless the relay of the attempt gives another ([Failure kinds](#failure-kinds)).
 | `exit` | The CLI exited with a code other than 0 and wrote no `turn.failed`. A failed start writes no event. |
 | `no_result` | The CLI exited with the code 0 and wrote no `turn.completed`, or no agent message, or Dagu lost the final answer. |
 | `interrupted` | A stop or a timeout of the step ended the CLI. |
-| `bridge_unavailable` | The CLI did not reach the tool bridge. See [Tool bridge of `codex`](#tool-bridge-of-codex). |
+| `bridge_unavailable` | The attempt failed, and the CLI did not reach the tool bridge. See [Tool bridge of `codex`](#tool-bridge-of-codex). |
 | `stdout` | Dagu could not write the result. |
 | A reason of Spec 093 | The gateway of the attempt failed a model request. See [Spec 093](093-model-connections.md#errors). |
 
