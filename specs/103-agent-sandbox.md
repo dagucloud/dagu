@@ -14,6 +14,7 @@ Main picks the isolated steps by another model, which this spec replaces:
   runs a process is untrusted too, unless it sets the step key `untrusted: false`.
 - An untrusted step runs isolated with `sandbox.mode: user`, and as the Dagu user with
   `sandbox.mode: off`. Without a mode, it fails with the reason `sandbox_required`.
+- A DAG with an `agent.run` step has step scope: every step gets only the secrets that it lists.
 - In a DAG with an `agent.run` step, `dagu validate` rejects a step that runs its process in a
   container or on another host.
 - The log lines and errors of isolation say "untrusted step", and the marker file is
@@ -27,7 +28,7 @@ In short:
 - The restricted user cannot read the secrets, the client certificate or the configuration of
   Dagu, and cannot change `.git`.
 - Every other step runs as the Dagu user.
-- Each step gets only the secrets that it lists. An agent step gets none.
+- An agent step gets no secret. Other steps get secrets as in a DAG without an agent step.
 - A later step that runs a file that the agent changed runs agent code as the Dagu user.
 
 ```yaml
@@ -53,9 +54,10 @@ with the action `agent.run`. **The work directory** is the directory that `DAG_R
 
 In short:
 
-- A DAG with an agent step, or with a step that has the key `secrets`, has step scope.
+- A DAG with a step that has the key `secrets` has step scope.
 - With step scope, a step gets only the secrets that it lists. Otherwise it gets every secret.
-- An agent step, a `foreach` step and a step in the body of a `foreach` step get no secret.
+- An agent step gets no secret, in any DAG.
+- A `foreach` step and a step in its body get no secret.
 - On a worker, the value of a registry secret arrives only when a step that lists it starts.
 
 ### The key
@@ -70,8 +72,9 @@ the run in every log and every record, as in Spec 069.
 - `secrets` on an agent step, on a `foreach` step, or on a step in its body
   (`<step>.foreach.steps[<i>].secrets`)
 - `secrets` in `defaults`. The error tells the author to set the key on each step.
-- with step scope, a reference `${NAME}` to a secret, or to the process variable that a secret with
-  provider `env` reads, in a field that does not get the secret
+- a reference `${NAME}` to a secret, or to the process variable that a secret with provider `env`
+  reads, in a field that does not get the secret: a field of an agent step in any DAG, and the
+  fields of [Step scope](#step-scope) in a DAG with step scope
 
 ### Step scope
 
@@ -116,7 +119,7 @@ In short:
 
 - `with.sandbox: true` runs the agent CLI as the restricted user, with [Isolation](#isolation).
 - `with.sandbox: false` runs the agent CLI as the Dagu user.
-- Without the key, the agent step uses the sandbox when the host has one.
+- Without the key, the agent CLI runs as the Dagu user. The YAML alone decides, never the host.
 - `with.sandbox: true` on a host without a sandbox fails the step before the CLI starts.
 - Only an agent step can use the sandbox.
 
@@ -128,8 +131,7 @@ A host has a sandbox when the configuration of the Dagu process that runs the st
 | `with.sandbox` | Host with a sandbox | Host without a sandbox |
 | --- | --- | --- |
 | `true` | Sandboxed. | The step fails before the CLI starts. |
-| `false` | Runs as the Dagu user. | Runs as the Dagu user. |
-| not set | Sandboxed. | Runs as the Dagu user. |
+| `false`, or not set | Runs as the Dagu user. | Runs as the Dagu user. |
 
 The value is a literal `true` or `false`. `dagu validate` rejects any other value, a reference
 included, because Dagu places the run on a worker when it loads the DAG ([Spec
@@ -142,23 +144,23 @@ file that the process read, or the path where it looked for one:
 agent step "fix": with.sandbox: true needs a sandbox on this host: set "sandbox: {mode: user}" in "/home/dagu/.config/dagu/config.yaml" on Linux, or set with.sandbox: false
 ```
 
-An agent step in a child run that a tool call of a sandboxed agent step started fails before it
-starts, whatever its `with.sandbox`. The parent holds the restricted user until it ends. The error
-names both steps.
-
 ### What an agent step gets
 
-| | Sandboxed | Not sandboxed |
+| | `sandbox: true` | `sandbox: false` |
 | --- | --- | --- |
 | Runs as | The restricted user. | The Dagu user. |
-| Secrets | None. | None. |
-| `DAGU_` variables | Only `DAGU_OUTPUT_FILE`. | Only `DAGU_OUTPUT_FILE`. |
-| `HOME` and `TMPDIR` | A new private folder of the step. | Those of the Dagu user. |
+| `HOME` and `TMPDIR` | A new private folder of the step. | Those of the Dagu user. Temporary folders of the step lie in the temp folder of the host. |
+| Files of the CLI | Its config, MCP and skills files lie in private or read-only folders. The CLI works in a new folder in the work directory. | As Spec 091 states. |
+| `DAGU_OUTPUT_FILE` | A copy that the restricted user can write, copied back when the step ends. | The output file of the step. |
+| `WEBHOOK_PAYLOAD_FILE` | A read-only copy. | The payload file of the run. |
 | Other steps of its run | Wait until it ends. | Run as the DAG schedules them. |
+| Later steps | Get the [protections](#protections-for-later-steps), a private `HOME` included. | Get the protections, except the private `HOME`. |
 | Step log | | The line `sandbox: off (this step runs as the Dagu user)`. |
 
-Its preconditions, its handlers and the command substitutions `$(...)` that Dagu evaluates in its
-fields run as the Dagu user.
+In both modes, the step needs a model connection ([Spec 093](093-model-connections.md)), gets the
+variables of the model relay and a config folder of its own, gets no secret of the run, and gets
+no `DAGU_` variable except `DAGU_OUTPUT_FILE`. Its preconditions, its handlers and the command
+substitutions `$(...)` that Dagu evaluates in its fields run as the Dagu user.
 
 ### The author's responsibility
 
@@ -488,6 +490,9 @@ Dagu user and the user of the running step can pass it.
   arguments.
 - What a restricted user leaves in `/tmp`, `/var/tmp` or `/dev/shm` stays, for a later step that
   runs as the same user.
+- A sandboxed agent step in a child run that a tool call of a sandboxed agent step started, such as
+  a DAG tool whose DAG has its own `agent.run` with `sandbox: true`, fails before it starts. The
+  parent holds the restricted user until it ends. The error names both steps.
 - Step scope follows names, not values. A step that reads the environment of the Dagu process can
   see a secret with provider `env`. Dagu does not check a dotenv file, or a value computed at run
   time.
