@@ -10,8 +10,9 @@ import (
 )
 
 // WatchStatus returns a Store that keeps its data in store and calls
-// changed after each write through it that changes a connection's status
-// or the reported expiry of its refresh token, and after each removal of a
+// changed after each write through it that changes a connection's status,
+// an app's status, or the reported expiry of a connection's refresh token,
+// and after each removal of a
 // connection, also one that fails after removing part of it. A write that
 // changes neither, such as a token refresh, and a removal that finds no
 // connection call nothing. changed runs on the writer's path, which may
@@ -39,6 +40,20 @@ func (w *statusWatch) UpdateTokenState(ctx context.Context, conn *Connection, fn
 		w.changed()
 	}
 	return state, err
+}
+
+// UpdateApp reports a change of an app's status, which a shared key's
+// connections show as their own.
+func (w *statusWatch) UpdateApp(ctx context.Context, id string, fn func(*App) error) (*App, error) {
+	var status AppStatus
+	app, err := w.Store.UpdateApp(ctx, id, func(a *App) error {
+		status = a.Status
+		return fn(a)
+	})
+	if err == nil && app.Status != status {
+		w.changed()
+	}
+	return app, err
 }
 
 func (w *statusWatch) Delete(ctx context.Context, key Key) error {

@@ -17,6 +17,10 @@
 //	catalog lock -> snapshot of record and generation (connection lock)
 //	  -> provider -> save under the connection lock, which a rotation
 //	     holds, and the store's lock, which a delete holds
+//
+// The connections on a shared key read the key's one catalog, with the key's
+// credential and generation. The store's lock, which a change of the key
+// holds, guards its save.
 package modelcatalog
 
 import (
@@ -40,6 +44,10 @@ const (
 	saveReserve = 5 * time.Second
 	// lockName names the catalog among the catalog locks of its connection.
 	lockName = "models"
+	// sharedKeyOwner stands for the owner of a shared key's catalog lock. It
+	// is no valid workspace or project name, so no connection's key is the
+	// lock's.
+	sharedKeyOwner = ".shared-key"
 )
 
 // ErrNoModelsURL reports a model connection with no models URL, which has no
@@ -87,10 +95,10 @@ type Reader struct {
 	now          func() time.Time
 
 	mu sync.Mutex
-	// reads holds the reads in flight, at most one per connection.
+	// reads holds the reads in flight, at most one per catalog.
 	reads map[string]*read
-	// failed holds when a read of this process last failed, per
-	// connection, until failureHold passes.
+	// failed holds when a read of this process last failed, per catalog,
+	// until failureHold passes.
 	failed map[string]time.Time
 }
 
@@ -147,7 +155,7 @@ func (r *Reader) Catalog(ctx context.Context, conn *connection.Connection) (*con
 	if err != nil {
 		return nil, err
 	}
-	if r.due(conn.ID, catalog) {
+	if r.due(catalogID(conn), catalog) {
 		r.start(conn, false, false)
 	}
 	return catalog, nil
@@ -172,7 +180,8 @@ func (r *Reader) Reload(ctx context.Context, conn *connection.Connection) (*conn
 }
 
 // Refresh starts a read of conn's models in the background after a change
-// wrote a new credential, and does not wait for it. The read starts after
+// wrote a new credential, and does not wait for it. After a change of a
+// shared key, conn is connection.SharedKeyConnection of the key. The read starts after
 // the call, so it uses the new credential. A connection with no models URL
 // is ignored.
 func (r *Reader) Refresh(conn *connection.Connection) {
@@ -187,7 +196,8 @@ func (r *Reader) Refresh(conn *connection.Connection) {
 func (r *Reader) start(conn *connection.Connection, force, renew bool) *read {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if rd, ok := r.reads[conn.ID]; ok {
+	id := catalogID(conn)
+	if rd, ok := r.reads[id]; ok {
 		rd.force = rd.force || force
 		rd.again = rd.again || renew
 		return rd
@@ -199,7 +209,7 @@ func (r *Reader) start(conn *connection.Connection, force, renew bool) *read {
 		}
 	}
 	rd := &read{done: make(chan struct{}), force: force, renew: renew}
-	r.reads[conn.ID] = rd
+	r.reads[id] = rd
 	go r.run(conn, rd)
 	return rd
 }
@@ -210,14 +220,15 @@ func (r *Reader) start(conn *connection.Connection, force, renew bool) *read {
 func (r *Reader) run(conn *connection.Connection, rd *read) {
 	ctx, cancel := context.WithTimeout(r.ctx, r.readTimeout+saveReserve)
 	defer cancel()
+	id := catalogID(conn)
 	for {
 		catalog, fetched, err := r.read(ctx, conn, rd)
 		r.mu.Lock()
 		if fetched {
 			if catalog.Error != "" {
-				r.failed[conn.ID] = r.now()
+				r.failed[id] = r.now()
 			} else {
-				delete(r.failed, conn.ID)
+				delete(r.failed, id)
 			}
 		}
 		if rd.again {
@@ -226,7 +237,7 @@ func (r *Reader) run(conn *connection.Connection, rd *read) {
 			continue
 		}
 		rd.catalog, rd.err = catalog, err
-		delete(r.reads, conn.ID)
+		delete(r.reads, id)
 		r.mu.Unlock()
 		close(rd.done)
 		if err != nil && !errors.Is(err, connection.ErrNotFound) {
@@ -240,8 +251,9 @@ func (r *Reader) run(conn *connection.Connection, rd *read) {
 // reporting whether it called the provider. Without force, a catalog that
 // is not due once the lock is held is returned as it is.
 func (r *Reader) read(ctx context.Context, conn *connection.Connection, rd *read) (*connection.ModelCatalog, bool, error) {
-	catalogLock, err := takeLock(func() (connection.Lock, error) { return r.catalogLocks.TryLock(ctx, conn.Key(), lockName) },
-		func() error { return r.catalogLocks.WaitUnlocked(ctx, conn.Key(), lockName) })
+	lockKey := catalogLockKey(conn)
+	catalogLock, err := takeLock(func() (connection.Lock, error) { return r.catalogLocks.TryLock(ctx, lockKey, lockName) },
+		func() error { return r.catalogLocks.WaitUnlocked(ctx, lockKey, lockName) })
 	if err != nil {
 		return nil, false, err
 	}
@@ -258,7 +270,7 @@ func (r *Reader) read(ctx context.Context, conn *connection.Connection, rd *read
 		r.mu.Lock()
 		force, renew := rd.force, rd.renew
 		r.mu.Unlock()
-		if !force && !r.due(current.ID, catalog) {
+		if !force && !r.due(catalogID(current), catalog) {
 			return catalog, false, nil
 		}
 		if renew && found && catalog.Generation == generation {
@@ -280,8 +292,20 @@ func (r *Reader) read(ctx context.Context, conn *connection.Connection, rd *read
 
 // snapshot returns conn's record and its credential generation as one
 // rotation left them: both are read under the connection lock, which a
-// rotation holds while it writes them.
+// rotation holds while it writes them. For a connection on a shared key, it
+// returns a connection on the key as read, with the key's generation, both
+// from one record.
 func (r *Reader) snapshot(ctx context.Context, conn *connection.Connection) (*connection.Connection, int64, error) {
+	if conn.App != "" {
+		app, err := r.store.GetApp(ctx, conn.App)
+		if errors.Is(err, connection.ErrAppNotFound) {
+			return nil, 0, connection.ErrNotFound
+		}
+		if err != nil {
+			return nil, 0, err
+		}
+		return connection.SharedKeyConnection(app), app.Generation, nil
+	}
 	lock, err := r.connectionLock(ctx, conn.Key())
 	if err != nil {
 		return nil, 0, err
@@ -328,8 +352,14 @@ func (r *Reader) fetch(ctx context.Context, conn *connection.Connection, catalog
 // save stores catalog under conn's lock, which a rotation holds, so no
 // rotation comes between the store's generation check and its write. The
 // store checks right before the write that the budget, this lock, and the
-// catalog lock still hold.
+// catalog lock still hold. A shared key's catalog needs no connection lock:
+// the store's own lock keeps a change of the key out.
 func (r *Reader) save(ctx context.Context, conn *connection.Connection, catalog *connection.ModelCatalog, catalogLock connection.Lock) error {
+	if conn.App != "" {
+		return r.store.SaveModelCatalog(ctx, conn, catalog, func() error {
+			return errors.Join(ctx.Err(), catalogLock.Held())
+		})
+	}
 	lock, err := r.connectionLock(ctx, conn.Key())
 	if err != nil {
 		return err
@@ -382,6 +412,24 @@ func (r *Reader) due(connectionID string, catalog *connection.ModelCatalog) bool
 	r.mu.Unlock()
 	held := failed && now.Before(failedAt.Add(failureHold))
 	return !now.Before(catalog.RefreshedAt.Add(r.refreshAge)) && !held
+}
+
+// catalogID names the catalog that conn reads among the reads and failures
+// of the process: its own, or its shared key's.
+func catalogID(conn *connection.Connection) string {
+	if conn.App != "" {
+		return sharedKeyOwner + "/" + conn.App
+	}
+	return conn.ID
+}
+
+// catalogLockKey returns the key of the catalog lock of the catalog that
+// conn reads.
+func catalogLockKey(conn *connection.Connection) connection.Key {
+	if conn.App != "" {
+		return connection.Key{Workspace: sharedKeyOwner, Name: conn.App}
+	}
+	return conn.Key()
 }
 
 // hasModels reports why conn has no catalog.

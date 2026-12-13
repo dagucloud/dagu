@@ -79,8 +79,7 @@ func TestAppValidate(t *testing.T) {
 	}{
 		{name: "Valid", modify: func(*connection.App) {}},
 		{name: "HostedKind", modify: func(a *connection.App) { a.Kind = connection.AppKindHosted }, want: connection.ErrReserved},
-		// A model connection holds its own key; an app of the provider would
-		// be a shared key.
+		// A shared key has none of the fields of a client.
 		{name: "ModelProvider", modify: func(a *connection.App) { a.Provider = connection.ProviderModel }, want: connection.ErrInvalid},
 		{name: "PublicWithSecret", modify: func(a *connection.App) { a.ClientType = connection.ClientTypePublic }, want: connection.ErrInvalid},
 		{name: "UnknownStatus", modify: func(a *connection.App) { a.Status = "" }, want: connection.ErrInvalid},

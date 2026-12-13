@@ -117,7 +117,14 @@ func TestModelConnectionValidate(t *testing.T) {
 		}, valid: true},
 		{name: "NoneOnCloudPreset", modify: func(c *connection.Connection) { c.Grant = connection.GrantNone }},
 		{name: "OAuthGrant", modify: func(c *connection.Connection) { c.Grant = connection.GrantAuthorizationCode }},
-		{name: "App", modify: func(c *connection.Connection) { c.App = "app-1" }},
+		{name: "SharedKey", modify: func(c *connection.Connection) { c.App = "app-1" }, valid: true},
+		{name: "SharedKeyNone", modify: func(c *connection.Connection) {
+			c.App, c.Grant = "app-1", connection.GrantNone
+			c.Model.Preset = "ollama"
+			c.Model.Protocols = map[connection.Protocol]connection.ModelProtocol{
+				connection.ProtocolOpenAIChat: {Origin: "http://localhost:11434", Auth: connection.AuthBearer},
+			}
+		}},
 		{name: "Services", modify: func(c *connection.Connection) {
 			c.Services = []connection.Service{{Name: "gmail", Access: connection.AccessRead}}
 		}},

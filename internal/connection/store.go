@@ -40,9 +40,11 @@ type Store interface {
 	ListApps(ctx context.Context) ([]*App, error)
 	// UpdateApp applies fn to the app with id and stores the result, or
 	// returns ErrAppNotFound. A change of the client ID or secret resets
-	// the status to AppStatusOK.
+	// the status to AppStatusOK. A change of a shared key's credential
+	// increases its Generation, and a new key resets the status too.
 	UpdateApp(ctx context.Context, id string, fn func(*App) error) (*App, error)
-	// DeleteApp removes the app with id, or returns ErrAppNotFound.
+	// DeleteApp removes the app with id, with a shared key's model catalog,
+	// or returns ErrAppNotFound.
 	DeleteApp(ctx context.Context, id string) error
 
 	// Create stores a new connection, assigning its ID and an empty holder
@@ -50,7 +52,10 @@ type Store interface {
 	// is taken. The connection starts with pending token state and no
 	// catalogs, replacing any left under its key.
 	Create(ctx context.Context, conn *Connection) (*Connection, error)
-	// Get returns the connection with key, or ErrNotFound.
+	// Get returns the connection with key, or ErrNotFound. Get and the
+	// lists give a connection on a shared key the preset, protocols, and
+	// models URL of the key (Connection.UseSharedKey), which its record
+	// does not hold.
 	Get(ctx context.Context, key Key) (*Connection, error)
 	// List returns the connections of one workspace, ordered by name.
 	List(ctx context.Context, workspace string) ([]*Connection, error)
@@ -88,12 +93,16 @@ type Store interface {
 	SaveCatalog(ctx context.Context, conn *Connection, catalog *Catalog) (*Catalog, error)
 
 	// ModelCatalog returns the model catalog that was saved for conn, a
-	// model connection, or ErrCatalogNotFound.
+	// model connection, or ErrCatalogNotFound. A connection on a shared key
+	// reads the key's catalog, which its connections in every project
+	// share.
 	ModelCatalog(ctx context.Context, conn *Connection) (*ModelCatalog, error)
 	// SaveModelCatalog replaces the model catalog of conn. It returns
 	// ErrNotFound when conn was removed or replaced by a connection with the
 	// same key, and ErrStaleCatalog when the generation of conn's token
-	// state is no longer catalog.Generation. The check and the write hold
+	// state is no longer catalog.Generation. For a connection on a shared
+	// key, it replaces the key's catalog, and checks the key and its
+	// Generation instead. The check and the write hold
 	// the lock that Create and Delete hold, so no delete comes between
 	// them. held is called under the record's lock right before the write,
 	// which an error of it prevents, so a caller that lost its own lock

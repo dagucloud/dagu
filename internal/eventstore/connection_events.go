@@ -34,6 +34,9 @@ type ConnectionChange struct {
 	// CredentialRejected marks a static mcp connection whose server
 	// refused its credential, which a rotation fixes, not a reconnect.
 	CredentialRejected bool `json:"credential_rejected,omitempty"`
+	// SharedKey marks an app that is a shared key of model connections,
+	// whose key an admin rotates.
+	SharedKey bool `json:"shared_key,omitempty"`
 }
 
 // ConnectionName names a connection.

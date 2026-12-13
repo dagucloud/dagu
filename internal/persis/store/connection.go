@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -37,6 +38,10 @@ const upperCaseEscape = '~'
 // of its connection. A model connection has no MCP service, so no tool
 // catalog of it shares the name.
 const modelCatalogID = "models"
+
+// sharedKeySegment holds the catalogs of shared keys, by the key's ID. It is
+// not a valid workspace name, so no workspace shares it.
+const sharedKeySegment = ".shared-keys"
 
 // ConnectionStore persists OAuth apps, connections, token state, and tool
 // catalogs in four collections.
@@ -161,29 +166,45 @@ func (s *ConnectionStore) UpdateApp(ctx context.Context, id string, fn func(*con
 		return nil, connection.ErrAppNotFound
 	}
 	var updated *connection.App
-	err := swapRecord(ctx, s.apps.col, id, connection.ErrAppNotFound, func(current *persis.Record) ([]byte, error) {
-		app, err := s.decodeApp(current)
-		if err != nil {
-			return nil, err
-		}
-		// fn may change the endpoints in place, so the token URL is kept apart.
-		before, beforeTokenURL := *app, app.TokenURL()
-		if err := fn(app); err != nil {
-			return nil, err
-		}
-		app.ID, app.CreatedAt, app.UpdatedAt = before.ID, before.CreatedAt, time.Now().UTC()
-		// Where and how the client sends its secret are part of its
-		// credentials: a server refuses a client that sends it the wrong way,
-		// or to the wrong endpoint, as it refuses a wrong secret.
-		if app.ClientID != before.ClientID || app.ClientSecret != before.ClientSecret || app.TokenAuth != before.TokenAuth ||
-			app.TokenURL() != beforeTokenURL {
-			app.Status, app.StatusReason = connection.AppStatusOK, ""
-		}
-		if err := app.Validate(); err != nil {
-			return nil, err
-		}
-		updated = app
-		return s.encodeApp(app)
+	// The lock keeps a shared key's catalog save out between its check of
+	// the generation and its write.
+	err := s.lifecycle.Do(ctx, func(held func() error) error {
+		return swapRecord(persis.WithWriteGuard(ctx, held), s.apps.col, id, connection.ErrAppNotFound, func(current *persis.Record) ([]byte, error) {
+			app, err := s.decodeApp(current)
+			if err != nil {
+				return nil, err
+			}
+			// fn may change the endpoints in place, so the token URL is kept apart.
+			before, beforeTokenURL := *app, app.TokenURL()
+			var beforeCredential connection.ModelCredential
+			if app.ModelCredential != nil {
+				beforeCredential = *app.ModelCredential
+			}
+			if err := fn(app); err != nil {
+				return nil, err
+			}
+			app.ID, app.CreatedAt, app.UpdatedAt = before.ID, before.CreatedAt, time.Now().UTC()
+			app.Generation = before.Generation
+			// Where and how the client sends its secret are part of its
+			// credentials: a server refuses a client that sends it the wrong way,
+			// or to the wrong endpoint, as it refuses a wrong secret.
+			if app.ClientID != before.ClientID || app.ClientSecret != before.ClientSecret || app.TokenAuth != before.TokenAuth ||
+				app.TokenURL() != beforeTokenURL {
+				app.Status, app.StatusReason = connection.AppStatusOK, ""
+			}
+			if app.ModelCredential != nil && !sameModelCredential(beforeCredential, *app.ModelCredential) {
+				app.Generation++
+				// A new key is a rotation, which ends a rejection.
+				if app.ModelCredential.KeyUpdatedAt != beforeCredential.KeyUpdatedAt {
+					app.Status, app.StatusReason = connection.AppStatusOK, ""
+				}
+			}
+			if err := app.Validate(); err != nil {
+				return nil, err
+			}
+			updated = app
+			return s.encodeApp(app)
+		})
 	})
 	if err != nil {
 		return nil, err
@@ -191,11 +212,28 @@ func (s *ConnectionStore) UpdateApp(ctx context.Context, id string, fn func(*con
 	return updated, nil
 }
 
+// sameModelCredential reports whether a and b send the same key to the same
+// URLs in the same way.
+func sameModelCredential(a, b connection.ModelCredential) bool {
+	return a.Key == b.Key && a.KeyUpdatedAt == b.KeyUpdatedAt && a.ModelsURL == b.ModelsURL && maps.Equal(a.Endpoints, b.Endpoints)
+}
+
 func (s *ConnectionStore) DeleteApp(ctx context.Context, id string) error {
 	if uuid.Validate(id) != nil {
 		return connection.ErrAppNotFound
 	}
-	return s.apps.delete(ctx, id, connection.ErrAppNotFound, "app")
+	// A shared key's catalog goes with it, under the lock that its save
+	// holds, so no save comes after.
+	return s.lifecycle.Do(ctx, func(func() error) error {
+		if err := s.apps.delete(ctx, id, connection.ErrAppNotFound, "app"); err != nil {
+			return err
+		}
+		err := s.catalogs.delete(ctx, sharedKeyCatalogID(id), persis.ErrNotFound, "model catalog")
+		if errors.Is(err, persis.ErrNotFound) {
+			return nil
+		}
+		return err
+	})
 }
 
 func (s *ConnectionStore) Create(ctx context.Context, conn *connection.Connection) (*connection.Connection, error) {
@@ -275,7 +313,7 @@ func (s *ConnectionStore) Get(ctx context.Context, key connection.Key) (*connect
 	if err != nil {
 		return nil, err
 	}
-	return s.decodeConnectionFor(rec, key)
+	return s.decodeConnectionFor(ctx, rec, key)
 }
 
 func (s *ConnectionStore) List(ctx context.Context, workspace string) ([]*connection.Connection, error) {
@@ -291,8 +329,9 @@ func (s *ConnectionStore) List(ctx context.Context, workspace string) ([]*connec
 		return nil, fmt.Errorf("connection store: list connections: %w", err)
 	}
 	conns := make([]*connection.Connection, 0, len(recs))
+	apps := make(sharedKeys)
 	for _, rec := range recs {
-		conn, err := s.decodeConnection(rec)
+		conn, err := s.decodeConnection(ctx, rec, apps)
 		if err != nil {
 			logger.Warn(ctx, "connection store: failed to load connection", slog.String("record", rec.ID), tag.Error(err))
 			continue
@@ -312,8 +351,9 @@ func (s *ConnectionStore) ListAll(ctx context.Context) ([]*connection.Connection
 		return nil, fmt.Errorf("connection store: list connections: %w", err)
 	}
 	conns := make([]*connection.Connection, 0, len(recs))
+	apps := make(sharedKeys)
 	for _, rec := range recs {
-		conn, err := s.decodeConnection(rec)
+		conn, err := s.decodeConnection(ctx, rec, apps)
 		if err != nil {
 			return nil, fmt.Errorf("connection store: record %q: %w", rec.ID, err)
 		}
@@ -328,7 +368,7 @@ func (s *ConnectionStore) Update(ctx context.Context, key connection.Key, fn fun
 	}
 	var updated *connection.Connection
 	err := swapRecord(ctx, s.conns.col, s.recordID(key), connection.ErrNotFound, func(current *persis.Record) ([]byte, error) {
-		conn, err := s.decodeConnectionFor(current, key)
+		conn, err := s.decodeConnectionFor(ctx, current, key)
 		if err != nil {
 			return nil, err
 		}
@@ -570,10 +610,19 @@ func (s *ConnectionStore) SaveCatalog(ctx context.Context, conn *connection.Conn
 }
 
 func (s *ConnectionStore) ModelCatalog(ctx context.Context, conn *connection.Connection) (*connection.ModelCatalog, error) {
-	if conn == nil || !s.holds(conn.Key()) {
+	switch {
+	case conn != nil && conn.App != "":
+		return s.readModelCatalog(ctx, sharedKeyCatalogID(conn.App), conn.App)
+	case conn == nil || !s.holds(conn.Key()):
 		return nil, connection.ErrCatalogNotFound
 	}
-	rec, err := s.catalogs.get(ctx, s.catalogRecordID(conn.Key(), modelCatalogID), connection.ErrCatalogNotFound)
+	return s.readModelCatalog(ctx, s.catalogRecordID(conn.Key(), modelCatalogID), conn.ID)
+}
+
+// readModelCatalog returns the model catalog of record id, which the
+// connection or shared key with ownerID saved, or ErrCatalogNotFound.
+func (s *ConnectionStore) readModelCatalog(ctx context.Context, id, ownerID string) (*connection.ModelCatalog, error) {
+	rec, err := s.catalogs.get(ctx, id, connection.ErrCatalogNotFound)
 	if err != nil {
 		return nil, err
 	}
@@ -581,7 +630,7 @@ func (s *ConnectionStore) ModelCatalog(ctx context.Context, conn *connection.Con
 	if err := persis.Decode(rec, &stored); err != nil {
 		return nil, fmt.Errorf("connection store: decode model catalog: %w", err)
 	}
-	if stored.ConnectionID != conn.ID {
+	if stored.ConnectionID != ownerID {
 		return nil, connection.ErrCatalogNotFound
 	}
 	return modelCatalogFromRecord(&stored), nil
@@ -590,6 +639,9 @@ func (s *ConnectionStore) ModelCatalog(ctx context.Context, conn *connection.Con
 func (s *ConnectionStore) SaveModelCatalog(ctx context.Context, conn *connection.Connection, catalog *connection.ModelCatalog, callerHeld func() error) error {
 	if conn == nil || catalog == nil {
 		return errors.New("connection store: connection and model catalog cannot be nil")
+	}
+	if conn.App != "" {
+		return s.saveSharedKeyCatalog(ctx, conn.App, catalog, callerHeld)
 	}
 	if !s.holds(conn.Key()) {
 		return connection.ErrNotFound
@@ -612,6 +664,31 @@ func (s *ConnectionStore) SaveModelCatalog(ctx context.Context, conn *connection
 	})
 }
 
+// saveSharedKeyCatalog replaces the catalog of the shared key with id while
+// the key's credential is that of catalog.Generation. UpdateApp and DeleteApp
+// hold the lock that the check and the write hold.
+func (s *ConnectionStore) saveSharedKeyCatalog(ctx context.Context, id string, catalog *connection.ModelCatalog, callerHeld func() error) error {
+	return s.lifecycle.Do(ctx, func(held func() error) error {
+		app, err := s.GetApp(ctx, id)
+		if errors.Is(err, connection.ErrAppNotFound) {
+			return connection.ErrNotFound
+		}
+		if err != nil {
+			return err
+		}
+		if app.Generation != catalog.Generation {
+			return connection.ErrStaleCatalog
+		}
+		guarded := persis.WithWriteGuard(ctx, func() error { return errors.Join(held(), callerHeld()) })
+		return s.catalogs.put(guarded, sharedKeyCatalogID(id), modelCatalogToRecord(id, catalog))
+	})
+}
+
+// sharedKeyCatalogID names the model catalog of the shared key with id.
+func sharedKeyCatalogID(id string) string {
+	return sharedKeySegment + "/" + id + "/" + modelCatalogID
+}
+
 func (s *ConnectionStore) encodeApp(app *connection.App) ([]byte, error) {
 	rec, err := s.codec.appToRecord(app)
 	if err != nil {
@@ -630,8 +707,8 @@ func (s *ConnectionStore) decodeApp(rec *persis.Record) (*connection.App, error)
 
 // decodeConnectionFor decodes rec and returns ErrNotFound unless it holds
 // the connection with key.
-func (s *ConnectionStore) decodeConnectionFor(rec *persis.Record, key connection.Key) (*connection.Connection, error) {
-	conn, err := s.decodeConnection(rec)
+func (s *ConnectionStore) decodeConnectionFor(ctx context.Context, rec *persis.Record, key connection.Key) (*connection.Connection, error) {
+	conn, err := s.decodeConnection(ctx, rec, make(sharedKeys))
 	if err != nil {
 		return nil, err
 	}
@@ -641,9 +718,15 @@ func (s *ConnectionStore) decodeConnectionFor(rec *persis.Record, key connection
 	return conn, nil
 }
 
+// sharedKeys holds the shared keys that one read of connections found, by
+// ID, so connections on one key read it once.
+type sharedKeys map[string]*connection.App
+
 // decodeConnection decodes rec. A project's store owns each connection it
-// holds, whatever owner the record names.
-func (s *ConnectionStore) decodeConnection(rec *persis.Record) (*connection.Connection, error) {
+// holds, whatever owner the record names. A connection on a shared key takes
+// the key's settings, read through apps. A key that is gone leaves the
+// connection without them, so it can still be listed and removed.
+func (s *ConnectionStore) decodeConnection(ctx context.Context, rec *persis.Record, apps sharedKeys) (*connection.Connection, error) {
 	var stored connectionRecord
 	if err := persis.Decode(rec, &stored); err != nil {
 		return nil, fmt.Errorf("connection store: decode connection: %w", err)
@@ -651,6 +734,24 @@ func (s *ConnectionStore) decodeConnection(rec *persis.Record) (*connection.Conn
 	conn := connectionFromRecord(&stored)
 	if s.project != "" {
 		conn.Workspace = s.project
+	}
+	if conn.App == "" || !conn.Provider.HoldsModelKey() {
+		return conn, nil
+	}
+	app, ok := apps[conn.App]
+	if !ok {
+		var err error
+		app, err = s.GetApp(ctx, conn.App)
+		switch {
+		case errors.Is(err, connection.ErrAppNotFound):
+			logger.Warn(ctx, "connection store: the shared key of a connection is gone", slog.String("record", rec.ID))
+		case err != nil:
+			return nil, fmt.Errorf("connection store: read the shared key of connection %q: %w", conn.Name, err)
+		}
+		apps[conn.App] = app
+	}
+	if app != nil {
+		conn.UseSharedKey(app)
 	}
 	return conn, nil
 }

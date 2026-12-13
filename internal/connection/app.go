@@ -8,7 +8,9 @@ import (
 	"time"
 )
 
-// App is an OAuth client registration that several connections share.
+// App is an OAuth client registration that several connections share, or,
+// for ProviderModel, a shared key: one model API key that connections in
+// several projects use.
 type App struct {
 	ID       string
 	Name     string
@@ -38,7 +40,18 @@ type App struct {
 	// TokenAuth is how a ProviderOAuth2 or ProviderMCP client with a secret
 	// sends it to the token and revoke endpoints. Empty means
 	// TokenAuthBasic.
-	TokenAuth    TokenAuth
+	TokenAuth TokenAuth
+	// Model is set only for ProviderModel: the shared key's preset, what
+	// may be shown of its endpoints, and its models URL. It has no allowed
+	// models; each connection on the key sets its own.
+	Model *ModelSettings
+	// ModelCredential is set only for ProviderModel: the key with the base
+	// URLs, auth forms, and models URL saved with it.
+	ModelCredential *ModelCredential
+	// Generation names the stored ModelCredential. The store increases it
+	// with each change of the credential, so a rejection or a catalog read
+	// of a replaced key changes nothing.
+	Generation   int64
 	Status       AppStatus
 	StatusReason string
 	CreatedAt    time.Time
@@ -68,8 +81,8 @@ const (
 	ProviderGoogle Provider = "google"
 	ProviderOAuth2 Provider = "oauth2"
 	ProviderMCP    Provider = "mcp"
-	// ProviderModel is a model API. Its connections hold their own key and
-	// have no app.
+	// ProviderModel is a model API. A connection holds its own key, or uses
+	// an app of the provider, a shared key.
 	ProviderModel Provider = "model"
 )
 
@@ -127,7 +140,10 @@ func (a *App) Validate() error {
 		return err
 	}
 	if a.Provider.HoldsModelKey() {
-		return invalidf("a %s app is a shared key, which is not supported yet", a.Provider)
+		return a.validateSharedKey()
+	}
+	if a.Model != nil || a.ModelCredential != nil {
+		return invalidf("only a %s app holds a model key", ProviderModel)
 	}
 	switch a.Kind {
 	case AppKindBYO, AppKindCIMD, AppKindDCR:
@@ -186,6 +202,34 @@ func (a *App) Validate() error {
 		if err := a.Endpoints.validate(); err != nil {
 			return err
 		}
+	}
+	switch a.Status {
+	case AppStatusOK, AppStatusInvalid:
+	default:
+		return invalidf("unknown app status %q", a.Status)
+	}
+	return nil
+}
+
+// validateSharedKey reports whether a fits the provider model: a name that
+// its connections take, a key with its endpoints, and none of the fields of
+// an OAuth client.
+func (a *App) validateSharedKey() error {
+	if err := ValidateName(a.Name); err != nil {
+		return invalidf("a shared key's connections take its name: %v", err)
+	}
+	switch {
+	case a.Kind != "", a.ClientID != "", a.ClientSecret != "", a.ClientType != "", a.CallbackURI != "":
+		return invalidf("a shared key has no kind, client ID, client secret, client type, or callback URI")
+	case a.Agent, a.Endpoints != nil, a.DisablePKCE, len(a.AuthorizationParams) > 0, a.TokenAuth != "":
+		return invalidf("a shared key has no agent flag, endpoints, PKCE setting, authorization parameters, or token auth")
+	case a.Model == nil || a.ModelCredential == nil || a.ModelCredential.Key == "":
+		return invalidf("a shared key needs its preset, protocols, and key")
+	case len(a.Model.AllowedModels) > 0:
+		return invalidf("a shared key has no allowed models; each of its connections sets its own")
+	}
+	if err := a.Model.validate(GrantAPIKey); err != nil {
+		return err
 	}
 	switch a.Status {
 	case AppStatusOK, AppStatusInvalid:

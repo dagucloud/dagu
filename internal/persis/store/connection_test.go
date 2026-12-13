@@ -801,3 +801,131 @@ func TestProjectConnectionStore(t *testing.T) {
 	require.NoError(t, err, "the record is named by the connection's name")
 	require.NoError(t, project.Delete(ctx, created.Key()))
 }
+
+func newSharedKey(key string, at time.Time) *connection.App {
+	return &connection.App{
+		Name: "openai-team", Provider: connection.ProviderModel,
+		Model: &connection.ModelSettings{Preset: "openai", Protocols: map[connection.Protocol]connection.ModelProtocol{
+			connection.ProtocolOpenAIResponses: {Origin: "https://api.openai.com", Auth: connection.AuthBearer},
+		}},
+		ModelCredential: &connection.ModelCredential{
+			Key:          key,
+			Endpoints:    map[connection.Protocol]connection.ModelEndpoint{connection.ProtocolOpenAIResponses: {BaseURL: "https://api.openai.com/v1/path-marker", Auth: connection.AuthBearer}},
+			KeyUpdatedAt: at,
+		},
+	}
+}
+
+// A connection on a shared key stores only its allowed models, and reads
+// the key's preset, protocols, and status from the key as it stands.
+func TestSharedKeyConnection(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	f := newConnectionFixture(t)
+	setAt := time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
+	app, err := f.store.CreateApp(ctx, newSharedKey("sk-key-marker", setAt))
+	require.NoError(t, err)
+	rec, err := f.apps.Get(ctx, app.ID)
+	require.NoError(t, err)
+	assert.NotContains(t, string(rec.Data), "key-marker")
+	assert.NotContains(t, string(rec.Data), "path-marker")
+	got, err := f.store.GetApp(ctx, app.ID)
+	require.NoError(t, err)
+	assert.Equal(t, app, got)
+
+	conn := &connection.Connection{Workspace: "ops", Name: app.Name, Provider: connection.ProviderModel, App: app.ID, Grant: connection.GrantAPIKey}
+	conn.UseSharedKey(app)
+	conn.Model.AllowedModels = []string{"gpt-5"}
+	created, err := f.store.Create(ctx, conn)
+	require.NoError(t, err)
+	rec, err = f.conns.Get(ctx, "ops/openai-team")
+	require.NoError(t, err)
+	assert.NotContains(t, string(rec.Data), "api.openai.com", "the record leaves the key's settings to the key")
+
+	_, err = f.store.UpdateApp(ctx, app.ID, func(a *connection.App) error {
+		a.Status, a.StatusReason = connection.AppStatusInvalid, "the provider rejected the key (401)"
+		return nil
+	})
+	require.NoError(t, err)
+	read, err := f.store.Get(ctx, created.Key())
+	require.NoError(t, err)
+	assert.Equal(t, "openai", read.Model.Preset)
+	assert.Equal(t, app.Model.Protocols, read.Model.Protocols)
+	assert.Equal(t, []string{"gpt-5"}, read.Model.AllowedModels)
+	assert.Equal(t, &connection.SharedKey{
+		Name: app.Name, Status: connection.AppStatusInvalid, StatusReason: "the provider rejected the key (401)", KeyUpdatedAt: setAt,
+	}, read.Model.SharedKey)
+	listed, err := f.store.List(ctx, "ops")
+	require.NoError(t, err)
+	require.Len(t, listed, 1)
+	assert.Equal(t, read.Model, listed[0].Model)
+}
+
+// A change of a shared key's credential names a new generation, and a new
+// key ends a rejection. A status change keeps the generation.
+func TestSharedKeyUpdate(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	f := newConnectionFixture(t)
+	setAt := time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
+	app, err := f.store.CreateApp(ctx, newSharedKey("sk-old", setAt))
+	require.NoError(t, err)
+	invalid, err := f.store.UpdateApp(ctx, app.ID, func(a *connection.App) error {
+		a.Status = connection.AppStatusInvalid
+		return nil
+	})
+	require.NoError(t, err)
+	assert.Equal(t, app.Generation, invalid.Generation)
+
+	rotated, err := f.store.UpdateApp(ctx, app.ID, func(a *connection.App) error {
+		a.ModelCredential.Key, a.ModelCredential.KeyUpdatedAt = "sk-new", setAt.Add(time.Hour)
+		return nil
+	})
+	require.NoError(t, err)
+	assert.Equal(t, app.Generation+1, rotated.Generation)
+	assert.Equal(t, connection.AppStatusOK, rotated.Status)
+}
+
+// A shared key's connections share the key's one catalog, which a save
+// writes only with the key's current generation and which goes with the key.
+func TestSharedKeyCatalog(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	f := newConnectionFixture(t)
+	app, err := f.store.CreateApp(ctx, newSharedKey("sk-key", time.Now().UTC()))
+	require.NoError(t, err)
+	onKey := func(ws string) *connection.Connection {
+		conn := &connection.Connection{Workspace: ws, Name: app.Name, Provider: connection.ProviderModel, App: app.ID, Grant: connection.GrantAPIKey}
+		conn.UseSharedKey(app)
+		created, err := f.store.Create(ctx, conn)
+		require.NoError(t, err)
+		return created
+	}
+	ops, dev := onKey("ops"), onKey("dev")
+	noLock := func() error { return nil }
+
+	saved := &connection.ModelCatalog{Models: []connection.Model{{ID: "gpt-5"}}, RefreshedAt: time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC), Generation: app.Generation}
+	require.NoError(t, f.store.SaveModelCatalog(ctx, connection.SharedKeyConnection(app), saved, noLock))
+	for _, conn := range []*connection.Connection{ops, dev} {
+		got, err := f.store.ModelCatalog(ctx, conn)
+		require.NoError(t, err)
+		assert.Equal(t, saved, got)
+	}
+	require.NoError(t, f.store.Delete(ctx, ops.Key()))
+	got, err := f.store.ModelCatalog(ctx, dev)
+	require.NoError(t, err)
+	assert.Equal(t, saved, got, "removing one connection keeps the key's catalog")
+
+	_, err = f.store.UpdateApp(ctx, app.ID, func(a *connection.App) error {
+		a.ModelCredential.Key = "sk-rotated"
+		return nil
+	})
+	require.NoError(t, err)
+	require.ErrorIs(t, f.store.SaveModelCatalog(ctx, dev, saved, noLock), connection.ErrStaleCatalog)
+
+	require.NoError(t, f.store.Delete(ctx, dev.Key()))
+	require.NoError(t, f.store.DeleteApp(ctx, app.ID))
+	left, err := f.catalogs.List(ctx, persis.ListQuery{})
+	require.NoError(t, err)
+	assert.Empty(t, left.Records)
+}

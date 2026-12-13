@@ -105,6 +105,45 @@ type ModelSettings struct {
 	// connection, or nil when it has none. A preset derives its models URL
 	// from a base URL instead.
 	CustomModels *CustomModels
+	// SharedKey is set only on a connection on a shared key: what it shows
+	// of the key, read with the key's preset, protocols, and models URL.
+	SharedKey *SharedKey
+}
+
+// SharedKey is what a connection on a shared key shows of the key. It holds
+// no secret.
+type SharedKey struct {
+	Name         string
+	Status       AppStatus
+	StatusReason string
+	// KeyUpdatedAt is when the key was set.
+	KeyUpdatedAt time.Time
+}
+
+// UseSharedKey gives c, a connection on app, the preset, protocols, and
+// models URL of app, and what it shows of app, keeping c's allowed models.
+// A connection on a shared key holds none of them in its own record.
+func (c *Connection) UseSharedKey(app *App) {
+	var m ModelSettings
+	if c.Model != nil {
+		m.AllowedModels = c.Model.AllowedModels
+	}
+	if app.Model != nil {
+		m.Preset, m.Protocols, m.CustomModels = app.Model.Preset, app.Model.Protocols, app.Model.CustomModels
+	}
+	m.SharedKey = &SharedKey{Name: app.Name, Status: app.Status, StatusReason: app.StatusReason}
+	if app.ModelCredential != nil {
+		m.SharedKey.KeyUpdatedAt = app.ModelCredential.KeyUpdatedAt
+	}
+	c.Model = &m
+}
+
+// SharedKeyConnection returns a connection on app that no project holds,
+// with which the shared key's own catalog is read.
+func SharedKeyConnection(app *App) *Connection {
+	conn := &Connection{Name: app.Name, Provider: ProviderModel, App: app.ID, Grant: GrantAPIKey, Holder: HolderLocal}
+	conn.UseSharedKey(app)
+	return conn
 }
 
 // CustomModels is what a record shows of a custom connection's models URL:
@@ -365,14 +404,14 @@ func dialsLocalHost(host string) bool {
 }
 
 // validateModel reports whether c fits the provider model: it has the grant
-// api_key or none, no app, none of the fields that a token's consumers use,
-// and valid model settings.
+// api_key or none, an app, a shared key, only with api_key, none of the
+// fields that a token's consumers use, and valid model settings.
 func (c *Connection) validateModel() error {
 	switch {
 	case c.Grant != GrantAPIKey && c.Grant != GrantNone:
 		return invalidf("a %s connection uses the %s or %s grant, not %s", ProviderModel, GrantAPIKey, GrantNone, c.Grant)
-	case c.App != "":
-		return invalidf("a %s connection holds its own key and has no app", ProviderModel)
+	case c.App != "" && c.Grant != GrantAPIKey:
+		return invalidf("a %s connection on a shared key uses the %s grant", ProviderModel, GrantAPIKey)
 	case len(c.Services) > 0, len(c.Scopes) > 0, len(c.BoundHosts) > 0, c.Resource != "":
 		return invalidf("a %s connection has no services, scopes, bound hosts, or resource", ProviderModel)
 	case c.AllowTokenExport:
