@@ -866,8 +866,10 @@ func (a *API) ConfigureRoutes(ctx context.Context, r chi.Router, writeTimeout ti
 // TODO: Remove ExecuteDAGSync with the deprecated API.
 var syncOperations = []string{"ExecuteDAGSync", "ReloadConnectionModels", "TestConnection"}
 
-// resetSyncWriteDeadline gives the answer of each operation of
-// syncOperations a write deadline that starts when its handler returns.
+// resetSyncWriteDeadline lifts the write deadline of each operation of
+// syncOperations while its handler runs, since over HTTP/2 a passed deadline
+// resets the stream, and gives its answer a deadline that starts when the
+// handler returns.
 func resetSyncWriteDeadline(timeout time.Duration) api.StrictMiddlewareFunc {
 	return func(next api.StrictHandlerFunc, operationID string) api.StrictHandlerFunc {
 		if !slices.Contains(syncOperations, operationID) {
@@ -875,8 +877,10 @@ func resetSyncWriteDeadline(timeout time.Duration) api.StrictMiddlewareFunc {
 		}
 
 		return func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+			rc := http.NewResponseController(w)
+			_ = rc.SetWriteDeadline(time.Time{})
 			response, err := next(ctx, w, r, request)
-			_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(timeout))
+			_ = rc.SetWriteDeadline(time.Now().Add(timeout))
 			return response, err
 		}
 	}
