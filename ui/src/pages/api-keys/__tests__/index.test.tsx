@@ -266,11 +266,8 @@ describe('APIKeysPage', () => {
   // The server lets a manager own only the user-owned keys they create, so
   // the dialog fills in the manager rather than ask for a user ID.
   it('makes a project manager the owner of a user-owned key', async () => {
-    const user = userEvent.setup();
     const { dialog, fetchMock } = await openCreateAsManager();
 
-    await user.click(within(dialog).getByLabelText('Attribution'));
-    await user.click(screen.getByRole('option', { name: 'User owned' }));
     const owner = within(dialog).getByLabelText('Owner User ID');
     expect(owner).toHaveValue('user-mgr1');
     expect(owner).toHaveAttribute('readonly');
@@ -488,6 +485,67 @@ describe('APIKeysPage', () => {
     for (const text of shown) {
       expect(within(row!).getByText(text)).toBeVisible();
     }
+  });
+
+  // A service account's keys are managed on the account's page, so the
+  // list links there instead of editing the key in place.
+  it('links a service-account key to its account', async () => {
+    const user = userEvent.setup();
+    renderPage({
+      apiKeys: [
+        {
+          ...makeAPIKey('1'),
+          serviceAccountId: 'sa-1',
+          serviceAccountName: 'ci-bot',
+        },
+      ],
+    });
+
+    const row = (await screen.findByText('api-key-1')).closest('tr')!;
+    expect(within(row).getByRole('link', { name: 'ci-bot' })).toHaveAttribute(
+      'href',
+      '/service-accounts/sa-1'
+    );
+    await user.click(within(row).getByRole('button'));
+    expect(
+      await screen.findByRole('menuitem', { name: 'Open service account' })
+    ).toHaveAttribute('href', '/service-accounts/sa-1');
+    expect(
+      screen.queryByRole('menuitem', { name: 'Edit' })
+    ).not.toBeInTheDocument();
+  });
+
+  // A key never changes whom it belongs to, so editing a user's key sends
+  // no attribution class.
+  it('edits a user key without its attribution class', async () => {
+    const user = userEvent.setup();
+    const { fetchMock } = renderPage({
+      apiKeys: [
+        {
+          ...makeAPIKey('1'),
+          attributionClass: APIKeyAttributionClass.user_owned,
+          ownerUserId: 'user-alice',
+        },
+      ],
+    });
+
+    const row = (await screen.findByText('api-key-1')).closest('tr')!;
+    await user.click(within(row).getByRole('button'));
+    await user.click(await screen.findByRole('menuitem', { name: 'Edit' }));
+    const dialog = await screen.findByRole('dialog');
+    expect(
+      within(dialog).queryByLabelText('Attribution')
+    ).not.toBeInTheDocument();
+    await user.click(
+      within(dialog).getByRole('button', { name: 'Save changes' })
+    );
+
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(3));
+    const [url, init] = fetchMock.mock.calls[1] as [string, RequestInit];
+    expect(url).toContain('/api-keys/1');
+    const body = JSON.parse(init.body as string);
+    expect(body).not.toHaveProperty('attributionClass');
+    expect(body.ownerUserId).toBe('user-alice');
   });
 
   it('does not mark a user key its owner does not limit', async () => {

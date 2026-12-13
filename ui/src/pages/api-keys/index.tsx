@@ -30,6 +30,7 @@ import dayjs from '@/lib/dayjs';
 import ConfirmModal from '@/components/ui/confirm-dialog';
 import {
   AlertTriangle,
+  Bot,
   KeyRound,
   MoreHorizontal,
   Pencil,
@@ -211,11 +212,22 @@ function surfaceLabel(surface: string): string {
   return surface;
 }
 
+function isServiceAccountKey(key: APIKey): boolean {
+  return key.attributionClass !== 'user_owned';
+}
+
 function attributionLabel(key: APIKey): string {
-  if (key.attributionClass === 'user_owned') {
+  if (!isServiceAccountKey(key)) {
     return key.ownerUsername || key.ownerUserId || 'User owned';
   }
   return key.serviceAccountName || 'Service account';
+}
+
+/** The page of a service-account key's account, where its keys are managed. */
+function accountPath(key: APIKey): string | undefined {
+  return isServiceAccountKey(key) && key.serviceAccountId
+    ? `/service-accounts/${encodeURIComponent(key.serviceAccountId)}`
+    : undefined;
 }
 
 export default function APIKeysPage() {
@@ -315,6 +327,14 @@ export default function APIKeysPage() {
           <p className="text-sm text-muted-foreground">
             <I18nText text={'Manage API keys for programmatic access'} />
           </p>
+          <Link
+            to="/service-accounts"
+            className="text-xs text-muted-foreground underline"
+          >
+            <I18nText
+              text={"A service account's keys are created on its page."}
+            />
+          </Link>
         </div>
         <Button
           onClick={() => setShowCreateModal(true)}
@@ -468,9 +488,18 @@ export default function APIKeysPage() {
                           <I18nText text={'Service'} />
                         )}
                       </Badge>
-                      <span className="max-w-[140px] truncate text-xs text-muted-foreground">
-                        {attributionLabel(key)}
-                      </span>
+                      {accountPath(key) ? (
+                        <Link
+                          to={accountPath(key)!}
+                          className="max-w-[140px] truncate text-xs text-muted-foreground underline"
+                        >
+                          {attributionLabel(key)}
+                        </Link>
+                      ) : (
+                        <span className="max-w-[140px] truncate text-xs text-muted-foreground">
+                          {attributionLabel(key)}
+                        </span>
+                      )}
                     </div>
                   </TableCell>
                   <TableCell>
@@ -496,10 +525,19 @@ export default function APIKeysPage() {
                         </Button>
                       </DropdownMenuTrigger>
                       <DropdownMenuContent align="end">
-                        <DropdownMenuItem onClick={() => setEditingKey(key)}>
-                          <Pencil className="h-4 w-4 mr-2" />
-                          <I18nText text={'Edit'} />
-                        </DropdownMenuItem>
+                        {accountPath(key) ? (
+                          <DropdownMenuItem asChild>
+                            <Link to={accountPath(key)!}>
+                              <Bot className="h-4 w-4 mr-2" />
+                              <I18nText text={'Open service account'} />
+                            </Link>
+                          </DropdownMenuItem>
+                        ) : (
+                          <DropdownMenuItem onClick={() => setEditingKey(key)}>
+                            <Pencil className="h-4 w-4 mr-2" />
+                            <I18nText text={'Edit'} />
+                          </DropdownMenuItem>
+                        )}
                         <DropdownMenuItem
                           onClick={() => setDeletingKey(key)}
                           className="text-destructive"
