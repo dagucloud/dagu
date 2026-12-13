@@ -70,8 +70,9 @@ func withCountingCatalog(t *testing.T, fetcher *countingFetcher) []test.HelperOp
 // owner. One whose protocols the consumer lacks is disabled with the
 // reason, and each other one lists the models of its saved catalog, with
 // the effort levels that both the consumer and the model accept. They name
-// the connection and model of the DAG's llm block. A connection of another
-// provider is no choice. A stale or missing catalog starts no read.
+// the connection and model of the DAG's llm block, and the aliases of the
+// consumer's CLI. A connection of another provider is no choice. A stale or
+// missing catalog starts no read.
 func TestListModelChoices(t *testing.T) {
 	t.Parallel()
 	fetcher := &countingFetcher{}
@@ -131,6 +132,8 @@ func TestListModelChoices(t *testing.T) {
 	assert.Empty(t, pi.Connections[1].Models, "a connection without a catalog has no models")
 	// A model whose catalog lists no levels takes every level of the CLI.
 	assert.Equal(t, []api.ModelChoiceModel{{Id: "gpt-5", Efforts: pi.Efforts}}, pi.Connections[2].Models)
+	assert.Empty(t, pi.Aliases, "pi documents no aliases")
+	assert.Equal(t, []string{"fable", "opus", "sonnet"}, choices("claude").Aliases)
 
 	codex := choices("codex")
 	require.Equal(t, []string{"anthropic-main", "mistral", "openai-responses"}, names(codex))
@@ -143,6 +146,7 @@ func TestListModelChoices(t *testing.T) {
 	// A chat step takes thinking in place of an effort.
 	chat := choices("chat.completion")
 	assert.Empty(t, chat.Efforts)
+	assert.Empty(t, chat.Aliases)
 	require.Len(t, chat.Connections[0].Models, 1)
 	assert.Empty(t, chat.Connections[0].Models[0].Efforts)
 	assert.NotNil(t, chat.Connections[2].DisabledReason)

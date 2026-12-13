@@ -17,17 +17,18 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/connection"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/persis"
+	"github.com/dagucloud/dagu/v2/internal/runtime/builtin/harness"
 	"github.com/dagucloud/dagu/v2/internal/service/frontend/extauthz"
 	"github.com/dagucloud/dagu/v2/internal/spec"
 )
 
 // ListModelChoices lists the model connections that a step of a DAG can
-// name for a consumer, with the models of each one's stored catalog, and
-// the connection and model of the DAG's llm block. The caller may edit the
-// DAG and read the connections of its owner. It finds the DAG through the
-// saved DAG listing, reads the records of the owner's connections and the
-// saved catalog of each one that the step can use, and starts no catalog
-// read.
+// name for a consumer, with the models of each one's stored catalog, the
+// aliases of the consumer's CLI, and the connection and model of the DAG's
+// llm block. The caller may edit the DAG and read the connections of its
+// owner. It finds the DAG through the saved DAG listing, reads the records
+// of the owner's connections and the saved catalog of each one that the
+// step can use, and starts no catalog read.
 func (a *API) ListModelChoices(ctx context.Context, request api.ListModelChoicesRequestObject) (api.ListModelChoicesResponseObject, error) {
 	if a.connectionStore == nil || a.connectEngine == nil {
 		return nil, errConnectionsUnavailable
@@ -85,7 +86,9 @@ func (a *API) ListModelChoices(ctx context.Context, request api.ListModelChoices
 		return nil, fmt.Errorf("failed to list connections: %w", err)
 	}
 	efforts := consumerEfforts(consumer)
-	resp := api.ListModelChoices200JSONResponse{Efforts: efforts, Connections: []api.ModelChoice{}}
+	resp := api.ListModelChoices200JSONResponse{
+		Efforts: efforts, Aliases: nonNil(harness.ModelAliases(consumer)), Connections: []api.ModelChoice{},
+	}
 	if llm := dag.LLM; llm != nil && llm.Connection != "" {
 		resp.LlmConnection = &llm.Connection
 		if len(llm.Models) == 0 {
