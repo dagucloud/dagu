@@ -47,10 +47,11 @@ import (
 // connectionRun is an attempt that worker-1 runs of a DAG in workspace ops
 // that declares the connection work, calling its service mail. Its local
 // DAG calendar calls work's calendar, which is not one of its services,
-// unlabeled declares notify, the name of the notification connection, and
-// models declares work for claude. The DAG names docs only in mcp_servers.
-// The attempt was dispatched with the claim token claim-1 and accepted with
-// the worker certificate cert-a.
+// unlabeled declares notify, the name of the notification connection,
+// models declares work for claude, and inherits declares work only as
+// llm.connection that claude can take. The DAG names docs only in
+// mcp_servers. The attempt was dispatched with the claim token claim-1 and
+// accepted with the worker certificate cert-a.
 type connectionRun struct {
 	handler    *coordinator.Handler
 	attemptKey string
@@ -129,6 +130,12 @@ func newConnectionRun(t *testing.T) connectionRun {
 				Name:        "models",
 				Labels:      ir.NewLabels([]string{"workspace=ops"}),
 				Connections: []ir.ConnectionRef{{Name: "work", Consumers: []string{connection.ConsumerClaude}}},
+			},
+			"inherits": {
+				Name:        "inherits",
+				Labels:      ir.NewLabels([]string{"workspace=ops"}),
+				LLM:         &ir.LLMConfig{Connection: "work", Model: "claude-sonnet-4-6"},
+				Connections: []ir.ConnectionRef{{Name: "work", Inherited: []string{connection.ConsumerClaude}}},
 			},
 		},
 	}
@@ -279,6 +286,23 @@ func TestResolveConnectionTokenModel(t *testing.T) {
 	_, err = run.resolve(&coordinatorv1.ResolveConnectionTokenRequest{Connection: "work", DagName: "models", CheckOnly: true})
 	assert.Equal(t, codes.InvalidArgument, status.Code(err))
 	assert.ErrorContains(t, err, `connection "work": the base URL of anthropic-messages, http://localhost:11434, is local to the host that dials it, so a run on a worker cannot use it`)
+}
+
+// A connection that only CLI steps naming no connection declare, which take
+// it as llm.connection under the policy of the worker, has no consumer to
+// admit: a check-only request answers its binding, from which the worker
+// checks that the CLI can use it. A model connection still gives no token
+// (Spec 093 "Keys").
+func TestResolveConnectionTokenInherited(t *testing.T) {
+	t.Parallel()
+	run := newConnectionRun(t)
+	run.modelWork(t)
+
+	resp, err := run.resolve(&coordinatorv1.ResolveConnectionTokenRequest{Connection: "work", DagName: "inherits", CheckOnly: true})
+	require.NoError(t, err)
+	assert.True(t, proto.Equal(&coordinatorv1.ConnectionBinding{Provider: "model", ModelProtocols: []string{"anthropic-messages"}}, resp.GetBinding()), resp.GetBinding())
+	_, err = run.resolve(&coordinatorv1.ResolveConnectionTokenRequest{Connection: "work", DagName: "inherits"})
+	assert.Equal(t, codes.PermissionDenied, status.Code(err))
 }
 
 // modelWork replaces the connection work, if any, with a model connection

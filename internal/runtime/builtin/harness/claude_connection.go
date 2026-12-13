@@ -16,6 +16,7 @@ import (
 	"sync"
 
 	"github.com/dagucloud/dagu/v2/internal/aigateway"
+	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
 	"github.com/dagucloud/dagu/v2/internal/connection"
@@ -97,7 +98,7 @@ var cliAdapters = map[string]cliAdapter{
 var errNoModelGateway = errors.New("this run has no model gateway, which a model connection needs")
 
 // checkModelConnections returns the model connections that the attempts of
-// step use. It fails the step before any CLI starts when an attempt has an
+// step use, llm.connection included under ai.require_connections. It fails the step before any CLI starts when an attempt has an
 // option that conflicts with its connection, runs in a container, or has no
 // model or an effort its CLI does not accept, or when the run has no model
 // gateway, so that no attempt runs with the CLI's own sign-in or another
@@ -110,7 +111,7 @@ func checkModelConnections(ctx context.Context, step ir.Step, dag *ir.DAG) ([]ir
 		defs, llm = dag.Harnesses, dag.LLM
 		inContainer = inContainer || dag.Container != nil
 	}
-	uses := ir.HarnessModelConnections(step, defs, llm)
+	uses := ir.HarnessModelConnections(step, defs, llm, config.GetConfig(ctx).AI.RequireConnections)
 	if len(uses) == 0 {
 		return nil, nil
 	}

@@ -355,8 +355,10 @@ func (a *Agent) newRunConnections() runtime.Connections {
 }
 
 // checkConnections checks every connection the DAG declares, except those
-// checked at use, and, with ai.require_connections in the configuration of
-// ctx, that each model step uses a model connection. It returns the failures
+// checked at use and those that only attempts which name no connection
+// declare, and, with ai.require_connections in the configuration of ctx,
+// that each model step uses a model connection, an attempt that takes
+// llm.connection one that its CLI can use. It returns the failures
 // together. A workflow test case reads no connection record, as it reads no
 // secret through a provider.
 func (a *Agent) checkConnections(ctx context.Context) error {
@@ -364,16 +366,27 @@ func (a *Agent) checkConnections(ctx context.Context) error {
 		return nil
 	}
 	var errs []error
-	if config.GetConfig(ctx).AI.RequireConnections {
+	required := config.GetConfig(ctx).AI.RequireConnections
+	if required {
 		errs = spec.MissingModelConnections(a.dag)
 	}
 	if a.connectionChecker == nil {
 		return errors.Join(errs...)
 	}
+	if conns := a.runConnections(); required && conns != nil {
+		errs = append(errs, spec.InheritedConnectionErrors(a.dag, func(name, cli string) error {
+			conn, err := conns.Connection(ctx, name)
+			if err != nil {
+				return err
+			}
+			_, err = conn.ProtocolFor(cli)
+			return err
+		})...)
+	}
 	project := a.dagRunMgr.Project()
 	name, state := workspace.WorkspaceLabelFromLabels(a.dag.Labels)
 	for _, ref := range slices.Concat(a.dag.Connections, a.dag.MCPConnections) {
-		if ref.CheckAtUse {
+		if ref.CheckAtUse || ref.OnlyInherited() {
 			continue
 		}
 		if project != "" {

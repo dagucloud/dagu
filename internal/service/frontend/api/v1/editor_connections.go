@@ -31,6 +31,9 @@ type connectionField struct {
 	// ref is the connection as this field alone declares it.
 	ref      ir.ConnectionRef
 	consumer string
+	// inherited is the attempt of a CLI that names no connection and takes
+	// ref's as llm.connection, or nil.
+	inherited *ir.HarnessModelConnection
 	// label names the field's owner in messages, such as step "fetch".
 	label     string
 	stepName  string
@@ -50,11 +53,18 @@ func (a *API) connectionIssues(ctx context.Context, dag *ir.DAG, doc map[string]
 	if dag == nil || len(dag.Connections) == 0 || !a.ConnectionsEnabled() || a.connectionStore == nil {
 		return nil
 	}
-	fields := connectionFields(dag, doc)
+	// An attempt that names no connection takes llm.connection only under
+	// ai.require_connections, so only then is the connection it can take
+	// checked.
+	required := a.config != nil && a.config.AI.RequireConnections
+	fields := connectionFields(dag, doc, required)
 	ws, ok := a.dagConnectionOwner(dag)
 	if !ok {
 		issues := make([]api.ValidationIssue, 0, len(dag.Connections))
 		for _, ref := range dag.Connections {
+			if ref.OnlyInherited() && !required {
+				continue
+			}
 			issues = append(issues, connectionIssue(firstField(fields, ref.Name), fmt.Sprintf(
 				"connection %q: the DAG's workspace labels name no single valid workspace", ref.Name)))
 		}
@@ -67,6 +77,9 @@ func (a *API) connectionIssues(ctx context.Context, dag *ir.DAG, doc map[string]
 	var issues []api.ValidationIssue
 	byName := make(map[string]*connection.Connection, len(dag.Connections))
 	for _, ref := range dag.Connections {
+		if ref.OnlyInherited() && !required {
+			continue
+		}
 		conn, err := a.connectionStore.Get(ctx, connection.Key{Workspace: ws, Name: ref.Name})
 		switch {
 		case err == nil:
@@ -82,6 +95,12 @@ func (a *API) connectionIssues(ctx context.Context, dag *ir.DAG, doc map[string]
 	for _, field := range fields {
 		conn := byName[field.ref.Name]
 		if conn == nil {
+			continue
+		}
+		if field.inherited != nil {
+			if _, err := conn.ProtocolFor(field.consumer); err != nil {
+				issues = append(issues, connectionIssue(&field, spec.InheritedConnectionRequired(*field.inherited, err).Error()))
+			}
 			continue
 		}
 		if !connectionFits(field.consumer, conn.Provider) {
@@ -269,8 +288,9 @@ func firstField(fields []connectionField, name string) *connectionField {
 // of its steps, foreach bodies, and handlers in editor order, then its
 // secrets, then its mail accounts by address, then its smtp. A mail account
 // is named by its key in doc, the DAG's first YAML document, when doc has
-// it, since the spec lowercases the address.
-func connectionFields(dag *ir.DAG, doc map[string]any) []connectionField {
+// it, since the spec lowercases the address. With inherit, an attempt of a
+// CLI that names no connection names llm.connection.
+func connectionFields(dag *ir.DAG, doc map[string]any, inherit bool) []connectionField {
 	keys := mailAccountKeys(doc)
 	var fields []connectionField
 	var visit func(step *ir.Step, stepPath, path string)
@@ -288,12 +308,16 @@ func connectionFields(dag *ir.DAG, doc map[string]any) []connectionField {
 				fieldPath: chatConnectionPath(doc, path, use),
 			})
 		}
-		for _, use := range ir.HarnessModelConnections(*step, dag.Harnesses, dag.LLM) {
-			fields = append(fields, connectionField{
+		for _, use := range ir.HarnessModelConnections(*step, dag.Harnesses, dag.LLM, inherit) {
+			field := connectionField{
 				ref: ir.ConnectionRef{Name: use.Name}, consumer: use.Provider,
 				label: fmt.Sprintf("step %q", step.Name), stepName: step.Name, stepPath: stepPath,
 				fieldPath: harnessConnectionPath(doc, path, use),
-			})
+			}
+			if use.Inherited {
+				field.inherited = &use
+			}
+			fields = append(fields, field)
 		}
 		if step.Foreach != nil {
 			for i := range step.Foreach.Steps {
@@ -360,9 +384,12 @@ func chatConnectionPath(doc map[string]any, path string, use spec.ChatModelConne
 // harnessConnectionPath returns the field that names use for the harness
 // step at path: the key of the step's with, or of config for a type:
 // harness step, in doc, the DAG's first YAML document, when the attempt sets
-// it there, and otherwise the key of the DAG-level harness block that the
-// step inherits it from.
+// it there, llm.connection when the attempt names none, and otherwise the
+// key of the DAG-level harness block that the step inherits it from.
 func harnessConnectionPath(doc map[string]any, path string, use ir.HarnessModelConnection) string {
+	if use.Inherited {
+		return "llm." + ir.HarnessConnectionKey
+	}
 	key := ir.HarnessConnectionKey
 	if use.Attempt > 0 {
 		key = fmt.Sprintf("fallback[%d].%s", use.Attempt-1, ir.HarnessConnectionKey)

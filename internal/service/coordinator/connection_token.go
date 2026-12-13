@@ -121,7 +121,10 @@ func (h *Handler) ResolveConnectionToken(ctx context.Context, req *coordinatorv1
 	}
 	key := connection.Key{Workspace: owner, Name: ref.Name}
 
-	if req.GetCheckOnly() {
+	// A connection that only attempts which name no connection declare is
+	// used only under the policy of the worker, which checks it with the
+	// binding.
+	if req.GetCheckOnly() && !ref.OnlyInherited() {
 		if err := h.admitConnection(ctx, owner, ref); err != nil {
 			return nil, connectionRPCError(err, codes.InvalidArgument)
 		}

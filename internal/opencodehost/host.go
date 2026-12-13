@@ -694,7 +694,10 @@ func DAGUsesManaged(dag *ir.DAG) bool {
 		if step.ExecutorConfig.Type != "harness" || step.Container != nil || step.ExecutorConfig.Config["provider"] != "opencode" {
 			continue
 		}
-		if len(ir.HarnessModelConnections(step, dag.Harnesses, dag.LLM)) > 0 {
+		// Whether a step takes llm.connection depends on the policy of the
+		// process that runs it, so only an own connection rules out the
+		// managed server here.
+		if len(ir.HarnessModelConnections(step, dag.Harnesses, dag.LLM, false)) > 0 {
 			continue
 		}
 		mode, err := Mode(step.ExecutorConfig.Config)

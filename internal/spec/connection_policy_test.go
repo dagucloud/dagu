@@ -101,6 +101,139 @@ steps:
 	assertMissingConnections(t, want, spec.MissingModelConnections(&snapshot))
 }
 
+// cliConnectionsYAML has CLI steps with and without a connection of their
+// own, beside llm.connection.
+const cliConnectionsYAML = `
+llm: {connection: anthropic-main, model: claude-sonnet-4-6}
+steps:
+  - id: own
+    action: harness.run
+    with: {provider: claude, connection: anthropic-team, model: claude-opus-4-6, prompt: Review.}
+  - id: inherit
+    action: harness.run
+    with:
+      provider: claude
+      prompt: Review.
+      fallback: [{provider: codex, model: gpt-5}]
+`
+
+// A CLI attempt that names no connection can take llm.connection of the
+// DAG, with llm.model unless it sets a model, and an own connection wins.
+// The load declares llm.connection for each CLI that can take it, apart
+// from the consumers that name a connection, whatever the policy of the
+// process that loads it, so routing and the coordinator's checks see the
+// same declaration as the run, also in the run's snapshot (Spec 093 "Keys").
+func TestCLIStepsCanTakeLLMConnection(t *testing.T) {
+	t.Parallel()
+
+	loaded, err := spec.LoadYAML(t.Context(), []byte(cliConnectionsYAML))
+	require.NoError(t, err)
+	data, err := json.Marshal(loaded)
+	require.NoError(t, err)
+	var snapshot ir.DAG
+	require.NoError(t, json.Unmarshal(data, &snapshot))
+
+	own := ir.HarnessModelConnection{Attempt: 0, Provider: "claude", Name: "anthropic-team", Model: "claude-opus-4-6"}
+	for _, dag := range []*ir.DAG{loaded, &snapshot} {
+		for _, inherit := range []bool{false, true} {
+			assert.Equal(t, []ir.HarnessModelConnection{own}, ir.HarnessModelConnections(dag.Steps[0], dag.Harnesses, dag.LLM, inherit))
+		}
+		assert.Empty(t, ir.HarnessModelConnections(dag.Steps[1], dag.Harnesses, dag.LLM, false))
+		assert.Equal(t, []ir.HarnessModelConnection{
+			{Attempt: 0, Provider: "claude", Name: "anthropic-main", Model: "claude-sonnet-4-6", Inherited: true},
+			{Attempt: 1, Provider: "codex", Name: "anthropic-main", Model: "gpt-5", Inherited: true},
+		}, ir.HarnessModelConnections(dag.Steps[1], dag.Harnesses, dag.LLM, true))
+		assert.Equal(t, []ir.ConnectionRef{
+			{Name: "anthropic-team", Consumers: []string{"claude"}},
+			{Name: "anthropic-main", Inherited: []string{"claude", "codex"}},
+		}, dag.Connections)
+		assert.Equal(t, []string{
+			spec.ConnectionConsumerModel, spec.ConnectionConsumerModelClaude, spec.ConnectionConsumerModelCodex,
+		}, spec.ConnectionConsumers(dag))
+		assert.Empty(t, spec.MissingModelConnections(dag))
+	}
+}
+
+// A project's base config gives llm.connection to the CLI steps of each DAG,
+// as it does to its chat steps (Spec 093 "Keys").
+func TestCLIStepsCanTakeBaseConfigLLMConnection(t *testing.T) {
+	t.Parallel()
+
+	loaded, err := spec.LoadYAML(t.Context(),
+		[]byte("steps:\n  - action: harness.run\n    with: {provider: pi, prompt: Review.}\n"),
+		spec.WithBaseConfigContent([]byte("llm: {connection: anthropic-main, model: claude-sonnet-4-6}\n")))
+	require.NoError(t, err)
+	assert.Equal(t, []ir.ConnectionRef{{Name: "anthropic-main", Inherited: []string{"pi"}}}, loaded.Connections)
+	assert.Empty(t, spec.MissingModelConnections(loaded))
+}
+
+// Under ai.require_connections, a CLI attempt that takes llm.connection
+// gets the errors of an own connection: a missing model, an effort its CLI
+// does not accept, and an option that conflicts with the connection, also
+// in a handler of the base config. The DAG loads, since without the policy
+// the attempt keeps the CLI's own sign-in (Spec 093 "Keys", "Errors").
+func TestInheritedConnectionAttemptErrors(t *testing.T) {
+	t.Parallel()
+
+	loaded, err := spec.LoadYAML(t.Context(), []byte(`
+llm: {connection: anthropic-main}
+steps:
+  - id: review
+    action: harness.run
+    with: {provider: claude, prompt: Review., settings: ./mine.json}
+  - id: code
+    action: harness.run
+    with: {provider: pi, model: gpt-5, effort: max, prompt: Code.}
+`), spec.WithBaseConfigContent([]byte(`
+handler_on:
+  init:
+    action: harness.run
+    with: {provider: claude, prompt: Prepare.}
+`)))
+	require.NoError(t, err)
+	got := make([]string, 0, 4)
+	for _, err := range spec.MissingModelConnections(loaded) {
+		got = append(got, err.Error())
+	}
+	assert.Equal(t, []string{
+		`step "review": field 'with.model': connection "anthropic-main" needs a model: set model, or set llm.model in the DAG beside llm.connection: anthropic-main`,
+		`step "review": field 'with.settings': option_conflict: option "settings" changes the provider, base URL, credential, or server of claude, which connection "anthropic-main" decides`,
+		`step "code": field 'with.effort': effort_unsupported: the provider "pi" accepts the effort levels low, medium, high, xhigh`,
+		`step "onInit": field 'with.model': connection "anthropic-main" needs a model: set model, or set llm.model in the DAG beside llm.connection: anthropic-main`,
+	}, got)
+}
+
+// An attempt that takes llm.connection that its CLI cannot use fails with
+// connection_required, naming the step, the key, and the cause, while an
+// attempt with its own connection is left to admission (Spec 093 "Keys").
+func TestInheritedConnectionErrors(t *testing.T) {
+	t.Parallel()
+
+	loaded, err := spec.LoadYAML(t.Context(), []byte(`
+llm: {connection: anthropic-main, model: gpt-5}
+steps:
+  - id: own
+    action: harness.run
+    with: {provider: codex, connection: anthropic-main, prompt: Code.}
+  - id: inherit
+    action: harness.run
+    with: {provider: codex, prompt: Code., fallback: [{provider: claude}]}
+`))
+	require.NoError(t, err)
+	var checked []string
+	errs := spec.InheritedConnectionErrors(loaded, func(name, cli string) error {
+		checked = append(checked, name+" "+cli)
+		if cli == "codex" {
+			return connection.ErrProtocolMismatch
+		}
+		return nil
+	})
+	assert.Equal(t, []string{"anthropic-main codex", "anthropic-main claude"}, checked)
+	assertMissingConnections(t, []string{
+		`step "inherit": field 'with.connection': connection_required: ai.require_connections is on, and codex cannot take llm.connection "anthropic-main" (protocol_mismatch), so it would use the CLI's own sign-in; set connection`,
+	}, errs)
+}
+
 func assertMissingConnections(t *testing.T, want []string, errs []error) {
 	t.Helper()
 	got := make([]string, 0, len(errs))

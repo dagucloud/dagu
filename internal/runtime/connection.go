@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
 	"github.com/dagucloud/dagu/v2/internal/connection"
@@ -36,15 +37,16 @@ func stepConnection(ctx context.Context, step ir.Step) string {
 }
 
 // usesModelConnection reports whether step, of the DAG that ctx runs, is a
-// harness.run step whose CLI uses a model connection, and so gets a relay
-// secret while it runs (Spec 093 "Adapters").
+// harness.run step whose CLI uses a model connection, its own or, under
+// ai.require_connections, llm.connection, and so gets a relay secret while
+// it runs (Spec 093 "Adapters").
 func usesModelConnection(ctx context.Context, step ir.Step) bool {
 	var defs ir.HarnessDefinitions
 	var llm *ir.LLMConfig
 	if rCtx, ok := LookupDAGContext(ctx); ok && rCtx.DAG != nil {
 		defs, llm = rCtx.DAG.Harnesses, rCtx.DAG.LLM
 	}
-	return len(ir.HarnessModelConnections(step, defs, llm)) > 0
+	return len(ir.HarnessModelConnections(step, defs, llm, config.GetConfig(ctx).AI.RequireConnections)) > 0
 }
 
 // withConnectionToken gets the token of the connection that step uses
