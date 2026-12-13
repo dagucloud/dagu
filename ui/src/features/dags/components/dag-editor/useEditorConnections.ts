@@ -75,12 +75,13 @@ function hasTools(connection: Connection): boolean {
  * `retrying`, until the new one replaces it. It reads nothing and is
  * unavailable while connections are off, while workspace is null because
  * the DAG is not read yet, or for a DAG of a remote node, whose connections
- * this server does not serve.
+ * this server does not serve. dag names the edited DAG in the list.
  */
 export function useEditorConnections(
   workspace: string | null,
   remoteNode: string,
-  spec: string | null
+  spec: string | null,
+  dag?: string
 ): EditorConnections {
   const enabled =
     useConfig().connectionsEnabled === true &&
@@ -236,6 +237,7 @@ export function useEditorConnections(
     return {
       state: 'ready',
       workspace: scope,
+      dag,
       // A failed read keeps the list read before, with the error.
       readFailed: Boolean(error),
       list: connections.map((connection) => ({
@@ -249,5 +251,15 @@ export function useEditorConnections(
       refresh,
       readTools,
     };
-  }, [connections, enabled, error, readTools, refresh, scope, tools, toolsKey]);
+  }, [
+    connections,
+    dag,
+    enabled,
+    error,
+    readTools,
+    refresh,
+    scope,
+    tools,
+    toolsKey,
+  ]);
 }

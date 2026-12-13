@@ -45,6 +45,8 @@ export interface SearchPickerProps<T> {
   renderRow(row: T): ReactNode;
   /** Whether row holds the current value; the list opens on it. */
   isCurrent(row: T): boolean;
+  /** Whether row shows in the list but cannot be picked. */
+  isDisabled?(row: T): boolean;
   onPick(row: T): void;
   /** Classes of each row, such as its height. */
   rowClassName?: string;
@@ -131,6 +133,7 @@ export function SearchPicker<T>({
   rowKey,
   renderRow,
   isCurrent,
+  isDisabled,
   onPick,
   rowClassName,
   noMatch,
@@ -174,7 +177,7 @@ export function SearchPicker<T>({
   };
   useImperativeHandle(ref, () => ({ close }));
   const pick = (row: T | undefined) => {
-    if (row === undefined) {
+    if (row === undefined || isDisabled?.(row)) {
       return;
     }
     close();
@@ -307,6 +310,7 @@ export function SearchPicker<T>({
                 id={optionId(index)}
                 role="option"
                 aria-selected={index === activeIndex}
+                aria-disabled={isDisabled?.(row) || undefined}
                 // A row that scrolls under a resting pointer stays inactive:
                 // only a pointer that moves takes the row from the keyboard.
                 onMouseMove={() => setActive(index)}
@@ -314,7 +318,8 @@ export function SearchPicker<T>({
                 className={cn(
                   'flex cursor-pointer items-center gap-2 rounded px-2 text-xs',
                   rowClassName,
-                  index === activeIndex && 'bg-muted'
+                  index === activeIndex && 'bg-muted',
+                  isDisabled?.(row) && 'cursor-not-allowed opacity-60'
                 )}
               >
                 <Check

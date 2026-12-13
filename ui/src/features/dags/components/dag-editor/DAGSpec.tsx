@@ -695,7 +695,8 @@ function DAGSpec({
   const editorConnections = useEditorConnections(
     completionWorkspace,
     remoteNode,
-    currentValue
+    currentValue,
+    fileName
   );
 
   // The validation trails the text: after a `type` key is removed, the type

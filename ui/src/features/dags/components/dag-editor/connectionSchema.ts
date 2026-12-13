@@ -47,7 +47,8 @@ export interface EditorConnectionHint extends Connection {
  * reads the list again, and the tools that failed to list, and resolves
  * once the list is read. `readFailed` marks a list whose last read failed:
  * it is the list read before. `readTools` asks for the tools of a
- * connection that a field shows, once.
+ * connection that a field shows, once. `dag` names the DAG of the editor,
+ * whose model steps read their model choices.
  */
 export type EditorConnections =
   | { state: 'unavailable' }
@@ -56,6 +57,7 @@ export type EditorConnections =
   | {
       state: 'ready';
       workspace: string;
+      dag?: string;
       list: EditorConnectionHint[];
       readFailed?: boolean;
       refresh(): Promise<void>;
