@@ -26189,6 +26189,7 @@ components:
           nullable: true
           x-go-type: NullableTime
           x-go-type-skip-optional-pointer: true
+          x-omitempty: false
           x-omitzero: true
           description: "New time from which the key fails. A past time expires the key at once; null removes the expiry."
 
@@ -26377,6 +26378,7 @@ components:
           nullable: true
           x-go-type: NullableTime
           x-go-type-skip-optional-pointer: true
+          x-omitempty: false
           x-omitzero: true
           description: "New time from which the key fails. A past time expires the key at once; null removes the expiry."
 
