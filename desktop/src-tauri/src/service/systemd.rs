@@ -901,10 +901,7 @@ mod tests {
 
         let registered = register_with(&appimage, &places, &manager, "1.0.0", false);
 
-        assert_eq!(
-            registered,
-            Ok(Registration::Other("registration.package"))
-        );
+        assert_eq!(registered, Ok(Registration::Other("registration.package")));
         assert!(!places.desktop.exists());
         manager.commands();
 
@@ -927,10 +924,7 @@ mod tests {
 
         // The app of the package then finds the AppImage the owner.
         let registered = register_with(&Installation::Package, &places, &manager, "1.0.0", false);
-        assert_eq!(
-            registered,
-            Ok(Registration::Other("registration.appImage"))
-        );
+        assert_eq!(registered, Ok(Registration::Other("registration.appImage")));
 
         // A switch that fails leaves the service with the package.
         let other = TestDir::new();

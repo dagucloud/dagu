@@ -240,7 +240,10 @@ fn run_checker(app: &AppHandle, public_key: &str, requests: &Receiver<bool>) {
                     "update.ready",
                     &[
                         ("version", &version),
-                        ("item", &tf("tray.restartToUpdate", &[("version", &version)])),
+                        (
+                            "item",
+                            &tf("tray.restartToUpdate", &[("version", &version)]),
+                        ),
                     ],
                 ),
                 (Ok(()), _) => t("update.upToDate").to_owned(),
