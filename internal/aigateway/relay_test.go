@@ -12,6 +12,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -438,6 +439,52 @@ func TestRelayTurnLimit(t *testing.T) {
 	assert.ErrorIs(t, relay.Failure(), &aigateway.Failure{Reason: aigateway.ReasonTurnLimit})
 	assert.Equal(t, aigateway.KindError, aigateway.ReasonTurnLimit.Kind())
 	assert.Contains(t, log.String(), "model request POST /v1/messages: max_tool_iterations: ")
+}
+
+// A turn over the limit stays the reason of the attempt when the stream of
+// the turn before ends after it.
+func TestRelayTurnLimitStays(t *testing.T) {
+	t.Parallel()
+	started, release := make(chan struct{}), make(chan struct{})
+	gateway := &fakeDoer{handler: func(ctx context.Context, _ aigateway.Request, sink aigateway.ResponseSink) (aigateway.Reason, *aigateway.Failure) {
+		_ = sink.Head(ctx, http.StatusOK, http.Header{"Content-Type": {"text/event-stream"}})
+		_ = sink.Write(ctx, []byte("data: 1\n\n"))
+		close(started)
+		<-release
+		return "", aigateway.Fail(aigateway.ReasonUpstreamTimeout, "the stream stalled")
+	}}
+	relay := startLimitedRelay(t, context.Background(), gateway, nil, &aigateway.TurnLimit{
+		Max:    1,
+		IsTurn: func([]byte) bool { return true },
+	})
+	stream := do(t, relay, http.MethodPost, "/v1/messages", `{"turn":1}`, withSecret(relay))
+	defer func() { _ = stream.Body.Close() }()
+	<-started
+
+	resp := do(t, relay, http.MethodPost, "/v1/messages", `{"turn":2}`, withSecret(relay))
+	_ = resp.Body.Close()
+	require.Equal(t, http.StatusBadRequest, resp.StatusCode)
+	close(release)
+	_, _ = io.ReadAll(stream.Body)
+	assert.ErrorIs(t, relay.Failure(), &aigateway.Failure{Reason: aigateway.ReasonTurnLimit})
+}
+
+// A request of an attempt with a limit of turns that declares more than the
+// request limit is refused from its headers, before any byte of its body.
+func TestRelayTurnLimitLargeBody(t *testing.T) {
+	t.Parallel()
+	gateway := &fakeDoer{}
+	relay := startLimitedRelay(t, context.Background(), gateway, nil, &aigateway.TurnLimit{
+		Max:    1,
+		IsTurn: func([]byte) bool { return true },
+	})
+	_, resp := send(t, relay, "POST /v1/messages HTTP/1.1\r\nHost: 127.0.0.1:"+relayPort(relay)+"\r\nX-Api-Key: "+relay.Secret()+
+		"\r\nContent-Length: "+strconv.Itoa(16<<20+1)+"\r\n\r\n")
+	data, _ := io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+	assert.Equal(t, http.StatusRequestEntityTooLarge, resp.StatusCode)
+	assert.Contains(t, string(data), "request_too_large")
+	assert.Zero(t, gateway.count(), "the request never reaches the gateway")
 }
 
 // A client that reads nothing does not hold the call: the call ends with its

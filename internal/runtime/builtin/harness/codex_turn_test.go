@@ -33,7 +33,8 @@ func codexTurnBody(t *testing.T, kind string) string {
 }
 
 // A request of codex counts as a model turn unless its turn metadata names
-// another kind, so a body that Dagu cannot read counts.
+// a kind that asks for no turn, so an unknown kind and a body that Dagu
+// cannot read count.
 func TestCodexTurnRequest(t *testing.T) {
 	t.Parallel()
 	for name, tc := range map[string]struct {
@@ -43,6 +44,8 @@ func TestCodexTurnRequest(t *testing.T) {
 		"turn":                {codexTurnBody(t, "turn"), true},
 		"compaction":          {codexTurnBody(t, "compaction"), false},
 		"prewarm":             {codexTurnBody(t, "prewarm"), false},
+		"memory":              {codexTurnBody(t, "memory"), false},
+		"unknown kind":        {codexTurnBody(t, "review"), true},
 		"no kind":             {codexTurnBody(t, ""), true},
 		"no client metadata":  {`{"model":"gpt-5"}`, true},
 		"no turn metadata":    {`{"model":"gpt-5","client_metadata":{"session_id":"s-1"}}`, true},

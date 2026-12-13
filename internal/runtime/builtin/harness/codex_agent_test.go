@@ -661,11 +661,15 @@ func TestCheckCodexHostOnWindows(t *testing.T) {
 func TestAgentRunCodexTypedResult(t *testing.T) {
 	t.Parallel()
 	for name, tc := range map[string]struct {
-		message, stdout, reason string
+		// text is the JSON string of the last agent message, or "" for
+		// message as one.
+		message, text, stdout, reason string
 	}{
-		"typed":    {message: `{ "verdict" : "accept" }`, stdout: `{"verdict":"accept"}` + "\n"},
-		"mismatch": {message: `{"verdict":"maybe"}`, reason: "schema_mismatch"},
-		"text":     {message: "Looks good.", reason: "invalid_json"},
+		"typed":     {message: `{ "verdict" : "accept" }`, stdout: `{"verdict":"accept"}` + "\n"},
+		"mismatch":  {message: `{"verdict":"maybe"}`, reason: "schema_mismatch"},
+		"text":      {message: "Looks good.", reason: "invalid_json"},
+		"null":      {message: " null\n", reason: "no_result"},
+		"not UTF-8": {text: "\"{\\\"verdict\\\":\\\"acc\xffept\\\"}\"", reason: "invalid_json"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -685,8 +689,11 @@ func TestAgentRunCodexTypedResult(t *testing.T) {
 			require.NoError(t, err)
 			assert.Equal(t, `{"additionalProperties":false,"properties":{"verdict":{"enum":["accept","reject"],"type":"string"}},"required":["verdict"],"type":"object"}`, string(schema))
 
-			message, err := json.Marshal(tc.message)
-			require.NoError(t, err)
+			message := []byte(tc.text)
+			if tc.text == "" {
+				message, err = json.Marshal(tc.message)
+				require.NoError(t, err)
+			}
 			run.finish(t, `{"type":"turn.started"}
 {"type":"item.completed","item":{"id":"item_1","type":"agent_message","text":"{\"verdict\":\"reject\"}"}}
 {"type":"item.completed","item":{"id":"item_2","type":"agent_message","text":`+string(message)+`}}

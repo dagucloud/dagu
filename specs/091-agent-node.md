@@ -675,11 +675,12 @@ text results, and when the step has `read_skill_file`. The agent reads `SKILL.md
 `read_skill_file` returns.
 
 For `max_tool_iterations` set to N, the relay of the attempt counts the model requests of the CLI. A
-request counts unless the CLI marks it as a request of another kind than a turn, such as a
-compaction of the history, so a retry of a turn by the CLI counts too. The relay passes N requests
-that count, and refuses each later one with the reason `max_tool_iterations` of [Spec
-094](094-ai-gateway.md#failure-reasons) before it reaches the gateway. The CLI then fails, and the
-attempt fails with the kind `error` and that reason.
+request counts unless the CLI marks it as a compaction of the history, a prewarm or a memory
+request, so a retry of a turn by the CLI and a request of a kind that Dagu does not know count too.
+The relay passes N requests that count, and refuses each later one with the reason
+`max_tool_iterations` of [Spec 094](094-ai-gateway.md#failure-reasons) before it reaches the
+gateway. The CLI then fails, and the attempt fails with the kind `error` and that reason, also when
+a request that was open before the refusal ends after it.
 
 A setting of the attempt that decides the model route, the tools or the tool bridge MUST reach the
 CLI in a way that no configuration file can override, and that the user of the CLI cannot
@@ -802,7 +803,9 @@ stands in for it.
 **Typed result.** The CLI gives the model the schema of `output_schema` as a strict schema of its
 answer, as the step gives it, and does not check the answer. The channel of the typed result is the
 text of the last completed item `agent_message`, as for the text result. Dagu decodes and validates
-it as [Typed result](#typed-result) states; an earlier message is never the result. A model API that
+that text as the JSON value of the result, as [Typed result](#typed-result) states: a text that is
+`null` with only JSON whitespace around it is no result, and a text that is not valid UTF-8 is not
+valid JSON. An earlier message is never the result. A model API that
 refuses the schema as strict, such as one with a property that is not in `required`, fails the
 model request, and the attempt fails.
 

@@ -180,7 +180,7 @@ func (r *Relay) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	}
 	body := io.Reader(req.Body)
 	if r.turns != nil && req.Method == http.MethodPost {
-		read, failure, err := r.countTurn(http.NewResponseController(w), req.Body)
+		read, failure, err := r.countTurn(http.NewResponseController(w), req)
 		if err != nil {
 			// The client went away while it sent the body.
 			panic(http.ErrAbortHandler)
@@ -248,14 +248,18 @@ func (r *Relay) enter() bool {
 	return true
 }
 
-// countTurn reads body up to the request limit of the gateway, within its
-// idle and total timeouts, and counts it when it asks the model for a turn.
-// It returns the bytes that it read, or the refusal of a turn over the limit
-// or of a body that stalls. A body over the request limit does not count:
-// the gateway refuses it with request_too_large.
-func (r *Relay) countTurn(rc *http.ResponseController, body io.Reader) ([]byte, *Failure, error) {
+// countTurn reads the body of req up to the request limit of the gateway,
+// within its idle and total timeouts, and counts it when it asks the model
+// for a turn. It returns the bytes that it read, or the refusal of a turn
+// over the limit, of a body that stalls, or, as the gateway refuses it from
+// its headers, of a body that declares more than the request limit. A body
+// that brings more than the limit does not count: the gateway refuses it.
+func (r *Relay) countTurn(rc *http.ResponseController, req *http.Request) ([]byte, *Failure, error) {
 	limits := defaultLimits()
-	read, err := readWithin(rc, body, limits)
+	if req.ContentLength > limits.MaxRequestBytes {
+		return nil, Fail(ReasonRequestTooLarge, "the request body has more than %d bytes", limits.MaxRequestBytes), nil
+	}
+	read, err := readWithin(rc, req.Body, limits)
 	if errors.Is(err, os.ErrDeadlineExceeded) {
 		return nil, Fail(ReasonUpstreamTimeout, "the request body did not come within %s of idle time or %s in all",
 			limits.IdleTimeout, limits.TotalTimeout), nil
@@ -302,9 +306,16 @@ func readWithin(rc *http.ResponseController, body io.Reader, limits Limits) ([]b
 	return read.Bytes(), nil
 }
 
+// setFailure records err as the reason of the latest request. The refusal
+// of a turn over the limit stays the reason of the attempt: a request that
+// was still open when it came, such as the stream of the turn before, does
+// not replace it.
 func (r *Relay) setFailure(err error) {
 	r.failureMu.Lock()
 	defer r.failureMu.Unlock()
+	if failure, ok := errors.AsType[*Failure](r.failure); ok && failure.Reason == ReasonTurnLimit {
+		return
+	}
 	r.failure = err
 }
 

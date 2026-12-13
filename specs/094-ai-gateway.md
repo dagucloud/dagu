@@ -245,10 +245,12 @@ process.
   ([Spec 091](091-agent-node.md#the-provider-codex), for a CLI with no
   limit of its own) reads the body of each `POST` with the secret, up to
   the request limit and within the idle and total timeouts of [Limits and
-  Timeouts](#limits-and-timeouts), before it passes the request on. A body
-  that does not come in time gets `upstream_timeout`. It counts each
-  request that asks the model for a turn, and refuses each one after the
-  limit with `max_tool_iterations`.
+  Timeouts](#limits-and-timeouts), before it passes the request on. A
+  request that declares a body over the request limit gets
+  `request_too_large` from its headers, and a body that does not come in
+  time gets `upstream_timeout`. It counts each request that asks the model
+  for a turn, and refuses each one after the limit with
+  `max_tool_iterations`, which stays the reason of the attempt.
 - Dagu adds `127.0.0.1` and `localhost` to `NO_PROXY` and `no_proxy` of a
   CLI that uses the relay.
 
