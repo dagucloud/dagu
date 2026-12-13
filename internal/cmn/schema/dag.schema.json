@@ -8094,9 +8094,10 @@
     },
     "harnessRunReservedKeys": {
       "propertyNames": { "not": { "const": "mcp_servers" } },
-      "properties": {
-        "fallback": {
-          "items": { "propertyNames": { "not": { "const": "mcp_servers" } } }
+      "not": {
+        "required": ["fallback"],
+        "properties": {
+          "fallback": { "type": "array", "contains": { "type": "object", "required": ["mcp_servers"] } }
         }
       },
       "description": "A harness.run step does not take mcp_servers in this version, in its with or a fallback. dagu validate also refuses it when inherited from harness defaults."
