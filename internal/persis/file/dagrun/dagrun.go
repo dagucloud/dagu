@@ -578,8 +578,10 @@ func (dr DAGRun) listLogFiles(ctx context.Context) ([]string, error) {
 			}
 			nodeLogs = append(nodeLogs, n.Stdout, n.Stderr)
 			if n.Stdout != "" {
-				// The stream file of an agent.run step, when it has one.
-				nodeLogs = append(nodeLogs, n.Stdout+logpath.AgentStreamSuffix)
+				// The stream file of an agent.run step, when it has one, and
+				// the commit record that a coordinator keeps beside it.
+				stream := n.Stdout + logpath.AgentStreamSuffix
+				nodeLogs = append(nodeLogs, stream, stream+logpath.AgentStreamCommitSuffix)
 			}
 		}
 	}

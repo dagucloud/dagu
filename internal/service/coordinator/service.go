@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net"
+	"os"
 	"strconv"
 	"sync"
 	"sync/atomic"
@@ -114,6 +115,7 @@ func (srv *Service) republishCA(ctx context.Context) {
 }
 
 func (srv *Service) Start(ctx context.Context) (err error) {
+	removeStagedAgentStreams(ctx, os.TempDir())
 	coordinatorv1.RegisterCoordinatorServiceServer(srv.server, srv.handler)
 
 	// Set the serving status for the coordinator service

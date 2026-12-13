@@ -548,6 +548,10 @@ message LogChunk {
   // When present, data is written at this absolute byte position; otherwise it is appended.
   optional uint64 byte_offset = 14;
   ProjectScope project = 15;
+  // Identity of one record of a LOG_STREAM_TYPE_AGENT_STREAM stream. The
+  // coordinator adds a record to the file at its final chunk, at most once
+  // for each identity, and drops a record whose stream ends before that.
+  string upload_id = 16;
 }
 
 // Type of log stream.
@@ -556,9 +560,8 @@ enum LogStreamType {
   LOG_STREAM_TYPE_STDOUT = 1;
   LOG_STREAM_TYPE_STDERR = 2;
   LOG_STREAM_TYPE_SCHEDULER = 3;  // Scheduler/DAG run log
-  // Stream file of an agent.run step, kept next to its stdout log. Each
-  // chunk has a byte_offset, and the final chunk truncates the file at its
-  // byte_offset.
+  // Stream file of an agent.run step, kept next to its stdout log. Its
+  // chunks carry upload_id and no byte_offset.
   LOG_STREAM_TYPE_AGENT_STREAM = 4;
 }
 

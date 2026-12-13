@@ -24,7 +24,10 @@ import (
 
 // logHandler handles log streaming from workers
 type logHandler struct {
-	logDir           string
+	logDir string
+	// stageDir holds the staged records of stream files, or is empty for the
+	// temp folder.
+	stageDir         string
 	attemptValidator func(context.Context, attemptIdentity) error
 	// stepNames returns the names of the steps of a chunk's run, or none
 	// when the run cannot be read.
@@ -108,6 +111,8 @@ func (h *logHandler) handleStream(stream coordinatorv1.CoordinatorService_Stream
 	var chunksReceived uint64
 	var bytesWritten uint64
 	var validatedIdentity *attemptIdentity
+	uploads := newAgentStreamUploads(h)
+	defer uploads.discard()
 
 	for {
 		chunk, err := stream.Recv()
@@ -139,6 +144,16 @@ func (h *logHandler) handleStream(stream coordinatorv1.CoordinatorService_Stream
 				}
 				validatedIdentity = &identity
 			}
+		}
+
+		// The stream file of an agent.run step takes whole records only.
+		if chunk.StreamType == coordinatorv1.LogStreamType_LOG_STREAM_TYPE_AGENT_STREAM {
+			n, err := uploads.receive(chunk)
+			if err != nil {
+				return err
+			}
+			bytesWritten += uint64(n) // #nosec G115 -- n is non-negative
+			continue
 		}
 
 		// Handle final marker
@@ -198,16 +213,6 @@ func (h *logHandler) getOrCreateWriter(chunk *coordinatorv1.LogChunk) (*streamLo
 		return w, nil
 	}
 
-	w, err := h.openWriter(chunk)
-	if err != nil {
-		return nil, err
-	}
-	h.writers[key] = w
-	return w, nil
-}
-
-// openWriter opens the log file of chunk's stream, creating it when missing.
-func (h *logHandler) openWriter(chunk *coordinatorv1.LogChunk) (*streamLogWriter, error) {
 	// Create the log file path
 	logPath := h.logFilePath(chunk)
 
@@ -233,12 +238,15 @@ func (h *logHandler) openWriter(chunk *coordinatorv1.LogChunk) (*streamLogWriter
 		return nil, fmt.Errorf("failed to inspect log file: %w", err)
 	}
 
-	return &streamLogWriter{
+	w := &streamLogWriter{
 		file:       file,
 		path:       logPath,
 		positioned: chunk.HasByteOffset(),
 		size:       info.Size(),
-	}, nil
+	}
+
+	h.writers[key] = w
+	return w, nil
 }
 
 // closeWriter closes and removes a writer.
@@ -252,15 +260,7 @@ func (h *logHandler) closeWriter(chunk *coordinatorv1.LogChunk) error {
 	}
 	h.writersMu.Unlock()
 	if !ok {
-		// A stream file is cut back to the end of its earlier records after
-		// a record failed in another stream, by a final chunk alone.
-		if chunk.StreamType != coordinatorv1.LogStreamType_LOG_STREAM_TYPE_AGENT_STREAM || !chunk.HasByteOffset() {
-			return nil
-		}
-		var err error
-		if w, err = h.openWriter(chunk); err != nil {
-			return err
-		}
+		return nil
 	}
 	if !w.positioned {
 		return w.close(nil)

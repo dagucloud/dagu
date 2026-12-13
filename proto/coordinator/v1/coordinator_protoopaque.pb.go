@@ -173,9 +173,8 @@ const (
 	LogStreamType_LOG_STREAM_TYPE_STDOUT      LogStreamType = 1
 	LogStreamType_LOG_STREAM_TYPE_STDERR      LogStreamType = 2
 	LogStreamType_LOG_STREAM_TYPE_SCHEDULER   LogStreamType = 3 // Scheduler/DAG run log
-	// Stream file of an agent.run step, kept next to its stdout log. Each
-	// chunk has a byte_offset, and the final chunk truncates the file at its
-	// byte_offset.
+	// Stream file of an agent.run step, kept next to its stdout log. Its
+	// chunks carry upload_id and no byte_offset.
 	LogStreamType_LOG_STREAM_TYPE_AGENT_STREAM LogStreamType = 4
 )
 
@@ -4657,6 +4656,7 @@ type LogChunk struct {
 	xxx_hidden_AttemptKey         string                 `protobuf:"bytes,13,opt,name=attempt_key,json=attemptKey,proto3"`
 	xxx_hidden_ByteOffset         uint64                 `protobuf:"varint,14,opt,name=byte_offset,json=byteOffset,proto3,oneof"`
 	xxx_hidden_Project            *ProjectScope          `protobuf:"bytes,15,opt,name=project,proto3"`
+	xxx_hidden_UploadId           string                 `protobuf:"bytes,16,opt,name=upload_id,json=uploadId,proto3"`
 	XXX_raceDetectHookData        protoimpl.RaceDetectHookData
 	XXX_presence                  [1]uint32
 	unknownFields                 protoimpl.UnknownFields
@@ -4793,6 +4793,13 @@ func (x *LogChunk) GetProject() *ProjectScope {
 	return nil
 }
 
+func (x *LogChunk) GetUploadId() string {
+	if x != nil {
+		return x.xxx_hidden_UploadId
+	}
+	return ""
+}
+
 func (x *LogChunk) SetWorkerId(v string) {
 	x.xxx_hidden_WorkerId = v
 }
@@ -4850,11 +4857,15 @@ func (x *LogChunk) SetAttemptKey(v string) {
 
 func (x *LogChunk) SetByteOffset(v uint64) {
 	x.xxx_hidden_ByteOffset = v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 13, 15)
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 13, 16)
 }
 
 func (x *LogChunk) SetProject(v *ProjectScope) {
 	x.xxx_hidden_Project = v
+}
+
+func (x *LogChunk) SetUploadId(v string) {
+	x.xxx_hidden_UploadId = v
 }
 
 func (x *LogChunk) HasByteOffset() bool {
@@ -4903,6 +4914,10 @@ type LogChunk_builder struct {
 	// When present, data is written at this absolute byte position; otherwise it is appended.
 	ByteOffset *uint64
 	Project    *ProjectScope
+	// Identity of one record of a LOG_STREAM_TYPE_AGENT_STREAM stream. The
+	// coordinator adds a record to the file at its final chunk, at most once
+	// for each identity, and drops a record whose stream ends before that.
+	UploadId string
 }
 
 func (b0 LogChunk_builder) Build() *LogChunk {
@@ -4923,10 +4938,11 @@ func (b0 LogChunk_builder) Build() *LogChunk {
 	x.xxx_hidden_OwnerCoordinatorId = b.OwnerCoordinatorId
 	x.xxx_hidden_AttemptKey = b.AttemptKey
 	if b.ByteOffset != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 13, 15)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 13, 16)
 		x.xxx_hidden_ByteOffset = *b.ByteOffset
 	}
 	x.xxx_hidden_Project = b.Project
+	x.xxx_hidden_UploadId = b.UploadId
 	return m0
 }
 
@@ -12284,7 +12300,7 @@ const file_proto_coordinator_v1_coordinator_proto_rawDesc = "" +
 	"\x05error\x18\x02 \x01(\tR\x05error\x12(\n" +
 	"\x10saved_attempt_id\x18\x03 \x01(\tR\x0esavedAttemptId\"0\n" +
 	"\x11DAGRunStatusProto\x12\x1b\n" +
-	"\tjson_data\x18\x01 \x01(\tR\bjsonData\"\xba\x04\n" +
+	"\tjson_data\x18\x01 \x01(\tR\bjsonData\"\xd7\x04\n" +
 	"\bLogChunk\x12\x1b\n" +
 	"\tworker_id\x18\x01 \x01(\tR\bworkerId\x12\x1c\n" +
 	"\n" +
@@ -12306,7 +12322,8 @@ const file_proto_coordinator_v1_coordinator_proto_rawDesc = "" +
 	"attemptKey\x12$\n" +
 	"\vbyte_offset\x18\x0e \x01(\x04H\x00R\n" +
 	"byteOffset\x88\x01\x01\x126\n" +
-	"\aproject\x18\x0f \x01(\v2\x1c.coordinator.v1.ProjectScopeR\aprojectB\x0e\n" +
+	"\aproject\x18\x0f \x01(\v2\x1c.coordinator.v1.ProjectScopeR\aproject\x12\x1b\n" +
+	"\tupload_id\x18\x10 \x01(\tR\buploadIdB\x0e\n" +
 	"\f_byte_offset\"x\n" +
 	"\x12StreamLogsResponse\x12'\n" +
 	"\x0fchunks_received\x18\x01 \x01(\x04R\x0echunksReceived\x12#\n" +
