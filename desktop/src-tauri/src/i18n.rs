@@ -74,22 +74,6 @@ pub(crate) fn supported(code: &str) -> Option<&'static str> {
     }
 }
 
-/// Returns the language of the app of a Windows language ID, as an installer
-/// names the language chosen for it, or None when the app has none of it.
-#[cfg_attr(not(windows), allow(dead_code))]
-pub(crate) fn of_windows_language(language_id: u16) -> Option<&'static str> {
-    // The primary language is the low 10 bits; Chinese is Simplified only in
-    // the People's Republic of China and Singapore.
-    match (language_id & 0x3ff, language_id >> 10) {
-        (0x09, _) => Some("en"),
-        (0x11, _) => Some("ja"),
-        (0x04, 0x02 | 0x04) => Some("zh-CN"),
-        (0x07, _) => Some("de"),
-        (0x0c, _) => Some("fr"),
-        _ => None,
-    }
-}
-
 /// Sets the language of the app's text to the one that the settings file
 /// keeps, else to the first language of the OS that the app has.
 pub(crate) fn init(chosen: Option<&str>) {
@@ -246,24 +230,6 @@ mod tests {
             ("ko-KR", None),
         ] {
             assert_eq!(supported(code), locale, "{code}");
-        }
-    }
-
-    // The installer names its languages by Windows language ID.
-    #[test]
-    fn windows_languages_map_to_those_of_the_app() {
-        for (id, locale) in [
-            (1033, Some("en")),
-            (2057, Some("en")),
-            (1041, Some("ja")),
-            (2052, Some("zh-CN")),
-            (4100, Some("zh-CN")),
-            (1028, None),
-            (1031, Some("de")),
-            (1036, Some("fr")),
-            (1042, None),
-        ] {
-            assert_eq!(of_windows_language(id), locale, "{id}");
         }
     }
 

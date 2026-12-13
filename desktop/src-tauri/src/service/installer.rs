@@ -10,7 +10,6 @@
 //! | `--add-to-path` | The installer, when "Add dagu to PATH" is chosen |
 //! | `--remove-from-path` | The installer, when it is not; the uninstaller |
 //! | `--uninstall-service` | The uninstaller, unless it replaces the app |
-//! | `--initial-locale=<LANGID>` | The installer, with the language chosen for it |
 
 use std::ffi::OsStr;
 use std::io;
@@ -30,7 +29,6 @@ use super::{CLI_FOLDER, os, task};
 const ADD_TO_PATH: &str = "--add-to-path";
 const REMOVE_FROM_PATH: &str = "--remove-from-path";
 const UNINSTALL_SERVICE: &str = "--uninstall-service";
-const INITIAL_LOCALE: &str = "--initial-locale=";
 /// The key of the user's environment variables, and the variable of the
 /// search path in it.
 const ENVIRONMENT: &str = "Environment";
@@ -42,12 +40,11 @@ const BROADCAST_TIMEOUT_MS: u32 = 5000;
 /// Runs the command that arg names, and returns the exit code. It returns
 /// None when arg names no such command.
 pub(crate) fn run_command(arg: &OsStr) -> Option<i32> {
-    let arg = arg.to_str()?;
-    let done = match arg {
+    let done = match arg.to_str()? {
         ADD_TO_PATH => change_path(with_entry),
         REMOVE_FROM_PATH => change_path(without_entry),
         UNINSTALL_SERVICE => task::remove(),
-        _ => initial_locale(arg.strip_prefix(INITIAL_LOCALE)?),
+        _ => return None,
     };
     Some(match done {
         Ok(()) => 0,
@@ -55,23 +52,6 @@ pub(crate) fn run_command(arg: &OsStr) -> Option<i32> {
             eprintln!("Dagu Desktop: {err}");
             1
         }
-    })
-}
-
-/// Has the app start in the language of the Windows language ID that the
-/// installer passes, the one the user chose for it, unless the app has a
-/// language already, as on an update.
-fn initial_locale(language_id: &str) -> io::Result<()> {
-    let Some(locale) = language_id
-        .parse()
-        .ok()
-        .and_then(crate::i18n::of_windows_language)
-    else {
-        return Ok(());
-    };
-    let desktop = super::desktop_folder()?;
-    super::settings::update(&super::settings_file(&desktop), |settings| {
-        super::settings::set_initial_locale(settings, locale)
     })
 }
 

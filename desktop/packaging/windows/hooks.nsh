@@ -22,8 +22,8 @@ Var DaguExitCode
 Var DaguText
 Var DaguTitle
 
-; Sets DaguText to the text in the language that the user chose for the
-; installer, of those of Dagu Desktop, else in English. The hooks come
+; Sets DaguText to the text in the language of the installer, which NSIS
+; takes from Windows, of those of Dagu Desktop, else in English. The hooks come
 ; before the installer loads its languages, so they pick their texts at
 ; run time rather than with LangString.
 !macro DaguText en ja zh de fr
@@ -67,9 +67,6 @@ FunctionEnd
   FileWrite $0 "desktop$\n"
   FileClose $0
   SetOutPath "$INSTDIR"
-  ; The app starts in the language chosen for the installer, unless it has
-  ; one already, as after an update.
-  !insertmacro DaguRun "--initial-locale=$LANGUAGE"
   ; Installs without the command line page below add dagu to PATH; updates
   ; keep the choice made before.
   ${If} $UpdateMode <> 1
