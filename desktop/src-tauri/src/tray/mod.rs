@@ -88,8 +88,6 @@ const SHORTCUTS: &str = "shortcuts";
 const QUIT: &str = "quit";
 #[cfg(target_os = "macos")]
 const CLOSE_WINDOWS: &str = "close-windows";
-#[cfg(target_os = "macos")]
-const UNINSTALL: &str = "prepare-to-uninstall";
 const SHOW_ALL_WAITING: &str = "show-all-waiting";
 const SHOW_ALL_FAILED: &str = "show-all-failed";
 /// The start of the ID of an item that opens a run, which the text of its
@@ -455,13 +453,6 @@ pub(crate) fn app_menu(
                 true,
                 &[
                     &MenuItem::with_id(app, SETTINGS, SETTINGS_LABEL, true, settings_key)?,
-                    &MenuItem::with_id(
-                        app,
-                        UNINSTALL,
-                        "Prepare to Uninstall Dagu Desktop…",
-                        true,
-                        None::<&str>,
-                    )?,
                     &PredefinedMenuItem::separator(app)?,
                     &PredefinedMenuItem::hide(app, None)?,
                     &MenuItem::with_id(
@@ -730,8 +721,6 @@ fn act(app: &AppHandle, id: &str) -> Result<(), String> {
         QUIT => quit(app),
         #[cfg(target_os = "macos")]
         CLOSE_WINDOWS => close_windows(app),
-        #[cfg(target_os = "macos")]
-        UNINSTALL => settings::remove_app(app.clone())?,
         _ => {}
     }
     Ok(())

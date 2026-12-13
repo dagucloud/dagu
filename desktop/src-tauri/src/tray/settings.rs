@@ -280,7 +280,7 @@ pub(crate) async fn change_browser_password(app: AppHandle) -> Result<(), String
 /// Removes Dagu Desktop once the user confirms in a native dialog: its
 /// background service, its copies, and its login item. The app then quits.
 /// Runs in progress keep running, and the data stays.
-#[cfg_attr(not(target_os = "macos"), tauri::command)]
+#[tauri::command]
 pub(crate) fn remove_app(app: AppHandle) -> Result<(), String> {
     if !removable() {
         return Err("Remove Dagu Desktop with the way you installed it.".to_owned());
@@ -424,7 +424,7 @@ fn view(
         command_line_tool: cfg!(unix),
         #[cfg(unix)]
         mcp_clients: Vec::new(),
-        removable: cfg!(target_os = "linux") && removable(),
+        removable: removable(),
         notices: cfg!(unix),
     }
 }

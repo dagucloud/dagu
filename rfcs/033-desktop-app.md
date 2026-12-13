@@ -219,9 +219,9 @@ All methods keep the data folder.
   AppImage has "Remove Dagu Desktop" in Settings, which also turns off
   lingering that Dagu Desktop turned on. Package removal runs as root and
   leaves lingering on; `loginctl disable-linger` turns it off.
-- On macOS, choose Prepare to Uninstall Dagu Desktop in the application
-  menu to remove the login item and background service, then move the
-  app to the Trash. Reopening the app restores the service. Deleting
+- On macOS, choose Remove Dagu Desktop in Settings → Maintenance to
+  remove the login item and background service, then move the app to the
+  Trash. Reopening the app restores the service. Deleting
   the app alone leaves its service running from its own bundle.
 
 ### Failures
