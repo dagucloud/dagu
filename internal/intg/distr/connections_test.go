@@ -135,7 +135,7 @@ steps:
 	require.NoError(t, err)
 	_, err = store.Create(f.coord.Context, &connection.Connection{
 		Workspace: "ops", Name: "docs", Provider: connection.ProviderMCP, Grant: connection.GrantStatic,
-		Resource: "https://docs.example.com/mcp",
+		Resource: "https://docs.example.com",
 	})
 	require.NoError(t, err)
 
