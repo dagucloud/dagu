@@ -6,6 +6,7 @@ package api_test
 import (
 	"net/http"
 	"net/url"
+	"os"
 	"testing"
 	"time"
 
@@ -116,6 +117,9 @@ func TestModelChoicesInProjects(t *testing.T) {
 		Name: "deepseek", Provider: new(api.CreateConnectionRequestProviderModel), Preset: new("deepseek"),
 		Key: new("sk-test"), Services: []api.ConnectionServiceRequest{},
 	}).WithBearerToken(token).ExpectStatus(http.StatusCreated).Send(t)
+	paths, err := server.Config.ProjectPaths("weather")
+	require.NoError(t, err)
+	require.NoError(t, os.MkdirAll(paths.DAGsDir, 0o750))
 	spec := "steps:\n  - run: echo ok\n"
 	server.Client().Post("/api/v1/dags?project=weather", api.CreateNewDAGJSONRequestBody{Name: "forecast", Spec: &spec}).
 		WithBearerToken(token).ExpectStatus(http.StatusCreated).Send(t)
