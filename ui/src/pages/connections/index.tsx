@@ -1,7 +1,7 @@
 // Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-import { ConnectionStatus } from '@/api/v1/schema';
+import { ConnectionProviderName, ConnectionStatus } from '@/api/v1/schema';
 import { InlineLoadError } from '@/components/PageStates';
 import { Button } from '@/components/ui/button';
 import {
@@ -28,6 +28,7 @@ import { Plus } from 'lucide-react';
 import React, { useContext, useEffect, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import {
+  type Connection,
   type ConnectionPageState,
   ConnectionStatusBadge,
   GLOBAL_WORKSPACE,
@@ -41,7 +42,9 @@ import {
   useConnectionWorkspace,
   workspaceForSelection,
 } from './shared';
+import { KeyState } from './ModelSettings';
 import { NewConnectionDialog } from './NewConnectionDialog';
+import { worksWith } from './model';
 
 const COLUMN_COUNT = 4;
 
@@ -197,14 +200,31 @@ function ConnectionList(): React.ReactElement {
                       {connection.name}
                     </Link>
                   </TableCell>
-                  <TableCell>{PROVIDER_LABELS[connection.provider]}</TableCell>
+                  <TableCell>
+                    {PROVIDER_LABELS[connection.provider]}
+                    {connection.preset && (
+                      <span className="text-muted-foreground">
+                        {' · '}
+                        {connection.preset}
+                      </span>
+                    )}
+                  </TableCell>
                   <TableCell className="whitespace-normal break-words">
-                    {connection.account || (
-                      <span className="text-muted-foreground">—</span>
+                    {connection.provider === ConnectionProviderName.model ? (
+                      // A model connection has no account: its row shows
+                      // when its key was set and what can use it.
+                      <ModelSummary connection={connection} />
+                    ) : (
+                      connection.account || (
+                        <span className="text-muted-foreground">—</span>
+                      )
                     )}
                   </TableCell>
                   <TableCell>
-                    <ConnectionStatusBadge status={connection.status} />
+                    <ConnectionStatusBadge
+                      status={connection.status}
+                      provider={connection.provider}
+                    />
                     {/* As on the badge, only a connected sign-in counts
                         down; another status already says what to do. */}
                     {connection.status === ConnectionStatus.connected &&
@@ -222,5 +242,25 @@ function ConnectionList(): React.ReactElement {
         </Table>
       </div>
     </div>
+  );
+}
+
+function ModelSummary({
+  connection,
+}: {
+  connection: Connection;
+}): React.ReactElement {
+  const { ts } = useI18n();
+  const consumers = worksWith(connection);
+  return (
+    <>
+      <KeyState connection={connection} />
+      {consumers.length > 0 && (
+        <span className="text-muted-foreground">
+          {' · '}
+          {ts('Works with {consumers}', { consumers: consumers.join(', ') })}
+        </span>
+      )}
+    </>
   );
 }

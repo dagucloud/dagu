@@ -1586,8 +1586,6 @@ export const baseGerman = {
     'Nur ein Manager dieses Arbeitsbereichs fügt Verbindungen hinzu oder verbindet sie neu.',
   'Only a manager of this project adds or reconnects connections.':
     'Nur ein Manager dieses Projekts fügt Verbindungen hinzu oder verbindet sie neu.',
-  'Add a model connection with {command}.':
-    'Eine Modellverbindung mit {command} hinzufügen.',
   "Couldn't load the connections.":
     'Die Verbindungen konnten nicht geladen werden.',
   'Edit the other fields in YAML': 'Übrige Felder im YAML bearbeiten',

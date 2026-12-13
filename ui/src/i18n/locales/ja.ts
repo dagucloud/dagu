@@ -1574,8 +1574,6 @@ export const baseJapanese = {
     '接続の追加と再接続は、このワークスペースのマネージャーだけが行えます。',
   'Only a manager of this project adds or reconnects connections.':
     '接続の追加と再接続は、このプロジェクトのマネージャーだけが行えます。',
-  'Add a model connection with {command}.':
-    'モデル接続は {command} で追加します。',
   "Couldn't load the connections.": '接続を読み込めませんでした。',
   'Edit the other fields in YAML':
     'その他のフィールドは YAML で編集してください',

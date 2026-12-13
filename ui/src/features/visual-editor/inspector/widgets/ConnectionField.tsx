@@ -26,7 +26,6 @@ import {
   type EditorConnections,
 } from '@/features/dags/components/dag-editor/connectionSchema';
 import { useI18n } from '@/i18n/I18nProvider';
-import { I18nTemplate } from '@/i18n/I18nTemplate';
 import { I18nText } from '@/i18n/I18nText';
 import { projectLink } from '@/lib/project';
 import { cn } from '@/lib/utils';
@@ -34,7 +33,6 @@ import {
   ConnectionStatusBadge,
   connectionPath,
   connectRoute,
-  GLOBAL_WORKSPACE,
   PROVIDER_LABELS,
   useConnectionAccess,
 } from '@/pages/connections/shared';
@@ -212,21 +210,6 @@ function ManagersOnly(): ReactElement {
       }
     />
   );
-}
-
-/**
- * The command that adds a model connection where the DAG reads its
- * connections: in its project while projects are on, else in its
- * workspace, which the CLI takes as global when the flag is left out.
- */
-function addModelCommand(workspace: string, project: string): string {
-  const command = 'dagu connection add model';
-  if (project) {
-    return `${command} --project ${project}`;
-  }
-  return workspace === GLOBAL_WORKSPACE
-    ? command
-    : `${command} --workspace ${workspace}`;
 }
 
 /**
@@ -526,35 +509,21 @@ function ConnectionPicker({
                 )}
               </p>
             )}
-            {canManage && (
+            {canManage && actions.canAdd && (
               <div
                 className={cn(
                   'mt-1',
                   usable.length > 0 && 'border-t border-border pt-1'
                 )}
               >
-                {actions.canAdd ? (
-                  <button
-                    type="button"
-                    onClick={actions.add}
-                    className="flex h-7 w-full items-center gap-2 rounded px-2 text-xs text-primary hover:bg-muted"
-                  >
-                    <Plus className="size-3" aria-hidden />
-                    <I18nText text="New connection" />
-                  </button>
-                ) : (
-                  // The wizard adds no model connection; the CLI does.
-                  <p className="break-words px-2 py-1 text-xs text-muted-foreground">
-                    <I18nTemplate
-                      text="Add a model connection with {command}."
-                      values={{
-                        command: (
-                          <code>{addModelCommand(workspace, project)}</code>
-                        ),
-                      }}
-                    />
-                  </p>
-                )}
+                <button
+                  type="button"
+                  onClick={actions.add}
+                  className="flex h-7 w-full items-center gap-2 rounded px-2 text-xs text-primary hover:bg-muted"
+                >
+                  <Plus className="size-3" aria-hidden />
+                  <I18nText text="New connection" />
+                </button>
               </div>
             )}
           </>
@@ -711,7 +680,8 @@ function ReadAgain({
   // A layout cleanup runs while the button is still in the page.
   useLayoutEffect(() => {
     const element = button.current;
-    return () => onLeave(element !== null && element === document.activeElement);
+    return () =>
+      onLeave(element !== null && element === document.activeElement);
   }, [onLeave]);
   return (
     <p className={cn(LINE_CLASS, 'text-muted-foreground')}>
@@ -725,7 +695,10 @@ function ReadAgain({
           setReading(true);
           void refresh().finally(() => setReading(false));
         }}
-        className={cn(ACTION_CLASS, reading && 'pointer-events-none opacity-50')}
+        className={cn(
+          ACTION_CLASS,
+          reading && 'pointer-events-none opacity-50'
+        )}
       >
         {reading && <Spinner className="size-3" />}
         <I18nText text="Try again" />

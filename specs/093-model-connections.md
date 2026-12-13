@@ -130,14 +130,24 @@ Implemented so far:
   [CLIs](#clis) states. It starts no read of a catalog, however old. The
   answer also names the DAG's `llm.connection`, and `llm.model` when it
   is one model. It has no aliases yet.
+- The [Connections Page](#connections-page) for an own key and no key:
+  Add offers Model API, whose preset fills the protocols, base URLs, and
+  auth forms, with a password field for the key that each request clears,
+  and a warning for an `http` URL. The list shows when the key was set,
+  the status, "Key rejected" for `needs_reconnect`, and Works with. The
+  connection's page also shows the catalog's count, date, and last error,
+  and offers Rotate key, Reload, Test, and Remove, without Reload and Test
+  for a connection with no models URL. A model field of the editor adds a
+  connection through the same Add.
 
 Not implemented yet: shared keys, the items 4 and 6 of the
 adapter [Contract](#contract), the item 5 beyond an `agent.run` step of
 `codex`, `llm.connection` for a CLI step under [Policy](#policy), the
 gateway of Spec 094 beyond `chat.completion`, `claude`, `codex`,
 `opencode`, and `pi`, the adapters' aliases, which
-`GET /model-choices` does not list yet, and the
-[User Interface](#user-interface).
+`GET /model-choices` does not list yet, Shared key and Share on the
+[Connections Page](#connections-page), the DAGs that name a connection on
+its row and on Remove, and the [Step Forms](#step-forms).
 
 **Open items.** These points are not decided:
 

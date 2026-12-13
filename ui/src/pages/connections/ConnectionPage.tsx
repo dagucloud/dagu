@@ -3,6 +3,7 @@
 
 import {
   ConnectionAccess,
+  ConnectionGrant,
   ConnectionProviderName,
   ConnectionStatus,
   type components,
@@ -18,10 +19,18 @@ import Title from '@/components/ui/title';
 import { AppBarContext } from '@/contexts/AppBarContext';
 import { useProjectLabel, useProjects } from '@/contexts/ProjectContext';
 import { useClient, useQuery } from '@/hooks/api';
+import { whenEnabled } from '@/hooks/queryUtils';
 import { useI18n } from '@/i18n/I18nProvider';
 import dayjs from '@/lib/dayjs';
 import { isNotFoundQueryError } from '@/lib/queryErrors';
-import { Loader2, PlugZap, RefreshCw, Trash2 } from 'lucide-react';
+import {
+  KeyRound,
+  ListRestart,
+  Loader2,
+  PlugZap,
+  RefreshCw,
+  Trash2,
+} from 'lucide-react';
 import React, { useContext, useEffect, useState } from 'react';
 import {
   useLocation,
@@ -32,6 +41,13 @@ import {
 import { ConnectDialog, ProbeResults, ScopeList } from './ConnectDialog';
 import { ConnectionTools } from './ConnectionTools';
 import { MCPSettings } from './MCPSettings';
+import {
+  ModelSettings,
+  RotateKeyDialog,
+  modelReadFetch,
+  useModelCatalog,
+} from './ModelSettings';
+import { hasModelsUrl } from './model';
 import { OAuth2Settings } from './OAuth2Settings';
 import {
   type Connection,
@@ -169,6 +185,29 @@ function ConnectionView({
   const connected = connection.status === ConnectionStatus.connected;
   const route = connectRoute(connection);
   const fetchToken = useFetchToken();
+  const isModel = connection.provider === ConnectionProviderName.model;
+  // The presets tell whether a model connection has a models URL, which
+  // Reload and Test read.
+  const { data: providers } = useQuery(
+    '/connection-providers',
+    whenEnabled(isModel, { params: { query: { remoteNode: LOCAL_NODE } } })
+  );
+  const hasModels = isModel
+    ? hasModelsUrl(
+        connection,
+        providers?.providers.find(
+          (provider) => provider.name === ConnectionProviderName.model
+        )?.modelPresets
+      )
+    : false;
+  const models = useModelCatalog(connection, canTest && hasModels === true);
+  const [rotating, setRotating] = useState(false);
+
+  async function reload() {
+    setActionError(null);
+    const failed = await models.reload();
+    if (failed) setActionError(failed);
+  }
 
   async function reconnectWithToken() {
     setFetching(true);
@@ -186,11 +225,24 @@ function ConnectionView({
     try {
       const { data, error } = await client.POST('/connections/{name}/test', {
         params,
+        // A model connection's test reads its models, which can outlast
+        // the default timeout.
+        ...(isModel ? { fetch: modelReadFetch } : {}),
       });
       if (error || !data) {
         throw new Error(error?.message || ts('The test failed.'));
       }
-      setProbes(data.services);
+      // A model connection's one result is its read of the models, which
+      // also saved the catalog.
+      setProbes(
+        isModel
+          ? data.services.map((probe) => ({
+              ...probe,
+              service: probe.service || ts('Models'),
+            }))
+          : data.services
+      );
+      if (isModel) models.refresh();
     } catch (err) {
       setActionError(
         err instanceof Error ? err.message : ts('The test failed.')
@@ -221,7 +273,10 @@ function ConnectionView({
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex min-w-0 items-center gap-2">
           <Title className="truncate">{connection.name}</Title>
-          <ConnectionStatusBadge status={connection.status} />
+          <ConnectionStatusBadge
+            status={connection.status}
+            provider={connection.provider}
+          />
         </div>
         <div className="flex flex-wrap items-center gap-2">
           {canManage && route && (
@@ -245,7 +300,35 @@ function ConnectionView({
                 : ts('Reconnect')}
             </Button>
           )}
-          {canTest && connected && (
+          {canManage &&
+            isModel &&
+            connection.grant === ConnectionGrant.api_key && (
+              <Button
+                size="sm"
+                variant={connected ? 'default' : 'primary'}
+                onClick={() => setRotating(true)}
+              >
+                <KeyRound className="h-4 w-4" />
+                {ts('Rotate key')}
+              </Button>
+            )}
+          {canTest && hasModels && (
+            <Button
+              size="sm"
+              disabled={models.reloading}
+              onClick={() => void reload()}
+            >
+              {models.reloading ? (
+                <Loader2 className="h-4 w-4 animate-spin" />
+              ) : (
+                <ListRestart className="h-4 w-4" />
+              )}
+              {ts('Reload')}
+            </Button>
+          )}
+          {/* A model connection's test reads its models, which tells why a
+              rejected key fails, so it needs a models URL, not connected. */}
+          {canTest && (isModel ? hasModels : connected) && (
             <Button size="sm" disabled={testing} onClick={() => void test()}>
               {testing ? (
                 <Loader2 className="h-4 w-4 animate-spin" />
@@ -335,6 +418,19 @@ function ConnectionView({
         />
       ) : connection.provider === ConnectionProviderName.mcp ? (
         <MCPSettings connection={connection} />
+      ) : isModel ? (
+        <ModelSettings
+          connection={connection}
+          models={
+            canTest
+              ? {
+                  hasModels,
+                  catalog: models.catalog,
+                  loadError: models.loadError,
+                }
+              : undefined
+          }
+        />
       ) : (
         <section className="card-obsidian p-3 text-sm">
           <h2 className="mb-2 text-sm font-semibold">{ts('Services')}</h2>
@@ -372,7 +468,7 @@ function ConnectionView({
         </section>
       )}
 
-      {canTest && connected && (
+      {canTest && connected && !isModel && (
         <section className="card-obsidian p-3">
           <h2 className="mb-2 text-sm font-semibold">{ts('Tools')}</h2>
           <ConnectionTools
@@ -400,6 +496,18 @@ function ConnectionView({
         />
       )}
 
+      {canManage && isModel && (
+        <RotateKeyDialog
+          connection={connection}
+          open={rotating}
+          onClose={() => setRotating(false)}
+          onRotated={() => {
+            onChanged();
+            if (hasModels) models.refresh();
+          }}
+        />
+      )}
+
       <ConfirmModal
         title={ts('Remove connection')}
         buttonText={ts('Remove')}
@@ -409,21 +517,32 @@ function ConnectionView({
         initialFocus="cancel"
       >
         <div className="space-y-2 text-sm text-muted-foreground">
-          <p>
-            {ts(
-              'Remove {name}? Its tokens and tool lists are deleted, and DAGs that name it fail when they start.',
-              { name: connection.name }
-            )}
-          </p>
-          <p>
-            {connection.provider === ConnectionProviderName.google
-              ? ts(
-                  'Dagu also revokes its sign-in at Google, so connections on other servers that use a client of the same Google Cloud project may lose access.'
-                )
-              : ts(
-                  'Dagu also revokes its sign-in at the provider, so connections on other servers that use the same client may lose access.'
+          {isModel ? (
+            <p>
+              {ts(
+                'Remove {name}? Its key and model list are deleted, and DAGs that name it fail when they start.',
+                { name: connection.name }
+              )}
+            </p>
+          ) : (
+            <>
+              <p>
+                {ts(
+                  'Remove {name}? Its tokens and tool lists are deleted, and DAGs that name it fail when they start.',
+                  { name: connection.name }
                 )}
-          </p>
+              </p>
+              <p>
+                {connection.provider === ConnectionProviderName.google
+                  ? ts(
+                      'Dagu also revokes its sign-in at Google, so connections on other servers that use a client of the same Google Cloud project may lose access.'
+                    )
+                  : ts(
+                      'Dagu also revokes its sign-in at the provider, so connections on other servers that use the same client may lose access.'
+                    )}
+              </p>
+            </>
+          )}
         </div>
       </ConfirmModal>
     </div>

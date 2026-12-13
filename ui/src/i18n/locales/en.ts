@@ -1556,8 +1556,6 @@ export const baseEnglish = {
     'Only a manager of this workspace adds or reconnects connections.',
   'Only a manager of this project adds or reconnects connections.':
     'Only a manager of this project adds or reconnects connections.',
-  'Add a model connection with {command}.':
-    'Add a model connection with {command}.',
   "Couldn't load the connections.": "Couldn't load the connections.",
   'Edit the other fields in YAML': 'Edit the other fields in YAML',
   Routes: 'Routes',
