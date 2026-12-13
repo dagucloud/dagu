@@ -80,6 +80,54 @@ beforeEach(() => {
 });
 
 describe('useEditorConnections', () => {
+  // The model choices depend on the saved DAG and on the connections: a
+  // change of either gives a new revision, in the render that shows it, and
+  // a text edit does not. The server reads them for the saved DAG's owner.
+  it('names the saved DAG with a revision of its model choices', () => {
+    const wrapper = ({ children }: { children: React.ReactNode }) => (
+      <ConfigContext.Provider value={{ connectionsEnabled: true } as Config}>
+        <ProjectContext.Provider
+          value={{ enabled: false } as ProjectContextValue}
+        >
+          {children}
+        </ProjectContext.Provider>
+      </ConfigContext.Provider>
+    );
+    const { result, rerender } = renderHook(
+      (props: { spec: string; saved: string; workspace: string }) =>
+        useEditorConnections(props.workspace, 'local', props.spec, {
+          name: 'demo',
+          spec: props.saved,
+          workspace: 'ops',
+        }),
+      { wrapper, initialProps: { spec: 'a', saved: 'a', workspace: 'ops' } }
+    );
+    const choices = () =>
+      result.current.state === 'ready'
+        ? [result.current.dag, result.current.choicesRevision]
+        : [];
+    const first = choices()[1] as number;
+    expect(choices()[0]).toBe('demo');
+
+    rerender({ spec: 'ab', saved: 'a', workspace: 'ops' });
+    expect(choices()).toEqual(['demo', first]);
+
+    rerender({ spec: 'ab', saved: 'ab', workspace: 'ops' });
+    expect(choices()).toEqual(['demo', first + 1]);
+
+    useQueryMock.mockReturnValue({
+      data: { connections: [{ ...tracker, status: 'connected' }] },
+      mutate,
+    });
+    rerender({ spec: 'ab', saved: 'ab', workspace: 'ops' });
+    expect(choices()).toEqual(['demo', first + 2]);
+
+    // A draft of another workspace lists connections that the saved DAG's
+    // choices do not cover.
+    rerender({ spec: 'ab', saved: 'ab', workspace: 'dev' });
+    expect(choices()[0]).toBeUndefined();
+  });
+
   // This server does not serve a remote node's connections: a request would
   // be refused, so none is sent.
   it('reads nothing for a DAG of a remote node', () => {

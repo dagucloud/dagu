@@ -9,6 +9,15 @@ import {
 import type { JSONSchema } from '../../contracts';
 import { connectionUiSchema } from './ConnectionField';
 import { mcpCallUiSchema } from './mcpCall';
+import {
+  EFFORT_PROPERTY,
+  isModelAction,
+  MODEL_ACTION_OPTION,
+  MODEL_PROPERTY,
+  PLAIN_OPTION,
+  PROVIDER_PROPERTY,
+  type ModelAction,
+} from './modelStep';
 import { isStringOrMap } from './StringOrMap';
 import { scalarUnionKind, suggestedValues } from './ValueOrReference';
 
@@ -112,6 +121,89 @@ function propertyUiSchema(
   return undefined;
 }
 
+/** The fields of the Model section of each action, in their order. */
+const MODEL_SECTIONS: Record<ModelAction, readonly string[]> = {
+  'chat.completion': [CONNECTION_PROPERTY, MODEL_PROPERTY, PROVIDER_PROPERTY],
+  'agent.run': [
+    PROVIDER_PROPERTY,
+    CONNECTION_PROPERTY,
+    MODEL_PROPERTY,
+    EFFORT_PROPERTY,
+  ],
+  'harness.run': [
+    PROVIDER_PROPERTY,
+    CONNECTION_PROPERTY,
+    MODEL_PROPERTY,
+    EFFORT_PROPERTY,
+  ],
+};
+
+const MODEL_TITLES: Record<string, string> = {
+  [PROVIDER_PROPERTY]: 'Agent CLI',
+  [CONNECTION_PROPERTY]: 'Connection',
+  [MODEL_PROPERTY]: 'Model',
+  [EFFORT_PROPERTY]: 'Effort',
+};
+
+const MODEL_FIELDS: Record<string, UiSchema> = {
+  [CONNECTION_PROPERTY]: connectionUiSchema('model'),
+  [MODEL_PROPERTY]: { 'ui:field': 'ModelName' },
+  [EFFORT_PROPERTY]: { 'ui:field': 'Effort' },
+};
+
+/**
+ * The uiSchema entries of the Model section of action (Spec 093 Step
+ * Forms) over entries, the uiSchema of its config without the section: the
+ * Agent CLI of a CLI step, then the connection, model, and effort fields,
+ * together where the first of them stands. Each field keeps its entry in
+ * entries for a step that takes no model connection.
+ */
+function modelSectionUiSchema(
+  action: ModelAction,
+  properties: string[],
+  entries: UiSchema,
+  translate: (text: string) => string
+): UiSchema {
+  const section = MODEL_SECTIONS[action].filter((name) =>
+    properties.includes(name)
+  );
+  if (section.length === 0) {
+    return {};
+  }
+  const uiSchema: UiSchema = {};
+  for (const name of section) {
+    const title = translate(MODEL_TITLES[name]!);
+    const plain: UiSchema = { ...entries[name], 'ui:title': title };
+    if (name === PROVIDER_PROPERTY) {
+      // The provider of a chat step is one of its old keys, not a CLI.
+      if (action !== 'chat.completion') {
+        uiSchema[name] = plain;
+      }
+      continue;
+    }
+    const field = MODEL_FIELDS[name]!;
+    uiSchema[name] = {
+      ...field,
+      'ui:title': title,
+      'ui:fieldReplacesAnyOrOneOf': true,
+      'ui:options': {
+        ...(field['ui:options'] as object | undefined),
+        [MODEL_ACTION_OPTION]: action,
+        [PLAIN_OPTION]: plain,
+      },
+    };
+  }
+  const first = Math.min(...section.map((name) => properties.indexOf(name)));
+  const others = properties.filter((name) => !section.includes(name));
+  const before = others.filter((name) => properties.indexOf(name) < first);
+  uiSchema['ui:order'] = [
+    ...before,
+    ...section,
+    ...others.slice(before.length),
+  ];
+  return uiSchema;
+}
+
 /**
  * Builds the uiSchema of a flat `with` schema: a connection field, which
  * has connectionPattern, the pattern of the connectionName definition, uses
@@ -122,11 +214,15 @@ function propertyUiSchema(
  * unions that list values use the SuggestedText field, properties without a
  * type use the FreeValue field and long text uses a text area. Enums keep
  * the select widgets of the theme. Nested objects, and the objects of
- * arrays, get their own entries.
+ * arrays, get their own entries. The config of a model step, by action,
+ * gets its Model section (`modelSectionUiSchema`), whose titles translate
+ * renders in the reader's language.
  */
 export function buildUiSchema(
   withSchema: JSONSchema,
-  connectionPattern?: string
+  connectionPattern?: string,
+  action?: string,
+  translate: (text: string) => string = (text) => text
 ): UiSchema {
   const uiSchema: UiSchema = {};
   const connectionUse = connectionPattern
@@ -144,10 +240,14 @@ export function buildUiSchema(
       uiSchema[name] = entry;
     }
   }
+  const properties = Object.keys(withSchema.properties ?? {});
   if (connectionUse === 'mcp') {
+    Object.assign(uiSchema, mcpCallUiSchema(properties));
+  }
+  if (action !== undefined && isModelAction(action)) {
     Object.assign(
       uiSchema,
-      mcpCallUiSchema(Object.keys(withSchema.properties ?? {}))
+      modelSectionUiSchema(action, properties, uiSchema, translate)
     );
   }
   return uiSchema;

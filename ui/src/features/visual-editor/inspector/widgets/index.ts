@@ -8,13 +8,18 @@ import type {
   TemplatesType,
 } from '@rjsf/utils';
 import { schemaFormWidgets } from '@/features/dags/components/dag-execution/schemaFormWidgets';
-import type { EditorConnections, ReferenceCandidate } from '../../contracts';
+import type {
+  EditorConnections,
+  ModelDefaults,
+  ReferenceCandidate,
+} from '../../contracts';
 import { ConnectionField } from './ConnectionField';
 import { KeyValueField } from './KeyValueWidget';
 import { JsonValueField } from './JsonValueField';
 import { McpArgumentsField } from './McpArgumentsField';
 import { McpServerField } from './McpServerField';
 import { McpToolField } from './McpToolField';
+import { EffortField, ModelField } from './ModelField';
 import { ObjectField } from './ObjectField';
 import { CollapsibleObjectFieldTemplate } from './ObjectTemplate';
 import {
@@ -59,6 +64,15 @@ export interface InspectorFormContext {
    * path.
    */
   changesAt(path: FieldPathList, removesRow: boolean): void;
+  /**
+   * Writes changes of the step's `with`, shown in the form or not, after
+   * the pending ones and as one undo step, as when a picked connection
+   * replaces the old keys of a chat step. The changes apply together or
+   * not at all.
+   */
+  editAtOnce(changes: { path: FieldPathList; value: unknown }[]): void;
+  /** The DAG-level keys that a model step inherits, from the draft. */
+  modelDefaults?: ModelDefaults;
 }
 
 /** Widgets of the parameters form: the Dagu widgets with reference-aware text. */
@@ -83,6 +97,8 @@ export const inspectorFields: RegistryFieldsType = {
   McpServer: McpServerField,
   McpTool: McpToolField,
   McpArguments: McpArgumentsField,
+  ModelName: ModelField,
+  Effort: EffortField,
   JsonValue: JsonValueField,
 };
 

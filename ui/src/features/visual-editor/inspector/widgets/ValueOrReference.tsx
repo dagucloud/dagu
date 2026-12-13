@@ -21,7 +21,7 @@ type Choice = string | number | boolean;
 const SCALAR_KINDS: readonly string[] = ['integer', 'number', 'boolean'];
 
 // The look of the other inputs of the form: one height, radius and inset.
-const SELECT_CLASS =
+export const SELECT_CLASS =
   'h-7 w-full min-w-0 rounded-md border border-input bg-card px-2 text-xs font-normal text-foreground shadow-sm transition-colors focus-visible:border-ring focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/20 disabled:cursor-not-allowed disabled:bg-muted disabled:opacity-50';
 
 function branchTypes(schema: RJSFSchema): string[] {
@@ -174,6 +174,15 @@ export function ModeToggle<M extends string>({
       ))}
     </div>
   );
+}
+
+/** The label of a field: its `ui:title`, its schema's title, or its name. */
+export function fieldTitle({
+  schema,
+  name,
+  uiSchema,
+}: Pick<FieldProps, 'schema' | 'name' | 'uiSchema'>): string {
+  return getUiOptions(uiSchema).title ?? schema.title ?? name;
 }
 
 /**
@@ -427,10 +436,9 @@ export function SuggestedTextField(props: FieldProps): ReactElement {
     disabled,
     readonly,
     schema,
-    name,
     required,
   } = props;
-  const label = schema.title ?? name;
+  const label = fieldTitle(props);
   return (
     <div className="space-y-1">
       <FieldLabel

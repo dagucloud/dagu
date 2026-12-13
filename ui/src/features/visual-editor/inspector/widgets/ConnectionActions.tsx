@@ -81,7 +81,9 @@ export interface ConnectionActions {
  * list again. A connection that the wizard adds is set on the field once
  * the list shows it connected, unless the field's value changed since, as
  * when another connection was picked; until then the field tells where it
- * stands. The trigger of picker gets the focus back when a flow ends.
+ * stands. With accepts, the field takes it only once accepts says the
+ * field can use it, and never when accepts says it cannot. The trigger of
+ * picker gets the focus back when a flow ends.
  */
 export function useConnectionActions({
   use,
@@ -89,6 +91,7 @@ export function useConnectionActions({
   value,
   picker,
   select,
+  accepts,
 }: {
   use: ConnectionUse;
   connections: ReadyConnections;
@@ -96,6 +99,11 @@ export function useConnectionActions({
   value: string;
   picker: RefObject<SearchPickerHandle | null>;
   select(name: string): void;
+  /**
+   * Whether the field can use a connection: null while that is not known,
+   * as while a model step's choices do not list it yet.
+   */
+  accepts?(name: string): boolean | null;
 }): ConnectionActions {
   const { ts } = useI18n();
   const fetchToken = useFetchToken();
@@ -123,15 +131,17 @@ export function useConnectionActions({
   }, [running, picker]);
 
   const moved = added !== null && value !== added.value;
+  const accepted = added === null || !accepts ? true : accepts(added.name);
   const ready =
     added !== null &&
+    accepted === true &&
     list.some(
       (connection) =>
         connection.name === added.name &&
         connection.status === ConnectionStatus.connected
     );
   useEffect(() => {
-    if (moved) {
+    if (moved || accepted === false) {
       setAdded(null);
     } else if (added && ready) {
       setAdded(null);
@@ -141,7 +151,7 @@ export function useConnectionActions({
       }
       select(added.name);
     }
-  }, [added, moved, ready, running, select, ts]);
+  }, [accepted, added, moved, ready, running, select, ts]);
 
   const read = () => {
     setReads((count) => count + 1);

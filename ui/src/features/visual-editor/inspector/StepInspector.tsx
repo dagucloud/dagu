@@ -323,6 +323,7 @@ export function StepInspector(props: StepInspectorProps): ReactElement {
         schema={props.schema}
         customActions={props.customActions}
         connections={props.connections}
+        modelDefaults={props.model.modelDefaults}
       />
     </Section>
   );

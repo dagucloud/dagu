@@ -1589,6 +1589,31 @@ export const baseGerman = {
   "Couldn't load the connections.":
     'Die Verbindungen konnten nicht geladen werden.',
   'Edit the other fields in YAML': 'Übrige Felder im YAML bearbeiten',
+  'Project default ({name})': 'Projektstandard ({name})',
+  "The CLI's own sign-in": 'Eigene Anmeldung der CLI',
+  "No connection: the step's provider settings":
+    'Keine Verbindung: Anbietereinstellungen des Schritts',
+  'Project default model ({model})': 'Standardmodell des Projekts ({model})',
+  'Choose a model': 'Modell wählen',
+  'Search models': 'Modelle durchsuchen',
+  'No matching models': 'Keine passenden Modelle',
+  'Clear the model': 'Modell entfernen',
+  'Loading models…': 'Modelle werden geladen…',
+  '{connection} does not allow the model {model}.':
+    '{connection} erlaubt das Modell {model} nicht.',
+  '{model} is not a model of {connection}. Did you mean {closest}?':
+    '{model} ist kein Modell von {connection}. Meinten Sie {closest}?',
+  '{model} has no effort level {effort} on {connection}.':
+    '{model} hat auf {connection} keine Effort-Stufe {effort}.',
+  'The provider rejected the key of {connection}. A manager can rotate it on the Connections page.':
+    'Der Anbieter hat den Schlüssel von {connection} abgelehnt. Ein Manager kann ihn auf der Seite „Verbindungen“ rotieren.',
+  'Agent CLI': 'Agent-CLI',
+  Model: 'Modell',
+  Effort: 'Aufwand',
+  "Couldn't load the model choices.":
+    'Die Modellauswahl konnte nicht geladen werden.',
+  'Each entry of the model list names its own connection.':
+    'Jeder Eintrag der Modellliste nennt seine eigene Verbindung.',
   Routes: 'Wege',
   'Add entry': 'Eintrag hinzufügen',
   Targets: 'Ziele',

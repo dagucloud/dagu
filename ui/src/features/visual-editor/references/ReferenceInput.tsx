@@ -55,6 +55,7 @@ export function ReferenceInput({
   id,
   'aria-label': ariaLabel,
   'aria-invalid': ariaInvalid,
+  'aria-describedby': ariaDescribedBy,
   onBlur,
   onKeyDown,
 }: ReferenceInputProps): ReactElement {
@@ -178,6 +179,7 @@ export function ReferenceInput({
     disabled,
     'aria-label': ariaLabel,
     'aria-invalid': ariaInvalid,
+    'aria-describedby': ariaDescribedBy,
     // A text field, not a combobox: aria-expanded and aria-haspopup do not
     // apply to it. The open list is announced through aria-controls.
     'aria-autocomplete': 'list' as const,

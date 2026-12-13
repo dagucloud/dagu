@@ -19,12 +19,14 @@ import {
   NO_CONNECTIONS,
 } from '@/features/dags/components/dag-editor/connectionSchema';
 import { schemaFormTemplates } from '@/features/dags/components/dag-execution/schemaFormTemplates';
+import { useI18n } from '@/i18n/I18nProvider';
 import { I18nText } from '@/i18n/I18nText';
 import { cn } from '@/lib/utils';
 import type {
   EditorConnections,
   EditorCustomActionHint,
   JSONSchema,
+  ModelDefaults,
 } from '../../contracts';
 import { FieldIssues } from '../FieldIssues';
 import { diffFormData, sameValue, toFieldOps } from '../formDiff';
@@ -55,6 +57,8 @@ export interface ParametersSectionProps extends SectionProps {
   customActions: EditorCustomActionHint[];
   /** The connections that the connection fields offer. Absent: they take text. */
   connections?: EditorConnections;
+  /** The DAG-level keys that a model step inherits, from the draft. */
+  modelDefaults?: ModelDefaults;
 }
 
 /** Time between the last form change and the field edits that it sends. */
@@ -259,8 +263,10 @@ export function ParametersSection({
   schema,
   customActions,
   connections = NO_CONNECTIONS,
+  modelDefaults,
   candidates,
 }: ParametersSectionProps): ReactElement {
+  const { ts } = useI18n();
   const action =
     typeof step.value.action === 'string'
       ? step.value.action
@@ -362,6 +368,27 @@ export function ParametersSection({
     }
   }, [readOnly, step.key, onEdit]);
 
+  // The pending form changes go first, in the same task, which the editor's
+  // history keeps as one undo step with the changes. The changes apply
+  // together or not at all.
+  const editAtOnce = useCallback(
+    (changes: FieldChange[]) => {
+      flush();
+      if (readOnly) {
+        return;
+      }
+      onEdit({
+        kind: 'setStepFields',
+        step: step.key,
+        fields: changes.map(({ path, value }) => ({
+          path: ['with', ...path],
+          value,
+        })),
+      });
+    },
+    [flush, readOnly, onEdit, step.key]
+  );
+
   const writesWhole = useCallback((path: FieldPath) => {
     wholes.current.set(JSON.stringify(path), path);
   }, []);
@@ -401,11 +428,16 @@ export function ParametersSection({
   const uiSchema = useMemo(
     () => ({
       ...(formSchema
-        ? buildUiSchema(formSchema, connectionNamePattern(schema))
+        ? buildUiSchema(
+            formSchema,
+            connectionNamePattern(schema),
+            action.trim(),
+            ts
+          )
         : {}),
       'ui:submitButtonOptions': { norender: true },
     }),
-    [formSchema, schema]
+    [formSchema, schema, action, ts]
   );
   const extraErrors = useMemo(
     () => issuesToErrorSchema(fieldIssues),
@@ -418,8 +450,18 @@ export function ParametersSection({
       revision,
       writesWhole,
       changesAt,
+      editAtOnce,
+      modelDefaults,
     }),
-    [candidates, connections, revision, writesWhole, changesAt]
+    [
+      candidates,
+      connections,
+      revision,
+      writesWhole,
+      changesAt,
+      editAtOnce,
+      modelDefaults,
+    ]
   );
   const routes = isPlainObject(step.value.with)
     ? step.value.with.routes

@@ -1610,6 +1610,31 @@ export const baseFrench = {
     'Seul un gestionnaire de ce projet ajoute ou reconnecte des connexions.',
   "Couldn't load the connections.": 'Impossible de charger les connexions.',
   'Edit the other fields in YAML': 'Modifiez les autres champs dans le YAML',
+  'Project default ({name})': 'Valeur par défaut du projet ({name})',
+  "The CLI's own sign-in": 'Connexion propre à la CLI',
+  "No connection: the step's provider settings":
+    'Aucune connexion : paramètres de fournisseur de l’étape',
+  'Project default model ({model})': 'Modèle par défaut du projet ({model})',
+  'Choose a model': 'Choisir un modèle',
+  'Search models': 'Rechercher des modèles',
+  'No matching models': 'Aucun modèle correspondant',
+  'Clear the model': 'Effacer le modèle',
+  'Loading models…': 'Chargement des modèles…',
+  '{connection} does not allow the model {model}.':
+    '{connection} n’autorise pas le modèle {model}.',
+  '{model} is not a model of {connection}. Did you mean {closest}?':
+    '{model} n’est pas un modèle de {connection}. Vouliez-vous dire {closest} ?',
+  '{model} has no effort level {effort} on {connection}.':
+    '{model} n’a pas de niveau d’effort {effort} sur {connection}.',
+  'The provider rejected the key of {connection}. A manager can rotate it on the Connections page.':
+    'Le fournisseur a refusé la clé de {connection}. Un responsable peut la renouveler sur la page Connexions.',
+  'Agent CLI': 'CLI de l’agent',
+  Model: 'Modèle',
+  Effort: 'Niveau d’effort',
+  "Couldn't load the model choices.":
+    'Impossible de charger les choix de modèles.',
+  'Each entry of the model list names its own connection.':
+    'Chaque entrée de la liste de modèles indique sa propre connexion.',
   Routes: 'Routes',
   'Add entry': 'Ajouter une entrée',
   Targets: 'Cibles',
