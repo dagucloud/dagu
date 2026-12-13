@@ -156,6 +156,16 @@ Implemented so far:
   and offers Rotate key, Reload, Test, and Remove, without Reload and Test
   for a connection with no models URL. A model field of the editor adds a
   connection through the same Add.
+- Shared key and Share on the [Connections Page](#connections-page), for
+  an admin only: Add of the Connections page offers Shared key, which
+  creates the key and shares it with picked projects, or all projects,
+  or workspaces while projects are off; a refused share keeps the key and
+  names the projects, and a pick shares it again. The page lists the
+  shared keys with their preset, origins, when the key was set, and
+  status, and a key's dialog shows where it is shared, with Share, Rotate
+  key, and Delete, which a key in use refuses with the connections that
+  use it. A connection on a shared key shows the key's name, has no
+  Rotate key, and keeps Remove for a manager of its project.
 - The [Step Forms](#step-forms) of the visual editor, from `GET
   /model-choices`: the Agent CLI, Connection, Model, and Effort fields of
   `chat.completion`, `agent.run`, and `harness.run`; the first item of the
@@ -181,9 +191,8 @@ Implemented so far:
 Not implemented yet: the items 4 and 6 of the
 adapter [Contract](#contract), the item 5 beyond an `agent.run` step of
 `codex`, the gateway of Spec 094 beyond `chat.completion`, `claude`, `codex`,
-`opencode`, and `pi`, Shared key and Share on the
-[Connections Page](#connections-page), and the DAGs that name a
-connection on its row and on Remove.
+`opencode`, and `pi`, Shared key in the Add of a model field of the
+editor, and the DAGs that name a connection on its row and on Remove.
 
 **Open items.** These points are not decided:
 
