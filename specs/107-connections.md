@@ -169,8 +169,9 @@ Implemented so far:
   [Spec 093](093-model-connections.md#status) states.
   `GET /connection-providers` does not list it yet.
 - The grant `static` of the provider `mcp` in the API, with its
-  admission, as the Status of [Spec 095](095-mcp-servers.md#status)
-  states.
+  admission and its tool catalog, a checked listing of
+  [Tool Catalog](#tool-catalog), as the Status of
+  [Spec 095](095-mcp-servers.md#status) states.
 - [MCP Read Targets](#mcp-read-targets), and `GET /connection-templates`
   with one `mcp.call` starter DAG for any connection, shown in the connect
   dialog's last step and by `dagu example`, whose shell completion names
@@ -207,8 +208,8 @@ Implemented so far:
 
 Not implemented yet: the rules of this spec for `mcp_servers` and the MCP
 gateway of [Spec 095](095-mcp-servers.md#mcp-gateway), in
-[Tool Catalog](#tool-catalog), [Workers](#workers), and
-[Run Records](#run-records).
+[Tool Catalog](#tool-catalog) for the gateway's own catalog of an OAuth
+connection, [Workers](#workers), and [Run Records](#run-records).
 
 Google documents that revoking a token ends the account's grant to every
 client of the project, so [Token Cleanup](#token-cleanup) leaves Google's

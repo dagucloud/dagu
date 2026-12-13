@@ -115,9 +115,6 @@ func (a *API) ListConnectionTools(ctx context.Context, request api.ListConnectio
 	if a.toolCatalog == nil {
 		return nil, errConnectionsUnavailable
 	}
-	if conn.Grant == connection.GrantStatic {
-		return nil, badConnectionRequest(toolcatalog.ErrStaticTools.Error())
-	}
 	servers := mcpServers(conn)
 	if request.Params.Server != nil {
 		servers = []string{*request.Params.Server}

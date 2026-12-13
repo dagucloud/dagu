@@ -28,6 +28,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/connection/connect/google"
 	"github.com/dagucloud/dagu/v2/internal/connection/connect/mcpauth"
 	"github.com/dagucloud/dagu/v2/internal/connection/mailauth"
+	"github.com/dagucloud/dagu/v2/internal/connection/mcpclient/mcpprobe"
 	"github.com/dagucloud/dagu/v2/internal/connection/modelcatalog"
 	"github.com/dagucloud/dagu/v2/internal/connection/statusevent"
 	"github.com/dagucloud/dagu/v2/internal/connection/toolcatalog"
@@ -412,9 +413,11 @@ func newConnectEngine(
 		return nil, nil, err
 	}
 	catalog, err := toolcatalog.New(toolcatalog.Config{
-		Store:  connections,
-		Locks:  server.ConnectionCatalogLocks(),
-		Lister: toolcatalog.NewMCPLister(tokens, nil),
+		Store:           connections,
+		Locks:           server.ConnectionCatalogLocks(),
+		Lister:          toolcatalog.NewMCPLister(tokens, nil),
+		Static:          toolcatalog.NewStaticMCPLister(tokens, mcpprobe.New(nil)),
+		ConnectionLocks: server.ConnectionLocks(),
 	})
 	if err != nil {
 		return nil, nil, err
