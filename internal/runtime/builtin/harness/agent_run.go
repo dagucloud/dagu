@@ -495,6 +495,11 @@ func (a *agentHarness) run(ctx context.Context) error {
 		}
 	}
 	exitCode, waitErr, err := a.runCLI(ctx, cfg, command, spool, watched, conn)
+	if gateway != nil {
+		// The check at start counts only the requests that came before the
+		// CLI exited, so the gateway takes no later one.
+		_ = gateway.Close()
+	}
 	if err != nil {
 		return err
 	}

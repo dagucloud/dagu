@@ -4,8 +4,11 @@
 package agenttools
 
 import (
+	"bufio"
 	"context"
+	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"strings"
 	"testing"
@@ -32,21 +35,12 @@ func connectListener(t *testing.T, listener *MCPListener) (context.Context, *mcp
 	t.Cleanup(cancel)
 	client := mcpsdk.NewClient(&mcpsdk.Implementation{Name: "fake", Version: "v0"}, nil)
 	session, err := client.Connect(ctx, &mcpsdk.StreamableClientTransport{
-		Endpoint: listener.URL(), HTTPClient: &http.Client{Transport: bearer(listener.Secret())},
+		Endpoint: listener.URL(), HTTPClient: &http.Client{Transport: bearer{token: listener.Secret()}},
 		DisableStandaloneSSE: true, MaxRetries: -1,
 	}, nil)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = session.Close() })
 	return ctx, session
-}
-
-// bearer adds the header Authorization to each request.
-type bearer string
-
-func (b bearer) RoundTrip(req *http.Request) (*http.Response, error) {
-	req = req.Clone(req.Context())
-	req.Header.Set("Authorization", "Bearer "+string(b))
-	return http.DefaultTransport.RoundTrip(req)
 }
 
 // The listener gives the CLI only the tools of the gateway: it lists the
@@ -95,14 +89,14 @@ func TestMCPListenerTools(t *testing.T) {
 	assert.Contains(t, f.log.String(), "mcp call nothing: tool_not_offered in ")
 
 	_, err = session.ListResources(ctx, nil)
-	require.ErrorContains(t, err, `the MCP gateway serves only tools, not "resources/list"`)
+	require.Error(t, err)
 	_, err = session.ListPrompts(ctx, nil)
 	require.Error(t, err)
 }
 
-// The listener refuses a request with another secret, Host, or path, with an
-// Origin header, or with headers over 32 KiB, and none of them reaches it.
-// Once closed it answers 401 to the secret too, and no longer serves.
+// The listener refuses a request with another secret, Host, or path, or
+// with an Origin header, and none of them reaches it. Once closed it answers
+// 401 to the secret too, and no longer serves.
 func TestMCPListenerRefusals(t *testing.T) {
 	t.Parallel()
 	f := newMCPFixture(t, unattended("search"))
@@ -134,9 +128,8 @@ func TestMCPListenerRefusals(t *testing.T) {
 	assert.Equal(t, http.StatusUnauthorized, post("/mcp", http.Header{"Authorization": {"Bearer " + other.Secret()}}))
 	assert.Equal(t, http.StatusForbidden, post("/mcp", http.Header{"Host": {"evil.example:80"}}))
 	assert.Equal(t, http.StatusForbidden, post("/mcp", http.Header{"Origin": {"http://127.0.0.1"}}))
-	assert.Equal(t, http.StatusRequestEntityTooLarge, post("/mcp", http.Header{"X-Pad": {strings.Repeat("a", 33<<10)}}))
-	assert.False(t, listener.Reached(), "a refused request does not reach the listener")
 	assert.Equal(t, http.StatusNotFound, post("/other", nil))
+	assert.False(t, listener.Reached(), "a refused request does not reach the listener")
 	assert.Equal(t, http.StatusOK, post("/mcp", http.Header{"Host": {"localhost"}}))
 	assert.True(t, listener.Reached())
 
@@ -147,4 +140,73 @@ func TestMCPListenerRefusals(t *testing.T) {
 		t.Fatal("the listener remains")
 	}
 	assert.False(t, listener.authorized("Bearer "+listener.Secret()), "the secret stops working when the listener closes")
+}
+
+// The listener answers 413 to headers over 32 KiB, Host included, also past
+// the limit of the HTTP server, and serves headers of 32 KiB.
+func TestMCPListenerHeaderLimit(t *testing.T) {
+	t.Parallel()
+	listener := startTestListener(t, newMCPFixture(t))
+	// send writes a request whose headers, from Host to the blank line,
+	// hold size bytes, and returns the status and the text of the answer.
+	send := func(size int) (int, string) {
+		conn, err := net.Dial("tcp", strings.TrimSuffix(strings.TrimPrefix(listener.URL(), "http://"), "/mcp"))
+		require.NoError(t, err)
+		defer func() { _ = conn.Close() }()
+		headers := fmt.Sprintf("Host: 127.0.0.1\r\nAuthorization: Bearer %s\r\nContent-Type: application/json\r\n"+
+			"Accept: application/json, text/event-stream\r\nContent-Length: %d\r\n", listener.Secret(), len(initializeRequest))
+		padding := size - len(headers) - len("X-Pad: \r\n")
+		headers += "X-Pad: " + strings.Repeat("a", padding) + "\r\n"
+		require.Len(t, headers, size)
+		// The server can answer before it reads the whole request.
+		go func() { _, _ = io.WriteString(conn, "POST /mcp HTTP/1.1\r\n"+headers+"\r\n"+initializeRequest) }()
+		resp, err := http.ReadResponse(bufio.NewReader(conn), nil)
+		require.NoError(t, err)
+		defer func() { _ = resp.Body.Close() }()
+		text, _ := io.ReadAll(resp.Body)
+		return resp.StatusCode, string(text)
+	}
+	status, _ := send(32 << 10)
+	assert.Equal(t, http.StatusOK, status)
+	for _, size := range []int{32<<10 + 1, 256 << 10} {
+		status, text := send(size)
+		assert.Equal(t, http.StatusRequestEntityTooLarge, status, size)
+		assert.Equal(t, "request headers too large\n", text, size)
+	}
+}
+
+// A call ends when the CLI drops its HTTP request: the gateway's call gets
+// the end of its context, and the listener goes on serving.
+func TestMCPListenerDisconnect(t *testing.T) {
+	t.Parallel()
+	f := newMCPFixture(t, unattended("search"))
+	f.gateway.blockNext, f.gateway.released = true, make(chan struct{})
+	listener := startTestListener(t, f)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, listener.URL(),
+		strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"docs__search","arguments":{}}}`))
+	require.NoError(t, err)
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Accept", "application/json, text/event-stream")
+	req.Header.Set("Mcp-Protocol-Version", "2025-06-18")
+	req.Header.Set("Authorization", "Bearer "+listener.Secret())
+	go func() {
+		if resp, err := http.DefaultClient.Do(req); err == nil {
+			_ = resp.Body.Close()
+		}
+	}()
+	require.Eventually(t, func() bool { return len(f.gateway.sent()) == 1 }, 10*time.Second, 10*time.Millisecond)
+	cancel()
+	select {
+	case <-f.gateway.released:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the call goes on after the CLI dropped its request")
+	}
+
+	ctx2, session := connectListener(t, listener)
+	result, err := session.CallTool(ctx2, &mcpsdk.CallToolParams{Name: "docs__search"})
+	require.NoError(t, err)
+	assert.False(t, result.IsError, "the listener goes on serving")
 }

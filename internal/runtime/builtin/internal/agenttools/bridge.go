@@ -208,10 +208,12 @@ func (b *Bridge) Close() error {
 	return b.closeErr
 }
 
-// routeCalls sends every tools/call to handleCall, so that a name outside the
-// catalog gets a result with isError true and not a protocol error.
+// routeCalls records the bridge as reached, and sends every tools/call to
+// handleCall, so that a name outside the catalog gets a result with isError
+// true and not a protocol error.
 func (b *Bridge) routeCalls(next mcpsdk.MethodHandler) mcpsdk.MethodHandler {
 	return func(ctx context.Context, method string, req mcpsdk.Request) (mcpsdk.Result, error) {
+		b.markReached()
 		if call, ok := req.(*mcpsdk.CallToolRequest); ok && method == "tools/call" {
 			return b.handleCall(ctx, call)
 		}

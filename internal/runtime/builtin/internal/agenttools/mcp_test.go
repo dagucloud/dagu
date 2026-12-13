@@ -382,8 +382,12 @@ func (c *fakeClock) advance(d time.Duration) {
 // tool, and reads catalog or fails with toolsErr. A listing makes each
 // later check fail with listingLoses, when set.
 type fakeGateway struct {
-	mu           sync.Mutex
-	answer       func(tool string) (*runctx.MCPResult, error)
+	mu     sync.Mutex
+	answer func(tool string) (*runctx.MCPResult, error)
+	// blockNext makes the next call wait for the end of its context, and
+	// then close released.
+	blockNext    bool
+	released     chan struct{}
 	catalog      *connection.Catalog
 	toolsErr     error
 	listingLoses error
@@ -430,11 +434,18 @@ func (g *fakeGateway) Check(_ context.Context, _ *connection.Connection, generat
 	return g.checkErr
 }
 
-func (g *fakeGateway) Call(_ context.Context, _ *connection.Connection, _ int64, tool string, args json.RawMessage) (*runctx.MCPResult, error) {
+func (g *fakeGateway) Call(ctx context.Context, _ *connection.Connection, _ int64, tool string, args json.RawMessage) (*runctx.MCPResult, error) {
 	g.mu.Lock()
 	g.calls = append(g.calls, tool+" "+string(args))
 	answer := g.answer
+	block := g.blockNext
+	g.blockNext = false
 	g.mu.Unlock()
+	if block {
+		<-ctx.Done()
+		close(g.released)
+		return nil, ctx.Err()
+	}
 	if answer != nil {
 		return answer(tool)
 	}

@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -172,7 +173,8 @@ func TestAgentRunClaudeMCPGateway(t *testing.T) {
 // An attempt whose CLI did not reach the MCP gateway fails with
 // gateway_unavailable: its event system/init does not give dagu_gateway the
 // status connected, and the CLI is stopped there, or a successful attempt
-// lacks that event or sent the gateway no request with the secret. A failure
+// lacks that event or sent the gateway no MCP request with the secret; a
+// request that the gateway refused, for another path, does not count. A failure
 // of the kind auth_required keeps its kind. The listener ends with the
 // attempt (Spec 091 "Stream of claude").
 func TestAgentRunClaudeGatewayUnreached(t *testing.T) {
@@ -182,11 +184,12 @@ func TestAgentRunClaudeGatewayUnreached(t *testing.T) {
 		// init is printed when the CLI starts, and stream when it exits
 		// with code.
 		init, stream, code string
-		// call makes a request to the gateway before the CLI exits.
-		call     bool
-		kind     executor.AgentFailureKind
-		reason   string
-		exitCode int
+		// call makes a request to the gateway before the CLI exits, and
+		// refused one that the gateway refuses.
+		call, refused bool
+		kind          executor.AgentFailureKind
+		reason        string
+		exitCode      int
 	}{
 		"failed at start": {
 			init: `{"type":"system","subtype":"init","mcp_servers":[{"name":"dagu_gateway","status":"failed"}]}` + "\n",
@@ -194,6 +197,10 @@ func TestAgentRunClaudeGatewayUnreached(t *testing.T) {
 		},
 		"connected with no request": {
 			stream: `{"type":"system","subtype":"init","mcp_servers":[{"name":"dagu_gateway","status":"connected"}]}` + "\n" + success, code: "0",
+			kind: executor.AgentKindError, reason: "gateway_unavailable", exitCode: 1,
+		},
+		"a refused request": {
+			stream: `{"type":"system","subtype":"init","mcp_servers":[{"name":"dagu_gateway","status":"connected"}]}` + "\n" + success, code: "0", refused: true,
 			kind: executor.AgentKindError, reason: "gateway_unavailable", exitCode: 1,
 		},
 		"a request with no system/init": {
@@ -215,6 +222,10 @@ func TestAgentRunClaudeGatewayUnreached(t *testing.T) {
 				err = run.exec.Run(run.ctx)
 			} else {
 				_, done := run.start(t, run.ctx)
+				if tc.refused {
+					url, secret := gatewayServer(t, run)
+					assert.Equal(t, http.StatusNotFound, postGateway(t, strings.TrimSuffix(url, "/mcp")+"/other", secret))
+				}
 				if tc.call {
 					url, secret := gatewayServer(t, run)
 					ctx, session := connectGateway(t, url, secret)
@@ -234,6 +245,55 @@ func TestAgentRunClaudeGatewayUnreached(t *testing.T) {
 			requireBridgeClosed(t, url, secret)
 		})
 	}
+}
+
+// The gateway takes no request once the CLI exited, before Dagu reads what
+// the CLI wrote: a process that the CLI left cannot reach it.
+func TestAgentRunClaudeGatewayClosesAtExit(t *testing.T) {
+	t.Parallel()
+	run := newGatewayAgentRun(t, &fakeMCPGateway{tools: []string{"search"}})
+	var status atomic.Int32
+	run.exec.SetStdout(probeWriter{probe: func() {
+		url, secret := gatewayServer(t, run)
+		status.Store(int32(postGateway(t, url, secret)))
+	}, once: &sync.Once{}})
+	_, done := run.start(t, run.ctx)
+	url, secret := gatewayServer(t, run)
+	assert.Equal(t, http.StatusOK, postGateway(t, url, secret))
+	run.finish(t, `{"type":"system","subtype":"init","mcp_servers":[{"name":"dagu_gateway","status":"connected"}]}
+{"type":"result","subtype":"success","is_error":false,"result":"done"}`, "0")
+	require.NoError(t, <-done)
+	assert.NotEqual(t, int32(http.StatusOK), status.Load(), "a request after the CLI exited")
+	assert.NotZero(t, status.Load(), "the step wrote its result")
+}
+
+// probeWriter runs probe at its first write.
+type probeWriter struct {
+	probe func()
+	once  *sync.Once
+}
+
+func (w probeWriter) Write(p []byte) (int, error) {
+	w.once.Do(w.probe)
+	return len(p), nil
+}
+
+// postGateway sends an MCP initialize to url with secret, and returns the
+// status of the answer, or -1 when the gateway takes no request.
+func postGateway(t *testing.T, url, secret string) int {
+	t.Helper()
+	req, err := http.NewRequest(http.MethodPost, url, strings.NewReader(
+		`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"t","version":"1"}}}`))
+	require.NoError(t, err)
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Accept", "application/json, text/event-stream")
+	req.Header.Set("Authorization", "Bearer "+secret)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return -1
+	}
+	_ = resp.Body.Close()
+	return resp.StatusCode
 }
 
 // A stop of the step ends its CLI, the listener of the gateway, and the
@@ -263,10 +323,11 @@ func TestAgentRunClaudeGatewayStop(t *testing.T) {
 // characters, naming the tool.
 func TestAgentRunClaudeGatewayStartFailures(t *testing.T) {
 	t.Parallel()
-	run := newAgentRun(t, ir.AgentRun{
+	step := ir.AgentRun{
 		Connection: "anthropic-main", Model: "claude-sonnet-4-6", Prompt: "Review.",
 		MCPServers: []ir.MCPServer{{Connection: gatewayConnection}},
-	}, nil)
+	}
+	run := newAgentRun(t, step, nil)
 	err := run.exec.Run(run.ctx)
 	agentErr, ok := executor.AsAgentError(err)
 	require.True(t, ok, "%v", err)
@@ -275,7 +336,7 @@ func TestAgentRunClaudeGatewayStartFailures(t *testing.T) {
 
 	long := strings.Repeat("a", 40)
 	gateway := &fakeMCPGateway{tools: []string{long}}
-	run = newGatewayAgentRun(t, gateway)
+	run = newAgentRun(t, step, nil, runtime.WithMCPGateway(gateway))
 	err = run.exec.Run(run.ctx)
 	require.ErrorContains(t, err, `the tool "`+long+`" of mcp:docs gets the name "mcp__dagu_gateway__docs__`+long+`", of 65 characters, above the limit of 64`)
 	assert.NoFileExists(t, filepath.Join(run.out, "args"), "the CLI did not start")

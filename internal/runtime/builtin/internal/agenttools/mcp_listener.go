@@ -6,6 +6,7 @@ package agenttools
 import (
 	"context"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"strings"
@@ -76,7 +77,7 @@ func StartMCPListener(ctx context.Context, session *MCPSession, resultMax int) (
 	// listener after its response.
 	mcpHandler := mcpsdk.NewStreamableHTTPHandler(func(*http.Request) *mcpsdk.Server { return l.server },
 		&mcpsdk.StreamableHTTPOptions{Stateless: true, MaxRequestBodyBytes: maxGatewayRequestBytes})
-	l.serve(l.ctx, listener, screenGatewayRequest(l.authenticate(mcpHandler)), "the MCP gateway")
+	l.serve(l.ctx, tooLargeListener{listener}, screenGatewayRequest(l.authenticate(keepRequestContext(mcpHandler))), "the MCP gateway")
 	return l, nil
 }
 
@@ -103,12 +104,13 @@ func (l *MCPListener) Close() error {
 	return l.closeErr
 }
 
-// route answers initialize, ping, and tools/list itself, passes tools/call
-// to the session, and refuses any other request, such as one for resources,
-// prompts, completion, or logging (Spec 095 Calls). server/discover is the
-// initialize of the newer protocol.
+// route records the listener as reached, answers initialize, ping, and
+// tools/list itself, passes tools/call to the session, and refuses any other
+// request, such as one for resources, prompts, completion, or logging (Spec
+// 095 Calls). server/discover is the initialize of the newer protocol.
 func (l *MCPListener) route(next mcpsdk.MethodHandler) mcpsdk.MethodHandler {
 	return func(ctx context.Context, method string, req mcpsdk.Request) (mcpsdk.Result, error) {
+		l.markReached()
 		switch method {
 		case "tools/list":
 			return &mcpsdk.ListToolsResult{Tools: l.tools}, nil
@@ -127,7 +129,7 @@ func (l *MCPListener) route(next mcpsdk.MethodHandler) mcpsdk.MethodHandler {
 }
 
 // call makes one tool call through the session. It ends when the CLI closes
-// its request or the listener closes.
+// its HTTP request or the listener closes.
 func (l *MCPListener) call(ctx context.Context, req *mcpsdk.CallToolRequest) *mcpsdk.CallToolResult {
 	if !l.begin() {
 		return &mcpsdk.CallToolResult{Content: []mcpsdk.Content{&mcpsdk.TextContent{Text: "the MCP gateway is closed"}}, IsError: true}
@@ -135,6 +137,12 @@ func (l *MCPListener) call(ctx context.Context, req *mcpsdk.CallToolRequest) *mc
 	defer l.calls.Done()
 	callCtx, cancel := context.WithCancel(l.ctx)
 	defer cancel()
+	// The SDK detaches the context of a request from its HTTP request, so a
+	// call follows the HTTP request itself.
+	if httpCtx, ok := ctx.Value(httpRequestKey{}).(context.Context); ok {
+		stop := context.AfterFunc(httpCtx, cancel)
+		defer stop()
+	}
 	stop := context.AfterFunc(ctx, cancel)
 	defer stop()
 	text, isError := l.session.CallTool(callCtx, req.Params.Name, req.Params.Arguments, l.resultMax)
@@ -153,14 +161,25 @@ func (l *MCPListener) begin() bool {
 	return true
 }
 
+// httpRequestKey holds the context of the HTTP request of an MCP request.
+type httpRequestKey struct{}
+
+// keepRequestContext keeps the context of each HTTP request as a value, which
+// the MCP request that it carries inherits.
+func keepRequestContext(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), httpRequestKey{}, r.Context())))
+	})
+}
+
 // screenGatewayRequest refuses, before it reads the secret, a request whose
 // headers are over maxGatewayHeaderBytes, whose Host is not a loopback name
 // or address, or that has an Origin header (Spec 095 Loopback Listener).
 func screenGatewayRequest(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
-		case headerBytes(r.Header) > maxGatewayHeaderBytes:
-			http.Error(w, "request headers too large", http.StatusRequestEntityTooLarge)
+		case headerBytes(r) > maxGatewayHeaderBytes:
+			http.Error(w, headerTooLargeText, http.StatusRequestEntityTooLarge)
 		case !loopbackHost(r.Host):
 			http.Error(w, "forbidden: the Host is not a loopback name or address", http.StatusForbidden)
 		case len(r.Header.Values("Origin")) > 0:
@@ -171,10 +190,11 @@ func screenGatewayRequest(next http.Handler) http.Handler {
 	})
 }
 
-// headerBytes returns the size of header as the request wrote it.
-func headerBytes(header http.Header) int {
-	size := 0
-	for name, values := range header {
+// headerBytes returns the size of the headers of r, Host included, as the
+// request wrote them.
+func headerBytes(r *http.Request) int {
+	size := len("Host: ") + len(r.Host) + len("\r\n")
+	for name, values := range r.Header {
 		for _, value := range values {
 			size += len(name) + len(": ") + len(value) + len("\r\n")
 		}
@@ -194,4 +214,41 @@ func loopbackHost(host string) bool {
 	}
 	ip := net.ParseIP(host)
 	return ip != nil && ip.IsLoopback()
+}
+
+// headerTooLargeText is the text of the answer 413 to headers over the limit.
+const headerTooLargeText = "request headers too large"
+
+// netHTTPHeaderTooLarge is the answer that net/http writes on its own to a
+// request whose headers pass the MaxHeaderBytes of the server, and
+// headerTooLargeAnswer the answer of the listener in its place.
+const (
+	netHTTPHeaderTooLarge = "HTTP/1.1 431 Request Header Fields Too Large\r\nContent-Type: text/plain; charset=utf-8\r\nConnection: close\r\n\r\n431 Request Header Fields Too Large"
+	headerTooLargeAnswer  = "HTTP/1.1 413 Request Entity Too Large\r\nContent-Type: text/plain; charset=utf-8\r\nConnection: close\r\n\r\n" + headerTooLargeText + "\n"
+)
+
+// tooLargeListener gives each request with headers over the limit the status
+// 413 of Spec 095 Limits, also past the ceiling of the HTTP server, which
+// screenGatewayRequest never sees.
+type tooLargeListener struct{ net.Listener }
+
+func (l tooLargeListener) Accept() (net.Conn, error) {
+	conn, err := l.Listener.Accept()
+	if err != nil {
+		return nil, err
+	}
+	return tooLargeConn{Conn: conn}, nil
+}
+
+// tooLargeConn writes headerTooLargeAnswer in place of netHTTPHeaderTooLarge.
+type tooLargeConn struct{ net.Conn }
+
+func (c tooLargeConn) Write(p []byte) (int, error) {
+	if string(p) == netHTTPHeaderTooLarge {
+		if _, err := io.WriteString(c.Conn, headerTooLargeAnswer); err != nil {
+			return 0, err
+		}
+		return len(p), nil
+	}
+	return c.Conn.Write(p)
 }

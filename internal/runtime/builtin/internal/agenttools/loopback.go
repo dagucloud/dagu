@@ -61,7 +61,7 @@ type loopbackServer struct {
 	// conns holds the state of each open connection.
 	conns map[net.Conn]http.ConnState
 
-	// reached is set by the first request that carries the secret.
+	// reached is set by the first MCP request that the server dispatches.
 	reached atomic.Bool
 	closed  atomic.Bool
 }
@@ -113,9 +113,13 @@ func (s *loopbackServer) URL() string { return s.url }
 // and to nothing else: it must not enter a log, a record or an error.
 func (s *loopbackServer) Secret() string { return s.secret }
 
-// Reached reports whether a request with the secret of the attempt has
-// arrived, so a caller can tell a CLI that never reached the server.
+// Reached reports whether the server has dispatched an MCP request with the
+// secret of the attempt, so a caller can tell a CLI that never reached the
+// server. A refused request does not count.
 func (s *loopbackServer) Reached() bool { return s.reached.Load() }
+
+// markReached records an MCP request that the server dispatches.
+func (s *loopbackServer) markReached() { s.reached.Store(true) }
 
 // markClosed refuses each later request, and makes a request that still
 // reads its body fail the read and get 401.
@@ -169,7 +173,6 @@ func (s *loopbackServer) authenticate(next http.Handler) http.Handler {
 			unauthorized(w)
 			return
 		}
-		s.reached.Store(true)
 		if r.URL.Path != loopbackPath {
 			http.NotFound(w, r)
 			return
