@@ -15,7 +15,8 @@ Dagu has the step key `untrusted`, the configuration block `sandbox`, and the ru
 untrusted step: its isolation as the restricted user on Linux and the handoff of the work directory
 to that user. On another system, an untrusted step runs only with `sandbox.mode: off`. On main,
 the block `sandbox` has the keys and the range of [The restricted user](#the-restricted-user), and a
-worker checks its range at start. The process uses the first ID of the range as its one restricted
+process checks its range before it runs steps itself, as [Checks of the
+range](#checks-of-the-range) states. The process uses the first ID of the range as its one restricted
 user for its isolated steps and runs those steps one at a time. Before each isolated step, it
 checks that the ID of that user is neither a user account nor a group of the host. During an
 isolated step, only the worker user and that restricted user can pass the private folder of the
@@ -600,8 +601,8 @@ that share a user take turns ([rule 1](#isolation)). Runs with their own users r
 The range of user IDs starts at `sandbox.uid`, 61000 by default, and holds one ID for a local run
 and `worker.max_active_runs` IDs for a worker. If the process cannot use an ID of the range as both
 a user ID and a group ID, such as an ID above 65535 in a container with its own user namespace,
-Dagu stops at start with exit code 1, and the error names the range, `sandbox.uid` and
-`worker.max_active_runs`.
+the [checks of the range](#checks-of-the-range) fail, and the error names the range, `sandbox.uid`
+and `worker.max_active_runs`.
 
 At most one run holds a given user ID of the host at a time, across the Dagu processes of the host,
 such as the local runs that the scheduler starts. The same ID inside two user namespaces may be
@@ -621,20 +622,20 @@ check above makes everything that the user owns there come from this use. A user
 fails stays out of use for every Dagu process of the host.
 
 `sandbox.gid` is no longer a key: like any unknown key of the closed block, it stops Dagu at start,
-with an error that names it.
+with an error that names it and says that the group ID of a restricted user is its user ID.
 
 | Key | Type | Rule |
 | --- | --- | --- |
 | `sandbox.mode` | `user` or `off` | No default. With `user`, an untrusted step runs as a restricted user. With `off`, it runs without isolation. Without a mode, an untrusted step fails. |
 | `sandbox.uid` | integer | Optional, and set only with `mode: user`. The first user ID of the range, 61000 by default. The range lies from 1 to 4294967294 and holds no user ID or group ID of the process. |
 
-A value of `sandbox.uid` out of range or of the wrong type, `sandbox.uid` with `mode: off` or
-without a mode, or a range that leaves 1 to 4294967294 or holds an ID of the process stops Dagu at
-start. An error about the value names the key and the expected range. An error about the range
-names the range, `sandbox.uid` and, for a worker, `worker.max_active_runs`.
+A value of `sandbox.uid` out of range or of the wrong type, or `sandbox.uid` with `mode: off` or
+without a mode, stops every Dagu command at start. An error about the value names the key and the
+expected range. A range that leaves 1 to 4294967294 or holds an ID of the process fails the [checks
+of the range](#checks-of-the-range). An error about the range names the range, `sandbox.uid` and,
+for a worker, `worker.max_active_runs`.
 
-On main, only a worker and `dagu worker --check` check at start that the process can use each ID
-of the range. Until each run gets its own restricted user, the process uses the first ID of the
+Until each run gets its own restricted user, the process uses the first ID of the
 range as its one restricted user, whose group ID is its user ID. Before each isolated step, Dagu
 checks that no account of `/etc/passwd` has this ID as its user ID or its primary group ID and
 that no group of `/etc/group` has it, and the step fails otherwise, with an error that names the
@@ -660,14 +661,42 @@ config: the environment variable DAGU_SANDBOX is not read: set the block sandbox
 
 `dagu config` prints the values of the block.
 
+### Checks of the range
+
+With `sandbox.mode: user`, a process checks its range of restricted users where it is about to run
+steps itself, and not when it loads the configuration. The checks: the range lies from 1 to
+4294967294 and holds no user ID or group ID of the process, the process meets the prerequisites of
+[isolation](#isolation), and it can use each ID of the range as a user ID and a group ID and switch
+to the first ID.
+
+On main, these run the checks, and a failure stops them before they admit a run, a command with
+exit code 1:
+
+- `dagu start`, `dagu retry`, `dagu restart`, `dagu exec` and `dagu test`, when they run the run in
+  their own process. A start of selected steps is checked as a start. A restart checks before it
+  stops the running run, so a failed check leaves that run running.
+- the embedded engine, before it starts a run that is not a dry run.
+- a worker, before it enrolls or polls ([Spec 092](092-agent-workers.md#start)).
+
+A command that runs no step in its process, such as `dagu config`, `dagu validate`, `dagu status`,
+`dagu dry`, or a command that dispatches its run to a coordinator, does not check the range. The
+scheduler, the server and `dagu start-all` start each local run as a process of its own, which
+checks itself.
+
+`dagu sandbox check` runs the checks of a process that is not a worker and prints the range and the
+result. It exits with code 1 when a check fails. Without `sandbox.mode`, or with `off`, it has
+nothing to check, says what an untrusted step does, and exits with code 0. `dagu worker --check`
+runs the checks of a worker.
+
 ### Without isolation
 
 Isolation fails closed. Without `sandbox.mode`, Dagu does not run an untrusted step as the worker
 user, because the agent controls the code of the step. The step fails before it starts, with the
-reason `sandbox_required`, and the message names the keys to set:
+reason `sandbox_required`. The message names the line to add and the configuration file that the
+process read, or the path where it looked for one when it read none:
 
 ```text
-untrusted step "verify": sandbox_required: this step needs a sandbox: run Dagu in a container with sandbox.mode: user, or set sandbox.mode: off to run without one
+untrusted step "verify": sandbox_required: this step needs a sandbox. To run it as the Dagu user, add the line "sandbox: {mode: off}" to /home/dagu/.config/dagu/config.yaml; to isolate it as a restricted user, run Dagu in a container with mode: user instead.
 ```
 
 This failure is an error of the step, not a failure kind of an attempt. It applies to every
@@ -741,9 +770,13 @@ These cases stop a process at start with exit code 1:
 
 - an invalid `sandbox.mode` or `sandbox.uid`, an unknown key such as `sandbox.gid`, or
   `sandbox.uid` with `sandbox.mode: off` or without a mode
-- a range of restricted users that leaves 1 to 4294967294 or holds an ID of the process
-- a range of restricted users that the process cannot use. On main, only a worker checks it
 - the variable `DAGU_SANDBOX` in the environment
+
+These cases stop a process that is about to run steps itself, as [Checks of the
+range](#checks-of-the-range) states, with exit code 1:
+
+- a range of restricted users that leaves 1 to 4294967294 or holds an ID of the process
+- a range of restricted users that the process cannot use
 
 These cases fail a step or a run:
 
@@ -777,8 +810,9 @@ Each item has a default. The default applies until the owner decides.
 ## Conformance
 
 Black-box tests go in `conformance/spec103_untrusted_steps/`. They cover an untrusted step without
-a sandbox and with `sandbox.mode: off`, the errors of the block `sandbox`, and the errors of `dagu
-validate` for the key `untrusted`.
+a sandbox and with `sandbox.mode: off`, the errors of the block `sandbox`, the checks of the range
+at the start of a run and not at the load of the configuration, `dagu sandbox check`, and the errors
+of `dagu validate` for the key `untrusted`.
 
 A test that switches to the restricted user needs Linux, user ID 0 and the no-new-privileges flag.
 It skips on other hosts. Run these tests in a root container with the no-new-privileges flag.

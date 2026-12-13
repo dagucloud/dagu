@@ -14,14 +14,15 @@ On main:
   prerequisites of an isolated step, that it can use each ID of its range of restricted users
   ([Spec 103](103-untrusted-steps.md#the-restricted-user)) as a user ID and a group ID, and that a
   child process can switch to the first ID of the range. A failure stops the worker with exit code
-  1. `dagu worker --check` runs the same check.
+  1. `dagu worker --check` runs the same check. An embedded worker checks when it starts.
 
 - On a worker, an `agent.run` step fails when Dagu sets up its executor, before its CLI starts:
   `step "<name>": agent.run is not supported on a worker by this version of Dagu yet; run the DAG
   without a worker`. Admission can refuse the run before any step starts, and the sandbox setup of
   [Spec 103](103-untrusted-steps.md) can fail the step before executor setup, such as with
   `sandbox_required` when the worker sets no `sandbox.mode`.
-- A worker runs the other untrusted steps of Spec 103 with the sandbox of its own configuration.
+- A worker runs the other untrusted steps of Spec 103 with the sandbox of its own configuration,
+  the one it checked, also when it is embedded.
   With `sandbox.mode: user`, the process uses the first ID of its range as its one restricted user
   for its isolated steps and runs them one at a time, and a run with no untrusted step runs as the
   worker user. When it sets up an isolated step, it checks the kernel and privilege prerequisites
@@ -231,7 +232,9 @@ With `sandbox.mode: user`, `dagu worker --check` runs this check too, beside its
 to the coordinator ([Spec 108](108-peer-transport.md)). On main, the check at start and `dagu
 worker --check` verify the kernel and privilege prerequisites, that the process can use each ID of
 the range, and the switch to the first ID of the range, and Dagu checks the prerequisites again when
-it sets up each isolated step. The checks of a user at assignment are planned.
+it sets up each isolated step. The checks of a user at assignment are planned. A process that is
+not a worker checks its own range before it runs steps itself, as [Spec
+103](103-untrusted-steps.md#checks-of-the-range) states.
 
 ### Clean state between runs
 
