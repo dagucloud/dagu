@@ -89,6 +89,17 @@ func (srv *Server) streamFetch(fetch func(*apiv1.API, context.Context, string) (
 	}
 }
 
+// redactRemoteStreamDAG masks the env values of a remote dag topic payload
+// unless the stream's caller may read them. Local project grants do not apply
+// to a remote node.
+func (srv *Server) redactRemoteStreamDAG(ctx context.Context, payload []byte) ([]byte, error) {
+	ctx, err := asStreamCaller(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return srv.apiV1.RedactRemoteDAGEnv(ctx, payload)
+}
+
 // streamValidate returns a validator that checks with the API of the
 // stream's project.
 func (srv *Server) streamValidate(validate func(*apiv1.API, context.Context, string) error) sse.TopicValidator {

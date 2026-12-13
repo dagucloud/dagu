@@ -1924,6 +1924,7 @@ func (srv *Server) setupSSERoute(ctx context.Context, r *chi.Mux, apiV1BasePath 
 		HeartbeatInterval:      srv.config.Server.SSE.HeartbeatInterval,
 		WriteBufferSize:        srv.config.Server.SSE.WriteBufferSize,
 		SlowClientTimeout:      srv.config.Server.SSE.SlowClientTimeout,
+		RedactRemoteDAG:        srv.redactRemoteStreamDAG,
 	}
 	var resolveProject func(context.Context, url.Values) (string, context.Context, error)
 	if srv.projectStreams != nil {

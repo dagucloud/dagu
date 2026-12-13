@@ -749,12 +749,18 @@ func (a *API) redactDAGEnvValues(ctx context.Context, details *api.DAGDetails) {
 	if details == nil || details.Env == nil || a.requireDeveloperInScope(ctx) == nil {
 		return
 	}
-	redacted := make([]string, len(*details.Env))
-	for i, entry := range *details.Env {
-		name, _, _ := strings.Cut(entry, "=")
-		redacted[i] = name + "=" + config.MaskedValue
-	}
+	redacted := maskEnvValues(*details.Env)
 	details.Env = &redacted
+}
+
+// maskEnvValues returns env with each value replaced by the mask.
+func maskEnvValues(env []string) []string {
+	masked := make([]string, len(env))
+	for i, entry := range env {
+		name, _, _ := strings.Cut(entry, "=")
+		masked[i] = name + "=" + config.MaskedValue
+	}
+	return masked
 }
 
 func (a *API) buildDAGEditorHints(ctx context.Context, dag *ir.DAG, fileName string) *api.DAGEditorHints {
