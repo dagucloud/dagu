@@ -87,9 +87,9 @@ func (r *ModelsReader) ReadModels(ctx context.Context, conn *connection.Connecti
 	if err != nil || target.Host == "" {
 		return nil, false, errors.New("the models URL of the connection is not valid")
 	}
-	// The key source checks only the base URLs, so a models URL apart from
-	// them is checked here.
-	if !conn.BindsModelURL(protocol, target) {
+	// The key source checks only the base URLs, so a custom models URL,
+	// which can be apart from them, is checked here.
+	if !conn.BindsModelsURL(protocol, target) {
 		return nil, false, fmt.Errorf("connection %q: the models URL is not on one of its bound hosts", conn.Name)
 	}
 	anthropic := protocol == connection.ProtocolAnthropicMessages
