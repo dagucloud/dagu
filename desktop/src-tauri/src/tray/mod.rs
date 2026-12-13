@@ -651,7 +651,7 @@ fn act(app: &AppHandle, id: &str) -> Result<(), String> {
     let view = app.state::<Tray>().view.lock().unwrap().clone();
     match id {
         OPEN => startup::open(app),
-        SHOW_ALL_WAITING | SHOW_ALL_FAILED => window::show_overview(app),
+        SHOW_ALL_WAITING | SHOW_ALL_FAILED => window::show_activity(app),
         START => {
             service::send(Command::Start)?;
             poll_now(app);

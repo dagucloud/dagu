@@ -254,9 +254,11 @@ pub(crate) fn show_run(app: &AppHandle, name: &str, dag_run_id: &str, approval: 
     show_page(app, &page);
 }
 
-/// Shows the overview of Dagu, which lists the runs that need the user.
-pub(crate) fn show_overview(app: &AppHandle) {
-    show_page(app, &format!("/?project={RUN_PROJECT}"));
+/// Shows the activity of Dagu, which lists the runs that need the user.
+pub(crate) fn show_activity(app: &AppHandle) {
+    // The overview at / opens the tab the user last chose, which may not
+    // list runs.
+    show_page(app, &format!("/dashboard?project={RUN_PROJECT}"));
 }
 
 /// Shows page, a path under the base path of the server, in the window of
