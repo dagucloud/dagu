@@ -227,6 +227,12 @@ func TestCodexStream(t *testing.T) {
 				`{"type":"turn.completed","usage":{"input_tokens":1}}`,
 			text: "first", reason: "no_result", usage: &ir.ModelUsage{Calls: 1, InputTokens: 1},
 		},
+		"undecodable completed item": {
+			stream: `{"type":"item.completed","item":{"type":"agent_message","text":"first"}}` + "\n" +
+				`{"type":"item.completed","item":"final"}` + "\n" +
+				`{"type":"turn.completed","usage":{"input_tokens":1}}`,
+			text: "first", reason: "no_result", usage: &ir.ModelUsage{Calls: 1, InputTokens: 1},
+		},
 		"no completed turn": {
 			stream: `{"type":"item.completed","item":{"type":"agent_message","text":"done"}}`,
 			text:   "done", reason: "no_result",

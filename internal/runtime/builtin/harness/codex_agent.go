@@ -14,7 +14,6 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	goruntime "runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -57,64 +56,41 @@ var codexAgentSettings = []string{
 	`history.persistence="none"`,
 }
 
-// codexHostConfigsUnix are the files of a Unix host from which codex loads
-// a configuration of the system, a managed configuration that ranks above
-// its arguments, or requirements that can name a provider, a model catalog
-// or a config server.
-var codexHostConfigsUnix = []string{"/etc/codex/config.toml", "/etc/codex/managed_config.toml", "/etc/codex/requirements.toml"}
-
-// codexHostConfigPatterns returns the patterns of the configuration files
-// of the host that codex loads on this OS, whatever its CODEX_HOME.
-func codexHostConfigPatterns() []string {
-	switch goruntime.GOOS {
-	case "windows":
-		programData := os.Getenv("ProgramData")
-		if programData == "" {
-			programData = `C:\ProgramData`
-		}
-		dir := filepath.Join(programData, "OpenAI", "Codex")
-		return []string{filepath.Join(dir, "config.toml"), filepath.Join(dir, "requirements.toml")}
-	case "darwin":
-		// A configuration profile delivers the managed preferences of the
-		// domain com.openai.codex as these files.
-		return append(slices.Clone(codexHostConfigsUnix),
-			"/Library/Managed Preferences/com.openai.codex.plist",
-			"/Library/Managed Preferences/*/com.openai.codex.plist")
-	default:
-		return codexHostConfigsUnix
-	}
-}
-
 // checkCodexHost fails a step of codex before its CLI starts while the host
 // has a configuration file that codex loads beside its arguments. Such a
 // file can add an MCP server, change the model route or rank above the
 // settings of the attempt, and no argument removes it.
 func checkCodexHost() error {
-	path, err := firstCodexHostConfig(codexHostConfigPatterns())
+	patterns, err := codexHostConfigPatterns()
+	if err == nil {
+		var path string
+		if path, err = firstCodexHostConfig(patterns); err == nil && path != "" {
+			return fmt.Errorf("agent.run: codex loads the configuration file %s of the host, which can change the model route or the tools of the CLI; a codex step does not run while it exists", path)
+		}
+	}
 	if err != nil {
 		return fmt.Errorf("agent.run: check the configuration of codex on the host: %w", err)
-	}
-	if path != "" {
-		return fmt.Errorf("agent.run: codex loads the configuration file %s of the host, which can change the model route or the tools of the CLI; a codex step does not run while it exists", path)
 	}
 	return nil
 }
 
-// firstCodexHostConfig returns the first file that matches one of
-// patterns, or "". A file whose presence cannot be read counts as present.
-func firstCodexHostConfig(patterns []string) (string, error) {
-	for _, pattern := range patterns {
-		matches, err := filepath.Glob(pattern)
-		if err != nil {
-			return "", err
+// firstCodexHostConfig returns the first file of paths that exists, or "".
+// A path with "*" is a pattern of filepath.Glob; any other path is literal.
+// A file whose presence cannot be read counts as present.
+func firstCodexHostConfig(paths []string) (string, error) {
+	for _, path := range paths {
+		if strings.Contains(path, "*") {
+			matches, err := filepath.Glob(path)
+			if err != nil {
+				return "", err
+			}
+			if len(matches) > 0 {
+				return matches[0], nil
+			}
+			continue
 		}
-		if len(matches) > 0 {
-			return matches[0], nil
-		}
-		// Glob passes over an error of the file system, which may hide a
-		// file that exists.
-		if _, err := os.Lstat(pattern); err != nil && !errors.Is(err, fs.ErrNotExist) && !strings.ContainsAny(pattern, "*?[") {
-			return pattern, nil
+		if _, err := os.Lstat(path); !errors.Is(err, fs.ErrNotExist) {
+			return path, nil
 		}
 	}
 	return "", nil
@@ -270,9 +246,13 @@ func (s *codexStream) readLine(line []byte) {
 		return
 	}
 	var event codexEvent
-	if err := json.Unmarshal(line, &event); err != nil && !errors.As(err, new(*json.UnmarshalTypeError)) {
-		s.unread = true
-		return
+	if err := json.Unmarshal(line, &event); err != nil {
+		// A completed item that does not decode may be the final answer. A
+		// field of an unexpected type in another event is passed over.
+		if !errors.As(err, new(*json.UnmarshalTypeError)) || event.Type == "item.completed" {
+			s.unread = true
+			return
+		}
 	}
 	switch event.Type {
 	case "item.started", "item.completed":
