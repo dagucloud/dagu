@@ -37,6 +37,10 @@ func (a *API) createModel(ctx context.Context, ws string, body *api.CreateConnec
 	return api.CreateConnection201JSONResponse(resp), nil
 }
 
+// errSharedKeyConnection refuses a connection request that names a shared
+// key: only the key's Share attaches it to a project.
+var errSharedKeyConnection = badConnectionRequest("A connection request names no shared key: an admin attaches a shared key to a project with its Share, POST /oauth-apps/{appId}/shares")
+
 // createModelConnection creates the model connection that body describes in
 // ws, connected with its key, or with no key for the none grant. A
 // credential write that fails removes the record again, so no connection
@@ -45,8 +49,11 @@ func (a *API) createModelConnection(ctx context.Context, ws string, body *api.Cr
 	if valueOf(body.Provider) != api.CreateConnectionRequestProviderModel {
 		return nil, badConnectionRequest("provider is given only as model; other connections take the provider of their app")
 	}
-	if body.App != nil || body.Resource != nil || body.Client != nil {
-		return nil, badConnectionRequest("A model connection holds its own key and takes no app, resource, or client")
+	if body.App != nil {
+		return nil, errSharedKeyConnection
+	}
+	if body.Resource != nil || body.Client != nil {
+		return nil, badConnectionRequest("A model connection takes no resource or client")
 	}
 	grant := connection.GrantAPIKey
 	if body.Grant != nil {
@@ -246,11 +253,34 @@ func setModelFields(resp *api.Connection, conn *connection.Connection, state *co
 	}
 	resp.AllowedModels = new(nonNil(m.AllowedModels))
 	var keySet bool
-	if state != nil && state.ModelCredential != nil {
+	switch {
+	case m.SharedKey != nil:
+		// A shared key always holds a key.
+		keySet = true
+		resp.SharedKey = &m.SharedKey.Name
+		resp.KeyUpdatedAt = ptrOf(m.SharedKey.KeyUpdatedAt)
+	case state != nil && state.ModelCredential != nil:
 		keySet = state.ModelCredential.Key != ""
 		resp.KeyUpdatedAt = ptrOf(state.ModelCredential.KeyUpdatedAt)
 	}
 	resp.KeySet = &keySet
+}
+
+// sharedKeyRejected reports whether conn is on a shared key that its
+// provider rejected, which every connection on the key shows as its own
+// status.
+func sharedKeyRejected(conn *connection.Connection) bool {
+	shared := sharedKeyOf(conn)
+	return shared != nil && shared.Status == connection.AppStatusInvalid
+}
+
+// sharedKeyOf returns what conn shows of its shared key, or nil when it has
+// none.
+func sharedKeyOf(conn *connection.Connection) *connection.SharedKey {
+	if conn.Model == nil {
+		return nil
+	}
+	return conn.Model.SharedKey
 }
 
 // GetConnectionModels returns the stored model catalog of a model

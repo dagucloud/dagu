@@ -69,7 +69,9 @@ function usePredictedRedirect(connection: Connection, open: boolean) {
     })
   );
   if (!providers || !app) return { app, redirect: undefined, known: false };
-  const redirect = signInRedirect(app.clientType, providers.redirects);
+  const redirect = app.clientType
+    ? signInRedirect(app.clientType, providers.redirects)
+    : undefined;
   // The server redirects a web app to the localhost callback it recorded
   // (Spec 107, Localhost Callbacks), not to the one at this page's origin.
   if (

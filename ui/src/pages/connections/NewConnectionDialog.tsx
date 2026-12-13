@@ -161,6 +161,7 @@ function fits(app: OAuthApp, agent: boolean, providers: ProviderList): boolean {
     app.kind === OAuthAppKind.byo &&
     app.status === OAuthAppStatus.ok &&
     app.agent === agent &&
+    !!app.clientType &&
     !!signInRedirect(app.clientType, providers.redirects)
   );
 }

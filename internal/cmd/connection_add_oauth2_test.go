@@ -25,7 +25,7 @@ const testClientSecret = "oauth2-client-secret"
 func testOAuth2App() api.OAuthApp {
 	return api.OAuthApp{
 		Id: "app-2", Name: "reports", Provider: api.ConnectionProviderNameOauth2,
-		ClientId: "dagu", ClientType: api.OAuthClientTypeWeb, Pkce: true, Status: api.OAuthAppStatusOk,
+		ClientId: "dagu", ClientType: new(api.OAuthClientTypeWeb), Pkce: true, Status: api.OAuthAppStatusOk,
 	}
 }
 
@@ -86,7 +86,7 @@ func TestConnectionAddOAuth2ClientCredentials(t *testing.T) {
 func TestConnectionAddOAuth2DeviceCode(t *testing.T) {
 	t.Parallel()
 	app := testOAuth2App()
-	app.ClientType = api.OAuthClientTypePublic
+	app.ClientType = new(api.OAuthClientTypePublic)
 	fake, client := newFakeConnectionAPI(t, map[string]any{
 		"POST /oauth-apps":  app,
 		"POST /connections": testOAuth2Connection("lab", api.ConnectionGrantDeviceCode, api.ConnectionStatusPending),

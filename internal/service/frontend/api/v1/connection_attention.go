@@ -188,7 +188,7 @@ func (a *API) readAttention(ctx context.Context) (map[string]workspaceAttention,
 			found := counts[ws]
 			found.signedIn++
 			switch {
-			case state.Status == connection.TokenStatusNeedsReconnect:
+			case state.Status == connection.TokenStatusNeedsReconnect, sharedKeyRejected(conn):
 				found.needsReconnect++
 			case state.Status == connection.TokenStatusConnected && !state.RefreshTokenExpiresAt.IsZero():
 				found.refreshTokenExpiries = append(found.refreshTokenExpiries, state.RefreshTokenExpiresAt)
