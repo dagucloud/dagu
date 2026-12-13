@@ -5,6 +5,7 @@ package connection
 
 import (
 	"net/url"
+	"slices"
 	"strings"
 )
 
@@ -42,7 +43,8 @@ var modelPresets = []modelPreset{
 	{"openai", ProtocolOpenAIChat, "https://api.openai.com/v1", AuthBearer, false, ""},
 	{"google-gemini", ProtocolOpenAIChat, "https://generativelanguage.googleapis.com/v1beta/openai", AuthBearer, false, "/models"},
 	{"mistral", ProtocolOpenAIChat, "https://api.mistral.ai/v1", AuthBearer, false, "/models"},
-	{"deepseek", ProtocolOpenAIChat, "https://api.deepseek.com", AuthBearer, false, "/models"},
+	// The models URL of deepseek is still to verify, so it has none yet.
+	{"deepseek", ProtocolOpenAIChat, "https://api.deepseek.com", AuthBearer, false, ""},
 	{"deepseek", ProtocolAnthropicMessages, "https://api.deepseek.com/anthropic", AuthXAPIKey, false, ""},
 	{"xai", ProtocolOpenAIChat, "https://api.x.ai/v1", AuthBearer, false, "/models"},
 	{"xai", ProtocolOpenAIResponses, "https://api.x.ai/v1", AuthBearer, false, ""},
@@ -71,6 +73,18 @@ func IsPresetPath(path string) bool {
 	for _, p := range modelPresets {
 		u, err := url.Parse(p.baseURL)
 		if p.baseURL != "" && err == nil && strings.TrimSuffix(u.Path, "/") == path {
+			return true
+		}
+	}
+	return false
+}
+
+// IsPresetPathSegment reports whether segment is a segment of the path of
+// a default base URL of some preset, which is public.
+func IsPresetPathSegment(segment string) bool {
+	for _, p := range modelPresets {
+		u, err := url.Parse(p.baseURL)
+		if p.baseURL != "" && err == nil && slices.Contains(strings.Split(strings.Trim(u.Path, "/"), "/"), segment) {
 			return true
 		}
 	}

@@ -4,11 +4,15 @@
 package aigateway_test
 
 import (
+	"bufio"
+	"context"
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -34,9 +38,9 @@ func modelsConnection(srv *httptest.Server, preset string, protocol connection.P
 	return conn, sourceFor(srv.URL+modelsPath, protocol, auth)
 }
 
-func newModelsReader(t *testing.T, src *fakeSource, timeout time.Duration) *aigateway.ModelsReader {
+func newModelsReader(t *testing.T, src *fakeSource) *aigateway.ModelsReader {
 	t.Helper()
-	r, err := aigateway.NewModelsReader(src, timeout)
+	r, err := aigateway.NewModelsReader(src)
 	require.NoError(t, err)
 	return r
 }
@@ -69,7 +73,7 @@ func TestReadModelsAnthropic(t *testing.T) {
 	t.Cleanup(srv.Close)
 	conn, src := modelsConnection(srv, "anthropic", connection.ProtocolAnthropicMessages, connection.AuthXAPIKey)
 
-	models, truncated, err := newModelsReader(t, src, 5*time.Second).ReadModels(t.Context(), conn)
+	models, truncated, err := newModelsReader(t, src).ReadModels(t.Context(), conn)
 	require.NoError(t, err)
 	assert.False(t, truncated)
 	assert.Equal(t, []connection.Model{
@@ -94,7 +98,7 @@ func TestReadModelsOpenAI(t *testing.T) {
 	t.Cleanup(srv.Close)
 	conn, src := modelsConnection(srv, "openai", connection.ProtocolOpenAIResponses, connection.AuthBearer)
 
-	models, truncated, err := newModelsReader(t, src, 5*time.Second).ReadModels(t.Context(), conn)
+	models, truncated, err := newModelsReader(t, src).ReadModels(t.Context(), conn)
 	require.NoError(t, err)
 	assert.False(t, truncated)
 	assert.Equal(t, []connection.Model{{ID: "gpt-5"}, {ID: "gpt-5-mini"}}, models)
@@ -115,11 +119,35 @@ func TestReadModelsTruncated(t *testing.T) {
 		}))
 		t.Cleanup(srv.Close)
 		conn, src := modelsConnection(srv, "openai", connection.ProtocolOpenAIResponses, connection.AuthBearer)
-		models, truncated, err := newModelsReader(t, src, 5*time.Second).ReadModels(t.Context(), conn)
+		models, truncated, err := newModelsReader(t, src).ReadModels(t.Context(), conn)
 		require.NoError(t, err)
 		assert.True(t, truncated)
 		require.Len(t, models, 5000)
 		assert.Equal(t, "m-4999", models[4999].ID)
+	})
+	// A read that reaches the limit stops there, without reading a page
+	// that could fail.
+	t.Run("ModelsAtLimit", func(t *testing.T) {
+		t.Parallel()
+		ids := make([]string, 5000)
+		for i := range ids {
+			ids[i] = fmt.Sprintf(`{"id":"m-%d"}`, i)
+		}
+		var calls atomic.Int32
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			if calls.Add(1) > 1 {
+				w.WriteHeader(http.StatusInternalServerError)
+				return
+			}
+			_, _ = io.WriteString(w, `{"data":[`+strings.Join(ids, ",")+`],"has_more":true,"last_id":"m-4999"}`)
+		}))
+		t.Cleanup(srv.Close)
+		conn, src := modelsConnection(srv, "anthropic", connection.ProtocolAnthropicMessages, connection.AuthXAPIKey)
+		models, truncated, err := newModelsReader(t, src).ReadModels(t.Context(), conn)
+		require.NoError(t, err)
+		assert.True(t, truncated)
+		assert.Len(t, models, 5000)
+		assert.Equal(t, int32(1), calls.Load())
 	})
 	t.Run("Pages", func(t *testing.T) {
 		t.Parallel()
@@ -130,7 +158,7 @@ func TestReadModelsTruncated(t *testing.T) {
 		}))
 		t.Cleanup(srv.Close)
 		conn, src := modelsConnection(srv, "anthropic", connection.ProtocolAnthropicMessages, connection.AuthXAPIKey)
-		models, truncated, err := newModelsReader(t, src, 5*time.Second).ReadModels(t.Context(), conn)
+		models, truncated, err := newModelsReader(t, src).ReadModels(t.Context(), conn)
 		require.NoError(t, err)
 		assert.True(t, truncated)
 		assert.Len(t, models, 10)
@@ -176,9 +204,16 @@ func TestReadModelsErrors(t *testing.T) {
 		{"StaleCursor", connection.ProtocolAnthropicMessages, func(w http.ResponseWriter, _ *http.Request) {
 			_, _ = io.WriteString(w, `{"data":[{"id":"m"}],"has_more":true,"last_id":""}`)
 		}, "no new last_id"},
-		{"Slow", connection.ProtocolOpenAIChat, func(w http.ResponseWriter, r *http.Request) {
+		{"CursorCycle", connection.ProtocolAnthropicMessages, func(w http.ResponseWriter, r *http.Request) {
+			next := map[string]string{"": "a", "a": "b", "b": "a"}[r.URL.Query().Get("after_id")]
+			_, _ = fmt.Fprintf(w, `{"data":[{"id":"m-%s"}],"has_more":true,"last_id":%q}`, next, next)
+		}, "no new last_id"},
+		{"CursorEcho", connection.ProtocolAnthropicMessages, func(w http.ResponseWriter, _ *http.Request) {
+			_, _ = io.WriteString(w, `{"data":[{"id":"m"}],"has_more":true,"last_id":"`+realKey+`"}`)
+		}, "no new last_id"},
+		{"Slow", connection.ProtocolOpenAIChat, func(_ http.ResponseWriter, r *http.Request) {
 			<-r.Context().Done()
-		}, "did not answer within"},
+		}, "did not answer in time"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -190,7 +225,9 @@ func TestReadModelsErrors(t *testing.T) {
 				preset = "anthropic"
 			}
 			conn, src := modelsConnection(srv, preset, tt.protocol, connection.AuthBearer)
-			_, _, err := newModelsReader(t, src, 500*time.Millisecond).ReadModels(t.Context(), conn)
+			ctx, cancel := context.WithTimeout(t.Context(), 500*time.Millisecond)
+			defer cancel()
+			_, _, err := newModelsReader(t, src).ReadModels(ctx, conn)
 			require.Error(t, err)
 			assert.Contains(t, err.Error(), tt.want)
 			assert.NotContains(t, err.Error(), realKey)
@@ -198,6 +235,72 @@ func TestReadModelsErrors(t *testing.T) {
 			assert.False(t, redirected.Load(), "a redirect is not followed")
 		})
 	}
+}
+
+// A model ID that echoes the key or a secret part of the base URL, in any
+// case, escaped or decoded, or one secret path segment on its own, is
+// dropped; a public preset segment and a short one are not secrets.
+func TestReadModelsDropsEchoes(t *testing.T) {
+	t.Parallel()
+	const key = "sk/key+value=secret"
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer "+key {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		ids := []string{
+			"gpt-5", "v1-model", "org-mini",
+			"a-" + url.QueryEscape(key), "b-" + url.PathEscape(key), "c-" + strings.ToUpper(key),
+			"d-tenant-secret-0001", "e-TENANT-SECRET-0001", "f-" + url.PathEscape("org/tenant-secret-0001"),
+		}
+		_, _ = io.WriteString(w, `{"data":[{"id":"`+strings.Join(ids, `"},{"id":"`)+`"}]}`)
+	}))
+	t.Cleanup(srv.Close)
+	conn, _ := modelsConnection(srv, "mistral", connection.ProtocolOpenAIChat, connection.AuthBearer)
+	src := sourceFor(srv.URL+"/org/tenant-secret-0001/v1", connection.ProtocolOpenAIChat, connection.AuthBearer)
+	src.key = key
+	models, _, err := newModelsReader(t, src).ReadModels(t.Context(), conn)
+	require.NoError(t, err)
+	assert.Equal(t, []connection.Model{{ID: "gpt-5"}, {ID: "v1-model"}, {ID: "org-mini"}}, models)
+}
+
+// A read keeps no idle connection, so the transport never reads, nor logs,
+// bytes that a provider sends after its answer: the client closes the
+// connection once the answer is read.
+func TestReadModelsClosesConnection(t *testing.T) {
+	t.Parallel()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = ln.Close() })
+	closed := make(chan error, 1)
+	go func() {
+		c, err := ln.Accept()
+		if err != nil {
+			closed <- err
+			return
+		}
+		defer func() { _ = c.Close() }()
+		br := bufio.NewReader(c)
+		if _, err := http.ReadRequest(br); err != nil {
+			closed <- err
+			return
+		}
+		body := `{"data":[{"id":"m"}]}`
+		_, _ = fmt.Fprintf(c, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: %d\r\n\r\n%s", len(body), body)
+		_ = c.SetReadDeadline(time.Now().Add(5 * time.Second))
+		_, err = br.ReadByte()
+		closed <- err
+	}()
+	conn := &connection.Connection{
+		Workspace: "ops", Name: "models", Provider: connection.ProviderModel, Grant: connection.GrantAPIKey,
+		Model: &connection.ModelSettings{Preset: "mistral", Protocols: map[connection.Protocol]connection.ModelProtocol{
+			connection.ProtocolOpenAIChat: {Origin: "http://" + ln.Addr().String(), Auth: connection.AuthBearer},
+		}},
+	}
+	src := sourceFor("http://"+ln.Addr().String(), connection.ProtocolOpenAIChat, connection.AuthBearer)
+	_, _, err = newModelsReader(t, src).ReadModels(t.Context(), conn)
+	require.NoError(t, err)
+	require.ErrorIs(t, <-closed, io.EOF, "the client closed the connection after the answer")
 }
 
 // A read sends no request while the key source hands out no key, as for a
@@ -209,7 +312,7 @@ func TestReadModelsWithoutKey(t *testing.T) {
 	t.Cleanup(srv.Close)
 	conn, src := modelsConnection(srv, "mistral", connection.ProtocolOpenAIChat, connection.AuthBearer)
 	src.readErr = errors.New("reconnect required")
-	_, _, err := newModelsReader(t, src, 5*time.Second).ReadModels(t.Context(), conn)
+	_, _, err := newModelsReader(t, src).ReadModels(t.Context(), conn)
 	require.ErrorIs(t, err, src.readErr)
 	assert.Zero(t, calls.Load())
 }

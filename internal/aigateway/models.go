@@ -14,7 +14,6 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
-	"time"
 	"unicode"
 	"unicode/utf8"
 
@@ -43,29 +42,28 @@ var effortLevels = []string{"low", "medium", "high", "xhigh", "max"}
 // at its models URL. A read follows the rules of the gateway's requests: it
 // sends the stored key only while the key source hands it out, to the
 // origin of the base URL saved with it, through a client that follows no
-// redirect, uses no proxy, and verifies TLS.
+// redirect, uses no proxy, and verifies TLS. The client also keeps no idle
+// connection, so no byte that a provider sends after an answer is read or
+// logged.
 type ModelsReader struct {
-	keys    KeySource
-	client  *http.Client
-	timeout time.Duration
+	keys   KeySource
+	client *http.Client
 }
 
-// NewModelsReader returns a reader whose read of one catalog, all its pages
-// together, takes at most timeout.
-func NewModelsReader(keys KeySource, timeout time.Duration) (*ModelsReader, error) {
+// NewModelsReader returns a reader whose reads end with their context.
+func NewModelsReader(keys KeySource) (*ModelsReader, error) {
 	if keys == nil {
 		return nil, errors.New("models reader: the key source cannot be nil")
 	}
-	if timeout <= 0 {
-		return nil, errors.New("models reader: the timeout must be positive")
-	}
-	return &ModelsReader{keys: keys, client: newUpstreamClient(newTransport(defaultLimits())), timeout: timeout}, nil
+	transport := newTransport(defaultLimits())
+	transport.DisableKeepAlives = true
+	return &ModelsReader{keys: keys, client: newUpstreamClient(transport)}, nil
 }
 
 // ReadModels reads the models of conn, a model connection with a models
 // URL, in the provider's order, and reports whether the read stopped at its
 // limit of models or pages. It drops a model whose ID is empty, too long,
-// repeated, or holds a secret of the connection, and keeps display names
+// repeated, or echoes a secret of the connection, and keeps display names
 // and effort levels only for anthropic-messages. An error names no key and
 // no part of a URL past its origin, and no error body of the provider is
 // read, since it can echo the key.
@@ -77,8 +75,6 @@ func (r *ModelsReader) ReadModels(ctx context.Context, conn *connection.Connecti
 	if !ok {
 		return nil, false, fmt.Errorf("connection %q has no models URL", conn.Name)
 	}
-	ctx, cancel := context.WithTimeout(ctx, r.timeout)
-	defer cancel()
 	key, err := r.keys.ModelKey(ctx, conn)
 	if err != nil {
 		return nil, false, err
@@ -92,8 +88,10 @@ func (r *ModelsReader) ReadModels(ctx context.Context, conn *connection.Connecti
 		return nil, false, errors.New("the models URL of the connection is not valid")
 	}
 	anthropic := protocol == connection.ProtocolAnthropicMessages
-	list := modelList{seen: map[string]bool{}, secrets: secretParts(key.Credential)}
+	echoes := credentialEchoes(key.Credential)
+	list := modelList{seen: map[string]bool{}, echoes: echoes}
 	after := ""
+	sent := map[string]bool{}
 	for page := 1; ; page++ {
 		body, err := r.get(ctx, *target, anthropic, endpoint.Auth, key.Credential.Key, after)
 		if err != nil {
@@ -107,13 +105,14 @@ func (r *ModelsReader) ReadModels(ctx context.Context, conn *connection.Connecti
 		if !anthropic || !p.hasMore {
 			break
 		}
-		if list.truncated || page == maxModelPages {
+		if p.lastID == "" || sent[p.lastID] || echoes.holds(p.lastID) {
+			return nil, false, errors.New("the provider said that more models follow, but gave no new last_id that may be sent")
+		}
+		if list.full() || page == maxModelPages {
 			list.truncated = true
 			break
 		}
-		if p.lastID == "" || p.lastID == after {
-			return nil, false, errors.New("the provider said that more models follow, but gave no new last_id")
-		}
+		sent[p.lastID] = true
 		after = p.lastID
 	}
 	return list.models, list.truncated, nil
@@ -166,7 +165,7 @@ func (r *ModelsReader) get(ctx context.Context, target url.URL, anthropic bool, 
 // the client names the request URL.
 func (r *ModelsReader) readError(ctx context.Context, err error) error {
 	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
-		return fmt.Errorf("the provider did not answer within %s", r.timeout)
+		return errors.New("the provider did not answer in time")
 	}
 	if ctx.Err() != nil {
 		return errors.New("the read of the models was canceled")
@@ -270,36 +269,85 @@ func validModelText(s string) bool {
 
 // modelList gathers the models of the pages of one read.
 type modelList struct {
-	models []connection.Model
-	seen   map[string]bool
-	// secrets are the parts of the connection's credential that no stored
-	// value may hold.
-	secrets   []string
+	models    []connection.Model
+	seen      map[string]bool
+	echoes    echoes
 	truncated bool
 }
 
 // add keeps each model of models that the catalog takes, until it holds
-// 5000. A model past the limit marks the list truncated.
+// 5000. A model past the limit marks the list truncated. A display name
+// that echoes a secret is dropped, never altered.
 func (l *modelList) add(models []connection.Model) {
 	for _, m := range models {
-		if !validModelText(m.ID) || l.seen[m.ID] || l.holdsSecret(m.ID) {
+		if !validModelText(m.ID) || l.seen[m.ID] || l.echoes.holds(m.ID) {
 			continue
 		}
-		if len(l.models) == maxCatalogModels {
+		if l.full() {
 			l.truncated = true
 			return
 		}
 		l.seen[m.ID] = true
-		if l.holdsSecret(m.DisplayName) {
+		if l.echoes.holds(m.DisplayName) {
 			m.DisplayName = ""
 		}
 		l.models = append(l.models, m)
 	}
 }
 
-func (l *modelList) holdsSecret(s string) bool {
-	for _, secret := range l.secrets {
-		if secret != "" && strings.Contains(s, secret) {
+func (l *modelList) full() bool { return len(l.models) == maxCatalogModels }
+
+// minEchoSegment is the shortest path segment of a base URL that counts as
+// a secret on its own. A shorter one, such as v2, would drop every model
+// that holds it, and is too short to be a credential.
+const minEchoSegment = 8
+
+// echoes are the forms in which a provider can echo a connection's
+// credential, lower-cased.
+type echoes []string
+
+// credentialEchoes returns the forms of cred's key and of each part of a
+// base URL past its origin that can hold a secret (Spec 093 "Binding"):
+// each as written, URL-escaped, and decoded, and each path segment of at
+// least 8 bytes on its own. A path or segment that a preset publishes is
+// public, so it is left out.
+func credentialEchoes(cred connection.ModelCredential) echoes {
+	var out echoes
+	add := func(s string) {
+		if s == "" {
+			return
+		}
+		forms := []string{s, url.QueryEscape(s), url.PathEscape(s)}
+		if decoded, err := url.PathUnescape(s); err == nil {
+			forms = append(forms, decoded)
+		}
+		for _, form := range forms {
+			out = append(out, strings.ToLower(form))
+		}
+	}
+	add(cred.Key)
+	for _, endpoint := range cred.Endpoints {
+		u, err := url.Parse(endpoint.BaseURL)
+		if err != nil || connection.IsPresetPath(u.Path) {
+			continue
+		}
+		add(strings.Trim(u.Path, "/"))
+		add(strings.Trim(u.EscapedPath(), "/"))
+		for segment := range strings.SplitSeq(strings.Trim(u.Path, "/"), "/") {
+			if len(segment) >= minEchoSegment && !connection.IsPresetPathSegment(segment) {
+				add(segment)
+			}
+		}
+	}
+	return out
+}
+
+// holds reports whether s echoes a form of the credential, whatever its
+// case, so s may be neither stored nor sent back to the provider.
+func (e echoes) holds(s string) bool {
+	lower := strings.ToLower(s)
+	for _, form := range e {
+		if strings.Contains(lower, form) {
 			return true
 		}
 	}
