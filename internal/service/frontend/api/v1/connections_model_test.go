@@ -253,6 +253,16 @@ func (f *connectionsFixture) getModels(ctx context.Context, name string) (apigen
 	return apigen.ModelCatalog(resp.(apigen.GetConnectionModels200JSONResponse)), nil
 }
 
+// requireCatalogError waits until the catalog of the connection name holds
+// the error of a failed read, so that the read has saved it.
+func requireCatalogError(t *testing.T, f *connectionsFixture, ctx context.Context, name string) {
+	t.Helper()
+	require.Eventually(t, func() bool {
+		catalog, err := f.getModels(ctx, name)
+		return err == nil && catalog.Error != nil
+	}, 5*time.Second, 20*time.Millisecond, "the read of %q ends with an error", name)
+}
+
 // A developer reloads a model connection's catalog from its provider, and
 // the catalog route returns it without calling the provider. Test reads
 // the models too. A key that the provider rejects keeps the last good
@@ -536,12 +546,16 @@ func TestCustomModelsURL(t *testing.T) {
 	last = f.audit.entries[len(f.audit.entries)-1]
 	assert.Contains(t, last.Details, `"previous_origins":{`)
 	assert.NotContains(t, last.Details, "/v2/models")
+	// The change reads the new path in the background, which other refuses.
+	// Waiting for that read keeps it from writing after the test ends.
+	requireCatalogError(t, f, manager, "custom")
 
 	_, err = f.createModel(manager, &apigen.CreateConnectionRequest{
 		Name: "local", Preset: new("vllm"), Key: new(testModelKey),
 		Protocols: &map[string]apigen.ModelProtocolRequest{"openai-chat": {BaseUrl: new(other.URL + "/v1")}},
 	})
 	require.NoError(t, err)
+	requireCatalogError(t, f, manager, "local")
 	_, err = f.updateModel(manager, "local", &apigen.UpdateConnectionRequest{ModelsUrl: &apigen.ModelsUrlRequest{Url: ""}})
 	requireStatus(t, http.StatusBadRequest, err)
 
