@@ -55,6 +55,7 @@ const operations = [
   'GET /dag-list-activity',
   'GET /dag-run-activity',
   'GET /dag-run-changes',
+  'GET /dag-run-notices',
   'GET /dag-runs',
   'POST /dag-runs',
   'POST /dag-runs/enqueue',
