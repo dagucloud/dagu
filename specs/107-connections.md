@@ -1258,13 +1258,7 @@ Token(connection, resource, minTTL) -> (access token, expiresIn)
   A binding from a coordinator that does not send whether the connection
   allows token export allows none.
 - A check-only request runs the same checks and returns the binding
-  without a token. A worker uses it for admission. It also answers a
-  model connection that a `harness.run` step whose `provider` is a
-  reference takes from `llm.connection`, which the snapshot does not
-  declare: the step checks it once the reference resolves
-  ([Spec 093](093-model-connections.md#keys)). Any other name that such a
-  step takes, missing or of another provider, is denied as an undeclared
-  connection is.
+  without a token. A worker uses it for admission.
 - A connection that a DAG names only in `mcp_servers` is declared for the
   MCP gateway alone. It is not among the declared connections that
   authorize a token request: no token request answers it, so no token of

@@ -1034,14 +1034,18 @@ func (n *Node) setupExecutor(ctx context.Context, override ExecutorOverride) (co
 	return ctx, cmd, nil
 }
 
+// errAgentRunReplaced refuses an executor that override supplies in place of
+// an agent.run step that began its rules (Spec 103): the replacement would not
+// start the agent's CLI through them. The step fails as its action would,
+// with exit code 1.
+var errAgentRunReplaced = errors.New("a mock cannot run in place of an agent.run step")
+
 // newExecutor builds the step's executor, unless override supplies one in
-// place of the step's action. It reports whether override supplied it. An
-// agent.run step that began its rules (Spec 103) cannot be replaced: the
-// replacement would not start the agent's CLI through them.
+// place of the step's action. It reports whether override supplied it.
 func newExecutor(ctx context.Context, override ExecutorOverride, step ir.Step) (executor.Executor, bool, error) {
 	if cmd, ok := replacementExecutor(ctx, override, step); ok {
 		if step.AgentRun != nil && untrusted.FromContext(ctx) != nil {
-			return nil, true, fmt.Errorf("agent.run step %q: a mock cannot run in place of an agent.run step", step.Name)
+			return nil, true, fmt.Errorf("agent.run step %q: %w", step.Name, errAgentRunReplaced)
 		}
 		return cmd, true, nil
 	}

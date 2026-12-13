@@ -314,12 +314,9 @@ func (a *Agent) newModelGateway() runtime.ModelGateway {
 // runConnections returns where the run gets its connections, or nil when
 // the run checks none or is a workflow test case, which reads no
 // connection record. A run in a project gets its project's connections.
-// Otherwise a DAG whose labels name no workspace gets none of them. A DAG
-// that uses a model connection gets them even when it declares
-// none, as a harness.run step whose provider is a reference finds the
-// connection it inherits only at set-up. Every call returns the same value,
-// so the run's steps and its notifications read each connection record
-// once.
+// Otherwise a DAG whose labels name no workspace gets none of them. Every
+// call returns the same value, so the run's steps and its notifications read
+// each connection record once.
 func (a *Agent) runConnections() runtime.Connections {
 	a.runConnsOnce.Do(func() { a.runConns = a.newRunConnections() })
 	return a.runConns
