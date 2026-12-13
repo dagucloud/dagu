@@ -23,7 +23,7 @@ func TestActionNameRoundTrip(t *testing.T) {
 	withFields := map[string]string{
 		"a2a.get_task":        "{agent_url: https://agents.example.com/a, task_id: t}",
 		"a2a.send":            "{agent_url: https://agents.example.com/a, message: m}",
-		"agent.run":           "{provider: claude, prompt: review}",
+		"agent.run":           "{provider: claude, connection: anthropic-main, model: claude-sonnet-4-6, prompt: review}",
 		"artifact.list":       "",
 		"artifact.read":       "{path: a.txt}",
 		"artifact.write":      "{path: a.txt, content: x}",

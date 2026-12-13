@@ -461,7 +461,7 @@ func TestDispatchConnectionTaskWaitsForTokenWorker(t *testing.T) {
 }
 
 // sandboxDefinition is a definition whose agent.run step needs a sandbox.
-const sandboxDefinition = "steps:\n  - name: verify\n    action: agent.run\n    with: {prompt: hello, provider: claude, sandbox: true}\n"
+const sandboxDefinition = "steps:\n  - name: verify\n    action: agent.run\n    with: {prompt: hello, provider: claude, connection: anthropic-main, model: claude-sonnet-4-6, sandbox: true}\n"
 
 // A run whose agent.run step does not set sandbox: true needs no sandbox: a
 // worker without a sandbox mode takes it, and the dispatch is not refused
@@ -473,7 +473,7 @@ func TestDispatchUnsandboxedAgentTaskGoesToAnyWorker(t *testing.T) {
 	f := newHoldFixture(t, 0)
 	task := cpuTask("run-agent")
 	task.WorkerSelector = gpu
-	task.Definition = "steps:\n  - name: verify\n    action: agent.run\n    with: {prompt: hello, provider: claude, sandbox: false}\n"
+	task.Definition = "steps:\n  - name: verify\n    action: agent.run\n    with: {prompt: hello, provider: claude, connection: anthropic-main, model: claude-sonnet-4-6, sandbox: false}\n"
 	_, err := f.h.Dispatch(t.Context(), &coordinatorv1.DispatchRequest{Task: task})
 	require.NoError(t, err)
 
@@ -549,9 +549,8 @@ func TestDispatchSandboxTaskWaitsForSandboxWorker(t *testing.T) {
 	assert.Equal(t, "run-user", polled.Task.DagRunId)
 }
 
-// agentRunDefinition is a definition with an agent.run step on no model
-// connection, which needs a worker that runs agent.run all the same.
-const agentRunDefinition = "steps:\n  - name: review\n    action: agent.run\n    with: {prompt: hello, provider: claude}\n"
+// agentRunDefinition is a definition with an agent.run step.
+const agentRunDefinition = "steps:\n  - name: review\n    action: agent.run\n    with: {prompt: hello, provider: claude, connection: anthropic-main, model: claude-sonnet-4-6}\n"
 
 // olderConsumers are the connection consumers that a worker of the release
 // before agent.run on a worker reports.
@@ -571,11 +570,11 @@ func (f *holdFixture) heartbeatWithoutAgentRun(t *testing.T, workerID string, la
 	}))
 }
 
-// A run with an agent.run step, also one on no model connection, goes only
-// to a worker that runs agent.run. While the matching workers run every
-// other consumer of the run but not agent.run, as workers of an older
-// release do, the run waits under the agent.run conditions, or is refused
-// with the hold off, and a run bound to such a worker node fails at once.
+// A run with an agent.run step goes only to a worker that runs agent.run.
+// While the matching workers run every other consumer of the run but not
+// agent.run, as workers of an older release do, the run waits under the
+// agent.run conditions, or is refused with the hold off, and a run bound to
+// such a worker node fails at once.
 // The task that a worker gets states that the coordinator runs agent.run on
 // a worker (Spec 092).
 func TestDispatchAgentRunTaskWaitsForAgentRunWorker(t *testing.T) {
@@ -638,7 +637,7 @@ func TestDispatchNodeStepOfAgentRunDAGToOlderWorker(t *testing.T) {
 	task.RootDagRunName, task.RootDagRunId = "rollout", "run-parent"
 	task.ParentDagRunName, task.ParentDagRunId = "rollout", "run-parent"
 	task.Target, task.NodeStep = "rollout", "deploy"
-	task.Definition = "name: rollout\nsteps:\n  - name: review\n    action: agent.run\n    with: {prompt: hello, provider: claude}\n" +
+	task.Definition = "name: rollout\nsteps:\n  - name: review\n    action: agent.run\n    with: {prompt: hello, provider: claude, connection: anthropic-main, model: claude-sonnet-4-6}\n" +
 		"  - name: deploy\n    run: echo deploy\n    nodes: web\n"
 	_, err := f.h.Dispatch(t.Context(), &coordinatorv1.DispatchRequest{Task: task})
 	require.NoError(t, err)
@@ -751,7 +750,8 @@ func TestHeldSandboxDispatchFailsWithSpecError(t *testing.T) {
 	runStatus := f.status(t, "run-sandbox")
 	assert.Equal(t, ir.Failed, runStatus.Status)
 	assert.Equal(t, "no worker has a sandbox: set the block sandbox in the configuration of a worker that runs in a container", runStatus.Error)
-	assert.Equal(t, "no worker matched the selector {type: tpu} within 1m0s", f.status(t, "run-unmatched").Error)
+	assert.Equal(t, "no worker matched the selector {type: tpu} within 1m0s; the DAG declares connections, so the matching workers must support them: upgrade older ones",
+		f.status(t, "run-unmatched").Error)
 }
 
 // The sandbox is diagnosed over the workers that pass every other criterion

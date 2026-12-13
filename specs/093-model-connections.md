@@ -80,8 +80,9 @@ Implemented so far:
   and `llm.model`, which it always takes, are a
   declared connection with the consumer of its CLI, and the step runs in
   a local run through the relay of its attempt, as the adapter of its CLI
-  states. A step with no connection fails before its CLI starts with
-  `connection_required`. A `codex` step records the token counts that
+  states. A step with no connection fails `dagu validate` and the load of
+  its run with `connection_required`, before the first step. A `codex`
+  step records the token counts that
   the CLI reports, as [Runs](#runs) states.
 - The key lookup of the gateway: a request gets the stored key with the
   base URLs and auth saved with it, only while the connection is
@@ -107,6 +108,8 @@ Implemented so far:
 - The `ai` [Configuration](#configuration), from the configuration file
   only: `models_refresh_hours` and `models_timeout_sec` for the catalogs,
   with their range errors at start and a warning for an unknown key.
+  `dagu config --values` prints each key of the block with its value and
+  source.
 - `ai.require_connections` of [Policy](#policy): a `chat.completion` step
   or model entry on the old keys, and each `harness.run` attempt on a
   CLI's own sign-in, of a custom harness, or of a provider that is a
@@ -730,6 +733,8 @@ conformance test confirms them.
   error names the key, the expected type or range, and the value.
 - An unknown key of the block `ai` is logged as a warning and ignored, so
   a newer configuration file does not stop an older binary.
+- `dagu config --values` prints each key of the block with the value that
+  applies and its source, `file` or `default`.
 - No key of the block holds a secret. Spec 094 adds the keys of the
   gateway under `ai.relay`. See
   [Configuration](094-ai-gateway.md#configuration).
@@ -845,6 +850,9 @@ No entry holds a key or a value derived from it.
 - `option_conflict`: a step that uses a model connection has a CLI option
   that changes the CLI's provider, base URL, credential, or server, or
   runs in a container
+- `connection_required`: an `agent.run` step with no `connection` that
+  takes none from `llm`, also with `ai.require_connections` off, as Spec
+  091 states
 
 Admission, at the start of a run and in the editor, fails with:
 
@@ -972,5 +980,6 @@ the environment. With `ai.require_connections`, `dagu validate` rejects a
 `chat.completion` step on the old keys and a `harness.run` step on the
 CLI's own sign-in, and a run of them fails admission with
 `connection_required` before the first step. A value of the block `ai` out
-of range stops Dagu at start, and an unknown key is a warning. Each change that implements a part of this spec adds its
+of range stops Dagu at start, an unknown key is a warning, and `dagu config
+--values` prints each key with its value and source. Each change that implements a part of this spec adds its
 tests here and updates [Status](#status).

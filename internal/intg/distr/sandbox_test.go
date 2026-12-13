@@ -24,7 +24,7 @@ worker_selector:
 steps:
   - name: verify
     action: agent.run
-    with: {provider: claude, prompt: hello, sandbox: true}
+    with: {provider: claude, connection: anthropic-main, model: claude-sonnet-4-6, prompt: hello, sandbox: true}
 `
 	f := newTestFixture(t, yaml, withWorkerCount(0))
 	f.workers = append(f.workers, f.setupWorker("worker-plain", map[string]string{"test": "true"}, ""))
@@ -52,8 +52,8 @@ steps:
 }
 
 // A run whose agent.run step does not set sandbox: true needs no sandbox: a
-// worker without one takes it. The step then fails there, since the DAG
-// names no model connection.
+// worker without one takes it. The run then fails there, since its model
+// connection does not exist.
 func TestUnsandboxedAgentRunGoesToAnyWorker(t *testing.T) {
 	t.Parallel()
 
@@ -63,7 +63,7 @@ worker_selector:
 steps:
   - name: verify
     action: agent.run
-    with: {provider: claude, prompt: hello}
+    with: {provider: claude, connection: anthropic-main, model: claude-sonnet-4-6, prompt: hello}
 `
 	f := newTestFixture(t, yaml, withWorkerCount(0))
 	f.workers = append(f.workers, f.setupWorker("worker-plain", map[string]string{"test": "true"}, ""))

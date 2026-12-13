@@ -100,6 +100,9 @@ func TestConfigCommand(t *testing.T) {
 		assert.Regexp(t, `(?m)^host\s+0\.0\.0\.0\s+env:DAGU_HOST$`, out)
 		assert.Regexp(t, `(?m)^agent_tools\.max_tools\s+64\s+default$`, out)
 		assert.Regexp(t, `(?m)^agent_tools\.tool_result_max_bytes\s+524288\s+default$`, out)
+		assert.Regexp(t, `(?m)^ai\.models_refresh_hours\s+24\s+default$`, out)
+		assert.Regexp(t, `(?m)^ai\.models_timeout_sec\s+20\s+default$`, out)
+		assert.Regexp(t, `(?m)^ai\.require_connections\s+false\s+default$`, out)
 		assert.NotContains(t, out, "DAGs directory:")
 	})
 

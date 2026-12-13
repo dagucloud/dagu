@@ -96,7 +96,7 @@ func TestCaseSetupFailure(t *testing.T) {
 func TestCaseRefusesMockedAgentRun(t *testing.T) {
 	t.Parallel()
 
-	const step = "steps:\n  - id: review\n    action: agent.run\n    with: {provider: claude, prompt: Review.}\n"
+	const step = "steps:\n  - id: review\n    action: agent.run\n    with: {provider: claude, connection: anthropic-main, model: claude-sonnet-4-6, prompt: Review.}\n"
 	run := func(t *testing.T, yaml string) *ir.DAGRunStatus {
 		t.Helper()
 		ctx, _ := newCaseTestContext(t)

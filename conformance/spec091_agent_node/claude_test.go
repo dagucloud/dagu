@@ -244,18 +244,24 @@ func TestClaudeRetryPolicy(t *testing.T) {
 	}
 }
 
-// A step of each provider with no model connection fails before its CLI
-// starts with connection_required: an agent node never uses the sign-in of
-// the CLI (Spec 091 §Status, §Model).
+// A step of each provider with no model connection fails dagu validate with
+// connection_required, and a run of it fails with it before its first step:
+// an agent node never uses the sign-in of the CLI (Spec 091 §Status, §Model).
 func TestNeedsAConnection(t *testing.T) {
 	t.Parallel()
+	const refused = "field 'steps.review.with.connection': connection_required"
 	for _, fixture := range []string{"no_connection.yaml", "codex_no_connection.yaml"} {
 		t.Run(fixture, func(t *testing.T) {
 			t.Parallel()
 			p := newProject(t)
-			result := p.start(fixture)
+			result := p.dagu.RunWithEnv(p.env, "validate", fixture)
+			result.ExpectExitCode(1)
+			require.Contains(t, result.Stdout()+result.Stderr(), refused)
+
+			result = p.start(fixture)
 			result.ExpectNonZeroExitCode()
-			require.Contains(t, result.Stdout()+result.Stderr(), "connection_required")
+			require.Contains(t, result.Stdout()+result.Stderr(), refused)
+			p.dagu.ExpectNoFile("prepared.txt")
 			require.Zero(t, p.attempts(), "the CLI did not start")
 		})
 	}

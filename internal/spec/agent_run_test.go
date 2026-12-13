@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/dagucloud/dagu/v2/internal/connection"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/spec"
 	"github.com/stretchr/testify/assert"
@@ -19,11 +20,22 @@ import (
 // step that this version checks and does not run yet.
 const agentRunNotYet = "of agent.run is not supported by this version of Dagu yet"
 
+// agentRunLLM gives the agent.run steps of a DAG the model connection that
+// each one needs (Spec 093 "Policy").
+const agentRunLLM = "llm: { connection: anthropic-main, model: claude-sonnet-4-6 }\n"
+
+// topLevelLLM matches the key llm of a DAG.
+var topLevelLLM = regexp.MustCompile(`(?m)^llm:`)
+
 // loadAgentRun loads the DAG with its build errors attached, so that a test
-// can read the compiled form of a refused step. It returns the build errors,
-// or nil when there is none.
+// can read the compiled form of a refused step. A DAG with an agent.run step
+// and no key llm gets agentRunLLM. It returns the build errors, or nil when
+// there is none.
 func loadAgentRun(t *testing.T, dir, yamlText string) (*ir.DAG, error) {
 	t.Helper()
+	if strings.Contains(yamlText, "agent.run") && !topLevelLLM.MatchString(yamlText) {
+		yamlText = agentRunLLM + yamlText
+	}
 	dag, err := spec.LoadYAML(t.Context(), []byte(yamlText), spec.WithDAGsDir(dir), spec.WithAllowBuildErrors())
 	if err != nil {
 		return nil, err
@@ -517,6 +529,30 @@ func TestAgentRunInheritedConnection(t *testing.T) {
 		_, err := loadAgentRun(t, t.TempDir(), "llm: "+tc.llm+"\nsteps:\n  - action: agent.run\n    with: "+tc.with+"\n")
 		require.ErrorContains(t, err, tc.want, tc.with)
 	}
+}
+
+// A step that names no connection and gets none from llm fails to load with
+// connection_required, as a handler does, so no step of the run starts
+// (Spec 093 "Policy").
+func TestAgentRunNeedsAConnection(t *testing.T) {
+	t.Parallel()
+
+	_, err := spec.LoadYAML(t.Context(), []byte(`
+steps:
+  - id: prepare
+    run: echo ready
+  - id: review
+    action: agent.run
+    with: { provider: claude, prompt: hello }
+handler_on:
+  exit:
+    action: agent.run
+    with: { provider: codex, model: gpt-5, prompt: report }
+`), spec.WithDAGsDir(t.TempDir()))
+	require.ErrorIs(t, err, connection.ErrConnectionRequired)
+	require.ErrorContains(t, err, "field 'steps.review.with.connection': connection_required: "+
+		"an agent.run step runs its CLI on a model connection; set connection, or llm.connection of the DAG")
+	require.ErrorContains(t, err, "field 'handler_on.exit.with.connection': connection_required")
 }
 
 // No error of the with block prints a value: a mistyped key, a value of the

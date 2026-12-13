@@ -234,6 +234,23 @@ func validateAgentRunSteps(dag *ir.DAG) ir.ErrorList {
 	return errs
 }
 
+// validateAgentRunConnections returns connection_required for each agent.run
+// step of the DAG, at any depth, that has no model connection, since an agent
+// node never uses the CLI's own sign-in (Spec 093 "Policy"). A step whose
+// provider is not an agent provider gets only the error of its provider.
+func validateAgentRunConnections(dag *ir.DAG) ir.ErrorList {
+	var errs ir.ErrorList
+	walkSteps(dag, func(step ir.Step, path string) {
+		run := step.AgentRun
+		if run != nil && run.Connection == "" && checkAgentRunProvider(run.Provider, dag.Harnesses) == nil {
+			errs = append(errs, ir.NewValidationError(path+".with.connection", nil, fmt.Errorf(
+				"%w: an agent.run step runs its CLI on a model connection; set connection, or llm.connection of the DAG",
+				connection.ErrConnectionRequired)))
+		}
+	})
+	return errs
+}
+
 // publishesBesideSchema reports whether a step has a form of outputs that
 // would replace the properties that its output_schema publishes: stdout.outputs,
 // the object form of output, or an authored output named as a property.

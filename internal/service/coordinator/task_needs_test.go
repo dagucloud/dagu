@@ -11,7 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-const agentRunStep = "  - id: code\n    action: agent.run\n    with: {prompt: hello, provider: claude, sandbox: true}\n"
+const agentRunStep = "  - id: code\n    action: agent.run\n    with: {prompt: hello, provider: claude, connection: anthropic-main, model: claude-sonnet-4-6, sandbox: true}\n"
 
 // A task needs a sandbox when its definition, or a local DAG of it, has an
 // agent.run step with sandbox: true. An agent.run step without it, and a step
@@ -25,8 +25,8 @@ func TestTaskNeedsSandbox(t *testing.T) {
 		want       bool
 	}{
 		{"agent.run", "steps:\n" + agentRunStep, true},
-		{"agent.run without sandbox", "steps:\n  - id: code\n    action: agent.run\n    with: {prompt: hello, provider: claude}\n", false},
-		{"agent.run with sandbox: false", "steps:\n  - id: code\n    action: agent.run\n    with: {prompt: hello, provider: claude, sandbox: false}\n", false},
+		{"agent.run without sandbox", "steps:\n  - id: code\n    action: agent.run\n    with: {prompt: hello, provider: claude, connection: anthropic-main, model: claude-sonnet-4-6}\n", false},
+		{"agent.run with sandbox: false", "steps:\n  - id: code\n    action: agent.run\n    with: {prompt: hello, provider: claude, connection: anthropic-main, model: claude-sonnet-4-6, sandbox: false}\n", false},
 		{"beside agent.run", "steps:\n" + agentRunStep + "  - id: verify\n    depends: [code]\n    run: make test\n", true},
 		{"process", "steps:\n  - id: verify\n    run: make test\n", false},
 		{"local DAG", "steps:\n  - id: child\n    call: child\n---\nname: child\nsteps:\n" + agentRunStep, true},

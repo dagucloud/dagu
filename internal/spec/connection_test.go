@@ -317,9 +317,8 @@ steps:
       prompt: Review.
       fallback: [{provider: claude, connection: anthropic-main, model: claude-sonnet-4-6}]
 `, want: []string{spec.ConnectionConsumerModel, spec.ConnectionConsumerModelClaude, spec.ConnectionConsumerModelCodex}},
-		// A DAG with an agent.run step, also in a local DAG and also
-		// without a connection, goes only to a worker that runs agent.run
-		// (Spec 092).
+		// A DAG with an agent.run step, also in a local DAG, goes only to a
+		// worker that runs agent.run (Spec 092).
 		{name: "AgentRunInLocalDAG", yaml: `
 steps:
   - action: dag.run
@@ -330,11 +329,6 @@ steps:
   - action: agent.run
     with: {provider: claude, connection: anthropic-main, model: claude-sonnet-4-6, prompt: Review.}
 `, want: []string{spec.ConnectionConsumerAgentRun, spec.ConnectionConsumerModel, spec.ConnectionConsumerModelClaude}},
-		{name: "AgentRunWithoutConnection", yaml: `
-steps:
-  - action: agent.run
-    with: {provider: claude, prompt: Review.}
-`, want: []string{spec.ConnectionConsumerAgentRun}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

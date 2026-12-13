@@ -77,9 +77,8 @@ func TestQueuedAgentRunWaitsForSandboxWorker(t *testing.T) {
 	assert.True(t, isWorkerNodeUnreachable(fmt.Errorf(`worker node "gpu-1": %w`, refusal)))
 }
 
-// A queued run with an agent.run step, also one on no model connection,
-// waits under the agent.run conditions while its matching worker runs every
-// other consumer but not agent.run. The coordinator's refusal maps to the
+// A queued run with an agent.run step waits under the agent.run conditions
+// while its matching worker runs every other consumer but not agent.run. The coordinator's refusal maps to the
 // same conditions, and a run bound to a worker node fails rather than waits
 // (Spec 089).
 func TestQueuedDispatchConditionNoAgentRunWorker(t *testing.T) {

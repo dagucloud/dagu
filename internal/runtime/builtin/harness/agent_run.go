@@ -244,15 +244,11 @@ type agentOutcome struct {
 
 // newAgentHarness returns the executor of the agent.run step of base. The
 // step fails before its CLI starts on a worker whose coordinator does not run
-// agent.run there, and when it has no model connection, since an agent step
-// never uses the CLI's own sign-in (Spec 093, "Policy").
+// agent.run there.
 func newAgentHarness(ctx context.Context, base *harnessExecutor) (executor.Executor, error) {
 	// A run on a worker streams its logs to the coordinator.
 	if rCtx, ok := runtime.LookupDAGContext(ctx); ok && rCtx.LogWriterFactory != nil && !rCtx.AgentRunOnWorker {
 		return nil, fmt.Errorf("step %q: %w", base.step.Name, runtime.ErrAgentRunWithoutCoordinator)
-	}
-	if base.step.AgentRun.Connection == "" {
-		return nil, fmt.Errorf("step %q: connection_required: an agent.run step runs its CLI on a model connection; set with.connection, or llm.connection of the DAG", base.step.Name)
 	}
 	dialect, ok := agentDialects[base.step.AgentRun.Provider]
 	if !ok {
