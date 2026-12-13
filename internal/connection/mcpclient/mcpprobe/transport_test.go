@@ -26,7 +26,10 @@ func TestTransport(t *testing.T) {
 	assert.Equal(t, http.StatusTeapot, resp.StatusCode)
 
 	for _, other := range []string{f.srv.URL + "/mcp", f.srv.URL + "/mcp/path-secret?sig=other", "https://example.com" + testPath} {
-		_, err := client.Post(other, "application/json", strings.NewReader(`{}`))
+		resp, err := client.Post(other, "application/json", strings.NewReader(`{}`))
+		if err == nil {
+			_ = resp.Body.Close()
+		}
 		require.ErrorIs(t, err, errOtherURL, other)
 	}
 

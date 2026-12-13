@@ -552,6 +552,9 @@ func (f *connectionsFixture) createToolConnection(t *testing.T, srv *toolServer)
 	})
 	require.NoError(t, err)
 	require.Equal(t, apigen.ConnectionStatusConnected, created.Status)
+	// A call that a failed test leaves waiting for an answer ends before
+	// the server closes.
+	t.Cleanup(f.api.CancelToolCalls)
 }
 
 func (f *connectionsFixture) tryStatic(tool string) (apigen.ConnectionToolCallResponse, error) {

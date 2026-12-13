@@ -135,7 +135,7 @@ func (sc *staticCall) scrubbed(answer mcpclient.Answer) mcpclient.Answer {
 				sc.unsafe.Store(true)
 				return cancel, nil
 			}
-			params.RequestedSchema = schema
+			params.RequestedSchema = json.RawMessage(schema)
 		}
 		return answer(ctx, &sdk.ElicitRequest{Session: req.Session, Params: &params})
 	}
@@ -210,7 +210,7 @@ func (sc *staticCall) scrubResult(res *sdk.CallToolResult) (*sdk.CallToolResult,
 		if err != nil {
 			return nil, &callError{kind: kindProtocol, message: staticResultUnsafe}
 		}
-		out.StructuredContent = raw
+		out.StructuredContent = json.RawMessage(raw)
 	}
 	return out, nil
 }
