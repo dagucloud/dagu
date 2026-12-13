@@ -144,7 +144,7 @@ Implemented so far:
   answer also names the DAG's `llm.connection`, and `llm.model` when it
   is one model, and the aliases of the CLI's adapter.
 - The aliases of [CLIs](#clis): the `claude` adapter lists `fable`,
-  `opus`, and `sonnet`, which the CLI's help documents, and passes them
+  `haiku`, `opus`, and `sonnet`, which the CLI documents, and passes them
   unchanged. `codex`, `opencode`, and `pi` document no aliases, so their
   adapters list none.
 - The [Connections Page](#connections-page) for an own key and no key:

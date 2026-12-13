@@ -437,6 +437,30 @@ func TestClaudeConnectionModelID(t *testing.T) {
 	assert.Contains(t, run.file(t, "args"), "--model\nfalse\n")
 }
 
+// An alias passes to the CLI unchanged. The CLI resolves it and sends the
+// model ID, which allowed_models checks: the gateway accepts the listed ID
+// and refuses the alias itself (Spec 093 "CLIs" and "Model Traffic").
+func TestClaudeConnectionAlias(t *testing.T) {
+	t.Parallel()
+	run := newClaudeRun(t, map[string]any{"provider": "claude", "connection": "anthropic-main", "model": "sonnet"}, "claude-sonnet-4-6")
+	env, done := run.start(t, run.ctx)
+	assert.Contains(t, run.file(t, "args"), "--model\nsonnet\n")
+
+	resp := message(t, env, "claude-sonnet-4-6")
+	_ = resp.Body.Close()
+	assert.Equal(t, http.StatusOK, resp.StatusCode, "the resolved ID is in allowed_models")
+	assert.Equal(t, connectionKey, <-run.keys)
+
+	resp = message(t, env, "sonnet")
+	_ = resp.Body.Close()
+	assert.Equal(t, http.StatusBadRequest, resp.StatusCode)
+	assert.Contains(t, run.stderr.String(), `model request POST /v1/messages: model_not_allowed: model "sonnet" is not in allowed_models`)
+	assert.Empty(t, run.keys, "the provider got no request for the alias")
+
+	run.exit(t, "0")
+	require.NoError(t, <-done)
+}
+
 // With ai.require_connections, an attempt of claude that names no
 // connection takes llm.connection and llm.model of the DAG, and runs
 // through the relay of its attempt with the connection's key. Without the

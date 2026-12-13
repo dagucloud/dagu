@@ -133,7 +133,7 @@ func TestListModelChoices(t *testing.T) {
 	// A model whose catalog lists no levels takes every level of the CLI.
 	assert.Equal(t, []api.ModelChoiceModel{{Id: "gpt-5", Efforts: pi.Efforts}}, pi.Connections[2].Models)
 	assert.Empty(t, pi.Aliases, "pi documents no aliases")
-	assert.Equal(t, []string{"fable", "opus", "sonnet"}, choices("claude").Aliases)
+	assert.Equal(t, []string{"fable", "haiku", "opus", "sonnet"}, choices("claude").Aliases)
 
 	codex := choices("codex")
 	require.Equal(t, []string{"anthropic-main", "mistral", "openai-responses"}, names(codex))
