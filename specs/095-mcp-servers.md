@@ -432,10 +432,14 @@ gateway in its process. A CLI reaches it through the
   its process does.
 - Before a catalog is saved, and before anything that the server returns
   reaches a worker, a model, a CLI, or a log, the gateway removes from it
-  the static values, `resource` past its host with each decoded segment
-  of its path and each value of its query, and each OAuth token that it
-  holds or mints. It removes each value as written and as JSON escapes
-  it. This covers tool names, descriptions, input schemas, annotations,
+  the static values, `resource` past its host, and each OAuth token that
+  it holds or mints. Of `resource`, the whole path past the host and the
+  whole query count where they end at a token boundary: the end of the
+  text, or a byte other than a letter, a digit, or one of `-._~:`. Each
+  segment of the path and each value of the query, as written and
+  decoded, counts on its own anywhere when it has at least 8 bytes, so a
+  path such as `/mcp` leaves the word `mcp` alone. It removes each value
+  as written and as JSON escapes it. This covers tool names, descriptions, input schemas, annotations,
   result text, `structuredContent`, and the content of tool errors.
 - Removal never changes what a tool does. A listing fails with
   `catalog_unsafe` when such a value is in a tool name, in a key of a

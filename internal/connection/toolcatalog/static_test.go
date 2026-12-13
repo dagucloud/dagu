@@ -33,13 +33,13 @@ const (
 	staticKey   = "key-secret-value"
 	// staticPath is the path and query of the server's URL, whose segments
 	// and values are secrets too.
-	staticPath = "/mcp/path-secret-value?sig=query-secret-value&account=4711"
+	staticPath = "/mcp/path-secret-value?sig=query-secret-value&account=47114711"
 	// staticService is the catalog of an mcp connection in the store.
 	staticService = "mcp"
 )
 
 // staticSecrets are the stored values that no catalog or error holds.
-var staticSecrets = []string{staticToken, staticKey, "path-secret-value", "query-secret-value", "4711"}
+var staticSecrets = []string{staticToken, staticKey, "path-secret-value", "query-secret-value", "47114711"}
 
 // The catalog keeps each tool's name, description, input schema, and
 // annotations with every stored value masked in their free text, and
@@ -93,7 +93,7 @@ func TestStaticCatalogUnsafe(t *testing.T) {
 		"Default":  schema(`{"type":"object","default":{"description":"query-secret-value"}}`),
 		"Examples": schema(`{"type":"string","examples":["token-secret-value"]}`),
 		"Format":   schema(`{"type":"string","format":"key-secret-value"}`),
-		"Number":   schema(`{"type":"integer","maximum":4711}`),
+		"Number":   schema(`{"type":"integer","maximum":47114711}`),
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -105,15 +105,15 @@ func TestStaticCatalogUnsafe(t *testing.T) {
 	}
 }
 
-// Each query value is masked, also when a pair of the query holds a ";",
-// which url.ParseQuery refuses.
+// Each query value of at least 8 bytes is masked, also when a pair of the
+// query holds a ";", which url.ParseQuery refuses. A shorter one is not.
 func TestStaticCatalogQueryValues(t *testing.T) {
 	t.Parallel()
 	f := newStaticFixtureAt(t, "/tools?unused=x;y&sig=query-secret-value",
 		listPages(`{"name":"search","description":"Takes query-secret-value and x;y."}`))
 	catalog, err := f.staticReader(t).Catalog(testCtx(t), f.static, "")
 	require.NoError(t, err)
-	assert.Equal(t, "Takes ******* and *******.", catalog.Tools[0].Description)
+	assert.Equal(t, "Takes ******* and x;y.", catalog.Tools[0].Description)
 }
 
 // A listing over a size or count limit fails with catalog_too_large, and

@@ -171,47 +171,110 @@ var (
 	namedSchemas = map[string]bool{"properties": true, "patternProperties": true, "$defs": true, "definitions": true, "dependentSchemas": true}
 )
 
+// minSecretPart is the shortest path segment or query value of a
+// resource that counts as a secret on its own. A shorter one, such as
+// mcp or 1, would mask or refuse every tool that holds it, and is too
+// short to be a credential.
+const minSecretPart = 8
+
 // scrubber removes a static connection's stored values from what its
 // server lists (Spec 095 Credentials).
 type scrubber struct {
+	// masker finds the parts, which match anywhere: the values, and each
+	// path segment and query value of at least 8 bytes. It also finds each
+	// as JSON escapes it.
 	masker *masking.Masker
+	// wholes are the resource's whole path past its host and its whole
+	// query, as written and decoded; they match where they end at a token
+	// boundary.
+	wholes []string
 }
 
-// newScrubber returns a scrubber of cred's values, and of its resource
-// past the host with each decoded segment of its path and each value of
-// its query. The masker also finds each value as JSON escapes it.
+// newScrubber returns a scrubber of cred's values and of its resource: the
+// whole path past the host and the whole query, and each path segment and
+// query value, as written and decoded, of at least 8 bytes.
 func newScrubber(cred connection.StaticCredential) *scrubber {
 	// HTTP sends a value without its outer spaces and tabs, so a server
 	// can echo that form.
-	values := []string{cred.Token, textproto.TrimString(cred.Token)}
+	parts := []string{cred.Token, textproto.TrimString(cred.Token)}
 	for _, v := range cred.Headers {
-		values = append(values, v, textproto.TrimString(v))
+		parts = append(parts, v, textproto.TrimString(v))
+	}
+	var wholes []string
+	addPart := func(raw string, unescape func(string) (string, error)) {
+		forms := []string{raw}
+		if decoded, err := unescape(raw); err == nil {
+			forms = append(forms, decoded)
+		}
+		for _, form := range forms {
+			if len(form) >= minSecretPart {
+				parts = append(parts, form)
+			}
+		}
+	}
+	addWhole := func(raw string, unescape func(string) (string, error)) {
+		wholes = append(wholes, raw)
+		if decoded, err := unescape(raw); err == nil && decoded != raw {
+			wholes = append(wholes, decoded)
+		}
 	}
 	if u, err := url.Parse(cred.Resource); err == nil {
-		values = append(values, strings.TrimPrefix(cred.Resource, u.Scheme+"://"+u.Host))
-		for segment := range strings.SplitSeq(u.EscapedPath(), "/") {
-			decoded, err := url.PathUnescape(segment)
-			values = append(values, segment)
-			if err == nil {
-				values = append(values, decoded)
+		if path := u.EscapedPath(); strings.Trim(path, "/") != "" {
+			addWhole(path, url.PathUnescape)
+			for segment := range strings.SplitSeq(path, "/") {
+				addPart(segment, url.PathUnescape)
 			}
 		}
-		// Each value counts as it is written between "&" and as decoded,
-		// also where url.ParseQuery would drop its pair, such as one with
-		// a ";".
-		for pair := range strings.SplitSeq(u.RawQuery, "&") {
-			_, value, _ := strings.Cut(pair, "=")
-			values = append(values, value)
-			if decoded, err := url.QueryUnescape(value); err == nil {
-				values = append(values, decoded)
+		if u.RawQuery != "" {
+			addWhole("?"+u.RawQuery, url.QueryUnescape)
+			// Each value counts as it is written between "&" and as
+			// decoded, also where url.ParseQuery would drop its pair, such
+			// as one with a ";".
+			for pair := range strings.SplitSeq(u.RawQuery, "&") {
+				_, value, _ := strings.Cut(pair, "=")
+				addPart(value, url.QueryUnescape)
 			}
 		}
 	}
-	return &scrubber{masker: masking.NewValueMasker(values)}
+	return &scrubber{masker: masking.NewValueMasker(parts), wholes: wholes}
+}
+
+// mask returns text with every part and every whole that ends at a token
+// boundary replaced: the end of text, or a byte other than a letter, a
+// digit, or one of "-._~:". So the path /mcp masks a link to /mcp/docs
+// but leaves the word mcp and the name mcp_search alone.
+func (s *scrubber) mask(text string) string {
+	for _, whole := range s.wholes {
+		var out strings.Builder
+		rest := text
+		for {
+			at := strings.Index(rest, whole)
+			if at < 0 {
+				break
+			}
+			end := at + len(whole)
+			if end == len(rest) || !tokenByte(rest[end]) {
+				out.WriteString(rest[:at])
+				out.WriteString(masking.DefaultMaskString)
+			} else {
+				out.WriteString(rest[:end])
+			}
+			rest = rest[end:]
+		}
+		out.WriteString(rest)
+		text = out.String()
+	}
+	return s.masker.MaskString(text)
 }
 
 func (s *scrubber) holds(text string) bool {
-	return s.masker.MaskString(text) != text
+	return s.mask(text) != text
+}
+
+// tokenByte reports whether c continues a token: a letter, a digit, or one
+// of "-._~:". Any other byte, such as "/", bounds one.
+func tokenByte(c byte) bool {
+	return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || strings.IndexByte("-._~:", c) >= 0
 }
 
 // tool returns wire with the stored values masked in its description and
@@ -231,7 +294,7 @@ func (s *scrubber) tool(wire wireTool) (connection.Tool, error) {
 	}
 	return connection.Tool{
 		Name:        wire.Name,
-		Description: s.masker.MaskString(wire.Description),
+		Description: s.mask(wire.Description),
 		InputSchema: schema,
 		Annotations: annotations,
 	}, nil
@@ -275,7 +338,7 @@ func (s *scrubber) value(v any, free, literal bool) (any, error) {
 		case !s.holds(v):
 			return v, nil
 		case free && !literal:
-			return s.masker.MaskString(v), nil
+			return s.mask(v), nil
 		}
 		return nil, errCatalogUnsafe
 	case []any:
