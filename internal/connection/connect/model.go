@@ -35,6 +35,9 @@ type ModelChange struct {
 	Updated, Previous *connection.Connection
 	// Written reports whether the change wrote a new credential.
 	Written bool
+	// ModelsURLChanged reports whether the credential write changed the
+	// models URL, even within its origin.
+	ModelsURLChanged bool
 }
 
 // UpdateModel applies u to conn, a model connection, under the
@@ -95,7 +98,12 @@ func (e *Engine) UpdateModel(ctx context.Context, conn *connection.Connection, u
 	if written && (u.Key != "" || conn.Grant == connection.GrantNone) {
 		e.reportConnected(ctx, updated, replaced.Status)
 	}
-	return ModelChange{Updated: updated, Previous: previous, Written: written}, nil
+	var before connection.CustomModelsURL
+	if replaced.Credential != nil {
+		before = replaced.Credential.ModelsURL
+	}
+	modelsURLChanged := written && u.ModelsURL != nil && before.URL != u.ModelsURL.URL
+	return ModelChange{Updated: updated, Previous: previous, Written: written, ModelsURLChanged: modelsURLChanged}, nil
 }
 
 // modelState is the part of a model connection's token state that a

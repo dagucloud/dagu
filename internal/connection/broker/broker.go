@@ -321,9 +321,9 @@ func (b *Broker) token(ctx context.Context, conn *connection.Connection, resourc
 // It hands out a key only while conn is connected: it fails with
 // ErrReconnectRequired while conn is pending or needs a reconnect, and
 // fails for a status it does not know. It also fails with ErrKeyMissing
-// for the api_key grant without a key, and when a base URL or the models
-// URL is not on one of conn's bound hosts. A connection of another
-// provider fails with connection.ErrNotModelConnection.
+// for the api_key grant without a key, and when a base URL is not on one
+// of conn's bound hosts. A connection of another provider fails with
+// connection.ErrNotModelConnection.
 func (b *Broker) ModelKey(ctx context.Context, conn *connection.Connection) (ModelKey, error) {
 	if err := modelConnection(conn); err != nil {
 		return ModelKey{}, err
@@ -358,13 +358,6 @@ func (b *Broker) ModelKey(ctx context.Context, conn *connection.Connection) (Mod
 			// follows.
 			return ModelKey{}, fmt.Errorf("connection %q: the base URL of %s is not on one of its bound hosts (%s)",
 				conn.Name, protocol, strings.Join(conn.AllBoundHosts(), ", "))
-		}
-	}
-	if m := cred.ModelsURL; m.URL != "" {
-		u, err := url.Parse(m.URL)
-		if err != nil || !conn.BindsModelURL(m.Protocol, u) {
-			return ModelKey{}, fmt.Errorf("connection %q: the models URL is not on one of its bound hosts (%s)",
-				conn.Name, strings.Join(conn.AllBoundHosts(), ", "))
 		}
 	}
 	return ModelKey{Credential: *cred, Generation: state.Generation}, nil

@@ -299,7 +299,8 @@ A model connection has the Spec 107 metadata fields `name`, `project`,
 
 - `base_url` is an `https` URL with no user information, query, or
   fragment. A local-model preset and `custom` also accept `http`, and the
-  UI warns that the key crosses the network unencrypted.
+  UI warns that the key crosses the network unencrypted. `models_url`
+  follows the rules of a `base_url` of `custom`, `http` included.
 - `auth` is `x-api-key` or `bearer`, forms of
   [Key injection](105-egress-proxy.md#key-injection). Both send an API
   key: a model connection holds no subscription token.
@@ -388,7 +389,8 @@ This spec adds these transitions to Spec 107, for the grants `api_key` and
   entries and of its models URL. A person adds no other host.
 - Spec 107 [Binding](107-connections.md#binding) applies to the gateway
   and to the models reader, with one exception: a local-model preset or
-  `custom` sends the key over `http` to a base URL that a person entered.
+  `custom` sends the key over `http` to a base URL that a person entered,
+  and `custom` also to a `models_url` that a person entered.
 - A redirect from a model request fails the request.
 - A loopback base URL names the Dagu host. A run on a worker fails
   admission with such a connection, since its gateway is not there.

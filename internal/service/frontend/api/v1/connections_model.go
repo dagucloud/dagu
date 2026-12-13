@@ -151,7 +151,7 @@ func (a *API) updateModelConnection(ctx context.Context, conn *connection.Connec
 	updated := change.Updated
 	details := connectionAuditDetails(updated)
 	details["key_set"] = u.Key != ""
-	if before := modelOrigins(change.Previous); !maps.Equal(before, modelOrigins(updated)) {
+	if before := modelOrigins(change.Previous); change.ModelsURLChanged || !maps.Equal(before, modelOrigins(updated)) {
 		details["previous_origins"] = before
 	}
 	a.logAudit(ctx, audit.CategoryConnection, "connection_update", details)

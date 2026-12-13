@@ -41,10 +41,10 @@ var effortLevels = []string{"low", "medium", "high", "xhigh", "max"}
 // ModelsReader reads the models that a model connection's provider lists
 // at its models URL. A read follows the rules of the gateway's requests: it
 // sends the stored key only while the key source hands it out, to the
-// models URL saved with it or to the origin of the base URL saved with it,
-// through a client that follows no redirect, uses no proxy, and verifies
-// TLS. The client also keeps no idle connection, so no byte that a
-// provider sends after an answer is read or logged.
+// models URL saved with it, only while that URL is on the connection's
+// bound hosts, through a client that follows no redirect, uses no proxy,
+// and verifies TLS. The client also keeps no idle connection, so no byte
+// that a provider sends after an answer is read or logged.
 type ModelsReader struct {
 	keys   KeySource
 	client *http.Client
@@ -86,6 +86,11 @@ func (r *ModelsReader) ReadModels(ctx context.Context, conn *connection.Connecti
 	target, err := url.Parse(connection.ModelsURL(conn.Model.Preset, protocol, key.Credential))
 	if err != nil || target.Host == "" {
 		return nil, false, errors.New("the models URL of the connection is not valid")
+	}
+	// The key source checks only the base URLs, so a models URL apart from
+	// them is checked here.
+	if !conn.BindsModelURL(protocol, target) {
+		return nil, false, fmt.Errorf("connection %q: the models URL is not on one of its bound hosts", conn.Name)
 	}
 	anthropic := protocol == connection.ProtocolAnthropicMessages
 	echoes, err := credentialEchoes(key.Credential)
