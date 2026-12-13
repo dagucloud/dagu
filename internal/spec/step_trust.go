@@ -83,25 +83,6 @@ func trustSteps(dag *ir.DAG) []trustStep {
 	return steps
 }
 
-// eachTrustStep calls visit for each step and handler of the DAG, and for each
-// step in the body of a foreach step at any depth, with the path of its spec
-// field.
-func eachTrustStep(dag *ir.DAG, visit func(path string, step *ir.Step)) {
-	var walk func(path string, step *ir.Step)
-	walk = func(path string, step *ir.Step) {
-		visit(path, step)
-		if step.Foreach == nil {
-			return
-		}
-		for i := range step.Foreach.Steps {
-			walk(fmt.Sprintf("%s.foreach.steps[%d]", path, i), &step.Foreach.Steps[i])
-		}
-	}
-	for _, ts := range trustSteps(dag) {
-		walk(ts.path, ts.step)
-	}
-}
-
 // stepsByPath maps the spec path of each step, and of each step in the body of a
 // foreach step, to the step. The paths are the owner paths of ReferenceFields.
 func stepsByPath(steps []trustStep) map[string]*ir.Step {
