@@ -226,7 +226,17 @@ function accountPath(key: APIKey): string | undefined {
     : undefined;
 }
 
+/**
+ * Lists the API keys of the selected node. Another node starts a fresh
+ * list, so no row of the previous node stays to act on while the next one
+ * loads.
+ */
 export default function APIKeysPage() {
+  const remoteNode = useContext(AppBarContext).selectedRemoteNode || 'local';
+  return <APIKeysList key={remoteNode} />;
+}
+
+function APIKeysList() {
   const config = useConfig();
   const license = useLicense();
   const isAdmin = useIsAdmin();

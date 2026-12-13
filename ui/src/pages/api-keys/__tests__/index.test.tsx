@@ -560,6 +560,42 @@ describe('APIKeysPage', () => {
     });
   });
 
+  // Rows of one node must not stay to act on while another node's list
+  // loads: an action would reach the new node with the old row.
+  it('drops the rows of the previous node when another is selected', async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({ apiKeys: [makeAPIKey('1')] }),
+      })
+      .mockReturnValue(new Promise(() => undefined));
+    vi.stubGlobal('fetch', fetchMock);
+    const page = (node: string) => (
+      <ConfigContext.Provider value={makeConfig()}>
+        <AppBarContext.Provider
+          value={{
+            ...appBarValue,
+            remoteNodes: ['local', 'worker-1'],
+            selectedRemoteNode: node,
+          }}
+        >
+          <ProjectContext.Provider value={NO_PROJECTS}>
+            <MemoryRouter>
+              <APIKeysPage />
+            </MemoryRouter>
+          </ProjectContext.Provider>
+        </AppBarContext.Provider>
+      </ConfigContext.Provider>
+    );
+    const { rerender } = render(page('local'));
+    expect((await screen.findAllByText('api-key-1')).length).toBeGreaterThan(0);
+
+    rerender(page('worker-1'));
+
+    expect(screen.queryAllByText('api-key-1')).toHaveLength(0);
+  });
+
   it('warns and disables creation when a community install reaches 2 API keys', async () => {
     renderPage({
       apiKeys: [makeAPIKey('1'), makeAPIKey('2')],
