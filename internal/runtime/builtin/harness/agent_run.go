@@ -64,11 +64,6 @@ const (
 	reasonStdout      = "stdout"
 )
 
-// errAgentRunOnWorker refuses an agent.run step on a worker whose coordinator
-// does not state that it runs agent.run there, as one of an older release
-// (Spec 092).
-var errAgentRunOnWorker = errors.New("the coordinator that sent this run does not run agent.run on a worker; upgrade the coordinator")
-
 // agentHarness runs an agent.run step.
 type agentHarness struct {
 	*harnessExecutor
@@ -242,7 +237,7 @@ type agentOutcome struct {
 func newAgentHarness(ctx context.Context, base *harnessExecutor) (executor.Executor, error) {
 	// A run on a worker streams its logs to the coordinator.
 	if rCtx, ok := runtime.LookupDAGContext(ctx); ok && rCtx.LogWriterFactory != nil && !rCtx.AgentRunOnWorker {
-		return nil, fmt.Errorf("step %q: %w", base.step.Name, errAgentRunOnWorker)
+		return nil, fmt.Errorf("step %q: %w", base.step.Name, runtime.ErrAgentRunWithoutCoordinator)
 	}
 	if base.step.AgentRun.Connection == "" {
 		return nil, fmt.Errorf("step %q: connection_required: an agent.run step runs its CLI on a model connection; set with.connection, or llm.connection of the DAG", base.step.Name)
