@@ -5666,7 +5666,7 @@ export interface paths {
         head?: never;
         /**
          * Change a connection's metadata
-         * @description Changes the fields given and leaves the tokens as they are, so a service added later shows its missing scopes until a reconnect. New scopes of a client_credentials connection instead replace its token with one fetched for them; when that fetch fails, the change still succeeds, no token is left, and the next token request fetches again. The name, workspace, app, and resource never change. A model connection takes only protocols, allowedModels, and key: a key rotates the stored one, and the key, base URLs, and auth forms change together. Needs manager or above in the workspace, and admin to change token export or to set the scopes or bound hosts of a client_credentials connection. A body over 1 MiB is refused with 413.
+         * @description Changes the fields given and leaves the tokens as they are, so a service added later shows its missing scopes until a reconnect. New scopes of a client_credentials connection instead replace its token with one fetched for them; when that fetch fails, the change still succeeds, no token is left, and the next token request fetches again. The name, workspace, app, and resource never change. A model connection takes only protocols, modelsUrl, allowedModels, and key: a key rotates the stored one, and the key, base URLs, auth forms, and models URL change together. Needs manager or above in the workspace, and admin to change token export or to set the scopes or bound hosts of a client_credentials connection. A body over 1 MiB is refused with 413.
          */
         patch: operations["updateConnection"];
         trace?: never;
@@ -11662,6 +11662,7 @@ export interface components {
             protocols?: {
                 [key: string]: components["schemas"]["ModelProtocol"];
             };
+            modelsUrl?: components["schemas"]["ModelsUrl"];
             /** @description model only: the model IDs that requests may name. Empty allows every model. */
             allowedModels?: string[];
             /** @description model only: whether the connection holds a key. No response holds the key or a value derived from it. */
@@ -11720,6 +11721,18 @@ export interface components {
             /** @description Defaults to the preset's base URL. https with no user information, query, or fragment; a local-model preset and custom also take http. */
             baseUrl?: string;
             auth?: components["schemas"]["ModelAuth"];
+        };
+        /** @description custom only: the models URL, absent when the connection has none, so it has no catalog. The rest of the URL can hold a secret, so no response shows it. */
+        ModelsUrl: {
+            /** @description The scheme and host of the models URL. */
+            origin: string;
+            protocol: components["schemas"]["ModelProtocolName"];
+        };
+        /** @description custom only: where a read of the models goes, and the protocol of the connection whose auth and response form the read uses. Without one, the connection has no catalog. On a change it replaces the stored one, and a blank url removes it; omitted, the stored one stays. A new or changed URL of a connection that holds a key needs key in the same request. The protocol must be one that the connection serves, also after a change of protocols. */
+        ModelsUrlRequest: {
+            /** @description https, or http, with no user information, query, or fragment. Only its origin is shown back, since the rest can hold a secret. */
+            url: string;
+            protocol?: components["schemas"]["ModelProtocolName"];
         };
         /** @description The models that a model connection's provider lists. It holds no secret. */
         ModelCatalog: {
@@ -11798,6 +11811,7 @@ export interface components {
             protocols?: {
                 [key: string]: components["schemas"]["ModelProtocolRequest"];
             };
+            modelsUrl?: components["schemas"]["ModelsUrlRequest"];
             /** @description model only: the model IDs that requests may name, matched exactly. At most 1000 distinct IDs, each 1 to 256 bytes of UTF-8 with no control character. */
             allowedModels?: string[];
             /** @description model only: the API key, required for the api_key grant and refused for none. It is stored encrypted and never returned. At most 8192 bytes of UTF-8 with no control character. */
@@ -11854,6 +11868,7 @@ export interface components {
             protocols?: {
                 [key: string]: components["schemas"]["ModelProtocolRequest"];
             };
+            modelsUrl?: components["schemas"]["ModelsUrlRequest"];
             /** @description model only: replaces the allowed model IDs. Empty allows every model. */
             allowedModels?: string[];
             /** @description model only: a new API key, which replaces the stored one and sets the status connected. Blank keeps the stored key. */

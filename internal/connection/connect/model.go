@@ -23,6 +23,9 @@ type ModelUpdate struct {
 	Endpoints map[connection.Protocol]connection.ModelEndpoint
 	// AllowedModels replaces the stored list when it is not nil.
 	AllowedModels *[]string
+	// ModelsURL replaces the stored models URL of a custom connection when
+	// it is not nil. An empty URL removes it.
+	ModelsURL *connection.CustomModelsURL
 }
 
 // ModelChange is what UpdateModel did.
@@ -32,24 +35,27 @@ type ModelChange struct {
 	Updated, Previous *connection.Connection
 	// Written reports whether the change wrote a new credential.
 	Written bool
+	// ModelsURLChanged reports whether the credential write changed the
+	// models URL, even within its origin.
+	ModelsURLChanged bool
 }
 
 // UpdateModel applies u to conn, a model connection, under the
-// connection's lock, and returns what it did. The key, base
-// URLs, and auth forms are written together, encrypted in the token
+// connection's lock, and returns what it did. The key, base URLs, auth
+// forms, and models URL are written together, encrypted in the token
 // state, by one compare-and-swap that increases the generation; a change
-// that leaves the key, the base URLs, and the auth forms as stored writes
-// no credential and keeps the generation. The record then takes the
-// endpoints' origins and auth forms and the allowed models. A new key, and
-// every credential write of a none connection, sets connected. When the record
-// write fails, the credential and status it replaced are put back.
+// that leaves them as stored writes no credential and keeps the
+// generation. The record then takes the endpoints' origins and auth forms,
+// the models URL's origin and protocol, and the allowed models. A new key,
+// and every credential write of a none connection, sets connected. When the
+// record write fails, the credential and status it replaced are put back.
 //
 // It fails with connection.ErrInvalid, writing nothing, when the record
 // would be invalid, when a none connection is given a key, when an api_key
-// connection would hold none, or when an endpoint adds or changes a base
-// URL of a connection that holds a key without the key given again, so no
-// one sends a stored key to a URL of their choosing. Other providers fail
-// with ErrUnsupported.
+// connection would hold none, or when u adds or changes a base URL or the
+// models URL of a connection that holds a key without the key given again,
+// so no one sends a stored key to a URL of their choosing. Other providers
+// fail with ErrUnsupported.
 func (e *Engine) UpdateModel(ctx context.Context, conn *connection.Connection, u ModelUpdate) (ModelChange, error) {
 	if !conn.Provider.HoldsModelKey() {
 		return ModelChange{}, fmt.Errorf("%w: provider %q holds no model key", ErrUnsupported, conn.Provider)
@@ -92,7 +98,12 @@ func (e *Engine) UpdateModel(ctx context.Context, conn *connection.Connection, u
 	if written && (u.Key != "" || conn.Grant == connection.GrantNone) {
 		e.reportConnected(ctx, updated, replaced.Status)
 	}
-	return ModelChange{Updated: updated, Previous: previous, Written: written}, nil
+	var before connection.CustomModelsURL
+	if replaced.Credential != nil {
+		before = replaced.Credential.ModelsURL
+	}
+	modelsURLChanged := written && u.ModelsURL != nil && before.URL != u.ModelsURL.URL
+	return ModelChange{Updated: updated, Previous: previous, Written: written, ModelsURLChanged: modelsURLChanged}, nil
 }
 
 // modelState is the part of a model connection's token state that a
@@ -105,9 +116,9 @@ type modelState struct {
 
 // writeCredential writes the credential that u makes of conn's stored one,
 // and returns what it replaced. written is false when u leaves the key,
-// the base URLs, and the auth forms as stored.
+// the base URLs, the auth forms, and the models URL as stored.
 func (e *Engine) writeCredential(ctx context.Context, conn *connection.Connection, lock connection.Lock, u ModelUpdate) (replaced modelState, written bool, err error) {
-	if u.Key == "" && u.Endpoints == nil {
+	if u.Key == "" && u.Endpoints == nil && u.ModelsURL == nil {
 		return modelState{}, false, nil
 	}
 	_, err = e.store.UpdateTokenState(ctx, conn, func(st *connection.TokenState) error {
@@ -118,7 +129,8 @@ func (e *Engine) writeCredential(ctx context.Context, conn *connection.Connectio
 		if err != nil {
 			return err
 		}
-		if u.Key == "" && st.ModelCredential != nil && maps.Equal(st.ModelCredential.Endpoints, cred.Endpoints) {
+		if u.Key == "" && st.ModelCredential != nil && maps.Equal(st.ModelCredential.Endpoints, cred.Endpoints) &&
+			st.ModelCredential.ModelsURL == cred.ModelsURL {
 			return errUnchanged
 		}
 		replaced = modelState{Credential: st.ModelCredential, Status: st.Status, StatusReason: st.StatusReason}
@@ -152,7 +164,8 @@ func (e *Engine) writeModelRecord(ctx context.Context, conn *connection.Connecti
 		before := *c
 		previous = &before
 		applyModelUpdate(c, u)
-		if before.Model != nil && maps.Equal(before.Model.Protocols, c.Model.Protocols) && slices.Equal(before.Model.AllowedModels, c.Model.AllowedModels) {
+		if before.Model != nil && maps.Equal(before.Model.Protocols, c.Model.Protocols) && slices.Equal(before.Model.AllowedModels, c.Model.AllowedModels) &&
+			sameCustomModels(before.Model.CustomModels, c.Model.CustomModels) {
 			unchanged = &before
 			return errUnchanged
 		}
@@ -197,7 +210,16 @@ func applyModelUpdate(c *connection.Connection, u ModelUpdate) {
 	if u.AllowedModels != nil {
 		model.AllowedModels = *u.AllowedModels
 	}
+	if u.ModelsURL != nil {
+		model.CustomModels = u.ModelsURL.Shown()
+	}
 	c.Model = &model
+}
+
+// sameCustomModels reports whether a and b show the same models URL, or
+// both none.
+func sameCustomModels(a, b *connection.CustomModels) bool {
+	return a == nil && b == nil || a != nil && b != nil && *a == *b
 }
 
 // nextCredential returns the credential that u makes of stored, for a
@@ -212,6 +234,15 @@ func nextCredential(grant connection.Grant, stored *connection.ModelCredential, 
 			return nil, fmt.Errorf("%w: a new or changed base URL needs the key again in the same request", connection.ErrInvalid)
 		}
 		next.Endpoints = u.Endpoints
+	}
+	if u.ModelsURL != nil {
+		if u.Key == "" && next.Key != "" && u.ModelsURL.URL != "" && u.ModelsURL.URL != next.ModelsURL.URL {
+			return nil, fmt.Errorf("%w: a new or changed models URL needs the key again in the same request", connection.ErrInvalid)
+		}
+		next.ModelsURL = connection.CustomModelsURL{}
+		if u.ModelsURL.URL != "" {
+			next.ModelsURL = *u.ModelsURL
+		}
 	}
 	if u.Key != "" {
 		next.Key, next.KeyUpdatedAt = u.Key, now

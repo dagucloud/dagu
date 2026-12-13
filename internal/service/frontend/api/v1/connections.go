@@ -146,7 +146,7 @@ func (a *API) CreateConnection(ctx context.Context, request api.CreateConnection
 		return a.createModel(ctx, ws, body)
 	}
 	if hasModelFields(body) {
-		return nil, badConnectionRequest("preset, protocols, allowedModels, and key are taken only with provider model")
+		return nil, badConnectionRequest("preset, protocols, modelsUrl, allowedModels, and key are taken only with provider model")
 	}
 	grant := connection.GrantAuthorizationCode
 	if body.Grant != nil {
@@ -379,8 +379,8 @@ func (a *API) UpdateConnection(ctx context.Context, request api.UpdateConnection
 		}
 		return api.UpdateConnection200JSONResponse(resp), nil
 	}
-	if body.Protocols != nil || body.AllowedModels != nil || body.Key != nil {
-		return nil, badConnectionRequest("protocols, allowedModels, and key are taken only for a model connection")
+	if body.Protocols != nil || body.ModelsUrl != nil || body.AllowedModels != nil || body.Key != nil {
+		return nil, badConnectionRequest("protocols, modelsUrl, allowedModels, and key are taken only for a model connection")
 	}
 	// Both checks run against the record the update replaces, so a change
 	// that lands first, or a connection created again under the name, is

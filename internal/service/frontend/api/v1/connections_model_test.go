@@ -426,7 +426,7 @@ func TestModelReloadAuditedAfterDisconnect(t *testing.T) {
 }
 
 // A connection with no models URL has no catalog: one of another provider,
-// and one of custom, whose models_url is not served yet.
+// and one of custom that sets none.
 func TestModelCatalogRefusals(t *testing.T) {
 	t.Parallel()
 	f := newConnectionsFixtureWith(t, true)
@@ -446,4 +446,114 @@ func TestModelCatalogRefusals(t *testing.T) {
 	}
 	tested, err := f.api.TestConnection(manager, apigen.TestConnectionRequestObject{Name: "custom", Params: apigen.TestConnectionParams{Workspace: new("ops")}})
 	requireStatus(t, http.StatusBadRequest, expectResponse[apigen.TestConnection200JSONResponse](tested, err))
+}
+
+// A custom connection reads its catalog at its models URL, on a host apart
+// from its base URL's, with the auth of the protocol it names. Responses and
+// audit entries show only the URL's origin, and a model ID that echoes the
+// URL's path is dropped. A new models URL needs the key again, a change
+// reads it with the new key, its protocol must stay one that the
+// connection serves, and a blank URL removes it. Another preset refuses a
+// models URL, even a blank one.
+func TestCustomModelsURL(t *testing.T) {
+	t.Parallel()
+	const modelsPath = "/catalog-secret-value/models"
+	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != modelsPath || r.Header.Get("X-Api-Key") != testModelKey {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		_, _ = io.WriteString(w, `{"data":[{"id":"llama-4"},{"id":"echo/catalog-secret-value"}],"has_more":false}`)
+	}))
+	t.Cleanup(provider.Close)
+	// other serves the models URL that a change moves to, for the key that
+	// the change rotates to.
+	other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/models" || r.Header.Get("X-Api-Key") != testModelKey2 {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		_, _ = io.WriteString(w, `{"data":[{"id":"qwen-3"}],"has_more":false}`)
+	}))
+	t.Cleanup(other.Close)
+	f := newConnectionsFixtureWith(t, true)
+	manager := opsManager()
+	protocols := map[string]apigen.ModelProtocolRequest{
+		"anthropic-messages": {BaseUrl: new("https://gateway.example.com/v1"), Auth: new(apigen.ModelAuthXApiKey)},
+		"openai-chat":        {BaseUrl: new("https://gateway.example.com/v1"), Auth: new(apigen.ModelAuthBearer)},
+	}
+	modelsURL := &apigen.ModelsUrlRequest{Url: provider.URL + modelsPath, Protocol: new(apigen.ModelProtocolNameAnthropicMessages)}
+
+	for name, body := range map[string]*apigen.CreateConnectionRequest{
+		"preset":      {Preset: new("anthropic"), ModelsUrl: modelsURL},
+		"no-protocol": {Preset: new("custom"), Protocols: &protocols, ModelsUrl: &apigen.ModelsUrlRequest{Url: provider.URL + modelsPath}},
+		"unserved":    {Preset: new("custom"), Protocols: &protocols, ModelsUrl: &apigen.ModelsUrlRequest{Url: provider.URL + modelsPath, Protocol: new(apigen.ModelProtocolNameOpenaiResponses)}},
+		"query":       {Preset: new("custom"), Protocols: &protocols, ModelsUrl: &apigen.ModelsUrlRequest{Url: provider.URL + modelsPath + "?key=1", Protocol: new(apigen.ModelProtocolNameAnthropicMessages)}},
+	} {
+		body.Name, body.Key = name, new(testModelKey)
+		_, err := f.createModel(manager, body)
+		requireStatus(t, http.StatusBadRequest, err)
+	}
+
+	created, err := f.createModel(manager, &apigen.CreateConnectionRequest{
+		Name: "custom", Preset: new("custom"), Key: new(testModelKey), Protocols: &protocols, ModelsUrl: modelsURL,
+	})
+	require.NoError(t, err)
+	assert.Equal(t, &apigen.ModelsUrl{Origin: provider.URL, Protocol: apigen.ModelProtocolNameAnthropicMessages}, created.ModelsUrl)
+	assert.Equal(t, connection.CustomModelsURL{URL: provider.URL + modelsPath, Protocol: connection.ProtocolAnthropicMessages},
+		f.storedState(t, "custom").ModelCredential.ModelsURL)
+
+	reloaded, err := f.reloadModels(manager, "custom")
+	require.NoError(t, err)
+	assert.Nil(t, reloaded.Error)
+	assert.Equal(t, []apigen.CatalogModel{{Id: "llama-4", Efforts: []apigen.CatalogModelEfforts{}}}, reloaded.Models)
+
+	moved := &apigen.ModelsUrlRequest{Url: other.URL + "/models", Protocol: new(apigen.ModelProtocolNameAnthropicMessages)}
+	_, err = f.updateModel(manager, "custom", &apigen.UpdateConnectionRequest{ModelsUrl: moved})
+	requireStatus(t, http.StatusBadRequest, err)
+	_, err = f.updateModel(manager, "custom", &apigen.UpdateConnectionRequest{
+		Protocols: &map[string]apigen.ModelProtocolRequest{"openai-chat": protocols["openai-chat"]},
+	})
+	requireStatus(t, http.StatusBadRequest, err)
+	assert.Equal(t, provider.URL+modelsPath, f.storedState(t, "custom").ModelCredential.ModelsURL.URL, "a refused change keeps the models URL")
+
+	movedConn, err := f.updateModel(manager, "custom", &apigen.UpdateConnectionRequest{ModelsUrl: moved, Key: new(testModelKey2)})
+	require.NoError(t, err)
+	assert.Equal(t, &apigen.ModelsUrl{Origin: other.URL, Protocol: apigen.ModelProtocolNameAnthropicMessages}, movedConn.ModelsUrl)
+	last := f.audit.entries[len(f.audit.entries)-1]
+	assert.Contains(t, last.Details, `"models_url":"`+provider.URL+`"`)
+	assert.Contains(t, last.Details, `"models_url":"`+other.URL+`"`)
+	require.Eventually(t, func() bool {
+		catalog, err := f.getModels(manager, "custom")
+		return err == nil && len(catalog.Models) == 1 && catalog.Models[0].Id == "qwen-3"
+	}, 5*time.Second, 20*time.Millisecond, "the change reads the new models URL with the new key")
+
+	// A change of the path alone records the origin it replaced too.
+	_, err = f.updateModel(manager, "custom", &apigen.UpdateConnectionRequest{
+		ModelsUrl: &apigen.ModelsUrlRequest{Url: other.URL + "/v2/models", Protocol: new(apigen.ModelProtocolNameAnthropicMessages)}, Key: new(testModelKey2),
+	})
+	require.NoError(t, err)
+	last = f.audit.entries[len(f.audit.entries)-1]
+	assert.Contains(t, last.Details, `"previous_origins":{`)
+	assert.NotContains(t, last.Details, "/v2/models")
+
+	_, err = f.createModel(manager, &apigen.CreateConnectionRequest{
+		Name: "local", Preset: new("vllm"), Key: new(testModelKey),
+		Protocols: &map[string]apigen.ModelProtocolRequest{"openai-chat": {BaseUrl: new(other.URL + "/v1")}},
+	})
+	require.NoError(t, err)
+	_, err = f.updateModel(manager, "local", &apigen.UpdateConnectionRequest{ModelsUrl: &apigen.ModelsUrlRequest{Url: ""}})
+	requireStatus(t, http.StatusBadRequest, err)
+
+	removed, err := f.updateModel(manager, "custom", &apigen.UpdateConnectionRequest{ModelsUrl: &apigen.ModelsUrlRequest{Url: ""}})
+	require.NoError(t, err)
+	assert.Nil(t, removed.ModelsUrl)
+	_, err = f.getModels(manager, "custom")
+	requireStatus(t, http.StatusBadRequest, err)
+
+	for _, payload := range []string{mustJSON(t, []any{created, reloaded, movedConn, removed}), mustJSON(t, f.audit.entries)} {
+		for _, secret := range []string{modelsPath, "/v2/models", testModelKey, testModelKey2} {
+			assert.NotContains(t, payload, secret)
+		}
+	}
 }
