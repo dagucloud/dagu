@@ -1608,8 +1608,6 @@ export const baseFrench = {
     'Seul un gestionnaire de cet espace de travail ajoute ou reconnecte des connexions.',
   'Only a manager of this project adds or reconnects connections.':
     'Seul un gestionnaire de ce projet ajoute ou reconnecte des connexions.',
-  'Add a model connection with {command}.':
-    'Ajoutez une connexion de modèle avec {command}.',
   "Couldn't load the connections.": 'Impossible de charger les connexions.',
   'Edit the other fields in YAML': 'Modifiez les autres champs dans le YAML',
   Routes: 'Routes',

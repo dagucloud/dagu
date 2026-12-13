@@ -1516,7 +1516,6 @@ export const baseChinese = {
     '只有此工作区的管理者可以添加或重新连接连接。',
   'Only a manager of this project adds or reconnects connections.':
     '只有此项目的管理者可以添加或重新连接连接。',
-  'Add a model connection with {command}.': '使用 {command} 添加模型连接。',
   "Couldn't load the connections.": '无法加载连接。',
   'Edit the other fields in YAML': '请在 YAML 中编辑其他字段',
   Routes: '路由',

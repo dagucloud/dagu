@@ -169,13 +169,10 @@ const claude = connectionHint({
   grant: ConnectionGrant.api_key,
 });
 
-function ready(
-  list: EditorConnectionHint[],
-  workspace = 'ops'
-): EditorConnections {
+function ready(list: EditorConnectionHint[]): EditorConnections {
   return {
     state: 'ready',
-    workspace,
+    workspace: 'ops',
     list,
     refresh: vi.fn(async () => undefined),
     readTools: vi.fn(),
@@ -287,6 +284,7 @@ function signInRoutes(confirmed: () => void) {
       ConnectionProviderName.google,
       ConnectionProviderName.mcp,
       ConnectionProviderName.oauth2,
+      ConnectionProviderName.model,
     ].map((name) => ({ name, available: true, userScopes: [], services: [] })),
   });
   api.routes['GET /oauth-apps'] = () => ({ apps: [] });
@@ -579,7 +577,9 @@ describe('ConnectionField', () => {
       }
     );
 
-    expect(screen.queryByRole('button', { name: 'Reconnect drive' })).toBeNull();
+    expect(
+      screen.queryByRole('button', { name: 'Reconnect drive' })
+    ).toBeNull();
     expect(
       screen.getByRole('link', { name: 'Open the connection to fix it' })
     ).toHaveAttribute('href', '/connections/drive?workspace=ops');
@@ -617,7 +617,9 @@ describe('ConnectionField', () => {
     access.manages = false;
     const view = renderField({ connection: 'drive' });
     expect(trigger()).toHaveTextContent('Needs reconnect');
-    expect(screen.queryByRole('button', { name: 'Reconnect drive' })).toBeNull();
+    expect(
+      screen.queryByRole('button', { name: 'Reconnect drive' })
+    ).toBeNull();
     expect(screen.queryByRole('link')).toBeNull();
     expect(
       screen.getByText(
@@ -700,57 +702,12 @@ describe('ConnectionField', () => {
     ).toBeEnabled();
   });
 
-  // No wizard adds a model connection: the CLI does, where the DAG reads
-  // its connections. A command without its owner would add the connection
-  // to the global workspace, or to the project that the shell addresses.
-  it.each([
-    ['its workspace', 'ops', undefined, ' --workspace ops'],
-    ['the global workspace', 'global', undefined, ''],
-    ['its project', 'global', 'alpha', ' --project alpha'],
-  ])(
-    'tells how to add a model connection in %s',
-    (_, workspace, project, flag) => {
-      renderField(
-        {},
-        {
-          schema: modelSchema,
-          connections: ready([github, tracker], workspace),
-          project,
-        }
-      );
-      openList();
-
-      expect(
-        screen.getByText('No connection that this field can use yet.')
-      ).toBeVisible();
-      expect(
-        screen.getByText(/Add a model connection with/).closest('p')
-      ).toHaveTextContent(
-        `Add a model connection with dagu connection add model${flag}.`
-      );
-      expect(
-        screen.queryByRole('button', { name: 'New connection' })
-      ).toBeNull();
-    }
-  );
-
-  it('tells how to add another model connection', () => {
-    renderField({}, { schema: modelSchema });
-    const listbox = openList();
-
-    expect(optionNames(listbox)).toEqual(['claudeModel APIConnected']);
-    expect(
-      screen.getByText(/Add a model connection with/).closest('p')
-    ).toHaveTextContent(
-      'Add a model connection with dagu connection add model --workspace ops.'
-    );
-  });
-
   // The wizard offers only the providers whose connections the field can
   // use, so a new connection is never one that the field refuses.
   it.each([
     [httpSchema, ['Google Workspace', 'Custom OAuth2']],
     [mcpSchema, ['Google Workspace', 'Any MCP server', 'Custom OAuth2']],
+    [modelSchema, ['Model API']],
   ])('offers the providers that the field can use', async (schema, tiles) => {
     const user = userEvent.setup();
     signInRoutes(() => undefined);
@@ -759,14 +716,18 @@ describe('ConnectionField', () => {
     await user.click(screen.getByRole('button', { name: 'New connection' }));
     const wizard = await screen.findByRole('dialog');
 
+    const names = [
+      'Google Workspace',
+      'Any MCP server',
+      'Custom OAuth2',
+      'Model API',
+    ];
     const offered = await within(wizard).findAllByRole('button', {
-      name: /Google Workspace|Any MCP server|Custom OAuth2/,
+      name: new RegExp(names.join('|')),
     });
     expect(
       offered.map((tile) =>
-        ['Google Workspace', 'Any MCP server', 'Custom OAuth2'].find((name) =>
-          tile.textContent?.startsWith(name)
-        )
+        names.find((name) => tile.textContent?.startsWith(name))
       )
     ).toEqual(tiles);
   });
@@ -957,7 +918,9 @@ describe('ConnectionField', () => {
     };
     await user.click(screen.getByRole('button', { name: 'Connect reports' }));
     expect(await within(trigger()).findByText('Connected')).toBeVisible();
-    expect(screen.queryByRole('button', { name: 'Connect reports' })).toBeNull();
+    expect(
+      screen.queryByRole('button', { name: 'Connect reports' })
+    ).toBeNull();
   });
 
   // The field takes an added connection only while it keeps the value that
@@ -1087,7 +1050,9 @@ describe('ConnectionField', () => {
     expect(refresh).toHaveBeenCalledTimes(1);
     expect(onChange).not.toHaveBeenCalled();
     expect(trigger()).toHaveTextContent('Connected');
-    expect(screen.queryByRole('button', { name: 'Reconnect drive' })).toBeNull();
+    expect(
+      screen.queryByRole('button', { name: 'Reconnect drive' })
+    ).toBeNull();
     expect(trigger()).toHaveFocus();
   });
 
@@ -1135,7 +1100,9 @@ describe('ConnectionField', () => {
 
     view.unmount();
     renderField({ connection: 'drive' }, { disabled: true });
-    expect(screen.queryByRole('button', { name: 'Reconnect drive' })).toBeNull();
+    expect(
+      screen.queryByRole('button', { name: 'Reconnect drive' })
+    ).toBeNull();
     expect(
       screen.getByRole('link', { name: 'Open the connection to fix it' })
     ).toHaveAttribute('href', '/connections/drive?workspace=ops');

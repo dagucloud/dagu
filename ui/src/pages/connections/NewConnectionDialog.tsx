@@ -49,6 +49,7 @@ import {
   mcpDraftReady,
   mcpRequest,
 } from './MCPSteps';
+import { ModelConnectionStep } from './ModelSteps';
 import {
   EMPTY_OAUTH2_DRAFT,
   OAuth2AppStep,
@@ -58,6 +59,12 @@ import {
   oauth2DraftReady,
 } from './OAuth2Steps';
 import { MCPClientChoice } from './mcp';
+import {
+  EMPTY_MODEL_DRAFT,
+  type ModelDraft,
+  modelDraftReady,
+  modelRequest,
+} from './model';
 import { fitsOAuth2, splitList, splitScopes } from './oauth2';
 import {
   type Connection,
@@ -84,7 +91,8 @@ type Step =
   | 'app'
   | 'oauth2-app'
   | 'oauth2-connection'
-  | 'mcp';
+  | 'mcp'
+  | 'model';
 
 // The rule of Spec 107, Names.
 const NAME_PATTERN = /^[a-z0-9][a-z0-9-]{0,62}$/;
@@ -110,6 +118,7 @@ const WIZARD_STARTS: Partial<Record<ConnectionProviderName, Step>> = {
   [ConnectionProviderName.google]: 'services',
   [ConnectionProviderName.mcp]: 'mcp',
   [ConnectionProviderName.oauth2]: 'oauth2-app',
+  [ConnectionProviderName.model]: 'model',
 };
 
 /** Whether the dialog has a wizard that adds connections of provider. */
@@ -188,11 +197,12 @@ function clientFileType(text: string): OAuthClientType | null {
 /**
  * Adds a connection to a workspace: the provider gallery, then the Google
  * wizard's Services, Agents, and OAuth app steps, the OAuth2 wizard's
- * OAuth app and connection steps, or the MCP wizard's one step, whose
- * client the server discovers as it creates the connection. Once created,
- * the dialog closes and hands the connection to onCreated, whose Consent
- * and Done steps run in the connect dialog. A client credentials
- * connection fetches its token as it is created instead.
+ * OAuth app and connection steps, the MCP wizard's one step, whose client
+ * the server discovers as it creates the connection, or the model wizard's
+ * one step. Once created, the dialog closes and hands the connection to
+ * onCreated, whose Consent and Done steps run in the connect dialog. A
+ * client credentials connection fetches its token as it is created
+ * instead, and a model connection holds its key once created.
  */
 export function NewConnectionDialog({
   workspace,
@@ -222,6 +232,10 @@ export function NewConnectionDialog({
   const [appId, setAppId] = useState<string | null>(null);
   const [oauth2, setOAuth2] = useState<OAuth2Draft>(EMPTY_OAUTH2_DRAFT);
   const [mcp, setMCP] = useState<MCPDraft>(EMPTY_MCP_DRAFT);
+  const [model, setModel] = useState<ModelDraft>(EMPTY_MODEL_DRAFT);
+  // The model key stays in its field, out of any state, until it is sent.
+  const keyRef = useRef<HTMLInputElement>(null);
+  const [keyEntered, setKeyEntered] = useState(false);
   const [creating, setCreating] = useState(false);
   const [error, setError] = useState<string | null>(null);
   // Set when the server refused a CIMD client the user chose, which a DCR
@@ -234,6 +248,7 @@ export function NewConnectionDialog({
   } = useQuery('/connection-providers', whenEnabled(open, QUERY));
   const oauth2Wizard = step === 'oauth2-app' || step === 'oauth2-connection';
   const mcpWizard = step === 'mcp';
+  const modelWizard = step === 'model';
   // Fetched once per opening of the OAuth2 wizard, or once the MCP wizard
   // asks for an app, and again only after an admin registers an app.
   const {
@@ -261,16 +276,20 @@ export function NewConnectionDialog({
   const google = providers?.providers.find(
     (provider) => provider.name === ConnectionProviderName.google
   );
+  const modelPresets = providers?.providers.find(
+    (provider) => provider.name === ConnectionProviderName.model
+  )?.modelPresets;
   const presets = (google?.services ?? []).filter(
     (preset) => chosen[preset.name]
   );
   const nameValid = NAME_PATTERN.test(name);
   const taken = existing.includes(name);
-  // A client credentials connection has its token once created, so no
-  // sign-in follows.
+  // A client credentials connection has its token once created, and a
+  // model connection its key, so no sign-in follows.
   const signsIn =
-    !oauth2Wizard ||
-    oauth2.grant !== CreateConnectionRequestGrant.client_credentials;
+    !modelWizard &&
+    (!oauth2Wizard ||
+      oauth2.grant !== CreateConnectionRequestGrant.client_credentials);
 
   function go(to: Step) {
     setError(null);
@@ -286,6 +305,8 @@ export function NewConnectionDialog({
     setAppId(null);
     setOAuth2(EMPTY_OAUTH2_DRAFT);
     setMCP(EMPTY_MCP_DRAFT);
+    setModel(EMPTY_MODEL_DRAFT);
+    setKeyEntered(false);
     setError(null);
     setDCROffered(false);
     onClose();
@@ -300,6 +321,9 @@ export function NewConnectionDialog({
   /** The wizard's create request, with draft as the MCP wizard's. */
   function request(draft: MCPDraft): CreateConnectionRequest | null {
     if (mcpWizard) return mcpRequest(name, draft);
+    if (modelWizard) {
+      return modelRequest(name, model, keyRef.current?.value ?? '');
+    }
     if (!appId) return null;
     return oauth2Wizard
       ? {
@@ -357,6 +381,9 @@ export function NewConnectionDialog({
       );
     } finally {
       setCreating(false);
+      // Each request clears the key field, so a retry asks for the key.
+      if (keyRef.current) keyRef.current.value = '';
+      setKeyEntered(false);
     }
   }
 
@@ -384,6 +411,9 @@ export function NewConnectionDialog({
         !!providers &&
         mcpDraftReady(mcp, appList?.apps, providers.redirects),
     },
+    model: {
+      ready: nameValid && !taken && modelDraftReady(model, keyEntered),
+    },
   };
   const back: Partial<Record<Step, Step>> = {
     services: 'gallery',
@@ -392,9 +422,10 @@ export function NewConnectionDialog({
     'oauth2-app': 'gallery',
     'oauth2-connection': 'oauth2-app',
     mcp: 'gallery',
+    model: 'gallery',
   };
   const createStep =
-    step === 'app' || step === 'oauth2-connection' || mcpWizard;
+    step === 'app' || step === 'oauth2-connection' || mcpWizard || modelWizard;
 
   return (
     <Dialog open={open} onOpenChange={(isOpen) => !isOpen && close()}>
@@ -407,7 +438,9 @@ export function NewConnectionDialog({
                 ? ts('Connect an OAuth2 server')
                 : mcpWizard
                   ? ts('Connect an MCP server')
-                  : ts('Connect Google Workspace')}
+                  : modelWizard
+                    ? ts('Connect a model API')
+                    : ts('Connect Google Workspace')}
           </DialogTitle>
           <DialogDescription>
             {projectLabel
@@ -464,6 +497,8 @@ export function NewConnectionDialog({
                 setAppId(null);
                 setOAuth2(EMPTY_OAUTH2_DRAFT);
                 setMCP(EMPTY_MCP_DRAFT);
+                setModel(EMPTY_MODEL_DRAFT);
+                setKeyEntered(false);
                 go(start);
               }}
             />
@@ -539,6 +574,20 @@ export function NewConnectionDialog({
               redirects={providers.redirects}
             />
           )}
+          {modelWizard && modelPresets && (
+            <ModelConnectionStep
+              workspace={workspace}
+              name={name}
+              nameValid={nameValid}
+              taken={taken}
+              onName={setName}
+              presets={modelPresets}
+              draft={model}
+              onDraft={setModel}
+              keyRef={keyRef}
+              onKeyEntered={setKeyEntered}
+            />
+          )}
         </div>
 
         <DialogFooter>
@@ -598,6 +647,9 @@ function Gallery({
     ),
     [ConnectionProviderName.mcp]: ts(
       'Any remote MCP server that follows the MCP authorization spec, by its URL.'
+    ),
+    [ConnectionProviderName.model]: ts(
+      'Anthropic, OpenAI, a local model, and more, by API key.'
     ),
   };
   return (

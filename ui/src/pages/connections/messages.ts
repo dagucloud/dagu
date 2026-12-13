@@ -346,6 +346,57 @@ export const connectionMessages = defineMessages({
     'The sign-in was denied.': 'The sign-in was denied.',
     'The code expired before anyone entered it. Try again for a new code.':
       'The code expired before anyone entered it. Try again for a new code.',
+    Preset: 'Preset',
+    'Pick a provider': 'Pick a provider',
+    'The preset fills the protocols, base URLs, and auth forms. custom serves any provider.':
+      'The preset fills the protocols, base URLs, and auth forms. custom serves any provider.',
+    Protocols: 'Protocols',
+    Protocol: 'Protocol',
+    'Base URL of {protocol}': 'Base URL of {protocol}',
+    'Auth of {protocol}': 'Auth of {protocol}',
+    'Models URL': 'Models URL',
+    'Optional. Dagu reads the model list here with the key and auth of the protocol you pick. Without one, the connection has no model list.':
+      'Optional. Dagu reads the model list here with the key and auth of the protocol you pick. Without one, the connection has no model list.',
+    'Protocol of the models URL': 'Protocol of the models URL',
+    'Own key': 'Own key',
+    'Dagu keeps the key encrypted and never shows it again.':
+      'Dagu keeps the key encrypted and never shows it again.',
+    'No key': 'No key',
+    'For a local model that takes no key.':
+      'For a local model that takes no key.',
+    'A URL uses http, so the key crosses the network unencrypted. Use http only on a network you trust.':
+      'A URL uses http, so the key crosses the network unencrypted. Use http only on a network you trust.',
+    'No key set': 'No key set',
+    'Key set {time}': 'Key set {time}',
+    'Key set': 'Key set',
+    'Could not read the models.': 'Could not read the models.',
+    'Model API': 'Model API',
+    'Allowed models': 'Allowed models',
+    'Every model': 'Every model',
+    'Works with': 'Works with',
+    Models: 'Models',
+    'No models URL, so Dagu reads no model list.':
+      'No models URL, so Dagu reads no model list.',
+    'Could not read the model list.': 'Could not read the model list.',
+    '{count} model, read {time}': '{count} model, read {time}',
+    '{count} models, read {time}': '{count} models, read {time}',
+    'Not read yet.': 'Not read yet.',
+    'The provider lists more than Dagu keeps.':
+      'The provider lists more than Dagu keeps.',
+    'The last read failed {time}. {error}':
+      'The last read failed {time}. {error}',
+    'Could not rotate the key.': 'Could not rotate the key.',
+    'Rotate the key of {name}': 'Rotate the key of {name}',
+    'The new key replaces the stored one, and the next request of each step sends it.':
+      'The new key replaces the stored one, and the next request of each step sends it.',
+    'Rotate key': 'Rotate key',
+    'Connect a model API': 'Connect a model API',
+    'Anthropic, OpenAI, a local model, and more, by API key.':
+      'Anthropic, OpenAI, a local model, and more, by API key.',
+    'Remove {name}? Its key and model list are deleted, and DAGs that name it fail when they start.':
+      'Remove {name}? Its key and model list are deleted, and DAGs that name it fail when they start.',
+    'Key rejected': 'Key rejected',
+    'Works with {consumers}': 'Works with {consumers}',
   },
   'zh-CN': {
     'Accounts that DAGs in this workspace use by name. Dagu keeps and refreshes their tokens.':
@@ -676,6 +727,55 @@ export const connectionMessages = defineMessages({
     'The sign-in was denied.': '登录被拒绝。',
     'The code expired before anyone entered it. Try again for a new code.':
       '代码在输入前已过期。请重试以获取新代码。',
+    Preset: '预设',
+    'Pick a provider': '选择提供商',
+    'The preset fills the protocols, base URLs, and auth forms. custom serves any provider.':
+      '预设会填入协议、基础 URL 和认证方式。custom 适用于任何提供商。',
+    Protocols: '协议',
+    Protocol: '协议',
+    'Base URL of {protocol}': '{protocol} 的基础 URL',
+    'Auth of {protocol}': '{protocol} 的认证方式',
+    'Models URL': '模型列表 URL',
+    'Optional. Dagu reads the model list here with the key and auth of the protocol you pick. Without one, the connection has no model list.':
+      '可选。Dagu 使用所选协议的密钥和认证方式从此处读取模型列表。不填写时，该连接没有模型列表。',
+    'Protocol of the models URL': '模型列表 URL 的协议',
+    'Own key': '自有密钥',
+    'Dagu keeps the key encrypted and never shows it again.':
+      'Dagu 加密保存密钥，之后不再显示。',
+    'No key': '无密钥',
+    'For a local model that takes no key.': '用于不需要密钥的本地模型。',
+    'A URL uses http, so the key crosses the network unencrypted. Use http only on a network you trust.':
+      '有 URL 使用 http，密钥会以未加密形式经过网络。仅在可信网络中使用 http。',
+    'No key set': '未设置密钥',
+    'Key set {time}': '密钥设置于 {time}',
+    'Key set': '已设置密钥',
+    'Could not read the models.': '无法读取模型。',
+    'Model API': '模型 API',
+    'Allowed models': '允许的模型',
+    'Every model': '所有模型',
+    'Works with': '可用于',
+    Models: '模型',
+    'No models URL, so Dagu reads no model list.':
+      '没有模型列表 URL，因此 Dagu 不读取模型列表。',
+    'Could not read the model list.': '无法读取模型列表。',
+    '{count} model, read {time}': '{count} 个模型，读取于 {time}',
+    '{count} models, read {time}': '{count} 个模型，读取于 {time}',
+    'Not read yet.': '尚未读取。',
+    'The provider lists more than Dagu keeps.':
+      '提供商列出的模型多于 Dagu 保存的数量。',
+    'The last read failed {time}. {error}': '上次读取于 {time} 失败。{error}',
+    'Could not rotate the key.': '无法轮换密钥。',
+    'Rotate the key of {name}': '轮换 {name} 的密钥',
+    'The new key replaces the stored one, and the next request of each step sends it.':
+      '新密钥会替换已保存的密钥，每个步骤的下一个请求将发送它。',
+    'Rotate key': '轮换密钥',
+    'Connect a model API': '连接模型 API',
+    'Anthropic, OpenAI, a local model, and more, by API key.':
+      'Anthropic、OpenAI、本地模型等，通过 API 密钥连接。',
+    'Remove {name}? Its key and model list are deleted, and DAGs that name it fail when they start.':
+      '移除 {name}？其密钥和模型列表将被删除，引用它的 DAG 将在启动时失败。',
+    'Key rejected': '密钥被拒绝',
+    'Works with {consumers}': '可用于 {consumers}',
   },
   ja: {
     'Accounts that DAGs in this workspace use by name. Dagu keeps and refreshes their tokens.':
@@ -1022,6 +1122,57 @@ export const connectionMessages = defineMessages({
     'The sign-in was denied.': 'サインインが拒否されました。',
     'The code expired before anyone entered it. Try again for a new code.':
       'コードは入力される前に期限切れになりました。再試行して新しいコードを取得してください。',
+    Preset: 'プリセット',
+    'Pick a provider': 'プロバイダーを選択',
+    'The preset fills the protocols, base URLs, and auth forms. custom serves any provider.':
+      'プリセットがプロトコル、ベース URL、認証方式を入力します。custom は任意のプロバイダーに使えます。',
+    Protocols: 'プロトコル',
+    Protocol: 'プロトコル',
+    'Base URL of {protocol}': '{protocol} のベース URL',
+    'Auth of {protocol}': '{protocol} の認証方式',
+    'Models URL': 'モデル一覧 URL',
+    'Optional. Dagu reads the model list here with the key and auth of the protocol you pick. Without one, the connection has no model list.':
+      '任意。Dagu は選んだプロトコルのキーと認証方式でここからモデル一覧を読み取ります。指定しない場合、接続にモデル一覧はありません。',
+    'Protocol of the models URL': 'モデル一覧 URL のプロトコル',
+    'Own key': '自分のキー',
+    'Dagu keeps the key encrypted and never shows it again.':
+      'Dagu はキーを暗号化して保存し、二度と表示しません。',
+    'No key': 'キーなし',
+    'For a local model that takes no key.':
+      'キーを使わないローカルモデル向けです。',
+    'A URL uses http, so the key crosses the network unencrypted. Use http only on a network you trust.':
+      'http の URL があるため、キーは暗号化されずにネットワークを通ります。http は信頼できるネットワークでのみ使ってください。',
+    'No key set': 'キー未設定',
+    'Key set {time}': 'キー設定日時 {time}',
+    'Key set': 'キー設定済み',
+    'Could not read the models.': 'モデルを読み取れませんでした。',
+    'Model API': 'モデル API',
+    'Allowed models': '許可するモデル',
+    'Every model': 'すべてのモデル',
+    'Works with': '対応',
+    Models: 'モデル',
+    'No models URL, so Dagu reads no model list.':
+      'モデル一覧 URL がないため、Dagu はモデル一覧を読み取りません。',
+    'Could not read the model list.': 'モデル一覧を読み取れませんでした。',
+    '{count} model, read {time}': '{count} 個のモデル、{time} に読み取り',
+    '{count} models, read {time}': '{count} 個のモデル、{time} に読み取り',
+    'Not read yet.': 'まだ読み取っていません。',
+    'The provider lists more than Dagu keeps.':
+      'プロバイダーの一覧は Dagu が保持する数を超えています。',
+    'The last read failed {time}. {error}':
+      '{time} の前回の読み取りに失敗しました。{error}',
+    'Could not rotate the key.': 'キーをローテーションできませんでした。',
+    'Rotate the key of {name}': '{name} のキーをローテーション',
+    'The new key replaces the stored one, and the next request of each step sends it.':
+      '新しいキーは保存済みのキーを置き換え、各ステップの次のリクエストから送信されます。',
+    'Rotate key': 'キーをローテーション',
+    'Connect a model API': 'モデル API に接続',
+    'Anthropic, OpenAI, a local model, and more, by API key.':
+      'Anthropic、OpenAI、ローカルモデルなどを API キーで接続します。',
+    'Remove {name}? Its key and model list are deleted, and DAGs that name it fail when they start.':
+      '{name} を削除しますか？キーとモデル一覧が削除され、この接続を指定する DAG は開始時に失敗します。',
+    'Key rejected': 'キーが拒否されました',
+    'Works with {consumers}': '{consumers} で使用可能',
   },
   de: {
     'Accounts that DAGs in this workspace use by name. Dagu keeps and refreshes their tokens.':
@@ -1374,6 +1525,58 @@ export const connectionMessages = defineMessages({
     'The sign-in was denied.': 'Die Anmeldung wurde abgelehnt.',
     'The code expired before anyone entered it. Try again for a new code.':
       'Der Code ist abgelaufen, bevor ihn jemand eingegeben hat. Versuchen Sie es erneut, um einen neuen Code zu erhalten.',
+    Preset: 'Vorlage',
+    'Pick a provider': 'Anbieter wählen',
+    'The preset fills the protocols, base URLs, and auth forms. custom serves any provider.':
+      'Die Vorlage füllt Protokolle, Basis-URLs und Authentifizierungsarten aus. custom passt zu jedem Anbieter.',
+    Protocols: 'Protokolle',
+    Protocol: 'Protokoll',
+    'Base URL of {protocol}': 'Basis-URL von {protocol}',
+    'Auth of {protocol}': 'Authentifizierung von {protocol}',
+    'Models URL': 'Modell-URL',
+    'Optional. Dagu reads the model list here with the key and auth of the protocol you pick. Without one, the connection has no model list.':
+      'Optional. Dagu liest hier die Modellliste mit dem Schlüssel und der Authentifizierung des gewählten Protokolls. Ohne URL hat die Verbindung keine Modellliste.',
+    'Protocol of the models URL': 'Protokoll der Modell-URL',
+    'Own key': 'Eigener Schlüssel',
+    'Dagu keeps the key encrypted and never shows it again.':
+      'Dagu speichert den Schlüssel verschlüsselt und zeigt ihn nie wieder an.',
+    'No key': 'Kein Schlüssel',
+    'For a local model that takes no key.':
+      'Für ein lokales Modell, das keinen Schlüssel braucht.',
+    'A URL uses http, so the key crosses the network unencrypted. Use http only on a network you trust.':
+      'Eine URL verwendet http, daher läuft der Schlüssel unverschlüsselt durch das Netzwerk. Verwenden Sie http nur in einem vertrauenswürdigen Netzwerk.',
+    'No key set': 'Kein Schlüssel gesetzt',
+    'Key set {time}': 'Schlüssel gesetzt am {time}',
+    'Key set': 'Schlüssel gesetzt',
+    'Could not read the models.': 'Die Modelle konnten nicht gelesen werden.',
+    'Model API': 'Modell-API',
+    'Allowed models': 'Erlaubte Modelle',
+    'Every model': 'Alle Modelle',
+    'Works with': 'Funktioniert mit',
+    Models: 'Modelle',
+    'No models URL, so Dagu reads no model list.':
+      'Keine Modell-URL, daher liest Dagu keine Modellliste.',
+    'Could not read the model list.':
+      'Die Modellliste konnte nicht gelesen werden.',
+    '{count} model, read {time}': '{count} Modell, gelesen am {time}',
+    '{count} models, read {time}': '{count} Modelle, gelesen am {time}',
+    'Not read yet.': 'Noch nicht gelesen.',
+    'The provider lists more than Dagu keeps.':
+      'Der Anbieter listet mehr, als Dagu speichert.',
+    'The last read failed {time}. {error}':
+      'Das letzte Lesen am {time} ist fehlgeschlagen. {error}',
+    'Could not rotate the key.': 'Der Schlüssel konnte nicht rotiert werden.',
+    'Rotate the key of {name}': 'Schlüssel von {name} rotieren',
+    'The new key replaces the stored one, and the next request of each step sends it.':
+      'Der neue Schlüssel ersetzt den gespeicherten, und die nächste Anfrage jedes Schritts sendet ihn.',
+    'Rotate key': 'Schlüssel rotieren',
+    'Connect a model API': 'Modell-API verbinden',
+    'Anthropic, OpenAI, a local model, and more, by API key.':
+      'Anthropic, OpenAI, ein lokales Modell und mehr, per API-Schlüssel.',
+    'Remove {name}? Its key and model list are deleted, and DAGs that name it fail when they start.':
+      '{name} entfernen? Schlüssel und Modellliste werden gelöscht, und DAGs, die die Verbindung nennen, schlagen beim Start fehl.',
+    'Key rejected': 'Schlüssel abgelehnt',
+    'Works with {consumers}': 'Funktioniert mit {consumers}',
   },
   fr: {
     'Accounts that DAGs in this workspace use by name. Dagu keeps and refreshes their tokens.':
@@ -1728,5 +1931,57 @@ export const connectionMessages = defineMessages({
     'The sign-in was denied.': 'La connexion a été refusée.',
     'The code expired before anyone entered it. Try again for a new code.':
       'Le code a expiré avant d’être saisi. Réessayez pour obtenir un nouveau code.',
+    Preset: 'Préréglage',
+    'Pick a provider': 'Choisir un fournisseur',
+    'The preset fills the protocols, base URLs, and auth forms. custom serves any provider.':
+      'Le préréglage remplit les protocoles, les URL de base et les modes d’authentification. custom convient à tout fournisseur.',
+    Protocols: 'Protocoles',
+    Protocol: 'Protocole',
+    'Base URL of {protocol}': 'URL de base de {protocol}',
+    'Auth of {protocol}': 'Authentification de {protocol}',
+    'Models URL': 'URL des modèles',
+    'Optional. Dagu reads the model list here with the key and auth of the protocol you pick. Without one, the connection has no model list.':
+      'Facultatif. Dagu lit ici la liste des modèles avec la clé et l’authentification du protocole choisi. Sans URL, la connexion n’a pas de liste de modèles.',
+    'Protocol of the models URL': 'Protocole de l’URL des modèles',
+    'Own key': 'Clé propre',
+    'Dagu keeps the key encrypted and never shows it again.':
+      'Dagu conserve la clé chiffrée et ne l’affiche plus jamais.',
+    'No key': 'Aucune clé',
+    'For a local model that takes no key.':
+      'Pour un modèle local qui ne demande pas de clé.',
+    'A URL uses http, so the key crosses the network unencrypted. Use http only on a network you trust.':
+      'Une URL utilise http, donc la clé traverse le réseau sans chiffrement. N’utilisez http que sur un réseau de confiance.',
+    'No key set': 'Aucune clé définie',
+    'Key set {time}': 'Clé définie le {time}',
+    'Key set': 'Clé définie',
+    'Could not read the models.': 'Impossible de lire les modèles.',
+    'Model API': 'API de modèle',
+    'Allowed models': 'Modèles autorisés',
+    'Every model': 'Tous les modèles',
+    'Works with': 'Fonctionne avec',
+    Models: 'Modèles',
+    'No models URL, so Dagu reads no model list.':
+      'Aucune URL des modèles, donc Dagu ne lit pas de liste de modèles.',
+    'Could not read the model list.':
+      'Impossible de lire la liste des modèles.',
+    '{count} model, read {time}': '{count} modèle, lu le {time}',
+    '{count} models, read {time}': '{count} modèles, lus le {time}',
+    'Not read yet.': 'Pas encore lu.',
+    'The provider lists more than Dagu keeps.':
+      'Le fournisseur en liste plus que Dagu n’en garde.',
+    'The last read failed {time}. {error}':
+      'La dernière lecture a échoué le {time}. {error}',
+    'Could not rotate the key.': 'Impossible de renouveler la clé.',
+    'Rotate the key of {name}': 'Renouveler la clé de {name}',
+    'The new key replaces the stored one, and the next request of each step sends it.':
+      'La nouvelle clé remplace celle enregistrée, et la prochaine requête de chaque étape l’envoie.',
+    'Rotate key': 'Renouveler la clé',
+    'Connect a model API': 'Connecter une API de modèle',
+    'Anthropic, OpenAI, a local model, and more, by API key.':
+      'Anthropic, OpenAI, un modèle local et plus encore, par clé d’API.',
+    'Remove {name}? Its key and model list are deleted, and DAGs that name it fail when they start.':
+      'Supprimer {name}\u00a0? Sa clé et sa liste de modèles sont supprimées, et les DAG qui la nomment échouent au démarrage.',
+    'Key rejected': 'Clé refusée',
+    'Works with {consumers}': 'Fonctionne avec {consumers}',
   },
 });
