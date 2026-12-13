@@ -317,9 +317,10 @@ existing API key, sent as `Authorization: Bearer`.
   owner user for a `user_owned` key, or the service account for a
   `service_account` key. Rotating a key keeps the owner and its tasks.
 - **Service accounts.** A service account holds several keys under one ID
-  (RFC 036), so a new key of the account is the same subject. A key stored
-  before RFC 036 belongs to an account whose ID is the one derived from the
-  key (`api_key:<key id>`), so its audit subjects stay valid. The A2A server
+  (RFC 036), so a new key of the account is the same subject. A
+  service-account key stored before RFC 036 belongs to an account whose ID
+  is the one derived from the key (`api_key:<key id>`), so its audit
+  subjects stay valid. The A2A server
   ships after it.
 - **Run attribute.** The run status records the subject as
   `triggerSubject: {type, id}`, and every later attempt keeps it.
