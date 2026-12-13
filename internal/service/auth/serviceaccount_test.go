@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"maps"
 	"slices"
 	"sync"
@@ -818,7 +819,7 @@ type failDelete struct {
 	auth.ServiceAccountStore
 }
 
-func (failDelete) Delete(context.Context, string) error {
+func (failDelete) Delete(context.Context, string, func(context.Context, string) error) error {
 	return errors.New("disk full")
 }
 
@@ -835,11 +836,11 @@ func (s *cancelAfterCreate) CreateMissing(ctx context.Context, accounts []*auth.
 	return err
 }
 
-func (s *cancelAfterCreate) Delete(ctx context.Context, id string) error {
+func (s *cancelAfterCreate) Delete(ctx context.Context, id string, deleteKeys func(context.Context, string) error) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	return s.ServiceAccountStore.Delete(ctx, id)
+	return s.ServiceAccountStore.Delete(ctx, id, deleteKeys)
 }
 
 // The read paths give a service-account key its account's access, also
@@ -865,7 +866,7 @@ func TestGetAPIKeyHasAccountAccess(t *testing.T) {
 	require.Len(t, list, 1)
 	assert.Equal(t, auth.RoleAdmin, list[0].Role)
 
-	require.NoError(t, data.accounts().Delete(ctx, account.ID))
+	require.NoError(t, data.accounts().Delete(ctx, account.ID, nil))
 	got, err = svc.GetAPIKey(ctx, created.APIKey.ID)
 	require.NoError(t, err)
 	assert.Equal(t, auth.RoleViewer, got.Role, "a key without an account is as stored")
@@ -931,7 +932,167 @@ func TestValidateAPIKeyAccountGone(t *testing.T) {
 
 	missing, err := svc.CreateAPIKey(ctx, CreateAPIKeyInput{Name: "missing", Role: auth.RoleViewer}, "admin-id")
 	require.NoError(t, err)
-	require.NoError(t, data.accounts().Delete(ctx, missing.APIKey.ServiceAccountID))
+	require.NoError(t, data.accounts().Delete(ctx, missing.APIKey.ServiceAccountID, nil))
 	_, err = svc.ValidateAPIKey(ctx, missing.FullKey)
 	assert.Equal(t, unknown, err)
+}
+
+func restKeyInput(name string) CreateServiceAccountKeyInput {
+	return CreateServiceAccountKeyInput{Name: name, AllowedSurfaces: []auth.APIKeySurface{auth.APIKeySurfaceREST}}
+}
+
+// createAccountWithKeys creates an operator account named name with n keys.
+func createAccountWithKeys(t *testing.T, svc *Service, name string, n int) *auth.ServiceAccount {
+	t.Helper()
+	account, err := svc.CreateServiceAccount(context.Background(), CreateServiceAccountInput{
+		Name: name, Role: auth.RoleOperator,
+	}, "admin-id")
+	require.NoError(t, err)
+	for i := range n {
+		_, err := svc.CreateServiceAccountKey(context.Background(), account.ID,
+			restKeyInput(fmt.Sprintf("%s-%d", name, i+1)), "admin-id")
+		require.NoError(t, err)
+	}
+	return account
+}
+
+// Keys created on an account run as the account and store a copy of its
+// access and name. The account holds at most MaxServiceAccountKeys keys, and
+// a refused create or a missing account stores no key.
+func TestCreateServiceAccountKey(t *testing.T) {
+	ctx := context.Background()
+	data := newKeyData()
+	svc := data.start(t)
+	account := createAccountWithKeys(t, svc, "ci-bot", 0)
+
+	first, err := svc.CreateServiceAccountKey(ctx, account.ID, restKeyInput("ci-1"), "admin-id")
+	require.NoError(t, err)
+	second, err := svc.CreateServiceAccountKey(ctx, account.ID, restKeyInput("ci-2"), "admin-id")
+	require.NoError(t, err)
+	stored := data.storedKey(t, first.APIKey.ID)
+	assert.Equal(t, account.ID, stored.ServiceAccountID)
+	assert.Equal(t, "ci-bot", stored.ServiceAccountName)
+	assert.Equal(t, auth.RoleOperator, stored.Role)
+	assert.Equal(t, []auth.APIKeySurface{auth.APIKeySurfaceREST}, stored.AllowedSurfaces)
+	for _, secret := range []string{first.FullKey, second.FullKey} {
+		key, err := svc.ValidateAPIKey(ctx, secret)
+		require.NoError(t, err)
+		user, ok := auth.UserForAPIKeyAttribution(key)
+		require.True(t, ok)
+		assert.Equal(t, account.ID, user.ID)
+	}
+
+	refused := errors.New("refused")
+	input := restKeyInput("refused")
+	input.Check = func(context.Context, *auth.ServiceAccount) error { return refused }
+	_, err = svc.CreateServiceAccountKey(ctx, account.ID, input, "admin-id")
+	require.ErrorIs(t, err, refused)
+	_, err = svc.CreateServiceAccountKey(ctx, "missing", restKeyInput("orphan"), "admin-id")
+	require.ErrorIs(t, err, auth.ErrServiceAccountNotFound)
+	assert.Len(t, data.records(t, persis.CollectionAPIKeys), 2)
+
+	for i := 3; i <= auth.MaxServiceAccountKeys; i++ {
+		_, err := svc.CreateServiceAccountKey(ctx, account.ID, restKeyInput(fmt.Sprintf("ci-%d", i)), "admin-id")
+		require.NoError(t, err)
+	}
+	_, err = svc.CreateServiceAccountKey(ctx, account.ID, restKeyInput("ci-over"), "admin-id")
+	require.ErrorIs(t, err, auth.ErrServiceAccountKeyLimit)
+	assert.Len(t, data.records(t, persis.CollectionAPIKeys), auth.MaxServiceAccountKeys)
+}
+
+// Two processes create a key on an account one key below the limit at once.
+// The second waits for the first, so the account never exceeds the limit.
+func TestCreateServiceAccountKeyRace(t *testing.T) {
+	ctx := context.Background()
+	data := newKeyData()
+	svc, other := data.start(t), data.start(t)
+	account := createAccountWithKeys(t, svc, "ci", auth.MaxServiceAccountKeys-1)
+
+	var otherErr error
+	done := make(chan struct{})
+	svc.apiKeyStore = &beforeKeyCreate{APIKeyStore: svc.apiKeyStore, hook: func() {
+		go func() {
+			defer close(done)
+			_, otherErr = other.CreateServiceAccountKey(ctx, account.ID, restKeyInput("other"), "admin-id")
+		}()
+		select {
+		case <-done:
+		case <-time.After(100 * time.Millisecond):
+		}
+	}}
+	_, err := svc.CreateServiceAccountKey(ctx, account.ID, restKeyInput("last"), "admin-id")
+	require.NoError(t, err)
+	<-done
+	require.ErrorIs(t, otherErr, auth.ErrServiceAccountKeyLimit)
+	assert.Len(t, data.records(t, persis.CollectionAPIKeys), auth.MaxServiceAccountKeys)
+}
+
+// beforeKeyCreate runs hook before it stores a key.
+type beforeKeyCreate struct {
+	auth.APIKeyStore
+	hook func()
+}
+
+func (s *beforeKeyCreate) Create(ctx context.Context, key *auth.APIKey) error {
+	s.hook()
+	return s.APIKeyStore.Create(ctx, key)
+}
+
+// A key create that starts while its account is being deleted waits for the
+// delete and then finds no account, so no key outlives its account.
+func TestDeleteServiceAccountHoldsKeyCreate(t *testing.T) {
+	ctx := context.Background()
+	data := newKeyData()
+	svc, other := data.start(t), data.start(t)
+	account := createAccountWithKeys(t, svc, "ci", 1)
+
+	var createErr error
+	svc.apiKeyStore = &hookedAPIKeyStore{APIKeyStore: svc.apiKeyStore, afterList: func() {
+		waitCtx, cancel := context.WithTimeout(ctx, 100*time.Millisecond)
+		defer cancel()
+		_, createErr = other.CreateServiceAccountKey(waitCtx, account.ID, restKeyInput("late"), "admin-id")
+	}}
+	require.NoError(t, svc.DeleteServiceAccount(ctx, account.ID))
+	require.ErrorIs(t, createErr, context.DeadlineExceeded)
+	assert.Empty(t, data.records(t, persis.CollectionAPIKeys))
+	_, err := other.CreateServiceAccountKey(ctx, account.ID, restKeyInput("late"), "admin-id")
+	assert.ErrorIs(t, err, auth.ErrServiceAccountNotFound)
+}
+
+// Through one key, a change to the access or name of an account that holds
+// other keys is refused and changes nothing. Resending current values or
+// changing the key's own fields is no such change, and once the account
+// holds one key, the change applies to it.
+func TestUpdateAPIKeySharedAccount(t *testing.T) {
+	ctx := context.Background()
+	data := newKeyData()
+	svc := data.start(t)
+	account := createAccountWithKeys(t, svc, "ci", 2)
+	keys, err := svc.ServiceAccountKeys(ctx, account)
+	require.NoError(t, err)
+	first, second := keys.Keys[0], keys.Keys[1]
+
+	viewer, operator := auth.RoleViewer, auth.RoleOperator
+	renamed, current, keyName := "renamed", "ci", "ci-first"
+	_, err = svc.UpdateAPIKey(ctx, first.ID, UpdateAPIKeyInput{Role: &viewer})
+	require.ErrorIs(t, err, auth.ErrServiceAccountHasOtherKeys)
+	_, err = svc.UpdateAPIKey(ctx, first.ID, UpdateAPIKeyInput{ServiceAccountName: &renamed})
+	require.ErrorIs(t, err, auth.ErrServiceAccountHasOtherKeys)
+	stored, err := svc.GetServiceAccount(ctx, account.ID)
+	require.NoError(t, err)
+	assert.Equal(t, auth.RoleOperator, stored.Role)
+	assert.Equal(t, "ci", stored.Name)
+
+	updated, err := svc.UpdateAPIKey(ctx, first.ID, UpdateAPIKeyInput{
+		Role: &operator, ServiceAccountName: &current, Name: &keyName,
+	})
+	require.NoError(t, err)
+	assert.Equal(t, "ci-first", updated.Name)
+
+	require.NoError(t, svc.DeleteAPIKey(ctx, second.ID))
+	_, err = svc.UpdateAPIKey(ctx, first.ID, UpdateAPIKeyInput{Role: &viewer})
+	require.NoError(t, err)
+	stored, err = svc.GetServiceAccount(ctx, account.ID)
+	require.NoError(t, err)
+	assert.Equal(t, auth.RoleViewer, stored.Role)
 }

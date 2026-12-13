@@ -259,21 +259,95 @@ func (s *Service) DeleteServiceAccount(ctx context.Context, id string) error {
 	if s.apiKeyStore == nil {
 		return ErrAPIKeyNotConfigured
 	}
-	if _, err := s.serviceAccountStore.GetByID(ctx, id); err != nil {
-		return err
-	}
+	// The keys go first. A start gives a key whose account is missing a new
+	// account, so the account is deleted only once no key names it.
+	return s.serviceAccountStore.Delete(ctx, id, s.deleteServiceAccountKeys)
+}
+
+// deleteServiceAccountKeys deletes the keys of the account with the given
+// ID. A key already gone is skipped.
+func (s *Service) deleteServiceAccountKeys(ctx context.Context, id string) error {
 	keys, err := s.keysByServiceAccount(ctx)
 	if err != nil {
 		return err
 	}
-	// The keys go first. A start gives a key whose account is missing a new
-	// account, so the account is deleted only once no key names it.
 	for _, key := range keys[id] {
 		if err := s.apiKeyStore.Delete(ctx, key.ID); err != nil && !errors.Is(err, auth.ErrAPIKeyNotFound) {
 			return fmt.Errorf("delete API key %s: %w", key.Name, err)
 		}
 	}
-	return s.serviceAccountStore.Delete(ctx, id)
+	return nil
+}
+
+// CreateServiceAccountKeyInput contains the input for creating a key of a
+// service account.
+type CreateServiceAccountKeyInput struct {
+	Name            string
+	Description     string
+	AllowedSurfaces []auth.APIKeySurface
+	// Check, when set, is given the account as stored once its key count is
+	// checked, and an error from it refuses the create.
+	Check func(ctx context.Context, account *auth.ServiceAccount) error
+}
+
+// CreateServiceAccountKey creates a key of the service account with the
+// given ID. The key runs as the account. Returns
+// auth.ErrServiceAccountNotFound if the account does not exist, and
+// auth.ErrServiceAccountKeyLimit if it holds auth.MaxServiceAccountKeys keys.
+func (s *Service) CreateServiceAccountKey(
+	ctx context.Context, accountID string, input CreateServiceAccountKeyInput, creatorID string,
+) (*CreateAPIKeyResult, error) {
+	if s.apiKeyStore == nil {
+		return nil, ErrAPIKeyNotConfigured
+	}
+	if input.Name == "" {
+		return nil, auth.ErrInvalidAPIKeyName
+	}
+	if creatorID == "" {
+		return nil, ErrInvalidCreatorID
+	}
+	if err := validateAPIKeySurfaces(input.AllowedSurfaces); err != nil {
+		return nil, err
+	}
+	// The secret is hashed before the account is held, so a slow hash does
+	// not hold back other writes of the account.
+	keyParts, err := generateAPIKey(s.config.BcryptCost)
+	if err != nil {
+		return nil, fmt.Errorf("failed to generate API key: %w", err)
+	}
+	var apiKey *auth.APIKey
+	err = s.serviceAccountStore.AddKey(ctx, accountID, func(ctx context.Context, account *auth.ServiceAccount) error {
+		keys, err := s.keysByServiceAccount(ctx)
+		if err != nil {
+			return err
+		}
+		if len(keys[account.ID]) >= auth.MaxServiceAccountKeys {
+			return auth.ErrServiceAccountKeyLimit
+		}
+		if input.Check != nil {
+			if err := input.Check(ctx, account); err != nil {
+				return err
+			}
+		}
+		key, err := auth.NewAPIKey(input.Name, input.Description, account.Role, keyParts.keyHash, keyParts.keyPrefix, creatorID)
+		if err != nil {
+			return err
+		}
+		key.KeyDigest = keyParts.keyDigest
+		key.AllowedSurfaces = auth.CloneAPIKeySurfaces(input.AllowedSurfaces)
+		key.ServiceAccountID = account.ID
+		// The key keeps a copy of the account's access for older releases.
+		applyServiceAccount(key, account)
+		if err := s.apiKeyStore.Create(ctx, key); err != nil {
+			return err
+		}
+		apiKey = key
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return &CreateAPIKeyResult{APIKey: apiKey, FullKey: keyParts.fullKey}, nil
 }
 
 // copyServiceAccount rewrites the copy of account's access and name on each
@@ -341,7 +415,7 @@ func (s *Service) undoCreate(ctx context.Context, cause error, key *auth.APIKey,
 			}
 		}
 		if account != nil {
-			if err := s.serviceAccountStore.Delete(ctx, account.ID); err != nil &&
+			if err := s.serviceAccountStore.Delete(ctx, account.ID, nil); err != nil &&
 				!errors.Is(err, auth.ErrServiceAccountNotFound) {
 				return err
 			}
@@ -445,6 +519,25 @@ func (s *Service) restoreServiceAccount(ctx context.Context, previous, written *
 		return nil
 	}
 	return err
+}
+
+// refuseSharedAccountChange returns check, which may be nil, extended to
+// refuse a change to the access or name of an account with
+// auth.ErrServiceAccountHasOtherKeys. Resending a current value is no change.
+func refuseSharedAccountChange(check func(before, after *auth.ServiceAccount) error) func(before, after *auth.ServiceAccount) error {
+	return func(before, after *auth.ServiceAccount) error {
+		if check != nil {
+			if err := check(before, after); err != nil {
+				return err
+			}
+		}
+		if before.Name != after.Name || before.Role != after.Role ||
+			!auth.WorkspaceAccessEqual(before.WorkspaceAccess, after.WorkspaceAccess) ||
+			!auth.ProjectGrantsEqual(before.ProjectGrants, after.ProjectGrants) {
+			return auth.ErrServiceAccountHasOtherKeys
+		}
+		return nil
+	}
 }
 
 // errServiceAccountChanged stops a restore of an account that another write

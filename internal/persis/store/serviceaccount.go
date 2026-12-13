@@ -23,8 +23,8 @@ var _ auth.ServiceAccountStore = (*ServiceAccountStore)(nil)
 type ServiceAccountStore struct {
 	col persis.Collection
 	// lock is held by every write of an account: Create, CreateMissing,
-	// Update, Modify, Delete, and RemoveProjectGrants. Under it, a write that
-	// sets a name checks it against every stored account, and
+	// Update, Modify, AddKey, Delete, and RemoveProjectGrants. Under it, a
+	// write that sets a name checks it against every stored account, and
 	// RemoveProjectGrants holds it from reading an account to deleting it, so
 	// that no write changes the account between the decision and the delete.
 	lock persis.Lock
@@ -287,12 +287,43 @@ func (s *ServiceAccountStore) Modify(
 	return out, err
 }
 
-// Delete removes a service account by its ID.
+// AddKey runs add with the stored account of the given ID while holding
+// lock, so no other write of the account, its delete included, runs until
+// add returns. Returns [auth.ErrServiceAccountNotFound] if the account does
+// not exist, and the error of add otherwise.
+func (s *ServiceAccountStore) AddKey(
+	ctx context.Context, id string, add func(ctx context.Context, account *auth.ServiceAccount) error,
+) error {
+	return s.lock.Do(ctx, func(held func() error) error {
+		account, err := s.GetByID(ctx, id)
+		if err != nil {
+			return err
+		}
+		if err := held(); err != nil {
+			return err
+		}
+		return add(ctx, account)
+	})
+}
+
+// Delete removes a service account by its ID once deleteKeys, when set, has
+// deleted its keys. It holds lock from the read to the delete, so no key
+// that AddKey adds outlives the account.
 // Returns [auth.ErrServiceAccountNotFound] if the account does not exist.
-func (s *ServiceAccountStore) Delete(ctx context.Context, id string) error {
+func (s *ServiceAccountStore) Delete(
+	ctx context.Context, id string, deleteKeys func(ctx context.Context, accountID string) error,
+) error {
 	return s.lock.Do(ctx, func(held func() error) error {
 		if _, err := s.get(ctx, id); err != nil {
 			return err
+		}
+		if deleteKeys != nil {
+			if err := held(); err != nil {
+				return err
+			}
+			if err := deleteKeys(ctx, id); err != nil {
+				return err
+			}
 		}
 		if err := held(); err != nil {
 			return err

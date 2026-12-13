@@ -6,6 +6,7 @@ package auth
 import (
 	"errors"
 	"fmt"
+	"slices"
 )
 
 // ErrInvalidProjectGrant is returned when project grants are malformed.
@@ -23,6 +24,14 @@ type ProjectGrant struct {
 	// v2 showed such a user the DAGs without a workspace label, and no DAG
 	// whose label named no workspace.
 	Fallback bool `json:"fallback,omitempty"`
+}
+
+// ProjectGrantsEqual reports whether a and b hold the same grants, in any
+// order.
+func ProjectGrantsEqual(a, b []ProjectGrant) bool {
+	return len(a) == len(b) && !slices.ContainsFunc(a, func(grant ProjectGrant) bool {
+		return !slices.Contains(b, grant)
+	})
 }
 
 // FallbackOnlyIn reports whether the role in the project with the given ID

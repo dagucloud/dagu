@@ -722,7 +722,9 @@ type UpdateAPIKeyInput struct {
 	Check func(before, after *auth.ServiceAccount) error
 }
 
-// UpdateAPIKey updates an existing API key.
+// UpdateAPIKey updates an existing API key. A change to the access or
+// service account name of a key whose account holds other keys returns
+// auth.ErrServiceAccountHasOtherKeys, since it would change those keys too.
 func (s *Service) UpdateAPIKey(ctx context.Context, id string, input UpdateAPIKeyInput) (*auth.APIKey, error) {
 	if s.apiKeyStore == nil {
 		return nil, ErrAPIKeyNotConfigured
@@ -797,6 +799,13 @@ func (s *Service) UpdateAPIKey(ctx context.Context, id string, input UpdateAPIKe
 	var restoreAccount func() error
 	if account != nil && (input.Role != nil || input.WorkspaceAccess != nil ||
 		input.ProjectGrants != nil || input.ServiceAccountName != nil) {
+		keys, err := s.keysByServiceAccount(ctx)
+		if err != nil {
+			return nil, err
+		}
+		if len(keys[account.ID]) > 1 {
+			input.Check = refuseSharedAccountChange(input.Check)
+		}
 		previous, err := s.updateServiceAccount(ctx, account, apiKey, input)
 		if err != nil {
 			return nil, err

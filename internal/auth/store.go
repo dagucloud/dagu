@@ -75,6 +75,12 @@ var (
 	// ErrInvalidServiceAccountDescription is returned when a service account
 	// description is longer than 500 characters.
 	ErrInvalidServiceAccountDescription = errors.New("invalid service account description")
+	// ErrServiceAccountKeyLimit is returned when creating a key of a service
+	// account that holds MaxServiceAccountKeys keys.
+	ErrServiceAccountKeyLimit = errors.New("service account holds the most keys it may hold")
+	// ErrServiceAccountHasOtherKeys is returned when a change through one key
+	// would change the access or name of an account that holds other keys.
+	ErrServiceAccountHasOtherKeys = errors.New("service account has other keys")
 )
 
 // Common errors for webhook store operations.
@@ -284,9 +290,18 @@ type ServiceAccountStore interface {
 	// ErrServiceAccountNameTaken if another account has the new name.
 	Modify(ctx context.Context, id string, mutate func(*ServiceAccount) error) (*ServiceAccount, error)
 
-	// Delete removes a service account by its ID.
+	// AddKey runs add with the stored account of the given ID while no
+	// other write of the account, its delete included, runs, and returns the
+	// error of add. Returns ErrServiceAccountNotFound if the account does
+	// not exist.
+	AddKey(ctx context.Context, id string, add func(ctx context.Context, account *ServiceAccount) error) error
+
+	// Delete removes a service account by its ID once deleteKeys, when set,
+	// has deleted the account's keys. No other write of the account, AddKey
+	// included, runs between deleteKeys and the delete, so no key outlives
+	// its account. The account stays when deleteKeys fails.
 	// Returns ErrServiceAccountNotFound if the account does not exist.
-	Delete(ctx context.Context, id string) error
+	Delete(ctx context.Context, id string, deleteKeys func(ctx context.Context, accountID string) error) error
 
 	// RemoveProjectGrants removes every account's grant on the project with
 	// the given ID, and deletes each account left with no role, as
