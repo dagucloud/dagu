@@ -27,16 +27,20 @@
         return;
       }
       const { key, metaKey, altKey, target } = event;
+      const reload = metaKey && !altKey && key.toLowerCase() === 'r';
       const bracket = metaKey && !altKey && (key === '[' || key === ']');
       const arrow = altKey && !metaKey && (key === 'ArrowLeft' || key === 'ArrowRight');
-      if (!bracket && !arrow) {
+      if (!reload && !bracket && !arrow) {
         return;
       }
       if (target instanceof Element && (target.isContentEditable || target.closest(keyOwners))) {
         return;
       }
       event.preventDefault();
-      if (!event.repeat) {
+      if (event.repeat) return;
+      if (reload) {
+        location.reload();
+      } else {
         history.go(key === '[' || key === 'ArrowLeft' ? -1 : 1);
       }
     });

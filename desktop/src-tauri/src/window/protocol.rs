@@ -8,7 +8,7 @@
 //! shows the splash page.
 
 use std::io::{self, BufReader, Read};
-use std::sync::atomic::Ordering;
+use std::time::{Duration, Instant};
 
 use tauri::http::header::{ACCEPT, CONTENT_SECURITY_POLICY, CONTENT_TYPE};
 use tauri::http::{HeaderValue, Method, Request, Response, StatusCode};
@@ -60,7 +60,7 @@ const REFUSED_ROUTES: &[&str] = &[
 const REFUSED: &str = "The Dagu Desktop window does not take passwords or issue tokens. Open Dagu in your browser for this.";
 /// How many seconds the page that says why Dagu is not available waits
 /// before it loads its address again.
-const RETRY_SECONDS: u32 = 3;
+const RETRY_SECONDS: u64 = 3;
 /// Only an unavailable server gets a retry. While sign-in is pending the
 /// app reloads the page once the socket accepts the desktop user.
 const SPLASH: &str = include_str!("../../../splash/index.html");
@@ -157,18 +157,18 @@ fn unavailable(request: &Request<Vec<u8>>, reason: &Unavailable) -> Response<Vec
     if !wants_page(request) {
         return json_error(StatusCode::BAD_GATEWAY, "bad_gateway", &reason.0);
     }
-    html(
-        StatusCode::BAD_GATEWAY,
-        retry_page(reason, super::STARTING.load(Ordering::Relaxed)),
-    )
+    let elapsed = super::STARTED.get().map_or(Duration::MAX, Instant::elapsed);
+    html(StatusCode::BAD_GATEWAY, retry_page(reason, elapsed))
 }
 
-fn retry_page(reason: &Unavailable, starting: bool) -> String {
+fn retry_page(reason: &Unavailable, elapsed: Duration) -> String {
     let page = SPLASH.replace(
         "<!-- refresh -->",
         &format!("<meta http-equiv=\"refresh\" content=\"{RETRY_SECONDS}\">"),
     );
-    if starting {
+    // Only the first attempt hides errors. Service setup may still be
+    // waiting for launchd or a user decision when the page retries.
+    if elapsed < Duration::from_secs(RETRY_SECONDS) {
         page
     } else {
         page.replace("<!-- reason -->", &escape(&reason.0))
@@ -363,10 +363,18 @@ mod tests {
     #[test]
     fn retry_during_startup() {
         let reason = Unavailable("Dagu is not running.".to_owned());
-        let page = retry_page(&reason, true);
+        let page = retry_page(&reason, Duration::ZERO);
         assert!(page.contains("Starting Dagu"));
         assert!(!page.contains(&reason.0));
         assert!(page.contains("http-equiv=\"refresh\""));
+    }
+
+    #[test]
+    fn startup_retry_explains_a_missing_service() {
+        let reason = Unavailable("Dagu is not running.".to_owned());
+        let page = retry_page(&reason, Duration::from_secs(RETRY_SECONDS));
+        assert!(page.contains(&reason.0));
+        assert!(page.contains("Try again"));
     }
 
     #[test]

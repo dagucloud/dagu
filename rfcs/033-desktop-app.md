@@ -134,9 +134,9 @@ dismisses the error.
   stopped before stays stopped until Start Dagu. A logout, restart or
   shutdown quits the app without stopping Dagu. Closing the window leaves
   the app in the tray.
-- On macOS, the app lives in the menu bar, with no Dock tile and no entry
-  in the app switcher. Cmd+Q and a quit Apple Event, as from a script,
-  close every window and leave the app running.
+- On macOS, the menu bar icon stays available. While any window is open,
+  the app also appears in the Dock and the app switcher. Cmd+Q and a quit
+  Apple Event close every window and leave the app running in the menu bar.
 - While the background service is registered, the app starts at login,
   hidden in the tray, so that the icon shows whenever Dagu runs in the
   login session.

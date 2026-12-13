@@ -31,9 +31,10 @@ mod streams;
 #[cfg(windows)]
 mod webview2;
 
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{Arc, OnceLock};
 use std::thread;
+use std::time::Instant;
 
 use tauri::webview::{NewWindowResponse, PageLoadEvent};
 use tauri::{
@@ -72,7 +73,7 @@ const LABEL_PREFIX: &str = "dagu-";
 static NEXT_WINDOW: AtomicU32 = AtomicU32::new(0);
 
 /// The first window can open before the background service starts.
-static STARTING: AtomicBool = AtomicBool::new(false);
+static STARTED: OnceLock<Instant> = OnceLock::new();
 
 /// Runs the app until the user quits it from the tray, or closes its last
 /// window when it has no tray. With hidden, it starts in the tray without a
@@ -96,27 +97,24 @@ pub(crate) fn run(hidden: bool) {
             .plugin(crate::update::plugin())
             .setup(move |app| {
                 crate::update::setup(app.handle());
-                STARTING.store(true, Ordering::Relaxed);
+                STARTED.get_or_init(Instant::now);
                 // Without a tray, nothing but the window shows the app.
                 if !tray::setup(app.handle()) || !hidden {
                     show(app.handle());
                 }
                 crate::update::start(app.handle());
                 let handle = app.handle().clone();
-                thread::spawn(move || {
-                    startup::begin(&handle);
-                    STARTING.store(false, Ordering::Relaxed);
-                });
+                thread::spawn(move || startup::begin(&handle));
                 #[cfg(unix)]
                 thread::spawn(crate::tools::refresh);
                 Ok(())
             }),
     );
-    // The app lives in the menu bar, as LSUIElement in Info.plist starts it.
-    // tao sets the activation policy as the app launches, Regular unless
-    // told otherwise, which would add the app to the Dock.
+    // Keep login launches in the menu bar until a window opens.
     #[cfg(target_os = "macos")]
-    app.set_activation_policy(tauri::ActivationPolicy::Accessory);
+    if hidden {
+        app.set_activation_policy(tauri::ActivationPolicy::Accessory);
+    }
     app.run(tray::on_run_event);
 }
 
@@ -206,8 +204,11 @@ pub(crate) fn present(
         Some(window) => window,
         None => open()?,
     };
-    // macOS opens a window without activating the app, which stays behind
-    // the active one until set_focus activates it.
+    // Restore the Dock, app switcher and menu before requesting focus.
+    #[cfg(target_os = "macos")]
+    window
+        .app_handle()
+        .set_activation_policy(tauri::ActivationPolicy::Regular)?;
     let _ = window.unminimize();
     let _ = window.show();
     let _ = window.set_focus();

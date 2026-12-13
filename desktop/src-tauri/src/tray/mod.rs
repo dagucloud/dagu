@@ -172,7 +172,13 @@ pub(crate) fn on_run_event(app: &AppHandle, event: RunEvent) {
         // Closing the last window leaves the app in the tray; Quit exits.
         RunEvent::ExitRequested {
             code: None, api, ..
-        } if shown(app) => api.prevent_exit(),
+        } if shown(app) => {
+            api.prevent_exit();
+            #[cfg(target_os = "macos")]
+            if let Err(err) = app.set_activation_policy(tauri::ActivationPolicy::Accessory) {
+                eprintln!("Dagu Desktop: cannot hide the Dock icon: {err}");
+            }
+        }
         #[cfg(target_os = "macos")]
         RunEvent::Reopen { .. } => {
             let app = app.clone();
@@ -315,10 +321,8 @@ fn menu(app: &AppHandle, view: &View, in_window: bool) -> tauri::Result<Menu<Wry
     Ok(menu)
 }
 
-/// Returns the menu of the macOS app. The app has no menu bar, so the menu
-/// never shows, but it handles the key equivalents of the app's windows.
-/// Cmd+Q closes every window: the app keeps running in the menu bar, and
-/// its tray's Quit ends it.
+/// Returns the macOS app menu. Cmd+Q closes all windows and leaves the
+/// menu bar icon running until the user quits from its menu.
 #[cfg(target_os = "macos")]
 pub(crate) fn app_menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
     Menu::with_items(
