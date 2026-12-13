@@ -185,6 +185,26 @@ func TestSandboxLoadLeavesRangeCheck(t *testing.T) {
 	require.EqualError(t, err, fmt.Sprintf("the range of restricted user IDs %d-%d (sandbox.uid %d) holds %d, a user ID of the process: each restricted user needs its own ID", own, own, own, own))
 }
 
+// The block names the configuration file it is read from, as the loader
+// opened it: an environment reference in the path stays as written. With
+// only the legacy admin.yaml, it is that file; with no file, the default
+// config.yaml.
+func TestSandboxFile(t *testing.T) {
+	t.Setenv("SANDBOX_TEST_DIR", "expanded")
+	dir := filepath.Join(t.TempDir(), "$SANDBOX_TEST_DIR")
+	require.NoError(t, os.MkdirAll(dir, 0o750))
+	file := filepath.Join(dir, "config.yaml")
+	require.NoError(t, os.WriteFile(file, []byte("sandbox:\n  mode: off\n"), 0o600))
+	assert.Equal(t, file, testLoad(t, WithConfigFile(file)).Sandbox.File())
+
+	home := t.TempDir()
+	assert.Equal(t, filepath.Join(home, "config.yaml"), testLoad(t, WithAppHomeDir(home)).Sandbox.File())
+
+	admin := filepath.Join(home, "admin.yaml")
+	require.NoError(t, os.WriteFile(admin, []byte("debug: false\n"), 0o600))
+	assert.Equal(t, admin, testLoad(t, WithAppHomeDir(home)).Sandbox.File())
+}
+
 // A worker's range holds worker.max_active_runs IDs, at least one, from
 // 1 to 4294967294, and no ID of the process. The error names the range,
 // sandbox.uid and worker.max_active_runs.

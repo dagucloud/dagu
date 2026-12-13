@@ -2088,6 +2088,7 @@ func loadFromYAML(t *testing.T, yamlContent string) *Config {
 	cfg.Paths.ConfigFileUsed = ""
 	cfg.Paths.ConfigFilesUsed = nil
 	cfg.Paths.DefaultConfigFile = ""
+	cfg.Sandbox.file = ""
 	return cfg
 }
 

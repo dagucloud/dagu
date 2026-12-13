@@ -20,6 +20,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -90,7 +91,8 @@ type Request struct {
 	// OutputLimit is the size limit of the output file.
 	OutputLimit int64
 	// ConfigFile is the configuration file that the process read, or where
-	// it looked for one when it read none. ErrSandboxRequired names it.
+	// it looked for one when it read none (config.SandboxConfig.File).
+	// ErrSandboxRequired names it.
 	ConfigFile string
 	// LockDir is the data directory of Dagu. Its folder untrusted holds the
 	// lock file of the host when /run/dagu is not available.
@@ -194,10 +196,11 @@ func Begin(ctx context.Context, req Request) (*Step, error) {
 // configuration file configFile. It is one line, since a step error shows
 // on one line in the status of a run.
 func sandboxHint(configFile string) string {
-	if configFile == "" {
-		configFile = "the configuration file"
+	where := "the configuration file"
+	if configFile != "" {
+		where = strconv.Quote(configFile)
 	}
-	return `To run it as the Dagu user, add the line "sandbox: {mode: off}" to ` + configFile +
+	return `To run it as the Dagu user, set "sandbox: {mode: off}" in ` + where +
 		"; to isolate it as a restricted user, run Dagu in a container with mode: user instead."
 }
 

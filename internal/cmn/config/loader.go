@@ -97,6 +97,9 @@ type ConfigLoader struct {
 	withoutDesktop bool
 	// desktopService is set for the desktop service.
 	desktopService bool
+	// fileRead is the configuration file that Load opened, as opened: the
+	// config file, else the legacy admin.yaml, else empty.
+	fileRead string
 	// stderr receives the lines about variables the desktop profile
 	// ignores; nil means os.Stderr.
 	stderr io.Writer
@@ -439,6 +442,7 @@ func (l *ConfigLoader) Load() (*Config, error) {
 	if l.v.ConfigFileUsed() != "" {
 		configFilesUsed = append(configFilesUsed, l.v.ConfigFileUsed())
 	}
+	l.fileRead = l.v.ConfigFileUsed()
 
 	if err := checkForLegacyKeys(l.v); err != nil {
 		return nil, err
@@ -463,6 +467,9 @@ func (l *ConfigLoader) Load() (*Config, error) {
 		}
 	} else {
 		adminFileUsed = l.v.ConfigFileUsed()
+		if l.fileRead == "" {
+			l.fileRead = adminFileUsed
+		}
 		if l.requires(SectionServer) {
 			configFilesUsed = append(configFilesUsed, adminFileUsed)
 			if err := l.mergeTrustedProxyMappingsFile(adminFileUsed); err != nil {

@@ -6,6 +6,7 @@ package config
 import (
 	"fmt"
 	"os"
+	"path/filepath"
 	"runtime"
 	"strconv"
 )
@@ -39,10 +40,17 @@ type SandboxConfig struct {
 
 	// uidSet reports that the file sets sandbox.uid.
 	uidSet bool
+	// file is the configuration file that the block is read from.
+	file string
 }
 
 // UIDSet reports whether the file sets sandbox.uid.
 func (c SandboxConfig) UIDSet() bool { return c.uidSet }
+
+// File returns the configuration file that the process read the block from,
+// or the file where it looked for one when it read none, as an absolute
+// path. It is empty for a configuration that no file loaded.
+func (c SandboxConfig) File() string { return c.file }
 
 // SandboxRange is the range of user IDs of the restricted users of a
 // process: sandbox.uid for a process that is not a worker, and
@@ -264,6 +272,14 @@ func (l *ConfigLoader) loadSandboxConfig(cfg *Config) error {
 	parsed, err := parseSandboxConfig(l.v.Get("sandbox"))
 	if err != nil {
 		return err
+	}
+	// The path as opened: no environment reference in it is expanded again.
+	parsed.file = l.fileRead
+	if parsed.file == "" {
+		parsed.file = l.defaultConfigFile
+	}
+	if abs, err := filepath.Abs(parsed.file); err == nil && parsed.file != "" {
+		parsed.file = abs
 	}
 	cfg.Sandbox = parsed
 	if parsed.Mode == SandboxModeOff {

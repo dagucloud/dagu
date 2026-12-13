@@ -28,8 +28,8 @@ func TestUntrustedStepFailsWithoutSandbox(t *testing.T) {
 	result.ExpectNonZeroExitCode()
 	out := result.Stdout() + result.Stderr()
 	require.Contains(t, out, `untrusted step "verify": sandbox_required: this step needs a sandbox. `+
-		`To run it as the Dagu user, add the line "sandbox: {mode: off}" to `)
-	require.Contains(t, out, "config.yaml; to isolate it as a restricted user, run Dagu in a container with mode: user instead.")
+		`To run it as the Dagu user, set "sandbox: {mode: off}" in "`)
+	require.Contains(t, out, `config.yaml"; to isolate it as a restricted user, run Dagu in a container with mode: user instead.`)
 	assert.Contains(t, out, "push:done", "the trusted step before it ran")
 	assert.NotContains(t, out, "verify:done", "the untrusted step did not start")
 	assert.NotContains(t, out, "after:done", "a step after the failed step did not run")

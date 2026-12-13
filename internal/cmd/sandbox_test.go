@@ -10,6 +10,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -114,6 +115,19 @@ func TestSandboxCheckedBeforeSideEffects(t *testing.T) {
 			assert.Empty(t, status.Log, "the status was not changed")
 		})
 	}
+}
+
+// Without sandbox.mode, an untrusted step fails with sandbox_required, and
+// the message names the configuration file that the command read.
+func TestSandboxRequiredNamesConfigFile(t *testing.T) {
+	t.Parallel()
+
+	th := test.SetupCommand(t)
+	dag := th.DAG(t, "steps:\n  - id: verify\n    run: echo hi\n    untrusted: true\n")
+	err := th.RunCommandWithError(t, cmd.Start(), test.CmdTest{Args: []string{"start", dag.Location}})
+	require.ErrorContains(t, err, `untrusted step "verify": sandbox_required: this step needs a sandbox. `+
+		`To run it as the Dagu user, set "sandbox: {mode: off}" in `+strconv.Quote(th.Config.Paths.ConfigFileUsed)+
+		`; to isolate it as a restricted user, run Dagu in a container with mode: user instead.`)
 }
 
 // coordinatorModes returns the setups of a command test without and with a

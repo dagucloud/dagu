@@ -4,7 +4,6 @@
 package runtime
 
 import (
-	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -45,7 +44,7 @@ func beginUntrustedStep(ctx context.Context, node *Node) (context.Context, *untr
 		ManagedRoot: cfg.Paths.DAGRunWorkDir,
 		WorkingDir:  env.WorkingDir,
 		OutputLimit: maxOutputSize(ctx),
-		ConfigFile:  cmp.Or(cfg.Paths.ConfigFileUsed, cfg.Paths.DefaultConfigFile),
+		ConfigFile:  cfg.Sandbox.File(),
 		LockDir:     cfg.Paths.DataDir,
 		Log:         node.outputs.stderrLog(),
 	})
