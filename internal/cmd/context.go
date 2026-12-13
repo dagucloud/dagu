@@ -39,6 +39,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/project"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
 	runtimeexec "github.com/dagucloud/dagu/v2/internal/runtime/executor"
+	"github.com/dagucloud/dagu/v2/internal/runtime/untrusted"
 	"github.com/dagucloud/dagu/v2/internal/runtime/workspacebundle"
 	"github.com/dagucloud/dagu/v2/internal/service/coordinator"
 	"github.com/spf13/cobra"
@@ -205,6 +206,14 @@ func NewContext(cmd *cobra.Command, flags []commandLineFlag) (*Context, error) {
 	var launch desktopLaunch
 	if isDesktopService(cfg) {
 		if launch, err = readDesktopLaunch(cmd); err != nil {
+			return nil, err
+		}
+	}
+	// A command that can run steps in this process checks the sandbox of its
+	// untrusted steps before it loads a workflow or touches state, also when
+	// its run then goes to a coordinator or a queue (Spec 103).
+	if runsSteps(cmd) {
+		if _, err := untrusted.CheckLocalSandbox(cfg); err != nil {
 			return nil, err
 		}
 	}
@@ -602,11 +611,6 @@ func loadCommandConfig(cmd *cobra.Command, flags []commandLineFlag, opts ...conf
 
 	// Set service type based on command to load only necessary config sections
 	configLoaderOpts = append(configLoaderOpts, config.WithService(serviceForCommand(commandFamilyName(cmd))))
-	if commandFamilyName(cmd) == "worker" {
-		// dagu worker and dagu worker --check check the whole range of
-		// restricted users before anything else, and name it in the error.
-		configLoaderOpts = append(configLoaderOpts, config.WithWorkerSandboxCheck())
-	}
 	configLoaderOpts = append(configLoaderOpts, opts...)
 
 	loader := config.NewConfigLoader(v, configLoaderOpts...)
@@ -790,6 +794,19 @@ func (c *Context) coordinatorEnabled() bool {
 		return c.Config.Coordinator.Enabled
 	}
 	return c.configLoader.CoordinatorEnabled()
+}
+
+// runsSteps reports whether cmd can run the steps of a run in this process:
+// start, retry, restart, exec, and test unless it only writes a test file.
+func runsSteps(cmd *cobra.Command) bool {
+	switch commandFamilyName(cmd) {
+	case "start", "retry", "restart", "exec":
+		return true
+	case "test":
+		initOnly, _ := cmd.Flags().GetBool(testInitFlag.name)
+		return !initOnly
+	}
+	return false
 }
 
 // coordinatorClient creates a coordinator client using the global peer

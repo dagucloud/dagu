@@ -33,25 +33,41 @@ import (
 	filedagrun "github.com/dagucloud/dagu/v2/internal/persis/file/dagrun"
 )
 
-// fakeClaude builds testdata/claude.go once for every test.
-var fakeClaude = sync.OnceValues(func() ([]byte, error) {
-	dir, err := os.MkdirTemp("", "spec091-claude-")
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = fileutil.RemoveAll(dir) }()
-	path := filepath.Join(dir, "claude")
-	output, err := exec.Command("go", "build", "-o", path, "testdata/claude.go").CombinedOutput()
-	if err != nil {
-		return nil, fmt.Errorf("build the fake claude: %w\n%s", err, output)
-	}
-	return fileutil.ReadFile(path)
-})
+// fakeCLI builds testdata/<name>.go once for every test.
+func fakeCLI(name string) func() ([]byte, error) {
+	return sync.OnceValues(func() ([]byte, error) {
+		dir, err := os.MkdirTemp("", "spec091-"+name+"-")
+		if err != nil {
+			return nil, err
+		}
+		defer func() { _ = fileutil.RemoveAll(dir) }()
+		path := filepath.Join(dir, name)
+		output, err := exec.Command("go", "build", "-o", path, "testdata/"+name+".go").CombinedOutput()
+		if err != nil {
+			return nil, fmt.Errorf("build the fake %s: %w\n%s", name, err, output)
+		}
+		return fileutil.ReadFile(path)
+	})
+}
 
-// project is a project with the fake claude first in the PATH of dagu, and
-// the model connection anthropic-main in workspace ops of its own home. The
-// model API of the connection is a stub that fails the test when called:
-// the fake claude never calls it.
+// skipCodexLaunch skips a case that starts the codex CLI on Windows, where
+// this version refuses a codex step before its CLI starts (Spec 091
+// §Status). TestCodexRefusedOnWindows covers the refusal there.
+func skipCodexLaunch(t *testing.T) {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip(`this version does not run the provider "codex" on Windows`)
+	}
+}
+
+// fakeCLIs are the fake CLIs of the agent providers.
+var fakeCLIs = map[string]func() ([]byte, error){"claude": fakeCLI("claude"), "codex": fakeCLI("codex")}
+
+// project is a project with the fake claude and codex first in the PATH of
+// dagu, and in workspace ops of its own home the model connections
+// anthropic-main, which serves anthropic-messages, and openai-main, which
+// serves openai-responses. The model API of the connections is a stub that
+// fails the test when called: the fake CLIs never call it.
 type project struct {
 	t    *testing.T
 	dagu *harness.Runner
@@ -72,30 +88,38 @@ func newProject(t *testing.T) *project {
 	cfg := &config.Config{Paths: config.PathsConfig{DataDir: filepath.Join(home, "data")}}
 	store, err := file.NewServerStores(cfg).ConnectionStore()
 	require.NoError(t, err)
-	endpoints := map[connection.Protocol]connection.ModelEndpoint{
-		connection.ProtocolAnthropicMessages: {BaseURL: stub.URL, Auth: connection.AuthXAPIKey},
+	for name, endpoint := range map[string]connection.Protocol{
+		"anthropic-main": connection.ProtocolAnthropicMessages,
+		"openai-main":    connection.ProtocolOpenAIResponses,
+	} {
+		auth := connection.AuthXAPIKey
+		if endpoint == connection.ProtocolOpenAIResponses {
+			auth = connection.AuthBearer
+		}
+		endpoints := map[connection.Protocol]connection.ModelEndpoint{endpoint: {BaseURL: stub.URL, Auth: auth}}
+		conn, err := store.Create(ctx, &connection.Connection{
+			Workspace: "ops", Name: name, Provider: connection.ProviderModel, Grant: connection.GrantAPIKey,
+			Model: &connection.ModelSettings{Preset: "custom", Protocols: connection.ModelProtocols(endpoints)},
+		})
+		require.NoError(t, err)
+		_, err = store.UpdateTokenState(ctx, conn, func(st *connection.TokenState) error {
+			st.Status = connection.TokenStatusConnected
+			st.ModelCredential = &connection.ModelCredential{Key: "sk-ant-conformance-agent-key", Endpoints: endpoints}
+			return nil
+		})
+		require.NoError(t, err)
 	}
-	conn, err := store.Create(ctx, &connection.Connection{
-		Workspace: "ops", Name: "anthropic-main", Provider: connection.ProviderModel, Grant: connection.GrantAPIKey,
-		Model: &connection.ModelSettings{Preset: "custom", Protocols: connection.ModelProtocols(endpoints)},
-	})
-	require.NoError(t, err)
-	_, err = store.UpdateTokenState(ctx, conn, func(st *connection.TokenState) error {
-		st.Status = connection.TokenStatusConnected
-		st.ModelCredential = &connection.ModelCredential{Key: "sk-ant-conformance-agent-key", Endpoints: endpoints}
-		return nil
-	})
-	require.NoError(t, err)
 
 	dagu := harness.NewRunner(t)
-	data, err := fakeClaude()
-	require.NoError(t, err)
-	name := "claude"
-	if runtime.GOOS == "windows" {
-		name += ".exe"
-	}
 	require.NoError(t, os.MkdirAll(dagu.ProjectPath("bin"), 0o750))
-	require.NoError(t, os.WriteFile(dagu.ProjectPath(filepath.Join("bin", name)), data, 0o755)) //nolint:gosec // the fake CLI runs
+	for name, build := range fakeCLIs {
+		data, err := build()
+		require.NoError(t, err)
+		if runtime.GOOS == "windows" {
+			name += ".exe"
+		}
+		require.NoError(t, os.WriteFile(dagu.ProjectPath(filepath.Join("bin", name)), data, 0o755)) //nolint:gosec // the fake CLI runs
+	}
 	return &project{t: t, dagu: dagu, home: home, env: []string{
 		"DAGU_HOME=" + home, "DAGU_DATA_DIR=" + cfg.Paths.DataDir, "DAGU_EXPERIMENTAL_CONNECTIONS=true",
 		// The skills directory is the folder skills of the DAGs directory.
@@ -115,7 +139,7 @@ func (p *project) start(fixture string, params ...string) *harness.Result {
 	return p.dagu.RunWithEnv(p.env, args...)
 }
 
-// attempts returns the number of runs of the fake claude.
+// attempts returns the number of runs of the fake CLIs.
 func (p *project) attempts() int {
 	p.t.Helper()
 	data, err := fileutil.ReadFile(p.dagu.ProjectPath("calls.txt"))
@@ -126,7 +150,7 @@ func (p *project) attempts() int {
 	return strings.Count(string(data), "\n")
 }
 
-// argv returns the arguments of attempt n of the fake claude.
+// argv returns the arguments of attempt n of the fake CLI.
 func (p *project) argv(n int) []string {
 	p.t.Helper()
 	var args []string

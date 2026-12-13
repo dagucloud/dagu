@@ -33,9 +33,9 @@ type AgentRun struct {
 	MaxToolCalls int `json:"maxToolCalls,omitempty"`
 	// CLI holds the tool keys of the step.
 	CLI *AgentCLIConfig `json:"cli,omitempty"`
-	// PendingKeys lists the keys of the with that this version reads and does
-	// not run yet, in order. The loader refuses a step with one, so no saved
-	// DAG has it.
+	// PendingKeys lists the keys of the step that this version reads and
+	// does not run yet for its provider, in order. The loader refuses a step
+	// with one, so no saved DAG has it.
 	PendingKeys []string `json:"-"`
 }
 

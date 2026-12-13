@@ -641,10 +641,10 @@ describe.skipIf(!realSchema)('ParametersSection mcp.call', () => {
     });
   });
 
-  // The step stores an item added without a value as null, a shape other
-  // than the form's. The form takes it as a value from outside, which
-  // leaves each control, its value and the focus as they were; so does a
-  // write that empties an object, which the step keeps as {}.
+  // The step stores two own writes in another shape: an item added without
+  // a value as null, and an object that its fields emptied not at all. The
+  // form takes them as values from outside, which leaves each control, its
+  // value and the focus as they were.
   it('keeps the controls through writes stored in another shape', () => {
     const view = onQuery({ anys: ['x'], owner: { count: '${o.c}' } });
     const anys = document.querySelector<HTMLElement>(
@@ -664,9 +664,50 @@ describe.skipIf(!realSchema)('ParametersSection mcp.call', () => {
     act(() => count.focus());
     fireEvent.change(count, { target: { value: '' } });
     wait();
-    expect(view.argumentsOf()).toEqual({ anys: ['x', null], owner: {} });
+    expect(view.argumentsOf()).toEqual({ anys: ['x', null] });
     expect(count).toBeInTheDocument();
     expect(count).toHaveFocus();
     expect(screen.getByRole('textbox', { name: 'anys-1' })).toBe(added);
+  });
+});
+
+// The server reads an empty map as one that is set, so a field cleared in
+// the form must not leave its object behind.
+describe.skipIf(!realSchema)('ParametersSection cleared objects', () => {
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => vi.useRealTimers());
+
+  it.each<[string, string, Record<string, unknown>, string]>([
+    [
+      'push_back',
+      'human.task',
+      { prompt: 'Check the build', push_back: { rewind_to: 'build' } },
+      'build',
+    ],
+    [
+      'password',
+      'ssh.run',
+      { host: 'h', command: 'uptime', password: { secret: 'prod/pass' } },
+      'prod/pass',
+    ],
+    [
+      'bastion',
+      'ssh.run',
+      { host: 'h', command: 'uptime', bastion: { host: 'jump.example.com' } },
+      'jump.example.com',
+    ],
+  ])('removes %s of %s with its last field', (key, action, value, shown) => {
+    const view = setupYaml(
+      stringify({ steps: [{ name: 'a', action, with: value }] }),
+      { schema: realSchema! }
+    );
+    const field = screen.getByDisplayValue(shown);
+    act(() => field.focus());
+    fireEvent.change(field, { target: { value: '' } });
+    wait();
+
+    expect(view.withValue()).toEqual(
+      Object.fromEntries(Object.entries(value).filter(([k]) => k !== key))
+    );
   });
 });

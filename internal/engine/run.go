@@ -31,12 +31,16 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/profile"
 	rtagent "github.com/dagucloud/dagu/v2/internal/runtime/agent"
 	runtimeexec "github.com/dagucloud/dagu/v2/internal/runtime/executor"
+	"github.com/dagucloud/dagu/v2/internal/runtime/untrusted"
 	"github.com/dagucloud/dagu/v2/internal/secret"
 	"github.com/dagucloud/dagu/v2/internal/spec"
 )
 
 func (e *Engine) RunFile(ctx context.Context, path string, opts RunOptions) (*Run, error) {
 	ctx = e.context(ctx)
+	if err := e.checkSandbox(opts); err != nil {
+		return nil, err
+	}
 	dag, err := e.loadFile(ctx, path, opts)
 	if err != nil {
 		return nil, err
@@ -46,11 +50,36 @@ func (e *Engine) RunFile(ctx context.Context, path string, opts RunOptions) (*Ru
 
 func (e *Engine) RunYAML(ctx context.Context, data []byte, opts RunOptions) (*Run, error) {
 	ctx = e.context(ctx)
+	if err := e.checkSandbox(opts); err != nil {
+		return nil, err
+	}
 	dag, err := e.loadYAML(ctx, data, opts)
 	if err != nil {
 		return nil, err
 	}
 	return e.runLoaded(ctx, dag, opts)
+}
+
+// checkSandbox checks the sandbox of the untrusted steps of a run before the
+// load of its DAG can evaluate parameters (Spec 103). A dry run that stays
+// in this process starts no step and needs no check.
+func (e *Engine) checkSandbox(opts RunOptions) error {
+	if opts.DryRun && e.runMode(opts) == ExecutionModeLocal {
+		return nil
+	}
+	_, err := untrusted.CheckLocalSandbox(e.cfg)
+	return err
+}
+
+// runMode returns the execution mode of a run with opts.
+func (e *Engine) runMode(opts RunOptions) ExecutionMode {
+	if opts.Mode != "" {
+		return opts.Mode
+	}
+	if e.defaultMode != "" {
+		return e.defaultMode
+	}
+	return ExecutionModeLocal
 }
 
 func (e *Engine) Status(ctx context.Context, ref RunRef) (*Status, error) {
@@ -408,13 +437,7 @@ func (e *Engine) runLoaded(ctx context.Context, dag *ir.DAG, opts RunOptions) (*
 	} else if err := ir.ValidateDAGRunID(runID); err != nil {
 		return nil, err
 	}
-	mode := opts.Mode
-	if mode == "" {
-		mode = e.defaultMode
-	}
-	if mode == "" {
-		mode = ExecutionModeLocal
-	}
+	mode := e.runMode(opts)
 	// Spec 092, "Dispatch": a DAG that needs a CLI provider goes to the
 	// coordinator when the engine has one. Without one, it runs here.
 	if mode == ExecutionModeLocal && len(dag.AgentProviders()) > 0 && len(e.distributed.Coordinators) > 0 {

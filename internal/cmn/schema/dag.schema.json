@@ -3346,6 +3346,19 @@
         },
         {
           "if": {
+            "properties": {
+              "action": { "const": "agent.run" },
+              "with": {
+                "properties": { "provider": { "type": "string", "pattern": "^[\u0009-\u000d\u0020\u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]*codex[\u0009-\u000d\u0020\u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]*$" } },
+                "required": ["provider"]
+              }
+            },
+            "required": ["action", "with", "output_schema"]
+          },
+          "then": false
+        },
+        {
+          "if": {
             "properties": { "action": { "const": "browser.extract" } },
             "required": ["action"]
           },
@@ -7405,7 +7418,7 @@
             { "type": "string", "enum": ["claude", "codex"] },
             { "type": "string", "pattern": "^[\u0009-\u000d\u0020\u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]*(claude|codex)[\u0009-\u000d\u0020\u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]*$" }
           ],
-          "description": "The agent provider: the CLI agent that runs the step. The value is a name, not a reference, and no harnesses entry of the DAG may take it. This version runs claude; dagu validate checks a codex step, then refuses it. The step needs a provider."
+          "description": "The agent provider: the CLI agent that runs the step. The value is a name, not a reference, and no harnesses entry of the DAG may take it. This version runs claude, and runs codex with prompt, system, connection, model and effort; dagu validate refuses each other key of a codex step. The step needs a provider."
         },
         "connection": {
           "type": "string",
@@ -7447,13 +7460,19 @@
             "required": ["provider"]
           },
           "then": {
-            "properties": {
-              "tools": { "not": { "required": ["builtin"] } }
+            "not": {
+              "anyOf": [
+                { "required": ["dags"] },
+                { "required": ["tools"] },
+                { "required": ["skills"] },
+                { "required": ["max_tool_iterations"] },
+                { "required": ["max_tool_calls"] }
+              ]
             }
           }
         }
       ],
-      "description": "Configuration for action: agent.run. The action runs a CLI agent of an agent provider, claude or codex (Spec 091). Each key has the same meaning for every agent provider. This version runs claude; dagu validate checks a codex step, then refuses it."
+      "description": "Configuration for action: agent.run. The action runs a CLI agent of an agent provider, claude or codex (Spec 091). Each key has the same meaning for every agent provider. This version runs claude, and runs codex with prompt, system, connection, model and effort; dagu validate refuses each other key of a codex step."
     },
     "agentRunOutputSchema": {
       "allOf": [{ "$ref": "#/definitions/agentRunClosedSchema" }],

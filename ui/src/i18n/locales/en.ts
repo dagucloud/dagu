@@ -1155,6 +1155,8 @@ export const baseEnglish = {
   'No path information available': 'No path information available',
   'No profile': 'No profile',
   'No profiles found.': 'No profiles found.',
+  'No project roles': 'No project roles',
+  'No workspace roles': 'No workspace roles',
   'No queued items in this queue.': 'No queued items in this queue.',
   'No remote nodes configured': 'No remote nodes configured',
   'No running, retrying, or failed steps at the moment.':
@@ -1321,6 +1323,7 @@ export const baseEnglish = {
   Overview: 'Overview',
   'Overview views': 'Overview views',
   'Owner User ID': 'Owner User ID',
+  "Limited by the owner's access": "Limited by the owner's access",
   Page: 'Page',
   'Page 1': 'Page 1',
   'page to activate one.': 'page to activate one.',
@@ -1706,6 +1709,8 @@ export const baseEnglish = {
   'This step name is not valid.': 'This step name is not valid.',
   'This dependency makes a cycle.': 'This dependency makes a cycle.',
   'The step YAML is not valid.': 'The step YAML is not valid.',
+  'This key has an anchor. Rename it in the YAML.':
+    'This key has an anchor. Rename it in the YAML.',
   'A handler cannot be duplicated.': 'A handler cannot be duplicated.',
   Undo: 'Undo',
   Redo: 'Redo',

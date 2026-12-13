@@ -1177,6 +1177,8 @@ export const baseGerman = {
   'No path information available': 'Keine Pfadangaben vorhanden',
   'No profile': 'Kein Profil',
   'No profiles found.': 'Keine Profile gefunden.',
+  'No project roles': 'Keine Projektrollen',
+  'No workspace roles': 'Keine Arbeitsbereichsrollen',
   'No queued items in this queue.':
     'Keine wartenden Einträge in dieser Warteschlange.',
   'No remote nodes configured': 'Keine entfernten Knoten eingerichtet',
@@ -1351,6 +1353,7 @@ export const baseGerman = {
   Overview: 'Übersicht',
   'Overview views': 'Übersichtsansichten',
   'Owner User ID': 'Benutzer-ID des Besitzers',
+  "Limited by the owner's access": 'Durch den Zugriff des Besitzers begrenzt',
   Page: 'Seite',
   'Page 1': 'Seite 1',
   'page to activate one.': 'Seite, um eine zu aktivieren.',
@@ -1727,6 +1730,8 @@ export const baseGerman = {
   'This step name is not valid.': 'Dieser Schrittname ist ungültig.',
   'This dependency makes a cycle.': 'Diese Abhängigkeit erzeugt einen Kreis.',
   'The step YAML is not valid.': 'Das Schritt-YAML ist ungültig.',
+  'This key has an anchor. Rename it in the YAML.':
+    'Dieser Schlüssel hat einen Anker. Benennen Sie ihn im YAML um.',
   'A handler cannot be duplicated.':
     'Ein Handler lässt sich nicht duplizieren.',
   Undo: 'Rückgängig',

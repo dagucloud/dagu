@@ -1,0 +1,16 @@
+working_dir: .
+labels: [workspace=ops]
+llm:
+  connection: openai-team
+  model: gpt-5
+steps:
+  - name: review
+    action: agent.run
+    retry_policy: { limit: 2, interval_sec: 1 }
+    continue_on: { exit_code: [77] }
+    with:
+      provider: codex
+      prompt: Review the change.
+  - name: after
+    depends: [review]
+    run: echo continued > continued.txt

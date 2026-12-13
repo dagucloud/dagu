@@ -158,7 +158,7 @@ func TestEditorOAuthBlockQuiet(t *testing.T) {
 	on := test.SetupServer(t, enable)
 	withBase := test.SetupServer(t, enable)
 	require.NoError(t, os.WriteFile(withBase.Config.Paths.BaseConfig, []byte(refreshBlock), 0o600))
-	off := test.SetupServer(t)
+	off := test.SetupServer(t, test.WithConfigMutator(func(c *config.Config) { c.ConnectionsEnabled = false }))
 
 	for _, tt := range []struct {
 		name   string

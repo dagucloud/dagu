@@ -355,6 +355,152 @@ describe('APIKeysPage', () => {
       await screen.findByText(/Community installs can manage up to 2 API keys/i)
     ).toBeVisible();
   });
+
+  // When a user's key's effective access differs from its own, the row
+  // shows the whole effective access: the server-wide role and every
+  // workspace and project the key reaches, each with the key's own role
+  // beside it where the owner lowers it. Equal access is not marked.
+  const OWNER_LIMIT = "Limited by the owner's access";
+  const userKey = (
+    access: Pick<APIKey, 'role' | 'workspaceAccess' | 'projectGrants'>,
+    effectiveAccess: APIKey['effectiveAccess']
+  ): APIKey => ({
+    ...makeAPIKey('user'),
+    ...access,
+    attributionClass: APIKeyAttributionClass.user_owned,
+    ownerUserId: 'user-alice',
+    effectiveAccess,
+  });
+  const noWorkspace = { all: false, grants: [] };
+  const allWorkspaces = { all: true, grants: [] };
+  const projectsEnabled: ProjectContextValue = {
+    ...NO_PROJECTS,
+    enabled: true,
+    loaded: true,
+  };
+
+  it.each([
+    {
+      name: 'server-wide role',
+      key: userKey(
+        { role: UserRole.developer, workspaceAccess: allWorkspaces },
+        { role: UserRole.viewer, workspaceAccess: allWorkspaces }
+      ),
+      shown: ['Server-wide role: developer → viewer'],
+    },
+    {
+      name: 'project grant',
+      key: userKey(
+        {
+          role: UserRole.viewer,
+          workspaceAccess: noWorkspace,
+          projectGrants: [{ project: 'intraday', role: UserRole.developer }],
+        },
+        {
+          role: UserRole.viewer,
+          workspaceAccess: noWorkspace,
+          projectGrants: [{ project: 'intraday', role: UserRole.viewer }],
+        }
+      ),
+      shown: ['Project intraday: developer → viewer'],
+    },
+    {
+      name: 'project grant the owner lacks',
+      key: userKey(
+        {
+          role: UserRole.viewer,
+          workspaceAccess: noWorkspace,
+          projectGrants: [{ project: 'intraday', role: UserRole.operator }],
+        },
+        { role: UserRole.viewer, workspaceAccess: noWorkspace }
+      ),
+      projects: projectsEnabled,
+      shown: ['No project roles'],
+    },
+    {
+      name: 'workspace grant',
+      key: userKey(
+        {
+          role: UserRole.viewer,
+          workspaceAccess: {
+            all: false,
+            grants: [{ workspace: 'ops', role: UserRole.developer }],
+          },
+        },
+        {
+          role: UserRole.viewer,
+          workspaceAccess: {
+            all: false,
+            grants: [{ workspace: 'ops', role: UserRole.viewer }],
+          },
+        }
+      ),
+      shown: ['Workspace ops: developer → viewer'],
+    },
+    {
+      // The server-wide role becomes a grant on one project with the same
+      // role, which the row still names.
+      name: 'server-wide role kept in one project',
+      key: userKey(
+        { role: UserRole.viewer, workspaceAccess: allWorkspaces },
+        {
+          role: UserRole.viewer,
+          workspaceAccess: noWorkspace,
+          projectGrants: [{ project: 'intraday', role: UserRole.viewer }],
+        }
+      ),
+      projects: projectsEnabled,
+      shown: ['Project intraday: viewer'],
+    },
+    {
+      // A workspace and a project of the same name, as migration can
+      // leave them, are told apart by type.
+      name: 'workspace and project of the same name',
+      key: userKey(
+        { role: UserRole.developer, workspaceAccess: allWorkspaces },
+        {
+          role: UserRole.viewer,
+          workspaceAccess: {
+            all: false,
+            grants: [{ workspace: 'ops', role: UserRole.developer }],
+          },
+          projectGrants: [{ project: 'ops', role: UserRole.viewer }],
+        }
+      ),
+      projects: projectsEnabled,
+      shown: ['Workspace ops: developer', 'Project ops: developer → viewer'],
+    },
+    {
+      // While projects are off, a key for every workspace whose owner
+      // has no named workspace reaches none.
+      name: 'key left with no workspace',
+      key: userKey(
+        { role: UserRole.viewer, workspaceAccess: allWorkspaces },
+        { role: UserRole.viewer, workspaceAccess: noWorkspace }
+      ),
+      shown: ['No workspace roles'],
+    },
+  ])('shows an owner limit of a $name', async ({ key, projects, shown }) => {
+    renderPage({ apiKeys: [key], projects });
+
+    const row = (await screen.findByText('api-key-user')).closest('tr');
+    expect(within(row!).getByText(OWNER_LIMIT)).toBeVisible();
+    for (const text of shown) {
+      expect(within(row!).getByText(text)).toBeVisible();
+    }
+  });
+
+  it('does not mark a user key its owner does not limit', async () => {
+    const access = {
+      role: UserRole.viewer,
+      workspaceAccess: noWorkspace,
+      projectGrants: [{ project: 'intraday', role: UserRole.operator }],
+    };
+    renderPage({ apiKeys: [userKey(access, access)] });
+
+    await screen.findByText('api-key-user');
+    expect(screen.queryByText(OWNER_LIMIT)).not.toBeInTheDocument();
+  });
 });
 
 describe('buildMCPServerURL', () => {

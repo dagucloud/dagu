@@ -536,6 +536,9 @@ type CreateAPIKeyInput struct {
 	// ProjectGrants limit the key to projects. With them, workspace access
 	// limited to no workspace leaves the key no server-wide role.
 	ProjectGrants []auth.ProjectGrant
+	// Admit, when set, runs once the key is stored. An error from it removes
+	// the key and its account, and is returned.
+	Admit func(ctx context.Context) error
 }
 
 // CreateAPIKeyResult contains the result of creating an API key.
@@ -592,12 +595,12 @@ func (s *Service) CreateAPIKey(ctx context.Context, input CreateAPIKeyInput, cre
 		applyServiceAccount(apiKey, account)
 	}
 	if err := s.apiKeyStore.Create(ctx, apiKey); err != nil {
-		if account != nil {
-			if deleteErr := s.serviceAccountStore.Delete(ctx, account.ID); deleteErr != nil {
-				return nil, errors.Join(err, deleteErr)
-			}
+		return nil, s.undoCreate(ctx, err, nil, account)
+	}
+	if input.Admit != nil {
+		if err := input.Admit(ctx); err != nil {
+			return nil, s.undoCreate(ctx, err, apiKey, account)
 		}
-		return nil, err
 	}
 
 	return &CreateAPIKeyResult{
@@ -652,7 +655,8 @@ func apiKeyDigest(fullKey string) string {
 }
 
 // GetAPIKey retrieves an API key by ID. A service-account key has its
-// account's access and name; one whose account is missing is as stored.
+// account's access and name; one whose account is missing is as stored. A
+// user's key has its effective access.
 func (s *Service) GetAPIKey(ctx context.Context, id string) (*auth.APIKey, error) {
 	if s.apiKeyStore == nil {
 		return nil, ErrAPIKeyNotConfigured
@@ -663,6 +667,7 @@ func (s *Service) GetAPIKey(ctx context.Context, id string) (*auth.APIKey, error
 	}
 	normalized := auth.NormalizeAPIKeyMetadata(key)
 	if normalized.AttributionClass != auth.APIKeyAttributionServiceAccount {
+		s.applyEffectiveAccess(ctx, []*auth.APIKey{key})
 		return key, nil
 	}
 	account, err := s.serviceAccountStore.GetByID(ctx, normalized.ServiceAccountID)
@@ -677,7 +682,8 @@ func (s *Service) GetAPIKey(ctx context.Context, id string) (*auth.APIKey, error
 }
 
 // ListAPIKeys returns all API keys. A service-account key has its account's
-// access and name; one whose account is missing is as stored.
+// access and name; one whose account is missing is as stored. A user's key
+// has its effective access.
 func (s *Service) ListAPIKeys(ctx context.Context) ([]*auth.APIKey, error) {
 	if s.apiKeyStore == nil {
 		return nil, ErrAPIKeyNotConfigured
@@ -697,7 +703,20 @@ func (s *Service) ListAPIKeys(ctx context.Context) ([]*auth.APIKey, error) {
 			applyServiceAccount(key, account)
 		}
 	}
+	s.applyEffectiveAccess(ctx, keys)
 	return keys, nil
+}
+
+// CountAPIKeys returns the number of stored API keys.
+func (s *Service) CountAPIKeys(ctx context.Context) (int, error) {
+	if s.apiKeyStore == nil {
+		return 0, ErrAPIKeyNotConfigured
+	}
+	keys, err := s.apiKeyStore.List(ctx)
+	if err != nil {
+		return 0, err
+	}
+	return len(keys), nil
 }
 
 // UpdateAPIKeyInput contains the input for updating an API key.
@@ -712,6 +731,11 @@ type UpdateAPIKeyInput struct {
 	ServiceAccountName *string
 	// ProjectGrants, when non-nil, replaces the key's project grants.
 	ProjectGrants *[]auth.ProjectGrant
+	// Check, when set and the change writes a service-account key's account,
+	// is given the account as stored and as it would be stored, and an error
+	// from it refuses the change. It may run more than once; the last run
+	// decides.
+	Check func(before, after *auth.ServiceAccount) error
 }
 
 // UpdateAPIKey updates an existing API key.
@@ -789,15 +813,16 @@ func (s *Service) UpdateAPIKey(ctx context.Context, id string, input UpdateAPIKe
 	var restoreAccount func() error
 	if account != nil && (input.Role != nil || input.WorkspaceAccess != nil ||
 		input.ProjectGrants != nil || input.ServiceAccountName != nil) {
-		previous := *account
-		if err := s.updateServiceAccount(ctx, account, apiKey, input.ServiceAccountName); err != nil {
+		previous, err := s.updateServiceAccount(ctx, account, apiKey, input)
+		if err != nil {
 			return nil, err
 		}
 		// The key write and a restore finish even when the request goes away,
 		// so the account and the key's copy do not stay apart.
 		ctx = context.WithoutCancel(ctx)
 		applyServiceAccount(apiKey, account)
-		restoreAccount = func() error { return s.serviceAccountStore.Update(ctx, &previous) }
+		written := *account
+		restoreAccount = func() error { return s.restoreServiceAccount(ctx, &previous, &written) }
 	}
 
 	if err := s.apiKeyStore.Update(ctx, apiKey); err != nil {
@@ -886,8 +911,8 @@ func (s *Service) validateLegacyAPIKey(ctx context.Context, keySecret, digest st
 }
 
 // finishAPIKeyValidation checks the owner of a found key. A service-account
-// key is returned with its account's access and name, which decide what the
-// request may do.
+// key is returned with its account's access and name, and a user's key with
+// its effective access, which decide what the request may do.
 func (s *Service) finishAPIKeyValidation(ctx context.Context, key *auth.APIKey) (*auth.APIKey, error) {
 	if key == nil {
 		return nil, ErrInvalidAPIKey
@@ -904,7 +929,7 @@ func (s *Service) finishAPIKeyValidation(ctx context.Context, key *auth.APIKey) 
 		}
 		applyServiceAccount(key, account)
 	}
-	if err := s.validateAPIKeyOwner(ctx, key); err != nil {
+	if err := s.applyAPIKeyOwner(ctx, key); err != nil {
 		return nil, err
 	}
 	s.updateAPIKeyLastUsed(ctx, key)
@@ -959,13 +984,16 @@ func (s *Service) applyAPIKeyUpdateMetadata(ctx context.Context, key *auth.APIKe
 		key.OwnerUsername = owner.Username
 		key.ServiceAccountID = ""
 		key.ServiceAccountName = ""
+		setEffectiveAccess(key, owner)
 	default:
 		return auth.ErrInvalidAPIKeyAttribution
 	}
 	return nil
 }
 
-func (s *Service) validateAPIKeyOwner(ctx context.Context, key *auth.APIKey) error {
+// applyAPIKeyOwner checks the owner of a user's key and gives the key the
+// access its owner caps it to.
+func (s *Service) applyAPIKeyOwner(ctx context.Context, key *auth.APIKey) error {
 	if key == nil || key.AttributionClass != auth.APIKeyAttributionUserOwned {
 		return nil
 	}
@@ -979,6 +1007,8 @@ func (s *Service) validateAPIKeyOwner(ctx context.Context, key *auth.APIKey) err
 	if err != nil || owner == nil || owner.IsDisabled {
 		return ErrInvalidAPIKey
 	}
+	access := auth.OwnerCappedAccess(key, owner)
+	key.Role, key.WorkspaceAccess, key.ProjectGrants = access.Role, access.WorkspaceAccess, access.ProjectGrants
 	return nil
 }
 

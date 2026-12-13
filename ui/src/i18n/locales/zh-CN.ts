@@ -1123,6 +1123,8 @@ export const baseChinese = {
   'No path information available': '无可用路径信息',
   'No profile': '无配置',
   'No profiles found.': '未找到配置文件。',
+  'No project roles': '无项目角色',
+  'No workspace roles': '无工作区角色',
   'No queued items in this queue.': '此队列中没有排队项。',
   'No remote nodes configured': '未配置远程节点',
   'No running, retrying, or failed steps at the moment.':
@@ -1284,6 +1286,7 @@ export const baseChinese = {
   Overview: '概览',
   'Overview views': '概览视图',
   'Owner User ID': '所有者用户 ID',
+  "Limited by the owner's access": '受所有者权限限制',
   Page: '页',
   'Page 1': '第 1 页',
   'page to activate one.': '页面以激活。',
@@ -1659,6 +1662,8 @@ export const baseChinese = {
   'This step name is not valid.': '此步骤名称无效。',
   'This dependency makes a cycle.': '此依赖关系会形成循环。',
   'The step YAML is not valid.': '步骤 YAML 无效。',
+  'This key has an anchor. Rename it in the YAML.':
+    '此键带有锚点。请在 YAML 中重命名。',
   'A handler cannot be duplicated.': '无法复制处理器。',
   Undo: '撤销',
   Redo: '重做',

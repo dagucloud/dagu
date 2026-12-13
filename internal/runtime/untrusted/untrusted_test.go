@@ -6,13 +6,17 @@ package untrusted
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"math"
 	"os"
 	"path/filepath"
 	goruntime "runtime"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/stretchr/testify/assert"
@@ -38,10 +42,11 @@ func TestNestedUntrustedStep(t *testing.T) {
 func TestBeginWithoutRestrictedUser(t *testing.T) {
 	t.Parallel()
 
-	_, err := Begin(context.Background(), Request{StepName: "verify", Log: io.Discard})
+	_, err := Begin(context.Background(), Request{StepName: "verify", ConfigFile: "/etc/dagu/config.yaml", Log: io.Discard})
 	require.ErrorIs(t, err, ErrSandboxRequired)
-	assert.EqualError(t, err, `untrusted step "verify": sandbox_required: this step needs a sandbox: `+
-		`run Dagu in a container with sandbox.mode: user, or set sandbox.mode: off to run without one`)
+	assert.EqualError(t, err, `untrusted step "verify": sandbox_required: this step needs a sandbox. `+
+		`To run it as the Dagu user, set "sandbox: {mode: off}" in "/etc/dagu/config.yaml"; `+
+		`to isolate it as a restricted user, run Dagu in a container with mode: user instead.`)
 
 	var log strings.Builder
 	step, err := Begin(context.Background(), Request{StepName: "verify", Config: config.SandboxConfig{Mode: config.SandboxModeOff}, Log: &log})
@@ -235,17 +240,88 @@ func freeRange(t *testing.T, from uint32, size uint32) uint32 {
 	return first
 }
 
-// The start check needs nothing without a mode or with off. With user, a
-// process outside Linux fails it with the error each of its isolated steps
-// would get.
+// The start checks need nothing without a mode or with off. With user, a
+// process outside Linux fails them with the error each of its isolated steps
+// would get, and a process checks one ID and a worker a range that follows
+// worker.max_active_runs.
 func TestCheckSandbox(t *testing.T) {
 	t.Parallel()
 
-	require.NoError(t, CheckSandbox(config.SandboxConfig{}, 1))
-	require.NoError(t, CheckSandbox(config.SandboxConfig{Mode: config.SandboxModeOff}, 1))
+	for _, sandbox := range []config.SandboxConfig{{}, {Mode: config.SandboxModeOff}} {
+		cfg := &config.Config{Sandbox: sandbox}
+		ids, err := CheckLocalSandbox(cfg)
+		require.NoError(t, err)
+		assert.Zero(t, ids)
+		ids, err = CheckWorkerSandbox(cfg, 1)
+		require.NoError(t, err)
+		assert.Zero(t, ids)
+	}
 	if goruntime.GOOS == "linux" {
 		return
 	}
-	err := CheckSandbox(config.SandboxConfig{Mode: config.SandboxModeUser, UID: freeRange(t, 10001, 1)}, 1)
-	require.EqualError(t, err, `sandbox.mode is "user", but an untrusted step cannot run as the restricted user: the change to the restricted user needs Linux`)
+	cfg := &config.Config{Sandbox: config.SandboxConfig{Mode: config.SandboxModeUser, UID: freeRange(t, 10001, 3)}}
+	const needsLinux = `sandbox.mode is "user", but an untrusted step cannot run as the restricted user: the change to the restricted user needs Linux`
+	ids, err := CheckLocalSandbox(cfg)
+	require.EqualError(t, err, needsLinux)
+	uid := cfg.Sandbox.UID
+	assert.Equal(t, fmt.Sprintf("%d-%d (sandbox.uid %d)", uid, uid, uid), ids.Range.String())
+	ids, err = CheckWorkerSandbox(cfg, 3)
+	require.EqualError(t, err, needsLinux)
+	assert.Equal(t, fmt.Sprintf("%d-%d (sandbox.uid %d, worker.max_active_runs 3)", uid, uid+2, uid), ids.Range.String())
+}
+
+// A range that holds an ID of the process fails before any other check,
+// and the error names the range.
+func TestCheckLocalSandboxOwnID(t *testing.T) {
+	t.Parallel()
+
+	own := os.Getuid()
+	if own < 1 {
+		t.Skip("the test needs a process whose user ID can be a sandbox.uid")
+	}
+	cfg := &config.Config{Sandbox: config.SandboxConfig{Mode: config.SandboxModeUser, UID: uint32(own)}} //nolint:gosec // a positive user ID
+	ids, err := CheckLocalSandbox(cfg)
+	require.EqualError(t, err, fmt.Sprintf(`sandbox.mode is "user", but an untrusted step cannot run as the restricted user: `+
+		"the range of restricted user IDs %d-%d (sandbox.uid %d) holds %d, a user ID of the process: each restricted user needs its own ID", own, own, own, own))
+	assert.Zero(t, ids)
+}
+
+// Concurrent checks of one range wait for one another: the range passes its
+// checks once, and every caller gets that result. A check that could not try
+// the switch is incomplete and not kept, so the next check tries again.
+func TestCheckSandboxOncePerRange(t *testing.T) {
+	t.Parallel()
+
+	ids := idRange{first: 4000000001, size: 1}
+	want := config.SandboxRange{First: ids.first, Size: 1}
+	rangeOf := func() (config.SandboxRange, error) { return want, nil }
+	var uses atomic.Int32
+	use := func(config.SandboxRange) (bool, error) {
+		time.Sleep(20 * time.Millisecond)
+		return uses.Add(1) > 1, nil
+	}
+
+	first, err := checkSandbox(config.SandboxModeUser, ids, rangeOf, use)
+	require.NoError(t, err)
+	assert.Equal(t, SandboxResult{Range: want, Incomplete: true}, first)
+	var wg sync.WaitGroup
+	for range 4 {
+		wg.Go(func() {
+			got, err := checkSandbox(config.SandboxModeUser, ids, rangeOf, use)
+			assert.NoError(t, err)
+			assert.Equal(t, SandboxResult{Range: want}, got)
+		})
+	}
+	wg.Wait()
+	assert.Equal(t, int32(2), uses.Load(), "the incomplete first check is tried again once, then kept")
+}
+
+// A step without isolation gets no working folder: its process can start
+// anywhere.
+func TestWorkTempDirWithoutIsolation(t *testing.T) {
+	var step *Step
+	dir, remove, err := step.WorkTempDir("dagu-agent-")
+	require.NoError(t, err)
+	assert.Empty(t, dir)
+	require.NoError(t, remove())
 }

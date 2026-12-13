@@ -1190,6 +1190,8 @@ export const baseFrench = {
   'No path information available': 'Aucune information de chemin disponible',
   'No profile': 'Aucun profil',
   'No profiles found.': 'Aucun profil trouvé.',
+  'No project roles': 'Aucun rôle de projet',
+  'No workspace roles': 'Aucun rôle d’espace de travail',
   'No queued items in this queue.': 'Aucun élément en file d’attente.',
   'No remote nodes configured': 'Aucun nœud distant configuré',
   'No running, retrying, or failed steps at the moment.':
@@ -1369,6 +1371,7 @@ export const baseFrench = {
   Overview: 'Vue d’ensemble',
   'Overview views': 'Onglets de la vue d’ensemble',
   'Owner User ID': 'ID de l’utilisateur propriétaire',
+  "Limited by the owner's access": 'Limité par l’accès du propriétaire',
   Page: 'Page',
   'Page 1': 'Page 1',
   'page to activate one.': 'pour en activer une.',
@@ -1749,6 +1752,8 @@ export const baseFrench = {
   'This step name is not valid.': 'Ce nom d’étape n’est pas valide.',
   'This dependency makes a cycle.': 'Cette dépendance crée un cycle.',
   'The step YAML is not valid.': 'Le YAML de l’étape n’est pas valide.',
+  'This key has an anchor. Rename it in the YAML.':
+    'Cette clé a une ancre. Renommez-la dans le YAML.',
   'A handler cannot be duplicated.':
     'Un gestionnaire ne peut pas être dupliqué.',
   Undo: 'Annuler',
