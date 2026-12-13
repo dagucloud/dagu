@@ -569,7 +569,13 @@ func TestFetchSkillFilesUntrusted(t *testing.T) {
 			want:   `the path "references/api/b.md", which differs from "references/API" only by case or normalization`,
 		},
 		"names that differ by normalization": {
-			chunks: with(file("references/café.md", "x"), file("references/café.md", "y")),
+			chunks: with(file("references/caf\u00e9.md", "x"), file("references/cafe\u0301.md", "y")),
+			want:   "only by case or normalization",
+		},
+		// U+0390 and U+03AA U+0301 differ by both case and normalization, and
+		// match only in the canonical caseless form.
+		"folders that differ by case and normalization": {
+			chunks: with(file("references/\u0390/a.md", "x"), file("references/\u03aa\u0301/b.md", "y")),
 			want:   "only by case or normalization",
 		},
 		"file above the limit": {

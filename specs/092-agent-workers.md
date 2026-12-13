@@ -309,7 +309,8 @@ The contract adds to what main has, the status of each step and the skill snapsh
   fails the attempt with `skills_mount`. The worker keeps the files of a skill for the attempt in a
   folder that only the worker user can write, and each execution of a step in the attempt mounts
   them from there after it checks the version again. The coordinator sends each skill to an attempt
-  at most three times: once, and again after a transfer that failed.
+  at most three times: once, and again after a transfer that failed. The limits apply per
+  coordinator process; a restart or another replica starts a fresh count.
 
 A step with a model connection sends its model requests through the relay to the gateway in the
 coordinator ([Spec 094](094-ai-gateway.md#where-the-gateway-runs)), not through the proxy. The

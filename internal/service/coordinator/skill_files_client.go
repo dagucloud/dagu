@@ -216,7 +216,8 @@ func checkSpelling(spellings map[string]string, rel string) error {
 			continue
 		}
 		prefix := rel[:i]
-		key := cases.Fold().String(norm.NFC.String(prefix))
+		// The canonical caseless form: NFD, case folding, and NFD again.
+		key := norm.NFD.String(cases.Fold().String(norm.NFD.String(prefix)))
 		if seen, ok := spellings[key]; ok && seen != prefix {
 			return fmt.Errorf("the coordinator sent the path %q, which differs from %q only by case or normalization", rel, seen)
 		}
@@ -241,10 +242,9 @@ func writeSkillFile(root *os.Root, rel string, content *skillContent) error {
 }
 
 var (
-	errSkillChunkWithoutPath = errors.New("the coordinator sent the content of a file before its path")
-	errSkillFileShort        = errors.New("the coordinator ended the file before its size")
-	errSkillFileLong         = errors.New("the coordinator sent more of the file than its size")
-	errSkillChunkLarge       = errors.New("the coordinator sent a chunk above its size limit")
+	errSkillFileShort  = errors.New("the coordinator ended the file before its size")
+	errSkillFileLong   = errors.New("the coordinator sent more of the file than its size")
+	errSkillChunkLarge = errors.New("the coordinator sent a chunk above its size limit")
 )
 
 // skillContent reads the content of one file from the chunks of a stream:
@@ -259,8 +259,6 @@ type skillContent struct {
 
 func newSkillContent(stream coordinatorv1.CoordinatorService_FetchSkillFilesClient, head *coordinatorv1.SkillFileChunk) (*skillContent, error) {
 	switch {
-	case head.GetPath() == "":
-		return nil, errSkillChunkWithoutPath
 	case len(head.GetData()) > skillChunkBytes:
 		return nil, errSkillChunkLarge
 	case head.GetSize() < int64(len(head.GetData())):
