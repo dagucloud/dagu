@@ -679,13 +679,21 @@ type MCPGateway interface {
 	// the step reads any catalog: it fails with an outcome of Spec 095
 	// Errors when the run cannot, such as connection_forbidden.
 	Admit(ctx context.Context) error
-	// Tools returns the tool catalog of conn's MCP server that an attempt
+	// Attempt starts the gateway's part of one attempt of a step. Each
+	// token that its listings and calls send stays removed from their
+	// answers until the attempt ends.
+	Attempt() MCPAttempt
+}
+
+// MCPAttempt is the MCP gateway of one attempt of a step.
+type MCPAttempt interface {
+	// Tools returns the tool catalog of conn's MCP server that the attempt
 	// starts with. It fails with reconnect_required while conn is not
 	// connected or its app is invalid, and with an outcome of Spec 095
 	// Errors when a listing fails.
 	Tools(ctx context.Context, conn *connection.Connection) (*connection.Catalog, error)
 	// Check reports whether conn can take a call with the credential of
-	// generation, the generation of the catalog an attempt starts with,
+	// generation, the generation of the catalog the attempt starts with,
 	// without sending a request. It fails with an *MCPCallError of
 	// connection_changed once conn was rotated, reconnected, removed, or
 	// replaced since, and of reconnect_required while conn is not
@@ -696,6 +704,8 @@ type MCPGateway interface {
 	// server's answer with every stored value removed. A call that gets no
 	// answer to hand to the agent fails with an *MCPCallError.
 	Call(ctx context.Context, conn *connection.Connection, generation int64, tool string, args json.RawMessage) (*MCPResult, error)
+	// End ends the attempt, after its last call.
+	End()
 }
 
 // MCPResult is an MCP server's answer to a tool call, with every stored

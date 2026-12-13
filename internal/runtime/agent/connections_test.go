@@ -433,8 +433,9 @@ func TestMCPGatewayPending(t *testing.T) {
 	require.NoError(t, err)
 
 	checker := agent.NewStoreConnectionChecker(stores.ConnectionStore, stores.ConnectionLocks(), stores.ConnectionCatalogLocks(), nil)
-	gateway := checker.(agent.MCPGatewaySource).MCPGateway()
-	_, err = gateway.Tools(ctx, conn)
+	attempt := checker.(agent.MCPGatewaySource).MCPGateway().Attempt()
+	defer attempt.End()
+	_, err = attempt.Tools(ctx, conn)
 	require.ErrorIs(t, err, broker.ErrReconnectRequired)
 	_, err = store.Catalog(ctx, conn, "mcp-gateway")
 	require.ErrorIs(t, err, connection.ErrCatalogNotFound)
@@ -472,8 +473,9 @@ func TestMCPGatewayCallReconnected(t *testing.T) {
 	require.NoError(t, err)
 
 	checker := agent.NewStoreConnectionChecker(stores.ConnectionStore, stores.ConnectionLocks(), stores.ConnectionCatalogLocks(), nil)
-	gateway := checker.(agent.MCPGatewaySource).MCPGateway()
-	_, err = gateway.Call(ctx, conn, 1, "search", json.RawMessage(`{}`))
+	attempt := checker.(agent.MCPGatewaySource).MCPGateway().Attempt()
+	defer attempt.End()
+	_, err = attempt.Call(ctx, conn, 1, "search", json.RawMessage(`{}`))
 	var cerr *runctx.MCPCallError
 	require.ErrorAs(t, err, &cerr)
 	require.Equal(t, runctx.MCPConnectionChanged, cerr.Outcome)

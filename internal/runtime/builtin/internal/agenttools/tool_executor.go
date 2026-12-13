@@ -128,11 +128,16 @@ func (e *ToolExecutor) ExecuteToolCalls(ctx context.Context, toolCalls []llmpkg.
 // MessageContent returns the text that the model receives for a tool result:
 // its content, or its error after "Error: ". The text fits the result limit.
 func (e *ToolExecutor) MessageContent(result ir.ToolResult) string {
-	text := result.Content
-	if result.Error != "" {
-		text = errorPrefix + result.Error
+	return toolMessage(result.Content, result.Error, e.resultMaxBytes)
+}
+
+// toolMessage returns the text that the model receives for a result with
+// content, or with the error errText after errorPrefix, cut to maxBytes.
+func toolMessage(content, errText string, maxBytes int) string {
+	if errText != "" {
+		content = errorPrefix + errText
 	}
-	return truncateToolText(text, e.resultMaxBytes)
+	return truncateToolText(content, maxBytes)
 }
 
 // executeMCPCall makes a call of a tool of the MCP gateway, which writes

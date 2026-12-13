@@ -53,21 +53,23 @@ func TestMCPCallAnswered(t *testing.T) {
 }
 
 // Past 100 calls, each call gets budget_exhausted with no line of its own,
-// and the end of the attempt writes one line with their number.
+// whatever its arguments, and the end of the attempt writes one line with
+// their number and ends the attempt's gateway.
 func TestMCPBudgetExhausted(t *testing.T) {
 	t.Parallel()
 	f := newMCPFixture(t, unattended("search"))
 	for range mcpBudget {
 		require.Empty(t, f.call("docs__search", `{}`).Error)
 	}
-	for range 2 {
-		assert.Equal(t, "budget_exhausted: the attempt made the 100 calls that the gateway allows", f.call("docs__search", `{}`).Error)
+	for _, args := range []string{`{}`, `null`} {
+		assert.Equal(t, "budget_exhausted: the attempt made the 100 calls that the gateway allows", f.call("docs__search", args).Error)
 	}
 	assert.Len(t, f.gateway.sent(), mcpBudget)
 	assert.Equal(t, mcpBudget, strings.Count(f.log.String(), "mcp call docs search"))
 
 	f.session.Close(context.Background())
 	assert.Contains(t, f.log.String(), "mcp gateway: 2 calls past the budget of 100 got budget_exhausted\n")
+	assert.True(t, f.gateway.hasEnded())
 }
 
 // The model gets each number of a tool's schema as the server wrote it.
@@ -224,9 +226,10 @@ func TestMCPConnectionChanged(t *testing.T) {
 }
 
 // Arguments over 1 MiB get request_too_large before they are parsed, and
-// arguments that are not a JSON object, null included, are never sent. A
-// tool error of the server reaches the model as an error, with a fixed text
-// when it has none.
+// arguments that are not a JSON object, null included, get
+// invalid_arguments; neither is sent, and each has its line. A tool error
+// of the server reaches the model as an error, and its line counts the
+// bytes of the message that the model gets.
 func TestMCPRequestAndToolErrors(t *testing.T) {
 	t.Parallel()
 	f := newMCPFixture(t, unattended("search"))
@@ -237,14 +240,26 @@ func TestMCPRequestAndToolErrors(t *testing.T) {
 	big := `{"q":"` + strings.Repeat("a", mcpMaxArguments)
 	assert.Equal(t, "request_too_large: the arguments are over 1 MiB", f.call("docs__search", big).Error)
 	for _, args := range []string{`null`, `[1]`, `{"q":`} {
-		assert.Equal(t, "failed to parse arguments: they are not a JSON object", f.call("docs__search", args).Error, args)
+		assert.Equal(t, "invalid_arguments: the arguments are not a JSON object", f.call("docs__search", args).Error, args)
 	}
 	assert.Empty(t, f.gateway.sent())
+	assert.Equal(t, 3, strings.Count(f.log.String(), "mcp call docs search: invalid_arguments in "))
 	assert.Equal(t, "no index", f.call("docs__search", `{}`).Error)
 	assert.Contains(t, f.log.String(), "mcp call docs search: tool_error in ")
+	// The model gets "Error: no index".
+	assert.Contains(t, f.log.String(), "2 bytes sent, 15 bytes received\n")
+}
 
-	f.gateway.answer = func(string) (*runctx.MCPResult, error) { return &runctx.MCPResult{IsError: true}, nil }
-	assert.Equal(t, "the tool reported an error with no text", f.call("docs__search", `{}`).Error)
+// A tool error that leaves the model no text, also once it is cut to the
+// result limit, gets a fixed text, so it stays an error.
+func TestMCPEmptyToolError(t *testing.T) {
+	t.Parallel()
+	for _, text := range []string{"", "é"} {
+		f := newMCPFixture(t, unattended("search"))
+		f.executor.SetResultLimit(8)
+		f.gateway.answer = func(string) (*runctx.MCPResult, error) { return &runctx.MCPResult{Text: text, IsError: true}, nil }
+		assert.Equal(t, mcpEmptyError, f.call("docs__search", `{}`).Error, text)
+	}
 }
 
 // A result over the result limit keeps its structuredContent whole, as
@@ -335,12 +350,23 @@ type fakeGateway struct {
 	toolsErr     error
 	listingLoses error
 	checkErr     error
+	ended        bool
 	calls        []string
 	listed       int
 	checked      int
 }
 
-func (*fakeGateway) Admit(context.Context) error { return nil }
+func (g *fakeGateway) End() {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.ended = true
+}
+
+func (g *fakeGateway) hasEnded() bool {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.ended
+}
 
 func (g *fakeGateway) Tools(context.Context, *connection.Connection) (*connection.Catalog, error) {
 	g.mu.Lock()

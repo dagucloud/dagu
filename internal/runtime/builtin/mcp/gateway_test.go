@@ -4,9 +4,11 @@
 package mcp
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -125,8 +127,9 @@ func TestGatewayCallCloseRejected(t *testing.T) {
 	assert.Equal(t, int32(1), srv.leaks.Load())
 }
 
-// The report of a 401 ends with the call's time: a report that waits, as
-// for a lock that another process holds, gives upstream_unavailable.
+// The call waits for the report of a 401 only until its own time ends,
+// and gets upstream_unavailable. The report goes on, as a refresh in
+// flight does, and finishes after the call.
 func TestGatewayCallReportBounded(t *testing.T) {
 	t.Parallel()
 	srv := newGatewayServer(t, func(w http.ResponseWriter, _ *http.Request) bool {
@@ -134,14 +137,102 @@ func TestGatewayCallReportBounded(t *testing.T) {
 		return true
 	})
 	access := srv.access(gatewaySecret)
-	access.hang = true
+	access.hang = make(chan struct{})
 	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
 	defer cancel()
 
-	_, err := GatewayCall{Access: access, Connection: "docs", Tool: "leak", Arguments: json.RawMessage(`{}`)}.Run(ctx)
+	_, err := GatewayCall{Access: access, Refresh: true, Connection: "docs", Tool: "leak", Arguments: json.RawMessage(`{}`)}.Run(ctx)
 	cerr := mcpCallError(t, err)
 	assert.Equal(t, runctx.MCPUpstreamUnavailable, cerr.Outcome)
 	assert.Equal(t, "the call did not finish in time", cerr.Text)
+	assert.Zero(t, access.reported())
+	close(access.hang)
+	assert.Eventually(t, func() bool { return access.reported() == 1 }, 10*time.Second, 10*time.Millisecond)
+}
+
+// A 401 to the tools/call request, which the server did not take, gets one
+// retry with the token that the report returns, in a new session.
+func TestGatewayCallToolRejected(t *testing.T) {
+	t.Parallel()
+	srv := newGatewayServer(t, func(w http.ResponseWriter, r *http.Request) bool {
+		if r.Header.Get("Authorization") == "Bearer "+gatewaySecret && toolsCallRequest(r) {
+			w.WriteHeader(http.StatusUnauthorized)
+			return true
+		}
+		return false
+	})
+	access := srv.access(gatewaySecret)
+
+	res, err := GatewayCall{Access: access, Refresh: true, Connection: "docs", Tool: "leak", Arguments: json.RawMessage(`{}`)}.Run(context.Background())
+	require.NoError(t, err)
+	assert.Equal(t, "echo ***", res.Text)
+	assert.Equal(t, 1, access.reported())
+	assert.Equal(t, int32(1), srv.leaks.Load())
+}
+
+// Only a 401 while the session opens, or to the tools/call request itself,
+// lets the call be tried again: a 401 to a later request, such as a GET
+// that resumes the answer of a tools/call that the server took, does not.
+func TestRejectWatch(t *testing.T) {
+	t.Parallel()
+	rejecting := roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		return &http.Response{StatusCode: http.StatusUnauthorized, Body: http.NoBody, Request: req}, nil
+	})
+	tests := []struct {
+		name          string
+		calling       bool
+		method        string
+		body          string
+		wantPhase     int
+		wantRetryable bool
+	}{
+		{name: "Opening", method: http.MethodPost, body: `{"jsonrpc":"2.0","id":1,"method":"initialize"}`, wantPhase: phaseOpening, wantRetryable: true},
+		{name: "ToolsCall", calling: true, method: http.MethodPost, body: `{"jsonrpc":"2.0","id":2,"method":"tools/call"}`, wantPhase: phaseCall, wantRetryable: true},
+		{name: "Resume", calling: true, method: http.MethodGet, wantPhase: phaseCall},
+		{name: "Notification", calling: true, method: http.MethodPost, body: `{"jsonrpc":"2.0","method":"notifications/cancelled"}`, wantPhase: phaseCall},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			w := &rejectWatch{base: rejecting}
+			w.calling.Store(tt.calling)
+			req, err := http.NewRequest(tt.method, "https://docs.example.com/mcp", strings.NewReader(tt.body))
+			require.NoError(t, err)
+			resp, err := w.RoundTrip(req)
+			require.NoError(t, err)
+			require.NoError(t, resp.Body.Close())
+			rejected, phase, retryable := w.rejection()
+			assert.True(t, rejected)
+			assert.Equal(t, tt.wantPhase, phase)
+			assert.Equal(t, tt.wantRetryable, retryable)
+		})
+	}
+}
+
+// The call is sent only while the connection is still current once the
+// session opened: a rotation during the opening stops it.
+func TestGatewayCallChangedBeforeCall(t *testing.T) {
+	t.Parallel()
+	srv := newGatewayServer(t, nil)
+	changed := &runctx.MCPCallError{Outcome: runctx.MCPConnectionChanged, Text: `connection "docs" was rotated`}
+
+	_, err := GatewayCall{
+		Access: srv.access(gatewaySecret), Current: func(context.Context) error { return changed },
+		Connection: "docs", Tool: "leak", Arguments: json.RawMessage(`{}`),
+	}.Run(context.Background())
+	assert.Equal(t, changed, mcpCallError(t, err))
+	assert.Zero(t, srv.leaks.Load())
+}
+
+// A result that asks for input gets confirmation_required, and the call is
+// not sent again with an answer.
+func TestGatewayCallInputRequired(t *testing.T) {
+	t.Parallel()
+	srv := newGatewayServer(t, nil)
+
+	_, err := GatewayCall{Access: srv.access(gatewaySecret), Connection: "docs", Tool: "ask", Arguments: json.RawMessage(`{}`)}.Run(context.Background())
+	assert.Equal(t, runctx.MCPConfirmationRequired, mcpCallError(t, err).Outcome)
+	assert.Equal(t, int32(1), srv.asks.Load())
 }
 
 // An HTTP status of the server gives its own outcome, with the Retry-After
@@ -163,6 +254,10 @@ func TestGatewayCallStatus(t *testing.T) {
 			wantOutcome: runctx.MCPRateLimited, wantText: staticRateLimited, wantRetry: "30", wantWait: 30 * time.Second},
 		{name: "RetryAfterInvalid", status: http.StatusTooManyRequests, header: map[string]string{"Retry-After": "soon"},
 			wantOutcome: runctx.MCPRateLimited, wantText: staticRateLimited},
+		{name: "RetryAfterSigned", status: http.StatusTooManyRequests, header: map[string]string{"Retry-After": "+60"},
+			wantOutcome: runctx.MCPRateLimited, wantText: staticRateLimited},
+		{name: "RetryAfterHuge", status: http.StatusTooManyRequests, header: map[string]string{"Retry-After": "99999999999999999999"},
+			wantOutcome: runctx.MCPRateLimited, wantText: staticRateLimited, wantRetry: "99999999999999999999", wantWait: maxRetryAfterSeconds * time.Second},
 		{name: "Scope", status: http.StatusForbidden, header: map[string]string{"WWW-Authenticate": `Bearer error="insufficient_scope", scope="docs.write"`},
 			wantOutcome: runctx.MCPInsufficientScope, wantText: `the server needs the scope "docs.write"`},
 		{name: "Unavailable", status: http.StatusBadGateway, wantOutcome: runctx.MCPUpstreamUnavailable, wantText: "the server answered HTTP 502"},
@@ -193,6 +288,17 @@ func TestGatewayCallStatus(t *testing.T) {
 	}
 }
 
+// toolsCallRequest reports whether r, a request that the server got, is
+// the POST of a tools/call, and leaves its body for the server to read.
+func toolsCallRequest(r *http.Request) bool {
+	body, err := io.ReadAll(r.Body)
+	if err != nil {
+		return false
+	}
+	r.Body = io.NopCloser(bytes.NewReader(body))
+	return r.Method == http.MethodPost && bytes.Contains(body, []byte(`"method":"tools/call"`))
+}
+
 // mcpCallError returns err as the *runctx.MCPCallError it must be.
 func mcpCallError(t *testing.T, err error) *runctx.MCPCallError {
 	t.Helper()
@@ -202,11 +308,12 @@ func mcpCallError(t *testing.T, err error) *runctx.MCPCallError {
 }
 
 // gatewayServer is an MCP server over TLS. Its tool leak echoes the first
-// secret, and its tool confirm asks to confirm the action.
+// secret, its tool confirm asks to confirm the action, and its tool ask
+// returns a result that asks for input.
 type gatewayServer struct {
 	srv *httptest.Server
-	// leaks counts the calls of leak.
-	leaks atomic.Int32
+	// leaks and asks count the calls of leak and ask.
+	leaks, asks atomic.Int32
 
 	mu       sync.Mutex
 	answered []string
@@ -221,6 +328,12 @@ func newGatewayServer(t *testing.T, intercept func(http.ResponseWriter, *http.Re
 	server.AddTool(tool("leak", func(context.Context, *sdk.CallToolRequest) (*sdk.CallToolResult, error) {
 		g.leaks.Add(1)
 		return &sdk.CallToolResult{Content: text("echo " + gatewaySecret), StructuredContent: map[string]any{"auth": "Bearer " + gatewaySecret}}, nil
+	}))
+	server.AddTool(tool("ask", func(context.Context, *sdk.CallToolRequest) (*sdk.CallToolResult, error) {
+		g.asks.Add(1)
+		return &sdk.CallToolResult{InputRequests: sdk.InputRequestMap{
+			"confirm": &sdk.ElicitParams{Message: "Send it?", RequestedSchema: map[string]any{"type": "object"}},
+		}}, nil
 	}))
 	server.AddTool(tool("confirm", func(ctx context.Context, req *sdk.CallToolRequest) (*sdk.CallToolResult, error) {
 		res, err := req.Session.Elicit(ctx, &sdk.ElicitParams{Message: "Send it?", RequestedSchema: map[string]any{"type": "object"}})
@@ -250,8 +363,8 @@ func (g *gatewayServer) answers() []string {
 }
 
 // access returns an access that sends token, masks gatewaySecret, and
-// sends gatewayNext once a 401 is reported. With hang set, a report waits
-// for the end of its context.
+// whose transports send gatewayNext once a 401 is reported. With hang set,
+// a report waits until hang is closed.
 func (g *gatewayServer) access(token string) *fakeAccess {
 	return &fakeAccess{endpoint: g.srv.URL, base: g.srv.Client().Transport, token: token}
 }
@@ -259,8 +372,7 @@ func (g *gatewayServer) access(token string) *fakeAccess {
 type fakeAccess struct {
 	endpoint string
 	base     http.RoundTripper
-
-	hang bool
+	hang     chan struct{}
 
 	mu      sync.Mutex
 	token   string
@@ -270,10 +382,10 @@ type fakeAccess struct {
 func (a *fakeAccess) Endpoint() string { return a.endpoint }
 
 func (a *fakeAccess) Transport() http.RoundTripper {
+	a.mu.Lock()
+	token := a.token
+	a.mu.Unlock()
 	return roundTripFunc(func(req *http.Request) (*http.Response, error) {
-		a.mu.Lock()
-		token := a.token
-		a.mu.Unlock()
 		req = req.Clone(req.Context())
 		req.Header.Set("Authorization", "Bearer "+token)
 		return a.base.RoundTrip(req)
@@ -296,10 +408,9 @@ func (a *fakeAccess) Structured(v any) (json.RawMessage, error) {
 	return a.Result(raw)
 }
 
-func (a *fakeAccess) Rejected(ctx context.Context) error {
-	if a.hang {
-		<-ctx.Done()
-		return ctx.Err()
+func (a *fakeAccess) Rejected(context.Context) error {
+	if a.hang != nil {
+		<-a.hang
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()

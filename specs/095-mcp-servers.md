@@ -559,7 +559,8 @@ The removal has limits:
   each gives the number of such calls.
 - A CLI request with headers or a body over a limit gets the HTTP status
   413 with no MCP result, and is not a call. On `chat.completion`,
-  arguments over 1 MiB get `request_too_large`.
+  arguments over 1 MiB get `request_too_large`, and arguments that are
+  not a JSON object get `invalid_arguments`.
 - A `chat.completion` step cuts a result at its `tool_result_max_bytes`,
   and a CLI step at `agent_tools.tool_result_max_bytes`, as Spec 090
   [Limits](090-agent-tools.md#limits) states. 0 means no limit within
@@ -770,6 +771,7 @@ the step goes on.
 | `upstream_unavailable` | Listing, call | A network failure, a timeout, a 5xx, or a refresh that failed for a reason that may pass. On a worker, also a call whose answer the worker never got from the coordinator |
 | `gateway_busy` | Call | On a worker, the call needs a new session while 128 are open. A call that an open session serves never gets it |
 | `request_too_large` | Call | On `chat.completion`, the arguments are over 1 MiB. On a worker, the request to the coordinator would be over 1 MiB, and the worker does not send it. A CLI's request over a limit of the listener gets the status 413 instead, with no MCP result |
+| `invalid_arguments` | Call | On `chat.completion`, the arguments are not a JSON object. The gateway does not send them |
 | `upstream_error` | Call | The server answered with an HTTP status that has no outcome of its own, such as 400 or 404, or did not answer as an MCP server, or its answer holds a stored value where removal would change the result ([Credentials](#credentials)) |
 | `tool_error` | Call | The server answered the call with an MCP error, which the agent gets after removal ([Calls](#calls)). An HTTP or transport failure keeps its own outcome |
 | `result_too_large` | Call | The answer is over 8 MiB, or its `structuredContent` is over the result limit |

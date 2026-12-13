@@ -214,10 +214,15 @@ func (mcpConnections) Connection(_ context.Context, name string) (*connection.Co
 }
 
 // fakeMCPGateway serves a catalog of each connection it holds, and fails
-// with reconnect_required for any other, as for a pending connection.
+// with reconnect_required for any other, as for a pending connection. It
+// is also the gateway of each of its attempts.
 type fakeMCPGateway map[string]*connection.Catalog
 
 func (fakeMCPGateway) Admit(context.Context) error { return nil }
+
+func (g fakeMCPGateway) Attempt() runtime.MCPAttempt { return g }
+
+func (fakeMCPGateway) End() {}
 
 func (g fakeMCPGateway) Tools(_ context.Context, conn *connection.Connection) (*connection.Catalog, error) {
 	if catalog, ok := g[conn.Name]; ok {

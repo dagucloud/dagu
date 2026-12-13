@@ -177,10 +177,14 @@ func (c *remoteConnections) MCPGateway() runtime.MCPGateway {
 }
 
 // childMCPGateway is the MCP gateway of a child DAG that runs in the
-// process of its parent.
+// process of its parent, and of each of its attempts.
 type childMCPGateway struct{}
 
 func (childMCPGateway) Admit(context.Context) error { return errChildMCPServers }
+
+func (g childMCPGateway) Attempt() runtime.MCPAttempt { return g }
+
+func (childMCPGateway) End() {}
 
 func (childMCPGateway) Tools(context.Context, *connection.Connection) (*connection.Catalog, error) {
 	return nil, errChildMCPServers

@@ -274,16 +274,6 @@ func (b *cancelBody) Read(p []byte) (int, error) {
 // transport's limit.
 var errResponseTooLarge = errors.New("the server's responses passed the call's byte limit")
 
-// restart forgets the bytes read and the statuses seen so far, so that the
-// later requests of the session count alone.
-func (t *observingTransport) restart() {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	t.read.Store(0)
-	t.over, t.authz, t.redir, t.unavail, t.limited, t.netFail = false, 0, 0, 0, nil, nil
-	t.scope, t.scoped, t.status = "", false, 0
-}
-
 func (t *observingTransport) overLimit() bool {
 	t.mu.Lock()
 	defer t.mu.Unlock()

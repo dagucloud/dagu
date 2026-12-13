@@ -23,26 +23,6 @@ var errNoMCPGateway = errors.New("gateway_unavailable: this run has no MCP gatew
 // gateway's policy of the attempt, whose tools it adds to the step's
 // catalog. The caller closes it when the attempt ends.
 func (e *Executor) startMCP(ctx context.Context) (*agenttools.MCPSession, error) {
-	servers, err := e.pinMCPTools(ctx)
-	if err != nil {
-		return nil, err
-	}
-	session := agenttools.NewMCPSession(ctx, runtime.GetDAGContext(ctx).MCPGateway, servers, e.stderr)
-	registry, err := e.toolRegistry.WithMCPTools(ctx, e.step.LLM, session)
-	if err != nil {
-		return nil, err
-	}
-	e.toolRegistry = registry
-	return session, nil
-}
-
-// pinMCPTools makes the start checks of the step's mcp_servers (Spec 095
-// "Tools", "Tool Names"): each connection is connected and its catalog
-// readable, each name in tools and unattended is in the catalog, each
-// name in unattended is offered, and each offered tool has a name of at
-// most 64 characters that no other tool of the step has. It returns each
-// server with the catalog it read and the tools offered.
-func (e *Executor) pinMCPTools(ctx context.Context) ([]agenttools.MCPServer, error) {
 	rCtx := runtime.GetDAGContext(ctx)
 	if rCtx.MCPGateway == nil {
 		return nil, errNoMCPGateway
@@ -55,6 +35,30 @@ func (e *Executor) pinMCPTools(ctx context.Context) ([]agenttools.MCPServer, err
 	if len(e.step.LLM.MCPServers) > 0 && rCtx.Connections == nil {
 		return nil, errNoMCPGateway
 	}
+	attempt := rCtx.MCPGateway.Attempt()
+	servers, err := e.pinMCPTools(ctx, attempt)
+	if err != nil {
+		attempt.End()
+		return nil, err
+	}
+	session := agenttools.NewMCPSession(ctx, attempt, servers, e.stderr)
+	registry, err := e.toolRegistry.WithMCPTools(ctx, e.step.LLM, session)
+	if err != nil {
+		session.Close(ctx)
+		return nil, err
+	}
+	e.toolRegistry = registry
+	return session, nil
+}
+
+// pinMCPTools makes the start checks of the step's mcp_servers (Spec 095
+// "Tools", "Tool Names"): each connection is connected and its catalog
+// readable, each name in tools and unattended is in the catalog, each
+// name in unattended is offered, and each offered tool has a name of at
+// most 64 characters that no other tool of the step has. It returns each
+// server with the catalog that attempt read and the tools offered.
+func (e *Executor) pinMCPTools(ctx context.Context, attempt runtime.MCPAttempt) ([]agenttools.MCPServer, error) {
+	rCtx := runtime.GetDAGContext(ctx)
 	// sources maps each name of the step's catalog to the tool that gives
 	// it, for an error that names both.
 	sources := make(map[string]string)
@@ -67,7 +71,7 @@ func (e *Executor) pinMCPTools(ctx context.Context) ([]agenttools.MCPServer, err
 		if err != nil {
 			return nil, err
 		}
-		catalog, err := rCtx.MCPGateway.Tools(ctx, conn)
+		catalog, err := attempt.Tools(ctx, conn)
 		if err != nil {
 			return nil, fmt.Errorf("mcp_servers: %w", err)
 		}

@@ -7,6 +7,7 @@ import (
 	"context"
 	"crypto/x509"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -235,9 +236,11 @@ type gatewayFixture struct {
 }
 
 // A gateway call of an OAuth connection sends its token only to the
-// connection's URL, and after a 401 that it reports, the token that the
-// broker returns. Each call masks every token sent to the connection, the
-// tokens of earlier calls included, and the URL's path.
+// connection's URL. A transport keeps the token it started with, and one
+// made after a 401 that the call reported sends the token that the broker
+// returned. While an attempt holds the connection, each call masks every
+// token sent to it, the tokens of earlier calls included, and the URL's
+// path.
 func TestGatewayTokenCall(t *testing.T) {
 	t.Parallel()
 	own, other := newTokenServer(t), newTokenServer(t)
@@ -247,23 +250,55 @@ func TestGatewayTokenCall(t *testing.T) {
 	source := &fakeTokenSource{token: "first-oauth-token", renewed: "second-oauth-token"}
 	lister := toolcatalog.NewGatewayMCPLister(source, mcpprobe.New(roots))
 	conn := &connection.Connection{ID: "conn-1", Name: "docs", Provider: connection.ProviderMCP, Resource: own.srv.URL + gatewayPath}
+	release := lister.Hold(conn)
+	defer release()
+	current := func(context.Context) error { return nil }
 
-	first, err := lister.Call(testCtx(t), conn)
+	first, err := lister.Call(testCtx(t), conn, current)
 	require.NoError(t, err)
 	assert.Equal(t, conn.Resource, first.Endpoint())
-	require.NoError(t, roundTrip(t, first.Transport(), conn.Resource))
+	session := first.Transport()
+	require.NoError(t, roundTrip(t, session, conn.Resource))
 	require.NoError(t, first.Rejected(testCtx(t)))
+	require.NoError(t, roundTrip(t, session, conn.Resource))
 	require.NoError(t, roundTrip(t, first.Transport(), conn.Resource))
 	require.Error(t, roundTrip(t, first.Transport(), other.srv.URL+gatewayPath))
-	assert.Equal(t, []string{"Bearer first-oauth-token", "Bearer second-oauth-token"}, own.authorizations())
+	assert.Equal(t, []string{"Bearer first-oauth-token", "Bearer first-oauth-token", "Bearer second-oauth-token"}, own.authorizations())
 	assert.Empty(t, other.authorizations())
 	assert.Equal(t, []string{"first-oauth-token"}, source.rejectedTokens())
 
 	source.token = "third-oauth-token"
-	later, err := lister.Call(testCtx(t), conn)
+	later, err := lister.Call(testCtx(t), conn, current)
 	require.NoError(t, err)
 	assert.Equal(t, "a ******* b ******* c ******* d *******",
 		later.Mask("a first-oauth-token b second-oauth-token c third-oauth-token d path-secret-value"))
+}
+
+// The token that the broker returns after a 401 is never sent once the
+// connection changed: Rejected fails with the error of current, and the
+// call keeps its first token.
+func TestGatewayTokenCallChanged(t *testing.T) {
+	t.Parallel()
+	own := newTokenServer(t)
+	roots := x509.NewCertPool()
+	roots.AddCert(own.srv.Certificate())
+	source := &fakeTokenSource{token: "first-oauth-token", renewed: "other-account-token"}
+	lister := toolcatalog.NewGatewayMCPLister(source, mcpprobe.New(roots))
+	conn := &connection.Connection{ID: "conn-1", Name: "docs", Provider: connection.ProviderMCP, Resource: own.srv.URL + gatewayPath}
+	errChanged := errors.New("connection_changed")
+	var checks atomic.Int32
+	current := func(context.Context) error {
+		if checks.Add(1) > 1 {
+			return errChanged
+		}
+		return nil
+	}
+
+	call, err := lister.Call(testCtx(t), conn, current)
+	require.NoError(t, err)
+	require.ErrorIs(t, call.Rejected(testCtx(t)), errChanged)
+	require.NoError(t, roundTrip(t, call.Transport(), conn.Resource))
+	assert.Equal(t, []string{"Bearer first-oauth-token"}, own.authorizations())
 }
 
 // tokenServer records the Authorization header of each request.

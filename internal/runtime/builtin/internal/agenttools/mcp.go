@@ -51,7 +51,11 @@ const (
 	mcpToolChanged        runctx.MCPOutcome = "tool_changed"
 	mcpCatalogUnavailable runctx.MCPOutcome = "catalog_unavailable"
 	mcpRequestTooLarge    runctx.MCPOutcome = "request_too_large"
+	mcpInvalidArguments   runctx.MCPOutcome = "invalid_arguments"
 )
+
+// mcpEmptyError is the text of a tool error that leaves the model no text.
+const mcpEmptyError = "the tool reported an error with no text"
 
 // mcpToolSource is the source of a gateway tool in the catalog record.
 const mcpToolSource = "mcp:"
@@ -76,9 +80,9 @@ type MCPTool struct {
 // MCPSession applies the policy of the MCP gateway to the calls of one
 // attempt of a step: the allow-list, unattended, the pinned tools, the
 // budget, the limits, and the hold of a 429. It writes a line for each call
-// to the step log, and sends the calls through the gateway of the run.
+// to the step log, and sends the calls through the gateway of the attempt.
 type MCPSession struct {
-	gateway runctx.MCPGateway
+	gateway runctx.MCPAttempt
 	stepLog io.Writer
 	servers []*mcpServer
 	// deadline, when set, is the end of the step's time.
@@ -116,12 +120,12 @@ type mcpServer struct {
 
 // NewMCPSession returns the policy of an attempt over servers. stepLog
 // receives a line for each call; ctx's deadline is the end of the step.
-func NewMCPSession(ctx context.Context, gateway runctx.MCPGateway, servers []MCPServer, stepLog io.Writer) *MCPSession {
+func NewMCPSession(ctx context.Context, gateway runctx.MCPAttempt, servers []MCPServer, stepLog io.Writer) *MCPSession {
 	return newMCPSession(ctx, gateway, servers, stepLog, time.Now)
 }
 
 // newMCPSession is NewMCPSession on the clock now.
-func newMCPSession(ctx context.Context, gateway runctx.MCPGateway, servers []MCPServer, stepLog io.Writer, now func() time.Time) *MCPSession {
+func newMCPSession(ctx context.Context, gateway runctx.MCPAttempt, servers []MCPServer, stepLog io.Writer, now func() time.Time) *MCPSession {
 	s := &MCPSession{gateway: gateway, stepLog: stepLog, now: now}
 	if deadline, ok := ctx.Deadline(); ok {
 		s.deadline = deadline
@@ -141,9 +145,11 @@ func newMCPSession(ctx context.Context, gateway runctx.MCPGateway, servers []MCP
 	return s
 }
 
-// Close ends the attempt. Calls past the budget, which have no line of
-// their own, get one line in the step log and in the process log.
+// Close ends the attempt and its gateway. Calls past the budget, which
+// have no line of their own, get one line in the step log and in the
+// process log.
 func (s *MCPSession) Close(ctx context.Context) {
+	s.gateway.End()
 	s.mu.Lock()
 	past := s.past
 	s.mu.Unlock()
@@ -218,25 +224,23 @@ func inputSchema(raw json.RawMessage) map[string]any {
 }
 
 // call makes the call of a tool of the gateway with the arguments that the
-// model sent, and returns the text of its result, or of its error. The
-// text fits resultMax bytes; 0 sets no limit. Arguments within the limit
-// that are not a JSON object never reach the gateway, as a name outside
-// the catalog does not.
+// model sent, and returns the text of its result, or its error. The text
+// fits resultMax bytes; 0 sets no limit.
 func (b *mcpBinding) call(ctx context.Context, args string, resultMax int) (string, error) {
-	if args != "" && len(args) <= mcpMaxArguments && !jsonObject(args) {
-		return "", errors.New("failed to parse arguments: they are not a JSON object")
-	}
 	start := time.Now()
 	text, outcome, err := b.session.decide(ctx, b, args, resultMax)
 	if outcome == mcpBudgetExhausted {
 		return "", err
 	}
+	var errText string
 	if err != nil {
-		text = mcpErrorText(err)
+		text, errText = "", mcpErrorText(err)
 	}
+	// The bytes received are those of the message that the model gets.
+	received := len(toolMessage(text, errText, resultMax))
 	ms := time.Since(start).Milliseconds()
 	_, _ = fmt.Fprintf(b.session.stepLog, "mcp call %s %s: %s in %d ms, %d bytes sent, %d bytes received\n",
-		b.server.conn.Name, b.tool.Tool.Name, outcome, ms, len(args), len(text))
+		b.server.conn.Name, b.tool.Tool.Name, outcome, ms, len(args), received)
 	logger.Info(ctx, "MCP gateway call",
 		slog.String("action", "mcp_gateway_call"),
 		slog.String("connection", b.server.conn.Name),
@@ -244,7 +248,7 @@ func (b *mcpBinding) call(ctx context.Context, args string, resultMax int) (stri
 		slog.String("outcome", string(outcome)),
 		slog.Int64("ms", ms),
 		slog.Int("requestBytes", len(args)),
-		slog.Int("resultBytes", len(text)))
+		slog.Int("resultBytes", received))
 	return text, err
 }
 
@@ -269,6 +273,9 @@ func (s *MCPSession) decide(ctx context.Context, b *mcpBinding, args string, res
 	}
 	if len(args) > mcpMaxArguments {
 		return "", mcpRequestTooLarge, refusal(mcpRequestTooLarge, fmt.Sprintf("the arguments are over %d MiB", mcpMaxArguments>>20))
+	}
+	if args != "" && !jsonObject(args) {
+		return "", mcpInvalidArguments, refusal(mcpInvalidArguments, "the arguments are not a JSON object")
 	}
 	if !b.tool.Unattended {
 		return "", mcpApprovalRequired, refusal(mcpApprovalRequired,
@@ -296,9 +303,6 @@ func (s *MCPSession) decide(ctx context.Context, b *mcpBinding, args string, res
 		return "", s.failed(server, err), err
 	}
 	text := res.Text
-	if res.IsError && text == "" && len(res.Structured) == 0 {
-		text = "the tool reported an error with no text"
-	}
 	limit := resultMax
 	if res.IsError && limit > 0 {
 		// The model gets an error after errorPrefix.
@@ -322,6 +326,9 @@ func (s *MCPSession) decide(ctx context.Context, b *mcpBinding, args string, res
 		text = truncateToolText(text, limit)
 	}
 	if res.IsError {
+		if text == "" {
+			text = mcpEmptyError
+		}
 		return "", mcpToolError, errors.New(text)
 	}
 	return text, mcpOK, nil

@@ -34,10 +34,6 @@ var (
 // maxScopeBytes bounds the scope that an insufficient_scope error names.
 const maxScopeBytes = 1 << 10
 
-// maxSentTokens bounds the tokens of one connection that a lister keeps
-// masking, the newest kept.
-const maxSentTokens = 32
-
 // GatewayLister lists the tools of an OAuth mcp connection's server for the
 // MCP gateway.
 type GatewayLister interface {
@@ -59,40 +55,56 @@ type GatewayMCPLister struct {
 	client *mcpprobe.Client
 
 	mu sync.Mutex
-	// sent lists, by connection ID, the tokens that the lister's listings
-	// and calls sent, so that each masks the earlier ones too.
-	sent map[string][]string
+	// holds counts, by connection ID, the attempts that hold the
+	// connection, and sent lists the tokens sent to it while one does.
+	holds map[string]int
+	sent  map[string][]string
 }
 
 // NewGatewayMCPLister returns a lister that takes tokens from source and
 // sends requests with client.
 func NewGatewayMCPLister(source broker.Source, client *mcpprobe.Client) *GatewayMCPLister {
-	return &GatewayMCPLister{source: source, client: client, sent: make(map[string][]string)}
+	return &GatewayMCPLister{source: source, client: client, holds: make(map[string]int), sent: make(map[string][]string)}
 }
 
-// record records token as sent to conn.
+// Hold keeps each token that a listing or a call sends to conn removed
+// from the answers of the later ones until release, which an attempt of a
+// step calls when it ends. The tokens are kept while any hold of conn
+// lasts.
+func (l *GatewayMCPLister) Hold(conn *connection.Connection) (release func()) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.holds[conn.ID]++
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			l.mu.Lock()
+			defer l.mu.Unlock()
+			if l.holds[conn.ID]--; l.holds[conn.ID] == 0 {
+				delete(l.holds, conn.ID)
+				delete(l.sent, conn.ID)
+			}
+		})
+	}
+}
+
+// record records token as sent to conn, while a hold of conn lasts.
 func (l *GatewayMCPLister) record(conn *connection.Connection, token string) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	sent := l.sent[conn.ID]
-	if slices.Contains(sent, token) {
-		return
+	if l.holds[conn.ID] > 0 && !slices.Contains(l.sent[conn.ID], token) {
+		l.sent[conn.ID] = append(l.sent[conn.ID], token)
 	}
-	sent = append(sent, token)
-	if len(sent) > maxSentTokens {
-		sent = slices.Delete(sent, 0, len(sent)-maxSentTokens)
-	}
-	l.sent[conn.ID] = sent
 }
 
-// scrubberOf returns a scrubber of conn's resource and of token, which is
-// recorded as sent, and of every other token sent to conn.
-func (l *GatewayMCPLister) scrubberOf(conn *connection.Connection, token string) *scrubber {
-	l.record(conn, token)
+// scrubberOf returns a scrubber of conn's resource, of each token in
+// tokens, the last one current, and of every token that the holds of conn
+// recorded.
+func (l *GatewayMCPLister) scrubberOf(conn *connection.Connection, tokens []string) *scrubber {
 	l.mu.Lock()
-	tokens := append(slices.Clone(l.sent[conn.ID]), token)
+	all := append(slices.Clone(l.sent[conn.ID]), tokens...)
 	l.mu.Unlock()
-	return newTokenScrubber(connection.StaticCredential{Resource: conn.Resource, Token: token}, tokens)
+	return newTokenScrubber(connection.StaticCredential{Resource: conn.Resource, Token: tokens[len(tokens)-1]}, all)
 }
 
 // ListGateway lists the tools of conn's server with a token that stays
@@ -112,9 +124,12 @@ func (l *GatewayMCPLister) ListGateway(ctx context.Context, conn *connection.Con
 	if err != nil {
 		return nil, CredentialFailure(conn, err)
 	}
+	var sent []string
 	for retried := false; ; retried = true {
+		sent = append(sent, token)
+		l.record(conn, token)
 		cred := connection.StaticCredential{Resource: conn.Resource, Token: token}
-		a := &assembly{scrub: l.scrubberOf(conn, token)}
+		a := &assembly{scrub: l.scrubberOf(conn, sent)}
 		result, err := l.client.List(ctx, cred, current, a.add)
 		if err != nil {
 			return nil, err
@@ -138,56 +153,75 @@ func (l *GatewayMCPLister) ListGateway(ctx context.Context, conn *connection.Con
 // of an OAuth mcp connection, with a token of the broker. Its transport
 // sends the token only to the connection's resource itself, with a
 // verified certificate, no redirect, and no proxy, and it removes from
-// what the server returns each token of the connection that its lister
-// sent (Spec 095 Credentials).
+// what the server returns each token that it sent and each that a hold of
+// the connection recorded (Spec 095 Credentials).
 type TokenCall struct {
 	lister *GatewayMCPLister
 	conn   *connection.Connection
 	base   http.RoundTripper
+	// current reports whether the connection and the generation that the
+	// call is for are still stored.
+	current func(context.Context) error
 
-	mu    sync.Mutex
-	token string
+	mu sync.Mutex
+	// tokens lists each token of the call; the last one is current.
+	tokens []string
 }
 
 // Call opens a tool call to conn's server with a token that stays valid
-// for broker.StepMinTTL. It fails, sending nothing, with the outcome of
-// CredentialFailure while no such token can be had.
-func (l *GatewayMCPLister) Call(ctx context.Context, conn *connection.Connection) (*TokenCall, error) {
+// for broker.StepMinTTL, once current confirms, after the token was read,
+// that conn and the generation the call is for are still stored. It
+// fails, sending nothing, with the error of current, or with the outcome
+// of CredentialFailure while no such token can be had.
+//
+// The source must read the stored token state, as for ListGateway.
+func (l *GatewayMCPLister) Call(ctx context.Context, conn *connection.Connection, current func(context.Context) error) (*TokenCall, error) {
 	token, _, err := l.source.Token(ctx, conn, "", broker.StepMinTTL)
 	if err != nil {
 		return nil, CredentialFailure(conn, err)
 	}
+	if err := current(ctx); err != nil {
+		return nil, err
+	}
 	return &TokenCall{
-		lister: l,
-		conn:   conn,
-		base:   l.client.Transport(connection.StaticCredential{Resource: conn.Resource}),
-		token:  token,
+		lister:  l,
+		conn:    conn,
+		base:    l.client.Transport(connection.StaticCredential{Resource: conn.Resource}),
+		current: current,
+		tokens:  []string{token},
 	}, nil
 }
 
-func (c *TokenCall) current() string {
+// held returns the tokens of the call, the last one current.
+func (c *TokenCall) held() []string {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return c.token
+	return slices.Clone(c.tokens)
 }
 
-// scrubber returns the scrubber of the current token and every other
-// token sent to the connection.
-func (c *TokenCall) scrubber() *scrubber { return c.lister.scrubberOf(c.conn, c.current()) }
+func (c *TokenCall) scrubber() *scrubber { return c.lister.scrubberOf(c.conn, c.held()) }
 
 // Endpoint returns the server's URL, the only one that Transport sends to.
 func (c *TokenCall) Endpoint() string { return c.conn.Resource }
 
-// Transport returns the transport that adds the current token to each
-// request.
-func (c *TokenCall) Transport() http.RoundTripper { return c }
+// Transport returns a transport that adds the current token to each
+// request. It keeps that token after Rejected replaces it.
+func (c *TokenCall) Transport() http.RoundTripper {
+	tokens := c.held()
+	return tokenTransport{call: c, token: tokens[len(tokens)-1]}
+}
 
-func (c *TokenCall) RoundTrip(req *http.Request) (*http.Response, error) {
-	token := c.current()
-	c.lister.record(c.conn, token)
+// tokenTransport adds one token of a call to each request.
+type tokenTransport struct {
+	call  *TokenCall
+	token string
+}
+
+func (t tokenTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	t.call.lister.record(t.call.conn, t.token)
 	req = req.Clone(req.Context())
-	req.Header.Set("Authorization", "Bearer "+token)
-	return c.base.RoundTrip(req)
+	req.Header.Set("Authorization", "Bearer "+t.token)
+	return t.call.base.RoundTrip(req)
 }
 
 // Mask returns text with each token sent and the resource masked.
@@ -214,16 +248,22 @@ func (c *TokenCall) Structured(v any) (json.RawMessage, error) {
 }
 
 // Rejected reports the current token, which the server answered with 401,
-// to the broker, as Spec 107 Rejected Tokens states, and makes the token
-// that the broker returns the current one. It fails with the outcome of
+// to the broker, as Spec 107 Rejected Tokens states. The token that the
+// broker returns becomes current, for later calls of Transport, once
+// current confirms that the connection and its generation are still
+// stored. It fails with the error of current, or with the outcome of
 // CredentialFailure when the broker has no token to return.
 func (c *TokenCall) Rejected(ctx context.Context) error {
-	next, _, err := c.lister.source.Rejected(ctx, c.conn, "", c.current(), broker.StepMinTTL)
+	tokens := c.held()
+	next, _, err := c.lister.source.Rejected(ctx, c.conn, "", tokens[len(tokens)-1], broker.StepMinTTL)
 	if err != nil {
 		return CredentialFailure(c.conn, err)
 	}
+	if err := c.current(ctx); err != nil {
+		return err
+	}
 	c.mu.Lock()
-	c.token = next
+	c.tokens = append(c.tokens, next)
 	c.mu.Unlock()
 	return nil
 }
