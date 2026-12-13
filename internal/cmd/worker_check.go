@@ -75,21 +75,28 @@ func checkWorkerSandbox(out io.Writer, cfg *config.Config) error {
 	if cfg.Sandbox.Mode != config.SandboxModeUser {
 		return nil
 	}
-	ids, err := untrusted.CheckWorkerSandbox(cfg, cfg.Worker.MaxActiveRuns)
-	return printUserSandboxCheck(out, ids, err)
+	result, err := untrusted.CheckWorkerSandbox(cfg, cfg.Worker.MaxActiveRuns)
+	return printUserSandboxCheck(out, result, err)
 }
 
-// printUserSandboxCheck prints the result err of the check of sandbox.mode:
-// user for the range ids, which is empty when the range itself failed, and
-// returns err.
-func printUserSandboxCheck(out io.Writer, ids config.SandboxRange, err error) error {
+// errSandboxIncomplete is the error of a sandbox diagnostic that could not
+// try the switch to the restricted user.
+var errSandboxIncomplete = errors.New("the check is incomplete: another Dagu process holds the restricted user, so the switch to it was not tried; run the check again when no isolated step runs")
+
+// printUserSandboxCheck prints the result of the check of sandbox.mode: user
+// and returns its error. A check that could not try the switch is no
+// success, and returns errSandboxIncomplete.
+func printUserSandboxCheck(out io.Writer, result untrusted.SandboxResult, err error) error {
 	switch {
-	case err == nil:
-		_, _ = fmt.Fprintf(out, "Sandbox: user, can use the restricted user IDs %s\n", ids)
-	case ids.Size == 0:
+	case err != nil && result.Range.Size == 0:
 		_, _ = fmt.Fprintf(out, "Sandbox: user, check failed (%v)\n", err)
+	case err != nil:
+		_, _ = fmt.Fprintf(out, "Sandbox: user, check failed for the restricted user IDs %s (%v)\n", result.Range, err)
+	case result.Incomplete:
+		err = errSandboxIncomplete
+		_, _ = fmt.Fprintf(out, "Sandbox: user, check incomplete for the restricted user IDs %s (%v)\n", result.Range, err)
 	default:
-		_, _ = fmt.Fprintf(out, "Sandbox: user, check failed for the restricted user IDs %s (%v)\n", ids, err)
+		_, _ = fmt.Fprintf(out, "Sandbox: user, can use the restricted user IDs %s\n", result.Range)
 	}
 	return err
 }

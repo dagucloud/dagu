@@ -27,8 +27,7 @@ func sandboxCheckCommand() *cobra.Command {
 		Use:   "check",
 		Short: "Check that this host can run untrusted steps with the configured sandbox",
 		Long: `Run the sandbox checks that dagu start, retry, restart, exec and test run
-before they run steps, and print the range of restricted user IDs and the
-result.
+at their entry, and print the range of restricted user IDs and the result.
 
 With sandbox.mode: user, the range must hold no user ID or group ID of the
 process, and the process must meet the prerequisites of isolation and
@@ -36,7 +35,12 @@ switch to the restricted user, which needs Linux. Run it as the user and
 with the configuration of the Dagu process that runs steps.
 
 The command reads only the configuration: it opens no state and changes no
-run.
+run. On Linux it may create the lock file of the restricted user, in
+/run/dagu or the folder untrusted of the data directory, which isolated
+steps share.
+
+The switch is tried only while no isolated step of a Dagu process holds the
+restricted user. Otherwise the check is incomplete and exits with code 1.
 
 dagu worker --check runs the check of a worker, whose range follows
 worker.max_active_runs, beside its check of the coordinators.
@@ -62,8 +66,8 @@ func runSandboxCheck(cmd *cobra.Command, _ []string) error {
 	out := cmd.OutOrStdout()
 	switch cfg.Sandbox.Mode {
 	case config.SandboxModeUser:
-		ids, err := untrusted.CheckLocalSandbox(cfg)
-		return printUserSandboxCheck(out, ids, err)
+		result, err := untrusted.CheckLocalSandbox(cfg)
+		return printUserSandboxCheck(out, result, err)
 	case config.SandboxModeOff:
 		_, _ = fmt.Fprintln(out, "Sandbox: off, an untrusted step runs as the Dagu user")
 	default:

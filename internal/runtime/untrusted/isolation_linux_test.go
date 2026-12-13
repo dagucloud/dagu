@@ -140,20 +140,24 @@ func TestCheckSandboxPasses(t *testing.T) {
 }
 
 // A start check while an isolated step holds the restricted user does not
-// try the switch, which the end of that step would stop, and passes; once
-// the user is free, the check tries the switch.
+// try the switch, which the end of that step would stop, and passes as
+// incomplete; once the user is free, the check tries the switch.
 func TestCheckSandboxBusyUser(t *testing.T) {
 	requireIsolation(t)
 
 	dataDir := t.TempDir()
-	uid := usableRange(t, 1)
+	// A size of its own, so no pass of another test is reused.
+	const size = 7
+	uid := usableRange(t, size)
 	lock, err := lockHost(context.Background(), uid, dataDir, io.Discard, true)
 	require.NoError(t, err)
-	_, err = CheckLocalSandbox(sandboxConfig(uid, dataDir))
+	result, err := CheckWorkerSandbox(sandboxConfig(uid, dataDir), size)
 	require.NoError(t, err)
+	assert.True(t, result.Incomplete)
 	unlockHost(lock)
-	_, err = CheckLocalSandbox(sandboxConfig(uid, dataDir))
+	result, err = CheckWorkerSandbox(sandboxConfig(uid, dataDir), size)
 	require.NoError(t, err)
+	assert.False(t, result.Incomplete)
 }
 
 // A process that cannot change to the restricted user fails the start check

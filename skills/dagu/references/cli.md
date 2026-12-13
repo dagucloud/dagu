@@ -429,7 +429,7 @@ dagu config
 
 ### dagu sandbox check
 
-Run the sandbox checks that `start`, `retry`, `restart`, `exec` and `test` run before they run steps, and print the range of restricted user IDs and the result. With `sandbox.mode: user`, the range (`sandbox.uid`, one ID) must hold no user or group ID of the process, and the process must be able to switch to the restricted user, which needs Linux. It reads only the configuration and opens no state. Exits 1 when the check fails. Commands that run no step, such as `config`, `validate`, `status` and `dry`, do not check the range. `dagu worker --check` runs the check of a worker, whose range follows `worker.max_active_runs`.
+Run the sandbox checks that `start`, `retry`, `restart`, `exec` and `test` run at their entry, also when the run then goes to a coordinator or a queue, and print the range of restricted user IDs and the result. With `sandbox.mode: user`, the range (`sandbox.uid`, one ID) must hold no user or group ID of the process, and the process must be able to switch to the restricted user, which needs Linux. It reads only the configuration and opens no state; on Linux it may create the lock file of the restricted user. Exits 1 when the check fails, and when another Dagu process holds the restricted user so the switch could not be tried (reported as incomplete). Commands that run no step, such as `config`, `validate`, `status` and `dry`, do not check the range. `dagu worker --check` runs the check of a worker, whose range follows `worker.max_active_runs`.
 
 ```sh
 dagu sandbox check [--config <file>]

@@ -224,7 +224,8 @@ func workerSandboxCheck(t *testing.T, home string) (config.SandboxRange, error) 
 	require.NoError(t, command.ParseFlags([]string{"--dagu-home", home, "--config", filepath.Join(home, "config.yaml")}))
 	ctx, err := cmd.NewContext(command, cmd.WorkerFlagsForTest)
 	require.NoError(t, err)
-	return untrusted.CheckWorkerSandbox(ctx.Config, ctx.Config.Worker.MaxActiveRuns)
+	result, err := untrusted.CheckWorkerSandbox(ctx.Config, ctx.Config.Worker.MaxActiveRuns)
+	return result.Range, err
 }
 
 // checkHome returns a DAGU_HOME with an empty config file.

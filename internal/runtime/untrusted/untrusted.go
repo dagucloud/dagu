@@ -208,7 +208,7 @@ func sandboxHint(configFile string) string {
 // runs at most maxActiveRuns runs at once, before it enrolls or polls, on its
 // range config.SandboxConfig.WorkerRange. A check of the range also names
 // worker.max_active_runs.
-func CheckWorkerSandbox(cfg *config.Config, maxActiveRuns int) (config.SandboxRange, error) {
+func CheckWorkerSandbox(cfg *config.Config, maxActiveRuns int) (SandboxResult, error) {
 	size := uint64(1)
 	if maxActiveRuns > 1 {
 		size = uint64(maxActiveRuns) //nolint:gosec // positive
@@ -223,12 +223,23 @@ func CheckWorkerSandbox(cfg *config.Config, maxActiveRuns int) (config.SandboxRa
 // (config.SandboxConfig.LocalRange) must hold no ID of the process, and the
 // process must meet the prerequisites of isolation, use every ID of the range
 // as a user ID and a group ID, and switch to the first ID, which needs Linux.
-// The switch is not tried while an isolated step holds the first ID. Another
-// mode needs no check. It returns the range it checked, which is empty
-// without one or when the range itself fails. The error names the failed
-// check, and a check of the range names the range and sandbox.uid.
-func CheckLocalSandbox(cfg *config.Config) (config.SandboxRange, error) {
+// The switch is not tried while an isolated step holds the first ID: the
+// result is then incomplete. Another mode needs no check. The error names
+// the failed check, and a check of the range names the range and
+// sandbox.uid.
+func CheckLocalSandbox(cfg *config.Config) (SandboxResult, error) {
 	return checkSandbox(cfg.Sandbox.Mode, idRange{first: cfg.Sandbox.UID, size: 1}, cfg.Sandbox.LocalRange, usableBy(cfg.Paths.DataDir))
+}
+
+// SandboxResult is the result of a sandbox check.
+type SandboxResult struct {
+	// Range is the range of restricted users that was checked. It is empty
+	// without one, or when the range itself failed.
+	Range config.SandboxRange
+	// Incomplete reports a check that passed without trying the switch,
+	// because an isolated step of a Dagu process held the restricted user.
+	// A run can start on it; a diagnostic cannot report success.
+	Incomplete bool
 }
 
 // idRange is a range of user IDs by its numbers alone.
@@ -242,7 +253,7 @@ type idRange struct {
 // passes its checks once.
 type rangeCheck struct {
 	mu     sync.Mutex
-	passed *config.SandboxRange
+	passed *SandboxResult
 }
 
 // rangeChecks holds a *rangeCheck for each idRange checked in this process.
@@ -254,9 +265,9 @@ var rangeChecks sync.Map
 // IDs of the process, then use checks that the process can use it and
 // reports whether that check is complete. A complete pass is kept for the
 // process.
-func checkSandbox(mode config.SandboxMode, ids idRange, rangeOf func() (config.SandboxRange, error), use func(config.SandboxRange) (bool, error)) (config.SandboxRange, error) {
+func checkSandbox(mode config.SandboxMode, ids idRange, rangeOf func() (config.SandboxRange, error), use func(config.SandboxRange) (bool, error)) (SandboxResult, error) {
 	if mode != config.SandboxModeUser {
-		return config.SandboxRange{}, nil
+		return SandboxResult{}, nil
 	}
 	entry, _ := rangeChecks.LoadOrStore(ids, &rangeCheck{})
 	check := entry.(*rangeCheck)
@@ -267,16 +278,17 @@ func checkSandbox(mode config.SandboxMode, ids idRange, rangeOf func() (config.S
 	}
 	checked, err := rangeOf()
 	if err != nil {
-		return config.SandboxRange{}, sandboxCheckError(mode, err)
+		return SandboxResult{}, sandboxCheckError(mode, err)
 	}
 	complete, err := use(checked)
+	result := SandboxResult{Range: checked, Incomplete: !complete}
 	if err != nil {
-		return checked, sandboxCheckError(mode, err)
+		return SandboxResult{Range: checked}, sandboxCheckError(mode, err)
 	}
 	if complete {
-		check.passed = &checked
+		check.passed = &result
 	}
-	return checked, nil
+	return result, nil
 }
 
 // usableBy returns the check that the process can use a range of restricted

@@ -264,10 +264,10 @@ func TestCheckSandbox(t *testing.T) {
 	ids, err := CheckLocalSandbox(cfg)
 	require.EqualError(t, err, needsLinux)
 	uid := cfg.Sandbox.UID
-	assert.Equal(t, fmt.Sprintf("%d-%d (sandbox.uid %d)", uid, uid, uid), ids.String())
+	assert.Equal(t, fmt.Sprintf("%d-%d (sandbox.uid %d)", uid, uid, uid), ids.Range.String())
 	ids, err = CheckWorkerSandbox(cfg, 3)
 	require.EqualError(t, err, needsLinux)
-	assert.Equal(t, fmt.Sprintf("%d-%d (sandbox.uid %d, worker.max_active_runs 3)", uid, uid+2, uid), ids.String())
+	assert.Equal(t, fmt.Sprintf("%d-%d (sandbox.uid %d, worker.max_active_runs 3)", uid, uid+2, uid), ids.Range.String())
 }
 
 // A range that holds an ID of the process fails before any other check,
@@ -288,7 +288,7 @@ func TestCheckLocalSandboxOwnID(t *testing.T) {
 
 // Concurrent checks of one range wait for one another: the range passes its
 // checks once, and every caller gets that result. A check that could not try
-// the switch is not kept, so the next check tries again.
+// the switch is incomplete and not kept, so the next check tries again.
 func TestCheckSandboxOncePerRange(t *testing.T) {
 	t.Parallel()
 
@@ -301,14 +301,15 @@ func TestCheckSandboxOncePerRange(t *testing.T) {
 		return uses.Add(1) > 1, nil
 	}
 
-	_, err := checkSandbox(config.SandboxModeUser, ids, rangeOf, use)
+	first, err := checkSandbox(config.SandboxModeUser, ids, rangeOf, use)
 	require.NoError(t, err)
+	assert.Equal(t, SandboxResult{Range: want, Incomplete: true}, first)
 	var wg sync.WaitGroup
 	for range 4 {
 		wg.Go(func() {
 			got, err := checkSandbox(config.SandboxModeUser, ids, rangeOf, use)
 			assert.NoError(t, err)
-			assert.Equal(t, want, got)
+			assert.Equal(t, SandboxResult{Range: want}, got)
 		})
 	}
 	wg.Wait()
