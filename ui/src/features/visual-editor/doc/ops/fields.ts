@@ -315,11 +315,12 @@ export function opRenameStepField(
       if (isNode(pair.key) && pair.key.anchor) {
         throw new OpError('invalidYaml', `The key "${last}" has an anchor.`);
       }
-      if (op.value !== undefined) {
-        writeValue(doc, container as YAMLMap, last, op.value);
-      }
       if (isScalar(pair.key)) setScalarString(pair.key, name);
       else pair.key = doc.createNode(name);
+      // The key is a string now, which a lookup by name finds.
+      if (op.value !== undefined) {
+        writeValue(doc, container as YAMLMap, name, op.value);
+      }
     })
   );
 }

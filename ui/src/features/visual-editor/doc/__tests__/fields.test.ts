@@ -948,6 +948,23 @@ describe('opRenameStepField', () => {
     );
   });
 
+  it.each(['true', '1.5', 'null'])(
+    'sets the value of the key %s that it renames',
+    (key) => {
+      const input = `steps:\n  - name: a\n    env:\n      ${key}: x\n`;
+      const result = opRenameStepField(input, {
+        kind: 'renameStepField',
+        step: 'steps[0]',
+        path: ['env', key],
+        name: 'PORT',
+        value: 'y',
+      });
+      expect(textOf(input, result)).toBe(
+        'steps:\n  - name: a\n    env:\n      PORT: y\n'
+      );
+    }
+  );
+
   // The tag of a key that held a boolean would turn the name back into one.
   it('drops the tag of a key that was not a string', () => {
     const input = 'steps:\n  - name: a\n    env:\n      !!bool true: x\n';
