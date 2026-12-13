@@ -771,7 +771,7 @@ func NewContext(
 	// Run-scoped values exist only once the run is set up, so loading never saw them.
 	// The DAG env reaches every step, so in a DAG with step scope or with an
 	// agent.run step it reads no secret (Spec 103).
-	dagEnvReadsSecrets := !dag.DAGEnvReadsNoSecret()
+	dagEnvReadsSecrets := !dag.SharedValuesReadNoSecret()
 	runScoped := make(map[string]string)
 	maps.Copy(runScoped, profileDefaults)
 	if dagEnvReadsSecrets {

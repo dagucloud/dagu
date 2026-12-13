@@ -84,9 +84,13 @@ func TestStepContextAgentRunWithoutStepScope(t *testing.T) {
 	value, ok := rCtx.StepContext(dag.Steps[0]).EnvScope.Get("GIT_TOKEN")
 	assert.True(t, ok)
 	assert.Equal(t, "git-value", value)
-	for _, entry := range rCtx.StepContext(dag.Steps[1]).EnvScope.ToSlice() {
-		assert.NotContains(t, entry, "git-value")
-		assert.NotContains(t, entry, "api-value")
+	// A DAG-level value that reaches every step, such as working_dir, reaches
+	// the agent.run step too.
+	for _, scoped := range []runctx.Context{rCtx.StepContext(dag.Steps[1]), rCtx.SharedContext()} {
+		for _, entry := range scoped.EnvScope.ToSlice() {
+			assert.NotContains(t, entry, "git-value")
+			assert.NotContains(t, entry, "api-value")
+		}
 	}
 }
 

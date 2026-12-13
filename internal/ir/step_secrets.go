@@ -42,10 +42,10 @@ func (d *DAG) HasSecretStepScope() bool {
 	return found
 }
 
-// DAGEnvReadsNoSecret reports whether the values that reach every step, the
-// DAG env and the params, read no secret: the DAG has step scope, or an
-// agent.run step, which gets no secret.
-func (d *DAG) DAGEnvReadsNoSecret() bool {
+// SharedValuesReadNoSecret reports whether the DAG-level values that reach
+// every step, such as the DAG env, the params and working_dir, read no
+// secret: the DAG has step scope, or an agent.run step, which gets no secret.
+func (d *DAG) SharedValuesReadNoSecret() bool {
 	return d.HasSecretStepScope() || d.HasAgentRunStep()
 }
 

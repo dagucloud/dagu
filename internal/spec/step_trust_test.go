@@ -1200,6 +1200,36 @@ const trustAgentStep = `
       provider: claude
 `
 
+// In a DAG with an agent.run step and no secrets list, a step other than the
+// agent step gets each secret, also in the body of a nested foreach step.
+// The DAG env reaches the agent step, so it gets none (Spec 103).
+func TestStepTrustAgentRunWithoutStepScope(t *testing.T) {
+	t.Parallel()
+
+	dag, err := loadAgentRun(t, t.TempDir(), trustSecrets+"steps:"+trustAgentStep+`
+  - id: push
+    run: git push https://${GIT_TOKEN}@example.com/repo HEAD
+  - id: outer
+    foreach:
+      items: [a]
+      steps:
+        - id: inner
+          foreach:
+            items: [b]
+            steps:
+              - id: leaf
+                run: echo ${API_KEY} > /dev/null
+`)
+	requireRefusedOnly(t, err)
+	assert.False(t, dag.SecretStepScope)
+	assert.False(t, dag.SecretScopeOf(dag.Steps[0]).Allows("GIT_TOKEN"), "the agent.run step gets no secret")
+	assert.True(t, dag.SecretScopeOf(dag.Steps[1]).Allows("GIT_TOKEN"))
+
+	_, err = loadAgentRun(t, t.TempDir(), trustSecrets+"env:\n  - TOKEN: ${GIT_TOKEN}\nsteps:"+trustAgentStep)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), `field 'env[0]': the field reaches every step, so in a DAG with an agent.run step it cannot refer to the secret "GIT_TOKEN"`)
+}
+
 // The loader reports the errors of Spec 103 and Spec 104 in the order of the
 // steps, each step with its own errors together.
 func TestStepTrustErrorOrder(t *testing.T) {

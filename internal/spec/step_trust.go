@@ -84,17 +84,22 @@ func trustSteps(dag *ir.DAG) []trustStep {
 }
 
 // stepsByPath maps the spec path of each step, and of each step in the body of a
-// foreach step, to the step. The paths are the owner paths of ReferenceFields.
+// foreach step at any depth, to the step. The paths are the owner paths of
+// ReferenceFields.
 func stepsByPath(steps []trustStep) map[string]*ir.Step {
 	byPath := make(map[string]*ir.Step, len(steps))
+	var add func(path string, step *ir.Step)
+	add = func(path string, step *ir.Step) {
+		byPath[path] = step
+		if step.Foreach == nil {
+			return
+		}
+		for i := range step.Foreach.Steps {
+			add(fmt.Sprintf("%s.foreach.steps[%d]", path, i), &step.Foreach.Steps[i])
+		}
+	}
 	for _, ts := range steps {
-		byPath[ts.path] = ts.step
-		if ts.step.Foreach == nil {
-			continue
-		}
-		for i := range ts.step.Foreach.Steps {
-			byPath[fmt.Sprintf("%s.foreach.steps[%d]", ts.path, i)] = &ts.step.Foreach.Steps[i]
-		}
+		add(ts.path, ts.step)
 	}
 	return byPath
 }
@@ -181,7 +186,7 @@ func validateStepTrust(dag *ir.DAG, writtenEnv types.EnvValue) ir.ErrorList {
 			dag.SecretStepScope = true
 		}
 	}
-	if !dag.DAGEnvReadsNoSecret() || len(declared) == 0 {
+	if !dag.SharedValuesReadNoSecret() || len(declared) == 0 {
 		return errs
 	}
 	fields := withWrittenEnv(ReferenceFields(dag), dag, writtenEnv)
