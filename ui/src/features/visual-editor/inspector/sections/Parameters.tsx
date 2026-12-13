@@ -19,12 +19,14 @@ import {
   NO_CONNECTIONS,
 } from '@/features/dags/components/dag-editor/connectionSchema';
 import { schemaFormTemplates } from '@/features/dags/components/dag-execution/schemaFormTemplates';
+import { useI18n } from '@/i18n/I18nProvider';
 import { I18nText } from '@/i18n/I18nText';
 import { cn } from '@/lib/utils';
 import type {
   EditorConnections,
   EditorCustomActionHint,
   JSONSchema,
+  ModelDefaults,
 } from '../../contracts';
 import { FieldIssues } from '../FieldIssues';
 import { diffFormData, sameValue, toFieldOps } from '../formDiff';
@@ -55,6 +57,8 @@ export interface ParametersSectionProps extends SectionProps {
   customActions: EditorCustomActionHint[];
   /** The connections that the connection fields offer. Absent: they take text. */
   connections?: EditorConnections;
+  /** The DAG-level keys that a model step inherits, from the draft. */
+  modelDefaults?: ModelDefaults;
 }
 
 /** Time between the last form change and the field edits that it sends. */
@@ -259,8 +263,10 @@ export function ParametersSection({
   schema,
   customActions,
   connections = NO_CONNECTIONS,
+  modelDefaults,
   candidates,
 }: ParametersSectionProps): ReactElement {
+  const { ts } = useI18n();
   const action =
     typeof step.value.action === 'string'
       ? step.value.action
@@ -362,23 +368,36 @@ export function ParametersSection({
     }
   }, [readOnly, step.key, onEdit]);
 
-  const removeOtherKeys = useCallback(
-    (keys: string[]) => {
+  // The pending form changes go first, so that the edits land in one task,
+  // which the editor's history keeps as one undo step.
+  const editAtOnce = useCallback(
+    (changes: FieldChange[]) => {
+      flush();
       if (readOnly) {
         return;
       }
-      for (const [key] of other) {
-        if (keys.includes(key)) {
-          onEdit({
-            kind: 'setStepField',
-            step: step.key,
-            path: ['with', key],
-            value: undefined,
-          });
+      // A removed key that the step lacks needs no edit.
+      const present = (path: FieldPath) => {
+        let node: unknown = step.value.with;
+        for (const key of path) {
+          if (!isPlainObject(node) || !(key in node)) {
+            return false;
+          }
+          node = node[key];
         }
+        return true;
+      };
+      const ops = toFieldOps(
+        step.key,
+        changes
+          .filter(({ path, value }) => value !== undefined || present(path))
+          .map(({ path, value }) => ({ path: ['with', ...path], value }))
+      );
+      for (const op of ops) {
+        onEdit(op);
       }
     },
-    [readOnly, other, onEdit, step.key]
+    [flush, readOnly, onEdit, step.key, step.value.with]
   );
 
   const writesWhole = useCallback((path: FieldPath) => {
@@ -423,12 +442,13 @@ export function ParametersSection({
         ? buildUiSchema(
             formSchema,
             connectionNamePattern(schema),
-            action.trim()
+            action.trim(),
+            ts
           )
         : {}),
       'ui:submitButtonOptions': { norender: true },
     }),
-    [formSchema, schema, action]
+    [formSchema, schema, action, ts]
   );
   const extraErrors = useMemo(
     () => issuesToErrorSchema(fieldIssues),
@@ -441,9 +461,18 @@ export function ParametersSection({
       revision,
       writesWhole,
       changesAt,
-      removeOtherKeys,
+      editAtOnce,
+      modelDefaults,
     }),
-    [candidates, connections, revision, writesWhole, changesAt, removeOtherKeys]
+    [
+      candidates,
+      connections,
+      revision,
+      writesWhole,
+      changesAt,
+      editAtOnce,
+      modelDefaults,
+    ]
   );
   const routes = isPlainObject(step.value.with)
     ? step.value.with.routes

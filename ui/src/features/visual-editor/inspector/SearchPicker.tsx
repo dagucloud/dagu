@@ -60,6 +60,8 @@ export interface SearchPickerProps<T> {
    * does not move it, and a press on it keeps the list.
    */
   belowTrigger?: ReactNode;
+  /** The ids of other elements that describe the trigger, such as warnings. */
+  describedBy?: string;
   /** With a label, a button beside the trigger that clears the value. */
   clear?: { label: string; onClear(): void };
 }
@@ -139,6 +141,7 @@ export function SearchPicker<T>({
   noMatch,
   footer,
   belowTrigger,
+  describedBy,
   clear,
 }: SearchPickerProps<T>): ReactElement {
   const listId = useId();
@@ -240,7 +243,11 @@ export function SearchPicker<T>({
           aria-expanded={open}
           aria-label={'text' in label ? label.text : undefined}
           aria-labelledby={'by' in label ? label.by : undefined}
-          aria-describedby={belowTrigger ? belowId : undefined}
+          aria-describedby={
+            [belowTrigger ? belowId : '', describedBy ?? '']
+              .filter(Boolean)
+              .join(' ') || undefined
+          }
           onClick={() => (open ? close() : show())}
           onKeyDown={(event) => {
             if (

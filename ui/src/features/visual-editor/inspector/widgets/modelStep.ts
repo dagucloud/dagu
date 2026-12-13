@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { getUiOptions, type FieldProps } from '@rjsf/utils';
-import { useEffect, useRef } from 'react';
+import { useRef } from 'react';
 import {
   ConnectionStatus,
   PathsModelChoicesGetParametersQueryConsumer as Consumer,
@@ -15,7 +15,9 @@ import {
 import { useQuery } from '@/hooks/api';
 import { PREFETCH_OPTIONS, whenEnabled } from '@/hooks/queryUtils';
 import { LOCAL_NODE } from '@/pages/connections/shared';
+import type { ModelDefaults } from '../../contracts';
 import { findReferenceTokens } from '../../references/tokens';
+import type { InspectorFormContext } from './index';
 import { useObjectData } from './ObjectTemplate';
 
 type ModelChoices = components['schemas']['ModelChoiceListResponse'];
@@ -53,46 +55,55 @@ const CLI_CONSUMERS: readonly string[] = [
 ];
 
 /**
- * The consumer of a step of action: chat.completion, or the CLI that
- * provider names when an adapter serves it. Null for another provider, a
- * reference, or none.
+ * The consumer of a step of action: chat.completion, or the CLI with an
+ * adapter that the step runs. A harness.run step without `provider` runs
+ * the one of the DAG's `harness` block, and a custom harness of that name
+ * runs in place of a built-in CLI. Null for another CLI, a custom harness,
+ * a reference, or none.
  */
 export function stepConsumer(
   action: ModelAction,
-  provider: unknown
+  provider: unknown,
+  defaults?: ModelDefaults
 ): Consumer | null {
   if (action === 'chat.completion') {
     return Consumer.chat_completion;
   }
-  const name = typeof provider === 'string' ? provider.trim() : '';
+  const harness = action === 'harness.run';
+  const own = typeof provider === 'string' ? provider.trim() : '';
+  const name =
+    own || (harness ? (defaults?.harnessProvider?.trim() ?? '') : '');
+  if (harness && defaults?.harnesses?.includes(name)) {
+    return null;
+  }
   return CLI_CONSUMERS.includes(name) ? (name as Consumer) : null;
 }
 
 /**
  * The model choices of a step. `plain` while the editor has no list of
- * connections, names no DAG, or the step has no consumer, and when the
- * read failed: the fields then take text, as without choices.
+ * connections, names no DAG, or the step has no consumer: the fields then
+ * take text. `failed` when the read failed, which retry reads again.
  */
 export type ModelChoicesState =
   | { state: 'plain' }
   | { state: 'loading' }
+  | { state: 'failed'; retry(): void }
   | { state: 'ready'; choices: ModelChoices };
 
 const PLAIN: ModelChoicesState = { state: 'plain' };
 const LOADING: ModelChoicesState = { state: 'loading' };
 
 /**
- * Reads the model choices of the editor's DAG for consumer once per
- * session. With refresh, it reads them again when the list of connections
- * changes, as after an add or a key rotation; one field of a step does so.
+ * Reads the model choices of the editor's DAG for consumer, once for each
+ * consumer in a session. The editor drops them when the DAG is saved or
+ * its connections change (`useEditorConnections`); the choices read before
+ * stay shown while they are read again.
  */
 function useModelChoices(
   connections: EditorConnections,
-  consumer: Consumer | null,
-  refresh: boolean
+  consumer: Consumer | null
 ): ModelChoicesState {
-  const ready = connections.state === 'ready' ? connections : null;
-  const dag = ready?.dag ?? '';
+  const dag = connections.state === 'ready' ? (connections.dag ?? '') : '';
   const enabled = dag !== '' && consumer !== null;
   const { data, error, mutate } = useQuery(
     '/model-choices',
@@ -103,26 +114,20 @@ function useModelChoices(
     }),
     { ...PREFETCH_OPTIONS, shouldRetryOnError: false }
   );
-  const listKey = (ready?.list ?? [])
-    .map((c) => `${c.name}:${c.status}:${c.updatedAt}`)
-    .join('\n');
-  const seen = useRef(listKey);
-  useEffect(() => {
-    if (seen.current === listKey) {
-      return;
-    }
-    seen.current = listKey;
-    if (refresh && enabled) {
-      void mutate();
-    }
-  }, [enabled, listKey, mutate, refresh]);
+  const key = `${dag}\n${consumer}`;
+  const last = useRef<{ key: string; choices: ModelChoices } | null>(null);
+  if (data) {
+    last.current = { key, choices: data };
+  }
   if (!enabled) {
     return PLAIN;
   }
-  if (data) {
-    return { state: 'ready', choices: data };
+  if (error && !data) {
+    return { state: 'failed', retry: () => void mutate() };
   }
-  return error ? PLAIN : LOADING;
+  const shown =
+    data ?? (last.current?.key === key ? last.current.choices : null);
+  return shown ? { state: 'ready', choices: shown } : LOADING;
 }
 
 /**
@@ -152,6 +157,8 @@ export interface ModelStep {
   /** The DAG's `llm.model`, when the step takes it in place of its own. */
   inheritedModel: string;
   effort: string;
+  /** Whether a chat step has a model list, whose entries name their connections. */
+  modelList: boolean;
 }
 
 function textOf(value: unknown): string {
@@ -164,13 +171,40 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
+/** The DAG's `llm.connection` and its single `llm.model`. */
+interface LLMDefault {
+  connection: string;
+  model: string;
+}
+
+/**
+ * The `llm` default of a step: the draft's `llm` block when it names a
+ * connection, or sets a provider or a model list, which replace one of the
+ * base config; otherwise the saved DAG's, as the choices give it.
+ */
+function llmDefaultOf(
+  choices: ModelChoicesState,
+  defaults: ModelDefaults | undefined
+): LLMDefault {
+  const draft = defaults?.llm;
+  if (draft?.connection) {
+    return { connection: draft.connection, model: draft.model ?? '' };
+  }
+  if (draft?.replacesConnection || choices.state !== 'ready') {
+    return { connection: '', model: '' };
+  }
+  return {
+    connection: choices.choices.llmConnection ?? '',
+    model: choices.choices.llmModel ?? '',
+  };
+}
+
 function fallbackOf(
   action: ModelAction,
   values: Record<string, unknown>,
-  choices: ModelChoicesState
+  choices: ModelChoicesState,
+  llm: string
 ): Fallback {
-  const llm =
-    choices.state === 'ready' ? (choices.choices.llmConnection ?? '') : '';
   switch (action) {
     case 'harness.run':
       return { kind: 'sign-in' };
@@ -194,19 +228,20 @@ function fallbackOf(
 
 /**
  * The step of action whose `with` is values, with the choices of its
- * consumer.
+ * consumer and the DAG-level keys of the draft.
  */
 export function modelStepOf(
   action: ModelAction,
   values: Record<string, unknown>,
   choices: ModelChoicesState,
-  consumer: Consumer | null
+  consumer: Consumer | null,
+  defaults?: ModelDefaults
 ): ModelStep {
-  const fallback = fallbackOf(action, values, choices);
+  const llm = llmDefaultOf(choices, defaults);
+  const fallback = fallbackOf(action, values, choices, llm.connection);
   const own = textOf(values[CONNECTION_PROPERTY]);
   const connection = own || (fallback.kind === 'llm' ? fallback.name : '');
   const ready = choices.state === 'ready' ? choices.choices : null;
-  const model = textOf(values[MODEL_PROPERTY]);
   return {
     action,
     consumer,
@@ -214,37 +249,41 @@ export function modelStepOf(
     fallback,
     connection,
     choice: ready?.connections.find((choice) => choice.name === connection),
-    model,
+    model: textOf(values[MODEL_PROPERTY]),
     inheritedModel:
-      ready &&
       values[MODEL_PROPERTY] === undefined &&
       connection !== '' &&
-      connection === ready.llmConnection
-        ? (ready.llmModel ?? '')
+      connection === llm.connection
+        ? llm.model
         : '',
     effort: textOf(values[EFFORT_PROPERTY]),
+    modelList: Array.isArray(values[MODEL_PROPERTY]),
   };
 }
 
 /**
  * The step of an rjsf field of the Model section, or null for a field
- * outside it. refresh reads the choices again when the connections change.
+ * outside it.
  */
 export function useModelStep(
   props: FieldProps,
-  connections: EditorConnections,
-  refresh = false
+  connections: EditorConnections
 ): ModelStep | null {
   const data = useObjectData();
   const option = getUiOptions(props.uiSchema)[MODEL_ACTION_OPTION];
   const action =
     typeof option === 'string' && isModelAction(option) ? option : null;
+  const defaults = (
+    props.registry.formContext as Partial<InspectorFormContext> | undefined
+  )?.modelDefaults;
   const values = isRecord(data) ? data : {};
   const consumer = action
-    ? stepConsumer(action, values[PROVIDER_PROPERTY])
+    ? stepConsumer(action, values[PROVIDER_PROPERTY], defaults)
     : null;
-  const choices = useModelChoices(connections, consumer, refresh);
-  return action ? modelStepOf(action, values, choices, consumer) : null;
+  const choices = useModelChoices(connections, consumer);
+  return action
+    ? modelStepOf(action, values, choices, consumer, defaults)
+    : null;
 }
 
 /** The choice of the step's connection, when the step can use it. */
@@ -252,9 +291,14 @@ export function usableChoice(step: ModelStep): ModelChoice | undefined {
   return step.choice && !step.choice.disabledReason ? step.choice : undefined;
 }
 
+/** The model that the step takes: its own, or the DAG's `llm.model`. */
+function effectiveModel(step: ModelStep): string {
+  return step.model || step.inheritedModel;
+}
+
 /** The catalog entry of the step's model, own or inherited. */
 export function catalogModel(step: ModelStep): CatalogModel | undefined {
-  const id = step.model || step.inheritedModel;
+  const id = effectiveModel(step);
   return usableChoice(step)?.models.find((model) => model.id === id);
 }
 
@@ -308,14 +352,15 @@ export function closestId(id: string, ids: string[]): string {
 }
 
 /**
- * The warnings of the step's own model, which block neither a save nor a
- * run: a model that `allowed_models` lacks, and one that a complete
- * catalog lacks, with its closest ID. A reference gets none.
+ * The warnings of the step's model, own or inherited, which block neither
+ * a save nor a run: a model that `allowed_models` lacks, and one that the
+ * catalog lacks, with its closest ID. A reference and a truncated catalog
+ * get none.
  */
 export function modelWarnings(step: ModelStep): FieldWarning[] {
   const choice = usableChoice(step);
-  const { model } = step;
-  if (!choice || !isLiteral(model)) {
+  const model = effectiveModel(step);
+  if (!choice || !isLiteral(model) || choice.truncated) {
     return [];
   }
   const warnings: FieldWarning[] = [];
@@ -330,7 +375,7 @@ export function modelWarnings(step: ModelStep): FieldWarning[] {
     });
   }
   const ids = choice.models.map((entry) => entry.id);
-  if (ids.length > 0 && !choice.truncated && !ids.includes(model)) {
+  if (ids.length > 0 && !ids.includes(model)) {
     warnings.push({
       text: '{model} is not a model of {connection}. Did you mean {closest}?',
       values: { ...values, closest: closestId(model, ids) },

@@ -1628,6 +1628,13 @@ export const baseFrench = {
     '{model} n’a pas de niveau d’effort {effort} sur {connection}.',
   'The provider rejected the key of {connection}. A manager can rotate it on the Connections page.':
     'Le fournisseur a refusé la clé de {connection}. Un responsable peut la renouveler sur la page Connexions.',
+  'Agent CLI': 'CLI de l’agent',
+  Model: 'Modèle',
+  Effort: 'Niveau d’effort',
+  "Couldn't load the model choices.":
+    'Impossible de charger les choix de modèles.',
+  'Each entry of the model list names its own connection.':
+    'Chaque entrée de la liste de modèles indique sa propre connexion.',
   Routes: 'Routes',
   'Add entry': 'Ajouter une entrée',
   Targets: 'Cibles',

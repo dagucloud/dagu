@@ -12,6 +12,7 @@ import { PREFETCH_OPTIONS, whenEnabled } from '@/hooks/queryUtils';
 import { useConnectionAttentionChange } from '@/hooks/useConnectionAttention';
 import { LOCAL_NODE, useConnectionWorkspace } from '@/pages/connections/shared';
 import React from 'react';
+import { useSWRConfig } from 'swr';
 import {
   NO_CONNECTIONS,
   type EditorConnections,
@@ -63,6 +64,43 @@ function hasTools(connection: Connection): boolean {
   );
 }
 
+/** Whether key is the SWR key of a model choices read of dag. */
+function isModelChoicesOf(key: unknown, dag: string): boolean {
+  if (!Array.isArray(key) || key[1] !== '/model-choices') {
+    return false;
+  }
+  const init = key[2] as { params?: { query?: { dag?: string } } } | null;
+  return init?.params?.query?.dag === dag;
+}
+
+/**
+ * Drops the model choices of dag, for every consumer, when its saved text
+ * or its connections change after they were first read, so that a field
+ * reads its consumer's choices again.
+ */
+function useModelChoicesReset(
+  dag: string | undefined,
+  saved: string | undefined,
+  connections: unknown
+): void {
+  const { mutate } = useSWRConfig();
+  const seen = React.useRef({ saved, connections });
+  React.useEffect(() => {
+    const before = seen.current;
+    seen.current = { saved, connections };
+    if (
+      !dag ||
+      before.connections === undefined ||
+      (before.saved === saved && before.connections === connections)
+    ) {
+      return;
+    }
+    void mutate((key) => isModelChoicesOf(key, dag), undefined, {
+      revalidate: true,
+    });
+  }, [connections, dag, mutate, saved]);
+}
+
 /**
  * Returns the connections of the DAG's workspace, or of the page's project
  * while projects are on, for the editor, with the tools of each one that
@@ -75,13 +113,16 @@ function hasTools(connection: Connection): boolean {
  * `retrying`, until the new one replaces it. It reads nothing and is
  * unavailable while connections are off, while workspace is null because
  * the DAG is not read yet, or for a DAG of a remote node, whose connections
- * this server does not serve. dag names the edited DAG in the list.
+ * this server does not serve. dag names the edited DAG in the list; the
+ * model choices of the DAG are read again when saved, its saved text, or
+ * the list changes.
  */
 export function useEditorConnections(
   workspace: string | null,
   remoteNode: string,
   spec: string | null,
-  dag?: string
+  dag?: string,
+  saved?: string
 ): EditorConnections {
   const enabled =
     useConfig().connectionsEnabled === true &&
@@ -100,6 +141,7 @@ export function useEditorConnections(
     { ...PREFETCH_OPTIONS, shouldRetryOnError: false }
   );
   const connections = enabled ? data?.connections : undefined;
+  useModelChoicesReset(dag, saved, connections);
 
   // Tools by workspace and name: another DAG's workspace has its own
   // connections. A key without an entry is not asked yet.

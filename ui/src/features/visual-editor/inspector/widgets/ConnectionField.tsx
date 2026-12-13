@@ -55,7 +55,6 @@ import {
   type Fallback,
   type ModelStep,
 } from './modelStep';
-import { useObjectData } from './ObjectTemplate';
 import { fieldTitle, FieldLabel } from './ValueOrReference';
 
 const USE_OPTION = 'connectionUse';
@@ -73,12 +72,11 @@ export function contextConnections(formContext: unknown): EditorConnections {
   );
 }
 
-/** The `removeOtherKeys` of the form, which a form without it lacks. */
-function contextRemoveKeys(formContext: unknown): (keys: string[]) => void {
-  return (
-    (formContext as Partial<InspectorFormContext> | undefined)
-      ?.removeOtherKeys ?? (() => undefined)
-  );
+/** The `editAtOnce` of the form, which a form without it lacks. */
+function contextEditAtOnce(
+  formContext: unknown
+): InspectorFormContext['editAtOnce'] | undefined {
+  return (formContext as Partial<InspectorFormContext> | undefined)?.editAtOnce;
 }
 
 /**
@@ -110,18 +108,26 @@ function choiceName(choice: Choice): string {
   }
 }
 
-/** What a connection field of a model step adds to its list. */
+/**
+ * What a connection field of a model step adds to its list. Only the
+ * step's model choices make a connection usable.
+ */
 interface ModelPick {
   /**
    * The first line, what the step takes with no connection, or null when
    * the step needs one.
    */
   fallback: string | null;
+  /** The connections that the step can use. */
+  usable: ReadonlySet<string>;
   /** Why the step cannot use a connection, by name. */
   reasons: ReadonlyMap<string, string>;
 }
 
-const NO_REASONS: ReadonlyMap<string, string> = new Map();
+/** Whether a model step can use a connection: null while its choices lack it. */
+function modelAccepts(model: ModelPick, name: string): boolean | null {
+  return model.usable.has(name) ? true : model.reasons.has(name) ? false : null;
+}
 
 function providerLabel(connection: EditorConnectionHint): string {
   // A provider that a newer server adds shows as it is named.
@@ -138,8 +144,9 @@ function matches(connection: EditorConnectionHint, needle: string): boolean {
 /**
  * The lines of the list for query: what a model step takes with no
  * connection, the current value when the field cannot use it, the usable
- * connections that match, those that a model step cannot use, and the
- * typed name when it is a valid name that no connection has.
+ * connections that match, those that a model step cannot use, and, but
+ * for a model step, the typed name when it is a valid name that no
+ * connection has.
  */
 function choicesFor(
   current: Choice | null,
@@ -177,6 +184,7 @@ function choicesFor(
     }
   }
   if (
+    !model &&
     text &&
     pattern?.test(text) &&
     !list.some((connection) => connection.name === text) &&
@@ -447,8 +455,10 @@ interface ConnectionPickerProps {
   pattern: RegExp | null;
   connections: ReadyConnections;
   locked: boolean;
-  /** For a model step: its first line and the connections it cannot use. */
+  /** For a model step: its first line and the connections it can use. */
   model?: ModelPick;
+  /** The ids of the elements that describe the trigger, such as warnings. */
+  describedBy?: string;
   onChange(value: string | undefined): void;
 }
 
@@ -469,6 +479,7 @@ function ConnectionPicker({
   connections,
   locked,
   model,
+  describedBy,
   onChange,
 }: ConnectionPickerProps): ReactElement {
   const { ts } = useI18n();
@@ -484,25 +495,25 @@ function ConnectionPicker({
     value,
     picker,
     select: onChange,
+    accepts: model ? (name) => modelAccepts(model, name) : undefined,
   });
   const page = (name: string) =>
     projectLink(connectionPath(name, workspace), project);
 
-  const reasons = model?.reasons ?? NO_REASONS;
-  const usable = list.filter(
-    (connection) =>
-      connectionFits(use, connection.provider) && !reasons.has(connection.name)
-  );
+  const fits = (connection: EditorConnectionHint) =>
+    connectionFits(use, connection.provider) &&
+    (!model || model.usable.has(connection.name));
+  const usable = list.filter(fits);
   const named = list.find((connection) => connection.name === value);
   const current: Choice | null = !value
     ? null
-    : named && connectionFits(use, named.provider) && !reasons.has(value)
+    : named && fits(named)
       ? { kind: 'listed', connection: named }
       : {
           kind: 'current',
           name: value,
           connection: named,
-          reason: reasons.get(value),
+          reason: model?.reasons.get(value),
         };
   const attention =
     current?.kind === 'listed' &&
@@ -621,6 +632,7 @@ function ConnectionPicker({
             )}
           </>
         }
+        describedBy={describedBy}
         belowTrigger={
           fix || addedLine ? (
             <>
@@ -664,15 +676,18 @@ function modelPickOf(
   step: ModelStep,
   ts: (text: string, values?: Record<string, string>) => string
 ): ModelPick {
+  const usable = new Set<string>();
   const reasons = new Map<string, string>();
   if (step.choices.state === 'ready') {
     for (const choice of step.choices.choices.connections) {
       if (choice.disabledReason) {
         reasons.set(choice.name, choice.disabledReason);
+      } else {
+        usable.add(choice.name);
       }
     }
   }
-  return { fallback: fallbackText(step.fallback, ts), reasons };
+  return { fallback: fallbackText(step.fallback, ts), usable, reasons };
 }
 
 /**
@@ -685,11 +700,14 @@ function modelPickOf(
  * whose read again failed, which shows the list read before. A cleared
  * field sends no value, so the key leaves the step.
  *
- * In the Model section of a step, the list also reads the step's model
- * choices: it starts with what the step takes with no connection, and
- * lists the connections that the step cannot use, each with why. A pick on
- * a chat step removes the old keys that the connection replaces. A
- * harness step whose CLI has no adapter keeps the field of its schema.
+ * In the Model section of a step, the step's model choices decide the
+ * list: it starts with what the step takes with no connection, offers the
+ * connections that the choices let the step use, and lists the others
+ * disabled, each with why. Without choices, the field takes the name as
+ * text, and a failed read can be read again. A pick on a chat step
+ * replaces its old keys in one edit; a chat step with a model list names
+ * its connections in the list's entries, so its field is locked. A harness
+ * step whose CLI has no adapter keeps the field of its schema.
  */
 export function ConnectionField(props: FieldProps): ReactElement {
   const {
@@ -705,6 +723,7 @@ export function ConnectionField(props: FieldProps): ReactElement {
   } = props;
   const { ts } = useI18n();
   const label = fieldTitle(props);
+  const warningsId = useId();
   const labelId = `${fieldPathId.$id}__label`;
   const locked = Boolean(disabled || readonly);
   const value =
@@ -715,22 +734,27 @@ export function ConnectionField(props: FieldProps): ReactElement {
         : String(formData);
   const send = (next: string | undefined) => onChange(next, fieldPathId.path);
   const connections = contextConnections(registry.formContext);
-  const step = useModelStep(props, connections, true);
-  const data = useObjectData();
-  // A pick of a connection on a chat step replaces its old keys, in the
-  // form and outside it. A cleared field keeps them.
+  const step = useModelStep(props, connections);
+  // A pick of a connection on a chat step replaces its old keys, shown in
+  // the form or not, in one edit. A cleared field keeps them.
+  const editAtOnce = contextEditAtOnce(registry.formContext);
   const pick = (next: string | undefined) => {
-    if (next !== undefined && step?.action === 'chat.completion') {
-      const values = (data ?? {}) as Record<string, unknown>;
-      const parent = fieldPathId.path.slice(0, -1);
-      for (const key of OLD_CHAT_KEYS) {
-        if (values[key] !== undefined) {
-          onChange(undefined, [...parent, key]);
-        }
-      }
-      contextRemoveKeys(registry.formContext)(OLD_CHAT_KEYS);
+    if (
+      next === undefined ||
+      step?.action !== 'chat.completion' ||
+      !editAtOnce
+    ) {
+      send(next);
+      return;
     }
-    send(next);
+    const parent = fieldPathId.path.slice(0, -1);
+    editAtOnce([
+      { path: fieldPathId.path, value: next },
+      ...OLD_CHAT_KEYS.map((key) => ({
+        path: [...parent, key],
+        value: undefined,
+      })),
+    ]);
   };
   const use = getUiOptions(uiSchema)[USE_OPTION] as ConnectionUse;
   const pattern = useMemo(
@@ -757,11 +781,18 @@ export function ConnectionField(props: FieldProps): ReactElement {
   if (step?.consumer === null && step.action === 'harness.run') {
     return <PlainField {...props} />;
   }
+  const warnings = step ? connectionWarnings(step, connections) : [];
+  const describedBy = warnings.length > 0 ? warningsId : undefined;
+  // A model step takes text, not the list, without its choices.
+  const asText =
+    typing ||
+    step?.choices.state === 'plain' ||
+    step?.choices.state === 'failed';
 
   let control: ReactElement;
   if (
     connections.state === 'ready' &&
-    !typing &&
+    !asText &&
     step?.choices.state !== 'loading'
   ) {
     control = (
@@ -772,14 +803,15 @@ export function ConnectionField(props: FieldProps): ReactElement {
         use={use}
         pattern={pattern}
         connections={connections}
-        locked={locked}
+        locked={locked || Boolean(step?.modelList)}
         model={step ? modelPickOf(step, ts) : undefined}
+        describedBy={describedBy}
         onChange={pick}
       />
     );
   } else if (
     (connections.state === 'loading' || connections.state === 'ready') &&
-    !typing
+    !asText
   ) {
     control = (
       <WaitingTrigger
@@ -794,9 +826,10 @@ export function ConnectionField(props: FieldProps): ReactElement {
       <Input
         id={fieldPathId.$id}
         aria-labelledby={labelId}
+        aria-describedby={describedBy}
         className="h-7 px-2 text-xs"
         value={value}
-        disabled={locked}
+        disabled={locked || Boolean(step?.modelList)}
         onFocus={() => setTyping(true)}
         onBlur={() => setTyping(false)}
         onChange={(event) =>
@@ -815,8 +848,23 @@ export function ConnectionField(props: FieldProps): ReactElement {
         description={schema.description}
       />
       {control}
-      {step && (
-        <FieldWarnings warnings={connectionWarnings(step, connections)} />
+      {step?.modelList && (
+        <p className="text-xs text-muted-foreground">
+          <I18nText text="Each entry of the model list names its own connection." />
+        </p>
+      )}
+      <FieldWarnings id={warningsId} warnings={warnings} />
+      {step?.choices.state === 'failed' && (
+        <p className={cn(LINE_CLASS, 'text-muted-foreground')}>
+          <I18nText text="Couldn't load the model choices." />
+          <button
+            type="button"
+            onClick={step.choices.retry}
+            className={ACTION_CLASS}
+          >
+            <I18nText text="Try again" />
+          </button>
+        </p>
       )}
       {(connections.state === 'failed' ||
         (connections.state === 'ready' && connections.readFailed)) && (

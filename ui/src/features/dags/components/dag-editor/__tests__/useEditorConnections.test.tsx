@@ -16,6 +16,12 @@ import { useEditorConnections } from '../useEditorConnections';
 
 vi.mock('@/hooks/api', () => ({ useClient: vi.fn(), useQuery: vi.fn() }));
 vi.mock('@/hooks/useSSE', () => ({ useSSE: vi.fn() }));
+// The global mutate of the SWR cache.
+const mutateCache = vi.hoisted(() => vi.fn());
+vi.mock('swr', async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  useSWRConfig: () => ({ mutate: mutateCache }),
+}));
 
 // useQuery's swr-openapi type is too deep for tsc to instantiate against
 // the mock helpers, so the mocks are given minimal shapes here.
@@ -80,6 +86,48 @@ beforeEach(() => {
 });
 
 describe('useEditorConnections', () => {
+  // The model choices depend on the saved DAG and on the connections: a
+  // change of either drops those of the DAG, for every consumer, and no
+  // other change reads them again.
+  it('drops the model choices of the DAG when it is saved or its list changes', () => {
+    const wrapper = ({ children }: { children: React.ReactNode }) => (
+      <ConfigContext.Provider value={{ connectionsEnabled: true } as Config}>
+        <ProjectContext.Provider
+          value={{ enabled: false } as ProjectContextValue}
+        >
+          {children}
+        </ProjectContext.Provider>
+      </ConfigContext.Provider>
+    );
+    const { rerender } = renderHook(
+      (props: { spec: string; saved: string }) =>
+        useEditorConnections('', 'local', props.spec, 'demo', props.saved),
+      { wrapper, initialProps: { spec: 'a', saved: 'a' } }
+    );
+    rerender({ spec: 'ab', saved: 'a' });
+    expect(mutateCache).not.toHaveBeenCalled();
+
+    rerender({ spec: 'ab', saved: 'ab' });
+    expect(mutateCache).toHaveBeenCalledTimes(1);
+    const [matches] = mutateCache.mock.calls[0] as [(key: unknown) => boolean];
+    const key = (dag: string, consumer: string) => [
+      '/',
+      '/model-choices',
+      { params: { query: { dag, consumer, remoteNode: 'local' } } },
+    ];
+    expect(matches(key('demo', 'claude'))).toBe(true);
+    expect(matches(key('demo', 'chat.completion'))).toBe(true);
+    expect(matches(key('other', 'claude'))).toBe(false);
+    expect(matches(['/', '/connections', {}])).toBe(false);
+
+    useQueryMock.mockReturnValue({
+      data: { connections: [{ ...tracker, status: 'connected' }] },
+      mutate,
+    });
+    rerender({ spec: 'ab', saved: 'ab' });
+    expect(mutateCache).toHaveBeenCalledTimes(2);
+  });
+
   // This server does not serve a remote node's connections: a request would
   // be refused, so none is sent.
   it('reads nothing for a DAG of a remote node', () => {

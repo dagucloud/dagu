@@ -101,6 +101,8 @@ export interface DagDocModel {
   dagType: DagType;
   /** True when document 0 has a DAG-level `llm` block, which steps inherit. */
   hasLLM: boolean;
+  /** The DAG-level keys that model steps inherit, when document 0 has any. */
+  modelDefaults?: ModelDefaults;
   stepsForm: StepsForm;
   steps: StepView[];
   handlers: StepView[];
@@ -110,6 +112,23 @@ export interface DagDocModel {
    * that reads the tree of the text reads this text.
    */
   sanitizedText?: string;
+}
+
+/**
+ * The DAG-level keys of a document that its model steps take when they name
+ * none (Spec 093 Keys).
+ */
+export interface ModelDefaults {
+  /**
+   * The `llm` block: its literal `connection` and single `model`, and
+   * whether it sets `provider` or a model list, which replace a connection
+   * of the base config.
+   */
+  llm?: { connection?: string; model?: string; replacesConnection: boolean };
+  /** The `provider` of the `harness` block. */
+  harnessProvider?: string;
+  /** The names of the custom harnesses of `harnesses`. */
+  harnesses?: string[];
 }
 
 export interface NewStep {
@@ -298,6 +317,7 @@ export interface ReferenceInputProps {
   id?: string;
   'aria-label'?: string;
   'aria-invalid'?: boolean;
+  'aria-describedby'?: string;
   onBlur?(): void;
   /** Called for a key that the open list does not use. */
   onKeyDown?(event: KeyboardEvent): void;

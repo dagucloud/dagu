@@ -1607,6 +1607,13 @@ export const baseGerman = {
     '{model} hat auf {connection} keine Effort-Stufe {effort}.',
   'The provider rejected the key of {connection}. A manager can rotate it on the Connections page.':
     'Der Anbieter hat den Schlüssel von {connection} abgelehnt. Ein Manager kann ihn auf der Seite „Verbindungen“ rotieren.',
+  'Agent CLI': 'Agent-CLI',
+  Model: 'Modell',
+  Effort: 'Aufwand',
+  "Couldn't load the model choices.":
+    'Die Modellauswahl konnte nicht geladen werden.',
+  'Each entry of the model list names its own connection.':
+    'Jeder Eintrag der Modellliste nennt seine eigene Verbindung.',
   Routes: 'Wege',
   'Add entry': 'Eintrag hinzufügen',
   Targets: 'Ziele',

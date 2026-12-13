@@ -1595,6 +1595,12 @@ export const baseJapanese = {
     '{connection} の {model} にはエフォートレベル {effort} がありません。',
   'The provider rejected the key of {connection}. A manager can rotate it on the Connections page.':
     'プロバイダーが {connection} のキーを拒否しました。マネージャーは接続ページでキーをローテーションできます。',
+  'Agent CLI': 'エージェント CLI',
+  Model: 'モデル',
+  Effort: '推論の強さ',
+  "Couldn't load the model choices.": 'モデルの候補を読み込めませんでした。',
+  'Each entry of the model list names its own connection.':
+    'モデルリストの各エントリーが自身の接続を指定します。',
   Routes: 'ルート',
   'Add entry': 'エントリを追加',
   Targets: 'ターゲット',

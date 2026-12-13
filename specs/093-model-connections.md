@@ -161,10 +161,9 @@ Implemented so far:
   `chat.completion`, `agent.run`, and `harness.run`; the first item of the
   Connection select, and the connections that the step cannot use, listed
   disabled with the reason; the models by display name; the effort levels;
-  the removal of a chat step's old keys at a pick; and the warnings. A
-  `harness.run` step that takes its CLI from the DAG-level `harness` block,
-  and each `fallback` entry, keep the fields of their schema. The first
-  item of a `harness.run` step names the CLI's own sign-in also under
+  the removal of a chat step's old keys at a pick; and the warnings. Each
+  `fallback` entry keeps the fields of its schema. The first item of a
+  `harness.run` step names the CLI's own sign-in also under
   [Policy](#policy), which the editor does not read.
 
 Not implemented yet: shared keys, the items 4 and 6 of the

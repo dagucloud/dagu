@@ -161,7 +161,8 @@ const MODEL_FIELDS: Record<string, UiSchema> = {
 function modelSectionUiSchema(
   action: ModelAction,
   properties: string[],
-  entries: UiSchema
+  entries: UiSchema,
+  translate: (text: string) => string
 ): UiSchema {
   const section = MODEL_SECTIONS[action].filter((name) =>
     properties.includes(name)
@@ -171,7 +172,7 @@ function modelSectionUiSchema(
   }
   const uiSchema: UiSchema = {};
   for (const name of section) {
-    const title = MODEL_TITLES[name];
+    const title = translate(MODEL_TITLES[name]!);
     const plain: UiSchema = { ...entries[name], 'ui:title': title };
     if (name === PROVIDER_PROPERTY) {
       // The provider of a chat step is one of its old keys, not a CLI.
@@ -214,12 +215,14 @@ function modelSectionUiSchema(
  * type use the FreeValue field and long text uses a text area. Enums keep
  * the select widgets of the theme. Nested objects, and the objects of
  * arrays, get their own entries. The config of a model step, by action,
- * gets its Model section (`modelSectionUiSchema`).
+ * gets its Model section (`modelSectionUiSchema`), whose titles translate
+ * renders in the reader's language.
  */
 export function buildUiSchema(
   withSchema: JSONSchema,
   connectionPattern?: string,
-  action?: string
+  action?: string,
+  translate: (text: string) => string = (text) => text
 ): UiSchema {
   const uiSchema: UiSchema = {};
   const connectionUse = connectionPattern
@@ -242,7 +245,10 @@ export function buildUiSchema(
     Object.assign(uiSchema, mcpCallUiSchema(properties));
   }
   if (action !== undefined && isModelAction(action)) {
-    Object.assign(uiSchema, modelSectionUiSchema(action, properties, uiSchema));
+    Object.assign(
+      uiSchema,
+      modelSectionUiSchema(action, properties, uiSchema, translate)
+    );
   }
   return uiSchema;
 }

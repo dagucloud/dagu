@@ -21,17 +21,22 @@ export function PlainField(props: FieldProps): ReactElement {
   return <SchemaField {...props} uiSchema={plain ?? {}} errorSchema={nested} />;
 }
 
-/** The warnings of a field, which block neither a save nor a run. */
+/**
+ * The warnings of a field, which block neither a save nor a run. id names
+ * them for the `aria-describedby` of the field's control.
+ */
 export function FieldWarnings({
+  id,
   warnings,
 }: {
+  id: string;
   warnings: FieldWarning[];
 }): ReactElement | null {
   if (warnings.length === 0) {
     return null;
   }
   return (
-    <div className="space-y-0.5">
+    <div id={id} className="space-y-0.5">
       {warnings.map((warning) => (
         <p
           key={warning.text}

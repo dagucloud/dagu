@@ -8,7 +8,11 @@ import type {
   TemplatesType,
 } from '@rjsf/utils';
 import { schemaFormWidgets } from '@/features/dags/components/dag-execution/schemaFormWidgets';
-import type { EditorConnections, ReferenceCandidate } from '../../contracts';
+import type {
+  EditorConnections,
+  ModelDefaults,
+  ReferenceCandidate,
+} from '../../contracts';
 import { ConnectionField } from './ConnectionField';
 import { KeyValueField } from './KeyValueWidget';
 import { JsonValueField } from './JsonValueField';
@@ -61,10 +65,13 @@ export interface InspectorFormContext {
    */
   changesAt(path: FieldPathList, removesRow: boolean): void;
   /**
-   * Removes keys of the step's `with` that the form does not show, such as
-   * the old keys of a chat step that a picked connection replaces.
+   * Writes changes of the step's `with`, shown in the form or not, after
+   * the pending ones and as one undo step, as when a picked connection
+   * replaces the old keys of a chat step.
    */
-  removeOtherKeys(keys: string[]): void;
+  editAtOnce(changes: { path: FieldPathList; value: unknown }[]): void;
+  /** The DAG-level keys that a model step inherits, from the draft. */
+  modelDefaults?: ModelDefaults;
 }
 
 /** Widgets of the parameters form: the Dagu widgets with reference-aware text. */

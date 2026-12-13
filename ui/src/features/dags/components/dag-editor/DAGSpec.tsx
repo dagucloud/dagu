@@ -696,7 +696,8 @@ function DAGSpec({
     completionWorkspace,
     remoteNode,
     currentValue,
-    fileName
+    fileName,
+    serverSpec ?? undefined
   );
 
   // The validation trails the text: after a `type` key is removed, the type

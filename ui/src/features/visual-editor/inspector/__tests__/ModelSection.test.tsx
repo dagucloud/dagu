@@ -22,7 +22,8 @@ import {
 } from '@/api/v1/schema';
 import { connectionHint } from '@/features/dags/components/dag-editor/__tests__/connectionHint';
 import type { DagEditOp, EditorConnections } from '../../contracts';
-import { applyEdit, parseDagDoc, parseDagDocLenient } from '../../doc';
+import { parseDagDoc, parseDagDocLenient, resolveStepNames } from '../../doc';
+import { useEditSession, type EditSession } from '../../useEditSession';
 import {
   PARAMETERS_DEBOUNCE_MS,
   ParametersSection,
@@ -37,9 +38,11 @@ vi.mock('@/pages/connections/shared', async (importOriginal) => ({
   useConnectionAccess: () => ({ canTest: true, canManage: true }),
 }));
 
-// The model choices that GET /model-choices answers, by consumer.
+// The model choices that GET /model-choices answers, by consumer, and the
+// consumers of the reads.
 const api = vi.hoisted(() => ({
   choices: {} as Record<string, unknown>,
+  reads: [] as string[],
 }));
 
 // Another query, which a call site makes always or never, reads as in the
@@ -49,6 +52,7 @@ vi.mock('@/hooks/api', async (importOriginal) => {
   const { default: useSWR } = await import('swr');
   type Init = { params: { query: { consumer: string } } } | null;
   const readChoices = async (init: Init) => {
+    api.reads.push(init!.params.query.consumer);
     const choices = api.choices[init!.params.query.consumer];
     if (!choices) throw new Error('no choices');
     return choices;
@@ -146,6 +150,7 @@ const connections: EditorConnections = {
 
 beforeEach(() => {
   api.choices = {};
+  api.reads = [];
 });
 
 /** The YAML of a DAG whose one step is action with the `with` block. */
@@ -165,29 +170,39 @@ function dagText(action: string, withBlock: Record<string, unknown>): string {
 
 /**
  * Renders the parameters of the first step of text as the editor does: each
- * edit goes through applyEdit, and the step is parsed back from the text.
+ * edit goes through an edit session, and the step and the DAG-level keys
+ * are parsed back from the text.
  */
 function setup(text: string) {
-  const doc = { text, ops: [] as DagEditOp[] };
+  const doc = {
+    text,
+    ops: [] as DagEditOp[],
+    session: null as EditSession | null,
+  };
   function Editor() {
-    const [shown, setShown] = useState(doc.text);
-    const step = useMemo(() => parseDagDocLenient(shown).steps[0]!, [shown]);
-    const onEdit = useCallback((op: DagEditOp) => {
-      doc.ops.push(op);
-      const result = applyEdit(doc.text, op);
-      if (!result.ok) throw new Error(result.message);
-      doc.text = result.text;
-      setShown(result.text);
-    }, []);
+    const [shown, setShown] = useState(text);
+    doc.text = shown;
+    const model = useMemo(() => parseDagDocLenient(shown), [shown]);
+    const names = useMemo(() => resolveStepNames(model), [model]);
+    const session = useEditSession({ text: shown, setText: setShown, names });
+    doc.session = session;
+    const onEdit = useCallback(
+      (op: DagEditOp) => {
+        doc.ops.push(op);
+        session.apply(op);
+      },
+      [session]
+    );
     return (
       <ParametersSection
-        step={step}
+        step={model.steps[0]!}
         readOnly={false}
         onEdit={onEdit}
         fieldIssues={{}}
         schema={realSchema!}
         customActions={[]}
         connections={connections}
+        modelDefaults={model.modelDefaults}
         candidates={[]}
       />
     );
@@ -201,6 +216,8 @@ function setup(text: string) {
   render(<Editor />, { wrapper });
   return {
     ops: doc.ops,
+    text: () => doc.text,
+    undo: () => act(() => doc.session!.undo()),
     withValue: () => parseDagDoc(doc.text).steps[0]?.value.with,
   };
 }
@@ -347,11 +364,13 @@ describe.skipIf(!realSchema)('Model section', () => {
       api.choices.claude = claudeChoices();
       await shown({ connection: 'anthropic-main', model: 'claude-sonet-4-6' });
 
-      expect(
-        screen.getByText(
-          'claude-sonet-4-6 is not a model of anthropic-main. Did you mean claude-sonnet-4-6?'
-        )
-      ).toBeVisible();
+      const warning = screen.getByText(
+        'claude-sonet-4-6 is not a model of anthropic-main. Did you mean claude-sonnet-4-6?'
+      );
+      expect(warning).toBeVisible();
+      expect(await picker('Model')).toHaveAccessibleDescription(
+        warning.textContent!
+      );
     });
 
     it.each([
@@ -369,6 +388,25 @@ describe.skipIf(!realSchema)('Model section', () => {
 
       expect(screen.queryByText(/is not a model of/)).toBeNull();
     });
+
+    // The allowed_models of stale lack both models; the exemptions come
+    // first.
+    it.each([
+      ['a reference', '${MODEL}', false],
+      ['a truncated catalog', OPUS.id, true],
+    ])(
+      'gives no allowed_models warning for %s',
+      async (_, model, truncated) => {
+        api.choices.claude = claudeChoices({
+          connections: [
+            choice('stale', { allowedModels: [SONNET.id], truncated }),
+          ],
+        });
+        await shown({ connection: 'stale', model });
+
+        expect(screen.queryByText(/does not allow the model/)).toBeNull();
+      }
+    );
 
     it('warns of an effort level that the model lacks', async () => {
       api.choices.claude = claudeChoices();
@@ -406,22 +444,21 @@ describe.skipIf(!realSchema)('Model section', () => {
       llmModel: undefined,
       efforts: [],
     });
-    const { withValue } = setup(
-      [
-        'steps:',
-        '  - name: s',
-        '    action: chat.completion',
-        '    with:',
-        '      prompt: hi',
-        '      provider: openai',
-        '      model: gpt-5',
-        '      base_url: https://llm.example.com/v1',
-        '      api_key_name: LLM_KEY',
-        '      thinking:',
-        '        enabled: true',
-        '',
-      ].join('\n')
-    );
+    const original = [
+      'steps:',
+      '  - name: s',
+      '    action: chat.completion',
+      '    with:',
+      '      prompt: hi',
+      '      provider: openai # the old keys',
+      '      model: gpt-5',
+      '      base_url: https://llm.example.com/v1',
+      '      api_key_name: LLM_KEY',
+      '      thinking:',
+      '        enabled: true',
+      '',
+    ].join('\n');
+    const { withValue, text, undo } = setup(original);
 
     expect(await picker('Connection')).toHaveTextContent(
       "No connection: the step's provider settings"
@@ -436,5 +473,144 @@ describe.skipIf(!realSchema)('Model section', () => {
       thinking: { enabled: true },
       connection: 'anthropic-main',
     });
+    // The pick is one edit: one undo gives the text back as it was.
+    undo();
+    expect(text()).toBe(original);
+  });
+
+  it('locks the connection of a chat step with a model list', async () => {
+    api.choices['chat.completion'] = claudeChoices();
+    const { ops } = setup(
+      dagText('chat.completion', {
+        prompt: 'hi',
+        model: [{ connection: 'anthropic-main', name: SONNET.id }],
+        base_url: 'https://llm.example.com/v1',
+      })
+    );
+
+    expect(await picker('Connection')).toBeDisabled();
+    expect(
+      screen.getByText('Each entry of the model list names its own connection.')
+    ).toBeVisible();
+    await flush();
+    expect(ops).toEqual([]);
+  });
+
+  describe('the harness of a harness.run step', () => {
+    it('is the provider of the DAG-level harness block', async () => {
+      api.choices.claude = claudeChoices();
+      setup(
+        [
+          'harness:',
+          '  provider: claude',
+          dagText('harness.run', { prompt: 'hi' }),
+        ].join('\n')
+      );
+
+      expect(await picker('Connection')).toHaveTextContent(
+        "The CLI's own sign-in"
+      );
+      expect(api.reads).toEqual(['claude']);
+    });
+
+    it('is a custom harness that shadows a built-in CLI', () => {
+      api.choices.claude = claudeChoices();
+      setup(
+        [
+          'harnesses:',
+          '  claude:',
+          '    binary: my-claude',
+          dagText('harness.run', { provider: 'claude', prompt: 'hi' }),
+        ].join('\n')
+      );
+
+      expect(screen.queryByRole('button', { name: /^Connection/ })).toBeNull();
+      expect(api.reads).toEqual([]);
+    });
+  });
+
+  it('takes the name as text while the choices fail to load', async () => {
+    const { withValue } = setup(
+      dagText('agent.run', { provider: 'claude', prompt: 'hi' })
+    );
+    const retry = await screen.findByRole('button', { name: 'Try again' });
+    expect(screen.getByText("Couldn't load the model choices.")).toBeVisible();
+
+    // No list makes a connection pickable: the name is typed.
+    expect(screen.queryByRole('button', { name: /^Connection/ })).toBeNull();
+    fireEvent.change(screen.getByRole('textbox', { name: 'Connection' }), {
+      target: { value: 'anthropic-main' },
+    });
+    await flush();
+    expect(withValue()).toMatchObject({ connection: 'anthropic-main' });
+
+    api.choices.claude = claudeChoices();
+    fireEvent.click(retry);
+    expect(await picker('Connection')).toHaveTextContent('anthropic-main');
+  });
+
+  it("takes the draft's llm.connection and llm.model", async () => {
+    // The saved DAG names anthropic-main; the draft names stale.
+    api.choices.claude = claudeChoices();
+    setup(
+      [
+        'llm:',
+        '  connection: stale',
+        `  model: ${OPUS.id}`,
+        dagText('agent.run', { provider: 'claude', prompt: 'hi' }),
+      ].join('\n')
+    );
+
+    expect(await picker('Connection')).toHaveTextContent(
+      'Project default (stale)'
+    );
+    // The warnings check the inherited model.
+    expect(
+      screen.getByText('stale does not allow the model claude-opus-4-7.')
+    ).toBeVisible();
+  });
+
+  it('reads the choices once for each consumer', async () => {
+    api.choices.claude = claudeChoices();
+    api.choices.codex = claudeChoices();
+    setup(dagText('agent.run', { provider: 'claude', prompt: 'hi' }));
+    await picker('Connection');
+
+    const prompt = screen.getByRole('textbox', { name: /^prompt/i });
+    for (const value of ['h', 'he', 'hey']) {
+      fireEvent.change(prompt, { target: { value } });
+    }
+    await flush();
+    const cli = screen.getByRole('combobox', { name: 'Agent CLI' });
+    fireEvent.change(cli, { target: { value: 'codex' } });
+    await flush();
+    await picker('Connection');
+    fireEvent.change(cli, { target: { value: 'claude' } });
+    await flush();
+    await picker('Connection');
+
+    expect(api.reads).toEqual(['claude', 'codex']);
+  });
+
+  it('moves the focus to the text box at a picked reference', async () => {
+    api.choices.claude = claudeChoices();
+    setup(
+      dagText('agent.run', {
+        provider: 'claude',
+        connection: 'anthropic-main',
+        prompt: 'hi',
+      })
+    );
+
+    const trigger = await picker('Model');
+    trigger.focus();
+    fireEvent.keyDown(trigger, { key: 'ArrowDown' });
+    const search = screen.getByRole('combobox', { name: 'Search models' });
+    fireEvent.change(search, { target: { value: '${MODEL}' } });
+    fireEvent.keyDown(search, { key: 'Enter' });
+
+    const box = await screen.findByRole('textbox', { name: 'Model' });
+    expect(box).toHaveValue('${MODEL}');
+    expect(box).toHaveFocus();
   });
 });

@@ -1535,6 +1535,12 @@ export const baseChinese = {
     '{connection} 上的 {model} 没有推理强度 {effort}。',
   'The provider rejected the key of {connection}. A manager can rotate it on the Connections page.':
     '提供商拒绝了 {connection} 的密钥。管理员可以在“连接”页面轮换密钥。',
+  'Agent CLI': '智能体 CLI',
+  Model: '模型',
+  Effort: '推理强度',
+  "Couldn't load the model choices.": '无法加载模型选项。',
+  'Each entry of the model list names its own connection.':
+    '模型列表的每个条目各自指定连接。',
   Routes: '路由',
   'Add entry': '添加条目',
   Targets: '目标',

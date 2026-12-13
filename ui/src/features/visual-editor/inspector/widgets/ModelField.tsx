@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import type { FieldProps } from '@rjsf/utils';
-import { useId, type ReactElement } from 'react';
+import { useId, useLayoutEffect, useRef, type ReactElement } from 'react';
 import { ReferenceInput } from '@/features/visual-editor/references';
 import { useI18n } from '@/i18n/I18nProvider';
 import { I18nText } from '@/i18n/I18nText';
@@ -81,6 +81,7 @@ function ModelPicker({
   models,
   placeholder,
   locked,
+  describedBy,
   onChange,
 }: {
   id: string;
@@ -89,6 +90,7 @@ function ModelPicker({
   models: CatalogModel[];
   placeholder: string;
   locked: boolean;
+  describedBy?: string;
   onChange(value: string | undefined): void;
 }): ReactElement {
   const { ts } = useI18n();
@@ -115,6 +117,7 @@ function ModelPicker({
         </span>
       }
       disabled={locked}
+      describedBy={describedBy}
       searchLabel={ts('Search models')}
       listLabel={ts('Models')}
       search={(query) => {
@@ -165,8 +168,9 @@ function ModelPicker({
  * Forms). While the step takes a model connection, it suggests the models
  * of the connection's catalog by display name, and warns of a model that
  * the catalog or `allowed_models` lacks. A reference, a model without a
- * catalog, and the text box while it has the focus take text. A step that
- * takes no connection, and a model list, keep the field of the schema.
+ * catalog, and the text box while it has the focus take text; a picked
+ * reference moves the focus to the text box. A step that takes no
+ * connection, and a model list, keep the field of the schema.
  */
 export function ModelField(props: FieldProps): ReactElement {
   const { formData, onChange, fieldPathId, disabled, readonly, registry } =
@@ -174,6 +178,22 @@ export function ModelField(props: FieldProps): ReactElement {
   const { ts } = useI18n();
   const typing = useFocusWithin<HTMLDivElement>();
   const step = useModelStep(props, contextConnections(registry.formContext));
+  const warningsId = useId();
+  // A reference picked from the list is edited in the text box that
+  // replaces the list, which takes the focus once it renders.
+  const focusText = useRef(false);
+  const controlId = fieldPathId.$id;
+  useLayoutEffect(() => {
+    const control = document.getElementById(controlId);
+    if (
+      focusText.current &&
+      (control instanceof HTMLInputElement ||
+        control instanceof HTMLTextAreaElement)
+    ) {
+      focusText.current = false;
+      control.focus();
+    }
+  });
   const isText =
     formData === undefined ||
     typeof formData === 'string' ||
@@ -190,6 +210,13 @@ export function ModelField(props: FieldProps): ReactElement {
   const placeholder = step.inheritedModel
     ? ts('Project default model ({model})', { model: step.inheritedModel })
     : ts('Choose a model');
+  const warnings = modelWarnings(step);
+  const describedBy = warnings.length > 0 ? warningsId : undefined;
+  const pick = (next: string | undefined) => {
+    focusText.current =
+      next !== undefined && findReferenceTokens(next).length > 0;
+    send(next);
+  };
 
   let control: ReactElement;
   if (step.choices.state === 'loading') {
@@ -214,7 +241,8 @@ export function ModelField(props: FieldProps): ReactElement {
         models={models}
         placeholder={placeholder}
         locked={locked}
-        onChange={send}
+        describedBy={describedBy}
+        onChange={pick}
       />
     );
   } else {
@@ -223,6 +251,7 @@ export function ModelField(props: FieldProps): ReactElement {
         <ReferenceInput
           id={fieldPathId.$id}
           aria-label={label}
+          aria-describedby={describedBy}
           value={value}
           placeholder={placeholder}
           candidates={contextCandidates(registry.formContext)}
@@ -241,7 +270,7 @@ export function ModelField(props: FieldProps): ReactElement {
         description={props.schema.description}
       />
       {control}
-      <FieldWarnings warnings={modelWarnings(step)} />
+      <FieldWarnings id={warningsId} warnings={warnings} />
     </div>
   );
 }
@@ -261,7 +290,12 @@ export function EffortField(props: FieldProps): ReactElement {
     props;
   const { ts } = useI18n();
   const step = useModelStep(props, contextConnections(registry.formContext));
-  if (!takesConnection(step) || step.choices.state === 'plain') {
+  const warningsId = useId();
+  if (
+    !takesConnection(step) ||
+    step.choices.state === 'plain' ||
+    step.choices.state === 'failed'
+  ) {
     return <PlainField {...props} />;
   }
   const label = fieldTitle(props);
@@ -269,6 +303,7 @@ export function EffortField(props: FieldProps): ReactElement {
   const value = textOf(formData);
   const levels = effortLevels(step);
   const kept = value !== '' && !levels.includes(value) ? value : undefined;
+  const warnings = effortWarnings(step);
 
   const control =
     step.choices.state === 'loading' ? (
@@ -282,6 +317,7 @@ export function EffortField(props: FieldProps): ReactElement {
       <select
         id={fieldPathId.$id}
         aria-labelledby={labelId}
+        aria-describedby={warnings.length > 0 ? warningsId : undefined}
         className={SELECT_CLASS}
         value={kept === undefined ? value : KEPT_LEVEL}
         disabled={Boolean(disabled || readonly)}
@@ -309,7 +345,7 @@ export function EffortField(props: FieldProps): ReactElement {
         description={props.schema.description}
       />
       {control}
-      <FieldWarnings warnings={effortWarnings(step)} />
+      <FieldWarnings id={warningsId} warnings={warnings} />
     </div>
   );
 }
