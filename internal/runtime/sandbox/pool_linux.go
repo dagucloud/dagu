@@ -98,6 +98,9 @@ func takeID(ctx context.Context, ids config.SandboxRange, log io.Writer) (uint32
 			if _, ok := refused[uid]; ok || isOutOfUse(uid) {
 				continue
 			}
+			if err := ctx.Err(); err != nil {
+				return 0, nil, err
+			}
 			lock, err := tryLockID(uid)
 			if err != nil {
 				return 0, nil, err
@@ -106,8 +109,12 @@ func takeID(ctx context.Context, ids config.SandboxRange, log io.Writer) (uint32
 				busy = true
 				continue
 			}
-			if err := checkAssignment(uid); err != nil {
+			if err := checkAssignment(ctx, uid); err != nil {
 				unlockID(lock)
+				// A probe that the end of ctx stopped refuses no ID.
+				if ctxErr := ctx.Err(); ctxErr != nil {
+					return 0, nil, ctxErr
+				}
 				refused[uid] = err
 				continue
 			}
@@ -129,12 +136,13 @@ func takeID(ctx context.Context, ids config.SandboxRange, log io.Writer) (uint32
 }
 
 // checkAssignment checks that a step can run as the ID uid: the ID is no
-// account or group of the host, and a child process can switch to it.
-func checkAssignment(uid uint32) error {
+// account or group of the host, and a child process can switch to it until
+// ctx ends.
+func checkAssignment(ctx context.Context, uid uint32) error {
 	if err := checkFreeID(uid, hostAccounts); err != nil {
 		return err
 	}
-	return checkSwitch(uid, uid)
+	return checkSwitch(ctx, uid, uid)
 }
 
 // exhausted is the error of a range whose every ID is out of use or refused.
@@ -166,7 +174,7 @@ func probeSwitch(ids config.SandboxRange) (bool, error) {
 		if lock == nil {
 			continue
 		}
-		err = checkSwitch(uid, uid)
+		err = checkSwitch(context.Background(), uid, uid)
 		unlockID(lock)
 		return true, err
 	}

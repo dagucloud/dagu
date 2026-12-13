@@ -166,15 +166,19 @@ func TestPoolStepsOnOneFolderTakeTurns(t *testing.T) {
 
 // Spec 103, "When cleanup fails": a step that cannot stop the processes of
 // its restricted user, before it starts or at its end, cannot undo a Begin
-// that failed, or finds a change of git fails its run and keeps that user out
-// of use. No step of this or another process takes it until the process
-// exits.
+// that failed, cannot remove its folders or give the work directory back, or
+// finds a change of git fails its run and keeps that user out of use. No step
+// of this or another process takes it until the process exits.
 func TestPoolUnsafeExitKeepsTheUser(t *testing.T) {
 	requireIsolation(t)
 	ctx := context.Background()
 	failKill := func(t *testing.T) {
 		listProcesses = func(uint32) ([]int, error) { return nil, unix.EACCES }
 		t.Cleanup(func() { listProcesses = userProcesses })
+	}
+	failRemoval := func(t *testing.T) {
+		removeStepFolder = func(string) error { return unix.EBUSY }
+		t.Cleanup(func() { removeStepFolder = os.RemoveAll })
 	}
 	for name, unsafe := range map[string]func(t *testing.T, workDir string) error{
 		"initial kill": func(t *testing.T, workDir string) error {
@@ -187,6 +191,29 @@ func TestPoolUnsafeExitKeepsTheUser(t *testing.T) {
 			// its undo.
 			require.NoError(t, os.MkdirAll(filepath.Join(workDir, "repo", ".git", strings.Repeat("d/", maxWalkDepth-1)), 0o750))
 			_, err := beginStep(t, ctx, testRequest(t, workDir, workDir))
+			return err
+		},
+		"rollback removal": func(t *testing.T, workDir string) error {
+			// The handoff fails at a device node, and the undo cannot
+			// remove the folder of the step.
+			require.NoError(t, unix.Mknod(filepath.Join(workDir, "disk"), unix.S_IFCHR|0o600, int(unix.Mkdev(1, 3)))) // #nosec G115 -- a small device number.
+			failRemoval(t)
+			_, err := beginStep(t, ctx, testRequest(t, workDir, workDir))
+			return err
+		},
+		"teardown removal": func(t *testing.T, workDir string) error {
+			step, err := beginStep(t, ctx, testRequest(t, workDir, workDir))
+			require.NoError(t, err)
+			failRemoval(t)
+			return step.End(ctx)
+		},
+		"teardown chown": func(t *testing.T, workDir string) error {
+			step, err := beginStep(t, ctx, testRequest(t, workDir, workDir))
+			require.NoError(t, err)
+			giveBack = func(*fsEntry, int, int) error { return unix.EIO }
+			t.Cleanup(func() { giveBack = chownFD })
+			err = step.End(ctx)
+			assert.ErrorIs(t, CheckWorkDir(workDir), ErrRunAborted, "the work directory stays marked")
 			return err
 		},
 		"teardown kill": func(t *testing.T, workDir string) error {

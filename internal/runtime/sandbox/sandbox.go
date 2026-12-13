@@ -546,20 +546,12 @@ func CheckWorkDir(workDir string) error {
 	if err != nil {
 		return fmt.Errorf("resolve the work directory %s: %w", workDir, err)
 	}
-	// An earlier release made the marker next to the work directory as the
-	// path names it, also when that path is a link.
-	lexical, err := filepath.Abs(workDir)
-	if err != nil {
-		return fmt.Errorf("resolve the work directory %s: %w", workDir, err)
-	}
-	for _, path := range []string{marker, lexical + handoffSuffix} {
-		_, err = os.Lstat(path)
-		switch {
-		case err == nil:
-			return notGivenBack(workDir, path)
-		case !errors.Is(err, fs.ErrNotExist):
-			return fmt.Errorf("read %s: %w: %w", path, err, ErrRunAborted)
-		}
+	_, err = os.Lstat(marker)
+	switch {
+	case err == nil:
+		return notGivenBack(workDir, marker)
+	case !errors.Is(err, fs.ErrNotExist):
+		return fmt.Errorf("read %s: %w: %w", marker, err, ErrRunAborted)
 	}
 	return nil
 }

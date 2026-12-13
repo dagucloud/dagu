@@ -114,7 +114,7 @@ func resolveGitPointer(path string, prefix string) (string, error) {
 // readGitPointer reads the regular file of path. It does not wait at a FIFO,
 // which would hold Begin until a writer opens it.
 func readGitPointer(path string) ([]byte, error) {
-	file, err := os.OpenFile(path, os.O_RDONLY|unix.O_NONBLOCK, 0) // #nosec G304 -- a file of the work directory, read as data.
+	file, err := os.OpenFile(path, os.O_RDONLY|unix.O_NONBLOCK, 0) // #nosec G304 G703 -- a file of the work directory, read as data.
 	if err != nil {
 		return nil, err
 	}
@@ -136,7 +136,7 @@ func (iso *isolation) discoverGit() error {
 		if !iso.insideWork(dir) {
 			return fmt.Errorf("agent step %q: %s names the git folder %s, which is not in the work directory of the run", iso.step, from, dir)
 		}
-		info, err := os.Lstat(dir)
+		info, err := os.Lstat(dir) // #nosec G703 -- a git folder in the work directory, read as data.
 		if err != nil {
 			return stepError(iso.step, "read the git folder", dir, err)
 		}
@@ -145,7 +145,7 @@ func (iso *isolation) discoverGit() error {
 		}
 		iso.gitDirs[dir] = true
 		common := filepath.Join(dir, "commondir")
-		if _, err := os.Lstat(common); err == nil {
+		if _, err := os.Lstat(common); err == nil { // #nosec G703 -- a file of a git folder in the work directory.
 			target, err := resolveGitPointer(common, "")
 			if err != nil {
 				return stepError(iso.step, "read", common, err)
@@ -435,9 +435,14 @@ func (iso *isolation) protectGitTree(root *fsEntry) error {
 	})
 }
 
+// giveBack changes the owner of an entry that the restore gives back to the
+// user of the worker. A test replaces it.
+var giveBack = chownFD
+
 // restore gives the work directory back to the user of the worker. It returns
-// an error that wraps ErrRunAborted when a git entry changed or is gone, or
-// when it could not read a part of the work directory or of a git folder. With
+// an error that wraps ErrRunAborted when a git entry changed or is gone, when
+// it could not read a part of the work directory or of a git folder, or when
+// it could not give an entry back. With
 // verifyGit false, it checks no git entry: a handoff that failed has a part of
 // the snapshot only, and no process of the restricted user ran, so each entry
 // that the snapshot lacks is an entry of the worker, not a new one.
@@ -492,8 +497,8 @@ func (iso *isolation) restore(verifyGit bool) error {
 				fail(iso.removeEntry(e, "the restricted user made the file %s with more than one link"))
 				return true, nil
 			}
-			if err := chownFD(e, iso.workerUID, iso.workerGID); err != nil {
-				fail(stepError(iso.step, "change the owner of", e.path, err))
+			if err := giveBack(e, iso.workerUID, iso.workerGID); err != nil {
+				fail(fmt.Errorf("%w: %w", ErrRunAborted, stepError(iso.step, "change the owner of", e.path, err)))
 				return false, nil
 			}
 			// The owner of an entry can set its ACLs: one that names the
@@ -501,12 +506,12 @@ func (iso *isolation) restore(verifyGit bool) error {
 			// would pass to a .git that a later step makes there.
 			if verifyGit && !e.isLink() {
 				if err := removeACLs(e); err != nil {
-					fail(stepError(iso.step, "remove the ACLs of", e.path, err))
+					fail(fmt.Errorf("%w: %w", ErrRunAborted, stepError(iso.step, "remove the ACLs of", e.path, err)))
 				}
 			}
 			if e.isRegular() && e.perm()&0o6000 != 0 {
 				if err := chmodFD(e, e.perm()&0o777); err != nil {
-					fail(stepError(iso.step, "change the mode of", e.path, err))
+					fail(fmt.Errorf("%w: %w", ErrRunAborted, stepError(iso.step, "change the mode of", e.path, err)))
 				}
 			}
 			return false, nil
@@ -647,7 +652,7 @@ func (iso *isolation) restoreGitMode(e *fsEntry, fail func(error)) {
 		return
 	}
 	if err := chmodFD(e, mode); err != nil {
-		fail(stepError(iso.step, "change the mode of", e.path, err))
+		fail(fmt.Errorf("%w: %w", ErrRunAborted, stepError(iso.step, "change the mode of", e.path, err)))
 	}
 }
 
@@ -701,7 +706,7 @@ func (iso *isolation) restoreDirModes(dirs map[string]protectedDir) error {
 	var errs []error
 	for path, dir := range dirs {
 		if err := chmodFDPath(dir.fd, path, dir.mode); err != nil {
-			errs = append(errs, stepError(iso.step, "change the mode of", path, err))
+			errs = append(errs, fmt.Errorf("%w: %w", ErrRunAborted, stepError(iso.step, "change the mode of", path, err)))
 		}
 		_ = unix.Close(dir.fd)
 		delete(dirs, path)

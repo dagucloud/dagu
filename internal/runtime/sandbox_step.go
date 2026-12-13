@@ -257,13 +257,13 @@ func enterStepGate(ctx context.Context, node *Node) (func(), error) {
 	}
 	gate := GetDAGContext(ctx).StepGate
 	log := node.outputs.stderrLog()
-	var leave func()
-	var err error
 	if run := node.Step().AgentRun; run != nil && run.Sandbox {
-		leave, err = gate.Write(ctx, func() { sandbox.WriteLine(log, sandbox.WaitingRunLine) })
-	} else {
-		leave, err = gate.Read(ctx, func() { sandbox.WriteLine(log, sandbox.WaitingAgentLine) })
+		// The marker of a sandboxed agent step of another process on the
+		// private folder stays until that step ends. sandbox.Begin checks the
+		// markers once it holds the lock of the folder.
+		return gate.Write(ctx, func() { sandbox.WriteLine(log, sandbox.WaitingRunLine) })
 	}
+	leave, err := gate.Read(ctx, func() { sandbox.WriteLine(log, sandbox.WaitingAgentLine) })
 	return unlessUnsafeWorkDir(ctx, leave, err)
 }
 

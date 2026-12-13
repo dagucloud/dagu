@@ -661,6 +661,24 @@ func TestIsolatedStepSearchesTheRunFolders(t *testing.T) {
 	assertModes(t, fs.FileMode(0o751), root, dag)
 }
 
+// A folder of SearchDirs that is a link is no dedicated folder: the folder it
+// leads to can also hold other files, so it gets no search permission, and
+// the step fails at it.
+func TestIsolatedStepSearchesNoLinkTarget(t *testing.T) {
+	requireIsolation(t)
+	root, dag, run := runFolders(t)
+	mixed := filepath.Join(filepath.Dir(root), "mixed")
+	require.NoError(t, os.Rename(dag, mixed))
+	require.NoError(t, os.Symlink(mixed, dag))
+	req := testRequest(t, run, run)
+	req.SearchDirs = []string{dag, root}
+
+	_, err := beginStep(t, context.Background(), req)
+	require.ErrorContains(t, err, fmt.Sprintf("the folder %s has the mode 0750: the restricted user cannot pass it", mixed))
+	assert.Equal(t, fs.FileMode(0o750), permOf(t, mixed))
+	assert.Error(t, enterAs(mixed, testUID+1, testGID+1), "another user passed the target of the link")
+}
+
 // assertModes checks the mode of each folder, which has no access ACL.
 func assertModes(t *testing.T, mode fs.FileMode, dirs ...string) {
 	t.Helper()

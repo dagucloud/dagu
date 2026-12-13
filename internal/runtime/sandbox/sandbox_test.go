@@ -162,9 +162,9 @@ func TestFileID(t *testing.T) {
 }
 
 // A marker next to the work directory fails CheckWorkDir, at the place where
-// a step makes it, beside the resolved work directory, and at the place where
-// an earlier release made it, beside a link that names the work directory.
-func TestCheckWorkDirFindsBothMarkers(t *testing.T) {
+// a step makes it: beside the resolved work directory, also when a link names
+// the work directory.
+func TestCheckWorkDirFindsTheMarker(t *testing.T) {
 	t.Parallel()
 	if goruntime.GOOS == "windows" {
 		t.Skip("a symbolic link needs a privilege on Windows")
@@ -177,13 +177,10 @@ func TestCheckWorkDirFindsBothMarkers(t *testing.T) {
 	require.NoError(t, os.Symlink(work, link))
 	require.NoError(t, CheckWorkDir(link))
 
-	for _, marker := range []string{work + handoffSuffix, link + handoffSuffix} {
-		require.NoError(t, os.WriteFile(marker, nil, 0o600))
-		err := CheckWorkDir(link)
-		require.ErrorIs(t, err, ErrRunAborted, marker)
-		assert.ErrorContains(t, err, "not given back safely", marker)
-		require.NoError(t, os.Remove(marker))
-	}
+	require.NoError(t, os.WriteFile(work+handoffSuffix, nil, 0o600))
+	err := CheckWorkDir(link)
+	require.ErrorIs(t, err, ErrRunAborted)
+	assert.ErrorContains(t, err, "not given back safely")
 }
 
 // A step that is not an agent step and a step without isolation get an empty

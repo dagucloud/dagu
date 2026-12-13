@@ -44,6 +44,10 @@ var pidfdOpen = unix.PidfdOpen
 // it.
 var listProcesses = userProcesses
 
+// removeStepFolder removes a folder of the step, such as its HOME. A test
+// replaces it.
+var removeStepFolder = os.RemoveAll
+
 // gitConfig is the global git config of the restricted user. The folders that
 // hold an entry .git belong to the user of the worker, and git refuses a
 // repository of another owner without it.
@@ -209,7 +213,8 @@ func beginIsolation(ctx context.Context, req Request) (iso *isolation, err error
 }
 
 // abort undoes a Begin that failed with cause. No process of the restricted
-// user started.
+// user started. A failed undo wraps ErrRunAborted: the restricted user can
+// still reach what the undo left.
 func (iso *isolation) abort(cause error) error {
 	var restoreErr error
 	if iso.handedOff {
@@ -220,11 +225,14 @@ func (iso *isolation) abort(cause error) error {
 	errs := []error{iso.unmarkUnlessAborted(restoreErr)}
 	iso.dropRunFolder()
 	if iso.privateDir != "" {
-		if removeErr := os.RemoveAll(iso.privateDir); removeErr != nil {
+		if removeErr := removeStepFolder(iso.privateDir); removeErr != nil {
 			errs = append(errs, stepError(iso.step, "remove the folder", iso.privateDir, removeErr))
 		}
 	}
 	err := errors.Join(errs...)
+	if err != nil && !errors.Is(err, ErrRunAborted) {
+		err = fmt.Errorf("%w: %w", ErrRunAborted, err)
+	}
 	iso.release(errors.Join(cause, err))
 	return err
 }
@@ -339,8 +347,8 @@ func (iso *isolation) checkTraversable(path string) error {
 func (iso *isolation) openPath(path, private string, searchDirs []string) error {
 	searchable := make(map[string]bool, len(searchDirs))
 	for _, dir := range searchDirs {
-		if resolved, err := filepath.EvalSymlinks(dir); err == nil {
-			searchable[resolved] = true
+		if real, ok := dedicatedDir(dir); ok {
+			searchable[real] = true
 		}
 	}
 	for dir := filepath.Dir(path); ; dir = filepath.Dir(dir) {
@@ -357,6 +365,23 @@ func (iso *isolation) openPath(path, private string, searchDirs []string) error 
 			return nil
 		}
 	}
+}
+
+// dedicatedDir returns the real path of the folder dir of SearchDirs, with
+// the folders above it resolved. A link at dir itself leads to a folder that
+// Dagu did not make for work directories, so it is no dedicated folder, and
+// neither is a path that is not a folder.
+func dedicatedDir(dir string) (string, bool) {
+	parent, err := filepath.EvalSymlinks(filepath.Dir(dir))
+	if err != nil {
+		return "", false
+	}
+	real := filepath.Join(parent, filepath.Base(dir))
+	info, err := os.Lstat(real)
+	if err != nil || !info.IsDir() {
+		return "", false
+	}
+	return real, true
 }
 
 // passDir checks that the restricted user can pass the folder dir, by its
@@ -1150,13 +1175,13 @@ func (iso *isolation) end(_ context.Context) (err error) {
 	// The HOME goes before the checks: a file that the step linked from it, such
 	// as one of a package cache, then has one link and stays.
 	var homeErr error
-	if err := os.RemoveAll(iso.home); err != nil {
-		homeErr = stepError(iso.step, "remove the home folder", iso.home, err)
+	if err := removeStepFolder(iso.home); err != nil {
+		homeErr = fmt.Errorf("%w: %w", ErrRunAborted, stepError(iso.step, "remove the home folder", iso.home, err))
 	}
 	restoreErr := iso.restore(true)
 	errs := []error{homeErr, iso.unmarkUnlessAborted(restoreErr), iso.copyOutput()}
-	if err := os.RemoveAll(iso.privateDir); err != nil {
-		errs = append(errs, stepError(iso.step, "remove the folder", iso.privateDir, err))
+	if err := removeStepFolder(iso.privateDir); err != nil {
+		errs = append(errs, fmt.Errorf("%w: %w", ErrRunAborted, stepError(iso.step, "remove the folder", iso.privateDir, err)))
 	}
 	return errors.Join(errs...)
 }

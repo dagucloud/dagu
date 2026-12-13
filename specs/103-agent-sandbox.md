@@ -393,7 +393,7 @@ of use, the step fails at once, and the error names those IDs, `sandbox.uid` and
 
 | What fails | Result |
 | --- | --- |
-| Dagu cannot stop the processes of the user, before the step or at its end. | The run fails. The user is out of use. |
+| Dagu cannot stop the processes of the user, before the step or at its end, or cannot remove the private `HOME` and `TMPDIR` of the step. | The run fails. The user is out of use. |
 | Dagu cannot take the work directory back, or cannot undo a step that failed to start. | The run fails. The user is out of use. The work directory keeps its marker file ([The handoff](#the-handoff)), and no later sandboxed agent step gets access to the folder of that run. |
 
 A user that is out of use is not given to any step until the process that marked it exits. Other
@@ -416,7 +416,8 @@ This replaces the entry `user:<uid>:--x` of the step **Place** of [Isolation](#i
 private folder of the run stays the barrier: only the Dagu user and the user of the running step
 can pass it.
 
-- Dagu sets this on the folders it creates for work directories.
+- Dagu sets this on the folders it creates for work directories, and not on a folder that a link
+  in their place leads to.
 - A work root that the operator sets with `paths.dag_run_work_dir` MUST hold only Dagu's work
   directories. Dagu sets the same access on it.
 - Dagu does not change a folder that also holds other files, such as the folder of a project below
