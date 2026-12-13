@@ -165,9 +165,10 @@ steps:
 }
 
 // An embedded engine loads a sandbox whose range of restricted users holds
-// the user ID of the process. A dry run starts no step and runs, while a
-// local run checks the sandbox before the load of its DAG evaluates a
-// parameter, and fails (Spec 103).
+// the user ID of the process. A dry run in this process starts no step and
+// runs. A run, and a dry run that goes to a coordinator by WithMode or by
+// the default mode of the engine, check the sandbox before the load of
+// their DAG evaluates a parameter, and fail (Spec 103).
 func TestEngineChecksSandboxAtRun(t *testing.T) {
 	own := os.Getuid()
 	if own < 1 {
@@ -191,9 +192,20 @@ func TestEngineChecksSandboxAtRun(t *testing.T) {
 
 	marker := filepath.Join(home, "evaluated")
 	evalDAG := fmt.Appendf(nil, "name: embedded-sandbox-eval\nparams:\n  - name: stamp\n    eval: $(touch %s)\nsteps:\n  - name: hello\n    action: noop\n", marker)
+	rangeErr := fmt.Sprintf("the range of restricted user IDs %d-%d (sandbox.uid %d) holds %d, a user ID of the process", own, own, own, own)
 	_, err = engine.RunYAML(ctx, evalDAG)
-	require.ErrorContains(t, err, fmt.Sprintf("the range of restricted user IDs %d-%d (sandbox.uid %d) holds %d, a user ID of the process", own, own, own, own))
-	require.NoFileExists(t, marker, "the parameter was not evaluated")
+	require.ErrorContains(t, err, rangeErr)
+	_, err = engine.RunYAML(ctx, evalDAG, dagu.WithDryRun(true), dagu.WithMode(dagu.ExecutionModeDistributed))
+	require.ErrorContains(t, err, rangeErr)
+
+	distributed, err := dagu.New(ctx, dagu.Options{HomeDir: home, ConfigFile: configFile, DefaultMode: dagu.ExecutionModeDistributed})
+	require.NoError(t, err, "New() distributed")
+	defer func() {
+		require.NoError(t, distributed.Close(context.Background()))
+	}()
+	_, err = distributed.RunYAML(ctx, evalDAG, dagu.WithDryRun(true))
+	require.ErrorContains(t, err, rangeErr)
+	require.NoFileExists(t, marker, "no parameter was evaluated")
 }
 
 // An embedded run reads the secret and profile default of the workspace its
