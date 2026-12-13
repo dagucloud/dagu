@@ -126,7 +126,10 @@ For a custom (`harnesses:`-defined) provider, the invocation is built as:
    prompt.
 
 The input keys `prompt`, `prompt_files` and `stdin`, and executor options `provider`,
-`fallback`, `skills`, and `managed`, do not become CLI flags. Other keys are sorted
+`fallback`, `skills`, and `managed`, do not become CLI flags. `mcp_servers`
+belongs to [Spec 095](095-mcp-servers.md): this version refuses it, and its
+spelling `mcp-servers`, at load in a step, a fallback, or the DAG-level
+`harness:` block, for every provider. Other keys are sorted
 by key for deterministic ordering. Each key becomes `--key` (or `-key`
 when the definition's `flag_style` is `single_dash`) unless
 `option_flags` maps that key to a different literal flag token. A boolean

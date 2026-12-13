@@ -39,7 +39,9 @@ Implemented so far:
 The tool catalog of a static connection, its tools listing and Try it,
 the removal of the values from what the server returns, `mcp_servers`,
 the MCP gateway of RFC 026, the CLI, and the
-[User Interface](#user-interface) come later.
+[User Interface](#user-interface) come later. Until then `dagu validate`
+refuses `mcp_servers` on `agent.run`, `harness.run`, and `chat.completion`
+steps.
 
 **Open items.** These points are not decided:
 
