@@ -9,6 +9,8 @@ import (
 	"fmt"
 	"slices"
 
+	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
+	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
 	"github.com/dagucloud/dagu/v2/internal/connection"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
@@ -73,10 +75,17 @@ func (e *Executor) pinMCPTools(ctx context.Context, attempt runtime.MCPAttempt) 
 			return nil, err
 		}
 		catalog, err := attempt.Tools(ctx, conn)
-		record.Started(ctx, conn, err)
 		if err != nil {
+			record.Started(conn.Name, "", err)
 			return nil, fmt.Errorf("mcp_servers: %w", err)
 		}
+		// A connection changed since the listing fails its calls, so its
+		// account is left out rather than failing the start.
+		account, err := attempt.Account(ctx, conn, catalog.Generation)
+		if err != nil {
+			logger.Debug(ctx, "Failed to read the account of an MCP connection", tag.Name(conn.Name), tag.Error(err))
+		}
+		record.Started(conn.Name, account, nil)
 		listed := func(name string) bool {
 			return slices.ContainsFunc(catalog.Tools, func(t connection.Tool) bool { return t.Name == name })
 		}

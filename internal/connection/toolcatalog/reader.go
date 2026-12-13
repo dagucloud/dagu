@@ -547,33 +547,52 @@ func (r *Reader) credentialState(ctx context.Context, conn *connection.Connectio
 // errStaticUnreadable when the current connection's credential is missing
 // or cannot be read.
 func (r *Reader) credentialCurrent(ctx context.Context, conn *connection.Connection, t target) error {
+	_, err := r.currentState(ctx, conn, t)
+	return err
+}
+
+// currentState is credentialCurrent that returns the token state it read.
+func (r *Reader) currentState(ctx context.Context, conn *connection.Connection, t target) (*connection.TokenState, error) {
 	current, err := r.store.Get(ctx, conn.Key())
 	switch {
 	case errors.Is(err, connection.ErrNotFound):
-		return errConnectionChanged
+		return nil, errConnectionChanged
 	case err != nil:
-		return err
+		return nil, err
 	case current.ID != conn.ID:
-		return errConnectionChanged
+		return nil, errConnectionChanged
 	}
 	st, err := r.credentialState(ctx, conn)
 	held := err == nil && (st.StaticCredential != nil || !t.static)
 	switch {
 	case held && st.Generation == t.generation:
-		return nil
+		return st, nil
 	case held:
-		return errConnectionChanged
+		return nil, errConnectionChanged
 	}
 	// The state of a connection removed or replaced since the first read
 	// is missing too, so the record is read again before the state counts
 	// as broken.
 	if again, getErr := r.store.Get(ctx, conn.Key()); getErr != nil || again.ID != conn.ID {
-		return errConnectionChanged
+		return nil, errConnectionChanged
 	}
 	if err != nil {
-		return err
+		return nil, err
 	}
-	return errStaticUnreadable
+	return nil, errStaticUnreadable
+}
+
+// Account returns the account that conn acts as under the credential of
+// generation, for a run's record, with its stored values removed as from
+// a listing. It fails as Current does once conn or generation is no longer
+// stored.
+func (r *Reader) Account(ctx context.Context, conn *connection.Connection, generation int64) (string, error) {
+	t := target{static: conn.Grant == connection.GrantStatic, gateway: conn.Grant != connection.GrantStatic, generation: generation}
+	st, err := r.currentState(ctx, conn, t)
+	if err != nil {
+		return "", fmt.Errorf("connection %q: %w", conn.Name, err)
+	}
+	return accountLabel(conn, st), nil
 }
 
 // listed returns the catalog of t that a listing of another holder of

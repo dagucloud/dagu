@@ -692,6 +692,10 @@ type MCPAttempt interface {
 	// connected or its app is invalid, and with an outcome of Spec 095
 	// Errors when a listing fails.
 	Tools(ctx context.Context, conn *connection.Connection) (*connection.Catalog, error)
+	// Account returns the account that conn acts as under the credential
+	// of generation, for the step's record, with every stored value of
+	// conn removed. It fails once conn or generation is no longer stored.
+	Account(ctx context.Context, conn *connection.Connection, generation int64) (string, error)
 	// Check reports whether conn can take a call with the credential of
 	// generation, the generation of the catalog the attempt starts with,
 	// without sending a request. It fails with an *MCPCallError of
@@ -702,7 +706,9 @@ type MCPAttempt interface {
 	// Call sends one tools/call of tool, with the JSON object args, to
 	// conn's server with the credential of generation, and returns the
 	// server's answer with every stored value removed. A call that gets no
-	// answer to hand to the agent fails with an *MCPCallError.
+	// answer to hand to the agent fails with an *MCPCallError, whose
+	// Dispatched reports whether the server may have received the
+	// tools/call; any other error means that it was not sent.
 	Call(ctx context.Context, conn *connection.Connection, generation int64, tool string, args json.RawMessage) (*MCPResult, error)
 	// End ends the attempt, after its last call.
 	End()
@@ -750,6 +756,12 @@ type MCPCallError struct {
 	// RetryAt is the time that the valid Retry-After names, which holds the
 	// server; zero otherwise. It reaches no agent.
 	RetryAt time.Time
+	// Dispatched reports that the gateway handed a tools/call request of
+	// the call to the server's transport, in any try, so the server may
+	// have received it. A call that stopped before, such as on a failed
+	// session open or a credential rotated after the policy's checks, has
+	// it unset.
+	Dispatched bool
 }
 
 func (e *MCPCallError) Error() string { return string(e.Outcome) + ": " + e.Text }

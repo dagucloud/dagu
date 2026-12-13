@@ -7,26 +7,30 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strings"
 	"sync"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
-	"github.com/dagucloud/dagu/v2/internal/connection"
 	"github.com/dagucloud/dagu/v2/internal/connection/broker"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/runctx"
+)
+
+// Bounds of what a step's node status records of its mcp_servers, so that
+// each status write of the step stays small.
+const (
+	// maxMCPRecordConnections is how many connections of mcp_servers the
+	// record lists, the first ones in their order.
+	maxMCPRecordConnections = 32
+	// maxMCPAccountBytes bounds the account recorded for a connection.
+	maxMCPAccountBytes = 256
 )
 
 // MCPRecord records how one attempt of a step uses the connections of its
 // mcp_servers, for the step's node status (Spec 107 §Run Records). The
 // methods of a nil record do nothing.
 type MCPRecord struct {
-	conns Connections
-
 	mu  sync.Mutex
 	use mcpUse
-	// accountRead holds the connections whose account was read.
-	accountRead map[string]bool
 }
 
 // mcpUse is what an MCPRecord holds when its attempt ends.
@@ -52,23 +56,19 @@ func watchMCP(ctx context.Context, step ir.Step) (context.Context, func() mcpUse
 	if servers == nil {
 		return ctx, func() mcpUse { return mcpUse{} }
 	}
-	record := &MCPRecord{accountRead: make(map[string]bool)}
-	if rCtx, ok := LookupDAGContext(ctx); ok {
-		record.conns = rCtx.Connections
-	}
-	for _, server := range servers {
+	record := &MCPRecord{}
+	for _, server := range servers[:min(len(servers), maxMCPRecordConnections)] {
 		record.use.connections = append(record.use.connections, ir.NodeMCPConnection{Name: server.Connection})
 	}
 	return context.WithValue(ctx, mcpRecordKey{}, record), record.snapshot
 }
 
-// Started records the start of conn's server in the attempt, which err
-// failed when it is not nil: the account that conn acts as, and the
-// failure of a connection that could hand out no credential. The account
-// is read once, also after a failed start, so that the run shows which
-// account to reconnect.
-func (r *MCPRecord) Started(ctx context.Context, conn *connection.Connection, err error) {
-	if r == nil || conn == nil {
+// Started records the start of the server of the connection name in the
+// attempt, which err failed when it is not nil: the account that the
+// connection acts as under the credential that the attempt pinned, and the
+// failure of a connection that could hand out no credential.
+func (r *MCPRecord) Started(name, account string, err error) {
+	if r == nil {
 		return
 	}
 	var failure ir.ConnectionFailure
@@ -78,27 +78,14 @@ func (r *MCPRecord) Started(ctx context.Context, conn *connection.Connection, er
 	case errors.Is(err, broker.ErrReconnectRequired):
 		failure = ir.ConnectionReconnectRequired
 	}
-	r.mu.Lock()
-	entry := r.entry(conn.Name)
-	if entry == nil {
-		r.mu.Unlock()
-		return
-	}
-	entry.Failure = failure
-	readAccount := !r.accountRead[conn.Name] && r.conns != nil
-	r.accountRead[conn.Name] = true
-	r.mu.Unlock()
-	if !readAccount {
-		return
-	}
-	account, err := r.conns.Account(ctx, conn)
-	if err != nil {
-		logger.Debug(ctx, "Failed to read the account of a connection", tag.Name(conn.Name), tag.Error(err))
-		return
+	if len(account) > maxMCPAccountBytes {
+		account = strings.ToValidUTF8(account[:maxMCPAccountBytes], "")
 	}
 	r.mu.Lock()
-	r.entry(conn.Name).Account = account
-	r.mu.Unlock()
+	defer r.mu.Unlock()
+	if entry := r.entry(name); entry != nil {
+		entry.Account, entry.Failure = account, failure
+	}
 }
 
 // Called records a call of the gateway to the server of the connection

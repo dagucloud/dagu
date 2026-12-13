@@ -76,13 +76,29 @@ type GatewayCall struct {
 // IsError set. A call that gets no answer to hand to the agent fails with a
 // *runctx.MCPCallError whose text holds nothing the server sent, but the
 // scope of insufficient_scope and the Retry-After of rate_limited with the
-// stored values masked.
+// stored values masked. Its Dispatched is set once a try sent tools/call.
 func (c GatewayCall) Run(ctx context.Context) (*runctx.MCPResult, error) {
+	var dispatched bool
+	res, err := c.run(ctx, &dispatched)
+	var cerr *runctx.MCPCallError
+	if errors.As(err, &cerr) {
+		// A copy, since an outcome that Access or Current returned can be
+		// shared.
+		failed := *cerr
+		failed.Dispatched = dispatched
+		return nil, &failed
+	}
+	return res, err
+}
+
+// run is Run, which sets dispatched once a try sends tools/call.
+func (c GatewayCall) run(ctx context.Context, dispatched *bool) (*runctx.MCPResult, error) {
 	// tried records the retry of a 401 while the session opens, and of one
 	// to tools/call.
 	var tried [2]bool
 	for {
 		t := c.try(ctx)
+		*dispatched = *dispatched || t.called
 		rejected, phase, retryable := t.watch.rejection()
 		if !rejected || t.obs().overLimit() || t.asked.Load() {
 			return c.answer(ctx, t)

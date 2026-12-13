@@ -442,7 +442,10 @@ func TestMCPGatewayPending(t *testing.T) {
 }
 
 // A token that a reconnect stored after the attempt pinned its generation
-// is never sent: the call gets connection_changed.
+// is never sent: the call gets connection_changed, not dispatched. The
+// account recorded is that of the pinned generation, so the attempt that
+// pinned the old one gets none, and one that pins the new one gets the
+// new account.
 func TestMCPGatewayCallReconnected(t *testing.T) {
 	t.Parallel()
 
@@ -467,19 +470,30 @@ func TestMCPGatewayCallReconnected(t *testing.T) {
 	_, err = store.UpdateTokenState(ctx, conn, func(st *connection.TokenState) error {
 		st.Status = connection.TokenStatusConnected
 		st.Generation = 2
+		st.Account = "other@example.com"
 		st.AccessTokens = map[string]connection.AccessToken{"": {Token: "at-other-account", ExpiresAt: time.Now().Add(time.Hour)}}
 		return nil
 	})
 	require.NoError(t, err)
 
 	checker := agent.NewStoreConnectionChecker(stores.ConnectionStore, stores.ConnectionLocks(), stores.ConnectionCatalogLocks(), nil)
-	attempt := checker.(agent.MCPGatewaySource).MCPGateway().Attempt()
+	gateway := checker.(agent.MCPGatewaySource).MCPGateway()
+	attempt := gateway.Attempt()
 	defer attempt.End()
 	_, err = attempt.Call(ctx, conn, 1, "search", json.RawMessage(`{}`))
 	var cerr *runctx.MCPCallError
 	require.ErrorAs(t, err, &cerr)
 	require.Equal(t, runctx.MCPConnectionChanged, cerr.Outcome)
+	require.False(t, cerr.Dispatched)
 	require.Zero(t, requests.Load())
+	_, err = attempt.Account(ctx, conn, 1)
+	require.ErrorContains(t, err, "connection_changed")
+
+	next := gateway.Attempt()
+	defer next.End()
+	account, err := next.Account(ctx, conn, 2)
+	require.NoError(t, err)
+	require.Equal(t, "other@example.com", account)
 }
 
 // A local chat step with an empty mcp_servers, in a run that declares no

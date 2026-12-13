@@ -305,7 +305,8 @@ func (s *MCPSession) decide(ctx context.Context, b *mcpBinding, args string, res
 	}
 	res, err := s.gateway.Call(ctx, server.conn, server.generation, b.tool.Tool.Name, json.RawMessage(args))
 	if err != nil {
-		return "", s.failed(server, err), true, err
+		var cerr *runctx.MCPCallError
+		return "", s.failed(server, err), errors.As(err, &cerr) && cerr.Dispatched, err
 	}
 	text := res.Text
 	limit := resultMax

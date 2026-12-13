@@ -6,16 +6,14 @@ package runtime
 import (
 	"context"
 	"fmt"
+	"strings"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/dagucloud/dagu/v2/internal/connection"
 	"github.com/dagucloud/dagu/v2/internal/connection/broker"
 	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/runctx"
 )
 
 // An attempt records each connection of its step's mcp_servers in their
@@ -27,23 +25,14 @@ import (
 func TestMCPRecord(t *testing.T) {
 	t.Parallel()
 
-	step := ir.Step{
-		Name:           "triage",
-		ExecutorConfig: ir.ExecutorConfig{Type: ir.ExecutorTypeChat},
-		LLM: &ir.LLMConfig{MCPServers: []ir.MCPServer{
-			{Connection: "docs"}, {Connection: "tracker"}, {Connection: "files"},
-		}},
-	}
-	accounts := &accountConnections{accounts: map[string]string{"docs": "ops@example.com", "tracker": "bot@example.com"}}
-	ctx := NewContext(context.Background(), &ir.DAG{Name: "mcp"}, "run-1", "dag.log", WithConnections(accounts))
-	ctx, recorded := watchMCP(ctx, step)
+	step := mcpRecordStep("docs", "tracker", "files")
+	ctx, recorded := watchMCP(context.Background(), step)
 	record := MCPRecordFrom(ctx)
 	require.NotNil(t, record)
 
-	record.Started(ctx, &connection.Connection{Name: "docs"}, nil)
-	record.Started(ctx, &connection.Connection{Name: "docs"}, nil)
+	record.Started("docs", "ops@example.com", nil)
 	attention := fmt.Errorf("%w: %w", broker.ErrReconnectRequired, broker.ErrNeedsAttention)
-	record.Started(ctx, &connection.Connection{Name: "tracker"}, attention)
+	record.Started("tracker", "", attention)
 	record.Called("docs", "ok", true)
 	record.Called("docs", "approval_required", false)
 	record.Called("", "tool_not_offered", false)
@@ -53,12 +42,31 @@ func TestMCPRecord(t *testing.T) {
 	state := node.State()
 	assert.Equal(t, []ir.NodeMCPConnection{
 		{Name: "docs", Account: "ops@example.com", LastOutcome: "approval_required"},
-		{Name: "tracker", Account: "bot@example.com", Failure: ir.ConnectionNeedsAttention},
+		{Name: "tracker", Failure: ir.ConnectionNeedsAttention},
 		{Name: "files"},
 	}, state.MCPConnections)
 	assert.Equal(t, 3, state.MCPCalls)
 	assert.Equal(t, 2, state.MCPRefused)
-	assert.Equal(t, 2, accounts.reads, "each account is read once")
+}
+
+// The record lists the first 32 connections of mcp_servers, and keeps at
+// most 256 bytes of an account, cut on a UTF-8 boundary, so that each
+// write of the step's status stays small.
+func TestMCPRecordBounds(t *testing.T) {
+	t.Parallel()
+
+	names := make([]string, maxMCPRecordConnections+8)
+	for i := range names {
+		names[i] = fmt.Sprintf("server%d", i)
+	}
+	ctx, recorded := watchMCP(context.Background(), mcpRecordStep(names...))
+	account := strings.Repeat("a", maxMCPAccountBytes-1) + "é" + strings.Repeat("b", 64<<10)
+	MCPRecordFrom(ctx).Started("server0", account, nil)
+
+	use := recorded()
+	require.Len(t, use.connections, maxMCPRecordConnections)
+	assert.Equal(t, "server31", use.connections[maxMCPRecordConnections-1].Name)
+	assert.Equal(t, strings.Repeat("a", maxMCPAccountBytes-1), use.connections[0].Account)
 }
 
 // A step without mcp_servers gets no record, and records nothing.
@@ -68,30 +76,17 @@ func TestMCPRecordWithoutServers(t *testing.T) {
 	ctx, recorded := watchMCP(context.Background(), ir.Step{Name: "plain"})
 	record := MCPRecordFrom(ctx)
 	assert.Nil(t, record)
-	record.Started(ctx, &connection.Connection{Name: "docs"}, nil)
-	record.Called("docs", runctx.MCPOutcome("ok"), true)
+	record.Started("docs", "ops@example.com", nil)
+	record.Called("docs", "ok", true)
 	assert.Equal(t, mcpUse{}, recorded())
 }
 
-// accountConnections gives each connection the account of accounts.
-type accountConnections struct {
-	accounts map[string]string
-	reads    int
-}
-
-func (c *accountConnections) Connection(_ context.Context, name string) (*connection.Connection, error) {
-	return &connection.Connection{Name: name}, nil
-}
-
-func (c *accountConnections) Token(context.Context, *connection.Connection, string, time.Duration) (string, time.Duration, error) {
-	return "", 0, broker.ErrReconnectRequired
-}
-
-func (c *accountConnections) Rejected(context.Context, *connection.Connection, string, string, time.Duration) (string, time.Duration, error) {
-	return "", 0, broker.ErrReconnectRequired
-}
-
-func (c *accountConnections) Account(_ context.Context, conn *connection.Connection) (string, error) {
-	c.reads++
-	return c.accounts[conn.Name], nil
+// mcpRecordStep returns a chat.completion step whose mcp_servers name
+// connections.
+func mcpRecordStep(connections ...string) ir.Step {
+	step := ir.Step{Name: "triage", ExecutorConfig: ir.ExecutorConfig{Type: ir.ExecutorTypeChat}, LLM: &ir.LLMConfig{}}
+	for _, name := range connections {
+		step.LLM.MCPServers = append(step.LLM.MCPServers, ir.MCPServer{Connection: name})
+	}
+	return step
 }

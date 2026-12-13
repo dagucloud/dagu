@@ -294,6 +294,49 @@ func TestGatewayCallStatus(t *testing.T) {
 	}
 }
 
+// A call that fails before it sends tools/call, such as on a failed
+// opening of its session or a rotation once the session opened, is not
+// dispatched. One that failed after sending it is.
+func TestGatewayCallDispatched(t *testing.T) {
+	t.Parallel()
+	unavailable := func(match func(*http.Request) bool) func(http.ResponseWriter, *http.Request) bool {
+		return func(w http.ResponseWriter, r *http.Request) bool {
+			if !match(r) {
+				return false
+			}
+			w.WriteHeader(http.StatusBadGateway)
+			return true
+		}
+	}
+	changed := func(context.Context) error {
+		return &runctx.MCPCallError{Outcome: runctx.MCPConnectionChanged, Text: `connection "docs" was rotated`}
+	}
+	tests := []struct {
+		name           string
+		intercept      func(http.ResponseWriter, *http.Request) bool
+		current        func(context.Context) error
+		wantOutcome    runctx.MCPOutcome
+		wantDispatched bool
+	}{
+		{name: "OpeningFails", intercept: unavailable(func(r *http.Request) bool { return !toolsCallRequest(r) }),
+			wantOutcome: runctx.MCPUpstreamUnavailable},
+		{name: "ChangedOnceOpened", current: changed, wantOutcome: runctx.MCPConnectionChanged},
+		{name: "ToolsCallFails", intercept: unavailable(toolsCallRequest),
+			wantOutcome: runctx.MCPUpstreamUnavailable, wantDispatched: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			srv := newGatewayServer(t, tt.intercept)
+			_, err := GatewayCall{Access: srv.access(gatewaySecret), Current: tt.current,
+				Connection: "docs", Tool: "leak", Arguments: json.RawMessage(`{}`)}.Run(context.Background())
+			cerr := mcpCallError(t, err)
+			assert.Equal(t, tt.wantOutcome, cerr.Outcome)
+			assert.Equal(t, tt.wantDispatched, cerr.Dispatched)
+		})
+	}
+}
+
 // toolsCallRequest reports whether r, a request that the server got, is
 // the POST of a tools/call, and leaves its body for the server to read.
 func toolsCallRequest(r *http.Request) bool {

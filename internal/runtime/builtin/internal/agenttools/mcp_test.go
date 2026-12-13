@@ -250,6 +250,44 @@ func TestMCPRequestAndToolErrors(t *testing.T) {
 	assert.Contains(t, f.log.String(), "2 bytes sent, 15 bytes received\n")
 }
 
+// A call counts as sent to the server, and not as refused, once the
+// gateway dispatched its tools/call: for a tool error of the server, and
+// for a failure that the gateway reports as dispatched. A failed opening
+// of the session, which the gateway reports as not dispatched, and a
+// refusal of the policy are not sent.
+func TestMCPCallSent(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name     string
+		tool     MCPTool
+		answer   func(string) (*runctx.MCPResult, error)
+		wantSent bool
+	}{
+		{name: "ToolError", tool: unattended("search"), wantSent: true,
+			answer: func(string) (*runctx.MCPResult, error) {
+				return &runctx.MCPResult{Text: "no index", IsError: true}, nil
+			}},
+		{name: "OpeningFailed", tool: unattended("search"),
+			answer: func(string) (*runctx.MCPResult, error) {
+				return nil, &runctx.MCPCallError{Outcome: runctx.MCPUpstreamUnavailable, Text: "the server could not be reached"}
+			}},
+		{name: "FailedOnceSent", tool: unattended("search"), wantSent: true,
+			answer: func(string) (*runctx.MCPResult, error) {
+				return nil, &runctx.MCPCallError{Outcome: runctx.MCPUpstreamUnavailable, Text: "the server answered HTTP 502", Dispatched: true}
+			}},
+		{name: "Refused", tool: MCPTool{Name: "docs__search", Tool: connection.Tool{Name: "search", Hash: "h-search"}}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			f := newMCPFixture(t, tt.tool)
+			f.gateway.answer = tt.answer
+			_, _, sent, _ := f.session.decide(context.Background(), f.registry.tools["docs__search"].MCP, `{}`, 0)
+			assert.Equal(t, tt.wantSent, sent)
+		})
+	}
+}
+
 // A tool error that leaves the model no text, also once it is cut to the
 // result limit, gets a fixed text, so it stays an error.
 func TestMCPEmptyToolError(t *testing.T) {
@@ -376,6 +414,10 @@ func (g *fakeGateway) Tools(context.Context, *connection.Connection) (*connectio
 		g.checkErr = g.listingLoses
 	}
 	return g.catalog, g.toolsErr
+}
+
+func (g *fakeGateway) Account(context.Context, *connection.Connection, int64) (string, error) {
+	return "", nil
 }
 
 func (g *fakeGateway) Check(_ context.Context, _ *connection.Connection, generation int64) error {
