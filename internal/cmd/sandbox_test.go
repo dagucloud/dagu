@@ -215,7 +215,7 @@ func ownUIDSandbox(t *testing.T) (block, rangeErr string) {
 		t.Skip("the test needs a process whose user ID can be a sandbox.uid")
 	}
 	return fmt.Sprintf("sandbox:\n  mode: user\n  uid: %d\n", own),
-		fmt.Sprintf("the range of restricted user IDs %d-%d (sandbox.uid %d) holds %d, a user ID of the process", own, own, own, own)
+		fmt.Sprintf("the range of restricted user IDs %d-%d (sandbox.uid %d, sandbox.size 128) holds %d, a user ID of the process", own, own+127, own, own)
 }
 
 // appendConfig appends content to the config file that the commands of th

@@ -247,7 +247,7 @@ func (w *Worker) Start(ctx context.Context) (err error) {
 	// A worker reports its sandbox mode only when its sandboxed agent steps
 	// can use it.
 	if w.cfg != nil {
-		if _, err := sandbox.CheckWorkerSandbox(w.cfg, w.maxActiveRuns); err != nil {
+		if _, err := sandbox.CheckSandbox(w.cfg); err != nil {
 			return err
 		}
 	}

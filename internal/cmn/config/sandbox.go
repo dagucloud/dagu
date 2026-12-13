@@ -11,13 +11,12 @@ import (
 	"strconv"
 )
 
-// Spec 103, "The restricted user". The block sandbox has a closed schema. An unknown
-// key, a value of the wrong type, a value out of the range, or a block
-// without a mode stops Dagu at start. The error names the key, the expected
-// range and the value. The load checks no range of restricted users: a
-// process checks its range before it runs steps itself (LocalRange,
-// WorkerRange). The block is file only: no environment variable sets it or a
-// key of it.
+// Spec 103, "Host configuration". The block sandbox has a closed schema. An
+// unknown key, a value of the wrong type, a value out of the range, or a
+// block without a mode stops Dagu at start. The error names the key, the
+// expected range and the value. The load checks no range of restricted users:
+// a process checks its range before it runs steps itself (Range). The block
+// is file only: no environment variable sets it or a key of it.
 
 // Limits of the user IDs of the restricted users.
 const (
@@ -29,6 +28,12 @@ const (
 // sandbox.uid.
 const defaultSandboxUID = 61000
 
+// Limits and default of sandbox.size, the number of restricted users.
+const (
+	defaultSandboxSize = 128
+	sandboxSizeMax     = 1024
+)
+
 // SandboxConfig is the block sandbox after the checks.
 type SandboxConfig struct {
 	// Mode is SandboxModeUser on a host with a sandbox, and empty on a host
@@ -37,9 +42,13 @@ type SandboxConfig struct {
 	// UID is the first user ID of the range of restricted users. The group
 	// ID of each restricted user is its user ID.
 	UID uint32
+	// Size is the number of IDs of the range, from UID.
+	Size uint32
 
 	// uidSet reports that the file sets sandbox.uid.
 	uidSet bool
+	// sizeSet reports that the file sets sandbox.size.
+	sizeSet bool
 	// file is the configuration file that the block is read from.
 	file string
 }
@@ -47,79 +56,46 @@ type SandboxConfig struct {
 // UIDSet reports whether the file sets sandbox.uid.
 func (c SandboxConfig) UIDSet() bool { return c.uidSet }
 
+// SizeSet reports whether the file sets sandbox.size.
+func (c SandboxConfig) SizeSet() bool { return c.sizeSet }
+
 // File returns the configuration file that the process read the block from,
 // or the file where it looked for one when it read none, as an absolute
 // path. It is empty for a configuration that no file loaded.
 func (c SandboxConfig) File() string { return c.file }
 
-// SandboxRange is the range of user IDs of the restricted users of a
-// process: sandbox.uid for a process that is not a worker, and
-// worker.max_active_runs IDs from sandbox.uid for a worker.
+// SandboxRange is the range of user IDs of the restricted users: Size IDs
+// from First.
 type SandboxRange struct {
 	First uint32
 	Size  uint32
-
-	// worker reports the range of a worker.
-	worker bool
 }
 
 // String names the range and the keys that set it, such as
-// "61000-61099 (sandbox.uid 61000, worker.max_active_runs 100)".
+// "61000-61127 (sandbox.uid 61000, sandbox.size 128)".
 func (r SandboxRange) String() string {
-	return describeUIDRange(r.First, uint64(r.Size), r.worker)
+	return describeUIDRange(r.First, r.Size)
 }
 
-// LocalRange returns the range of restricted users of a process that is not a
-// worker: the one ID sandbox.uid. It fails when that ID lies outside 1 to
-// 4294967294 or is a user ID or a group ID of the process. The error names the
-// range and sandbox.uid.
-func (c SandboxConfig) LocalRange() (SandboxRange, error) {
+// Range returns the range of restricted users. It fails when an ID of the
+// range lies outside 1 to 4294967294 or is a user ID or a group ID of the
+// process. The error names the range, sandbox.uid and sandbox.size.
+func (c SandboxConfig) Range() (SandboxRange, error) {
 	process, err := currentProcessIDs()
 	if err != nil {
 		return SandboxRange{}, err
 	}
-	return checkedRange(c.UID, 1, false, process)
-}
-
-// WorkerRange returns the range of restricted users of a worker that runs at
-// most maxActiveRuns runs at once, at least one ID. It fails when an ID of
-// the range lies outside 1 to 4294967294 or is a user ID or a group ID of
-// the process. The error names the range, sandbox.uid and
-// worker.max_active_runs.
-func (c SandboxConfig) WorkerRange(maxActiveRuns int) (SandboxRange, error) {
-	process, err := currentProcessIDs()
-	if err != nil {
+	if err := checkSandboxRange(c.UID, c.Size, process); err != nil {
 		return SandboxRange{}, err
 	}
-	return workerRange(c.UID, maxActiveRuns, process)
-}
-
-// workerRange is WorkerRange for the IDs of a process.
-func workerRange(first uint32, maxActiveRuns int, process processIDs) (SandboxRange, error) {
-	size := uint64(1)
-	if maxActiveRuns > 1 {
-		size = uint64(maxActiveRuns) //nolint:gosec // positive
-	}
-	return checkedRange(first, size, true, process)
-}
-
-// checkedRange returns the range of size IDs from first after
-// checkSandboxRange.
-func checkedRange(first uint32, size uint64, worker bool, process processIDs) (SandboxRange, error) {
-	if err := checkSandboxRange(first, size, worker, process); err != nil {
-		return SandboxRange{}, err
-	}
-	return SandboxRange{First: first, Size: uint32(size), worker: worker}, nil //nolint:gosec // checkSandboxRange bounds size by sandboxIDMax
+	return SandboxRange{First: c.UID, Size: c.Size}, nil
 }
 
 // describeUIDRange names the range of size IDs from first, as configured,
-// also when it passes the limits. worker adds the key worker.max_active_runs.
-func describeUIDRange(first uint32, size uint64, worker bool) string {
-	last := uint64(first) + size - 1
-	if worker {
-		return fmt.Sprintf("%d-%d (sandbox.uid %d, worker.max_active_runs %d)", first, last, first, size)
-	}
-	return fmt.Sprintf("%d-%d (sandbox.uid %d)", first, last, first)
+// also when it passes the limits.
+func describeUIDRange(first, size uint32) string {
+	last := uint64(first) + uint64(size) - 1
+	return fmt.Sprintf("%d-%d (sandbox.uid %d, sandbox.size %d)", first, last, first, size)
 }
 
 // processIDs are the IDs that no restricted user may have: the real and
@@ -168,6 +144,7 @@ const (
 var SandboxKeyDocs = []SandboxKeyDoc{
 	{"mode", "none"},
 	{"uid", strconv.Itoa(defaultSandboxUID)},
+	{"size", strconv.Itoa(defaultSandboxSize)},
 }
 
 // SandboxKeyDoc documents one key of the block sandbox.
@@ -185,7 +162,7 @@ func parseSandboxConfig(raw any) (SandboxConfig, error) {
 	}
 	block, ok := raw.(map[string]any)
 	if !ok {
-		return SandboxConfig{}, fmt.Errorf("config: key %q: expected an object with the keys mode and uid, got %s",
+		return SandboxConfig{}, fmt.Errorf("config: key %q: expected an object with the keys mode, uid and size, got %s",
 			"sandbox", showConfigValue(raw))
 	}
 	for _, key := range sortedMapKeys(block) {
@@ -193,8 +170,8 @@ func parseSandboxConfig(raw any) (SandboxConfig, error) {
 			return SandboxConfig{}, fmt.Errorf("config: key %q is gone: the group ID of each restricted user is its user ID; remove the key",
 				"sandbox.gid")
 		}
-		if key != "uid" && key != "mode" {
-			return SandboxConfig{}, fmt.Errorf("config: unknown key %q in the block sandbox; valid keys are mode, uid",
+		if key != "uid" && key != "mode" && key != "size" {
+			return SandboxConfig{}, fmt.Errorf("config: unknown key %q in the block sandbox; valid keys are mode, uid, size",
 				"sandbox."+key)
 		}
 	}
@@ -207,43 +184,51 @@ func parseSandboxConfig(raw any) (SandboxConfig, error) {
 		}
 	}
 	rawUID, hasUID := block["uid"]
+	rawSize, hasSize := block["size"]
 	switch {
 	case mode == "" && hasUID:
 		return SandboxConfig{}, fmt.Errorf("config: key %q is required with %q", "sandbox.mode", "sandbox.uid")
+	case mode == "" && hasSize:
+		return SandboxConfig{}, fmt.Errorf("config: key %q is required with %q", "sandbox.mode", "sandbox.size")
 	case mode == "":
 		return SandboxConfig{}, fmt.Errorf("config: key %q is required in the block sandbox: set it to %q, or remove the block",
 			"sandbox.mode", SandboxModeUser)
 	}
-	uid := uint32(defaultSandboxUID)
+	parsed := SandboxConfig{Mode: SandboxModeUser, UID: defaultSandboxUID, Size: defaultSandboxSize, uidSet: hasUID, sizeSet: hasSize}
+	var err error
 	if hasUID {
-		var err error
-		if uid, err = sandboxUID(rawUID); err != nil {
+		if parsed.UID, err = sandboxInt("sandbox.uid", rawUID, sandboxIDMin, sandboxIDMax); err != nil {
 			return SandboxConfig{}, err
 		}
 	}
-	return SandboxConfig{Mode: SandboxModeUser, UID: uid, uidSet: hasUID}, nil
-}
-
-// sandboxUID checks the key sandbox.uid. It accepts an integer of the YAML
-// file only: a string or a number with a decimal point is an error.
-func sandboxUID(value any) (uint32, error) {
-	id, valid := configInt(value)
-	if !valid || id < sandboxIDMin || id > sandboxIDMax {
-		return 0, fmt.Errorf("config: key %q: expected an integer from %d to %d, got %s",
-			"sandbox.uid", int64(sandboxIDMin), int64(sandboxIDMax), showConfigValue(value))
+	if hasSize {
+		if parsed.Size, err = sandboxInt("sandbox.size", rawSize, 1, sandboxSizeMax); err != nil {
+			return SandboxConfig{}, err
+		}
 	}
-	return uint32(id), nil
+	return parsed, nil
 }
 
-// checkSandboxRange checks that each of the size IDs from first lies within
-// the limits and is no ID of the process. worker names
-// worker.max_active_runs in the error.
-func checkSandboxRange(first uint32, size uint64, worker bool, process processIDs) error {
-	// first is at most 2^32 and size at most 2^63, so the sum fits uint64.
-	last := uint64(first) + size - 1
-	if first < sandboxIDMin || last > sandboxIDMax {
+// sandboxInt checks the key of the block sandbox whose value is value, which
+// must lie from minimum to maximum. It accepts an integer of the YAML file
+// only: a string or a number with a decimal point is an error.
+func sandboxInt(key string, value any, minimum, maximum int64) (uint32, error) {
+	n, valid := configInt(value)
+	if !valid || n < minimum || n > maximum {
+		return 0, fmt.Errorf("config: key %q: expected an integer from %d to %d, got %s",
+			key, minimum, maximum, showConfigValue(value))
+	}
+	return uint32(n), nil //nolint:gosec // at most sandboxIDMax
+}
+
+// checkSandboxRange checks that the range holds at least one ID, and that
+// each of the size IDs from first lies within the limits and is no ID of the
+// process.
+func checkSandboxRange(first, size uint32, process processIDs) error {
+	last := uint64(first) + uint64(size) - 1
+	if size == 0 || first < sandboxIDMin || last > sandboxIDMax {
 		return fmt.Errorf("the range of restricted user IDs %s lies outside %d-%d",
-			describeUIDRange(first, size, worker), uint64(sandboxIDMin), uint64(sandboxIDMax))
+			describeUIDRange(first, size), uint64(sandboxIDMin), uint64(sandboxIDMax))
 	}
 	for _, taken := range []struct {
 		kind string
@@ -252,7 +237,7 @@ func checkSandboxRange(first uint32, size uint64, worker bool, process processID
 		for _, id := range taken.ids {
 			if uint64(id) >= uint64(first) && uint64(id) <= last {
 				return fmt.Errorf("the range of restricted user IDs %s holds %d, a %s ID of the process: each restricted user needs its own ID",
-					describeUIDRange(first, size, worker), id, taken.kind)
+					describeUIDRange(first, size), id, taken.kind)
 			}
 		}
 	}

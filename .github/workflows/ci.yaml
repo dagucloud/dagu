@@ -334,9 +334,10 @@ jobs:
       - name: Test agent sandbox isolation as root
         run: |
           go test -c -o /tmp/sandbox.test ./internal/runtime/sandbox
-          chmod 0755 /tmp/sandbox.test
-          cd internal/runtime/sandbox
-          sudo env DAGU_TEST_REQUIRE_ISOLATION=1 setpriv --no-new-privs /tmp/sandbox.test -test.count=1 -test.v
+          go test -c -o /tmp/runtime.test ./internal/runtime
+          chmod 0755 /tmp/sandbox.test /tmp/runtime.test
+          (cd internal/runtime/sandbox && sudo env DAGU_TEST_REQUIRE_ISOLATION=1 setpriv --no-new-privs /tmp/sandbox.test -test.count=1 -test.v)
+          (cd internal/runtime && sudo env DAGU_TEST_REQUIRE_ISOLATION=1 setpriv --no-new-privs /tmp/runtime.test -test.run '^TestIsolatedRoot' -test.count=1 -test.v)
 
       - name: Trim Go caches
         if: ${{ github.ref == 'refs/heads/main' }}

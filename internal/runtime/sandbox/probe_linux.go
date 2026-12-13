@@ -47,9 +47,9 @@ func runProbeHelper(uidArg, gidArg string) int {
 }
 
 // checkSwitch checks that the process can switch to the user and the group:
-// a child switches to them and exits.
-func checkSwitch(uid, gid uint32) error {
-	ctx, cancel := context.WithTimeout(context.Background(), probeTimeout)
+// a child switches to them and exits. The end of ctx stops the child.
+func checkSwitch(ctx context.Context, uid, gid uint32) error {
+	ctx, cancel := context.WithTimeout(ctx, probeTimeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, selfExe, append([]string{probeHelperArg}, helperIDArgs(uid, gid)...)...) //nolint:gosec // the binary of the worker
 	cmd.Dir = "/"

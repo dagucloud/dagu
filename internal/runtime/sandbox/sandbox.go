@@ -35,15 +35,21 @@ import (
 
 // ErrRunAborted marks an error of a sandboxed agent step after which the run
 // stops: a process of the restricted user survives, or a git folder changed.
-// Dagu cannot give a safe work directory to a later step.
+// Dagu cannot give a safe work directory to a later step. The restricted user
+// of the step stays out of use until the process exits.
 var ErrRunAborted = errors.New("the run stops")
 
 // SandboxOffLine is the line of the step log of a step without sandbox: true.
 const SandboxOffLine = "sandbox: off (this step runs as the Dagu user)"
 
-// WaitingLine is the line of the step log while the step waits for the end of
-// another sandboxed agent step.
-const WaitingLine = "sandbox: waiting for the restricted user"
+// WaitingLine is the line of the step log while the step waits for a free
+// restricted user.
+const WaitingLine = "sandbox: waiting for a free restricted user"
+
+// WaitingFolderLine is the line of the step log while the step waits for the
+// end of a sandboxed agent step of another process on the private folder of
+// its run.
+const WaitingFolderLine = "sandbox: waiting for the end of a sandboxed agent step on the folder of the run"
 
 // WaitingRunLine is the line of the step log while a sandboxed agent step
 // waits for the end of the other running steps of its run.
@@ -74,13 +80,15 @@ type Request struct {
 	// PrivateDir is the private folder of the run: the folder directly above
 	// WorkDir, of the user of the worker, which holds files of the run only.
 	// Only the restricted user of the step can pass it during an isolated
-	// step. An isolated step fails without it.
+	// step. An isolated step fails without it. Isolated steps on one private
+	// folder take turns, across the processes of the host.
 	PrivateDir string
-	// ManagedRoot is the root of the work directories that Dagu makes for
-	// its runs (paths.dag_run_work_dir). A folder of a run below it can get
-	// an ACL entry during the step that lets only the restricted user pass
-	// it, so that the restricted user can reach the work directory.
-	ManagedRoot string
+	// SearchDirs are folders above PrivateDir that hold nothing but folders
+	// of work directories. One that the restricted user cannot pass gets
+	// search permission for every user, and keeps it (Spec 103, "Folders
+	// above the work directory"). Any other folder above PrivateDir that the
+	// restricted user cannot pass fails the step.
+	SearchDirs []string
 	// WorkingDir is the working directory of the step. It must be in WorkDir.
 	WorkingDir string
 	// OutputLimit is the size limit of the output file.
@@ -89,9 +97,6 @@ type Request struct {
 	// it looked for one when it read none (config.SandboxConfig.File). The
 	// error of a step with sandbox: true on a host without a sandbox names it.
 	ConfigFile string
-	// LockDir is the data directory of Dagu. Its folder sandbox holds the
-	// lock file of the host when /run/dagu is not available.
-	LockDir string
 	// Log is the step log for the lines of this package.
 	Log io.Writer
 	// Secrets finds the values of the secrets of the run. A process of the
@@ -149,7 +154,7 @@ type childRunKey struct{}
 // as a DAG tool of the tool bridge. workDir is the work directory of the run
 // of the agent step. The child run runs outside the sandbox: its processes
 // do not get the rules of the agent step. An agent step of the child run still
-// cannot get isolation, because the parent step holds the restricted user.
+// cannot get isolation, because the agent of the parent step chose its input.
 func ForChildRun(ctx context.Context, workDir string) context.Context {
 	if FromContext(ctx) == nil {
 		return ctx
@@ -183,13 +188,13 @@ func FromContext(ctx context.Context) *Step {
 // Begin prepares an agent step. Inside an isolated step, such as in a
 // child run of its tool call, it fails the step. Without req.Sandbox, it
 // writes SandboxOffLine to the step log and the step runs without isolation.
-// With req.Sandbox, the step runs with isolation as the restricted user, and
-// fails before it starts on a host without a sandbox. A failure of the
-// isolation fails the step.
+// With req.Sandbox, the step runs with isolation as a free restricted user of
+// the range, which it holds until End, and fails before it starts on a host
+// without a sandbox. While no restricted user is free and one is held, the
+// step waits until ctx ends. A failure of the isolation fails the step.
 func Begin(ctx context.Context, req Request) (*Step, error) {
 	if parent, ok := ctx.Value(ancestorKey{}).(string); ok {
-		// The parent step holds the restricted user until it ends, and the
-		// agent of the parent chose the input of this step.
+		// The agent of the parent chose the input of this step.
 		return nil, fmt.Errorf("agent step %q cannot run inside the sandboxed agent step %q", req.StepName, parent)
 	}
 	step := &Step{name: req.StepName, secrets: req.Secrets, onStart: req.OnStart}
@@ -200,10 +205,10 @@ func Begin(ctx context.Context, req Request) (*Step, error) {
 	if req.Config.Mode != config.SandboxModeUser {
 		return nil, noSandboxError(req.StepName, req.ConfigFile)
 	}
-	if !separateUser(req.Config) {
-		// Begin stops each process of the restricted user: with these IDs, it
-		// would stop the processes of the worker.
-		return nil, fmt.Errorf("agent step %q: %w", req.StepName, errNotSeparateUser)
+	// Begin stops each process of the restricted user: with an ID of the
+	// worker in the range, it would stop the processes of the worker.
+	if _, err := req.Config.Range(); err != nil {
+		return nil, fmt.Errorf("agent step %q: %w", req.StepName, err)
 	}
 	return isolate(ctx, req, step)
 }
@@ -220,31 +225,19 @@ func noSandboxError(stepName, configFile string) error {
 		stepName, where)
 }
 
-// CheckWorkerSandbox runs the checks of CheckLocalSandbox for a worker that
-// runs at most maxActiveRuns runs at once, before it enrolls or polls, on its
-// range config.SandboxConfig.WorkerRange. A check of the range also names
-// worker.max_active_runs.
-func CheckWorkerSandbox(cfg *config.Config, maxActiveRuns int) (SandboxResult, error) {
-	size := uint64(1)
-	if maxActiveRuns > 1 {
-		size = uint64(maxActiveRuns) //nolint:gosec // positive
-	}
-	rangeOf := func() (config.SandboxRange, error) { return cfg.Sandbox.WorkerRange(maxActiveRuns) }
-	return checkSandbox(cfg.Sandbox.Mode, idRange{first: cfg.Sandbox.UID, size: size}, rangeOf, usableBy(cfg.Paths.DataDir))
-}
-
-// CheckLocalSandbox checks, before a process that is not a worker runs steps
-// itself, that it can run agent steps with the sandbox of cfg. With
-// sandbox.mode: user, its range of restricted users
-// (config.SandboxConfig.LocalRange) must hold no ID of the process, and the
-// process must meet the prerequisites of isolation, use every ID of the range
-// as a user ID and a group ID, and switch to the first ID, which needs Linux.
-// The switch is not tried while an isolated step holds the first ID: the
-// result is then incomplete. Another mode needs no check. The error names
-// the failed check, and a check of the range names the range and
-// sandbox.uid.
-func CheckLocalSandbox(cfg *config.Config) (SandboxResult, error) {
-	return checkSandbox(cfg.Sandbox.Mode, idRange{first: cfg.Sandbox.UID, size: 1}, cfg.Sandbox.LocalRange, usableBy(cfg.Paths.DataDir))
+// CheckSandbox checks, before a process runs steps itself, such as a worker
+// before it enrolls or polls, that it can run agent steps with the sandbox of
+// cfg. With sandbox.mode: user, its range of restricted users
+// (config.SandboxConfig.Range) must hold no ID of the process, and the
+// process must meet the prerequisites of isolation, use the lock folder of
+// the host and every ID of the range as a user ID and a group ID, and switch
+// to a free ID, which needs Linux. The switch is not tried while isolated
+// steps hold every ID: the result is then incomplete. Another mode needs no
+// check. The error names the failed check, and a check of the range names
+// the range, sandbox.uid and sandbox.size.
+func CheckSandbox(cfg *config.Config) (SandboxResult, error) {
+	ids := idRange{first: cfg.Sandbox.UID, size: uint64(cfg.Sandbox.Size)}
+	return checkSandbox(cfg.Sandbox.Mode, ids, cfg.Sandbox.Range, canUseRange)
 }
 
 // SandboxResult is the result of a sandbox check.
@@ -253,7 +246,7 @@ type SandboxResult struct {
 	// without one, or when the range itself failed.
 	Range config.SandboxRange
 	// Incomplete reports a check that passed without trying the switch,
-	// because an isolated step of a Dagu process held the restricted user.
+	// because isolated steps of Dagu processes held every restricted user.
 	// A run can start on it; a diagnostic cannot report success.
 	Incomplete bool
 }
@@ -262,6 +255,12 @@ type SandboxResult struct {
 type idRange struct {
 	first uint32
 	size  uint64
+}
+
+// idBits returns the 32 bits of an ID that os gives as an int, which is
+// negative for an ID above 2147483647 where int has 32 bits.
+func idBits(id int) uint32 {
+	return uint32(id) //nolint:gosec // keeps the 32 bits of the ID
 }
 
 // rangeCheck is the check of one idRange in this process. mu makes
@@ -307,25 +306,20 @@ func checkSandbox(mode config.SandboxMode, ids idRange, rangeOf func() (config.S
 	return result, nil
 }
 
-// usableBy returns the check that the process can use a range of restricted
-// users, with the lock of the restricted user in the data directory dataDir.
-// The check is not complete when it could not try the switch.
-func usableBy(dataDir string) func(config.SandboxRange) (bool, error) {
-	return func(ids config.SandboxRange) (bool, error) {
-		if err := checkIsolationSupport(); err != nil {
-			return false, err
-		}
-		if err := checkIDMaps(os.DirFS(procSelf), ids); err != nil {
-			return false, err
-		}
-		// The process uses the first ID of the range as its restricted user,
-		// whose group ID is its user ID.
-		probed, err := probeSwitch(ids.First, dataDir)
-		if err != nil {
-			return false, fmt.Errorf("the range of restricted user IDs %s: %w", ids, err)
-		}
-		return probed, nil
+// canUseRange checks that the process can use the range of restricted
+// users. The check is not complete when it could not try the switch.
+func canUseRange(ids config.SandboxRange) (bool, error) {
+	if err := checkIsolationSupport(); err != nil {
+		return false, err
 	}
+	if err := checkIDMaps(os.DirFS(procSelf), ids); err != nil {
+		return false, err
+	}
+	probed, err := probeSwitch(ids)
+	if err != nil {
+		return false, fmt.Errorf("the range of restricted user IDs %s: %w", ids, err)
+	}
+	return probed, nil
 }
 
 // sandboxCheckError is the error of a failed check of the sandbox of mode.
@@ -356,23 +350,6 @@ func MakeRunTempDir(cfg config.SandboxConfig, pattern string, remove func(string
 		return "", nil, err
 	}
 	return dir, func() error { return remove(dir) }, nil
-}
-
-// errNotSeparateUser is the error of a restricted user that is the user ID 0
-// or has an ID of the worker user.
-var errNotSeparateUser = errors.New("sandbox.uid must not be 0 or an ID of the worker user")
-
-// separateUser reports whether the restricted user of cfg, whose group ID is
-// its user ID, is neither the ID 0 nor the user ID or the group ID of the
-// worker. The IDs compare as the 32 bits that the kernel uses.
-func separateUser(cfg config.SandboxConfig) bool {
-	return cfg.UID != 0 && cfg.UID != idBits(os.Geteuid()) && cfg.UID != idBits(os.Getegid())
-}
-
-// idBits returns the 32 bits of an ID that os gives as an int, which is
-// negative for an ID above 2147483647 where int has 32 bits.
-func idBits(id int) uint32 {
-	return uint32(id) //nolint:gosec // keeps the 32 bits of the ID
 }
 
 // Isolated reports whether the step runs as the restricted user.
@@ -563,20 +540,12 @@ func CheckWorkDir(workDir string) error {
 	if err != nil {
 		return fmt.Errorf("resolve the work directory %s: %w", workDir, err)
 	}
-	// An earlier release made the marker next to the work directory as the
-	// path names it, also when that path is a link.
-	lexical, err := filepath.Abs(workDir)
-	if err != nil {
-		return fmt.Errorf("resolve the work directory %s: %w", workDir, err)
-	}
-	for _, path := range []string{marker, lexical + handoffSuffix} {
-		_, err = os.Lstat(path)
-		switch {
-		case err == nil:
-			return notGivenBack(workDir, path)
-		case !errors.Is(err, fs.ErrNotExist):
-			return fmt.Errorf("read %s: %w: %w", path, err, ErrRunAborted)
-		}
+	_, err = os.Lstat(marker)
+	switch {
+	case err == nil:
+		return notGivenBack(workDir, marker)
+	case !errors.Is(err, fs.ErrNotExist):
+		return fmt.Errorf("read %s: %w: %w", marker, err, ErrRunAborted)
 	}
 	return nil
 }

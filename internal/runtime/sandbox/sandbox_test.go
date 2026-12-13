@@ -64,23 +64,23 @@ func TestBeginWithoutRestrictedUser(t *testing.T) {
 		`set "sandbox: {mode: user}" in "/home/dagu/.config/dagu/config.yaml" on Linux, or set with.sandbox: false`)
 }
 
-// A restricted user with the ID 0, or with the user ID or the group ID of the
-// worker user, fails the step before Dagu stops any process of that user
-// (Spec 103, "The restricted user").
+// A range of restricted users with the ID 0, or with the user ID or the
+// group ID of the worker user, fails the step before Dagu stops any process
+// of a user of the range (Spec 103, "Host configuration").
 func TestBeginWithRestrictedUserFails(t *testing.T) {
 	t.Parallel()
 
-	configs := []config.SandboxConfig{{Mode: config.SandboxModeUser}}
+	configs := []config.SandboxConfig{{Mode: config.SandboxModeUser, Size: 1}}
 	// Windows has no user ID: Geteuid and Getegid return -1 there.
 	for _, id := range []int{os.Geteuid(), os.Getegid()} {
-		if id > 0 {
-			configs = append(configs, config.SandboxConfig{Mode: config.SandboxModeUser, UID: uint32(id)}) //nolint:gosec // An ID fits in uint32.
+		if id > 1 {
+			configs = append(configs, config.SandboxConfig{Mode: config.SandboxModeUser, UID: uint32(id) - 1, Size: 2}) //nolint:gosec // An ID fits in uint32.
 		}
 	}
 	for _, cfg := range configs {
 		step, err := Begin(context.Background(), Request{StepName: "verify", Sandbox: true, Config: cfg, Log: io.Discard})
 		assert.Nil(t, step)
-		assert.ErrorContains(t, err, `agent step "verify": sandbox.uid must not be 0 or an ID of the worker user`)
+		assert.ErrorContains(t, err, `agent step "verify": the range of restricted user IDs `)
 	}
 }
 
@@ -107,23 +107,23 @@ func TestCheckFreeID(t *testing.T) {
 		"free":           {files: files(root+"# alice:x:61000:61000\n\n", "root:x:0:\n")},
 		"malformed rows": {files: files(root+"+::::::\nbad:x:61000x:61000x::/:/bin/sh\nshort:x\n", "+:::\nbad:x:x61000:\n")},
 		"no files":       {files: accountFiles{passwd: func() (io.ReadCloser, error) { return nil, os.ErrNotExist }, group: func() (io.ReadCloser, error) { return nil, os.ErrNotExist }}},
-		"user account":   {files: files(root+"alice:x:61000:100::/home/alice:/bin/sh\n", ""), want: `the restricted user ID 61000 (sandbox.uid) is the user account "alice" of the host`},
-		"leading zero":   {files: files(root+"alice:x:061000:100::/home/alice:/bin/sh\n", ""), want: `the restricted user ID 61000 (sandbox.uid) is the user account "alice" of the host`},
+		"user account":   {files: files(root+"alice:x:61000:100::/home/alice:/bin/sh\n", ""), want: `the restricted user ID 61000 is the user account "alice" of the host`},
+		"leading zero":   {files: files(root+"alice:x:061000:100::/home/alice:/bin/sh\n", ""), want: `the restricted user ID 61000 is the user account "alice" of the host`},
 		// glibc reads an ID with strtoul: white space and a sign before the
 		// digits, and nothing after them.
-		"plus user":     {files: files(root+"alice:x:+61000:100::/:/bin/sh\n", ""), want: `the restricted user ID 61000 (sandbox.uid) is the user account "alice" of the host`},
-		"space user":    {files: files(root+"alice:x: 61000:100::/:/bin/sh\n", ""), want: `the restricted user ID 61000 (sandbox.uid) is the user account "alice" of the host`},
-		"tab user":      {files: files(root+"alice:x:\t+061000:100::/:/bin/sh\n", ""), want: `the restricted user ID 61000 (sandbox.uid) is the user account "alice" of the host`},
-		"plus primary":  {files: files(root+"bob:x:1001:+61000::/:/bin/sh\n", ""), want: `the restricted user ID 61000 (sandbox.uid) is the primary group of the user account "bob" of the host`},
-		"space primary": {files: files(root+"bob:x:1001: 61000::/:/bin/sh\n", ""), want: `the restricted user ID 61000 (sandbox.uid) is the primary group of the user account "bob" of the host`},
-		"plus group":    {files: files(root, "staff:x:+61000:\n"), want: `the restricted user ID 61000 (sandbox.uid) is the group "staff" of the host`},
-		"space group":   {files: files(root, "staff:x: 61000:\n"), want: `the restricted user ID 61000 (sandbox.uid) is the group "staff" of the host`},
+		"plus user":     {files: files(root+"alice:x:+61000:100::/:/bin/sh\n", ""), want: `the restricted user ID 61000 is the user account "alice" of the host`},
+		"space user":    {files: files(root+"alice:x: 61000:100::/:/bin/sh\n", ""), want: `the restricted user ID 61000 is the user account "alice" of the host`},
+		"tab user":      {files: files(root+"alice:x:\t+061000:100::/:/bin/sh\n", ""), want: `the restricted user ID 61000 is the user account "alice" of the host`},
+		"plus primary":  {files: files(root+"bob:x:1001:+61000::/:/bin/sh\n", ""), want: `the restricted user ID 61000 is the primary group of the user account "bob" of the host`},
+		"space primary": {files: files(root+"bob:x:1001: 61000::/:/bin/sh\n", ""), want: `the restricted user ID 61000 is the primary group of the user account "bob" of the host`},
+		"plus group":    {files: files(root, "staff:x:+61000:\n"), want: `the restricted user ID 61000 is the group "staff" of the host`},
+		"space group":   {files: files(root, "staff:x: 61000:\n"), want: `the restricted user ID 61000 is the group "staff" of the host`},
 		// A minus sign negates at 64 bits before the clamp to 32 bits.
-		"negative wrap":   {files: files(root+"wrap:x:-18446744073709490616:1::/:/bin/sh\n", ""), want: `the restricted user ID 61000 (sandbox.uid) is the user account "wrap" of the host`},
+		"negative wrap":   {files: files(root+"wrap:x:-18446744073709490616:1::/:/bin/sh\n", ""), want: `the restricted user ID 61000 is the user account "wrap" of the host`},
 		"other spellings": {files: files(root+"neg:x:-61000:-61000::/:/bin/sh\nbig:x:4295028296:1::/:/bin/sh\ntail:x:61000 :1::/:/bin/sh\nsign:x:+ 61000:1::/:/bin/sh\n", "neg:x:-61000:\n")},
-		"primary group":   {files: files(root+"bob:x:1001:0061000::/home/bob:/bin/sh\n", ""), want: `the restricted user ID 61000 (sandbox.uid) is the primary group of the user account "bob" of the host`},
-		"group":           {files: files(root, "staff:x:61000:carol\n"), want: `the restricted user ID 61000 (sandbox.uid) is the group "staff" of the host`},
-		"unreadable file": {files: accountFiles{passwd: file(root), group: func() (io.ReadCloser, error) { return nil, errors.New("input/output error") }}, want: "read the account files of the host for the restricted user ID 61000 (sandbox.uid): input/output error"},
+		"primary group":   {files: files(root+"bob:x:1001:0061000::/home/bob:/bin/sh\n", ""), want: `the restricted user ID 61000 is the primary group of the user account "bob" of the host`},
+		"group":           {files: files(root, "staff:x:61000:carol\n"), want: `the restricted user ID 61000 is the group "staff" of the host`},
+		"unreadable file": {files: accountFiles{passwd: file(root), group: func() (io.ReadCloser, error) { return nil, errors.New("input/output error") }}, want: "read the account files of the host for the restricted user ID 61000: input/output error"},
 	} {
 		err := checkFreeID(61000, tc.files)
 		if tc.want == "" {
@@ -162,9 +162,9 @@ func TestFileID(t *testing.T) {
 }
 
 // A marker next to the work directory fails CheckWorkDir, at the place where
-// a step makes it, beside the resolved work directory, and at the place where
-// an earlier release made it, beside a link that names the work directory.
-func TestCheckWorkDirFindsBothMarkers(t *testing.T) {
+// a step makes it: beside the resolved work directory, also when a link names
+// the work directory.
+func TestCheckWorkDirFindsTheMarker(t *testing.T) {
 	t.Parallel()
 	if goruntime.GOOS == "windows" {
 		t.Skip("a symbolic link needs a privilege on Windows")
@@ -177,13 +177,10 @@ func TestCheckWorkDirFindsBothMarkers(t *testing.T) {
 	require.NoError(t, os.Symlink(work, link))
 	require.NoError(t, CheckWorkDir(link))
 
-	for _, marker := range []string{work + handoffSuffix, link + handoffSuffix} {
-		require.NoError(t, os.WriteFile(marker, nil, 0o600))
-		err := CheckWorkDir(link)
-		require.ErrorIs(t, err, ErrRunAborted, marker)
-		assert.ErrorContains(t, err, "not given back safely", marker)
-		require.NoError(t, os.Remove(marker))
-	}
+	require.NoError(t, os.WriteFile(work+handoffSuffix, nil, 0o600))
+	err := CheckWorkDir(link)
+	require.ErrorIs(t, err, ErrRunAborted)
+	assert.ErrorContains(t, err, "not given back safely")
 }
 
 // A step that is not an agent step and a step without isolation get an empty
@@ -249,47 +246,38 @@ func freeRange(t *testing.T, from uint32, size uint32) uint32 {
 	return first
 }
 
-// The start checks need nothing without a sandbox. With user, a
-// process outside Linux fails them with the error each of its isolated steps
-// would get, and a process checks one ID and a worker a range that follows
-// worker.max_active_runs.
+// The start check needs nothing without a sandbox. With user, a process
+// outside Linux fails it with the error each of its isolated steps would get,
+// and the range follows sandbox.uid and sandbox.size.
 func TestCheckSandbox(t *testing.T) {
 	t.Parallel()
 
-	none := &config.Config{}
-	ids, err := CheckLocalSandbox(none)
-	require.NoError(t, err)
-	assert.Zero(t, ids)
-	ids, err = CheckWorkerSandbox(none, 1)
+	ids, err := CheckSandbox(&config.Config{})
 	require.NoError(t, err)
 	assert.Zero(t, ids)
 	if goruntime.GOOS == "linux" {
 		return
 	}
-	cfg := &config.Config{Sandbox: config.SandboxConfig{Mode: config.SandboxModeUser, UID: freeRange(t, 10001, 3)}}
-	const needsLinux = `sandbox.mode is "user", but a sandboxed agent step cannot run as the restricted user: the change to the restricted user needs Linux`
-	ids, err = CheckLocalSandbox(cfg)
-	require.EqualError(t, err, needsLinux)
+	cfg := &config.Config{Sandbox: config.SandboxConfig{Mode: config.SandboxModeUser, UID: freeRange(t, 10001, 3), Size: 3}}
+	ids, err = CheckSandbox(cfg)
+	require.EqualError(t, err, `sandbox.mode is "user", but a sandboxed agent step cannot run as the restricted user: the change to the restricted user needs Linux`)
 	uid := cfg.Sandbox.UID
-	assert.Equal(t, fmt.Sprintf("%d-%d (sandbox.uid %d)", uid, uid, uid), ids.Range.String())
-	ids, err = CheckWorkerSandbox(cfg, 3)
-	require.EqualError(t, err, needsLinux)
-	assert.Equal(t, fmt.Sprintf("%d-%d (sandbox.uid %d, worker.max_active_runs 3)", uid, uid+2, uid), ids.Range.String())
+	assert.Equal(t, fmt.Sprintf("%d-%d (sandbox.uid %d, sandbox.size 3)", uid, uid+2, uid), ids.Range.String())
 }
 
 // A range that holds an ID of the process fails before any other check,
 // and the error names the range.
-func TestCheckLocalSandboxOwnID(t *testing.T) {
+func TestCheckSandboxOwnID(t *testing.T) {
 	t.Parallel()
 
 	own := os.Getuid()
 	if own < 1 {
 		t.Skip("the test needs a process whose user ID can be a sandbox.uid")
 	}
-	cfg := &config.Config{Sandbox: config.SandboxConfig{Mode: config.SandboxModeUser, UID: uint32(own)}} //nolint:gosec // a positive user ID
-	ids, err := CheckLocalSandbox(cfg)
+	cfg := &config.Config{Sandbox: config.SandboxConfig{Mode: config.SandboxModeUser, UID: uint32(own), Size: 1}} //nolint:gosec // a positive user ID
+	ids, err := CheckSandbox(cfg)
 	require.EqualError(t, err, fmt.Sprintf(`sandbox.mode is "user", but a sandboxed agent step cannot run as the restricted user: `+
-		"the range of restricted user IDs %d-%d (sandbox.uid %d) holds %d, a user ID of the process: each restricted user needs its own ID", own, own, own, own))
+		"the range of restricted user IDs %d-%d (sandbox.uid %d, sandbox.size 1) holds %d, a user ID of the process: each restricted user needs its own ID", own, own, own, own))
 	assert.Zero(t, ids)
 }
 

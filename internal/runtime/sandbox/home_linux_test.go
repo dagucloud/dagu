@@ -10,12 +10,18 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
-// privateHome calls MakePrivateHome and removes the private HOME at the end
-// of the test.
+// oneUser is the range of the one restricted user uid.
+func oneUser(uid uint32) config.SandboxConfig {
+	return config.SandboxConfig{Mode: config.SandboxModeUser, UID: uid, Size: 1}
+}
+
+// privateHome calls MakePrivateHome for the one restricted user uid and
+// removes the private HOME at the end of the test.
 func privateHome(t *testing.T, uid uint32, home string, lookup func(string) (string, bool)) *PrivateHome {
 	t.Helper()
 	return privateHomeIn(t, uid, "", "", home, lookup)
@@ -25,7 +31,7 @@ func privateHome(t *testing.T, uid uint32, home string, lookup func(string) (str
 // a run with the work directory work.
 func privateHomeIn(t *testing.T, uid uint32, work, dir, home string, lookup func(string) (string, bool)) *PrivateHome {
 	t.Helper()
-	private, err := MakePrivateHome(uid, testGID, work, dir, home, lookup)
+	private, err := MakePrivateHome(oneUser(uid), work, dir, home, lookup)
 	require.NoError(t, err)
 	if private != nil {
 		t.Cleanup(func() { _ = private.Remove() })
@@ -43,7 +49,7 @@ func TestMakePrivateHome(t *testing.T) {
 
 	shared := t.TempDir()
 	require.NoError(t, os.Chmod(shared, os.ModeSticky|0o777)) //nolint:gosec // a folder that any user can write, as /tmp
-	created, err := MakePrivateHome(testUID, testGID, "", "", shared, none)
+	created, err := MakePrivateHome(oneUser(testUID), "", "", shared, none)
 	require.NoError(t, err)
 	require.NotNil(t, created)
 	assert.Contains(t, created.Reason, "the restricted user can write or replace "+shared)
@@ -52,7 +58,7 @@ func TestMakePrivateHome(t *testing.T) {
 	info, err := os.Stat(private)
 	require.NoError(t, err)
 	assert.Equal(t, os.FileMode(0o700), info.Mode().Perm())
-	assert.False(t, writableBy(private, testUID, testGID))
+	assert.False(t, writableBy(private, idRange{first: testUID, size: 1}))
 	assert.Equal(t, filepath.Join(private, ".config"), created.Env["XDG_CONFIG_HOME"])
 	assert.NotEqual(t, private, privateHome(t, testUID, shared, none).Env["HOME"], "each step gets its own HOME")
 	require.NoError(t, created.Remove())
@@ -106,7 +112,7 @@ func TestMakePrivateHome(t *testing.T) {
 	// stands in for the restricted user, so this needs no root either.
 	owned := t.TempDir()
 	require.NoError(t, os.Chmod(owned, 0o500))
-	assert.True(t, writableBy(owned, uint32(os.Getuid()), testGID), "a folder of the restricted user counts as writable whatever its mode") // #nosec G115 -- a user ID is not negative.
+	assert.True(t, writableBy(owned, idRange{first: uint32(os.Getuid()), size: 1}), "a folder of the restricted user counts as writable whatever its mode") // #nosec G115 -- a user ID is not negative.
 }
 
 // A relative working directory counts from the folder of the worker, and the
@@ -150,7 +156,7 @@ func TestMakePrivateHomeNeedsASafeTempFolder(t *testing.T) {
 	open := t.TempDir()
 	require.NoError(t, os.Chmod(open, 0o777)) //nolint:gosec // a folder that any user can write, without the sticky bit
 	t.Setenv("TMPDIR", open)
-	private, err := MakePrivateHome(testUID, testGID, "", "", "", func(string) (string, bool) { return "", false })
+	private, err := MakePrivateHome(oneUser(testUID), "", "", "", func(string) (string, bool) { return "", false })
 	require.ErrorContains(t, err, "the restricted user can replace the private HOME")
 	assert.Nil(t, private)
 	names, err := os.ReadDir(open)
@@ -174,7 +180,7 @@ func TestMakePrivateHomeResolvesTheTempFolder(t *testing.T) {
 
 	for _, tmp := range []string{filepath.Join(base, "link") + "/../tmp", filepath.Join("other", "tmp")} {
 		t.Setenv("TMPDIR", tmp)
-		private, err := MakePrivateHome(testUID, testGID, "", "", shared, none)
+		private, err := MakePrivateHome(oneUser(testUID), "", "", shared, none)
 		require.NoError(t, err, tmp)
 		assert.True(t, filepath.IsAbs(private.Env["HOME"]), tmp)
 		require.NoError(t, os.MkdirAll(private.Env["XDG_CONFIG_HOME"], 0o700))
@@ -211,4 +217,24 @@ func TestMakePrivateHomeLinkOfTheUser(t *testing.T) {
 
 	require.NoError(t, os.Lchown(link, testUID, testGID))
 	assert.NotNil(t, privateHome(t, testUID, link, none))
+}
+
+// The check covers every restricted user of the range: a later step can
+// follow a sandboxed agent step that ran as any of them.
+func TestMakePrivateHomeCoversTheRange(t *testing.T) {
+	requireIsolation(t)
+	home := t.TempDir()
+	require.NoError(t, os.Chown(home, testUID+5, testGID+5))
+	none := func(string) (string, bool) { return "", false }
+
+	cfg := config.SandboxConfig{Mode: config.SandboxModeUser, UID: testUID, Size: 8}
+	private, err := MakePrivateHome(cfg, "", "", home, none)
+	require.NoError(t, err)
+	require.NotNil(t, private, "a HOME of the sixth restricted user")
+	require.NoError(t, private.Remove())
+
+	cfg.Size = 5
+	private, err = MakePrivateHome(cfg, "", "", home, none)
+	require.NoError(t, err)
+	assert.Nil(t, private, "a HOME of a user outside the range")
 }

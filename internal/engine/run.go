@@ -67,7 +67,7 @@ func (e *Engine) checkSandbox(opts RunOptions) error {
 	if opts.DryRun && e.runMode(opts) == ExecutionModeLocal {
 		return nil
 	}
-	_, err := sandbox.CheckLocalSandbox(e.cfg)
+	_, err := sandbox.CheckSandbox(e.cfg)
 	return err
 }
 

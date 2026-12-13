@@ -235,7 +235,14 @@
           "minimum": 1,
           "maximum": 4294967294,
           "default": 61000,
-          "description": "First user ID of the range of restricted users. The range holds worker.max_active_runs IDs for a worker and one ID for another process, and no ID of the process. The group ID of each restricted user is its user ID."
+          "description": "First user ID of the range of restricted users. The range holds no ID of the process. The group ID of each restricted user is its user ID."
+        },
+        "size": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1024,
+          "default": 128,
+          "description": "Number of restricted users of the range, from uid. Each sandboxed agent step runs as a free one."
         }
       },
       "required": ["mode"],

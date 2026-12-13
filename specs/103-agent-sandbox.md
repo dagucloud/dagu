@@ -2,14 +2,18 @@
 
 ## Status
 
-Partially implemented. A section marked "(planned)" is not on main.
+Partially implemented.
 
-Main has [Step secrets](#step-secrets), [The sandbox of an agent step](#the-sandbox-of-an-agent-step)
-and [Isolation](#isolation), on Linux with one restricted user for each process. For a step of a
-child DAG that runs in the process of its parent, the coordinator checks that the attempt has no
-final status, but not the status of the step. On a worker, an agent step runs with the sandbox of
-that worker. A run whose agent step sets `with.sandbox: true` goes only to a worker that has a
+Main has [Step secrets](#step-secrets), [The sandbox of an agent step](#the-sandbox-of-an-agent-step),
+[Isolation](#isolation) and the [Pool of restricted users](#pool-of-restricted-users), on Linux. For
+a step of a child DAG that runs in the process of its parent, the coordinator checks that the attempt
+has no final status, but not the status of the step. On a worker, an agent step runs with the sandbox
+of that worker. A run whose agent step sets `with.sandbox: true` goes only to a worker that has a
 sandbox, which must also run `agent.run` ([Spec 092](092-agent-workers.md#agentrun-on-a-worker)).
+
+Not on main: the sandboxed agent steps of one process still run one at a time, not at the same time
+as [Which steps still take turns](#which-steps-still-take-turns) states. Steps of different processes
+run at the same time, as different restricted users.
 
 ## Overview
 
@@ -191,12 +195,12 @@ sandbox:
 | --- | --- | --- |
 | `sandbox.mode` | `user` | Required in the block. |
 | `sandbox.uid` | integer | Optional, 61000 by default. The range lies from 1 to 4294967294 and holds no user ID or group ID of the process. |
-| `sandbox.size` | integer | Planned. From 1 to 1024, 128 by default. See [Pool of restricted users](#pool-of-restricted-users-planned). |
+| `sandbox.size` | integer | Optional, 128 by default. From 1 to 1024. See [Pool of restricted users](#pool-of-restricted-users). |
 
 Dagu reads the block from the configuration file only, and `dagu config` prints it. Every command
 that loads the configuration stops at start, with exit code 1, on a value of the wrong type or out
-of range, on `sandbox.uid` without `sandbox.mode`, on an unknown key such as `sandbox.gid`, and
-when the variable `DAGU_SANDBOX` exists. That error never shows the value:
+of range, on `sandbox.uid` or `sandbox.size` without `sandbox.mode`, on an unknown key such as
+`sandbox.gid`, and when the variable `DAGU_SANDBOX` exists. That error never shows the value:
 
 ```text
 config: the environment variable DAGU_SANDBOX is not read: set the block sandbox in the configuration file
@@ -221,22 +225,20 @@ The operator also ensures what Dagu cannot check:
 
 ### The restricted user
 
-On main, each process has one restricted user, the first ID of the range. The range holds one ID
-for a local run and `worker.max_active_runs` IDs for a worker. The group ID of a restricted user is
-its user ID, and it needs no entry in `/etc/passwd`. Sandboxed agent steps that use the same
-restricted user run one at a time, across the processes that share a lock directory: `/run/dagu`,
-or a folder in the data directory when the process cannot use `/run/dagu`. Before each step, Dagu
-checks that no account of `/etc/passwd` and no group of `/etc/group` has the ID.
+Each sandboxed agent step runs as a restricted user of the range, which it takes from the
+[pool](#pool-of-restricted-users). The group ID of a restricted user is its user ID, and it needs no
+entry in `/etc/passwd`. Before a step takes a user, Dagu checks that no account of `/etc/passwd` and
+no group of `/etc/group` has the ID.
 
 ### Checks of the range
 
 On a host with a sandbox, `dagu start`, `dagu retry`, `dagu restart`, `dagu exec`, `dagu test`
 (except `--init`), the embedded engine and a worker ([Spec 092](092-agent-workers.md#start)) check
 at their entry, before they load a workflow or change a run, that the range holds no ID of the
-process, that the process meets the [prerequisites](#prerequisites), and that it can use each ID
-and switch to the first. A failure stops the command with exit code 1, and the error names the
-range, `sandbox.uid` and, for a worker, `worker.max_active_runs`. While a sandboxed agent step
-holds the ID, the switch is not tried: the check is incomplete, and the run starts.
+process, that the process meets the [prerequisites](#prerequisites), that it can use the lock
+directory `/run/dagu` and each ID, and that it can switch to a free ID. A failure stops the command
+with exit code 1, and the error names the range, `sandbox.uid` and `sandbox.size`. While sandboxed
+agent steps hold every ID, the switch is not tried: the check is incomplete, and the run starts.
 
 `dagu sandbox check` and `dagu worker --check` print the range and the result, and exit with code 1
 when a check fails or is incomplete, and with code 0 on a host without a sandbox.
@@ -251,18 +253,19 @@ In short:
 
 The life of a sandboxed agent step:
 
-1. **Wait.** The step waits until no other step of its run runs, and until its restricted user is
-   free. Every other step of the run, with its preconditions and repeat conditions, waits for it.
-   A waiting step is `running`, and its log says what it waits for.
+1. **Wait.** The step waits until no other step of its run runs, and until a restricted user is
+   free ([Pool of restricted users](#pool-of-restricted-users)). Every other step of the run, with
+   its preconditions and repeat conditions, waits for it. A waiting step is `running`, and its log
+   says what it waits for.
 2. **Place.** The working directory must be in the work directory. The work directory lies directly
    in the private folder of the run, a folder of the Dagu user for that run and its child runs; the
    `HOME` of the step lies in a folder of the step in the temp folder of the Dagu user. During the
    step, only the Dagu user and the restricted user can pass these two folders. Dagu checks that the
    private folder has no POSIX ACL, and that each folder above either one belongs to root or to the
    Dagu user and no other user can write it, or is sticky as `/tmp` is. The restricted user passes
-   the folders below `paths.dag_run_work_dir`, which have the mode `0750`, by the ACL entry
-   `user:<uid>:--x` until the step ends. A file system without POSIX ACLs, or another folder that
-   the restricted user cannot pass, fails the step.
+   the folders above the private folder as [Folders above the work
+   directory](#folders-above-the-work-directory) states. Another folder that the restricted user
+   cannot pass fails the step.
 3. **Handoff.** Dagu makes the marker file `<work directory>.sandbox-handoff`, and gives the work
    directory to the restricted user, except `.git` and git folders.
 4. **Run.** The CLI runs as the restricted user, with a new `HOME` and `TMPDIR` of mode `0700`, no
@@ -310,10 +313,10 @@ These failures stop the run:
 
 | What fails | Result |
 | --- | --- |
-| A process of the restricted user is alive 30 seconds after `SIGKILL`. | Every later step of a run with a sandboxed agent step fails in the same process. |
+| A process of the restricted user is alive 30 seconds after `SIGKILL`. | The restricted user is out of use ([When cleanup fails](#when-cleanup-fails)). |
 | An entry of `.git` or of a git folder changed or is gone. | As above. |
 | Dagu cannot take the private folder back from the restricted user. | As above. The folder keeps the group of the restricted user until the operator removes it. |
-| Dagu cannot read or clean the work directory, or finds a tree more than 256 folders deep. | The marker file stays, and stops every run on that work directory. |
+| Dagu cannot read or clean the work directory, or finds a tree more than 256 folders deep. | As above. The marker file stays, and stops every run on that work directory. |
 
 ## Protections for later steps
 
@@ -339,10 +342,9 @@ Its log names the folder and the fix: keep `HOME` where only the Dagu user can w
 `safe.bareRepository=explicit`, appended to `GIT_CONFIG_COUNT`, `GIT_CONFIG_KEY_<n>` and
 `GIT_CONFIG_VALUE_<n>`, and to `GIT_CONFIG_PARAMETERS` when it is set.
 
-## Pool of restricted users (planned)
+## Pool of restricted users
 
-On main a process has one restricted user, so its sandboxed agent steps run one at a time. With the
-pool, sandboxed agent steps of different runs run at the same time.
+Sandboxed agent steps of different runs run at the same time, each as its own restricted user.
 
 In short:
 
@@ -391,7 +393,7 @@ of use, the step fails at once, and the error names those IDs, `sandbox.uid` and
 
 | What fails | Result |
 | --- | --- |
-| Dagu cannot stop the processes of the user, before the step or at its end. | The run fails. The user is out of use. |
+| Dagu cannot stop the processes of the user, before the step or at its end, or cannot remove the private `HOME` and `TMPDIR` of the step. | The run fails. The user is out of use. |
 | Dagu cannot take the work directory back, or cannot undo a step that failed to start. | The run fails. The user is out of use. The work directory keeps its marker file ([The handoff](#the-handoff)), and no later sandboxed agent step gets access to the folder of that run. |
 
 A user that is out of use is not given to any step until the process that marked it exits. Other
@@ -414,9 +416,13 @@ This replaces the entry `user:<uid>:--x` of the step **Place** of [Isolation](#i
 private folder of the run stays the barrier: only the Dagu user and the user of the running step
 can pass it.
 
-- Dagu sets this on the folders it creates for work directories.
+- Dagu sets this on the folders it creates for work directories, and not on a folder that it
+  reaches through a link at the work root or below it.
 - A work root that the operator sets with `paths.dag_run_work_dir` MUST hold only Dagu's work
   directories. Dagu sets the same access on it.
+- Dagu does not change a folder that also holds other files, such as the folder of a project below
+  `paths.dag_run_work_dir`, which holds the record of the project. A step fails on it until the
+  operator lets every user pass it.
 
 ### The lock directory and the other checks
 

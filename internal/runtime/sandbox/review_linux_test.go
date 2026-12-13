@@ -27,14 +27,17 @@ import (
 // the property, and fails while the property is broken. They need root, as the
 // isolation tests of isolation_linux_test.go do.
 
-// resetPoison clears the poison of the package at the end of the test, so that
-// the next isolation test can run.
-func resetPoison(t *testing.T) {
+// resetOutOfUse gives back, at the end of the test, each restricted user that
+// the test left out of use, so that the next isolation test can take it.
+func resetOutOfUse(t *testing.T) {
 	t.Helper()
 	t.Cleanup(func() {
-		poisonMu.Lock()
-		poisonErr = nil
-		poisonMu.Unlock()
+		outOfUseMu.Lock()
+		defer outOfUseMu.Unlock()
+		for uid, lock := range outOfUse {
+			unlockID(lock)
+			delete(outOfUse, uid)
+		}
 	})
 }
 
@@ -155,7 +158,7 @@ func TestReviewZombieLeaderSurvivesEnd(t *testing.T) {
 	if err != nil {
 		t.Skip("needs gcc")
 	}
-	resetPoison(t)
+	resetOutOfUse(t)
 	t.Cleanup(func() { killAllAs(t) })
 	dir, err := os.MkdirTemp("", "dagu-review-zombie-")
 	require.NoError(t, err)
@@ -221,7 +224,7 @@ func TestReviewZombieLeaderSurvivesEnd(t *testing.T) {
 func TestReviewForkHopIsKilled(t *testing.T) {
 	requireIsolation(t)
 	hop := hopCommand(t)
-	resetPoison(t)
+	resetOutOfUse(t)
 	t.Cleanup(func() { killAllAs(t) })
 	ctx := context.Background()
 	for range 200 {
@@ -294,7 +297,7 @@ func TestReviewStopperBlocksNoStart(t *testing.T) {
 	if err != nil {
 		t.Skip("needs gcc")
 	}
-	resetPoison(t)
+	resetOutOfUse(t)
 	t.Cleanup(func() { killAllAs(t) })
 	dir, err := os.MkdirTemp("", "dagu-review-stopper-")
 	require.NoError(t, err)
@@ -368,11 +371,11 @@ func TestReviewStopperBlocksNoStart(t *testing.T) {
 // work directory during the step, such as another step that the gate of the
 // run failed to hold back. The agent replaces a folder that it owns with a link
 // to .git/hooks, so the write lands in .git. The restore finds the change,
-// removes the link and stops the run, and no later isolated step of the
-// process runs.
+// removes the link and stops the run, and the restricted user stays out of
+// use.
 func TestReviewConcurrentStepWriteReachesGit(t *testing.T) {
 	requireIsolation(t)
-	resetPoison(t)
+	resetOutOfUse(t)
 	ctx := context.Background()
 	workDir := testWorkDir(t)
 	repo := filepath.Join(workDir, "repo")
@@ -387,7 +390,7 @@ func TestReviewConcurrentStepWriteReachesGit(t *testing.T) {
 	assert.NoFileExists(t, filepath.Join(repo, ".git", "hooks", "pre-commit"), "a write of another step made a hook in .git")
 	// The change of a git folder stops the run.
 	assert.ErrorIs(t, endErr, ErrRunAborted)
-	assert.ErrorIs(t, Poisoned(), ErrRunAborted, "the process runs no later isolated step")
+	assert.True(t, isOutOfUse(testUID), "no later isolated step runs as the restricted user")
 	assert.ErrorIs(t, CheckWorkDir(workDir), ErrRunAborted, "no process runs a later step of the run")
 	assert.NoFileExists(t, filepath.Join(repo, "src"), "the link of the agent into .git is removed")
 }

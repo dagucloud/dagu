@@ -75,13 +75,13 @@ func checkWorkerSandbox(out io.Writer, cfg *config.Config) error {
 	if cfg.Sandbox.Mode != config.SandboxModeUser {
 		return nil
 	}
-	result, err := sandbox.CheckWorkerSandbox(cfg, cfg.Worker.MaxActiveRuns)
+	result, err := sandbox.CheckSandbox(cfg)
 	return printUserSandboxCheck(out, result, err)
 }
 
 // errSandboxIncomplete is the error of a sandbox diagnostic that could not
 // try the switch to the restricted user.
-var errSandboxIncomplete = errors.New("the check is incomplete: another Dagu process holds the restricted user, so the switch to it was not tried; run the check again when no isolated step runs")
+var errSandboxIncomplete = errors.New("the check is incomplete: Dagu processes hold every restricted user, so no switch was tried; run the check again when a restricted user is free")
 
 // printUserSandboxCheck prints the result of the check of sandbox.mode: user
 // and returns its error. A check that could not try the switch is no

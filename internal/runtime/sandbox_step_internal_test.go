@@ -407,3 +407,34 @@ func TestOpenStepFileWithPendingAgentStart(t *testing.T) {
 	<-marked
 	require.True(t, rCtx.AgentStepRan())
 }
+
+// The folders from the root of the work directories down to the private
+// folder of a run get search permission for every user, except the folder of
+// a project set apart below paths.dag_run_work_dir, which also holds the
+// record of the project (Spec 103, "Folders above the work directory").
+func TestSearchDirs(t *testing.T) {
+	t.Parallel()
+
+	paths := func(slashed ...string) []string {
+		for i, path := range slashed {
+			slashed[i] = filepath.FromSlash(path)
+		}
+		return slashed
+	}
+	cfg := &config.Config{}
+	cfg.Paths.DataDir = filepath.FromSlash("/data")
+	cfg.Paths.DAGRunWorkDir = filepath.FromSlash("/work")
+	dirs := func(project, private string) []string {
+		return searchDirs(cfg, Context{Project: project, RunPrivateDir: filepath.FromSlash(private)})
+	}
+	require.Equal(t, paths("/work/etl", "/work"), dirs("", "/work/etl/tree"))
+	require.Nil(t, dirs("", "/tmp/dagu_etl_run-1"), "a bundled run in the temp folder")
+	require.Nil(t, dirs("", ""), "a run without a private folder")
+
+	cfg.ProjectsEnabled = true
+	root := "/data/projects/team/state/dag-run-work"
+	require.Equal(t, paths(root+"/etl", root), dirs("team", root+"/etl/tree"))
+
+	cfg.Paths.Explicit.DAGRunWorkDir = true
+	require.Equal(t, paths("/work/.projects/team/etl", "/work/.projects", "/work"), dirs("team", "/work/.projects/team/etl/tree"))
+}

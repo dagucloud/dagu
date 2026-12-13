@@ -7,13 +7,15 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+
+	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 )
 
 // Spec 103, "Protections for later steps". The process of a later step reads
 // files of its HOME: the git config and its hooks, the start files of Python
-// (.pth), of jq or of a shell. When the restricted user can write or replace
+// (.pth), of jq or of a shell. When a restricted user can write or replace
 // the HOME of the worker or an XDG folder, for example HOME=/tmp, a later
-// step of an isolated run gets a new private HOME. The restricted user cannot
+// step of an isolated run gets a new private HOME. No restricted user can
 // reach it.
 
 // homeFolders are the XDG variables that name a folder that the process of a
@@ -47,13 +49,14 @@ func PrivateHomeLine(p *PrivateHome) string {
 }
 
 // MakePrivateHome returns a new private HOME for the process of a later step
-// when the restricted user uid or its group gid can write or replace the
-// folder home, or a folder of the XDG variables: the one that lookup gives,
-// and its default below home when the value is not set or is relative. A
-// folder in workDir, the work directory of the run, counts as one it can
-// write. A relative path counts from workingDir, the working directory of the
-// process. It returns nil when the folders are safe.
-func MakePrivateHome(uid, gid uint32, workDir, workingDir, home string, lookup func(string) (string, bool)) (*PrivateHome, error) {
+// when a restricted user of the range of cfg, or its group, can write or
+// replace the folder home, or a folder of the XDG variables: the one that
+// lookup gives, and its default below home when the value is not set or is
+// relative. A folder in workDir, the work directory of the run, counts as
+// one it can write. A relative path counts from workingDir, the working
+// directory of the process. It returns nil when the folders are safe.
+func MakePrivateHome(cfg config.SandboxConfig, workDir, workingDir, home string, lookup func(string) (string, bool)) (*PrivateHome, error) {
+	ids := idRange{first: cfg.UID, size: uint64(cfg.Size)}
 	// Not filepath.Join: a cleaned path drops a ".." after a link.
 	inWorkingDir := func(path string) string {
 		if path == "" || workingDir == "" || filepath.IsAbs(path) {
@@ -66,7 +69,7 @@ func MakePrivateHome(uid, gid uint32, workDir, workingDir, home string, lookup f
 	check := func(dir string) {
 		switch {
 		case reason != "":
-		case writableBy(dir, uid, gid):
+		case writableBy(dir, ids):
 			reason = fmt.Sprintf("the restricted user can write or replace %s, or a folder or a link on the way to it", dir)
 		case inWorkDir(dir, workDir):
 			reason = fmt.Sprintf("%s is in the work directory of the run", dir)
@@ -96,9 +99,9 @@ func MakePrivateHome(uid, gid uint32, workDir, workingDir, home string, lookup f
 	if err != nil {
 		return nil, err
 	}
-	// A temp folder that the restricted user can write lets it replace the
+	// A temp folder that a restricted user can write lets it replace the
 	// private HOME.
-	if writableBy(created, uid, gid) {
+	if writableBy(created, ids) {
 		_ = os.RemoveAll(created)
 		return nil, fmt.Errorf("the restricted user can replace the private HOME %s: its temp folder is not safe", created)
 	}

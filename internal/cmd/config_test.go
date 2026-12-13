@@ -72,6 +72,7 @@ func TestConfigCommand(t *testing.T) {
 		assert.Contains(t, out, "Sandbox (key, value that applies, source):")
 		assert.Regexp(t, `(?m)^\s+sandbox\.mode:\s+\(none\)\s+not set$`, out)
 		assert.Regexp(t, `(?m)^\s+sandbox\.uid:\s+\(61000\)\s+not set$`, out)
+		assert.Regexp(t, `(?m)^\s+sandbox\.size:\s+\(128\)\s+not set$`, out)
 		assert.NotContains(t, out, "sandbox.gid")
 	})
 
@@ -84,10 +85,11 @@ func TestConfigCommand(t *testing.T) {
 		assert.Regexp(t, `(?m)^\s+sandbox\.uid:\s+\(61000\)\s+not set$`, out)
 
 		uid := freeSandboxUID(t, 1)
-		require.NoError(t, os.WriteFile(file, fmt.Appendf(nil, "sandbox:\n  mode: user\n  uid: %d\n", uid), 0o600))
+		require.NoError(t, os.WriteFile(file, fmt.Appendf(nil, "sandbox:\n  mode: user\n  uid: %d\n  size: 4\n", uid), 0o600))
 		out = runConfigCmd(t, "--config", file)
 		assert.Regexp(t, `(?m)^\s+sandbox\.mode:\s+user\s+file$`, out)
 		assert.Regexp(t, fmt.Sprintf(`(?m)^\s+sandbox\.uid:\s+%d\s+file$`, uid), out)
+		assert.Regexp(t, `(?m)^\s+sandbox\.size:\s+4\s+file$`, out)
 	})
 
 	t.Run("ValuesTable", func(t *testing.T) {

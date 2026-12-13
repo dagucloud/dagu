@@ -267,9 +267,14 @@ func (r *Runner) Run(ctx context.Context, plan *Plan, progressCh chan ProgressUp
 	// If one of the conditions does not met, cancel the execution.
 	rCtx := MustDAGContext(ctx)
 	// The DAG preconditions run before any step gate, so they check the work
-	// directory here (Spec 103, "Isolation", rule 3).
-	if err := checkWorkDir(ctx); err != nil {
-		r.abortRun(ctx, plan, err)
+	// directory here (Spec 103, "Isolation", rule 3), and hold the private
+	// folder of an isolated run as a step gate does.
+	unlockFolder, folderErr := shareRunFolder(ctx)
+	if folderErr == nil {
+		folderErr = checkWorkDir(ctx)
+	}
+	if folderErr != nil {
+		r.abortRun(ctx, plan, folderErr)
 	} else if len(rCtx.DAG.Preconditions) > 0 {
 		r.setPreconditionResults(conditionResults(rCtx.DAG.Preconditions))
 		shell, err := ResolveDAGShell(withSharedSecretContext(ctx))
@@ -301,6 +306,7 @@ func (r *Runner) Run(ctx context.Context, plan *Plan, progressCh chan ProgressUp
 			}
 		}
 	}
+	unlockFolder()
 
 	// Execute init handler after preconditions pass, before steps
 	if !r.isCanceled() {

@@ -50,7 +50,7 @@ func TestSandboxRangeCheckedAtExecution(t *testing.T) {
 	if own < 1 {
 		t.Skip("the test needs a process whose user ID can be a sandbox.uid")
 	}
-	rangeErr := fmt.Sprintf("the range of restricted user IDs %d-%d (sandbox.uid %d) holds %d, a user ID of the process", own, own, own, own)
+	rangeErr := fmt.Sprintf("the range of restricted user IDs %d-%d (sandbox.uid %d, sandbox.size 128) holds %d, a user ID of the process", own, own+127, own, own)
 	dagu := harness.NewRunner(t)
 	dagu.WriteFile("own_uid_config.yaml", fmt.Sprintf("sandbox:\n  mode: user\n  uid: %d\n", own))
 

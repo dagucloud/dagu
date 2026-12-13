@@ -38,9 +38,9 @@ func checkFreeID(id uint32, files accountFiles) error {
 		switch {
 		case len(fields) < 4:
 		case sameID(fields[2], id):
-			return fmt.Errorf("the restricted user ID %s (sandbox.uid) is the user account %q of the host", name, fields[0])
+			return fmt.Errorf("the restricted user ID %s is the user account %q of the host", name, fields[0])
 		case sameID(fields[3], id):
-			return fmt.Errorf("the restricted user ID %s (sandbox.uid) is the primary group of the user account %q of the host", name, fields[0])
+			return fmt.Errorf("the restricted user ID %s is the primary group of the user account %q of the host", name, fields[0])
 		}
 		return nil
 	})
@@ -50,7 +50,7 @@ func checkFreeID(id uint32, files accountFiles) error {
 	return scanAccounts(files.group, name, func(fields []string) error {
 		// name:password:GID:members
 		if len(fields) >= 3 && sameID(fields[2], id) {
-			return fmt.Errorf("the restricted user ID %s (sandbox.uid) is the group %q of the host", name, fields[0])
+			return fmt.Errorf("the restricted user ID %s is the group %q of the host", name, fields[0])
 		}
 		return nil
 	})
@@ -64,7 +64,7 @@ func scanAccounts(open func() (io.ReadCloser, error), id string, check func(fiel
 		return nil
 	}
 	if err != nil {
-		return fmt.Errorf("read the account files of the host for the restricted user ID %s (sandbox.uid): %w", id, err)
+		return fmt.Errorf("read the account files of the host for the restricted user ID %s: %w", id, err)
 	}
 	defer func() { _ = file.Close() }()
 	scanner := bufio.NewScanner(file)
@@ -78,7 +78,7 @@ func scanAccounts(open func() (io.ReadCloser, error), id string, check func(fiel
 		}
 	}
 	if err := scanner.Err(); err != nil {
-		return fmt.Errorf("read the account files of the host for the restricted user ID %s (sandbox.uid): %w", id, err)
+		return fmt.Errorf("read the account files of the host for the restricted user ID %s: %w", id, err)
 	}
 	return nil
 }

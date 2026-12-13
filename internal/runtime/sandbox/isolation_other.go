@@ -9,7 +9,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os/exec"
+
+	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 )
 
 // errNeedsLinux is the error of a check on another system.
@@ -32,7 +35,7 @@ func checkIsolationSupport() error { return errNeedsLinux }
 func makeCheckedTempDir(string) (string, func() error, error) { return "", nil, nil }
 
 // probeSwitch fails: the restricted user exists on Linux only.
-func probeSwitch(uint32, string) (bool, error) { return false, errNeedsLinux }
+func probeSwitch(config.SandboxRange) (bool, error) { return false, errNeedsLinux }
 
 func (*isolation) end(context.Context) error { return nil }
 
@@ -56,11 +59,12 @@ func (*isolation) readOnlyDir(string) (string, func() error, error) { return "",
 
 func (*isolation) workTempDir(string) (string, func() error, error) { return "", nil, errNeedsLinux }
 
-// Poisoned reports no failed end: a process outside Linux has no isolation.
-func Poisoned() error { return nil }
+// ShareFolder takes no lock: a process outside Linux runs no sandboxed agent
+// step.
+func ShareFolder(context.Context, string, io.Writer) (func(), error) { return func() {}, nil }
 
 // writableBy reports no folder: a process outside Linux has no restricted user.
-func writableBy(string, uint32, uint32) bool { return false }
+func writableBy(string, idRange) bool { return false }
 
 // inWorkDir reports no path: a process outside Linux has no restricted user.
 func inWorkDir(string, string) bool { return false }

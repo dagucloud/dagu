@@ -435,9 +435,14 @@ func (iso *isolation) protectGitTree(root *fsEntry) error {
 	})
 }
 
+// giveBack changes the owner of an entry that the restore gives back to the
+// user of the worker. A test replaces it.
+var giveBack = chownFD
+
 // restore gives the work directory back to the user of the worker. It returns
-// an error that wraps ErrRunAborted when a git entry changed or is gone, or
-// when it could not read a part of the work directory or of a git folder. With
+// an error that wraps ErrRunAborted when a git entry changed or is gone, when
+// it could not read a part of the work directory or of a git folder, or when
+// it could not give an entry back. With
 // verifyGit false, it checks no git entry: a handoff that failed has a part of
 // the snapshot only, and no process of the restricted user ran, so each entry
 // that the snapshot lacks is an entry of the worker, not a new one.
@@ -492,8 +497,8 @@ func (iso *isolation) restore(verifyGit bool) error {
 				fail(iso.removeEntry(e, "the restricted user made the file %s with more than one link"))
 				return true, nil
 			}
-			if err := chownFD(e, iso.workerUID, iso.workerGID); err != nil {
-				fail(stepError(iso.step, "change the owner of", e.path, err))
+			if err := giveBack(e, iso.workerUID, iso.workerGID); err != nil {
+				fail(fmt.Errorf("%w: %w", ErrRunAborted, stepError(iso.step, "change the owner of", e.path, err)))
 				return false, nil
 			}
 			// The owner of an entry can set its ACLs: one that names the
@@ -501,12 +506,12 @@ func (iso *isolation) restore(verifyGit bool) error {
 			// would pass to a .git that a later step makes there.
 			if verifyGit && !e.isLink() {
 				if err := removeACLs(e); err != nil {
-					fail(stepError(iso.step, "remove the ACLs of", e.path, err))
+					fail(fmt.Errorf("%w: %w", ErrRunAborted, stepError(iso.step, "remove the ACLs of", e.path, err)))
 				}
 			}
 			if e.isRegular() && e.perm()&0o6000 != 0 {
 				if err := chmodFD(e, e.perm()&0o777); err != nil {
-					fail(stepError(iso.step, "change the mode of", e.path, err))
+					fail(fmt.Errorf("%w: %w", ErrRunAborted, stepError(iso.step, "change the mode of", e.path, err)))
 				}
 			}
 			return false, nil
@@ -623,11 +628,6 @@ func (iso *isolation) removeEntry(e *fsEntry, format string, args ...any) error 
 	return errors.New(msg + "; Dagu removed it")
 }
 
-// errGitChanged stops the run as ErrRunAborted does and also poisons the
-// process: the restricted user cannot change a git entry, so a change shows a
-// write that the isolation did not keep out.
-var errGitChanged = fmt.Errorf("%w", ErrRunAborted)
-
 // checkGitEntry compares an entry .git or an entry of a git folder with its
 // state at the handoff.
 func (iso *isolation) checkGitEntry(e *fsEntry, fail func(error)) {
@@ -639,7 +639,7 @@ func (iso *isolation) checkGitEntry(e *fsEntry, fail func(error)) {
 	iso.seenGit[e.path] = true
 	if after := sigOf(&e.st); !sameSig(before, after) {
 		fail(fmt.Errorf("agent step %q: the git entry %s changed: %s: %w",
-			iso.step, e.path, describeSig(before, after), errGitChanged))
+			iso.step, e.path, describeSig(before, after), ErrRunAborted))
 		return
 	}
 	iso.restoreGitMode(e, fail)
@@ -652,7 +652,7 @@ func (iso *isolation) restoreGitMode(e *fsEntry, fail func(error)) {
 		return
 	}
 	if err := chmodFD(e, mode); err != nil {
-		fail(stepError(iso.step, "change the mode of", e.path, err))
+		fail(fmt.Errorf("%w: %w", ErrRunAborted, stepError(iso.step, "change the mode of", e.path, err)))
 	}
 }
 
@@ -688,17 +688,17 @@ func (iso *isolation) checkGitRemoved() error {
 	var errs []error
 	for path := range iso.gitSnapshot {
 		if !iso.seenGit[path] {
-			errs = append(errs, fmt.Errorf("agent step %q: the git entry %s is gone: %w", iso.step, path, errGitChanged))
+			errs = append(errs, fmt.Errorf("agent step %q: the git entry %s is gone: %w", iso.step, path, ErrRunAborted))
 		}
 	}
 	return errors.Join(errs...)
 }
 
-// restoreModes gives each folder whose mode or ACL the isolation changed its
-// mode back and removes the ACL, and takes back the access to the private
-// folder of the run, through the descriptors that the isolation kept.
+// restoreModes gives each folder whose mode the isolation changed its mode
+// back, and takes back the access to the private folder of the run, through
+// the descriptors that the isolation kept.
 func (iso *isolation) restoreModes() error {
-	return errors.Join(iso.restoreDirModes(iso.protected), iso.restorePassDirs(), iso.closeRunFolder())
+	return errors.Join(iso.restoreDirModes(iso.protected), iso.closeRunFolder())
 }
 
 // restoreDirModes gives each folder of dirs its mode back and forgets it.
@@ -706,7 +706,7 @@ func (iso *isolation) restoreDirModes(dirs map[string]protectedDir) error {
 	var errs []error
 	for path, dir := range dirs {
 		if err := chmodFDPath(dir.fd, path, dir.mode); err != nil {
-			errs = append(errs, stepError(iso.step, "change the mode of", path, err))
+			errs = append(errs, fmt.Errorf("%w: %w", ErrRunAborted, stepError(iso.step, "change the mode of", path, err)))
 		}
 		_ = unix.Close(dir.fd)
 		delete(dirs, path)
