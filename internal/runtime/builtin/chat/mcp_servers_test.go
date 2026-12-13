@@ -164,7 +164,7 @@ func TestMCPServersEmpty(t *testing.T) {
 steps:
   - name: ask
     action: chat.completion
-    with: {provider: openai, model: gpt-5, prompt: Find the release notes., mcp_servers: []}
+    with: {provider: openai, model: gpt-5, stream: false, prompt: Find the release notes., mcp_servers: []}
 `))
 	require.NoError(t, err)
 	ctx := mcpContext(t, fakeMCPGateway{})

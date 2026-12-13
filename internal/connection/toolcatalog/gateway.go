@@ -70,19 +70,27 @@ func NewGatewayMCPLister(source broker.Source, client *mcpprobe.Client) *Gateway
 	return &GatewayMCPLister{source: source, client: client, sent: make(map[string][]string)}
 }
 
+// record records token as sent to conn.
+func (l *GatewayMCPLister) record(conn *connection.Connection, token string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	sent := l.sent[conn.ID]
+	if slices.Contains(sent, token) {
+		return
+	}
+	sent = append(sent, token)
+	if len(sent) > maxSentTokens {
+		sent = slices.Delete(sent, 0, len(sent)-maxSentTokens)
+	}
+	l.sent[conn.ID] = sent
+}
+
 // scrubberOf returns a scrubber of conn's resource and of token, which is
 // recorded as sent, and of every other token sent to conn.
 func (l *GatewayMCPLister) scrubberOf(conn *connection.Connection, token string) *scrubber {
+	l.record(conn, token)
 	l.mu.Lock()
-	sent := l.sent[conn.ID]
-	if !slices.Contains(sent, token) {
-		sent = append(sent, token)
-		if len(sent) > maxSentTokens {
-			sent = slices.Delete(sent, 0, len(sent)-maxSentTokens)
-		}
-		l.sent[conn.ID] = sent
-	}
-	tokens := append(slices.Clone(sent), token)
+	tokens := append(slices.Clone(l.sent[conn.ID]), token)
 	l.mu.Unlock()
 	return newTokenScrubber(connection.StaticCredential{Resource: conn.Resource, Token: token}, tokens)
 }
@@ -176,6 +184,7 @@ func (c *TokenCall) Transport() http.RoundTripper { return c }
 
 func (c *TokenCall) RoundTrip(req *http.Request) (*http.Response, error) {
 	token := c.current()
+	c.lister.record(c.conn, token)
 	req = req.Clone(req.Context())
 	req.Header.Set("Authorization", "Bearer "+token)
 	return c.base.RoundTrip(req)
