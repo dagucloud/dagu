@@ -169,3 +169,48 @@ func (in *instance) startedBy(t *testing.T, token string) string {
 	}, harness.WaitTimeout(t), 200*time.Millisecond)
 	return actor
 }
+
+// TestKeyExpiry proves Spec 112 "Keys" and "Authentication" for expiresAt.
+// A key created to expire two seconds later works, then answers as an
+// unknown key does, status and body, and stays listed with its account,
+// marked expired. The account's other key keeps working.
+func TestKeyExpiry(t *testing.T) {
+	t.Parallel()
+	in := start(t)
+	accountPath := "/api/v1/service-accounts/api_key:" + keyID
+
+	expiresAt := time.Now().Add(2 * time.Second).UTC().Format(time.RFC3339Nano)
+	code, body := in.do(t, http.MethodPost, accountPath+"/keys", in.admin,
+		`{"name":"short-lived","allowedSurfaces":["rest_api"],"expiresAt":"`+expiresAt+`"}`)
+	require.Equal(t, http.StatusCreated, code, body)
+	var created struct {
+		Key string `json:"key"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(body), &created))
+	code, body = in.do(t, http.MethodGet, "/api/v1/dag-runs", created.Key, "")
+	require.Equal(t, http.StatusOK, code, body)
+
+	_, unknown := in.do(t, http.MethodGet, "/api/v1/dag-runs", "dagu_conformanceUnknownKey", "")
+	require.EventuallyWithT(t, func(c *assert.CollectT) {
+		code, body := in.do(t, http.MethodGet, "/api/v1/dag-runs", created.Key, "")
+		assert.Equal(c, http.StatusUnauthorized, code, body)
+		assert.Equal(c, unknown, body)
+	}, harness.WaitTimeout(t), 200*time.Millisecond)
+	code, body = in.do(t, http.MethodGet, "/api/v1/dag-runs", keySecret, "")
+	assert.Equal(t, http.StatusOK, code, body)
+
+	code, body = in.do(t, http.MethodGet, accountPath, in.admin, "")
+	require.Equal(t, http.StatusOK, code, body)
+	var details struct {
+		APIKeys []struct {
+			Name    string `json:"name"`
+			Expired bool   `json:"expired"`
+		} `json:"apiKeys"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(body), &details))
+	expired := map[string]bool{}
+	for _, key := range details.APIKeys {
+		expired[key.Name] = key.Expired
+	}
+	assert.Equal(t, map[string]bool{"deploy": false, "short-lived": true}, expired)
+}
