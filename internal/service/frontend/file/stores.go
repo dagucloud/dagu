@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/dagucloud/dagu/v2/internal/aigateway"
 	"github.com/dagucloud/dagu/v2/internal/audit"
 	authmodel "github.com/dagucloud/dagu/v2/internal/auth"
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
@@ -27,6 +28,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/connection/connect/google"
 	"github.com/dagucloud/dagu/v2/internal/connection/connect/mcpauth"
 	"github.com/dagucloud/dagu/v2/internal/connection/mailauth"
+	"github.com/dagucloud/dagu/v2/internal/connection/modelcatalog"
 	"github.com/dagucloud/dagu/v2/internal/connection/statusevent"
 	"github.com/dagucloud/dagu/v2/internal/connection/toolcatalog"
 	"github.com/dagucloud/dagu/v2/internal/dagsettings"
@@ -415,6 +417,18 @@ func newConnectEngine(
 	if err != nil {
 		return nil, nil, err
 	}
+	models, err := aigateway.NewModelsReader(tokens, modelsReadTimeout)
+	if err != nil {
+		return nil, nil, err
+	}
+	stores.ModelCatalog, err = modelcatalog.New(modelcatalog.Config{
+		Store:   connections,
+		Locks:   server.ConnectionCatalogLocks(),
+		Fetcher: models,
+	})
+	if err != nil {
+		return nil, nil, err
+	}
 	googleProvider, err := google.New(google.Config{Catalog: catalog})
 	if err != nil {
 		return nil, nil, err
@@ -439,6 +453,10 @@ func newConnectEngine(
 	stores.ToolCatalog = catalog
 	return connections, engine, nil
 }
+
+// modelsReadTimeout bounds one read of a model catalog, all its pages
+// together: the default of ai.models_timeout_sec of Spec 093.
+const modelsReadTimeout = 30 * time.Second
 
 // auditOpener returns a Config.Audit over store, or nil while audit
 // logging is off.

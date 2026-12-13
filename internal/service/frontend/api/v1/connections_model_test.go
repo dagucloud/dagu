@@ -6,7 +6,10 @@ package api_test
 import (
 	"context"
 	"errors"
+	"io"
 	"net/http"
+	"net/http/httptest"
+	"sync/atomic"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -153,9 +156,7 @@ func TestModelConnectionRefusals(t *testing.T) {
 		Name: "main", Params: apigen.StartConnectionAuthorizationParams{Workspace: new("ops")},
 	})
 	requireStatus(t, http.StatusBadRequest, expectResponse[apigen.StartConnectionAuthorization200JSONResponse](started, err))
-	tested, err := f.api.TestConnection(manager, apigen.TestConnectionRequestObject{Name: "main", Params: apigen.TestConnectionParams{Workspace: new("ops")}})
-	requireStatus(t, http.StatusBadRequest, expectResponse[apigen.TestConnection200JSONResponse](tested, err))
-	for _, payload := range []string{mustJSON(t, []any{fetched, started, tested}), mustJSON(t, f.audit.entries)} {
+	for _, payload := range []string{mustJSON(t, []any{fetched, started}), mustJSON(t, f.audit.entries)} {
 		assert.NotContains(t, payload, testModelKey)
 	}
 }
@@ -233,4 +234,114 @@ func TestCreateModelConnectionRollsBack(t *testing.T) {
 	_, err = f.store.Get(t.Context(), connection.Key{Workspace: "ops", Name: "main"})
 	require.ErrorIs(t, err, connection.ErrNotFound)
 	assert.Empty(t, auditActionsOf(f.audit, "connection_create"))
+}
+
+func (f *connectionsFixture) reloadModels(ctx context.Context, name string) (apigen.ModelCatalog, error) {
+	resp, err := f.api.ReloadConnectionModels(ctx, apigen.ReloadConnectionModelsRequestObject{Name: name, Params: apigen.ReloadConnectionModelsParams{Workspace: new("ops")}})
+	if err := expectResponse[apigen.ReloadConnectionModels200JSONResponse](resp, err); err != nil {
+		return apigen.ModelCatalog{}, err
+	}
+	return apigen.ModelCatalog(resp.(apigen.ReloadConnectionModels200JSONResponse)), nil
+}
+
+func (f *connectionsFixture) getModels(ctx context.Context, name string) (apigen.ModelCatalog, error) {
+	resp, err := f.api.GetConnectionModels(ctx, apigen.GetConnectionModelsRequestObject{Name: name, Params: apigen.GetConnectionModelsParams{Workspace: new("ops")}})
+	if err := expectResponse[apigen.GetConnectionModels200JSONResponse](resp, err); err != nil {
+		return apigen.ModelCatalog{}, err
+	}
+	return apigen.ModelCatalog(resp.(apigen.GetConnectionModels200JSONResponse)), nil
+}
+
+// A developer reloads a model connection's catalog from its provider, and
+// the catalog route returns it without calling the provider. Test reads
+// the models too. A key that the provider rejects keeps the last good
+// models, records the error, and leaves the connection connected. No
+// response or audit entry holds the key or the base URL's path.
+func TestModelCatalogRoutes(t *testing.T) {
+	t.Parallel()
+	var calls atomic.Int32
+	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		if r.URL.Path != testModelPath+"/models" || r.Header.Get("Authorization") != "Bearer "+testModelKey {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		_, _ = io.WriteString(w, `{"object":"list","data":[{"id":"llama-4"},{"id":"qwen-3"}]}`)
+	}))
+	t.Cleanup(provider.Close)
+	f := newConnectionsFixtureWith(t, true)
+	manager := opsManager()
+	developer := asConnectionUser(auth.RoleViewer, &auth.WorkspaceAccess{Grants: []auth.WorkspaceGrant{{Workspace: "ops", Role: auth.RoleDeveloper}}})
+	_, err := f.createModel(manager, &apigen.CreateConnectionRequest{
+		Name: "local", Preset: new("vllm"), Key: new(testModelKey),
+		Protocols: &map[string]apigen.ModelProtocolRequest{"openai-chat": {BaseUrl: new(provider.URL + testModelPath)}},
+	})
+	require.NoError(t, err)
+
+	reloaded, err := f.reloadModels(developer, "local")
+	require.NoError(t, err)
+	assert.Equal(t, []apigen.CatalogModel{{Id: "llama-4", Efforts: []apigen.CatalogModelEfforts{}}, {Id: "qwen-3", Efforts: []apigen.CatalogModelEfforts{}}}, reloaded.Models)
+	assert.NotNil(t, reloaded.RefreshedAt)
+	assert.Nil(t, reloaded.Error)
+	before := calls.Load()
+	stored, err := f.getModels(developer, "local")
+	require.NoError(t, err)
+	assert.Equal(t, reloaded.Models, stored.Models)
+	assert.WithinDuration(t, *reloaded.RefreshedAt, valueOf(stored.RefreshedAt), 0)
+	assert.Equal(t, before, calls.Load(), "the catalog route calls no provider")
+
+	tested, err := f.api.TestConnection(developer, apigen.TestConnectionRequestObject{Name: "local", Params: apigen.TestConnectionParams{Workspace: new("ops")}})
+	require.NoError(t, err)
+	assert.Equal(t, []apigen.ConnectionProbe{{Service: "", Ok: true}}, tested.(apigen.TestConnection200JSONResponse).Services)
+	assert.Greater(t, calls.Load(), before, "Test reads the models")
+
+	_, err = f.updateModel(manager, "local", &apigen.UpdateConnectionRequest{Key: new(testModelKey2)})
+	require.NoError(t, err)
+	rejected, err := f.reloadModels(developer, "local")
+	require.NoError(t, err)
+	assert.Equal(t, reloaded.Models, rejected.Models, "a failed read keeps the last good models")
+	assert.Contains(t, valueOf(rejected.Error), "401")
+	assert.Equal(t, connection.TokenStatusConnected, f.storedState(t, "local").Status, "a catalog's 401 changes no status")
+
+	var reloads []string
+	for _, entry := range f.audit.entries {
+		if entry.Action == "connection_models_reload" {
+			reloads = append(reloads, entry.Details)
+		}
+	}
+	require.Len(t, reloads, 2)
+	assert.Contains(t, reloads[0], `"ok":true`)
+	assert.Contains(t, reloads[1], `"ok":false`)
+	for _, payload := range []string{mustJSON(t, []any{reloaded, stored, tested, rejected}), mustJSON(t, f.audit.entries)} {
+		for _, secret := range []string{testModelKey, testModelKey2, testModelPath} {
+			assert.NotContains(t, payload, secret)
+		}
+	}
+
+	viewer := asConnectionUser(auth.RoleViewer, &auth.WorkspaceAccess{Grants: []auth.WorkspaceGrant{{Workspace: "ops", Role: auth.RoleViewer}}})
+	_, err = f.getModels(viewer, "local")
+	requireStatus(t, http.StatusForbidden, err)
+}
+
+// A connection with no models URL has no catalog: one of another provider,
+// and one of custom, whose models_url is not served yet.
+func TestModelCatalogRefusals(t *testing.T) {
+	t.Parallel()
+	f := newConnectionsFixtureWith(t, true)
+	manager := opsManager()
+	_, err := f.createModel(manager, &apigen.CreateConnectionRequest{
+		Name: "custom", Preset: new("custom"), Key: new(testModelKey),
+		Protocols: &map[string]apigen.ModelProtocolRequest{"openai-chat": {BaseUrl: new("https://models.example.com/v1"), Auth: new(apigen.ModelAuthBearer)}},
+	})
+	require.NoError(t, err)
+	f.createConnection(t, f.admin(), "ops", "google", f.createApp(t, f.admin()).Id)
+
+	for _, name := range []string{"custom", "google"} {
+		_, err := f.getModels(manager, name)
+		requireStatus(t, http.StatusBadRequest, err)
+		_, err = f.reloadModels(manager, name)
+		requireStatus(t, http.StatusBadRequest, err)
+	}
+	tested, err := f.api.TestConnection(manager, apigen.TestConnectionRequestObject{Name: "custom", Params: apigen.TestConnectionParams{Workspace: new("ops")}})
+	requireStatus(t, http.StatusBadRequest, expectResponse[apigen.TestConnection200JSONResponse](tested, err))
 }

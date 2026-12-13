@@ -6,15 +6,18 @@ package api
 import (
 	"context"
 	"errors"
+	"fmt"
 	"maps"
 	"strings"
 
 	"github.com/dagucloud/dagu/v2/api/v1"
 	"github.com/dagucloud/dagu/v2/internal/audit"
+	"github.com/dagucloud/dagu/v2/internal/auth"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
 	"github.com/dagucloud/dagu/v2/internal/connection"
 	"github.com/dagucloud/dagu/v2/internal/connection/connect"
+	"github.com/dagucloud/dagu/v2/internal/connection/modelcatalog"
 )
 
 // createModel creates the model connection that body describes in ws.
@@ -26,6 +29,7 @@ func (a *API) createModel(ctx context.Context, ws string, body *api.CreateConnec
 	details := connectionAuditDetails(created)
 	details["key_set"] = created.Grant == connection.GrantAPIKey
 	a.logAudit(ctx, audit.CategoryConnection, "connection_create", details)
+	a.refreshModels(ctx, created)
 	resp, err := a.connectionResponse(ctx, created)
 	if err != nil {
 		return nil, err
@@ -133,7 +137,18 @@ func (a *API) updateModelConnection(ctx context.Context, conn *connection.Connec
 		details["previous_origins"] = before
 	}
 	a.logAudit(ctx, audit.CategoryConnection, "connection_update", details)
+	if u.Key != "" || u.Endpoints != nil {
+		a.refreshModels(ctx, updated)
+	}
 	return a.connectionResponse(ctx, updated)
+}
+
+// refreshModels starts a read of conn's models in the background, after a
+// change of its key or base URLs.
+func (a *API) refreshModels(ctx context.Context, conn *connection.Connection) {
+	if a.modelCatalog != nil {
+		a.modelCatalog.Refresh(ctx, conn)
+	}
 }
 
 // hasModelFields reports whether a create request sets a field that only a
@@ -190,4 +205,87 @@ func setModelFields(resp *api.Connection, conn *connection.Connection, state *co
 		resp.KeyUpdatedAt = ptrOf(state.ModelCredential.KeyUpdatedAt)
 	}
 	resp.KeySet = &keySet
+}
+
+// GetConnectionModels returns the stored model catalog of a model
+// connection, starting a read in the background when it is due.
+func (a *API) GetConnectionModels(ctx context.Context, request api.GetConnectionModelsRequestObject) (api.GetConnectionModelsResponseObject, error) {
+	conn, err := a.getConnection(ctx, request.Name, request.Params.Workspace, auth.Role.CanWrite)
+	if err != nil {
+		return nil, err
+	}
+	if a.modelCatalog == nil {
+		return nil, errConnectionsUnavailable
+	}
+	catalog, err := a.modelCatalog.Catalog(ctx, conn)
+	if err != nil {
+		return nil, modelCatalogError(err)
+	}
+	return api.GetConnectionModels200JSONResponse(toModelCatalog(catalog)), nil
+}
+
+// ReloadConnectionModels reads the models of a model connection now and
+// returns the catalog that the read saved.
+func (a *API) ReloadConnectionModels(ctx context.Context, request api.ReloadConnectionModelsRequestObject) (api.ReloadConnectionModelsResponseObject, error) {
+	conn, err := a.getConnection(ctx, request.Name, request.Params.Workspace, auth.Role.CanWrite)
+	if err != nil {
+		return nil, err
+	}
+	catalog, err := a.reloadModels(ctx, conn)
+	if err != nil {
+		return nil, err
+	}
+	details := connectionAuditKey(conn)
+	details["ok"] = catalog.Error == ""
+	a.logAudit(ctx, audit.CategoryConnection, "connection_models_reload", details)
+	return api.ReloadConnectionModels200JSONResponse(toModelCatalog(catalog)), nil
+}
+
+// reloadModels reads the models of conn now, as Reload and Test of a model
+// connection do.
+func (a *API) reloadModels(ctx context.Context, conn *connection.Connection) (*connection.ModelCatalog, error) {
+	if a.modelCatalog == nil {
+		return nil, errConnectionsUnavailable
+	}
+	catalog, err := a.modelCatalog.Reload(ctx, conn)
+	if err != nil {
+		return nil, modelCatalogError(err)
+	}
+	return catalog, nil
+}
+
+// testModelConnection reads the models of conn, a model connection, and
+// returns the read's result as the one probe of the connection.
+func (a *API) testModelConnection(ctx context.Context, conn *connection.Connection) (api.TestConnectionResponseObject, error) {
+	catalog, err := a.reloadModels(ctx, conn)
+	if err != nil {
+		return nil, err
+	}
+	return api.TestConnection200JSONResponse{Services: toConnectionProbes([]connection.Probe{{Error: catalog.Error}})}, nil
+}
+
+// modelCatalogError maps an error of the model catalog to the API's.
+func modelCatalogError(err error) error {
+	if errors.Is(err, modelcatalog.ErrNoModelsURL) || errors.Is(err, connection.ErrNotModelConnection) {
+		return badConnectionRequest(err.Error())
+	}
+	return fmt.Errorf("failed to read the model catalog: %w", err)
+}
+
+func toModelCatalog(c *connection.ModelCatalog) api.ModelCatalog {
+	resp := api.ModelCatalog{
+		Models:      make([]api.CatalogModel, len(c.Models)),
+		Truncated:   c.Truncated,
+		RefreshedAt: ptrOf(c.RefreshedAt),
+		Error:       ptrOf(c.Error),
+		ErrorAt:     ptrOf(c.ErrorAt),
+	}
+	for i, m := range c.Models {
+		efforts := make([]api.CatalogModelEfforts, len(m.Efforts))
+		for j, level := range m.Efforts {
+			efforts[j] = api.CatalogModelEfforts(level)
+		}
+		resp.Models[i] = api.CatalogModel{Id: m.ID, DisplayName: ptrOf(m.DisplayName), Efforts: efforts}
+	}
+	return resp
 }
