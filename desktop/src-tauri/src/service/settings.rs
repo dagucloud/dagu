@@ -27,6 +27,8 @@ const PROFILE: &str = "profile";
 const PROFILE_ID: &str = "id";
 const PROFILE_CREDENTIALS: &str = "credentials";
 const DESKTOP_USER: &str = "desktopUser";
+const NOTIFICATIONS: &str = "notifications";
+const MUTED: &str = "muted";
 
 /// Orders the updates of this process, which share a temporary file name.
 static UPDATES: Mutex<()> = Mutex::new(());
@@ -48,6 +50,17 @@ pub(crate) struct Settings {
     pub(crate) profile: Option<Profile>,
     /// The desktop user, which only the app reads here.
     pub(crate) desktop_user: Option<DesktopUser>,
+    #[serde(default)]
+    pub(crate) notifications: Notifications,
+}
+
+/// The notifications that the user turned off, by the key of the status of
+/// the run that they tell of. A status that the app tells of later starts
+/// on.
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+pub(crate) struct Notifications {
+    pub(crate) muted: Vec<String>,
 }
 
 /// Login preferences affect the window and tray only.
@@ -184,6 +197,32 @@ pub(crate) fn set_startup(settings: &mut Map<String, Value>, startup: Startup) {
 /// Records port as the port of the service.
 pub(crate) fn set_port(settings: &mut Map<String, Value>, port: u16) {
     settings.insert(PORT.to_owned(), port.into());
+}
+
+/// Turns the notifications of the status with key on or off.
+pub(crate) fn set_notified(settings: &mut Map<String, Value>, key: &str, on: bool) {
+    let notifications = settings
+        .entry(NOTIFICATIONS)
+        .or_insert_with(|| Value::Object(Map::new()));
+    if !notifications.is_object() {
+        *notifications = Value::Object(Map::new());
+    }
+    let Some(notifications) = notifications.as_object_mut() else {
+        return;
+    };
+    let mut muted: Vec<String> = notifications
+        .get(MUTED)
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .filter(|muted| *muted != key)
+        .map(str::to_owned)
+        .collect();
+    if !on {
+        muted.push(key.to_owned());
+    }
+    notifications.insert(MUTED.to_owned(), muted.into());
 }
 
 /// Records whether the service runs the coordinator.
@@ -334,6 +373,26 @@ mod tests {
         assert!(saved.startup.start_minimized);
         assert_eq!(saved.desired_state, DesiredState::Stopped);
         assert_eq!(saved.port, Some(8080));
+    }
+
+    #[test]
+    fn notifications_turn_off_and_on_by_status() {
+        let dir = TestDir::new();
+        let path = dir.0.join("settings.json");
+        assert!(read(&path).unwrap().notifications.muted.is_empty());
+
+        for (key, on) in [
+            ("succeeded", false),
+            ("aborted", false),
+            ("succeeded", true),
+        ] {
+            update(&path, |settings| {
+                set_notified(settings, key, on);
+                true
+            })
+            .unwrap();
+        }
+        assert_eq!(read(&path).unwrap().notifications.muted, ["aborted"]);
     }
 
     #[test]

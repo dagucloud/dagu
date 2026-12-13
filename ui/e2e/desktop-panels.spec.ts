@@ -4,7 +4,11 @@
 import { expect, test, type Page } from '@playwright/test';
 import path from 'node:path';
 
-const notifications = { permission: 'allowed', settings: 'System Settings' };
+const notifications = {
+  permission: 'allowed',
+  settings: 'System Settings',
+  muted: [] as string[],
+};
 
 // Load the bundled desktop pages with their native command boundary stubbed.
 // The panels read the notifications apart from their own view.
@@ -380,6 +384,32 @@ test('welcome recovers from a failed read and closes on Escape @webkit', async (
   await expect(page.getByText('/data')).toBeVisible();
   await page.keyboard.press('Escape');
   await expect.poll(() => calls).toEqual(['plugin:window|close']);
+});
+
+// Each status of a run has its own switch, on until the user turns it off.
+test('settings turns off the notices of one status @webkit', async ({
+  page,
+}) => {
+  const saved: unknown[] = [];
+  let muted: string[] = [];
+  await openPanel(
+    page,
+    'settings',
+    (command, args) => {
+      if (command === 'read_settings') return settings;
+      saved.push(args);
+      muted = args?.on ? [] : [String(args?.key)];
+      return null;
+    },
+    () => ({ ...notifications, muted })
+  );
+  const succeeded = page.getByRole('checkbox', { name: /^Succeeded/ });
+  await expect(succeeded).toBeChecked();
+
+  await succeeded.uncheck();
+  await expect.poll(() => saved).toEqual([{ key: 'succeeded', on: false }]);
+  await expect(succeeded).not.toBeChecked();
+  await expect(page.getByRole('checkbox', { name: /^Failed/ })).toBeChecked();
 });
 
 test('welcome asks to allow notifications, then opens their settings @webkit', async ({

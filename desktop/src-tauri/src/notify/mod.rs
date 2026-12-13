@@ -24,7 +24,7 @@ use std::thread;
 use serde::Serialize;
 use tauri::{AppHandle, Manager};
 
-use crate::{startup, window};
+use crate::{runs, service, startup, window};
 
 // The pages that the text of a target names first.
 const RUN_PAGE: &str = "run";
@@ -78,13 +78,15 @@ enum Permission {
 }
 
 /// What the panels show of the notifications.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Notifications {
     permission: Permission,
     /// The name of the OS settings that turn them on and off, where they
     /// have any.
     settings: Option<&'static str>,
+    /// The keys of the statuses whose notices the user turned off.
+    muted: Vec<String>,
 }
 
 impl Target {
@@ -134,11 +136,37 @@ pub(crate) fn post(notice: &Notice) {
 /// Returns what the panels show of the notifications. The panels read it
 /// apart from their own view, which the OS's answer does not hold up.
 #[tauri::command]
-pub(crate) async fn read_notifications() -> Notifications {
-    Notifications {
+pub(crate) async fn read_notifications() -> Result<Notifications, String> {
+    Ok(Notifications {
         permission: os::permission(),
         settings: os::SETTINGS,
+        muted: read_settings()?.notifications.muted,
+    })
+}
+
+/// Turns the notices of the status with key on or off.
+#[tauri::command]
+pub(crate) async fn set_notified(key: String, on: bool) -> Result<(), String> {
+    if !runs::TOLD_STATUSES.iter().any(|(_, told)| *told == key) {
+        return Err(format!(
+            "Dagu Desktop does not tell of runs that are {key}."
+        ));
     }
+    service::settings::update(&settings_file()?, |settings| {
+        service::settings::set_notified(settings, &key, on);
+        true
+    })
+    .map_err(|err| err.to_string())
+}
+
+fn settings_file() -> Result<std::path::PathBuf, String> {
+    let desktop = service::desktop_folder()
+        .map_err(|err| format!("Cannot find the Dagu Desktop folder: {err}"))?;
+    Ok(service::settings_file(&desktop))
+}
+
+fn read_settings() -> Result<service::settings::Settings, String> {
+    service::settings::read(&settings_file()?).map_err(|err| err.to_string())
 }
 
 /// Asks the user to allow the notifications, or opens the OS settings of

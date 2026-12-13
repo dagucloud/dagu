@@ -192,6 +192,7 @@ pub(crate) fn build(builder: tauri::Builder<Wry>) -> App<Wry> {
             tray::settings::show_notices,
             crate::notify::read_notifications,
             crate::notify::set_up_notifications,
+            crate::notify::set_notified,
             startup::welcome::read_welcome,
             startup::welcome::keep_credentials,
             #[cfg(unix)]

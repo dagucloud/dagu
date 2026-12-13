@@ -16,6 +16,7 @@
     "allow-remove-app",
     "allow-show-notices",
     "allow-read-notifications",
-    "allow-set-up-notifications"
+    "allow-set-up-notifications",
+    "allow-set-notified"
   ]
 }

@@ -13,20 +13,25 @@ function showValue(id, value, placeholder) {
 
 // Shows whether the OS shows the app's notifications, and what turns them
 // on: the OS's question while the user was never asked, else its settings.
-function showNotifications({ permission, settings }) {
+// A page with a switch for each status of a run shows which are on.
+function showNotifications({ permission, settings, muted }) {
   const hint = element('notifications-hint');
   const button = element('notifications');
+  const switches = document.querySelectorAll('[data-status]');
   element('notifications-section').hidden = permission === 'unavailable';
   if (permission === 'notAsked') {
-    hint.textContent = 'Get notified when a run fails or waits for your approval.';
+    hint.textContent = 'Get notified when a run ends or waits for your approval.';
     button.textContent = 'Turn On…';
   } else {
     hint.textContent = permission === 'allowed'
-      ? 'On. Dagu Desktop notifies you when a run fails or waits for your approval.'
+      ? `On. Choose ${switches.length ? 'below' : 'in Settings'} which runs you hear of.`
       : `Off. Turn on notifications for Dagu Desktop in ${settings}.`;
     button.textContent = `Open ${settings}…`;
   }
   button.hidden = permission !== 'notAsked' && !settings;
+  for (const status of switches) {
+    status.checked = !muted.includes(status.dataset.status);
+  }
 }
 
 // Each panel reads its own view. Commands that restart Dagu can fail after

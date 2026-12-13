@@ -125,12 +125,14 @@ dismisses the error.
   list with its count in the tooltip: Waiting for Approval, and Failed Runs
   with the latest run of each DAG whose latest run in the last 24 hours
   failed. Clicking a run opens its page in the window.
-- A notification tells of each run that newly fails or starts waiting for
-  an approval, and clicking it opens the run. More than three new runs of
-  one kind share one notification, which opens Dagu. The first
-  notification, or Turn On in the welcome panel or Settings →
-  Notifications, asks the OS for permission. Once the user answered, the
-  same button opens the OS settings of the app's notifications.
+- A notification tells of each run that fails, waits for an approval, is
+  rejected, is aborted, partially succeeds or succeeds, and clicking it
+  opens the run. Settings → Notifications has a switch for each of these
+  statuses, all on at first. More than three new runs of one status share
+  one notification, which opens Dagu. The first notification, or Turn On
+  in the welcome panel or Settings → Notifications, asks the OS for
+  permission. Once the user answered, the same button opens the OS
+  settings of the app's notifications.
 - Pause Schedules and Resume Schedules in Settings and the tray share
   one scheduler state. A pause keeps the service running and allows
   manual and webhook runs. The web UI shows "Paused from Dagu Desktop".
@@ -788,13 +790,14 @@ instruction.
   endpoint every 10 seconds while open, and while Dagu runs also reads the
   scheduler pause state, one more local GET. It reads no run or DAG
   folders.
-- For the tray's runs and the notifications, the app follows one event
-  stream topic of the runs that need the user. The server loads those runs
-  once, then keeps them from the run events it already reads each second,
-  so the topic reads no runs. Only a change of a run's state sends it again,
-  at most once a second. While no run changes, the server reads it from
-  memory every 10 minutes. A stream that ends is opened again after 10
-  seconds.
+- For the notifications, the app follows one event stream topic of the
+  latest changes of runs, which the server keeps in memory from the run
+  events it already reads each second. The topic reads no runs, and only a
+  change of a run's state sends it, at most once a second. The tray reads
+  the run activity once the stream opens, and again only after a change of
+  a run that it lists or that newly waits or failed, at most every 5
+  seconds. While no run changes, neither costs anything. A stream that
+  ends is opened again after 10 seconds.
 - On Linux, lingering keeps the user's systemd manager running with no
   session, a few megabytes of memory and no CPU while idle. The host and
   `start-all` keep running after logout as they do while the user is

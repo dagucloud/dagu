@@ -106,6 +106,16 @@
       'Saved. Changes apply at the next startup.',
     );
   });
+  element('notified').addEventListener('change', (event) => {
+    const status = event.target.dataset.status;
+    if (!status) return;
+    run(
+      'set_notified',
+      { key: status, on: event.target.checked },
+      'Saving notifications…',
+      'Saved.',
+    );
+  });
   schedules.addEventListener('click', () => {
     if (paused == null) return;
     run(

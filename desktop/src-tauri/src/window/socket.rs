@@ -25,6 +25,9 @@ const CHECK_TIMEOUT: Duration = Duration::from_secs(10);
 const MAX_HEALTH_SIZE: u64 = 64 << 10;
 /// The longest error reply that the app reads for its own requests.
 pub(super) const MAX_ERROR_SIZE: u64 = 64 << 10;
+/// The most bytes that the run activity takes, which lists a few hundred
+/// runs at most.
+const MAX_ACTIVITY_SIZE: u64 = 1 << 20;
 /// A profile ID is the hexadecimal SHA-256 of the profile.
 const PROFILE_ID_LENGTH: usize = 64;
 /// The profile key, which names the socket, is the start of the profile ID.
@@ -47,6 +50,9 @@ const API_KEYS: &str = "api-keys";
 const SCHEDULER_PAUSE: &str = "services/scheduler/pause";
 /// Why the app paused the scheduler, which the web UI shows.
 const PAUSE_REASON: &str = "Paused from Dagu Desktop";
+/// The route of the run activity of the last 24 hours without the runs of
+/// service DAGs, as the web UI reads it.
+const RUN_ACTIVITY: &str = "dag-run-activity?excludeServiceDAGRuns=true&hours=24";
 /// The route of the server's event stream, which carries the topics that
 /// a request names.
 const EVENT_STREAM: &str = "events/stream";
@@ -424,6 +430,29 @@ impl Locator {
         Ok(pause.paused)
     }
 
+    /// Reads the run activity of the last 24 hours as the desktop user,
+    /// without the runs of service DAGs.
+    pub(crate) fn run_activity<T: DeserializeOwned>(&self) -> Result<T, String> {
+        let connection = self.connect().map_err(|err| err.0)?;
+        let target = format!(
+            "{}/{RUN_ACTIVITY}",
+            connection.api_path.trim_end_matches('/')
+        );
+        let (status, reply) = exchange_up_to(
+            &connection.socket,
+            "GET",
+            &target,
+            &[],
+            true,
+            MAX_ACTIVITY_SIZE,
+        )
+        .map_err(|err| format!("Dagu did not answer: {err}"))?;
+        if status != 200 {
+            return Err(api_message(&reply, status));
+        }
+        serde_json::from_slice(&reply).map_err(|err| format!("Dagu answered badly: {err}"))
+    }
+
     /// Pauses or resumes the scheduler as the desktop user, which needs
     /// admin authority. A pause gives Dagu Desktop as its reason.
     pub(crate) fn set_scheduler_paused(&self, paused: bool) -> Result<(), String> {
@@ -792,6 +821,18 @@ fn exchange(
     body: &[u8],
     ok_body: bool,
 ) -> io::Result<(u16, Vec<u8>)> {
+    exchange_up_to(socket, method, target, body, ok_body, MAX_ERROR_SIZE)
+}
+
+/// Is exchange for a reply of at most limit bytes.
+fn exchange_up_to(
+    socket: &Socket,
+    method: &str,
+    target: &str,
+    body: &[u8],
+    ok_body: bool,
+    limit: u64,
+) -> io::Result<(u16, Vec<u8>)> {
     socket.set_read_timeout(Some(CHECK_TIMEOUT))?;
     socket.set_write_timeout(Some(CHECK_TIMEOUT))?;
     let json: &[(&str, &[u8])] = &[("Content-Type", b"application/json")];
@@ -802,7 +843,7 @@ fn exchange(
     if head.status == 200 && !ok_body {
         return Ok((head.status, Vec::new()));
     }
-    let reply = http::read_limited(http::body(reader, &head, method)?, MAX_ERROR_SIZE)?;
+    let reply = http::read_limited(http::body(reader, &head, method)?, limit)?;
     Ok((head.status, reply))
 }
 
