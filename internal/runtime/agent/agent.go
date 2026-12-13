@@ -160,6 +160,8 @@ type Agent struct {
 
 	// skillsDir is the skills directory of the run's project.
 	skillsDir string
+	// skillFiles gives the files of the run's skills in place of skillsDir.
+	skillFiles runtime.SkillFiles
 
 	// dagRunLogDir is the base log directory for newly persisted child DAG runs.
 	dagRunLogDir string
@@ -548,6 +550,9 @@ type Options struct {
 	// SkillsDir is the skills directory of the run's project, from which an
 	// agent.run step mounts its skills. When empty, such a step fails.
 	SkillsDir string
+	// SkillFiles gives the files of the skills of an agent.run step in place
+	// of SkillsDir, such as from the coordinator on a worker.
+	SkillFiles runtime.SkillFiles
 	// DAGRunLogDir is the base log directory used for child DAG runs created by executors.
 	DAGRunLogDir string
 	// DAGRunArtifactDir is the base artifact directory used for child DAG runs created by executors.
@@ -618,6 +623,7 @@ func New(
 		logFile:                  logFile,
 		artifactDir:              opts.ArtifactDir,
 		skillsDir:                opts.SkillsDir,
+		skillFiles:               opts.SkillFiles,
 		artifactFinalizer:        opts.ArtifactFinalizer,
 		dagRunMgr:                drm,
 		dagLoader:                dagLoader,
@@ -1048,6 +1054,9 @@ func (a *Agent) Run(ctx context.Context) (runErr error) {
 	}
 	if a.skillsDir != "" {
 		contextOpts = append(contextOpts, runtime.WithSkillsDir(a.skillsDir))
+	}
+	if a.skillFiles != nil {
+		contextOpts = append(contextOpts, runtime.WithSkillFiles(a.skillFiles))
 	}
 	if a.stateStore != nil {
 		contextOpts = append(contextOpts, runtime.WithStateStore(a.stateStore))

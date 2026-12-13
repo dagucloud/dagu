@@ -949,6 +949,10 @@ func (h *remoteTaskHandler) executeDAGRun(
 		EnqueueStoresFor:   refuseWorkerEnqueue,
 	})
 
+	skillFiles := h.skillFiles(run.owner, coordinator.WorkerAttempt{
+		WorkerID: h.workerID, AttemptKey: task.AttemptKey, AttemptID: attemptID,
+	}, task.ClaimToken)
+
 	// Build agent options
 	opts := rtagent.Options{
 		ParentDAGRun:             run.parent,
@@ -963,6 +967,7 @@ func (h *remoteTaskHandler) executeDAGRun(
 		SecretStore:              runtimeStores.SecretStore,
 		SecretReferenceResolver:  secretResolver(dag),
 		ConnectionChecker:        connections(dag),
+		SkillFiles:               skillFiles,
 		NodeSelector:             nodeSelector,
 		HostKeys:                 hostKeys,
 		TargetNodes:              run.targetNodes(),
@@ -1054,6 +1059,17 @@ func (h *remoteTaskHandler) connectionChecker(dag *ir.DAG, owner serviceregistry
 		run.DAGName = dag.Name
 	}
 	return newRemoteConnections(client, owner, run, claimToken)
+}
+
+// skillFiles returns the source of the files of the run's skills, or nil
+// when the coordinator client cannot fetch them. claimToken is the claim
+// token of the run's task.
+func (h *remoteTaskHandler) skillFiles(owner serviceregistry.HostInfo, run coordinator.WorkerAttempt, claimToken string) runtime.SkillFiles {
+	client, ok := h.coordinatorClient.(coordinator.SkillFilesClient)
+	if !ok {
+		return nil
+	}
+	return coordinator.NewSkillFiles(client, owner, run, claimToken)
 }
 
 func (h *remoteTaskHandler) profileResolver(

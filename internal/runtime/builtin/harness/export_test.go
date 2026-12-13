@@ -8,6 +8,7 @@ import (
 	"os"
 
 	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v2/internal/runtime"
 )
 
 func NewTestExecutorForTest(step ir.Step, prompt string, script string, workDir string) *harnessExecutor {
@@ -43,4 +44,10 @@ func (e *harnessExecutor) RunOnceForTest(ctx context.Context, cfg providerConfig
 
 func SharedContainerHarnessEnvForTest(userEnv map[string]string) []string {
 	return sharedContainerHarnessEnv(userEnv)
+}
+
+// MountSkillsForTest mounts skills from files, as the step stepName of the
+// DAG dagName mounts them, without isolation.
+func MountSkillsForTest(ctx context.Context, files runtime.SkillFiles, dagName, stepName string, skills []ir.SkillEntry) (string, func() error, error) {
+	return mountSkills(ctx, nil, readerOf(files, dagName, stepName), skills)
 }

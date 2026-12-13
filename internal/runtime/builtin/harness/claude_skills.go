@@ -5,6 +5,8 @@ package harness
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -12,7 +14,6 @@ import (
 	"os"
 	"path"
 	"path/filepath"
-	"strings"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/masking"
 	"github.com/dagucloud/dagu/v2/internal/ir"
@@ -48,26 +49,35 @@ const (
 // inside it.
 const agentDirName = "agent"
 
-// mountSkills copies the whole folder of each skill from skillsDir into
+// maxMountBytes limits the files that one attempt mounts: every skill that
+// a step can name, each at its size limit.
+const maxMountBytes = skill.MaxSkillsPerStep * skill.MaxTotalBytes
+
+// skillReader passes each file of the version of entry that the step names
+// to file, with its path in the skill folder, its size and its content.
+type skillReader func(ctx context.Context, entry ir.SkillEntry, file func(rel string, size int64, content io.Reader) error) error
+
+// mountSkills copies the whole folder of each skill from read into
 // <agent directory>/.claude/skills/<name>/, in a new folder of the attempt
 // that the CLI of step can read and cannot change. Each skill must still have
 // the version that the run names: a skill that changed, is gone or is refused
-// fails the mount, and so does the end of ctx. It returns the agent directory,
-// or "" when there is no skill, and the func that removes the folder of the
-// attempt. The caller calls that func after a failed mount too.
-func mountSkills(ctx context.Context, step *untrusted.Step, skillsDir string, skills []ir.SkillEntry) (string, func() error, error) {
+// fails the mount, and so do a file that breaks the layout or a limit of Spec
+// 096 and the end of ctx. It returns the agent directory, or "" when there is
+// no skill, and the func that removes the folder of the attempt. The caller
+// calls that func after a failed mount too.
+func mountSkills(ctx context.Context, step *untrusted.Step, read skillReader, skills []ir.SkillEntry) (string, func() error, error) {
 	if len(skills) == 0 {
 		return "", func() error { return nil }, nil
 	}
 	noop := func() error { return nil }
-	if skillsDir == "" {
+	if read == nil {
 		return "", noop, errors.New("this run has no skills directory to mount the skills from")
 	}
 	dir, remove, err := step.ReadOnlyDir("dagu-claude-agent-")
 	if err != nil {
 		return "", noop, fmt.Errorf("create the agent directory: %w", err)
 	}
-	err = copySkills(ctx, dir, skill.NewStore(skillsDir), skills)
+	err = copySkills(ctx, dir, read, skills)
 	if err == nil {
 		err = step.ShareReadOnlyTree(ctx, dir)
 	}
@@ -83,84 +93,138 @@ func mountSkills(ctx context.Context, step *untrusted.Step, skillsDir string, sk
 
 // copySkills writes the files of each skill below the agent directory in dir.
 // Every write stays in dir, whatever the name of a file.
-func copySkills(ctx context.Context, dir string, store *skill.Store, skills []ir.SkillEntry) error {
+func copySkills(ctx context.Context, dir string, read skillReader, skills []ir.SkillEntry) error {
 	root, err := os.OpenRoot(dir)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = root.Close() }()
+	var mounted int64
 	for _, entry := range skills {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		sk, err := readMountedSkill(ctx, store, entry)
-		if err != nil {
+		if entry.Hash == "" {
+			return fmt.Errorf("the run names no version of the skill %q", entry.Name)
+		}
+		if !skill.IsSafeFolderName(entry.Name) {
+			return fmt.Errorf("the run names the skill %q, which is not the name of a skill folder", entry.Name)
+		}
+		folder := path.Join(agentDirName, claudeSkillsDir, entry.Name)
+		if err := root.MkdirAll(filepath.FromSlash(folder), mountDirPerm); err != nil {
+			return fmt.Errorf("skill %q: create its folder: %w", entry.Name, pathCause(err))
+		}
+		m := &skillMount{ctx: ctx, root: root, name: entry.Name, folder: folder, budget: maxMountBytes - mounted}
+		if err := read(ctx, entry, m.file); err != nil {
 			return err
 		}
-		folder := path.Join(agentDirName, claudeSkillsDir, sk.Name)
-		if err := root.MkdirAll(filepath.FromSlash(folder), mountDirPerm); err != nil {
-			return fmt.Errorf("skill %q: create its folder: %w", sk.Name, err)
+		if skill.HashFiles(m.files) != entry.Hash {
+			return fmt.Errorf("skill %q: the files that Dagu received are not the version %s that the run names",
+				entry.Name, entry.Hash)
 		}
-		for _, file := range sk.Files {
-			if err := ctx.Err(); err != nil {
-				return err
-			}
-			if err := copySkillFile(ctx, root, sk, folder, file.Path); err != nil {
-				return fmt.Errorf("skill %q: file %s: %w", sk.Name, file.Path, pathCause(err))
-			}
+		mounted += m.total
+	}
+	return nil
+}
+
+// skillMount writes the files of one skill to its folder in root. It checks
+// each file as a write to a skill folder is checked, since a source on
+// another host is not trusted, and records the SHA-256 of what it wrote.
+type skillMount struct {
+	ctx    context.Context
+	root   *os.Root
+	name   string
+	folder string
+	// budget is what the attempt can still mount.
+	budget int64
+	total  int64
+	files  []skill.File
+}
+
+// file writes the file rel of size bytes from content.
+func (m *skillMount) file(rel string, size int64, content io.Reader) error {
+	if err := m.admit(rel, size); err != nil {
+		return fmt.Errorf("skill %q: %w", m.name, err)
+	}
+	sum, err := m.write(rel, size, content)
+	if err != nil {
+		return fmt.Errorf("skill %q: file %s: %w", m.name, rel, pathCause(err))
+	}
+	m.files = append(m.files, skill.File{Path: rel, Size: size, SHA256: sum})
+	return nil
+}
+
+// admit checks the path and the size of a file against the layout and the
+// limits of a skill, and of the attempt.
+func (m *skillMount) admit(rel string, size int64) error {
+	if _, err := skill.CheckPath(rel); err != nil {
+		return fmt.Errorf("the path %q is not a path of a skill file", rel)
+	}
+	switch {
+	case len(m.files) >= skill.MaxFiles:
+		return fmt.Errorf("the skill has more than %d files", skill.MaxFiles)
+	case size < 0 || size > skill.MaxFileBytes:
+		return fmt.Errorf("the file %s is %d bytes; the limit is %d bytes", rel, size, skill.MaxFileBytes)
+	case m.total+size > skill.MaxTotalBytes:
+		return fmt.Errorf("the files of the skill are above the limit of %d bytes", skill.MaxTotalBytes)
+	case m.total+size > m.budget:
+		return fmt.Errorf("the skills of the step are above the limit of %d bytes", int64(maxMountBytes))
+	}
+	m.total += size
+	return nil
+}
+
+// write copies size bytes of content to a new file at rel in the folder,
+// and returns their SHA-256. A source that gives another size fails it.
+func (m *skillMount) write(rel string, size int64, content io.Reader) (string, error) {
+	target := path.Join(m.folder, rel)
+	if err := m.root.MkdirAll(filepath.FromSlash(path.Dir(target)), mountDirPerm); err != nil {
+		return "", err
+	}
+	dst, err := m.root.OpenFile(filepath.FromSlash(target), os.O_WRONLY|os.O_CREATE|os.O_EXCL, mountFilePerm)
+	if err != nil {
+		return "", err
+	}
+	sum := sha256.New()
+	n, err := io.Copy(io.MultiWriter(dst, sum), io.LimitReader(ctxReader{ctx: m.ctx, r: content}, size+1))
+	err = errors.Join(err, dst.Close())
+	switch {
+	case err == nil && n < size:
+		err = fmt.Errorf("the source gave %d of the %d bytes of the file", n, size)
+	case err == nil && n > size:
+		err = fmt.Errorf("the source gave more than the %d bytes of the file", size)
+	}
+	return hex.EncodeToString(sum.Sum(nil)), err
+}
+
+// dirSkillFiles gives the files of the skills of a skills directory.
+type dirSkillFiles struct{ store *skill.Store }
+
+func (d dirSkillFiles) ReadSkill(ctx context.Context, _, _ string, entry ir.SkillEntry, file func(rel string, size int64, content io.Reader) error) error {
+	sk, err := d.store.ReadVersion(ctx, entry.Name, entry.Hash)
+	if err != nil {
+		return err
+	}
+	for _, f := range sk.Files {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if err := passSkillFile(sk, f, file); err != nil {
+			return err
 		}
 	}
 	return nil
 }
 
-// readMountedSkill reads the folder of entry and checks that it is the
-// version that the run names.
-func readMountedSkill(ctx context.Context, store *skill.Store, entry ir.SkillEntry) (*skill.Skill, error) {
-	sk, err := store.ReadContext(ctx, entry.Name)
-	switch {
-	case errors.Is(err, skill.ErrNotFound):
-		return nil, fmt.Errorf("skill %q no longer exists in the skills directory", entry.Name)
-	case err != nil:
-		return nil, fmt.Errorf("skill %q: %w", entry.Name, pathCause(err))
-	}
-	// The issues are named by their rules: a message can quote the content of
-	// a file, which can hold a secret of the run.
-	if issues := sk.Errors(); len(issues) > 0 {
-		rules := make([]string, len(issues))
-		for i, issue := range issues {
-			rules[i] = issue.Rule
-		}
-		return nil, fmt.Errorf("skill %q is refused because it no longer follows the Agent Skills format: rules %s",
-			entry.Name, strings.Join(rules, ", "))
-	}
-	if entry.Hash == "" {
-		return nil, fmt.Errorf("the run names no version of the skill %q", entry.Name)
-	}
-	if sk.Hash != entry.Hash {
-		return nil, fmt.Errorf("skill %q changed after the run took version %s; start a new run to use the skill as it is now",
-			entry.Name, entry.Hash)
-	}
-	return sk, nil
-}
-
-// copySkillFile copies the file rel of sk, with the bytes that its hash
-// covers, to folder/rel in root.
-func copySkillFile(ctx context.Context, root *os.Root, sk *skill.Skill, folder, rel string) error {
-	target := path.Join(folder, rel)
-	if err := root.MkdirAll(filepath.FromSlash(path.Dir(target)), mountDirPerm); err != nil {
-		return err
-	}
-	src, err := sk.Open(rel)
+// passSkillFile passes the file f of sk, with the bytes that its hash
+// covers, to file.
+func passSkillFile(sk *skill.Skill, f skill.File, file func(rel string, size int64, content io.Reader) error) error {
+	src, err := sk.Open(f.Path)
 	if err != nil {
-		return err
+		return fmt.Errorf("skill %q: file %s: %w", sk.Name, f.Path, pathCause(err))
 	}
 	defer func() { _ = src.Close() }()
-	dst, err := root.OpenFile(filepath.FromSlash(target), os.O_WRONLY|os.O_CREATE|os.O_EXCL, mountFilePerm)
-	if err != nil {
-		return err
-	}
-	_, err = io.Copy(dst, ctxReader{ctx: ctx, r: src})
-	return errors.Join(err, dst.Close())
+	return file(f.Path, f.Size, src)
 }
 
 // ctxReader ends a read with the error of ctx once ctx ends.
@@ -195,7 +259,7 @@ func (a *agentHarness) mountSkills(ctx context.Context, skills []ir.SkillEntry, 
 		a.skillCancel = nil
 		a.mu.Unlock()
 	}()
-	dir, remove, err := a.dialect.mountSkills(ctx, untrusted.FromContext(ctx), skillsDir(ctx), skills)
+	dir, remove, err := a.dialect.mountSkills(ctx, untrusted.FromContext(ctx), skillSource(ctx, a.step.Name), skills)
 	if err != nil {
 		reason := reasonSkillsMount
 		if ctx.Err() != nil {
@@ -206,13 +270,34 @@ func (a *agentHarness) mountSkills(ctx context.Context, skills []ir.SkillEntry, 
 	return dir, remove, nil
 }
 
-// skillsDir returns the skills directory of the run's project, or "" when
-// the run has none.
-func skillsDir(ctx context.Context) string {
-	if rCtx, ok := runtime.LookupDAGContext(ctx); ok {
-		return rCtx.SkillsDir
+// skillSource returns the reader of the skills of the step stepName: the
+// source of skill files of the run, or else its skills directory. It is nil
+// when the run has neither.
+func skillSource(ctx context.Context, stepName string) skillReader {
+	rCtx, ok := runtime.LookupDAGContext(ctx)
+	if !ok {
+		return nil
 	}
-	return ""
+	files := rCtx.SkillFiles
+	if files == nil && rCtx.SkillsDir != "" {
+		files = dirSkillFiles{store: skill.NewStore(rCtx.SkillsDir)}
+	}
+	if files == nil {
+		return nil
+	}
+	var dagName string
+	if rCtx.DAG != nil {
+		dagName = rCtx.DAG.Name
+	}
+	return readerOf(files, dagName, stepName)
+}
+
+// readerOf returns the reader of the skills that the step stepName of the
+// DAG dagName names, from files.
+func readerOf(files runtime.SkillFiles, dagName, stepName string) skillReader {
+	return func(ctx context.Context, entry ir.SkillEntry, file func(rel string, size int64, content io.Reader) error) error {
+		return files.ReadSkill(ctx, dagName, stepName, entry, file)
+	}
 }
 
 // skillDefinitions returns the record of skills, with the secret values of
