@@ -9,30 +9,31 @@ On main:
 - A worker reports its sandbox mode, and the coordinator places a run that needs a sandbox, as the
   definition reads when the run is dispatched, only on a worker that reports `user`, by the rules
   of [Routing](#routing).
-- Before it enrolls or polls, a worker with `sandbox.mode: user` checks the kernel and privilege
-  prerequisites of an isolated step, that it can use each ID of its range of restricted users
-  ([Spec 103](103-agent-sandbox.md#the-restricted-user)) as a user ID and a group ID, and that a
-  child process can switch to the first ID of the range. A failure stops the worker with exit code
-  1. While an isolated step of another Dagu process holds the first ID, the switch is not tried:
-  the start goes on and the worker enrolls. `dagu worker --check` runs the same check and reports
-  such a check as incomplete, with exit code 1. An embedded worker checks when it starts.
+- Before it enrolls or polls, a worker with `sandbox.mode: user` runs the checks of the range of
+  [Spec 103](103-agent-sandbox.md#checks-of-the-range): the kernel and privilege prerequisites of an
+  isolated step, the lock directory, that it can use each ID of the range as a user ID and a group
+  ID, and that a child process can switch to a free ID of the range. A failure stops the worker with
+  exit code 1. While isolated steps of Dagu processes hold every ID, the switch is not tried: the
+  start goes on and the worker enrolls. `dagu worker --check` runs the same check and reports such a
+  check as incomplete, with exit code 1. An embedded worker checks when it starts.
 
 - A worker runs an `agent.run` step under the contract of [`agent.run` on a
   worker](#agentrun-on-a-worker), with the match and the errors of that section. Admission can
   refuse the run before any step starts, and the sandbox setup of
   [Spec 103](103-agent-sandbox.md#status) can fail the step before executor setup.
 - A worker runs isolated steps with the sandbox of its own configuration, the one it checked, also
-  when it is embedded. With `sandbox.mode: user`, the process uses the first ID of its range as its
-  one restricted user for its isolated steps and runs them one at a time. When it sets up an
-  isolated step, it checks the kernel and privilege prerequisites, checks that the ID of its
-  restricted user is no user account or group of the host, and clears the processes of that user,
-  and a failure fails that step.
+  when it is embedded. With `sandbox.mode: user`, each isolated step takes a free restricted user of
+  the range from the pool of [Spec 103](103-agent-sandbox.md#pool-of-restricted-users) and gives it
+  back at its end. The process runs its isolated steps one at a time. When it sets up an isolated
+  step, it checks the kernel and privilege prerequisites, skips an ID that is a user account or
+  group of the host or that it cannot switch to, and clears the processes of the user it takes, and
+  a failure fails that step.
 - When a task returns, the worker tries to remove the work directory and the staging directories
   that it made for the run. A removal can fail, and the worker then logs it. An abrupt end of the
   process leaves the files.
-- After Spec 103 stops the isolation of the process, the worker keeps polling, and later execution
-  that the isolation check of Spec 103 covers fails in that process. A run with no isolated step
-  still runs.
+- When isolation is lost for a restricted user, the run of the step fails and that user stays out of
+  use until the process exits. The worker keeps polling, and its later isolated steps run as its
+  other users, as [When isolation is lost](#when-isolation-is-lost) states.
 - On a worker, a `harness.run` attempt with a model connection sends its requests through the relay
   to the gateway in the coordinator, within the limits of [Spec 094](094-ai-gateway.md#status).
 - A worker reports the status of each step, with its child runs, to the coordinator. A task carries
@@ -42,10 +43,8 @@ On main:
   attempt gets them: a step of a child DAG that runs in the process of the worker fails its mount
   with `skills_mount`.
 
-Not implemented yet: the pool of restricted users, one for each sandboxed agent step
-([Spec 103](103-agent-sandbox.md#pool-of-restricted-users-planned)), the checks of a user before a step gets
-it, the [clean state between runs](#clean-state-between-runs), and the handling of one user [when
-isolation is lost](#when-isolation-is-lost).
+Not implemented yet: isolated steps of one process that run at the same time, and the [clean state
+between runs](#clean-state-between-runs).
 
 ## Scope
 
@@ -161,9 +160,9 @@ The rows assume the default of [Open items](#open-items).
 | The agent sends data out. | Deployment: the worker reaches only the coordinator and the proxy, and no DNS query of the worker leaves the deployment ([Network](#network)). Main: the proxy allows a list of destinations ([105](105-egress-proxy.md)). | Data can go to an allowed destination, such as the model API. |
 | The agent changes `.git` so that a later step runs its code. | Main: the restricted user cannot write, rename or replace `.git` ([103](103-agent-sandbox.md#isolation)). | A later step that runs a file of the work directory runs agent code, with the rights of the worker user ([103](103-agent-sandbox.md#the-authors-responsibility)). |
 | Agent output becomes code that Dagu or a later step runs. | Main: the reference check of [104](104-agent-output.md), as far as its Status states. | A program that runs a value. Agent data that reaches a step without a reference, such as a file. |
-| The agent leaves a process to watch a later step. | Main: at the end of each sandboxed agent step, Dagu attempts to kill every process of its restricted user ([103](103-agent-sandbox.md#isolation)). A failed kill loses isolation. Planned: only that restricted user stops, until the process exits [when isolation is lost](#when-isolation-is-lost). | On main, a worker that lost isolation keeps polling and runs the runs with no sandboxed agent step. |
-| The agent leaves a file for a later run. | Main: Dagu attempts to remove the private `HOME` and `TMPDIR` of a sandboxed agent step at its end ([103](103-agent-sandbox.md#isolation)), and the worker attempts to remove the work directory. Planned: each sandboxed agent step takes a restricted user from a pool and gives it back at its end ([103](103-agent-sandbox.md#pool-of-restricted-users-planned)). | Outside the cleanup of a step and of a task, a file that a restricted user left, such as one in a shared temporary folder, can stay for a later step of any run that runs as the same user ([103](103-agent-sandbox.md#limits)). Another step can read a file that a restricted user left readable. |
-| The agent reads a file of the worker or of another run. | Main, on Linux: during a sandboxed agent step, only the worker user and the restricted user of the step can pass the private folder of the run, which holds its work directory, and the folder of the step, which holds the private step files; between steps, only the worker user can pass the private folder of a worker run ([103](103-agent-sandbox.md#isolation)). Planned: sandboxed agent steps that run at the same time run as distinct restricted users, and those that share a private folder run one at a time ([103](103-agent-sandbox.md#which-steps-still-take-turns)). Deployment: the worker files are not readable by a restricted user. | A file outside those private paths follows its Unix permissions: one that every user may read stays readable. A restricted user can read the arguments of other processes, those of other runs included, when `/proc` lets it see them ([103](103-agent-sandbox.md#limits)). After a stop of the process during a step, the private folder of that run keeps the group of its restricted user ([103](103-agent-sandbox.md#limits)). |
+| The agent leaves a process to watch a later step. | Main: at the end of each sandboxed agent step, Dagu attempts to kill every process of its restricted user ([103](103-agent-sandbox.md#isolation)). A failed kill takes only that restricted user out of use, until the process exits [when isolation is lost](#when-isolation-is-lost). | A worker whose every restricted user is out of use fails its sandboxed agent steps until it restarts. |
+| The agent leaves a file for a later run. | Main: Dagu attempts to remove the private `HOME` and `TMPDIR` of a sandboxed agent step at its end ([103](103-agent-sandbox.md#isolation)), and the worker attempts to remove the work directory. Each sandboxed agent step takes a restricted user from a pool and gives it back at its end ([103](103-agent-sandbox.md#pool-of-restricted-users)). | Outside the cleanup of a step and of a task, a file that a restricted user left, such as one in a shared temporary folder, can stay for a later step of any run that runs as the same user ([103](103-agent-sandbox.md#limits)). Another step can read a file that a restricted user left readable. |
+| The agent reads a file of the worker or of another run. | Main, on Linux: during a sandboxed agent step, only the worker user and the restricted user of the step can pass the private folder of the run, which holds its work directory, and the folder of the step, which holds the private step files; between steps, only the worker user can pass the private folder of a worker run ([103](103-agent-sandbox.md#isolation)). Sandboxed agent steps that run at the same time run as distinct restricted users, and those that share a private folder run one at a time ([103](103-agent-sandbox.md#which-steps-still-take-turns)). Deployment: the worker files are not readable by a restricted user. | A file outside those private paths follows its Unix permissions: one that every user may read stays readable. A restricted user can read the arguments of other processes, those of other runs included, when `/proc` lets it see them ([103](103-agent-sandbox.md#limits)). After a stop of the process during a step, the private folder of that run keeps the group of its restricted user ([103](103-agent-sandbox.md#limits)). |
 | A run whose agent step sets `sandbox: true` goes to a worker without a sandbox. | Main: such a run goes only to a worker with a sandbox ([Routing](#routing)), and a worker without one fails the step before its CLI starts ([103](103-agent-sandbox.md#default-and-errors)). | The coordinator trusts what a worker reports. An agent step without `sandbox: true` runs with the access of the worker user. |
 | The agent calls the coordinator. | Deployment: TLS and `coordinator.require_token: true`, and the restricted user cannot read the token or the worker key ([Security settings](#security-settings)). | Health calls, and enrollment with an invite, follow their own rules ([108](108-peer-transport.md)). |
 | A worker credential is stolen, or a worker is compromised. | Main: a built-in worker certificate acts for a run only when it accepted the run, and can be revoked ([108](108-peer-transport.md)). Deployment: only user 0 can read the credential. | A compromised worker exposes its current and later runs, its readable volumes, its credentials and its network paths. A stolen certificate can act as that worker, including claiming work, until it expires or is revoked. A stolen peer token has broader scope, subject to the attempt checks. |
@@ -233,12 +232,11 @@ step uses it happen when the step starts, as Spec 103 states.
 With a sandbox, `dagu worker --check` runs this check too, beside its check of the link
 to the coordinator ([Spec 108](108-peer-transport.md)). On main, the check at start and `dagu
 worker --check` verify the kernel and privilege prerequisites, that the process can use each ID of
-the range, and the switch to the first ID of the range, and Dagu checks the prerequisites again when
-it sets up each sandboxed agent step. The switch is tried only while no sandboxed agent step of a Dagu process
-holds the first ID. Otherwise the check is incomplete: the start goes on and the worker enrolls,
-while `dagu worker --check` reports it as incomplete and exits with code 1. The choice of a free ID
-of the pool for each step, the check that the process can switch to that ID, and the switch of
-the check at start to a free ID are planned ([Spec 103](103-agent-sandbox.md#pool-of-restricted-users-planned)).
+the range, and the switch to a free ID of the range, and Dagu checks the prerequisites again when
+it sets up each sandboxed agent step. The switch is tried only while some ID is free. Otherwise the
+check is incomplete: the start goes on and the worker enrolls, while `dagu worker --check` reports
+it as incomplete and exits with code 1. Each step takes a free ID of the pool that the process can
+switch to ([Spec 103](103-agent-sandbox.md#pool-of-restricted-users)).
 A process that is
 not a worker checks its own range at the entry of a command that can run steps, as [Spec
 103](103-agent-sandbox.md#checks-of-the-range) states.
@@ -247,7 +245,7 @@ not a worker checks its own range at the entry of a command that can run steps, 
 
 At the end of each run on a worker, Dagu removes the local work directory of that run. A run holds
 no restricted user between its sandboxed agent steps
-([Spec 103](103-agent-sandbox.md#pool-of-restricted-users-planned), planned), so the end of a run has no
+([Spec 103](103-agent-sandbox.md#pool-of-restricted-users)), so the end of a run has no
 restricted user to clean.
 
 A waiting checkpoint of [Spec 031](031-human-task.md) ends the attempt. The worker keeps the state
@@ -269,12 +267,11 @@ Isolation is lost for a restricted user when, during a sandboxed agent step or a
 clear the processes of that user, a protected `.git` entry or git folder entry changed or is
 missing, or Dagu cannot take back the access of that user to the private folder of the run
 ([Spec 103](103-agent-sandbox.md#the-check-at-the-end)), also before the step or in the undo of a step that
-failed to start. The run of the step fails. On main, isolation then stops for the whole process.
-With the pool, that user stays out of use in the worker until the process exits, and the worker
-keeps polling and claiming runs, which run their sandboxed agent steps as its other users. When no
-user of its range is free, its sandboxed agent steps wait or fail as [Spec
-103](103-agent-sandbox.md#pool-of-restricted-users-planned) states. A restart of the worker, which frees the
-users it keeps out of use, is an action of the operator.
+failed to start. The run of the step fails. That user stays out of use in the worker until the
+process exits, and the worker keeps polling and claiming runs, which run their sandboxed agent steps
+as its other users. When no user of its range is free, its sandboxed agent steps wait or fail as
+[Spec 103](103-agent-sandbox.md#pool-of-restricted-users) states. A restart of the worker, which
+frees the users it keeps out of use, is an action of the operator.
 
 A failure that Spec 103 limits to one work directory does not stop the worker.
 
@@ -407,7 +404,7 @@ never goes to the proxy. On main, Dagu adds `127.0.0.1` and `localhost` to `NO_P
 | A run with an `agent.run` step, when workers match the other rules and none runs `agent.run` | The rules of [No worker that runs `agent.run`](#no-worker-that-runs-agentrun). |
 | A failed check of [Start](#start) | The worker exits with code 1. |
 | An agent step with `sandbox: true` on a worker without a sandbox | The step fails before its CLI starts ([Spec 103](103-agent-sandbox.md#default-and-errors)). |
-| Isolation lost for a restricted user | The step fails and the run stops (Spec 103). On main, isolation stops for the whole process. With the pool, that user is out of use in the worker until the process exits, and the worker keeps polling. |
+| Isolation lost for a restricted user | The step fails and the run stops (Spec 103). That user is out of use in the worker until the process exits, and the worker keeps polling. |
 | A run with an `agent.run` step on a worker whose coordinator does not state that it runs [its contract](#agentrun-on-a-worker) | The run fails before any step runs. |
 | A DAG of `dags` that a worker gets by name from the coordinator | The step fails before its CLI starts. |
 
