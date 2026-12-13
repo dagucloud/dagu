@@ -37,8 +37,9 @@ func (srv *Server) setupA2ARoute(r *chi.Mux) {
 	load := func(ctx context.Context, name string) (*ir.DAG, error) {
 		return srv.dagRepository.GetDetails(ctx, name, persis.DAGLoadOptions{})
 	}
-	// The DAG store caches metadata, so identifying every published DAG on
-	// a request costs about a stat per file.
+	// The registry reads within one DAG lookup scope, so the lookups of a
+	// request share one walk of the DAG directory, and the DAG store caches
+	// the metadata of each file.
 	identify := func(ctx context.Context, name string) (string, string, error) {
 		dag, err := srv.dagRepository.GetMetadata(ctx, name)
 		if err != nil {

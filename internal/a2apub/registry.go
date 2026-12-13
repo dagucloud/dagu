@@ -14,11 +14,13 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v2/internal/persis"
 )
 
 var (
@@ -134,8 +136,9 @@ func (r *Registry) List(ctx context.Context) ([]Entry, error) {
 // Get returns the entry of an agent ID. It returns ErrNotFound when no file
 // has the ID, and an error wrapping ErrInvalid when the file is not valid,
 // as in Load. It resolves only the requested file's DAG and identifies the
-// others.
+// others; a DAG that may publish the same DAG as another is resolved too.
 func (r *Registry) Get(ctx context.Context, id string) (Entry, error) {
+	ctx = persis.WithDAGLookupScope(ctx)
 	parsed, problems, err := r.scan()
 	if err != nil {
 		return Entry{}, err
@@ -147,7 +150,7 @@ func (r *Registry) Get(ctx context.Context, id string) (Entry, error) {
 	if i < 0 {
 		return Entry{}, fmt.Errorf("%w: %s", ErrNotFound, id)
 	}
-	entry, problem := r.entry(ctx, parsed[i], r.duplicates(ctx, parsed))
+	entry, problem := r.entry(ctx, parsed[i], r.check(ctx, parsed))
 	if problem != nil {
 		return Entry{}, fmt.Errorf("%w: %w", ErrInvalid, *problem)
 	}
@@ -157,6 +160,7 @@ func (r *Registry) Get(ctx context.Context, id string) (Entry, error) {
 // Load reads the directory and returns every file as an entry or a problem.
 // An error means the directory itself cannot be read.
 func (r *Registry) Load(ctx context.Context) (Result, error) {
+	ctx = persis.WithDAGLookupScope(ctx)
 	parsed, problems, err := r.scan()
 	if err != nil {
 		return Result{}, err
@@ -318,9 +322,9 @@ func (r *Registry) prune(seen map[string]struct{}) {
 // resolveAll resolves each file's DAG and splits the files into entries and
 // problems.
 func (r *Registry) resolveAll(ctx context.Context, files []parsedFile, res *Result) {
-	dup := r.duplicates(ctx, files)
+	pubs := r.check(ctx, files)
 	for _, pf := range files {
-		entry, problem := r.entry(ctx, pf, dup)
+		entry, problem := r.entry(ctx, pf, pubs)
 		if problem != nil {
 			res.Problems = append(res.Problems, *problem)
 			continue
@@ -329,47 +333,81 @@ func (r *Registry) resolveAll(ctx context.Context, files []parsedFile, res *Resu
 	}
 }
 
-// duplicates returns the IDs of the files that publish the same DAG as
-// another file: their DAGs are one file, or keep their runs in one place.
-// A file whose DAG cannot be identified publishes none.
-func (r *Registry) duplicates(ctx context.Context, files []parsedFile) map[string]bool {
+// publications is what one read finds about the DAGs of the publishing files.
+type publications struct {
+	// dup holds the IDs of the files that publish the same DAG as another.
+	dup map[string]bool
+	// resolved holds the DAGs already resolved, by file ID.
+	resolved map[string]resolution
+}
+
+type resolution struct {
+	target *ir.DAG
+	err    error
+}
+
+// check finds the files that publish the same DAG as another: their DAGs are
+// one file, or keep their runs in one place, compared without regard to
+// case. Identifying a DAG only nominates it; it counts once it resolves, so a
+// DAG that fails validation publishes nothing.
+func (r *Registry) check(ctx context.Context, files []parsedFile) publications {
 	type identity struct{ file, runs string }
-	ids := make(map[string]identity, len(files))
-	byFile, byRuns := map[string]int{}, map[string]int{}
+	ids := map[string]identity{}
 	for _, pf := range files {
-		file, runs, err := r.identify(ctx, pf.fields.DAG)
-		if err != nil {
+		if file, runs, err := r.identify(ctx, pf.fields.DAG); err == nil {
+			ids[pf.id] = identity{file, strings.ToLower(runs)}
+		}
+	}
+	shared := func(of map[string]identity) map[string]bool {
+		byFile, byRuns := map[string]int{}, map[string]int{}
+		for _, it := range of {
+			if it.file != "" {
+				byFile[it.file]++
+			}
+			byRuns[it.runs]++
+		}
+		out := map[string]bool{}
+		for id, it := range of {
+			out[id] = byFile[it.file] > 1 || byRuns[it.runs] > 1
+		}
+		return out
+	}
+	pubs := publications{dup: map[string]bool{}, resolved: map[string]resolution{}}
+	nominated := shared(ids)
+	confirmed := map[string]identity{}
+	for _, pf := range files {
+		if !nominated[pf.id] {
 			continue
 		}
-		ids[pf.id] = identity{file, runs}
-		if file != "" {
-			byFile[file]++
+		target, err := r.resolve(ctx, pf.fields.DAG)
+		pubs.resolved[pf.id] = resolution{target, err}
+		if err == nil {
+			confirmed[pf.id] = ids[pf.id]
 		}
-		byRuns[runs]++
 	}
-	dup := map[string]bool{}
-	for id, it := range ids {
-		dup[id] = byFile[it.file] > 1 || byRuns[it.runs] > 1
-	}
-	return dup
+	pubs.dup = shared(confirmed)
+	return pubs
 }
 
 // entry resolves the DAG of one file, or returns why the file is invalid.
-func (r *Registry) entry(ctx context.Context, pf parsedFile, dup map[string]bool) (Entry, *Problem) {
+func (r *Registry) entry(ctx context.Context, pf parsedFile, pubs publications) (Entry, *Problem) {
 	invalid := func(err error) (Entry, *Problem) {
 		return Entry{}, &Problem{File: pf.path, ID: pf.id, Err: err}
 	}
-	if dup[pf.id] {
+	if pubs.dup[pf.id] {
 		return invalid(fmt.Errorf("dag %q is published by more than one file", pf.fields.DAG))
 	}
-	target, err := r.resolve(ctx, pf.fields.DAG)
-	if err != nil {
-		return invalid(fmt.Errorf("dag %q: %w", pf.fields.DAG, err))
+	res, ok := pubs.resolved[pf.id]
+	if !ok {
+		res.target, res.err = r.resolve(ctx, pf.fields.DAG)
 	}
-	if err := checkTextParam(pf.fields.TextParam, target); err != nil {
+	if res.err != nil {
+		return invalid(fmt.Errorf("dag %q: %w", pf.fields.DAG, res.err))
+	}
+	if err := checkTextParam(pf.fields.TextParam, res.target); err != nil {
 		return invalid(err)
 	}
-	return entryOf(pf, target), nil
+	return entryOf(pf, res.target), nil
 }
 
 func checkTextParam(name string, dag *ir.DAG) error {

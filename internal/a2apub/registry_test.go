@@ -14,6 +14,7 @@ import (
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v2/internal/persis"
 	filedagrun "github.com/dagucloud/dagu/v2/internal/persis/file/dagrun"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -31,6 +32,12 @@ func fakeResolver(_ context.Context, name string) (*ir.DAG, error) {
 	case "ext":
 		// A name that differs from incident only by a YAML extension.
 		return &ir.DAG{Name: "incident.yml", Location: "/d/ext.yaml"}, nil
+	case "upper":
+		// A name that differs from incident only by letter case.
+		return &ir.DAG{Name: "Incident", Location: "/d/upper.yaml"}, nil
+	case "nosteps":
+		// Its metadata names incident, but it fails full validation.
+		return nil, errors.New("DAG has no steps")
 	case "alias":
 		// A link to incident.yaml, named after the link.
 		return &ir.DAG{Name: "alias", Location: "/d/incident.yaml"}, nil
@@ -258,7 +265,7 @@ func TestSubdirectoriesAndOversizeFiles(t *testing.T) {
 // Two publications are one agent when their DAGs are one file, or when their
 // runs are stored in one place, which ignores a YAML extension of the name.
 func TestOneFileOrRunHistoryIsADuplicatePublication(t *testing.T) {
-	for _, ref := range []string{"ext", "alias"} {
+	for _, ref := range []string{"ext", "upper", "alias"} {
 		dir := t.TempDir()
 		write(t, dir, "a.yaml", "dag: incident\n")
 		write(t, dir, "b.yaml", "dag: "+ref+"\n")
@@ -277,6 +284,61 @@ func TestOneFileOrRunHistoryIsADuplicatePublication(t *testing.T) {
 		_, err = reg.Get(t.Context(), "b")
 		require.ErrorIs(t, err, ErrInvalid, ref)
 	}
+}
+
+// A DAG that fails validation publishes nothing, so it does not take the run
+// namespace of a valid agent; its file reports its own error.
+func TestInvalidDAGIsNoDuplicate(t *testing.T) {
+	dir := t.TempDir()
+	write(t, dir, "a.yaml", "dag: incident\n")
+	write(t, dir, "b.yaml", "dag: nosteps\n")
+	reg := New(dir, fakeResolver, func(ctx context.Context, ref string) (string, string, error) {
+		if ref == "nosteps" {
+			return "/d/nosteps.yaml", "incident", nil
+		}
+		dag, err := fakeResolver(ctx, ref)
+		if err != nil {
+			return "", "", err
+		}
+		return dag.Location, dag.Name, nil
+	})
+
+	res, err := reg.Load(t.Context())
+	require.NoError(t, err)
+	require.Equal(t, []string{"b"}, problemIDs(res))
+	assert.Contains(t, res.Problems[0].Err.Error(), "no steps")
+	_, err = reg.Get(t.Context(), "a")
+	require.NoError(t, err)
+}
+
+// The lookups of one read share a DAG lookup scope, so a DAG store walks its
+// directory once for all of them.
+func TestLookupsOfOneReadShareAScope(t *testing.T) {
+	dir := t.TempDir()
+	write(t, dir, "a.yaml", "dag: incident\n")
+	write(t, dir, "b.yaml", "dag: other\n")
+	walks := 0
+	walk := func(ctx context.Context) {
+		_, _ = persis.SharedDAGLookup(ctx, "walk", func() (bool, error) { walks++; return true, nil })
+	}
+	reg := New(dir, func(ctx context.Context, name string) (*ir.DAG, error) {
+		walk(ctx)
+		return fakeResolver(ctx, name)
+	}, func(ctx context.Context, ref string) (string, string, error) {
+		walk(ctx)
+		dag, err := fakeResolver(ctx, ref)
+		if err != nil {
+			return "", "", err
+		}
+		return dag.Location, dag.Name, nil
+	})
+
+	_, err := reg.Get(t.Context(), "a")
+	require.NoError(t, err)
+	assert.Equal(t, 1, walks)
+	_, err = reg.Load(t.Context())
+	require.NoError(t, err)
+	assert.Equal(t, 2, walks)
 }
 
 // A request for one agent resolves only that agent's DAG; the others are
