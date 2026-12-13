@@ -29,27 +29,28 @@ import (
 // do. A second Dagu process is the test binary started again, which runs
 // TestPoolHelper.
 
-// poolHelperEnv names the work directory of the isolated step that the
-// helper process holds.
+// poolHelperEnv makes the test binary the second Dagu process of the pool
+// tests. The helper finds its work directory by the process ID of the test
+// (poolHelperWorkDir), and its range by usableRange, as the test does.
 const poolHelperEnv = "DAGU_TEST_POOL_HELPER"
 
-// poolFirstEnv is the first ID of the range of two restricted users of the
-// helper process.
-const poolFirstEnv = "DAGU_TEST_POOL_FIRST"
+// poolHelperWorkDir is the work directory of the isolated step of the helper
+// process of the test with the process ID pid.
+func poolHelperWorkDir(pid int) string {
+	return filepath.Join("/tmp", "dagu-pool-helper-"+strconv.Itoa(pid), "work")
+}
 
 // TestPoolHelper is the second Dagu process of the pool tests, not a test of
-// its own: it begins an isolated step on the work directory of poolHelperEnv,
-// prints the restricted user that the step took, and ends the step once its
-// stdin closes.
+// its own: it begins an isolated step on its work directory as a restricted
+// user of two IDs, prints the restricted user that the step took, and ends
+// the step once its stdin closes.
 func TestPoolHelper(t *testing.T) {
-	workDir := os.Getenv(poolHelperEnv)
-	if workDir == "" {
+	if os.Getenv(poolHelperEnv) != "1" {
 		t.Skip("the second process of the pool tests")
 	}
-	first, err := strconv.ParseUint(os.Getenv(poolFirstEnv), 10, 32)
-	require.NoError(t, err)
+	workDir := poolHelperWorkDir(os.Getppid())
 	req := testRequest(t, workDir, workDir)
-	req.Config.UID, req.Config.Size = uint32(first), 2 // #nosec G115 -- ParseUint read 32 bits.
+	req.Config.UID, req.Config.Size = usableRange(t, 2), 2
 	step, err := Begin(context.Background(), req)
 	require.NoError(t, err)
 	fmt.Printf("uid %d\n", step.iso.uid)
@@ -60,25 +61,34 @@ func TestPoolHelper(t *testing.T) {
 // poolHelper is a second Dagu process that holds an isolated step.
 type poolHelper struct {
 	uid     uint32
+	workDir string
 	cmd     *exec.Cmd
 	stdin   io.WriteCloser
 	drained chan struct{}
 }
 
 // startPoolHelper starts a second Dagu process that holds an isolated step
-// on workDir, as a restricted user of the two IDs from first, and returns
-// once the step took one. The step ends at end, or at the end of the test.
-func startPoolHelper(t *testing.T, workDir string, first uint32) *poolHelper {
+// on a new work directory in a private folder, as a restricted user of the two
+// IDs of usableRange, and returns once the step took one. The step ends at
+// end, or at the end of the test.
+func startPoolHelper(t *testing.T) *poolHelper {
 	t.Helper()
+	workDir := poolHelperWorkDir(os.Getpid())
+	private := filepath.Dir(workDir)
+	require.NoError(t, os.RemoveAll(private))
+	require.NoError(t, os.Mkdir(private, 0o700))
+	t.Cleanup(func() { _ = os.RemoveAll(private) })
+	require.NoError(t, os.Mkdir(workDir, 0o755))
+	require.NoError(t, os.Chmod(workDir, 0o755))
 	cmd := exec.Command(os.Args[0], "-test.run=^TestPoolHelper$", "-test.count=1") //nolint:gosec // the test binary
-	cmd.Env = append(os.Environ(), poolHelperEnv+"="+workDir, poolFirstEnv+"="+strconv.FormatUint(uint64(first), 10))
+	cmd.Env = append(os.Environ(), poolHelperEnv+"=1")
 	cmd.Stderr = os.Stderr
 	stdin, err := cmd.StdinPipe()
 	require.NoError(t, err)
 	stdout, err := cmd.StdoutPipe()
 	require.NoError(t, err)
 	require.NoError(t, cmd.Start())
-	helper := &poolHelper{cmd: cmd, stdin: stdin, drained: make(chan struct{})}
+	helper := &poolHelper{workDir: workDir, cmd: cmd, stdin: stdin, drained: make(chan struct{})}
 	t.Cleanup(helper.end)
 	lines := bufio.NewScanner(stdout)
 	for lines.Scan() {
@@ -126,7 +136,7 @@ func TestPoolTwoProcessesUseTwoUsers(t *testing.T) {
 	requireIsolation(t)
 	ctx := context.Background()
 	first := usableRange(t, 2)
-	other := startPoolHelper(t, testWorkDir(t), first)
+	other := startPoolHelper(t)
 
 	workDir := testWorkDir(t)
 	step, err := beginStep(t, ctx, poolRequest(t, workDir, first))
@@ -144,10 +154,9 @@ func TestPoolStepsOnOneFolderTakeTurns(t *testing.T) {
 	requireIsolation(t)
 	ctx := context.Background()
 	first := usableRange(t, 2)
-	workDir := testWorkDir(t)
-	child := filepath.Join(filepath.Dir(workDir), "child")
+	other := startPoolHelper(t)
+	child := filepath.Join(filepath.Dir(other.workDir), "child")
 	require.NoError(t, os.Mkdir(child, 0o700))
-	other := startPoolHelper(t, workDir, first)
 
 	req := poolRequest(t, child, first)
 	var log bytes.Buffer

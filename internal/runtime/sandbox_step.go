@@ -276,7 +276,25 @@ func enterReaderGate(ctx context.Context, node *Node) (func(), error) {
 	}
 	log := node.outputs.stderrLog()
 	leave, err := GetDAGContext(ctx).StepGate.Read(ctx, func() { sandbox.WriteLine(log, sandbox.WaitingAgentLine) })
-	return unlessUnsafeWorkDir(ctx, leave, err)
+	if err != nil {
+		return nil, err
+	}
+	if run := node.Step().AgentRun; run != nil && run.Sandbox {
+		// The marker of a sandboxed agent step of another process on the
+		// private folder stays until that step ends. The check and the code
+		// of the node hold the folder shared; sandbox.Begin holds it alone.
+		unlock, err := sandbox.ShareFolder(ctx, GetDAGContext(ctx).RunPrivateDir, log)
+		if err != nil {
+			leave()
+			return nil, err
+		}
+		leaveGate := leave
+		leave = func() {
+			unlock()
+			leaveGate()
+		}
+	}
+	return unlessUnsafeWorkDir(ctx, leave, nil)
 }
 
 // unlessUnsafeWorkDir gives back a place of the gate when the work directory

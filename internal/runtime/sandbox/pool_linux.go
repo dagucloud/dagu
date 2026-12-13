@@ -109,12 +109,15 @@ func takeID(ctx context.Context, ids config.SandboxRange, log io.Writer) (uint32
 				busy = true
 				continue
 			}
-			if err := checkAssignment(ctx, uid); err != nil {
+			err = checkAssignment(ctx, uid)
+			// A step whose ctx ended takes no ID, and a probe that the end
+			// of ctx stopped refuses none.
+			if ctxErr := ctx.Err(); ctxErr != nil {
 				unlockID(lock)
-				// A probe that the end of ctx stopped refuses no ID.
-				if ctxErr := ctx.Err(); ctxErr != nil {
-					return 0, nil, ctxErr
-				}
+				return 0, nil, ctxErr
+			}
+			if err != nil {
+				unlockID(lock)
 				refused[uid] = err
 				continue
 			}
@@ -247,16 +250,46 @@ func (iso *isolation) lockRunFolder(ctx context.Context, log io.Writer) error {
 		return stepError(iso.step, "open the private folder", folder.path, err)
 	}
 	file := os.NewFile(uintptr(fd), folder.path) // #nosec G115 -- a file descriptor is not negative.
+	if err := flockWait(ctx, fd, unix.LOCK_EX, log); err != nil {
+		_ = file.Close()
+		return stepError(iso.step, "lock the private folder", folder.path, err)
+	}
+	iso.folderLock = file
+	return nil
+}
+
+// ShareFolder takes a shared lock of the private folder of a run, which a
+// sandboxed agent step of any process holds alone, and waits until ctx ends
+// while one does. Inside a sandboxed agent step, such as in a child run of
+// its tool call, it takes no lock: that step holds the folder until the
+// child run ends. It returns the func that releases the lock.
+func ShareFolder(ctx context.Context, privateDir string, log io.Writer) (func(), error) {
+	if _, inside := ctx.Value(ancestorKey{}).(string); inside || privateDir == "" {
+		return func() {}, nil
+	}
+	fd, err := unix.Open(privateDir, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return nil, fmt.Errorf("open the private folder %s: %w", privateDir, err)
+	}
+	if err := flockWait(ctx, fd, unix.LOCK_SH, log); err != nil {
+		_ = unix.Close(fd)
+		return nil, fmt.Errorf("lock the private folder %s: %w", privateDir, err)
+	}
+	return func() { _ = unix.Close(fd) }, nil
+}
+
+// flockWait takes the lock how of the file fd, and waits until ctx ends while
+// another holder has a lock that conflicts. It writes WaitingFolderLine once
+// when it waits.
+func flockWait(ctx context.Context, fd, how int, log io.Writer) error {
 	waited := false
 	for {
-		err := unix.Flock(fd, unix.LOCK_EX|unix.LOCK_NB)
+		err := unix.Flock(fd, how|unix.LOCK_NB)
 		if err == nil {
-			iso.folderLock = file
 			return nil
 		}
 		if !errors.Is(err, unix.EWOULDBLOCK) && !errors.Is(err, unix.EINTR) {
-			_ = file.Close()
-			return stepError(iso.step, "lock the private folder", folder.path, err)
+			return err
 		}
 		if !waited {
 			writeLine(log, WaitingFolderLine)
@@ -264,8 +297,7 @@ func (iso *isolation) lockRunFolder(ctx context.Context, log io.Writer) error {
 		}
 		select {
 		case <-ctx.Done():
-			_ = file.Close()
-			return stepError(iso.step, "wait for the private folder", folder.path, ctx.Err())
+			return ctx.Err()
 		case <-time.After(lockPoll):
 		}
 	}

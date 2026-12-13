@@ -347,7 +347,13 @@ func (iso *isolation) checkTraversable(path string) error {
 func (iso *isolation) openPath(path, private string, searchDirs []string) error {
 	searchable := make(map[string]bool, len(searchDirs))
 	for _, dir := range searchDirs {
-		if real, ok := dedicatedDir(dir); ok {
+		root := dir
+		for _, other := range searchDirs {
+			if len(other) < len(root) && within(other, dir) {
+				root = other
+			}
+		}
+		if real, ok := dedicatedDir(root, dir); ok {
 			searchable[real] = true
 		}
 	}
@@ -367,21 +373,35 @@ func (iso *isolation) openPath(path, private string, searchDirs []string) error 
 	}
 }
 
-// dedicatedDir returns the real path of the folder dir of SearchDirs, with
-// the folders above it resolved. A link at dir itself leads to a folder that
-// Dagu did not make for work directories, so it is no dedicated folder, and
-// neither is a path that is not a folder.
-func dedicatedDir(dir string) (string, bool) {
-	parent, err := filepath.EvalSymlinks(filepath.Dir(dir))
+// dedicatedDir returns the real path of the folder dir of SearchDirs, at or
+// below root, the topmost folder of SearchDirs above it. The folders above
+// root resolve. root and each folder from it down to dir must be a folder,
+// not a link: a link leads to a folder that Dagu did not make for work
+// directories.
+func dedicatedDir(root, dir string) (string, bool) {
+	rel, err := filepath.Rel(root, dir)
+	if err != nil || !within(root, dir) {
+		return "", false
+	}
+	parent, err := filepath.EvalSymlinks(filepath.Dir(root))
 	if err != nil {
 		return "", false
 	}
-	real := filepath.Join(parent, filepath.Base(dir))
-	info, err := os.Lstat(real)
-	if err != nil || !info.IsDir() {
-		return "", false
+	path := filepath.Join(parent, filepath.Base(root))
+	var parts []string
+	if rel != "." {
+		parts = strings.Split(rel, string(filepath.Separator))
 	}
-	return real, true
+	for i := 0; ; i++ {
+		// Lstat reports a link as no folder.
+		if info, err := os.Lstat(path); err != nil || !info.IsDir() {
+			return "", false
+		}
+		if i == len(parts) {
+			return path, true
+		}
+		path = filepath.Join(path, parts[i])
+	}
 }
 
 // passDir checks that the restricted user can pass the folder dir, by its

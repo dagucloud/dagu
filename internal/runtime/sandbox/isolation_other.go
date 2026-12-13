@@ -9,6 +9,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os/exec"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
@@ -57,6 +58,10 @@ func (*isolation) tempDir(string) (string, func() error, error) { return "", nil
 func (*isolation) readOnlyDir(string) (string, func() error, error) { return "", nil, errNeedsLinux }
 
 func (*isolation) workTempDir(string) (string, func() error, error) { return "", nil, errNeedsLinux }
+
+// ShareFolder takes no lock: a process outside Linux runs no sandboxed agent
+// step.
+func ShareFolder(context.Context, string, io.Writer) (func(), error) { return func() {}, nil }
 
 // writableBy reports no folder: a process outside Linux has no restricted user.
 func writableBy(string, idRange) bool { return false }

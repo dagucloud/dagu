@@ -114,7 +114,7 @@ func resolveGitPointer(path string, prefix string) (string, error) {
 // readGitPointer reads the regular file of path. It does not wait at a FIFO,
 // which would hold Begin until a writer opens it.
 func readGitPointer(path string) ([]byte, error) {
-	file, err := os.OpenFile(path, os.O_RDONLY|unix.O_NONBLOCK, 0) // #nosec G304 G703 -- a file of the work directory, read as data.
+	file, err := os.OpenFile(path, os.O_RDONLY|unix.O_NONBLOCK, 0) // #nosec G304 -- a file of the work directory, read as data.
 	if err != nil {
 		return nil, err
 	}
@@ -136,7 +136,7 @@ func (iso *isolation) discoverGit() error {
 		if !iso.insideWork(dir) {
 			return fmt.Errorf("agent step %q: %s names the git folder %s, which is not in the work directory of the run", iso.step, from, dir)
 		}
-		info, err := os.Lstat(dir) // #nosec G703 -- a git folder in the work directory, read as data.
+		info, err := os.Lstat(dir)
 		if err != nil {
 			return stepError(iso.step, "read the git folder", dir, err)
 		}
@@ -145,7 +145,7 @@ func (iso *isolation) discoverGit() error {
 		}
 		iso.gitDirs[dir] = true
 		common := filepath.Join(dir, "commondir")
-		if _, err := os.Lstat(common); err == nil { // #nosec G703 -- a file of a git folder in the work directory.
+		if _, err := os.Lstat(common); err == nil {
 			target, err := resolveGitPointer(common, "")
 			if err != nil {
 				return stepError(iso.step, "read", common, err)
