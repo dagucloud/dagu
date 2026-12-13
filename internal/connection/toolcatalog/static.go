@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 
 	"github.com/dagucloud/dagu/v2/internal/connection"
 	"github.com/dagucloud/dagu/v2/internal/connection/broker"
@@ -51,9 +52,10 @@ type StaticSource interface {
 
 var _ StaticLister = (*StaticMCPLister)(nil)
 
-// StaticMCPLister lists the tools of static mcp connections through
-// mcpprobe: only to the stored resource, with a verified certificate, no
-// redirect, no proxy, and each response bounded before it is decoded.
+// StaticMCPLister lists the tools of static mcp connections, and opens
+// their tool calls, through mcpprobe: only to the stored resource, with a
+// verified certificate, no redirect, and no proxy. A listing bounds each
+// response before it is decoded.
 type StaticMCPLister struct {
 	source StaticSource
 	client *mcpprobe.Client
@@ -120,6 +122,59 @@ func (l *StaticMCPLister) ListStatic(ctx context.Context, conn *connection.Conne
 	case mcpprobe.Redirect, mcpprobe.NotMCP:
 	}
 	return nil, errors.New(result.Reason())
+}
+
+// StaticCall is one tool call's access to the server of a static mcp
+// connection, with the credential that was stored when it opened. Its
+// transport sends the values only to the stored resource, and it removes
+// them from what the server returns (Spec 095 Credentials).
+type StaticCall struct {
+	source    StaticSource
+	conn      *connection.Connection
+	key       broker.StaticKey
+	scrub     *scrubber
+	transport http.RoundTripper
+}
+
+// Call opens a tool call to conn's server with its stored credential. It
+// fails with broker.ErrReconnectRequired, sending nothing, while conn is
+// not connected.
+func (l *StaticMCPLister) Call(ctx context.Context, conn *connection.Connection) (*StaticCall, error) {
+	key, err := l.source.StaticCredential(ctx, conn)
+	if err != nil {
+		return nil, err
+	}
+	return &StaticCall{
+		source:    l.source,
+		conn:      conn,
+		key:       key,
+		scrub:     newScrubber(key.Credential),
+		transport: l.client.Transport(key.Credential),
+	}, nil
+}
+
+// Endpoint returns the server's URL, the only one that Transport sends to.
+func (c *StaticCall) Endpoint() string { return c.key.Credential.Resource }
+
+// Transport returns the transport that adds the values to each request.
+func (c *StaticCall) Transport() http.RoundTripper { return c.transport }
+
+// Mask returns text with the stored values masked.
+func (c *StaticCall) Mask(text string) string { return c.scrub.mask(text) }
+
+// Schema returns schema, a JSON schema, with the stored values masked in
+// its free text. It fails with catalog_unsafe when a value is anywhere
+// else, where masking it would change what the schema asks for.
+func (c *StaticCall) Schema(schema json.RawMessage) (json.RawMessage, error) {
+	return c.scrub.scrubJSON(schema)
+}
+
+// Rejected reports that the server answered 401 to the values, which makes
+// the connection needs_reconnect. It fails with broker.ErrStaticReplaced,
+// changing nothing, once a rotation or a replacement of the connection has
+// replaced them.
+func (c *StaticCall) Rejected(ctx context.Context) error {
+	return c.source.StaticRejected(ctx, c.conn, c.key.Generation)
 }
 
 // assembly collects the tools of a listing's pages, removing the stored
