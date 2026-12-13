@@ -304,38 +304,54 @@ const minEchoSegment = 8
 
 // echoes are the forms in which a provider can echo a connection's
 // credential, lower-cased.
-type echoes []string
+type echoes struct {
+	// parts match anywhere in a string.
+	parts []string
+	// paths are whole base URL paths, from their leading slash. They match
+	// only up to a path boundary, so a short path such as /v2 does not
+	// match deepseek-ai/DeepSeek-V2.
+	paths []string
+}
 
 // credentialEchoes returns the forms of cred's key and of each part of a
 // base URL past its origin that can hold a secret (Spec 093 "Binding"):
-// each as written, URL-escaped, and decoded, and each path segment of at
-// least 8 bytes on its own. A path or segment that a preset publishes is
-// public, so it is left out.
+// the key as written, URL-escaped, and decoded; each whole path, decoded
+// and escaped; and each path segment of at least 8 bytes on its own,
+// split from the escaped path so an escaped slash stays inside its
+// segment, in its escaped and decoded forms. A path or segment that a
+// preset publishes is public, so it is left out.
 func credentialEchoes(cred connection.ModelCredential) echoes {
 	var out echoes
-	add := func(s string) {
-		if s == "" {
-			return
-		}
+	addPart := func(s string) {
 		forms := []string{s, url.QueryEscape(s), url.PathEscape(s)}
 		if decoded, err := url.PathUnescape(s); err == nil {
 			forms = append(forms, decoded)
 		}
 		for _, form := range forms {
-			out = append(out, strings.ToLower(form))
+			if form != "" {
+				out.parts = append(out.parts, strings.ToLower(form))
+			}
 		}
 	}
-	add(cred.Key)
+	if cred.Key != "" {
+		addPart(cred.Key)
+	}
 	for _, endpoint := range cred.Endpoints {
 		u, err := url.Parse(endpoint.BaseURL)
-		if err != nil || connection.IsPresetPath(u.Path) {
+		if err != nil || strings.Trim(u.Path, "/") == "" || connection.IsPresetPath(u.Path) {
 			continue
 		}
-		add(strings.Trim(u.Path, "/"))
-		add(strings.Trim(u.EscapedPath(), "/"))
-		for segment := range strings.SplitSeq(strings.Trim(u.Path, "/"), "/") {
+		for _, path := range []string{u.Path, u.EscapedPath()} {
+			out.paths = append(out.paths, strings.ToLower("/"+strings.Trim(path, "/")))
+		}
+		for escaped := range strings.SplitSeq(strings.Trim(u.EscapedPath(), "/"), "/") {
+			segment, err := url.PathUnescape(escaped)
+			if err != nil {
+				segment = escaped
+			}
 			if len(segment) >= minEchoSegment && !connection.IsPresetPathSegment(segment) {
-				add(segment)
+				addPart(segment)
+				addPart(escaped)
 			}
 		}
 	}
@@ -346,9 +362,22 @@ func credentialEchoes(cred connection.ModelCredential) echoes {
 // case, so s may be neither stored nor sent back to the provider.
 func (e echoes) holds(s string) bool {
 	lower := strings.ToLower(s)
-	for _, form := range e {
-		if strings.Contains(lower, form) {
+	for _, part := range e.parts {
+		if strings.Contains(lower, part) {
 			return true
+		}
+	}
+	for _, path := range e.paths {
+		for i := 0; ; {
+			at := strings.Index(lower[i:], path)
+			if at < 0 {
+				break
+			}
+			end := i + at + len(path)
+			if end == len(lower) || strings.ContainsRune("/?#", rune(lower[end])) {
+				return true
+			}
+			i = i + at + 1
 		}
 	}
 	return false

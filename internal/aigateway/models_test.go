@@ -264,6 +264,58 @@ func TestReadModelsDropsEchoes(t *testing.T) {
 	assert.Equal(t, []connection.Model{{ID: "gpt-5"}, {ID: "v1-model"}, {ID: "org-mini"}}, models)
 }
 
+// A whole base URL path matches only up to a path boundary, so a short
+// path such as /v2 keeps deepseek-ai/DeepSeek-V2, as a model and as the
+// cursor sent back. A secret segment with an escaped slash is matched
+// whole, so neither a model nor a cursor that echoes it is kept or sent.
+func TestReadModelsPathEchoes(t *testing.T) {
+	t.Parallel()
+	t.Run("ShortPath", func(t *testing.T) {
+		t.Parallel()
+		pages := map[string]string{
+			"":                        `{"data":[{"id":"deepseek-ai/DeepSeek-V2"},{"id":"echo/v2"}],"has_more":true,"last_id":"deepseek-ai/DeepSeek-V2"}`,
+			"deepseek-ai/DeepSeek-V2": `{"data":[{"id":"m-2"}],"has_more":false}`,
+		}
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			_, _ = io.WriteString(w, pages[r.URL.Query().Get("after_id")])
+		}))
+		t.Cleanup(srv.Close)
+		conn, _ := modelsConnection(srv, "anthropic", connection.ProtocolAnthropicMessages, connection.AuthXAPIKey)
+		src := sourceFor(srv.URL+"/v2", connection.ProtocolAnthropicMessages, connection.AuthXAPIKey)
+		models, _, err := newModelsReader(t, src).ReadModels(t.Context(), conn)
+		require.NoError(t, err)
+		assert.Equal(t, []connection.Model{{ID: "deepseek-ai/DeepSeek-V2"}, {ID: "m-2"}}, models)
+	})
+	const base = "/team/abc%2Fsecret-token-1"
+	t.Run("EscapedSegmentModel", func(t *testing.T) {
+		t.Parallel()
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			_, _ = io.WriteString(w, `{"data":[{"id":"keep-me"},{"id":"x-abc/secret-token-1"},{"id":"y-ABC%2Fsecret-token-1"}]}`)
+		}))
+		t.Cleanup(srv.Close)
+		conn, _ := modelsConnection(srv, "mistral", connection.ProtocolOpenAIChat, connection.AuthBearer)
+		src := sourceFor(srv.URL+base, connection.ProtocolOpenAIChat, connection.AuthBearer)
+		models, _, err := newModelsReader(t, src).ReadModels(t.Context(), conn)
+		require.NoError(t, err)
+		assert.Equal(t, []connection.Model{{ID: "keep-me"}}, models)
+	})
+	t.Run("EscapedSegmentCursor", func(t *testing.T) {
+		t.Parallel()
+		var calls atomic.Int32
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			calls.Add(1)
+			_, _ = io.WriteString(w, `{"data":[{"id":"m"}],"has_more":true,"last_id":"abc/secret-token-1"}`)
+		}))
+		t.Cleanup(srv.Close)
+		conn, _ := modelsConnection(srv, "anthropic", connection.ProtocolAnthropicMessages, connection.AuthXAPIKey)
+		src := sourceFor(srv.URL+base, connection.ProtocolAnthropicMessages, connection.AuthXAPIKey)
+		_, _, err := newModelsReader(t, src).ReadModels(t.Context(), conn)
+		require.ErrorContains(t, err, "no new last_id")
+		assert.NotContains(t, err.Error(), "secret-token")
+		assert.Equal(t, int32(1), calls.Load(), "the cursor was not sent")
+	})
+}
+
 // A read keeps no idle connection, so the transport never reads, nor logs,
 // bytes that a provider sends after its answer: the client closes the
 // connection once the answer is read.

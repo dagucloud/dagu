@@ -9,9 +9,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
-	"slices"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
@@ -71,25 +69,15 @@ const testInventories = `[
   }
 ]`
 
-// recordingAuditStore keeps every entry. Query takes the lock that Append
-// does, so a test reads entries that a handler appends after it answered.
-type recordingAuditStore struct {
-	mu      sync.Mutex
-	entries []*audit.Entry
-}
+type recordingAuditStore struct{ entries []*audit.Entry }
 
 func (s *recordingAuditStore) Append(_ context.Context, entry *audit.Entry) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
 	s.entries = append(s.entries, entry)
 	return nil
 }
 
 func (s *recordingAuditStore) Query(context.Context, audit.QueryFilter) (*audit.QueryResult, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	entries := slices.Clone(s.entries)
-	return &audit.QueryResult{Entries: entries, Total: len(entries)}, nil
+	return &audit.QueryResult{Entries: s.entries, Total: len(s.entries)}, nil
 }
 
 func newInventoryTestStore(t *testing.T) inventory.Store {
