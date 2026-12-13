@@ -157,7 +157,7 @@ func (iso *isolation) discoverGit() error {
 		}
 		return nil
 	}
-	return walkFD(iso.workDir, func(e *fsEntry) (bool, error) {
+	return iso.walkWork(func(e *fsEntry) (bool, error) {
 		if e.path == iso.workDir {
 			// A work directory that git opens as a repository stays with the
 			// worker as a whole.
@@ -230,7 +230,7 @@ func (iso *isolation) handoff() error {
 	}
 	protected := iso.protectedPaths()
 	iso.handedOff = true
-	return walkFD(iso.workDir, func(e *fsEntry) (bool, error) {
+	return iso.walkWork(func(e *fsEntry) (bool, error) {
 		switch {
 		case iso.gitDirs[e.path]:
 			return true, iso.protectGitTree(e)
@@ -308,19 +308,27 @@ func (iso *isolation) isGivenLink(e *fsEntry) bool {
 // the mark of a work directory that no restore made safe: the step fails and
 // the run stops.
 func (iso *isolation) markHandoff() error {
-	marker, err := handoffMarker(iso.lexicalWork)
+	marker, err := handoffMarker(iso.workDir)
 	if err != nil {
-		return stepError(iso.step, "resolve the work directory", iso.lexicalWork, err)
+		return stepError(iso.step, "resolve the work directory", iso.workDir, err)
 	}
-	file, err := os.OpenFile(marker, os.O_CREATE|os.O_EXCL|os.O_WRONLY|unix.O_NOFOLLOW, 0o600) // #nosec G304 -- a fixed name next to the work directory.
-	if errors.Is(err, fs.ErrExist) {
+	// In the private folder that place checked, the marker is made through
+	// its descriptor, so that no path outside the folder can lead elsewhere.
+	const flags = unix.O_CREAT | unix.O_EXCL | unix.O_WRONLY | unix.O_NOFOLLOW | unix.O_CLOEXEC
+	var fd int
+	if iso.runFolder != nil {
+		fd, err = unix.Openat(iso.runFolder.fd, filepath.Base(marker), flags, 0o600)
+	} else {
+		fd, err = unix.Open(marker, flags, 0o600)
+	}
+	if errors.Is(err, unix.EEXIST) {
 		return fmt.Errorf("untrusted step %q: %w", iso.step, notGivenBack(iso.lexicalWork, marker))
 	}
 	if err != nil {
 		return stepError(iso.step, "make the file", marker, err)
 	}
 	iso.marker = marker
-	if err := file.Close(); err != nil {
+	if err := unix.Close(fd); err != nil {
 		return stepError(iso.step, "make the file", marker, err)
 	}
 	return nil
@@ -332,7 +340,13 @@ func (iso *isolation) unmarkUnlessAborted(restoreErr error) error {
 	if iso.marker == "" || errors.Is(restoreErr, ErrRunAborted) {
 		return restoreErr
 	}
-	if err := os.Remove(iso.marker); err != nil && !errors.Is(err, fs.ErrNotExist) {
+	var err error
+	if iso.runFolder != nil {
+		err = unix.Unlinkat(iso.runFolder.fd, filepath.Base(iso.marker), 0)
+	} else {
+		err = os.Remove(iso.marker)
+	}
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return errors.Join(restoreErr, stepError(iso.step, "remove the file", iso.marker, err))
 	}
 	iso.marker = ""
@@ -431,7 +445,7 @@ func (iso *isolation) restore(verifyGit bool) error {
 	var errs []error
 	fail := func(err error) { errs = append(errs, err) }
 	if iso.workDir != "" {
-		walkErr := walkFD(iso.workDir, func(e *fsEntry) (bool, error) {
+		walkErr := iso.walkWork(func(e *fsEntry) (bool, error) {
 			switch {
 			case !verifyGit && (iso.gitDirs[e.path] || iso.gitEntries[e.path] || e.name == ".git"):
 				return true, iso.restoreGitModes(e, fail)
@@ -681,10 +695,10 @@ func (iso *isolation) checkGitRemoved() error {
 }
 
 // restoreModes gives each folder whose mode or ACL the isolation changed its
-// mode back and removes the ACL, through the descriptor that the isolation
-// kept.
+// mode back and removes the ACL, and takes back the access to the private
+// folder of the run, through the descriptors that the isolation kept.
 func (iso *isolation) restoreModes() error {
-	return errors.Join(iso.restoreDirModes(iso.protected), iso.restorePassDirs())
+	return errors.Join(iso.restoreDirModes(iso.protected), iso.restorePassDirs(), iso.closeRunFolder())
 }
 
 // restoreDirModes gives each folder of dirs its mode back and forgets it.

@@ -964,6 +964,12 @@ steps:
   - action: harness.run
     with: {provider: codex, connection: openai-team, model: m, remote_auth_token_env: TOKEN, prompt: Review.}
 `, wantErr: conflict + ` "remote_auth_token_env"`},
+		// Codex Cloud runs the task with its own sign-in, never the relay.
+		{name: "CodexCloud", yaml: `
+steps:
+  - action: harness.run
+    with: {provider: codex, connection: openai-team, model: m, cloud: true, prompt: Review.}
+`, wantErr: conflict + ` "cloud"`},
 		{name: "OpenCodeManaged", yaml: `
 steps:
   - action: harness.run

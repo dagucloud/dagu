@@ -77,6 +77,11 @@ type Request struct {
 	Config config.SandboxConfig
 	// WorkDir is the work directory of the run (DAG_RUN_WORK_DIR).
 	WorkDir string
+	// PrivateDir is the private folder of the run: the folder directly above
+	// WorkDir, of the user of the worker, which holds files of the run only.
+	// Only the restricted user of the step can pass it during an isolated
+	// step. An isolated step fails without it.
+	PrivateDir string
 	// ManagedRoot is the root of the work directories that Dagu makes for
 	// its runs (paths.dag_run_work_dir). A folder of a run below it can get
 	// an ACL entry during the step that lets only the restricted user pass
@@ -214,6 +219,31 @@ func CheckSandbox(cfg config.SandboxConfig, maxActiveRuns int) error {
 		return fmt.Errorf("sandbox.mode is %q, but an untrusted step cannot run as the restricted user: %w", cfg.Mode, err)
 	}
 	return nil
+}
+
+// MakeRunTempDir makes a new folder in the temp folder for the private
+// folder of a run, with pattern as os.MkdirTemp takes it, and returns it with
+// the func that removes it. With sandbox.mode: user on Linux, no other user
+// may be able to rename or replace the temp folder or a folder above it, each
+// a folder of root or of the user of the worker that no other user can write,
+// or a sticky folder, as /tmp is (Spec 103, "Isolation", rule 3). The folder
+// is then made in the checked temp folder, and the removal goes through it and
+// follows no link. Otherwise remove removes the folder.
+func MakeRunTempDir(cfg config.SandboxConfig, pattern string, remove func(string) error) (string, func() error, error) {
+	if cfg.Mode == config.SandboxModeUser {
+		dir, removeDir, err := makeCheckedTempDir(pattern)
+		if err != nil {
+			return "", nil, fmt.Errorf("sandbox.mode is %q: %w", cfg.Mode, err)
+		}
+		if dir != "" {
+			return dir, removeDir, nil
+		}
+	}
+	dir, err := os.MkdirTemp("", pattern)
+	if err != nil {
+		return "", nil, err
+	}
+	return dir, func() error { return remove(dir) }, nil
 }
 
 // errNotSeparateUser is the error of a restricted user that is the user ID 0
@@ -364,11 +394,18 @@ func setEnv(env []string, key, value string) []string {
 // exists from the handoff of the work directory until a restore makes it safe.
 const handoffSuffix = ".untrusted-handoff"
 
-// handoffMarker returns the path of the marker of the work directory.
+// handoffMarker returns the path of the marker of the work directory: next to
+// it in the folder that holds it once the links resolve, where an isolated
+// step makes the marker.
 func handoffMarker(workDir string) (string, error) {
 	abs, err := filepath.Abs(workDir)
 	if err != nil {
 		return "", err
+	}
+	if real, err := filepath.EvalSymlinks(abs); err == nil {
+		abs = real
+	} else if dir, err := filepath.EvalSymlinks(filepath.Dir(abs)); err == nil {
+		abs = filepath.Join(dir, filepath.Base(abs))
 	}
 	return abs + handoffSuffix, nil
 }
@@ -392,15 +429,22 @@ func CheckWorkDir(workDir string) error {
 	if err != nil {
 		return fmt.Errorf("resolve the work directory %s: %w", workDir, err)
 	}
-	_, err = os.Lstat(marker)
-	switch {
-	case err == nil:
-		return notGivenBack(workDir, marker)
-	case errors.Is(err, fs.ErrNotExist):
-		return nil
-	default:
-		return fmt.Errorf("read %s: %w: %w", marker, err, ErrRunAborted)
+	// An earlier release made the marker next to the work directory as the
+	// path names it, also when that path is a link.
+	lexical, err := filepath.Abs(workDir)
+	if err != nil {
+		return fmt.Errorf("resolve the work directory %s: %w", workDir, err)
 	}
+	for _, path := range []string{marker, lexical + handoffSuffix} {
+		_, err = os.Lstat(path)
+		switch {
+		case err == nil:
+			return notGivenBack(workDir, path)
+		case !errors.Is(err, fs.ErrNotExist):
+			return fmt.Errorf("read %s: %w: %w", path, err, ErrRunAborted)
+		}
+	}
+	return nil
 }
 
 // TempDir makes a new empty folder that only the user of the step's processes

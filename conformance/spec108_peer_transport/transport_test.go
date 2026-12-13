@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/assert"
 
 	"github.com/dagucloud/dagu/v2/conformance/harness"
+	"github.com/dagucloud/dagu/v2/internal/test/nettest"
 )
 
 const (
@@ -82,6 +83,6 @@ func startWorker(t *testing.T, dagu *harness.Runner, args ...string) *harness.Pr
 	return dagu.StartWithEnv(nil, append([]string{
 		"worker",
 		"--worker.health-port=0",
-		fmt.Sprintf("--worker.coordinators=127.0.0.1:%d", harness.FreePort(t)),
+		"--worker.coordinators=" + nettest.RefusedAddr,
 	}, args...)...)
 }

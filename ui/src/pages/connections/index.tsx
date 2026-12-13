@@ -26,14 +26,16 @@ import { useQuery } from '@/hooks/api';
 import { useI18n } from '@/i18n/I18nProvider';
 import { Plus } from 'lucide-react';
 import React, { useContext, useEffect, useState } from 'react';
-import { Link, useSearchParams } from 'react-router-dom';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import {
+  type ConnectionPageState,
   ConnectionStatusBadge,
   GLOBAL_WORKSPACE,
   LOCAL_NODE,
   PROVIDER_LABELS,
   RemoteNodeNotice,
   SignInEnds,
+  connectRoute,
   connectionPath,
   useConnectionAccess,
   useConnectionWorkspace,
@@ -67,6 +69,7 @@ function ConnectionList(): React.ReactElement {
   const appBarContext = useContext(AppBarContext);
   const { t, ts } = useI18n();
   const [searchParams, setSearchParams] = useSearchParams();
+  const navigate = useNavigate();
   const { enabled: projectsEnabled } = useProjects();
   const workspace = useConnectionWorkspace(
     searchParams.get('workspace'),
@@ -143,6 +146,15 @@ function ConnectionList(): React.ReactElement {
           existing={connections.map((connection) => connection.name)}
           open={adding}
           onClose={() => setAdding(false)}
+          // A new connection's page opens, signing in at once when it needs
+          // to.
+          onCreated={(created) =>
+            navigate(connectionPath(created.name, workspace), {
+              state: {
+                connect: connectRoute(created) === 'sign-in',
+              } as ConnectionPageState,
+            })
+          }
         />
       )}
 

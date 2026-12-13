@@ -95,11 +95,12 @@ function entryMap(step: IndexedStep, create: boolean): YAMLMap | null {
 
 /**
  * Sets the text of a scalar and keeps its quote or block style. A scalar that
- * held a number or a boolean loses its number format.
+ * held a number or a boolean loses its number format and its tag.
  */
 function setScalarString(node: Scalar, value: string): void {
   if (node.value === value) return;
   if (typeof node.value !== 'string') {
+    delete node.tag;
     delete node.type;
     delete node.format;
     delete node.minFractionDigits;
@@ -169,7 +170,9 @@ function isNullScalar(node: unknown): boolean {
 /**
  * Sets (or, with an undefined value, removes) one field of a step entry.
  * Missing maps on the path are created and new keys go last. A string that
- * replaces a string keeps the quote or block style of the old scalar.
+ * replaces a string keeps the quote or block style of the old scalar. A
+ * removal also removes the maps that it leaves empty, up to the step entry
+ * or a list item, which stays as `{}`.
  */
 export function opSetStepField(
   text: string,
@@ -228,26 +231,96 @@ export function opSetStepField(
           : container.delete(last as number);
         if (!deleted)
           return { ok: false, code: 'noop', message: 'The field is absent.' };
-        // Remove maps that the removal left empty. The step entry stays.
+        // Remove maps that the removal left empty. The step entry stays, and
+        // so does a list item: removing it would shift the items after it.
         for (let i = trail.length - 1; i > 0; i--) {
           const parent = trail[i - 1] as Container;
           const current = trail[i] as Container;
-          if (!isMap(current) || current.items.length > 0) break;
-          if (isMap(parent)) parent.delete(path[i - 1] as string);
-          else parent.delete(path[i - 1] as number);
+          if (!isMap(current) || current.items.length > 0 || !isMap(parent)) {
+            break;
+          }
+          parent.delete(path[i - 1] as string);
         }
         return;
       }
 
-      const existing = childOf(container, last);
-      const newText = stringScalar(existing);
-      if (typeof value === 'string' && newText) {
-        setScalarString(newText, value);
-        return;
+      writeValue(doc, container, last, value);
+    })
+  );
+}
+
+/** Sets a value; a string that replaces a string keeps its style. */
+function writeValue(
+  doc: Document,
+  container: Container,
+  key: string | number,
+  value: unknown
+): void {
+  const existing = childOf(container, key);
+  const text = stringScalar(existing);
+  if (typeof value === 'string' && text) {
+    setScalarString(text, value);
+    return;
+  }
+  const node = doc.createNode(value);
+  copyLeadingTrivia(existing, node);
+  putChild(container, key, node);
+}
+
+/**
+ * Renames the map key at the end of a field path of a step entry. The place
+ * of the key and the comments stay, and so does the value unless `op.value`
+ * gives a new one, which the rename and the value change apply together.
+ */
+export function opRenameStepField(
+  text: string,
+  op: Extract<DagEditOp, { kind: 'renameStepField' }>,
+  // Kept for the common op signature.
+  // eslint-disable-next-line @typescript-eslint/no-unused-vars
+  _options: ApplyEditOptions = {}
+): EditResult {
+  return editDocument(
+    text,
+    guarded((doc) => {
+      const step = requireStep(doc, op.step);
+      const { path, name } = op;
+      const last = path[path.length - 1];
+      if (typeof last !== 'string') {
+        throw new OpError('unsupportedForm', 'The path must end in a key.');
       }
-      const node = doc.createNode(value);
-      copyLeadingTrivia(existing, node);
-      putChild(container, last, node);
+      let container: unknown = entryMap(step, false);
+      for (const key of path.slice(0, -1)) {
+        if (!isMap(container) && !isSeq(container)) break;
+        container = childOf(container, key);
+        if (isAlias(container)) {
+          throw new OpError(
+            'invalidYaml',
+            `The path crosses an alias at "${key}".`
+          );
+        }
+      }
+      const pair = isMap(container)
+        ? container.items.find((p) => keyText(p.key) === last)
+        : undefined;
+      if (!pair) {
+        return { ok: false, code: 'noop', message: 'The field is absent.' };
+      }
+      if (name === last) {
+        return { ok: false, code: 'noop', message: 'The name is the same.' };
+      }
+      if ((container as YAMLMap).items.some((p) => keyText(p.key) === name)) {
+        throw new OpError('duplicateName', `The key "${name}" is already set.`);
+      }
+      // An alias of the key would read the new name.
+      if (isNode(pair.key) && pair.key.anchor) {
+        throw new OpError('anchoredKey', `The key "${last}" has an anchor.`);
+      }
+      if (isScalar(pair.key)) setScalarString(pair.key, name);
+      else pair.key = doc.createNode(name);
+      // The key is a string now, which a lookup by name finds.
+      if (op.value !== undefined) {
+        writeValue(doc, container as YAMLMap, name, op.value);
+      }
     })
   );
 }

@@ -18,6 +18,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/dagucloud/dagu/v2/internal/test/nettest"
 )
 
 // fakePDP is an AuthZEN PDP for tests. It allows the questions in allow,
@@ -180,9 +182,7 @@ func TestEvaluateFailsOnBadAnswers(t *testing.T) {
 
 	t.Run("Unreachable", func(t *testing.T) {
 		t.Parallel()
-		_, srv := newFakePDP(t)
-		srv.Close()
-		client := NewPDPClient(PDPConfig{BaseURL: srv.URL, Timeout: time.Second})
+		client := NewPDPClient(PDPConfig{BaseURL: "http://" + nettest.RefusedAddr, Timeout: time.Second})
 		_, err := client.Evaluate(context.Background(), alice, ActionRunsStart, dailyReport)
 		require.Error(t, err)
 	})

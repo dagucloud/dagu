@@ -3,7 +3,7 @@
 
 import { Link } from 'react-router-dom';
 import { hasActiveLicense, isFreeLicense } from '@/lib/license';
-import { components } from '@/api/v1/schema';
+import { components, UserRole } from '@/api/v1/schema';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import {
@@ -39,11 +39,170 @@ import {
 import { useCallback, useContext, useEffect, useState } from 'react';
 import { APIKeyFormModal } from './APIKeyFormModal';
 import { I18nText } from '@/i18n/I18nText';
+import { useI18n } from '@/i18n/I18nProvider';
+import { useProjects } from '@/contexts/ProjectContext';
 import { I18nProps } from '@/i18n/I18nProps';
 import { I18nTemplate } from '@/i18n/I18nTemplate';
 
 type APIKey = components['schemas']['APIKey'];
+type APIKeyAccess = components['schemas']['APIKeyAccess'];
 const COMMUNITY_API_KEY_LIMIT = 2;
+
+/** Roles from lowest to highest. */
+const ROLE_RANK: string[] = [
+  UserRole.viewer,
+  UserRole.operator,
+  UserRole.developer,
+  UserRole.manager,
+  UserRole.admin,
+];
+
+/** The role access has in every scope, if any. */
+function serverRole(access: APIKeyAccess): UserRole | undefined {
+  return access.workspaceAccess.all ? access.role : undefined;
+}
+
+/** The role access has in a workspace, if any. */
+function workspaceRole(
+  access: APIKeyAccess,
+  workspace: string
+): UserRole | undefined {
+  return (
+    serverRole(access) ??
+    access.workspaceAccess.grants.find((grant) => grant.workspace === workspace)
+      ?.role
+  );
+}
+
+/** The role access has in a project: the higher of the server-wide role and the grant. */
+function projectRole(
+  access: APIKeyAccess,
+  project: string
+): UserRole | undefined {
+  const server = serverRole(access);
+  const granted = access.projectGrants?.find(
+    (grant) => grant.project === project
+  )?.role;
+  if (!server || !granted) {
+    return server ?? granted;
+  }
+  return ROLE_RANK.indexOf(granted) > ROLE_RANK.indexOf(server)
+    ? granted
+    : server;
+}
+
+/** Reports whether role ranks below other. */
+function ranksBelow(role: UserRole, other: UserRole): boolean {
+  return ROLE_RANK.indexOf(role) < ROLE_RANK.indexOf(other);
+}
+
+/**
+ * Describes access, each scope keyed by its type and name, so that equal
+ * access in any order compares equal.
+ */
+function accessSignature(access: APIKeyAccess): string {
+  const scopes = [
+    ...access.workspaceAccess.grants.map(
+      (grant) => `workspace:${grant.workspace}=${grant.role}`
+    ),
+    ...(access.projectGrants ?? []).map(
+      (grant) => `project:${grant.project}=${grant.role}`
+    ),
+  ].sort();
+  return [access.role, String(access.workspaceAccess.all), ...scopes].join('|');
+}
+
+/** A scope a key reaches, with the role it runs with and its own role there. */
+type ScopeAccess = {
+  key: string;
+  label: string;
+  role: UserRole;
+  own?: UserRole;
+};
+
+/**
+ * Lists the scopes that effective reaches: the server, then each workspace
+ * and project, each with the key's own role there.
+ */
+function scopesOf(own: APIKeyAccess, effective: APIKeyAccess): ScopeAccess[] {
+  const scopes: ScopeAccess[] = [];
+  const server = serverRole(effective);
+  if (server) {
+    scopes.push({
+      key: 'server',
+      label: '',
+      role: server,
+      own: serverRole(own),
+    });
+  }
+  for (const grant of effective.workspaceAccess.grants) {
+    scopes.push({
+      key: `workspace:${grant.workspace}`,
+      label: grant.workspace,
+      role: grant.role,
+      own: workspaceRole(own, grant.workspace),
+    });
+  }
+  for (const grant of effective.projectGrants ?? []) {
+    scopes.push({
+      key: `project:${grant.project}`,
+      label: grant.project,
+      role: projectRole(effective, grant.project) ?? grant.role,
+      own: projectRole(own, grant.project),
+    });
+  }
+  return scopes;
+}
+
+/**
+ * Shows, when a user's key's effective access differs from its own, the
+ * whole effective access: the server-wide role and every workspace and
+ * project the key reaches, with its own role beside each one the owner
+ * lowers. Shows nothing when the two are equal.
+ */
+function OwnerLimit({ apiKey }: { apiKey: APIKey }): React.ReactElement | null {
+  const { t } = useI18n();
+  const { enabled: projectsOn } = useProjects();
+  const effective = apiKey.effectiveAccess;
+  if (!effective || accessSignature(effective) === accessSignature(apiKey)) {
+    return null;
+  }
+  const scopes = scopesOf(apiKey, effective);
+  const typeOf = (scope: ScopeAccess) =>
+    scope.key === 'server' ? (
+      t('common.serverWideRole')
+    ) : (
+      <>
+        <I18nText
+          text={scope.key.startsWith('project:') ? 'Project' : 'Workspace'}
+        />{' '}
+        {scope.label}
+      </>
+    );
+  return (
+    <div className="mt-1 flex max-w-[200px] flex-col items-start gap-0.5 whitespace-normal break-words text-xs text-muted-foreground">
+      <span className="flex items-center gap-1">
+        <AlertTriangle className="h-3 w-3 shrink-0 text-warning" />
+        <I18nText text="Limited by the owner's access" />
+      </span>
+      {scopes.length === 0 && (
+        <span>
+          <I18nText
+            text={projectsOn ? 'No project roles' : 'No workspace roles'}
+          />
+        </span>
+      )}
+      {scopes.map((scope) => (
+        <span key={scope.key}>
+          {typeOf(scope)}:{' '}
+          {scope.own && ranksBelow(scope.role, scope.own)
+            ? `${scope.own} → ${scope.role}`
+            : scope.role}
+        </span>
+      ))}
+    </div>
+  );
+}
 
 function surfaceLabel(surface: string): string {
   if (surface === 'rest_api') return 'REST';
@@ -283,6 +442,7 @@ export default function APIKeysPage() {
                       role={key.role}
                       workspaceAccess={key.workspaceAccess}
                     />
+                    <OwnerLimit apiKey={key} />
                   </TableCell>
                   <TableCell>
                     <div className="flex flex-wrap gap-1">
