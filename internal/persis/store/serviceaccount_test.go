@@ -426,17 +426,20 @@ func TestServiceAccountRemoveProjectGrants(t *testing.T) {
 	require.NoError(t, s.Create(ctx, only))
 
 	failKeys := errors.New("keys not deleted")
-	err := s.RemoveProjectGrants(ctx, "p1", func(context.Context, string) error { return failKeys })
+	_, err := s.RemoveProjectGrants(ctx, "p1", func(context.Context, string) error { return failKeys })
 	require.ErrorIs(t, err, failKeys)
 	got, err := s.GetByID(ctx, only.ID)
 	require.NoError(t, err)
 	assert.Equal(t, only.ProjectGrants, got.ProjectGrants)
 
 	var keysOf []string
-	require.NoError(t, s.RemoveProjectGrants(ctx, "p1", func(_ context.Context, id string) error {
+	deleted, err := s.RemoveProjectGrants(ctx, "p1", func(_ context.Context, id string) error {
 		keysOf = append(keysOf, id)
 		return nil
-	}))
+	})
+	require.NoError(t, err)
+	require.Len(t, deleted, 1)
+	assert.Equal(t, only.ID, deleted[0].ID)
 
 	got, err = s.GetByID(ctx, both.ID)
 	require.NoError(t, err)
@@ -460,7 +463,7 @@ func TestServiceAccountRemoveProjectGrantsHoldsWrites(t *testing.T) {
 	require.NoError(t, s.Create(ctx, account))
 
 	var updateErr, deleteErr error
-	require.NoError(t, s.RemoveProjectGrants(ctx, "p1", func(ctx context.Context, _ string) error {
+	_, err := s.RemoveProjectGrants(ctx, "p1", func(ctx context.Context, _ string) error {
 		granted := *account
 		granted.ProjectGrants = append(granted.ProjectGrants, auth.ProjectGrant{ProjectID: "p2", Role: auth.RoleViewer})
 		wait := func(write func(ctx context.Context) error) error {
@@ -471,10 +474,11 @@ func TestServiceAccountRemoveProjectGrantsHoldsWrites(t *testing.T) {
 		updateErr = wait(func(ctx context.Context) error { return other.Update(ctx, &granted) })
 		deleteErr = wait(func(ctx context.Context) error { return other.Delete(ctx, account.ID, nil) })
 		return nil
-	}))
+	})
+	require.NoError(t, err)
 
 	require.ErrorIs(t, updateErr, context.DeadlineExceeded, "the update waits for the deletion")
 	require.ErrorIs(t, deleteErr, context.DeadlineExceeded, "the delete waits for the deletion")
-	_, err := s.GetByID(ctx, account.ID)
+	_, err = s.GetByID(ctx, account.ID)
 	require.ErrorIs(t, err, auth.ErrServiceAccountNotFound)
 }

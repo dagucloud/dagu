@@ -626,7 +626,7 @@ func TestDeleteRemovesWikiHistory(t *testing.T) {
 	require.NoError(t, os.Remove(filepath.Join(f.cfg.Paths.WikiDir, "ops", "runbook.md")))
 
 	lifecycle := newProjectLifecycle(f.cfg, persisfile.NewServerStores(f.cfg), f.registry, f.wikis, nil, nil)
-	_, err := lifecycle.Delete(ctx, "ops", nil)
+	_, _, err := lifecycle.Delete(ctx, "ops", nil)
 	require.NoError(t, err)
 
 	f.wikis.checkedAt = time.Time{}
@@ -654,7 +654,7 @@ func TestCLIDeleteSettlesHistoryWithoutWikiDir(t *testing.T) {
 
 	lifecycle, err := NewProjectLifecycle(f.cfg, persisfile.NewServerStores(f.cfg))
 	require.NoError(t, err)
-	_, err = lifecycle.Delete(ctx, "ops", nil)
+	_, _, err = lifecycle.Delete(ctx, "ops", nil)
 	require.NoError(t, err)
 
 	shared, err := newWikiStore(f.cfg)
@@ -679,7 +679,7 @@ func TestCLIDeleteChecksWikiMadeLater(t *testing.T) {
 	require.NoError(t, os.MkdirAll(filepath.Join(f.cfg.Paths.WikiDir, "ops"), 0o750))
 	require.NoError(t, os.WriteFile(filepath.Join(f.cfg.Paths.WikiDir, "ops", "runbook.md"), []byte("v1"), 0o600))
 
-	_, err = lifecycle.Delete(ctx, "ops", nil)
+	_, _, err = lifecycle.Delete(ctx, "ops", nil)
 	require.ErrorIs(t, err, project.ErrDeleteRefused)
 }
 

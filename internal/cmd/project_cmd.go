@@ -136,7 +136,7 @@ needed without a terminal.`,
 		if err != nil {
 			return err
 		}
-		deleted, err := lifecycle.Delete(ctx, args[0], nil)
+		deleted, _, err := lifecycle.Delete(ctx, args[0], nil)
 		if err != nil {
 			return fmt.Errorf("delete project %s: %w", args[0], err)
 		}

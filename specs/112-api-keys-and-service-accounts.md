@@ -2,37 +2,7 @@
 
 ## Status
 
-Partially implemented. Implemented:
-
-- A service-account key runs as its account: the checks of
-  [Authentication](#authentication), and the service-account row of
-  [Subject](#subject).
-- The [Migration](#migration) of service-account keys, and the key copies
-  of [Downgrade](#downgrade).
-- Through [`/api-keys`](#api-keys): creating a service-account key creates
-  its account, a change of the key's access or `serviceAccountName`
-  changes the account or answers 409 when the account has other keys,
-  deleting a key keeps the account, and a change of `attributionClass`
-  answers 400.
-- [Project Delete](#project-delete), and the conversion of an account's
-  access by Spec 102.
-- The [Management API](#management-api), with who may manage an account
-  and the 10-key limit, and the entries of [Audit](#audit) for these paths
-  and `/api-keys`.
-- `expiresAt` and `expired` on every key, through the Management API and
-  `/api-keys`.
-- [A User's Key Follows Its Owner](#a-users-key-follows-its-owner):
-  requests with a user's key on REST, MCP, and A2A run with its
-  `effectiveAccess`, which `/api-keys` answers.
-- The [User Interface](#user-interface): the Service accounts page, an
-  account's page, and on the API keys page, keys of users and of service
-  accounts, the link from a service-account key to its account, and the
-  mark of a user's key whose `effectiveAccess` differs from its own access.
-- [Rotation](#rotation) and its Rotate action on both pages, and each
-  key's expiry on both pages.
-
-Not implemented: the audit entry of an account that a
-[Project Delete](#project-delete) deletes.
+Implemented.
 
 ## Scope
 
@@ -285,6 +255,9 @@ the account and, for a key change, the key. No entry holds a secret.
 
 - A `PATCH` that changes `disabled` and other fields writes two entries.
 - Deleting an account writes only `service_account_delete`.
+- Deleting a project through the API writes `service_account_delete` for
+  each account it deletes, as the user who deleted the project.
+  `dagu project delete` writes no entry, as it writes none for the project.
 - Through `/api-keys`, creating a service-account key also writes
   `service_account_create`, and changing its account writes
   `service_account_update`.
