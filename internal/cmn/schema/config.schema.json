@@ -1409,8 +1409,8 @@
           "type": "integer",
           "minimum": 1,
           "maximum": 300,
-          "description": "Time limit in seconds of one read of a model catalog, all its pages together.",
-          "default": 30
+          "description": "Time limit in seconds of one read of a model catalog, all its pages together. A value above 20 can make a Reload or a Test exceed the 30-second default timeout of the dagu CLI.",
+          "default": 20
         },
         "require_connections": {
           "type": "boolean",

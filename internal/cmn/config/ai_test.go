@@ -17,7 +17,7 @@ func TestAIDefaults(t *testing.T) {
 	t.Setenv("DAGU_AI_MODELS_TIMEOUT_SEC", "5")
 	t.Setenv("DAGU_AI_REQUIRE_CONNECTIONS", "true")
 	cfg := loadFromYAML(t, "debug: false\n")
-	assert.Equal(t, AIConfig{ModelsRefresh: 24 * time.Hour, ModelsTimeout: 30 * time.Second}, cfg.AI)
+	assert.Equal(t, AIConfig{ModelsRefresh: 24 * time.Hour, ModelsTimeout: 20 * time.Second}, cfg.AI)
 }
 
 // The file sets each key. Zero hours is a value: catalogs are read only on a
@@ -36,7 +36,7 @@ func TestAIModelCatalogOfAnEmptyConfig(t *testing.T) {
 
 	refresh, timeout := AIConfig{}.ModelCatalog()
 	assert.Equal(t, 24*time.Hour, refresh)
-	assert.Equal(t, 30*time.Second, timeout)
+	assert.Equal(t, 20*time.Second, timeout)
 }
 
 // An unknown key is a warning that names it, and the other keys still apply,

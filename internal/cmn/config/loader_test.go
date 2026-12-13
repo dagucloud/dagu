@@ -2083,7 +2083,7 @@ func defaultAgentTools(t *testing.T) AgentToolsConfig {
 
 // defaultAI is the block ai of a file without one.
 func defaultAI() AIConfig {
-	return AIConfig{ModelsRefresh: 24 * time.Hour, ModelsTimeout: 30 * time.Second}
+	return AIConfig{ModelsRefresh: 24 * time.Hour, ModelsTimeout: 20 * time.Second}
 }
 
 func loadFromYAML(t *testing.T, yamlContent string) *Config {

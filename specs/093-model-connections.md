@@ -474,7 +474,10 @@ serves all of them with one key.
 - A failed read keeps the last good list and records the error: the
   provider's status, or the cause of the failure. The read never reads
   the body of an error response, since a provider can echo the key there.
-- `ai.models_timeout_sec` limits one read, all its pages together.
+- `ai.models_timeout_sec` limits one read, all its pages together. A read
+  has 5 seconds more for its waits for another read and its save, so with
+  the default a Reload or a Test answers within 25 seconds. A larger value
+  can exceed the default timeout of 30 seconds of `dagu connection test`.
 
 ### When Dagu Reads
 
@@ -703,7 +706,7 @@ conformance test confirms them.
 | Key | Type | Default | Range |
 | --- | --- | --- | --- |
 | `ai.models_refresh_hours` | integer | 24 | 0 to 720. 0 reads a catalog only on a create, a change, or a Reload |
-| `ai.models_timeout_sec` | integer | 30 | 1 to 300 |
+| `ai.models_timeout_sec` | integer | 20 | 1 to 300 |
 | `ai.require_connections` | boolean | false | |
 
 - A wrong type or a value out of range stops the process at start. The

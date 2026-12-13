@@ -19,7 +19,7 @@ import (
 // Defaults of the block ai.
 const (
 	defaultAIModelsRefreshHours = 24
-	defaultAIModelsTimeoutSec   = 30
+	defaultAIModelsTimeoutSec   = 20
 )
 
 // Ranges of the keys of the block ai.
