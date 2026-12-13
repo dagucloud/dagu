@@ -262,7 +262,7 @@ func newRelayRun(t *testing.T, opts relayOptions) *relayRun {
 	if opts.inherited {
 		// The load declares llm.connection for each CLI that can take it,
 		// whatever the policy of the process.
-		dag.Connections[1].Inherited = []string{connection.ConsumerCodex}
+		dag.InheritedConnections = []ir.ConnectionRef{{Name: "openai-team", Consumers: []string{connection.ConsumerCodex}}}
 		dag.Steps = append(dag.Steps,
 			harness("inherit", map[string]any{"provider": "codex"}),
 			ir.Step{Name: "fetch", SubDAG: &ir.SubDAG{Name: "fetched-child"}})

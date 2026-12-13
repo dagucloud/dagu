@@ -136,15 +136,15 @@ func inheritedAttemptErrors(dag *ir.DAG, step ir.Step, use ir.HarnessModelConnec
 }
 
 // declaresUse reports whether dag declares the connection of use for its
-// CLI, among the consumers that name it or, for an attempt that takes
-// llm.connection, among the CLIs that can take it.
+// CLI, among its connections or, for an attempt that takes llm.connection,
+// among its inherited connections.
 func declaresUse(dag *ir.DAG, use ir.HarnessModelConnection) bool {
-	return slices.ContainsFunc(dag.Connections, func(ref ir.ConnectionRef) bool {
-		declared := ref.Consumers
-		if use.Inherited {
-			declared = ref.Inherited
-		}
-		return ref.Name == use.Name && slices.Contains(declared, use.Provider)
+	refs := dag.Connections
+	if use.Inherited {
+		refs = dag.InheritedConnections
+	}
+	return slices.ContainsFunc(refs, func(ref ir.ConnectionRef) bool {
+		return ref.Name == use.Name && slices.Contains(ref.Consumers, use.Provider)
 	})
 }
 

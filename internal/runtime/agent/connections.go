@@ -355,8 +355,7 @@ func (a *Agent) newRunConnections() runtime.Connections {
 }
 
 // checkConnections checks every connection the DAG declares, except those
-// checked at use and those that only attempts which name no connection
-// declare, and, with ai.require_connections in the configuration of ctx,
+// checked at use, and, with ai.require_connections in the configuration of ctx,
 // that each model step uses a model connection, an attempt that takes
 // llm.connection one that its CLI can use. It returns the failures
 // together. A workflow test case reads no connection record, as it reads no
@@ -374,8 +373,12 @@ func (a *Agent) checkConnections(ctx context.Context) error {
 		return errors.Join(errs...)
 	}
 	if conns := a.runConnections(); required && conns != nil {
+		lookup := conns.Connection
+		if src, ok := conns.(inheritedConnectionSource); ok {
+			lookup = src.InheritedConnection
+		}
 		errs = append(errs, spec.InheritedConnectionErrors(a.dag, func(name, cli string) error {
-			conn, err := conns.Connection(ctx, name)
+			conn, err := lookup(ctx, name)
 			if err != nil {
 				return err
 			}
@@ -386,7 +389,7 @@ func (a *Agent) checkConnections(ctx context.Context) error {
 	project := a.dagRunMgr.Project()
 	name, state := workspace.WorkspaceLabelFromLabels(a.dag.Labels)
 	for _, ref := range slices.Concat(a.dag.Connections, a.dag.MCPConnections) {
-		if ref.CheckAtUse || ref.OnlyInherited() {
+		if ref.CheckAtUse {
 			continue
 		}
 		if project != "" {
@@ -404,6 +407,14 @@ func (a *Agent) checkConnections(ctx context.Context) error {
 		}
 	}
 	return errors.Join(errs...)
+}
+
+// inheritedConnectionSource answers the binding of the DAG's llm.connection
+// that harness.run attempts naming no connection can take, apart from the
+// admission of the DAG's other uses of it, as the connections of a run on a
+// worker do.
+type inheritedConnectionSource interface {
+	InheritedConnection(ctx context.Context, name string) (*connection.Connection, error)
 }
 
 // checkProjectConnection checks ref among the connections of project, the

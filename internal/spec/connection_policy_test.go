@@ -143,10 +143,8 @@ func TestCLIStepsCanTakeLLMConnection(t *testing.T) {
 			{Attempt: 0, Provider: "claude", Name: "anthropic-main", Model: "claude-sonnet-4-6", Inherited: true},
 			{Attempt: 1, Provider: "codex", Name: "anthropic-main", Model: "gpt-5", Inherited: true},
 		}, ir.HarnessModelConnections(dag.Steps[1], dag.Harnesses, dag.LLM, true))
-		assert.Equal(t, []ir.ConnectionRef{
-			{Name: "anthropic-team", Consumers: []string{"claude"}},
-			{Name: "anthropic-main", Inherited: []string{"claude", "codex"}},
-		}, dag.Connections)
+		assert.Equal(t, []ir.ConnectionRef{{Name: "anthropic-team", Consumers: []string{"claude"}}}, dag.Connections)
+		assert.Equal(t, []ir.ConnectionRef{{Name: "anthropic-main", Consumers: []string{"claude", "codex"}}}, dag.InheritedConnections)
 		assert.Equal(t, []string{
 			spec.ConnectionConsumerModel, spec.ConnectionConsumerModelClaude, spec.ConnectionConsumerModelCodex,
 		}, spec.ConnectionConsumers(dag))
@@ -163,7 +161,8 @@ func TestCLIStepsCanTakeBaseConfigLLMConnection(t *testing.T) {
 		[]byte("steps:\n  - action: harness.run\n    with: {provider: pi, prompt: Review.}\n"),
 		spec.WithBaseConfigContent([]byte("llm: {connection: anthropic-main, model: claude-sonnet-4-6}\n")))
 	require.NoError(t, err)
-	assert.Equal(t, []ir.ConnectionRef{{Name: "anthropic-main", Inherited: []string{"pi"}}}, loaded.Connections)
+	assert.Empty(t, loaded.Connections)
+	assert.Equal(t, []ir.ConnectionRef{{Name: "anthropic-main", Consumers: []string{"pi"}}}, loaded.InheritedConnections)
 	assert.Empty(t, spec.MissingModelConnections(loaded))
 }
 

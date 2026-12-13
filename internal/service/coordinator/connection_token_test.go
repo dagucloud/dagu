@@ -48,9 +48,11 @@ import (
 // that declares the connection work, calling its service mail. Its local
 // DAG calendar calls work's calendar, which is not one of its services,
 // unlabeled declares notify, the name of the notification connection,
-// models declares work for claude, and inherits declares work only as
-// llm.connection that claude can take. The DAG names docs only in
-// mcp_servers. The attempt was dispatched with the claim token claim-1 and
+// models declares work for claude, inherits declares work only as
+// llm.connection that claude can take, and mixed declares work for codex
+// and as llm.connection that claude can take. The DAG names docs only in
+// mcp_servers, and docs-inherits names docs in mcp_servers and as
+// llm.connection that claude can take. The attempt was dispatched with the claim token claim-1 and
 // accepted with the worker certificate cert-a.
 type connectionRun struct {
 	handler    *coordinator.Handler
@@ -132,10 +134,24 @@ func newConnectionRun(t *testing.T) connectionRun {
 				Connections: []ir.ConnectionRef{{Name: "work", Consumers: []string{connection.ConsumerClaude}}},
 			},
 			"inherits": {
-				Name:        "inherits",
-				Labels:      ir.NewLabels([]string{"workspace=ops"}),
-				LLM:         &ir.LLMConfig{Connection: "work", Model: "claude-sonnet-4-6"},
-				Connections: []ir.ConnectionRef{{Name: "work", Inherited: []string{connection.ConsumerClaude}}},
+				Name:                 "inherits",
+				Labels:               ir.NewLabels([]string{"workspace=ops"}),
+				LLM:                  &ir.LLMConfig{Connection: "work", Model: "claude-sonnet-4-6"},
+				InheritedConnections: []ir.ConnectionRef{{Name: "work", Consumers: []string{connection.ConsumerClaude}}},
+			},
+			"mixed": {
+				Name:                 "mixed",
+				Labels:               ir.NewLabels([]string{"workspace=ops"}),
+				LLM:                  &ir.LLMConfig{Connection: "work", Model: "claude-sonnet-4-6"},
+				Connections:          []ir.ConnectionRef{{Name: "work", Consumers: []string{connection.ConsumerCodex}}},
+				InheritedConnections: []ir.ConnectionRef{{Name: "work", Consumers: []string{connection.ConsumerClaude}}},
+			},
+			"docs-inherits": {
+				Name:                 "docs-inherits",
+				Labels:               ir.NewLabels([]string{"workspace=ops"}),
+				LLM:                  &ir.LLMConfig{Connection: "docs"},
+				MCPConnections:       []ir.ConnectionRef{{Name: "docs", Consumers: []string{connection.ConsumerMCPServers}}},
+				InheritedConnections: []ir.ConnectionRef{{Name: "docs", Consumers: []string{connection.ConsumerClaude}}},
 			},
 		},
 	}
@@ -305,6 +321,40 @@ func TestResolveConnectionTokenInherited(t *testing.T) {
 	assert.Equal(t, codes.PermissionDenied, status.Code(err))
 }
 
+// The declaration of llm.connection for CLIs that name no connection never
+// authorizes a token, so the connected OAuth connection work gives none,
+// though a check answers its provider.
+func TestResolveConnectionTokenInheritedOAuth(t *testing.T) {
+	t.Parallel()
+	run := newConnectionRun(t)
+
+	for _, inherited := range []bool{false, true} {
+		resp, err := run.resolve(&coordinatorv1.ResolveConnectionTokenRequest{Connection: "work", DagName: "inherits", Inherited: inherited})
+		assert.Equal(t, codes.PermissionDenied, status.Code(err))
+		assert.Nil(t, resp)
+	}
+	resp, err := run.resolve(&coordinatorv1.ResolveConnectionTokenRequest{Connection: "work", DagName: "inherits", CheckOnly: true})
+	require.NoError(t, err)
+	assert.Empty(t, resp.GetAccessToken())
+	assert.True(t, proto.Equal(&coordinatorv1.ConnectionBinding{Provider: string(connection.ProviderOAuth2)}, resp.GetBinding()), resp.GetBinding())
+}
+
+// Codex naming the Anthropic connection work fails admission, while claude
+// taking it as llm.connection can still read its binding, so the worker
+// reports no connection_required for claude.
+func TestResolveConnectionTokenInheritedMixed(t *testing.T) {
+	t.Parallel()
+	run := newConnectionRun(t)
+	run.modelWork(t)
+
+	_, err := run.resolve(&coordinatorv1.ResolveConnectionTokenRequest{Connection: "work", DagName: "mixed", CheckOnly: true})
+	assert.Equal(t, codes.InvalidArgument, status.Code(err))
+	assert.ErrorContains(t, err, "protocol_mismatch")
+	resp, err := run.resolve(&coordinatorv1.ResolveConnectionTokenRequest{Connection: "work", DagName: "mixed", CheckOnly: true, Inherited: true})
+	require.NoError(t, err)
+	assert.True(t, proto.Equal(&coordinatorv1.ConnectionBinding{Provider: "model", ModelProtocols: []string{"anthropic-messages"}}, resp.GetBinding()), resp.GetBinding())
+}
+
 // modelWork replaces the connection work, if any, with a model connection
 // that serves anthropic-messages, and returns its key.
 func (r connectionRun) modelWork(t *testing.T) connection.Key {
@@ -390,18 +440,22 @@ func TestResolveConnectionTokenGatewayOnly(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	resp, err := run.resolve(&coordinatorv1.ResolveConnectionTokenRequest{Connection: "docs"})
-	assert.Equal(t, codes.PermissionDenied, status.Code(err))
-	assert.ErrorContains(t, err, "connection access denied")
-	assert.Nil(t, resp)
+	// docs-inherits also declares docs as llm.connection, which changes
+	// neither answer.
+	for _, dagName := range []string{"", "docs-inherits"} {
+		resp, err := run.resolve(&coordinatorv1.ResolveConnectionTokenRequest{Connection: "docs", DagName: dagName})
+		assert.Equal(t, codes.PermissionDenied, status.Code(err))
+		assert.ErrorContains(t, err, "connection access denied")
+		assert.Nil(t, resp)
 
-	resp, err = run.resolve(&coordinatorv1.ResolveConnectionTokenRequest{Connection: "docs", CheckOnly: true})
-	require.NoError(t, err)
-	assert.Empty(t, resp.GetAccessToken())
-	assert.True(t, proto.Equal(&coordinatorv1.ConnectionBinding{
-		Provider: string(connection.ProviderMCP), Grant: string(connection.GrantAuthorizationCode),
-		BoundHosts: []string{"docs.example.com"},
-	}, resp.GetBinding()), "binding: %v", resp.GetBinding())
+		resp, err = run.resolve(&coordinatorv1.ResolveConnectionTokenRequest{Connection: "docs", DagName: dagName, CheckOnly: true})
+		require.NoError(t, err)
+		assert.Empty(t, resp.GetAccessToken())
+		assert.True(t, proto.Equal(&coordinatorv1.ConnectionBinding{
+			Provider: string(connection.ProviderMCP), Grant: string(connection.GrantAuthorizationCode),
+			BoundHosts: []string{"docs.example.com"},
+		}, resp.GetBinding()), "binding: %v", resp.GetBinding())
+	}
 }
 
 // A connection that needs reconnecting fails with a detail that a pending

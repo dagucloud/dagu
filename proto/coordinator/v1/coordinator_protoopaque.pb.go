@@ -8345,6 +8345,7 @@ type ResolveConnectionTokenRequest struct {
 	xxx_hidden_MinTtlSeconds int64                  `protobuf:"varint,8,opt,name=min_ttl_seconds,json=minTtlSeconds,proto3"`
 	xxx_hidden_RejectedToken string                 `protobuf:"bytes,9,opt,name=rejected_token,json=rejectedToken,proto3"`
 	xxx_hidden_ClaimToken    string                 `protobuf:"bytes,10,opt,name=claim_token,json=claimToken,proto3"`
+	xxx_hidden_Inherited     bool                   `protobuf:"varint,11,opt,name=inherited,proto3"`
 	unknownFields            protoimpl.UnknownFields
 	sizeCache                protoimpl.SizeCache
 }
@@ -8444,6 +8445,13 @@ func (x *ResolveConnectionTokenRequest) GetClaimToken() string {
 	return ""
 }
 
+func (x *ResolveConnectionTokenRequest) GetInherited() bool {
+	if x != nil {
+		return x.xxx_hidden_Inherited
+	}
+	return false
+}
+
 func (x *ResolveConnectionTokenRequest) SetWorkerId(v string) {
 	x.xxx_hidden_WorkerId = v
 }
@@ -8484,6 +8492,10 @@ func (x *ResolveConnectionTokenRequest) SetClaimToken(v string) {
 	x.xxx_hidden_ClaimToken = v
 }
 
+func (x *ResolveConnectionTokenRequest) SetInherited(v bool) {
+	x.xxx_hidden_Inherited = v
+}
+
 type ResolveConnectionTokenRequest_builder struct {
 	_ [0]func() // Prevents comparability and use of unkeyed literals for the builder.
 
@@ -8503,6 +8515,12 @@ type ResolveConnectionTokenRequest_builder struct {
 	// Task.claim_token of the attempt, which only the worker the attempt was
 	// dispatched to received. A worker on the peer token must send it.
 	ClaimToken string
+	// With check_only, answer the binding of the DAG's llm.connection that
+	// harness.run attempts naming no connection can take, without admitting
+	// the DAG's other uses of it. A check without it answers that binding
+	// only when the DAG declares the connection for no other use. No token
+	// request is answered for that use.
+	Inherited bool
 }
 
 func (b0 ResolveConnectionTokenRequest_builder) Build() *ResolveConnectionTokenRequest {
@@ -8519,6 +8537,7 @@ func (b0 ResolveConnectionTokenRequest_builder) Build() *ResolveConnectionTokenR
 	x.xxx_hidden_MinTtlSeconds = b.MinTtlSeconds
 	x.xxx_hidden_RejectedToken = b.RejectedToken
 	x.xxx_hidden_ClaimToken = b.ClaimToken
+	x.xxx_hidden_Inherited = b.Inherited
 	return m0
 }
 
@@ -12775,7 +12794,7 @@ const file_proto_coordinator_v1_coordinator_proto_rawDesc = "" +
 	"\aentries\x18\x02 \x03(\v2#.coordinator.v1.RuntimeProfileEntryR\aentries\"\xa1\x01\n" +
 	"\x1dResolveRuntimeProfileResponse\x12?\n" +
 	"\bdefaults\x18\x01 \x01(\v2#.coordinator.v1.RuntimeProfileLayerR\bdefaults\x12?\n" +
-	"\bselected\x18\x02 \x01(\v2#.coordinator.v1.RuntimeProfileLayerR\bselected\"\xe2\x02\n" +
+	"\bselected\x18\x02 \x01(\v2#.coordinator.v1.RuntimeProfileLayerR\bselected\"\x80\x03\n" +
 	"\x1dResolveConnectionTokenRequest\x12\x1b\n" +
 	"\tworker_id\x18\x01 \x01(\tR\bworkerId\x12\x1f\n" +
 	"\vattempt_key\x18\x02 \x01(\tR\n" +
@@ -12793,7 +12812,8 @@ const file_proto_coordinator_v1_coordinator_proto_rawDesc = "" +
 	"\x0erejected_token\x18\t \x01(\tR\rrejectedToken\x12\x1f\n" +
 	"\vclaim_token\x18\n" +
 	" \x01(\tR\n" +
-	"claimToken\"\xae\x01\n" +
+	"claimToken\x12\x1c\n" +
+	"\tinherited\x18\v \x01(\bR\tinherited\"\xae\x01\n" +
 	"\x1eResolveConnectionTokenResponse\x12!\n" +
 	"\faccess_token\x18\x01 \x01(\tR\vaccessToken\x12,\n" +
 	"\x12expires_in_seconds\x18\x02 \x01(\x03R\x10expiresInSeconds\x12;\n" +

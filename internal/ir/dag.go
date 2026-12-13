@@ -318,14 +318,13 @@ type DAG struct {
 	// step. One that Connections lacks serves the MCP gateway alone, so no
 	// token request answers it (Spec 107 "Workers").
 	MCPConnections []ConnectionRef `json:"mcpConnections,omitempty"`
+	// InheritedConnections lists llm.connection, each with the CLIs of the
+	// harness.run attempts that name no connection and so can take it,
+	// which they do only under ai.require_connections (Spec 093 "Keys").
+	// Admission and the model relay accept it; no token request does.
+	InheritedConnections []ConnectionRef `json:"inheritedConnections,omitempty"`
 	// Tools declares external CLI tools that must be installed before the DAG runs.
 	Tools *ToolConfig `json:"tools,omitempty"`
-}
-
-// OnlyInherited reports whether only attempts that name no connection
-// declare r, so a run uses it only under ai.require_connections.
-func (r ConnectionRef) OnlyInherited() bool {
-	return len(r.Consumers) == 0 && len(r.Inherited) > 0
 }
 
 // DeclaresConnections reports whether d or one of its local DAGs declares
@@ -348,12 +347,6 @@ type ConnectionRef struct {
 	// Consumers are the consumers that name the connection, each once,
 	// such as http.request or a model step.
 	Consumers []string `json:"consumers,omitempty"`
-	// Inherited are the CLIs, each once, with an attempt that names no
-	// connection and so can take this one as llm.connection of the DAG,
-	// which it does only under ai.require_connections (Spec 093 "Keys").
-	// Admission checks only Consumers; the run checks these under the
-	// policy.
-	Inherited []string `json:"inherited,omitempty"`
 	// Servers are the services that steps call through the connection as
 	// MCP servers, each once.
 	Servers []string `json:"servers,omitempty"`

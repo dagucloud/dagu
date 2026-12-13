@@ -835,6 +835,12 @@ message ResolveConnectionTokenRequest {
   // Task.claim_token of the attempt, which only the worker the attempt was
   // dispatched to received. A worker on the peer token must send it.
   string claim_token = 10;
+  // With check_only, answer the binding of the DAG's llm.connection that
+  // harness.run attempts naming no connection can take, without admitting
+  // the DAG's other uses of it. A check without it answers that binding
+  // only when the DAG declares the connection for no other use. No token
+  // request is answered for that use.
+  bool inherited = 11;
 }
 
 message ResolveConnectionTokenResponse {

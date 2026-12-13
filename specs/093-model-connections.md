@@ -129,7 +129,9 @@ Implemented so far:
   missing, is not a model connection, or serves none of the CLI's
   protocols. Whatever the policy, the DAG declares the connection for
   each such CLI, so the run goes only to a worker that reports that CLI's
-  consumer, and the coordinator answers and relays for it.
+  consumer, and the coordinator answers its binding and relays for it.
+  That declaration never gets a token, and its check admits none of the
+  DAG's other uses of the connection.
 - `GET /model-choices` ([REST API](#rest-api)), for whoever may edit the
   DAG and read its connections ([Permissions](#permissions)): the model
   connections of the DAG's project, or of its workspace while projects
@@ -564,7 +566,8 @@ flowchart TD
 - A CLI step with an adapter that names no connection can take
   `llm.connection` by step 2, so the DAG declares it for that CLI whatever
   the policy. A run uses it, and admission checks it, only under
-  [Policy](#policy).
+  [Policy](#policy). The declaration lets a worker read the connection's
+  binding, never its token.
 - A step that takes a connection and sets no `model` takes `llm.model`
   when it is one model and `llm.connection` names the same connection.
   Otherwise it fails

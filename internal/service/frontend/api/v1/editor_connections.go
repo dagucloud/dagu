@@ -50,21 +50,27 @@ type connectionField struct {
 // no token state. It reports nothing while connections are off, when dag
 // declares none, or when the caller has no role in the owner.
 func (a *API) connectionIssues(ctx context.Context, dag *ir.DAG, doc map[string]any) []api.ValidationIssue {
-	if dag == nil || len(dag.Connections) == 0 || !a.ConnectionsEnabled() || a.connectionStore == nil {
+	if dag == nil || !a.ConnectionsEnabled() || a.connectionStore == nil {
 		return nil
 	}
 	// An attempt that names no connection takes llm.connection only under
 	// ai.require_connections, so only then is the connection it can take
 	// checked.
 	required := a.config != nil && a.config.AI.RequireConnections
+	refs := dag.Connections
+	for _, ref := range dag.InheritedConnections {
+		if required && !slices.ContainsFunc(refs, func(r ir.ConnectionRef) bool { return r.Name == ref.Name }) {
+			refs = append(slices.Clip(refs), ref)
+		}
+	}
+	if len(refs) == 0 {
+		return nil
+	}
 	fields := connectionFields(dag, doc, required)
 	ws, ok := a.dagConnectionOwner(dag)
 	if !ok {
-		issues := make([]api.ValidationIssue, 0, len(dag.Connections))
-		for _, ref := range dag.Connections {
-			if ref.OnlyInherited() && !required {
-				continue
-			}
+		issues := make([]api.ValidationIssue, 0, len(refs))
+		for _, ref := range refs {
 			issues = append(issues, connectionIssue(firstField(fields, ref.Name), fmt.Sprintf(
 				"connection %q: the DAG's workspace labels name no single valid workspace", ref.Name)))
 		}
@@ -75,11 +81,8 @@ func (a *API) connectionIssues(ctx context.Context, dag *ir.DAG, doc map[string]
 		return nil
 	}
 	var issues []api.ValidationIssue
-	byName := make(map[string]*connection.Connection, len(dag.Connections))
-	for _, ref := range dag.Connections {
-		if ref.OnlyInherited() && !required {
-			continue
-		}
+	byName := make(map[string]*connection.Connection, len(refs))
+	for _, ref := range refs {
 		conn, err := a.connectionStore.Get(ctx, connection.Key{Workspace: ws, Name: ref.Name})
 		switch {
 		case err == nil:

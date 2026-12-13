@@ -143,7 +143,7 @@ func TestAgent_InheritedConnectionUnusable(t *testing.T) {
 		App: app.ID, Grant: connection.GrantAuthorizationCode,
 	})
 	require.NoError(t, err)
-	checker := agent.NewStoreConnectionChecker(stores.ConnectionStore, stores.ConnectionLocks(), nil)
+	checker := agent.NewStoreConnectionChecker(stores.ConnectionStore, stores.ConnectionLocks(), nil, nil)
 
 	for name, conn := range map[string]string{
 		"another protocol": "anthropic-main", "not a model connection": "work", "missing": "absent",
@@ -173,6 +173,39 @@ steps:
 			}
 		})
 	}
+}
+
+// Without ai.require_connections, a CLI step that names no connection uses
+// its own sign-in, so a mail account's connection that is also
+// llm.connection is still checked only at use, and the run starts.
+func TestAgent_InheritedConnectionWithoutPolicy(t *testing.T) {
+	t.Parallel()
+
+	th := test.Setup(t)
+	dag := th.DAG(t, `
+labels: [workspace=ops]
+llm: {connection: ops-mail, model: gpt-5}
+mail_accounts:
+  ops@example.com:
+    imap: {host: imap.example.com}
+    connection: ops-mail
+steps:
+  - name: local
+    run: echo started
+  - name: review
+    depends: [local]
+    preconditions:
+      - condition: "no"
+        expected: "yes"
+    action: harness.run
+    with: {provider: codex, prompt: Review.}
+`)
+	checker := &missingConnections{}
+	dagAgent := dag.Agent(test.WithAgentOptions(agent.Options{ConnectionChecker: checker}))
+	_ = dagAgent.Run(dagAgent.Context)
+
+	require.Equal(t, ir.NodeSucceeded, dagAgent.Status(th.Context).Nodes[0].Status)
+	require.Empty(t, checker.checks)
 }
 
 // A mail account's connection is checked when a step uses the account, so

@@ -206,20 +206,20 @@ func ConnectionConsumers(dag *ir.DAG) []string {
 // collectConnections records the connections that steps name in
 // with.connection, including foreach bodies and handlers, that
 // chat.completion steps and the attempts of harness.run steps use as model
-// connections, each with its step's consumer, with the CLI of each attempt
-// that names no connection and can take llm.connection of the DAG, that
-// secrets of
+// connections, each with its step's consumer, that secrets of
 // the connection provider name in key, and that mail accounts and smtp
 // name. The connections of mcp_servers join them as
 // declareMCPConnections states. Each connection is listed once, with the consumers that name it,
 // the servers that steps name beside it, and the origins of the literal
-// http.request URLs that receive its token.
+// http.request URLs that receive its token. The CLIs of the attempts that
+// name no connection and can take llm.connection go to
+// DAG.InheritedConnections apart.
 // Names and servers must be literals, so that a run checks them before any
 // value is evaluated and building a DAG reads no connection record. A
 // value that is not a string is left to the executor's config schema,
 // which rejects it.
 func (s *dagBuildState) collectConnections() {
-	var refs []ir.ConnectionRef
+	var refs, inherited []ir.ConnectionRef
 	// indexOf returns the index of name's entry, adding the entry when it is
 	// new, and records consumer on it.
 	indexOf := func(name, consumer string) int {
@@ -243,13 +243,12 @@ func (s *dagBuildState) collectConnections() {
 				indexOf(use.Name, use.Provider)
 				continue
 			}
-			i := slices.IndexFunc(refs, func(ref ir.ConnectionRef) bool { return ref.Name == use.Name })
-			if i < 0 {
-				i = len(refs)
-				refs = append(refs, ir.ConnectionRef{Name: use.Name})
+			// Every inherited use names llm.connection, so it has one entry.
+			if len(inherited) == 0 {
+				inherited = []ir.ConnectionRef{{Name: use.Name}}
 			}
-			if !slices.Contains(refs[i].Inherited, use.Provider) {
-				refs[i].Inherited = append(refs[i].Inherited, use.Provider)
+			if !slices.Contains(inherited[0].Consumers, use.Provider) {
+				inherited[0].Consumers = append(inherited[0].Consumers, use.Provider)
 			}
 		}
 		consumer, ok := connectionStepConsumers[step.ExecutorConfig.Type]
@@ -317,6 +316,7 @@ func (s *dagBuildState) collectConnections() {
 	}
 	s.result.MCPConnections = declareMCPConnections(refs, mcpServerConnections(s.result))
 	s.result.Connections = refs
+	s.result.InheritedConnections = inherited
 }
 
 // urlOrigin returns the lowercased scheme and host of the URL raw, which
