@@ -15,6 +15,7 @@
     "allow-set-up-mcp-client",
     "allow-remove-app",
     "allow-show-notices",
+    "allow-read-notifications",
     "allow-set-up-notifications"
   ]
 }

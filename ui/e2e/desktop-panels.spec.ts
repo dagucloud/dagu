@@ -4,17 +4,27 @@
 import { expect, test, type Page } from '@playwright/test';
 import path from 'node:path';
 
+const notifications = { permission: 'allowed', settings: 'System Settings' };
+
 // Load the bundled desktop pages with their native command boundary stubbed.
+// The panels read the notifications apart from their own view.
 async function openPanel(
   page: Page,
   panel: 'settings' | 'welcome' | 'shortcuts',
-  invoke: (command: string, args?: Record<string, unknown>) => unknown
+  invoke: (command: string, args?: Record<string, unknown>) => unknown,
+  readNotifications: () => unknown = () => notifications
 ) {
   await page.setViewportSize({
     width: 560,
     height: panel === 'settings' ? 760 : 740,
   });
-  await page.exposeFunction('invoke', invoke);
+  await page.exposeFunction(
+    'invoke',
+    (command: string, args?: Record<string, unknown>) =>
+      command === 'read_notifications'
+        ? readNotifications()
+        : invoke(command, args)
+  );
   await page.addInitScript(
     'window.__TAURI_INTERNALS__ = { invoke: window.invoke }'
   );
@@ -31,8 +41,6 @@ async function openPanel(
   await page.goto(`https://tauri.localhost/${panel}.html`);
 }
 
-const notifications = { permission: 'allowed', settings: 'System Settings' };
-
 const settings = {
   trayAvailable: true,
   schedulesPaused: false,
@@ -48,7 +56,6 @@ const settings = {
   mcpClients: [{ id: 'cursor', name: 'Cursor' }],
   notices: true,
   removable: false,
-  notifications,
 };
 
 test('desktop shortcuts can be changed, cancelled and reset @webkit', async ({
@@ -320,11 +327,7 @@ test('welcome keeps only the selected credentials across refocus @webkit', async
   const kept: unknown[] = [];
   await openPanel(page, 'welcome', (command, args) => {
     if (command === 'read_welcome') {
-      return {
-        credentials: ['FIRST', 'SECOND'],
-        unsupported: [],
-        notifications,
-      };
+      return { credentials: ['FIRST', 'SECOND'], unsupported: [] };
     }
     kept.push(args);
   });
@@ -365,7 +368,7 @@ test('welcome recovers from a failed read and closes on Escape @webkit', async (
   await openPanel(page, 'welcome', (command) => {
     if (command !== 'read_welcome') return calls.push(command);
     if (!ready) throw new Error('Profile unavailable');
-    return { dataDir: '/data', credentials: [], unsupported: [], notifications };
+    return { dataDir: '/data', credentials: [], unsupported: [] };
   });
   await expect(page.getByRole('status')).toContainText('Profile unavailable');
   ready = true;
@@ -381,17 +384,18 @@ test('welcome asks to allow notifications, then opens their settings @webkit', a
   let permission = 'notAsked';
   const calls: string[] = [];
   const asked = 'Choose Allow in the notification that just appeared.';
-  await openPanel(page, 'welcome', (command) => {
-    if (command === 'read_welcome') {
-      return {
-        credentials: [],
-        unsupported: [],
-        notifications: { ...notifications, permission },
-      };
-    }
-    calls.push(command);
-    return permission === 'notAsked' ? asked : '';
-  });
+  await openPanel(
+    page,
+    'welcome',
+    (command) => {
+      if (command === 'read_welcome') {
+        return { credentials: [], unsupported: [] };
+      }
+      calls.push(command);
+      return permission === 'notAsked' ? asked : '';
+    },
+    () => ({ ...notifications, permission })
+  );
   await page.getByRole('button', { name: 'Turn On…' }).click();
   await expect(page.getByRole('status')).toHaveText(asked);
   // The app has the panel read its view again once the user answers.

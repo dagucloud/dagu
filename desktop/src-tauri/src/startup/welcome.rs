@@ -14,7 +14,6 @@ use std::sync::{Arc, Mutex};
 use serde::Serialize;
 use tauri::{AppHandle, Manager, State, Url, WebviewUrl, WebviewWindowBuilder};
 
-use crate::notify::{self, Notifications};
 use crate::service::{self, settings};
 use crate::window::Locator;
 
@@ -52,7 +51,6 @@ pub(crate) struct View {
     /// Whether the app installs the command line tool, as on macOS and
     /// Linux; the Windows installer adds dagu to `PATH`.
     command_line_tool: bool,
-    notifications: Notifications,
 }
 
 /// Opens the welcome panel with what the first start found.
@@ -106,12 +104,7 @@ pub(crate) async fn read_welcome(
     let settings =
         settings::read(&service::settings_file(&desktop)).map_err(|err| err.to_string())?;
     let url = locator.report().ok().and_then(|report| report.url);
-    Ok(view(
-        &welcome.lock().unwrap(),
-        &settings,
-        url,
-        notify::notifications(),
-    ))
+    Ok(view(&welcome.lock().unwrap(), &settings, url))
 }
 
 /// Has the host keep the shell credentials names in the keychain, and
@@ -144,14 +137,9 @@ pub(crate) async fn keep_credentials(
     Ok(())
 }
 
-/// Returns what the page shows of welcome, with settings, the browser
-/// address that the server reports, and the notifications.
-fn view(
-    welcome: &Welcome,
-    settings: &settings::Settings,
-    url: Option<String>,
-    notifications: Notifications,
-) -> View {
+/// Returns what the page shows of welcome, with settings and the browser
+/// address that the server reports.
+fn view(welcome: &Welcome, settings: &settings::Settings, url: Option<String>) -> View {
     View {
         data_dir: settings.data_dir().map(str::to_owned),
         url,
@@ -160,14 +148,12 @@ fn view(
         credentials: welcome.credentials.keys().cloned().collect(),
         unsupported: welcome.unsupported.clone(),
         command_line_tool: cfg!(unix),
-        notifications,
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::notify::Permission;
 
     const SECRET: &str = "secret-value-1";
 
@@ -185,12 +171,7 @@ mod tests {
         }))
         .unwrap();
 
-        let notifications = Notifications {
-            permission: Permission::NotAsked,
-            settings: Some("System Settings"),
-        };
-
-        let page = serde_json::to_value(view(&welcome, &settings, None, notifications)).unwrap();
+        let page = serde_json::to_value(view(&welcome, &settings, None)).unwrap();
 
         assert_eq!(
             page,
@@ -201,8 +182,7 @@ mod tests {
                 "browserPassword": true,
                 "credentials": ["DAGU_AUTH_TOKEN_SECRET"],
                 "unsupported": ["DAGU_EXPERIMENT"],
-                "commandLineTool": cfg!(unix),
-                "notifications": {"permission": "notAsked", "settings": "System Settings"}
+                "commandLineTool": cfg!(unix)
             })
         );
         assert!(!page.to_string().contains(SECRET));

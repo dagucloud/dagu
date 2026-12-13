@@ -187,6 +187,7 @@ pub(crate) fn build(builder: tauri::Builder<Wry>) -> App<Wry> {
             #[cfg(not(target_os = "macos"))]
             tray::settings::remove_app,
             tray::settings::show_notices,
+            crate::notify::read_notifications,
             crate::notify::set_up_notifications,
             startup::welcome::read_welcome,
             startup::welcome::keep_credentials,

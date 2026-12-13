@@ -57,7 +57,6 @@ function desktopPanel(read, render) {
       const view = await invoke(read);
       if (request !== revision) return;
       render(view);
-      showNotifications(view.notifications);
       if (!retry.hidden) say('');
       retry.hidden = true;
       controls.disabled = false;
@@ -66,6 +65,18 @@ function desktopPanel(read, render) {
       controls.disabled = true;
       retry.hidden = false;
       say(String(err), 'error');
+      return;
+    }
+    // The OS may take a moment to tell, so the page does not wait for it.
+    readNotifications(request);
+  }
+
+  async function readNotifications(request) {
+    try {
+      const notifications = await invoke('read_notifications');
+      if (request === revision) showNotifications(notifications);
+    } catch {
+      if (request === revision) element('notifications-section').hidden = true;
     }
   }
 

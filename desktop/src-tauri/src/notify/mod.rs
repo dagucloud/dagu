@@ -65,7 +65,7 @@ pub(crate) enum Target {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-pub(crate) enum Permission {
+enum Permission {
     /// The OS has not asked the user yet.
     NotAsked,
     Allowed,
@@ -81,10 +81,10 @@ pub(crate) enum Permission {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Notifications {
-    pub(crate) permission: Permission,
+    permission: Permission,
     /// The name of the OS settings that turn them on and off, where they
     /// have any.
-    pub(crate) settings: Option<&'static str>,
+    settings: Option<&'static str>,
 }
 
 impl Target {
@@ -131,8 +131,10 @@ pub(crate) fn post(notice: &Notice) {
     os::post(notice);
 }
 
-/// Returns what the panels show of the notifications.
-pub(crate) fn notifications() -> Notifications {
+/// Returns what the panels show of the notifications. The panels read it
+/// apart from their own view, which the OS's answer does not hold up.
+#[tauri::command]
+pub(crate) async fn read_notifications() -> Notifications {
     Notifications {
         permission: os::permission(),
         settings: os::SETTINGS,
