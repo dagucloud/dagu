@@ -369,3 +369,41 @@ func TestCopyWebhookPayload(t *testing.T) {
 	_, err = copyWebhookPayload(session, filepath.Join(t.TempDir(), "missing"))
 	require.ErrorIs(t, err, os.ErrNotExist)
 }
+
+// An open of a step file under a hold uses the start state that the hold
+// reported and reads it no more: a start of an agent CLI that waits for the
+// hold does not block the open, which would then never end (Spec 103).
+func TestOpenStepFileWithPendingAgentStart(t *testing.T) {
+	t.Parallel()
+
+	work := t.TempDir()
+	ctx := NewContext(context.Background(), &ir.DAG{Name: "agent"}, "run-1", "", WithWorkDir(work))
+	rCtx := GetDAGContext(ctx)
+	agentRan, release := rCtx.HoldAgentStart()
+	marked := make(chan struct{})
+	go func() {
+		rCtx.MarkAgentStepRan()
+		close(marked)
+	}()
+	// The start waits for the hold, as it does when it comes during an open.
+	time.Sleep(50 * time.Millisecond)
+
+	opened := make(chan error, 1)
+	go func() {
+		file, err := openStepFile(ctx, agentRan, filepath.Join(work, "out.txt"), os.O_CREATE|os.O_WRONLY, 0o600)
+		if err == nil {
+			err = file.Close()
+		}
+		opened <- err
+	}()
+	select {
+	case err := <-opened:
+		require.NoError(t, err)
+	case <-time.After(5 * time.Second):
+		t.Fatal("the open waited for the pending start of the agent CLI")
+	}
+
+	release()
+	<-marked
+	require.True(t, rCtx.AgentStepRan())
+}

@@ -1142,7 +1142,7 @@ func (iso *isolation) readOnlyDir(pattern string) (string, func() error, error) 
 
 // prepare applies the isolation to cmd. The caller calls release once the
 // start of cmd returns.
-func (iso *isolation) prepare(cmd *exec.Cmd, env []string) (release func(), err error) {
+func (iso *isolation) prepare(cmd *exec.Cmd, env []string, check func([]string) error) (release func(), err error) {
 	if iso.ended.Load() {
 		return nil, fmt.Errorf("untrusted step %q: the step ended", iso.step)
 	}
@@ -1170,6 +1170,9 @@ func (iso *isolation) prepare(cmd *exec.Cmd, env []string) (release func(), err 
 	iso.outputMu.Unlock()
 	if hasTarget {
 		env = setEnv(env, runenv.EnvKeyDAGUOutputFile, iso.outputCopy)
+	}
+	if err := check(env); err != nil {
+		return nil, err
 	}
 	path, args, cmdDir := cmd.Path, cmd.Args, cmd.Dir
 	envFile, err := iso.viaStartHelper(cmd, dir, env)

@@ -21,9 +21,9 @@ import (
 )
 
 // In a child run that an untrusted step started, a step file cannot pass a
-// symbolic link in the work directory of the parent run, nor, when the child
-// run has an untrusted step of its own, in its own work directory outside
-// that of the parent (Spec 103).
+// symbolic link in the work directory of the parent run, nor, once an
+// untrusted step of the child run has started, in its own work directory
+// outside that of the parent (Spec 103).
 func TestOpenStepFileInChildRun(t *testing.T) {
 	t.Parallel()
 	target := filepath.Join(t.TempDir(), "worker.txt")
@@ -42,6 +42,7 @@ func TestOpenStepFileInChildRun(t *testing.T) {
 	}
 	trusted := childOf(&ir.DAG{Name: "tool", Steps: []ir.Step{{Name: "a"}}})
 	withAgent := childOf(&ir.DAG{Name: "tool", Steps: []ir.Step{{Name: "a", AgentRun: &ir.AgentRun{Provider: "claude"}}}})
+	runtime.GetDAGContext(withAgent).MarkAgentStepRan()
 
 	for _, tc := range []struct {
 		name string

@@ -15,6 +15,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
+	"github.com/dagucloud/dagu/v2/internal/cmn/masking"
 	"github.com/dagucloud/dagu/v2/internal/cmn/runenv"
 	cmnvalue "github.com/dagucloud/dagu/v2/internal/cmn/value"
 	"github.com/dagucloud/dagu/v2/internal/ir"
@@ -47,6 +48,10 @@ func beginUntrustedStep(ctx context.Context, node *Node) (context.Context, *untr
 		ConfigFile:  cfg.Sandbox.File(),
 		LockDir:     cfg.Paths.DataDir,
 		Log:         node.outputs.stderrLog(),
+		Secrets:     RunSecretMatcher(env.Scope),
+		// The protections for later steps start with the agent CLI itself
+		// (Spec 103).
+		OnStart: GetDAGContext(ctx).MarkAgentStepRan,
 	})
 	if err != nil {
 		return ctx, nil, err
@@ -264,17 +269,26 @@ func checkWorkDir(ctx context.Context) error {
 }
 
 // OpenStepFile opens a file that Dagu reads or writes for a step, such as a
-// redirect of stdout or the file of stdin. In a run with an untrusted step, a
-// path in the work directory of the run cannot pass a symbolic link, which an
-// untrusted step could have made to a file of the worker (Spec 103). In a
-// child run that an untrusted step started, the same holds for the work
-// directory of the run of that step.
+// redirect of stdout or the file of stdin. Once an untrusted step of the run
+// has started, a path in the work directory of the run cannot pass a symbolic
+// link, which the untrusted step could have made to a file of the worker
+// (Spec 103). In a child run that an untrusted step started, the same holds
+// for the work directory of the run of that step.
 func OpenStepFile(ctx context.Context, path string, flags int, perm os.FileMode) (*os.File, error) {
+	agentRan, release := holdAgentStart(ctx)
+	defer release()
+	return openStepFile(ctx, agentRan, path, flags, perm)
+}
+
+// openStepFile is OpenStepFile for a caller that holds the start of an agent
+// CLI of the run, so that no agent starts between the check and the open.
+// agentRan is what the hold reported; the record is not read again.
+func openStepFile(ctx context.Context, agentRan bool, path string, flags int, perm os.FileMode) (*os.File, error) {
 	var workDirs []string
 	if workDir, ok := untrusted.ParentWorkDir(ctx); ok {
 		workDirs = append(workDirs, workDir)
 	}
-	if rCtx, ok := LookupDAGContext(ctx); ok && rCtx.HasUntrustedStep {
+	if rCtx, ok := LookupDAGContext(ctx); ok && agentRan {
 		workDirs = append(workDirs, rCtx.RunWorkDir)
 	}
 	for _, workDir := range workDirs {
@@ -304,10 +318,47 @@ func inWorkDir(workDir, path string) bool {
 	return false
 }
 
+// holdAgentStart keeps an agent CLI of the run of ctx from starting until the
+// returned func is called, and reports whether one had started.
+func holdAgentStart(ctx context.Context) (agentRan bool, release func()) {
+	rCtx, ok := LookupDAGContext(ctx)
+	if !ok {
+		return false, func() {}
+	}
+	return rCtx.HoldAgentStart()
+}
+
+// RunSecretMatcher returns the matcher of the values of the secrets of the
+// run that scope holds, withheld ones included: the one test of whether a
+// text holds a secret at the boundary of an agent step (Spec 103). It returns
+// nil when the run has none.
+func RunSecretMatcher(scope *cmnvalue.EnvScope) *masking.Masker {
+	if scope == nil {
+		return nil
+	}
+	var values []string
+	for _, value := range scope.AllSecrets() {
+		if value != "" {
+			values = append(values, value)
+		}
+	}
+	if len(values) == 0 {
+		return nil
+	}
+	return masking.NewValueMasker(values)
+}
+
 // guardedStepFiles reports whether the step files of ctx open through
-// OpenStepFile: in a run with an untrusted step, and in a child run that an
-// untrusted step started.
+// OpenStepFile: in a run once an untrusted step of it has started, and in a
+// child run that an untrusted step started.
 func guardedStepFiles(ctx context.Context) bool {
+	rCtx, ok := LookupDAGContext(ctx)
+	return stepFilesGuarded(ctx, ok && rCtx.AgentStepRan())
+}
+
+// stepFilesGuarded is guardedStepFiles for a caller that already knows
+// whether an agent CLI of the run has started.
+func stepFilesGuarded(ctx context.Context, agentRan bool) bool {
 	_, childOfUntrusted := untrusted.ParentWorkDir(ctx)
-	return untrustedRun(ctx) || childOfUntrusted
+	return agentRan || childOfUntrusted
 }

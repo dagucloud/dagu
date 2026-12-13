@@ -71,6 +71,9 @@ type SubWorkflowRequest struct {
 	// PassedEnv holds resolved "KEY=value" pairs the parent opted to share
 	// with the child run via the step's pass_env field.
 	PassedEnv []string
+	// ParentSecrets holds the value of each secret of the parent run. The
+	// child masks each, and its agent.run steps never get one (Spec 103).
+	ParentSecrets []string
 	// ScheduleTime and ScheduleWindow name the parent's schedule slot, which
 	// the child inherits.
 	ScheduleTime   string

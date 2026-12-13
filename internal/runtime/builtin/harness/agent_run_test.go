@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"maps"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -606,6 +607,78 @@ func TestAgentRunClaudeSchemaSecret(t *testing.T) {
 	run, err = setUpStep(t, "claude", step, nil, runtime.WithSecrets([]string{"PIN=246810"}))
 	require.NoError(t, err)
 	require.ErrorContains(t, run.exec.Run(run.ctx), "the output_schema holds the value of a secret of the run")
+	assert.NoFileExists(t, filepath.Join(run.out, "args"), "the CLI did not start")
+}
+
+// agentEnv runs an agent.run step of the fake claude without a sandbox, in a
+// run with opts, and returns the variables that its CLI got and its step log.
+func agentEnv(t *testing.T, opts ...runtime.ContextOption) (map[string]string, string) {
+	t.Helper()
+	run := newAgentRun(t, ir.AgentRun{Connection: "anthropic-main", Model: "claude-sonnet-4-6", Prompt: "Review."}, nil, opts...)
+	session, err := untrusted.Begin(run.ctx, untrusted.Request{
+		StepName: "review", Log: io.Discard,
+	})
+	require.NoError(t, err)
+	env, done := run.start(t, untrusted.WithStep(run.ctx, session))
+	run.finish(t, `{"type":"result","subtype":"success","is_error":false,"result":"ok"}`, "0")
+	require.NoError(t, <-done)
+	require.NoError(t, session.End(run.ctx))
+	return env, run.stderr.String()
+}
+
+// sortedNames returns the names of env, sorted.
+func sortedNames(env map[string]string) []string {
+	return slices.Sorted(maps.Keys(env))
+}
+
+// The CLI of an agent.run step gets no DAGU_ variable but DAGU_OUTPUT_FILE,
+// and no variable whose value holds the value of a secret of the run, however
+// it reached the step, such as the output: variable of an earlier step, a
+// JSON text, or a secret equal to the mask. The run with secrets passes exactly the variables of the same
+// run without them, less the variables that hold a value, and the step log
+// names each of those, never the value (Spec 103).
+func TestAgentRunEnvironment(t *testing.T) {
+	t.Parallel()
+	const secret = `s3cr3t/"value"`
+	vars := func(leak, leakJSON, mark string) runtime.ContextOption {
+		return runtime.WithEnvVars(
+			"DAGU_OUTPUT_FILE=/tmp/review.out", "DAGU_MARKER=1", "PLAIN=kept",
+			"LEAK=before "+leak+" after", `LEAK_JSON={"token":"`+leakJSON+`"}`, "MARK="+mark,
+		)
+	}
+	baseline, _ := agentEnv(t, vars("harmless", "harmless", "harmless"))
+	env, stepLog := agentEnv(t, vars(secret, `s3cr3t/\"value\"`, masking.DefaultMaskString),
+		runtime.WithSecrets([]string{"TOKEN=" + secret, "MASK_LIKE=" + masking.DefaultMaskString}))
+
+	var dagu []string
+	for _, name := range sortedNames(env) {
+		if strings.HasPrefix(strings.ToUpper(name), "DAGU_") {
+			dagu = append(dagu, name)
+		}
+	}
+	assert.Equal(t, []string{"DAGU_OUTPUT_FILE"}, dagu)
+	assert.Equal(t, "kept", env["PLAIN"])
+	assert.Equal(t, slices.DeleteFunc(sortedNames(baseline), func(name string) bool {
+		return name == "LEAK" || name == "LEAK_JSON" || name == "MARK"
+	}), sortedNames(env))
+	for name, value := range env {
+		assert.NotContains(t, value, "s3cr3t", name)
+		assert.NotContains(t, value, masking.DefaultMaskString, name)
+	}
+	for _, name := range []string{"LEAK", "LEAK_JSON", "MARK"} {
+		assert.Contains(t, stepLog, "agent: the variable "+name+" holds the value of a secret of the run and does not reach the CLI\n")
+	}
+	assert.NotContains(t, stepLog, "s3cr3t")
+}
+
+// A working directory that holds the value of a secret of the run fails the
+// step before the CLI starts: the directory names itself to the CLI, as PWD
+// does. The temp folder of the test holds the name of the test.
+func TestAgentRunWorkingDirSecret(t *testing.T) {
+	t.Parallel()
+	run := newAgentRun(t, ir.AgentRun{Connection: "anthropic-main", Model: "claude-sonnet-4-6", Prompt: "Review."}, nil,
+		runtime.WithSecrets([]string{"TOKEN=TestAgentRunWorkingDirSecret"}))
+	require.EqualError(t, run.exec.Run(run.ctx), "agent.run: the working directory holds the value of a secret of the run, which never reaches the CLI")
 	assert.NoFileExists(t, filepath.Join(run.out, "args"), "the CLI did not start")
 }
 

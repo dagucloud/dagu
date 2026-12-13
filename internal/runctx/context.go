@@ -117,6 +117,9 @@ type Context struct {
 	// HasSandboxedStep reports whether a step of DAG is an agent.run step
 	// with sandbox: true.
 	HasSandboxedStep bool
+	// agentStart records the start of an agent CLI of the run. The copies of
+	// a Context share it.
+	agentStart *AgentStart
 	// StepGate lets an isolated untrusted step hold the run alone. It is nil
 	// in a run without an untrusted step.
 	StepGate *StepGate
@@ -698,6 +701,34 @@ func WithRedirectRoot(root RedirectRoot) ContextOption {
 	}
 }
 
+// WithAgentStart sets the record of the start of an agent CLI of the run,
+// which the caller keeps to persist it (Spec 103).
+func WithAgentStart(start *AgentStart) ContextOption {
+	return func(o *contextOptions) {
+		o.agentStart = start
+	}
+}
+
+// AgentStepRan reports whether the CLI of an agent.run step of the run has
+// started, in this attempt or in an earlier one.
+func (e Context) AgentStepRan() bool {
+	return e.agentStart.Ran()
+}
+
+// MarkAgentStepRan records that the CLI of an agent.run step of the run
+// starts. A step that starts later gets the protections for later steps
+// (Spec 103).
+func (e Context) MarkAgentStepRan() {
+	e.agentStart.Mark()
+}
+
+// HoldAgentStart keeps an agent CLI of the run from starting until the
+// returned func is called, and reports whether one had started, as
+// AgentStart.Hold does.
+func (e Context) HoldAgentStart() (ran bool, release func()) {
+	return e.agentStart.Hold()
+}
+
 // WithSecretValues records the secret values the run resolved its secrets
 // from in place of their providers.
 func WithSecretValues(values map[string]string) ContextOption {
@@ -865,11 +896,12 @@ func NewContext(
 	if len(secretEnvs) > 0 {
 		scope = scope.WithEntries(secretEnvs, cmnvalue.EnvSourceSecret)
 	}
-	// In a run with an agent.run step, and in a child run that one started,
-	// git opens a bare repository only when the command names it (Spec 103,
-	// "Protections for later trusted steps").
+	// In a child run that an agent.run step started, git opens a bare
+	// repository only when the command names it (Spec 103, "Protections for
+	// later steps"). A step of a run with an agent.run step gets the setting
+	// in StepContext once an agent.run step has started.
 	hasUntrustedStep := dag.HasAgentRunStep()
-	if _, childOfUntrusted := untrusted.ParentWorkDir(ctx); hasUntrustedStep || childOfUntrusted {
+	if _, childOfUntrusted := untrusted.ParentWorkDir(ctx); childOfUntrusted {
 		scope = scope.WithEntries(untrusted.GitSafetyEntries(scope.Get), cmnvalue.EnvSourceDAGEnv)
 	}
 	scope = scope.WithMaskedSecrets(options.maskedSecrets)
@@ -885,6 +917,9 @@ func NewContext(
 	options.WebhookPayloadFile = options.webhookPayloadFile
 	options.HasUntrustedStep = hasUntrustedStep
 	options.HasSandboxedStep = dag.HasSandboxedStep()
+	if options.agentStart == nil {
+		options.agentStart = NewAgentStart(false)
+	}
 	if hasUntrustedStep {
 		options.StepGate = NewStepGate()
 	}
