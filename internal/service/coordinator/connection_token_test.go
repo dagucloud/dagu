@@ -349,7 +349,7 @@ func TestResolveConnectionTokenInheritedMixed(t *testing.T) {
 
 	_, err := run.resolve(&coordinatorv1.ResolveConnectionTokenRequest{Connection: "work", DagName: "mixed", CheckOnly: true})
 	assert.Equal(t, codes.InvalidArgument, status.Code(err))
-	assert.ErrorContains(t, err, "protocol_mismatch")
+	assert.ErrorContains(t, err, "codex needs openai-responses")
 	resp, err := run.resolve(&coordinatorv1.ResolveConnectionTokenRequest{Connection: "work", DagName: "mixed", CheckOnly: true, Inherited: true})
 	require.NoError(t, err)
 	assert.True(t, proto.Equal(&coordinatorv1.ConnectionBinding{Provider: "model", ModelProtocols: []string{"anthropic-messages"}}, resp.GetBinding()), resp.GetBinding())

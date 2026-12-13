@@ -469,9 +469,9 @@ handler_on:
 		{step: "missing", conn: "anthropic-main"},
 		{step: "review", conn: "anthropic-main", found: true, consumers: []string{connection.ConsumerClaude}},
 		{step: "review", conn: "openai-team", found: true, consumers: []string{connection.ConsumerPi}},
-		// A step with no connection of its own uses the CLI's own sign-in,
-		// not llm.connection.
-		{step: "signed_in", conn: "anthropic-main", found: true},
+		// A step with no connection of its own can take llm.connection, as
+		// a run does under ai.require_connections.
+		{step: "signed_in", conn: "anthropic-main", found: true, consumers: []string{connection.ConsumerClaude}},
 		{step: "custom", conn: "anthropic-main", found: true},
 	} {
 		found, steps := spec.ModelConnectionStep(dag, tt.step, tt.conn)
