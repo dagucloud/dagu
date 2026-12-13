@@ -285,16 +285,7 @@ func TestAgentLifecycle(t *testing.T) {
 	require.Contains(t, body, `"triggerType":"a2a"`)
 	require.Contains(t, body, `"retryDisabled":true`)
 
-	deadline := time.Now().Add(harness.WaitTimeout(t))
-	for {
-		got, _ := in.rpc(t, agentKey, "GetTask", map[string]any{"id": first.ID})
-		if got.Status.State == "TASK_STATE_COMPLETED" {
-			break
-		}
-		require.True(t, time.Now().Before(deadline), "the task stayed %s", got.Status.State)
-		time.Sleep(200 * time.Millisecond)
-	}
-	done, _ := in.rpc(t, agentKey, "GetTask", map[string]any{"id": first.ID})
+	done := in.waitState(t, "hello", agentKey, first.ID, "TASK_STATE_COMPLETED")
 	require.Len(t, done.Artifacts, 1)
 	require.JSONEq(t, `{"answer":"hi"}`, string(done.Artifacts[0].Parts[0].Data))
 
@@ -336,6 +327,8 @@ func TestKeysOfOneAccountShareTasks(t *testing.T) {
 	got, errCode := in.rpcTo(t, "slow", second.secret, "GetTask", map[string]any{"id": created.ID})
 	require.Zero(t, errCode, "a second key of the account reads the task")
 	require.Equal(t, created.ID, got.ID)
+	// The refused cancel below must find the run executing, not queued.
+	in.waitState(t, "slow", second.secret, created.ID, "TASK_STATE_WORKING")
 
 	code, body := in.do(t, http.MethodDelete, "/api/v1/api-keys/"+first.id, in.admin, "")
 	require.Equal(t, http.StatusNoContent, code, body)
@@ -353,17 +346,23 @@ func TestKeysOfOneAccountShareTasks(t *testing.T) {
 	// A run checks for a recorded stop every 5 seconds, so the watch outlasts that.
 	for end := time.Now().Add(7 * time.Second); time.Now().Before(end); time.Sleep(200 * time.Millisecond) {
 		got, _ = in.rpcTo(t, "slow", second.secret, "GetTask", map[string]any{"id": created.ID})
-		require.Contains(t, []string{"TASK_STATE_SUBMITTED", "TASK_STATE_WORKING"}, got.Status.State,
-			"the denied cancel left the task active")
+		require.Equal(t, "TASK_STATE_WORKING", got.Status.State, "the denied cancel left the task running")
 	}
 
 	_, errCode = in.rpcTo(t, "slow", second.secret, "CancelTask", map[string]any{"id": created.ID})
 	require.Zero(t, errCode, "a second key of the account cancels the task")
+	in.waitState(t, "slow", second.secret, created.ID, "TASK_STATE_CANCELED")
+}
+
+// waitState reads the task through agent with key until it reaches state,
+// and returns it.
+func (in *instance) waitState(t *testing.T, agent, key, id, state string) task {
+	t.Helper()
 	deadline := time.Now().Add(harness.WaitTimeout(t))
 	for {
-		got, _ = in.rpcTo(t, "slow", second.secret, "GetTask", map[string]any{"id": created.ID})
-		if got.Status.State == "TASK_STATE_CANCELED" {
-			break
+		got, _ := in.rpcTo(t, agent, key, "GetTask", map[string]any{"id": id})
+		if got.Status.State == state {
+			return got
 		}
 		require.True(t, time.Now().Before(deadline), "the task stayed %s", got.Status.State)
 		time.Sleep(200 * time.Millisecond)
