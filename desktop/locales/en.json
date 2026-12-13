@@ -355,5 +355,7 @@
   "menu.selectAll": "Select All",
   "menu.minimize": "Minimize",
   "menu.closeWindow": "Close Window",
-  "status.join": ". "
+  "status.join": ". ",
+  "settings.language": "Language",
+  "settings.languageHint": "The language of Dagu Desktop and of its window."
 }

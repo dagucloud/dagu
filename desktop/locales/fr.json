@@ -355,5 +355,7 @@
   "menu.selectAll": "Tout sélectionner",
   "menu.minimize": "Placer dans le Dock",
   "menu.closeWindow": "Fermer la fenêtre",
-  "status.join": ". "
+  "status.join": ". ",
+  "settings.language": "Langue",
+  "settings.languageHint": "La langue de Dagu Desktop et de sa fenêtre."
 }

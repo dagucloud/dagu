@@ -322,6 +322,11 @@
   // until the user chooses one there.
   let locale = __LOCALE__;
 
+  // The app tells the page when the user picks a language in its panels.
+  window.addEventListener('dagu:locale', (event) => {
+    if (typeof event.detail === 'string') locale = event.detail;
+  });
+
   // Tells the app the language that the user chose in the web UI, so that
   // its menus and notices follow.
   function setLocale(next) {

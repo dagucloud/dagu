@@ -165,10 +165,23 @@ function desktopPanel(read, render) {
   window.addEventListener('focus', () => {
     if (!busy) refresh();
   });
-  // The texts of the view follow a change of language.
+  // The texts of the view follow a change of language, also one that a
+  // command of the panel made.
   desktopText.onChange(() => {
-    if (!busy) refresh();
+    if (busy) changed = true;
+    else refresh();
   });
+  // The language of the app and of its window, which the panels offer
+  // first since a new install starts in the language of the OS.
+  const language = element('language');
+  const showLanguage = () => {
+    language.value = desktopText.locale();
+  };
+  desktopText.ready.then(showLanguage);
+  desktopText.onChange(showLanguage);
+  language.addEventListener('change', () =>
+    run('set_locale', { locale: language.value }, '', ''),
+  );
   refresh();
   return run;
 }

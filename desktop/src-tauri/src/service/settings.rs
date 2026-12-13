@@ -208,6 +208,17 @@ pub(crate) fn set_locale(settings: &mut Map<String, Value>, locale: &str) {
     settings.insert(LOCALE.to_owned(), locale.into());
 }
 
+/// Records locale as the language of the app's own text unless one is
+/// recorded, and reports whether it did.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub(crate) fn set_initial_locale(settings: &mut Map<String, Value>, locale: &str) -> bool {
+    if settings.contains_key(LOCALE) {
+        return false;
+    }
+    set_locale(settings, locale);
+    true
+}
+
 /// Turns the notifications of the status with key on or off.
 pub(crate) fn set_notified(settings: &mut Map<String, Value>, key: &str, on: bool) {
     let notifications = settings
@@ -407,6 +418,16 @@ mod tests {
             .unwrap();
         }
         assert_eq!(read(&path).unwrap().notifications.muted, ["aborted"]);
+    }
+
+    // The installer's language is the first one; a later install, as an
+    // update, keeps the language the user has.
+    #[test]
+    fn the_initial_locale_never_replaces_one() {
+        let mut settings = Map::new();
+        assert!(set_initial_locale(&mut settings, "ja"));
+        assert!(!set_initial_locale(&mut settings, "de"));
+        assert_eq!(settings[LOCALE], "ja");
     }
 
     #[test]

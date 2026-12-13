@@ -123,6 +123,31 @@ describe('UserPreferencesProvider', () => {
     }
   });
 
+  // A pick in the panels of Dagu Desktop reaches its window as a pick there.
+  it('follows a language that Dagu Desktop announces', () => {
+    window.daguDesktop = {
+      openEventSource: vi.fn(),
+      openWebSocket: vi.fn(),
+      locale: 'en',
+    } as unknown as NonNullable<typeof window.daguDesktop>;
+    try {
+      const { result } = renderHook(() => useUserPreferences(), { wrapper });
+
+      act(() => {
+        window.dispatchEvent(new CustomEvent('dagu:locale', { detail: 'fr' }));
+      });
+      expect(result.current.preferences.locale).toBe('fr');
+      expect(result.current.preferences.localeChosen).toBe(true);
+
+      act(() => {
+        window.dispatchEvent(new CustomEvent('dagu:locale', { detail: 'ko' }));
+      });
+      expect(result.current.preferences.locale).toBe('fr');
+    } finally {
+      delete window.daguDesktop;
+    }
+  });
+
   it('drops a saved locale that is not supported', () => {
     localStorage.setItem('user_preferences', JSON.stringify({ locale: 'ko' }));
 

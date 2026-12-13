@@ -254,6 +254,19 @@ pub(crate) fn relabel(app: &AppHandle) {
     }
 }
 
+/// Tells the pages of the Dagu windows the language of the app, which their
+/// web UI then shows.
+pub(crate) fn tell_locale(app: &AppHandle, locale: &str) {
+    let detail = serde_json::to_string(locale).expect("a string is JSON");
+    let script =
+        format!("window.dispatchEvent(new CustomEvent('dagu:locale', {{ detail: {detail} }}))");
+    for (label, window) in app.webview_windows() {
+        if label.starts_with(LABEL_PREFIX) {
+            let _ = window.eval(&script);
+        }
+    }
+}
+
 /// Shows the window of Dagu, and opens one when none is open.
 pub(crate) fn show(app: &AppHandle) {
     let open = dagu_window(app);

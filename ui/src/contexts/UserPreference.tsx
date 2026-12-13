@@ -1,7 +1,9 @@
 import React, {
   createContext,
+  startTransition,
   useCallback,
   useContext,
+  useEffect,
   useState,
   useSyncExternalStore,
 } from 'react';
@@ -153,6 +155,26 @@ export function UserPreferencesProvider({
 }) {
   const [preferences, setPreferences] =
     useState<UserPreferences>(loadPreferences);
+
+  // Dagu Desktop tells its window when the user picks a language in its
+  // panels, as a pick made here.
+  useEffect(() => {
+    if (!isDesktopSession()) return;
+    const follow = (event: Event) => {
+      const locale = (event as CustomEvent<unknown>).detail;
+      if (!isLocale(locale)) return;
+      startTransition(() =>
+        setPreferences((prev) => {
+          if (prev.locale === locale && prev.localeChosen) return prev;
+          const next = { ...prev, locale, localeChosen: true };
+          writeLocalStorage('user_preferences', JSON.stringify(next));
+          return next;
+        })
+      );
+    };
+    window.addEventListener('dagu:locale', follow);
+    return () => window.removeEventListener('dagu:locale', follow);
+  }, []);
 
   const updatePreference = useCallback(
     <K extends keyof UserPreferences>(key: K, value: UserPreferences[K]) => {

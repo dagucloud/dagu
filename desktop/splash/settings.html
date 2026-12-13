@@ -21,6 +21,21 @@ SPDX-License-Identifier: GPL-3.0-or-later
       </header>
       <fieldset id="controls" disabled>
         <section>
+          <h2 data-i18n="settings.language">Language</h2>
+          <div class="group">
+            <div class="row">
+              <label for="language"><span data-i18n="settings.language">Language</span><span class="hint" data-i18n="settings.languageHint">The language of Dagu Desktop and of its window.</span></label>
+              <select id="language">
+                <option value="en" lang="en">English</option>
+                <option value="ja" lang="ja">日本語</option>
+                <option value="zh-CN" lang="zh-CN">简体中文</option>
+                <option value="de" lang="de">Deutsch</option>
+                <option value="fr" lang="fr">Français</option>
+              </select>
+            </div>
+          </div>
+        </section>
+        <section>
           <h2 data-i18n="settings.startup">Startup</h2>
           <div class="group" id="startup">
             <label class="row">

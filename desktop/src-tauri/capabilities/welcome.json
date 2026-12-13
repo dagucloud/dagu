@@ -9,6 +9,7 @@
     "allow-set-up-notifications",
     "allow-install-cli",
     "core:window:allow-close",
-    "allow-read-messages"
+    "allow-read-messages",
+    "allow-set-locale"
   ]
 }

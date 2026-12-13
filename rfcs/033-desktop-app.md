@@ -173,11 +173,16 @@ dismisses the error.
   the panels, the startup page and the notifications, comes in the
   languages of the web UI: English, Japanese, Simplified Chinese, German
   and French.
-- The app starts in the language of the OS, else in English. The web UI
-  of its window starts in the app's language until the user picks one
-  there. A pick tells the app, which keeps it in its settings file and
-  shows its menus, open panels and later notifications in it at once. A
-  browser keeps its own choice.
+- The user picks the language at install: the Windows installer offers
+  the five languages and the app starts in the one chosen, and on every
+  OS the welcome panel, the first window of a new install, has a Language
+  row, as Settings does. Until a pick, the app starts in the language of
+  the OS, else in English.
+- The web UI of the window starts in the app's language until the user
+  picks one there. A pick in the panels or in the web UI of the window
+  tells the other, and the app keeps it in its settings file and shows its
+  menus, open panels and later notifications in it at once. An update of
+  the app keeps the pick. A browser keeps its own choice.
 - Messages that Dagu or the OS writes, such as the cause of an error,
   stay in their own language.
 

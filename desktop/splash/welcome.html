@@ -21,6 +21,21 @@ SPDX-License-Identifier: GPL-3.0-or-later
         <p data-i18n="welcome.intro">Dagu keeps running schedules after you close this window. Choose how the app opens in Settings → Startup. Use Pause Schedules to stop scheduled runs.</p>
       </header>
       <fieldset id="controls" disabled>
+        <section>
+          <h2 data-i18n="settings.language">Language</h2>
+          <div class="group">
+            <div class="row">
+              <label for="language"><span data-i18n="settings.language">Language</span><span class="hint" data-i18n="settings.languageHint">The language of Dagu Desktop and of its window.</span></label>
+              <select id="language">
+                <option value="en" lang="en">English</option>
+                <option value="ja" lang="ja">日本語</option>
+                <option value="zh-CN" lang="zh-CN">简体中文</option>
+                <option value="de" lang="de">Deutsch</option>
+                <option value="fr" lang="fr">Français</option>
+              </select>
+            </div>
+          </div>
+        </section>
         <section id="notifications-section" hidden>
           <h2 data-i18n="notifications.heading">Notifications</h2>
           <div class="group">

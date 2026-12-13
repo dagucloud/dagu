@@ -355,5 +355,7 @@
   "menu.selectAll": "全选",
   "menu.minimize": "最小化",
   "menu.closeWindow": "关闭窗口",
-  "status.join": "。"
+  "status.join": "。",
+  "settings.language": "语言",
+  "settings.languageHint": "Dagu Desktop 及其窗口使用的语言。"
 }

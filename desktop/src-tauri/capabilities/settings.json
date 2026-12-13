@@ -19,6 +19,7 @@
     "allow-read-notifications",
     "allow-set-up-notifications",
     "allow-set-notified",
-    "allow-read-messages"
+    "allow-read-messages",
+    "allow-set-locale"
   ]
 }

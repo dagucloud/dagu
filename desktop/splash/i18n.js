@@ -10,6 +10,7 @@
 
 const desktopText = (() => {
   let messages = {};
+  let locale = 'en';
   const changes = [];
 
   // Returns the text of key with each {name} mark filled from values.
@@ -41,6 +42,7 @@ const desktopText = (() => {
       const read = await window.__TAURI_INTERNALS__.invoke('read_messages');
       if (read && typeof read.messages === 'object') {
         messages = read.messages;
+        locale = read.locale;
         document.documentElement.lang = read.locale;
         apply();
       }
@@ -58,6 +60,8 @@ const desktopText = (() => {
 
   return {
     t,
+    // The language of the texts.
+    locale: () => locale,
     // Resolves once the texts loaded, or failed to.
     ready,
     // Calls change once the texts change to another language.
