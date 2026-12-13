@@ -85,6 +85,12 @@ func Poisoned() error {
 	return nil
 }
 
+// hostAccounts opens the account files of the host for checkFreeID.
+var hostAccounts = accountFiles{
+	passwd: func() (io.ReadCloser, error) { return os.Open("/etc/passwd") },
+	group:  func() (io.ReadCloser, error) { return os.Open("/etc/group") },
+}
+
 // isolation is the state of one isolated untrusted step.
 type isolation struct {
 	step        string
@@ -103,6 +109,9 @@ type isolation struct {
 	// passDirs keeps each folder above the work directory that got the ACL
 	// of passACL, with its mode.
 	passDirs map[string]protectedDir
+	// runFolder is the private folder of the run while the restricted user
+	// can pass it.
+	runFolder *runFolder
 	// gitEntries holds each entry .git of the work directory at the handoff.
 	gitEntries map[string]bool
 	// gitDirs holds each folder that git opens as a repository at the handoff.
@@ -209,13 +218,16 @@ func beginIsolation(ctx context.Context, req Request) (iso *isolation, err error
 	if err := checkIsolationSupport(); err != nil {
 		return iso, stepError(req.StepName, "check the process", "", err)
 	}
+	if err := checkFreeID(iso.uid, hostAccounts); err != nil {
+		return iso, stepError(req.StepName, "check the restricted user", "", err)
+	}
 	// A process of the restricted user that an earlier run left would watch
 	// this step.
 	if err := killUser(iso.uid, iso.gid); err != nil {
 		poison(err)
 		return iso, fmt.Errorf("%w: %w", ErrRunAborted, stepError(req.StepName, "stop the processes of the restricted user", "", err))
 	}
-	if err := iso.place(req.WorkDir, req.WorkingDir, req.ManagedRoot); err != nil {
+	if err := iso.place(req.WorkDir, req.PrivateDir, req.WorkingDir, req.ManagedRoot); err != nil {
 		return iso, err
 	}
 	if err := iso.makePrivateDir(); err != nil {
@@ -349,6 +361,7 @@ func (iso *isolation) abort() error {
 		restoreErr = iso.restoreModes()
 	}
 	errs := []error{iso.unmarkUnlessAborted(restoreErr)}
+	iso.dropRunFolder()
 	if iso.privateDir != "" {
 		if removeErr := os.RemoveAll(iso.privateDir); removeErr != nil {
 			errs = append(errs, stepError(iso.step, "remove the folder", iso.privateDir, removeErr))
@@ -358,10 +371,11 @@ func (iso *isolation) abort() error {
 	return errors.Join(errs...)
 }
 
-// place checks that the working directory of the step is in the work
-// directory of the run, and makes the folders that are absent. No folder on the
-// way can be a symbolic link.
-func (iso *isolation) place(workDir, workingDir, managedRoot string) error {
+// place checks that the work directory of the run is directly in its private
+// folder and that the working directory of the step is in the work directory,
+// and makes the folders that are absent. No folder on the way can be a
+// symbolic link.
+func (iso *isolation) place(workDir, privateDir, workingDir, managedRoot string) error {
 	if strings.TrimSpace(workDir) == "" {
 		return fmt.Errorf("untrusted step %q: the run has no work directory", iso.step)
 	}
@@ -373,23 +387,36 @@ func (iso *isolation) place(workDir, workingDir, managedRoot string) error {
 	if err != nil {
 		return stepError(iso.step, "resolve the work directory", lexical, err)
 	}
-	info, err := os.Lstat(real)
+	private := ""
+	if strings.TrimSpace(privateDir) != "" {
+		private, _ = filepath.EvalSymlinks(privateDir)
+	}
+	if private == "" || private != filepath.Dir(real) {
+		return fmt.Errorf("untrusted step %q: the work directory %s is not in a private folder of the run", iso.step, workDir)
+	}
+	// The private folder is checked before the marker, which Dagu makes in it.
+	if err := iso.openRunFolder(private); err != nil {
+		return stepError(iso.step, "reach the work directory", real, err)
+	}
+	work, err := openChild(iso.runFolder.fd, private, filepath.Base(real))
 	if err != nil {
 		return stepError(iso.step, "read the work directory", real, err)
 	}
-	if !info.IsDir() {
+	isDir := work.isDir()
+	_ = unix.Close(work.fd)
+	if !isDir {
 		return stepError(iso.step, "read the work directory", real, errors.New("not a folder"))
 	}
-	// The marker comes before the first ACL entry: an entry that a crash or a
+	// The marker comes before the first grant: a grant that a crash or a
 	// failed restore leaves keeps the work directory marked.
 	iso.lexicalWork = lexical
+	iso.workDir = real
 	if err := iso.markHandoff(); err != nil {
 		return err
 	}
-	if err := iso.openPath(real, managedRoot); err != nil {
+	if err := iso.openPath(real, private, managedRoot); err != nil {
 		return stepError(iso.step, "reach the work directory", real, err)
 	}
-	iso.workDir = real
 
 	rel, ok := iso.relativeToWork(workingDir)
 	if !ok {
@@ -443,12 +470,13 @@ func (iso *isolation) checkTraversable(path string) error {
 	}
 }
 
-// openPath lets the restricted user pass each folder above path. A folder of
-// the user of the worker at managedRoot (paths.dag_run_work_dir) or below it
-// gets an ACL entry that lets only the restricted user pass it, until the end
-// of the step. Any other folder that the restricted user cannot pass stops the
-// step.
-func (iso *isolation) openPath(path, managedRoot string) error {
+// openPath lets the restricted user pass each folder above path. The private
+// folder of the run gets the group of the restricted user (grantRunFolder). A
+// folder of the user of the worker at managedRoot (paths.dag_run_work_dir) or
+// below it gets an ACL entry that lets only the restricted user pass it, until
+// the end of the step. Any other folder that the restricted user cannot pass
+// stops the step.
+func (iso *isolation) openPath(path, private, managedRoot string) error {
 	managed := ""
 	if managedRoot != "" {
 		if resolved, err := filepath.EvalSymlinks(managedRoot); err == nil {
@@ -456,7 +484,13 @@ func (iso *isolation) openPath(path, managedRoot string) error {
 		}
 	}
 	for dir := filepath.Dir(path); ; dir = filepath.Dir(dir) {
-		if err := iso.passDir(dir, managed != "" && within(managed, dir)); err != nil {
+		var err error
+		if dir == private {
+			err = iso.grantRunFolder()
+		} else {
+			err = iso.passDir(dir, managed != "" && within(managed, dir))
+		}
+		if err != nil {
 			return err
 		}
 		if parent := filepath.Dir(dir); parent == dir {
@@ -534,6 +568,254 @@ func (iso *isolation) restorePassDirs() error {
 		delete(iso.passDirs, path)
 	}
 	return errors.Join(errs...)
+}
+
+// runFolder is the private folder of the run at path, with the descriptor
+// that the isolation keeps to take the access back. granted reports whether
+// grantRunFolder began to change it.
+type runFolder struct {
+	path    string
+	fd      int
+	granted bool
+}
+
+// openRunFolder checks the private folder of the run and keeps a descriptor of
+// it (Spec 103, "Isolation", rule 3). The folder must be one that no other
+// user can rename or replace (openStable), belong to the user of the worker,
+// and have no ACL, which could let another user pass it. The isolation reaches
+// the work directory and its marker through this descriptor.
+func (iso *isolation) openRunFolder(dir string) error {
+	fd, err := openStable(dir, iso.workerUID, false)
+	if err != nil {
+		return err
+	}
+	fdPath := "/proc/self/fd/" + strconv.Itoa(fd)
+	var st unix.Stat_t
+	if err := unix.Fstat(fd, &st); err != nil {
+		_ = unix.Close(fd)
+		return &fs.PathError{Op: "stat", Path: dir, Err: err}
+	}
+	if int(st.Uid) != iso.workerUID {
+		_ = unix.Close(fd)
+		return fmt.Errorf("the private folder %s does not belong to the user of the worker", dir)
+	}
+	for _, name := range aclNames {
+		_, err := unix.Getxattr(fdPath, name, nil)
+		if err == nil {
+			_ = unix.Close(fd)
+			return fmt.Errorf("the private folder %s has an ACL, which could let another user pass it", dir)
+		}
+		if !errors.Is(err, unix.ENODATA) && !errors.Is(err, unix.EOPNOTSUPP) {
+			_ = unix.Close(fd)
+			return &fs.PathError{Op: "getxattr", Path: dir, Err: err}
+		}
+	}
+	iso.runFolder = &runFolder{path: dir, fd: fd}
+	return nil
+}
+
+// grantRunFolder lets the restricted user, and no other user but the worker,
+// pass the private folder of the run: the folder keeps the user of the worker
+// as owner and gets the group of the restricted user with the mode 0710. The
+// folder needs no ACL, so the step runs on a file system without POSIX ACLs.
+// No group can search the folder while its group changes, so that no member
+// of the group before or after the change opens a folder below it in
+// between. The exact mode also drops a set-group-ID bit, which would give the
+// group of the restricted user to the entries that the worker makes in the
+// folder during the step.
+func (iso *isolation) grantRunFolder() error {
+	folder := iso.runFolder
+	folder.granted = true
+	if err := chmodFDPath(folder.fd, folder.path, 0o700); err != nil {
+		return err
+	}
+	if err := unix.Fchownat(folder.fd, "", -1, int(iso.gid), unix.AT_EMPTY_PATH); err != nil {
+		return &fs.PathError{Op: "chown", Path: folder.path, Err: err}
+	}
+	return chmodFDPath(folder.fd, folder.path, 0o710)
+}
+
+// closeRunFolder takes back the access of the restricted user to the private
+// folder of the run: the folder gets the mode 0700, then the group of the
+// worker. The group changes only once the mode is 0700, so that the worker's
+// group never gets the bit x. When either change fails, the restricted user
+// may still pass the folder: the error wraps ErrRunAborted, and no later
+// isolated step of the process runs (poison), so the restricted user does not
+// run again while it can reach the folder. The descriptor stays open for the
+// marker until dropRunFolder.
+func (iso *isolation) closeRunFolder() error {
+	folder := iso.runFolder
+	if folder == nil || !folder.granted {
+		return nil
+	}
+	folder.granted = false
+	err := chmodFDPath(folder.fd, folder.path, 0o700)
+	if err == nil {
+		if chownErr := unix.Fchownat(folder.fd, "", -1, iso.workerGID, unix.AT_EMPTY_PATH); chownErr != nil {
+			err = &fs.PathError{Op: "chown", Path: folder.path, Err: chownErr}
+		}
+	}
+	if err == nil {
+		return nil
+	}
+	err = stepError(iso.step, "take back the access of the restricted user to", folder.path, err)
+	poison(err)
+	return fmt.Errorf("%w: %w", ErrRunAborted, err)
+}
+
+// dropRunFolder closes the descriptor of the private folder of the run.
+func (iso *isolation) dropRunFolder() {
+	if iso.runFolder != nil {
+		_ = unix.Close(iso.runFolder.fd)
+		iso.runFolder = nil
+	}
+}
+
+// walkWork walks the work directory as walkFD does, from its private folder
+// when place opened it, so that the walk reaches the folder that place
+// checked.
+func (iso *isolation) walkWork(visit visitFunc) error {
+	if iso.runFolder == nil {
+		return walkFD(iso.workDir, visit)
+	}
+	root, err := openChild(iso.runFolder.fd, iso.runFolder.path, filepath.Base(iso.workDir))
+	if err != nil {
+		return err
+	}
+	defer func() { _ = unix.Close(root.fd) }()
+	// The work directory itself is never removed.
+	root.parent = -1
+	return walkEntry(root, visit)
+}
+
+// openStable opens the folder path from the root down, each folder through
+// the descriptor of the folder above it and without following a link, and
+// fails when a user other than root and workerUID could rename or replace it,
+// so that a later path to it would reach another folder. Each folder on the
+// way must belong to root or to workerUID and let no other user write it,
+// unless it is sticky, as /tmp is. The folder itself may be sticky only when
+// sticky is true. path is absolute and has no link. It returns an O_PATH
+// descriptor of the folder, which the caller closes.
+func openStable(path string, workerUID int, sticky bool) (int, error) {
+	fd, err := unix.Open("/", unix.O_PATH|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return -1, &fs.PathError{Op: "open", Path: "/", Err: err}
+	}
+	current := "/"
+	var names []string
+	if rest := strings.TrimPrefix(filepath.Clean(path), "/"); rest != "" {
+		names = strings.Split(rest, "/")
+	}
+	for i := 0; ; i++ {
+		if err := checkStable(fd, current, path, workerUID, i < len(names) || sticky); err != nil {
+			_ = unix.Close(fd)
+			return -1, err
+		}
+		if i == len(names) {
+			return fd, nil
+		}
+		child, err := openChild(fd, current, names[i])
+		_ = unix.Close(fd)
+		if err != nil {
+			return -1, err
+		}
+		fd, current = child.fd, child.path
+	}
+}
+
+// checkTempDir fails when another user could rename or replace the temp
+// folder of the process or a folder above it (openStable), and returns the
+// folder as resolvedTempDir gives it.
+func checkTempDir() (string, error) {
+	tmp, err := resolvedTempDir()
+	if err != nil {
+		return "", err
+	}
+	fd, err := openStable(tmp, os.Geteuid(), true)
+	if err != nil {
+		return "", err
+	}
+	return tmp, unix.Close(fd)
+}
+
+// resolvedTempDir returns the temp folder of the process as an absolute path
+// without links, which openStable checks and later paths reuse.
+func resolvedTempDir() (string, error) {
+	abs, err := filepath.Abs(os.TempDir())
+	if err != nil {
+		return "", err
+	}
+	return filepath.EvalSymlinks(abs)
+}
+
+// makeCheckedTempDir makes a new folder with pattern in the checked temp
+// folder (checkTempDir). The returned func removes it through a descriptor
+// of that temp folder, without following a link (os.Root).
+func makeCheckedTempDir(pattern string) (string, func() error, error) {
+	tmp, err := checkTempDir()
+	if err != nil {
+		return "", nil, err
+	}
+	dir, err := os.MkdirTemp(tmp, pattern)
+	if err != nil {
+		return "", nil, err
+	}
+	return dir, func() error {
+		root, err := os.OpenRoot(tmp)
+		if err != nil {
+			return err
+		}
+		defer func() { _ = root.Close() }()
+		return root.RemoveAll(filepath.Base(dir))
+	}, nil
+}
+
+// checkStable fails when the entry of the descriptor fd at dir, on the way to
+// path, is not a folder of root or of workerUID that no other user can write,
+// or a sticky folder when sticky is true.
+func checkStable(fd int, dir, path string, workerUID int, sticky bool) error {
+	var st unix.Stat_t
+	if err := unix.Fstat(fd, &st); err != nil {
+		return &fs.PathError{Op: "stat", Path: dir, Err: err}
+	}
+	acl, err := readAccessACL("/proc/self/fd/" + strconv.Itoa(fd))
+	if err != nil && !errors.Is(err, unix.ENODATA) && !errors.Is(err, unix.EOPNOTSUPP) {
+		return &fs.PathError{Op: "getxattr", Path: dir, Err: err}
+	}
+	owned := st.Uid == 0 || int(st.Uid) == workerUID
+	// Only the owner of an entry and of the folder can rename the entry of a
+	// sticky folder.
+	keepsEntries := sticky && st.Mode&unix.S_ISVTX != 0
+	open := othersCanWrite(&st, acl) && !keepsEntries
+	if st.Mode&unix.S_IFMT != unix.S_IFDIR || !owned || open {
+		return fmt.Errorf("another user could rename or replace the folder %s: %s must be a folder of root or of the user of the worker that no other user can write, or a sticky folder", path, dir)
+	}
+	return nil
+}
+
+// othersCanWrite reports whether a user other than the owner of the entry of
+// st can write it, by its mode and its access ACL acl (nil without one). An
+// ACL that cannot be read counts as one that lets them.
+func othersCanWrite(st *unix.Stat_t, acl []byte) bool {
+	if acl == nil {
+		return st.Mode&0o022 != 0
+	}
+	if len(acl) < 4 || binary.LittleEndian.Uint32(acl) != aclVersion {
+		return true
+	}
+	class, mask, others := 0, 7, 0
+	for entry := acl[4:]; len(entry) >= aclEntrySize; entry = entry[aclEntrySize:] {
+		perm := int(binary.LittleEndian.Uint16(entry[2:]))
+		switch binary.LittleEndian.Uint16(entry) {
+		case aclUser, aclGroupObj, aclGroup:
+			class |= perm
+		case aclMask:
+			mask = perm
+		case aclOther:
+			others = perm
+		}
+	}
+	return others&2 != 0 || class&mask&2 != 0
 }
 
 // The tags and the version of the xattr format of a POSIX ACL.
@@ -655,16 +937,28 @@ func (iso *isolation) relativeToWork(dir string) (string, bool) {
 }
 
 // makePrivateDir makes the folder of the step outside the work directory. It
-// belongs to the user of the worker with the mode 0711, so that the restricted
-// user can reach its HOME and its output file and cannot rename them.
+// belongs to the user of the worker with the group of the restricted user and
+// the mode 0710, so that only the restricted user can reach its HOME and its
+// output file, and cannot rename them.
 func (iso *isolation) makePrivateDir() error {
-	dir, err := os.MkdirTemp("", "dagu-untrusted-")
+	tmp, err := resolvedTempDir()
 	if err != nil {
 		return stepError(iso.step, "make the folder of the step", os.TempDir(), err)
 	}
+	// No other user may be able to rename or replace the temp folder, so that
+	// the paths of the folder of the step stay its own.
+	parent, err := openStable(tmp, iso.workerUID, true)
+	if err != nil {
+		return stepError(iso.step, "make the folder of the step", tmp, err)
+	}
+	defer func() { _ = unix.Close(parent) }()
+	dir, err := os.MkdirTemp(tmp, "dagu-untrusted-")
+	if err != nil {
+		return stepError(iso.step, "make the folder of the step", tmp, err)
+	}
 	iso.privateDir = dir
-	if err := os.Chmod(dir, 0o711); err != nil { //nolint:gosec // The mode 0711 is the design: the restricted user passes the folder and cannot list or write it.
-		return stepError(iso.step, "change the mode of", dir, err)
+	if err := iso.openStepFolder(parent, dir); err != nil {
+		return stepError(iso.step, "make the folder of the step", dir, err)
 	}
 	if err := iso.checkTraversable(dir); err != nil {
 		return stepError(iso.step, "reach the folder of the step", dir, err)
@@ -686,6 +980,29 @@ func (iso *isolation) makePrivateDir() error {
 	}
 	iso.outputCopy = output
 	return nil
+}
+
+// openStepFolder gives the new folder of the step, of the mode 0700, the
+// group of the restricted user and the mode 0710, through a descriptor that
+// it opens from parent, the checked temp folder. An ACL that the folder
+// inherits from the temp folder could name another user, so the folder loses
+// its ACLs first, as a file that the worker shares does.
+func (iso *isolation) openStepFolder(parent int, dir string) error {
+	entry, err := openChild(parent, filepath.Dir(dir), filepath.Base(dir))
+	if err != nil {
+		return err
+	}
+	defer func() { _ = unix.Close(entry.fd) }()
+	if !entry.isDir() || entry.uid() != iso.workerUID {
+		return fmt.Errorf("the folder %s is not a folder of the user of the worker", dir)
+	}
+	if err := removeACLs(entry); err != nil {
+		return err
+	}
+	if err := chownFD(entry, iso.workerUID, int(iso.gid)); err != nil {
+		return err
+	}
+	return chmodFD(entry, 0o710)
 }
 
 // tempDir makes a new folder in HOME that belongs to the restricted user.
@@ -988,6 +1305,7 @@ func (iso *isolation) killLeftovers() error {
 func (iso *isolation) end(_ context.Context) error {
 	iso.ended.Store(true)
 	defer iso.releaseSlot()
+	defer iso.dropRunFolder()
 
 	iso.stopping.Store(true)
 	iso.watchers.Wait()
@@ -996,9 +1314,9 @@ func (iso *isolation) end(_ context.Context) error {
 		err := stepError(iso.step, "stop the processes of the restricted user", "", killErr)
 		poison(err)
 		iso.closeProtected()
-		// Without the ACL entry, a process that survived cannot reach the
-		// work directory by its path.
-		return fmt.Errorf("%w: %w", ErrRunAborted, errors.Join(err, iso.restorePassDirs()))
+		// Without the ACL entry and the group of the private folder, a
+		// process that survived cannot reach the work directory by its path.
+		return fmt.Errorf("%w: %w", ErrRunAborted, errors.Join(err, iso.restorePassDirs(), iso.closeRunFolder()))
 	}
 
 	// The HOME goes before the checks: a file that the step linked from it, such

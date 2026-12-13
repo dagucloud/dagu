@@ -5,7 +5,9 @@ package untrusted
 
 import (
 	"context"
+	"errors"
 	"io"
+	"math"
 	"os"
 	"path/filepath"
 	goruntime "runtime"
@@ -65,6 +67,108 @@ func TestBeginWithRestrictedUserFails(t *testing.T) {
 		step, err := Begin(context.Background(), Request{StepName: "verify", Config: cfg, Log: io.Discard})
 		assert.Nil(t, step)
 		assert.ErrorContains(t, err, `untrusted step "verify": sandbox.uid must not be 0 or an ID of the worker user`)
+	}
+}
+
+// The ID of the restricted user must be neither the user ID, the primary
+// group ID nor the group ID of an account or a group of the account files,
+// whose members would pass the folders that the restricted group passes (Spec
+// 103, "The restricted user"). The IDs compare as numbers, so a leading zero
+// names the same ID. A row whose ID is not a number names no ID, as the C
+// library skips it, and a file that cannot be read fails the check.
+func TestCheckFreeID(t *testing.T) {
+	t.Parallel()
+
+	file := func(text string) func() (io.ReadCloser, error) {
+		return func() (io.ReadCloser, error) { return io.NopCloser(strings.NewReader(text)), nil }
+	}
+	files := func(passwd, group string) accountFiles {
+		return accountFiles{passwd: file(passwd), group: file(group)}
+	}
+	const root = "root:x:0:0:root:/root:/bin/sh\n"
+	for name, tc := range map[string]struct {
+		files accountFiles
+		want  string
+	}{
+		"free":           {files: files(root+"# alice:x:61000:61000\n\n", "root:x:0:\n")},
+		"malformed rows": {files: files(root+"+::::::\nbad:x:61000x:61000x::/:/bin/sh\nshort:x\n", "+:::\nbad:x:x61000:\n")},
+		"no files":       {files: accountFiles{passwd: func() (io.ReadCloser, error) { return nil, os.ErrNotExist }, group: func() (io.ReadCloser, error) { return nil, os.ErrNotExist }}},
+		"user account":   {files: files(root+"alice:x:61000:100::/home/alice:/bin/sh\n", ""), want: `the restricted user ID 61000 (sandbox.uid) is the user account "alice" of the host`},
+		"leading zero":   {files: files(root+"alice:x:061000:100::/home/alice:/bin/sh\n", ""), want: `the restricted user ID 61000 (sandbox.uid) is the user account "alice" of the host`},
+		// glibc reads an ID with strtoul: white space and a sign before the
+		// digits, and nothing after them.
+		"plus user":     {files: files(root+"alice:x:+61000:100::/:/bin/sh\n", ""), want: `the restricted user ID 61000 (sandbox.uid) is the user account "alice" of the host`},
+		"space user":    {files: files(root+"alice:x: 61000:100::/:/bin/sh\n", ""), want: `the restricted user ID 61000 (sandbox.uid) is the user account "alice" of the host`},
+		"tab user":      {files: files(root+"alice:x:\t+061000:100::/:/bin/sh\n", ""), want: `the restricted user ID 61000 (sandbox.uid) is the user account "alice" of the host`},
+		"plus primary":  {files: files(root+"bob:x:1001:+61000::/:/bin/sh\n", ""), want: `the restricted user ID 61000 (sandbox.uid) is the primary group of the user account "bob" of the host`},
+		"space primary": {files: files(root+"bob:x:1001: 61000::/:/bin/sh\n", ""), want: `the restricted user ID 61000 (sandbox.uid) is the primary group of the user account "bob" of the host`},
+		"plus group":    {files: files(root, "staff:x:+61000:\n"), want: `the restricted user ID 61000 (sandbox.uid) is the group "staff" of the host`},
+		"space group":   {files: files(root, "staff:x: 61000:\n"), want: `the restricted user ID 61000 (sandbox.uid) is the group "staff" of the host`},
+		// A minus sign negates at 64 bits before the clamp to 32 bits.
+		"negative wrap":   {files: files(root+"wrap:x:-18446744073709490616:1::/:/bin/sh\n", ""), want: `the restricted user ID 61000 (sandbox.uid) is the user account "wrap" of the host`},
+		"other spellings": {files: files(root+"neg:x:-61000:-61000::/:/bin/sh\nbig:x:4295028296:1::/:/bin/sh\ntail:x:61000 :1::/:/bin/sh\nsign:x:+ 61000:1::/:/bin/sh\n", "neg:x:-61000:\n")},
+		"primary group":   {files: files(root+"bob:x:1001:0061000::/home/bob:/bin/sh\n", ""), want: `the restricted user ID 61000 (sandbox.uid) is the primary group of the user account "bob" of the host`},
+		"group":           {files: files(root, "staff:x:61000:carol\n"), want: `the restricted user ID 61000 (sandbox.uid) is the group "staff" of the host`},
+		"unreadable file": {files: accountFiles{passwd: file(root), group: func() (io.ReadCloser, error) { return nil, errors.New("input/output error") }}, want: "read the account files of the host for the restricted user ID 61000 (sandbox.uid): input/output error"},
+	} {
+		err := checkFreeID(61000, tc.files)
+		if tc.want == "" {
+			assert.NoError(t, err, name)
+		} else {
+			assert.EqualError(t, err, tc.want, name)
+		}
+	}
+}
+
+// fileID reads an ID as strtoul of glibc in base 10 does at 64 bits, then
+// clamps it to 32 bits as the files parser of glibc does.
+func TestFileID(t *testing.T) {
+	t.Parallel()
+
+	for field, want := range map[string]uint32{
+		"61000":                   61000,
+		" +061000":                61000,
+		"-0":                      0,
+		"-1":                      math.MaxUint32,
+		"4294967296":              math.MaxUint32,
+		"18446744073709551615":    math.MaxUint32,
+		"-18446744073709551615":   1,
+		"-18446744073709551616":   math.MaxUint32,
+		"-18446744073709490616":   61000,
+		"99999999999999999999999": math.MaxUint32,
+	} {
+		got, ok := fileID(field)
+		assert.True(t, ok, field)
+		assert.Equal(t, want, got, field)
+	}
+	for _, field := range []string{"", " ", "+", "61000x", "61000 ", "+ 61000", "0x10"} {
+		_, ok := fileID(field)
+		assert.False(t, ok, field)
+	}
+}
+
+// A marker next to the work directory fails CheckWorkDir, at the place where
+// a step makes it, beside the resolved work directory, and at the place where
+// an earlier release made it, beside a link that names the work directory.
+func TestCheckWorkDirFindsBothMarkers(t *testing.T) {
+	t.Parallel()
+	if goruntime.GOOS == "windows" {
+		t.Skip("a symbolic link needs a privilege on Windows")
+	}
+
+	base := t.TempDir()
+	work := filepath.Join(base, "private", "work")
+	require.NoError(t, os.MkdirAll(work, 0o700))
+	link := filepath.Join(base, "link")
+	require.NoError(t, os.Symlink(work, link))
+	require.NoError(t, CheckWorkDir(link))
+
+	for _, marker := range []string{work + handoffSuffix, link + handoffSuffix} {
+		require.NoError(t, os.WriteFile(marker, nil, 0o600))
+		err := CheckWorkDir(link)
+		require.ErrorIs(t, err, ErrRunAborted, marker)
+		assert.ErrorContains(t, err, "not given back safely", marker)
+		require.NoError(t, os.Remove(marker))
 	}
 }
 

@@ -39,6 +39,7 @@ func beginUntrustedStep(ctx context.Context, node *Node) (context.Context, *untr
 		StepName:    step.Name,
 		Config:      config.GetConfig(ctx).Sandbox,
 		WorkDir:     GetDAGContext(ctx).RunWorkDir,
+		PrivateDir:  GetDAGContext(ctx).RunPrivateDir,
 		ManagedRoot: config.GetConfig(ctx).Paths.DAGRunWorkDir,
 		WorkingDir:  env.WorkingDir,
 		OutputLimit: maxOutputSize(ctx),

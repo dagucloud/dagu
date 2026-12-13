@@ -2287,6 +2287,87 @@ steps:
 	require.Equal(t, ir.TriggerTypeManual, finalType)
 }
 
+// With sandbox.mode: off, an untrusted step of a worker run, with and without
+// a workspace bundle, runs in the work directory of the run, and the worker
+// removes that directory when the task ends.
+func TestHandleStartUntrustedStepWithSandboxOff(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS == "windows" {
+		t.Skip("the step uses a POSIX shell")
+	}
+
+	th := test.Setup(t, test.WithConfigMutator(func(cfg *config.Config) {
+		cfg.Sandbox = config.SandboxConfig{Mode: config.SandboxModeOff}
+	}))
+	run := func(t *testing.T, task *coordinatorv1.Task, bundle []byte, out string) (same bool, workDir string) {
+		t.Helper()
+		client := &workspaceRemoteCoordinatorClient{mockRemoteCoordinatorClient: newMockRemoteCoordinatorClient(), data: bundle}
+		handler := &remoteTaskHandler{
+			workerID:          "sandbox-off-worker",
+			coordinatorClient: client,
+			dagRepository:     th.DAGRepository,
+			dagRunMgr:         th.DAGRunMgr,
+			serviceRegistry:   th.ServiceRegistry,
+			peerConfig:        config.Peer{Insecure: true},
+			config:            th.Config,
+		}
+		require.NoError(t, handler.handleStart(th.Context, task, false))
+		data, err := os.ReadFile(out) //nolint:gosec // A file of the test.
+		require.NoError(t, err)
+		lines := strings.Split(strings.TrimSpace(string(data)), "\n")
+		require.Len(t, lines, 2, string(data))
+		return lines[0] == "same", lines[1]
+	}
+	// step prints whether its working directory is the work directory of the
+	// run, and the work directory, to the file out.
+	step := func(out string) string {
+		return `    untrusted: true
+    run: |
+      if [ "$(pwd -P)" = "$(cd "$DAG_RUN_WORK_DIR" && pwd -P)" ]; then echo same; else echo other; fi > ` + out + `
+      echo "$DAG_RUN_WORK_DIR" >> ` + out + `
+`
+	}
+
+	t.Run("without a bundle", func(t *testing.T) {
+		out := filepath.Join(t.TempDir(), "out")
+		task := &coordinatorv1.Task{
+			Target:         "sandbox-off",
+			Definition:     "name: sandbox-off\nsteps:\n  - name: verify\n" + step(out),
+			DagRunId:       "run-off-1",
+			RootDagRunName: "sandbox-off",
+			RootDagRunId:   "run-off-1",
+		}
+		same, workDir := run(t, task, nil, out)
+		assert.True(t, same, "the step runs in the work directory")
+		assert.NoDirExists(t, workDir)
+	})
+	t.Run("with a bundle", func(t *testing.T) {
+		out := filepath.Join(t.TempDir(), "out")
+		root := t.TempDir()
+		require.NoError(t, os.WriteFile(filepath.Join(root, "data.txt"), []byte("data"), 0o600))
+		desc, archive, err := workspacebundle.PackDirectory(root, workspacebundle.PackOptions{
+			DAGPath:  "dag.yaml",
+			DAGData:  []byte("name: sandbox-off-bundle\nsteps:\n  - name: verify\n    dependencies: data.txt\n" + step(out)),
+			Includes: []string{"data.txt"},
+		})
+		require.NoError(t, err)
+		task := &coordinatorv1.Task{
+			Target:                     "sandbox-off-bundle",
+			DagRunId:                   "run-off-2",
+			RootDagRunName:             "sandbox-off-bundle",
+			RootDagRunId:               "run-off-2",
+			WorkspaceBundleDigest:      desc.Digest,
+			WorkspaceBundleSize:        desc.Size,
+			WorkspaceBundleDagPath:     desc.DAGPath,
+			WorkspaceBundleOriginalRef: desc.OriginalRef,
+			WorkspaceBundleResolvedRef: desc.ResolvedRef,
+		}
+		same, workDir := run(t, task, archive, out)
+		assert.True(t, same, "the step runs in the workspace of the run")
+		assert.NoDirExists(t, workDir)
+	})
+}
+
 func TestRemoteRunReporter_FinalizesSchedulerLogByClosingLiveWriterOnce(t *testing.T) {
 	t.Parallel()
 

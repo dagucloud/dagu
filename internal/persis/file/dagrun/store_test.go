@@ -333,6 +333,34 @@ func TestWorkDirStorePrunesDAGDir(t *testing.T) {
 	require.DirExists(t, workRoot)
 }
 
+// A work directory lies directly in the folder of its root run, the private
+// folder of the run (Spec 103), also in a project's folder below an explicit
+// work root. A child run's work directory is owner-only from its start.
+func TestWorkDirStorePrivateFolder(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	workRoot := filepath.Join(t.TempDir(), ".projects", "team")
+	store := NewWorkDirStore(workRoot, filepath.Join(t.TempDir(), "dag-runs"))
+	rootRef := ir.NewDAGRunRef("daily", "run-1")
+	tree := filepath.Join(workRoot, "daily", workDirName("run-1"))
+	refs := []dagrun.WorkDirRef{
+		{RootDAGRun: rootRef, DAGRun: rootRef},
+		{RootDAGRun: rootRef, DAGRun: ir.NewDAGRunRef("child", "child-1")},
+	}
+	for _, ref := range refs {
+		dir, private, err := store.MaterializeInPrivate(ctx, ref)
+		require.NoError(t, err)
+		assert.Equal(t, tree, private)
+		assert.Equal(t, private, filepath.Dir(dir))
+		if runtime.GOOS != "windows" && ref.DAGRun != ref.RootDAGRun {
+			info, err := os.Stat(dir)
+			require.NoError(t, err)
+			assert.Equal(t, os.FileMode(0o700), info.Mode().Perm())
+		}
+	}
+}
+
 func TestStoreRetriesLegacySubDAGRunInSameDirectory(t *testing.T) {
 	t.Parallel()
 
@@ -385,6 +413,12 @@ func TestStoreRetriesLegacySubDAGRunInSameDirectory(t *testing.T) {
 	})
 	require.NoError(t, err)
 	assert.Equal(t, legacyChildWorkDir, childWorkDir)
+
+	// A legacy work directory, in the run history, has no private folder.
+	rootWorkDir, private, err := repository.MaterializePrivateWorkDir(ctx, dagrun.WorkDirRef{DAGRun: rootRef})
+	require.NoError(t, err)
+	assert.Equal(t, legacyRootWorkDir, rootWorkDir)
+	assert.Empty(t, private)
 }
 
 func TestRepository(t *testing.T) {
