@@ -11,8 +11,10 @@
 # is gone. At a boot, the unit runs Dagu without the variable of a locked
 # keychain until a login unlocks it, and keeps Dagu stopped after Stop
 # Dagu. A stop ends only the host, whose service then stops on its
-# lifeline. The app turns on lingering and enables a user unit, so the
-# check never runs on a developer's computer.
+# lifeline. With a tray, which a stand-in StatusNotifierWatcher gives, the
+# app shows its icon with the menu of RFC 033 §Everyday use. The app turns
+# on lingering and enables a user unit, so the check never runs on a
+# developer's computer.
 #
 #   check-service.sh <AppImage>
 set -eu
@@ -171,6 +173,32 @@ unit_active() {
   systemctl --user is-active --quiet "$unit"
 }
 
+# Reports whether a connection on the session bus owns the name $1.
+owns_name() {
+  gdbus call --session --dest org.freedesktop.DBus --object-path /org/freedesktop/DBus \
+    --method org.freedesktop.DBus.NameHasOwner "$1" 2>/dev/null | grep -qF '(true,)'
+}
+
+# Prints the layout of the menu of the tray item that registered, with the
+# label of each item.
+tray_menu() {
+  read -r tray_name tray_path <"$tray_items"
+  menu=$(gdbus call --session --dest "$tray_name" --object-path "$tray_path" \
+    --method org.freedesktop.DBus.Properties.Get org.kde.StatusNotifierItem Menu |
+    sed -n "s/.*objectpath '\([^']*\)'.*/\1/p")
+  [ -n "$menu" ] || return 1
+  gdbus call --session --dest "$tray_name" --object-path "$menu" \
+    --method com.canonical.dbusmenu.GetLayout 0 -1 '[]'
+}
+
+# Reports whether the tray menu shows each of the labels.
+tray_shows() {
+  layout=$(tray_menu) || return 1
+  for label in "$@"; do
+    echo "$layout" | grep -qF "<'$label" || return 1
+  done
+}
+
 main_pid() {
   systemctl --user show --property=MainPID --value "$unit"
 }
@@ -210,6 +238,12 @@ create_keyring || fail "cannot create the login keyring: $(keyring_locked)"
 # so that the app does not ask whether another Dagu runs.
 sleep 35
 
+# A desktop with a tray: the app shows its icon, whose menu is read below.
+tray_items="$logs/tray-items"
+python3 "$(dirname "$0")/status-notifier-watcher.py" "$tray_items" >"$logs/tray-watcher.log" 2>&1 &
+watcher=$!
+wait_for 10 owns_name org.kde.StatusNotifierWatcher || fail "the stand-in tray did not start: $(cat "$logs/tray-watcher.log")"
+
 "$image" >"$logs/app-2.log" 2>&1 &
 app=$!
 wait_for 180 unit_active || fail "the app did not start its unit"
@@ -229,8 +263,13 @@ wait_for 30 python3 -c 'import json, sys; sys.exit(json.load(open(sys.argv[1])).
 echo "the app turned on lingering without sudo; the unit runs Dagu with no login session"
 wait_for 10 grep -qxF "Exec=\"$desktop/dagu-desktop.AppImage\" --hidden" "$HOME/.config/autostart/dagu-desktop.desktop" ||
   fail "the login item does not start the link to the active version"
+wait_for 30 test -s "$tray_items" || fail "the app showed no tray icon"
+wait_for 60 tray_shows "Dagu is running" "Schedules are running" "Open Dagu" "Settings" "Troubleshoot" \
+  "Pause Schedules" "Quit Dagu Desktop" || fail "the tray menu lacks an item: $(tray_menu 2>&1 | head -c 3000)"
+echo "showed the tray icon with its menu"
 
 kill "$app"
+kill "$watcher"
 rm -f "$image"
 pid=$(main_pid)
 kill -9 "$pid"

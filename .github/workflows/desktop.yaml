@@ -96,13 +96,14 @@ jobs:
 
       # libfuse2 and xvfb run the AppImage for the service check. As on a
       # desktop, polkit lets the app turn on lingering, and the user bus
-      # and GNOME Keyring give the service a keychain.
+      # and GNOME Keyring give the service a keychain. python3-gi stands in
+      # for the tray, and gdbus reads its menu.
       - name: Install the Linux build dependencies
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
           sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev libxdo-dev librsvg2-dev patchelf libfuse2 xvfb \
-            policykit-1 dbus-user-session gnome-keyring
+            policykit-1 dbus-user-session gnome-keyring python3-gi gir1.2-glib-2.0 libglib2.0-bin
 
       # The toolchain comes from desktop/rust-toolchain.toml.
       - name: Install Rust
