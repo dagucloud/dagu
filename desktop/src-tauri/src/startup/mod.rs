@@ -196,6 +196,11 @@ fn start(app: &AppHandle) -> Result<(), Quit> {
     }
     tray::poll_now(app);
     let username = bind_desktop_user(app, &desktop, &locator);
+    // A window that opened before the handoff shows the web UI of the
+    // previous version, whose files the new service no longer serves.
+    if service::handoff().is_some() {
+        window::reload(app);
+    }
     show_dagu(app, &locator, false);
     if let Candidate::Imported { report, .. } = candidate {
         welcome::open(
