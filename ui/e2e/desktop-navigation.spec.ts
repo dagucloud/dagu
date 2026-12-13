@@ -15,7 +15,8 @@ const bridge = fs
     path.join(__dirname, '../../desktop/src-tauri/src/window/bridge.js'),
     'utf8'
   )
-  .replace('/* desktop keys */', keys);
+  .replace('/* desktop keys */', keys)
+  .replace('__LOCALE__', JSON.stringify('en'));
 
 test.beforeEach(async ({ page }) => {
   await page.addInitScript(() =>

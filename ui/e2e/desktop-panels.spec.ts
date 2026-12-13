@@ -466,7 +466,8 @@ test('welcome asks to allow notifications, then opens their settings @webkit', a
       'Off. Turn on notifications for Dagu Desktop in System Settings.'
     )
   ).toBeVisible();
-  await expect(page.getByRole('status')).toBeEmpty();
+  // An empty status is hidden, so it is found by its ID.
+  await expect(page.locator('#status')).toBeEmpty();
   await page.getByRole('button', { name: 'Open System Settings…' }).click();
   await expect
     .poll(() => calls)
