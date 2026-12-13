@@ -175,6 +175,7 @@ type catalogRecord struct {
 	ConnectionID string       `json:"connection_id"`
 	Service      string       `json:"service"`
 	ListedAt     time.Time    `json:"listed_at"`
+	Generation   int64        `json:"generation,omitempty"`
 	Tools        []toolRecord `json:"tools"`
 }
 
@@ -561,6 +562,7 @@ func catalogToRecord(connectionID string, catalog *connection.Catalog) *catalogR
 		ConnectionID: connectionID,
 		Service:      catalog.Service,
 		ListedAt:     catalog.ListedAt,
+		Generation:   catalog.Generation,
 		Tools:        make([]toolRecord, 0, len(catalog.Tools)),
 	}
 	for _, tool := range catalog.Tools {
@@ -579,7 +581,7 @@ func catalogToRecord(connectionID string, catalog *connection.Catalog) *catalogR
 }
 
 func catalogFromRecord(rec *catalogRecord) *connection.Catalog {
-	catalog := &connection.Catalog{Service: rec.Service, ListedAt: rec.ListedAt, Tools: make([]connection.Tool, 0, len(rec.Tools))}
+	catalog := &connection.Catalog{Service: rec.Service, ListedAt: rec.ListedAt, Generation: rec.Generation, Tools: make([]connection.Tool, 0, len(rec.Tools))}
 	for _, tool := range rec.Tools {
 		catalog.Tools = append(catalog.Tools, connection.Tool(tool))
 	}

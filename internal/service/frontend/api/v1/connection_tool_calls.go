@@ -23,7 +23,6 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/auth"
 	"github.com/dagucloud/dagu/v2/internal/connection"
 	"github.com/dagucloud/dagu/v2/internal/connection/mcpclient"
-	"github.com/dagucloud/dagu/v2/internal/connection/toolcatalog"
 	"github.com/dagucloud/dagu/v2/internal/runtime/builtin/mcp"
 )
 
@@ -86,10 +85,10 @@ func (a *API) CallConnectionTool(ctx context.Context, request api.CallConnection
 	if err != nil {
 		return nil, err
 	}
-	// Nothing a static connection's server returns is shown before the MCP
-	// gateway, so the call is refused before any request.
+	// A static connection's call results are not yet cleaned of its
+	// values, so the call is refused before any request.
 	if conn.Grant == connection.GrantStatic {
-		return nil, badConnectionRequest(toolcatalog.ErrStaticTools.Error())
+		return nil, badConnectionRequest("Try it does not call the tools of a static mcp connection yet")
 	}
 	body := valueOf(request.Body)
 	server := valueOf(body.Server)

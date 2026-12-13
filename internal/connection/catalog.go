@@ -13,7 +13,12 @@ import (
 type Catalog struct {
 	Service  string
 	ListedAt time.Time
-	Tools    []Tool
+	// Generation is the credential generation of the static mcp
+	// connection whose listing saved the catalog, or 0 for any other
+	// connection. A static connection's catalog of another generation
+	// reads as missing.
+	Generation int64
+	Tools      []Tool
 }
 
 // Tool is one tool of a catalog, as the MCP server describes it.

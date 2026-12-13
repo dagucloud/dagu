@@ -174,6 +174,8 @@ type Config struct {
 	CacheTokens bool
 	// OnStatusChange, when set, receives each status change that the
 	// broker's own writes make, after the connection's lock is released.
+	// StaticRejected reports while it holds the lock, as the connect
+	// engine does for the same connections.
 	OnStatusChange func(context.Context, StatusChange)
 }
 

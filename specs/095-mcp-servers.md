@@ -26,19 +26,28 @@ Implemented so far:
   with the stored values, and the status follows the table there. A
   Test answers one result, for the service `""`, with the fixed text of
   the failure. Nothing the server returns is kept, shown, or logged.
-- `GET /connections/{name}/tools` and Try it
-  (`POST /connections/{name}/tools/{tool}/call`) refuse a static
-  connection before any request, and no tool catalog is kept for it. A
-  connection whose create stopped before its credential was written
-  shows as `broken`.
+- The tool catalog of a static connection, read by
+  `GET /connections/{name}/tools` and by the editor's stored catalogs,
+  under the rules of a checked listing in Spec 107
+  [Tool Catalog](107-connections.md#tool-catalog) and the removal of
+  [Credentials](#credentials) for tool listings, with the outcomes
+  `connection_changed`, `catalog_unsafe`, `catalog_too_large`, and
+  `upstream_unavailable`. A listing of a connection that is not
+  `connected` sends no request and fails with `reconnect_required`, and
+  a 401 changes the status as [Connection Status](#connection-status)
+  states. A stored catalog of the credential's generation serves readers
+  whatever the status, as for an OAuth connection.
+- Try it (`POST /connections/{name}/tools/{tool}/call`) refuses a static
+  connection before any request. A connection whose create stopped
+  before its credential was written shows as `broken`.
 - Admission: every consumer of Spec 107 but `mcp_servers` refuses a
   static connection, and so do the token broker and the coordinator's
   token answers to workers. A run on a worker fails admission with a
   loopback `resource`.
 
-The tool catalog of a static connection, its tools listing and Try it,
-the removal of the values from what the server returns, `mcp_servers`,
-the [MCP Gateway](#mcp-gateway), the CLI, and the
+Try it of a static connection, the removal of the values from tool
+results and confirmation requests, `mcp_servers`, the
+[MCP Gateway](#mcp-gateway), the CLI, and the
 [User Interface](#user-interface) come later. Until then `dagu validate`
 refuses `mcp_servers` on `agent.run`, `harness.run`, and `chat.completion`
 steps.
@@ -49,6 +58,7 @@ The gateway comes in this order, each step working on its own:
    `GET /connections/{name}/tools`, under the rules of Spec 107
    [Tool Catalog](107-connections.md#tool-catalog) and
    [Credentials](#credentials), and then Try it, as Credentials states.
+   The catalog is implemented; Try it is not.
 2. `mcp_servers` on `chat.completion`. `dagu validate` accepts it, and
    rejects a Google preset and an inline entry, naming the entry. A run
    makes the checks of [Tools](#tools) and [Tool Names](#tool-names)
@@ -422,10 +432,14 @@ gateway in its process. A CLI reaches it through the
   its process does.
 - Before a catalog is saved, and before anything that the server returns
   reaches a worker, a model, a CLI, or a log, the gateway removes from it
-  the static values, `resource` past its host with each decoded segment
-  of its path and each value of its query, and each OAuth token that it
-  holds or mints. It removes each value as written and as JSON escapes
-  it. This covers tool names, descriptions, input schemas, annotations,
+  the static values, `resource` past its host, and each OAuth token that
+  it holds or mints. Of `resource`, the whole path past the host and the
+  whole query count where they end at a token boundary: the end of the
+  text, or a byte other than a letter, a digit, or one of `-._~:`. Each
+  segment of the path and each value of the query, as written and
+  decoded, counts on its own anywhere when it has at least 8 bytes, so a
+  path such as `/mcp` leaves the word `mcp` alone. It removes each value
+  as written and as JSON escapes it. This covers tool names, descriptions, input schemas, annotations,
   result text, `structuredContent`, and the content of tool errors.
 - Removal never changes what a tool does. A listing fails with
   `catalog_unsafe` when such a value is in a tool name, in a key of a

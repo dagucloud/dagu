@@ -277,7 +277,8 @@ func TestUpdateStaticConnection(t *testing.T) {
 
 // Create, rotation, and Test list the tools with the stored values, once
 // each; read, list, the tools endpoint, Try it, and delete send nothing.
-// The tools endpoint and Try it refuse a static connection.
+// The tools endpoint lists a static connection's tools, which the editor's
+// read of stored catalogs then returns. Try it refuses the connection.
 func TestStaticConnectionRoutes(t *testing.T) {
 	t.Parallel()
 	srv := newStaticServer(t, listTool)
@@ -301,15 +302,25 @@ func TestStaticConnectionRoutes(t *testing.T) {
 	_, err = f.api.ListConnections(manager, apigen.ListConnectionsRequestObject{Params: apigen.ListConnectionsParams{Workspace: params}})
 	require.NoError(t, err)
 	tools, err := f.api.ListConnectionTools(manager, apigen.ListConnectionToolsRequestObject{Name: "docs", Params: apigen.ListConnectionToolsParams{Workspace: params}})
-	requireStatus(t, http.StatusBadRequest, expectResponse[apigen.ListConnectionTools200JSONResponse](tools, err))
-	assert.ErrorContains(t, err, "not available until the MCP gateway")
+	require.NoError(t, expectResponse[apigen.ListConnectionTools200JSONResponse](tools, err))
+	servers := tools.(apigen.ListConnectionTools200JSONResponse).Servers
+	require.Len(t, servers, 1)
+	assert.Nil(t, servers[0].Error)
+	require.Len(t, servers[0].Tools, 1)
+	assert.Equal(t, "search", servers[0].Tools[0].Name)
+	require.Equal(t, int64(12), srv.requests.Load())
+	stored, err := f.api.StoredConnectionTools(manager, "docs", params)
+	require.NoError(t, err)
+	require.Len(t, stored, 1)
+	assert.Equal(t, servers[0].Tools, stored[0].Tools)
+
 	call, err := f.api.CallConnectionTool(manager, apigen.CallConnectionToolRequestObject{
 		Name: "docs", Tool: "search", Params: apigen.CallConnectionToolParams{Workspace: params}, Body: &apigen.CallConnectionToolJSONRequestBody{},
 	})
 	requireStatus(t, http.StatusBadRequest, expectResponse[apigen.CallConnectionTool200JSONResponse](call, err))
 	deleted, err := f.api.DeleteConnection(manager, apigen.DeleteConnectionRequestObject{Name: "docs", Params: apigen.DeleteConnectionParams{Workspace: params}})
 	require.NoError(t, expectResponse[apigen.DeleteConnection204Response](deleted, err))
-	assert.Equal(t, int64(9), srv.requests.Load())
+	assert.Equal(t, int64(12), srv.requests.Load())
 }
 
 // A create whose status write fails after its credential was stored
