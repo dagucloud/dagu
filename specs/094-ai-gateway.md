@@ -77,7 +77,7 @@ step keys, the adapters, and the short rules of
 token delivery to workers, and [Spec 108](108-peer-transport.md) for the
 link between a worker and the coordinator.
 [Spec 091](091-agent-node.md), [Spec 092](092-agent-workers.md), and
-[Spec 103](103-untrusted-steps.md) define the steps and workers that use
+[Spec 103](103-agent-sandbox.md) define the steps and workers that use
 the gateway.
 
 ## Scope
@@ -184,7 +184,7 @@ single point of failure for their model requests.
 | An admin, and a manager of the project | Trusted. They add and rotate keys, as Spec 093 [Credentials](093-model-connections.md#credentials) states |
 | The coordinator and the server | Trusted. They hold the keys and use them |
 | The Dagu worker process | Trusted for the attempts dispatched to it. It never holds a key |
-| The CLI agent, its processes, and an untrusted step | Not trusted. See Spec 092 and Spec 103 |
+| The CLI agent and its processes | Not trusted. See Spec 092 and Spec 103 |
 | A worker with a stolen claim token or certificate | Trusted for the attempts that the token or certificate proves, while their leases last |
 | The provider | Trusted with the key and with the data of each request |
 
@@ -590,8 +590,8 @@ Code repeats a 401 that lacks this header. See
   run read at its start, so a change applies from the next run.
 - A process that cannot read the connection or decrypt its key fails the
   request with `connection_unavailable`.
-- The key is in the memory of the process of the run. An untrusted step is
-  safe from it only as the restricted user of Spec 103. Spec 093
+- The key is in the memory of the process of the run. An agent is safe
+  from it only with the sandbox of Spec 103. Spec 093
   [Policy](093-model-connections.md#policy) states what a step that runs as
   the Dagu user can read.
 
@@ -628,7 +628,7 @@ can send one, so it gets no audit line, only the line of the step log.
   proxy (Spec 105), not from the gateway. A step with a model connection
   needs no model route in the proxy.
 - The proxy keeps serving other traffic, such as the git clone and push of
-  a trusted step.
+  a step of the author.
 - The gateway calls each provider directly. It reads no proxy variable of
   the environment.
 

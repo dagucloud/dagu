@@ -449,7 +449,8 @@ resource ID is the name when it holds one skill.
 
 ## Security
 
-The text of a skill is untrusted content. A skill can try to direct a model against its purpose.
+The text of a skill is content that a model must not obey blindly. A skill can try to direct a
+model against its purpose.
 Only a person with the developer role writes a skill, and the audit log records each change.
 
 A skill never adds a tool and never adds a permission. The key `allowed-tools` is informational:

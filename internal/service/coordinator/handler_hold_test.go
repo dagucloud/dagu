@@ -446,7 +446,10 @@ func TestDispatchConnectionTaskWaitsForTokenWorker(t *testing.T) {
 	assert.ErrorContains(t, err, `worker node "worker-gpu": no workers match the required selector: the DAG declares connections`)
 }
 
-// A run with an untrusted step goes only to a worker that reports a sandbox
+// sandboxDefinition is a definition whose agent.run step needs a sandbox.
+const sandboxDefinition = "steps:\n  - name: verify\n    action: agent.run\n    with: {prompt: hello, provider: claude}\n"
+
+// A run with an agent.run step goes only to a worker that reports a sandbox
 // mode, user or off. While no matching worker reports one, the run waits
 // under the sandbox conditions, or is refused with the hold off, and a
 // worker without a mode, as an older worker, never takes it.
@@ -457,7 +460,7 @@ func TestDispatchSandboxTaskWaitsForSandboxWorker(t *testing.T) {
 	sandboxTask := func(runID string) *coordinatorv1.Task {
 		task := cpuTask(runID)
 		task.WorkerSelector = gpu
-		task.Definition = "steps:\n  - name: verify\n    untrusted: true\n    run: make test\n"
+		task.Definition = sandboxDefinition
 		return task
 	}
 
@@ -574,7 +577,7 @@ func TestHeldSandboxDispatchFailsWithSpecError(t *testing.T) {
 
 	f := newHoldFixture(t, holdWait)
 	task := cpuTask("run-sandbox")
-	task.Definition = "steps:\n  - name: verify\n    untrusted: true\n    run: make test\n"
+	task.Definition = sandboxDefinition
 	_, err := f.h.Dispatch(t.Context(), &coordinatorv1.DispatchRequest{Task: task})
 	require.NoError(t, err)
 	unmatched := cpuTask("run-unmatched")
@@ -619,7 +622,7 @@ func TestSandboxShortfallAmongProjectWorkers(t *testing.T) {
 		}
 		task := cpuTask("run-project")
 		task.Project = convert.ProjectScopeToProto(weather)
-		task.Definition = "steps:\n  - name: verify\n    untrusted: true\n    run: make test\n"
+		task.Definition = sandboxDefinition
 
 		_, err := f.h.Dispatch(t.Context(), &coordinatorv1.DispatchRequest{Task: task})
 		if wait == 0 {
@@ -668,7 +671,7 @@ func TestDispatchRetryKeepsQueueForSandboxRefusal(t *testing.T) {
 	task.WorkerSelector = map[string]string{"type": "gpu"}
 	task.AttemptId, task.QueueName = "attempt-1", "agents"
 	task.Definition = "params:\n  - name: other\n    default: x\nqueue: ${params.lane}\n" +
-		"steps:\n  - name: verify\n    untrusted: true\n    run: make test\n"
+		sandboxDefinition
 	_, err := f.h.Dispatch(t.Context(), &coordinatorv1.DispatchRequest{Task: task})
 	assert.Equal(t, codes.FailedPrecondition, status.Code(err), err)
 	assert.Equal(t, "no worker has a sandbox: set sandbox.mode in the configuration of a worker that runs in a container", status.Convert(err).Message())
@@ -982,7 +985,7 @@ func TestBoundDispatchFailsWhenWorkerLosesSandbox(t *testing.T) {
 		WorkerID: "tokyo-gw", LastHeartbeatAt: time.Now().UnixMilli(), SandboxMode: new("off"),
 	}))
 	task := boundTask("run-bound")
-	task.Definition = "steps:\n  - name: verify\n    untrusted: true\n    run: make test\n"
+	task.Definition = sandboxDefinition
 	_, err := f.h.Dispatch(t.Context(), &coordinatorv1.DispatchRequest{Task: task})
 	require.NoError(t, err)
 

@@ -34,11 +34,11 @@ func (e Context) StepContext(step ir.Step) Context {
 }
 
 // SharedContext returns the context of the run for a DAG-level value that
-// reaches every step, such as the DAG container. In a DAG with step scope its
-// scope holds no secret (Spec 103); AllSecrets still returns every secret of
-// the run.
+// reaches every step, such as the DAG container. In a DAG with step scope or
+// with an agent.run step its scope holds no secret (Spec 103); AllSecrets
+// still returns every secret of the run.
 func (e Context) SharedContext() Context {
-	if e.EnvScope == nil || !e.DAG.HasSecretStepScope() {
+	if e.EnvScope == nil || !e.DAG.SharedValuesReadNoSecret() {
 		return e
 	}
 	return e.withSecretScope(ir.StepSecretScope{Scoped: true})

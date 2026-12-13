@@ -25,6 +25,7 @@ import (
 	"golang.org/x/oauth2"
 
 	apigen "github.com/dagucloud/dagu/v2/api/v1"
+	"github.com/dagucloud/dagu/v2/internal/aigateway"
 	"github.com/dagucloud/dagu/v2/internal/audit"
 	"github.com/dagucloud/dagu/v2/internal/auth"
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
@@ -35,6 +36,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/connection/connect/google"
 	"github.com/dagucloud/dagu/v2/internal/connection/connect/mcpauth"
 	"github.com/dagucloud/dagu/v2/internal/connection/mcpclient/mcpprobe"
+	"github.com/dagucloud/dagu/v2/internal/connection/modelcatalog"
 	"github.com/dagucloud/dagu/v2/internal/connection/toolcatalog"
 	persisfile "github.com/dagucloud/dagu/v2/internal/persis/file"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
@@ -500,6 +502,15 @@ type connectionsFixture struct {
 
 func newConnectionsFixture(t *testing.T, opts ...apiv1.APIOption) *connectionsFixture {
 	t.Helper()
+	return newConnectionsFixtureWith(t, false, opts...)
+}
+
+// newConnectionsFixtureWith is newConnectionsFixture whose API, with
+// readsModels, reads the model catalogs of model connections from their
+// providers. Only a test whose providers are local servers asks for it,
+// since a create or a key change starts a read in the background.
+func newConnectionsFixtureWith(t *testing.T, readsModels bool, opts ...apiv1.APIOption) *connectionsFixture {
+	t.Helper()
 	dataDir := t.TempDir()
 	cfg := &config.Config{
 		Paths: config.PathsConfig{DataDir: dataDir, WorkspacesDir: filepath.Join(dataDir, "workspaces")},
@@ -552,6 +563,15 @@ func newConnectionsFixture(t *testing.T, opts ...apiv1.APIOption) *connectionsFi
 		apiv1.WithWorkspaceStore(workspaces),
 		apiv1.WithAuditService(audit.New(f.audit)),
 	}, opts...)
+	if readsModels {
+		models, err := aigateway.NewModelsReader(tokens)
+		require.NoError(t, err)
+		modelCatalog, err := modelcatalog.New(modelcatalog.Config{
+			Store: watched, Locks: stores.ConnectionLocks(), CatalogLocks: stores.ConnectionCatalogLocks(), Fetcher: models,
+		})
+		require.NoError(t, err)
+		opts = append(opts, apiv1.WithModelCatalog(modelCatalog))
+	}
 	f.api = apiv1.New(nil, nil, nil, nil, runtime.Manager{}, cfg, nil, nil, prometheus.NewRegistry(), nil, opts...)
 	require.NoError(t, workspaces.Create(t.Context(), workspace.NewWorkspace("ops", "")))
 	return f
@@ -1028,6 +1048,14 @@ func TestConnectionEndpointRoles(t *testing.T) {
 		}},
 		{"ListConnectionTools", auth.RoleDeveloper, func(f *connectionsFixture, ctx context.Context) error {
 			_, err := f.api.ListConnectionTools(ctx, apigen.ListConnectionToolsRequestObject{Name: missing, Params: apigen.ListConnectionToolsParams{Workspace: ops}})
+			return err
+		}},
+		{"GetConnectionModels", auth.RoleDeveloper, func(f *connectionsFixture, ctx context.Context) error {
+			_, err := f.api.GetConnectionModels(ctx, apigen.GetConnectionModelsRequestObject{Name: missing, Params: apigen.GetConnectionModelsParams{Workspace: ops}})
+			return err
+		}},
+		{"ReloadConnectionModels", auth.RoleDeveloper, func(f *connectionsFixture, ctx context.Context) error {
+			_, err := f.api.ReloadConnectionModels(ctx, apigen.ReloadConnectionModelsRequestObject{Name: missing, Params: apigen.ReloadConnectionModelsParams{Workspace: ops}})
 			return err
 		}},
 		{"CallConnectionTool", auth.RoleDeveloper, func(f *connectionsFixture, ctx context.Context) error {

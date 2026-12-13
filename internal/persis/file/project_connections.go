@@ -273,6 +273,22 @@ func (s *projectConnections) SaveCatalog(ctx context.Context, conn *connection.C
 	return st.SaveCatalog(ctx, conn, catalog)
 }
 
+func (s *projectConnections) ModelCatalog(ctx context.Context, conn *connection.Connection) (*connection.ModelCatalog, error) {
+	st, err := s.connStore(ctx, conn)
+	if err != nil || st == nil {
+		return nil, notFound(err, connection.ErrCatalogNotFound)
+	}
+	return st.ModelCatalog(ctx, conn)
+}
+
+func (s *projectConnections) SaveModelCatalog(ctx context.Context, conn *connection.Connection, catalog *connection.ModelCatalog, held func() error) error {
+	st, err := s.connStore(ctx, conn)
+	if err != nil || st == nil {
+		return notFound(err, connection.ErrNotFound)
+	}
+	return st.SaveModelCatalog(ctx, conn, catalog, held)
+}
+
 // connStore returns the store of conn's owner, or the server's for a nil
 // conn, which it refuses.
 func (s *projectConnections) connStore(ctx context.Context, conn *connection.Connection) (connection.Store, error) {

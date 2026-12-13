@@ -10,90 +10,7 @@ import (
 
 	"github.com/dagucloud/dagu/v2/conformance/harness"
 	"github.com/stretchr/testify/assert"
-	"github.com/stretchr/testify/require"
 )
-
-// tokenEnv sets the process variable that the secret TOKEN of the fixtures
-// reads.
-var tokenEnv = []string{"SPEC103_TOKEN=spec103-token-value"}
-
-// Spec 103, "Without isolation": with no sandbox.mode, an untrusted step fails
-// before it starts with the reason sandbox_required. The message names the
-// line to add and the configuration file to add it to.
-func TestUntrustedStepFailsWithoutSandbox(t *testing.T) {
-	t.Parallel()
-
-	dagu := harness.NewRunner(t)
-	result := dagu.RunWithEnv(tokenEnv, "start", "untrusted_plain.yaml")
-	result.ExpectNonZeroExitCode()
-	out := result.Stdout() + result.Stderr()
-	require.Contains(t, out, `untrusted step "verify": sandbox_required: this step needs a sandbox. `+
-		`To run it as the Dagu user, set "sandbox: {mode: off}" in "`)
-	require.Contains(t, out, `config.yaml"; to isolate it as a restricted user, run Dagu in a container with mode: user instead.`)
-	assert.Contains(t, out, "push:done", "the trusted step before it ran")
-	assert.NotContains(t, out, "verify:done", "the untrusted step did not start")
-	assert.NotContains(t, out, "after:done", "a step after the failed step did not run")
-}
-
-// Spec 103, "Rules in every process" and "Without isolation": with
-// sandbox.mode: off, the untrusted step runs as the process user, without the
-// secrets and the DAGU_ variables, and its log says that the sandbox is off.
-// The process warns at start and names the key. The value of the secret never
-// shows.
-func TestSandboxOffRunsWithAWarning(t *testing.T) {
-	t.Parallel()
-
-	dagu := harness.NewRunner(t)
-	result := dagu.RunWithEnv(tokenEnv, "start", "--config", "sandbox_off_config.yaml", "untrusted_plain.yaml")
-	result.ExpectExitCode(0)
-	out := result.Stdout() + result.Stderr()
-	for _, want := range []string{
-		"push:token", "push:marker", "push:done",
-		"verify:done", "after:done",
-		// Only the warning at start has this text; the step log does not.
-		"an untrusted step runs as the Dagu user",
-		"sandbox: off (this step runs as the Dagu user)",
-	} {
-		require.Contains(t, out, want)
-	}
-	assert.NotContains(t, out, "verify:token")
-	assert.NotContains(t, out, "verify:marker")
-	assert.NotContains(t, out, "spec103-token-value")
-}
-
-// Spec 103, "The key": a handler step runs a process on the host, so it can
-// be untrusted, and it runs as any untrusted step. Without a sandbox it fails
-// with the reason sandbox_required. With sandbox.mode: off it runs without the
-// secrets and the DAGU_ variables.
-func TestUntrustedHandler(t *testing.T) {
-	t.Parallel()
-
-	t.Run("without sandbox", func(t *testing.T) {
-		t.Parallel()
-
-		dagu := harness.NewRunner(t)
-		result := dagu.RunWithEnv(tokenEnv, "start", "untrusted_handler.yaml")
-		result.ExpectNonZeroExitCode()
-		out := result.Stdout() + result.Stderr()
-		require.Contains(t, out, "sandbox_required")
-		assert.Contains(t, out, "build:done", "the step before the handler ran")
-		assert.NotContains(t, out, "exit:done", "the untrusted handler did not start")
-	})
-
-	t.Run("sandbox off", func(t *testing.T) {
-		t.Parallel()
-
-		dagu := harness.NewRunner(t)
-		result := dagu.RunWithEnv(tokenEnv, "start", "--config", "sandbox_off_config.yaml", "untrusted_handler.yaml")
-		result.ExpectExitCode(0)
-		out := result.Stdout() + result.Stderr()
-		require.Contains(t, out, "exit:done")
-		require.Contains(t, out, "sandbox: off (this step runs as the Dagu user)")
-		assert.NotContains(t, out, "exit:token")
-		assert.NotContains(t, out, "exit:marker")
-		assert.NotContains(t, out, "spec103-token-value")
-	})
-}
 
 // Spec 103, "The restricted user": an invalid block sandbox stops the process
 // at start. The error names the keys and the value.
@@ -138,13 +55,13 @@ func TestSandboxRangeCheckedAtExecution(t *testing.T) {
 
 	for _, args := range [][]string{
 		{"config", "--config", "own_uid_config.yaml"},
-		{"validate", "--config", "own_uid_config.yaml", "untrusted_plain.yaml"},
-		{"dry", "--config", "own_uid_config.yaml", "untrusted_plain.yaml"},
+		{"validate", "--config", "own_uid_config.yaml", "push.yaml"},
+		{"dry", "--config", "own_uid_config.yaml", "push.yaml"},
 	} {
-		dagu.RunWithEnv(tokenEnv, args...).ExpectExitCode(0)
+		dagu.Run(args...).ExpectExitCode(0)
 	}
 
-	start := dagu.RunWithEnv(tokenEnv, "start", "--config", "own_uid_config.yaml", "untrusted_plain.yaml")
+	start := dagu.Run("start", "--config", "own_uid_config.yaml", "push.yaml")
 	start.ExpectNonZeroExitCode()
 	start.ExpectStderrContains(rangeErr)
 	assert.NotContains(t, start.Stdout()+start.Stderr(), "push:done", "no step ran")
@@ -183,23 +100,17 @@ func TestSandboxVariableStopsTheProcess(t *testing.T) {
 	assert.NotContains(t, result.Stdout()+result.Stderr(), "a-secret-value")
 }
 
-// Spec 103, "Errors": dagu validate rejects the key untrusted where it is not
-// valid, secrets on an untrusted step, and (Spec 104) an output of an
-// untrusted step in a command or in a condition that runs as a command.
-func TestValidateRejectsUntrusted(t *testing.T) {
+// Spec 104: dagu validate rejects an output of an agent.run step in a command
+// or in a condition that runs as a command.
+func TestValidateRejectsAgentOutput(t *testing.T) {
 	t.Parallel()
 
 	for _, tc := range []struct {
 		fixture string
 		message []string
 	}{
-		{"untrusted_action.yaml", []string{"untrusted is valid only on a step with run, command or script, or with the action harness.run"}},
-		{"untrusted_container.yaml", []string{"untrusted is not valid on a step with container"}},
-		{"untrusted_defaults.yaml", []string{"defaults.untrusted", `the key "untrusted" is not valid in defaults; set it on each step`}},
-		{"untrusted_foreach_body.yaml", []string{"foreach.steps[0].untrusted", `the key "untrusted" is not valid in a step of foreach.steps`}},
-		{"untrusted_secrets.yaml", []string{`untrusted step "verify" cannot have the key secrets`}},
-		{"untrusted_output_in_run.yaml", []string{`step "gate" refers to ${steps.verify.outputs.verdict}, data of the untrusted step "verify"`}},
-		{"untrusted_output_in_precondition.yaml", []string{"steps[1].preconditions[0].condition", `step "push" refers to ${steps.verify.outputs.verdict}, data of the untrusted step "verify"`}},
+		{"agent_output_in_run.yaml", []string{`step "gate" refers to ${steps.verify.outputs.verdict}, data of the agent.run step "verify"`}},
+		{"agent_output_in_precondition.yaml", []string{"steps[1].preconditions[0].condition", `step "push" refers to ${steps.verify.outputs.verdict}, data of the agent.run step "verify"`}},
 	} {
 		t.Run(tc.fixture, func(t *testing.T) {
 			t.Parallel()

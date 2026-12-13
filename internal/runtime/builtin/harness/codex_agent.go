@@ -286,7 +286,7 @@ func mergeCodexCalls(items, calls []string) []string {
 
 // codexNoSkills is the mountSkills of codex, which mounts no skill in this
 // version.
-func codexNoSkills(context.Context, *untrusted.Step, string, []ir.SkillEntry) (string, func() error, error) {
+func codexNoSkills(context.Context, *untrusted.Step, skillsDirFunc, []ir.SkillEntry) (string, func() error, error) {
 	return "", func() error { return nil }, nil
 }
 

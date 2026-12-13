@@ -33,6 +33,11 @@ const notificationSegment = ".notification"
 
 const upperCaseEscape = '~'
 
+// modelCatalogID names a model connection's catalog among the tool catalogs
+// of its connection. A model connection has no MCP service, so no tool
+// catalog of it shares the name.
+const modelCatalogID = "models"
+
 // ConnectionStore persists OAuth apps, connections, token state, and tool
 // catalogs in four collections.
 type ConnectionStore struct {
@@ -562,6 +567,49 @@ func (s *ConnectionStore) SaveCatalog(ctx context.Context, conn *connection.Conn
 		return nil, err
 	}
 	return catalogFromRecord(stored), nil
+}
+
+func (s *ConnectionStore) ModelCatalog(ctx context.Context, conn *connection.Connection) (*connection.ModelCatalog, error) {
+	if conn == nil || !s.holds(conn.Key()) {
+		return nil, connection.ErrCatalogNotFound
+	}
+	rec, err := s.catalogs.get(ctx, s.catalogRecordID(conn.Key(), modelCatalogID), connection.ErrCatalogNotFound)
+	if err != nil {
+		return nil, err
+	}
+	var stored modelCatalogRecord
+	if err := persis.Decode(rec, &stored); err != nil {
+		return nil, fmt.Errorf("connection store: decode model catalog: %w", err)
+	}
+	if stored.ConnectionID != conn.ID {
+		return nil, connection.ErrCatalogNotFound
+	}
+	return modelCatalogFromRecord(&stored), nil
+}
+
+func (s *ConnectionStore) SaveModelCatalog(ctx context.Context, conn *connection.Connection, catalog *connection.ModelCatalog, callerHeld func() error) error {
+	if conn == nil || catalog == nil {
+		return errors.New("connection store: connection and model catalog cannot be nil")
+	}
+	if !s.holds(conn.Key()) {
+		return connection.ErrNotFound
+	}
+	return s.lifecycle.Do(ctx, func(held func() error) error {
+		if err := s.ensureCurrent(ctx, conn); err != nil {
+			return err
+		}
+		state, err := s.TokenState(ctx, conn)
+		if err != nil {
+			return err
+		}
+		if state.Generation != catalog.Generation {
+			return connection.ErrStaleCatalog
+		}
+		// The collection checks both leases under the record's lock, right
+		// before it writes.
+		guarded := persis.WithWriteGuard(ctx, func() error { return errors.Join(held(), callerHeld()) })
+		return s.catalogs.put(guarded, s.catalogRecordID(conn.Key(), modelCatalogID), modelCatalogToRecord(conn.ID, catalog))
+	})
 }
 
 func (s *ConnectionStore) encodeApp(app *connection.App) ([]byte, error) {

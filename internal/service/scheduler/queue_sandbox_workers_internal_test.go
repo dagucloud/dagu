@@ -16,29 +16,29 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/ir"
 )
 
-// A queued run with an untrusted step waits under the sandbox condition
+// A queued run with an agent.run step waits under the sandbox condition
 // while no matching worker reports a sandbox mode, as an older worker does,
 // and goes to a worker with user or off. A run without one takes any
 // matching worker. The coordinator's refusal maps to the same condition.
-func TestQueuedUntrustedRunWaitsForSandboxWorker(t *testing.T) {
+func TestQueuedAgentRunWaitsForSandboxWorker(t *testing.T) {
 	t.Parallel()
 
 	now := time.Now()
 	labels := map[string]string{"gpu": "true"}
-	untrusted := &ir.DAG{Name: "verify", WorkerSelector: labels, Steps: []ir.Step{{Name: "verify", Untrusted: true}}}
+	agent := &ir.DAG{Name: "verify", WorkerSelector: labels, Steps: []ir.Step{{Name: "verify", AgentRun: &ir.AgentRun{Provider: "claude"}}}}
 	worker := dispatch.WorkerHeartbeatRecord{WorkerID: "gpu-1", Labels: labels, LastHeartbeatAt: now.UnixMilli(), SandboxMode: new("")}
 
-	available, defs := workerAvailableInSnapshot([]dispatch.WorkerHeartbeatRecord{worker}, now, time.Minute, untrusted, nil, false)
+	available, defs := workerAvailableInSnapshot([]dispatch.WorkerHeartbeatRecord{worker}, now, time.Minute, agent, nil, false)
 	assert.False(t, available)
 	assert.Equal(t, noSandboxWorkerConditionDefs, defs)
 
-	trusted := &ir.DAG{Name: "build", WorkerSelector: labels, Steps: []ir.Step{{Name: "build"}}}
-	available, _ = workerAvailableInSnapshot([]dispatch.WorkerHeartbeatRecord{worker}, now, time.Minute, trusted, nil, false)
-	assert.True(t, available, "a run without an untrusted step takes a worker without a mode")
+	build := &ir.DAG{Name: "build", WorkerSelector: labels, Steps: []ir.Step{{Name: "build"}}}
+	available, _ = workerAvailableInSnapshot([]dispatch.WorkerHeartbeatRecord{worker}, now, time.Minute, build, nil, false)
+	assert.True(t, available, "a run without an agent.run step takes a worker without a mode")
 
 	for _, mode := range []config.SandboxMode{config.SandboxModeUser, config.SandboxModeOff} {
 		worker.SandboxMode = new(string(mode))
-		available, _ = workerAvailableInSnapshot([]dispatch.WorkerHeartbeatRecord{worker}, now, time.Minute, untrusted, nil, false)
+		available, _ = workerAvailableInSnapshot([]dispatch.WorkerHeartbeatRecord{worker}, now, time.Minute, agent, nil, false)
 		assert.True(t, available, mode)
 	}
 
@@ -46,7 +46,7 @@ func TestQueuedUntrustedRunWaitsForSandboxWorker(t *testing.T) {
 	// only worker of the project has none.
 	outside := dispatch.WorkerHeartbeatRecord{WorkerID: "gpu-2", Labels: labels, LastHeartbeatAt: now.UnixMilli(), SandboxMode: new("off")}
 	inside := dispatch.WorkerHeartbeatRecord{WorkerID: "gpu-3", Labels: labels, LastHeartbeatAt: now.UnixMilli(), SandboxMode: new(""), Projects: true}
-	available, defs = workerAvailableInSnapshot([]dispatch.WorkerHeartbeatRecord{outside, inside}, now, time.Minute, untrusted, nil, true)
+	available, defs = workerAvailableInSnapshot([]dispatch.WorkerHeartbeatRecord{outside, inside}, now, time.Minute, agent, nil, true)
 	assert.False(t, available)
 	assert.Equal(t, noSandboxWorkerConditionDefs, defs)
 

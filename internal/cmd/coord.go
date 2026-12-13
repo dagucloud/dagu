@@ -303,6 +303,7 @@ func newCoordinator(
 		ConnectionTokens:          tokens,
 		ConnectionsEnabled:        cfg.ConnectionsEnabled,
 		ModelGateway:              models,
+		SkillsDir:                 ctx.projectSkillsDir(),
 		Projects:                  coordinatorProjectSource(cfg, projects),
 		ProjectsEnabled:           cfg.ProjectsEnabled,
 		NodeInventory:             nodeInventory,

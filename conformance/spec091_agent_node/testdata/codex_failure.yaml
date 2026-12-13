@@ -14,7 +14,6 @@ steps:
       prompt: ${SCENARIO}
   - id: after
     depends: [review]
-    untrusted: false
     env:
       - CODE: ${review.exit_code}
     with: { shell: bash }

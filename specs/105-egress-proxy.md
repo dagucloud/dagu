@@ -30,7 +30,7 @@ This spec does not define:
 
 In the deployment of [Spec 092](092-agent-workers.md#network), a worker that runs agent steps
 reaches the outside only through this proxy and the coordinator. The proxy limits where requests
-go, keeps the destinations of trusted steps closed to the agent, and can add a model API key that
+go, keeps the destinations of the other steps closed to the agent, and can add a model API key that
 the agent never sees.
 
 ```text
@@ -123,9 +123,9 @@ egress proxy: allow POST api.anthropic.com:443 (upstream): client credential x-a
 
 ## Destinations with a proxy credential
 
-These options open a destination only to a client that sends the proxy credential. A trusted step,
-such as a clone or a push, gets the credential as a step secret
-([Spec 103](103-untrusted-steps.md#step-secrets)). The agent does not get it.
+These options open a destination only to a client that sends the proxy credential. A step that is
+not an agent step, such as a clone or a push, gets the credential as a step secret
+([Spec 103](103-agent-sandbox.md#step-secrets)). The agent does not get it.
 
 | Option | Rule |
 | --- | --- |
@@ -160,12 +160,11 @@ The upstream can be a destination of `--allow-with-credential`. The upstream rou
 credential, because the proxy itself opens the connection. A client cannot open a tunnel to the
 same host without the credential, so it cannot send a key of its own there.
 
-A trusted step gives the credential to git in the proxy URL, in a step variable. The token and the
+A step gives the credential to git in the proxy URL, in a step variable. The token and the
 credential are never in an argument:
 
 ```yaml
   - id: clone
-    untrusted: false
     secrets: [GIT_TOKEN, PROXY_CREDENTIAL]
     env:
       - https_proxy: http://git:${PROXY_CREDENTIAL}@egress-proxy:8081
@@ -224,7 +223,7 @@ sends `POST https://api.openai.com/v1/chat/completions` with the real key.
 ## Limits
 
 - An agent can send data to a destination that the proxy allows.
-- A destination of `--allow` is open to the agent. Put a destination that only trusted steps need in
+- A destination of `--allow` is open to the agent. Put a destination that only the other steps need in
   `--allow-with-credential`.
 - The proxy sees the name of a `CONNECT`, not the name inside TLS. A destination of `--allow` whose
   servers also serve a destination of `--allow-with-credential`, such as two hosts behind one CDN,

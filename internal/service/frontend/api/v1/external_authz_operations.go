@@ -295,6 +295,7 @@ var externalOperations = map[string][]externalCheck{
 	"ListConnectionProviders":    {{extauthz.ActionConnectionsRead, scopeProject}},
 	"ListConnectionTemplates":    {{extauthz.ActionConnectionsRead, scopeProject}},
 	"ListConnectionTools":        {{extauthz.ActionConnectionsRead, scopeProject}},
+	"GetConnectionModels":        {{extauthz.ActionConnectionsRead, scopeProject}},
 	"ListOAuthApps":              {{extauthz.ActionConnectionsRead, scopeProject}},
 	"GetOAuthApp":                {{extauthz.ActionConnectionsRead, scopeProject}},
 
@@ -303,6 +304,7 @@ var externalOperations = map[string][]externalCheck{
 	"DeleteConnection":                {{extauthz.ActionConnectionsWrite, scopeProject}},
 	"ImportConnection":                {{extauthz.ActionConnectionsWrite, scopeProject}},
 	"TestConnection":                  {{extauthz.ActionConnectionsWrite, scopeProject}},
+	"ReloadConnectionModels":          {{extauthz.ActionConnectionsWrite, scopeProject}},
 	"FetchConnectionToken":            {{extauthz.ActionConnectionsWrite, scopeProject}},
 	"StartConnectionAuthorization":    {{extauthz.ActionConnectionsWrite, scopeProject}},
 	"CompleteConnectionAuthorization": {{extauthz.ActionConnectionsWrite, scopeProject}},

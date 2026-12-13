@@ -18,7 +18,6 @@ steps:
         - name: broken
   - id: check
     depends: [review]
-    untrusted: false
     env:
       - TOOL_CALLS: ${steps.review.outputs.tool_calls}
     with: { shell: bash }

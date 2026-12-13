@@ -300,7 +300,7 @@ type DAG struct {
 	// credentials from, each named by field path. They resolve at run start
 	// and never become environment variables.
 	CredentialRefs []secretref.Ref `json:"credentialRefs,omitempty"`
-	// SecretStepScope is true when a step is untrusted or has the key secrets.
+	// SecretStepScope is true when a step has the key secrets.
 	// A step then gets only the secrets that its list names (Spec 103).
 	SecretStepScope bool `json:"secretStepScope,omitempty"`
 	// RunStartSecrets names the secrets that a DAG-level field that only Dagu

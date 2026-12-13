@@ -441,10 +441,10 @@ func readAgentRunProvider(ctx stepBuildContext, src agentRunSource) (string, err
 }
 
 // inheritAgentRunModel gives the step the connection and model of the
-// DAG-level llm block (Spec 093 "Keys"). An agent node is untrusted, so a
-// provider with an adapter that names no connection takes llm.connection,
-// and a step on that connection with no model takes llm.model. A step on a
-// connection with no model fails.
+// DAG-level llm block (Spec 093 "Keys"). An agent node never uses the CLI's
+// own sign-in, so a provider with an adapter that names no connection takes
+// llm.connection, and a step on that connection with no model takes
+// llm.model. A step on a connection with no model fails.
 func inheritAgentRunModel(ctx stepBuildContext, src agentRunSource, run *ir.AgentRun) error {
 	var dagLLM *ir.LLMConfig
 	if ctx.dag != nil {
