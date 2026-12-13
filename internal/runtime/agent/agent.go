@@ -1062,9 +1062,11 @@ func (a *Agent) Run(ctx context.Context) (runErr error) {
 		if gateway := a.newModelGateway(); gateway != nil {
 			contextOpts = append(contextOpts, runtime.WithModelGateway(gateway))
 		}
-		if gateway := a.newMCPGateway(); gateway != nil {
-			contextOpts = append(contextOpts, runtime.WithMCPGateway(gateway))
-		}
+	}
+	// A step with an empty mcp_servers needs the gateway too, in a run that
+	// declares no connection.
+	if gateway := a.newMCPGateway(); gateway != nil {
+		contextOpts = append(contextOpts, runtime.WithMCPGateway(gateway))
 	}
 
 	if a.workDir != "" {

@@ -111,7 +111,7 @@ func TestMCPServersErrors(t *testing.T) {
 		{name: "Preset", servers: "[work/gmail]", field: "mcp_servers[0]", wantErr: `the entry "work/gmail" names a Google preset`},
 		{name: "PresetObject", servers: "[{connection: work, server: gmail}]", wantErr: `the entry "work/gmail" names a Google preset`},
 		{name: "Inline", servers: "[{name: docs, url: \"https://docs.example.com/mcp\", headers: {x-api-key: key-secret}}]", field: "mcp_servers[0]", wantErr: `the entry "docs" is an inline entry`},
-		{name: "Null", servers: "null", field: "with.mcp_servers", wantErr: "mcp_servers must be a list of entries, got null"},
+		{name: "Null", servers: "null", field: "llm.mcp_servers", wantErr: "mcp_servers must be a list of entries, got null"},
 		{name: "Reference", servers: `["${CONN}"]`, wantErr: "must be a literal name, not a reference"},
 		{name: "BadName", servers: "[Docs]", wantErr: "must be up to 63 lowercase letters"},
 		{name: "Duplicate", servers: "[docs, {connection: docs}]", field: "mcp_servers[1]", wantErr: `two entries name the connection "docs"`},
@@ -134,6 +134,12 @@ func TestMCPServersErrors(t *testing.T) {
 			}
 		})
 	}
+
+	// A legacy chat step's llm block refuses null as the action form does.
+	_, err := spec.LoadYAML(context.Background(), []byte(
+		"steps:\n  - type: chat\n    llm: {provider: openai, model: gpt-5, mcp_servers: null}\n    messages:\n      - role: user\n        content: Hi.\n"))
+	require.ErrorContains(t, err, "llm.mcp_servers")
+	require.ErrorContains(t, err, "mcp_servers must be a list of entries, got null")
 
 	for name, yaml := range map[string]string{
 		"DAGLevel":  "llm:\n  provider: openai\n  model: gpt-5\n  mcp_servers: [docs]\nsteps:\n  - action: chat.completion\n    with: {prompt: Hi.}\n",

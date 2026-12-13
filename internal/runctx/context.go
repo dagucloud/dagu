@@ -674,6 +674,10 @@ func WithModelGateway(gateway ModelGateway) ContextOption {
 // mcp_servers and holds their credentials, so no step holds one (Spec 095
 // "MCP Gateway").
 type MCPGateway interface {
+	// Admit reports whether a step of the run may use the gateway, before
+	// the step reads any catalog: it fails with an outcome of Spec 095
+	// Errors when the run cannot, such as connection_forbidden.
+	Admit(ctx context.Context) error
 	// Tools returns the tool catalog of conn's MCP server that an attempt
 	// starts with. It fails with reconnect_required while conn is not
 	// connected or its app is invalid, and with an outcome of Spec 095

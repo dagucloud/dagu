@@ -19,7 +19,8 @@ import (
 const ConnectionConsumerMCPServers = connection.ConsumerMCPServers
 
 const (
-	// mcpServersKey is the key of chat.completion's with.
+	// mcpServersKey is the key of chat.completion's with and of a step's
+	// llm block.
 	mcpServersKey          = "mcp_servers"
 	mcpServerKeyConnection = "connection"
 	mcpServerKeyTools      = "tools"
@@ -161,6 +162,17 @@ func mcpServerConnections(dag *ir.DAG) []ir.ConnectionRef {
 		}
 	})
 	return refs
+}
+
+// rejectNullMCPServers refuses a null mcp_servers in the llm block of raw,
+// a step's normalized map, which is the only place where a null key still
+// differs from a missing one.
+func rejectNullMCPServers(raw map[string]any) error {
+	llm, _ := raw["llm"].(map[string]any)
+	if v, ok := llm[mcpServersKey]; ok && v == nil {
+		return ir.NewValidationError("llm."+mcpServersKey, nil, fmt.Errorf("%s must be a list of entries, got null", mcpServersKey))
+	}
+	return nil
 }
 
 // inlineUnsupported refuses the inline entry raw by its name, and leaves out

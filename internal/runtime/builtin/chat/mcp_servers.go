@@ -43,7 +43,15 @@ type pinnedTool struct {
 // offered tools by the name that the model sees.
 func (e *Executor) pinMCPTools(ctx context.Context) (map[string]pinnedTool, error) {
 	rCtx := runtime.GetDAGContext(ctx)
-	if rCtx.MCPGateway == nil || rCtx.Connections == nil {
+	if rCtx.MCPGateway == nil {
+		return nil, errNoMCPGateway
+	}
+	if err := rCtx.MCPGateway.Admit(ctx); err != nil {
+		return nil, err
+	}
+	// A run gets its connections when it declares one, so only an empty
+	// mcp_servers runs without them.
+	if len(e.step.LLM.MCPServers) > 0 && rCtx.Connections == nil {
 		return nil, errNoMCPGateway
 	}
 	// sources maps each name of the step's catalog to the tool that gives

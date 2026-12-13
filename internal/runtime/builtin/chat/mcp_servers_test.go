@@ -180,6 +180,8 @@ func (mcpConnections) Connection(_ context.Context, name string) (*connection.Co
 // with reconnect_required for any other, as for a pending connection.
 type fakeMCPGateway map[string]*connection.Catalog
 
+func (fakeMCPGateway) Admit(context.Context) error { return nil }
+
 func (g fakeMCPGateway) Tools(_ context.Context, conn *connection.Connection) (*connection.Catalog, error) {
 	if catalog, ok := g[conn.Name]; ok {
 		return catalog, nil

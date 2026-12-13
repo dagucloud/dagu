@@ -163,6 +163,8 @@ func (c *remoteConnections) MCPGateway() runtime.MCPGateway {
 // process of its parent.
 type childMCPGateway struct{}
 
+func (childMCPGateway) Admit(context.Context) error { return errChildMCPServers }
+
 func (childMCPGateway) Tools(context.Context, *connection.Connection) (*connection.Catalog, error) {
 	return nil, errChildMCPServers
 }

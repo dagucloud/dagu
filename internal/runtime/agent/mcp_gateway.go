@@ -68,6 +68,9 @@ type storeMCPGateway struct {
 	checker *storeConnectionChecker
 }
 
+// Admit lets every step of a local run use the gateway.
+func (storeMCPGateway) Admit(context.Context) error { return nil }
+
 // Tools checks that conn is connected and its app valid through a broker
 // that reads the live status, as a token request without a kept token
 // does, and then returns the catalog that the gateway reads.
@@ -88,8 +91,11 @@ func (g storeMCPGateway) Tools(ctx context.Context, conn *connection.Connection)
 }
 
 // newMCPGateway returns the MCP gateway of the run's steps, or nil when its
-// checker has none.
+// checker has none or the run is a workflow test case.
 func (a *Agent) newMCPGateway() runtime.MCPGateway {
+	if a.testSideEffects != nil {
+		return nil
+	}
 	source, ok := a.connectionChecker.(MCPGatewaySource)
 	if !ok {
 		return nil

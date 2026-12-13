@@ -338,3 +338,26 @@ func TestMCPGatewayPending(t *testing.T) {
 	_, err = store.Catalog(ctx, conn, "mcp-gateway")
 	require.ErrorIs(t, err, connection.ErrCatalogNotFound)
 }
+
+// A local chat step with an empty mcp_servers, in a run that declares no
+// connection, makes its start checks and fails with mcp_calls_not_enabled.
+func TestAgent_EmptyMCPServers(t *testing.T) {
+	t.Parallel()
+
+	th := test.Setup(t)
+	dag := th.DAG(t, `
+steps:
+  - name: ask
+    action: chat.completion
+    with: {provider: openai, model: gpt-4o, prompt: Hi., mcp_servers: []}
+`)
+	stores := file.NewServerStores(th.Config)
+	checker := agent.NewStoreConnectionChecker(stores.ConnectionStore, stores.ConnectionLocks(), stores.ConnectionCatalogLocks(), nil)
+	dagAgent := dag.Agent(test.WithAgentOptions(agent.Options{ConnectionChecker: checker}))
+	require.Error(t, dagAgent.Run(dagAgent.Context))
+
+	nodes := dagAgent.Status(th.Context).Nodes
+	require.Len(t, nodes, 1)
+	require.Equal(t, ir.NodeFailed, nodes[0].Status)
+	require.Contains(t, nodes[0].Error, "mcp_calls_not_enabled")
+}
