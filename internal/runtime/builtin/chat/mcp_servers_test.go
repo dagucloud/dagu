@@ -38,7 +38,7 @@ func TestMCPServersPinned(t *testing.T) {
 
 	exec, err := newChatExecutor(ctx, step)
 	require.NoError(t, err)
-	servers, err := exec.(*Executor).pinMCPTools(ctx)
+	servers, err := exec.(*Executor).pinMCPTools(ctx, gateway)
 	require.NoError(t, err)
 	pinned := make(map[string][]string)
 	for _, server := range servers {

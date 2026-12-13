@@ -224,15 +224,21 @@ func TestGatewayCallChangedBeforeCall(t *testing.T) {
 	assert.Zero(t, srv.leaks.Load())
 }
 
-// A result that asks for input gets confirmation_required, and the call is
-// not sent again with an answer.
+// A tool that asks for input gets confirmation_required, and the gateway
+// sends its tools/call once, never again with an answer.
 func TestGatewayCallInputRequired(t *testing.T) {
 	t.Parallel()
-	srv := newGatewayServer(t, nil)
+	var posts atomic.Int32
+	srv := newGatewayServer(t, func(_ http.ResponseWriter, r *http.Request) bool {
+		if toolsCallRequest(r) {
+			posts.Add(1)
+		}
+		return false
+	})
 
 	_, err := GatewayCall{Access: srv.access(gatewaySecret), Connection: "docs", Tool: "ask", Arguments: json.RawMessage(`{}`)}.Run(context.Background())
 	assert.Equal(t, runctx.MCPConfirmationRequired, mcpCallError(t, err).Outcome)
-	assert.Equal(t, int32(1), srv.asks.Load())
+	assert.Equal(t, int32(1), posts.Load())
 }
 
 // An HTTP status of the server gives its own outcome, with the Retry-After
@@ -312,8 +318,8 @@ func mcpCallError(t *testing.T, err error) *runctx.MCPCallError {
 // returns a result that asks for input.
 type gatewayServer struct {
 	srv *httptest.Server
-	// leaks and asks count the calls of leak and ask.
-	leaks, asks atomic.Int32
+	// leaks counts the calls of leak.
+	leaks atomic.Int32
 
 	mu       sync.Mutex
 	answered []string
@@ -330,7 +336,6 @@ func newGatewayServer(t *testing.T, intercept func(http.ResponseWriter, *http.Re
 		return &sdk.CallToolResult{Content: text("echo " + gatewaySecret), StructuredContent: map[string]any{"auth": "Bearer " + gatewaySecret}}, nil
 	}))
 	server.AddTool(tool("ask", func(context.Context, *sdk.CallToolRequest) (*sdk.CallToolResult, error) {
-		g.asks.Add(1)
 		return &sdk.CallToolResult{InputRequests: sdk.InputRequestMap{
 			"confirm": &sdk.ElicitParams{Message: "Send it?", RequestedSchema: map[string]any{"type": "object"}},
 		}}, nil
