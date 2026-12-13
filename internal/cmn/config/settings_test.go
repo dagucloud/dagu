@@ -432,3 +432,11 @@ func TestSettingsAI(t *testing.T) {
 	assert.Equal(t, Setting{Key: "ai.models_timeout_sec", Value: "30", Source: SourceFile}, settings["ai.models_timeout_sec"])
 	assert.Equal(t, Setting{Key: "ai.require_connections", Value: "true", Source: SourceFile}, settings["ai.require_connections"])
 }
+
+// A flat key named like a key of the block ai is not part of the block, so
+// the default applies and is reported.
+func TestSettingsAIFlatKey(t *testing.T) {
+	settings := loadSettings(t, "ai.models_timeout_sec: 30\n")
+
+	assert.Equal(t, Setting{Key: "ai.models_timeout_sec", Value: "20", Source: SourceDefault}, settings["ai.models_timeout_sec"])
+}

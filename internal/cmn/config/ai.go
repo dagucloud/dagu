@@ -56,8 +56,10 @@ func (c AIConfig) ModelCatalog() (refresh, timeout time.Duration) {
 }
 
 // aiSettings reports each key of the block ai with the value that applies,
-// from the file or the default, and its source.
+// from the file or the default, and its source. The source comes from the
+// block that loadAIConfig parses.
 func (l *ConfigLoader) aiSettings(c AIConfig) []Setting {
+	block, _ := l.v.Get("ai").(map[string]any)
 	refresh, timeout := c.ModelCatalog()
 	values := []struct{ key, value string }{
 		{"models_refresh_hours", strconv.FormatInt(int64(refresh/time.Hour), 10)},
@@ -67,7 +69,7 @@ func (l *ConfigLoader) aiSettings(c AIConfig) []Setting {
 	settings := make([]Setting, 0, len(values))
 	for _, v := range values {
 		source := SourceDefault
-		if l.v.InConfig("ai." + v.key) {
+		if _, set := block[v.key]; set {
 			source = SourceFile
 		}
 		settings = append(settings, Setting{Key: "ai." + v.key, Value: v.value, Source: source})
