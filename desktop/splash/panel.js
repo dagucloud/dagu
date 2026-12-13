@@ -41,6 +41,8 @@ function desktopPanel(read, render) {
   const progressDelay = 200;
   let revision = 0;
   let busy = false;
+  // Set when the app said the view changed while a command ran.
+  let changed = false;
   let copyNotice;
 
   function say(message, state = '') {
@@ -88,6 +90,7 @@ function desktopPanel(read, render) {
       controls.removeAttribute('aria-busy');
       busy = false;
       if (close) close.disabled = false;
+      if (changed) reread();
       if (document.activeElement === document.body) {
         focused.focus({ preventScroll: true });
       }
@@ -122,11 +125,19 @@ function desktopPanel(read, render) {
     });
   }
   retry.addEventListener('click', refresh);
-  // The app tells the panel once the user answers the OS's question.
-  window.addEventListener('dagu:refresh', () => {
-    if (busy) return;
+  // Reads the view again once the user answered the OS's question, which
+  // the status no longer asks for.
+  function reread() {
+    changed = false;
     say('');
     refresh();
+  }
+
+  // The app tells the panel once the user answers, also while a command
+  // runs.
+  window.addEventListener('dagu:refresh', () => {
+    if (busy) changed = true;
+    else reread();
   });
   window.addEventListener('focus', () => {
     if (!busy) refresh();
