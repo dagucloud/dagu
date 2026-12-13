@@ -1326,6 +1326,12 @@ func ownerOf(info fs.FileInfo) (uid, gid int) {
 	return int(stat.Uid), int(stat.Gid)
 }
 
+// holds reports whether the range holds the ID id, as os gives it.
+func (r idRange) holds(id int) bool {
+	n := uint64(idBits(id))
+	return n >= uint64(r.first) && n-uint64(r.first) < r.size
+}
+
 // writableBy reports whether a user or a group of ids can write the
 // folder path or put another folder in its place: it can write the folder, it
 // can make the folder or a missing folder on the way, or it can rename a

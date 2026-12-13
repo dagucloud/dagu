@@ -257,12 +257,6 @@ type idRange struct {
 	size  uint64
 }
 
-// holds reports whether the range holds the ID id, as os gives it.
-func (r idRange) holds(id int) bool {
-	n := uint64(idBits(id))
-	return n >= uint64(r.first) && n-uint64(r.first) < r.size
-}
-
 // idBits returns the 32 bits of an ID that os gives as an int, which is
 // negative for an ID above 2147483647 where int has 32 bits.
 func idBits(id int) uint32 {
