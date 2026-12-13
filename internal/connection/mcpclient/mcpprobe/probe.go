@@ -2,12 +2,14 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 // Package mcpprobe checks whether an MCP server answers a static mcp
-// connection's credential (Spec 095 Connection Status). A probe sends at
-// most three requests of the streamable HTTP transport, each on its own
-// HTTP/1.1 connection to the stored URL:
+// connection's credential (Spec 095 Connection Status), and lists its
+// tools for the connection's catalog (Spec 107 Tool Catalog). A probe
+// sends at most three requests of the streamable HTTP transport, and a
+// listing one more tools/list per page, each on its own HTTP/1.1
+// connection to the stored URL:
 //
-//	initialize -> notifications/initialized -> tools/list
-//	     '-- any failure, a 401 included, ends the probe here
+//	initialize -> notifications/initialized -> tools/list [-> tools/list ...]
+//	     '-- any failure, a 401 included, ends the probe or listing here
 //
 // It trusts nothing that the server returns. It follows no redirect,
 // reads every response through a cap, takes from a response only the one
@@ -53,6 +55,13 @@ const (
 	requestTimeout = 10 * time.Second
 	// probeTimeout bounds a whole probe.
 	probeTimeout = 20 * time.Second
+	// listBodyBytes and listRequestTimeout bound each response of a
+	// listing, server-sent events included, before it is decoded.
+	listBodyBytes      = 8 << 20
+	listRequestTimeout = 30 * time.Second
+	// maxListPages bounds the pages of one listing, so a server that pages
+	// without end cannot hold it.
+	maxListPages = 1000
 )
 
 // Request bodies and JSON-RPC IDs. The IDs are compared as raw JSON.
@@ -99,6 +108,7 @@ const (
 	Rejected
 	// NotMCP: the server broke the protocol.
 	NotMCP
+	// TooLarge: an answer was over its cap, or a listing over its pages.
 	TooLarge
 )
 
@@ -133,9 +143,10 @@ func (r Result) Reason() string {
 type Client struct {
 	roots *x509.CertPool
 	// The fields below replace the defaults in tests.
-	dial           func(ctx context.Context, network, addr string) (net.Conn, error)
-	requestTimeout time.Duration
-	probeTimeout   time.Duration
+	dial               func(ctx context.Context, network, addr string) (net.Conn, error)
+	requestTimeout     time.Duration
+	probeTimeout       time.Duration
+	listRequestTimeout time.Duration
 }
 
 // New returns a client that verifies servers with roots, or with the
@@ -145,10 +156,11 @@ type Client struct {
 // server sends before the request (see gatedConn).
 func New(roots *x509.CertPool) *Client {
 	return &Client{
-		roots:          roots,
-		dial:           (&net.Dialer{}).DialContext,
-		requestTimeout: requestTimeout,
-		probeTimeout:   probeTimeout,
+		roots:              roots,
+		dial:               (&net.Dialer{}).DialContext,
+		requestTimeout:     requestTimeout,
+		probeTimeout:       probeTimeout,
+		listRequestTimeout: listRequestTimeout,
 	}
 }
 
@@ -160,21 +172,81 @@ func New(roots *x509.CertPool) *Client {
 func (c *Client) Probe(ctx context.Context, cred connection.StaticCredential, current func(context.Context) error) (Result, error) {
 	ctx, cancel := context.WithTimeout(ctx, c.probeTimeout)
 	defer cancel()
-	target, err := url.Parse(cred.Resource)
-	if err != nil || target.Scheme != "https" || target.Hostname() == "" {
+	s, ok := c.open(cred, maxBodyBytes, c.requestTimeout)
+	if !ok {
 		return Result{Outcome: Unreachable}, nil
 	}
-	transport := c.transport()
-	defer transport.CloseIdleConnections()
-	s := &session{
-		c: c, target: target, header: credentialHeader(cred),
+	defer s.close()
+	return s.run(ctx, current, s.initialize, s.initialized, s.listTools)
+}
+
+// List lists the tools of the server at cred.Resource with cred's values,
+// as Probe does, and then asks for each further page. It passes the tools
+// of each page, as the server wrote each one, to page. Each response is
+// read up to 8 MiB and 30 seconds before it is decoded; a larger one, or a
+// listing of more than 1,000 pages, ends as TooLarge. ctx bounds the whole
+// listing. current is called as Probe calls it, and an error of current
+// or page ends the listing and is returned. Every other ending is a
+// Result.
+func (c *Client) List(ctx context.Context, cred connection.StaticCredential, current func(context.Context) error, page func([]json.RawMessage) error) (Result, error) {
+	s, ok := c.open(cred, listBodyBytes, c.listRequestTimeout)
+	if !ok {
+		return Result{Outcome: Unreachable}, nil
+	}
+	defer s.close()
+	if r, err := s.run(ctx, current, s.initialize, s.initialized); r.Outcome != OK || err != nil {
+		return r, err
+	}
+	cursor := ""
+	for n := 1; ; n++ {
+		if n > maxListPages {
+			return Result{Outcome: TooLarge}, nil
+		}
+		var tools []json.RawMessage
+		var next string
+		r, err := s.run(ctx, current, func(ctx context.Context) Result {
+			var r Result
+			// ID 1 is initialize's.
+			tools, next, r = s.listPage(ctx, strconv.Itoa(n+1), cursor)
+			return r
+		})
+		if r.Outcome != OK || err != nil {
+			return r, err
+		}
+		if err := page(tools); err != nil {
+			return Result{}, err
+		}
+		if next == "" {
+			return Result{}, nil
+		}
+		cursor = next
+	}
+}
+
+// open returns the session of one probe or listing of cred, whose
+// responses are read up to bodyLimit bytes and timeout each. It reports
+// false for a URL that is not HTTPS.
+func (c *Client) open(cred connection.StaticCredential, bodyLimit int64, timeout time.Duration) (*session, bool) {
+	target, err := url.Parse(cred.Resource)
+	if err != nil || target.Scheme != "https" || target.Hostname() == "" {
+		return nil, false
+	}
+	transport := c.transport(timeout)
+	return &session{
+		target: target, header: credentialHeader(cred),
+		bodyLimit: bodyLimit, requestTimeout: timeout, transport: transport,
 		client: &http.Client{
 			Transport: transport,
 			// A 3xx is answered as Redirect, never followed.
 			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 		},
-	}
-	for _, step := range []func(context.Context) Result{s.initialize, s.initialized, s.listTools} {
+	}, true
+}
+
+// run sends steps in order until one fails. Before each it calls current,
+// whose error ends the run.
+func (s *session) run(ctx context.Context, current func(context.Context) error, steps ...func(context.Context) Result) (Result, error) {
+	for _, step := range steps {
 		if ctx.Err() != nil {
 			return Result{Outcome: Timeout}, nil
 		}
@@ -190,18 +262,22 @@ func (c *Client) Probe(ctx context.Context, cred connection.StaticCredential, cu
 	return Result{}, nil
 }
 
-// transport returns the HTTP/1.1 transport of one probe: one request per
-// connection, no proxy, no compression, and no HTTP/2, also not through
-// ALPN.
-func (c *Client) transport() *http.Transport {
+func (s *session) close() { s.transport.CloseIdleConnections() }
+
+// transport returns the HTTP/1.1 transport of one probe or listing: one
+// request per connection, no proxy, no compression, and no HTTP/2, also
+// not through ALPN. timeout bounds each dial and response header.
+func (c *Client) transport(timeout time.Duration) *http.Transport {
 	return &http.Transport{
-		DialTLSContext:         c.dialTLS,
+		DialTLSContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
+			return c.dialTLS(ctx, network, addr, timeout)
+		},
 		DisableKeepAlives:      true,
 		DisableCompression:     true,
 		ForceAttemptHTTP2:      false,
 		TLSNextProto:           map[string]func(string, *tls.Conn) http.RoundTripper{},
 		MaxResponseHeaderBytes: maxHeaderBytes,
-		ResponseHeaderTimeout:  c.requestTimeout,
+		ResponseHeaderTimeout:  timeout,
 		// TLSHandshakeTimeout does not apply: dialTLS bounds its handshake.
 	}
 }
@@ -210,9 +286,9 @@ func (c *Client) transport() *http.Transport {
 // server as the transport's default configuration does, offering only
 // HTTP/1.1. The connection it returns holds back reads until the first
 // write.
-func (c *Client) dialTLS(ctx context.Context, network, addr string) (net.Conn, error) {
+func (c *Client) dialTLS(ctx context.Context, network, addr string, timeout time.Duration) (net.Conn, error) {
 	// The transport detaches a dial from the request's deadline.
-	ctx, cancel := context.WithTimeout(ctx, c.requestTimeout)
+	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	host, _, err := net.SplitHostPort(addr)
 	if err != nil {
@@ -253,12 +329,15 @@ func credentialHeader(cred connection.StaticCredential) http.Header {
 	return h
 }
 
-// session is one probe's requests to one server.
+// session is one probe's or listing's requests to one server.
 type session struct {
-	c      *Client
-	client *http.Client
-	target *url.URL
-	header http.Header
+	client    *http.Client
+	transport *http.Transport
+	target    *url.URL
+	header    http.Header
+	// bodyLimit and requestTimeout bound each response.
+	bodyLimit      int64
+	requestTimeout time.Duration
 }
 
 func (s *session) initialize(ctx context.Context) Result {
@@ -300,31 +379,56 @@ func (s *session) initialized(ctx context.Context) Result {
 }
 
 func (s *session) listTools(ctx context.Context) Result {
-	result, _, r := s.send(ctx, []byte(toolsList), toolsListID)
-	if r.Outcome != OK {
-		return r
-	}
-	var res struct {
-		Tools *[]struct {
-			Name *string `json:"name"`
-		} `json:"tools"`
-	}
-	if json.Unmarshal(result, &res) != nil || res.Tools == nil {
-		return Result{Outcome: NotMCP}
-	}
-	for _, tool := range *res.Tools {
-		if tool.Name == nil || *tool.Name == "" {
-			return Result{Outcome: NotMCP}
+	_, _, r := s.listPage(ctx, toolsListID, "")
+	return r
+}
+
+// listPage asks with id for the page of tools after cursor, or for the
+// first page when cursor is empty, and returns its tools and the cursor
+// of the next page, which is empty after the last. Each tool has a name.
+func (s *session) listPage(ctx context.Context, id, cursor string) ([]json.RawMessage, string, Result) {
+	body := []byte(toolsList)
+	if id != toolsListID || cursor != "" {
+		req := map[string]any{"jsonrpc": "2.0", "id": json.RawMessage(id), "method": "tools/list"}
+		if cursor != "" {
+			req["params"] = map[string]string{"cursor": cursor}
+		}
+		var err error
+		if body, err = json.Marshal(req); err != nil {
+			return nil, "", Result{Outcome: Unreachable}
 		}
 	}
-	return Result{}
+	result, _, r := s.send(ctx, body, id)
+	if r.Outcome != OK {
+		return nil, "", r
+	}
+	var res struct {
+		Tools      *[]json.RawMessage `json:"tools"`
+		NextCursor *string            `json:"nextCursor"`
+	}
+	if json.Unmarshal(result, &res) != nil || res.Tools == nil {
+		return nil, "", Result{Outcome: NotMCP}
+	}
+	for _, raw := range *res.Tools {
+		var tool struct {
+			Name *string `json:"name"`
+		}
+		if json.Unmarshal(raw, &tool) != nil || tool.Name == nil || *tool.Name == "" {
+			return nil, "", Result{Outcome: NotMCP}
+		}
+	}
+	next := ""
+	if res.NextCursor != nil {
+		next = *res.NextCursor
+	}
+	return *res.Tools, next, Result{}
 }
 
 // send posts body. For a request, whose id is not empty, it returns the
 // result of the answer with that id and the response's headers; a
 // notification needs only a 202, as the transport requires.
 func (s *session) send(ctx context.Context, body []byte, id string) (json.RawMessage, http.Header, Result) {
-	ctx, cancel := context.WithTimeout(ctx, s.c.requestTimeout)
+	ctx, cancel := context.WithTimeout(ctx, s.requestTimeout)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, s.target.String(), bytes.NewReader(body))
 	if err != nil {
@@ -357,7 +461,7 @@ func (s *session) send(ctx context.Context, body []byte, id string) (json.RawMes
 	case id == "":
 		return nil, nil, Result{}
 	}
-	capped := &capReader{r: resp.Body, left: maxBodyBytes}
+	capped := &capReader{r: resp.Body, left: s.bodyLimit}
 	mediaType, _, _ := mime.ParseMediaType(resp.Header.Get("Content-Type"))
 	var result json.RawMessage
 	var r Result
@@ -396,7 +500,7 @@ func readJSON(body *capReader, id string) (json.RawMessage, Result) {
 // the cap included.
 func readEvents(body *capReader, id string) (json.RawMessage, Result) {
 	scanner := bufio.NewScanner(body)
-	scanner.Buffer(make([]byte, 0, 4<<10), maxBodyBytes+1)
+	scanner.Buffer(make([]byte, 0, 4<<10), int(body.left)+1)
 	scanner.Split(lineSplitter())
 	var data bytes.Buffer
 	event := ""
