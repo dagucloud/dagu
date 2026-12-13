@@ -5,15 +5,15 @@ package api
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"github.com/dagucloud/dagu/v2/api/v1"
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
+	"github.com/dagucloud/dagu/v2/internal/service/coordinator"
 	"github.com/dagucloud/dagu/v2/internal/upgrade"
 	coordinatorv1 "github.com/dagucloud/dagu/v2/proto/coordinator/v1"
-	"google.golang.org/grpc/codes"
-	"google.golang.org/grpc/status"
 )
 
 // workerConnections maps how a worker connects from the coordinator's report.
@@ -30,32 +30,27 @@ func (a *API) GetWorkers(ctx context.Context, _ api.GetWorkersRequestObject) (ap
 	}
 	logger.Debug(ctx, "GetWorkers called")
 
-	errors := []string{}
+	errs := []string{}
 	workers := []api.Worker{}
 
 	// Check if coordinator client is available
 	if a.coordinatorCli == nil {
-		errors = append(errors, "Coordinator service not configured")
 		return api.GetWorkers200JSONResponse{
-			Workers: workers,
-			Errors:  errors,
+			Workers:     workers,
+			Errors:      []string{"Coordinator service not configured"},
+			ErrorReason: new(api.WorkerAccessReasonNoCoordinator),
 		}, nil
 	}
 
 	// Call the dispatcher to get workers from all coordinators
 	workerInfos, err := a.coordinatorCli.GetWorkers(ctx)
+	var reason *api.WorkerAccessReason
 	if err != nil {
-		// Check if it's a connection error
-		if len(workerInfos) == 0 {
-			if st, ok := status.FromError(err); ok {
-				if st.Code() == codes.Unavailable {
-					return api.GetWorkers503JSONResponse{
-						Message: "Coordinator service unavailable",
-					}, nil
-				}
-			}
+		errs = append(errs, err.Error())
+		// A reason explains a read that no coordinator answered.
+		if !errors.Is(err, coordinator.ErrPartialWorkers) {
+			reason = errorReason(coordinatorCallError(err))
 		}
-		errors = append(errors, err.Error())
 	}
 
 	projects, err := a.runningTaskProjects(ctx)
@@ -114,8 +109,9 @@ func (a *API) GetWorkers(ctx context.Context, _ api.GetWorkersRequestObject) (ap
 	}
 
 	return api.GetWorkers200JSONResponse{
-		Workers: workers,
-		Errors:  errors,
+		Workers:     workers,
+		Errors:      errs,
+		ErrorReason: reason,
 	}, nil
 }
 

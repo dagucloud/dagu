@@ -27,6 +27,8 @@ func TestGetWorkers(t *testing.T) {
 		// Should return empty workers list with an explanatory error when no coordinators are available
 		require.Empty(t, workersResp.Workers)
 		require.Equal(t, []string{"no coordinators available"}, workersResp.Errors)
+		require.NotNil(t, workersResp.ErrorReason)
+		require.Equal(t, api.WorkerAccessReasonNoCoordinator, *workersResp.ErrorReason)
 	})
 
 	// Additional integration tests would require a real coordinator running
