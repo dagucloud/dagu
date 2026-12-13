@@ -53,13 +53,11 @@ func (a *API) GetDAGRunNoticesData(ctx context.Context, _ string) (any, error) {
 }
 
 func (a *API) dagRunNotices(ctx context.Context) api.DAGRunNotices {
-	// The saved DAG index tells the service DAGs without reading the DAG
-	// files; without it, their changes stay in the list.
+	// The DAG index tells the service DAGs, as for the activity, and is
+	// built once when none is saved.
 	service := make(map[string]struct{})
-	if names, ok := a.dagRepository.SavedServiceDAGNames(); ok {
-		for _, name := range names {
-			service[name] = struct{}{}
-		}
+	for _, name := range a.excludedDAGNames(ctx, true) {
+		service[name] = struct{}{}
 	}
 	filter := a.workspaceFilterForContext(ctx)
 	return a.runNotices.read(func(name string, labels ir.Labels) bool {
