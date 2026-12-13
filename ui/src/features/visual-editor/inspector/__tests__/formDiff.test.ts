@@ -129,6 +129,13 @@ describe('diffFormData', () => {
       { message: 'hi', owner: { name: undefined, team: { id: undefined } } },
       [],
     ],
+    // A value written whole leaves out its keys without a value.
+    [
+      'a new object without its keys that hold no value',
+      {},
+      { owner: { team: { id: undefined }, name: 'a' } },
+      [{ path: ['with', 'owner'], value: { name: 'a' } }],
+    ],
     [
       'an object with no keys, whole',
       { headers: { X: '1' }, url: 'u' },

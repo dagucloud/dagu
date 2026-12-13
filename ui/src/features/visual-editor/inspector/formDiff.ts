@@ -43,7 +43,8 @@ export function sameValue(a: unknown, b: unknown): boolean {
  * - Plain objects compare key by key: a new or changed key gives its new
  *   value, a removed key gives `value: undefined`.
  * - An object whose keys hold no value, as a form leaves an object whose
- *   fields are cleared, counts as absent; a list item stays as `{}`.
+ *   fields are cleared, counts as absent, also inside a value written
+ *   whole; a list item stays as `{}`.
  * - An object with no keys is an empty map: a change to one is one change
  *   to `{}`. The outermost object is removed key by key, and the step
  *   drops it with them.
@@ -60,7 +61,7 @@ export function diffFormData(
   next: unknown,
   base: FieldPath = []
 ): FieldChange[] {
-  const changes = changesOf(prev, next, base, true);
+  const changes = changesOf(prev, formValue(next), base, true);
   return [
     ...changes.filter((change) => change.value !== undefined),
     ...changes.filter((change) => change.value === undefined),
@@ -76,6 +77,24 @@ function holdsNoValue(value: unknown): boolean {
   return (
     keys.length > 0 &&
     keys.every((key) => value[key] === undefined || holdsNoValue(value[key]))
+  );
+}
+
+/**
+ * A form value without its keys that hold no value, at any depth. A list
+ * item that holds no value stays as `{}`.
+ */
+function formValue(value: unknown): unknown {
+  if (Array.isArray(value)) {
+    return value.map((item) => (holdsNoValue(item) ? {} : formValue(item)));
+  }
+  if (!isPlainObject(value)) {
+    return value;
+  }
+  return Object.fromEntries(
+    Object.entries(value)
+      .filter(([, item]) => item !== undefined && !holdsNoValue(item))
+      .map(([key, item]) => [key, formValue(item)])
   );
 }
 
@@ -98,15 +117,9 @@ function changesOf(
         (k) => !Object.prototype.hasOwnProperty.call(prev, k)
       ),
     ];
-    return keys.flatMap((key) => {
-      const value = ownValue(next, key);
-      return changesOf(
-        ownValue(prev, key),
-        holdsNoValue(value) ? undefined : value,
-        [...path, key],
-        false
-      );
-    });
+    return keys.flatMap((key) =>
+      changesOf(ownValue(prev, key), ownValue(next, key), [...path, key], false)
+    );
   }
   if (
     Array.isArray(prev) &&
@@ -114,12 +127,7 @@ function changesOf(
     prev.length === next.length
   ) {
     return prev.flatMap((item, index) =>
-      changesOf(
-        item,
-        holdsNoValue(next[index]) ? {} : next[index],
-        [...path, index],
-        false
-      )
+      changesOf(item, next[index], [...path, index], false)
     );
   }
   return [{ path, value: next }];
