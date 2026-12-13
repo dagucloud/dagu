@@ -243,7 +243,7 @@ adds no controller.
 | --- | --- |
 | Stages and order | `depends` |
 | A check of a typed field | A `run` step that reads the field in a form of [Spec 104](104-agent-output.md#the-two-allowed-forms) |
-| Parallel judges | `parallel` with an `agent.run` child. On main, a process runs one isolated step at a time, so judges that run in the process of their parent take turns. With the pool of restricted users (planned), only isolated steps that share a private folder take turns, so judges can run at the same time ([Spec 103](103-untrusted-steps.md#isolation)). |
+| Parallel judges | `parallel` with an `agent.run` child. On main, a process runs one isolated step at a time, so judges that run in the process of their parent take turns. With the pool of restricted users (planned), only isolated steps that share the private folder of a run take turns ([Spec 103](103-untrusted-steps.md#which-steps-still-take-turns)). |
 | An attempt loop | `retry_policy`, or `repeat_policy` on the agent step |
 | A new round after a failed verify | More pairs of an agent step and a verify step in the same DAG |
 | A decision of a person | `human.task` |
