@@ -1007,7 +1007,7 @@ func (e *stagehandEngine) awaitBotCheck(ctx context.Context) {
 // pass without a person, reading it no longer than a page settles, so a page
 // that does not answer delays nothing.
 func (e *stagehandEngine) showsBotCheckToWaitFor(ctx context.Context) bool {
-	ctx, cancel := context.WithTimeout(ctx, e.settleWait)
+	ctx, cancel := waitContext(ctx, time.Now().Add(e.settleWait))
 	defer cancel()
 	page, err := e.PageOutcome(ctx)
 	return err == nil && page.BotCheck != "" && !personBotChecks[page.BotCheck]
