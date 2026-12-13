@@ -463,6 +463,19 @@ func (s *Step) TempDir(pattern string) (dir string, remove func() error, err err
 	return dir, func() error { return removeOwnDir(dir) }, nil
 }
 
+// WorkTempDir makes a new empty folder in the work directory of the run that
+// the process of an isolated step can use as its working directory, and
+// returns it with the func that removes it. The folder belongs to the
+// restricted user. A step without isolation, and a trusted step (a nil
+// Step), get "" and a func that removes nothing: their processes can use a
+// working directory anywhere.
+func (s *Step) WorkTempDir(pattern string) (dir string, remove func() error, err error) {
+	if !s.Isolated() {
+		return "", func() error { return nil }, nil
+	}
+	return s.iso.workTempDir(pattern)
+}
+
 // ReadOnlyDir makes a new empty folder for files that the worker writes for
 // the step's processes, which they can read and cannot write, rename, or
 // replace, and returns it with the func that removes it. With isolation, the

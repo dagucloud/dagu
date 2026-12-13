@@ -329,6 +329,35 @@ func TestIsolatedStepTempDir(t *testing.T) {
 	assert.NoDirExists(t, dir)
 }
 
+// An isolated step's working folder is a new empty folder in the work
+// directory of the run that belongs to the restricted user. A process of the
+// step starts in it, with the private HOME of the step, as an agent.run step
+// of codex runs its CLI in a folder that holds no skill and no project.
+func TestIsolatedStepWorkTempDir(t *testing.T) {
+	requireIsolation(t)
+	ctx := context.Background()
+	workDir := testWorkDir(t)
+	step, err := beginStep(t, ctx, testRequest(t, workDir, workDir))
+	require.NoError(t, err)
+
+	dir, remove, err := step.WorkTempDir("dagu-agent-")
+	require.NoError(t, err)
+	assert.Equal(t, workDir, filepath.Dir(dir))
+	entries, err := os.ReadDir(dir)
+	require.NoError(t, err)
+	assert.Empty(t, entries)
+	info, err := os.Lstat(dir)
+	require.NoError(t, err)
+	assert.Equal(t, fs.FileMode(0o700), info.Mode().Perm())
+	uid, gid := ownerOf(info)
+	assert.Equal(t, []int{testUID, testGID}, []int{uid, gid})
+	out := runAs(t, WithStep(ctx, step), dir, `echo "cwd=$(pwd) home=$HOME"; touch state && echo write:allowed`, "HOME="+dir)
+	assert.Equal(t, "cwd="+dir+" home="+step.Home()+"\nwrite:allowed\n", out)
+
+	require.NoError(t, remove())
+	assert.NoDirExists(t, dir)
+}
+
 // An isolated step's read-only folder is outside its HOME and belongs to the
 // user of the worker. The restricted user's process reads a file that the
 // worker shares in it, and cannot write in the folder or rename it, so it

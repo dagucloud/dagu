@@ -92,6 +92,9 @@ type agentHarness struct {
 type agentDialect struct {
 	// check, when set, fails the attempt before its CLI starts.
 	check func() error
+	// emptyWorkDir runs the CLI in an empty folder of the attempt, which the
+	// isolation of the step makes in the work directory of the run.
+	emptyWorkDir bool
 	// launch returns the command of the CLI for one attempt.
 	launch func(in agentInvocation) agentCommand
 	// bridgeConfig writes what tells the CLI about bridge, or about no bridge
@@ -128,7 +131,7 @@ var agentDialects = map[string]agentDialect{
 		mountSkills: mountSkills, parse: parseClaudeStream, bridgeUnreached: bridgeUnreached,
 	},
 	connection.ConsumerCodex: {
-		check: checkCodexHost, launch: codexLaunch, bridgeConfig: codexNoBridge, mountSkills: codexNoSkills, parse: parseCodexStream,
+		check: checkCodexHost, emptyWorkDir: true, launch: codexLaunch, bridgeConfig: codexNoBridge, mountSkills: codexNoSkills, parse: parseCodexStream,
 	},
 }
 
@@ -153,8 +156,12 @@ type agentInvocation struct {
 	// configDir is the empty config directory of the attempt that the
 	// adapter made.
 	configDir string
-	prompt    string
-	model     string
+	// workDir is the empty working directory of the attempt that the
+	// isolation of the step made, or "" without isolation or when the
+	// dialect asks for none.
+	workDir string
+	prompt  string
+	model   string
 	// effort is empty when the step has no key effort.
 	effort string
 	// system is empty when the step has no key system, or one that adds no
@@ -283,6 +290,13 @@ func (a *agentHarness) Run(ctx context.Context) error {
 }
 
 func (a *agentHarness) run(ctx context.Context) error {
+	// The check depends on the host that runs the step, so it runs here and
+	// not when Dagu loads the DAG.
+	if a.dialect.check != nil {
+		if err := a.dialect.check(); err != nil {
+			return err
+		}
+	}
 	run := a.step.AgentRun
 	// The prompt and the system text have the value references of Spec 003
 	// and no command substitution.
@@ -326,11 +340,6 @@ func (a *agentHarness) run(ctx context.Context) error {
 		}
 	}
 
-	if a.dialect.check != nil {
-		if err := a.dialect.check(); err != nil {
-			return err
-		}
-	}
 	registry, err := a.bridgeCatalog(ctx, secrets)
 	if err != nil {
 		return err
@@ -393,8 +402,21 @@ func (a *agentHarness) run(ctx context.Context) error {
 	// The dialect gets the options that point the CLI at the relay, as
 	// harness.run passes them.
 	cfg.flags = conn.flags(cfg.flags)
+	var workDir string
+	if a.dialect.emptyWorkDir {
+		dir, removeWorkDir, err := untrusted.FromContext(ctx).WorkTempDir("dagu-agent-")
+		if err != nil {
+			return fmt.Errorf("agent.run: make the working directory of the CLI: %w", err)
+		}
+		defer func() {
+			if err := removeWorkDir(); err != nil {
+				_, _ = fmt.Fprintf(conn.stepLog, "agent: remove the working directory %s of the CLI: %v\n", dir, err)
+			}
+		}()
+		workDir = dir
+	}
 	command := a.dialect.launch(agentInvocation{
-		attempt: cfg, configDir: conn.configDir, prompt: prompt, model: model, effort: run.Effort, system: system,
+		attempt: cfg, configDir: conn.configDir, workDir: workDir, prompt: prompt, model: model, effort: run.Effort, system: system,
 		tools: run.CLI, bridge: bridge, bridgeConfig: bridgeConfig,
 		agentDir: agentDir, maxTurns: run.MaxToolIterations, jsonSchema: string(jsonSchema),
 	})

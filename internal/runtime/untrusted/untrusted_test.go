@@ -249,3 +249,13 @@ func TestCheckSandbox(t *testing.T) {
 	err := CheckSandbox(config.SandboxConfig{Mode: config.SandboxModeUser, UID: freeRange(t, 10001, 1)}, 1)
 	require.EqualError(t, err, `sandbox.mode is "user", but an untrusted step cannot run as the restricted user: the change to the restricted user needs Linux`)
 }
+
+// A step without isolation gets no working folder: its process can start
+// anywhere.
+func TestWorkTempDirWithoutIsolation(t *testing.T) {
+	var step *Step
+	dir, remove, err := step.WorkTempDir("dagu-agent-")
+	require.NoError(t, err)
+	assert.Empty(t, dir)
+	require.NoError(t, remove())
+}

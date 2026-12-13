@@ -6,6 +6,7 @@ package harness
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -14,6 +15,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	goruntime "runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -71,21 +73,48 @@ const codexPermissionProfile = "dagu"
 // which it looks for skills.
 const codexHomeVar = "HOME"
 
-// checkCodexHost fails a step of codex before its CLI starts while the host
-// has a configuration file or a skill folder that codex reads beside its
-// arguments. Such a file can add an MCP server, change the model route,
-// rank above the settings of the attempt or give the model a skill, and no
-// argument removes it.
-func checkCodexHost() error {
-	patterns, err := codexHostConfigPatterns()
-	if err == nil {
-		var path string
-		if path, err = firstCodexHostConfig(patterns); err == nil && path != "" {
-			return fmt.Errorf("agent.run: codex reads %s of the host, which can change the model route, the tools or the skills of the CLI; a codex step does not run while it exists", path)
-		}
+// errCodexOnWindows refuses a step of codex in a process on Windows, where
+// this version has not shown that the settings of the attempt hold.
+var errCodexOnWindows = errors.New(`agent.run: this version of Dagu does not run the provider "codex" on Windows`)
+
+// codexHostConfigs are the files of the host from which codex loads a
+// configuration of the system, a managed configuration that ranks above its
+// arguments, or requirements that can name a provider, a model catalog or a
+// config server, and the folder of the skills of the system.
+var codexHostConfigs = []string{
+	"/etc/codex/config.toml", "/etc/codex/managed_config.toml", "/etc/codex/requirements.toml", "/etc/codex/skills",
+}
+
+// codexHostConfigPatterns returns the patterns of the configuration files
+// and the skill folders of the host that codex reads on this OS, whatever
+// its CODEX_HOME. The skills of the user are below HOME, which the attempt
+// sets.
+func codexHostConfigPatterns() []string {
+	if goruntime.GOOS != "darwin" {
+		return codexHostConfigs
 	}
+	// A configuration profile delivers the managed preferences of the domain
+	// com.openai.codex as these files.
+	return append(slices.Clone(codexHostConfigs),
+		"/Library/Managed Preferences/com.openai.codex.plist",
+		"/Library/Managed Preferences/*/com.openai.codex.plist")
+}
+
+// checkCodexHost fails a step of codex before its CLI starts on Windows, and
+// while the host has a configuration file or a skill folder that codex reads
+// beside its arguments. Such a file can add an MCP server, change the model
+// route, rank above the settings of the attempt or give the model a skill,
+// and no argument removes it.
+func checkCodexHost() error {
+	if goruntime.GOOS == "windows" {
+		return errCodexOnWindows
+	}
+	path, err := firstCodexHostConfig(codexHostConfigPatterns())
 	if err != nil {
 		return fmt.Errorf("agent.run: check the configuration of codex on the host: %w", err)
+	}
+	if path != "" {
+		return fmt.Errorf("agent.run: codex reads %s of the host, which can change the model route, the tools or the skills of the CLI; a codex step does not run while it exists", path)
 	}
 	return nil
 }
@@ -117,7 +146,8 @@ func firstCodexHostConfig(paths []string) (string, error) {
 // starts with "-" is never an option, and it waits for the end of stdin, so
 // the reader ends. The CLI runs in the empty config directory of the attempt,
 // which is also its home directory, so it finds no skill of the user or of a
-// repository.
+// repository. With isolation, it runs in the empty working directory that
+// the isolation made, and the isolation gives it a private HOME.
 func codexLaunch(in agentInvocation) agentCommand {
 	args := []string{"exec", "--json", "--ephemeral", "--skip-git-repo-check", "--strict-config"}
 	if in.model != "" {
@@ -136,7 +166,7 @@ func codexLaunch(in agentInvocation) agentCommand {
 		args:  append(args, "--", "-"),
 		env:   []string{codexHomeVar + "=" + in.configDir},
 		stdin: strings.NewReader(in.prompt),
-		dir:   in.configDir,
+		dir:   cmp.Or(in.workDir, in.configDir),
 	}
 }
 
