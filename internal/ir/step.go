@@ -144,14 +144,6 @@ type Step struct {
 	AgentRun *AgentRun `json:"agentRun,omitempty"`
 	// Secrets lists the names of the DAG secrets that the step gets (Spec 103).
 	Secrets []string `json:"secrets,omitempty"`
-	// Untrusted marks a step that runs code that an agent wrote or controls. It
-	// is the effective value of the key untrusted (Spec 103, "Default of the
-	// key").
-	Untrusted bool `json:"untrusted,omitempty"`
-	// UntrustedKey is the value of the key untrusted that the author wrote, or nil
-	// when the key is absent. The loader reads it to set Untrusted for the whole
-	// DAG. It is not stored.
-	UntrustedKey *bool `json:"-"`
 }
 
 const (

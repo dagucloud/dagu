@@ -1830,7 +1830,6 @@
             "required": ["action"]
           }
         },
-        { "not": { "required": ["untrusted"] } },
         {
           "not": {
             "properties": { "action": { "const": "agent.run" } },
@@ -1838,7 +1837,7 @@
           }
         }
       ],
-      "description": "Executable foreach body step. Human tasks require a persistent, uniquely addressable workflow step. The key untrusted and the action agent.run are not valid on it."
+      "description": "Executable foreach body step. Human tasks require a persistent, uniquely addressable workflow step. The action agent.run is not valid on it."
     },
     "step": {
       "type": "object",
@@ -2482,10 +2481,6 @@
           },
           "description": "Names of the secrets block of the DAG that this step gets. When a step of the DAG has this key, each step gets only the secrets that its list names, and a step with no list gets none. A reference ${NAME} to a secret that the step does not get is a validation error. Not valid in defaults, on a foreach step, or on a step of foreach.steps."
         },
-        "untrusted": {
-          "type": "boolean",
-          "description": "Marks a step that runs code that an agent wrote or controls. The step gets no secret and no DAGU_ variable except DAGU_OUTPUT_FILE. With sandbox.mode: user in the configuration, it runs as the restricted user. Valid on a step with run, command or script, and with the action harness.run. In a DAG with an agent.run step, such a step is untrusted unless it sets untrusted: false. An agent.run step is always untrusted."
-        },
         "env": {
           "oneOf": [
             {
@@ -2723,7 +2718,6 @@
                 { "required": ["stdin"] },
                 { "required": ["stdout"] },
                 { "required": ["timeout_sec"] },
-                { "required": ["untrusted"] },
                 { "required": ["worker_selector"] }
               ]
             },
@@ -3338,7 +3332,6 @@
               ]
             },
             "properties": {
-              "untrusted": { "const": true },
               "with": { "$ref": "#/definitions/agentRunActionConfig" },
               "output_schema": { "$ref": "#/definitions/agentRunOutputSchema" }
             }
@@ -7232,7 +7225,7 @@
         },
         "connection": {
           "$ref": "#/definitions/connectionName",
-          "description": "Name of the model connection that serves the model, in place of provider, base_url, and api_key_name. A literal name. chat.completion only; in the DAG-level llm block, the default of chat.completion steps that set no provider or connection, and of untrusted harness.run and agent.run steps on claude, codex, opencode, or pi that set no connection. A step that sets no model takes llm.model when llm.connection names the same connection."
+          "description": "Name of the model connection that serves the model, in place of provider, base_url, and api_key_name. A literal name. chat.completion only; in the DAG-level llm block, the default of chat.completion steps that set no provider or connection, and of agent.run steps that set no connection. A step that sets no model takes llm.model when llm.connection names the same connection."
         },
         "system": {
           "type": "string",
@@ -7407,11 +7400,11 @@
         "prompt": {
           "type": "string",
           "minLength": 1,
-          "description": "Prompt template. Value references resolve when the step starts. No command substitution runs. A DAG secret and the output of an untrusted step must not appear in it. The step needs a prompt."
+          "description": "Prompt template. Value references resolve when the step starts. No command substitution runs. A DAG secret and the output of an agent.run step must not appear in it. The step needs a prompt."
         },
         "system": {
           "type": "string",
-          "description": "System text that the CLI adds to its instructions. A DAG secret and the output of an untrusted step must not appear in it."
+          "description": "System text that the CLI adds to its instructions. A DAG secret and the output of an agent.run step must not appear in it."
         },
         "provider": {
           "anyOf": [

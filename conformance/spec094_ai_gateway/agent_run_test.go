@@ -25,8 +25,8 @@ func TestLocalAgentRun(t *testing.T) {
 	fake := &provider{}
 	env, _, _ := gatewayHome(t, fake.start(t))
 	dagu := harness.NewRunner(t)
-	// An agent.run step is untrusted; sandbox.mode: off runs it without a
-	// restricted user (Spec 103).
+	// sandbox.mode: off runs an agent.run step without a restricted user
+	// (Spec 103).
 	result := dagu.RunWithEnv(claudeEnv(t, dagu, env), "start", "--config", "sandbox_off_config.yaml", "agent_run.yaml")
 	result.ExpectExitCode(0)
 

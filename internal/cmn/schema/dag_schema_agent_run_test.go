@@ -31,7 +31,6 @@ func TestDAGSchemaAgentRun(t *testing.T) {
 		step("", "provider: ' claude '"),
 		step("", "provider: \"\\u0085claude\\u3000\""),
 		step("", "provider: claude, dags: [{ name: lookup, params: { A: b, Q: { from_ai: true } } }], tools: { builtin: { read: true, search: true, shell: { allow: ['git diff *'], deny: ['git push *'] } } }, skills: [tone]"),
-		step("    untrusted: true\n", "provider: claude"),
 		step("    output_schema: { type: object, additionalProperties: false, properties: {} }\n", "provider: claude"),
 		step("    output_schema: { type: object, additionalProperties: false, required: [a], properties: { a: { type: array, items: { $ref: '#/$defs/item' } } }, "+
 			"$defs: { item: { type: object, additionalProperties: false, properties: { b: { type: string } } } } }\n", "provider: claude"),
@@ -74,7 +73,6 @@ func TestDAGSchemaAgentRun(t *testing.T) {
 		step("    output_schema: { type: object, additionalProperties: false, properties: { a: { contentSchema: { type: object } } } }\n", "provider: claude"),
 		step("    container: { image: alpine }\n", "provider: claude"),
 		step("    secrets: [TOKEN]\n", "provider: claude"),
-		step("    untrusted: false\n", "provider: claude"),
 		"steps:\n  - id: each\n    foreach:\n      items: [a]\n      steps:\n        - action: agent.run\n          with: { provider: claude, prompt: hi }\n",
 	} {
 		require.Error(t, resolved.Validate(mustParseYAMLDocument(t, doc)), doc)

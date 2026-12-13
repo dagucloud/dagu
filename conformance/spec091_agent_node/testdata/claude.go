@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -15,9 +16,10 @@ import (
 // claude is a fake Claude Code CLI for Spec 091. It never calls the model
 // API. Each run is one attempt n, counted by the lines of calls.txt in its
 // working directory. It writes its arguments as a JSON array to
-// argv.<n>.json, a copy of its MCP config to mcp.<n>.json with the mode of
-// the file in mcp.<n>.mode, and the skills below the directory of --add-dir
-// to mounted.txt, with a copy of the SKILL.md of each skill in
+// argv.<n>.json, the sorted names of its variables to env.<n>.txt and its
+// PATH to path.<n>.txt, a copy of its MCP config to mcp.<n>.json with the
+// mode of the file in mcp.<n>.mode, and the skills below the directory of
+// --add-dir to mounted.txt, with a copy of the SKILL.md of each skill in
 // mounted-<name>.md. It then plays the scenario that the first word of its
 // prompt names.
 func main() {
@@ -26,6 +28,7 @@ func main() {
 	data, err := json.Marshal(args)
 	check(err)
 	check(os.WriteFile(fmt.Sprintf("argv.%d.json", n), data, 0o600))
+	writeEnv(n)
 	config := copyMCPConfig(n)
 	if dir := argValue("--add-dir"); dir != "" {
 		readSkills(dir)
@@ -186,6 +189,19 @@ func copyMCPConfig(n int) mcpConfig {
 	var config mcpConfig
 	check(json.Unmarshal(data, &config))
 	return config
+}
+
+// writeEnv writes the sorted names of the variables of attempt n, without
+// their values, and its PATH.
+func writeEnv(n int) {
+	var names []string
+	for _, entry := range os.Environ() {
+		name, _, _ := strings.Cut(entry, "=")
+		names = append(names, name)
+	}
+	slices.Sort(names)
+	check(os.WriteFile(fmt.Sprintf("env.%d.txt", n), []byte(strings.Join(names, "\n")+"\n"), 0o600))
+	check(os.WriteFile(fmt.Sprintf("path.%d.txt", n), []byte(os.Getenv("PATH")), 0o600))
 }
 
 // argValue returns the value of the flag name, or "".

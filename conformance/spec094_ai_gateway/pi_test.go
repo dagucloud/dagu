@@ -53,44 +53,29 @@ func expectPiCLI(t *testing.T, dagu *harness.Runner) string {
 	return secret
 }
 
-// A harness.run step of pi on a model connection, its own or the DAG's
-// llm.connection on an untrusted step, runs in a local run: the CLI sends
-// its request to the relay of its attempt with the relay secret, the
-// provider gets the key, the answer reaches the step with the key masked,
-// and neither the key nor the relay secret is in the logs or the files of
-// the run (Spec 094 §The Relay, Spec 093 §Adapters).
+// A harness.run step of pi on its model connection runs in a local run: the
+// CLI sends its request to the relay of its attempt with the relay secret,
+// the provider gets the key, the answer reaches the step with the key
+// masked, and neither the key nor the relay secret is in the logs or the
+// files of the run (Spec 094 §The Relay, Spec 093 §Adapters).
 func TestLocalPi(t *testing.T) {
 	t.Parallel()
-	for _, tc := range []struct{ file, config string }{
-		{file: "pi.yaml"},
-		{file: "pi_untrusted.yaml", config: "sandbox_off_config.yaml"},
-	} {
-		t.Run(tc.file, func(t *testing.T) {
-			t.Parallel()
-			fake := &provider{}
-			env, _, _ := gatewayHome(t, fake.start(t))
-			dagu := harness.NewRunner(t)
-			args := []string{"start", tc.file}
-			if tc.config != "" {
-				// sandbox.mode: off lets an untrusted step run without a
-				// restricted user (Spec 103).
-				args = []string{"start", "--config", tc.config, tc.file}
-			}
-			result := dagu.RunWithEnv(piEnv(t, dagu, env), args...)
-			result.ExpectExitCode(0)
+	fake := &provider{}
+	env, _, _ := gatewayHome(t, fake.start(t))
+	dagu := harness.NewRunner(t)
+	result := dagu.RunWithEnv(piEnv(t, dagu, env), "start", "pi.yaml")
+	result.ExpectExitCode(0)
 
-			require.Equal(t, []string{"POST /v1/messages " + modelKey}, fake.requests())
-			dagu.ExpectFileContains("answer.txt", `"text":"done `+strings.Repeat("*", len(modelKey))+`"`)
-			secret := expectPiCLI(t, dagu)
+	require.Equal(t, []string{"POST /v1/messages " + modelKey}, fake.requests())
+	dagu.ExpectFileContains("answer.txt", `"text":"done `+strings.Repeat("*", len(modelKey))+`"`)
+	secret := expectPiCLI(t, dagu)
 
-			home := strings.TrimPrefix(env[0], "DAGU_HOME=")
-			require.NotContains(t, result.Stdout()+result.Stderr(), secret)
-			eachFile(t, home, func(path, text string) {
-				require.NotContains(t, text, secret, path)
-			})
-			expectNoKey(t, dagu.ProjectPath("."), home)
-		})
-	}
+	home := strings.TrimPrefix(env[0], "DAGU_HOME=")
+	require.NotContains(t, result.Stdout()+result.Stderr(), secret)
+	eachFile(t, home, func(path, text string) {
+		require.NotContains(t, text, secret, path)
+	})
+	expectNoKey(t, dagu.ProjectPath("."), home)
 }
 
 // A harness.run step of pi on a model connection runs on a worker that has

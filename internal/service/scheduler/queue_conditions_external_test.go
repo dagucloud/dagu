@@ -453,18 +453,11 @@ func TestQueueProcessorWaitsForConnectionConsumerWorker(t *testing.T) {
 // A run of a DAG whose chat.completion or harness.run step uses a model
 // connection waits while only a worker of an older release, which runs
 // every other consumer but not model, is ready, and goes to a worker of
-// this release (Spec 094 "Version Check"). An untrusted harness step takes
-// the DAG's llm.connection, which a provider that is a reference does only
-// when it resolves, so its DAG declares no connection. A CLI whose adapter
-// is not implemented yet fails at set-up on that worker.
+// this release (Spec 094 "Version Check"). A CLI whose adapter is not
+// implemented yet fails at set-up on that worker.
 func TestQueueProcessorModelConnectionRun(t *testing.T) {
 	t.Parallel()
 
-	untrustedHarness := func(dag *ir.DAG, provider string) {
-		dag.LLM = &ir.LLMConfig{Connection: "anthropic-main", Model: "claude-sonnet-4-6"}
-		dag.Steps[0].Untrusted = true
-		dag.Steps[0].ExecutorConfig = ir.ExecutorConfig{Type: "harness", Config: map[string]any{"provider": provider}}
-	}
 	for name, useConnection := range map[string]func(*ir.DAG){
 		"Chat": func(dag *ir.DAG) {
 			dag.Steps[0].ExecutorConfig = ir.ExecutorConfig{Type: ir.ExecutorTypeChat}
@@ -472,10 +465,11 @@ func TestQueueProcessorModelConnectionRun(t *testing.T) {
 			dag.Connections = []ir.ConnectionRef{{Name: "anthropic-main"}}
 		},
 		"Harness": func(dag *ir.DAG) {
-			untrustedHarness(dag, "opencode")
+			dag.Steps[0].ExecutorConfig = ir.ExecutorConfig{Type: "harness", Config: map[string]any{
+				"provider": "opencode", "connection": "anthropic-main", "model": "claude-sonnet-4-6",
+			}}
 			dag.Connections = []ir.ConnectionRef{{Name: "anthropic-main"}}
 		},
-		"HarnessProviderReference": func(dag *ir.DAG) { untrustedHarness(dag, "${CLI}") },
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -536,9 +530,9 @@ func TestQueueProcessorCLIConnectionRun(t *testing.T) {
 			heartbeats := store.NewWorkerHeartbeatStore(file.NewCollection(filepath.Join(t.TempDir(), "heartbeats")))
 			f := newQueueConditionFixtureWithDispatcher(t, config.ExecutionModeDistributed, nil, dispatcher,
 				scheduler.WithWorkerHeartbeatStore(heartbeats))
-			f.dag.LLM = &ir.LLMConfig{Connection: "model-main", Model: "m"}
-			f.dag.Steps[0].Untrusted = true
-			f.dag.Steps[0].ExecutorConfig = ir.ExecutorConfig{Type: "harness", Config: map[string]any{"provider": provider}}
+			f.dag.Steps[0].ExecutorConfig = ir.ExecutorConfig{Type: "harness", Config: map[string]any{
+				"provider": provider, "connection": "model-main", "model": "m",
+			}}
 			f.dag.Connections = []ir.ConnectionRef{{Name: "model-main"}}
 			f.enqueueRun("waiting-run", nil)
 			require.NoError(t, heartbeats.Upsert(f.ctx, dispatch.WorkerHeartbeatRecord{

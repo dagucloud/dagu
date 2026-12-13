@@ -45,7 +45,6 @@ func agentRunStepOf(provider string, run ir.AgentRun) ir.Step {
 	}
 	return ir.Step{
 		Name:           "review",
-		Untrusted:      true,
 		AgentRun:       &run,
 		ExecutorConfig: ir.ExecutorConfig{Type: "harness", Config: config},
 	}

@@ -108,7 +108,7 @@ type Context struct {
 	// (WEBHOOK_PAYLOAD_FILE). Unlike the variable, the workflow cannot change
 	// it.
 	WebhookPayloadFile string
-	// HasUntrustedStep reports whether a step of DAG is untrusted.
+	// HasUntrustedStep reports whether a step of DAG is an agent.run step.
 	HasUntrustedStep bool
 	// StepGate lets an isolated untrusted step hold the run alone. It is nil
 	// in a run without an untrusted step.
@@ -769,9 +769,9 @@ func NewContext(
 	profileSelectedSecrets := stringutil.KeyValuesToMap(options.profileSelectedSec)
 
 	// Run-scoped values exist only once the run is set up, so loading never saw them.
-	// The DAG env reaches every step, so in a DAG with step scope it reads no
-	// secret: a step gets only the secrets of its list (Spec 103).
-	dagEnvReadsSecrets := !dag.HasSecretStepScope()
+	// The DAG env reaches every step, so in a DAG with step scope or with an
+	// agent.run step it reads no secret (Spec 103).
+	dagEnvReadsSecrets := !dag.DAGEnvReadsNoSecret()
 	runScoped := make(map[string]string)
 	maps.Copy(runScoped, profileDefaults)
 	if dagEnvReadsSecrets {
@@ -825,10 +825,10 @@ func NewContext(
 	if len(secretEnvs) > 0 {
 		scope = scope.WithEntries(secretEnvs, cmnvalue.EnvSourceSecret)
 	}
-	// In a run with an untrusted step, and in a child run that an untrusted
-	// step started, git opens a bare repository only when the command names it
-	// (Spec 103, "Protections for later trusted steps").
-	hasUntrustedStep := dag.HasUntrustedStep()
+	// In a run with an agent.run step, and in a child run that one started,
+	// git opens a bare repository only when the command names it (Spec 103,
+	// "Protections for later trusted steps").
+	hasUntrustedStep := dag.HasAgentRunStep()
 	if _, childOfUntrusted := untrusted.ParentWorkDir(ctx); hasUntrustedStep || childOfUntrusted {
 		scope = scope.WithEntries(untrusted.GitSafetyEntries(scope.Get), cmnvalue.EnvSourceDAGEnv)
 	}
