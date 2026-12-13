@@ -677,6 +677,7 @@ func (r *Local) newAgent(
 	opts.DefaultExecMode = rCtx.DefaultExecMode
 	opts.ArtifactDir = artifactDir
 	opts.SkillsDir = rCtx.SkillsDir
+	opts.AgentRunOnWorker = rCtx.AgentRunOnWorker
 	opts.DAGRunLogDir = logDir
 	opts.DAGRunArtifactDir = artifactBaseDir
 	opts.ArtifactFinalizer = r.artifactFinalizer

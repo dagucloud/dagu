@@ -64,9 +64,10 @@ const (
 	reasonStdout      = "stdout"
 )
 
-// errAgentRunOnWorker refuses an agent.run step on a worker: a later version
-// routes it to an agent worker (Spec 092).
-var errAgentRunOnWorker = errors.New("agent.run is not supported on a worker by this version of Dagu yet; run the DAG without a worker")
+// errAgentRunOnWorker refuses an agent.run step on a worker whose coordinator
+// does not state that it runs agent.run there, as one of an older release
+// (Spec 092).
+var errAgentRunOnWorker = errors.New("the coordinator that sent this run does not run agent.run on a worker; upgrade the coordinator")
 
 // agentHarness runs an agent.run step.
 type agentHarness struct {
@@ -235,12 +236,12 @@ type agentOutcome struct {
 }
 
 // newAgentHarness returns the executor of the agent.run step of base. The
-// step fails before its CLI starts on a worker, and when it has no model
-// connection, since an agent step never uses the CLI's own sign-in
-// (Spec 093, "Policy").
+// step fails before its CLI starts on a worker whose coordinator does not run
+// agent.run there, and when it has no model connection, since an agent step
+// never uses the CLI's own sign-in (Spec 093, "Policy").
 func newAgentHarness(ctx context.Context, base *harnessExecutor) (executor.Executor, error) {
 	// A run on a worker streams its logs to the coordinator.
-	if rCtx, ok := runtime.LookupDAGContext(ctx); ok && rCtx.LogWriterFactory != nil {
+	if rCtx, ok := runtime.LookupDAGContext(ctx); ok && rCtx.LogWriterFactory != nil && !rCtx.AgentRunOnWorker {
 		return nil, fmt.Errorf("step %q: %w", base.step.Name, errAgentRunOnWorker)
 	}
 	if base.step.AgentRun.Connection == "" {

@@ -130,6 +130,9 @@ var (
 	WithSkillsDir = runctx.WithSkillsDir
 	// WithSkillFiles sets the source of the files of the run's skills.
 	WithSkillFiles = runctx.WithSkillFiles
+	// WithAgentRunOnWorker records whether the coordinator of a run on a
+	// worker runs agent.run there.
+	WithAgentRunOnWorker = runctx.WithAgentRunOnWorker
 	// WithNoReuse records that manifest hits are disabled for the run.
 	WithNoReuse = runctx.WithNoReuse
 	// WithRedirectRoot sets where the run writes step redirect files.

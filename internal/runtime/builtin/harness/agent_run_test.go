@@ -694,16 +694,21 @@ type nopWriteCloser struct{ io.Writer }
 
 func (nopWriteCloser) Close() error { return nil }
 
-// An agent.run step fails before its CLI starts on a worker, whatever the
-// worker's ID, since a later version runs it on an agent worker; without a
-// model connection, since it never uses the CLI's own sign-in; and when its
-// resolved prompt or system text holds a secret of the run, since the
-// arguments of the CLI hold no secret (Spec 091).
+// An agent.run step fails before its CLI starts on a worker whose
+// coordinator does not state that it runs agent.run there, whatever the
+// worker's ID (Spec 092), and sets up on one whose coordinator does; it fails
+// without a model connection, since it never uses the CLI's own sign-in; and
+// when its resolved prompt or system text holds a secret of the run, since
+// the arguments of the CLI hold no secret (Spec 091).
 func TestAgentRunClaudeRefused(t *testing.T) {
 	t.Parallel()
 	step := agentRunStep(ir.AgentRun{Connection: "anthropic-main", Model: "m", Prompt: "Review ${PATCH}."})
 	_, err := setUpStep(t, "claude", step, nil, runtime.WithWorkerID("local"), runtime.WithLogWriterFactory(workerLogs{}))
 	require.ErrorIs(t, err, errAgentRunOnWorker)
+	require.EqualError(t, err, `step "review": the coordinator that sent this run does not run agent.run on a worker; upgrade the coordinator`)
+	_, err = setUpStep(t, "claude", step, nil, runtime.WithWorkerID("local"), runtime.WithLogWriterFactory(workerLogs{}),
+		runtime.WithAgentRunOnWorker(true))
+	require.NoError(t, err)
 
 	_, err = setUpStep(t, "claude", agentRunStep(ir.AgentRun{Prompt: "Review."}), nil)
 	require.ErrorContains(t, err, `step "review": connection_required`)
@@ -839,9 +844,9 @@ func (s streamLogs) SaveAgentStream(_ context.Context, step string, record io.Re
 // step, also for a failed execution, and no file of this host keeps it. A
 // stream that the coordinator does not keep fails an otherwise successful
 // attempt with the reason stdout, as in a local run, also when the
-// coordinator keeps no stream file at all. The executor refuses agent.run on
-// a worker, so the attempt runs here with the logs of a worker set after its
-// setup. TestRemoteReporterSavesAgentStream covers the factory of a worker.
+// coordinator keeps no stream file at all. The attempt gets the logs of a
+// worker after its setup. TestRemoteReporterSavesAgentStream covers the
+// factory of a worker.
 func TestAgentRunWorkerStream(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {

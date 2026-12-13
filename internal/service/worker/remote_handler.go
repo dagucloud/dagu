@@ -973,6 +973,7 @@ func (h *remoteTaskHandler) executeDAGRun(
 		SecretReferenceResolver:  secretResolver(dag),
 		ConnectionChecker:        connections(dag),
 		SkillFiles:               skillFiles,
+		AgentRunOnWorker:         task.AgentRun,
 		NodeSelector:             nodeSelector,
 		HostKeys:                 hostKeys,
 		TargetNodes:              run.targetNodes(),
