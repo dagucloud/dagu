@@ -5899,7 +5899,7 @@
       "type": "object",
       "propertyNames": {
         "not": {
-          "enum": ["binary", "prompt_args", "fallback"]
+          "enum": ["binary", "prompt_args", "fallback", "mcp_servers", "mcp-servers"]
         }
       },
       "properties": {
@@ -5924,13 +5924,13 @@
       },
       "required": ["provider"],
       "allOf": [{ "$ref": "#/definitions/harnessConnectionRules" }],
-      "description": "Primary or fallback harness provider configuration. Reserved keys are provider and fallback, and connection for a provider with an adapter; all other keys are passed through to the CLI as flags."
+      "description": "Primary or fallback harness provider configuration. Reserved keys are provider and fallback, and connection for a provider with an adapter; this version refuses mcp_servers; all other keys are passed through to the CLI as flags."
     },
     "harnessExecutorConfig": {
       "type": "object",
       "propertyNames": {
         "not": {
-          "enum": ["binary", "prompt_args"]
+          "enum": ["binary", "prompt_args", "mcp_servers", "mcp-servers"]
         }
       },
       "properties": {
@@ -5964,7 +5964,7 @@
         "$ref": "#/definitions/harnessConfigValue"
       },
       "allOf": [{ "$ref": "#/definitions/harnessConnectionRules" }],
-      "description": "Harness step configuration. Unknown keys are passed through to the CLI as flags. When no DAG-level harness defaults exist, specify provider."
+      "description": "Harness step configuration. Unknown keys are passed through to the CLI as flags, except mcp_servers, which this version refuses. When no DAG-level harness defaults exist, specify provider."
     },
     "harnessConnectionRules": {
       "if": {

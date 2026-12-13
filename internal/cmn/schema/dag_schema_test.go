@@ -2965,6 +2965,34 @@ steps:
 `,
 			wantErr: "harness",
 		},
+		{
+			name: "RejectMCPServersOnStep",
+			spec: `
+steps:
+  - action: harness.run
+    with:
+      prompt: Implement the plan
+      provider: claude
+      mcp-servers: [github]
+`,
+			wantErr: "steps",
+		},
+		{
+			name: "RejectMCPServersInFallback",
+			spec: `
+harness:
+  provider: claude
+  fallback:
+    - provider: codex
+      mcp_servers: [github]
+
+steps:
+  - action: harness.run
+    with:
+      prompt: Implement the plan
+`,
+			wantErr: "harness",
+		},
 	}
 
 	for _, tt := range tests {
