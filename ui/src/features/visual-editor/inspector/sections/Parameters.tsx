@@ -299,7 +299,9 @@ export function ParametersSection({
   const pending = useRef<Record<string, unknown> | null>(null);
   // The paths of the values that fields wrote whole since the last send.
   const wholes = useRef(new Map<string, FieldPath>());
-  // The paths of the maps whose rows the form removed since the last send.
+  // The paths of the maps whose rows the form removed, kept until a value
+  // from outside: such a map counts as absent while it has no keys, also
+  // in a later send when the step never held it.
   const emptied = useRef(new Map<string, FieldPath>());
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -327,12 +329,15 @@ export function ParametersSection({
     pending.current = null;
     const owned = [...wholes.current.values()];
     wholes.current.clear();
-    const maps = [...emptied.current.values()];
-    emptied.current.clear();
     if (!next || readOnly) {
       return;
     }
-    const changes = formChanges(sent.current, next, owned, maps);
+    const changes = formChanges(
+      sent.current,
+      next,
+      owned,
+      emptied.current.values()
+    );
     if (changes.length > 0) {
       sent.current = next;
       const ops = toFieldOps(

@@ -854,8 +854,9 @@ describe.skipIf(!realSchema)('ParametersSection map rows', () => {
           addRow('codes');
           removeRow('codes', 'newKey');
         },
+        () => type(['message'], 'yo'),
       ],
-      {},
+      { message: 'yo' },
     ],
     [
       'a row added to a null map in the same send',
@@ -865,8 +866,9 @@ describe.skipIf(!realSchema)('ParametersSection map rows', () => {
           addRow('codes');
           removeRow('codes', 'newKey');
         },
+        () => type(['message'], 'yo'),
       ],
-      { codes: null },
+      { message: 'yo', codes: null },
     ],
     [
       'the only row of a map of any value',
