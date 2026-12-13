@@ -2983,6 +2983,7 @@ func TestSavedServiceDAGNames(t *testing.T) {
 // A saved-records lookup finds a nested DAG through the saved index and a
 // DAG at the top of the directory by its file, and leaves the index as it
 // is: a nested DAG that the index lacks is not found until the next listing.
+// A name that the index holds twice stays unresolved, as Get leaves it.
 func TestGetSaved(t *testing.T) {
 	tmpDir := t.TempDir()
 	store := NewStore(tmpDir, WithSkipExamples(true), WithRecursiveDiscovery(true))
@@ -2993,6 +2994,8 @@ func TestGetSaved(t *testing.T) {
 		require.NoError(t, os.WriteFile(path, []byte("steps:\n  - run: echo ok\n"), 0600))
 	}
 	write("team/indexed.yaml")
+	write("dup.yaml")
+	write("team/dup.yaml")
 	_, err := store.Catalog(t.Context())
 	require.NoError(t, err)
 	indexPath := filepath.Join(tmpDir, dagindex.IndexFileName)
@@ -3005,8 +3008,10 @@ func TestGetSaved(t *testing.T) {
 		_, err := store.GetSaved(t.Context(), name)
 		require.NoError(t, err, name)
 	}
-	_, err = store.GetSaved(t.Context(), "unindexed")
-	require.ErrorIs(t, err, persis.ErrDAGNotFound)
+	for _, name := range []string{"unindexed", "dup"} {
+		_, err := store.GetSaved(t.Context(), name)
+		require.ErrorIs(t, err, persis.ErrDAGNotFound, name)
+	}
 	current, err := os.ReadFile(indexPath)
 	require.NoError(t, err)
 	assert.Equal(t, saved, current)
