@@ -78,29 +78,41 @@ func TestBuildAgentToolRegistryRefuses(t *testing.T) {
 
 // On a worker, a tool DAG of agent.run that the worker got by name from the
 // coordinator, which sends only its text, is refused, since it lacks the
-// base config and the file of a local run. A tool DAG with a file is kept on
-// a worker, and a DAG without one in a local run.
+// base config and the file of a local run, also when its child run would go
+// to a worker. A tool DAG with a file is kept on a worker, a DAG without one
+// in a local run, and a local DAG of a parent loaded from text, which runs as
+// its parent does.
 func TestBuildAgentToolRegistryOnWorker(t *testing.T) {
 	t.Parallel()
 
+	const fetchedErr = `with.dags[0]: tool DAG "tool": this worker got it by name from the coordinator, without the base config and the file that a local run gives it`
 	fetched := toolDAG("tool", "A tool")
+	routed := toolDAG("tool", "A tool")
+	routed.WorkerSelector = map[string]string{"gpu": "true"}
 	stored := toolDAG("tool", "A tool")
 	stored.Location = "/dags/tool.yaml"
 	for _, tc := range []struct {
 		name   string
 		dag    *ir.DAG
+		local  bool
 		worker bool
 		want   string
 	}{
-		{"fetched on a worker", fetched, true, `with.dags[0]: tool DAG "tool": this worker got it by name from the coordinator, without the base config and the file that a local run gives it`},
-		{"with a file on a worker", stored, true, ""},
-		{"without a file in a local run", fetched, false, ""},
+		{"fetched on a worker", fetched, false, true, fetchedErr},
+		{"fetched with a selector on a worker", routed, false, true, fetchedErr},
+		{"with a file on a worker", stored, false, true, ""},
+		{"without a file in a local run", fetched, false, false, ""},
+		{"local DAG of a parent loaded from text on a worker", fetched, true, true, ""},
 	} {
+		parent := &ir.DAG{Name: "parent"}
+		if tc.local {
+			parent.LocalDAGs = map[string]*ir.DAG{"tool": tc.dag}
+		}
 		opts := []runctx.ContextOption{runctx.WithDAGLoader(oneDAGLoader{dag: tc.dag})}
 		if tc.worker {
 			opts = append(opts, runctx.WithLogWriterFactory(discardLogs{}))
 		}
-		ctx := runctx.NewContext(context.Background(), &ir.DAG{Name: "parent"}, "run-1", "/tmp/log", opts...)
+		ctx := runctx.NewContext(context.Background(), parent, "run-1", "/tmp/log", opts...)
 		ctx = runtime.WithEnv(ctx, runtime.NewEnv(ctx, ir.Step{Name: "ask"}))
 
 		_, err := BuildAgentToolRegistry(ctx, []ir.ToolEntry{{Kind: ir.ToolEntryDAG, Name: "tool", DAG: "tool"}})

@@ -58,26 +58,26 @@ type toolInfo struct {
 }
 
 // loadToolDAG returns the DAG that a tool runs: a local DAG of the same file
-// first, then a DAG that the loader finds by name.
-func loadToolDAG(ctx context.Context, dagName string) (*ir.DAG, error) {
+// first, then a DAG that the loader finds by name. local reports the first.
+func loadToolDAG(ctx context.Context, dagName string) (dag *ir.DAG, local bool, err error) {
 	rCtx := runctx.GetContext(ctx)
 
 	// A local DAG defined in the same file (using --- separator) wins. This
 	// follows the same pattern as SubDAGExecutor.NewSubDAGExecutor().
 	if rCtx.DAG != nil && rCtx.DAG.LocalDAGs != nil {
 		if localDAG, ok := rCtx.DAG.LocalDAGs[dagName]; ok {
-			return localDAG, nil
+			return localDAG, true, nil
 		}
 	}
 
 	if rCtx.DAGLoader == nil {
-		return nil, fmt.Errorf("loading non-local tool DAG %q requires DAGLoader", dagName)
+		return nil, false, fmt.Errorf("loading non-local tool DAG %q requires DAGLoader", dagName)
 	}
-	dag, err := rCtx.DAGLoader.GetDAG(ctx, dagName)
+	dag, err = rCtx.DAGLoader.GetDAG(ctx, dagName)
 	if err != nil {
-		return nil, fmt.Errorf("failed to load tool DAG %q: %w", dagName, err)
+		return nil, false, fmt.Errorf("failed to load tool DAG %q: %w", dagName, err)
 	}
-	return dag, nil
+	return dag, false, nil
 }
 
 // toolParamsForDAG reads the input definitions of a tool DAG.
