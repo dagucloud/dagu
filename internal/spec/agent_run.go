@@ -36,7 +36,7 @@ var agentRunPendingKeys = []string{"mcp_servers"}
 // codexPendingKeys lists the keys of Spec 091 that this version does not run
 // yet for the provider codex, in the order of its refusals. output_schema is
 // a key of the step, and the others are keys of the with.
-var codexPendingKeys = []string{"dags", "tools", "skills", "max_tool_iterations", "max_tool_calls", outputSchemaKey}
+var codexPendingKeys = []string{"skills", "max_tool_iterations", outputSchemaKey}
 
 // agentRunAction is the name of the action.
 const agentRunAction = "agent.run"
