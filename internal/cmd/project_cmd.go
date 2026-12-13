@@ -165,8 +165,8 @@ needed without a terminal.`,
 // project delete deletes, as the API records it.
 const serviceAccountDeleteAuditAction = "service_account_delete"
 
-// auditServiceAccountDeletes records the deletion of each of accounts as by
-// the OS user running the command. It records nothing when audit logging is
+// auditServiceAccountDeletes records each account deletion under the OS
+// user who ran the command. It records nothing when audit logging is
 // disabled.
 func auditServiceAccountDeletes(ctx *Context, accounts []auth.ServiceAccount) error {
 	if len(accounts) == 0 || !ctx.Config.Server.Audit.Enabled {
