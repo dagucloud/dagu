@@ -86,9 +86,9 @@ type Result struct {
 // refreshed when a file's mtime or size changes and pruned when a file
 // disappears. It starts no goroutine.
 type Registry struct {
-	dir       string
-	resolve   Resolver
-	namespace func(dagName string) string
+	dir      string
+	resolve  Resolver
+	identify func(ctx context.Context, ref string) (file, runs string, err error)
 
 	mu    sync.Mutex
 	cache map[string]cached
@@ -103,13 +103,23 @@ type cached struct {
 }
 
 // New returns a registry of the publishing files in dir. The directory may be
-// absent, which means no agent is published. namespace names where the runs
-// of a DAG are stored, given the DAG's name; nil means the name itself.
-func New(dir string, resolve Resolver, namespace func(dagName string) string) *Registry {
-	if namespace == nil {
-		namespace = func(name string) string { return name }
+// absent, which means no agent is published.
+//
+// identify names the DAG file that a reference resolves to and where its runs
+// are stored; two publications that share either are the same DAG. It is
+// called for every publishing file on each read, so it should be cheap. With
+// nil, resolve is used, with the DAG's name as where its runs are stored.
+func New(dir string, resolve Resolver, identify func(ctx context.Context, ref string) (file, runs string, err error)) *Registry {
+	if identify == nil {
+		identify = func(ctx context.Context, ref string) (string, string, error) {
+			dag, err := resolve(ctx, ref)
+			if err != nil {
+				return "", "", err
+			}
+			return dag.Location, dag.Name, nil
+		}
 	}
-	return &Registry{dir: dir, resolve: resolve, namespace: namespace, cache: map[string]cached{}}
+	return &Registry{dir: dir, resolve: resolve, identify: identify, cache: map[string]cached{}}
 }
 
 // Dir returns the publishing directory.
@@ -123,19 +133,25 @@ func (r *Registry) List(ctx context.Context) ([]Entry, error) {
 
 // Get returns the entry of an agent ID. It returns ErrNotFound when no file
 // has the ID, and an error wrapping ErrInvalid when the file is not valid,
-// as in Load.
+// as in Load. It resolves only the requested file's DAG and identifies the
+// others.
 func (r *Registry) Get(ctx context.Context, id string) (Entry, error) {
-	res, err := r.Load(ctx)
+	parsed, problems, err := r.scan()
 	if err != nil {
 		return Entry{}, err
 	}
-	if i := slices.IndexFunc(res.Problems, func(p Problem) bool { return p.ID == id }); i >= 0 {
-		return Entry{}, fmt.Errorf("%w: %w", ErrInvalid, res.Problems[i])
+	if i := slices.IndexFunc(problems, func(p Problem) bool { return p.ID == id }); i >= 0 {
+		return Entry{}, fmt.Errorf("%w: %w", ErrInvalid, problems[i])
 	}
-	if i := slices.IndexFunc(res.Entries, func(e Entry) bool { return e.ID == id }); i >= 0 {
-		return res.Entries[i], nil
+	i := slices.IndexFunc(parsed, func(pf parsedFile) bool { return pf.id == id })
+	if i < 0 {
+		return Entry{}, fmt.Errorf("%w: %s", ErrNotFound, id)
 	}
-	return Entry{}, fmt.Errorf("%w: %s", ErrNotFound, id)
+	entry, problem := r.entry(ctx, parsed[i], r.duplicates(ctx, parsed))
+	if problem != nil {
+		return Entry{}, fmt.Errorf("%w: %w", ErrInvalid, *problem)
+	}
+	return entry, nil
 }
 
 // Load reads the directory and returns every file as an entry or a problem.
@@ -300,38 +316,60 @@ func (r *Registry) prune(seen map[string]struct{}) {
 }
 
 // resolveAll resolves each file's DAG and splits the files into entries and
-// problems. Files whose DAGs are one file, or keep their runs in one place,
-// publish the same DAG and are all problems.
+// problems.
 func (r *Registry) resolveAll(ctx context.Context, files []parsedFile, res *Result) {
-	type resolved struct {
-		file   parsedFile
-		target *ir.DAG
+	dup := r.duplicates(ctx, files)
+	for _, pf := range files {
+		entry, problem := r.entry(ctx, pf, dup)
+		if problem != nil {
+			res.Problems = append(res.Problems, *problem)
+			continue
+		}
+		res.Entries = append(res.Entries, entry)
 	}
-	var ok []resolved
+}
+
+// duplicates returns the IDs of the files that publish the same DAG as
+// another file: their DAGs are one file, or keep their runs in one place.
+// A file whose DAG cannot be identified publishes none.
+func (r *Registry) duplicates(ctx context.Context, files []parsedFile) map[string]bool {
+	type identity struct{ file, runs string }
+	ids := make(map[string]identity, len(files))
 	byFile, byRuns := map[string]int{}, map[string]int{}
 	for _, pf := range files {
-		target, err := r.resolve(ctx, pf.fields.DAG)
+		file, runs, err := r.identify(ctx, pf.fields.DAG)
 		if err != nil {
-			res.Problems = append(res.Problems, Problem{File: pf.path, ID: pf.id, Err: fmt.Errorf("dag %q: %w", pf.fields.DAG, err)})
 			continue
 		}
-		byFile[target.Location]++
-		byRuns[r.namespace(target.Name)]++
-		ok = append(ok, resolved{pf, target})
+		ids[pf.id] = identity{file, runs}
+		if file != "" {
+			byFile[file]++
+		}
+		byRuns[runs]++
 	}
-	for _, rf := range ok {
-		sameFile := rf.target.Location != "" && byFile[rf.target.Location] > 1
-		if sameFile || byRuns[r.namespace(rf.target.Name)] > 1 {
-			res.Problems = append(res.Problems, Problem{File: rf.file.path, ID: rf.file.id, Err: fmt.Errorf("dag %q is published by more than one file", rf.file.fields.DAG)})
-			continue
-		}
-		f := rf.file.fields
-		if err := checkTextParam(f.TextParam, rf.target); err != nil {
-			res.Problems = append(res.Problems, Problem{File: rf.file.path, ID: rf.file.id, Err: err})
-			continue
-		}
-		res.Entries = append(res.Entries, entryOf(rf.file, rf.target))
+	dup := map[string]bool{}
+	for id, it := range ids {
+		dup[id] = byFile[it.file] > 1 || byRuns[it.runs] > 1
 	}
+	return dup
+}
+
+// entry resolves the DAG of one file, or returns why the file is invalid.
+func (r *Registry) entry(ctx context.Context, pf parsedFile, dup map[string]bool) (Entry, *Problem) {
+	invalid := func(err error) (Entry, *Problem) {
+		return Entry{}, &Problem{File: pf.path, ID: pf.id, Err: err}
+	}
+	if dup[pf.id] {
+		return invalid(fmt.Errorf("dag %q is published by more than one file", pf.fields.DAG))
+	}
+	target, err := r.resolve(ctx, pf.fields.DAG)
+	if err != nil {
+		return invalid(fmt.Errorf("dag %q: %w", pf.fields.DAG, err))
+	}
+	if err := checkTextParam(pf.fields.TextParam, target); err != nil {
+		return invalid(err)
+	}
+	return entryOf(pf, target), nil
 }
 
 func checkTextParam(name string, dag *ir.DAG) error {

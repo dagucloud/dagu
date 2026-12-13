@@ -37,9 +37,17 @@ func (srv *Server) setupA2ARoute(r *chi.Mux) {
 	load := func(ctx context.Context, name string) (*ir.DAG, error) {
 		return srv.dagRepository.GetDetails(ctx, name, persis.DAGLoadOptions{})
 	}
-	runNamespace := func(name string) string { return filedagrun.DAGDirName(srv.config.Paths.DAGRunsDir, name) }
+	// The DAG store caches metadata, so identifying every published DAG on
+	// a request costs about a stat per file.
+	identify := func(ctx context.Context, name string) (string, string, error) {
+		dag, err := srv.dagRepository.GetMetadata(ctx, name)
+		if err != nil {
+			return "", "", err
+		}
+		return dag.Location, filedagrun.DAGDirName(srv.config.Paths.DAGRunsDir, dag.Name), nil
+	}
 	agents := &a2ainbound.Server{
-		Registry: a2apub.New(srv.config.Paths.A2ADir, a2apub.ValidatingResolver(load), runNamespace),
+		Registry: a2apub.New(srv.config.Paths.A2ADir, a2apub.ValidatingResolver(load), identify),
 		Backend:  srv.apiV1.A2ABackend(),
 		MaxWait:  srv.config.Server.A2A.MaxWait,
 		// The public URL already includes the base path.

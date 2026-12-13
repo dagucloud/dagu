@@ -263,11 +263,52 @@ func TestOneFileOrRunHistoryIsADuplicatePublication(t *testing.T) {
 		write(t, dir, "a.yaml", "dag: incident\n")
 		write(t, dir, "b.yaml", "dag: "+ref+"\n")
 		write(t, dir, "c.yaml", "dag: other\n")
-		namespace := func(name string) string { return filedagrun.DAGDirName(dir, name) }
-		res, err := New(dir, fakeResolver, namespace).Load(t.Context())
+		identify := func(ctx context.Context, ref string) (string, string, error) {
+			dag, err := fakeResolver(ctx, ref)
+			if err != nil {
+				return "", "", err
+			}
+			return dag.Location, filedagrun.DAGDirName(dir, dag.Name), nil
+		}
+		reg := New(dir, fakeResolver, identify)
+		res, err := reg.Load(t.Context())
 		require.NoError(t, err)
 		assert.Equal(t, []string{"a", "b"}, problemIDs(res), ref)
+		_, err = reg.Get(t.Context(), "b")
+		require.ErrorIs(t, err, ErrInvalid, ref)
 	}
+}
+
+// A request for one agent resolves only that agent's DAG; the others are
+// only identified, which the server keeps cheap.
+func TestGetResolvesOnlyTheRequestedFile(t *testing.T) {
+	dir := t.TempDir()
+	write(t, dir, "a.yaml", "dag: incident\n")
+	write(t, dir, "b.yaml", "dag: other\n")
+	write(t, dir, "broken.yaml", "dag: nope\n")
+	var resolved []string
+	identified := 0
+	reg := New(dir, func(ctx context.Context, name string) (*ir.DAG, error) {
+		resolved = append(resolved, name)
+		return fakeResolver(ctx, name)
+	}, func(ctx context.Context, ref string) (string, string, error) {
+		identified++
+		dag, err := fakeResolver(ctx, ref)
+		if err != nil {
+			return "", "", err
+		}
+		return dag.Location, dag.Name, nil
+	})
+
+	e, err := reg.Get(t.Context(), "a")
+	require.NoError(t, err)
+	assert.Equal(t, "a", e.ID)
+	assert.Equal(t, []string{"incident"}, resolved)
+	assert.Equal(t, 3, identified)
+
+	_, err = reg.Get(t.Context(), "gone")
+	require.ErrorIs(t, err, ErrNotFound)
+	assert.Equal(t, []string{"incident"}, resolved, "an unknown agent resolves nothing")
 }
 
 func TestGetReportsDuplicatePublication(t *testing.T) {
