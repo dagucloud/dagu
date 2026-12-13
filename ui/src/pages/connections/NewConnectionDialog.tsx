@@ -291,8 +291,12 @@ export function NewConnectionDialog({
     )
   );
   const isAdmin = useIsAdmin();
+  // A created key that is not yet shared decides the path, whatever the
+  // draft became while it was created.
   const sharing =
-    modelWizard && isAdmin && !!onShared && model.grant === SHARED_KEY;
+    modelWizard &&
+    (unsharedKey !== null ||
+      (isAdmin && !!onShared && model.grant === SHARED_KEY));
   // Only an app the OAuth app step offers can carry the wizard on.
   const oauth2App =
     oauth2Wizard && providers

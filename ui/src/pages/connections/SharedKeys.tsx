@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { OAuthAppStatus, type components } from '@/api/v1/schema';
+import { InlineLoadError } from '@/components/PageStates';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
@@ -67,16 +68,20 @@ export function useShareKey(): (
 /**
  * Picks where Share attaches a shared key: projects, or all of them, or
  * workspaces while projects are off. The owners in shared already have a
- * connection on the key, so they show picked and cannot change.
+ * connection on the key, so they show picked and cannot change. allShared
+ * says the key is already shared with all projects, so only a project
+ * whose connection was removed can be picked.
  */
 export function SharePicker({
   target,
   onTarget,
   shared = [],
+  allShared = false,
 }: {
   target: ShareTarget;
   onTarget: (target: ShareTarget) => void;
   shared?: string[];
+  allShared?: boolean;
 }): React.ReactElement {
   const { ts } = useI18n();
   const { enabled: projectsEnabled, projects } = useProjects();
@@ -103,7 +108,7 @@ export function SharePicker({
     <fieldset className="space-y-1.5">
       <legend className="mb-1 font-medium">{ts('Share with')}</legend>
       {/* All projects includes those created later, which workspaces lack. */}
-      {projectsEnabled && (
+      {projectsEnabled && !allShared && (
         <div className="flex items-center gap-2">
           <Checkbox
             id="share-all"
@@ -120,7 +125,8 @@ export function SharePicker({
       <div className="grid gap-1 sm:grid-cols-2">
         {owners.map((owner) => {
           const already = shared.includes(owner.name);
-          const id = `share-${owner.name}`;
+          // Apart from share-all, since a project may be named all.
+          const id = `share-owner-${owner.name}`;
           return (
             <div key={owner.name} className="flex items-center gap-2">
               <Checkbox
@@ -172,19 +178,24 @@ function origins(app: OAuthApp): string {
 
 /**
  * Lists the shared keys of the server for an admin, each of which opens
- * its dialog. Nothing shows while there are none.
+ * its dialog, or why the list could not be read. Nothing shows while
+ * there are none.
  */
 export function SharedKeyList({
   apps,
+  loadError,
+  onRetry,
   onChanged,
 }: {
   apps: OAuthApp[];
+  loadError?: unknown;
+  onRetry: () => void;
   onChanged: () => void;
 }): React.ReactElement | null {
   const { ts } = useI18n();
   const [openId, setOpenId] = useState<string | null>(null);
   const open = apps.find((app) => app.id === openId);
-  if (apps.length === 0) return null;
+  if (apps.length === 0 && !loadError) return null;
 
   return (
     <section className="card-obsidian max-h-[40%] shrink-0 space-y-2 overflow-auto p-3">
@@ -196,44 +207,51 @@ export function SharedKeyList({
           )}
         </p>
       </div>
-      <Table className="text-xs">
-        <TableHeader>
-          <TableRow>
-            <TableHead className="w-[260px]">{ts('Name')}</TableHead>
-            <TableHead className="w-[180px]">{ts('Preset')}</TableHead>
-            <TableHead>{ts('Key')}</TableHead>
-            <TableHead className="w-[140px]">{ts('Status')}</TableHead>
-          </TableRow>
-        </TableHeader>
-        <TableBody>
-          {apps.map((app) => (
-            <TableRow key={app.id}>
-              <TableCell>
-                <button
-                  type="button"
-                  className="font-medium text-primary hover:underline"
-                  onClick={() => setOpenId(app.id)}
-                >
-                  {app.name}
-                </button>
-              </TableCell>
-              <TableCell className="whitespace-normal break-words">
-                {app.preset}
-                <span className="text-muted-foreground">
-                  {' · '}
-                  {origins(app)}
-                </span>
-              </TableCell>
-              <TableCell>
-                <KeySetAt keySet={app.keySet} keyUpdatedAt={app.keyUpdatedAt} />
-              </TableCell>
-              <TableCell>
-                <SharedKeyStatus app={app} />
-              </TableCell>
+      {loadError ? (
+        <InlineLoadError error={loadError} onRetry={onRetry} />
+      ) : (
+        <Table className="text-xs">
+          <TableHeader>
+            <TableRow>
+              <TableHead className="w-[260px]">{ts('Name')}</TableHead>
+              <TableHead className="w-[180px]">{ts('Preset')}</TableHead>
+              <TableHead>{ts('Key')}</TableHead>
+              <TableHead className="w-[140px]">{ts('Status')}</TableHead>
             </TableRow>
-          ))}
-        </TableBody>
-      </Table>
+          </TableHeader>
+          <TableBody>
+            {apps.map((app) => (
+              <TableRow key={app.id}>
+                <TableCell>
+                  <button
+                    type="button"
+                    className="font-medium text-primary hover:underline"
+                    onClick={() => setOpenId(app.id)}
+                  >
+                    {app.name}
+                  </button>
+                </TableCell>
+                <TableCell className="whitespace-normal break-words">
+                  {app.preset}
+                  <span className="text-muted-foreground">
+                    {' · '}
+                    {origins(app)}
+                  </span>
+                </TableCell>
+                <TableCell>
+                  <KeySetAt
+                    keySet={app.keySet}
+                    keyUpdatedAt={app.keyUpdatedAt}
+                  />
+                </TableCell>
+                <TableCell>
+                  <SharedKeyStatus app={app} />
+                </TableCell>
+              </TableRow>
+            ))}
+          </TableBody>
+        </Table>
+      )}
       {open && (
         <SharedKeyDialog
           app={open}
@@ -405,6 +423,7 @@ function SharedKeyDialog({
               target={target}
               onTarget={setTarget}
               shared={shares.projects}
+              allShared={shares.all}
             />
           )}
         </div>
@@ -437,18 +456,17 @@ function SharedKeyDialog({
               {ts('Share')}
             </Button>
           ) : (
-            // A key shared with all projects is in every one already.
-            !shares?.all && (
-              <Button
-                type="button"
-                variant="primary"
-                disabled={busy || !shares}
-                onClick={() => setTarget({ all: false, projects: [] })}
-              >
-                <Share2 className="h-4 w-4" />
-                {ts('Share')}
-              </Button>
-            )
+            // A key shared with all projects still shares again with a
+            // project whose connection was removed.
+            <Button
+              type="button"
+              variant="primary"
+              disabled={busy || !shares}
+              onClick={() => setTarget({ all: false, projects: [] })}
+            >
+              <Share2 className="h-4 w-4" />
+              {ts('Share')}
+            </Button>
           )}
         </DialogFooter>
       </DialogContent>

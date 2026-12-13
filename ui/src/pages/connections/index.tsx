@@ -89,7 +89,11 @@ function ConnectionList(): React.ReactElement {
   const [adding, setAdding] = useState(false);
   // Shared keys are apps of the server, which only an admin manages.
   const isAdmin = useIsAdmin();
-  const { data: appList, mutate: reloadApps } = useQuery(
+  const {
+    data: appList,
+    error: appsError,
+    mutate: reloadApps,
+  } = useQuery(
     '/oauth-apps',
     whenEnabled(isAdmin, { params: { query: { remoteNode: LOCAL_NODE } } })
   );
@@ -264,6 +268,8 @@ function ConnectionList(): React.ReactElement {
       {isAdmin && (
         <SharedKeyList
           apps={sharedKeys}
+          loadError={appList ? undefined : appsError}
+          onRetry={() => void reloadApps()}
           onChanged={() => {
             void reloadApps();
             void mutate();

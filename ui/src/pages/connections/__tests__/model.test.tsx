@@ -874,6 +874,43 @@ describe('shared keys', () => {
     expect(document.body.textContent).not.toContain(KEY);
   });
 
+  // A key shared with all projects shares again with a project whose
+  // connection was removed, which the shares no longer list.
+  it('shares a key with all projects again with one project', async () => {
+    const user = userEvent.setup();
+    mocks.role = UserRole.admin;
+    mocks.routes['GET /oauth-apps'] = () => ({ apps: [sharedKey()] });
+    mocks.routes['GET /oauth-apps/{appId}/shares'] = () => ({
+      all: true,
+      projects: ['default'],
+    });
+    mocks.routes['POST /oauth-apps/{appId}/shares'] = () => ({
+      projects: ['research'],
+    });
+
+    renderAt('/connections', PROJECTS_ON);
+    await user.click(await screen.findByRole('button', { name: 'llm' }));
+    const dialog = await screen.findByRole('dialog');
+    await within(dialog).findByText(
+      'All projects, and each project created later'
+    );
+    await user.click(within(dialog).getByRole('button', { name: 'Share' }));
+    expect(within(dialog).getByLabelText('Main')).toBeDisabled();
+    expect(
+      within(dialog).queryByLabelText(
+        'All projects, and each project created later'
+      )
+    ).toBeNull();
+    await user.click(within(dialog).getByLabelText('Research'));
+    await user.click(within(dialog).getByRole('button', { name: 'Share' }));
+
+    await waitFor(() =>
+      expect(mocks.bodies['POST /oauth-apps/{appId}/shares']).toEqual([
+        { projects: ['research'] },
+      ])
+    );
+  });
+
   // An admin rotates a shared key, not the connections on it; a manager
   // still removes the connection from its project.
   it('shows a connection on a shared key', async () => {
