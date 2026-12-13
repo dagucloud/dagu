@@ -203,7 +203,8 @@ func TestRequireConnections(t *testing.T) {
 
 	result = dagu.RunWithEnv(modelHome(t), "start", "--config", configFile, "own_sign_in.yaml")
 	result.ExpectNonZeroExitCode()
-	result.ExpectStderrContains(`step "review": field 'with.connection': connection_required`)
+	result.ExpectStderrContains(`step "summarize": field 'llm.connection': connection_required`,
+		`step "review": field 'with.connection': connection_required`)
 	dagu.ExpectNoFile("executed.txt")
 }
 

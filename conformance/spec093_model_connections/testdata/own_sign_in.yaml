@@ -1,3 +1,5 @@
+# The run's working directory is the project, where the test looks for the marker.
+working_dir: .
 steps:
   - name: first
     run: echo executed > executed.txt
