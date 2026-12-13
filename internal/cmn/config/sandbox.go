@@ -6,6 +6,7 @@ package config
 import (
 	"fmt"
 	"os"
+	"path/filepath"
 	"runtime"
 	"strconv"
 )
@@ -13,11 +14,10 @@ import (
 // Spec 103, "The restricted user". The block sandbox has a closed schema. An unknown
 // key, a value of the wrong type, a value out of the range, mode: off with
 // sandbox.uid, or sandbox.uid without a mode stops Dagu at start. The error
-// names the key, the expected range and the value. With mode: user, a
-// process stops at start when its range of restricted users holds an ID of
-// the process: the loader checks the one-ID range of most processes, and a
-// worker checks its whole range when it starts. The block is file only: no
-// environment variable sets it or a key of it.
+// names the key, the expected range and the value. The load checks no range
+// of restricted users: a process checks its range before it runs steps
+// itself (LocalRange, WorkerRange). The block is file only: no environment
+// variable sets it or a key of it.
 
 // Limits of the user IDs of the restricted users.
 const (
@@ -40,22 +40,45 @@ type SandboxConfig struct {
 
 	// uidSet reports that the file sets sandbox.uid.
 	uidSet bool
+	// file is the configuration file that the block is read from.
+	file string
 }
 
 // UIDSet reports whether the file sets sandbox.uid.
 func (c SandboxConfig) UIDSet() bool { return c.uidSet }
 
-// SandboxRange is the range of user IDs of the restricted users of a worker:
-// worker.max_active_runs IDs from sandbox.uid.
+// File returns the configuration file that the process read the block from,
+// or the file where it looked for one when it read none, as an absolute
+// path. It is empty for a configuration that no file loaded.
+func (c SandboxConfig) File() string { return c.file }
+
+// SandboxRange is the range of user IDs of the restricted users of a
+// process: sandbox.uid for a process that is not a worker, and
+// worker.max_active_runs IDs from sandbox.uid for a worker.
 type SandboxRange struct {
 	First uint32
 	Size  uint32
+
+	// worker reports the range of a worker.
+	worker bool
 }
 
 // String names the range and the keys that set it, such as
 // "61000-61099 (sandbox.uid 61000, worker.max_active_runs 100)".
 func (r SandboxRange) String() string {
-	return describeUIDRange(r.First, uint64(r.Size), true)
+	return describeUIDRange(r.First, uint64(r.Size), r.worker)
+}
+
+// LocalRange returns the range of restricted users of a process that is not a
+// worker: the one ID sandbox.uid. It fails when that ID lies outside 1 to
+// 4294967294 or is a user ID or a group ID of the process. The error names the
+// range and sandbox.uid.
+func (c SandboxConfig) LocalRange() (SandboxRange, error) {
+	process, err := currentProcessIDs()
+	if err != nil {
+		return SandboxRange{}, err
+	}
+	return checkedRange(c.UID, 1, false, process)
 }
 
 // WorkerRange returns the range of restricted users of a worker that runs at
@@ -77,10 +100,16 @@ func workerRange(first uint32, maxActiveRuns int, process processIDs) (SandboxRa
 	if maxActiveRuns > 1 {
 		size = uint64(maxActiveRuns) //nolint:gosec // positive
 	}
-	if err := checkSandboxRange(first, size, true, process); err != nil {
+	return checkedRange(first, size, true, process)
+}
+
+// checkedRange returns the range of size IDs from first after
+// checkSandboxRange.
+func checkedRange(first uint32, size uint64, worker bool, process processIDs) (SandboxRange, error) {
+	if err := checkSandboxRange(first, size, worker, process); err != nil {
 		return SandboxRange{}, err
 	}
-	return SandboxRange{First: first, Size: uint32(size)}, nil //nolint:gosec // checkSandboxRange bounds size by sandboxIDMax
+	return SandboxRange{First: first, Size: uint32(size), worker: worker}, nil //nolint:gosec // checkSandboxRange bounds size by sandboxIDMax
 }
 
 // describeUIDRange names the range of size IDs from first, as configured,
@@ -162,6 +191,10 @@ func parseSandboxConfig(raw any) (SandboxConfig, error) {
 			"sandbox", showConfigValue(raw))
 	}
 	for _, key := range sortedMapKeys(block) {
+		if key == "gid" {
+			return SandboxConfig{}, fmt.Errorf("config: key %q is gone: the group ID of each restricted user is its user ID; remove the key",
+				"sandbox.gid")
+		}
 		if key != "uid" && key != "mode" {
 			return SandboxConfig{}, fmt.Errorf("config: unknown key %q in the block sandbox; valid keys are mode, uid",
 				"sandbox."+key)
@@ -234,22 +267,19 @@ func checkSandboxRange(first uint32, size uint64, worker bool, process processID
 	return nil
 }
 
-// loadSandboxConfig reads the block sandbox of the file. With mode: user, a
-// process other than a worker checks its one-ID range against the IDs of
-// the process; a worker checks its whole range when it starts.
+// loadSandboxConfig reads the block sandbox of the file.
 func (l *ConfigLoader) loadSandboxConfig(cfg *Config) error {
 	parsed, err := parseSandboxConfig(l.v.Get("sandbox"))
 	if err != nil {
 		return err
 	}
-	if parsed.Mode == SandboxModeUser && !l.workerSandboxCheck {
-		process, err := currentProcessIDs()
-		if err != nil {
-			return fmt.Errorf("config: check sandbox.uid: %w", err)
-		}
-		if err := checkSandboxRange(parsed.UID, 1, false, process); err != nil {
-			return fmt.Errorf("config: %w", err)
-		}
+	// The path as opened: no environment reference in it is expanded again.
+	parsed.file = l.fileRead
+	if parsed.file == "" {
+		parsed.file = l.defaultConfigFile
+	}
+	if abs, err := filepath.Abs(parsed.file); err == nil && parsed.file != "" {
+		parsed.file = abs
 	}
 	cfg.Sandbox = parsed
 	if parsed.Mode == SandboxModeOff {

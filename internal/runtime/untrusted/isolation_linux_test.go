@@ -11,6 +11,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"net"
 	"os"
@@ -129,9 +130,34 @@ func nextUsableRange(maps [][]idExtent, taken []uint64, from, size uint64) (uint
 func TestCheckSandboxPasses(t *testing.T) {
 	requireIsolation(t)
 
-	require.NoError(t, CheckSandbox(config.SandboxConfig{Mode: config.SandboxModeUser, UID: usableRange(t, 100)}, 100))
-	own := config.SandboxConfig{Mode: config.SandboxModeUser, UID: uint32(os.Geteuid())}
-	require.ErrorContains(t, CheckSandbox(own, 1), "the range of restricted user IDs")
+	lockDir := t.TempDir()
+	_, err := CheckWorkerSandbox(sandboxConfig(usableRange(t, 100), lockDir), 100)
+	require.NoError(t, err)
+	_, err = CheckLocalSandbox(sandboxConfig(usableRange(t, 1), lockDir))
+	require.NoError(t, err)
+	_, err = CheckWorkerSandbox(sandboxConfig(uint32(os.Geteuid()), lockDir), 1)
+	require.ErrorContains(t, err, "the range of restricted user IDs")
+}
+
+// A start check while an isolated step holds the restricted user does not
+// try the switch, which the end of that step would stop, and passes as
+// incomplete; once the user is free, the check tries the switch.
+func TestCheckSandboxBusyUser(t *testing.T) {
+	requireIsolation(t)
+
+	dataDir := t.TempDir()
+	// A size of its own, so no pass of another test is reused.
+	const size = 7
+	uid := usableRange(t, size)
+	lock, err := lockHost(context.Background(), uid, dataDir, io.Discard, true)
+	require.NoError(t, err)
+	result, err := CheckWorkerSandbox(sandboxConfig(uid, dataDir), size)
+	require.NoError(t, err)
+	assert.True(t, result.Incomplete)
+	unlockHost(lock)
+	result, err = CheckWorkerSandbox(sandboxConfig(uid, dataDir), size)
+	require.NoError(t, err)
+	assert.False(t, result.Incomplete)
 }
 
 // A process that cannot change to the restricted user fails the start check
@@ -141,8 +167,16 @@ func TestCheckSandboxRefuses(t *testing.T) {
 	if reason == nil {
 		t.Skip("the process can change to the restricted user")
 	}
-	err := CheckSandbox(config.SandboxConfig{Mode: config.SandboxModeUser, UID: freeRange(t, testUID, 1)}, 1)
+	_, err := CheckLocalSandbox(sandboxConfig(freeRange(t, testUID, 1), t.TempDir()))
 	require.ErrorContains(t, err, reason.Error())
+}
+
+// sandboxConfig is a configuration with sandbox.mode: user from uid, whose
+// data directory, which holds the lock of the restricted user, is dataDir.
+func sandboxConfig(uid uint32, dataDir string) *config.Config {
+	cfg := &config.Config{Sandbox: config.SandboxConfig{Mode: config.SandboxModeUser, UID: uid}}
+	cfg.Paths.DataDir = dataDir
+	return cfg
 }
 
 // testWorkDir makes a work directory of the mode 0755 in a private folder of
