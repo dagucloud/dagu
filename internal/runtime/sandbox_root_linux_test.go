@@ -122,7 +122,7 @@ func TestIsolatedRootStepWaitsForTheFolder(t *testing.T) {
 		step.AgentRun.Sandbox = true
 		step.Preconditions = []*ir.Condition{{Condition: "true"}}
 	}
-	ph := sandboxPlan(t, rootSandbox, work, newStep("agent", withAgentRunAction(t, true), sandboxed))
+	ph := sandboxPlan(t, rootSandbox, work, newStep("agent", withAgentRunAction(t, true), withWorkingDir(work), sandboxed))
 	ph.contextOpts = append(ph.contextOpts, runtime.WithPrivateDir(private))
 	dag := &ir.DAG{Name: "test_dag", WorkingDir: work, Steps: ph.steps}
 	ctx := runtime.NewContext(ph.Context, dag, ph.cfg.DAGRunID, filepath.Join(ph.cfg.LogDir, "run.log"), ph.contextOpts...)
