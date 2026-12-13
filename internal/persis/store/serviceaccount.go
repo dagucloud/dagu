@@ -23,10 +23,10 @@ var _ auth.ServiceAccountStore = (*ServiceAccountStore)(nil)
 type ServiceAccountStore struct {
 	col persis.Collection
 	// lock is held by every write of an account: Create, CreateMissing,
-	// Update, Delete, and RemoveProjectGrants. Under it, a write that sets a name checks it
-	// against every stored account, and RemoveProjectGrants holds it from
-	// reading an account to deleting it, so that no write changes the
-	// account between the decision and the delete.
+	// Update, Modify, Delete, and RemoveProjectGrants. Under it, a write that
+	// sets a name checks it against every stored account, and
+	// RemoveProjectGrants holds it from reading an account to deleting it, so
+	// that no write changes the account between the decision and the delete.
 	lock persis.Lock
 }
 
