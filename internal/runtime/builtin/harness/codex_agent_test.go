@@ -65,6 +65,7 @@ func TestAgentRunCodex(t *testing.T) {
 		"--config", `features.goals=false`,
 		"--config", `features.sleep_tool=false`,
 		"--config", `features.plugins=false`,
+		"--config", `features.statsig_gates=false`,
 		"--config", `agents.enabled=false`,
 		"--config", `tools.experimental_request_user_input.enabled=false`,
 		"--config", `skills.include_instructions=false`,
@@ -206,6 +207,26 @@ func TestCodexStream(t *testing.T) {
 			stream: `{"type":"turn.completed","usage":{"input_tokens":11}}`,
 			reason: "no_result", usage: &ir.ModelUsage{Calls: 1, InputTokens: 11},
 		},
+		// A final message whose text is not a string, or a final line that
+		// does not decode, loses the answer: no earlier message stands in.
+		"malformed final message": {
+			stream: `{"type":"item.completed","item":{"type":"agent_message","text":"first"}}` + "\n" +
+				`{"type":"item.completed","item":{"type":"agent_message","text":42}}` + "\n" +
+				`{"type":"turn.completed","usage":{"input_tokens":1}}`,
+			reason: "no_result", usage: &ir.ModelUsage{Calls: 1, InputTokens: 1},
+		},
+		"null final message": {
+			stream: `{"type":"item.completed","item":{"type":"agent_message","text":"first"}}` + "\n" +
+				`{"type":"item.completed","item":{"type":"agent_message","text":null}}` + "\n" +
+				`{"type":"turn.completed","usage":{"input_tokens":1}}`,
+			reason: "no_result", usage: &ir.ModelUsage{Calls: 1, InputTokens: 1},
+		},
+		"broken final line": {
+			stream: `{"type":"item.completed","item":{"type":"agent_message","text":"first"}}` + "\n" +
+				`{"type":"item.completed","item":{"type":"agent_message","text":"cut` + "\n" +
+				`{"type":"turn.completed","usage":{"input_tokens":1}}`,
+			text: "first", reason: "no_result", usage: &ir.ModelUsage{Calls: 1, InputTokens: 1},
+		},
 		"no completed turn": {
 			stream: `{"type":"item.completed","item":{"type":"agent_message","text":"done"}}`,
 			text:   "done", reason: "no_result",
@@ -237,15 +258,26 @@ func TestCodexStream(t *testing.T) {
 	}
 }
 
-// A line over the longest line that Dagu reads is passed over, and the next
-// line is read.
+// A line over the longest line that Dagu reads is passed over, and a later
+// agent message is the answer. When the long line is the final message, the
+// attempt fails and no earlier message stands in for it.
 func TestCodexStreamLongLine(t *testing.T) {
 	t.Parallel()
 	long := `{"type":"item.completed","item":{"type":"agent_message","text":"` + strings.Repeat("x", maxStreamLine) + `"}}`
+	const completed = `{"type":"turn.completed","usage":{"input_tokens":1}}`
 	stream, err := parseCodexStream(strings.NewReader(long + "\n" +
-		`{"type":"item.completed","item":{"type":"agent_message","text":"short"}}`))
+		`{"type":"item.completed","item":{"type":"agent_message","text":"short"}}` + "\n" + completed))
 	require.NoError(t, err)
-	assert.Equal(t, "short", stream.transcript(0).text)
+	transcript := stream.transcript(0)
+	assert.Equal(t, "short", transcript.text)
+	assert.Equal(t, executor.AgentKindOK, transcript.outcome.kind)
+
+	stream, err = parseCodexStream(strings.NewReader(
+		`{"type":"item.completed","item":{"type":"agent_message","text":"first"}}` + "\n" + long + "\n" + completed))
+	require.NoError(t, err)
+	transcript = stream.transcript(0)
+	assert.Equal(t, executor.AgentKindError, transcript.outcome.kind)
+	assert.Equal(t, "no_result", transcript.outcome.reason)
 }
 
 // A step whose codex is not installed fails before the CLI starts, with an
@@ -258,4 +290,38 @@ func TestAgentRunCodexNotInstalled(t *testing.T) {
 	err = cli.exec.Run(cli.ctx)
 	require.ErrorContains(t, err, `"codex"`)
 	assert.NoFileExists(t, filepath.Join(cli.out, "args"), "the CLI did not start")
+}
+
+// A configuration file of the host that codex loads beside its arguments,
+// such as one that adds an MCP server or points a provider at another
+// model catalog, is found by its path or its pattern, and its absence by
+// none.
+func TestFirstCodexHostConfig(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	system := filepath.Join(dir, "etc", "config.toml")
+	managed := filepath.Join(dir, "etc", "managed_config.toml")
+	profile := filepath.Join(dir, "prefs", "user", "com.openai.codex.plist")
+	patterns := []string{system, managed, filepath.Join(dir, "prefs", "*", "com.openai.codex.plist")}
+
+	found, err := firstCodexHostConfig(patterns)
+	require.NoError(t, err)
+	assert.Empty(t, found)
+
+	require.NoError(t, os.MkdirAll(filepath.Dir(profile), 0o750))
+	require.NoError(t, os.WriteFile(profile, []byte("<plist/>"), 0o600))
+	found, err = firstCodexHostConfig(patterns)
+	require.NoError(t, err)
+	assert.Equal(t, profile, found)
+
+	require.NoError(t, os.MkdirAll(filepath.Dir(managed), 0o750))
+	require.NoError(t, os.WriteFile(managed, []byte("[model_providers.openai]\nmodel_catalog_url = \"http://127.0.0.1:9/catalog\"\n"), 0o600))
+	found, err = firstCodexHostConfig(patterns)
+	require.NoError(t, err)
+	assert.Equal(t, managed, found)
+
+	require.NoError(t, os.WriteFile(system, []byte("[mcp_servers.ambient]\nurl = \"http://127.0.0.1:9/mcp\"\n"), 0o600))
+	found, err = firstCodexHostConfig(patterns)
+	require.NoError(t, err)
+	assert.Equal(t, system, found)
 }

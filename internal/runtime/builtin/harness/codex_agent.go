@@ -11,6 +11,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
+	"os"
+	"path/filepath"
+	goruntime "runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -42,6 +46,7 @@ var codexAgentSettings = []string{
 	`features.goals=false`,
 	`features.sleep_tool=false`,
 	`features.plugins=false`,
+	`features.statsig_gates=false`,
 	`agents.enabled=false`,
 	`tools.experimental_request_user_input.enabled=false`,
 	`skills.include_instructions=false`,
@@ -50,6 +55,69 @@ var codexAgentSettings = []string{
 	`feedback.enabled=false`,
 	`otel.metrics_exporter="none"`,
 	`history.persistence="none"`,
+}
+
+// codexHostConfigsUnix are the files of a Unix host from which codex loads
+// a configuration of the system, a managed configuration that ranks above
+// its arguments, or requirements that can name a provider, a model catalog
+// or a config server.
+var codexHostConfigsUnix = []string{"/etc/codex/config.toml", "/etc/codex/managed_config.toml", "/etc/codex/requirements.toml"}
+
+// codexHostConfigPatterns returns the patterns of the configuration files
+// of the host that codex loads on this OS, whatever its CODEX_HOME.
+func codexHostConfigPatterns() []string {
+	switch goruntime.GOOS {
+	case "windows":
+		programData := os.Getenv("ProgramData")
+		if programData == "" {
+			programData = `C:\ProgramData`
+		}
+		dir := filepath.Join(programData, "OpenAI", "Codex")
+		return []string{filepath.Join(dir, "config.toml"), filepath.Join(dir, "requirements.toml")}
+	case "darwin":
+		// A configuration profile delivers the managed preferences of the
+		// domain com.openai.codex as these files.
+		return append(slices.Clone(codexHostConfigsUnix),
+			"/Library/Managed Preferences/com.openai.codex.plist",
+			"/Library/Managed Preferences/*/com.openai.codex.plist")
+	default:
+		return codexHostConfigsUnix
+	}
+}
+
+// checkCodexHost fails a step of codex before its CLI starts while the host
+// has a configuration file that codex loads beside its arguments. Such a
+// file can add an MCP server, change the model route or rank above the
+// settings of the attempt, and no argument removes it.
+func checkCodexHost() error {
+	path, err := firstCodexHostConfig(codexHostConfigPatterns())
+	if err != nil {
+		return fmt.Errorf("agent.run: check the configuration of codex on the host: %w", err)
+	}
+	if path != "" {
+		return fmt.Errorf("agent.run: codex loads the configuration file %s of the host, which can change the model route or the tools of the CLI; a codex step does not run while it exists", path)
+	}
+	return nil
+}
+
+// firstCodexHostConfig returns the first file that matches one of
+// patterns, or "". A file whose presence cannot be read counts as present.
+func firstCodexHostConfig(patterns []string) (string, error) {
+	for _, pattern := range patterns {
+		matches, err := filepath.Glob(pattern)
+		if err != nil {
+			return "", err
+		}
+		if len(matches) > 0 {
+			return matches[0], nil
+		}
+		// Glob passes over an error of the file system, which may hide a
+		// file that exists.
+		if _, err := os.Lstat(pattern); err != nil && !errors.Is(err, fs.ErrNotExist) && !strings.ContainsAny(pattern, "*?[") {
+			return pattern, nil
+		}
+	}
+	return "", nil
 }
 
 // codexLaunch returns the arguments of an attempt of codex for in, and the
@@ -117,7 +185,8 @@ type codexEvent struct {
 	Item struct {
 		ID   string `json:"id"`
 		Type string `json:"type"`
-		Text string `json:"text"`
+		// Text is the text of an item agent_message, which must be a string.
+		Text json.RawMessage `json:"text"`
 		// Tool is the tool of an item mcp_tool_call.
 		Tool string `json:"tool"`
 	} `json:"item"`
@@ -137,9 +206,10 @@ type codexUsage struct {
 // codexStream is what Dagu takes from the events of an attempt of codex.
 type codexStream struct {
 	// text is the text of the last agent message, and answered reports
-	// that the CLI wrote one.
-	text     string
-	answered bool
+	// that the CLI wrote one. unread reports that a line came after it that
+	// Dagu could not read, which may have held the final answer.
+	text             string
+	answered, unread bool
 	// toolCalls are the tools of the items mcp_tool_call, in the order in
 	// which they start, and calls the IDs of those items.
 	toolCalls []string
@@ -153,16 +223,17 @@ type codexStream struct {
 }
 
 // parseCodexStream reads stdout, the whole stream of an attempt of codex.
-// It ignores a line that is not a JSON object and a line over
-// maxStreamLine.
+// It ignores a line that is not a JSON object. A line over maxStreamLine
+// or an object that does not decode counts as unread.
 func parseCodexStream(stdout io.Reader) (agentStream, error) {
 	stream := &codexStream{calls: map[string]bool{}}
-	return stream, eachLine(stdout, stream.readLine)
+	return stream, eachLine(stdout, stream.readLine, func() { stream.unread = true })
 }
 
-// eachLine calls read with each line of r, without its line end, and skips
-// a line over maxStreamLine. read must not keep the line.
-func eachLine(r io.Reader, read func(line []byte)) error {
+// eachLine calls read with each line of r, without its line end, and calls
+// drop for a line over maxStreamLine, which it skips. read must not keep the
+// line.
+func eachLine(r io.Reader, read func(line []byte), drop func()) error {
 	reader := bufio.NewReader(r)
 	var line []byte
 	skipping := false
@@ -178,7 +249,9 @@ func eachLine(r io.Reader, read func(line []byte)) error {
 		if errors.Is(err, bufio.ErrBufferFull) {
 			continue
 		}
-		if !skipping {
+		if skipping {
+			drop()
+		} else {
 			read(bytes.TrimSuffix(line, []byte("\n")))
 		}
 		line, skipping = line[:0], false
@@ -198,6 +271,7 @@ func (s *codexStream) readLine(line []byte) {
 	}
 	var event codexEvent
 	if err := json.Unmarshal(line, &event); err != nil && !errors.As(err, new(*json.UnmarshalTypeError)) {
+		s.unread = true
 		return
 	}
 	switch event.Type {
@@ -221,8 +295,14 @@ func (s *codexStream) readItem(event *codexEvent) {
 	item := &event.Item
 	switch item.Type {
 	case "agent_message":
-		if event.Type == "item.completed" {
-			s.text, s.answered = item.Text, true
+		if event.Type != "item.completed" {
+			return
+		}
+		// A text that is not a string loses the answer, so no earlier
+		// message stands in for it.
+		s.text, s.answered, s.unread = "", false, true
+		if err := json.Unmarshal(item.Text, &s.text); err == nil && len(item.Text) > 0 && item.Text[0] == '"' {
+			s.answered, s.unread = true, false
 		}
 	case "mcp_tool_call":
 		if item.ID == "" || !s.calls[item.ID] {
@@ -272,6 +352,9 @@ func (s *codexStream) outcome(exitCode int) agentOutcome {
 			detail: "the CLI exited with the code " + code}
 	case !s.completed:
 		return agentOutcome{kind: executor.AgentKindError, reason: "no_result", detail: "the CLI completed no turn"}
+	case s.unread:
+		return agentOutcome{kind: executor.AgentKindError, reason: "no_result",
+			detail: "the CLI wrote a line after its last agent message that Dagu could not read"}
 	case !s.answered:
 		return agentOutcome{kind: executor.AgentKindError, reason: "no_result", detail: "the CLI wrote no agent message"}
 	default:

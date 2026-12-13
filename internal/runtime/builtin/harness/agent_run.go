@@ -90,6 +90,8 @@ type agentHarness struct {
 // agent provider to another: the command of its CLI, how the CLI reaches the
 // tool bridge and the skills, and how its stdout reads.
 type agentDialect struct {
+	// check, when set, fails the attempt before its CLI starts.
+	check func() error
 	// launch returns the arguments of the CLI for one attempt, the
 	// variables that its environment gets after those of the adapter, and
 	// its stdin, or nil for none.
@@ -128,7 +130,7 @@ var agentDialects = map[string]agentDialect{
 		mountSkills: mountSkills, parse: parseClaudeStream, bridgeUnreached: bridgeUnreached,
 	},
 	connection.ConsumerCodex: {
-		launch: codexLaunch, bridgeConfig: codexNoBridge, mountSkills: codexNoSkills, parse: parseCodexStream,
+		check: checkCodexHost, launch: codexLaunch, bridgeConfig: codexNoBridge, mountSkills: codexNoSkills, parse: parseCodexStream,
 	},
 }
 
@@ -311,6 +313,11 @@ func (a *agentHarness) run(ctx context.Context) error {
 		}
 	}
 
+	if a.dialect.check != nil {
+		if err := a.dialect.check(); err != nil {
+			return err
+		}
+	}
 	registry, err := a.bridgeCatalog(ctx, secrets)
 	if err != nil {
 		return err
