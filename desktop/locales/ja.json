@@ -358,5 +358,6 @@
   "status.join": "。",
   "settings.language": "言語",
   "settings.languageHint": "Dagu Desktop とそのウィンドウの表示言語です。",
-  "settings.displayLanguage": "表示言語"
+  "settings.displayLanguage": "表示言語",
+  "notify.open": "開く"
 }

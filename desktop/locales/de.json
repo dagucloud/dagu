@@ -358,5 +358,6 @@
   "status.join": ". ",
   "settings.language": "Sprache",
   "settings.languageHint": "Die Sprache von Dagu Desktop und seinem Fenster.",
-  "settings.displayLanguage": "Anzeigesprache"
+  "settings.displayLanguage": "Anzeigesprache",
+  "notify.open": "Öffnen"
 }

@@ -9,7 +9,9 @@
 
 use std::cell::RefCell;
 use std::collections::VecDeque;
+use std::fs;
 use std::io;
+use std::path::Path;
 use std::rc::Rc;
 use std::sync::OnceLock;
 use std::sync::mpsc::{self, Receiver, SyncSender, TryRecvError};
@@ -23,6 +25,8 @@ use dbus::message::MatchRule;
 use tauri::AppHandle;
 
 use super::{Notice, Permission, Target};
+use crate::i18n::t;
+use crate::service;
 
 /// The desktop has no settings that turn the notices of the app on.
 pub(super) const SETTINGS: Option<&'static str> = None;
@@ -32,9 +36,14 @@ const PATH: &str = "/org/freedesktop/Notifications";
 const APP_NAME: &str = "Dagu Desktop";
 /// The icon and the desktop entry of the app, as its packages install them.
 const APP_ID: &str = "dagu-desktop";
+/// The icon in the theme, where the packages install it.
+const THEME_ICON: &str = "/usr/share/icons/hicolor/128x128/apps/dagu-desktop.png";
+/// The icon that the app writes in its Desktop folder where no package
+/// installed one, as for the AppImage, and its file there.
+const ICON: &[u8] = include_bytes!("../../icons/128x128.png");
+const ICON_FILE: &str = "icon.png";
 /// The action of a click on a notice.
 const DEFAULT_ACTION: &str = "default";
-const OPEN_LABEL: &str = "Open";
 const CALL_TIMEOUT: Duration = Duration::from_secs(5);
 /// How often the thread takes new notices while it waits for a click.
 const CLICK_WAIT: Duration = Duration::from_secs(2);
@@ -48,6 +57,8 @@ const RECONNECT: Duration = Duration::from_secs(10);
 const MAX_QUEUED: usize = 100;
 
 static NOTICES: OnceLock<SyncSender<Notice>> = OnceLock::new();
+/// The icon of the notices: its name in the theme, or the path of its file.
+static NOTICE_ICON: OnceLock<String> = OnceLock::new();
 
 /// The shown notices, oldest first, with what a click on each opens.
 type Shown = Rc<RefCell<VecDeque<(u32, Target)>>>;
@@ -198,10 +209,10 @@ fn show(bus: &LocalConnection, notice: &Notice) -> Result<u32, dbus::Error> {
         (
             APP_NAME,
             0u32,
-            APP_ID,
+            icon(),
             notice.title.as_str(),
             escape(&notice.body),
-            vec![DEFAULT_ACTION, OPEN_LABEL],
+            vec![DEFAULT_ACTION, t("notify.open")],
             hints,
             // The server decides how long the notice shows.
             -1i32,
@@ -210,9 +221,56 @@ fn show(bus: &LocalConnection, notice: &Notice) -> Result<u32, dbus::Error> {
     Ok(id)
 }
 
+/// Returns the icon of the notices: the one of the theme that the packages
+/// install, else the app's own, which it writes in its Desktop folder.
+fn icon() -> &'static str {
+    NOTICE_ICON.get_or_init(|| {
+        if Path::new(THEME_ICON).exists() {
+            return APP_ID.to_owned();
+        }
+        own_icon().unwrap_or_else(|| APP_ID.to_owned())
+    })
+}
+
+/// Writes the app's icon in its Desktop folder unless it is there, and
+/// returns the path of the file.
+fn own_icon() -> Option<String> {
+    own_icon_in(&service::desktop_folder().ok()?)
+}
+
+/// Writes the app's icon in folder unless it is there, and returns the path
+/// of the file.
+fn own_icon_in(folder: &Path) -> Option<String> {
+    let path = folder.join(ICON_FILE);
+    if fs::read(&path).ok().as_deref() != Some(ICON) {
+        service::write_private(&path, ICON).ok()?;
+    }
+    path.into_os_string().into_string().ok()
+}
+
 /// Escapes text for a body, which a server may read as markup.
 fn escape(text: &str) -> String {
     text.replace('&', "&amp;")
         .replace('<', "&lt;")
         .replace('>', "&gt;")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::service::testing::TestDir;
+
+    // The app writes its icon where no package installed one, keeps a file
+    // that holds it, and replaces one that holds other bytes.
+    #[test]
+    fn own_icon_writes_the_icon_once() {
+        let dir = TestDir::new();
+        let path = own_icon_in(&dir.0).unwrap();
+        assert_eq!(fs::read(&path).unwrap(), ICON);
+
+        assert_eq!(own_icon_in(&dir.0).unwrap(), path);
+        fs::write(&path, b"other").unwrap();
+        assert_eq!(own_icon_in(&dir.0).unwrap(), path);
+        assert_eq!(fs::read(&path).unwrap(), ICON);
+    }
 }

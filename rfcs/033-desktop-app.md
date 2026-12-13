@@ -769,8 +769,8 @@ instruction.
 - **Windows:** per-user NSIS installers for x64 and arm64 with the WebView2
   bootstrapper, signed with Artifact Signing. The Inno Setup installer
   stays for the machine-wide service.
-- **Linux:** an x86_64 AppImage built on Ubuntu 22.04, and `.deb` and
-  `.rpm` built with nfpm. arm64 follows.
+- **Linux:** x86_64 and arm64 AppImages built on Ubuntu 22.04, and a
+  `.deb` and `.rpm` of each built with nfpm.
 - **macOS privacy grants:** `dagu computer` grants belong to the service
   bundle (macOS service check). The signed alpha confirms with grants given
   in System Settings that the prompts name the service and that the grants
@@ -784,7 +784,8 @@ instruction.
 - Release assets: `dagu-desktop_<version>_darwin_universal.dmg` and
   `.app.tar.gz` (the macOS updater payload),
   `dagu-desktop_<version>_windows_<amd64|arm64>-setup.exe`, and
-  `dagu-desktop_<version>_linux_amd64` `.AppImage`, `.deb` and `.rpm`.
+  `dagu-desktop_<version>_linux_<amd64|arm64>` `.AppImage`, `.deb` and
+  `.rpm`.
 - Source lives in `desktop/` (`src-tauri/`, `packaging/`, `splash/`). The
   binary is named `dagu-desktop` to avoid a clash with `dagu` on
   case-insensitive file systems.
@@ -868,9 +869,8 @@ instruction.
    check.
 2. Phase 1: macOS internal alpha, then a public preview on macOS, Windows
    and Linux, with the updater on from the first public build.
-3. Phase 2: "Let Dagu Desktop run Dagu", Linux arm64, native notifications
-   for failed and waiting runs, and the `dagu` CLI in the Linux
-   repositories.
+3. Phase 2: "Let Dagu Desktop run Dagu", native notifications for failed
+   and waiting runs, and the `dagu` CLI in the Linux repositories.
 4. General availability: the docs recommend Dagu Desktop for workstations
    and the existing installers for servers.
 

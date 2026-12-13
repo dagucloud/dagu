@@ -79,6 +79,12 @@ jobs:
             runner: ubuntu-22.04
             target: x86_64-unknown-linux-gnu
             rust-targets: x86_64-unknown-linux-gnu
+            arch: amd64
+          - name: Linux arm64
+            runner: ubuntu-22.04-arm
+            target: aarch64-unknown-linux-gnu
+            rust-targets: aarch64-unknown-linux-gnu
+            arch: arm64
     defaults:
       run:
         shell: bash
@@ -256,6 +262,7 @@ jobs:
         working-directory: desktop
         env:
           TARGET: ${{ matrix.target }}
+          ARCH: ${{ matrix.arch }}
         run: |
           GOBIN="$RUNNER_TEMP/bin" go install github.com/goreleaser/nfpm/v2/cmd/nfpm@v2.49.0
           PATH="$RUNNER_TEMP/bin:$PATH"
