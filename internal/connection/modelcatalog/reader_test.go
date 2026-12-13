@@ -181,19 +181,19 @@ func TestNoRefreshAge(t *testing.T) {
 	assert.Never(t, func() bool { return fetcher.count() > 1 }, 50*time.Millisecond, time.Millisecond)
 }
 
-// The read timeout ends a read that the provider does not answer. The
-// catalog records the failure, and the Reload answers.
+// The read timeout is the deadline of the provider's read: neither the
+// former fixed budget nor the 5 seconds for the save extend it.
 func TestReadTimeout(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
-	f.readTimeout = 20 * time.Millisecond
-	// No read ever passes the gate.
-	r := f.reader(t, &fakeFetcher{gate: make(chan struct{})})
+	f.readTimeout = 3 * time.Second
+	fetcher := &deadlineFetcher{}
+	r := f.reader(t, fetcher)
 
 	catalog, err := reload(r, f.conn)
 	require.NoError(t, err)
-	assert.Empty(t, catalog.Models)
-	assert.Contains(t, catalog.Error, context.DeadlineExceeded.Error())
+	assert.Empty(t, catalog.Error)
+	assert.InDelta(t, float64(3*time.Second), float64(fetcher.left), float64(500*time.Millisecond))
 }
 
 // A connection with no models URL has no catalog, and nothing reads one.
@@ -351,6 +351,19 @@ func (f *fakeFetcher) fail(err error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.err = err
+}
+
+// deadlineFetcher records how long its read had until its deadline, and
+// reads no model.
+type deadlineFetcher struct {
+	left time.Duration
+}
+
+func (f *deadlineFetcher) ReadModels(ctx context.Context, _ *connection.Connection) ([]connection.Model, bool, error) {
+	if deadline, ok := ctx.Deadline(); ok {
+		f.left = time.Until(deadline)
+	}
+	return nil, false, nil
 }
 
 type clock struct {
