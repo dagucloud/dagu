@@ -854,6 +854,7 @@ message ConnectionBinding {
   bool allow_token_export = 5;     // A connection secret may export the token
   string account = 6;              // Account the connection acts as; empty before its first connect and in a check-only answer
   repeated string model_protocols = 7; // Protocols a model connection serves; empty for other providers
+  string grant = 8;                    // Grant of a connection that the DAG names only in mcp_servers; empty otherwise
 }
 
 message RelayClientMessage {

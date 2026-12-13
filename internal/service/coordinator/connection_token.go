@@ -8,6 +8,7 @@ import (
 	"crypto/subtle"
 	"errors"
 	"fmt"
+	"net/url"
 	"slices"
 	"time"
 
@@ -104,7 +105,14 @@ func (h *Handler) ResolveConnectionToken(ctx context.Context, req *coordinatorv1
 		return nil, err
 	}
 	ref, ok := declaredConnection(dag, req.GetConnection())
-	if !ok {
+	// A connection that the DAG names only in mcp_servers serves the MCP
+	// gateway alone: a check answers it, and no token request does (Spec
+	// 107 "Workers").
+	gatewayOnly := false
+	if !ok && req.GetCheckOnly() {
+		ref, gatewayOnly = gatewayConnection(dag, req.GetConnection())
+	}
+	if !ok && !gatewayOnly {
 		return nil, status.Error(codes.PermissionDenied, connectionAccessDenied)
 	}
 	owner, ok := h.connectionOwner(ctx, dag)
@@ -121,6 +129,12 @@ func (h *Handler) ResolveConnectionToken(ctx context.Context, req *coordinatorv1
 	conn, err := h.connectionStore.Get(ctx, key)
 	if err != nil {
 		return nil, connectionRPCError(fmt.Errorf("connection %q: %w", ref.Name, err), codes.Internal)
+	}
+	if gatewayOnly {
+		if err := conn.AdmitOnWorker(); err != nil {
+			return nil, connectionRPCError(err, codes.InvalidArgument)
+		}
+		return &coordinatorv1.ResolveConnectionTokenResponse{Binding: gatewayBinding(conn)}, nil
 	}
 	// A model connection's key stays with the coordinator, so no worker
 	// gets a token or a binding of one. A check that admission passed, for
@@ -293,6 +307,28 @@ func declaredConnection(dag *ir.DAG, name string) (ir.ConnectionRef, bool) {
 		}
 	}
 	return ir.ConnectionRef{}, false
+}
+
+// gatewayConnection returns the connection named name that dag declares
+// only in mcp_servers.
+func gatewayConnection(dag *ir.DAG, name string) (ir.ConnectionRef, bool) {
+	for _, ref := range dag.MCPConnections {
+		if ref.Name == name {
+			return ref, true
+		}
+	}
+	return ir.ConnectionRef{}, false
+}
+
+// gatewayBinding returns the binding that a check of a connection named only
+// in mcp_servers answers: its provider, its grant, and the host of its
+// resource, since the path and query of the resource can hold a secret.
+func gatewayBinding(conn *connection.Connection) *coordinatorv1.ConnectionBinding {
+	binding := &coordinatorv1.ConnectionBinding{Provider: string(conn.Provider), Grant: string(conn.Grant)}
+	if u, err := url.Parse(conn.Resource); err == nil && u.Host != "" {
+		binding.BoundHosts = []string{u.Host}
+	}
+	return binding
 }
 
 func connectionBinding(conn *connection.Connection) *coordinatorv1.ConnectionBinding {
