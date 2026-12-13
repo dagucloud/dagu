@@ -180,6 +180,7 @@ type API struct {
 	activities           activityCache
 	activityReads        singleflight.Group
 	runChanges           runChanges
+	runNotices           runNotices
 	restartBackoffStore  schedulerstate.RestartBackoffStore
 	periodStore          schedulerstate.PeriodStore
 	process              serverProcess // What health reports of the server process

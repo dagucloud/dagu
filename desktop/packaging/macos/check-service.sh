@@ -164,10 +164,10 @@ port_in_focus() {
 }
 
 # Presses Tab until the port field has the focus. Tab saves nothing, and
-# whether it stops at the controls before the field depends on the
-# keyboard navigation setting.
+# whether it stops at the controls before the field, about a dozen,
+# depends on the keyboard navigation setting.
 focus_port() {
-  for _ in 1 2 3 4 5 6 7 8 9 10; do
+  for _ in $(seq 20); do
     tell_app 'key code 48' && port_in_focus && return
   done
   return 1
@@ -286,7 +286,7 @@ wait_for 10 app_type UIElement || fail "Cmd+W left the app in Cmd+Tab"
 # The menu offers Resume once a poll found the pause.
 choose_in_tray "Pause Schedules" || fail "cannot choose Pause Schedules in the menu bar"
 wait_for 10 scheduler_paused true || fail "Pause Schedules did not pause the scheduler"
-wait_for 20 tray_shows "Schedules are paused" || fail "the menu bar icon did not show the pause"
+wait_for 20 tray_shows "Dagu is running. Schedules are paused" || fail "the menu bar icon did not show the pause"
 choose_in_tray "Resume Schedules" || fail "cannot choose Resume Schedules in the menu bar"
 wait_for 10 scheduler_paused false || fail "Resume Schedules did not resume the scheduler"
 

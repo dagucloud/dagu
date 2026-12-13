@@ -1302,6 +1302,36 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/dag-run-notices": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the latest changes of runs to notify of
+         * @description Lists the latest changes of root runs that this server read from the
+         *     run events: when a run is queued, starts, waits for approval, or ends.
+         *     It keeps the latest 100 in memory, so a read reads no runs, and a
+         *     server that starts holds none. A client tells the user of the
+         *     changes with a later `changedAt` than the last one it saw. The
+         *     `dagrunnotices:all` topic of the stream gives the same list as runs
+         *     change. Runs of service DAGs are left out. While projects are on, the
+         *     list is of the project that `project` names. While they are off, a
+         *     change is listed when the caller can see the run, by the workspace
+         *     label of the run.
+         *
+         */
+        get: operations["getDAGRunNotices"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/dag-runs": {
         parameters: {
             query?: never;
@@ -8774,6 +8804,19 @@ export interface components {
             readAt: string;
             /** @description Each DAG file once, with its latest change, the newest first */
             changes: components["schemas"]["DAGRunChange"][];
+        };
+        /** @description The latest changes of root runs, the newest first */
+        DAGRunNotices: {
+            changes: components["schemas"]["DAGRunNotice"][];
+        };
+        /** @description A change of a root run: queued, started, waiting for approval, or ended */
+        DAGRunNotice: {
+            /**
+             * Format: int64
+             * @description When the server read the change, as Unix milliseconds. Each change has a later time than the one before it, also across restarts of the server while its clock does not go back.
+             */
+            changedAt: number;
+            run: components["schemas"]["DAGRunActivityRun"];
         };
         /** @description The latest change of the root runs of a DAG file */
         DAGRunChange: {
@@ -17083,6 +17126,49 @@ export interface operations {
                 };
             };
             /** @description The server does not run the event store, which alone feeds the change feed */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Generic error response */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    getDAGRunNotices: {
+        parameters: {
+            query?: {
+                /** @description name of the remote node */
+                remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                project?: components["parameters"]["ProjectSelector"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A successful response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DAGRunNotices"];
+                };
+            };
+            /** @description The server does not run the event store, which alone tells of the changes */
             501: {
                 headers: {
                     [name: string]: unknown;

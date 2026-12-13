@@ -77,7 +77,7 @@ pub(super) fn open(app: &AppHandle, locator: &Arc<Locator>) -> tauri::Result<()>
         // which runs on the main thread.
         let core = unsafe { webview.controller().CoreWebView2() };
         if core.is_ok_and(|core| core.cast::<ICoreWebView2_22>().is_ok()) {
-            let _ = checked.navigate(super::start_url());
+            let _ = checked.navigate(super::first_url());
             let _ = checked.show();
             return;
         }
@@ -94,6 +94,9 @@ pub(super) fn open(app: &AppHandle, locator: &Arc<Locator>) -> tauri::Result<()>
 /// reason, and closes the window. The app then stays in the tray, or quits
 /// without one.
 fn browser_only(app: &AppHandle, locator: &Arc<Locator>, reason: &'static str) {
+    // No window opens the page that a click asked for, and a later one
+    // opens the start page.
+    super::FIRST_PAGE.lock().unwrap().take();
     let (app, locator) = (app.clone(), Arc::clone(locator));
     thread::spawn(move || {
         let url = locator.browser_url();

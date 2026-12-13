@@ -4,17 +4,31 @@
 import { expect, test, type Page } from '@playwright/test';
 import path from 'node:path';
 
+const notifications = {
+  permission: 'allowed',
+  settings: 'System Settings',
+  muted: [] as string[],
+};
+
 // Load the bundled desktop pages with their native command boundary stubbed.
+// The panels read the notifications apart from their own view.
 async function openPanel(
   page: Page,
   panel: 'settings' | 'welcome' | 'shortcuts',
-  invoke: (command: string, args?: Record<string, unknown>) => unknown
+  invoke: (command: string, args?: Record<string, unknown>) => unknown,
+  readNotifications: () => unknown = () => notifications
 ) {
   await page.setViewportSize({
     width: 560,
-    height: panel === 'settings' ? 760 : 640,
+    height: panel === 'settings' ? 760 : 740,
   });
-  await page.exposeFunction('invoke', invoke);
+  await page.exposeFunction(
+    'invoke',
+    (command: string, args?: Record<string, unknown>) =>
+      command === 'read_notifications'
+        ? readNotifications()
+        : invoke(command, args)
+  );
   await page.addInitScript(
     'window.__TAURI_INTERNALS__ = { invoke: window.invoke }'
   );
@@ -282,6 +296,10 @@ test('desktop shows a port saved before a restart failure @webkit', async ({
   await input.press('Enter');
   await expect(page.getByRole('status')).toContainText('Restart timed out');
   await expect(input).toBeEnabled();
+  // An answer to the notification question of the welcome panel leaves the
+  // error alone.
+  await page.evaluate(() => window.dispatchEvent(new Event('dagu:refresh')));
+  await expect(page.getByRole('status')).toContainText('Restart timed out');
   await expect(input).toHaveValue('9000');
   await expect(page.getByRole('button', { name: /Save/ })).toBeDisabled();
 });
@@ -366,4 +384,65 @@ test('welcome recovers from a failed read and closes on Escape @webkit', async (
   await expect(page.getByText('/data')).toBeVisible();
   await page.keyboard.press('Escape');
   await expect.poll(() => calls).toEqual(['plugin:window|close']);
+});
+
+// Each status of a run has its own switch, on until the user turns it off.
+test('settings turns off the notices of one status @webkit', async ({
+  page,
+}) => {
+  const saved: unknown[] = [];
+  let muted: string[] = [];
+  await openPanel(
+    page,
+    'settings',
+    (command, args) => {
+      if (command === 'read_settings') return settings;
+      saved.push(args);
+      muted = args?.on ? [] : [String(args?.key)];
+      return null;
+    },
+    () => ({ ...notifications, muted })
+  );
+  const succeeded = page.getByRole('checkbox', { name: /^Succeeded/ });
+  await expect(succeeded).toBeChecked();
+
+  await succeeded.uncheck();
+  await expect.poll(() => saved).toEqual([{ key: 'succeeded', on: false }]);
+  await expect(succeeded).not.toBeChecked();
+  await expect(page.getByRole('checkbox', { name: /^Failed/ })).toBeChecked();
+});
+
+test('welcome asks to allow notifications, then opens their settings @webkit', async ({
+  page,
+}) => {
+  let permission = 'notAsked';
+  const calls: string[] = [];
+  const asked = 'Choose Allow in the notification that just appeared.';
+  await openPanel(
+    page,
+    'welcome',
+    (command) => {
+      if (command === 'read_welcome') {
+        return { credentials: [], unsupported: [] };
+      }
+      calls.push(command);
+      return permission === 'notAsked' ? asked : '';
+    },
+    () => ({ ...notifications, permission })
+  );
+  await page.getByRole('button', { name: 'Turn On…' }).click();
+  await expect(page.getByRole('status')).toHaveText(asked);
+  // The app has the panel read its view again once the user answers.
+  permission = 'denied';
+  await page.evaluate(() => window.dispatchEvent(new Event('dagu:refresh')));
+  await expect(
+    page.getByText(
+      'Off. Turn on notifications for Dagu Desktop in System Settings.'
+    )
+  ).toBeVisible();
+  await expect(page.getByRole('status')).toBeEmpty();
+  await page.getByRole('button', { name: 'Open System Settings…' }).click();
+  await expect
+    .poll(() => calls)
+    .toEqual(['set_up_notifications', 'set_up_notifications']);
 });

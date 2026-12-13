@@ -131,6 +131,7 @@ var externalOperations = map[string][]externalCheck{
 	"ListDAGRuns":       {{extauthz.ActionRunsList, scopeProject}},
 	"GetDAGRunActivity": {{extauthz.ActionRunsList, scopeProject}},
 	"GetDAGRunChanges":  {{extauthz.ActionRunsList, scopeProject}},
+	"GetDAGRunNotices":  {{extauthz.ActionRunsList, scopeProject}},
 	"ListArtifacts":     {{extauthz.ActionRunsList, scopeProject}},
 	"ListBackfills":     {{extauthz.ActionRunsList, scopeProject}},
 	"GetBackfill":       {{extauthz.ActionRunsList, scopeProject}},
