@@ -11,6 +11,9 @@ import { describe, expect, it } from 'vitest';
 import {
   connectionFieldUse,
   connectionNamePattern,
+  resolveTool,
+  type ConnectionTool,
+  type ConnectionToolServer,
   type ConnectionUse,
 } from '../connectionSchema';
 import { buildAugmentedDAGSchema } from '../customActionSchema';
@@ -69,6 +72,25 @@ const claude = connectionHint({
   status: ConnectionStatus.connected,
   tools: { state: 'none' },
 });
+
+// Two services of one connection that list a tool of the same name.
+const search = (description: string): ConnectionTool => ({
+  name: 'search',
+  inputSchema: {
+    type: 'object',
+    properties: { q: { type: 'string', description } },
+  },
+});
+const mailServers: ConnectionToolServer[] = [
+  {
+    server: 'gmail',
+    tools: [
+      search('Mail query'),
+      { name: 'send', inputSchema: { type: 'object', properties: { to: {} } } },
+    ],
+  },
+  { server: 'drive', tools: [search('File query')] },
+];
 
 // The with block of an mcp.call step that names tracker.
 const trackerCall = 'connection: tracker\ntool: create_issue\n';
@@ -141,6 +163,41 @@ describe.skipIf(!realSchema)('connection completion', () => {
     expect(at('mcpCallActionConfig', 'tool', notesCall)?.examples).toEqual([
       'add_note',
     ]);
+  });
+
+  // A call without a server can name the tool of any service, and takes
+  // the argument keys of a tool that one service alone lists.
+  it('offers the tools of every service while server is unset', () => {
+    const mail = { ...notes, name: 'mail' };
+    mail.tools = { state: 'ready', servers: mailServers };
+    const config = buildAugmentedDAGSchema(realSchema!, [], [], [], [], [mail])
+      .definitions!.mcpCallActionConfig as JSONSchema;
+    const field = (name: string, yaml: string) =>
+      getSchemaAtPath(config, [name], yaml);
+
+    expect(field('tool', 'connection: mail\n')?.examples).toEqual([
+      'search',
+      'send',
+    ]);
+    expect(
+      field('arguments', 'connection: mail\ntool: send\n')?.properties
+    ).toEqual({ to: {} });
+    expect(
+      field('arguments', 'connection: mail\nserver: drive\ntool: search\n')
+        ?.properties
+    ).toEqual({ q: { description: 'File query' } });
+  });
+});
+
+describe('resolveTool', () => {
+  it('names a tool that one server in scope lists', () => {
+    expect(resolveTool(mailServers, '', 'send')?.server).toBe('gmail');
+    expect(resolveTool(mailServers, 'drive', 'search')?.server).toBe('drive');
+  });
+
+  // Several services list search: the call must name its server.
+  it('names no tool that several servers in scope list', () => {
+    expect(resolveTool(mailServers, '', 'search')).toBeUndefined();
   });
 });
 

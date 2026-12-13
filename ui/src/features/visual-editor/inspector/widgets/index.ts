@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import type {
+  FieldPathList,
   RegistryFieldsType,
   RegistryWidgetsType,
   TemplatesType,
@@ -10,6 +11,10 @@ import { schemaFormWidgets } from '@/features/dags/components/dag-execution/sche
 import type { EditorConnections, ReferenceCandidate } from '../../contracts';
 import { ConnectionField } from './ConnectionField';
 import { KeyValueField } from './KeyValueWidget';
+import { JsonValueField } from './JsonValueField';
+import { McpArgumentsField } from './McpArgumentsField';
+import { McpServerField } from './McpServerField';
+import { McpToolField } from './McpToolField';
 import { CollapsibleObjectFieldTemplate } from './ObjectTemplate';
 import {
   ReferenceTextareaWidget,
@@ -34,6 +39,17 @@ export interface InspectorFormContext {
   candidates: ReferenceCandidate[];
   /** The connections that the connection fields offer. */
   connections: EditorConnections;
+  /**
+   * Counts the times that the data of the form was replaced with a value
+   * other than the one that the form last sent (`formRevision`).
+   */
+  revision: number;
+  /**
+   * Takes the path of a value that a field owns whole, such as the value of
+   * a JSON editor, before the field sends it (`sendWhole`): the value is
+   * written as one, not key by key.
+   */
+  writesWhole(path: FieldPathList): void;
 }
 
 /** Widgets of the parameters form: the Dagu widgets with reference-aware text. */
@@ -51,6 +67,10 @@ export const inspectorFields: RegistryFieldsType = {
   StringOrMap: StringOrMapField,
   SuggestedText: SuggestedTextField,
   Connection: ConnectionField,
+  McpServer: McpServerField,
+  McpTool: McpToolField,
+  McpArguments: McpArgumentsField,
+  JsonValue: JsonValueField,
 };
 
 /** Templates merged over `schemaFormTemplates`: nested objects collapse. */

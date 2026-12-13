@@ -1447,6 +1447,7 @@ describe('DAGSpec visual view', () => {
         }),
       ],
       refresh: vi.fn(),
+      readTools: vi.fn(),
     };
     mocks.connections = connections;
     mocks.useQuery.mockReturnValue(specData());

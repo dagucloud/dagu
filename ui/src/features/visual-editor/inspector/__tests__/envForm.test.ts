@@ -77,6 +77,22 @@ describe('envOps', () => {
     ]);
   });
 
+  // An env name is user text: an entry named __proto__ is added, changed
+  // and removed as any other.
+  it('edits a map entry named __proto__', () => {
+    const env = (json: string) => JSON.parse(json) as Record<string, string>;
+    const map = env('{"__proto__": "1", "B": "2"}');
+    expect(
+      envOps('steps[2]', map, env('{"__proto__": "3", "B": "2"}'))
+    ).toEqual([op(['env', '__proto__'], '3')]);
+    expect(envOps('steps[2]', map, { B: '2' })).toEqual([
+      op(['env', '__proto__'], undefined),
+    ]);
+    expect(
+      envOps('steps[2]', { B: '2' }, env('{"B": "2", "__proto__": "1"}'))
+    ).toEqual([op(['env', '__proto__'], '1')]);
+  });
+
   it('creates a list of maps for a new env', () => {
     expect(envOps('steps[2]', undefined, { A: '1' })).toEqual([
       op(['env'], [{ A: '1' }]),
