@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { getUiOptions, type FieldProps, type UiSchema } from '@rjsf/utils';
-import { ChevronDown, ExternalLink, Plus, PlugZap } from 'lucide-react';
+import { ExternalLink, Plus, PlugZap } from 'lucide-react';
 import {
   useCallback,
   useId,
@@ -39,8 +39,8 @@ import {
   useConnectionAccess,
 } from '@/pages/connections/shared';
 import {
-  PICKER_TRIGGER_CLASS,
   SearchPicker,
+  WaitingTrigger,
   type SearchPickerHandle,
 } from '../SearchPicker';
 import {
@@ -581,43 +581,15 @@ function ConnectionPicker({
   );
 }
 
-/** The picker's trigger while the list loads: it shows the value and waits. */
-function LoadingTrigger({
-  id,
-  labelId,
-  value,
-}: {
-  id: string;
-  labelId: string;
-  value: string;
-}): ReactElement {
-  const valueId = useId();
-  return (
-    <button
-      id={id}
-      type="button"
-      disabled
-      aria-busy
-      aria-haspopup="listbox"
-      aria-labelledby={`${labelId} ${valueId}`}
-      className={PICKER_TRIGGER_CLASS}
-    >
-      <span id={valueId} className="truncate text-muted-foreground">
-        {value || <I18nText text="Loading connections…" />}
-      </span>
-      <ChevronDown className="ml-auto size-3.5 shrink-0" aria-hidden />
-    </button>
-  );
-}
-
 /**
  * rjsf field for a field that names a connection: a picker of the listed
  * connections that the field can use (`connectionUiSchema`). While the list
  * loads, the picker shows the value and waits. While the editor has no
  * list, because connections are off, the DAG is on a remote node, or the
  * list failed, the field takes the name as text, and keeps the text box
- * while it has the focus; a failed list can be read again. A cleared field
- * sends no value, so the key leaves the step.
+ * while it has the focus. A failed list can be read again, as can a list
+ * whose read again failed, which shows the list read before. A cleared
+ * field sends no value, so the key leaves the step.
  */
 export function ConnectionField(props: FieldProps): ReactElement {
   const {
@@ -681,7 +653,12 @@ export function ConnectionField(props: FieldProps): ReactElement {
     );
   } else if (connections.state === 'loading' && !typing) {
     control = (
-      <LoadingTrigger id={fieldPathId.$id} labelId={labelId} value={value} />
+      <WaitingTrigger
+        id={fieldPathId.$id}
+        labelId={labelId}
+        value={value}
+        waiting={<I18nText text="Loading connections…" />}
+      />
     );
   } else {
     control = (
@@ -709,11 +686,9 @@ export function ConnectionField(props: FieldProps): ReactElement {
         description={schema.description}
       />
       {control}
-      {connections.state === 'failed' && (
-        <ReadAgain
-          refresh={connections.refresh}
-          onLeave={onReadAgainLeave}
-        />
+      {(connections.state === 'failed' ||
+        (connections.state === 'ready' && connections.readFailed)) && (
+        <ReadAgain refresh={connections.refresh} onLeave={onReadAgainLeave} />
       )}
     </div>
   );

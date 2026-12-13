@@ -1,7 +1,13 @@
 // Copyright (C) 2026 Yota Hamada
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-import { act, fireEvent, screen, within } from '@testing-library/react';
+import {
+  act,
+  fireEvent,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   ConnectionAuthorizationPhase,
@@ -15,6 +21,7 @@ import {
   OAuthTokenAuth,
 } from '@/api/v1/schema';
 import { connectionHint } from '@/features/dags/components/dag-editor/__tests__/connectionHint';
+import { useEditorConnections } from '@/features/dags/components/dag-editor/useEditorConnections';
 import userEvent from '@/test/userEvent';
 import type {
   EditorConnectionHint,
@@ -23,6 +30,7 @@ import type {
 } from '../../contracts';
 import { buildUiSchema } from '../widgets';
 import { renderInspectorForm } from './formHarness';
+import { createIssue, mcpCallSchema } from './mcpFixtures';
 
 type Handler = (init: { params?: unknown; body?: unknown }) => unknown;
 
@@ -95,7 +103,12 @@ vi.mock('@/contexts/AuthContext', () => ({
   useIsAdmin: () => access.admin,
 }));
 vi.mock('@/contexts/ConfigContext', () => ({
-  useConfig: () => ({ authMode: 'builtin' }),
+  useConfig: () => ({ authMode: 'builtin', connectionsEnabled: true }),
+}));
+// The editor's list is read again on request alone.
+vi.mock('@/hooks/useConnectionAttention', async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  useConnectionAttentionChange: () => undefined,
 }));
 
 beforeEach(() => {
@@ -165,6 +178,7 @@ function ready(
     workspace,
     list,
     refresh: vi.fn(async () => undefined),
+    readTools: vi.fn(),
   };
 }
 
@@ -216,6 +230,7 @@ function renderLive(
     workspace: 'ops',
     list: server.list,
     refresh,
+    readTools: vi.fn(),
   });
   const view = renderField(formData, { schema, connections: listed() });
   return {
@@ -1205,6 +1220,31 @@ describe('ConnectionField', () => {
     expect(trigger()).toHaveTextContent('Connected');
   });
 
+  // A list read again that failed is the list read before, which may be out
+  // of date: the field says so, and reads it again on request.
+  it('reads again a list whose read again failed', async () => {
+    const refresh = vi.fn(async () => undefined);
+    renderField(
+      { connection: 'drive' },
+      {
+        connections: {
+          state: 'ready',
+          workspace: 'ops',
+          list: [github, drive],
+          readFailed: true,
+          refresh,
+          readTools: vi.fn(),
+        },
+      }
+    );
+
+    expect(trigger()).toHaveTextContent('drive');
+    expect(screen.getByText("Couldn't load the connections.")).toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    await settle();
+    expect(refresh).toHaveBeenCalledTimes(1);
+  });
+
   it('keeps the text box while it has the focus', () => {
     const view = renderField(
       { connection: 'git' },
@@ -1219,5 +1259,91 @@ describe('ConnectionField', () => {
     fireEvent.blur(input);
     expect(screen.queryByRole('textbox', { name: 'connection' })).toBeNull();
     expect(trigger()).toHaveTextContent('Unknown connection');
+  });
+});
+
+// The editor's own list and tools, read through the API, under the fields
+// of an mcp.call.
+describe('ConnectionField in an mcp.call', () => {
+  const useOps = () => useEditorConnections('ops', 'local', null);
+
+  function renderCall(
+    formData: Record<string, unknown>,
+    server: Server,
+    tools: Handler
+  ) {
+    api.routes['GET /connections'] = () => ({ connections: server.list });
+    api.routes['GET /connections/{name}/tools'] = tools;
+    return renderInspectorForm(mcpCallSchema, formData, {
+      uiSchema: buildUiSchema(mcpCallSchema, PATTERN),
+      useConnections: useOps,
+    });
+  }
+
+  const listing = () => ({ servers: [{ server: '', tools: [createIssue] }] });
+  const toolTrigger = () => screen.getByRole('button', { name: /^tool/ });
+
+  // A connection added in place lists its tools for the call, without a
+  // reload of the editor.
+  it('lists the tools of a connection that it adds', async () => {
+    const user = userEvent.setup();
+    const server: Server = { list: [github] };
+    signInRoutes(() => {
+      server.list = [github, linear(ConnectionStatus.connected)];
+    });
+    renderCall({}, server, listing);
+    await waitFor(() => expect(trigger()).toBeEnabled());
+
+    const connect = await addLinear(user, server);
+    await signIn(user, connect);
+    expect(
+      await within(connect).findByText('linear is connected.')
+    ).toBeVisible();
+    await user.keyboard('{Escape}');
+    await settle();
+
+    await waitFor(() => expect(toolTrigger()).toBeEnabled());
+    await user.click(toolTrigger());
+    await user.click(screen.getByRole('option', { name: /^create_issue/ }));
+    expect(screen.getByLabelText(/^title/)).toBeInTheDocument();
+  });
+
+  // A reconnect reads the list again, and with it the tools that failed to
+  // list.
+  it('lists the tools again once it reconnects a connection', async () => {
+    const user = userEvent.setup();
+    const server: Server = { list: [linear(ConnectionStatus.needs_reconnect)] };
+    let connected = false;
+    signInRoutes(() => {
+      connected = true;
+      server.list = [linear(ConnectionStatus.connected)];
+    });
+    renderCall({ connection: 'linear', tool: 'create_issue' }, server, () =>
+      connected
+        ? listing()
+        : new ApiFailure(409, {
+            code: 'needs_reconnect',
+            message: 'Reconnect linear.',
+          })
+    );
+    expect(
+      await screen.findByText("Couldn't list the tools of this connection.")
+    ).toBeVisible();
+
+    await user.click(screen.getByRole('button', { name: 'Reconnect linear' }));
+    const dialog = await screen.findByRole('dialog', {
+      name: 'Reconnect linear',
+    });
+    await signIn(user, dialog);
+    expect(
+      await within(dialog).findByText('linear is connected.')
+    ).toBeVisible();
+    await user.keyboard('{Escape}');
+    await settle();
+
+    expect(await screen.findByLabelText(/^title/)).toBeInTheDocument();
+    expect(
+      screen.queryByText("Couldn't list the tools of this connection.")
+    ).toBeNull();
   });
 });

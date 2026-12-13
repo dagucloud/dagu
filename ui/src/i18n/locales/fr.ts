@@ -1540,6 +1540,43 @@ export const baseFrench = {
   'Edit this field in YAML': 'Modifiez ce champ dans le YAML',
   Text: 'Texte',
   'Key/value': 'Clé/valeur',
+  Fields: 'Champs',
+  'Not in the inputs of {tool}': 'Absents des entrées de {tool}',
+  'Remove {key}': 'Supprimer {key}',
+  '{tool} lists no inputs.': '{tool} n’a aucune entrée.',
+  'Choose a server': 'Choisir un serveur',
+  'Search servers': 'Rechercher des serveurs',
+  Servers: 'Serveurs',
+  'No matching servers': 'Aucun serveur correspondant',
+  'Unknown server': 'Serveur inconnu',
+  'Not used by this connection': 'Non utilisé par cette connexion',
+  'Tools not listed': 'Outils non listés',
+  'Clear the server': 'Effacer le serveur',
+  'Choose a tool': 'Choisir un outil',
+  'Search tools': 'Rechercher des outils',
+  'No matching tools': 'Aucun outil correspondant',
+  'Unknown tool': 'Outil inconnu',
+  Destructive: 'Destructif',
+  "Couldn't list the tools of this connection.":
+    'Impossible de lister les outils de cette connexion.',
+  "Couldn't list the tools of {server}: {error}":
+    'Impossible de lister les outils de {server}\u00a0: {error}',
+  "Couldn't list the tools: {error}":
+    'Impossible de lister les outils\u00a0: {error}',
+  JSON: 'JSON',
+  'Not valid JSON': 'JSON non valide',
+  'Expected type: {types}': 'Type attendu\u00a0: {types}',
+  'The schema of this input is too large to show as fields.':
+    'Le schéma de cette entrée est trop grand pour être affiché sous forme de champs.',
+  'This tool has too many inputs to show all of them as fields.':
+    'Cet outil a trop d’entrées pour les afficher toutes sous forme de champs.',
+  'A reference is sent as text.':
+    'Une référence est envoyée sous forme de texte.',
+  'Add an argument': 'Ajouter un argument',
+  'Argument name': 'Nom de l’argument',
+  'This connection needs a server.': 'Cette connexion nécessite un serveur.',
+  'Several servers list {tool}. Choose a server.':
+    'Plusieurs serveurs proposent {tool}. Choisissez un serveur.',
   'Step YAML': 'YAML de l’étape',
   'Line {line}, column {column}: {message}':
     'Ligne {line}, colonne {column}\u00a0: {message}',

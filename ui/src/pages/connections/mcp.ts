@@ -11,6 +11,7 @@ import { EndpointProblem, canSignIn, endpointProblem } from './oauth2';
 
 type OAuthApp = components['schemas']['OAuthApp'];
 type ConnectionRedirect = components['schemas']['ConnectionRedirect'];
+type ConnectionTool = components['schemas']['ConnectionTool'];
 
 /**
  * The client a new mcp connection asks for: the server's automatic choice,
@@ -75,4 +76,18 @@ export function cimdRefused(
   if (app?.kind !== OAuthAppKind.cimd || !reason) return false;
   const code = reason.split(':', 1)[0]?.trim() ?? '';
   return CIMD_REFUSALS.includes(code);
+}
+
+/** Whether the tool's MCP server annotates it as read-only. */
+export function isReadOnlyTool(tool: ConnectionTool): boolean {
+  return tool.annotations?.readOnlyHint === true;
+}
+
+/**
+ * Whether the tool's MCP server annotates it as destructive. MCP gives the
+ * hint a meaning only for a tool that is not read-only, and a tool without
+ * the hint is not marked.
+ */
+export function isDestructiveTool(tool: ConnectionTool): boolean {
+  return !isReadOnlyTool(tool) && tool.annotations?.destructiveHint === true;
 }

@@ -1519,6 +1519,42 @@ export const baseGerman = {
   'Edit this field in YAML': 'Dieses Feld im YAML bearbeiten',
   Text: 'Text',
   'Key/value': 'Schlüssel/Wert',
+  Fields: 'Felder',
+  'Not in the inputs of {tool}': 'Nicht unter den Eingaben von {tool}',
+  'Remove {key}': '{key} entfernen',
+  '{tool} lists no inputs.': '{tool} hat keine Eingaben.',
+  'Choose a server': 'Server wählen',
+  'Search servers': 'Server suchen',
+  Servers: 'Server',
+  'No matching servers': 'Keine passenden Server',
+  'Unknown server': 'Unbekannter Server',
+  'Not used by this connection': 'Von dieser Verbindung nicht verwendet',
+  'Tools not listed': 'Tools nicht aufgelistet',
+  'Clear the server': 'Serverauswahl aufheben',
+  'Choose a tool': 'Tool wählen',
+  'Search tools': 'Tools suchen',
+  'No matching tools': 'Keine passenden Tools',
+  'Unknown tool': 'Unbekanntes Tool',
+  Destructive: 'Destruktiv',
+  "Couldn't list the tools of this connection.":
+    'Die Tools dieser Verbindung konnten nicht aufgelistet werden.',
+  "Couldn't list the tools of {server}: {error}":
+    'Die Tools von {server} konnten nicht aufgelistet werden: {error}',
+  "Couldn't list the tools: {error}":
+    'Die Tools konnten nicht aufgelistet werden: {error}',
+  JSON: 'JSON',
+  'Not valid JSON': 'Kein gültiges JSON',
+  'Expected type: {types}': 'Erwarteter Typ: {types}',
+  'The schema of this input is too large to show as fields.':
+    'Das Schema dieser Eingabe ist zu groß, um es als Felder anzuzeigen.',
+  'This tool has too many inputs to show all of them as fields.':
+    'Dieses Tool hat zu viele Eingaben, um alle als Felder anzuzeigen.',
+  'A reference is sent as text.': 'Ein Verweis wird als Text gesendet.',
+  'Add an argument': 'Argument hinzufügen',
+  'Argument name': 'Name des Arguments',
+  'This connection needs a server.': 'Diese Verbindung braucht einen Server.',
+  'Several servers list {tool}. Choose a server.':
+    'Mehrere Server führen {tool}. Wählen Sie einen Server.',
   'Step YAML': 'Schritt-YAML',
   'Line {line}, column {column}: {message}':
     'Zeile {line}, Spalte {column}: {message}',
