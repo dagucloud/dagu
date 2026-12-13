@@ -74,12 +74,14 @@ Implemented so far:
   `model.codex`, `model.opencode`, or `model.pi` of that CLI, so such a
   run goes only to a worker that runs that adapter. A custom harness
   passes `connection` as a flag.
-- The [Keys](#keys) of an `agent.run` step of the built-in `claude`: its
-  `connection` and `model`, or `llm.connection` and `llm.model`, which it
-  always takes as an untrusted step, are a declared connection with the
-  consumer `claude`, and the step runs in a local run through the relay
-  of its attempt, as the adapter of `claude` states. A `claude` step with
-  no connection fails before its CLI starts with `connection_required`.
+- The [Keys](#keys) of an `agent.run` step of the built-in `claude` or
+  `codex`: its `connection`, `model` and `effort`, or `llm.connection`
+  and `llm.model`, which it always takes as an untrusted step, are a
+  declared connection with the consumer of its CLI, and the step runs in
+  a local run through the relay of its attempt, as the adapter of its CLI
+  states. A step with no connection fails before its CLI starts with
+  `connection_required`. A `codex` step records the token counts that
+  the CLI reports, as [Runs](#runs) states.
 - The key lookup of the gateway: a request gets the stored key with the
   base URLs and auth saved with it, only while the connection is
   `connected` and each base URL is on its bound hosts. It fails with
@@ -92,9 +94,9 @@ Implemented so far:
   reports a 401.
 
 Not implemented yet: shared keys, `models_url` and the
-[Models List](#models-list), the provider `codex` of `agent.run` (Spec
-091 refuses it), the items 4 to 6 of the
-adapter [Contract](#contract), the rest of
+[Models List](#models-list), the items 4 and 6 of the
+adapter [Contract](#contract), the item 5 beyond an `agent.run` step of
+`codex`, the rest of
 [Policy](#policy), the gateway of Spec 094 beyond `chat.completion`,
 `claude`, `codex`, `opencode`, and `pi`,
 `GET /model-choices`, the `ai` [Configuration](#configuration), and the

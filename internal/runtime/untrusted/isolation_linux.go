@@ -1020,6 +1020,23 @@ func (iso *isolation) tempDir(pattern string) (string, func() error, error) {
 	return dir, func() error { return os.RemoveAll(dir) }, nil
 }
 
+// workTempDir makes a new empty folder in the work directory of the run that
+// belongs to the restricted user, so that a process of the step can use it
+// as its working directory, which prepare accepts only in the work
+// directory. The restricted user can replace the folder with a link;
+// os.RemoveAll then removes the link and never follows it.
+func (iso *isolation) workTempDir(pattern string) (string, func() error, error) {
+	dir, err := os.MkdirTemp(iso.workDir, pattern)
+	if err != nil {
+		return "", nil, stepError(iso.step, "make a folder in", iso.workDir, err)
+	}
+	if err := os.Lchown(dir, int(iso.uid), int(iso.gid)); err != nil {
+		_ = os.Remove(dir)
+		return "", nil, stepError(iso.step, "change the owner of", dir, err)
+	}
+	return dir, func() error { return os.RemoveAll(dir) }, nil
+}
+
 // setOutputTarget records the file that the runtime reads, and returns the
 // file that the process writes.
 func (iso *isolation) setOutputTarget(target string) string {
