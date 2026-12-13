@@ -58,7 +58,8 @@ stdin, the adapter of `codex` of [Spec 093](093-model-connections.md#adapters) o
 attempt, the text result, `tool_calls`, the token counts, the stream file, and the [failure
 kinds](#stream-of-codex) with the exit codes 75 and 77 and no retry of `auth_required`. A step with
 no model connection fails before its CLI starts with `connection_required`, and a step on a worker
-fails as a `claude` step does.
+fails as a `claude` step does. A step fails before its CLI starts on a host with a [configuration of
+codex](#configuration-of-the-host) that its arguments cannot override.
 
 The [Skills](#skills) of a `claude` step in a local run: the mount with `--add-dir`, the tool `Skill`,
 the modes with and without isolation, the reason `skills_mount`, and `skillDefinitions` in the record
@@ -85,7 +86,8 @@ shares its file with another DAG, or if the child run would go to a worker. A ch
 that the step checked, in a work directory of its own.
 
 Not implemented: for [`codex`](#the-provider-codex), the tool bridge, the skills, the typed result
-and `max_tool_iterations`; the MCP gateway of the step; the other admission errors of Spec 093; and
+and `max_tool_iterations`, and the check of a requirements file that a Windows policy of the registry
+names; the MCP gateway of the step; the other admission errors of Spec 093; and
 the UI contract.
 
 [Spec 090](090-agent-tools.md) and [Spec 092](092-agent-workers.md) are its companions. Each open
@@ -682,17 +684,40 @@ then these, then `developer_instructions`:
 | `approval_policy="never"`, `sandbox_mode="read-only"` | The CLI asks no one, and its sandbox refuses each write, command and connection of a tool. |
 | `web_search="disabled"`, `features.shell_tool=false`, `features.view_image=false`, `features.goals=false`, `features.sleep_tool=false`, `agents.enabled=false`, `tools.experimental_request_user_input.enabled=false` | The model gets none of these tools of the CLI. |
 | `features.plugins=false`, `skills.include_instructions=false`, `skills.bundled.enabled=false`, `project_doc_max_bytes=0` | No plugin, skill or instruction file of the host or the project reaches the model. |
-| `check_for_update_on_startup=false`, `analytics.enabled=false`, `feedback.enabled=false`, `otel.metrics_exporter="none"`, `history.persistence="none"` | The CLI sends no other traffic and keeps no history. |
+| `check_for_update_on_startup=false`, `features.statsig_gates=false`, `analytics.enabled=false`, `feedback.enabled=false`, `otel.metrics_exporter="none"`, `history.persistence="none"` | The CLI sends no other traffic and keeps no history. |
 
-A tool that the CLI keeps for a model, such as its file-edit tool, has no effect: the read-only
-sandbox refuses it. `CODEX_HOME` is a new, empty folder of the attempt ([Spec
-093](093-model-connections.md#clis)), so no configuration, sign-in or skill of the user loads.
+The rule for a tool of the CLI is its effect. A tool that the CLI keeps for a model, such as its
+file-edit tool or its JavaScript tool, has no effect: the read-only sandbox refuses each write, and
+the JavaScript tool reaches no file, network or process. `CODEX_HOME` is a new, empty folder of the
+attempt ([Spec 093](093-model-connections.md#clis)), so no configuration, sign-in or skill of the
+user loads, and no configuration of the project loads, since the empty folder trusts no project. A
+file that the CLI reads and that reaches neither the model nor the route, such as the description of
+a skill of the host, is not a tool.
+
+#### Configuration of the host
+
+Some configuration of codex does not come from `CODEX_HOME`, and an argument cannot override all of
+it: a configuration of the system, a managed configuration that ranks above the arguments, and
+requirements that can name a provider, a model catalog or a configuration server. Such a
+configuration can add an MCP server or change the model route. While the host has one, a step of
+`codex` fails before its CLI starts, and the error names the file. Dagu looks for these files:
+
+| OS | Files |
+| --- | --- |
+| Linux and macOS | `/etc/codex/config.toml`, `/etc/codex/managed_config.toml`, `/etc/codex/requirements.toml` |
+| macOS | Also the managed preferences of the domain `com.openai.codex` in `/Library/Managed Preferences` |
+| Windows | `config.toml` and `requirements.toml` in `%ProgramData%\OpenAI\Codex` |
+
+A file whose presence Dagu cannot read counts as present.
 
 ### Stream of `codex`
 
 **Extraction.** The CLI writes one JSON event per line. Dagu ignores a line that is not JSON. The
-text result is the field `text` of the last completed item `agent_message`. An item `error` is a
-notice of the CLI, not a failure.
+text result is the field `text` of the last completed item `agent_message`, which MUST be a string.
+An item `error` is a notice of the CLI, not a failure. When the last completed agent message has a
+text that is not a string, or a line after it is an object that does not decode or is longer than
+Dagu reads, the final answer is lost: the attempt fails with `no_result`, and no earlier message
+stands in for it.
 
 **tool_calls.** The list has the `tool` of each item `mcp_tool_call`, once, in the order in which
 the items start.
@@ -711,7 +736,7 @@ unless the relay of the attempt gives another ([Failure kinds](#failure-kinds)).
 | --- | --- |
 | `turn_failed` | The CLI wrote the event `turn.failed`. |
 | `exit` | The CLI exited with a code other than 0 and wrote no `turn.failed`. A failed start writes no event. |
-| `no_result` | The CLI exited with the code 0 and wrote no `turn.completed`, or no agent message. |
+| `no_result` | The CLI exited with the code 0 and wrote no `turn.completed`, or no agent message, or Dagu lost the final answer. |
 | `interrupted` | A stop or a timeout of the step ended the CLI. |
 | `stdout` | Dagu could not write the result. |
 | A reason of Spec 093 | The gateway of the attempt failed a model request. See [Spec 093](093-model-connections.md#errors). |
@@ -907,8 +932,8 @@ The outputs are `verdict` equal to `accept` and `tool_calls` equal to `["search"
 Black-box tests are in `conformance/spec091_agent_node/`. The tests run a fake
 `claude` executable that prints canned `stream-json` lines and records its arguments. For the tool
 bridge, the fake runs a small MCP client that reads the MCP config and calls the bridge. A fake
-`codex` prints canned JSON events and records its arguments, the names of its environment, its
-`CODEX_HOME` and its stdin. Each project has a model connection for each provider that the
+`codex` prints canned JSON events and records its arguments, the names of its environment, the path
+and the entries of its `CODEX_HOME`, and its stdin. Each project has a model connection for each provider that the
 fixtures name. Its model API is a stub that the fakes never call. A case whose contract is the same
 for both providers, such as the timeout and the missing connection, runs for each. No test needs an
 external service or the user ID 0. The tests check the diagnostics of this version, as

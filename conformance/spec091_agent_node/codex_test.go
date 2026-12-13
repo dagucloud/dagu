@@ -5,6 +5,7 @@ package spec091_agent_node_test
 
 import (
 	"encoding/json"
+	"fmt"
 	"maps"
 	"slices"
 	"strings"
@@ -28,6 +29,7 @@ var codexSettings = []string{
 	"--config", `features.goals=false`,
 	"--config", `features.sleep_tool=false`,
 	"--config", `features.plugins=false`,
+	"--config", `features.statsig_gates=false`,
 	"--config", `agents.enabled=false`,
 	"--config", `tools.experimental_request_user_input.enabled=false`,
 	"--config", `skills.include_instructions=false`,
@@ -125,4 +127,21 @@ func TestCodexFailureKinds(t *testing.T) {
 			require.Equal(t, 1, strings.Count(p.file("review.err"), "agent: attempt ended error\n"))
 		})
 	}
+}
+
+// Each attempt of codex, a retry included, gets a new, empty CODEX_HOME that
+// ends with the attempt (Spec 091 §Command of codex, Spec 093 §CLIs).
+func TestCodexHomeOfEachAttempt(t *testing.T) {
+	t.Parallel()
+	p := newProject(t)
+	p.start("codex_retry.yaml").ExpectExitCode(0)
+
+	require.Equal(t, 2, p.attempts())
+	first, second := p.file("codex_home.1.txt"), p.file("codex_home.2.txt")
+	require.NotEqual(t, first, second, "a retry gets a new CODEX_HOME")
+	for n, home := range []string{first, second} {
+		require.Equal(t, "0", p.file(fmt.Sprintf("home.%d.txt", n+1)), "CODEX_HOME holds nothing when the CLI starts")
+		require.NoDirExists(t, home, "CODEX_HOME ends with the attempt")
+	}
+	p.dagu.ExpectTextFileContent("review.out", "done\n")
 }

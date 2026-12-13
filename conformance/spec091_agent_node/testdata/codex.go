@@ -15,10 +15,11 @@ import (
 // codex is a fake Codex CLI for Spec 091. It never calls the model API. Each
 // run is one attempt n, counted by the lines of calls.txt in its working
 // directory. It writes its arguments as a JSON array to argv.<n>.json, the
-// sorted names of its environment to env.<n>.txt, the number of entries of
-// its CODEX_HOME to home.<n>.txt, and its stdin, which it reads to the end,
-// to stdin.<n>.txt. It then plays the scenario that the first word of the
-// prompt names.
+// sorted names of its environment to env.<n>.txt, the path of its
+// CODEX_HOME to codex_home.<n>.txt and the number of entries in it to
+// home.<n>.txt, and its stdin, which it reads to the end, to stdin.<n>.txt.
+// It then plays the scenario that the first word of the prompt names, with
+// attempt n.
 func main() {
 	n := countAttempt()
 	data, err := json.Marshal(os.Args[1:])
@@ -34,11 +35,12 @@ func main() {
 	entries, err := os.ReadDir(os.Getenv("CODEX_HOME"))
 	check(err)
 	check(os.WriteFile(fmt.Sprintf("home.%d.txt", n), []byte(fmt.Sprint(len(entries))), 0o600))
+	check(os.WriteFile(fmt.Sprintf("codex_home.%d.txt", n), []byte(os.Getenv("CODEX_HOME")), 0o600))
 	prompt, err := io.ReadAll(os.Stdin)
 	check(err)
 	check(os.WriteFile(fmt.Sprintf("stdin.%d.txt", n), prompt, 0o600))
 	scenario, _, _ := strings.Cut(strings.TrimPrefix(string(prompt), "-"), " ")
-	play(scenario)
+	play(scenario, n)
 }
 
 // Lines of the stream.
@@ -56,9 +58,14 @@ func message(id, text string) string {
 	return `{"type":"item.completed","item":{"id":"` + id + `","type":"agent_message","text":` + string(data) + `}}`
 }
 
-// play prints the stream of scenario and exits with its code.
-func play(scenario string) {
+// play prints the stream of scenario for attempt n and exits with its code.
+func play(scenario string, n int) {
 	switch scenario {
+	case "failed-then-quiet":
+		if n == 1 {
+			play("failed", n)
+		}
+		play("quiet", n)
 	case "text":
 		// A line that is not JSON, an MCP tool call of the CLI itself, and two
 		// agent messages, the last of which looks like JSON with spacing that
