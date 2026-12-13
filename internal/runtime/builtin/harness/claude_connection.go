@@ -21,7 +21,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/connection"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
-	"github.com/dagucloud/dagu/v2/internal/runtime/untrusted"
+	"github.com/dagucloud/dagu/v2/internal/runtime/sandbox"
 	"github.com/dagucloud/dagu/v2/internal/spec"
 )
 
@@ -45,7 +45,7 @@ const (
 	claudeSettingSourcesFlag = "setting-sources"
 	// relayKeyEnv holds the relay secret for a CLI whose config names the
 	// variable of its key, so the secret never appears in the CLI's
-	// arguments or config. An untrusted step gets no variable that starts
+	// arguments or config. An agent step gets no variable that starts
 	// with DAGU_.
 	relayKeyEnv = "MODEL_RELAY_API_KEY"
 )
@@ -188,15 +188,15 @@ func (e *harnessExecutor) startModelConnection(ctx context.Context, cfg provider
 	if e.maskSecrets != nil {
 		e.maskSecrets(relay.Secret())
 	}
-	untrustedStep := untrusted.FromContext(ctx)
-	configDir, removeDir, err := untrustedStep.TempDir(adapter.configDirPrefix)
+	agentStep := sandbox.FromContext(ctx)
+	configDir, removeDir, err := agentStep.TempDir(adapter.configDirPrefix)
 	if err != nil {
 		_ = relay.Close()
 		return nil, fmt.Errorf("connection %q: make the config directory of the CLI: %w", name, err)
 	}
 	var config []string
 	if adapter.configFile != nil {
-		fileDir, removeFileDir, err := writeConfigFile(untrustedStep, adapter, protocol, relay.URL(), cfg.flags)
+		fileDir, removeFileDir, err := writeConfigFile(agentStep, adapter, protocol, relay.URL(), cfg.flags)
 		if err != nil {
 			_ = relay.Close()
 			_ = removeDir()
@@ -236,7 +236,7 @@ func (c *modelConnection) environ(env []string) []string {
 // func that removes it. The restricted user of an isolated step owns the
 // config directory, and a process that an earlier attempt left can still
 // replace it, so the file never goes there.
-func writeConfigFile(step *untrusted.Step, adapter cliAdapter, protocol connection.Protocol, baseURL string, flags map[string]any) (string, func() error, error) {
+func writeConfigFile(step *sandbox.Step, adapter cliAdapter, protocol connection.Protocol, baseURL string, flags map[string]any) (string, func() error, error) {
 	dir, remove, err := step.ReadOnlyDir(adapter.configDirPrefix)
 	if err != nil {
 		return "", nil, err

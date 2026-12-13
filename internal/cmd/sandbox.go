@@ -7,16 +7,16 @@ import (
 	"fmt"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
-	"github.com/dagucloud/dagu/v2/internal/runtime/untrusted"
+	"github.com/dagucloud/dagu/v2/internal/runtime/sandbox"
 	"github.com/spf13/cobra"
 )
 
-// Sandbox creates the 'sandbox' command group for the sandbox of untrusted
+// Sandbox creates the 'sandbox' command group for the sandbox of agent
 // steps (Spec 103).
 func Sandbox() *cobra.Command {
 	cmd := newCommandGroup(&cobra.Command{
 		Use:   "sandbox",
-		Short: "Check the sandbox of untrusted steps",
+		Short: "Check the sandbox of agent steps",
 	})
 	cmd.AddCommand(sandboxCheckCommand())
 	return cmd
@@ -25,7 +25,7 @@ func Sandbox() *cobra.Command {
 func sandboxCheckCommand() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "check",
-		Short: "Check that this host can run untrusted steps with the configured sandbox",
+		Short: "Check that this host can run agent steps with the configured sandbox",
 		Long: `Run the sandbox checks that dagu start, retry, restart, exec and test run
 at their entry, and print the range of restricted user IDs and the result.
 
@@ -37,8 +37,8 @@ with the configuration of the Dagu process that runs steps.
 
 The command reads only the configuration: it opens no state and changes no
 run. On Linux it may create the lock file of the restricted user, in
-/run/dagu or the folder untrusted of the data directory, which isolated
-steps share.
+/run/dagu or the folder sandbox of the data directory, which sandboxed
+agent steps share.
 
 The switch is tried only while no isolated step of a Dagu process holds the
 restricted user. Otherwise the check is incomplete and exits with code 1.
@@ -69,6 +69,6 @@ func runSandboxCheck(cmd *cobra.Command, _ []string) error {
 		_, _ = fmt.Fprintln(out, "Sandbox: none, an agent step with sandbox: true fails before it starts")
 		return nil
 	}
-	result, err := untrusted.CheckLocalSandbox(cfg)
+	result, err := sandbox.CheckLocalSandbox(cfg)
 	return printUserSandboxCheck(out, result, err)
 }

@@ -39,7 +39,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/project"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
 	runtimeexec "github.com/dagucloud/dagu/v2/internal/runtime/executor"
-	"github.com/dagucloud/dagu/v2/internal/runtime/untrusted"
+	"github.com/dagucloud/dagu/v2/internal/runtime/sandbox"
 	"github.com/dagucloud/dagu/v2/internal/runtime/workspacebundle"
 	"github.com/dagucloud/dagu/v2/internal/service/coordinator"
 	"github.com/spf13/cobra"
@@ -214,10 +214,10 @@ func newContext(cmd *cobra.Command, flags []commandLineFlag, runPlaced bool) (*C
 		}
 	}
 	// A command that can run steps in this process checks the sandbox of its
-	// untrusted steps before it loads a workflow or touches state, also when
+	// agent steps before it loads a workflow or touches state, also when
 	// its run then goes to a coordinator or a queue (Spec 103).
 	if runsSteps(cmd) {
-		if _, err := untrusted.CheckLocalSandbox(cfg); err != nil {
+		if _, err := sandbox.CheckLocalSandbox(cfg); err != nil {
 			return nil, err
 		}
 	}

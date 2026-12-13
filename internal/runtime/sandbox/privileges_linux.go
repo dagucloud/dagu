@@ -3,7 +3,7 @@
 
 //go:build linux
 
-package untrusted
+package sandbox
 
 import (
 	"errors"
@@ -74,7 +74,7 @@ func parseStatus(status string) (privileges, error) {
 	return priv, nil
 }
 
-// checkIsolationSupport checks the process before an isolated untrusted step:
+// checkIsolationSupport checks the process before a sandboxed agent step:
 // the checks 7 and 8 of an agent worker, and the protections of the kernel that
 // the isolation needs. A hard link of the restricted user to a file that it
 // cannot write is forbidden (fs.protected_hardlinks), a process of the

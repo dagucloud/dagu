@@ -58,8 +58,8 @@ import (
 	runtimeexec "github.com/dagucloud/dagu/v2/internal/runtime/executor"
 	"github.com/dagucloud/dagu/v2/internal/runtime/resourcelimit"
 	"github.com/dagucloud/dagu/v2/internal/runtime/runstate"
+	"github.com/dagucloud/dagu/v2/internal/runtime/sandbox"
 	"github.com/dagucloud/dagu/v2/internal/runtime/transform"
-	"github.com/dagucloud/dagu/v2/internal/runtime/untrusted"
 	"github.com/dagucloud/dagu/v2/internal/runtime/workspacebundle"
 	secretpkg "github.com/dagucloud/dagu/v2/internal/secret"
 	"github.com/dagucloud/dagu/v2/internal/secret/providers"
@@ -443,7 +443,7 @@ type Options struct {
 	WorkDir string
 	// PrivateDir is the private folder of the run with WorkDir: the folder
 	// directly above WorkDir, of the user of the process, which holds files
-	// of the run only. An isolated untrusted step fails without it (Spec
+	// of the run only. A sandboxed agent step fails without it (Spec
 	// 103).
 	PrivateDir string
 	// WorkspaceSeed carries the workspace into inline child workflows.
@@ -2300,7 +2300,7 @@ func (a *Agent) prepareWorkDir(ctx context.Context, attempt runstate.Attempt) (f
 	// The private folder gets a random name, so that no other user can make
 	// it first in the shared temp folder.
 	pattern := fmt.Sprintf("dagu_%s_%s-", fileutil.SafeKey(a.dag.Name), a.dagRunID)
-	private, removePrivate, err := untrusted.MakeRunTempDir(config.GetConfig(ctx).Sandbox, pattern, fileutil.RemoveAll)
+	private, removePrivate, err := sandbox.MakeRunTempDir(config.GetConfig(ctx).Sandbox, pattern, fileutil.RemoveAll)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create work directory: %w", err)
 	}

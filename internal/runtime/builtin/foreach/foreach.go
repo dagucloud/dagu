@@ -28,7 +28,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/runtime"
 	"github.com/dagucloud/dagu/v2/internal/runtime/executor"
 	"github.com/dagucloud/dagu/v2/internal/runtime/modelusage"
-	"github.com/dagucloud/dagu/v2/internal/runtime/untrusted"
+	"github.com/dagucloud/dagu/v2/internal/runtime/sandbox"
 )
 
 var (
@@ -133,7 +133,7 @@ func (e *foreachExecutor) Run(ctx context.Context) error {
 	e.statusDetails = foreachStatusDetails(items, results, e.step.Foreach.Key != "")
 	e.outcome = summarize(results, dispatchErr)
 	if err := e.writeAggregate(results); err != nil {
-		if errors.Is(e.outcome.err, untrusted.ErrRunAborted) || executor.IsUnsettled(e.outcome.err) {
+		if errors.Is(e.outcome.err, sandbox.ErrRunAborted) || executor.IsUnsettled(e.outcome.err) {
 			// The run still stops, or an unsettled step is not retried.
 			err = errors.Join(e.outcome.err, err)
 		}
@@ -163,7 +163,7 @@ func summarize(results []itemResult, dispatchErr error) runOutcome {
 		if found, ok := errors.AsType[*cmnvalue.MaskedReadError](result.err); ok && read == nil {
 			read = found
 		}
-		if runAborted == nil && errors.Is(result.err, untrusted.ErrRunAborted) {
+		if runAborted == nil && errors.Is(result.err, sandbox.ErrRunAborted) {
 			runAborted = fmt.Errorf("item %q: %w", result.Key, result.err)
 		}
 		if result.unsettled || executor.IsUnsettled(result.err) {
@@ -400,7 +400,7 @@ dispatch:
 			defer wg.Done()
 			defer func() { <-sem }()
 			results[item.index] = e.runItem(ctx, item)
-			if errors.Is(results[item.index].err, untrusted.ErrRunAborted) {
+			if errors.Is(results[item.index].err, sandbox.ErrRunAborted) {
 				// The body stopped its run, so no other item body runs.
 				stop()
 			}

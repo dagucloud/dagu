@@ -32,7 +32,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/runtime/executor"
 	"github.com/dagucloud/dagu/v2/internal/runtime/modelusage"
 	"github.com/dagucloud/dagu/v2/internal/runtime/resourcelimit"
-	"github.com/dagucloud/dagu/v2/internal/runtime/untrusted"
+	"github.com/dagucloud/dagu/v2/internal/runtime/sandbox"
 )
 
 // The executor of an agent.run step (Spec 091). The step runs as harness.run
@@ -107,7 +107,7 @@ type agentDialect struct {
 	// or "" for nothing, with the func that removes what it wrote. That func
 	// may be nil when the dialect has nothing to remove, such as a file in
 	// configDir, which the adapter removes.
-	bridgeConfig func(step *untrusted.Step, configDir string, bridge *agenttools.Bridge) (string, func() error, error)
+	bridgeConfig func(step *sandbox.Step, configDir string, bridge *agenttools.Bridge) (string, func() error, error)
 	// bridgeToolPrefix starts the name that the CLI gives a tool of the
 	// bridge, and maxToolNameLen is the longest such name that it accepts.
 	bridgeToolPrefix string
@@ -116,7 +116,7 @@ type agentDialect struct {
 	// that the CLI of step can read and cannot change. It returns the agent
 	// directory, or "" when there is no skill, and the func that removes the
 	// folder, which the caller calls after a failed mount too.
-	mountSkills func(ctx context.Context, step *untrusted.Step, skillsDir skillsDirFunc, skills []ir.SkillEntry) (string, func() error, error)
+	mountSkills func(ctx context.Context, step *sandbox.Step, skillsDir skillsDirFunc, skills []ir.SkillEntry) (string, func() error, error)
 	// parse reads stdout, all that the CLI wrote there.
 	parse func(stdout io.Reader) (agentStream, error)
 	// bridgeUnreached, when set, follows the file at path, the stdout of the
@@ -236,7 +236,7 @@ type agentOutcome struct {
 
 // newAgentHarness returns the executor of the agent.run step of base. The
 // step fails before its CLI starts on a worker, and when it has no model
-// connection, since an untrusted step never uses the CLI's own sign-in
+// connection, since an agent step never uses the CLI's own sign-in
 // (Spec 093, "Policy").
 func newAgentHarness(ctx context.Context, base *harnessExecutor) (executor.Executor, error) {
 	// A run on a worker streams its logs to the coordinator.
@@ -384,7 +384,7 @@ func (a *agentHarness) run(ctx context.Context) error {
 	}
 	masker := masking.NewValueMasker(secrets)
 
-	bridgeConfig, removeBridgeConfig, err := a.dialect.bridgeConfig(untrusted.FromContext(ctx), conn.configDir, bridge)
+	bridgeConfig, removeBridgeConfig, err := a.dialect.bridgeConfig(sandbox.FromContext(ctx), conn.configDir, bridge)
 	if err != nil {
 		return executor.NewAgentError(executor.AgentKindError, 1, reasonMCPConfig, err)
 	}
@@ -418,7 +418,7 @@ func (a *agentHarness) run(ctx context.Context) error {
 	cfg.flags = conn.flags(cfg.flags)
 	var workDir string
 	if a.dialect.emptyWorkDir {
-		dir, removeWorkDir, err := untrusted.FromContext(ctx).WorkTempDir("dagu-agent-")
+		dir, removeWorkDir, err := sandbox.FromContext(ctx).WorkTempDir("dagu-agent-")
 		if err != nil {
 			return fmt.Errorf("agent.run: make the working directory of the CLI: %w", err)
 		}
@@ -684,7 +684,7 @@ func (a *agentHarness) runCLI(ctx context.Context, cfg providerConfig, command a
 			return 0, nil, fmt.Errorf("harness: failed to create working directory: %w", err)
 		}
 	}
-	process, err := untrusted.StartManagedProcess(ctx, cmd)
+	process, err := sandbox.StartManagedProcess(ctx, cmd)
 	if err != nil {
 		a.mu.Unlock()
 		return 0, nil, err
@@ -744,7 +744,7 @@ func (a *agentHarness) parseStream(spool *os.File) (agentStream, error) {
 // file next to stdout, the stdout log of the step, so the file keeps the
 // stream of each retry, each ending with a line end. A failed append leaves
 // the file as it was, so the next retry starts a new record. It opens the
-// file as Dagu opens the stdout log, so it passes no link that an untrusted
+// file as Dagu opens the stdout log, so it passes no link that an agent
 // step made. A step with no stdout log keeps no stream file. When the logs
 // of the run go to another host, the stream file of the step goes there too.
 func saveStream(ctx context.Context, step, stdout string, spool *os.File, masker *masking.Masker) error {

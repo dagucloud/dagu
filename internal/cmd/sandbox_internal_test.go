@@ -11,7 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
-	"github.com/dagucloud/dagu/v2/internal/runtime/untrusted"
+	"github.com/dagucloud/dagu/v2/internal/runtime/sandbox"
 )
 
 // A sandbox diagnostic whose check passed without trying the switch, because
@@ -24,12 +24,12 @@ func TestPrintUserSandboxCheck(t *testing.T) {
 	require.NoError(t, err)
 
 	var out strings.Builder
-	err = printUserSandboxCheck(&out, untrusted.SandboxResult{Range: ids, Incomplete: true}, nil)
+	err = printUserSandboxCheck(&out, sandbox.SandboxResult{Range: ids, Incomplete: true}, nil)
 	require.ErrorIs(t, err, errSandboxIncomplete)
 	assert.Equal(t, "Sandbox: user, check incomplete for the restricted user IDs 4000000001-4000000001 (sandbox.uid 4000000001) ("+
 		errSandboxIncomplete.Error()+")\n", out.String())
 
 	out.Reset()
-	require.NoError(t, printUserSandboxCheck(&out, untrusted.SandboxResult{Range: ids}, nil))
+	require.NoError(t, printUserSandboxCheck(&out, sandbox.SandboxResult{Range: ids}, nil))
 	assert.Equal(t, "Sandbox: user, can use the restricted user IDs 4000000001-4000000001 (sandbox.uid 4000000001)\n", out.String())
 }

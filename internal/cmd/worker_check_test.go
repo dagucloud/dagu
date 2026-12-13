@@ -24,7 +24,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmd"
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/persis/file"
-	"github.com/dagucloud/dagu/v2/internal/runtime/untrusted"
+	"github.com/dagucloud/dagu/v2/internal/runtime/sandbox"
 	"github.com/dagucloud/dagu/v2/internal/service/coordinator"
 	"github.com/dagucloud/dagu/v2/internal/service/worker"
 	"github.com/dagucloud/dagu/v2/internal/serviceregistry"
@@ -224,7 +224,7 @@ func workerSandboxCheck(t *testing.T, home string) (config.SandboxRange, error) 
 	require.NoError(t, command.ParseFlags([]string{"--dagu-home", home, "--config", filepath.Join(home, "config.yaml")}))
 	ctx, err := cmd.NewContext(command, cmd.WorkerFlagsForTest)
 	require.NoError(t, err)
-	result, err := untrusted.CheckWorkerSandbox(ctx.Config, ctx.Config.Worker.MaxActiveRuns)
+	result, err := sandbox.CheckWorkerSandbox(ctx.Config, ctx.Config.Worker.MaxActiveRuns)
 	return result.Range, err
 }
 

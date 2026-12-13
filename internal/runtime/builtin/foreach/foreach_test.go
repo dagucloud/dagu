@@ -24,7 +24,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/runtime"
 	_ "github.com/dagucloud/dagu/v2/internal/runtime/builtin/command"
 	runtimeexec "github.com/dagucloud/dagu/v2/internal/runtime/executor"
-	"github.com/dagucloud/dagu/v2/internal/runtime/untrusted"
+	"github.com/dagucloud/dagu/v2/internal/runtime/sandbox"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -141,7 +141,7 @@ func (abortingExecutor) SetStdout(io.Writer)  {}
 func (abortingExecutor) SetStderr(io.Writer)  {}
 func (abortingExecutor) Kill(os.Signal) error { return nil }
 func (abortingExecutor) Run(context.Context) error {
-	return fmt.Errorf("end: %w", untrusted.ErrRunAborted)
+	return fmt.Errorf("end: %w", sandbox.ErrRunAborted)
 }
 
 // failingWriter refuses every write.
@@ -202,7 +202,7 @@ func TestRunAbortedSurvivesFailedAggregate(t *testing.T) {
 	ctx := runtime.NewContext(context.Background(), &ir.DAG{Name: "each"}, "run-1", "", runtime.WithDAGRunLogDir(t.TempDir()))
 
 	err := e.Run(ctx)
-	require.ErrorIs(t, err, untrusted.ErrRunAborted)
+	require.ErrorIs(t, err, sandbox.ErrRunAborted)
 	assert.ErrorContains(t, err, "disk full")
 }
 

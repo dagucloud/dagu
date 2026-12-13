@@ -1,7 +1,7 @@
 // Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-package untrusted
+package sandbox
 
 import (
 	"fmt"
@@ -9,15 +9,16 @@ import (
 	"path/filepath"
 )
 
-// Spec 103, "Protections for later trusted steps". A trusted process reads
+// Spec 103, "Protections for later steps". The process of a later step reads
 // files of its HOME: the git config and its hooks, the start files of Python
 // (.pth), of jq or of a shell. When the restricted user can write or replace
-// the HOME of the worker or an XDG folder, for example HOME=/tmp, a trusted
+// the HOME of the worker or an XDG folder, for example HOME=/tmp, a later
 // step of an isolated run gets a new private HOME. The restricted user cannot
 // reach it.
 
-// homeFolders are the XDG variables that name a folder that a trusted process
-// reads, with the folder below HOME that it reads when the variable is not set.
+// homeFolders are the XDG variables that name a folder that the process of a
+// later step reads, with the folder below HOME that it reads when the variable
+// is not set.
 var homeFolders = []struct{ name, dir string }{
 	{"XDG_CONFIG_HOME", ".config"},
 	{"XDG_DATA_HOME", filepath.Join(".local", "share")},
@@ -25,7 +26,7 @@ var homeFolders = []struct{ name, dir string }{
 	{"XDG_CACHE_HOME", ".cache"},
 }
 
-// PrivateHome is a new private HOME of a trusted process.
+// PrivateHome is a new private HOME of the process of a later step.
 type PrivateHome struct {
 	// Env holds HOME, an absolute path without links, and the XDG variables
 	// that name folders below it.
@@ -37,22 +38,22 @@ type PrivateHome struct {
 	Remove func() error
 }
 
-// PrivateHomeLine is the line of the step log of a trusted step that gets the
+// PrivateHomeLine is the line of the step log of a later step that gets the
 // private HOME p. The files of the HOME of the worker, such as the CLI's own
 // sign-in of Spec 093, do not reach the step, so the line says what to change.
 func PrivateHomeLine(p *PrivateHome) string {
-	return fmt.Sprintf("untrusted: this trusted step runs with the private HOME %s, without the files of the HOME of the worker, such as the CLI's own sign-in: %s. "+
+	return fmt.Sprintf("sandbox: this step runs with the private HOME %s, without the files of the HOME of the worker, such as the CLI's own sign-in: %s. "+
 		"To keep the HOME of the worker, put it and its XDG_ folders outside the work directory of the run, where only the worker user can write.", p.Env["HOME"], p.Reason)
 }
 
-// TrustedHome returns a new private HOME for a trusted process when the
-// restricted user uid or its group gid can write or replace the folder home,
-// or a folder of the XDG variables: the one that lookup gives, and its default
-// below home when the value is not set or is relative. A folder in workDir,
-// the work directory of the run, counts as one it can write. A relative path
-// counts from workingDir, the working directory of the process. It returns nil
-// when the folders are safe.
-func TrustedHome(uid, gid uint32, workDir, workingDir, home string, lookup func(string) (string, bool)) (*PrivateHome, error) {
+// MakePrivateHome returns a new private HOME for the process of a later step
+// when the restricted user uid or its group gid can write or replace the
+// folder home, or a folder of the XDG variables: the one that lookup gives,
+// and its default below home when the value is not set or is relative. A
+// folder in workDir, the work directory of the run, counts as one it can
+// write. A relative path counts from workingDir, the working directory of the
+// process. It returns nil when the folders are safe.
+func MakePrivateHome(uid, gid uint32, workDir, workingDir, home string, lookup func(string) (string, bool)) (*PrivateHome, error) {
 	// Not filepath.Join: a cleaned path drops a ".." after a link.
 	inWorkingDir := func(path string) string {
 		if path == "" || workingDir == "" || filepath.IsAbs(path) {

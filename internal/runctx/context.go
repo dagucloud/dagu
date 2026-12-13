@@ -25,7 +25,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/inventory"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/runtime/runstate"
-	"github.com/dagucloud/dagu/v2/internal/runtime/untrusted"
+	"github.com/dagucloud/dagu/v2/internal/runtime/sandbox"
 	"github.com/dagucloud/dagu/v2/internal/tools"
 )
 
@@ -106,22 +106,22 @@ type Context struct {
 	RunWorkDir string
 	// RunPrivateDir is the private folder of the run: the folder directly
 	// above RunWorkDir that holds files of the run only, or empty when the
-	// run has none. An isolated untrusted step needs it (Spec 103).
+	// run has none. A sandboxed agent step needs it (Spec 103).
 	RunPrivateDir string
 	// WebhookPayloadFile is the file with the request body of a webhook run
 	// (WEBHOOK_PAYLOAD_FILE). Unlike the variable, the workflow cannot change
 	// it.
 	WebhookPayloadFile string
-	// HasUntrustedStep reports whether a step of DAG is an agent.run step.
-	HasUntrustedStep bool
+	// HasAgentStep reports whether a step of DAG is an agent.run step.
+	HasAgentStep bool
 	// HasSandboxedStep reports whether a step of DAG is an agent.run step
 	// with sandbox: true.
 	HasSandboxedStep bool
 	// agentStart records the start of an agent CLI of the run. The copies of
 	// a Context share it.
 	agentStart *AgentStart
-	// StepGate lets an isolated untrusted step hold the run alone. It is nil
-	// in a run without an untrusted step.
+	// StepGate lets a sandboxed agent step hold the run alone. It is nil
+	// in a run without an agent step.
 	StepGate *StepGate
 	// TargetNodes narrows the steps with nodes of the run and of its child
 	// runs to the nodes it names (RFC 013 §Narrowing a run).
@@ -900,9 +900,9 @@ func NewContext(
 	// repository only when the command names it (Spec 103, "Protections for
 	// later steps"). A step of a run with an agent.run step gets the setting
 	// in StepContext once an agent.run step has started.
-	hasUntrustedStep := dag.HasAgentRunStep()
-	if _, childOfUntrusted := untrusted.ParentWorkDir(ctx); childOfUntrusted {
-		scope = scope.WithEntries(untrusted.GitSafetyEntries(scope.Get), cmnvalue.EnvSourceDAGEnv)
+	hasAgentStep := dag.HasAgentRunStep()
+	if _, childOfAgent := sandbox.ParentWorkDir(ctx); childOfAgent {
+		scope = scope.WithEntries(sandbox.GitSafetyEntries(scope.Get), cmnvalue.EnvSourceDAGEnv)
 	}
 	scope = scope.WithMaskedSecrets(options.maskedSecrets)
 
@@ -915,12 +915,12 @@ func NewContext(
 	options.EnvScope = scope
 	options.RunWorkDir = options.workDir
 	options.WebhookPayloadFile = options.webhookPayloadFile
-	options.HasUntrustedStep = hasUntrustedStep
+	options.HasAgentStep = hasAgentStep
 	options.HasSandboxedStep = dag.HasSandboxedStep()
 	if options.agentStart == nil {
 		options.agentStart = NewAgentStart(false)
 	}
-	if hasUntrustedStep {
+	if hasAgentStep {
 		options.StepGate = NewStepGate()
 	}
 

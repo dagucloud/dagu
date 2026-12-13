@@ -28,7 +28,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/opencodehost"
 	"github.com/dagucloud/dagu/v2/internal/proto/convert"
 	"github.com/dagucloud/dagu/v2/internal/runtime/builtin/sql"
-	"github.com/dagucloud/dagu/v2/internal/runtime/untrusted"
+	"github.com/dagucloud/dagu/v2/internal/runtime/sandbox"
 	"github.com/dagucloud/dagu/v2/internal/service/coordinator"
 	"github.com/dagucloud/dagu/v2/internal/service/healthcheck"
 	"github.com/dagucloud/dagu/v2/internal/service/resource"
@@ -230,8 +230,8 @@ func (w *Worker) projectsEnabled() bool {
 }
 
 // sandboxMode returns the worker's sandbox.mode, or empty when it sets none.
-// The coordinator gives a run with an untrusted step only to a worker with a
-// mode.
+// The coordinator gives a run with a sandboxed agent step only to a worker
+// with a mode.
 func (w *Worker) sandboxMode() string {
 	if w.cfg == nil {
 		return ""
@@ -244,10 +244,10 @@ func (w *Worker) Start(ctx context.Context) (err error) {
 	if w.labelErr != nil {
 		return w.labelErr
 	}
-	// A worker reports its sandbox mode only when its untrusted steps can
-	// use it.
+	// A worker reports its sandbox mode only when its sandboxed agent steps
+	// can use it.
 	if w.cfg != nil {
-		if _, err := untrusted.CheckWorkerSandbox(w.cfg, w.maxActiveRuns); err != nil {
+		if _, err := sandbox.CheckWorkerSandbox(w.cfg, w.maxActiveRuns); err != nil {
 			return err
 		}
 	}

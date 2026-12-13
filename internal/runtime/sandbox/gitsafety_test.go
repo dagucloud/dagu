@@ -1,7 +1,7 @@
 // Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-package untrusted
+package sandbox
 
 import (
 	"bytes"
@@ -87,8 +87,8 @@ func TestGitSafetyOverridesParameters(t *testing.T) {
 	assert.Equal(t, gitSafetyValue, strings.TrimSpace(string(out)))
 }
 
-// A trusted command with a nil Env inherits the variables of Dagu. It gets the
-// setting too, next to the inherited variables.
+// A command outside the sandbox with a nil Env inherits the variables of
+// Dagu. It gets the setting too, next to the inherited variables.
 func TestGitSafetyInheritedEnv(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("needs /bin/sh")

@@ -65,8 +65,8 @@ func (s *WorkDirStore) MaterializeInPrivate(ctx context.Context, ref dagrun.Work
 		return "", "", err
 	}
 
-	// A child run's work directory is owner-only from its start: while an
-	// untrusted step of the root run holds the folder of the run open, a
+	// A child run's work directory is owner-only from its start: while a
+	// sandboxed agent step of the root run holds the folder of the run open, a
 	// file system mounted with grpid gives a new folder in it the group of
 	// the restricted user (Spec 103).
 	mode := os.FileMode(0o750)

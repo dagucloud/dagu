@@ -1824,8 +1824,8 @@ func reportedSandboxMode(record dispatch.WorkerHeartbeatRecord) string {
 	return *record.SandboxMode
 }
 
-// isNoSandboxWorker reports the coordinator's refusal of a DAG with an
-// untrusted step when no matching worker has a sandbox mode.
+// isNoSandboxWorker reports the coordinator's refusal of a DAG with a
+// sandboxed agent step when no matching worker has a sandbox mode.
 func isNoSandboxWorker(err error) bool {
 	return strings.Contains(errorMessage(err), "no worker has a sandbox")
 }

@@ -3,7 +3,7 @@
 
 //go:build linux
 
-package untrusted
+package sandbox
 
 import (
 	"io/fs"
@@ -18,7 +18,7 @@ import (
 )
 
 // A file that Dagu opens for a step in the work directory of a run with an
-// untrusted step does not follow a symbolic link, which an untrusted step could
+// agent step does not follow a symbolic link, which an agent step could
 // have made to a file of the worker. The walk of a kernel without openat2 keeps
 // the same rules.
 func TestOpenWorkFile(t *testing.T) {
@@ -88,7 +88,7 @@ func testOpenWorkFile(t *testing.T, open func(workDir, path string, flags int, p
 	require.NoError(t, err)
 	assert.Equal(t, "secret", string(data), "the file of the worker does not change")
 
-	// A FIFO that an untrusted step made at the path of stdin or stdout would block
+	// A FIFO that an agent step made at the path of stdin or stdout would block
 	// the open for ever. The open refuses it at once.
 	fifo := filepath.Join(work, "stdin.txt")
 	require.NoError(t, syscall.Mkfifo(fifo, 0o600))

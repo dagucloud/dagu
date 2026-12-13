@@ -12,7 +12,7 @@ import (
 	"time"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
-	"github.com/dagucloud/dagu/v2/internal/runtime/untrusted"
+	"github.com/dagucloud/dagu/v2/internal/runtime/sandbox"
 	"github.com/dagucloud/dagu/v2/internal/service/coordinator"
 	"github.com/dagucloud/dagu/v2/internal/service/worker"
 	"github.com/dagucloud/dagu/v2/internal/serviceregistry"
@@ -75,7 +75,7 @@ func checkWorkerSandbox(out io.Writer, cfg *config.Config) error {
 	if cfg.Sandbox.Mode != config.SandboxModeUser {
 		return nil
 	}
-	result, err := untrusted.CheckWorkerSandbox(cfg, cfg.Worker.MaxActiveRuns)
+	result, err := sandbox.CheckWorkerSandbox(cfg, cfg.Worker.MaxActiveRuns)
 	return printUserSandboxCheck(out, result, err)
 }
 
@@ -86,7 +86,7 @@ var errSandboxIncomplete = errors.New("the check is incomplete: another Dagu pro
 // printUserSandboxCheck prints the result of the check of sandbox.mode: user
 // and returns its error. A check that could not try the switch is no
 // success, and returns errSandboxIncomplete.
-func printUserSandboxCheck(out io.Writer, result untrusted.SandboxResult, err error) error {
+func printUserSandboxCheck(out io.Writer, result sandbox.SandboxResult, err error) error {
 	switch {
 	case err != nil && result.Range.Size == 0:
 		_, _ = fmt.Fprintf(out, "Sandbox: user, check failed (%v)\n", err)

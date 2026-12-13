@@ -17,12 +17,12 @@ import (
 
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
-	"github.com/dagucloud/dagu/v2/internal/runtime/untrusted"
+	"github.com/dagucloud/dagu/v2/internal/runtime/sandbox"
 )
 
-// In a child run that an untrusted step started, a step file cannot pass a
+// In a child run that an agent step started, a step file cannot pass a
 // symbolic link in the work directory of the parent run, nor, once an
-// untrusted step of the child run has started, in its own work directory
+// agent step of the child run has started, in its own work directory
 // outside that of the parent (Spec 103).
 func TestOpenStepFileInChildRun(t *testing.T) {
 	t.Parallel()
@@ -34,13 +34,13 @@ func TestOpenStepFileInChildRun(t *testing.T) {
 	}
 
 	parent := runtime.NewContext(context.Background(), &ir.DAG{Name: "agent"}, "run-1", "")
-	step, err := untrusted.Begin(parent, untrusted.Request{StepName: "ask", Log: io.Discard})
+	step, err := sandbox.Begin(parent, sandbox.Request{StepName: "ask", Log: io.Discard})
 	require.NoError(t, err)
 	childOf := func(dag *ir.DAG) context.Context {
-		ctx := untrusted.ForChildRun(untrusted.WithStep(parent, step), parentDir)
+		ctx := sandbox.ForChildRun(sandbox.WithStep(parent, step), parentDir)
 		return runtime.NewContext(ctx, dag, "child-1", "", runtime.WithWorkDir(childDir))
 	}
-	trusted := childOf(&ir.DAG{Name: "tool", Steps: []ir.Step{{Name: "a"}}})
+	withoutAgent := childOf(&ir.DAG{Name: "tool", Steps: []ir.Step{{Name: "a"}}})
 	withAgent := childOf(&ir.DAG{Name: "tool", Steps: []ir.Step{{Name: "a", AgentRun: &ir.AgentRun{Provider: "claude"}}}})
 	runtime.GetDAGContext(withAgent).MarkAgentStepRan()
 
@@ -49,7 +49,7 @@ func TestOpenStepFileInChildRun(t *testing.T) {
 		ctx  context.Context
 		dir  string
 	}{
-		{"parent work dir", trusted, parentDir},
+		{"parent work dir", withoutAgent, parentDir},
 		{"own work dir", withAgent, childDir},
 		{"parent work dir beside its own", withAgent, parentDir},
 	} {

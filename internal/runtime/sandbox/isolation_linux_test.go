@@ -3,7 +3,7 @@
 
 //go:build linux
 
-package untrusted
+package sandbox
 
 import (
 	"bytes"
@@ -185,7 +185,7 @@ func sandboxConfig(uid uint32, dataDir string) *config.Config {
 // repository: repo/.git/hooks, repo/.git/config and repo/src/main.txt.
 func testWorkDir(t *testing.T) string {
 	t.Helper()
-	private, err := os.MkdirTemp("", "dagu-untrusted-test-")
+	private, err := os.MkdirTemp("", "dagu-sandbox-test-")
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = os.RemoveAll(private) })
 	dir := filepath.Join(private, "work")
@@ -224,7 +224,7 @@ func testRequest(t *testing.T, workDir, workingDir string) Request {
 	}
 }
 
-// runAs starts the script as an untrusted process of the step and waits for
+// runAs starts the script as a sandboxed process of the step and waits for
 // it. It returns the stdout of the script.
 func runAs(t *testing.T, ctx context.Context, dir, script string, env ...string) string {
 	t.Helper()
@@ -364,11 +364,11 @@ func runEnv(t *testing.T, ctx context.Context, step *Step, dir string, env ...st
 	return got, nil
 }
 
-// A process of an untrusted step gets exactly the variables of its command
+// A process of an agent step gets exactly the variables of its command
 // but those whose names start with DAGU_, DAGU_OUTPUT_FILE kept. With
 // isolation it also gets its own HOME and TMPDIR. The first process marks the
 // start of the step, once (Spec 103).
-func TestUntrustedStepEnvironment(t *testing.T) {
+func TestSandboxedStepEnvironment(t *testing.T) {
 	for name, sandbox := range map[string]bool{
 		"sandbox off":  false,
 		"sandbox user": true,
@@ -402,11 +402,11 @@ func TestUntrustedStepEnvironment(t *testing.T) {
 	}
 }
 
-// A process of an untrusted step does not start while a variable of its
+// A process of an agent step does not start while a variable of its
 // final environment, after isolation set HOME and TMPDIR, holds the value of
 // a secret of the run. The error names the variable, not the value, and the
 // step does not count as started (Spec 103).
-func TestUntrustedStepEnvironmentHoldsSecret(t *testing.T) {
+func TestSandboxedStepEnvironmentHoldsSecret(t *testing.T) {
 	for name, sandbox := range map[string]bool{
 		"sandbox off":  false,
 		"sandbox user": true,
@@ -605,7 +605,7 @@ func TestIsolatedStepPlace(t *testing.T) {
 	workDir := testWorkDir(t)
 	_, err := beginStep(t, context.Background(), testRequest(t, workDir, "/srv"))
 	require.Error(t, err)
-	assert.Equal(t, `untrusted step "verify": the working directory /srv is not in the work directory of the run`, err.Error())
+	assert.Equal(t, `agent step "verify": the working directory /srv is not in the work directory of the run`, err.Error())
 
 	outside := t.TempDir()
 	require.NoError(t, os.Symlink(outside, filepath.Join(workDir, "link")))
@@ -621,7 +621,7 @@ func TestIsolatedStepPlace(t *testing.T) {
 // cannot pass. tree is the private folder of the run.
 func runFolders(t *testing.T) (root, dag, run string) {
 	t.Helper()
-	base, err := os.MkdirTemp("", "dagu-untrusted-pass-")
+	base, err := os.MkdirTemp("", "dagu-sandbox-pass-")
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = os.RemoveAll(base) })
 	require.NoError(t, os.Chmod(base, 0o755))
@@ -863,7 +863,7 @@ func TestIsolatedStepNeedsAPrivateFolder(t *testing.T) {
 		req := testRequest(t, workDir, workDir)
 		req.PrivateDir = private
 		_, err := beginStep(t, context.Background(), req)
-		assert.EqualError(t, err, fmt.Sprintf(`untrusted step "verify": the work directory %s is not in a private folder of the run`, workDir), name)
+		assert.EqualError(t, err, fmt.Sprintf(`agent step "verify": the work directory %s is not in a private folder of the run`, workDir), name)
 		assert.NoFileExists(t, workDir+handoffSuffix, name)
 		assert.Equal(t, fs.FileMode(0o700), permOf(t, filepath.Dir(workDir)), name)
 	}
@@ -903,7 +903,7 @@ func TestIsolatedStepRefusesAPrivateFolder(t *testing.T) {
 func TestIsolatedStepPassesProjectFolders(t *testing.T) {
 	requireIsolation(t)
 	ctx := context.Background()
-	base, err := os.MkdirTemp("", "dagu-untrusted-project-")
+	base, err := os.MkdirTemp("", "dagu-sandbox-project-")
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = os.RemoveAll(base) })
 	require.NoError(t, os.Chmod(base, 0o755))
@@ -936,7 +936,7 @@ func TestIsolatedStepNeedsFoldersThatStay(t *testing.T) {
 	requireIsolation(t)
 	open := func(t *testing.T) string {
 		t.Helper()
-		dir, err := os.MkdirTemp("", "dagu-untrusted-open-")
+		dir, err := os.MkdirTemp("", "dagu-sandbox-open-")
 		require.NoError(t, err)
 		t.Cleanup(func() { _ = os.RemoveAll(dir) })
 		require.NoError(t, os.Chmod(dir, 0o777)) //nolint:gosec // a folder that any user can write, without the sticky bit
@@ -986,7 +986,7 @@ func TestMakeRunTempDir(t *testing.T) {
 // folder of the step: the folder loses it before the restricted group gets it.
 func TestIsolatedStepFolderDropsInheritedACLs(t *testing.T) {
 	requireIsolation(t)
-	tmp, err := os.MkdirTemp("", "dagu-untrusted-acl-")
+	tmp, err := os.MkdirTemp("", "dagu-sandbox-acl-")
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = os.RemoveAll(tmp) })
 	require.NoError(t, os.Chmod(tmp, 0o755))
@@ -1021,7 +1021,7 @@ func TestIsolatedStepSharesAFileReadOnly(t *testing.T) {
 	step, err := beginStep(t, ctx, testRequest(t, workDir, workDir))
 	require.NoError(t, err)
 	// The system temp folder holds the script of a step.
-	dir, err := os.MkdirTemp("", "dagu-untrusted-share-")
+	dir, err := os.MkdirTemp("", "dagu-sandbox-share-")
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = os.RemoveAll(dir) })
 	require.NoError(t, os.Chmod(dir, 0o755))
@@ -1050,7 +1050,7 @@ func TestIsolatedStepShareChecksTheACL(t *testing.T) {
 	workDir := testWorkDir(t)
 	step, err := beginStep(t, context.Background(), testRequest(t, workDir, workDir))
 	require.NoError(t, err)
-	dir, err := os.MkdirTemp("", "dagu-untrusted-share-")
+	dir, err := os.MkdirTemp("", "dagu-sandbox-share-")
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = os.RemoveAll(dir) })
 	require.NoError(t, os.Chmod(dir, 0o755))
@@ -1106,8 +1106,8 @@ func TestIsolatedStepKeepsSockets(t *testing.T) {
 	assert.Equal(t, fs.FileMode(0o660), permOf(t, sock))
 }
 
-// Untrusted steps run one at a time. The second step waits with a line in its
-// log.
+// Sandboxed agent steps run one at a time. The second step waits with a line in
+// its log.
 func TestIsolatedStepsOneAtATime(t *testing.T) {
 	requireIsolation(t)
 	workDir := testWorkDir(t)
@@ -1381,7 +1381,7 @@ func TestIsolatedStepLinkedEntry(t *testing.T) {
 			ctx := context.Background()
 			workDir := testWorkDir(t)
 			// A folder such as /var/tmp on the file system of the work directory.
-			shared, err := os.MkdirTemp("", "dagu-untrusted-shared-")
+			shared, err := os.MkdirTemp("", "dagu-sandbox-shared-")
 			require.NoError(t, err)
 			t.Cleanup(func() { _ = os.RemoveAll(shared) })
 			require.NoError(t, os.Chmod(shared, 0o777|fs.ModeSticky))
@@ -1496,7 +1496,7 @@ func TestRestoreAfterAFailedHandoffKeepsTheRepositories(t *testing.T) {
 }
 
 // An entry that the restore must remove and cannot remove stays in the work
-// directory, so the run stops: no trusted step runs on it. The test needs a
+// directory, so the run stops: no later step runs on it. The test needs a
 // user other than root, which removes the entry anyway.
 func TestRestoreThatCannotRemoveAnEntryAbortsTheRun(t *testing.T) {
 	t.Parallel()
@@ -1693,7 +1693,7 @@ func setACL(t *testing.T, path, name string, entries ...[3]uint32) {
 }
 
 // An ACL that the restricted user set on its own folder, such as a default ACL
-// that would let it write a .git that a later trusted step makes there, does
+// that would let it write a .git that a later step makes there, does
 // not survive the restore. It needs no root.
 func TestRestoreRemovesACLs(t *testing.T) {
 	t.Parallel()
@@ -1760,8 +1760,8 @@ func permOf(t *testing.T, path string) fs.FileMode {
 // A chain of links can leave the work directory while the text of each target
 // stays in it: l1 -> ., l2 -> <work>/l1/.., l3 -> l2/.., up to the root, then
 // out -> lN/<outside>. The restore follows the links as the kernel does, so a
-// later trusted write through out cannot reach the folder outside. It needs no
-// root.
+// later write of a step through out cannot reach the folder outside. It needs
+// no root.
 func TestRestoreFollowsLinkChains(t *testing.T) {
 	t.Parallel()
 	iso := selfIsolation(t, t.TempDir())
@@ -1798,10 +1798,10 @@ func TestRestoreFollowsLinkChains(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "made the link "+filepath.Join(work, "l2"))
 	_ = os.WriteFile(filepath.Join(out, "x"), []byte("x"), 0o600)
-	assert.NoFileExists(t, filepath.Join(outside, "x"), "a trusted write through out stays in the work directory")
+	assert.NoFileExists(t, filepath.Join(outside, "x"), "a later write through out stays in the work directory")
 }
 
-// A link that a trusted step made before the handoff, such as one of a Python
+// A link that an earlier step made before the handoff, such as one of a Python
 // virtual environment to the interpreter of the host, stays after the restore.
 // The restricted user can move such a link: at its new path, the restore
 // checks it as a link of the restricted user. It needs no root.

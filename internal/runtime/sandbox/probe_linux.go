@@ -3,7 +3,7 @@
 
 //go:build linux
 
-package untrusted
+package sandbox
 
 import (
 	"context"
@@ -20,7 +20,7 @@ import (
 // the group ID as the next two arguments. It switches to them, as the start
 // helper does, and exits; it signals no process, so a check at start leaves
 // the processes of that user alone, also those of another worker.
-const probeHelperArg = "__dagu-untrusted-probe__"
+const probeHelperArg = "__dagu-sandbox-probe__"
 
 // probeTimeout bounds the probe.
 const probeTimeout = 5 * time.Second

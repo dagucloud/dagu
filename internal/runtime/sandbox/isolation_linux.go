@@ -3,7 +3,7 @@
 
 //go:build linux
 
-package untrusted
+package sandbox
 
 import (
 	"context"
@@ -52,14 +52,15 @@ var listProcesses = userProcesses
 const gitConfig = "[safe]\n\tdirectory = *\n"
 
 var (
-	// slot holds one token: the process runs one untrusted step at a time.
+	// slot holds one token: the process runs one sandboxed agent step at a
+	// time.
 	slot = make(chan struct{}, 1)
 
 	poisonMu  sync.Mutex
 	poisonErr error
 )
 
-// poison makes each later step of a run with an isolated untrusted step fail.
+// poison makes each later step of a run with a sandboxed agent step fail.
 // Dagu uses it when a process of the restricted user survives SIGKILL and when
 // a git entry changed during the step.
 func poison(err error) {
@@ -77,7 +78,7 @@ func poisoned() error {
 }
 
 // Poisoned returns the error that stopped the isolation of the process, or
-// nil. A step of a run with an isolated untrusted step does not run after it.
+// nil. A step of a run with a sandboxed agent step does not run after it.
 func Poisoned() error {
 	if err := poisoned(); err != nil {
 		return fmt.Errorf("%w: %w", ErrRunAborted, err)
@@ -91,7 +92,7 @@ var hostAccounts = accountFiles{
 	group:  func() (io.ReadCloser, error) { return os.Open("/etc/group") },
 }
 
-// isolation is the state of one isolated untrusted step.
+// isolation is the state of one sandboxed agent step.
 type isolation struct {
 	step        string
 	uid, gid    uint32
@@ -163,9 +164,9 @@ type isolation struct {
 // stepError returns the error of a failed action of the isolation.
 func stepError(step, action, path string, err error) error {
 	if path == "" {
-		return fmt.Errorf("untrusted step %q: %s: %w", step, action, err)
+		return fmt.Errorf("agent step %q: %s: %w", step, action, err)
 	}
-	return fmt.Errorf("untrusted step %q: %s %s: %w", step, action, path, err)
+	return fmt.Errorf("agent step %q: %s %s: %w", step, action, path, err)
 }
 
 // isolate gives step the isolation of the restricted user.
@@ -239,9 +240,10 @@ func beginIsolation(ctx context.Context, req Request) (iso *isolation, err error
 	return iso, nil
 }
 
-// acquireSlot waits for the end of the previous untrusted step of the process,
-// then for the end of an untrusted step of another Dagu process of the host
-// with the same restricted user. It returns the lock file of the host.
+// acquireSlot waits for the end of the previous sandboxed agent step of the
+// process, then for the end of a sandboxed agent step of another Dagu process
+// of the host with the same restricted user. It returns the lock file of the
+// host.
 func acquireSlot(ctx context.Context, uid uint32, lockDir string, log io.Writer) (*os.File, error) {
 	waited := false
 	select {
@@ -264,11 +266,11 @@ func acquireSlot(ctx context.Context, uid uint32, lockDir string, log io.Writer)
 }
 
 // hostLockDirs lists the folders of the lock file of the host, in order:
-// /run/dagu, then the folder untrusted of the data directory.
+// /run/dagu, then the folder sandbox of the data directory.
 func hostLockDirs(dataDir string) []string {
 	dirs := []string{"/run/dagu"}
 	if dataDir != "" {
-		dirs = append(dirs, filepath.Join(dataDir, "untrusted"))
+		dirs = append(dirs, filepath.Join(dataDir, "sandbox"))
 	}
 	return dirs
 }
@@ -361,7 +363,7 @@ func openHostLock(uid uint32, dataDir string) (*os.File, string, error) {
 	if dir == "" {
 		return nil, "", fmt.Errorf("no folder for the lock file of the restricted user: %w", errors.Join(dirErrs...))
 	}
-	path := filepath.Join(dir, "untrusted-"+strconv.FormatUint(uint64(uid), 10)+".lock")
+	path := filepath.Join(dir, "sandbox-"+strconv.FormatUint(uint64(uid), 10)+".lock")
 	file, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE|syscall.O_NOFOLLOW, 0o600) // #nosec G304 -- a fixed name in a folder of the worker.
 	if err != nil {
 		return nil, "", fmt.Errorf("open the lock file %s: %w", path, err)
@@ -432,7 +434,7 @@ func (iso *isolation) abort() error {
 // symbolic link.
 func (iso *isolation) place(workDir, privateDir, workingDir, managedRoot string) error {
 	if strings.TrimSpace(workDir) == "" {
-		return fmt.Errorf("untrusted step %q: the run has no work directory", iso.step)
+		return fmt.Errorf("agent step %q: the run has no work directory", iso.step)
 	}
 	lexical, err := filepath.Abs(workDir)
 	if err != nil {
@@ -447,7 +449,7 @@ func (iso *isolation) place(workDir, privateDir, workingDir, managedRoot string)
 		private, _ = filepath.EvalSymlinks(privateDir)
 	}
 	if private == "" || private != filepath.Dir(real) {
-		return fmt.Errorf("untrusted step %q: the work directory %s is not in a private folder of the run", iso.step, workDir)
+		return fmt.Errorf("agent step %q: the work directory %s is not in a private folder of the run", iso.step, workDir)
 	}
 	// The private folder is checked before the marker, which Dagu makes in it.
 	if err := iso.openRunFolder(private); err != nil {
@@ -475,7 +477,7 @@ func (iso *isolation) place(workDir, privateDir, workingDir, managedRoot string)
 
 	rel, ok := iso.relativeToWork(workingDir)
 	if !ok {
-		return fmt.Errorf("untrusted step %q: the working directory %s is not in the work directory of the run", iso.step, workingDir)
+		return fmt.Errorf("agent step %q: the working directory %s is not in the work directory of the run", iso.step, workingDir)
 	}
 	current := real
 	for part := range strings.SplitSeq(rel, string(filepath.Separator)) {
@@ -494,10 +496,10 @@ func (iso *isolation) place(workDir, privateDir, workingDir, managedRoot string)
 			return stepError(iso.step, "read the working directory", current, err)
 		}
 		if info.Mode()&fs.ModeSymlink != 0 {
-			return fmt.Errorf("untrusted step %q: the working directory %s has the symbolic link %s", iso.step, workingDir, current)
+			return fmt.Errorf("agent step %q: the working directory %s has the symbolic link %s", iso.step, workingDir, current)
 		}
 		if !info.IsDir() {
-			return fmt.Errorf("untrusted step %q: the working directory %s has the file %s, which is not a folder", iso.step, workingDir, current)
+			return fmt.Errorf("agent step %q: the working directory %s has the file %s, which is not a folder", iso.step, workingDir, current)
 		}
 	}
 	return nil
@@ -1007,7 +1009,7 @@ func (iso *isolation) makePrivateDir() error {
 		return stepError(iso.step, "make the folder of the step", tmp, err)
 	}
 	defer func() { _ = unix.Close(parent) }()
-	dir, err := os.MkdirTemp(tmp, "dagu-untrusted-")
+	dir, err := os.MkdirTemp(tmp, "dagu-sandbox-")
 	if err != nil {
 		return stepError(iso.step, "make the folder of the step", tmp, err)
 	}
@@ -1144,10 +1146,10 @@ func (iso *isolation) readOnlyDir(pattern string) (string, func() error, error) 
 // start of cmd returns.
 func (iso *isolation) prepare(cmd *exec.Cmd, env []string, check func([]string) error) (release func(), err error) {
 	if iso.ended.Load() {
-		return nil, fmt.Errorf("untrusted step %q: the step ended", iso.step)
+		return nil, fmt.Errorf("agent step %q: the step ended", iso.step)
 	}
 	if len(cmd.ExtraFiles) > 0 {
-		return nil, fmt.Errorf("untrusted step %q: the process cannot get extra files", iso.step)
+		return nil, fmt.Errorf("agent step %q: the process cannot get extra files", iso.step)
 	}
 	if err := closeOnExec(); err != nil {
 		return nil, stepError(iso.step, "keep the descriptors of the worker from the process", "", err)
@@ -1161,7 +1163,7 @@ func (iso *isolation) prepare(cmd *exec.Cmd, env []string, check func([]string) 
 		dir = abs
 	}
 	if _, ok := iso.relativeToWork(dir); !ok {
-		return nil, fmt.Errorf("untrusted step %q: the working directory %s is not in the work directory of the run", iso.step, cmd.Dir)
+		return nil, fmt.Errorf("agent step %q: the working directory %s is not in the work directory of the run", iso.step, cmd.Dir)
 	}
 	env = setEnv(env, "HOME", iso.home)
 	env = setEnv(env, "TMPDIR", iso.home)
@@ -1556,10 +1558,10 @@ func writableBy(path string, uid, gid uint32) bool {
 }
 
 // inWorkDir reports whether the path reaches the work directory workDir or an
-// entry below it, or leads through a link or an entry that a ".." leaves
-// there. The restricted user owns these entries during an untrusted step, and
-// the restore keeps what it wrote in them. A path that cannot be resolved
-// counts as in it. An empty workDir has no entry.
+// entry below it, or leads through a link or an entry that a ".." leaves there.
+// The restricted user owns these entries during a sandboxed agent step, and the
+// restore keeps what it wrote in them. A path that cannot be resolved counts as
+// in it. An empty workDir has no entry.
 func inWorkDir(path, workDir string) bool {
 	if workDir == "" {
 		return false

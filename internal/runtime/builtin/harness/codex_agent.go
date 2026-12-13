@@ -25,7 +25,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/runtime/builtin/internal/agenttools"
 	"github.com/dagucloud/dagu/v2/internal/runtime/executor"
-	"github.com/dagucloud/dagu/v2/internal/runtime/untrusted"
+	"github.com/dagucloud/dagu/v2/internal/runtime/sandbox"
 )
 
 // The dialect of the agent provider codex (Spec 091, "The provider codex"):
@@ -79,7 +79,7 @@ const codexHomeVar = "HOME"
 const (
 	// codexBridgeAuthVar names the variable from which the CLI reads the
 	// secret of the tool bridge. A name that starts with DAGU_ would not
-	// reach an untrusted process.
+	// reach the process of an agent step.
 	codexBridgeAuthVar = "TOOL_BRIDGE_AUTH"
 	// maxCodexToolNameLen is the longest name of a tool of an MCP server,
 	// mcp__dagu__<name> for one of the bridge, that the CLI does not cut.
@@ -235,7 +235,7 @@ func tomlString(text string) string {
 
 // codexBridgeConfig is the bridgeConfig of codex, which writes nothing:
 // codexLaunch gives the CLI the bridge in its arguments and environment.
-func codexBridgeConfig(*untrusted.Step, string, *agenttools.Bridge) (string, func() error, error) {
+func codexBridgeConfig(*sandbox.Step, string, *agenttools.Bridge) (string, func() error, error) {
 	return "", nil, nil
 }
 
@@ -286,7 +286,7 @@ func mergeCodexCalls(items, calls []string) []string {
 
 // codexNoSkills is the mountSkills of codex, which mounts no skill in this
 // version.
-func codexNoSkills(context.Context, *untrusted.Step, skillsDirFunc, []ir.SkillEntry) (string, func() error, error) {
+func codexNoSkills(context.Context, *sandbox.Step, skillsDirFunc, []ir.SkillEntry) (string, func() error, error) {
 	return "", func() error { return nil }, nil
 }
 

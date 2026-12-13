@@ -3,7 +3,7 @@
 
 //go:build linux
 
-package untrusted
+package sandbox
 
 import (
 	"errors"
@@ -26,7 +26,7 @@ import (
 // itself, after its execve, then enters the working directory and runs the
 // command. The arguments that follow are the user ID, the group ID, the
 // working directory, the path of the command and its argv.
-const startHelperArg = "__dagu-untrusted-start__"
+const startHelperArg = "__dagu-sandbox-start__"
 
 // startHelperEnvFD is the descriptor from which the helper reads the variables
 // of the command, each one ended by a NUL byte. The variables do not go
@@ -145,7 +145,7 @@ func readHelperEnv() ([]string, error) {
 }
 
 func helperFailed(action string, err error) int {
-	_, _ = fmt.Fprintf(os.Stderr, "dagu: untrusted step: %s: %v\n", action, err)
+	_, _ = fmt.Fprintf(os.Stderr, "dagu: sandbox: %s: %v\n", action, err)
 	return 126
 }
 
@@ -173,11 +173,11 @@ func (iso *isolation) viaStartHelper(cmd *exec.Cmd, dir string, env []string) (*
 // helperEnvFile returns a file in memory with the variables, read from its
 // start.
 func helperEnvFile(env []string) (*os.File, error) {
-	fd, err := unix.MemfdCreate("dagu-untrusted-env", unix.MFD_CLOEXEC)
+	fd, err := unix.MemfdCreate("dagu-sandbox-env", unix.MFD_CLOEXEC)
 	if err != nil {
 		return nil, err
 	}
-	file := os.NewFile(uintptr(fd), "dagu-untrusted-env")
+	file := os.NewFile(uintptr(fd), "dagu-sandbox-env")
 	var data strings.Builder
 	for _, entry := range env {
 		data.WriteString(entry)
