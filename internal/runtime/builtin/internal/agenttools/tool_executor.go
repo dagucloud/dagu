@@ -31,7 +31,7 @@ type ToolCallResult struct {
 	Result ir.ToolResult
 	SubRun ir.SubDAGRun
 	// Failed is set when the call did not succeed: the result has an error, or
-	// the child run ended with a status other than success.
+	// the child run of a DAG tool ended with a status other than success.
 	Failed bool
 	// Started is set when the runner reads back a recorded status of the
 	// child run, also of a failed one. A call whose child run wrote no
@@ -101,11 +101,13 @@ func (e *ToolExecutor) ExecuteToolCalls(ctx context.Context, toolCalls []llmpkg.
 
 	for _, tc := range toolCalls {
 		result, subRun, started := e.executeToolCall(ctx, tc)
+		// The text of a skill is never the status of a child run.
+		runFailed := !e.registry.isSkillTool(tc.Function.Name) && strings.HasPrefix(result.Content, failedRunText)
 		results = append(results, ToolCallResult{
 			Result:  result,
 			SubRun:  subRun,
 			Started: started,
-			Failed:  result.Error != "" || strings.HasPrefix(result.Content, failedRunText),
+			Failed:  result.Error != "" || runFailed,
 		})
 	}
 

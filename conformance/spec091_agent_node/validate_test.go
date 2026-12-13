@@ -40,7 +40,6 @@ func TestValidateRejects(t *testing.T) {
 		// that no provider runs yet.
 		{"invalid_codex_keys.yaml", []string{
 			`field 'steps.review.with.mcp_servers': key "mcp_servers" of agent.run is not supported by this version of Dagu yet`,
-			`field 'steps.review.with.skills': key "skills" ` + codexRefused,
 			`field 'steps.review.with.max_tool_iterations': key "max_tool_iterations" ` + codexRefused,
 			`field 'steps.review.output_schema': key "output_schema" ` + codexRefused,
 		}},
@@ -88,7 +87,7 @@ func TestValidateRejects(t *testing.T) {
 // dagu validate accepts the agent.run steps that the other tests run.
 func TestValidateAccepts(t *testing.T) {
 	t.Parallel()
-	for _, fixture := range []string{"flags.yaml", "minimal.yaml", "text.yaml", "bridge.yaml", "skills.yaml", "codex_text.yaml", "codex_minimal.yaml", "codex_bridge.yaml"} {
+	for _, fixture := range []string{"flags.yaml", "minimal.yaml", "text.yaml", "bridge.yaml", "skills.yaml", "codex_text.yaml", "codex_minimal.yaml", "codex_bridge.yaml", "codex_skills.yaml"} {
 		t.Run(fixture, func(t *testing.T) {
 			t.Parallel()
 			dagu := harness.NewRunner(t)

@@ -7,10 +7,10 @@ Partially implemented.
 `dagu validate` and the loader check an `agent.run` step. Dagu runs a step of the built-in provider
 `claude` on a model connection in a local run, and a step of `codex` with a text result. The loader
 refuses a step that uses a part of the action that has no runtime yet, with an error that names the
-part: the key `mcp_servers` of any provider, and for `codex` each of the keys `skills` and
-`max_tool_iterations` and the step key `output_schema`. A DAG with such a step does not load, so
-Dagu never saves, queues or runs it. The error for a key of `codex` names the provider, such as
-`key "skills" of agent.run is not supported by this version of Dagu yet for the provider "codex"`.
+part: the key `mcp_servers` of any provider, and for `codex` the key `max_tool_iterations` and the
+step key `output_schema`. A DAG with such a step does not load, so Dagu never saves, queues or runs
+it. The error for a key of `codex` names the provider, such as
+`key "max_tool_iterations" of agent.run is not supported by this version of Dagu yet for the provider "codex"`.
 
 The checks are:
 
@@ -51,8 +51,10 @@ file, and the [failure kinds](#failure-kinds) with the exit codes 75 and 77 and 
 
 The runtime of a `codex` step in a local run: the [command](#command-of-codex) with the prompt on
 stdin, the adapter of `codex` of [Spec 093](093-model-connections.md#adapters) on the relay of the
-attempt, the [tool bridge](#tool-bridge-of-codex) with `dags` and `max_tool_calls`, the text
-result, `tool_calls`, the token counts, the stream file, and the [failure
+attempt, the [tool bridge](#tool-bridge-of-codex) with `dags` and `max_tool_calls`, the
+[skills](#the-provider-codex) through the tools `load_skill` and `read_skill_file` of the bridge,
+with their list after the system text in `developer_instructions` and `skillDefinitions` in the
+record of the step, the text result, `tool_calls`, the token counts, the stream file, and the [failure
 kinds](#stream-of-codex) with the exit codes 75 and 77 and no retry of `auth_required`. A step with
 no model connection fails before its CLI starts with `connection_required`, and a step on a worker
 fails as a `claude` step does. A step fails before its CLI starts on a host with a [configuration of
@@ -69,7 +71,9 @@ of the step. Until the store of the versions of [Spec 090](090-agent-tools.md#sk
 the mount reads each skill from the skills directory when the attempt starts. A skill whose hash is
 no longer the version that the run names fails the attempt with `skills_mount`, and the error names
 the skill. The embedded engine API gives its runs no skills directory yet, so a step with skills fails
-there with `skills_mount` before its CLI starts.
+there with `skills_mount` before its CLI starts. The tools of a `codex` step serve the skills that
+the DAG of the run holds, as for `chat.completion` ([Spec 090](090-agent-tools.md#status)), and
+read no skills directory.
 
 The [tool bridge](#tool-bridge) serves the entries of `dags`: its lifetime, address,
 authentication, list and call, names and limits, with `max_tool_calls` and its default of 100 calls
@@ -81,16 +85,16 @@ the attempt configured a bridge. For `claude`, it reads the first event `system/
 and reads whether the bridge got a request with the secret of the attempt. Each
 DAG of `dags` gets the check of a tool DAG of [Spec 059](059-chat-completion.md#tool-calling) when
 the step starts, not yet the check of [Spec 104](104-agent-output.md#when-dagu-checks). Until D03
-(#4189) decides how a tool DAG reads an input that the agent sets, a tool of the bridge takes none:
-the step fails when it starts if an entry of `dags` leaves an input of its DAG to the agent, and a
-call with arguments gets an error result. The step also fails when it starts if a step of a tool DAG
+(#4189) decides how a tool DAG reads an input that the agent sets, a DAG tool of the bridge takes
+none: the step fails when it starts if an entry of `dags` leaves an input of its DAG to the agent,
+and a call of a DAG tool with arguments gets an error result. The step also fails when it starts if a step of a tool DAG
 is not a command step that runs on this host or has `approval`, if the DAG has `type: agent` or
 shares its file with another DAG, or if the child run would go to a worker. A child run of a call runs the definition and the base config
 that the step checked, in a work directory of its own.
 
-Not implemented: the key `with.sandbox` ([Spec 103](103-agent-sandbox.md)); for
-[`codex`](#the-provider-codex), the skills, the typed result and
-`max_tool_iterations`, and `codex` on Windows; the MCP gateway of the step; the other admission errors of Spec 093; and
+The key `with.sandbox` runs as [Spec 103](103-agent-sandbox.md#status) states.
+
+Not implemented: for [`codex`](#the-provider-codex), the typed result and `max_tool_iterations`, and `codex` on Windows; the MCP gateway of the step; the other admission errors of Spec 093; and
 the UI contract.
 
 [Spec 090](090-agent-tools.md) and [Spec 092](092-agent-workers.md) are its companions. Each open
@@ -681,6 +685,7 @@ replace. No secret is in the arguments of the CLI.
 | `effort` | The setting `model_reasoning_effort`. |
 | `dags` | The tool bridge, as the server `dagu` of a setting. See [Tool bridge of `codex`](#tool-bridge-of-codex). |
 | `max_tool_calls` | The tool bridge refuses a call over the limit. |
+| `skills` | The tools `load_skill` and `read_skill_file` of the tool bridge. The setting `developer_instructions` lists the skills as the section `Skills` of [Spec 090](090-agent-tools.md#use-at-run-time), after the text of `system`. |
 | `timeout_sec` | Dagu stops the step. The CLI does not end by itself while the provider does not answer. |
 
 Dagu runs `codex exec --json --ephemeral --skip-git-repo-check --strict-config`, then `--model`,

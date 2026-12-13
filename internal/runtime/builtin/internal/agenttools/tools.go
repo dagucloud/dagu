@@ -165,6 +165,13 @@ func (r *ToolRegistry) GetDAGName(toolName string) (string, bool) {
 	return name, ok
 }
 
+// isSkillTool reports whether name is a tool of the catalog that serves the
+// skills of the step.
+func (r *ToolRegistry) isSkillTool(name string) bool {
+	info, ok := r.tools[name]
+	return ok && info.Skills != nil
+}
+
 // SkillSet returns the effective skills of the step. It is nil when the step
 // has none.
 func (r *ToolRegistry) SkillSet() *SkillSet {

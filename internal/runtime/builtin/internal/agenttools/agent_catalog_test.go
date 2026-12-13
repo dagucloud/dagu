@@ -52,7 +52,7 @@ func TestBuildAgentToolRegistryRefuses(t *testing.T) {
 		ctx := catalogContext(t, map[string]*ir.DAG{"tool": dag})
 		entry := ir.ToolEntry{Kind: ir.ToolEntryDAG, Name: "tool", DAG: "tool", Params: map[string]ir.ToolParam{"ID": {Value: "c-42"}}}
 
-		_, err := BuildAgentToolRegistry(ctx, []ir.ToolEntry{entry})
+		_, err := BuildAgentToolRegistry(ctx, []ir.ToolEntry{entry}, nil)
 		require.Error(t, err, tc.name)
 		assert.Contains(t, err.Error(), `with.dags[0]: tool DAG "tool": `+tc.want, tc.name)
 
@@ -68,6 +68,6 @@ func TestBuildAgentToolRegistryRefuses(t *testing.T) {
 	ctx := catalogContext(t, map[string]*ir.DAG{"tool": dag})
 	_, err := BuildAgentToolRegistry(ctx, []ir.ToolEntry{
 		{Kind: ir.ToolEntryDAG, Name: "tool", DAG: "tool", Params: map[string]ir.ToolParam{"ID": {Value: "c-42"}}},
-	})
+	}, nil)
 	assert.NoError(t, err)
 }

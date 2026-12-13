@@ -31,8 +31,8 @@ import (
 // The dialect of the agent provider codex (Spec 091, "The provider codex"):
 // `codex exec --json` reads the prompt from stdin and writes one JSON event
 // per line. The CLI takes the tool bridge of the attempt as an MCP server of
-// its arguments. A step of codex has no skills in this version, which the
-// loader refuses.
+// its arguments. The tool bridge also serves the skills of the step, which
+// the system text lists.
 
 // codexAgentSettings are the settings of every attempt of codex beyond those
 // of its adapter. They leave the model no tool with an effect and keep the
@@ -284,8 +284,8 @@ func mergeCodexCalls(items, calls []string) []string {
 	return append(merged, calls[next:]...)
 }
 
-// codexNoSkills is the mountSkills of codex, which mounts no skill in this
-// version.
+// codexNoSkills is the mountSkills of codex, which mounts no skill: the tool
+// bridge serves them.
 func codexNoSkills(context.Context, *sandbox.Step, skillsDirFunc, []ir.SkillEntry) (string, func() error, error) {
 	return "", func() error { return nil }, nil
 }

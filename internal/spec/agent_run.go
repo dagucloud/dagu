@@ -36,7 +36,7 @@ var agentRunPendingKeys = []string{"mcp_servers"}
 // codexPendingKeys lists the keys of Spec 091 that this version does not run
 // yet for the provider codex, in the order of its refusals. output_schema is
 // a key of the step, and the others are keys of the with.
-var codexPendingKeys = []string{"skills", "max_tool_iterations", outputSchemaKey}
+var codexPendingKeys = []string{"max_tool_iterations", outputSchemaKey}
 
 // agentRunAction is the name of the action.
 const agentRunAction = "agent.run"
@@ -366,7 +366,8 @@ func readAgentRun(ctx stepBuildContext, src agentRunSource, s *step) (*ir.AgentR
 // compileAgentRunToolKeys checks the keys dags, tools and skills of a step,
 // and fills the compiled form. It reports the error of each key, of each
 // built-in tool that the provider of the step does not have, and of each
-// tool of dags whose name the provider reserves.
+// tool of dags whose name the provider reserves or a tool of the skills of
+// the step takes.
 func compileAgentRunToolKeys(ctx stepBuildContext, src agentRunSource, run *ir.AgentRun) ir.ErrorList {
 	var errs ir.ErrorList
 	cli := &ir.AgentCLIConfig{}
@@ -396,6 +397,14 @@ func compileAgentRunToolKeys(ctx stepBuildContext, src agentRunSource, run *ir.A
 	skills, err := parseSkillEntries(ctx.buildContext, src.raw["skills"], src.field("skills"))
 	if err != nil {
 		errs = append(errs, err)
+	}
+	if len(skills) > 0 && ir.HasAgentSkillTools(run.Provider) {
+		for i, entry := range cli.Tools {
+			if name := entry.ToolName(); name == ir.LoadSkillToolName || name == ir.ReadSkillFileToolName {
+				errs = append(errs, ir.NewValidationError(src.field(fmt.Sprintf("dags[%d]", i)), nil,
+					fmt.Errorf("the tool name %q is reserved for a tool of the skills of the step", name)))
+			}
+		}
 	}
 	cli.Skills = skills
 	run.CLI = cli

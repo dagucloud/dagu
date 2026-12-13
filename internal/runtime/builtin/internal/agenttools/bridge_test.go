@@ -155,13 +155,13 @@ func definedDAG(name, description string, params ...string) *ir.DAG {
 // as the tools of an agent step. The entry lookup fixes the input ID.
 func startTestBridge(t *testing.T, runs *childRuns) *Bridge {
 	t.Helper()
-	bridge, _ := startTestBridgeWith(t, runs, 0)
+	bridge, _ := startTestBridgeWith(t, runs, 0, nil)
 	return bridge
 }
 
-// startTestBridgeWith is startTestBridge with the limit maxToolCalls, which
-// also returns the local DAGs of the run.
-func startTestBridgeWith(t *testing.T, runs *childRuns, maxToolCalls int) (*Bridge, map[string]*ir.DAG) {
+// startTestBridgeWith is startTestBridge with the limit maxToolCalls and the
+// tools of skills, which also returns the local DAGs of the run.
+func startTestBridgeWith(t *testing.T, runs *childRuns, maxToolCalls int, skills []ir.SkillEntry) (*Bridge, map[string]*ir.DAG) {
 	t.Helper()
 
 	locals := map[string]*ir.DAG{
@@ -181,7 +181,7 @@ func startTestBridgeWith(t *testing.T, runs *childRuns, maxToolCalls int) (*Brid
 		{Kind: ir.ToolEntryDAG, Name: "lookup", DAG: "lookup", Params: map[string]ir.ToolParam{"ID": {Value: "c-42"}}},
 		dagEntry("boom"),
 		dagEntry("quiet"),
-	})
+	}, skills)
 	require.NoError(t, err)
 	bridge, err := StartBridge(ctx, BridgeOptions{Registry: registry, MaxToolCalls: maxToolCalls,
 		Secrets: []string{relaySecret}, DAGRunID: "run-1", Step: "ask"})
@@ -339,6 +339,55 @@ func TestBridgeCallsTheTools(t *testing.T) {
 		bridge.SubRuns(), "the record names the child run of each call, with no input value")
 }
 
+// The bridge serves the tools of skills after the DAG tools. A call reads the
+// skill and the file that its arguments name and starts no child run; a skill
+// or a file that the step does not have gives an error result. The text of a
+// file comes back as written, also one that reads like the result of a DAG
+// tool with no output or with a failed child run (Spec 091 §The provider
+// codex).
+func TestBridgeServesSkills(t *testing.T) {
+	t.Parallel()
+
+	guide, empty, failed := "Say please.", noOutputsText, failedRunText+"failed"
+	file := func(path string, text *string) ir.SkillFile {
+		return ir.SkillFile{Path: path, Size: int64(len(*text)), Text: text}
+	}
+	runs := &childRuns{}
+	bridge, _ := startTestBridgeWith(t, runs, 0, []ir.SkillEntry{{
+		Name: "tone", Description: "Voice", Body: "Be kind.\n",
+		Files: []ir.SkillFile{
+			file("references/guide.md", &guide), file("references/empty.md", &empty), file("references/failed.md", &failed),
+		},
+	}})
+	assert.Equal(t, []string{"lookup", "boom", "quiet", LoadSkillToolName, ReadSkillFileToolName}, bridge.ToolNames())
+	ctx, session := connect(t, bridge)
+
+	text, isError := call(t, ctx, session, LoadSkillToolName, map[string]any{"name": "tone"})
+	assert.False(t, isError, text)
+	assert.Contains(t, text, "<skill_content name=\"tone\">\nBe kind.")
+	assert.Contains(t, text, "<file>references/guide.md</file>")
+	text, isError = call(t, ctx, session, ReadSkillFileToolName, map[string]any{"name": "tone", "path": "references/guide.md"})
+	assert.False(t, isError, text)
+	assert.Equal(t, guide, text)
+	for path, want := range map[string]string{"references/empty.md": empty, "references/failed.md": failed} {
+		text, isError = call(t, ctx, session, ReadSkillFileToolName, map[string]any{"name": "tone", "path": path})
+		assert.False(t, isError, path)
+		assert.Equal(t, want, text, path)
+	}
+
+	text, isError = call(t, ctx, session, LoadSkillToolName, map[string]any{"name": "other"})
+	assert.True(t, isError)
+	assert.Equal(t, `skill "other" is not available; available skills: tone`, text)
+	text, isError = call(t, ctx, session, ReadSkillFileToolName, map[string]any{"name": "tone", "path": "SKILL.md"})
+	assert.True(t, isError)
+	assert.Contains(t, text, `the skill "tone" has no file "SKILL.md"`)
+
+	assert.Equal(t, []string{LoadSkillToolName, ReadSkillFileToolName, ReadSkillFileToolName, ReadSkillFileToolName,
+		LoadSkillToolName, ReadSkillFileToolName}, bridge.Calls())
+	assert.Empty(t, runs.recorded(), "a tool of skills starts no child run")
+	assert.Empty(t, bridge.SubRuns())
+}
+
 // A call runs the definition that the catalog checked, also when the DAG of
 // the name changes after the bridge started: the checked text with no file to
 // read again, with relative paths of the file where it was written, and with
@@ -348,7 +397,7 @@ func TestBridgeRunsTheCheckedDefinition(t *testing.T) {
 	t.Parallel()
 
 	runs := &childRuns{}
-	bridge, locals := startTestBridgeWith(t, runs, 0)
+	bridge, locals := startTestBridgeWith(t, runs, 0, nil)
 	changed := definedDAG("lookup", "Changed")
 	changed.YamlData = []byte("name: lookup\nsteps:\n  - action: human.task\n")
 	locals["lookup"] = changed
@@ -457,7 +506,7 @@ func TestBridgeMaxToolCalls(t *testing.T) {
 	t.Parallel()
 
 	runs := &childRuns{}
-	bridge, _ := startTestBridgeWith(t, runs, 2)
+	bridge, _ := startTestBridgeWith(t, runs, 2, nil)
 	ctx, session := connect(t, bridge)
 
 	for range 2 {

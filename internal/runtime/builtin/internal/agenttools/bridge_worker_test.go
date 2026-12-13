@@ -61,7 +61,7 @@ func TestBridgeRecordsChildRunsOnWorker(t *testing.T) {
 		require.NoError(t, err)
 		ctx = sandbox.WithStep(ctx, step)
 
-		registry, err := agenttools.BuildAgentToolRegistry(ctx, []ir.ToolEntry{{Kind: ir.ToolEntryDAG, Name: "lookup", DAG: "lookup"}})
+		registry, err := agenttools.BuildAgentToolRegistry(ctx, []ir.ToolEntry{{Kind: ir.ToolEntryDAG, Name: "lookup", DAG: "lookup"}}, nil)
 		require.NoError(t, err)
 		bridge, err := agenttools.StartBridge(ctx, agenttools.BridgeOptions{Registry: registry, DAGRunID: root.ID, Step: "ask"})
 		require.NoError(t, err)

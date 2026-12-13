@@ -24,7 +24,8 @@ import (
 // that folder to cwd.<n>.txt, its HOME to user_home.<n>.txt, and its stdin,
 // which it reads to the end, to stdin.<n>.txt. It then plays the scenario that the first word of
 // the prompt names, with attempt n. The scenario bridge calls the tool bridge
-// of its arguments, as the fake claude does.
+// of its arguments, as the fake claude does, and the scenario skills calls
+// the tools of the skills there.
 func main() {
 	cwd, err := os.Stat(".")
 	check(err)
@@ -103,6 +104,12 @@ func play(scenario string, n int) {
 		os.Exit(1)
 	case "bridge":
 		bridge()
+	case "skills":
+		url, secret := bridgeServer()
+		fmt.Println(started)
+		callBridge(url, headers{"Authorization": "Bearer " + secret}, skillCalls,
+			func(int, string) {}, func(int, bridgeCall) {})
+		emit(0, turn, message("item_1", "done"), completed)
 	case "bridge-slow":
 		// The call of the slow tool lasts until the timeout of the step.
 		url, secret := bridgeServer()
@@ -127,6 +134,13 @@ func play(scenario string, n int) {
 		fmt.Fprintf(os.Stderr, "unknown scenario %q\n", scenario)
 		os.Exit(64)
 	}
+}
+
+// skillCalls are the calls of the skills scenario: the instructions of the
+// skill review-guide, then a file of it.
+var skillCalls = []bridgeCall{
+	{Name: "load_skill", Args: map[string]any{"name": "review-guide"}},
+	{Name: "read_skill_file", Args: map[string]any{"name": "review-guide", "path": "references/checklist.md"}},
 }
 
 // bridgeSetting matches the setting of the MCP server dagu in the arguments,

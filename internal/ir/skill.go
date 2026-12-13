@@ -8,6 +8,17 @@ import (
 	"slices"
 )
 
+// The tools that serve the skills of a step (Spec 090 "Use at run time"). No
+// other tool of a step that has them can take their names.
+const (
+	// LoadSkillToolName names the tool that returns the instructions of a
+	// skill.
+	LoadSkillToolName = "load_skill"
+	// ReadSkillFileToolName names the tool that returns a file of the folder
+	// references/ or scripts/ of a skill.
+	ReadSkillFileToolName = "read_skill_file"
+)
+
 // SkillEntry is one skill of a chat step or of an agent step, after the loader
 // has read and checked its folder (Spec 096). The entry is a snapshot of one
 // version of the skill: the run keeps it, so an edit of the folder, or a

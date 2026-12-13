@@ -823,6 +823,28 @@ func TestAgentRunReservedToolNames(t *testing.T) {
 	require.NoError(t, err)
 }
 
+// A step of codex with a skill cannot name a tool like a tool of its skills,
+// which the tool bridge serves. A step of codex with no skill can, and so can
+// a step of claude, whose CLI reads the skills itself.
+func TestAgentRunSkillToolNames(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	writeSkill(t, dir, "tone", skillFile("tone", "Voice", "Be kind.\n"))
+	for _, name := range []string{"load_skill", "read_skill_file", "load.skill"} {
+		_, err := loadAgentRunStep(t, dir, "{ provider: codex, prompt: hello, skills: [tone], dags: [{ name: lookup }, { name: '"+name+"' }] }")
+		require.Error(t, err, name)
+		assert.Contains(t, err.Error(), "field 'with.dags[1]': the tool name \""+strings.ReplaceAll(name, ".", "_")+"\" is reserved for a tool of the skills of the step", name)
+	}
+	for _, with := range []string{
+		"{ provider: codex, prompt: hello, skills: [], dags: [{ name: load_skill }] }",
+		"{ provider: claude, prompt: hello, skills: [tone], dags: [{ name: load_skill }] }",
+	} {
+		_, err := loadAgentRunStep(t, dir, with)
+		require.NoError(t, err, with)
+	}
+}
+
 // The entries of dags keep their order and their params.
 func TestAgentRunKeepsTheDaguTools(t *testing.T) {
 	t.Parallel()
@@ -936,7 +958,6 @@ steps:
       dags: [{ name: lookup }]
 `)
 	require.EqualError(t, err, strings.Join([]string{
-		"field 'steps.s.with.skills': key \"skills\" " + refused,
 		"field 'steps.s.with.max_tool_iterations': key \"max_tool_iterations\" " + refused,
 		"field 'steps.s.output_schema': key \"output_schema\" " + refused,
 	}, "\n"))
