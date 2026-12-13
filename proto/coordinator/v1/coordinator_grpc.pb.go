@@ -56,6 +56,7 @@ const (
 	CoordinatorService_Enroll_FullMethodName                      = "/coordinator.v1.CoordinatorService/Enroll"
 	CoordinatorService_RenewCertificate_FullMethodName            = "/coordinator.v1.CoordinatorService/RenewCertificate"
 	CoordinatorService_RemoveWorker_FullMethodName                = "/coordinator.v1.CoordinatorService/RemoveWorker"
+	CoordinatorService_FetchSkillFiles_FullMethodName             = "/coordinator.v1.CoordinatorService/FetchSkillFiles"
 )
 
 // CoordinatorServiceClient is the client API for CoordinatorService service.
@@ -159,6 +160,9 @@ type CoordinatorServiceClient interface {
 	// invite: at once when the worker is not connected, and once the runs it
 	// holds end when it is. It takes the peer token.
 	RemoveWorker(ctx context.Context, in *RemoveWorkerRequest, opts ...grpc.CallOption) (*RemoveWorkerResponse, error)
+	// FetchSkillFiles sends every file of one version of a skill that a step
+	// of the caller's attempt names (Spec 092), so the worker can mount it.
+	FetchSkillFiles(ctx context.Context, in *FetchSkillFilesRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[SkillFileChunk], error)
 }
 
 type coordinatorServiceClient struct {
@@ -530,6 +534,25 @@ func (c *coordinatorServiceClient) RemoveWorker(ctx context.Context, in *RemoveW
 	return out, nil
 }
 
+func (c *coordinatorServiceClient) FetchSkillFiles(ctx context.Context, in *FetchSkillFilesRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[SkillFileChunk], error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	stream, err := c.cc.NewStream(ctx, &CoordinatorService_ServiceDesc.Streams[5], CoordinatorService_FetchSkillFiles_FullMethodName, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	x := &grpc.GenericClientStream[FetchSkillFilesRequest, SkillFileChunk]{ClientStream: stream}
+	if err := x.ClientStream.SendMsg(in); err != nil {
+		return nil, err
+	}
+	if err := x.ClientStream.CloseSend(); err != nil {
+		return nil, err
+	}
+	return x, nil
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type CoordinatorService_FetchSkillFilesClient = grpc.ServerStreamingClient[SkillFileChunk]
+
 // CoordinatorServiceServer is the server API for CoordinatorService service.
 // All implementations must embed UnimplementedCoordinatorServiceServer
 // for forward compatibility.
@@ -631,6 +654,9 @@ type CoordinatorServiceServer interface {
 	// invite: at once when the worker is not connected, and once the runs it
 	// holds end when it is. It takes the peer token.
 	RemoveWorker(context.Context, *RemoveWorkerRequest) (*RemoveWorkerResponse, error)
+	// FetchSkillFiles sends every file of one version of a skill that a step
+	// of the caller's attempt names (Spec 092), so the worker can mount it.
+	FetchSkillFiles(*FetchSkillFilesRequest, grpc.ServerStreamingServer[SkillFileChunk]) error
 	mustEmbedUnimplementedCoordinatorServiceServer()
 }
 
@@ -742,6 +768,9 @@ func (UnimplementedCoordinatorServiceServer) RenewCertificate(context.Context, *
 }
 func (UnimplementedCoordinatorServiceServer) RemoveWorker(context.Context, *RemoveWorkerRequest) (*RemoveWorkerResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method RemoveWorker not implemented")
+}
+func (UnimplementedCoordinatorServiceServer) FetchSkillFiles(*FetchSkillFilesRequest, grpc.ServerStreamingServer[SkillFileChunk]) error {
+	return status.Errorf(codes.Unimplemented, "method FetchSkillFiles not implemented")
 }
 func (UnimplementedCoordinatorServiceServer) mustEmbedUnimplementedCoordinatorServiceServer() {}
 func (UnimplementedCoordinatorServiceServer) testEmbeddedByValue()                            {}
@@ -1325,6 +1354,17 @@ func _CoordinatorService_RemoveWorker_Handler(srv interface{}, ctx context.Conte
 	return interceptor(ctx, in, info, handler)
 }
 
+func _CoordinatorService_FetchSkillFiles_Handler(srv interface{}, stream grpc.ServerStream) error {
+	m := new(FetchSkillFilesRequest)
+	if err := stream.RecvMsg(m); err != nil {
+		return err
+	}
+	return srv.(CoordinatorServiceServer).FetchSkillFiles(m, &grpc.GenericServerStream[FetchSkillFilesRequest, SkillFileChunk]{ServerStream: stream})
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type CoordinatorService_FetchSkillFilesServer = grpc.ServerStreamingServer[SkillFileChunk]
+
 // CoordinatorService_ServiceDesc is the grpc.ServiceDesc for CoordinatorService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -1475,6 +1515,11 @@ var CoordinatorService_ServiceDesc = grpc.ServiceDesc{
 			Handler:       _CoordinatorService_RelayModelRequest_Handler,
 			ServerStreams: true,
 			ClientStreams: true,
+		},
+		{
+			StreamName:    "FetchSkillFiles",
+			Handler:       _CoordinatorService_FetchSkillFiles_Handler,
+			ServerStreams: true,
 		},
 	},
 	Metadata: "proto/coordinator/v1/coordinator.proto",

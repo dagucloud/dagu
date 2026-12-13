@@ -321,12 +321,6 @@ func TestEditorHarnessConnectionIssues(t *testing.T) {
 			message:   `step "review": connection "api": a model step needs a model connection, not a oauth2 connection (claude)`,
 		},
 		{
-			name:      "Untrusted",
-			spec:      "llm: {connection: openai-responses, model: gpt-5}\n" + harnessStep + "    untrusted: true\n    with: {provider: claude, prompt: Review.}\n",
-			fieldPath: "llm.connection",
-			message:   claudeMismatch,
-		},
-		{
 			name:      "HarnessDefaults",
 			spec:      "harness: {provider: claude, connection: openai-responses, model: gpt-5}\n" + harnessStep + "    with: {prompt: Review.}\n",
 			fieldPath: "harness.connection",

@@ -12,7 +12,6 @@ import (
 	"os"
 	"path"
 	"path/filepath"
-	"strings"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/masking"
 	"github.com/dagucloud/dagu/v2/internal/ir"
@@ -48,6 +47,10 @@ const (
 // inside it.
 const agentDirName = "agent"
 
+// skillsDirFunc returns the skills directory that holds the version of entry
+// that a step names.
+type skillsDirFunc func(ctx context.Context, entry ir.SkillEntry) (string, error)
+
 // mountSkills copies the whole folder of each skill from skillsDir into
 // <agent directory>/.claude/skills/<name>/, in a new folder of the attempt
 // that the CLI of step can read and cannot change. Each skill must still have
@@ -55,19 +58,19 @@ const agentDirName = "agent"
 // fails the mount, and so does the end of ctx. It returns the agent directory,
 // or "" when there is no skill, and the func that removes the folder of the
 // attempt. The caller calls that func after a failed mount too.
-func mountSkills(ctx context.Context, step *untrusted.Step, skillsDir string, skills []ir.SkillEntry) (string, func() error, error) {
+func mountSkills(ctx context.Context, step *untrusted.Step, skillsDir skillsDirFunc, skills []ir.SkillEntry) (string, func() error, error) {
 	if len(skills) == 0 {
 		return "", func() error { return nil }, nil
 	}
 	noop := func() error { return nil }
-	if skillsDir == "" {
+	if skillsDir == nil {
 		return "", noop, errors.New("this run has no skills directory to mount the skills from")
 	}
 	dir, remove, err := step.ReadOnlyDir("dagu-claude-agent-")
 	if err != nil {
 		return "", noop, fmt.Errorf("create the agent directory: %w", err)
 	}
-	err = copySkills(ctx, dir, skill.NewStore(skillsDir), skills)
+	err = copySkills(ctx, dir, skillsDir, skills)
 	if err == nil {
 		err = step.ShareReadOnlyTree(ctx, dir)
 	}
@@ -83,7 +86,7 @@ func mountSkills(ctx context.Context, step *untrusted.Step, skillsDir string, sk
 
 // copySkills writes the files of each skill below the agent directory in dir.
 // Every write stays in dir, whatever the name of a file.
-func copySkills(ctx context.Context, dir string, store *skill.Store, skills []ir.SkillEntry) error {
+func copySkills(ctx context.Context, dir string, skillsDir skillsDirFunc, skills []ir.SkillEntry) error {
 	root, err := os.OpenRoot(dir)
 	if err != nil {
 		return err
@@ -93,7 +96,11 @@ func copySkills(ctx context.Context, dir string, store *skill.Store, skills []ir
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		sk, err := readMountedSkill(ctx, store, entry)
+		from, err := skillsDir(ctx, entry)
+		if err != nil {
+			return err
+		}
+		sk, err := skill.NewStore(from).ReadVersion(ctx, entry.Name, entry.Hash)
 		if err != nil {
 			return err
 		}
@@ -111,36 +118,6 @@ func copySkills(ctx context.Context, dir string, store *skill.Store, skills []ir
 		}
 	}
 	return nil
-}
-
-// readMountedSkill reads the folder of entry and checks that it is the
-// version that the run names.
-func readMountedSkill(ctx context.Context, store *skill.Store, entry ir.SkillEntry) (*skill.Skill, error) {
-	sk, err := store.ReadContext(ctx, entry.Name)
-	switch {
-	case errors.Is(err, skill.ErrNotFound):
-		return nil, fmt.Errorf("skill %q no longer exists in the skills directory", entry.Name)
-	case err != nil:
-		return nil, fmt.Errorf("skill %q: %w", entry.Name, pathCause(err))
-	}
-	// The issues are named by their rules: a message can quote the content of
-	// a file, which can hold a secret of the run.
-	if issues := sk.Errors(); len(issues) > 0 {
-		rules := make([]string, len(issues))
-		for i, issue := range issues {
-			rules[i] = issue.Rule
-		}
-		return nil, fmt.Errorf("skill %q is refused because it no longer follows the Agent Skills format: rules %s",
-			entry.Name, strings.Join(rules, ", "))
-	}
-	if entry.Hash == "" {
-		return nil, fmt.Errorf("the run names no version of the skill %q", entry.Name)
-	}
-	if sk.Hash != entry.Hash {
-		return nil, fmt.Errorf("skill %q changed after the run took version %s; start a new run to use the skill as it is now",
-			entry.Name, entry.Hash)
-	}
-	return sk, nil
 }
 
 // copySkillFile copies the file rel of sk, with the bytes that its hash
@@ -195,7 +172,7 @@ func (a *agentHarness) mountSkills(ctx context.Context, skills []ir.SkillEntry, 
 		a.skillCancel = nil
 		a.mu.Unlock()
 	}()
-	dir, remove, err := a.dialect.mountSkills(ctx, untrusted.FromContext(ctx), skillsDir(ctx), skills)
+	dir, remove, err := a.dialect.mountSkills(ctx, untrusted.FromContext(ctx), stepSkillsDir(ctx, a.step.Name), skills)
 	if err != nil {
 		reason := reasonSkillsMount
 		if ctx.Err() != nil {
@@ -206,13 +183,34 @@ func (a *agentHarness) mountSkills(ctx context.Context, skills []ir.SkillEntry, 
 	return dir, remove, nil
 }
 
-// skillsDir returns the skills directory of the run's project, or "" when
-// the run has none.
-func skillsDir(ctx context.Context) string {
-	if rCtx, ok := runtime.LookupDAGContext(ctx); ok {
-		return rCtx.SkillsDir
+// errChildSkillsOnWorker fails the mount of a step of a child DAG that runs
+// in the process of a worker.
+var errChildSkillsOnWorker = errors.New("a step of a child DAG that runs in the process of a worker cannot mount skills yet; only a step of the DAG that the coordinator dispatched can")
+
+// stepSkillsDir returns where the step stepName finds its skills: the source
+// of skill files of the run, or else its skills directory. On a worker, a
+// run without a source is a child DAG in the process of the worker, whose
+// skills the coordinator does not serve yet. It is nil when the run has
+// neither.
+func stepSkillsDir(ctx context.Context, stepName string) skillsDirFunc {
+	rCtx, ok := runtime.LookupDAGContext(ctx)
+	switch {
+	case !ok:
+		return nil
+	case rCtx.SkillFiles != nil:
+		var dagName string
+		if rCtx.DAG != nil {
+			dagName = rCtx.DAG.Name
+		}
+		return func(ctx context.Context, entry ir.SkillEntry) (string, error) {
+			return rCtx.SkillFiles.SkillsDir(ctx, dagName, stepName, entry)
+		}
+	case rCtx.LogWriterFactory != nil:
+		return func(context.Context, ir.SkillEntry) (string, error) { return "", errChildSkillsOnWorker }
+	case rCtx.SkillsDir != "":
+		return func(context.Context, ir.SkillEntry) (string, error) { return rCtx.SkillsDir, nil }
 	}
-	return ""
+	return nil
 }
 
 // skillDefinitions returns the record of skills, with the secret values of

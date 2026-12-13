@@ -101,7 +101,7 @@ It must not be treated as product behavior until implementation catches up.
 | [100: Service Run History](100-service-run-history.md) | Implemented |
 | [101: Workflow Tests](101-workflow-tests.md) | Implemented |
 | [102: Projects](102-projects.md) | Not implemented |
-| [103: Untrusted Steps and Step Secrets](103-untrusted-steps.md) | Partially implemented |
+| [103: Agent Sandbox and Step Secrets](103-agent-sandbox.md) | Partially implemented |
 | [104: References to Agent Output](104-agent-output.md) | Not implemented |
 | [105: Egress Proxy](105-egress-proxy.md) | Partially implemented |
 | [106: DAG Outputs](106-dag-outputs.md) | Implemented |

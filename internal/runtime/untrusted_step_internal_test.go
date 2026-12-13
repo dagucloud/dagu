@@ -94,7 +94,7 @@ func assertWaits(t *testing.T, in <-chan func()) {
 func TestStepGateOrdersIsolatedRun(t *testing.T) {
 	t.Parallel()
 
-	agentStep := ir.Step{Name: "agent", Untrusted: true}
+	agentStep := ir.Step{Name: "agent", AgentRun: &ir.AgentRun{Provider: "claude"}}
 	checkStep := ir.Step{Name: "check"}
 	ctx := isolatedContext(agentStep, checkStep)
 
@@ -124,7 +124,7 @@ func TestStepGateOrdersIsolatedRun(t *testing.T) {
 func TestStepGateLetsStepsPass(t *testing.T) {
 	t.Parallel()
 
-	agentStep := ir.Step{Name: "agent", Untrusted: true}
+	agentStep := ir.Step{Name: "agent", AgentRun: &ir.AgentRun{Provider: "claude"}}
 	for name, tc := range map[string]struct {
 		cfg   config.SandboxConfig
 		other ir.Step
@@ -156,7 +156,7 @@ func TestStepGateLetsStepsPass(t *testing.T) {
 func TestStepGateHoldsChildRunStep(t *testing.T) {
 	t.Parallel()
 
-	agentStep := ir.Step{Name: "agent", Untrusted: true}
+	agentStep := ir.Step{Name: "agent", AgentRun: &ir.AgentRun{Provider: "claude"}}
 	for name, step := range map[string]ir.Step{
 		"call":     {Name: "sub", SubDAG: &ir.SubDAG{Name: "child"}},
 		"parallel": {Name: "fan", SubDAG: &ir.SubDAG{Name: "child"}, Parallel: &ir.ParallelConfig{}},
@@ -184,7 +184,7 @@ func TestStepGateHoldsChildRunStep(t *testing.T) {
 func TestStepGateStopInterruptsPrecondition(t *testing.T) {
 	t.Parallel()
 
-	agentStep := ir.Step{Name: "agent", Untrusted: true}
+	agentStep := ir.Step{Name: "agent", AgentRun: &ir.AgentRun{Provider: "claude"}}
 	checkStep := ir.Step{Name: "check", Preconditions: []*ir.Condition{{Condition: "1", Expected: "1"}}}
 	ctx := isolatedContext(agentStep, checkStep)
 	holdRun(t, ctx, agentStep)
@@ -211,7 +211,7 @@ func TestStepGateStopInterruptsPrecondition(t *testing.T) {
 func TestStepGateHoldsRepeatCondition(t *testing.T) {
 	t.Parallel()
 
-	agentStep := ir.Step{Name: "agent", Untrusted: true}
+	agentStep := ir.Step{Name: "agent", AgentRun: &ir.AgentRun{Provider: "claude"}}
 	pollStep := ir.Step{Name: "poll", RepeatPolicy: ir.RepeatPolicy{
 		RepeatMode: ir.RepeatModeUntil,
 		Condition:  &ir.Condition{Condition: "1", Expected: "1"},
@@ -249,7 +249,7 @@ func TestStepGateHoldsRepeatCondition(t *testing.T) {
 func TestStepGateWaitTimesOut(t *testing.T) {
 	t.Parallel()
 
-	agentStep := ir.Step{Name: "agent", Untrusted: true}
+	agentStep := ir.Step{Name: "agent", AgentRun: &ir.AgentRun{Provider: "claude"}}
 	checkStep := ir.Step{Name: "check", Command: "true", Timeout: 10 * time.Millisecond}
 	ctx := isolatedContext(agentStep, checkStep)
 	holdRun(t, ctx, agentStep)

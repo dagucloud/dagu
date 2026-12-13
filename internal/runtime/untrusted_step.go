@@ -18,17 +18,16 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/runenv"
 	cmnvalue "github.com/dagucloud/dagu/v2/internal/cmn/value"
 	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/runtime/executor"
 	"github.com/dagucloud/dagu/v2/internal/runtime/untrusted"
 )
 
-// beginUntrustedStep prepares an untrusted step (Spec 103) before the setup of
+// beginUntrustedStep prepares an agent.run step (Spec 103) before the setup of
 // its executor, so that the fields of the step resolve with the HOME, the
 // TMPDIR and the output file of the process. It returns ctx unchanged and nil
-// for a trusted step.
+// for another step.
 func beginUntrustedStep(ctx context.Context, node *Node) (context.Context, *untrusted.Step, error) {
 	step := node.Step()
-	if !step.IsUntrusted() {
+	if step.AgentRun == nil {
 		return ctx, nil, nil
 	}
 	env, ok := LookupEnv(ctx)
@@ -200,7 +199,7 @@ func enterStepGate(ctx context.Context, node *Node) (func(), error) {
 	log := node.outputs.stderrLog()
 	var leave func()
 	var err error
-	if node.Step().IsUntrusted() {
+	if node.Step().AgentRun != nil {
 		leave, err = unlessPoisoned(gate.Write(ctx, func() { untrusted.WriteLine(log, untrusted.WaitingRunLine) }))
 	} else {
 		leave, err = unlessPoisoned(gate.Read(ctx, func() { untrusted.WriteLine(log, untrusted.WaitingTrustedLine) }))
@@ -259,18 +258,6 @@ func checkWorkDir(ctx context.Context) error {
 		return nil
 	}
 	return untrusted.CheckWorkDir(GetDAGContext(ctx).RunWorkDir)
-}
-
-// checkUntrustedExecutor fails an untrusted step whose executor does not start
-// its processes through untrusted.StartManagedProcess.
-func checkUntrustedExecutor(ctx context.Context, node *Node, cmd executor.Executor) error {
-	if untrusted.FromContext(ctx) == nil {
-		return nil
-	}
-	if _, ok := cmd.(executor.UntrustedRunner); !ok {
-		return fmt.Errorf("untrusted step %q: the action of the step cannot run as an untrusted step", node.Step().Name)
-	}
-	return nil
 }
 
 // OpenStepFile opens a file that Dagu reads or writes for a step, such as a

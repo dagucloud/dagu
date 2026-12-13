@@ -106,6 +106,16 @@
       'Saved. Changes apply at the next startup.',
     );
   });
+  element('notified').addEventListener('change', (event) => {
+    const status = event.target.dataset.status;
+    if (!status) return;
+    run(
+      'set_notified',
+      { key: status, on: event.target.checked },
+      'Saving notifications…',
+      'Saved.',
+    );
+  });
   schedules.addEventListener('click', () => {
     if (paused == null) return;
     run(
@@ -156,6 +166,7 @@
     'change_browser_password',
     'remove_app',
     'show_notices',
+    'show_shortcuts',
   ]) {
     element(command.replaceAll('_', '-')).addEventListener('click', () =>
       run(command, {}, ''),

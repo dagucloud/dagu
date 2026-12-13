@@ -102,10 +102,10 @@ Dagu is easy to install on a server and hard to install on a workstation:
    start with a separate, empty profile.
 3. A splash page shows while Dagu starts. Within about three seconds the
    window shows the workflows page, signed in.
-4. A welcome panel says that Dagu keeps running after the window closes,
-   shows the data folder and the web address, offers "Install the command
-   line tool", and lists any shell credentials it can keep in the OS
-   keychain for the service.
+4. A welcome panel offers to turn on notifications, says that Dagu keeps
+   running after the window closes, shows the data folder and the web
+   address, offers "Install the command line tool", and lists any shell
+   credentials it can keep in the OS keychain for the service.
 
 Cancel in a question at startup quits Dagu Desktop and records nothing, so
 the next start asks again. A start that fails quits too, once the user
@@ -115,29 +115,44 @@ dismisses the error.
 
 - The tray menu opens with a status line whose dot is green while Dagu
   runs, yellow while it starts or stops or its schedules are paused, gray
-  while it is stopped and red when it failed. A second line shows a
-  scheduler that is not active while Dagu runs, such as one on standby.
-  The menu has Open Dagu, Pause or Resume Schedules, Stop
-  or Start Dagu, Open Data Folder, Show Logs, Check for Updates, Settings
-  and Quit Dagu Desktop. On macOS, the main actions have icons in the
-  colors of the menu.
+  while it is stopped and red when it failed. While Dagu runs, a second
+  line says "Schedules are running" or "Schedules are paused", with a play
+  or pause icon, or names a scheduler that is not active, such as one on
+  standby. While the schedules are paused, the menu bar icon carries a
+  pause badge.
+  In the order of Docker Desktop's menu, it then has Open Dagu; Settings
+  and Troubleshoot (Show Logs, Open Data Folder); the runs below; Check
+  for Updates, Pause or Resume Schedules and Quit Dagu Desktop. Retry
+  shows only while the service keeps failing. On macOS, the main actions
+  have icons in the colors of the menu.
+- While Dagu runs, the tray menu lists the runs that need the user, each
+  list with its count in the tooltip: Waiting for Approval, and Failed Runs
+  with the latest run of each DAG whose latest run in the last 24 hours
+  failed. Clicking a run opens its page in the window.
+- A notification tells of each run that fails, waits for an approval, is
+  rejected, is aborted, partially succeeds or succeeds, and clicking it
+  opens the run. Settings → Notifications has a switch for each of these
+  statuses, all on at first. More than three new runs of one status share
+  one notification, which opens Dagu. The first notification, or Turn On
+  in the welcome panel or Settings → Notifications, asks the OS for
+  permission. Once the user answered, the same button opens the OS
+  settings of the app's notifications.
 - Pause Schedules and Resume Schedules in Settings and the tray share
   one scheduler state. A pause keeps the service running and allows
   manual and webhook runs. The web UI shows "Paused from Dagu Desktop".
-- Stop Dagu stops admitting runs after a confirmation; runs in progress
-  keep running. Dagu stays stopped across logins and restarts until Start
-  Dagu.
-- Quit Dagu Desktop stops Dagu as Stop Dagu does and quits. Dagu stays
-  stopped, also across restarts of the service, until Dagu Desktop opens
-  again, by the user or at login.
-  An explicit Stop Dagu lasts until Start Dagu. A logout, restart or
-  shutdown quits the app without stopping Dagu. Closing the window leaves
-  the app in the tray.
+- Dagu runs whenever Dagu Desktop runs; the menu has no separate Stop.
+  Quit Dagu Desktop stops Dagu, which stops admitting runs while runs in
+  progress keep running, and quits. Dagu stays stopped, also across
+  restarts of the service, until Dagu Desktop opens again, by the user or
+  at login. Opening the app also starts a Dagu that the Stop of an
+  earlier version left stopped. A logout, restart or shutdown quits the
+  app without stopping Dagu. Closing the window leaves the app in the
+  tray.
 - On macOS, the menu bar icon stays available. While any window is open,
   the app also appears in the Dock and the app switcher. Cmd+Q and a quit
   Apple Event close every window and leave the app running in the menu bar.
-- Keyboard Shortcuts in the tray opens a bundled panel even while Dagu is
-  starting. On macOS the Help menu and Cmd+/ also open it. Rebinding the
+- Settings → Keyboard → Customize opens a bundled panel of the keyboard
+  shortcuts even while Dagu is starting. On macOS the Help menu and Cmd+/ also open it. Rebinding the
   palette, navigation or reload updates open windows. On macOS Settings
   and Keyboard Shortcuts can also be rebound. The app stores overrides
   in `shortcuts.json` in the Desktop folder, separate from service settings.
@@ -145,7 +160,7 @@ dismisses the error.
   login opens the app at sign-in. Start minimized keeps the window closed
   on that launch when the desktop has a tray. The choice is remembered
   when Launch at login is off. These preferences leave the background
-  service and any explicit Stop Dagu in effect.
+  service in effect.
 - The window acts as one Dagu user, the desktop user, and has no Sign out.
   Settings shows the web address for the normal browser sign-in page.
 - Without a tray, as on GNOME without an indicator extension, the app stays
@@ -204,9 +219,9 @@ All methods keep the data folder.
   AppImage has "Remove Dagu Desktop" in Settings, which also turns off
   lingering that Dagu Desktop turned on. Package removal runs as root and
   leaves lingering on; `loginctl disable-linger` turns it off.
-- On macOS, choose Prepare to Uninstall Dagu Desktop in the application
-  menu to remove the login item and background service, then move the
-  app to the Trash. Reopening the app restores the service. Deleting
+- On macOS, choose Remove Dagu Desktop in Settings → Maintenance to
+  remove the login item and background service, then move the app to the
+  Trash. Reopening the app restores the service. Deleting
   the app alone leaves its service running from its own bundle.
 
 ### Failures
@@ -778,6 +793,14 @@ instruction.
   endpoint every 10 seconds while open, and while Dagu runs also reads the
   scheduler pause state, one more local GET. It reads no run or DAG
   folders.
+- For the notifications, the app follows one event stream topic of the
+  latest changes of runs, which the server keeps in memory from the run
+  events it already reads each second. The topic reads no runs, and only a
+  change of a run's state sends it, at most once a second. The tray reads
+  the run activity once the stream opens, and again only after a change of
+  a run that it lists or that newly waits or failed, at most every 5
+  seconds. While no run changes, neither costs anything. A stream that
+  ends is opened again after 10 seconds.
 - On Linux, lingering keeps the user's systemd manager running with no
   session, a few megabytes of memory and no CPU while idle. The host and
   `start-all` keep running after logout as they do while the user is
@@ -824,7 +847,8 @@ instruction.
 2. Phase 1: macOS internal alpha, then a public preview on macOS, Windows
    and Linux, with the updater on from the first public build.
 3. Phase 2: "Let Dagu Desktop run Dagu", Linux arm64, native notifications
-   for failed runs, and the `dagu` CLI in the Linux repositories.
+   for failed and waiting runs, and the `dagu` CLI in the Linux
+   repositories.
 4. General availability: the docs recommend Dagu Desktop for workstations
    and the existing installers for servers.
 

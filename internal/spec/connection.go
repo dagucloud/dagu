@@ -224,12 +224,8 @@ func (s *dagBuildState) collectConnections() {
 		for _, use := range ChatConnections(step) {
 			indexOf(use.Name, connection.ConsumerChatCompletion)
 		}
-		// The CLI of an attempt whose provider is a reference is known only
-		// at run time, which checks it before the CLI starts.
 		for _, use := range ir.HarnessModelConnections(step, s.result.Harnesses, s.result.LLM) {
-			if use.Provider != "" {
-				indexOf(use.Name, use.Provider)
-			}
+			indexOf(use.Name, use.Provider)
 		}
 		consumer, ok := connectionStepConsumers[step.ExecutorConfig.Type]
 		if !ok {
@@ -490,9 +486,6 @@ func checkHarnessConnections(ctx stepBuildContext, step *ir.Step) ir.ErrorList {
 	}
 	containerConflict := false
 	for _, use := range ir.HarnessModelConnections(*step, defs, dagLLM) {
-		if use.Provider == "" {
-			continue
-		}
 		attempt, prefix := attempts[use.Attempt], harnessAttemptField(use.Attempt)
 		_, ownModel := attempt["model"]
 		switch {
@@ -522,8 +515,8 @@ func checkHarnessConnections(ctx stepBuildContext, step *ir.Step) ir.ErrorList {
 
 // HarnessAttemptError returns the error of the model or the effort of
 // attempt, which uses the model connection of use, or nil (Spec 093
-// "Keys"). The load checks them when the attempt's provider is a literal;
-// set-up checks them once a provider that is a reference resolves.
+// "Keys"). The load checks them, and set-up checks them again before the
+// CLI starts.
 func HarnessAttemptError(use ir.HarnessModelConnection, attempt map[string]any) error {
 	if use.Model == "" {
 		return missingConnectionModel(use.Name)
@@ -572,10 +565,8 @@ func effortUnsupported(provider string, levels []string) error {
 // its steps, foreach bodies, and handlers, and, when each step of that name
 // uses the model connection conn, the model consumers by which each of them
 // uses it, one list per step (Spec 094 "Identity Checks"): chat.completion,
-// and the CLI of each harness.run attempt on conn, own, of a fallback entry,
-// or inherited from llm. The consumer of an attempt whose provider is a
-// reference is empty, since its CLI is known only once the reference
-// resolves. steps is nil when a step of that name does not use conn.
+// and the CLI of each harness.run attempt on conn, own or of a fallback
+// entry. steps is nil when a step of that name does not use conn.
 //
 // The DAG of a run's snapshot holds no harness definitions, so an attempt
 // of a CLI counts only when the DAG declares conn for that CLI, as its load
@@ -598,7 +589,7 @@ func ModelConnectionStep(dag *ir.DAG, stepName, conn string) (found bool, steps 
 			consumers = append(consumers, connection.ConsumerChatCompletion)
 		}
 		for _, use := range ir.HarnessModelConnections(step, dag.Harnesses, dag.LLM) {
-			if use.Name == conn && (use.Provider == "" || declared(use.Provider)) && !slices.Contains(consumers, use.Provider) {
+			if use.Name == conn && declared(use.Provider) && !slices.Contains(consumers, use.Provider) {
 				consumers = append(consumers, use.Provider)
 			}
 		}
@@ -609,19 +600,4 @@ func ModelConnectionStep(dag *ir.DAG, stepName, conn string) (found bool, steps 
 		return found, nil
 	}
 	return found, steps
-}
-
-// ReferenceModelConnection reports whether a harness.run step of dag, among
-// its steps, foreach bodies, and handlers, whose provider is a reference
-// takes the model connection conn from llm (Spec 093 "Keys"). Such a step
-// declares no connection, since its CLI is known only once the reference
-// resolves, and checks the connection then.
-func ReferenceModelConnection(dag *ir.DAG, conn string) bool {
-	takes := false
-	walkSteps(dag, func(step ir.Step, _ string) {
-		for _, use := range ir.HarnessModelConnections(step, dag.Harnesses, dag.LLM) {
-			takes = takes || (use.Provider == "" && use.Name == conn)
-		}
-	})
-	return takes
 }

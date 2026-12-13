@@ -56,13 +56,16 @@ func TestValidateRejects(t *testing.T) {
 		{"invalid_connection_reference.yaml", []string{"field 'with.connection': connection must be a literal name, not a reference"}},
 		{"invalid_no_model.yaml", []string{`field 'with.model': connection "anthropic-main" needs a model`}},
 		{"invalid_secret_in_prompt.yaml", []string{`step "review" refers to the secret "API_TOKEN", which it does not get`}},
-		{"invalid_secrets_on_step.yaml", []string{`untrusted step "review" cannot have the key secrets`}},
+		{"invalid_secrets_on_step.yaml", []string{`agent.run step "review" gets no secret, so it cannot have the key secrets`}},
+		// The DAG env reaches the agent.run step too, which gets no secret.
+		{"invalid_secret_in_dag_env.yaml", []string{`the field reaches every step, so in a DAG with an agent.run step it cannot refer to the secret "API_TOKEN"`}},
 		{"invalid_open_schema.yaml", []string{"output_schema.properties.item is an object schema and must set additionalProperties: false"}},
 		{"invalid_tool_calls_property.yaml", []string{"output_schema must not have a property named tool_calls"}},
 		{"invalid_schema_beside_outputs.yaml", []string{"an agent.run step with output_schema publishes each property of its result"}},
 		{"invalid_unknown_skill.yaml", []string{`field 'with.skills[0]': skill "nothing" does not exist`}},
 		{"invalid_shell.yaml", []string{"field 'with.tools.builtin.shell.allow[0]': a command pattern must be a command prefix"}},
 		{"invalid_container.yaml", []string{"field 'container': an agent.run step does not run in a container"}},
+		{"invalid_dag_container.yaml", []string{`field 'steps[0].action': agent.run step "review" cannot run in the container of the DAG`}},
 		{"invalid_foreach.yaml", []string{"field 'steps[0].foreach.steps[0].action': agent.run is not supported in a step of foreach.steps"}},
 		{"invalid_agent_dag.yaml", []string{"field 'steps[0].action': agent.run is not supported in a DAG of type: agent"}},
 	} {

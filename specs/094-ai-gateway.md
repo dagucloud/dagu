@@ -55,14 +55,6 @@ Implemented so far:
   worker reports `model.claude`, `model.codex`, `model.opencode`, and
   `model.pi` too, so a DAG with an attempt of one of those CLIs on a model
   connection goes only to a worker that runs that adapter.
-- For the [Open Items](#open-items) entry of a `harness.run` step whose
-  `provider` is a reference: the DAG needs the consumer `model` when the
-  step would take `llm.connection`, and the step finds its connection at
-  set-up, after the reference resolves, where the checks of its CLI run.
-  On a worker, the check-only request of Spec 107
-  [Workers](107-connections.md#workers) answers the binding of that
-  connection, which the DAG does not declare, and the check 7 takes any
-  protocol that the connection serves.
 
 Not implemented yet: the `ai.relay` keys of
 [Configuration](#configuration), and the gateway's use by `agent.run` on
@@ -77,7 +69,7 @@ step keys, the adapters, and the short rules of
 token delivery to workers, and [Spec 108](108-peer-transport.md) for the
 link between a worker and the coordinator.
 [Spec 091](091-agent-node.md), [Spec 092](092-agent-workers.md), and
-[Spec 103](103-untrusted-steps.md) define the steps and workers that use
+[Spec 103](103-agent-sandbox.md) define the steps and workers that use
 the gateway.
 
 ## Scope
@@ -184,7 +176,7 @@ single point of failure for their model requests.
 | An admin, and a manager of the project | Trusted. They add and rotate keys, as Spec 093 [Credentials](093-model-connections.md#credentials) states |
 | The coordinator and the server | Trusted. They hold the keys and use them |
 | The Dagu worker process | Trusted for the attempts dispatched to it. It never holds a key |
-| The CLI agent, its processes, and an untrusted step | Not trusted. See Spec 092 and Spec 103 |
+| The CLI agent and its processes | Not trusted. See Spec 092 and Spec 103 |
 | A worker with a stolen claim token or certificate | Trusted for the attempts that the token or certificate proves, while their leases last |
 | The provider | Trusted with the key and with the data of each request |
 
@@ -564,9 +556,7 @@ Code repeats a 401 that lacks this header. See
   uses a model connection by Spec 093 [Keys](093-model-connections.md#keys).
 - Each CLI adapter of Spec 093 has a consumer of its own, `model.<cli>`,
   such as `model.claude`. A worker reports it when it runs that adapter. A
-  DAG uses it when an attempt of that CLI uses a model connection; an
-  attempt whose provider is a reference uses only `model`, and its
-  adapter is checked at set-up.
+  DAG uses it when an attempt of that CLI uses a model connection.
 - The coordinator dispatches such a DAG only to a worker that reports
   each consumer the DAG uses. A run that only other workers match waits
   or fails, saying the matching workers must be upgraded, as Spec 107
@@ -590,8 +580,8 @@ Code repeats a 401 that lacks this header. See
   run read at its start, so a change applies from the next run.
 - A process that cannot read the connection or decrypt its key fails the
   request with `connection_unavailable`.
-- The key is in the memory of the process of the run. An untrusted step is
-  safe from it only as the restricted user of Spec 103. Spec 093
+- The key is in the memory of the process of the run. An agent is safe
+  from it only with the sandbox of Spec 103. Spec 093
   [Policy](093-model-connections.md#policy) states what a step that runs as
   the Dagu user can read.
 
@@ -628,7 +618,7 @@ can send one, so it gets no audit line, only the line of the step log.
   proxy (Spec 105), not from the gateway. A step with a model connection
   needs no model route in the proxy.
 - The proxy keeps serving other traffic, such as the git clone and push of
-  a trusted step.
+  a step of the author.
 - The gateway calls each provider directly. It reads no proxy variable of
   the environment.
 
@@ -778,7 +768,6 @@ Each item has a default. The default applies until the owner decides.
 | Item | Default |
 | --- | --- |
 | A step on a worker in a project other than the default project | Refused. Spec 102 lets v3.0 workers serve every project, and neither Spec 102 nor Spec 107 limits connections to the default project, so this item closes when the gateway serves every project |
-| An inherited `llm.connection` on a `harness.run` step whose `provider` is a reference. The coordinator cannot read the consumer from the DAG | Check 7 checks only that the connection serves the protocol. The worker checks the consumer after the reference resolves, as Spec 093 [Keys](093-model-connections.md#keys) states |
 | An OpenAI Responses request with `background: true`, which keeps a billed response running after its stream ends | Refused with `request_not_allowed` |
 | Whether the gateway refuses a request that asks the provider to run a tool that calls other hosts, such as the MCP connector, web fetch, or web search | Not refused in v1 |
 | The path `GET /responses/{id}`, which some OpenAI clients use | Not served |

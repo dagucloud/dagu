@@ -107,6 +107,52 @@ func recordingRemoteNode(called *atomic.Bool) http.Handler {
 	})
 }
 
+// A remote node answers as its stored credential, so the caller's role decides
+// whether the env values in its DAG responses are masked. A response that
+// cannot be masked is refused without its body.
+func TestRemoteDAGEnvRedaction(t *testing.T) {
+	t.Parallel()
+	const body = `{"dag":{"env":["TOKEN=secret"],"future":1},"localDags":[{"name":"child","dag":{"env":["CHILD=secret"]}},{"name":"plain","dag":{}}]}`
+	masked := strings.ReplaceAll(body, "=secret", "="+config.MaskedValue)
+	for _, test := range []struct {
+		name, method, path string
+		role               auth.Role
+		remote             string
+		status             int
+		want               string
+	}{
+		{name: "details", method: http.MethodGet, path: "/api/v1/dags/demo", role: auth.RoleViewer, remote: body, status: http.StatusOK, want: masked},
+		{name: "spec", method: http.MethodGet, path: "/api/v1/dags/demo/spec", role: auth.RoleOperator, remote: body, status: http.StatusOK, want: masked},
+		{name: "validation", method: http.MethodPost, path: "/api/v1/dags/validate", role: auth.RoleViewer, remote: body, status: http.StatusOK, want: masked},
+		{name: "developer", method: http.MethodGet, path: "/api/v1/dags/demo", role: auth.RoleDeveloper, remote: body, status: http.StatusOK, want: body},
+		{name: "invalid env", method: http.MethodGet, path: "/api/v1/dags/demo", role: auth.RoleViewer, remote: `{"dag":{"env":"TOKEN=secret"}}`, status: http.StatusBadGateway},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+			remote := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = io.WriteString(w, test.remote)
+			})
+			router := remoteNodeRouter(t, &API{
+				config:      &config.Config{Server: config.Server{APIBasePath: "/api/v1", Auth: config.Auth{Mode: config.AuthModeBuiltin}}},
+				authService: remoteSyncAuthService{user: &auth.User{Role: test.role, WorkspaceAccess: auth.AllWorkspaceAccess()}},
+			}, remote)
+			request := httptest.NewRequest(test.method, test.path+"?remoteNode=edge", strings.NewReader(`{"spec":""}`))
+			request.Header.Set("Authorization", "Bearer caller-token")
+			request.Header.Set("Content-Type", "application/json")
+			recorder := httptest.NewRecorder()
+			router.ServeHTTP(recorder, request)
+
+			require.Equal(t, test.status, recorder.Code)
+			if test.status != http.StatusOK {
+				assert.NotContains(t, recorder.Body.String(), "secret")
+				return
+			}
+			assert.JSONEq(t, test.want, recorder.Body.String())
+		})
+	}
+}
+
 // A remote node runs proxied requests with its stored credential, so the
 // caller needs the permission the matching local handler would require.
 func TestRemoteNodeAuthorization(t *testing.T) {
@@ -715,7 +761,7 @@ func TestRemoteNodeProxyPreservesStructuredError(t *testing.T) {
 		Name:       "edge",
 		APIBaseURL: remoteServer.URL + "/api/v1",
 	}}, nil)
-	handler := WithRemoteNode(resolver, "/api/v1")(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	handler := withRemoteNode(resolver, "/api/v1", nil)(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		http.Error(w, "local handler called", http.StatusInternalServerError)
 	}))
 	request := httptest.NewRequest(
@@ -748,7 +794,7 @@ func TestRemoteNodeProxyKeepsFileHeaders(t *testing.T) {
 		Name:       "edge",
 		APIBaseURL: remoteServer.URL + "/api/v1",
 	}}, nil)
-	handler := WithRemoteNode(resolver, "/api/v1")(http.NotFoundHandler())
+	handler := withRemoteNode(resolver, "/api/v1", nil)(http.NotFoundHandler())
 	request := httptest.NewRequest(http.MethodGet, "/api/v1/skills/demo/files?path=a.bin&remoteNode=edge", nil)
 	recorder := httptest.NewRecorder()
 
@@ -811,7 +857,7 @@ func TestRemoteLogDownloadStreams(t *testing.T) {
 			defer remote.Close()
 			defer close(release)
 			resolver := remotenode.NewResolver([]config.RemoteNode{{Name: "edge", APIBaseURL: remote.URL + "/api/v1"}}, nil)
-			handler := WithRemoteNode(resolver, "/dagu/api/v1")(http.NotFoundHandler())
+			handler := withRemoteNode(resolver, "/dagu/api/v1", nil)(http.NotFoundHandler())
 			proxy := httptest.NewUnstartedServer(logDownloadDeadline("/dagu/api/v1")(handler))
 			proxy.Config.WriteTimeout = 50 * time.Millisecond
 			proxy.Start()
@@ -864,7 +910,7 @@ func TestRemoteSkillDownloadStreams(t *testing.T) {
 			defer remote.Close()
 			defer close(release)
 			resolver := remotenode.NewResolver([]config.RemoteNode{{Name: "edge", APIBaseURL: remote.URL + "/api/v1"}}, nil)
-			handler := WithRemoteNode(resolver, "/api/v1")(http.NotFoundHandler())
+			handler := withRemoteNode(resolver, "/api/v1", nil)(http.NotFoundHandler())
 			proxy := httptest.NewUnstartedServer(logDownloadDeadline("/api/v1")(handler))
 			proxy.Config.WriteTimeout = 50 * time.Millisecond
 			proxy.Start()
@@ -910,7 +956,7 @@ func TestRemoteSkillDownloadBodyAfterHeaders(t *testing.T) {
 	}))
 	defer remote.Close()
 	resolver := remotenode.NewResolver([]config.RemoteNode{{Name: "edge", APIBaseURL: remote.URL + "/api/v1"}}, nil)
-	proxy := httptest.NewServer(WithRemoteNode(resolver, "/api/v1")(http.NotFoundHandler()))
+	proxy := httptest.NewServer(withRemoteNode(resolver, "/api/v1", nil)(http.NotFoundHandler()))
 	defer proxy.Close()
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -945,7 +991,7 @@ func TestRemoteLogDownloadAbort(t *testing.T) {
 			}))
 			defer remote.Close()
 			resolver := remotenode.NewResolver([]config.RemoteNode{{Name: "edge", APIBaseURL: remote.URL + "/api/v1"}}, nil)
-			handler := WithRemoteNode(resolver, "/api/v1")(http.NotFoundHandler())
+			handler := withRemoteNode(resolver, "/api/v1", nil)(http.NotFoundHandler())
 			request := httptest.NewRequest(http.MethodGet, "/api/v1/dag-runs/example/run"+suffix+"?remoteNode=edge", nil)
 			recorder := httptest.NewRecorder()
 			require.PanicsWithValue(t, http.ErrAbortHandler, func() { handler.ServeHTTP(recorder, request) })
@@ -974,7 +1020,7 @@ func TestRemoteLogDownloadEncoding(t *testing.T) {
 			})))
 			defer remote.Close()
 			resolver := remotenode.NewResolver([]config.RemoteNode{{Name: "edge", APIBaseURL: remote.URL + "/api/v1"}}, nil)
-			handler := WithRemoteNode(resolver, "/api/v1")(http.NotFoundHandler())
+			handler := withRemoteNode(resolver, "/api/v1", nil)(http.NotFoundHandler())
 			request := httptest.NewRequest(http.MethodGet, "/api/v1/dag-runs/example/run/log/download?remoteNode=edge", nil)
 			if test.accept != "" {
 				request.Header.Set("Accept-Encoding", test.accept)
@@ -1008,7 +1054,7 @@ func TestRemoteLogDownloadWithoutFlush(t *testing.T) {
 	}))
 	defer remote.Close()
 	resolver := remotenode.NewResolver([]config.RemoteNode{{Name: "edge", APIBaseURL: remote.URL + "/api/v1"}}, nil)
-	handler := WithRemoteNode(resolver, "/api/v1")(http.NotFoundHandler())
+	handler := withRemoteNode(resolver, "/api/v1", nil)(http.NotFoundHandler())
 	request := httptest.NewRequest(http.MethodGet, "/api/v1/dag-runs/example/run/log/download?remoteNode=edge", nil)
 	recorder := httptest.NewRecorder()
 	handler.ServeHTTP(struct{ http.ResponseWriter }{recorder}, request)

@@ -28,6 +28,8 @@ type (
 	ModelGateway = runctx.ModelGateway
 	// ModelTransport carries a step's model requests to the gateway.
 	ModelTransport = runctx.ModelTransport
+	// SkillFiles gives the files of a version of a skill.
+	SkillFiles = runctx.SkillFiles
 	// RedirectRoot is an alias for runctx.RedirectRoot.
 	RedirectRoot = runctx.RedirectRoot
 	// Dispatcher is an alias for execution.Dispatcher
@@ -126,6 +128,8 @@ var (
 	WithModelGateway = runctx.WithModelGateway
 	// WithSkillsDir sets the skills directory of the run's project.
 	WithSkillsDir = runctx.WithSkillsDir
+	// WithSkillFiles sets the source of the files of the run's skills.
+	WithSkillFiles = runctx.WithSkillFiles
 	// WithNoReuse records that manifest hits are disabled for the run.
 	WithNoReuse = runctx.WithNoReuse
 	// WithRedirectRoot sets where the run writes step redirect files.
@@ -155,6 +159,9 @@ var (
 
 // LogWriterFactory is re-exported from execution package
 type LogWriterFactory = runctx.LogWriterFactory
+
+// AgentStreamSaver is re-exported from the runctx package.
+type AgentStreamSaver = runctx.AgentStreamSaver
 
 // GetDAGContext retrieves the DAGContext from the context.
 // This is a convenience wrapper for execution.GetContext.

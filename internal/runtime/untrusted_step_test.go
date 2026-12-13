@@ -26,9 +26,15 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func withUntrusted() stepOption {
+// withAgentRunMarker makes the step an agent.run step that never runs: a
+// precondition skips it. The tests that use it cover what such a step changes
+// for the other steps of its run (the HOME, git and step files), which the
+// runtime decides from the run alone. The agent.run step itself runs with a
+// fake CLI in the conformance suite of Spec 091.
+func withAgentRunMarker() stepOption {
 	return func(step *ir.Step) {
-		step.Untrusted = true
+		step.AgentRun = &ir.AgentRun{Provider: "claude"}
+		step.Preconditions = append(step.Preconditions, &ir.Condition{Condition: "false"})
 	}
 }
 
@@ -61,9 +67,6 @@ func untrustedHandlerPlan(t *testing.T, cfg config.SandboxConfig, handlers ir.Ha
 	ph.contextOpts = []runtime.ContextOption{runtime.WithWorkDir(ph.workDir)}
 	return ph
 }
-
-// printDAGUNames prints the names of the DAGU_ variables of the process.
-const printDAGUNames = `env | grep '^DAGU_' | cut -d= -f1 | sort | tr '\n' ' '`
 
 func skipWithoutPosixShell(t *testing.T) {
 	t.Helper()
@@ -102,119 +105,10 @@ func registerErrorExecutor(t *testing.T, action *errorExecutor) string {
 	return executorType
 }
 
-// Without sandbox.mode, an untrusted step fails before its process starts
-// (Spec 103, "Without isolation").
-func TestUntrustedStepNeedsSandbox(t *testing.T) {
-	t.Parallel()
-	skipWithoutPosixShell(t)
-
-	marker := filepath.Join(t.TempDir(), "ran")
-	result := untrustedPlan(t, config.SandboxConfig{}, t.TempDir(),
-		newStep("verify", withUntrusted(), withCommand("touch "+marker))).assertRun(t, ir.Failed)
-
-	result.assertNodeStatus(t, "verify", ir.NodeFailed)
-	require.ErrorIs(t, result.nodeByName(t, "verify").Error(), untrusted.ErrSandboxRequired)
-	assert.NoFileExists(t, marker)
-}
-
-// With sandbox.mode: off, an untrusted step runs as the process user without
-// the DAGU_ variables but DAGU_OUTPUT_FILE, and its log says that the sandbox
-// is off. A trusted step of the run keeps its DAGU_ variables.
-func TestUntrustedStepWithSandboxOff(t *testing.T) {
-	t.Parallel()
-	skipWithoutPosixShell(t)
-
-	result := untrustedPlan(t, config.SandboxConfig{Mode: config.SandboxModeOff}, t.TempDir(),
-		newStep("verify", withUntrusted(), withEnvVars("DAGU_TEST_VAR=x"), withScript(printDAGUNames), withOutput("NAMES")),
-		newStep("check", withEnvVars("DAGU_TEST_VAR=x"), withScript(printDAGUNames), withOutput("NAMES")),
-	).assertRun(t, ir.Succeeded)
-
-	verify := result.nodeByName(t, "verify")
-	assert.Equal(t, "DAGU_OUTPUT_FILE", verify.OutputVariablesMap()["NAMES"])
-	assert.Contains(t, result.nodeByName(t, "check").OutputVariablesMap()["NAMES"], "DAGU_TEST_VAR")
-	stderr, err := os.ReadFile(verify.NodeData().State.Stderr)
-	require.NoError(t, err)
-	assert.Contains(t, string(stderr), untrusted.SandboxOffLine)
-}
-
-// An untrusted handler takes the path of an untrusted step: without
-// sandbox.mode, it fails before its process starts.
-func TestUntrustedHandlerNeedsSandbox(t *testing.T) {
-	t.Parallel()
-	skipWithoutPosixShell(t)
-
-	marker := filepath.Join(t.TempDir(), "ran")
-	cleanup := newStep("cleanup", withUntrusted(), withCommand("touch "+marker))
-	result := untrustedHandlerPlan(t, config.SandboxConfig{}, ir.HandlerOn{Exit: &cleanup},
-		successStep("build")).assertRun(t, ir.Failed)
-
-	result.assertNodeStatus(t, "build", ir.NodeSucceeded)
-	result.assertNodeStatus(t, "cleanup", ir.NodeFailed)
-	require.ErrorIs(t, result.nodeByName(t, "cleanup").Error(), untrusted.ErrSandboxRequired)
-	assert.NoFileExists(t, marker)
-}
-
-// With sandbox.mode: off, an untrusted failure handler runs without the DAGU_
-// variables but DAGU_OUTPUT_FILE, and its log says that the sandbox is off.
-// The trusted exit handler after it keeps its DAGU_ variables.
-func TestUntrustedHandlerWithSandboxOff(t *testing.T) {
-	t.Parallel()
-	skipWithoutPosixShell(t)
-
-	collect := newStep("collect", withUntrusted(), withEnvVars("DAGU_TEST_VAR=x"), withScript(printDAGUNames), withOutput("NAMES"))
-	notify := newStep("notify", withEnvVars("DAGU_TEST_VAR=x"), withScript(printDAGUNames), withOutput("NAMES"))
-	result := untrustedHandlerPlan(t, config.SandboxConfig{Mode: config.SandboxModeOff},
-		ir.HandlerOn{Failure: &collect, Exit: &notify}, failStep("build")).assertRun(t, ir.Failed)
-
-	collected := result.nodeByName(t, "collect")
-	result.assertNodeStatus(t, "collect", ir.NodeSucceeded)
-	assert.Equal(t, "DAGU_OUTPUT_FILE", collected.OutputVariablesMap()["NAMES"])
-	assert.Contains(t, result.nodeByName(t, "notify").OutputVariablesMap()["NAMES"], "DAGU_TEST_VAR")
-	stderr, err := os.ReadFile(collected.NodeData().State.Stderr)
-	require.NoError(t, err)
-	assert.Contains(t, string(stderr), untrusted.SandboxOffLine)
-}
-
-// An untrusted step keeps the PATH of its step environment: the PATH that the
-// process gives every step (Spec 109), or the one that the step declares
-// (Spec 006). Neither the filter of DAGU_ variables nor the private HOME
-// changes it.
-func TestUntrustedStepKeepsThePATH(t *testing.T) {
-	t.Parallel()
-	skipWithoutPosixShell(t)
-
-	const declared = "/opt/spec103/bin:/usr/bin:/bin"
-	printPath := `printf '%s' "$PATH"`
-	result := untrustedPlan(t, config.SandboxConfig{Mode: config.SandboxModeOff}, t.TempDir(),
-		newStep("trusted", withScript(printPath), withOutput("P")),
-		newStep("verify", withUntrusted(), withScript(printPath), withOutput("P")),
-		newStep("declared", withUntrusted(), withEnvVars("PATH="+declared), withScript(printPath), withOutput("P")),
-	).assertRun(t, ir.Succeeded)
-
-	trusted := result.nodeByName(t, "trusted").OutputVariablesMap()["P"]
-	require.NotEmpty(t, trusted)
-	assert.Equal(t, trusted, result.nodeByName(t, "verify").OutputVariablesMap()["P"])
-	assert.Equal(t, declared, result.nodeByName(t, "declared").OutputVariablesMap()["P"])
-}
-
-// An untrusted step whose action does not start its processes through the
-// rules of an untrusted step fails before the action runs.
-func TestUntrustedStepNeedsUntrustedRunner(t *testing.T) {
-	t.Parallel()
-
-	action := &errorExecutor{}
-	result := untrustedPlan(t, config.SandboxConfig{Mode: config.SandboxModeOff}, t.TempDir(),
-		newStep("verify", withUntrusted(), withExecutorType(registerErrorExecutor(t, action)))).assertRun(t, ir.Failed)
-
-	result.assertNodeStatus(t, "verify", ir.NodeFailed)
-	assert.ErrorContains(t, result.nodeByName(t, "verify").Error(), "cannot run as an untrusted step")
-	assert.Zero(t, action.runs.Load())
-}
-
-// In a run with an untrusted step, git in a trusted process opens a bare
-// repository only when the command names it (Spec 103, "Protections for later
-// trusted steps").
-func TestTrustedStepOfUntrustedRunGetsGitSafety(t *testing.T) {
+// In a run with an agent.run step, git in another step opens a bare repository
+// only when the command names it (Spec 103, "Protections for later trusted
+// steps").
+func TestStepOfAgentRunGetsGitSafety(t *testing.T) {
 	t.Parallel()
 	skipWithoutPosixShell(t)
 	if _, err := exec.LookPath("git"); err != nil {
@@ -222,7 +116,7 @@ func TestTrustedStepOfUntrustedRunGetsGitSafety(t *testing.T) {
 	}
 
 	result := untrustedPlan(t, config.SandboxConfig{Mode: config.SandboxModeOff}, t.TempDir(),
-		newStep("verify", withUntrusted(), withCommand("true")),
+		newStep("verify", withAgentRunMarker(), withCommand("true")),
 		newStep("check", withCommand("git config --get safe.bareRepository"), withOutput("SETTING")),
 	).assertRun(t, ir.Succeeded)
 
@@ -244,8 +138,8 @@ func TestTrustedStepGetsAPrivateHome(t *testing.T) {
 	cfg := config.SandboxConfig{Mode: config.SandboxModeUser, UID: 64011}
 	result := untrustedPlan(t, cfg, t.TempDir(),
 		newStep("check", withEnvVars("HOME="+shared), withScript(`touch "$HOME/planted"; printf '%s\n%s' "$HOME" "$XDG_CONFIG_HOME"`), withOutput("HOMES")),
-		// The untrusted step makes the run isolated and does not run.
-		newStep("verify", withDepends("check"), withUntrusted(), withPrecondition(&ir.Condition{Condition: "false"}), withCommand("true")),
+		// The agent.run step makes the run isolated and does not run.
+		newStep("verify", withDepends("check"), withAgentRunMarker(), withCommand("true")),
 	).assertRun(t, ir.Succeeded)
 
 	result.assertNodeStatus(t, "check", ir.NodeSucceeded)
@@ -268,10 +162,10 @@ func TestTrustedStepGetsAPrivateHome(t *testing.T) {
 	assert.Contains(t, string(stderr), "the restricted user can write or replace "+shared)
 }
 
-// A run whose only untrusted step is a handler is a run with an untrusted
-// step: with isolation, a trusted step and a trusted handler whose HOME the
+// A run whose only agent.run step is a handler is a run with an agent.run
+// step: with isolation, another step and another handler whose HOME the
 // restricted user can write each get a private HOME.
-func TestUntrustedHandlerIsolatesTheRun(t *testing.T) {
+func TestAgentRunHandlerIsolatesTheRun(t *testing.T) {
 	t.Parallel()
 	if goruntime.GOOS != "linux" {
 		t.Skip("the restricted user exists on Linux only")
@@ -281,8 +175,8 @@ func TestUntrustedHandlerIsolatesTheRun(t *testing.T) {
 	require.NoError(t, os.Chmod(shared, os.ModeSticky|0o777)) //nolint:gosec // a folder that any user can write, as /tmp
 	printHome := withScript(`printf '%s' "$HOME"`)
 	notify := newStep("notify", withEnvVars("HOME="+shared), printHome, withOutput("H"))
-	// The untrusted handler makes the run isolated and does not run.
-	cleanup := newStep("cleanup", withUntrusted(), withPrecondition(&ir.Condition{Condition: "false"}), withCommand("true"))
+	// The agent.run handler makes the run isolated and does not run.
+	cleanup := newStep("cleanup", withAgentRunMarker(), withCommand("true"))
 	cfg := config.SandboxConfig{Mode: config.SandboxModeUser, UID: 64011}
 	result := untrustedHandlerPlan(t, cfg, ir.HandlerOn{Success: &notify, Exit: &cleanup},
 		newStep("check", withEnvVars("HOME="+shared), printHome, withOutput("H"))).assertRun(t, ir.Succeeded)
@@ -294,9 +188,9 @@ func TestUntrustedHandlerIsolatesTheRun(t *testing.T) {
 	}
 }
 
-// In a run with an untrusted step, a redirect into the work directory does not
-// follow a link that an untrusted step could have made to a file of the worker.
-func TestUntrustedRunRedirectRefusesLink(t *testing.T) {
+// In a run with an agent.run step, a redirect into the work directory does not
+// follow a link that the agent could have made to a file of the worker.
+func TestAgentRunRedirectRefusesLink(t *testing.T) {
 	t.Parallel()
 	if goruntime.GOOS != "linux" {
 		t.Skip("the link checks need Linux")
@@ -309,8 +203,8 @@ func TestUntrustedRunRedirectRefusesLink(t *testing.T) {
 	require.NoError(t, os.Symlink(outside, link))
 
 	result := untrustedPlan(t, config.SandboxConfig{Mode: config.SandboxModeOff}, work,
-		newStep("verify", withUntrusted(), withCommand("true")),
-		newStep("report", withDepends("verify"), withCommand("echo report"), withStdout(link)),
+		newStep("verify", withAgentRunMarker(), withCommand("true")),
+		newStep("report", withCommand("echo report"), withStdout(link)),
 	).assertRun(t, ir.Failed)
 
 	result.assertNodeStatus(t, "report", ir.NodeFailed)
@@ -320,7 +214,7 @@ func TestUntrustedRunRedirectRefusesLink(t *testing.T) {
 	assert.Equal(t, "kept", string(data))
 }
 
-// A work directory that an untrusted step got and that no restore made safe,
+// A work directory that an agent.run step got and that no restore made safe,
 // as after a stop of the process during the step, keeps each step of the run
 // from running, also a trusted step and a DAG precondition, and stops the run.
 // A marker that appears during the run stops the next step at its gate.
@@ -340,7 +234,7 @@ func TestWorkDirNotGivenBackStopsTheRun(t *testing.T) {
 			ph := untrustedPlan(t, config.SandboxConfig{Mode: config.SandboxModeOff}, work,
 				newStep("mark", withCommand("touch "+marker)),
 				newStep("check", withDepends("mark"), withCommand("touch "+filepath.Join(ran, "step"))),
-				newStep("verify", withDepends("check"), withUntrusted(), withCommand("true")),
+				newStep("verify", withDepends("check"), withAgentRunMarker(), withCommand("true")),
 			)
 			dag := &ir.DAG{
 				Name: "test_dag", WorkingDir: work, Steps: ph.steps,

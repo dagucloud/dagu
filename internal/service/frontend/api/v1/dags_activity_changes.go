@@ -37,6 +37,7 @@ const (
 func (a *API) DAGRunsChanged(changes []*eventstore.DAGRunStatusSnapshot) {
 	a.activities.changed(changes, time.Now())
 	a.runChanges.record(changes)
+	a.runNotices.record(changes)
 }
 
 // ForgetRunEvents tells the API that its DAG-run events are no longer read,

@@ -27,7 +27,6 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
 	"github.com/dagucloud/dagu/v2/internal/runtime/executor"
-	"github.com/dagucloud/dagu/v2/internal/runtime/untrusted"
 	dagutools "github.com/dagucloud/dagu/v2/internal/tools"
 )
 
@@ -148,7 +147,7 @@ func (e *harnessExecutor) provisionSkills(ctx context.Context, agent string) err
 	if agent == "" {
 		return errors.New("harness: no skills installer agent configured")
 	}
-	if e.step.Container != nil || e.step.Nodes != nil || rootContainerConfigured(ctx) || untrusted.FromContext(ctx) != nil {
+	if e.step.Container != nil || e.step.Nodes != nil || rootContainerConfigured(ctx) {
 		return errors.New("harness: skills require trusted host-local execution")
 	}
 	// Stop must cancel the whole provisioning operation, even between

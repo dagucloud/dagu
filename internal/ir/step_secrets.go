@@ -5,14 +5,8 @@ package ir
 
 import "slices"
 
-// Spec 103, "Step secrets" and "Untrusted steps". The rules in this file are
-// the single source for the runtime, which filters the variables of a step.
-
-// IsUntrusted reports whether the step runs as an untrusted step. An agent.run
-// step starts a CLI agent, so it is always untrusted.
-func (s Step) IsUntrusted() bool {
-	return s.Untrusted || s.AgentRun != nil
-}
+// Spec 103, "Step secrets". The rules in this file are the single source for
+// the runtime, which filters the variables of a step.
 
 // HasAgentRunStep reports whether a step, a handler or a step in the body of a
 // foreach step of the DAG is an agent.run step.
@@ -30,8 +24,8 @@ func (d *DAG) HasAgentRunStep() bool {
 }
 
 // HasSecretStepScope reports whether the DAG has step scope: a step of the DAG
-// is untrusted or has the key secrets. In a DAG with step scope, a step gets
-// only the secrets that its list names.
+// has the key secrets. In a DAG with step scope, a step gets only the secrets
+// that its list names.
 func (d *DAG) HasSecretStepScope() bool {
 	if d == nil {
 		return false
@@ -41,40 +35,32 @@ func (d *DAG) HasSecretStepScope() bool {
 	}
 	found := false
 	d.walkSteps(func(step *Step) {
-		if step.IsUntrusted() || len(step.Secrets) > 0 {
+		if len(step.Secrets) > 0 {
 			found = true
 		}
 	})
 	return found
 }
 
-// HasUntrustedStep reports whether a step, a handler or a step in the body of
-// a foreach step of the DAG is untrusted.
-func (d *DAG) HasUntrustedStep() bool {
-	if d == nil {
-		return false
-	}
-	found := false
-	d.walkSteps(func(step *Step) {
-		if step.IsUntrusted() {
-			found = true
-		}
-	})
-	return found
+// SharedValuesReadNoSecret reports whether the DAG-level values that reach
+// every step, such as the DAG env, the params and working_dir, read no
+// secret: the DAG has step scope, or an agent.run step, which gets no secret.
+func (d *DAG) SharedValuesReadNoSecret() bool {
+	return d.HasSecretStepScope() || d.HasAgentRunStep()
 }
 
 // NeedsSandbox reports whether a run of the DAG needs a worker with a
 // sandbox mode: the DAG or one of its local DAGs, which a child run may
-// start in the same process, has an untrusted step.
+// start in the same process, has an agent.run step.
 func (d *DAG) NeedsSandbox() bool {
 	if d == nil {
 		return false
 	}
-	if d.HasUntrustedStep() {
+	if d.HasAgentRunStep() {
 		return true
 	}
 	for _, child := range d.LocalDAGs {
-		if child.HasUntrustedStep() {
+		if child.HasAgentRunStep() {
 			return true
 		}
 	}
@@ -86,7 +72,7 @@ type StepSecretScope struct {
 	// Scoped is false when the step gets each secret of the run, as in Spec 069.
 	Scoped bool
 	// Names lists the secrets that the step gets when Scoped is true. It is
-	// empty for an untrusted step and for a step with no list.
+	// empty for an agent.run step and for a step with no list.
 	Names []string
 }
 
@@ -95,12 +81,12 @@ func (s StepSecretScope) Allows(name string) bool {
 	return !s.Scoped || slices.Contains(s.Names, name)
 }
 
-// SecretScopeOf returns the secrets that the step gets. An untrusted step gets
+// SecretScopeOf returns the secrets that the step gets. An agent.run step gets
 // no secret. In a DAG with step scope, a foreach step gets no secret, since it
 // hands its env, items and key to body steps that get none, and any other step
 // gets the secrets of its list. A step of another DAG gets each secret.
 func (d *DAG) SecretScopeOf(step Step) StepSecretScope {
-	if step.IsUntrusted() {
+	if step.AgentRun != nil {
 		return StepSecretScope{Scoped: true}
 	}
 	if d.HasSecretStepScope() {

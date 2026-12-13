@@ -58,20 +58,7 @@ func (e *commandExecutor) ExitCode() int {
 
 func (e *commandExecutor) Run(ctx context.Context) error {
 	if e.config.Script != "" {
-		// The script of an isolated step is in the private folder of the
-		// step, which only the restricted user can pass, and it reads the
-		// script and cannot write it (Spec 103, "Isolation", rules 3 and 6).
-		step := untrusted.FromContext(ctx)
-		tempDir := ""
-		if step.Isolated() {
-			dir, remove, err := step.ReadOnlyDir("dagu-script-")
-			if err != nil {
-				return fmt.Errorf("failed to setup script: %w", err)
-			}
-			defer func() { _ = remove() }()
-			tempDir = dir
-		}
-		scriptFile, err := setupScriptForExecution(tempDir, e.config.Dir, e.config.Script, e.config.Command, e.config.Shell, e.config.UserSpecifiedShell)
+		scriptFile, err := setupScriptForExecution(e.config.Dir, e.config.Script, e.config.Command, e.config.Shell, e.config.UserSpecifiedShell)
 		if err != nil {
 			return fmt.Errorf("failed to setup script: %w", err)
 		}
@@ -79,9 +66,6 @@ func (e *commandExecutor) Run(ctx context.Context) error {
 		defer func() {
 			_ = fileutil.Remove(scriptFile)
 		}()
-		if err := step.ShareReadOnly(scriptFile); err != nil {
-			return err
-		}
 	}
 	// Wrap stderr with a tailing writer so we can include recent
 	// stderr output (rolling, up to limit) in error messages.
@@ -183,10 +167,6 @@ func (e *commandExecutor) Run(ctx context.Context) error {
 		return nil
 	}
 }
-
-// RunsUntrusted implements executor.UntrustedRunner: Run starts the process
-// through untrusted.StartManagedProcess.
-func (*commandExecutor) RunsUntrusted() {}
 
 func (e *commandExecutor) SetStdout(out io.Writer) {
 	e.config.Stdout = out

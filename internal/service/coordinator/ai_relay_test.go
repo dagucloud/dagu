@@ -64,12 +64,10 @@ const (
 // OAuth2 connection. Its harness.run steps use anthropic-main and
 // openai-team, which serves openai-chat and openai-responses at the same
 // provider: review with claude, and pi in its fallback; draft with opencode;
-// code with codex; and reference, whose provider is a reference, takes
-// openai-team from the DAG's llm. Its local DAG handlers has a claude step
-// onExit and an exit handler, also named onExit, whose provider is a
-// reference, both on mixed, which serves anthropic-messages and
-// openai-chat. The attempt was dispatched with the claim token claim-1 and
-// accepted with the worker certificate cert-a.
+// and code with codex. Its local DAG handlers has a claude step onExit and
+// an exit handler, also named onExit, of claude too, both on mixed, which
+// serves anthropic-messages and openai-chat. The attempt was dispatched with
+// the claim token claim-1 and accepted with the worker certificate cert-a.
 type relayRun struct {
 	handler  *coordinator.Handler
 	relays   coordinator.ModelRelayClient
@@ -218,8 +216,8 @@ func newRelayRun(t *testing.T, opts relayOptions) *relayRun {
 	chat := func(name, conn string) ir.Step {
 		return ir.Step{Name: name, ExecutorConfig: ir.ExecutorConfig{Type: ir.ExecutorTypeChat}, LLM: &ir.LLMConfig{Connection: conn, Model: "claude-sonnet-4-6"}}
 	}
-	harness := func(name string, untrusted bool, config map[string]any) ir.Step {
-		return ir.Step{Name: name, Untrusted: untrusted, ExecutorConfig: ir.ExecutorConfig{Type: "harness", Config: config}}
+	harness := func(name string, config map[string]any) ir.Step {
+		return ir.Step{Name: name, ExecutorConfig: ir.ExecutorConfig{Type: "harness", Config: config}}
 	}
 	ops := ir.NewLabels([]string{"workspace=ops"})
 	dag := &ir.DAG{
@@ -227,20 +225,19 @@ func newRelayRun(t *testing.T, opts relayOptions) *relayRun {
 		Labels: ops,
 		LLM:    &ir.LLMConfig{Connection: "openai-team", Model: "gpt-5"},
 		// The load declares the connection of each attempt of a CLI with an
-		// adapter, and none of a provider that is a reference.
+		// adapter.
 		Connections: []ir.ConnectionRef{
 			{Name: "anthropic-main", Consumers: []string{connection.ConsumerChatCompletion, connection.ConsumerClaude}},
 			{Name: "openai-team", Consumers: []string{connection.ConsumerPi, connection.ConsumerOpenCode, connection.ConsumerCodex}},
 		},
 		Steps: []ir.Step{
 			chat("ask", "anthropic-main"), chat("plain", ""), chat("other", "elsewhere"), chat("oauth", "work"),
-			harness("review", false, map[string]any{
+			harness("review", map[string]any{
 				"provider": "claude", "connection": "anthropic-main", "model": "claude-sonnet-4-6",
 				"fallback": []any{map[string]any{"provider": "pi", "connection": "openai-team", "model": "gpt-5"}},
 			}),
-			harness("draft", false, map[string]any{"provider": "opencode", "connection": "openai-team", "model": "gpt-5"}),
-			harness("code", false, map[string]any{"provider": "codex", "connection": "openai-team", "model": "gpt-5"}),
-			harness("reference", true, map[string]any{"provider": "${CLI}"}),
+			harness("draft", map[string]any{"provider": "opencode", "connection": "openai-team", "model": "gpt-5"}),
+			harness("code", map[string]any{"provider": "codex", "connection": "openai-team", "model": "gpt-5"}),
 		},
 		LocalDAGs: map[string]*ir.DAG{
 			"child": {Name: "child", Labels: ops, Steps: []ir.Step{chat("ask", "anthropic-main")}},
@@ -248,8 +245,8 @@ func newRelayRun(t *testing.T, opts relayOptions) *relayRun {
 				Name: "handlers", Labels: ops,
 				LLM:         &ir.LLMConfig{Connection: "mixed", Model: "claude-sonnet-4-6"},
 				Connections: []ir.ConnectionRef{{Name: "mixed", Consumers: []string{connection.ConsumerClaude}}},
-				Steps:       []ir.Step{harness("onExit", false, map[string]any{"provider": "claude", "connection": "mixed"})},
-				HandlerOn:   ir.HandlerOn{Exit: new(harness("onExit", true, map[string]any{"provider": "${CLI}"}))},
+				Steps:       []ir.Step{harness("onExit", map[string]any{"provider": "claude", "connection": "mixed"})},
+				HandlerOn:   ir.HandlerOn{Exit: new(harness("onExit", map[string]any{"provider": "claude", "connection": "mixed"}))},
 			},
 		},
 	}
@@ -642,9 +639,7 @@ func TestModelRelayIdentity(t *testing.T) {
 
 // A harness.run step passes the checks 5 and 7 with the connection of each
 // of its attempts, own or of a fallback entry, in the protocol that the CLI
-// of that attempt chooses, and an attempt whose provider is a reference
-// with the connection it takes from llm in any protocol that the
-// connection serves (Spec 094 "Identity Checks", "Open Items").
+// of that attempt chooses (Spec 094 "Identity Checks").
 func TestModelRelayHarness(t *testing.T) {
 	t.Parallel()
 	anthropic, openAIChat, responses := connection.ProtocolAnthropicMessages, connection.ProtocolOpenAIChat, connection.ProtocolOpenAIResponses
@@ -671,21 +666,12 @@ func TestModelRelayHarness(t *testing.T) {
 			step: "code", connection: "openai-team", protocol: openAIChat,
 			reason: aigateway.ReasonProtocolMismatch, message: `the step "code" does not use connection "openai-team" in openai-chat`,
 		},
-		"reference": {step: "reference", connection: "openai-team", protocol: openAIChat},
-		"reference in a protocol the connection does not serve": {
-			step: "reference", connection: "openai-team", protocol: anthropic,
-			reason: aigateway.ReasonProtocolMismatch, message: `the step "reference" does not use connection "openai-team" in anthropic-messages`,
-		},
 		// The request may come from either step named onExit, so it uses
 		// only a protocol that both choose: claude's.
 		"steps of one name": {dag: "handlers", step: "onExit", connection: "mixed", protocol: anthropic},
-		"steps of one name in a protocol only one of them takes": {
+		"steps of one name in a protocol neither takes": {
 			dag: "handlers", step: "onExit", connection: "mixed", protocol: openAIChat,
 			reason: aigateway.ReasonProtocolMismatch, message: `the step "onExit" does not use connection "mixed" in openai-chat`,
-		},
-		"reference with a connection it does not take": {
-			step: "reference", connection: "anthropic-main", protocol: anthropic,
-			reason: aigateway.ReasonConnectionForbidden, message: `the step "reference" does not name the connection "anthropic-main"`,
 		},
 	}
 	for name, tt := range tests {

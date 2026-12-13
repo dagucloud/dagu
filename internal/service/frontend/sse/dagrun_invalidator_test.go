@@ -682,26 +682,28 @@ func TestHandleDAGRunEventsTellsTheChangedRuns(t *testing.T) {
 	require.Equal(t, []string{"", "", "", "d.yaml"}, files)
 }
 
-// A batch with a lifecycle event of a root run wakes the change feed. A batch
-// with no event, or with only updates that keep the state of runs or only
-// sub-DAG runs, does not.
+// A batch with a lifecycle event of a root run wakes the change feed and the
+// notices of runs. A batch with no event, or with only updates that
+// keep the state of runs or only sub-DAG runs, does not.
 func TestHandleDAGRunEventsWakesRunChanges(t *testing.T) {
 	t.Parallel()
 
-	const topic = "dagrunchanges:all"
-	mux, refreshes := countingTopics(t, TopicTypeDAGRunChanges, topic)
+	for _, topicType := range []TopicType{TopicTypeDAGRunChanges, TopicTypeDAGRunNotices} {
+		topic := string(topicType) + ":all"
+		mux, refreshes := countingTopics(t, topicType, topic)
 
-	for _, events := range [][]*eventstore.Event{
-		nil,
-		{runEvent(eventstore.TypeDAGRunUpdated, ir.Running, "a", "r1", "")},
-		{runEvent(eventstore.TypeDAGRunRunning, ir.Running, "child", "c1", "a")},
-	} {
-		handleDAGRunEvents(defaultRunWakes(mux), events, nil, nil)
+		for _, events := range [][]*eventstore.Event{
+			nil,
+			{runEvent(eventstore.TypeDAGRunUpdated, ir.Running, "a", "r1", "")},
+			{runEvent(eventstore.TypeDAGRunRunning, ir.Running, "child", "c1", "a")},
+		} {
+			handleDAGRunEvents(defaultRunWakes(mux), events, nil, nil)
+		}
+		require.Never(t, func() bool { return refreshes(topic) != 0 }, 200*time.Millisecond, 20*time.Millisecond, topic)
+
+		handleDAGRunEvents(defaultRunWakes(mux), []*eventstore.Event{runEvent(eventstore.TypeDAGRunSucceeded, ir.Succeeded, "a", "r1", "")}, nil, nil)
+		require.Eventually(t, func() bool { return refreshes(topic) == 1 }, time.Second, 10*time.Millisecond, topic)
 	}
-	require.Never(t, func() bool { return refreshes(topic) != 0 }, 200*time.Millisecond, 20*time.Millisecond)
-
-	handleDAGRunEvents(defaultRunWakes(mux), []*eventstore.Event{runEvent(eventstore.TypeDAGRunSucceeded, ir.Succeeded, "a", "r1", "")}, nil, nil)
-	require.Eventually(t, func() bool { return refreshes(topic) == 1 }, time.Second, 10*time.Millisecond)
 }
 
 // A batch of connection events tells of a change once, and the run

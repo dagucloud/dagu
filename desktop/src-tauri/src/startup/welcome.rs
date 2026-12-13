@@ -56,9 +56,9 @@ pub(crate) struct View {
 /// Opens the welcome panel with what the first start found.
 pub(super) fn open(app: &AppHandle, welcome: Welcome) {
     let height = if welcome.credentials.is_empty() && welcome.unsupported.is_empty() {
-        420.0
+        520.0
     } else {
-        640.0
+        740.0
     };
     match app.try_state::<Mutex<Welcome>>() {
         Some(state) => *state.lock().unwrap() = welcome,

@@ -7,6 +7,7 @@
 
 use std::time::Duration;
 
+use crate::runs::Attention;
 use crate::service::{Registration, State, Status};
 use crate::update::Offer;
 use crate::window::Report;
@@ -85,6 +86,8 @@ pub(super) struct View {
     /// The release that the menu offers in place of an update that is not
     /// ready.
     pub(super) previous_release: Option<String>,
+    /// The runs that need the user, while Dagu runs.
+    pub(super) runs: Attention,
 }
 
 /// What a poll found.
@@ -119,6 +122,7 @@ impl Default for View {
             update: Offer::default(),
             migrating: false,
             previous_release: None,
+            runs: Attention::default(),
         }
     }
 }
@@ -127,7 +131,7 @@ impl View {
     /// Returns the first line of the menu, with the color of its dot.
     pub(super) fn status(&self) -> (Dot, &'static str) {
         match self.web {
-            Web::Ready if self.paused == Some(true) => (Dot::Yellow, "Schedules are paused"),
+            Web::Ready if self.paused == Some(true) => (Dot::Yellow, "Dagu is running"),
             Web::Ready => (Dot::Green, "Dagu is running"),
             Web::Starting => (Dot::Yellow, "Dagu is starting"),
             Web::Stopping => (Dot::Yellow, "Dagu is stopping"),
@@ -136,19 +140,34 @@ impl View {
         }
     }
 
-    /// Returns the line under the status line, while Dagu runs with a
-    /// scheduler that is not active.
-    pub(super) fn scheduler_line(&self) -> Option<&'static str> {
+    /// Returns the line under the status line while Dagu runs: whether its
+    /// schedules run or are paused, with Some(paused), or else a scheduler
+    /// that does not run as usual.
+    pub(super) fn schedules_line(&self) -> Option<(&'static str, Option<bool>)> {
         if self.web != Web::Ready {
             return None;
         }
-        match self.scheduler {
-            Scheduler::Active => None,
-            Scheduler::Starting => Some("Scheduler: starting"),
-            Scheduler::Standby => Some("Scheduler: on standby"),
-            Scheduler::NotRunning => Some("Scheduler: not running"),
-            Scheduler::Unknown => Some("Scheduler: unknown"),
-        }
+        let line = match (self.scheduler, self.paused) {
+            (_, Some(true)) => ("Schedules are paused", Some(true)),
+            (Scheduler::Active, _) => ("Schedules are running", Some(false)),
+            (Scheduler::Starting, _) => ("Scheduler: starting", None),
+            (Scheduler::Standby, _) => ("Scheduler: on standby", None),
+            (Scheduler::NotRunning, _) => ("Scheduler: not running", None),
+            (Scheduler::Unknown, _) => ("Scheduler: unknown", None),
+        };
+        Some(line)
+    }
+
+    /// Returns how many runs need the user, or None when none does.
+    pub(super) fn runs_line(&self) -> Option<String> {
+        let (waiting, failed) = (self.runs.waiting.len(), self.runs.failed.len());
+        let line = match (waiting, failed) {
+            (0, 0) => return None,
+            (waiting, 0) => format!("{waiting} waiting for approval"),
+            (0, failed) => format!("{failed} failed"),
+            (waiting, failed) => format!("{waiting} waiting for approval, {failed} failed"),
+        };
+        Some(line)
     }
 }
 
@@ -282,6 +301,7 @@ pub(super) fn describe(seen: &Observation<'_>) -> View {
         update: Offer::default(),
         migrating,
         previous_release: None,
+        runs: Attention::default(),
     }
 }
 
@@ -387,6 +407,7 @@ mod tests {
             update: Offer::default(),
             migrating: false,
             previous_release: None,
+            runs: Attention::default(),
         };
         assert_eq!(view, ready);
 
@@ -511,8 +532,8 @@ mod tests {
     }
 
     // The status line names the state of Dagu with the color of its dot,
-    // and a second line shows a scheduler that a running Dagu does not run
-    // as usual.
+    // and while Dagu runs a second line tells whether its schedules run,
+    // or names a scheduler that does not run as usual.
     #[test]
     fn status_line() {
         let check = |web, scheduler, paused, status, line| {
@@ -524,14 +545,22 @@ mod tests {
             };
 
             assert_eq!(view.status(), status, "{web:?}");
-            assert_eq!(view.scheduler_line(), line, "{web:?}");
+            assert_eq!(view.schedules_line(), line, "{web:?}");
         };
 
         let running = (Dot::Green, "Dagu is running");
-        check(Web::Ready, Scheduler::Active, Some(false), running, None);
-        let paused = (Dot::Yellow, "Schedules are paused");
-        check(Web::Ready, Scheduler::Active, Some(true), paused, None);
-        let standby = Some("Scheduler: on standby");
+        let scheduled = Some(("Schedules are running", Some(false)));
+        check(
+            Web::Ready,
+            Scheduler::Active,
+            Some(false),
+            running,
+            scheduled,
+        );
+        let paused = (Dot::Yellow, "Dagu is running");
+        let held = Some(("Schedules are paused", Some(true)));
+        check(Web::Ready, Scheduler::Active, Some(true), paused, held);
+        let standby = Some(("Scheduler: on standby", None));
         check(Web::Ready, Scheduler::Standby, None, running, standby);
         let starting = (Dot::Yellow, "Dagu is starting");
         check(Web::Starting, Scheduler::Starting, None, starting, None);

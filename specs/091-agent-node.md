@@ -18,23 +18,22 @@ The checks are:
   `connection`, `model`, `effort`, `max_tool_iterations` and `max_tool_calls`
 - the provider, as [Provider](#provider) defines it, with its error
 - the errors of [Spec 093](093-model-connections.md#errors) that `dagu validate` finds: a
-  `connection` that is not a literal and a `connection` with no `model`. An agent node is
-  untrusted, so a step that names no `connection` takes `llm.connection` of the DAG, and a step on
-  that connection with no `model` takes `llm.model`.
+  `connection` that is not a literal and a `connection` with no `model`. A step that names no
+  `connection` takes `llm.connection` of the DAG, and a step on that connection with no `model`
+  takes `llm.model`.
 - the keys `dags`, `tools` with the category `builtin`, and `skills` of every agent provider, as
   [Spec 090](090-agent-tools.md) defines them: the entries and their `params`, the tool names, the
   list form of `tools`, the category `builtin`, and the skills with their files and limits. A name
   of `tools.builtin` that the provider does not have gets the error of
   [Built-in tools](#built-in-tools).
-- a secret reference in `prompt` or `system`, through the step scope of
-  [Spec 103](103-untrusted-steps.md): an agent node is untrusted. A `secrets` list on the step. A
-  secret reference in a fixed input of a DAG tool, as for `chat.completion`.
+- a secret reference in `prompt` or `system`, and a `secrets` list on the step: an agent node
+  gets no secret ([Spec 103](103-agent-sandbox.md#step-secrets)). A secret reference in a fixed
+  input of a DAG tool, as for `chat.completion`.
 - a reference to agent data in `prompt`, `system` or a fixed input of a DAG tool ([Spec
   104](104-agent-output.md))
 - the closed schema of the step key `output_schema`, as [Typed result](#typed-result) defines it
-- `untrusted: false` on the step, and the [default](103-untrusted-steps.md#default-of-the-key) of
-  the key `untrusted` for the other steps of the DAG, with the interim refusal of Spec 103 for a
-  step that runs its process in a container or on another host
+- the isolation of every `agent.run` step, or its failure without a sandbox mode, by an older rule
+  of [Spec 103](103-agent-sandbox.md#status) that pull request #5022 and its follow-ups remove
 
 A step with `container` is refused. An agent node in the body of a `foreach` step or in a DAG of
 `type: agent` gets an error that names the place. `dagu validate` prints every error of a step, and
@@ -64,7 +63,7 @@ process on Windows runs fails before its CLI starts: this version does not run `
 and a `claude` step runs there as before. On macOS, the patch tool that the CLI keeps for a model can
 still tell the model whether a name at the top of the file system is a link to nothing, since the
 CLI resolves that name outside its sandbox; this version accepts it, as a step on macOS runs
-without isolation by the choice of the operator (`sandbox.mode: user` needs Linux).
+without the sandbox of Spec 103, which needs Linux.
 
 The [Skills](#skills) of a `claude` step in a local run: the mount with `--add-dir`, the tool `Skill`,
 the modes with and without isolation, the reason `skills_mount`, and `skillDefinitions` in the record
@@ -91,7 +90,8 @@ is not a command step that runs on this host or has `approval`, if the DAG has `
 shares its file with another DAG, or if the child run would go to a worker. A child run of a call runs the definition and the base config
 that the step checked, in a work directory of its own.
 
-Not implemented: for [`codex`](#the-provider-codex), the skills, the typed result and
+Not implemented: the key `with.sandbox` ([Spec 103](103-agent-sandbox.md)); for
+[`codex`](#the-provider-codex), the skills, the typed result and
 `max_tool_iterations`, and `codex` on Windows; the MCP gateway of the step; the other admission errors of Spec 093; and
 the UI contract.
 
@@ -116,8 +116,8 @@ This spec does not define:
   `mcp_servers`. See [Spec 090](090-agent-tools.md).
 - the routing of a run with an agent node to a worker, and what such a run needs there. See Spec
   092.
-- the step keys `secrets` and `untrusted`, and the isolation of an untrusted step. See
-  [Spec 103](103-untrusted-steps.md).
+- the step key `secrets`, and the sandbox of an agent node. See
+  [Spec 103](103-agent-sandbox.md).
 - the references that a step may make to agent output. See [Spec 104](104-agent-output.md).
 - the egress proxy. See [Spec 105](105-egress-proxy.md).
 - a model API. A step that calls a model API uses `chat.completion`. See [Spec
@@ -169,6 +169,7 @@ examples of this spec show the inner part.
 | `skills` | list | Optional. A list of skill names. See [Skills](#skills). |
 | `max_tool_iterations` | integer | Optional. At least 1. The limit of model turns of one attempt. It has the name that `chat.completion` has. |
 | `max_tool_calls` | integer | Optional. At least 1. Default 100. The limit of the calls of the tool bridge in one attempt. See [Tool bridge](#tool-bridge). |
+| `sandbox` | boolean | Optional. Default `false`. A literal `true` runs the CLI and everything it starts as a restricted user; the host must have a sandbox. See [Spec 103](103-agent-sandbox.md#the-sandbox-of-an-agent-step-planned). |
 
 These step keys apply to an agent node:
 
@@ -179,7 +180,7 @@ These step keys apply to an agent node:
 | `retry_policy` | Optional. As for any step, with the rules of [Failure kinds](#failure-kinds). |
 | `repeat_policy` | Optional. [Spec 075](075-repeat-policy.md). Each repetition is a new execution of the step. |
 | `preconditions` | Optional. A gate that Dagu evaluates before the step. |
-| `secrets`, `untrusted` | [Spec 103](103-untrusted-steps.md#the-key-1). An agent node is always untrusted, so it cannot have `secrets`. [Default of the key](103-untrusted-steps.md#default-of-the-key) gives the default of the other steps of its DAG. |
+| `secrets` | Not valid. An agent node gets no secret ([Spec 103](103-agent-sandbox.md#step-secrets)). |
 
 An unknown key gives the unknown-field error of [Spec 002](002-yaml-schema.md#command), which does
 not include the value, so a mistyped key that holds a secret does not leak it.
@@ -227,8 +228,7 @@ connection and the model can also come from the `llm` block of the DAG.
 [Keys](093-model-connections.md#keys) defines these keys and the order in which a step takes them.
 The section of each provider states how Dagu passes them to the CLI.
 
-An agent node is untrusted ([Spec 103](103-untrusted-steps.md#the-key-1)), so it never uses the
-CLI's own sign-in. Every agent provider has an adapter of [Spec
+An agent node never uses the CLI's own sign-in, with or without the sandbox. Every agent provider has an adapter of [Spec
 093](093-model-connections.md#adapters), and an `agent.run` step MUST use a model connection. The
 adapter points the CLI at the relay of the attempt, so the CLI never holds the key. See [Model
 Traffic](093-model-connections.md#model-traffic). A step with no model connection fails before its
@@ -243,7 +243,7 @@ adds no controller.
 | --- | --- |
 | Stages and order | `depends` |
 | A check of a typed field | A `run` step that reads the field in a form of [Spec 104](104-agent-output.md#the-two-allowed-forms) |
-| Parallel judges | `parallel` with an `agent.run` child. Untrusted steps that share a restricted user run one at a time, so judges that run in the process of their parent take turns ([Spec 103](103-untrusted-steps.md#isolation)). |
+| Parallel judges | `parallel` with an `agent.run` child. On main, a process runs one sandboxed agent step at a time, so sandboxed judges that run in the process of their parent take turns. With the pool of restricted users (planned), only sandboxed agent steps that share the private folder of a run take turns ([Spec 103](103-agent-sandbox.md#which-steps-still-take-turns)). |
 | An attempt loop | `retry_policy`, or `repeat_policy` on the agent step |
 | A new round after a failed verify | More pairs of an agent step and a verify step in the same DAG |
 | A decision of a person | `human.task` |
@@ -304,7 +304,7 @@ For each skill of the step, in the version that the run names ([Spec
 090](090-agent-tools.md#skill-list)):
 
 - The agent can read `SKILL.md` and the files of the skill that the section of its provider names.
-- With isolation ([Spec 103](103-untrusted-steps.md#isolation)), the agent cannot change the skill.
+- With the sandbox ([Spec 103](103-agent-sandbox.md#isolation)), the agent cannot change the skill.
 - Dagu never runs a script of a skill and gives no file the execute permission.
 - A skill holds no secret: Dagu does not evaluate value references in the body of a skill.
 - When Dagu cannot give the agent the version of a skill that the run names, the attempt fails with
@@ -334,11 +334,10 @@ that is open at that time gets the status 401, unless its response has already s
 response ends with its connection.
 
 A step with no tool of the bridge starts no bridge. The bridge runs in the process that
-executes the step. A call of a DAG tool starts a child run in the normal way. Its trusted steps run
-as the worker user, not as the restricted user of [Spec 103](103-untrusted-steps.md#isolation). With
-`sandbox.mode: user`, an untrusted step of the child run fails before it waits for the restricted
-user (Spec 103, rule 1); with `sandbox.mode: off`, it runs without isolation. A stop request of the
-step also stops the child runs.
+executes the step. A call of a DAG tool starts a child run in the normal way. Its steps run as
+the worker user, not as the restricted user of [Spec 103](103-agent-sandbox.md#isolation). A
+sandboxed agent step of the child run of a sandboxed agent step fails before it starts ([Spec
+103](103-agent-sandbox.md#limits)). A stop request of the step also stops the child runs.
 
 **Address.** The bridge uses the MCP streamable HTTP transport at the path `/mcp`, on the address
 `127.0.0.1` and a random free port. The CLI knows it as the server `dagu`, and sends the header
@@ -353,8 +352,8 @@ generator. The secret is bound to the run and the step. The bridge refuses any o
 status 401 and compares in constant time. Dagu masks the secret in the raw stream and in the stderr
 of the step. Dagu never writes it in a log, a record or an error. The section of each provider
 states where the CLI reads it. Only the user that runs the CLI and the worker user can read a file
-that holds it. For an untrusted step with isolation, the user that runs the CLI is the restricted
-user ([Spec 103](103-untrusted-steps.md#isolation), "Files of the attempt").
+that holds it. With the sandbox, the user that runs the CLI is the restricted user ([Spec
+103](103-agent-sandbox.md#the-handoff)).
 
 **List and call.** `tools/list` returns the effective catalog: the name, the description and the
 input schema of each tool. Fixed inputs of `params` are not in the schema. `tools/call` runs a DAG
@@ -432,7 +431,8 @@ Each reason is a failure of the kind `error`. A failed attempt publishes no outp
 sorted order. Each property is the output `${steps.<id>.outputs.<name>}`, as in Spec 012 and Spec
 059. A step with no `output_schema` has a text result. The section of each provider defines how
 Dagu takes it. Dagu writes it to stdout and publishes no property. The raw stream
-of the CLI goes to a file next to the stdout log, with the suffix `.stream.jsonl`.
+of the CLI goes to a file next to the stdout log, with the suffix `.stream.jsonl`. Dagu removes the
+file with the logs of the run.
 
 **tool_calls.** A successful attempt publishes the output `${steps.<id>.outputs.tool_calls}`. It is
 a JSON array of strings, one entry for each tool call of the agent, in the order in which the calls
@@ -540,7 +540,7 @@ Dagu does not pass `--bare`: the mount of [Skills of `claude`](#skills-of-claude
 the bare mode off. A `with` key of an `agent.run` step never becomes a free CLI flag.
 
 The prompt, the system text and the schema are arguments of the CLI process, and any local user can
-read them ([Spec 103](103-untrusted-steps.md#limits)). They must hold no secret. [Prompt
+read them ([Spec 103](103-agent-sandbox.md#limits)). They must hold no secret. [Prompt
 template](#prompt-template) refuses a secret reference in the prompt and the system text.
 
 The MCP config has the server `dagu` of the tool bridge, with its URL and the header
@@ -551,8 +551,8 @@ The MCP config has the server `dagu` of the tool bridge, with its URL and the he
 characters for the name `mcp__dagu_gateway__<tool>`, so a gateway tool with a name of more than 45
 characters fails the step when it starts, and the error names the tool. Dagu does not cut the name.
 The servers are in the order of their names. The `type` of each server is `http`. The file has the
-mode 0400; with isolation, the restricted user reads it as [Spec 103](103-untrusted-steps.md#isolation)
-"Files of the attempt" states. Dagu deletes it at the end of the attempt.
+mode 0400; with the sandbox, the restricted user reads it as [Spec
+103](103-agent-sandbox.md#the-handoff) states. Dagu deletes it at the end of the attempt.
 
 The CLI takes at most 64 characters for the name `mcp__dagu__<name>`. A tool of the bridge with a
 name of more than 53 characters fails the step when it starts.
@@ -571,13 +571,12 @@ mount holds the original bytes of `SKILL.md` and every file of `references/`, `a
 directory is a new directory of the attempt. Dagu passes it with `--add-dir` and adds the tool
 `Skill` to the tool lists. Dagu deletes the directory at the end of the attempt.
 
-The worker user owns the agent directory and every file in it. With isolation ([Spec
-103](103-untrusted-steps.md#isolation)), the CLI runs as the restricted user. Each directory and
+The worker user owns the agent directory and every file in it. With the sandbox ([Spec
+103](103-agent-sandbox.md#isolation)), the CLI runs as the restricted user. Each directory and
 file has the group of the restricted user, each directory the mode 0750 and each file the mode
-0440, so the CLI can read a skill and cannot change it. With `sandbox.mode: off`, each
-directory has the mode 0700 and each file the mode 0400. The CLI then runs as the owner and can
-change the directory, as it can change any file of the worker user ([Spec
-103](103-untrusted-steps.md#without-isolation)).
+0440, so the CLI can read a skill and cannot change it. Without the sandbox, each directory has
+the mode 0700 and each file the mode 0400. The CLI then runs as the owner and can change the
+directory, as it can change any file of the worker user.
 
 The real CLI finds the mounted skills. Claude Code 2.1.311 lists each one in the field `skills` of the
 event `system/init`, and lists the agent directory in `additional_directories`. The tool `Skill` gives
@@ -689,9 +688,9 @@ replace. No secret is in the arguments of the CLI.
 Dagu runs `codex exec --json --ephemeral --skip-git-repo-check --strict-config`, then `--model`,
 then each setting of the attempt as one `--config key=value` argument, then `-- -`. A `--config`
 argument ranks above every configuration file of the CLI. The CLI does not run in the working
-directory of the step. Without isolation, it runs in the empty config folder of the attempt, which
-is also its `HOME`. With isolation ([Spec 103](103-untrusted-steps.md#isolation)), it runs in a new,
-empty folder of the attempt that the isolation makes in the work directory of the run, with the
+directory of the step. Without the sandbox, it runs in the empty config folder of the attempt,
+which is also its `HOME`. With the sandbox ([Spec 103](103-agent-sandbox.md#isolation)), it runs in
+a new, empty folder of the attempt that Dagu makes in the work directory of the run, with the
 private `HOME` of the step. The settings are
 those of the adapter, then these, then the server of the [tool bridge](#tool-bridge-of-codex), then
 `developer_instructions`:
@@ -834,7 +833,7 @@ Limits section has the keys `max_tool_iterations` and `max_tool_calls`. The Tool
 DAG tools of `dags`, the category `builtin` of the tool map, and the servers of `mcp_servers`:
 connections ([Spec 095](095-mcp-servers.md#step-forms)) and inline entries.
 
-The editor shows `untrusted` for an agent node. The run view shows the same sections, read-only.
+The editor shows whether an agent node runs with the sandbox. The run view shows the same sections, read-only.
 
 ## Errors
 
@@ -858,7 +857,12 @@ The editor shows `untrusted` for an agent node. The run view shows the same sect
 - an `output_schema` that is not closed, above 100000 bytes, with a property named `tool_calls` or a
   property name that an output reference cannot name, or beside another form of named outputs
 - a secret reference in `prompt` or `system`
-- a `secrets` list on an agent node ([Spec 103](103-untrusted-steps.md#the-key))
+- a `secrets` list on an agent node ([Spec 103](103-agent-sandbox.md#the-key))
+- `container` on an agent node, or an agent node in a DAG with `container`
+- a value of `sandbox` other than a literal `true` or `false` (planned)
+
+`sandbox: true` on a host without a sandbox fails the step before its CLI starts, with the error
+of [Spec 103](103-agent-sandbox.md#default-and-errors) (planned).
 
 These cases fail the attempt at run time:
 
@@ -950,7 +954,6 @@ A check of the typed result and of `tool_calls`. The step reads them in the form
 ```yaml
   - id: check
     depends: [review]
-    untrusted: false
     env:
       - VERDICT: ${steps.review.outputs.verdict}
       - TOOL_CALLS: ${steps.review.outputs.tool_calls}
@@ -1012,7 +1015,7 @@ tools](#built-in-tools) and the refusal of each key that `codex` does not run ye
 
 ## Not covered by this spec
 
-- Untrusted values in the data of a step. [Spec 104](104-agent-output.md) checks the references to
+- Values that the agent controls in the data of a step. [Spec 104](104-agent-output.md) checks the references to
   agent data, not the data.
 - Refinement loops between agents and gates: the graph features above define them.
 

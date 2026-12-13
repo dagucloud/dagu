@@ -1302,6 +1302,36 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/dag-run-notices": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the latest changes of runs to notify of
+         * @description Lists the latest changes of root runs that this server read from the
+         *     run events: when a run is queued, starts, waits for approval, or ends.
+         *     It keeps the latest 100 in memory, so a read reads no runs, and a
+         *     server that starts holds none. A client tells the user of the
+         *     changes with a later `changedAt` than the last one it saw. The
+         *     `dagrunnotices:all` topic of the stream gives the same list as runs
+         *     change. Runs of service DAGs are left out. While projects are on, the
+         *     list is of the project that `project` names. While they are off, a
+         *     change is listed when the caller can see the run, by the workspace
+         *     label of the run.
+         *
+         */
+        get: operations["getDAGRunNotices"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/dag-runs": {
         parameters: {
             query?: never;
@@ -5862,9 +5892,63 @@ export interface paths {
         put?: never;
         /**
          * Test a connection
-         * @description Probes each service with the connection's live token. With an app that has the agent flag, a service with an MCP server runs tools/list, which refreshes its tool catalog. Any other service reads its REST profile, which checks neither MCP access nor the catalog. A connection that needs a reconnect is refused with 409, and a refresh that fails for a reason that may pass returns 502 with the provider's error. Needs developer or above in the workspace.
+         * @description Probes each service with the connection's live token. With an app that has the agent flag, a service with an MCP server runs tools/list, which refreshes its tool catalog. Any other service reads its REST profile, which checks neither MCP access nor the catalog. A connection with tokens that needs a reconnect is refused with 409, and a refresh that fails for a reason that may pass returns 502 with the provider's error. A model connection reads its models instead, as POST .../models/reload does, and returns 200 with one result with an empty service, which fails, without calling the provider, while the connection's key needs a rotation; one with no models URL is refused with 400. Needs developer or above in the workspace.
          */
         post: operations["testConnection"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/connections/{name}/models": {
+        parameters: {
+            query?: {
+                /** @description The workspace that owns the connection: global, or omitted, for the connections of DAGs without a workspace label, or a lowercase workspace name. While projects are on, the connection belongs to the project the request addresses and takes no workspace: give global or omit it. */
+                workspace?: components["parameters"]["ConnectionWorkspace"];
+                /** @description name of the remote node */
+                remoteNode?: components["parameters"]["RemoteNode"];
+            };
+            header?: never;
+            path: {
+                name: components["parameters"]["ConnectionName"];
+            };
+            cookie?: never;
+        };
+        /**
+         * Read a model connection's model catalog
+         * @description Returns the stored catalog and calls no provider. When its last good read is older than 24 hours, or missing, and no read of this server process failed in the last 60 seconds, a read starts in the background, and a later request returns its result. A connection that is not a model connection, or has no models URL, is refused with 400. Needs developer or above in the workspace.
+         */
+        get: operations["getConnectionModels"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/connections/{name}/models/reload": {
+        parameters: {
+            query?: {
+                /** @description The workspace that owns the connection: global, or omitted, for the connections of DAGs without a workspace label, or a lowercase workspace name. While projects are on, the connection belongs to the project the request addresses and takes no workspace: give global or omit it. */
+                workspace?: components["parameters"]["ConnectionWorkspace"];
+                /** @description name of the remote node */
+                remoteNode?: components["parameters"]["RemoteNode"];
+            };
+            header?: never;
+            path: {
+                name: components["parameters"]["ConnectionName"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Read a model connection's models now
+         * @description Reads the models from the provider with the connection's key and returns the catalog it saved. A read in flight in this server process is joined instead; another server process that shares the data directory reads after it. A failed read is no error of this route: the catalog keeps the last good models and holds the error. A read, its waits included, ends within 25 seconds, and the request runs to its end even when the client leaves. A read that a rotation overtakes saves nothing and reads again with the new key. A connection that is not a model connection, or has no models URL, is refused with 400. Each reload is audited once, before the answer, with whether its read was good. Needs developer or above in the workspace.
+         */
+        post: operations["reloadConnectionModels"];
         delete?: never;
         options?: never;
         head?: never;
@@ -8720,6 +8804,19 @@ export interface components {
             readAt: string;
             /** @description Each DAG file once, with its latest change, the newest first */
             changes: components["schemas"]["DAGRunChange"][];
+        };
+        /** @description The latest changes of root runs, the newest first */
+        DAGRunNotices: {
+            changes: components["schemas"]["DAGRunNotice"][];
+        };
+        /** @description A change of a root run: queued, started, waiting for approval, or ended */
+        DAGRunNotice: {
+            /**
+             * Format: int64
+             * @description When the server read the change, as Unix milliseconds. Each change has a later time than the one before it, also across restarts of the server while its clock does not go back.
+             */
+            changedAt: number;
+            run: components["schemas"]["DAGRunActivityRun"];
         };
         /** @description The latest change of the root runs of a DAG file */
         DAGRunChange: {
@@ -11603,6 +11700,33 @@ export interface components {
             /** @description Defaults to the preset's base URL. https with no user information, query, or fragment; a local-model preset and custom also take http. */
             baseUrl?: string;
             auth?: components["schemas"]["ModelAuth"];
+        };
+        /** @description The models that a model connection's provider lists. It holds no secret. */
+        ModelCatalog: {
+            /** @description The models of the last good read, in the provider's order. Empty before one. */
+            models: components["schemas"]["CatalogModel"][];
+            /** @description True when the last good read stopped at 5000 models or 10 pages. */
+            truncated: boolean;
+            /**
+             * Format: date-time
+             * @description When the last good read ended. Absent before one.
+             */
+            refreshedAt?: string;
+            /** @description Why the last read failed. Absent when it succeeded. */
+            error?: string;
+            /**
+             * Format: date-time
+             * @description When the failed read of error ended.
+             */
+            errorAt?: string;
+        };
+        CatalogModel: {
+            /** @description The model ID as the provider gives it. */
+            id: string;
+            /** @description The provider's name for people. Absent when it gives none. */
+            displayName?: string;
+            /** @description The effort levels the model supports, from the lowest. Empty when the provider gives none, as an OpenAI catalog does. */
+            efforts: CatalogModelEfforts[];
         };
         ConnectionAttention: {
             /** @description Connections in needs_reconnect status in the workspaces the caller can see. */
@@ -17023,6 +17147,49 @@ export interface operations {
                 };
             };
             /** @description The server does not run the event store, which alone feeds the change feed */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Generic error response */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    getDAGRunNotices: {
+        parameters: {
+            query?: {
+                /** @description name of the remote node */
+                remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                project?: components["parameters"]["ProjectSelector"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A successful response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DAGRunNotices"];
+                };
+            };
+            /** @description The server does not run the event store, which alone tells of the changes */
             501: {
                 headers: {
                     [name: string]: unknown;
@@ -32866,6 +33033,66 @@ export interface operations {
             default: components["responses"]["ConnectionError"];
         };
     };
+    getConnectionModels: {
+        parameters: {
+            query?: {
+                /** @description The workspace that owns the connection: global, or omitted, for the connections of DAGs without a workspace label, or a lowercase workspace name. While projects are on, the connection belongs to the project the request addresses and takes no workspace: give global or omit it. */
+                workspace?: components["parameters"]["ConnectionWorkspace"];
+                /** @description name of the remote node */
+                remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                project?: components["parameters"]["ProjectSelector"];
+            };
+            header?: never;
+            path: {
+                name: components["parameters"]["ConnectionName"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The catalog */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ModelCatalog"];
+                };
+            };
+            default: components["responses"]["ConnectionError"];
+        };
+    };
+    reloadConnectionModels: {
+        parameters: {
+            query?: {
+                /** @description The workspace that owns the connection: global, or omitted, for the connections of DAGs without a workspace label, or a lowercase workspace name. While projects are on, the connection belongs to the project the request addresses and takes no workspace: give global or omit it. */
+                workspace?: components["parameters"]["ConnectionWorkspace"];
+                /** @description name of the remote node */
+                remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                project?: components["parameters"]["ProjectSelector"];
+            };
+            header?: never;
+            path: {
+                name: components["parameters"]["ConnectionName"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The catalog after the read */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ModelCatalog"];
+                };
+            };
+            default: components["responses"]["ConnectionError"];
+        };
+    };
     listConnectionTools: {
         parameters: {
             query?: {
@@ -34435,6 +34662,13 @@ export enum ConnectionStatus {
 export enum ModelAuth {
     x_api_key = "x-api-key",
     bearer = "bearer"
+}
+export enum CatalogModelEfforts {
+    low = "low",
+    medium = "medium",
+    high = "high",
+    xhigh = "xhigh",
+    max = "max"
 }
 export enum ConnectionAttentionNotificationConnection {
     needs_reconnect = "needs_reconnect",

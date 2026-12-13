@@ -104,7 +104,7 @@ func (e *StepExecutor) execute(ctx context.Context, node *Node, onSetup []func()
 		return err
 	}
 	defer leaveGate()
-	if guardedStepFiles(ctx) && !node.Step().IsUntrusted() {
+	if guardedStepFiles(ctx) && node.Step().AgentRun == nil {
 		ctx = untrusted.WithGitSafetyContext(ctx)
 		var removeHome func()
 		if ctx, removeHome, err = withTrustedHome(ctx, node); err != nil {
@@ -151,6 +151,11 @@ func (e *StepExecutor) execute(ctx context.Context, node *Node, onSetup []func()
 		GetDAGContext(ctx).NodeList.MarkSkipped()
 		logger.Info(ctx, "Step skipped: the run's node list names none of its nodes", tag.Step(node.Name()))
 		return nil
+	}
+	if errors.Is(err, errAgentRunReplaced) {
+		node.SetError(err)
+		node.SetExitCode(1)
+		return err
 	}
 	if err != nil {
 		// Setup can fail on starred text, which the masked read explains.
@@ -201,12 +206,6 @@ func (e *StepExecutor) execute(ctx context.Context, node *Node, onSetup []func()
 			onProgress()
 		})
 		defer flusher.Stop()
-	}
-
-	if err := checkUntrustedExecutor(ctx, node, cmd); err != nil {
-		node.SetError(err)
-		node.SetExitCode(1)
-		return err
 	}
 
 	flusher := node.startOutputFlusher()

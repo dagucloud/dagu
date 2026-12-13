@@ -159,13 +159,12 @@ func TestChatConnectionProtocolMismatch(t *testing.T) {
 }
 
 // dagu validate accepts a harness.run step that names a model connection,
-// or takes llm.connection as an untrusted step, also through a provider
-// that is a reference, and rejects a connection on a built-in CLI with no
-// adapter (Spec 093 §Keys, §Errors).
+// and rejects a connection on a built-in CLI with no adapter (Spec 093
+// §Keys, §Errors).
 func TestHarnessConnectionValidate(t *testing.T) {
 	t.Parallel()
 	dagu := harness.NewRunner(t)
-	dagu.Run("validate", "harness.yaml", "harness_inherited.yaml", "harness_reference.yaml").ExpectExitCode(0)
+	dagu.Run("validate", "harness.yaml").ExpectExitCode(0)
 
 	result := dagu.Run("validate", "harness_no_adapter.yaml")
 	result.ExpectExitCode(1)

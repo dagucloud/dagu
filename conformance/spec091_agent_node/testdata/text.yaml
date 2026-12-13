@@ -16,7 +16,6 @@ steps:
           shell: { allow: ["git diff *"], deny: ["git push *"] }
   - id: check
     depends: [review]
-    untrusted: false
     env:
       - TOOL_CALLS: ${steps.review.outputs.tool_calls}
     with: { shell: bash }

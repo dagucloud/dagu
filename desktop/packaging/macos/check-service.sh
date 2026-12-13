@@ -149,6 +149,30 @@ pasteboard_holds() {
   [ "$(pbpaste)" = "$1" ]
 }
 
+# Reports whether the field in focus holds a port. Cmd+A and Cmd+C copy
+# the value of a field, and the whole page outside one.
+port_in_focus() {
+  printf '' | pbcopy
+  tell_app 'keystroke "a" using command down' 'keystroke "c" using command down'
+  for _ in 1 2 3; do
+    case $(pbpaste) in
+      '' | *[!0-9]*) sleep 1 ;;
+      *) return ;;
+    esac
+  done
+  return 1
+}
+
+# Presses Tab until the port field has the focus. Tab saves nothing, and
+# whether it stops at the controls before the field, about a dozen,
+# depends on the keyboard navigation setting.
+focus_port() {
+  for _ in $(seq 20); do
+    tell_app 'key code 48' && port_in_focus && return
+  done
+  return 1
+}
+
 # Chooses $1 in the menu of the app's menu bar icon. The icon opens its
 # menu on a mouse down, which an accessibility press does not send, so the
 # click is posted at its center.
@@ -245,10 +269,11 @@ choose_in_tray "Settings…" || fail "cannot choose Settings in the menu bar"
 wait_for 30 window_in_front || fail "Settings did not come to the front"
 wait_for 10 app_type Foreground || fail "Settings is missing from Cmd+Tab"
 wait_for 10 copies 'Browser .*available' || fail "Cmd+A and Cmd+C did not copy the Settings page"
+focus_port || fail "Tab did not reach the port field"
 printf 54321 | pbcopy
-# Tab focuses the port field, which nothing saves. The app handles the keys
-# in order, and the copy of two pastes differs from what was pasted.
-tell_app 'key code 48' 'keystroke "a" using command down' \
+# The port field saves nothing until Save. The app handles the keys in
+# order, and the copy of two pastes differs from what was pasted.
+tell_app 'keystroke "a" using command down' \
   'keystroke "v" using command down' 'keystroke "v" using command down' \
   'keystroke "a" using command down' 'keystroke "c" using command down' ||
   fail "cannot paste into the port field"
@@ -261,7 +286,7 @@ wait_for 10 app_type UIElement || fail "Cmd+W left the app in Cmd+Tab"
 # The menu offers Resume once a poll found the pause.
 choose_in_tray "Pause Schedules" || fail "cannot choose Pause Schedules in the menu bar"
 wait_for 10 scheduler_paused true || fail "Pause Schedules did not pause the scheduler"
-wait_for 20 tray_shows "Schedules are paused" || fail "the menu bar icon did not show the pause"
+wait_for 20 tray_shows "Dagu is running. Schedules are paused" || fail "the menu bar icon did not show the pause"
 choose_in_tray "Resume Schedules" || fail "cannot choose Resume Schedules in the menu bar"
 wait_for 10 scheduler_paused false || fail "Resume Schedules did not resume the scheduler"
 

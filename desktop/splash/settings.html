@@ -33,6 +33,56 @@ SPDX-License-Identifier: GPL-3.0-or-later
           </div>
         </section>
 
+        <section id="notifications-section" hidden>
+          <h2>Notifications</h2>
+          <div class="group" id="notified">
+            <div class="row">
+              <div>
+                <h3>Desktop notifications</h3>
+                <p class="hint" id="notifications-hint"></p>
+              </div>
+              <button type="button" id="notifications" aria-describedby="notifications-hint" hidden></button>
+            </div>
+            <label class="row">
+              <span>Failed<span class="hint">A run fails.</span></span>
+              <input type="checkbox" class="switch" data-status="failed" />
+            </label>
+            <label class="row">
+              <span>Waiting for approval<span class="hint">A run waits for your approval.</span></span>
+              <input type="checkbox" class="switch" data-status="waiting" />
+            </label>
+            <label class="row">
+              <span>Rejected<span class="hint">An approval is rejected, which ends the run.</span></span>
+              <input type="checkbox" class="switch" data-status="rejected" />
+            </label>
+            <label class="row">
+              <span>Aborted<span class="hint">A run is stopped before it ends.</span></span>
+              <input type="checkbox" class="switch" data-status="aborted" />
+            </label>
+            <label class="row">
+              <span>Partially succeeded<span class="hint">Some steps of a run fail, and the rest succeed.</span></span>
+              <input type="checkbox" class="switch" data-status="partiallySucceeded" />
+            </label>
+            <label class="row">
+              <span>Succeeded<span class="hint">A run succeeds.</span></span>
+              <input type="checkbox" class="switch" data-status="succeeded" />
+            </label>
+          </div>
+        </section>
+
+        <section>
+          <h2>Keyboard</h2>
+          <div class="group">
+            <div class="row">
+              <div>
+                <h3>Keyboard shortcuts</h3>
+                <p class="hint">Change the shortcuts of the Dagu window.</p>
+              </div>
+              <button type="button" id="show-shortcuts">Customize…</button>
+            </div>
+          </div>
+        </section>
+
         <section>
           <h2>Local service</h2>
           <div class="group">

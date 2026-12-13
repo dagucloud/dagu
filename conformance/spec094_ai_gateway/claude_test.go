@@ -78,56 +78,38 @@ func cliValues(t *testing.T, dagu *harness.Runner) map[string]string {
 	return values
 }
 
-// A harness.run step of claude on a model connection, its own or the DAG's
-// llm.connection on an untrusted step, also through a provider reference,
-// runs in a local run: the CLI talks to
-// the relay of its attempt with the relay secret, in an empty config
-// directory, the provider gets the key, the answer reaches the step with the
-// key masked, and neither the key nor the relay secret is in the logs or the
-// files of the run (Spec 094 §The Relay, Spec 093 §Adapters).
+// A harness.run step of claude on its model connection runs in a local run:
+// the CLI talks to the relay of its attempt with the relay secret, in an
+// empty config directory, the provider gets the key, the answer reaches the
+// step with the key masked, and neither the key nor the relay secret is in
+// the logs or the files of the run (Spec 094 §The Relay, Spec 093
+// §Adapters).
 func TestLocalClaude(t *testing.T) {
 	t.Parallel()
-	for _, tc := range []struct{ file, config string }{
-		{file: "claude.yaml"},
-		{file: "claude_untrusted.yaml", config: "sandbox_off_config.yaml"},
-		// The DAG declares no connection: the step finds the one it
-		// inherits once the reference resolves.
-		{file: "claude_reference.yaml", config: "sandbox_off_config.yaml"},
-	} {
-		t.Run(tc.file, func(t *testing.T) {
-			t.Parallel()
-			fake := &provider{}
-			env, _, _ := gatewayHome(t, fake.start(t))
-			dagu := harness.NewRunner(t)
-			args := []string{"start", tc.file}
-			if tc.config != "" {
-				// sandbox.mode: off lets an untrusted step run without a
-				// restricted user (Spec 103).
-				args = []string{"start", "--config", tc.config, tc.file}
-			}
-			result := dagu.RunWithEnv(claudeEnv(t, dagu, env), args...)
-			result.ExpectExitCode(0)
+	fake := &provider{}
+	env, _, _ := gatewayHome(t, fake.start(t))
+	dagu := harness.NewRunner(t)
+	result := dagu.RunWithEnv(claudeEnv(t, dagu, env), "start", "claude.yaml")
+	result.ExpectExitCode(0)
 
-			require.Equal(t, []string{"POST /v1/messages " + modelKey}, fake.requests())
-			dagu.ExpectFileContains("answer.txt", `"text":"done `+strings.Repeat("*", len(modelKey))+`"`)
+	require.Equal(t, []string{"POST /v1/messages " + modelKey}, fake.requests())
+	dagu.ExpectFileContains("answer.txt", `"text":"done `+strings.Repeat("*", len(modelKey))+`"`)
 
-			cli := cliValues(t, dagu)
-			secret := cli["ANTHROPIC_API_KEY"]
-			require.True(t, strings.HasPrefix(cli["ANTHROPIC_BASE_URL"], "http://127.0.0.1:"), cli["ANTHROPIC_BASE_URL"])
-			require.Len(t, secret, 43, "the relay secret, not a key of the environment")
-			require.Empty(t, cli["CLAUDE_CODE_OAUTH_TOKEN"])
-			require.Equal(t, "0", cli["config_entries"], "the config directory holds no login and no settings")
-			require.Equal(t, "-p Review the change. --model claude-sonnet-4-6 --setting-sources user", cli["args"])
-			require.NoDirExists(t, cli["CLAUDE_CONFIG_DIR"], "the config directory ends with the attempt")
+	cli := cliValues(t, dagu)
+	secret := cli["ANTHROPIC_API_KEY"]
+	require.True(t, strings.HasPrefix(cli["ANTHROPIC_BASE_URL"], "http://127.0.0.1:"), cli["ANTHROPIC_BASE_URL"])
+	require.Len(t, secret, 43, "the relay secret, not a key of the environment")
+	require.Empty(t, cli["CLAUDE_CODE_OAUTH_TOKEN"])
+	require.Equal(t, "0", cli["config_entries"], "the config directory holds no login and no settings")
+	require.Equal(t, "-p Review the change. --model claude-sonnet-4-6 --setting-sources user", cli["args"])
+	require.NoDirExists(t, cli["CLAUDE_CONFIG_DIR"], "the config directory ends with the attempt")
 
-			home := strings.TrimPrefix(env[0], "DAGU_HOME=")
-			require.NotContains(t, result.Stdout()+result.Stderr(), secret)
-			eachFile(t, home, func(path, text string) {
-				require.NotContains(t, text, secret, path)
-			})
-			expectNoKey(t, dagu.ProjectPath("."), home)
-		})
-	}
+	home := strings.TrimPrefix(env[0], "DAGU_HOME=")
+	require.NotContains(t, result.Stdout()+result.Stderr(), secret)
+	eachFile(t, home, func(path, text string) {
+		require.NotContains(t, text, secret, path)
+	})
+	expectNoKey(t, dagu.ProjectPath("."), home)
 }
 
 // A request of claude whose model is not in allowed_models fails the step

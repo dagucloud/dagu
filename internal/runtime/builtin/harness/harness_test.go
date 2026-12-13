@@ -25,14 +25,12 @@ import (
 	"time"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/cmdutil"
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/opencodehost"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
 	dockerexec "github.com/dagucloud/dagu/v2/internal/runtime/builtin/docker"
 	"github.com/dagucloud/dagu/v2/internal/runtime/executor"
 	"github.com/dagucloud/dagu/v2/internal/runtime/modelusage"
-	"github.com/dagucloud/dagu/v2/internal/runtime/untrusted"
 	"github.com/dagucloud/dagu/v2/internal/test/nettest"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -2251,12 +2249,9 @@ func TestHarnessExecutorRun_UsesPATHFromRuntimeEnv(t *testing.T) {
 	assert.Empty(t, stderr.String())
 }
 
-// A step that uses a model connection in any attempt, its own or the DAG's
-// llm.connection on an untrusted step, fails before any CLI starts, even
-// with a provider key in the environment, in a run without a model gateway
-// (Spec 094). An option that conflicts with
-// the connection fails first, also on a provider that was a reference until
-// set-up. A trusted step without its own connection runs the CLI.
+// A step that uses a model connection in any attempt fails before any CLI
+// starts, even with a provider key in the environment, in a run without a
+// model gateway (Spec 094). A step without its own connection runs the CLI.
 func TestModelConnectionRefused(t *testing.T) {
 	if goruntime.GOOS == "windows" {
 		t.Skip("Skipping shell-based test on Windows")
@@ -2264,43 +2259,18 @@ func TestModelConnectionRefused(t *testing.T) {
 
 	const noGateway = `step "review": connection "anthropic-main": this run has no model gateway`
 	tests := []struct {
-		name      string
-		config    map[string]any
-		untrusted bool
-		// llm replaces the DAG's llm block when set.
-		llm     *ir.LLMConfig
+		name    string
+		config  map[string]any
 		wantErr string
 	}{
 		{name: "Own", config: map[string]any{"provider": "claude", "connection": "anthropic-main", "model": "m"}, wantErr: noGateway},
 		{name: "Fallback", config: map[string]any{"provider": "copilot", "fallback": []any{
 			map[string]any{"provider": "claude", "connection": "anthropic-main", "model": "m"},
 		}}, wantErr: noGateway},
-		{name: "Inherited", config: map[string]any{"provider": "claude"}, untrusted: true, wantErr: noGateway},
 		{name: "Codex", config: map[string]any{"provider": "codex", "connection": "anthropic-main", "model": "m"}, wantErr: noGateway},
 		{name: "OpenCode", config: map[string]any{"provider": "opencode", "connection": "anthropic-main", "model": "m"}, wantErr: noGateway},
 		{name: "Pi", config: map[string]any{"provider": "pi", "connection": "anthropic-main", "model": "m"}, wantErr: noGateway},
-		{
-			// The provider was ${CLI} at load, where attach was a flag of an
-			// unknown CLI.
-			name: "ResolvedOptionConflict", config: map[string]any{"provider": "opencode", "attach": "http://127.0.0.1:4096"},
-			untrusted: true, wantErr: `step "review": option_conflict: option "attach" changes the provider, base URL, credential, or server of opencode`,
-		},
-		// The provider was ${CLI} at load, which checks neither the model
-		// nor the effort of the attempt it resolves to.
-		{
-			name: "ResolvedNoModel", config: map[string]any{"provider": "codex"}, untrusted: true,
-			llm:     &ir.LLMConfig{Connection: "anthropic-main"},
-			wantErr: `step "review": connection "anthropic-main" needs a model`,
-		},
-		{
-			name: "ResolvedEffort", config: map[string]any{"provider": "codex", "effort": "extreme"}, untrusted: true,
-			wantErr: `step "review": effort must be one of low, medium, high, xhigh, max`,
-		},
-		{
-			name: "ResolvedEffortUnsupported", config: map[string]any{"provider": "pi", "effort": "max"}, untrusted: true,
-			wantErr: `step "review": effort_unsupported: the provider "pi" accepts the effort levels low, medium, high, xhigh`,
-		},
-		{name: "Trusted", config: map[string]any{"provider": "claude"}},
+		{name: "OwnSignIn", config: map[string]any{"provider": "claude"}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -2312,14 +2282,10 @@ func TestModelConnectionRefused(t *testing.T) {
 			}
 			step := ir.Step{
 				Name:           "review",
-				Untrusted:      tt.untrusted,
 				Commands:       []ir.CommandEntry{{Command: "Review."}},
 				ExecutorConfig: ir.ExecutorConfig{Type: "harness", Config: tt.config},
 			}
 			llm := &ir.LLMConfig{Connection: "anthropic-main", Model: "claude-sonnet-4-6"}
-			if tt.llm != nil {
-				llm = tt.llm
-			}
 			ctx := newHarnessTestContext(t, &ir.DAG{LLM: llm}, step,
 				"PATH="+binDir+":/usr/bin:/bin", "ANTHROPIC_API_KEY=sk-ant-environment-key")
 
@@ -2550,33 +2516,6 @@ func TestRunContainerOnce_StdinScriptRejected(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "does not support stdin")
 	assert.Equal(t, 1, exec.ExitCode())
-}
-
-// An untrusted step runs its agent as a process of the host: a container, a
-// remote agent and the required managed OpenCode service fail the attempt
-// before it starts.
-func TestUntrustedHarnessRunsOnTheHost(t *testing.T) {
-	t.Parallel()
-
-	ctx := newHarnessTestContext(t, nil, ir.Step{Name: "review"})
-	step, err := untrusted.Begin(ctx, untrusted.Request{StepName: "review", Config: config.SandboxConfig{Mode: config.SandboxModeOff}, Log: io.Discard})
-	require.NoError(t, err)
-	ctx = untrusted.WithStep(ctx, step)
-
-	inContainer := &harnessExecutor{step: ir.Step{Name: "review", Container: &ir.Container{Image: "localhost/reviewer:latest"}}}
-	_, err = inContainer.runOnce(ctx, providerConfig{name: "claude"})
-	assert.EqualError(t, err, `harness: untrusted step "review" cannot run in a container`)
-
-	remote := &harnessExecutor{step: ir.Step{Name: "review"}}
-	_, err = remote.runOnce(ctx, providerConfig{name: "adapter", definition: &ir.HarnessDefinition{
-		Protocol:  ir.HarnessProtocolACP,
-		Transport: ir.HarnessTransportWebSocket,
-	}})
-	assert.EqualError(t, err, `harness: untrusted step "review" cannot use the remote agent "adapter"`)
-
-	managed := &harnessExecutor{step: ir.Step{Name: "review"}}
-	_, err = managed.runOnce(ctx, providerConfig{name: "opencode", managed: true, required: true})
-	assert.EqualError(t, err, `harness: untrusted step "review" cannot use the managed OpenCode service`)
 }
 
 func TestWaitForCanceledContainerRun(t *testing.T) {

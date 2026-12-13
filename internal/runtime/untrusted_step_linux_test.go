@@ -42,7 +42,7 @@ func TestOpenStepFileInChildRun(t *testing.T) {
 		return runtime.NewContext(ctx, dag, "child-1", "", runtime.WithWorkDir(childDir))
 	}
 	trusted := childOf(&ir.DAG{Name: "tool", Steps: []ir.Step{{Name: "a"}}})
-	withUntrusted := childOf(&ir.DAG{Name: "tool", Steps: []ir.Step{{Name: "a", Untrusted: true}}})
+	withAgent := childOf(&ir.DAG{Name: "tool", Steps: []ir.Step{{Name: "a", AgentRun: &ir.AgentRun{Provider: "claude"}}}})
 
 	for _, tc := range []struct {
 		name string
@@ -50,8 +50,8 @@ func TestOpenStepFileInChildRun(t *testing.T) {
 		dir  string
 	}{
 		{"parent work dir", trusted, parentDir},
-		{"own work dir", withUntrusted, childDir},
-		{"parent work dir beside its own", withUntrusted, parentDir},
+		{"own work dir", withAgent, childDir},
+		{"parent work dir beside its own", withAgent, parentDir},
 	} {
 		_, err := runtime.OpenStepFile(tc.ctx, filepath.Join(tc.dir, "result.txt"), os.O_WRONLY|os.O_APPEND, 0o600)
 		require.ErrorContains(t, err, "symbolic link", tc.name)

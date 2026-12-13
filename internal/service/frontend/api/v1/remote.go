@@ -35,9 +35,11 @@ const (
 	remoteProjectDeleteTimeout = time.Minute
 )
 
-// WithRemoteNode is a middleware that checks if the request has a "remoteNode" query parameter.
-// If it does, it proxies the request to the specified remote node.
-func WithRemoteNode(resolver *remotenode.Resolver, apiBasePath string) func(next http.Handler) http.Handler {
+// withRemoteNode is a middleware that checks if the request has a "remoteNode" query parameter.
+// If it does, it proxies the request to the specified remote node. filter, when
+// set, rewrites the body of each successful response other than a download;
+// its error answers 502 without the body.
+func withRemoteNode(resolver *remotenode.Resolver, apiBasePath string, filter func(*http.Request, []byte) ([]byte, error)) func(next http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		fn := func(w http.ResponseWriter, r *http.Request) {
 			remoteNodeName := r.URL.Query().Get("remoteNode")
@@ -172,6 +174,18 @@ func WithRemoteNode(resolver *remotenode.Resolver, apiBasePath string) func(next
 					return
 				}
 			}
+			if resp.StatusCode >= 200 && resp.StatusCode <= 299 && filter != nil {
+				respData, err = filter(r, respData)
+				if err != nil {
+					logger.Warn(r.Context(), "Failed to filter a remote node response", tag.Error(err))
+					WriteErrorResponse(w, &Error{
+						Code:       api.ErrorCodeBadGateway,
+						HTTPStatus: http.StatusBadGateway,
+						Message:    "failed to process remote node response",
+					})
+					return
+				}
+			}
 
 			w.Header().Set("Content-Type", resp.Header.Get("Content-Type"))
 			if resp.StatusCode >= 200 && resp.StatusCode <= 299 {
@@ -190,6 +204,81 @@ func WithRemoteNode(resolver *remotenode.Resolver, apiBasePath string) func(next
 
 		return http.HandlerFunc(fn)
 	}
+}
+
+// redactRemoteResponse applies the caller's env policy to the remote responses
+// that carry DAG env values. The remote node answers as its stored credential,
+// which may read values that the caller may not.
+func (a *API) redactRemoteResponse(r *http.Request, body []byte) ([]byte, error) {
+	switch operation, _ := r.Context().Value(remoteNodeOperationKey{}).(string); operation {
+	case "GetDAGDetails", "GetDAGSpec", "ValidateDAGSpec":
+		return a.RedactRemoteDAGEnv(r.Context(), body)
+	}
+	return body, nil
+}
+
+// RedactRemoteDAGEnv masks the env values of a remote node's DAG response, in
+// its dag and in the dag of each of its localDags, unless the caller of ctx
+// may read them. It keeps the fields it does not know, which a newer remote
+// node may add.
+func (a *API) RedactRemoteDAGEnv(ctx context.Context, body []byte) ([]byte, error) {
+	if a.requireDeveloperInScope(ctx) == nil {
+		return body, nil
+	}
+	var response map[string]json.RawMessage
+	if err := json.Unmarshal(body, &response); err != nil {
+		return nil, err
+	}
+	if err := maskRawDAGEnv(response); err != nil {
+		return nil, err
+	}
+	if raw, ok := response["localDags"]; ok {
+		var locals []map[string]json.RawMessage
+		if err := json.Unmarshal(raw, &locals); err != nil {
+			return nil, err
+		}
+		for _, local := range locals {
+			if err := maskRawDAGEnv(local); err != nil {
+				return nil, err
+			}
+		}
+		masked, err := json.Marshal(locals)
+		if err != nil {
+			return nil, err
+		}
+		response["localDags"] = masked
+	}
+	return json.Marshal(response)
+}
+
+// maskRawDAGEnv masks the env values of the DAG under the "dag" key of object.
+func maskRawDAGEnv(object map[string]json.RawMessage) error {
+	raw, ok := object["dag"]
+	if !ok {
+		return nil
+	}
+	var dag map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &dag); err != nil {
+		return err
+	}
+	rawEnv, ok := dag["env"]
+	if !ok {
+		return nil
+	}
+	var env []string
+	if err := json.Unmarshal(rawEnv, &env); err != nil {
+		return err
+	}
+	if len(env) == 0 {
+		return nil
+	}
+	masked, err := json.Marshal(maskEnvValues(env))
+	if err != nil {
+		return err
+	}
+	dag["env"] = masked
+	object["dag"], err = json.Marshal(dag)
+	return err
 }
 
 // remoteNodeResponseReader returns resp's body with its Content-Encoding
