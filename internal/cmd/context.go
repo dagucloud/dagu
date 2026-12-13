@@ -186,6 +186,10 @@ func (c *Context) LogToFile(f *os.File) {
 // Returns an initialized Context or an error if flag retrieval, configuration loading,
 // or other initialization steps fail.
 func NewContext(cmd *cobra.Command, flags []commandLineFlag) (*Context, error) {
+	return newContext(cmd, flags, false)
+}
+
+func newContext(cmd *cobra.Command, flags []commandLineFlag, runPlaced bool) (*Context, error) {
 	// Before this process starts any other.
 	launcher.KeepRunBinaryLease()
 	launcher.KeepCoordinator()
@@ -234,6 +238,10 @@ func NewContext(cmd *cobra.Command, flags []commandLineFlag) (*Context, error) {
 	requestedContextName, err := requestedCLIContextName(cmd)
 	if err != nil {
 		return nil, err
+	}
+	// A run a Dagu process placed on this host ignores the saved context.
+	if runPlaced {
+		requestedContextName = localContextName
 	}
 	selectedContextName := localContextName
 	selectedContext := &cliContext{Name: localContextName}
@@ -965,7 +973,7 @@ func NewCommand(cmd *cobra.Command, flags []commandLineFlag, runFunc func(cmd *C
 		// The marker leaves the environment before the configuration copies
 		// it, so no step of the run inherits it.
 		runPlaced := claimRunPlaced()
-		ctx, err := NewContext(cmd, flags)
+		ctx, err := newContext(cmd, flags, runPlaced)
 		if errors.Is(err, errProjectFlagUnknown) {
 			return cmd.FlagErrorFunc()(cmd, err)
 		}
