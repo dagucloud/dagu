@@ -549,9 +549,7 @@ describe('Service accounts', () => {
     expect(field).toHaveValue(dayjs(expiresAt).format('YYYY-MM-DDTHH:mm'));
     fireEvent.change(field, {
       target: {
-        value: dayjs()
-          .add(5, 'day')
-          .format('YYYY-MM-DDTHH:mm'),
+        value: dayjs().add(5, 'day').format('YYYY-MM-DDTHH:mm'),
       },
     });
     await userEvent
@@ -625,9 +623,7 @@ describe('Service accounts', () => {
     await userEvent
       .setup()
       .click(within(row('old')).getByRole('button', { name: /Actions/ }));
-    expect(
-      await screen.findByRole('menuitem', { name: 'Edit' })
-    ).toBeVisible();
+    expect(await screen.findByRole('menuitem', { name: 'Edit' })).toBeVisible();
     expect(screen.queryByRole('menuitem', { name: 'Rotate' })).toBeNull();
   });
 

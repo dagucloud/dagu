@@ -847,9 +847,7 @@ describe('APIKeysPage', () => {
 
     const userRow = (await screen.findByText('api-key-user')).closest('tr')!;
     await user.click(within(userRow).getByRole('button'));
-    expect(
-      await screen.findByRole('menuitem', { name: 'Edit' })
-    ).toBeVisible();
+    expect(await screen.findByRole('menuitem', { name: 'Edit' })).toBeVisible();
     expect(screen.queryByRole('menuitem', { name: 'Rotate' })).toBeNull();
     await user.keyboard('{Escape}');
 

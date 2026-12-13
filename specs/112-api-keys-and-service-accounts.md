@@ -24,15 +24,15 @@ Partially implemented. Implemented:
 - [A User's Key Follows Its Owner](#a-users-key-follows-its-owner):
   requests with a user's key on REST, MCP, and A2A run with its
   `effectiveAccess`, which `/api-keys` answers.
-- The [User Interface](#user-interface) without Rotate: the Service
-  accounts page, an account's page, and on the API keys page, keys of
-  users and of service accounts, the link from a service-account key to
-  its account, and the mark of a user's key whose `effectiveAccess`
-  differs from its own access.
+- The [User Interface](#user-interface): the Service accounts page, an
+  account's page, and on the API keys page, keys of users and of service
+  accounts, the link from a service-account key to its account, and the
+  mark of a user's key whose `effectiveAccess` differs from its own access.
+- [Rotation](#rotation) and its Rotate action on both pages, and each
+  key's expiry on both pages.
 
-Not implemented: [Rotation](#rotation) and its Rotate action, and the
-audit entry of an account that a [Project Delete](#project-delete)
-deletes.
+Not implemented: the audit entry of an account that a
+[Project Delete](#project-delete) deletes.
 
 ## Scope
 
@@ -242,14 +242,30 @@ and create and change accept `expiresAt`.
 
 ### Rotation
 
-The account page has a Rotate action on each key. It creates a key with the
-old key's surfaces and a name the operator gives. It sets the old key to
+```text
+Rotate "ci-bot-1"
+  1. POST  /service-accounts/{id}/keys          new key, same surfaces
+  2. PATCH /service-accounts/{id}/keys/{keyId}  ci-bot-1 expires in 7 days
+  3. show the new secret once
+```
+
+A service-account key that has not expired has a Rotate action, on its
+account's page and on the API keys page. A user's key has none, nor has a
+key whose answer names no account.
+
+Rotate creates a key on the same account with the old key's surfaces and
+description, and a name the operator gives. It then sets the old key to
 expire in 7 days, or at a time the operator gives, but never later than its
-current expiry. It shows the new secret once. When the account already
-holds 10 keys, Rotate answers 409 and changes nothing. If the new key is
-created but the old key's expiry cannot be set, the new key stays created,
-the old key keeps its previous expiry, and the UI shows the new secret and
-says the old key was not set to expire.
+current expiry. It shows the new secret once. Both keys work until the old
+one expires.
+
+- When the account already holds 10 keys, Rotate answers 409 and changes
+  nothing.
+- A time that is not in the future, or is later than the old key's current
+  expiry, is refused in the form, before any request.
+- If the new key is created but the old key's expiry cannot be set, the new
+  key stays created, the old key keeps its previous expiry, and the UI
+  shows the new secret and says the old key was not set to expire.
 
 ### Audit
 
@@ -332,7 +348,9 @@ an account to every service-account key that has none:
   account, and can create one there; the key takes the account's access,
   so the form has no access fields.
 - A service-account key on the API keys page links to its account.
-  Editing it there changes its name, description, and surfaces.
+  Editing it there changes its name, description, and surfaces. Rotate
+  there works as on its account's page.
+- Both pages show when each key expires, and mark an expired key.
 - No page changes whom a key belongs to.
 - A user's key whose `effectiveAccess` differs from its own access is
   marked and shows both.
