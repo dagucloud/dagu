@@ -53,7 +53,7 @@ func TestGatewayCallDeclinesConfirmation(t *testing.T) {
 	srv := newGatewayServer(t, nil)
 
 	_, err := GatewayCall{Access: srv.access(gatewaySecret), Connection: "docs", Tool: "confirm", Arguments: json.RawMessage(`{}`)}.Run(context.Background())
-	assertOutcome(t, err, runctx.MCPConfirmationRequired)
+	assert.Equal(t, runctx.MCPConfirmationRequired, mcpCallError(t, err).Outcome)
 	assert.Contains(t, err.Error(), `Try it on the page of connection "docs"`)
 	assert.Equal(t, []string{"decline"}, srv.answers())
 }
@@ -91,7 +91,7 @@ func TestGatewayCallRejected(t *testing.T) {
 				require.NoError(t, err)
 				assert.Equal(t, "echo ***", res.Text)
 			} else {
-				assertOutcome(t, err, tt.wantOutcome)
+				assert.Equal(t, tt.wantOutcome, mcpCallError(t, err).Outcome)
 			}
 			assert.Equal(t, tt.wantReports, access.reported())
 		})
@@ -139,7 +139,8 @@ func TestGatewayCallReportBounded(t *testing.T) {
 	defer cancel()
 
 	_, err := GatewayCall{Access: access, Connection: "docs", Tool: "leak", Arguments: json.RawMessage(`{}`)}.Run(ctx)
-	cerr := assertOutcome(t, err, runctx.MCPUpstreamUnavailable)
+	cerr := mcpCallError(t, err)
+	assert.Equal(t, runctx.MCPUpstreamUnavailable, cerr.Outcome)
 	assert.Equal(t, "the call did not finish in time", cerr.Text)
 }
 
@@ -179,7 +180,8 @@ func TestGatewayCallStatus(t *testing.T) {
 			})
 			start := time.Now()
 			_, err := GatewayCall{Access: srv.access(gatewaySecret), Connection: "docs", Tool: "leak", Arguments: json.RawMessage(`{}`)}.Run(context.Background())
-			cerr := assertOutcome(t, err, tt.wantOutcome)
+			cerr := mcpCallError(t, err)
+			assert.Equal(t, tt.wantOutcome, cerr.Outcome)
 			assert.Equal(t, tt.wantText, cerr.Text)
 			assert.Equal(t, tt.wantRetry, cerr.RetryAfter)
 			if tt.wantWait == 0 {
@@ -191,11 +193,11 @@ func TestGatewayCallStatus(t *testing.T) {
 	}
 }
 
-func assertOutcome(t *testing.T, err error, want runctx.MCPOutcome) *runctx.MCPCallError {
+// mcpCallError returns err as the *runctx.MCPCallError it must be.
+func mcpCallError(t *testing.T, err error) *runctx.MCPCallError {
 	t.Helper()
 	var cerr *runctx.MCPCallError
 	require.True(t, errors.As(err, &cerr), "error %v", err)
-	assert.Equal(t, want, cerr.Outcome)
 	return cerr
 }
 
