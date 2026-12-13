@@ -89,6 +89,26 @@ func TestCaseSetupFailure(t *testing.T) {
 	assert.Nil(t, status)
 }
 
+// A mock does not run in place of an agent.run step: it would not start the
+// agent's CLI through the rules of the agent step (Spec 103). sandbox.mode:
+// off lets the step begin them without a restricted user.
+func TestCaseRefusesMockedAgentRun(t *testing.T) {
+	t.Parallel()
+
+	ctx, _ := newCaseTestContext(t)
+	ctx.Config.Sandbox = config.SandboxConfig{Mode: config.SandboxModeOff}
+	dag := writeCaseDAG(t, ctx, "agent", "steps:\n  - id: review\n    action: agent.run\n    with: {provider: claude, prompt: Review.}\n")
+	tc := openTestCase(t, ctx, caseOptions{
+		tempDir: t.TempDir(),
+		mocks:   map[string]stepmock.Step{"review": {Results: []stepmock.Result{{Stdout: "done\n"}}}},
+	})
+
+	status, err := tc.run(dag)
+	require.NoError(t, err)
+	assert.Equal(t, ir.Failed, status.Status)
+	assert.Contains(t, caseNode(t, status, "review").Error, `agent.run step "review": a mock cannot run in place of an agent.run step`)
+}
+
 func TestCaseClose(t *testing.T) {
 	t.Parallel()
 
