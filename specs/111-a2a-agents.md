@@ -2,12 +2,12 @@
 
 ## Status
 
-Partially implemented. Not implemented:
+Partially implemented. The server still differs from this spec in five ways:
 
 - Two DAG files that declare the same `name` share their tasks: a task of one agent is found through the other.
-- A body whose `method` is `GetTask` or `CancelTask` but that is not a valid JSON-RPC request answers a JSON-RPC error, not HTTP 404, to a caller who may not run the agent.
+- A `GetTask` body without `jsonrpc` answers a JSON-RPC error, not HTTP 404, to a caller who may not run the agent.
 - A message part with no content answers a JSON-RPC parse error, not `InvalidParamsError`.
-- A refused request with an API key whose `Authorization` scheme is not spelled `Bearer`, such as `bearer`, records `auth_request_denied`.
+- An API key that fails validation, sent with a scheme spelled other than `Bearer` (such as `bearer`), records `auth_request_denied`.
 - When the run ends after the cancel's last status check, `CancelTask` can answer the ended task instead of `TaskNotCancelableError`.
 
 ## Scope
