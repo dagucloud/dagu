@@ -5,6 +5,7 @@ package a2ainbound
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -40,6 +41,9 @@ type fakeBackend struct {
 	// Queued before.
 	flipAt time.Time
 	busy   bool
+	// endOnCancel, when set, is the status a cancel leaves in place of
+	// Aborted: the run ended on its own after the cancel's last check.
+	endOnCancel ir.Status
 }
 
 type fakeRun struct {
@@ -100,7 +104,7 @@ func (b *fakeBackend) Cancel(ctx context.Context, e a2apub.Entry, id string) err
 		return ErrNotCancelable
 	}
 	b.mu.Lock()
-	b.runs[id].status = ir.Aborted
+	b.runs[id].status = cmp.Or(b.endOnCancel, ir.Aborted)
 	b.mu.Unlock()
 	return nil
 }
@@ -365,6 +369,33 @@ func TestGetAndCancelTask(t *testing.T) {
 	assert.Equal(t, -32001, missing.Error.Code)
 }
 
+// A run that completes after the cancel's last check is answered as a task
+// that cannot be canceled, and no cancellation is audited.
+func TestCancelOfARunThatEndsMeanwhile(t *testing.T) {
+	g := newRig(t, time.Second)
+	g.backend.endOnCancel = ir.Succeeded
+	id, _ := taskOf(t, g.call(t, "incident", "", "SendMessage", send("m1", map[string]any{"PROMPT": "x"}, true)))
+
+	requireErr(t, g.call(t, "incident", "", "CancelTask", map[string]any{"id": id}), -32002)
+	assert.NotContains(t, g.backend.audits, "a2a_cancel_task:"+id)
+}
+
+// The SDK cannot decode a part with no content or with two kinds of content;
+// the answer is still InvalidParamsError, not a parse error.
+func TestUndecodablePartIsInvalidParams(t *testing.T) {
+	g := newRig(t, time.Second)
+	for name, part := range map[string]any{
+		"empty": map[string]any{},
+		"two":   map[string]any{"text": "x", "data": map[string]any{"PROMPT": "x"}},
+	} {
+		msg := map[string]any{"message": map[string]any{"messageId": "m1", "role": "ROLE_USER", "parts": []any{part}}}
+		out := g.call(t, "incident", "", "SendMessage", msg)
+		require.NotNil(t, out.Error, name)
+		assert.Equal(t, -32602, out.Error.Code, name)
+	}
+	assert.Zero(t, g.backend.admitted)
+}
+
 func TestGetTaskNeedsNoExecute(t *testing.T) {
 	g := newRig(t, time.Second)
 	id, _ := taskOf(t, g.call(t, "incident", "", "SendMessage", send("m1", map[string]any{"PROMPT": "x"}, true)))
@@ -404,7 +435,11 @@ func TestEndpointStatus(t *testing.T) {
 	// Without permission to run the agent, a batch or a malformed body is
 	// answered like a message: as if the agent did not exist.
 	g.backend.mayRun = false
-	for _, raw := range []string{`[{"jsonrpc":"2.0","id":1,"method":"SendMessage"}]`, `{not json`} {
+	for _, raw := range []string{
+		`[{"jsonrpc":"2.0","id":1,"method":"SendMessage"}]`, `{not json`,
+		`{"method":"GetTask","id":1,"params":{"id":"x"}}`,
+		`{"jsonrpc":"2.0","method":"CancelTask","params":{"id":"x"}}`,
+	} {
 		resp = g.post(t, "incident", "", []byte(raw))
 		_ = resp.Body.Close()
 		assert.Equal(t, http.StatusNotFound, resp.StatusCode, raw)
