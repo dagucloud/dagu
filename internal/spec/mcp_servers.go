@@ -19,8 +19,8 @@ import (
 const ConnectionConsumerMCPServers = connection.ConsumerMCPServers
 
 const (
-	// mcpServersKey is the key of chat.completion's with and of a step's
-	// llm block.
+	// mcpServersKey is the key of the with of chat.completion and of
+	// agent.run, and of a step's llm block.
 	mcpServersKey          = "mcp_servers"
 	mcpServerKeyConnection = "connection"
 	mcpServerKeyTools      = "tools"

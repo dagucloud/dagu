@@ -36,6 +36,9 @@ type AgentRun struct {
 	// Sandbox reports that the step runs its agent CLI as a restricted user
 	// (Spec 103). It is false when the step sets no sandbox.
 	Sandbox bool `json:"sandbox,omitempty"`
+	// MCPServers are the MCP servers of the step, in the order written (Spec
+	// 095 "One Key"). Empty, not nil, when the key holds an empty list.
+	MCPServers []MCPServer `json:"mcpServers,omitzero"`
 	// PendingKeys lists the keys of the step that this version reads and
 	// does not run yet for its provider, in order. The loader refuses a step
 	// with one, so no saved DAG has it.

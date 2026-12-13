@@ -239,7 +239,7 @@ func tomlString(text string) string {
 
 // codexBridgeConfig is the bridgeConfig of codex, which writes nothing:
 // codexLaunch gives the CLI the bridge in its arguments and environment.
-func codexBridgeConfig(*sandbox.Step, string, *agenttools.Bridge) (string, func() error, error) {
+func codexBridgeConfig(*sandbox.Step, string, *agenttools.Bridge, *agenttools.MCPListener) (string, func() error, error) {
 	return "", nil, nil
 }
 

@@ -86,11 +86,20 @@ Implemented so far:
   when it starts on a connection in `needs_reconnect`, or on an `invalid`
   app, counts as failed on that connection for the failure cause of its
   run, as Spec 107 [Run Records](107-connections.md#run-records) states.
+- `mcp_servers` on `agent.run` of `claude` in a local run: the step
+  makes the checks of `chat.completion` when each attempt starts, and the
+  CLI reaches the gateway of the attempt through the
+  [Loopback Listener](#loopback-listener), under the same policy, with
+  the limits of a request of [Limits](#limits) and `tool_not_offered`.
+  The check at start of Spec 091
+  [Stream of claude](091-agent-node.md#stream-of-claude) applies, and the
+  node status has the same record. As for `chat.completion`, no worker
+  runs such a DAG.
 
-`mcp_servers` on `agent.run` and `harness.run`, the
-[Loopback Listener](#loopback-listener), `chat.completion` on a worker,
-and the [User Interface](#user-interface) come later. Until then
-`dagu validate` refuses `mcp_servers` on `agent.run` and `harness.run`
+`mcp_servers` on `agent.run` of `codex` and on `harness.run`,
+`chat.completion` and `agent.run` on a worker, and the
+[User Interface](#user-interface) come later. Until then `dagu validate`
+refuses `mcp_servers` on `codex` `agent.run` steps and on `harness.run`
 steps.
 
 The gateway comes in this order, each step working on its own:
@@ -106,7 +115,8 @@ The gateway comes in this order, each step working on its own:
    when the step starts. Implemented.
 3. The calls of `chat.completion` in a local run. Implemented.
 4. The [Records](#records), `agent.run` of `claude` in a local run, and
-   `chat.completion` on a worker. The Records are implemented.
+   `chat.completion` on a worker. The Records and `agent.run` of `claude`
+   in a local run are implemented.
 5. `harness.run` of `claude` in a local run, and the user interface.
 6. `harness.run` of `claude` on a worker, and `codex`.
 
@@ -842,6 +852,13 @@ steps:
   connection through the gateway, a write tool outside `unattended` gets
   `approval_required` and is never sent, each call has its line in the
   step log, and no file of the run holds the stored value.
+- `conformance/spec091_agent_node/gateway_test.go`: an `agent.run` step
+  of `claude` in a local run gets the server `dagu_gateway` with a new
+  secret for each attempt and the allow rule of each offered tool, an
+  attempt that sends the gateway no request fails with
+  `gateway_unavailable`, the calls of the retry follow the policy of
+  `chat.completion` and `tool_not_offered`, and no argument, variable, or
+  file of the run holds a secret.
 
 Each change that implements a part of this spec adds its tests here and
 updates [Status](#status).

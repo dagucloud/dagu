@@ -65,9 +65,9 @@ type claudeStream struct {
 	// result is the last message of the type result.
 	result *claudeEvent
 	// initSeen is set by the first event system/init, and bridgeConnected
-	// when that event gives the server of the tool bridge the status
-	// connected.
-	initSeen, bridgeConnected bool
+	// and gatewayConnected when that event gives the server of the tool
+	// bridge or of the MCP gateway the status connected.
+	initSeen, bridgeConnected, gatewayConnected bool
 }
 
 // maxStreamLine is the longest line of the stream that Dagu reads. A longer
@@ -121,7 +121,9 @@ func (s *claudeStream) readLine(line []byte) {
 	switch event.Type {
 	case "system":
 		if event.isInit() && !s.initSeen {
-			s.initSeen, s.bridgeConnected = true, event.bridgeConnected()
+			s.initSeen = true
+			s.bridgeConnected = event.connected(agenttools.BridgeServerName)
+			s.gatewayConnected = event.connected(agenttools.MCPGatewayServerName)
 		}
 	case "assistant":
 		s.lastAssistantError = event.Error
@@ -153,10 +155,10 @@ func parseEvent(line []byte) (*claudeEvent, bool) {
 // isInit reports whether the event is system/init.
 func (e *claudeEvent) isInit() bool { return e.Type == "system" && e.Subtype == "init" }
 
-// bridgeConnected reports whether the event gives the server of the tool
-// bridge the status connected.
-func (e *claudeEvent) bridgeConnected() bool {
-	return slices.Contains(e.MCPServers, claudeMCPStatus{Name: agenttools.BridgeServerName, Status: mcpConnectedStatus})
+// connected reports whether the event gives the MCP server name the status
+// connected.
+func (e *claudeEvent) connected(name string) bool {
+	return slices.Contains(e.MCPServers, claudeMCPStatus{Name: name, Status: mcpConnectedStatus})
 }
 
 // structuredOutputTool is the tool of the CLI that carries the typed result.
@@ -215,9 +217,10 @@ func parseClaudeStream(stdout io.Reader) (agentStream, error) {
 // transcript implements agentStream.
 func (s *claudeStream) transcript(exitCode int) agentTranscript {
 	transcript := agentTranscript{
-		toolCalls:       s.toolCalls,
-		outcome:         classifyClaude(exitCode, s),
-		bridgeUnreached: s.initSeen && !s.bridgeConnected,
+		toolCalls:        s.toolCalls,
+		outcome:          classifyClaude(exitCode, s),
+		bridgeUnreached:  s.initSeen && !s.bridgeConnected,
+		gatewayConnected: s.gatewayConnected,
 	}
 	if result := s.result; result != nil {
 		if result.Result != nil {

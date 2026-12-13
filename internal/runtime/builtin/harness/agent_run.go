@@ -97,14 +97,14 @@ type agentDialect struct {
 	emptyWorkDir bool
 	// launch returns the command of the CLI for one attempt.
 	launch func(in agentInvocation) agentCommand
-	// bridgeConfig writes what tells the CLI about bridge, or about no bridge
-	// when it is nil, either in configDir, the config directory of the
-	// attempt that the adapter made, or in a new folder of step that the CLI
-	// can read and cannot change. It returns what launch passes to the CLI,
-	// or "" for nothing, with the func that removes what it wrote. That func
-	// may be nil when the dialect has nothing to remove, such as a file in
-	// configDir, which the adapter removes.
-	bridgeConfig func(step *sandbox.Step, configDir string, bridge *agenttools.Bridge) (string, func() error, error)
+	// bridgeConfig writes what tells the CLI about bridge and gateway, or
+	// about none when they are nil, either in configDir, the config
+	// directory of the attempt that the adapter made, or in a new folder of
+	// step that the CLI can read and cannot change. It returns what launch
+	// passes to the CLI, or "" for nothing, with the func that removes what
+	// it wrote. That func may be nil when the dialect has nothing to remove,
+	// such as a file in configDir, which the adapter removes.
+	bridgeConfig func(step *sandbox.Step, configDir string, bridge *agenttools.Bridge, gateway *agenttools.MCPListener) (string, func() error, error)
 	// bridgeToolPrefix starts the name that the CLI gives a tool of the
 	// bridge, and maxToolNameLen is the longest such name that it accepts.
 	bridgeToolPrefix string
@@ -116,14 +116,18 @@ type agentDialect struct {
 	mountSkills func(ctx context.Context, step *sandbox.Step, skillsDir skillsDirFunc, skills []ir.SkillEntry) (string, func() error, error)
 	// parse reads stdout, all that the CLI wrote there.
 	parse func(stdout io.Reader) (agentStream, error)
-	// bridgeUnreached, when set, follows the file at path, the stdout of the
+	// serversUnreached, when set, follows the file at path, the stdout of the
 	// running CLI, and reports whether the CLI tells that it did not reach
-	// the tool bridge. It returns false once exited is closed. It is nil for
-	// a CLI that tells nothing about the bridge while it runs.
-	bridgeUnreached func(path string, exited <-chan struct{}) bool
+	// one of the MCP servers servers. It returns false once exited is
+	// closed. It is nil for a CLI that tells nothing about its MCP servers
+	// while it runs.
+	serversUnreached func(path string, exited <-chan struct{}, servers []string) bool
 	// bridgeMissed tells, once the CLI exited, why the CLI of an attempt
 	// with transcript did not reach bridge, or "" when it reached it.
 	bridgeMissed func(transcript agentTranscript, bridge *agenttools.Bridge) string
+	// gatewayMissed tells the same of the MCP gateway of the step. It is nil
+	// for a CLI that this version gives no gateway.
+	gatewayMissed func(transcript agentTranscript, gateway *agenttools.MCPListener) string
 	// toolCalls returns the tool calls of an attempt with transcript and
 	// bridge, which is nil for an attempt with no bridge.
 	toolCalls func(transcript agentTranscript, bridge *agenttools.Bridge) []string
@@ -142,8 +146,8 @@ var agentDialects = map[string]agentDialect{
 	connection.ConsumerClaude: {
 		launch: claudeLaunch, bridgeConfig: writeMCPConfig,
 		bridgeToolPrefix: bridgeToolPrefix, maxToolNameLen: maxCLIToolNameLen,
-		mountSkills: mountSkills, parse: parseClaudeStream, bridgeUnreached: bridgeUnreached,
-		bridgeMissed: claudeBridgeMissed, toolCalls: claudeToolCalls,
+		mountSkills: mountSkills, parse: parseClaudeStream, serversUnreached: serversUnreached,
+		bridgeMissed: claudeBridgeMissed, gatewayMissed: claudeGatewayMissed, toolCalls: claudeToolCalls,
 	},
 	connection.ConsumerCodex: {
 		check: checkCodexHost, emptyWorkDir: true, launch: codexLaunch, bridgeConfig: codexBridgeConfig,
@@ -188,9 +192,11 @@ type agentInvocation struct {
 	// tools holds the tool keys of the step. It is nil when the step has
 	// none.
 	tools *ir.AgentCLIConfig
-	// bridge is the tool bridge of the attempt, or nil when it has none, and
+	// bridge is the tool bridge of the attempt, or nil when it has none,
+	// gateway the listener of its MCP gateway, or nil when it has none, and
 	// bridgeConfig what the dialect's bridgeConfig returned.
 	bridge       *agenttools.Bridge
+	gateway      *agenttools.MCPListener
 	bridgeConfig string
 	// agentDir is the agent directory of the mounted skills. It is empty
 	// when the step has no skill.
@@ -226,8 +232,10 @@ type agentTranscript struct {
 	// outcome is the class of the attempt.
 	outcome agentOutcome
 	// bridgeUnreached reports that the CLI told that it did not reach the
-	// tool bridge.
-	bridgeUnreached bool
+	// tool bridge, and gatewayConnected that it told that it connected to
+	// the MCP gateway.
+	bridgeUnreached  bool
+	gatewayConnected bool
 	// usage is the token usage that the CLI reported, with no provider and
 	// no model, or nil when it reported none.
 	usage *ir.ModelUsage
@@ -390,6 +398,15 @@ func (a *agentHarness) run(ctx context.Context) error {
 		}()
 		secrets = append(secrets, bridge.Secret())
 	}
+	// The gateway and its listener end with the attempt.
+	gateway, closeGateway, err := a.startGateway(ctx, registry, conn.stepLog)
+	if err != nil {
+		return err
+	}
+	defer closeGateway()
+	if gateway != nil {
+		secrets = append(secrets, gateway.Secret())
+	}
 	masker := masking.NewValueMasker(secrets)
 	// The system text lists the skills that the bridge serves, as the system
 	// message of Spec 090 does.
@@ -401,7 +418,7 @@ func (a *agentHarness) run(ctx context.Context) error {
 		}
 	}
 
-	bridgeConfig, removeBridgeConfig, err := a.dialect.bridgeConfig(sandbox.FromContext(ctx), conn.configDir, bridge)
+	bridgeConfig, removeBridgeConfig, err := a.dialect.bridgeConfig(sandbox.FromContext(ctx), conn.configDir, bridge, gateway)
 	if err != nil {
 		return executor.NewAgentError(executor.AgentKindError, 1, reasonMCPConfig, err)
 	}
@@ -457,7 +474,7 @@ func (a *agentHarness) run(ctx context.Context) error {
 	}
 	command := a.dialect.launch(agentInvocation{
 		attempt: cfg, configDir: conn.configDir, workDir: workDir, prompt: prompt, model: model, effort: run.Effort, system: system,
-		tools: run.CLI, bridge: bridge, bridgeConfig: bridgeConfig,
+		tools: run.CLI, bridge: bridge, gateway: gateway, bridgeConfig: bridgeConfig,
 		agentDir: agentDir, timeout: a.step.Timeout, maxTurns: run.MaxToolIterations, jsonSchema: string(jsonSchema),
 		schemaFile: schemaFile,
 	})
@@ -468,8 +485,16 @@ func (a *agentHarness) run(ctx context.Context) error {
 			return errors.New("agent.run: an argument of the CLI holds the value of a secret of the run, which never goes in the arguments of the CLI")
 		}
 	}
-	watchBridge := bridge != nil && a.dialect.bridgeUnreached != nil
-	exitCode, waitErr, err := a.runCLI(ctx, cfg, command, spool, watchBridge, conn)
+	var watched []string
+	if a.dialect.serversUnreached != nil {
+		if bridge != nil {
+			watched = append(watched, agenttools.BridgeServerName)
+		}
+		if gateway != nil {
+			watched = append(watched, agenttools.MCPGatewayServerName)
+		}
+	}
+	exitCode, waitErr, err := a.runCLI(ctx, cfg, command, spool, watched, conn)
 	if err != nil {
 		return err
 	}
@@ -494,12 +519,15 @@ func (a *agentHarness) run(ctx context.Context) error {
 	outcome := transcript.outcome
 	// The exited CLI decides the check at start, so the result does not
 	// depend on whether the early stop of runCLI came first.
-	var bridgeMissed string
+	var missedReason, missed string
 	if bridge != nil {
-		bridgeMissed = a.dialect.bridgeMissed(transcript, bridge)
+		missedReason, missed = reasonBridgeUnavailable, a.dialect.bridgeMissed(transcript, bridge)
 	}
-	bridgeFailed := bridgeMissed != ""
-	if outcome.kind == executor.AgentKindOK && !bridgeFailed {
+	if missed == "" && gateway != nil {
+		missedReason, missed = reasonGatewayUnavailable, a.dialect.gatewayMissed(transcript, gateway)
+	}
+	checkFailed := missed != ""
+	if outcome.kind == executor.AgentKindOK && !checkFailed {
 		if saveErr != nil {
 			return a.endAttempt(conn, executor.NewAgentError(executor.AgentKindError, 1, reasonStdout, saveErr))
 		}
@@ -522,12 +550,13 @@ func (a *agentHarness) run(ctx context.Context) error {
 		return nil
 	}
 
-	// A bridge that the CLI did not reach fails the attempt with
-	// bridge_unavailable; a failure of the kind auth_required or
-	// rate_limited keeps its kind (Spec 091, "Check at start").
+	// A bridge or a gateway that the CLI did not reach fails the attempt
+	// with bridge_unavailable or gateway_unavailable; a failure of the kind
+	// auth_required or rate_limited keeps its kind (Spec 091, "Check at
+	// start").
 	kind, reason, detail := outcome.kind, outcome.reason, outcome.detail
-	if bridgeFailed && !keepsAgentKind(kind) {
-		kind, reason, detail = executor.AgentKindError, reasonBridgeUnavailable, bridgeMissed
+	if checkFailed && !keepsAgentKind(kind) {
+		kind, reason, detail = executor.AgentKindError, missedReason, missed
 	}
 	// The CLI has exited, so the relay settles the reason that the gateway
 	// gave the latest request. Its kind and reason replace those of the CLI
@@ -535,7 +564,7 @@ func (a *agentHarness) run(ctx context.Context) error {
 	// log, which masks it.
 	cause := conn.failed(errors.Join(errors.New(detail), saveErr))
 	if failure, ok := errors.AsType[*aigateway.Failure](conn.relay.Failure()); ok {
-		if failureKind := executor.AgentFailureKind(failure.Reason.Kind()); !bridgeFailed || keepsAgentKind(failureKind) {
+		if failureKind := executor.AgentFailureKind(failure.Reason.Kind()); !checkFailed || keepsAgentKind(failureKind) {
 			kind, reason = failureKind, string(failure.Reason)
 		}
 	}
@@ -684,7 +713,7 @@ func holdsSecret(text string, secrets []string) bool {
 }
 
 // keepsAgentKind reports whether a failure of kind keeps its kind when the
-// CLI did not reach the tool bridge.
+// CLI did not reach the tool bridge or the MCP gateway.
 func keepsAgentKind(kind executor.AgentFailureKind) bool {
 	return kind == executor.AgentKindAuthRequired || kind == executor.AgentKindRateLimited
 }
@@ -700,9 +729,9 @@ func (a *agentHarness) endAttempt(conn *modelConnection, failure *executor.Agent
 // in spool, and keeps the tail of its stderr in stderrTail. It returns the
 // exit code and the error of the process, or err when the CLI did not
 // start. The step's timeout or cancel stops the CLI with the exit code 124.
-// With watchBridge, it also stops the CLI once it tells that it did not
-// reach the tool bridge (Spec 091, "Check at start").
-func (a *agentHarness) runCLI(ctx context.Context, cfg providerConfig, command agentCommand, spool *os.File, watchBridge bool, conn *modelConnection) (exitCode int, waitErr, err error) {
+// It also stops the CLI once it tells that it did not reach one of the MCP
+// servers (Spec 091, "Check at start").
+func (a *agentHarness) runCLI(ctx context.Context, cfg providerConfig, command agentCommand, spool *os.File, servers []string, conn *modelConnection) (exitCode int, waitErr, err error) {
 	a.mu.Lock()
 	// Checked under the lock that registers the process, so a stop either
 	// keeps it from starting or finds it to stop.
@@ -755,7 +784,7 @@ func (a *agentHarness) runCLI(ctx context.Context, cfg providerConfig, command a
 	waitDone := make(chan error, 1)
 	go func() { waitDone <- process.Wait() }()
 	var unreached chan struct{}
-	if watchBridge {
+	if len(servers) > 0 {
 		unreached = make(chan struct{})
 		exited := make(chan struct{})
 		watched := make(chan struct{})
@@ -765,7 +794,7 @@ func (a *agentHarness) runCLI(ctx context.Context, cfg providerConfig, command a
 		}()
 		go func() {
 			defer close(watched)
-			if a.dialect.bridgeUnreached(spool.Name(), exited) {
+			if a.dialect.serversUnreached(spool.Name(), exited, servers) {
 				close(unreached)
 			}
 		}()
@@ -777,7 +806,7 @@ func (a *agentHarness) runCLI(ctx context.Context, cfg providerConfig, command a
 			<-waitDone
 			return 124, ctx.Err(), nil
 		case <-unreached:
-			// Not a stop of the step: the attempt reports the bridge.
+			// Not a stop of the step: the attempt reports the server.
 			unreached = nil
 			_, _ = process.Stop(cmdutil.StopRequest{Intent: cmdutil.ForceTermination()})
 		case waitErr := <-waitDone:

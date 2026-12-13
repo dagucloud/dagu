@@ -42,6 +42,7 @@ const (
 	initLine  = `{"type":"system","subtype":"init","model":"sonnet","mcp_servers":[]}`
 	initDagu  = `{"type":"system","subtype":"init","model":"sonnet","mcp_servers":[{"name":"dagu","status":"connected"}]}`
 	initNoDag = `{"type":"system","subtype":"init","model":"sonnet","mcp_servers":[{"name":"dagu","status":"failed"}]}`
+	initGate  = `{"type":"system","subtype":"init","model":"sonnet","mcp_servers":[{"name":"dagu_gateway","status":"connected"}]}`
 	done      = `{"type":"result","subtype":"success","is_error":false,"num_turns":1,"result":"done"}`
 )
 
@@ -115,6 +116,13 @@ func play(scenario string, n int, config mcpConfig) {
 	case "unreached":
 		fmt.Println(initNoDag)
 		waitForStop()
+	case "gateway":
+		// The first attempt reports the gateway as connected and never
+		// calls it.
+		if n == 1 {
+			emit(0, initGate, done)
+		}
+		gateway(config.MCPServers["dagu_gateway"])
 	default:
 		fmt.Fprintf(os.Stderr, "unknown scenario %q\n", scenario)
 		os.Exit(64)
@@ -145,6 +153,33 @@ func bridge(server mcpServer) {
 	fmt.Printf(`{"type":"assistant","message":{"content":[{"type":"text","text":"bridge secret %s"}]}}`+"\n", server.secret())
 	callBridge(server.URL, server.Headers, bridgeCalls, func(int, string) {}, func(_ int, call bridgeCall) {
 		fmt.Printf(`{"type":"assistant","message":{"content":[{"type":"tool_use","name":"mcp__dagu__%s"}]}}`+"\n", call.Name)
+	})
+	fmt.Println(done)
+}
+
+// gatewayCalls are the calls of the gateway scenario, in order.
+var gatewayCalls = []bridgeCall{
+	{Name: "docs__search", Args: map[string]any{"q": "notes"}},
+	{Name: "docs__delete"},
+	{Name: "nothing"},
+}
+
+// gateway calls the tools of server, the server dagu_gateway of the MCP
+// config, with gatewayCalls, and prints each as a tool_use. It fails when a
+// variable of its environment holds the secret of the gateway, and prints
+// the secret to stderr and in the stream, which Dagu masks in both.
+func gateway(server mcpServer) {
+	for _, entry := range os.Environ() {
+		if strings.Contains(entry, server.secret()) {
+			fmt.Fprintln(os.Stderr, "a variable holds the secret of the gateway")
+			os.Exit(1)
+		}
+	}
+	fmt.Println(initGate)
+	fmt.Fprintf(os.Stderr, "gateway secret %s\n", server.secret())
+	fmt.Printf(`{"type":"assistant","message":{"content":[{"type":"text","text":"gateway secret %s"}]}}`+"\n", server.secret())
+	callBridge(server.URL, server.Headers, gatewayCalls, func(int, string) {}, func(_ int, call bridgeCall) {
+		fmt.Printf(`{"type":"assistant","message":{"content":[{"type":"tool_use","name":"mcp__dagu_gateway__%s"}]}}`+"\n", call.Name)
 	})
 	fmt.Println(done)
 }

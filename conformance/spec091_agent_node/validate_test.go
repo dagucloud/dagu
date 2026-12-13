@@ -33,6 +33,7 @@ func TestValidateRejects(t *testing.T) {
 		{"invalid_provider_reference.yaml", []string{"field 'with.provider': provider must be a literal name, not a reference"}},
 		{"invalid_codex_builtin.yaml", []string{`field 'with.tools.builtin.read': the provider "codex" has no built-in tool "read"`}},
 		{"invalid_mcp_servers.yaml", []string{`field 'steps.review.with.mcp_servers': key "mcp_servers" of agent.run is not supported by this version of Dagu yet`}},
+		{"invalid_mcp_servers_inline.yaml", []string{`with.mcp_servers[0]': the entry "docs" is an inline entry`}},
 		{"invalid_tools_list.yaml", []string{"field 'with.tools': the list form of tools is valid on chat.completion only, and it is deprecated; an agent.run step lists its DAG tools in the key dags"}},
 		{"invalid_unknown_key.yaml", []string{`with.api_tokn: unknown field "api_tokn"`}},
 		{"invalid_no_prompt.yaml", []string{"field 'with.prompt': agent.run needs a prompt"}},

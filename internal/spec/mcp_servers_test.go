@@ -153,3 +153,36 @@ func TestMCPServersErrors(t *testing.T) {
 		})
 	}
 }
+
+// An agent.run step of claude takes mcp_servers as chat.completion does, and
+// declares each connection with the consumer mcp_servers, so no worker runs
+// it. Its errors name the key of the step.
+func TestAgentRunMCPServers(t *testing.T) {
+	t.Parallel()
+
+	const head = "steps:\n  - action: agent.run\n    with:\n      provider: claude\n      connection: anthropic-main\n      model: m\n      prompt: Hi.\n      mcp_servers: "
+	dag, err := spec.LoadYAML(context.Background(), []byte(head+"[docs, {connection: tracker, tools: [search], unattended: [search]}]\n"))
+	require.NoError(t, err)
+	assert.Equal(t, []ir.MCPServer{
+		{Connection: "docs"},
+		{Connection: "tracker", Tools: []string{"search"}, Unattended: []string{"search"}},
+	}, dag.Steps[0].AgentRun.MCPServers)
+	assert.Equal(t, []ir.ConnectionRef{
+		{Name: "docs", Consumers: []string{spec.ConnectionConsumerMCPServers}},
+		{Name: "tracker", Consumers: []string{spec.ConnectionConsumerMCPServers}},
+	}, dag.MCPConnections)
+	assert.Contains(t, spec.ConnectionConsumers(dag), spec.ConnectionConsumerMCPServers)
+
+	dag, err = spec.LoadYAML(context.Background(), []byte(head+"[]\n"))
+	require.NoError(t, err)
+	require.NotNil(t, dag.Steps[0].AgentRun.MCPServers, "an empty list stays apart from no key")
+
+	for servers, wantErr := range map[string]string{
+		"null":                                   "with.mcp_servers': mcp_servers must be a list of entries, got null",
+		"[work/gmail]":                           `with.mcp_servers[0]': the entry "work/gmail" names a Google preset`,
+		"[{name: docs, url: \"https://x/mcp\"}]": `with.mcp_servers[0]': the entry "docs" is an inline entry`,
+	} {
+		_, err := spec.LoadYAML(context.Background(), []byte(head+servers+"\n"))
+		require.ErrorContains(t, err, wantErr, servers)
+	}
+}

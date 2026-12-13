@@ -61,7 +61,7 @@ func TestClaudeStreamLines(t *testing.T) {
 
 // The first event system/init tells whether the CLI reached the server dagu
 // of the tool bridge: only the status connected counts, also when the event
-// spans writes, and a later event changes nothing. bridgeUnreached, which
+// spans writes, and a later event changes nothing. serversUnreached, which
 // follows the stdout file of a running CLI, gives the same verdict.
 func TestClaudeStreamInit(t *testing.T) {
 	t.Parallel()
@@ -84,12 +84,29 @@ func TestClaudeStreamInit(t *testing.T) {
 
 		spool := filepath.Join(t.TempDir(), "stdout")
 		require.NoError(t, os.WriteFile(spool, []byte(text), 0o600))
-		assert.Equal(t, !connected, bridgeUnreached(spool, nil), servers)
+		assert.Equal(t, !connected, serversUnreached(spool, nil, []string{"dagu"}), servers)
 	}
 	assert.False(t, readStream(`{"type":"result","subtype":"success","is_error":false}`).initSeen)
 }
 
-// bridgeUnreached gives no verdict for a CLI that exits before its event
+// The first event system/init tells apart the server dagu_gateway of the MCP
+// gateway, and serversUnreached needs each server that it watches to be
+// connected.
+func TestClaudeStreamGatewayInit(t *testing.T) {
+	t.Parallel()
+	text := `{"type":"system","subtype":"init","mcp_servers":[{"name":"dagu","status":"connected"},{"name":"dagu_gateway","status":"failed"}]}` + "\n"
+	stream := readStream(text)
+	assert.True(t, stream.bridgeConnected)
+	assert.False(t, stream.gatewayConnected)
+	assert.True(t, readStream(strings.Replace(text, "failed", "connected", 1)).gatewayConnected)
+
+	spool := filepath.Join(t.TempDir(), "stdout")
+	require.NoError(t, os.WriteFile(spool, []byte(text), 0o600))
+	assert.False(t, serversUnreached(spool, nil, []string{"dagu"}))
+	assert.True(t, serversUnreached(spool, nil, []string{"dagu", "dagu_gateway"}))
+}
+
+// serversUnreached gives no verdict for a CLI that exits before its event
 // system/init, or whose stream has no such event in its first
 // maxInitWatchBytes.
 func TestBridgeUnreachedNoInit(t *testing.T) {
@@ -102,7 +119,7 @@ func TestBridgeUnreachedNoInit(t *testing.T) {
 	} {
 		spool := filepath.Join(t.TempDir(), "stdout")
 		require.NoError(t, os.WriteFile(spool, []byte(text), 0o600))
-		assert.False(t, bridgeUnreached(spool, exited), name)
+		assert.False(t, serversUnreached(spool, exited, []string{"dagu"}), name)
 	}
 }
 

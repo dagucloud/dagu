@@ -539,8 +539,8 @@ func TestAgentRunClaudeTypedResult(t *testing.T) {
 func TestAgentRunNoBridgeCleanup(t *testing.T) {
 	t.Parallel()
 	run := newAgentRun(t, ir.AgentRun{Connection: "anthropic-main", Model: "claude-sonnet-4-6", Prompt: "Review."}, nil)
-	run.exec.(*agentHarness).dialect.bridgeConfig = func(_ *sandbox.Step, configDir string, bridge *agenttools.Bridge) (string, func() error, error) {
-		content, err := claudeMCPConfig(bridge)
+	run.exec.(*agentHarness).dialect.bridgeConfig = func(_ *sandbox.Step, configDir string, bridge *agenttools.Bridge, gateway *agenttools.MCPListener) (string, func() error, error) {
+		content, err := claudeMCPConfig(bridge, gateway)
 		if err != nil {
 			return "", nil, err
 		}

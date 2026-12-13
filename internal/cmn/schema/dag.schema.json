@@ -7427,6 +7427,10 @@
         },
         "max_tool_iterations": { "type": "integer", "minimum": 1, "description": "Limit of turns of the CLI. An attempt that reaches it before an answer fails. This differs from chat.completion, where reaching the limit does not fail the step." },
         "max_tool_calls": { "type": "integer", "minimum": 1, "default": 100, "description": "Limit of the calls of the tool bridge in one attempt." },
+        "mcp_servers": {
+          "$ref": "#/definitions/mcpServers",
+          "description": "MCP servers that the CLI reaches through the MCP gateway of the step, each an mcp connection (Spec 095). This version runs them for claude in a local run; dagu validate refuses them on a codex step."
+        },
         "sandbox": {
           "type": "boolean",
           "default": false,
@@ -7445,7 +7449,8 @@
             "required": ["provider"]
           },
           "then": {
-            "properties": { "tools": { "not": { "required": ["builtin"] } } }
+            "properties": { "tools": { "not": { "required": ["builtin"] } } },
+            "not": { "required": ["mcp_servers"] }
           }
         }
       ],
@@ -8851,7 +8856,7 @@
           }
         ]
       },
-      "description": "MCP servers that the step reaches through the MCP gateway, each an mcp connection. In this version a step with mcp_servers checks them when it starts and then fails with mcp_calls_not_enabled."
+      "description": "MCP servers that the step reaches through the MCP gateway, each an mcp connection."
     },
     "modelFiles": {
       "oneOf": [
