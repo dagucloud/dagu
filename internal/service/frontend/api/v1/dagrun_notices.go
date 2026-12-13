@@ -103,7 +103,7 @@ func (n *runNotices) record(changes []*eventstore.DAGRunStatusSnapshot) {
 		n.last = max(n.clock().UnixMilli(), n.last+1)
 		status := change.DAGRunStatus()
 		run := toActivityRun(status)
-		if isUnsuccessfulEnd(status.Status) {
+		if isUnsuccessfulStatus(status.Status) {
 			step, message := firstFailure(status)
 			if step != "" {
 				run.FailedStep = &step
@@ -119,15 +119,6 @@ func (n *runNotices) record(changes []*eventstore.DAGRunStatusSnapshot) {
 	}
 	if extra := len(n.changes) - runNoticeLimit; extra > 0 {
 		n.changes = slices.Delete(n.changes, 0, extra)
-	}
-}
-
-func isUnsuccessfulEnd(status ir.Status) bool {
-	switch status {
-	case ir.Failed, ir.PartiallySucceeded, ir.Aborted, ir.Rejected:
-		return true
-	default:
-		return false
 	}
 }
 
