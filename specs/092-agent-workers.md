@@ -39,6 +39,10 @@ On main:
   to the gateway in the coordinator, within the limits of [Spec 094](094-ai-gateway.md#status).
 - A worker reports the status of each step, with its child runs, to the coordinator. A task carries
   a snapshot of each skill of its DAG.
+- A coordinator sends an attempt on a worker the files of a skill as the contract of
+  [`agent.run` on a worker](#agentrun-on-a-worker) states. No step uses them while an `agent.run`
+  step on a worker is refused. Only a step of the DAG of the dispatched attempt gets them: a step of
+  a child DAG that runs in the process of the worker fails its mount with `skills_mount`.
 
 Not implemented yet: one restricted user for each run
 ([Spec 103](103-untrusted-steps.md#the-restricted-user)), the checks of a user before a run gets
@@ -305,7 +309,14 @@ The contract adds to what main has, the status of each step and the skill snapsh
   The references to them travel in the step status, so they follow the rules of step status.
 - The worker gets every file of the version of each skill that the run names, for every provider.
   A `claude` step mounts them under the access rules of
-  [Spec 091](091-agent-node.md#skills-of-claude) for the configured mode.
+  [Spec 091](091-agent-node.md#skills-of-claude) for the configured mode. The coordinator sends an
+  attempt only the skills that a step of its DAG names, each in the version that the step names, and
+  only while the attempt and the step run. A skill that the worker cannot get in that version, whole,
+  fails the attempt with `skills_mount`. The worker keeps the files of a skill for the attempt in a
+  folder that only the worker user can write, and each execution of a step in the attempt mounts
+  them from there after it checks the version again. The coordinator sends each skill to an attempt
+  at most three times: once, and again after a transfer that failed. The limits apply per
+  coordinator process; a restart or another replica starts a fresh count.
 
 A step with a model connection sends its model requests through the relay to the gateway in the
 coordinator ([Spec 094](094-ai-gateway.md#where-the-gateway-runs)), not through the proxy. The

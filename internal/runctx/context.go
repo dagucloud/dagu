@@ -97,6 +97,10 @@ type Context struct {
 	// from which an agent.run step mounts its skills. It is empty when the
 	// run has none.
 	SkillsDir string
+	// SkillFiles gives the skills of an agent.run step in place of
+	// SkillsDir. A run on a worker gets them from the coordinator. It is nil
+	// when the run reads SkillsDir.
+	SkillFiles SkillFiles
 	// RunWorkDir is the work directory of the run (DAG_RUN_WORK_DIR). Unlike
 	// the variable, a step cannot change it.
 	RunWorkDir string
@@ -659,6 +663,21 @@ func WithModelGateway(gateway ModelGateway) ContextOption {
 func WithSkillsDir(dir string) ContextOption {
 	return func(o *contextOptions) {
 		o.SkillsDir = dir
+	}
+}
+
+// SkillFiles gives a step the files of a version of a skill (Spec 092).
+type SkillFiles interface {
+	// SkillsDir returns a skills directory that holds the version of entry
+	// that the step stepName of the DAG dagName names. The caller reads it as
+	// the skills directory of a local run, which checks the version again.
+	SkillsDir(ctx context.Context, dagName, stepName string, entry ir.SkillEntry) (string, error)
+}
+
+// WithSkillFiles sets the source of the files of the run's skills.
+func WithSkillFiles(files SkillFiles) ContextOption {
+	return func(o *contextOptions) {
+		o.SkillFiles = files
 	}
 }
 
