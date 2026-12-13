@@ -154,9 +154,29 @@ type queue struct {
 	scanRetryNeeded bool
 	generationSet   bool
 	parked          bool
-	needsWorker     atomic.Bool
-	inflight        atomic.Int32
-	mu              sync.Mutex
+	// waitsForWorker reports that the scan holds a run until an eligible
+	// worker registers.
+	waitsForWorker bool
+	inflight       atomic.Int32
+	// running counts the queue's runs this processor launched and waits
+	// for. Their end always wakes a pass; the end of another run may not.
+	running atomic.Int32
+	mu      sync.Mutex
+}
+
+// parkedWait is what a parked queue scan waits for that changes no queue
+// file, so that no event reports it.
+type parkedWait struct {
+	name  string
+	queue *queue
+	// generation is the one the scan parked at.
+	generation queueScanGeneration
+	// worker reports a run held until an eligible worker registers.
+	worker bool
+	// capacity reports a queue whose capacity could not be read, or a full
+	// queue with a slot held by a run whose end may wake no pass: one
+	// another process started, or one a worker runs.
+	capacity bool
 }
 
 type workerEligibilityGeneration struct {
@@ -207,9 +227,35 @@ func (q *queue) scanPosition(generation queueScanGeneration, now time.Time) (str
 	}
 	// Keep a worker wait across pages and unrelated wakes until a fresh scan.
 	if !q.parked && q.scanCursor == "" {
-		q.needsWorker.Store(false)
+		q.waitsForWorker = false
 	}
 	return q.scanCursor, q.parked
+}
+
+func (q *queue) waitForWorker() {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	q.waitsForWorker = true
+}
+
+// parkedWait returns what the queue's parked scan waits for that no event
+// reports, and false when it waits for nothing of the kind.
+func (q *queue) parkedWait(name string) (parkedWait, bool) {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	if !q.parked {
+		return parkedWait{}, false
+	}
+	capacity := q.scanGeneration.capacity
+	wait := parkedWait{
+		name:       name,
+		queue:      q,
+		generation: q.scanGeneration,
+		worker:     q.waitsForWorker && q.scanGeneration.workers.enabled,
+		capacity: capacity.availability != queueCapacityAvailable ||
+			(capacity.freeSlots() <= 0 && capacity.holders() > int(q.running.Load())),
+	}
+	return wait, wait.worker || wait.capacity
 }
 
 func (q *queue) advanceScan(generation queueScanGeneration, cursor string, retryNeeded bool) {
@@ -267,6 +313,8 @@ func (q *queue) finishScan(generation queueScanGeneration, retryNeeded bool, ret
 
 func (q *queue) incInflight() { q.inflight.Add(1) }
 func (q *queue) decInflight() { q.inflight.Add(-1) }
+func (q *queue) incRunning()  { q.running.Add(1) }
+func (q *queue) decRunning()  { q.running.Add(-1) }
 
 // QueueProcessorOption is a functional option for configuring QueueProcessor.
 type QueueProcessorOption func(*QueueProcessor)
@@ -424,15 +472,15 @@ func (p *QueueProcessor) Stop() {
 }
 
 func (p *QueueProcessor) loop(ctx context.Context) {
-	var workers *workerEligibilityGeneration
 	var fallback <-chan time.Time
+	var waits []parkedWait
 	for {
 		if fallback == nil {
 			fallback = time.After(p.fallbackInterval)
 		}
-		var checkWorkers <-chan time.Time
-		if workers != nil {
-			checkWorkers = time.After(queueProcessMinInterval)
+		var recheck <-chan time.Time
+		if len(waits) > 0 {
+			recheck = time.After(queueProcessMinInterval)
 		}
 		minInterval := queueProcessMinInterval
 		select {
@@ -446,15 +494,17 @@ func (p *QueueProcessor) loop(ctx context.Context) {
 		case <-p.leaseReleaseCh:
 			minInterval = leaseReleaseMinInterval
 		case <-fallback:
-		case <-checkWorkers:
-			// Worker registration changes no queue files. If eligibility
-			// hasn't changed, leave the queues and fallback deadline alone.
-			if p.loadWorkerHeartbeatSnapshot(ctx).generation(true, p.workerStaleAfter) == *workers {
+		case <-recheck:
+			// No queue file changes when a worker registers, or when a run
+			// this processor does not wait for frees a slot. While what the
+			// parked queues wait for holds, leave them and the fallback
+			// deadline alone.
+			if !p.parkedWaitChanged(ctx, waits) {
 				continue
 			}
 		}
 		fallback = nil
-		workers = nil
+		waits = nil
 
 		if !p.awaitMinInterval(ctx, minInterval) {
 			return
@@ -486,12 +536,13 @@ func (p *QueueProcessor) loop(ctx context.Context) {
 		// Remove inactive non-global queues
 		p.removeInactiveQueues(activeQueues)
 
-		workers = p.processActiveQueues(ctx, activeQueues)
+		waits = p.processActiveQueues(ctx, activeQueues)
 	}
 }
 
-// processActiveQueues returns the worker generation to watch if a run needs a worker.
-func (p *QueueProcessor) processActiveQueues(ctx context.Context, activeQueues map[string]struct{}) *workerEligibilityGeneration {
+// processActiveQueues returns what the parked queues wait for that no event
+// reports.
+func (p *QueueProcessor) processActiveQueues(ctx context.Context, activeQueues map[string]struct{}) []parkedWait {
 	workerCount := min(len(activeQueues), maxConcurrentQueueScans)
 	if workerCount == 0 {
 		return nil
@@ -514,7 +565,7 @@ func (p *QueueProcessor) processActiveQueues(ctx context.Context, activeQueues m
 						}
 					}()
 					queueCtx := logger.WithValues(ctx, tag.Queue(queueName))
-					p.processQueueItems(queueCtx, queueName, *workerSnapshot, workerGeneration)
+					p.processQueueItems(queueCtx, queueName, workerSnapshot, workerGeneration)
 				}()
 			}
 		})
@@ -532,14 +583,58 @@ sendQueues:
 	}
 	close(queueNames)
 	wg.Wait()
-	if workerGeneration.enabled {
-		for name := range activeQueues {
-			if v, ok := p.queues.Load(name); ok && v.(*queue).needsWorker.Load() {
-				return &workerGeneration
+	// A closed admission leaves every queue as it is.
+	if p.admissionClosed() {
+		return nil
+	}
+	var waits []parkedWait
+	for name := range activeQueues {
+		if v, ok := p.queues.Load(name); ok {
+			if wait, ok := v.(*queue).parkedWait(name); ok {
+				waits = append(waits, wait)
 			}
 		}
 	}
-	return nil
+	return waits
+}
+
+// parkedWaitChanged reports whether what a parked queue waits for has
+// changed since its scan parked, so that a pass would scan it again.
+func (p *QueueProcessor) parkedWaitChanged(ctx context.Context, waits []parkedWait) bool {
+	var workers *workerEligibilityGeneration
+	for _, wait := range waits {
+		if wait.worker {
+			if workers == nil {
+				generation := p.loadWorkerHeartbeatSnapshot(ctx).generation(true, p.workerStaleAfter)
+				workers = &generation
+			}
+			if *workers != wait.generation.workers {
+				return true
+			}
+		}
+		if wait.capacity {
+			capacity, ok := p.capacityGeneration(ctx, wait.name, wait.queue)
+			if ok && capacity != wait.generation.capacity {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// capacityGeneration reads the capacity a pass compares a queue's parked
+// scan by. It reports false when the pass could not read it either, and
+// would leave the queue as it is.
+func (p *QueueProcessor) capacityGeneration(ctx context.Context, queueName string, q *queue) (queueCapacityGeneration, bool) {
+	if p.server != nil {
+		holding, err := p.server.occupied(ctx, queueName)
+		if err != nil {
+			return queueCapacityGeneration{}, false
+		}
+		return serverQueueCapacity(q.getMaxConcurrency(), holding), true
+	}
+	capacity := p.newQueueDispatcher().queueCapacity(ctx, queueName, q.getMaxConcurrency(), q.getInflight())
+	return capacity.queueCapacityGeneration, true
 }
 
 // admissionClosed reports whether the service admits no run.
@@ -598,7 +693,7 @@ func (p *QueueProcessor) ProcessQueueItems(ctx context.Context, queueName string
 	p.processQueueItems(
 		ctx,
 		queueName,
-		*workerSnapshot,
+		workerSnapshot,
 		workerSnapshot.generation(p.workerHeartbeatStore != nil, p.workerStaleAfter),
 	)
 }
@@ -606,7 +701,7 @@ func (p *QueueProcessor) ProcessQueueItems(ctx context.Context, queueName string
 func (p *QueueProcessor) processQueueItems(
 	ctx context.Context,
 	queueName string,
-	workerSnapshot workerHeartbeatSnapshot,
+	workerSnapshot *workerHeartbeatSnapshot,
 	workerGeneration workerEligibilityGeneration,
 ) {
 	if p.isClosed() || p.admissionClosed() {
@@ -619,10 +714,9 @@ func (p *QueueProcessor) processQueueItems(
 		return
 	}
 	q := v.(*queue)
-	workerSnapshot.needsWorker = &q.needsWorker
 	logger.Debug(ctx, "Processing queue", tag.MaxConcurrency(q.getMaxConcurrency()))
 	if p.server != nil {
-		p.processServerQueue(ctx, queueName, q, &workerSnapshot, workerGeneration)
+		p.processServerQueue(ctx, queueName, q, workerSnapshot, workerGeneration)
 		return
 	}
 	dispatcher := p.newQueueDispatcher()
@@ -661,12 +755,15 @@ func (p *QueueProcessor) processQueueItems(
 		return
 	}
 
-	batch, err := dispatcher.selectDispatchBatch(ctx, queueName, items, capacity, &workerSnapshot)
+	batch, err := dispatcher.selectDispatchBatch(ctx, queueName, items, capacity, workerSnapshot)
 	if err != nil {
 		if capacity.err != nil {
 			q.parkScan(generation)
 		}
 		return
+	}
+	if batch.waitsForWorker {
+		q.waitForWorker()
 	}
 	if len(batch.items) == 0 {
 		if page.HasMore && page.NextCursor != "" {
@@ -693,7 +790,7 @@ func (p *QueueProcessor) processQueueItems(
 					logger.Error(ctx, "Queue item processing panicked", tag.Error(panicToError(r)))
 				}
 			}()
-			if !dispatcher.dispatchQueuedItem(ctx, queuedItem, queueName, batch, q.incInflight, q.decInflight, nil) {
+			if !dispatcher.dispatchQueuedItem(ctx, queuedItem, queueName, batch, q, nil) {
 				return
 			}
 			if _, err := p.queueStore.DeleteByItemIDs(ctx, queueName, []string{queuedItem.ID()}); err != nil {

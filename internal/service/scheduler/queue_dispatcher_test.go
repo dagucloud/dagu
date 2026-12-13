@@ -82,7 +82,7 @@ func TestResumeAdmissionDispatch(t *testing.T) {
 				require.NoError(t, err)
 				d := f.processor.newQueueDispatcher()
 				d.dagRunRepository = persis.NewDAGRunRepository(&failedAdmissionAck{}, nil, persis.DAGRunRepositoryOptions{})
-				assert.False(t, d.dispatchQueuedItem(f.ctx, items[0], f.dag.Name, queueDispatchBatch{maxConcurrency: 1}, func() {}, func() {}, nil))
+				assert.False(t, d.dispatchQueuedItem(f.ctx, items[0], f.dag.Name, queueDispatchBatch{maxConcurrency: 1}, &queue{}, nil))
 			} else {
 				f.processor.ProcessQueueItems(f.ctx, f.dag.Name)
 			}
@@ -173,7 +173,7 @@ func TestQueueDispatcher_SelectRunnableQueueItemsSkipsInvalidItems(t *testing.T)
 	dispatcher := newQueueDispatcher(queueDispatchDeps{})
 	validRef := ir.NewDAGRunRef("dag", "run-ok")
 
-	runnable, retryScan, err := dispatcher.selectRunnableQueueItemsInQueue(t.Context(), "", []queuedomain.QueuedItemData{
+	runnable, retryScan, _, err := dispatcher.selectRunnableQueueItemsInQueue(t.Context(), "", []queuedomain.QueuedItemData{
 		testQueuedItem{id: "bad", err: fmt.Errorf("invalid queued item")},
 		testQueuedItem{id: "ok", ref: &validRef},
 	}, 1, &workerHeartbeatSnapshot{})

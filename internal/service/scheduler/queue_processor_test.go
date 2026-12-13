@@ -810,7 +810,7 @@ func TestQueueDispatcher_DistributedDispatchHandsOffWithAdmissionToken(t *testin
 	dispatched := queueDispatcher.dispatchQueuedItem(f.ctx, items[0], f.dag.Name, queueDispatchBatch{
 		maxConcurrency:        1,
 		nonAdmissionOccupancy: 0,
-	}, func() {}, func() {}, nil)
+	}, &queue{}, nil)
 	require.True(t, dispatched)
 	assert.NotEmpty(t, dispatcher.LastRequest().AdmissionReservationToken)
 	procRepository.AssertExpectations(t)
@@ -945,6 +945,8 @@ func TestQueueProcessorParksQueueStateErrorsUntilGenerationChanges(t *testing.T)
 	assert.Equal(t, int32(2), queueStore.scanCalls.Load(), "queue state recovery should restart the scan")
 }
 
+// A full queue passes on an enqueue, on the fallback, or once a run whose
+// end no event reports frees its slot, and lists no queue in between.
 func TestQueueProcessorWaitsWhileParked(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		items := &pagedQueueScanStore{itemCount: 1}
@@ -959,7 +961,7 @@ func TestQueueProcessorWaitsWhileParked(t *testing.T) {
 
 		time.Sleep(queueProcessFallbackInterval - time.Second)
 		synctest.Wait()
-		require.Equal(t, int32(1), queues.lists.Load(), "a full queue should not poll between events")
+		require.Equal(t, int32(1), queues.lists.Load(), "a full queue should not list queues between events")
 
 		// The watcher missed a change. The fallback must still find it.
 		items.revision.Add(1)
@@ -972,6 +974,12 @@ func TestQueueProcessorWaitsWhileParked(t *testing.T) {
 		time.Sleep(queueProcessMinInterval)
 		synctest.Wait()
 		require.Equal(t, int32(3), items.scanCalls.Load(), "an enqueue wakes the parked queue")
+
+		// The run holding the slot was started by another process.
+		procs.setAlive(0)
+		time.Sleep(queueProcessMinInterval)
+		synctest.Wait()
+		require.Equal(t, int32(4), items.scanCalls.Load(), "a freed slot wakes the parked queue")
 	})
 }
 
@@ -1571,7 +1579,7 @@ func TestQueueDispatcher_BackfillRetryOutlastsSuspensionAndWaitsOutPause(t *test
 				},
 			})
 
-			dispatched := queueDispatcher.dispatchQueuedItem(f.ctx, items[0], dagName, queueDispatchBatch{maxConcurrency: 1}, func() {}, func() {}, nil)
+			dispatched := queueDispatcher.dispatchQueuedItem(f.ctx, items[0], dagName, queueDispatchBatch{maxConcurrency: 1}, &queue{}, nil)
 
 			assert.Equal(t, tc.dispatched, dispatched)
 			assert.Equal(t, int32(map[bool]int{true: 1}[tc.dispatched]), dispatcher.callCount.Load())
@@ -1617,7 +1625,7 @@ func TestQueueProcessor_SuspendedManualQueuedRunStillDispatches(t *testing.T) {
 	dispatched := queueDispatcher.dispatchQueuedItem(f.ctx, items[0], dagName, queueDispatchBatch{
 		maxConcurrency:        1,
 		nonAdmissionOccupancy: 0,
-	}, func() {}, func() {}, nil)
+	}, &queue{}, nil)
 	require.True(t, dispatched)
 	assert.Equal(t, int32(1), dispatcher.callCount.Load())
 
