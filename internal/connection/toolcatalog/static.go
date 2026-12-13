@@ -23,7 +23,7 @@ const maxCatalogBytes = 8 << 20
 // The outcomes of a listing of a static mcp connection (Spec 095 Errors).
 // Each is a fixed text that names no endpoint.
 var (
-	errConnectionChanged   = errors.New("connection_changed: the connection was rotated, removed, or replaced during the listing; read the tools again")
+	errConnectionChanged   = errors.New("connection_changed: the connection was rotated, reconnected, removed, or replaced during the listing; read the tools again")
 	errCatalogTooLarge     = errors.New("catalog_too_large: the server's tools are over a size or count limit of a listing")
 	errCatalogUnsafe       = errors.New("catalog_unsafe: a stored value of the connection is in a tool name or in a part of a schema that removing it would change")
 	errResultUnsafe        = errors.New("result_unsafe: a stored value of the connection is in a number of the result, or masking would merge two of its keys")
@@ -100,10 +100,7 @@ func (l *StaticMCPLister) ListStatic(ctx context.Context, conn *connection.Conne
 	if err != nil {
 		return nil, err
 	}
-	switch result.Outcome {
-	case mcpprobe.OK:
-		return a.tools, nil
-	case mcpprobe.Rejected:
+	if result.Outcome == mcpprobe.Rejected {
 		err := l.source.StaticRejected(ctx, conn, key.Generation)
 		if errors.Is(err, broker.ErrStaticReplaced) {
 			return nil, errConnectionChanged
@@ -112,17 +109,11 @@ func (l *StaticMCPLister) ListStatic(ctx context.Context, conn *connection.Conne
 			return nil, errors.Join(errStaticRejected, err)
 		}
 		return nil, errStaticRejected
-	case mcpprobe.TooLarge:
-		return nil, errCatalogTooLarge
-	case mcpprobe.Unreachable, mcpprobe.TLSFailure, mcpprobe.Timeout:
-		return nil, fmt.Errorf("%w: %s", errUpstreamUnavailable, result.Reason())
-	case mcpprobe.HTTPStatus:
-		if result.Status >= 500 {
-			return nil, fmt.Errorf("%w: %s", errUpstreamUnavailable, result.Reason())
-		}
-	case mcpprobe.Redirect, mcpprobe.NotMCP:
 	}
-	return nil, errors.New(result.Reason())
+	if err := listingFailure(result); err != nil {
+		return nil, err
+	}
+	return a.tools, nil
 }
 
 // StaticCall is one tool call's access to the server of a static mcp

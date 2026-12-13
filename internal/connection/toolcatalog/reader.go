@@ -13,8 +13,9 @@
 //	             v
 //	           read again, tools/list, save, unlock
 //
-// The catalog of a static mcp connection is bound to the credential
-// generation that listed it. Its listing commits only while that
+// A checked listing, of a static mcp connection's catalog or of the MCP
+// gateway's own catalog of an OAuth mcp connection, is bound to the
+// credential generation that listed it. It commits only while that
 // generation is still stored, compared under the connection's lock that
 // a rotation takes, and a catalog of another generation reads as missing.
 package toolcatalog
@@ -45,6 +46,9 @@ const (
 	// mcpService names the catalog of an mcp connection, whose one server
 	// is no preset service.
 	mcpService = "mcp"
+	// gatewayService names the MCP gateway's own catalog of an OAuth mcp
+	// connection, which no other reader reads or replaces.
+	gatewayService = "mcp-gateway"
 )
 
 // ErrNotMCPService reports a service that the connection does not use, or
@@ -69,6 +73,10 @@ type Config struct {
 	// connection's tools are listed.
 	Static          StaticLister
 	ConnectionLocks connection.Locks
+	// Gateway lists the MCP gateway's own catalogs of OAuth mcp
+	// connections, and needs ConnectionLocks. Without it, GatewayCatalog
+	// fails for an OAuth connection.
+	Gateway GatewayLister
 	// Now returns the current time. It defaults to time.Now.
 	Now func() time.Time
 }
@@ -79,6 +87,7 @@ type Reader struct {
 	locks     connection.CatalogLocks
 	lister    Lister
 	static    StaticLister
+	gateway   GatewayLister
 	connLocks connection.Locks
 	now       func() time.Time
 	// listTimeout bounds one listing; tests shorten it.
@@ -110,14 +119,20 @@ type listing struct {
 }
 
 // target is the catalog a reader asks for and the MCP server it lists.
-// The catalog of a static connection serves only the credential
-// generation that the reader found stored.
+// The catalog of a checked listing serves only the credential generation
+// that the reader found stored.
 type target struct {
-	service    string
-	endpoint   string
-	static     bool
+	service  string
+	endpoint string
+	static   bool
+	// gateway is set for the MCP gateway's own catalog of an OAuth mcp
+	// connection.
+	gateway    bool
 	generation int64
 }
+
+// checked reports whether t is the catalog of a checked listing.
+func (t target) checked() bool { return t.static || t.gateway }
 
 // errStaticUnavailable reports a static mcp connection to a reader that
 // was given no static lister.
@@ -131,6 +146,9 @@ func New(cfg Config) (*Reader, error) {
 	if (cfg.Static == nil) != (cfg.ConnectionLocks == nil) {
 		return nil, errors.New("tool catalog: a static lister needs the connection locks")
 	}
+	if cfg.Gateway != nil && cfg.ConnectionLocks == nil {
+		return nil, errors.New("tool catalog: a gateway lister needs the connection locks")
+	}
 	now := cfg.Now
 	if now == nil {
 		now = time.Now
@@ -140,6 +158,7 @@ func New(cfg Config) (*Reader, error) {
 		locks:       cfg.Locks,
 		lister:      cfg.Lister,
 		static:      cfg.Static,
+		gateway:     cfg.Gateway,
 		connLocks:   cfg.ConnectionLocks,
 		now:         now,
 		listTimeout: listTimeout,
@@ -171,6 +190,46 @@ func (r *Reader) Catalog(ctx context.Context, conn *connection.Connection, servi
 	if err != nil {
 		return nil, err
 	}
+	return r.read(ctx, conn, t)
+}
+
+// GatewayCatalog returns the catalog of conn, an mcp connection, that the
+// MCP gateway reads (Spec 107 "Tool Catalog"): the catalog that the readers
+// of a static connection share, and the gateway's own catalog of an OAuth
+// connection. Only the gateway's listings write that catalog, and they
+// never read another catalog of the connection, such as one that a check
+// after consent saved. Both are bound to conn and its credential
+// generation, and are listed and kept as Catalog states for a static
+// connection.
+func (r *Reader) GatewayCatalog(ctx context.Context, conn *connection.Connection) (*connection.Catalog, error) {
+	if conn == nil {
+		return nil, connection.ErrNotFound
+	}
+	if conn.Provider != connection.ProviderMCP {
+		return nil, fmt.Errorf("%w: connection %q is an %s connection, not an %s connection", ErrNotMCPService, conn.Name, conn.Provider, connection.ProviderMCP)
+	}
+	if conn.Grant == connection.GrantStatic {
+		return r.Catalog(ctx, conn, "")
+	}
+	if r.gateway == nil {
+		return nil, fmt.Errorf("connection %q: %w", conn.Name, errGatewayUnavailable)
+	}
+	t, err := resolve(conn, "")
+	if err != nil {
+		return nil, err
+	}
+	t.service, t.gateway = gatewayService, true
+	st, err := r.credentialState(ctx, conn)
+	if err != nil {
+		return nil, fmt.Errorf("connection %q: %w", conn.Name, err)
+	}
+	t.generation = st.Generation
+	return r.read(ctx, conn, t)
+}
+
+// read returns the catalog of t for conn, listing it when it is stale or
+// missing.
+func (r *Reader) read(ctx context.Context, conn *connection.Connection, t target) (*connection.Catalog, error) {
 	if catalog, ok, err := r.fresh(ctx, conn, t); ok || err != nil {
 		return catalog, err
 	}
@@ -247,10 +306,10 @@ func (r *Reader) lock(ctx context.Context, conn *connection.Connection, service 
 // join returns the listing of t in flight, or its failure while held,
 // starting a listing when there is neither.
 func (r *Reader) join(ctx context.Context, conn *connection.Connection, t target) *listing {
-	// A static listing is keyed by its connection and pinned generation
+	// A checked listing is keyed by its connection and pinned generation
 	// alone, so a change of the record's origin does not split it.
 	key := listingKey{connectionID: conn.ID, service: t.service, generation: t.generation}
-	if !t.static {
+	if !t.checked() {
 		key.endpoint = t.endpoint
 	}
 	r.mu.Lock()
@@ -270,8 +329,8 @@ func (r *Reader) join(ctx context.Context, conn *connection.Connection, t target
 		listCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), r.listTimeout)
 		defer cancel()
 		catalog, err := r.list(listCtx, conn, t)
-		if t.static && err != nil {
-			err = r.staticFailure(listCtx, conn, t, err)
+		if t.checked() && err != nil {
+			err = r.checkedFailure(listCtx, conn, t, err)
 		}
 		r.mu.Lock()
 		l.catalog, l.err = catalog, err
@@ -315,8 +374,8 @@ func (r *Reader) listLocked(ctx context.Context, conn *connection.Connection, t 
 	if catalog, ok, err := r.listed(ctx, conn, t); ok || err != nil {
 		return catalog, err
 	}
-	if t.static {
-		return r.saveStatic(ctx, conn, t, lock)
+	if t.checked() {
+		return r.saveChecked(ctx, conn, t, lock)
 	}
 	return r.save(ctx, conn, t, lock, r.lister)
 }
@@ -337,14 +396,22 @@ func (r *Reader) save(ctx context.Context, conn *connection.Connection, t target
 	})
 }
 
-// saveStatic lists t of conn, a static mcp connection, while lock, the
+// saveChecked lists t of conn, a checked listing, while lock, the
 // catalog's lock, is held, and commits the catalog.
-func (r *Reader) saveStatic(ctx context.Context, conn *connection.Connection, t target, lock connection.Lock) (*connection.Catalog, error) {
-	tools, err := r.static.ListStatic(ctx, conn, t.generation)
+func (r *Reader) saveChecked(ctx context.Context, conn *connection.Connection, t target, lock connection.Lock) (*connection.Catalog, error) {
+	var tools []connection.Tool
+	var err error
+	if t.static {
+		tools, err = r.static.ListStatic(ctx, conn, t.generation)
+	} else {
+		tools, err = r.gateway.ListGateway(ctx, conn, func(ctx context.Context) error {
+			return r.credentialCurrent(ctx, conn, t)
+		})
+	}
 	if err != nil {
 		return nil, fmt.Errorf("connection %q: %w", conn.Name, err)
 	}
-	catalog, err := r.commitStatic(ctx, conn, lock, &connection.Catalog{
+	catalog, err := r.commitChecked(ctx, conn, t, lock, &connection.Catalog{
 		Service:    t.service,
 		ListedAt:   r.now(),
 		Generation: t.generation,
@@ -356,13 +423,13 @@ func (r *Reader) saveStatic(ctx context.Context, conn *connection.Connection, t 
 	return catalog, nil
 }
 
-// commitStatic saves catalog only while conn and the generation that
-// listed it are still stored. It holds the connection's lock, which a
-// rotation holds while it writes a new generation, and the store checks
-// both leases and the generation again under the record's lock, right
-// before the catalog becomes visible, so a writer that stalled past its
-// leases publishes nothing.
-func (r *Reader) commitStatic(ctx context.Context, conn *connection.Connection, catalogLock connection.Lock, catalog *connection.Catalog) (*connection.Catalog, error) {
+// commitChecked saves catalog, the catalog of t, only while conn and the
+// generation that listed it are still stored. It holds the connection's
+// lock, which a rotation holds while it writes a new generation, and the
+// store checks both leases and the generation again under the record's
+// lock, right before the catalog becomes visible, so a writer that stalled
+// past its leases publishes nothing.
+func (r *Reader) commitChecked(ctx context.Context, conn *connection.Connection, t target, catalogLock connection.Lock, catalog *connection.Catalog) (*connection.Catalog, error) {
 	lock, err := r.lockConnection(ctx, conn.Key())
 	if err != nil {
 		return nil, err
@@ -372,7 +439,7 @@ func (r *Reader) commitStatic(ctx context.Context, conn *connection.Connection, 
 	// catalog becomes visible: it reads the stored generation then, and
 	// checks both leases and the listing's deadline last.
 	current := func() error {
-		if err := r.staticCurrent(ctx, conn, catalog.Generation); err != nil {
+		if err := r.credentialCurrent(ctx, conn, t); err != nil {
 			return err
 		}
 		if err := errors.Join(catalogLock.Held(), lock.Held()); err != nil {
@@ -425,7 +492,7 @@ func (r *Reader) fresh(ctx context.Context, conn *connection.Connection, t targe
 
 // serves reports whether catalog, as stored, is the catalog of t.
 func (t target) serves(catalog *connection.Catalog) bool {
-	return !t.static || catalog.Generation == t.generation
+	return !t.checked() || catalog.Generation == t.generation
 }
 
 // target returns the catalog and MCP server of service for conn, with the
@@ -438,7 +505,7 @@ func (r *Reader) target(ctx context.Context, conn *connection.Connection, servic
 	if r.static == nil {
 		return target{}, fmt.Errorf("connection %q: %w", conn.Name, errStaticUnavailable)
 	}
-	st, err := r.staticState(ctx, conn)
+	st, err := r.credentialState(ctx, conn)
 	if err != nil {
 		return target{}, fmt.Errorf("connection %q: %w", conn.Name, err)
 	}
@@ -446,10 +513,10 @@ func (r *Reader) target(ctx context.Context, conn *connection.Connection, servic
 	return t, nil
 }
 
-// staticState returns the token state of conn, a static mcp connection.
+// credentialState returns the token state of conn, an mcp connection.
 // State that cannot be read, which the API shows as broken, fails with
 // the fixed reconnect_required of errStaticUnreadable.
-func (r *Reader) staticState(ctx context.Context, conn *connection.Connection) (*connection.TokenState, error) {
+func (r *Reader) credentialState(ctx context.Context, conn *connection.Connection) (*connection.TokenState, error) {
 	st, err := r.store.TokenState(ctx, conn)
 	if errors.Is(err, connection.ErrCorrupt) {
 		return nil, errStaticUnreadable
@@ -457,12 +524,13 @@ func (r *Reader) staticState(ctx context.Context, conn *connection.Connection) (
 	return st, err
 }
 
-// staticCurrent reports whether conn and its credential of generation
-// are still stored. It fails with connection_changed after a rotation, a
-// removal, or a replacement, and with the fixed reconnect_required of
+// credentialCurrent reports whether conn and its credential of the
+// generation of t, a checked listing, are still stored. It fails with
+// connection_changed after a rotation, a reconnect, a removal, or a
+// replacement, and with the fixed reconnect_required of
 // errStaticUnreadable when the current connection's credential is missing
 // or cannot be read.
-func (r *Reader) staticCurrent(ctx context.Context, conn *connection.Connection, generation int64) error {
+func (r *Reader) credentialCurrent(ctx context.Context, conn *connection.Connection, t target) error {
 	current, err := r.store.Get(ctx, conn.Key())
 	switch {
 	case errors.Is(err, connection.ErrNotFound):
@@ -472,11 +540,12 @@ func (r *Reader) staticCurrent(ctx context.Context, conn *connection.Connection,
 	case current.ID != conn.ID:
 		return errConnectionChanged
 	}
-	st, err := r.staticState(ctx, conn)
+	st, err := r.credentialState(ctx, conn)
+	held := err == nil && (st.StaticCredential != nil || !t.static)
 	switch {
-	case err == nil && st.StaticCredential != nil && st.Generation == generation:
+	case held && st.Generation == t.generation:
 		return nil
-	case err == nil && st.StaticCredential != nil:
+	case held:
 		return errConnectionChanged
 	}
 	// The state of a connection removed or replaced since the first read
@@ -496,24 +565,24 @@ func (r *Reader) staticCurrent(ctx context.Context, conn *connection.Connection,
 // generation are still stored.
 func (r *Reader) listed(ctx context.Context, conn *connection.Connection, t target) (*connection.Catalog, bool, error) {
 	catalog, ok, err := r.fresh(ctx, conn, t)
-	if !ok || err != nil || !t.static {
+	if !ok || err != nil || !t.checked() {
 		return catalog, ok, err
 	}
-	if err := r.staticCurrent(ctx, conn, t.generation); err != nil {
+	if err := r.credentialCurrent(ctx, conn, t); err != nil {
 		return nil, true, err
 	}
 	return catalog, true, nil
 }
 
-// staticFailure returns the outcome that the readers of a failed listing
-// of t receive: connection_changed once conn or the pinned generation is
+// checkedFailure returns the outcome that the readers of a failed checked
+// listing of t receive: connection_changed once conn or the pinned generation is
 // no longer stored, and reconnect_required when the credential is missing
 // or cannot be read, whatever the failure; upstream_unavailable for a
 // listing that ran out of time, its waits for a lock included; and err
 // otherwise.
-func (r *Reader) staticFailure(ctx context.Context, conn *connection.Connection, t target, err error) error {
+func (r *Reader) checkedFailure(ctx context.Context, conn *connection.Connection, t target, err error) error {
 	// The listing's own deadline may have passed.
-	cerr := r.staticCurrent(context.WithoutCancel(ctx), conn, t.generation)
+	cerr := r.credentialCurrent(context.WithoutCancel(ctx), conn, t)
 	switch {
 	case errors.Is(cerr, errConnectionChanged), errors.Is(cerr, errStaticUnreadable):
 		return fmt.Errorf("connection %q: %w", conn.Name, cerr)
