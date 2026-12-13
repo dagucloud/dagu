@@ -2006,6 +2006,11 @@ export const baseGerman = {
   'Server Status': 'Serverstatus',
   Service: 'Dienst',
   'Service account': 'Dienstkonto',
+  Owner: 'Besitzer',
+  'Select a service account': 'Dienstkonto auswählen',
+  'New service account': 'Neues Dienstkonto',
+  "The key uses the account's access:":
+    'Der Schlüssel nutzt den Zugriff des Kontos:',
   Services: 'Dienste',
   Session: 'Sitzung',
   'Session scope:': 'Sitzungsbereich:',

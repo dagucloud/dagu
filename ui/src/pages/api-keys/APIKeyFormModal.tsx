@@ -11,10 +11,20 @@ import {
   APIKeyAllowedSurfaces,
   APIKeyAttributionClass,
   components,
+  CreateServiceAccountKeyRequestAllowedSurfaces,
 } from '@/api/v1/schema';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select';
+import { ToggleButton, ToggleGroup } from '@/components/ui/toggle-group';
+import { useClient } from '@/hooks/api';
 import {
   Dialog,
   DialogContent,
@@ -32,11 +42,21 @@ import {
   SurfaceFields,
   type AccessDraft,
 } from './keyForm';
+import { AccountDialog } from '../service-accounts/dialogs';
+import {
+  AccessSummary,
+  orFailure,
+  refusalMessage,
+  type ServiceAccount,
+} from '../service-accounts/shared';
 import { I18nText } from '@/i18n/I18nText';
 import { I18nProps } from '@/i18n/I18nProps';
 import { useI18n } from '@/i18n/I18nProvider';
 
 type APIKey = components['schemas']['APIKey'];
+
+/** Who a new key belongs to: a user, or a service account. */
+type Owner = 'user' | 'service_account';
 
 interface APIKeyFormModalProps {
   open: boolean;
@@ -46,8 +66,9 @@ interface APIKeyFormModalProps {
 }
 
 /**
- * Creates or edits a user's key. The keys of a service account are managed
- * on the account's page, and a key never changes whom it belongs to.
+ * Creates a key for a user or for a service account, or edits a user's key.
+ * A service account's key takes the account's access, so it has no access
+ * fields here. A key never changes whom it belongs to.
  */
 export function APIKeyFormModal({
   open,
@@ -56,13 +77,16 @@ export function APIKeyFormModal({
   onSuccess,
 }: APIKeyFormModalProps) {
   const config = useConfig();
-  const { t } = useI18n();
+  const client = useClient();
+  const { t, ts } = useI18n();
   const appBarContext = useContext(AppBarContext);
   const projects = useProjects();
   const isAdmin = useIsAdmin();
   const { user } = useAuth();
   const remoteNode = appBarContext.selectedRemoteNode || 'local';
   const isEditing = !!apiKey;
+  const [ownerKind, setOwnerKind] = useState<Owner>('user');
+  const [accountId, setAccountId] = useState('');
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
   const [access, setAccess] = useState<AccessDraft>(() =>
@@ -98,15 +122,53 @@ export function APIKeyFormModal({
             ? (user?.id ?? '')
             : ''
       );
+      setOwnerKind('user');
+      setAccountId('');
       setError(null);
       setCreatedKey(null);
     }
   }, [open, apiKey, isAdmin, user?.id, remoteNode]);
 
+  const createAccountKey = async () => {
+    if (accountId === '') {
+      setError('Select a service account');
+      return;
+    }
+    const result = await orFailure(
+      client.POST('/service-accounts/{serviceAccountId}/keys', {
+        params: {
+          path: { serviceAccountId: accountId },
+          query: { remoteNode },
+        },
+        body: {
+          name,
+          description: description || undefined,
+          allowedSurfaces:
+            allowedSurfaces as CreateServiceAccountKeyRequestAllowedSurfaces[],
+        },
+      })
+    );
+    if (result.data) {
+      setCreatedKey(result.data.key);
+    } else {
+      setError(ts(refusalMessage(result, 'key')));
+    }
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setIsLoading(true);
     setError(null);
+
+    if (!isEditing && ownerKind === 'service_account') {
+      if (allowedSurfaces.length === 0) {
+        setError('Select at least one accepted surface');
+      } else {
+        await createAccountKey();
+      }
+      setIsLoading(false);
+      return;
+    }
 
     const invalid = accessError(
       access,
@@ -211,6 +273,36 @@ export function APIKeyFormModal({
               </div>
             )}
 
+            {!isEditing && (
+              <div className="space-y-2">
+                <Label>
+                  <I18nText text={'Owner'} />
+                </Label>
+                <div>
+                  <ToggleGroup aria-label={ts('Owner')} className="p-0.5">
+                    <ToggleButton
+                      value="user"
+                      groupValue={ownerKind}
+                      onClick={() => setOwnerKind('user')}
+                    >
+                      <I18nText text={'User owned'} />
+                    </ToggleButton>
+                    <ToggleButton
+                      value="service_account"
+                      groupValue={ownerKind}
+                      onClick={() => setOwnerKind('service_account')}
+                    >
+                      <I18nText text={'Service account'} />
+                    </ToggleButton>
+                  </ToggleGroup>
+                </div>
+              </div>
+            )}
+
+            {!isEditing && ownerKind === 'service_account' && (
+              <ServiceAccountPicker value={accountId} onChange={setAccountId} />
+            )}
+
             <div className="space-y-2">
               <Label htmlFor="name">
                 <I18nText text={'Name'} />
@@ -240,33 +332,37 @@ export function APIKeyFormModal({
               </I18nProps>
             </div>
 
-            <AccessFields value={access} onChange={setAccess} />
+            {ownerKind === 'user' && (
+              <AccessFields value={access} onChange={setAccess} />
+            )}
 
             <SurfaceFields
               value={allowedSurfaces}
               onChange={setAllowedSurfaces}
             />
 
-            <div className="space-y-2">
-              <Label htmlFor="ownerUserId">
-                <I18nText text={'Owner User ID'} />
-              </Label>
-              <I18nProps>
-                <Input
-                  id="ownerUserId"
-                  value={isAdmin ? ownerUserId : owner}
-                  onChange={(e) => setOwnerUserId(e.target.value)}
-                  readOnly={!isAdmin}
-                  placeholder="User ID"
-                  required
-                />
-              </I18nProps>
-              {ownerName && (
-                <p className="text-xs text-muted-foreground">
-                  <I18nText text={'Current owner:'} /> {ownerName}
-                </p>
-              )}
-            </div>
+            {ownerKind === 'user' && (
+              <div className="space-y-2">
+                <Label htmlFor="ownerUserId">
+                  <I18nText text={'Owner User ID'} />
+                </Label>
+                <I18nProps>
+                  <Input
+                    id="ownerUserId"
+                    value={isAdmin ? ownerUserId : owner}
+                    onChange={(e) => setOwnerUserId(e.target.value)}
+                    readOnly={!isAdmin}
+                    placeholder="User ID"
+                    required
+                  />
+                </I18nProps>
+                {ownerName && (
+                  <p className="text-xs text-muted-foreground">
+                    <I18nText text={'Current owner:'} /> {ownerName}
+                  </p>
+                )}
+              </div>
+            )}
           </div>
 
           <DialogFooter>
@@ -290,5 +386,107 @@ export function APIKeyFormModal({
         </form>
       </DialogContent>
     </Dialog>
+  );
+}
+
+/**
+ * Picks the service account a new key belongs to, listing the enabled
+ * accounts the user manages on the selected node, or creates one and picks
+ * it.
+ */
+function ServiceAccountPicker({
+  value,
+  onChange,
+}: {
+  value: string;
+  onChange: (id: string) => void;
+}) {
+  const client = useClient();
+  const { ts } = useI18n();
+  const remoteNode = useContext(AppBarContext).selectedRemoteNode || 'local';
+  const [accounts, setAccounts] = useState<ServiceAccount[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [creating, setCreating] = useState(false);
+
+  useEffect(() => {
+    let live = true;
+    void orFailure(
+      client.GET('/service-accounts', { params: { query: { remoteNode } } })
+    ).then((result) => {
+      if (!live) return;
+      if (result.data) {
+        setAccounts(result.data.serviceAccounts.filter((a) => !a.disabled));
+      } else {
+        setAccounts([]);
+        setError(result.error?.message || 'Failed to load service accounts');
+      }
+    });
+    return () => {
+      live = false;
+    };
+  }, [client, remoteNode]);
+
+  const selected = accounts?.find((account) => account.id === value);
+
+  return (
+    <div className="space-y-2">
+      <Label htmlFor="serviceAccount">
+        <I18nText text={'Service account'} />
+      </Label>
+      <div className="flex gap-2">
+        <Select
+          value={value}
+          // An account created here is picked in the same render that adds
+          // its option, and the select then reports an empty value; the
+          // form never clears the pick, so an empty value is ignored.
+          onValueChange={(id) => {
+            if (id !== '') onChange(id);
+          }}
+          disabled={!accounts?.length}
+        >
+          <SelectTrigger id="serviceAccount" className="flex-1">
+            <SelectValue
+              placeholder={
+                accounts === null
+                  ? ts('Loading...')
+                  : ts('Select a service account')
+              }
+            />
+          </SelectTrigger>
+          <SelectContent>
+            {accounts?.map((account) => (
+              <SelectItem key={account.id} value={account.id}>
+                {account.name}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+        <Button
+          type="button"
+          variant="outline"
+          className="h-9"
+          onClick={() => setCreating(true)}
+        >
+          <I18nText text={'New service account'} />
+        </Button>
+      </div>
+      {error && <p className="text-xs text-destructive">{ts(error)}</p>}
+      {selected && (
+        <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+          <I18nText text={"The key uses the account's access:"} />
+          <AccessSummary account={selected} />
+        </div>
+      )}
+      {creating && (
+        <AccountDialog
+          onClose={() => setCreating(false)}
+          onSaved={(account) => {
+            setAccounts((prev) => [...(prev ?? []), account]);
+            onChange(account.id);
+            setCreating(false);
+          }}
+        />
+      )}
+    </div>
   );
 }

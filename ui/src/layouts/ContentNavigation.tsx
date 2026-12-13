@@ -53,6 +53,7 @@ const STATIC_ROUTE_LABELS: Record<string, TranslationKey> = {
   '/administration': 'navigation.administration',
   '/remote-nodes': 'navigation.remoteNodes',
   '/api-keys': 'navigation.apiKeys',
+  '/service-accounts': 'navigation.serviceAccounts',
   '/webhooks': 'navigation.webhooks',
   '/terminal': 'navigation.terminal',
   '/event-logs': 'navigation.events',
@@ -265,6 +266,7 @@ export function getBreadcrumbItems(
       'administration',
       'remote-nodes',
       'api-keys',
+      'service-accounts',
       'terminal',
       'license',
       'settings',
@@ -278,8 +280,7 @@ export function getBreadcrumbItems(
         to: '/administration',
       });
     }
-    // A page under one of these, such as a tab or a service account,
-    // names the page it belongs to.
+    // A service account's page sits under the list, which names it.
     const root = `/${segments[0] ?? ''}`;
     items.push({
       label:
@@ -288,17 +289,6 @@ export function getBreadcrumbItems(
           : undefined) ?? humanizePathSegment(segments[0] ?? ''),
       to: root,
     });
-    // A service account's page sits under the Service accounts tab.
-    if (
-      segments[0] === 'api-keys' &&
-      segments[1] === 'service-accounts' &&
-      segments[2]
-    ) {
-      items.push({
-        label: t('navigation.serviceAccounts'),
-        to: '/api-keys/service-accounts',
-      });
-    }
     return items;
   }
 

@@ -103,7 +103,7 @@ function AccountView({
   );
 
   useEffect(() => {
-    appBarContext.setTitle('API Keys');
+    appBarContext.setTitle('Service Accounts');
   }, [appBarContext]);
 
   const fetchAccount = useCallback(async () => {

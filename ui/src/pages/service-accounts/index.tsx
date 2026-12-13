@@ -18,7 +18,6 @@ import { useClient } from '@/hooks/api';
 import { I18nText } from '@/i18n/I18nText';
 import { useI18n } from '@/i18n/I18nProvider';
 import dayjs from '@/lib/dayjs';
-import { APIKeysTabs } from '../api-keys/APIKeysTabs';
 import { AccountDialog } from './dialogs';
 import {
   AccessSummary,
@@ -30,8 +29,7 @@ import {
 } from './shared';
 
 /**
- * The Service accounts tab of the API keys page: the service accounts the
- * user manages. Another node starts a fresh
+ * Lists the service accounts the user manages. Another node starts a fresh
  * list, so no row of the previous node stays.
  */
 export default function ServiceAccountsPage() {
@@ -51,7 +49,7 @@ function AccountList({ remoteNode }: { remoteNode: string }) {
   const [forbidden, setForbidden] = useState(false);
 
   useEffect(() => {
-    appBarContext.setTitle('API Keys');
+    appBarContext.setTitle('Service Accounts');
   }, [appBarContext]);
 
   const fetchAccounts = useCallback(async () => {
@@ -80,7 +78,7 @@ function AccountList({ remoteNode }: { remoteNode: string }) {
       <div className="flex items-center justify-between">
         <div>
           <h1 className="text-2xl font-semibold tracking-[-0.01em]">
-            <I18nText text={'API Keys'} />
+            <I18nText text={'Service Accounts'} />
           </h1>
           <p className="text-sm text-muted-foreground">
             <I18nText
@@ -102,8 +100,6 @@ function AccountList({ remoteNode }: { remoteNode: string }) {
           <I18nText text={'Create account'} />
         </Button>
       </div>
-
-      <APIKeysTabs active="service-accounts" />
 
       {error && (
         <div className="p-3 text-sm text-destructive bg-destructive/10 rounded-md">

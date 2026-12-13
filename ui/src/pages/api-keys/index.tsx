@@ -39,8 +39,8 @@ import {
 import { useCallback, useContext, useEffect, useState } from 'react';
 import { APIKeyFormModal } from './APIKeyFormModal';
 import { surfaceLabel } from './keyForm';
-import { APIKeysTabs } from './APIKeysTabs';
 import { serviceAccountPath } from '../service-accounts/shared';
+import { KeyDialog } from '../service-accounts/dialogs';
 import { I18nText } from '@/i18n/I18nText';
 import { useI18n } from '@/i18n/I18nProvider';
 import { useProjects } from '@/contexts/ProjectContext';
@@ -335,8 +335,6 @@ export default function APIKeysPage() {
         </Button>
       </div>
 
-      <APIKeysTabs active="api-keys" />
-
       {error && (
         <div className="p-3 text-sm text-destructive bg-destructive/10 rounded-md">
           {error}
@@ -514,10 +512,11 @@ export default function APIKeysPage() {
                         </Button>
                       </DropdownMenuTrigger>
                       <DropdownMenuContent align="end">
-                        {/* A service-account key is edited on its account's
-                            page, which its row links to; one from a node
-                            older than service accounts is edited there. */}
-                        {!isServiceAccountKey(key) && (
+                        {/* A service-account key from a node older than
+                            service accounts names no account; that node
+                            edits it. */}
+                        {(!isServiceAccountKey(key) ||
+                          key.serviceAccountId) && (
                           <DropdownMenuItem onClick={() => setEditingKey(key)}>
                             <Pencil className="h-4 w-4 mr-2" />
                             <I18nText text={'Edit'} />
@@ -550,9 +549,11 @@ export default function APIKeysPage() {
         }}
       />
 
-      {/* Edit API Key Modal */}
+      {/* Edit API Key Modal: a user's key here; a service account's key
+          changes only its name, description, and surfaces, since its access
+          is the account's. */}
       <APIKeyFormModal
-        open={!!editingKey}
+        open={!!editingKey && !isServiceAccountKey(editingKey)}
         apiKey={editingKey || undefined}
         onClose={() => setEditingKey(null)}
         onSuccess={() => {
@@ -560,6 +561,18 @@ export default function APIKeysPage() {
           fetchAPIKeys();
         }}
       />
+      {editingKey?.serviceAccountId && isServiceAccountKey(editingKey) && (
+        <KeyDialog
+          accountId={editingKey.serviceAccountId}
+          apiKey={editingKey}
+          onClose={() => setEditingKey(null)}
+          onSaved={() => {
+            setEditingKey(null);
+            fetchAPIKeys();
+          }}
+          onGone={() => fetchAPIKeys()}
+        />
+      )}
 
       {/* Delete Confirmation */}
       <I18nProps>

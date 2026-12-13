@@ -1,7 +1,7 @@
 // Copyright (C) 2026 Yota Hamada
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-import { useContext, useState } from 'react';
+import { useContext, useId, useState } from 'react';
 import {
   APIKeyAllowedSurfaces,
   components,
@@ -76,6 +76,9 @@ function FormDialog({
         <form
           onSubmit={(e) => {
             e.preventDefault();
+            // The dialog may open from inside another form, such as the API
+            // key form; its submit must not submit that form too.
+            e.stopPropagation();
             onSubmit();
           }}
         >
@@ -125,26 +128,29 @@ function NameFields({
   onName: (value: string) => void;
   onDescription: (value: string) => void;
 }) {
+  // The account dialog can open over the API key form, which has fields of
+  // the same names, so each instance has its own ids.
+  const id = useId();
   return (
     <>
       <div className="space-y-2">
-        <Label htmlFor="name">
+        <Label htmlFor={`${id}-name`}>
           <I18nText text={'Name'} />
         </Label>
         <Input
-          id="name"
+          id={`${id}-name`}
           value={name}
           onChange={(e) => onName(e.target.value)}
           required
         />
       </div>
       <div className="space-y-2">
-        <Label htmlFor="description">
+        <Label htmlFor={`${id}-description`}>
           <I18nText text={'Description (optional)'} />
         </Label>
         <I18nProps>
           <Input
-            id="description"
+            id={`${id}-description`}
             value={description}
             onChange={(e) => onDescription(e.target.value)}
             placeholder="Used for CI/CD pipeline"

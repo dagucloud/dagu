@@ -7,8 +7,8 @@ import { I18nText } from '@/i18n/I18nText';
 
 export type ServiceAccount = components['schemas']['ServiceAccount'];
 
-/** The Service accounts tab of the API keys page. */
-export const SERVICE_ACCOUNTS_PATH = '/api-keys/service-accounts';
+/** The Service accounts page, which lists the accounts. */
+export const SERVICE_ACCOUNTS_PATH = '/service-accounts';
 
 /** The page of one service account. */
 export function serviceAccountPath(id: string): string {

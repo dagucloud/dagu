@@ -32,6 +32,19 @@ import userEvent from '@/test/userEvent';
 
 const auth = vi.hoisted(() => ({ admin: true }));
 
+// The service-account requests go through the typed API client.
+const client = vi.hoisted(() => ({
+  GET: vi.fn(),
+  POST: vi.fn(),
+  PATCH: vi.fn(),
+  DELETE: vi.fn(),
+}));
+
+vi.mock('@/hooks/api', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/hooks/api')>()),
+  useClient: () => client,
+}));
+
 vi.mock('@/contexts/AuthContext', () => ({
   TOKEN_KEY: 'daguToken',
   useIsAdmin: () => auth.admin,
@@ -188,6 +201,7 @@ describe('APIKeysPage', () => {
     vi.unstubAllGlobals();
     localStorage.clear();
     auth.admin = true;
+    vi.clearAllMocks();
   });
 
   /**
@@ -247,6 +261,128 @@ describe('APIKeysPage', () => {
     const [, init] = calls[calls.length - 1] as [string, RequestInit];
     return JSON.parse(init.body as string);
   }
+
+  // A service account's key takes the account's access, so the form asks
+  // for the account instead of access and an owner.
+  it('creates a key for a service account', async () => {
+    const user = userEvent.setup();
+    client.GET.mockResolvedValue({
+      data: {
+        serviceAccounts: [
+          {
+            id: 'sa-1',
+            name: 'ci-bot',
+            role: UserRole.operator,
+            workspaceAccess: { all: true, grants: [] },
+            disabled: false,
+            keyCount: 0,
+            createdAt: '2026-05-22T00:00:00Z',
+            updatedAt: '2026-05-22T00:00:00Z',
+          },
+        ],
+      },
+      response: { ok: true, status: 200 },
+    });
+    client.POST.mockResolvedValue({
+      data: { key: 'dagu_secret', apiKey: makeAPIKey('9') },
+      response: { ok: true, status: 201 },
+    });
+    renderPage({ apiKeys: [] });
+
+    await user.click(
+      await screen.findByRole('button', { name: /create api key/i })
+    );
+    const dialog = await screen.findByRole('dialog');
+    await user.click(
+      within(dialog).getByRole('button', { name: 'Service account' })
+    );
+    expect(within(dialog).queryByLabelText('Owner User ID')).toBeNull();
+    await user.click(
+      within(dialog).getByRole('combobox', { name: 'Service account' })
+    );
+    await user.click(await screen.findByRole('option', { name: 'ci-bot' }));
+    expect(within(dialog).getByText('operator')).toBeVisible();
+    fireEvent.change(within(dialog).getByLabelText('Name'), {
+      target: { value: 'deploy' },
+    });
+    await user.click(
+      within(dialog).getByRole('button', { name: 'Create key' })
+    );
+
+    expect(await screen.findByText('API Key Created')).toBeVisible();
+    expect(client.POST).toHaveBeenCalledWith(
+      '/service-accounts/{serviceAccountId}/keys',
+      expect.objectContaining({
+        params: {
+          path: { serviceAccountId: 'sa-1' },
+          query: { remoteNode: 'local' },
+        },
+        body: expect.objectContaining({ name: 'deploy' }),
+      })
+    );
+  });
+
+  // The account dialog opens inside the key form, with another account
+  // already picked; saving the account picks it and must not submit the key
+  // form, which would create a key for the other account.
+  it('creates a service account from the key form and picks it', async () => {
+    const user = userEvent.setup();
+    const account = {
+      id: 'sa-2',
+      name: 'deploy-bot',
+      role: UserRole.viewer,
+      workspaceAccess: { all: true, grants: [] },
+      disabled: false,
+      keyCount: 0,
+      createdAt: '2026-05-22T00:00:00Z',
+      updatedAt: '2026-05-22T00:00:00Z',
+    };
+    client.GET.mockResolvedValue({
+      data: { serviceAccounts: [{ ...account, id: 'sa-1', name: 'ci-bot' }] },
+      response: { ok: true, status: 200 },
+    });
+    client.POST.mockResolvedValue({
+      data: { serviceAccount: account },
+      response: { ok: true, status: 201 },
+    });
+    renderPage({ apiKeys: [] });
+
+    await user.click(
+      await screen.findByRole('button', { name: /create api key/i })
+    );
+    const form = await screen.findByRole('dialog');
+    fireEvent.change(within(form).getByLabelText('Name'), {
+      target: { value: 'deploy' },
+    });
+    await user.click(
+      within(form).getByRole('button', { name: 'Service account' })
+    );
+    await user.click(
+      within(form).getByRole('combobox', { name: 'Service account' })
+    );
+    await user.click(await screen.findByRole('option', { name: 'ci-bot' }));
+    await user.click(
+      within(form).getByRole('button', { name: 'New service account' })
+    );
+    const accountDialog = (await screen.findAllByRole('dialog')).at(-1)!;
+    fireEvent.change(within(accountDialog).getByLabelText('Name'), {
+      target: { value: 'deploy-bot' },
+    });
+    await user.click(
+      within(accountDialog).getByRole('button', { name: 'Create account' })
+    );
+
+    await waitFor(() => expect(screen.getAllByRole('dialog')).toHaveLength(1));
+    // The new account is picked: the form shows the access the key takes.
+    expect(
+      within(screen.getByRole('dialog')).getByText('viewer')
+    ).toBeVisible();
+    expect(client.POST).toHaveBeenCalledTimes(1);
+    expect(client.POST).toHaveBeenCalledWith(
+      '/service-accounts',
+      expect.anything()
+    );
+  });
 
   // While projects are on, a manager of a project who is not an admin
   // manages the keys limited to the projects they manage.
@@ -488,9 +624,9 @@ describe('APIKeysPage', () => {
     }
   });
 
-  // A service account's keys are managed on the account's page, so the
-  // list links there instead of editing the key in place.
-  it('links a service-account key to its account', async () => {
+  // A service account's key links to its account, which holds its access;
+  // editing it here changes only the key's own fields.
+  it('links a service-account key to its account and edits the key', async () => {
     const user = userEvent.setup();
     renderPage({
       apiKeys: [
@@ -505,15 +641,15 @@ describe('APIKeysPage', () => {
     const row = (await screen.findByText('api-key-1')).closest('tr')!;
     expect(within(row).getByRole('link', { name: 'ci-bot' })).toHaveAttribute(
       'href',
-      '/api-keys/service-accounts/sa-1'
+      '/service-accounts/sa-1'
     );
     await user.click(within(row).getByRole('button'));
-    expect(
-      await screen.findByRole('menuitem', { name: 'Revoke' })
-    ).toBeInTheDocument();
-    expect(
-      screen.queryByRole('menuitem', { name: 'Edit' })
-    ).not.toBeInTheDocument();
+    await user.click(await screen.findByRole('menuitem', { name: 'Edit' }));
+
+    const dialog = await screen.findByRole('dialog');
+    expect(within(dialog).getByLabelText('Name')).toHaveValue('api-key-1');
+    expect(within(dialog).queryByLabelText('Owner User ID')).toBeNull();
+    expect(within(dialog).queryByText('Server-wide role')).toBeNull();
   });
 
   // A node older than service accounts names no account for such a key, and

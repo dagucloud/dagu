@@ -100,11 +100,11 @@ function renderAt(path: string, extra?: React.ReactNode, remoteNode = 'local') {
           <MemoryRouter initialEntries={[path]}>
             <Routes>
               <Route
-                path="/api-keys/service-accounts"
+                path="/service-accounts"
                 element={<ServiceAccountsPage />}
               />
               <Route
-                path="/api-keys/service-accounts/:serviceAccountId"
+                path="/service-accounts/:serviceAccountId"
                 element={<ServiceAccountPage />}
               />
             </Routes>
@@ -126,7 +126,7 @@ async function openAccount(account: ServiceAccount = ciBot) {
   client.GET.mockResolvedValue(
     answer(200, { serviceAccount: account, apiKeys: [ciKey] })
   );
-  renderAt('/api-keys/service-accounts/sa-1');
+  renderAt('/service-accounts/sa-1');
   await screen.findByRole('heading', { name: /ci-bot/ });
 }
 
@@ -165,7 +165,7 @@ describe('Service accounts', () => {
         ],
       })
     );
-    renderAt('/api-keys/service-accounts');
+    renderAt('/service-accounts');
 
     const row = (await screen.findByText('ci-bot')).closest('tr')!;
     expect(within(row).getByText('operator')).toBeVisible();
@@ -177,7 +177,7 @@ describe('Service accounts', () => {
     expect(within(row).getByText('Enabled')).toBeVisible();
     expect(within(row).getByRole('link')).toHaveAttribute(
       'href',
-      '/api-keys/service-accounts/sa-1'
+      '/service-accounts/sa-1'
     );
     const old = screen.getByText('old-bot').closest('tr')!;
     expect(within(old).getByText('Disabled')).toBeVisible();
@@ -185,21 +185,6 @@ describe('Service accounts', () => {
     expect(client.GET).toHaveBeenCalledWith('/service-accounts', {
       params: { query: { remoteNode: 'local' } },
     });
-  });
-
-  // Each tab of the API keys page has its own path, so a link or a reload
-  // lands on it.
-  it('opens as the Service Accounts tab of the API keys page', async () => {
-    client.GET.mockResolvedValue(answer(200, { serviceAccounts: [ciBot] }));
-    renderAt('/api-keys/service-accounts');
-
-    expect(
-      await screen.findByRole('tab', { name: 'Service Accounts' })
-    ).toHaveAttribute('aria-selected', 'true');
-    expect(screen.getByRole('tab', { name: 'API Keys' })).toHaveAttribute(
-      'aria-selected',
-      'false'
-    );
   });
 
   it('shows a new key once and refetches when it is closed', async () => {
@@ -282,8 +267,8 @@ describe('Service accounts', () => {
     );
     client.GET.mockReturnValue(new Promise(() => undefined));
     renderAt(
-      '/api-keys/service-accounts/sa-1',
-      <Link to="/api-keys/service-accounts/sa-2">next</Link>
+      '/service-accounts/sa-1',
+      <Link to="/service-accounts/sa-2">next</Link>
     );
     await screen.findByRole('heading', { name: /ci-bot/ });
 
@@ -343,7 +328,7 @@ describe('Service accounts', () => {
   // permission hook lets the user in and the node's answer decides.
   it('manages accounts on a remote node that serves them', async () => {
     client.GET.mockResolvedValue(answer(200, { serviceAccounts: [ciBot] }));
-    renderAt('/api-keys/service-accounts', <PermissionProbe />, 'worker-1');
+    renderAt('/service-accounts', <PermissionProbe />, 'worker-1');
 
     expect(await screen.findByText('ci-bot')).toBeVisible();
     expect(screen.getByText('may manage')).toBeInTheDocument();
@@ -361,7 +346,7 @@ describe('Service accounts', () => {
     client.GET.mockResolvedValue(
       answer(403, { code: 'forbidden', message: 'not available' })
     );
-    renderAt('/api-keys/service-accounts', undefined, 'worker-1');
+    renderAt('/service-accounts', undefined, 'worker-1');
 
     expect(
       await screen.findByText('You do not have permission to access this page.')
@@ -378,7 +363,7 @@ describe('Service accounts', () => {
         answerList = resolve;
       })
     );
-    renderAt('/api-keys/service-accounts', undefined, 'worker-1');
+    renderAt('/service-accounts', undefined, 'worker-1');
 
     expect(
       await screen.findByRole('button', { name: 'Create account' })
@@ -422,7 +407,7 @@ describe('Service accounts', () => {
 
   it('names the role select by its label', async () => {
     client.GET.mockResolvedValue(answer(200, { serviceAccounts: [] }));
-    renderAt('/api-keys/service-accounts');
+    renderAt('/service-accounts');
 
     await openCreateAccount();
 
@@ -438,7 +423,7 @@ describe('Service accounts', () => {
     client.POST.mockResolvedValue(
       answer(409, { code: 'already_exists', message: 'exists' })
     );
-    renderAt('/api-keys/service-accounts');
+    renderAt('/service-accounts');
     const user = userEvent.setup();
 
     await openCreateAccount();
@@ -489,7 +474,7 @@ describe('Service accounts', () => {
     client.GET.mockResolvedValue(
       answer(404, { code: 'not_found', message: 'Service account not found' })
     );
-    renderAt('/api-keys/service-accounts/sa-9');
+    renderAt('/service-accounts/sa-9');
 
     expect(
       await screen.findByText(
