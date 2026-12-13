@@ -373,6 +373,40 @@ func TestGetResolvesOnlyTheRequestedFile(t *testing.T) {
 	assert.Equal(t, []string{"incident"}, resolved, "an unknown agent resolves nothing")
 }
 
+// A request for one agent confirms only the collisions that involve it, and
+// identifies an unchanged DAG file from the cache.
+func TestGetConfirmsOnlyItsOwnCollisions(t *testing.T) {
+	dir, dags := t.TempDir(), t.TempDir()
+	write(t, dir, "a.yaml", "dag: incident\n")
+	write(t, dir, "b.yaml", "dag: twin\n")
+	write(t, dir, "c.yaml", "dag: other\n")
+	var resolved []string
+	identified := 0
+	reg := New(dir, func(ctx context.Context, name string) (*ir.DAG, error) {
+		resolved = append(resolved, name)
+		return fakeResolver(ctx, name)
+	}, func(ctx context.Context, ref string) (string, string, error) {
+		identified++
+		dag, err := fakeResolver(ctx, ref)
+		if err != nil {
+			return "", "", err
+		}
+		// A real file, so the registry can tell when it changes.
+		return write(t, dags, ref+".yaml", "name: "+dag.Name+"\n"), dag.Name, nil
+	})
+
+	_, err := reg.Get(t.Context(), "c")
+	require.NoError(t, err)
+	assert.Equal(t, []string{"other"}, resolved, "the colliding pair is not loaded")
+	assert.Equal(t, 3, identified)
+
+	resolved = nil
+	_, err = reg.Get(t.Context(), "a")
+	require.ErrorIs(t, err, ErrInvalid)
+	assert.ElementsMatch(t, []string{"incident", "twin"}, resolved)
+	assert.Equal(t, 3, identified, "unchanged DAG files are not identified again")
+}
+
 func TestGetReportsDuplicatePublication(t *testing.T) {
 	dir := t.TempDir()
 	write(t, dir, "a.yaml", "dag: incident\n")

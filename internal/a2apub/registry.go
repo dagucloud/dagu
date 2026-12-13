@@ -84,16 +84,31 @@ type Result struct {
 }
 
 // Registry reads the publishing files in one directory on demand. It holds no
-// state beyond a parse cache with one entry per file in the directory,
-// refreshed when a file's mtime or size changes and pruned when a file
-// disappears. It starts no goroutine.
+// state beyond a parse cache and an identity cache, each with at most one
+// entry per file in the directory, refreshed when the publishing file or its
+// DAG file changes and pruned when a publishing file disappears. It starts no
+// goroutine.
 type Registry struct {
 	dir      string
 	resolve  Resolver
 	identify func(ctx context.Context, ref string) (file, runs string, err error)
 
-	mu    sync.Mutex
-	cache map[string]cached
+	mu     sync.Mutex
+	cache  map[string]cached
+	idents map[string]identified
+}
+
+// identity is what makes two publications one DAG: the DAG file, or where
+// its runs are stored, folded to lower case.
+type identity struct{ file, runs string }
+
+// identified is the identity of a publishing file's DAG, kept while the
+// reference and the DAG file stay unchanged.
+type identified struct {
+	ref     string
+	id      identity
+	modTime time.Time
+	size    int64
 }
 
 type cached struct {
@@ -121,7 +136,7 @@ func New(dir string, resolve Resolver, identify func(ctx context.Context, ref st
 			return dag.Location, dag.Name, nil
 		}
 	}
-	return &Registry{dir: dir, resolve: resolve, identify: identify, cache: map[string]cached{}}
+	return &Registry{dir: dir, resolve: resolve, identify: identify, cache: map[string]cached{}, idents: map[string]identified{}}
 }
 
 // Dir returns the publishing directory.
@@ -150,7 +165,7 @@ func (r *Registry) Get(ctx context.Context, id string) (Entry, error) {
 	if i < 0 {
 		return Entry{}, fmt.Errorf("%w: %s", ErrNotFound, id)
 	}
-	entry, problem := r.entry(ctx, parsed[i], r.check(ctx, parsed))
+	entry, problem := r.entry(ctx, parsed[i], r.check(ctx, parsed, id))
 	if problem != nil {
 		return Entry{}, fmt.Errorf("%w: %w", ErrInvalid, *problem)
 	}
@@ -317,12 +332,17 @@ func (r *Registry) prune(seen map[string]struct{}) {
 			delete(r.cache, path)
 		}
 	}
+	for path := range r.idents {
+		if _, ok := seen[path]; !ok {
+			delete(r.idents, path)
+		}
+	}
 }
 
 // resolveAll resolves each file's DAG and splits the files into entries and
 // problems.
 func (r *Registry) resolveAll(ctx context.Context, files []parsedFile, res *Result) {
-	pubs := r.check(ctx, files)
+	pubs := r.check(ctx, files, "")
 	for _, pf := range files {
 		entry, problem := r.entry(ctx, pf, pubs)
 		if problem != nil {
@@ -349,13 +369,21 @@ type resolution struct {
 // check finds the files that publish the same DAG as another: their DAGs are
 // one file, or keep their runs in one place, compared without regard to
 // case. Identifying a DAG only nominates it; it counts once it resolves, so a
-// DAG that fails validation publishes nothing.
-func (r *Registry) check(ctx context.Context, files []parsedFile) publications {
-	type identity struct{ file, runs string }
+// DAG that fails validation publishes nothing. With only set, just the files
+// that share the identity of that file's DAG are resolved and counted.
+func (r *Registry) check(ctx context.Context, files []parsedFile, only string) publications {
 	ids := map[string]identity{}
 	for _, pf := range files {
-		if file, runs, err := r.identify(ctx, pf.fields.DAG); err == nil {
-			ids[pf.id] = identity{file, strings.ToLower(runs)}
+		if it, ok := r.identityOf(ctx, pf, only == ""); ok {
+			ids[pf.id] = it
+		}
+	}
+	if only != "" {
+		want, ok := ids[only]
+		for id, it := range ids {
+			if !ok || it.runs != want.runs && (it.file == "" || it.file != want.file) {
+				delete(ids, id)
+			}
 		}
 	}
 	shared := func(of map[string]identity) map[string]bool {
@@ -387,6 +415,35 @@ func (r *Registry) check(ctx context.Context, files []parsedFile) publications {
 	}
 	pubs.dup = shared(confirmed)
 	return pubs
+}
+
+// identityOf identifies the DAG of a publishing file. Unless fresh, it uses
+// the cache while the reference and the DAG file are unchanged; a full read
+// of the directory refreshes the cache, which catches a reference that now
+// resolves to another file.
+func (r *Registry) identityOf(ctx context.Context, pf parsedFile, fresh bool) (identity, bool) {
+	r.mu.Lock()
+	c, ok := r.idents[pf.path]
+	r.mu.Unlock()
+	if ok && !fresh && c.ref == pf.fields.DAG {
+		if info, err := os.Stat(c.id.file); err == nil && info.Size() == c.size && info.ModTime().Equal(c.modTime) {
+			return c.id, true
+		}
+	}
+	file, runs, err := r.identify(ctx, pf.fields.DAG)
+	if err != nil {
+		r.mu.Lock()
+		delete(r.idents, pf.path)
+		r.mu.Unlock()
+		return identity{}, false
+	}
+	it := identity{file, strings.ToLower(runs)}
+	if info, err := os.Stat(file); err == nil && time.Since(info.ModTime()) > racyWindow {
+		r.mu.Lock()
+		r.idents[pf.path] = identified{ref: pf.fields.DAG, id: it, modTime: info.ModTime(), size: info.Size()}
+		r.mu.Unlock()
+	}
+	return it, true
 }
 
 // entry resolves the DAG of one file, or returns why the file is invalid.
