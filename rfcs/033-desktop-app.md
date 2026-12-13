@@ -636,12 +636,12 @@ instruction.
 - `settings.json` records the active version, and the host runs the
   active version's copy, host and `dagu` together. Only the handoff changes
   it, so a restart before the handoff starts the previous Dagu.
-- **macOS:** the app copies the new service bundle and hands over
-  (unregister the old agent, register the new one), then removes the old
-  copy; when the new one fails to register, the old one is registered
-  again. The app bundle itself
-  is replaced by an atomic exchange; where that is unavailable or the
-  folder is not writable, the tray offers the DMG instead.
+- **macOS:** the app unregisters the old agent and waits for its host to
+  release the lock before registering the new copy. The old copy stays
+  available while approval is pending. If registration fails or the new
+  host does not answer, the app registers the old copy again. The app
+  bundle itself is replaced by an atomic exchange. Where that is
+  unavailable or the folder is not writable, the tray offers the DMG.
 - **Windows:** host and `dagu.exe` run from
   `%LOCALAPPDATA%\Dagu Desktop\versions\<version>`, so the installer
   replaces files nothing holds open. The new app, when it starts, copies
