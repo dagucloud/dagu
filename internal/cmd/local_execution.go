@@ -17,6 +17,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
 	"github.com/dagucloud/dagu/v2/internal/runtime/agent"
+	"github.com/dagucloud/dagu/v2/internal/runtime/untrusted"
 )
 
 type runOptions struct {
@@ -124,6 +125,11 @@ func withPreparedLocalExecution(
 	buildAttempt func(context.Context) (dagrun.Attempt, error),
 	run func(dagrun.Attempt) error,
 ) error {
+	// This process runs the steps itself, so it checks the sandbox of its
+	// untrusted steps before it admits the run (Spec 103).
+	if _, err := untrusted.CheckLocalSandbox(ctx.Config.Sandbox); err != nil {
+		return err
+	}
 	prepared, err := intake.PrepareLocalExecution(ctx.Context, intake.LocalRequest{
 		ProcRepository:   ctx.Persistence.ProcRepository,
 		DAGRunRepository: ctx.Persistence.DAGRunRepository,

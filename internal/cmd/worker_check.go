@@ -75,17 +75,23 @@ func checkWorkerSandbox(out io.Writer, sandbox config.SandboxConfig, maxActiveRu
 	if sandbox.Mode != config.SandboxModeUser {
 		return nil
 	}
-	err := untrusted.CheckSandbox(sandbox, maxActiveRuns)
-	var ids config.SandboxRange
-	if err == nil {
-		ids, err = sandbox.WorkerRange(maxActiveRuns)
-	}
-	if err != nil {
+	ids, err := untrusted.CheckWorkerSandbox(sandbox, maxActiveRuns)
+	return printUserSandboxCheck(out, ids, err)
+}
+
+// printUserSandboxCheck prints the result err of the check of sandbox.mode:
+// user for the range ids, which is empty when the range itself failed, and
+// returns err.
+func printUserSandboxCheck(out io.Writer, ids config.SandboxRange, err error) error {
+	switch {
+	case err == nil:
+		_, _ = fmt.Fprintf(out, "Sandbox: user, can use the restricted user IDs %s\n", ids)
+	case ids.Size == 0:
 		_, _ = fmt.Fprintf(out, "Sandbox: user, check failed (%v)\n", err)
-		return err
+	default:
+		_, _ = fmt.Fprintf(out, "Sandbox: user, check failed for the restricted user IDs %s (%v)\n", ids, err)
 	}
-	_, _ = fmt.Fprintf(out, "Sandbox: user, can use the restricted user IDs %s\n", ids)
-	return nil
+	return err
 }
 
 // workerCheckVerdict returns how the check ends after failed of total

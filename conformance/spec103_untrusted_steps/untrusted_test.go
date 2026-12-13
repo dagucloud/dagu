@@ -4,6 +4,8 @@
 package spec103_untrusted_steps_test
 
 import (
+	"fmt"
+	"os"
 	"testing"
 
 	"github.com/dagucloud/dagu/v2/conformance/harness"
@@ -115,6 +117,35 @@ func TestSandboxConfigErrorsStopTheProcess(t *testing.T) {
 			result.ExpectStderrContains(tc.message...)
 		})
 	}
+}
+
+// Spec 103, "The restricted user": a process checks its range of restricted
+// users before it runs steps itself, not when it loads the configuration.
+// With sandbox.uid equal to the user ID of the process, config, validate and
+// dry run, and start stops with the range error.
+func TestSandboxRangeCheckedAtExecution(t *testing.T) {
+	t.Parallel()
+
+	own := os.Getuid()
+	if own < 1 {
+		t.Skip("the test needs a process whose user ID can be a sandbox.uid")
+	}
+	rangeErr := fmt.Sprintf("the range of restricted user IDs %d-%d (sandbox.uid %d) holds %d, a user ID of the process", own, own, own, own)
+	dagu := harness.NewRunner(t)
+	dagu.WriteFile("own_uid_config.yaml", fmt.Sprintf("sandbox:\n  mode: user\n  uid: %d\n", own))
+
+	for _, args := range [][]string{
+		{"config", "--config", "own_uid_config.yaml"},
+		{"validate", "--config", "own_uid_config.yaml", "untrusted_plain.yaml"},
+		{"dry", "--config", "own_uid_config.yaml", "untrusted_plain.yaml"},
+	} {
+		dagu.RunWithEnv(tokenEnv, args...).ExpectExitCode(0)
+	}
+
+	start := dagu.RunWithEnv(tokenEnv, "start", "--config", "own_uid_config.yaml", "untrusted_plain.yaml")
+	start.ExpectNonZeroExitCode()
+	start.ExpectStderrContains(rangeErr)
+	assert.NotContains(t, start.Stdout()+start.Stderr(), "push:done", "no step ran")
 }
 
 // Spec 103, "The restricted user": the block sandbox is read from the file

@@ -6,6 +6,7 @@ package untrusted
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"math"
 	"os"
@@ -235,17 +236,45 @@ func freeRange(t *testing.T, from uint32, size uint32) uint32 {
 	return first
 }
 
-// The start check needs nothing without a mode or with off. With user, a
-// process outside Linux fails it with the error each of its isolated steps
-// would get.
+// The start checks need nothing without a mode or with off. With user, a
+// process outside Linux fails them with the error each of its isolated steps
+// would get, and a process checks one ID and a worker a range that follows
+// worker.max_active_runs.
 func TestCheckSandbox(t *testing.T) {
 	t.Parallel()
 
-	require.NoError(t, CheckSandbox(config.SandboxConfig{}, 1))
-	require.NoError(t, CheckSandbox(config.SandboxConfig{Mode: config.SandboxModeOff}, 1))
+	for _, cfg := range []config.SandboxConfig{{}, {Mode: config.SandboxModeOff}} {
+		ids, err := CheckLocalSandbox(cfg)
+		require.NoError(t, err)
+		assert.Zero(t, ids)
+		ids, err = CheckWorkerSandbox(cfg, 1)
+		require.NoError(t, err)
+		assert.Zero(t, ids)
+	}
 	if goruntime.GOOS == "linux" {
 		return
 	}
-	err := CheckSandbox(config.SandboxConfig{Mode: config.SandboxModeUser, UID: freeRange(t, 10001, 1)}, 1)
-	require.EqualError(t, err, `sandbox.mode is "user", but an untrusted step cannot run as the restricted user: the change to the restricted user needs Linux`)
+	cfg := config.SandboxConfig{Mode: config.SandboxModeUser, UID: freeRange(t, 10001, 3)}
+	const needsLinux = `sandbox.mode is "user", but an untrusted step cannot run as the restricted user: the change to the restricted user needs Linux`
+	ids, err := CheckLocalSandbox(cfg)
+	require.EqualError(t, err, needsLinux)
+	assert.Equal(t, fmt.Sprintf("%d-%d (sandbox.uid %d)", cfg.UID, cfg.UID, cfg.UID), ids.String())
+	ids, err = CheckWorkerSandbox(cfg, 3)
+	require.EqualError(t, err, needsLinux)
+	assert.Equal(t, fmt.Sprintf("%d-%d (sandbox.uid %d, worker.max_active_runs 3)", cfg.UID, cfg.UID+2, cfg.UID), ids.String())
+}
+
+// A range that holds an ID of the process fails before any other check,
+// and the error names the range.
+func TestCheckLocalSandboxOwnID(t *testing.T) {
+	t.Parallel()
+
+	own := os.Getuid()
+	if own < 1 {
+		t.Skip("the test needs a process whose user ID can be a sandbox.uid")
+	}
+	ids, err := CheckLocalSandbox(config.SandboxConfig{Mode: config.SandboxModeUser, UID: uint32(own)}) //nolint:gosec // a positive user ID
+	require.EqualError(t, err, fmt.Sprintf(`sandbox.mode is "user", but an untrusted step cannot run as the restricted user: `+
+		"the range of restricted user IDs %d-%d (sandbox.uid %d) holds %d, a user ID of the process: each restricted user needs its own ID", own, own, own, own))
+	assert.Zero(t, ids)
 }

@@ -189,22 +189,45 @@ func Begin(ctx context.Context, req Request) (*Step, error) {
 	return isolate(ctx, req, step)
 }
 
-// CheckSandbox checks, when a worker starts, that it can run untrusted steps
-// with the sandbox of cfg for maxActiveRuns runs at once. With
+// CheckWorkerSandbox runs the checks of CheckLocalSandbox for a worker that
+// runs at most maxActiveRuns runs at once, before it enrolls or polls, on its
+// range config.SandboxConfig.WorkerRange. A check of the range also names
+// worker.max_active_runs.
+func CheckWorkerSandbox(cfg config.SandboxConfig, maxActiveRuns int) (config.SandboxRange, error) {
+	return checkSandbox(cfg.Mode, func() (config.SandboxRange, error) { return cfg.WorkerRange(maxActiveRuns) })
+}
+
+// CheckLocalSandbox checks, before a process that is not a worker runs steps
+// itself, that it can run untrusted steps with the sandbox of cfg. With
 // sandbox.mode: user, its range of restricted users
-// (config.SandboxConfig.WorkerRange) must hold no ID of the process, and the
+// (config.SandboxConfig.LocalRange) must hold no ID of the process, and the
 // process must meet the prerequisites of isolation, use every ID of the range
 // as a user ID and a group ID, and switch to the first ID, which needs Linux.
-// Another mode needs no check. The error names the failed check, and a check
-// of the range names the range, sandbox.uid and worker.max_active_runs.
-func CheckSandbox(cfg config.SandboxConfig, maxActiveRuns int) error {
-	if cfg.Mode != config.SandboxModeUser {
-		return nil
+// Another mode needs no check. It returns the range it checked, which is
+// empty without one or when the range itself fails. The error names the
+// failed check, and a check of the range names the range and sandbox.uid.
+func CheckLocalSandbox(cfg config.SandboxConfig) (config.SandboxRange, error) {
+	return checkSandbox(cfg.Mode, cfg.LocalRange)
+}
+
+// passedRanges holds each range whose check passed in this process. The
+// IDs and the privileges of a process do not change, and the switch starts
+// a process, so a range is checked once.
+var passedRanges sync.Map
+
+// checkSandbox checks the range that rangeOf returns for mode.
+func checkSandbox(mode config.SandboxMode, rangeOf func() (config.SandboxRange, error)) (config.SandboxRange, error) {
+	if mode != config.SandboxModeUser {
+		return config.SandboxRange{}, nil
 	}
-	ids, err := cfg.WorkerRange(maxActiveRuns)
-	if err == nil {
-		err = checkIsolationSupport()
+	ids, err := rangeOf()
+	if err != nil {
+		return config.SandboxRange{}, sandboxCheckError(mode, err)
 	}
+	if _, passed := passedRanges.Load(ids); passed {
+		return ids, nil
+	}
+	err = checkIsolationSupport()
 	if err == nil {
 		err = checkIDMaps(os.DirFS(procSelf), ids)
 	}
@@ -216,9 +239,15 @@ func CheckSandbox(cfg config.SandboxConfig, maxActiveRuns int) error {
 		}
 	}
 	if err != nil {
-		return fmt.Errorf("sandbox.mode is %q, but an untrusted step cannot run as the restricted user: %w", cfg.Mode, err)
+		return ids, sandboxCheckError(mode, err)
 	}
-	return nil
+	passedRanges.Store(ids, struct{}{})
+	return ids, nil
+}
+
+// sandboxCheckError is the error of a failed check of the sandbox of mode.
+func sandboxCheckError(mode config.SandboxMode, err error) error {
+	return fmt.Errorf("sandbox.mode is %q, but an untrusted step cannot run as the restricted user: %w", mode, err)
 }
 
 // MakeRunTempDir makes a new folder in the temp folder for the private

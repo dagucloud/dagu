@@ -31,6 +31,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/profile"
 	rtagent "github.com/dagucloud/dagu/v2/internal/runtime/agent"
 	runtimeexec "github.com/dagucloud/dagu/v2/internal/runtime/executor"
+	"github.com/dagucloud/dagu/v2/internal/runtime/untrusted"
 	"github.com/dagucloud/dagu/v2/internal/secret"
 	"github.com/dagucloud/dagu/v2/internal/spec"
 )
@@ -417,6 +418,13 @@ func (e *Engine) runLoaded(ctx context.Context, dag *ir.DAG, opts RunOptions) (*
 }
 
 func (e *Engine) runLocal(ctx context.Context, dag *ir.DAG, runID string, opts RunOptions) (*Run, error) {
+	// A dry run starts no step, so only a real run checks the sandbox of its
+	// untrusted steps (Spec 103).
+	if !opts.DryRun {
+		if _, err := untrusted.CheckLocalSandbox(e.cfg.Sandbox); err != nil {
+			return nil, err
+		}
+	}
 	logFile, err := e.openLogFile(ctx, dag, runID)
 	if err != nil {
 		return nil, err

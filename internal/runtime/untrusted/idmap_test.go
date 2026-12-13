@@ -47,7 +47,7 @@ func TestCheckIDMaps(t *testing.T) {
 	require.NoError(t, checkIDMaps(sameMaps("0 0 65536\n"), config.SandboxRange{First: 61000, Size: 100}))
 
 	err := checkIDMaps(sameMaps("0 0 65536\n"), worker)
-	require.EqualError(t, err, "the range of restricted user IDs 65500-65599 (sandbox.uid 65500, worker.max_active_runs 100) holds 65536, "+
+	require.EqualError(t, err, "the range of restricted user IDs 65500-65599 (sandbox.uid 65500) holds 65536, "+
 		"which the user namespace of the process does not map as a user ID (/proc/self/uid_map)")
 
 	proc := sameMaps("0 0 4294967295\n")
@@ -79,7 +79,7 @@ func TestCheckIDMapsUnreadable(t *testing.T) {
 
 	for _, denied := range []string{uidMapFile, gidMapFile} {
 		err := checkIDMaps(deniedFS{files: sameMaps("0 0 4294967295\n"), denied: denied}, ids)
-		require.ErrorContains(t, err, "check the range of restricted user IDs 61000-61000 (sandbox.uid 61000, worker.max_active_runs 1): read /proc/self/"+denied+": open "+denied+": permission denied")
+		require.ErrorContains(t, err, "check the range of restricted user IDs 61000-61000 (sandbox.uid 61000): read /proc/self/"+denied+": open "+denied+": permission denied")
 	}
 
 	proc := sameMaps("0 0 4294967295\n")

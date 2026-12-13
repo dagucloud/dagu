@@ -167,10 +167,10 @@ func TestSandboxFirstID(t *testing.T) {
 	require.NoError(t, checkSandboxRange(sandboxIDMax, 1, false, processIDs{}), "the maximum ID is a valid first ID")
 }
 
-// The loader checks the one-ID range against the IDs of the process, except
-// for a worker, which checks its whole range when it starts and names it in
-// the error.
-func TestSandboxLoadChecksFirstID(t *testing.T) {
+// The load checks only the shape of the block: a range that holds an ID of
+// the process loads, and LocalRange, which a process checks before it runs
+// steps, refuses it and names the range and sandbox.uid.
+func TestSandboxLoadLeavesRangeCheck(t *testing.T) {
 	own := os.Getuid()
 	if own < 1 {
 		t.Skip("the test needs a process whose user ID can be a sandbox.uid")
@@ -178,11 +178,11 @@ func TestSandboxLoadChecksFirstID(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "config.yaml")
 	require.NoError(t, os.WriteFile(file, fmt.Appendf(nil, "sandbox:\n  mode: user\n  uid: %d\n", own), 0o600))
 
-	err := testLoadWithError(t, WithConfigFile(file))
-	require.ErrorContains(t, err, fmt.Sprintf("config: the range of restricted user IDs %d-%d (sandbox.uid %d) holds %d, a user ID of the process", own, own, own, own))
-
-	cfg := testLoad(t, WithConfigFile(file), WithWorkerSandboxCheck())
+	cfg := testLoad(t, WithConfigFile(file))
 	assert.Equal(t, uint32(own), cfg.Sandbox.UID) //nolint:gosec // a positive user ID
+
+	_, err := cfg.Sandbox.LocalRange()
+	require.EqualError(t, err, fmt.Sprintf("the range of restricted user IDs %d-%d (sandbox.uid %d) holds %d, a user ID of the process: each restricted user needs its own ID", own, own, own, own))
 }
 
 // A worker's range holds worker.max_active_runs IDs, at least one, from
@@ -193,7 +193,7 @@ func TestSandboxWorkerRange(t *testing.T) {
 
 	ids, err := workerRange(4294967195, 100, processIDs{})
 	require.NoError(t, err)
-	assert.Equal(t, SandboxRange{First: 4294967195, Size: 100}, ids, "the last ID may be the maximum")
+	assert.Equal(t, SandboxRange{First: 4294967195, Size: 100, worker: true}, ids, "the last ID may be the maximum")
 
 	_, err = workerRange(4294967200, 100, processIDs{})
 	require.EqualError(t, err, "the range of restricted user IDs 4294967200-4294967299 (sandbox.uid 4294967200, worker.max_active_runs 100) lies outside 1-4294967294")
@@ -211,5 +211,5 @@ func TestSandboxWorkerRange(t *testing.T) {
 
 	ids, err = workerRange(1000, 0, processIDs{})
 	require.NoError(t, err)
-	assert.Equal(t, SandboxRange{First: 1000, Size: 1}, ids, "a worker without a positive worker.max_active_runs still has the first ID")
+	assert.Equal(t, SandboxRange{First: 1000, Size: 1, worker: true}, ids, "a worker without a positive worker.max_active_runs still has the first ID")
 }

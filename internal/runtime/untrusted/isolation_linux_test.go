@@ -129,9 +129,13 @@ func nextUsableRange(maps [][]idExtent, taken []uint64, from, size uint64) (uint
 func TestCheckSandboxPasses(t *testing.T) {
 	requireIsolation(t)
 
-	require.NoError(t, CheckSandbox(config.SandboxConfig{Mode: config.SandboxModeUser, UID: usableRange(t, 100)}, 100))
+	_, err := CheckWorkerSandbox(config.SandboxConfig{Mode: config.SandboxModeUser, UID: usableRange(t, 100)}, 100)
+	require.NoError(t, err)
+	_, err = CheckLocalSandbox(config.SandboxConfig{Mode: config.SandboxModeUser, UID: usableRange(t, 1)})
+	require.NoError(t, err)
 	own := config.SandboxConfig{Mode: config.SandboxModeUser, UID: uint32(os.Geteuid())}
-	require.ErrorContains(t, CheckSandbox(own, 1), "the range of restricted user IDs")
+	_, err = CheckWorkerSandbox(own, 1)
+	require.ErrorContains(t, err, "the range of restricted user IDs")
 }
 
 // A process that cannot change to the restricted user fails the start check
@@ -141,7 +145,7 @@ func TestCheckSandboxRefuses(t *testing.T) {
 	if reason == nil {
 		t.Skip("the process can change to the restricted user")
 	}
-	err := CheckSandbox(config.SandboxConfig{Mode: config.SandboxModeUser, UID: freeRange(t, testUID, 1)}, 1)
+	_, err := CheckLocalSandbox(config.SandboxConfig{Mode: config.SandboxModeUser, UID: freeRange(t, testUID, 1)})
 	require.ErrorContains(t, err, reason.Error())
 }
 
