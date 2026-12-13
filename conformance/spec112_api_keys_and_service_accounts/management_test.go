@@ -5,9 +5,12 @@ package spec112_api_keys_and_service_accounts_test
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"testing"
+	"time"
 
+	"github.com/dagucloud/dagu/v2/conformance/harness"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -94,4 +97,75 @@ func TestManageServiceAccounts(t *testing.T) {
 	code, body = in.do(t, http.MethodGet, "/api/v1/service-accounts", manager, "")
 	require.Equal(t, http.StatusOK, code, body)
 	assert.NotContains(t, body, created.ServiceAccount.ID)
+}
+
+// TestServiceAccountKeys proves Spec 112 "Management API" for keys. Two keys
+// of one account run as the account, deleting one leaves the other working,
+// and the 11th key of an account answers 409. The account's 10 keys are
+// stored before the start, since a server without a license creates no more
+// than 2 keys in all.
+func TestServiceAccountKeys(t *testing.T) {
+	t.Parallel()
+	const accountID = "0d6c3f5e-8a41-4b7e-9c2d-5e1f7a3b9c60"
+	keyIDs := make([]string, 10)
+	secrets := make([]string, 10)
+	in := startWith(t, func(home string) {
+		for i := range keyIDs {
+			keyIDs[i] = fmt.Sprintf("7a0c1e2d-5b3f-4a6e-8d9c-%012d", i)
+			secrets[i] = fmt.Sprintf("dagu_conformanceFleetKey%02d", i)
+			writeKey(t, home, keyIDs[i], fmt.Sprintf("fleet-%d", i+1), accountID, "fleet", secrets[i])
+		}
+	})
+	accountPath := "/api/v1/service-accounts/" + accountID
+
+	code, body := in.do(t, http.MethodGet, accountPath, in.admin, "")
+	require.Equal(t, http.StatusOK, code, body)
+	var details struct {
+		ServiceAccount struct {
+			KeyCount int `json:"keyCount"`
+		} `json:"serviceAccount"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(body), &details))
+	assert.Equal(t, 10, details.ServiceAccount.KeyCount)
+	code, body = in.do(t, http.MethodPost, accountPath+"/keys", in.admin, `{"name":"fleet-11","allowedSurfaces":["rest_api"]}`)
+	assert.Equal(t, http.StatusConflict, code, body)
+
+	assert.Equal(t, "fleet", in.startedBy(t, secrets[0]))
+	assert.Equal(t, "fleet", in.startedBy(t, secrets[1]))
+
+	code, body = in.do(t, http.MethodDelete, accountPath+"/keys/"+keyIDs[0], in.admin, "")
+	require.Equal(t, http.StatusNoContent, code, body)
+	code, body = in.do(t, http.MethodGet, "/api/v1/dag-runs", secrets[0], "")
+	assert.Equal(t, http.StatusUnauthorized, code, body)
+	code, body = in.do(t, http.MethodGet, "/api/v1/dag-runs", secrets[1], "")
+	assert.Equal(t, http.StatusOK, code, body)
+}
+
+// startedBy starts the hello DAG with token, waits for the run to succeed,
+// and returns the trigger actor the run records.
+func (in *instance) startedBy(t *testing.T, token string) string {
+	t.Helper()
+	code, body := in.do(t, http.MethodPost, "/api/v1/dags/hello/start", token, "{}")
+	require.Equal(t, http.StatusOK, code, body)
+	var started struct {
+		DagRunID string `json:"dagRunId"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(body), &started))
+	var actor string
+	require.EventuallyWithT(t, func(c *assert.CollectT) {
+		code, body := in.do(t, http.MethodGet, "/api/v1/dag-runs/hello/"+started.DagRunID, token, "")
+		if !assert.Equal(c, http.StatusOK, code, body) {
+			return
+		}
+		var run struct {
+			Details struct {
+				TriggerActor string `json:"triggerActor"`
+				StatusLabel  string `json:"statusLabel"`
+			} `json:"dagRunDetails"`
+		}
+		assert.NoError(c, json.Unmarshal([]byte(body), &run))
+		actor = run.Details.TriggerActor
+		assert.Equal(c, "succeeded", run.Details.StatusLabel)
+	}, harness.WaitTimeout(t), 200*time.Millisecond)
+	return actor
 }
