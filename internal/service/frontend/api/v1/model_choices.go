@@ -15,7 +15,9 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
 	"github.com/dagucloud/dagu/v2/internal/connection"
+	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/persis"
+	"github.com/dagucloud/dagu/v2/internal/service/frontend/extauthz"
 	"github.com/dagucloud/dagu/v2/internal/spec"
 )
 
@@ -35,13 +37,32 @@ func (a *API) ListModelChoices(ctx context.Context, request api.ListModelChoices
 		return nil, badConnectionRequest(fmt.Sprintf("consumer %q is neither %s nor a CLI with an adapter", consumer, connection.ConsumerChatCompletion))
 	}
 	name := request.Params.Dag
+	if name == "" {
+		return nil, badConnectionRequest("dag is empty")
+	}
+	if err := ir.ValidateDAGName(name); err != nil {
+		return nil, badConnectionRequest(err.Error())
+	}
+	notFound := &Error{
+		HTTPStatus: http.StatusNotFound,
+		Code:       api.ErrorCodeNotFound,
+		Message:    fmt.Sprintf("DAG %s not found", name),
+	}
 	dag, err := a.dagRepository.GetSavedDetails(ctx, name, persis.DAGLoadOptions{AllowBuildErrors: true})
 	if err != nil {
-		return nil, a.dagNotFoundInProjectBy(ctx, name, &Error{
-			HTTPStatus: http.StatusNotFound,
-			Code:       api.ErrorCodeNotFound,
-			Message:    fmt.Sprintf("DAG %s not found", name),
-		}, hasSavedDAG)
+		// The projects that have the DAG are named only to a caller that
+		// the external policy does not decide for.
+		if _, external := extauthz.SubjectFromContext(ctx); external {
+			return nil, notFound
+		}
+		return nil, a.dagNotFoundInProjectBy(ctx, name, notFound, hasSavedDAG)
+	}
+	// A DAG the caller cannot see is answered as a missing one.
+	if err := a.requireWorkspaceVisible(ctx, dagWorkspaceName(dag)); err != nil {
+		if _, _, status := a.resolveError(err); status == http.StatusNotFound {
+			return nil, notFound
+		}
+		return nil, err
 	}
 	if err := a.requireDAGEdit(ctx, name, dag); err != nil {
 		return nil, err

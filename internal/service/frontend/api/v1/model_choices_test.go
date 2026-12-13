@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -147,6 +148,10 @@ func TestListModelChoices(t *testing.T) {
 
 	server.Client().Get(modelChoicesPath("", "absent", "pi")).ExpectStatus(http.StatusNotFound).Send(t)
 	server.Client().Get(modelChoicesPath("", "choices", "gemini")).ExpectStatus(http.StatusBadRequest).Send(t)
+	// The DAG is named as the editor names it: a file name, not a path.
+	for _, dag := range []string{"", "team/choices", "../choices"} {
+		server.Client().Get(modelChoicesPath("", dag, "pi")).ExpectStatus(http.StatusBadRequest).Send(t)
+	}
 	assert.Never(t, func() bool { return fetcher.reads.Load() > 0 }, time.Second, 50*time.Millisecond,
 		"the choices start no read of a stale or missing catalog")
 }
@@ -194,4 +199,30 @@ func TestModelChoicesInProjects(t *testing.T) {
 	resp := server.Client().Get(modelChoicesPath("", "report", "claude")).
 		WithBearerToken(token).ExpectStatus(http.StatusNotFound).Send(t)
 	assert.Equal(t, "DAG report not found in project default; projects with a DAG of that name: infra", errorMessage(t, resp))
+}
+
+// A DAG in a workspace that the caller cannot see is answered as a missing
+// DAG is, so the answer does not tell that it exists.
+func TestModelChoicesHiddenDAG(t *testing.T) {
+	t.Parallel()
+	server := setupBuiltinAuthServer(t, func(cfg *config.Config) { cfg.ConnectionsEnabled = true })
+	token := getAdminToken(t, server)
+	for _, name := range []string{"private", "other"} {
+		server.Client().Post("/api/v1/workspaces", api.CreateWorkspaceRequest{Name: name}).
+			WithBearerToken(token).ExpectStatus(http.StatusCreated).Send(t)
+	}
+	server.CreateDAGFile(t, server.Config.Paths.DAGsDir, "secret", []byte("labels: [workspace=private]\nsteps:\n  - run: echo ok\n"))
+	keyRequest := newCreateAPIKeyRequest("other-workspace", api.UserRoleViewer)
+	keyRequest.WorkspaceAccess = &api.WorkspaceAccess{Grants: []api.WorkspaceGrant{{Workspace: "other", Role: api.UserRoleDeveloper}}}
+	var key api.CreateAPIKeyResponse
+	server.Client().Post("/api/v1/api-keys", keyRequest).WithBearerToken(token).
+		ExpectStatus(http.StatusCreated).Send(t).Unmarshal(t, &key)
+
+	hidden := server.Client().Get(modelChoicesPath("", "secret", "pi")).WithBearerToken(key.Key).
+		ExpectStatus(http.StatusNotFound).Send(t)
+	missing := server.Client().Get(modelChoicesPath("", "absent", "pi")).WithBearerToken(key.Key).
+		ExpectStatus(http.StatusNotFound).Send(t)
+	assert.Equal(t, strings.Replace(errorMessage(t, missing), "absent", "secret", 1), errorMessage(t, hidden))
+	server.Client().Get(modelChoicesPath("", "secret", "pi")).WithBearerToken(token).
+		ExpectStatus(http.StatusOK).Send(t)
 }
