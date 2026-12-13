@@ -7,7 +7,6 @@ import (
 	"bufio"
 	"bytes"
 	"context"
-	"errors"
 	"io"
 	"maps"
 	"net"
@@ -16,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -57,12 +57,13 @@ func (f *fakeDoer) Do(ctx context.Context, req aigateway.Request, sink aigateway
 	return "", nil
 }
 
-// readFakeBody reads the body of req as the gateway does: a body that
-// refuses the request gives its reason.
+// readFakeBody reads the body of req and admits it, as the gateway does.
 func readFakeBody(req aigateway.Request) (string, *aigateway.Failure) {
-	body, err := io.ReadAll(req.Body)
-	if failure, ok := errors.AsType[*aigateway.Failure](err); ok {
-		return "", failure
+	body, _ := io.ReadAll(req.Body)
+	if req.Admit != nil {
+		if failure := req.Admit(body); failure != nil {
+			return "", failure
+		}
 	}
 	return string(body), nil
 }
@@ -502,12 +503,7 @@ func TestRelayTurnLimitGatewayFirst(t *testing.T) {
 		}
 	}))
 	t.Cleanup(provider.Close)
-	gateway, err := aigateway.New(aigateway.Config{Keys: relayKeys{baseURL: provider.URL}, Limits: aigateway.Limits{
-		MaxRequestBytes: 16 << 20, MaxResponseBytes: 1 << 20, MaxHeaderBytes: 32 << 10,
-		MaxStreamsPerRun: 1, MaxStreams: 128, ConnectTimeout: 10 * time.Second,
-		ResponseHeaderTimeout: time.Minute, IdleTimeout: time.Minute, TotalTimeout: time.Hour,
-	}})
-	require.NoError(t, err)
+	gateway := relayGateway(t, provider.URL, func(limits *aigateway.Limits) { limits.MaxStreamsPerRun = 1 })
 	relay := startLimitedRelay(t, context.Background(), gateway, nil, &aigateway.TurnLimit{
 		Max:    5,
 		IsTurn: func([]byte) bool { return true },
@@ -532,6 +528,52 @@ func TestRelayTurnLimitGatewayFirst(t *testing.T) {
 		assert.Equal(t, tc.status, resp.StatusCode, tc.reason)
 		assert.Contains(t, string(data), tc.reason)
 	}
+}
+
+// A body that the gateway did not accept within its timeout counts no turn,
+// also when its last byte comes later, so the next request of an attempt
+// with a limit of one turn reaches the provider.
+func TestRelayTurnLimitTimedOutUpload(t *testing.T) {
+	t.Parallel()
+	var calls atomic.Int32
+	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		calls.Add(1)
+		w.WriteHeader(http.StatusOK)
+	}))
+	t.Cleanup(provider.Close)
+	gateway := relayGateway(t, provider.URL, func(limits *aigateway.Limits) { limits.IdleTimeout = 200 * time.Millisecond })
+	relay := startLimitedRelay(t, context.Background(), gateway, nil, &aigateway.TurnLimit{
+		Max:    1,
+		IsTurn: func([]byte) bool { return true },
+	})
+
+	conn, resp := send(t, relay, "POST /v1/messages HTTP/1.1\r\nHost: 127.0.0.1:"+relayPort(relay)+"\r\nX-Api-Key: "+relay.Secret()+
+		"\r\nContent-Length: 2\r\n\r\n{")
+	data, _ := io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+	require.Equal(t, http.StatusGatewayTimeout, resp.StatusCode)
+	require.Contains(t, string(data), "upstream_timeout")
+	_, _ = io.WriteString(conn, "}")
+
+	resp = do(t, relay, http.MethodPost, "/v1/messages", `{}`, withSecret(relay))
+	_ = resp.Body.Close()
+	assert.Equal(t, http.StatusOK, resp.StatusCode)
+	assert.Equal(t, int32(1), calls.Load())
+}
+
+// relayGateway returns a gateway that sends each request to baseURL, with
+// the limits of Spec 094 that edit changes.
+func relayGateway(t *testing.T, baseURL string, edit func(*aigateway.Limits)) *aigateway.Gateway {
+	t.Helper()
+	limits := aigateway.Limits{
+		MaxRequestBytes: 16 << 20, MaxResponseBytes: 1 << 20, MaxHeaderBytes: 32 << 10,
+		MaxStreamsPerRun: 8, MaxStreams: 128, ConnectTimeout: 10 * time.Second,
+		ResponseHeaderTimeout: time.Minute, IdleTimeout: time.Minute, TotalTimeout: time.Hour,
+	}
+	edit(&limits)
+	gateway, err := aigateway.New(aigateway.Config{Keys: relayKeys{baseURL: baseURL}, Limits: limits})
+	require.NoError(t, err)
+	return gateway
 }
 
 // A client that reads nothing does not hold the call: the call ends with its

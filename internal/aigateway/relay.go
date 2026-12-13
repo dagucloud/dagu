@@ -4,7 +4,6 @@
 package aigateway
 
 import (
-	"bytes"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
@@ -177,10 +176,6 @@ func (r *Relay) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 		r.refuse(w, failure)
 		return
 	}
-	body := io.Reader(req.Body)
-	if r.turns != nil && req.Method == http.MethodPost {
-		body = &turnBody{relay: r, body: req.Body}
-	}
 
 	rc := http.NewResponseController(w)
 	// The answer can start while the body still arrives, so a refusal reaches
@@ -189,11 +184,15 @@ func (r *Relay) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	header := req.Header.Clone()
 	header.Del("X-Api-Key")
 	header.Del("Authorization")
-	out := req.Clone(req.Context())
+	ctx := req.Context()
+	if r.turns != nil && req.Method == http.MethodPost {
+		ctx = withAdmit(ctx, r.countTurn)
+	}
+	out := req.Clone(ctx)
 	out.Header = header
 	// The server closes the request body after the answer, so no unread
 	// byte of it is read before a refusal goes out.
-	out.Body = io.NopCloser(body)
+	out.Body = io.NopCloser(req.Body)
 	transport := r.newTransport()
 	resp, err := transport.RoundTrip(out)
 	if err != nil {
@@ -236,45 +235,20 @@ func (r *Relay) enter() bool {
 	return true
 }
 
-// turnBody is the body of a POST of an attempt with a limit of model turns.
-// It passes the body on as the gateway reads it, within the stream slot and
-// the timeouts of the request, and keeps a copy up to the request limit. At
-// the end of the body it counts the request when it asks the model for a
-// turn, and ends with the refusal of a turn over the limit instead, so the
-// gateway calls no provider. A body over the request limit does not count:
-// the gateway refuses it.
-type turnBody struct {
-	relay *Relay
-	body  io.Reader
-	copy  bytes.Buffer
-	over  bool
-	// refused is the refusal that each read returns once the body ended.
-	refused *Failure
-}
-
-func (b *turnBody) Read(p []byte) (int, error) {
-	if b.refused != nil {
-		return 0, b.refused
+// countTurn is the Admit of a POST of an attempt with a limit of model
+// turns. It counts a body that the gateway accepted when it asks the model
+// for a turn, and refuses a turn over the limit, so no provider gets it.
+func (r *Relay) countTurn(body []byte) *Failure {
+	if !r.turns.IsTurn(body) {
+		return nil
 	}
-	n, err := b.body.Read(p)
-	if !b.over && int64(b.copy.Len()+n) > defaultLimits().MaxRequestBytes {
-		b.over = true
+	r.turnsMu.Lock()
+	defer r.turnsMu.Unlock()
+	if r.taken >= r.turns.Max {
+		return Fail(ReasonTurnLimit, "the attempt reached its limit of %d model turns", r.turns.Max)
 	}
-	if !b.over {
-		b.copy.Write(p[:n])
-	}
-	if !errors.Is(err, io.EOF) || b.over || !b.relay.turns.IsTurn(b.copy.Bytes()) {
-		return n, err
-	}
-	turns := b.relay.turns
-	b.relay.turnsMu.Lock()
-	defer b.relay.turnsMu.Unlock()
-	if b.relay.taken >= turns.Max {
-		b.refused = Fail(ReasonTurnLimit, "the attempt reached its limit of %d model turns", turns.Max)
-		return n, b.refused
-	}
-	b.relay.taken++
-	return n, err
+	r.taken++
+	return nil
 }
 
 // setFailure records err as the reason of the latest request. The refusal

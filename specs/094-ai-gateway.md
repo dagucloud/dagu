@@ -243,13 +243,13 @@ process.
 - It copies the body, and caches nothing.
 - The relay of an `agent.run` attempt with a limit of model turns
   ([Spec 091](091-agent-node.md#the-provider-codex), for a CLI with no
-  limit of its own) passes the body of each `POST` with the secret to the
-  gateway as the gateway reads it, under the stream limits and within the
-  timeouts of [Limits and Timeouts](#limits-and-timeouts). At the end of
-  the body it counts a request that asks the model for a turn, and ends
-  the body of each one after the limit with the refusal
-  `max_tool_iterations`, so the gateway calls no provider for it. That
-  refusal stays the reason of the attempt.
+  limit of its own) counts each `POST` with the secret that asks the model
+  for a turn, once the gateway has accepted its whole body under the
+  limits and timeouts of [Limits and Timeouts](#limits-and-timeouts) and
+  before the call to the provider. A request that the gateway refuses
+  before then counts no turn. The relay refuses each turn after the limit
+  with `max_tool_iterations`, so no provider gets it. That refusal stays
+  the reason of the attempt.
 - Dagu adds `127.0.0.1` and `localhost` to `NO_PROXY` and `no_proxy` of a
   CLI that uses the relay.
 
