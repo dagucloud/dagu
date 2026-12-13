@@ -237,33 +237,57 @@ pub(crate) fn show(app: &AppHandle) {
 }
 
 /// Shows the page of the run dag_run_id of the DAG name in the window of
-/// Dagu, at its approval with approval, and opens Dagu at that page when no
-/// window shows it.
+/// Dagu, at its approval with approval.
 pub(crate) fn show_run(app: &AppHandle, name: &str, dag_run_id: &str, approval: bool) {
-    let Ok(base_path) = app.state::<Arc<Locator>>().base_path() else {
-        // Opening Dagu says why it is not available.
-        startup::open(app);
-        return;
-    };
-    let mut path = format!(
-        "{}/dag-runs/{}/{}?project={RUN_PROJECT}",
-        base_path.trim_end_matches('/'),
+    let mut page = format!(
+        "/dag-runs/{}/{}?project={RUN_PROJECT}",
         utf8_percent_encode(name, PATH_SEGMENT),
         utf8_percent_encode(dag_run_id, PATH_SEGMENT)
     );
     if approval {
-        path.push_str(&format!("&tab={APPROVAL_TAB}"));
+        page.push_str(&format!("&tab={APPROVAL_TAB}"));
     }
-    let Some(window) = dagu_window(app) else {
-        *FIRST_PAGE.lock().unwrap() = Some(path);
-        startup::open(app);
-        return;
+    show_page(app, &page);
+}
+
+/// Shows the overview of Dagu, which lists the runs that need the user.
+pub(crate) fn show_overview(app: &AppHandle) {
+    show_page(app, &format!("/?project={RUN_PROJECT}"));
+}
+
+/// Shows page, a path under the base path of the server, in the window of
+/// Dagu, and opens Dagu at that page when no window shows Dagu yet. While
+/// the service starts, as during a restart, it waits for the service.
+fn show_page(app: &AppHandle, page: &str) {
+    let locator = app.state::<Arc<Locator>>();
+    let base_path = match locator.base_path() {
+        Ok(base_path) => base_path,
+        Err(_) => {
+            // Opening Dagu waits for the service, or says why it is not
+            // available.
+            startup::open(app);
+            let Ok(base_path) = locator.base_path() else {
+                return;
+            };
+            base_path
+        }
     };
-    let path = serde_json::to_string(&path).expect("a string is JSON");
-    if let Err(err) = window.eval(GO_TO_PAGE.replace("__PATH__", &path)) {
-        eprintln!("Dagu Desktop: cannot show the run: {err}");
+    let path = format!("{}{page}", base_path.trim_end_matches('/'));
+    match dagu_window(app) {
+        Some(window) if window.url().is_ok_and(|url| is_window_url(&url)) => {
+            let path = serde_json::to_string(&path).expect("a string is JSON");
+            if let Err(err) = window.eval(GO_TO_PAGE.replace("__PATH__", &path)) {
+                eprintln!("Dagu Desktop: cannot show {page}: {err}");
+            }
+            show(app);
+        }
+        // A window that loads no page of Dagu yet, as WebView2 before its
+        // runtime check, opens the page first.
+        _ => {
+            *FIRST_PAGE.lock().unwrap() = Some(path);
+            startup::open(app);
+        }
     }
-    show(app);
 }
 
 /// Returns an open window of Dagu.
