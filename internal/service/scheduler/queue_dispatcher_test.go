@@ -173,12 +173,12 @@ func TestQueueDispatcher_SelectRunnableQueueItemsSkipsInvalidItems(t *testing.T)
 	dispatcher := newQueueDispatcher(queueDispatchDeps{})
 	validRef := ir.NewDAGRunRef("dag", "run-ok")
 
-	runnable, retryScan, _, err := dispatcher.selectRunnableQueueItemsInQueue(t.Context(), "", []queuedomain.QueuedItemData{
+	runnable, outcome, err := dispatcher.selectRunnableQueueItemsInQueue(t.Context(), "", []queuedomain.QueuedItemData{
 		testQueuedItem{id: "bad", err: fmt.Errorf("invalid queued item")},
 		testQueuedItem{id: "ok", ref: &validRef},
 	}, 1, &workerHeartbeatSnapshot{})
 	require.NoError(t, err)
 	require.Len(t, runnable, 1)
 	assert.Equal(t, "ok", runnable[0].ID())
-	assert.True(t, retryScan)
+	assert.True(t, outcome.retryScan)
 }

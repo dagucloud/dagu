@@ -520,16 +520,16 @@ func (p *QueueProcessor) processServerQueue(
 		p.finishQueueScan(q, generation, false)
 		return
 	}
-	picked, retryScan, waitsForWorker := p.pickServerQueueItems(ctx, queueName, page.Items, free, holding, workerSnapshot)
-	if waitsForWorker {
+	picked, outcome := p.pickServerQueueItems(ctx, queueName, page.Items, free, holding, workerSnapshot)
+	if outcome.waitsForWorker {
 		q.waitForWorker()
 	}
 	if len(picked) == 0 {
 		if page.HasMore && page.NextCursor != "" {
-			q.advanceScan(generation, page.NextCursor, retryScan)
+			q.advanceScan(generation, page.NextCursor, outcome.retryScan)
 			p.wakeUp()
 		} else {
-			p.finishQueueScan(q, generation, retryScan)
+			p.finishQueueScan(q, generation, outcome.retryScan)
 		}
 		return
 	}
@@ -553,8 +553,8 @@ func (p *QueueProcessor) processServerQueue(
 // pickServerQueueItems picks, in line, up to free items that can run now.
 // The items of a project whose processor does not run wait, and so does an
 // item whose run holds a slot already, which an earlier hand-off left
-// behind; it leaves the queue once that run ends. It also reports whether
-// the scan needs a retry, and whether a run waits for an eligible worker.
+// behind; it leaves the queue once that run ends. It also returns what the
+// scan found besides.
 func (p *QueueProcessor) pickServerQueueItems(
 	ctx context.Context,
 	queueName string,
@@ -562,9 +562,9 @@ func (p *QueueProcessor) pickServerQueueItems(
 	free int,
 	holding map[string]struct{},
 	workerSnapshot *workerHeartbeatSnapshot,
-) ([]pickedItem, bool, bool) {
+) ([]pickedItem, queueScanOutcome) {
 	var picked []pickedItem
-	retryScan, waitsForWorker := false, false
+	var outcome queueScanOutcome
 	for _, item := range items {
 		if len(picked) >= free {
 			break
@@ -578,24 +578,24 @@ func (p *QueueProcessor) pickServerQueueItems(
 		}
 		processor, presence := p.server.processorOf(projectID)
 		if presence != unitRunning {
-			retryScan = true
+			outcome.retryScan = true
 			continue
 		}
-		runnable, retry, waits, err := processor.newQueueDispatcher().selectRunnableQueueItemsInQueue(
+		runnable, found, err := processor.newQueueDispatcher().selectRunnableQueueItemsInQueue(
 			p.server.inProject(ctx, projectID), queueName, []queuedomain.QueuedItemData{item}, 1, workerSnapshot)
-		retryScan = retryScan || retry
-		waitsForWorker = waitsForWorker || waits
+		outcome.retryScan = outcome.retryScan || found.retryScan
+		outcome.waitsForWorker = outcome.waitsForWorker || found.waitsForWorker
 		if err != nil {
 			logger.Error(ctx, "Failed to check whether a queued run can start", tag.Error(err),
 				slog.String("project", projectLabel(projectID)))
-			retryScan = true
+			outcome.retryScan = true
 			continue
 		}
 		if len(runnable) == 1 {
 			picked = append(picked, pickedItem{item: item, projectID: projectID, processor: processor})
 		}
 	}
-	return picked, retryScan, waitsForWorker
+	return picked, outcome
 }
 
 // admitServerQueueItem admits the item's run and hands it to its project's

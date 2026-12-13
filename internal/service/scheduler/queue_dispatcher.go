@@ -81,11 +81,19 @@ type queueDispatcher struct {
 }
 
 type queueDispatchBatch struct {
+	queueScanOutcome
 	items                 []queuedomain.QueuedItemData
 	maxConcurrency        int
 	aliveCount            int
 	nonAdmissionOccupancy int
-	retryScan             bool
+}
+
+// queueScanOutcome is what a scan of queued items finds besides the runs
+// that can start now.
+type queueScanOutcome struct {
+	// retryScan reports that the scan needs a retry although the queue does
+	// not change.
+	retryScan bool
 	// waitsForWorker reports a run held until an eligible worker registers.
 	waitsForWorker bool
 }
@@ -726,23 +734,22 @@ func (d *queueDispatcher) selectDispatchBatch(
 		return queueDispatchBatch{}, nil
 	}
 
-	runnableItems, retryScan, waitsForWorker, err := d.selectRunnableQueueItemsInQueue(ctx, queueName, items, freeSlots, workerSnapshot)
+	runnableItems, outcome, err := d.selectRunnableQueueItemsInQueue(ctx, queueName, items, freeSlots, workerSnapshot)
 	if err != nil {
 		logger.Error(ctx, "Failed to select runnable queue items", tag.Error(err), tag.Queue(queueName))
 		return queueDispatchBatch{}, fmt.Errorf("select runnable queue items: %w", err)
 	}
 	if len(runnableItems) == 0 {
 		logger.Debug(ctx, "No queue items eligible for a new dispatch attempt")
-		return queueDispatchBatch{retryScan: retryScan, waitsForWorker: waitsForWorker}, nil
+		return queueDispatchBatch{queueScanOutcome: outcome}, nil
 	}
 
 	return queueDispatchBatch{
+		queueScanOutcome:      outcome,
 		items:                 runnableItems,
 		maxConcurrency:        capacity.maxConcurrency,
 		aliveCount:            aliveCount,
 		nonAdmissionOccupancy: nonAdmissionOccupancy,
-		retryScan:             retryScan,
-		waitsForWorker:        waitsForWorker,
 	}, nil
 }
 
@@ -1532,26 +1539,25 @@ func (d *queueDispatcher) selectRunnableQueueItems(
 	items []queuedomain.QueuedItemData,
 	freeSlots int,
 ) ([]queuedomain.QueuedItemData, error) {
-	runnable, _, _, err := d.selectRunnableQueueItemsInQueue(ctx, "", items, freeSlots, &workerHeartbeatSnapshot{})
+	runnable, _, err := d.selectRunnableQueueItemsInQueue(ctx, "", items, freeSlots, &workerHeartbeatSnapshot{})
 	return runnable, err
 }
 
 // selectRunnableQueueItemsInQueue returns up to freeSlots items that can
-// start now. It also reports whether the scan needs a retry although the
-// queue does not change, and whether a run waits for an eligible worker.
+// start now, and what the scan found besides.
 func (d *queueDispatcher) selectRunnableQueueItemsInQueue(
 	ctx context.Context,
 	queueName string,
 	items []queuedomain.QueuedItemData,
 	freeSlots int,
 	workerSnapshot *workerHeartbeatSnapshot,
-) ([]queuedomain.QueuedItemData, bool, bool, error) {
+) ([]queuedomain.QueuedItemData, queueScanOutcome, error) {
+	var outcome queueScanOutcome
 	if freeSlots <= 0 {
-		return nil, false, false, nil
+		return nil, outcome, nil
 	}
 
 	runnable := make([]queuedomain.QueuedItemData, 0, min(freeSlots, len(items)))
-	retryScan, waitsForWorker := false, false
 	var conditionStages []*queuedConditionStage
 	defer func() {
 		flushQueuedConditionStages(ctx, conditionStages)
@@ -1576,13 +1582,13 @@ func (d *queueDispatcher) selectRunnableQueueItemsInQueue(
 		runRef, err := item.Data()
 		if err != nil {
 			logger.Error(ctx, "Failed to get item data while selecting runnable queue items", tag.Error(err))
-			retryScan = true
+			outcome.retryScan = true
 			continue
 		}
 		if d.dispatchAdmissionStore == nil && d.dispatchTaskStore != nil {
 			reserved, err := d.hasOutstandingDispatchReservation(ctx, *runRef)
 			if err != nil {
-				return nil, retryScan, waitsForWorker, err
+				return nil, outcome, err
 			}
 			if reserved {
 				conditionStage := d.newQueuedConditionStageFromItem(ctx, queueName, item)
@@ -1602,7 +1608,7 @@ func (d *queueDispatcher) selectRunnableQueueItemsInQueue(
 					conditionStages = append(conditionStages, conditionStage)
 				}
 				heldByExecutable++
-				retryScan = true
+				outcome.retryScan = true
 				continue
 			}
 		}
@@ -1612,7 +1618,7 @@ func (d *queueDispatcher) selectRunnableQueueItemsInQueue(
 				ctx, queueName, item, *runRef, workerSnapshot, recordCondition,
 			)
 			if !eligible {
-				waitsForWorker = true
+				outcome.waitsForWorker = true
 				if conditionStage != nil {
 					conditionStages = append(conditionStages, conditionStage)
 				}
@@ -1622,7 +1628,7 @@ func (d *queueDispatcher) selectRunnableQueueItemsInQueue(
 		runnable = append(runnable, item)
 	}
 
-	return runnable, retryScan, waitsForWorker, nil
+	return runnable, outcome, nil
 }
 
 // queueItemHeldByMissingExecutable reports whether the item is a queued local
