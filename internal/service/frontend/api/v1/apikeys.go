@@ -480,7 +480,7 @@ func apiKeyError(err error) error {
 	case errors.Is(err, auth.ErrInvalidAPIKeyExpiry):
 		return &Error{
 			Code:       api.ErrorCodeBadRequest,
-			Message:    "Invalid API key expiry: it must be before year 10000 UTC, and in the future for a new key",
+			Message:    "Invalid API key expiry: its UTC year must be 1 through 9999, and a new key's expiry must be in the future",
 			HTTPStatus: http.StatusBadRequest,
 		}
 	}
