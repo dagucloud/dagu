@@ -110,7 +110,8 @@ function choiceName(choice: Choice): string {
 
 /**
  * What a connection field of a model step adds to its list. Only the
- * step's model choices make a connection usable.
+ * step's fresh model choices make a connection usable: none is while they
+ * are read again.
  */
 interface ModelPick {
   /**
@@ -118,14 +119,22 @@ interface ModelPick {
    * the step needs one.
    */
   fallback: string | null;
+  /** Whether the choices are fresh. */
+  fresh: boolean;
   /** The connections that the step can use. */
   usable: ReadonlySet<string>;
   /** Why the step cannot use a connection, by name. */
   reasons: ReadonlyMap<string, string>;
 }
 
-/** Whether a model step can use a connection: null while its choices lack it. */
+/**
+ * Whether a model step can use a connection: null while its choices are
+ * stale or lack it.
+ */
 function modelAccepts(model: ModelPick, name: string): boolean | null {
+  if (!model.fresh) {
+    return null;
+  }
   return model.usable.has(name) ? true : model.reasons.has(name) ? false : null;
 }
 
@@ -678,16 +687,17 @@ function modelPickOf(
 ): ModelPick {
   const usable = new Set<string>();
   const reasons = new Map<string, string>();
+  const fresh = step.choices.state === 'ready' && step.choices.fresh;
   if (step.choices.state === 'ready') {
     for (const choice of step.choices.choices.connections) {
       if (choice.disabledReason) {
         reasons.set(choice.name, choice.disabledReason);
-      } else {
+      } else if (fresh) {
         usable.add(choice.name);
       }
     }
   }
-  return { fallback: fallbackText(step.fallback, ts), usable, reasons };
+  return { fallback: fallbackText(step.fallback, ts), fresh, usable, reasons };
 }
 
 /**
@@ -764,8 +774,8 @@ export function ConnectionField(props: FieldProps): ReactElement {
   // A list that arrives while the text box has the focus waits until the
   // focus leaves, so the control does not change under the cursor.
   const [typing, setTyping] = useState(false);
-  // Try again leaves once the list that it reads loads. When it had the
-  // focus, the control takes it, rather than the page.
+  // Try again leaves once the list or the choices that it reads load. When
+  // it had the focus, the control takes it, rather than the page.
   const refocus = useRef(false);
   const onReadAgainLeave = useCallback((focused: boolean) => {
     refocus.current = focused;
@@ -855,35 +865,36 @@ export function ConnectionField(props: FieldProps): ReactElement {
       )}
       <FieldWarnings id={warningsId} warnings={warnings} />
       {step?.choices.state === 'failed' && (
-        <p className={cn(LINE_CLASS, 'text-muted-foreground')}>
-          <I18nText text="Couldn't load the model choices." />
-          <button
-            type="button"
-            onClick={step.choices.retry}
-            className={ACTION_CLASS}
-          >
-            <I18nText text="Try again" />
-          </button>
-        </p>
+        <ReadAgain
+          text="Couldn't load the model choices."
+          refresh={step.choices.retry}
+          onLeave={onReadAgainLeave}
+        />
       )}
       {(connections.state === 'failed' ||
         (connections.state === 'ready' && connections.readFailed)) && (
-        <ReadAgain refresh={connections.refresh} onLeave={onReadAgainLeave} />
+        <ReadAgain
+          text="Couldn't load the connections."
+          refresh={connections.refresh}
+          onLeave={onReadAgainLeave}
+        />
       )}
     </div>
   );
 }
 
 /**
- * Says that the list failed to load, and reads it again on request. While
- * it reads, the button stays focusable, so the focus stays on it; as the
- * line leaves, it tells onLeave whether the button had the focus.
+ * Says with text that a read failed, and reads again on request. While it
+ * reads, the button stays focusable, so the focus stays on it; as the line
+ * leaves, it tells onLeave whether the button had the focus.
  */
 function ReadAgain({
+  text,
   refresh,
   onLeave,
 }: {
-  refresh(): Promise<void>;
+  text: string;
+  refresh(): Promise<unknown>;
   onLeave(focused: boolean): void;
 }): ReactElement {
   const [reading, setReading] = useState(false);
@@ -896,7 +907,7 @@ function ReadAgain({
   }, [onLeave]);
   return (
     <p className={cn(LINE_CLASS, 'text-muted-foreground')}>
-      <I18nText text="Couldn't load the connections." />
+      <I18nText text={text} />
       <button
         ref={button}
         type="button"

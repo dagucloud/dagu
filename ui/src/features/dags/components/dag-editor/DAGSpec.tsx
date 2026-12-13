@@ -692,12 +692,16 @@ function DAGSpec({
       : undefined,
     localHasUnsavedChanges
   );
+  const savedWorkspace = useCompletionWorkspace(data?.dag, undefined, false);
   const editorConnections = useEditorConnections(
     completionWorkspace,
     remoteNode,
     currentValue,
-    fileName,
-    serverSpec ?? undefined
+    {
+      name: fileName,
+      spec: serverSpec ?? undefined,
+      workspace: savedWorkspace,
+    }
   );
 
   // The validation trails the text: after a `type` key is removed, the type

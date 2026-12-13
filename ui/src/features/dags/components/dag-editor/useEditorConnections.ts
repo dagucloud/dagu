@@ -12,7 +12,6 @@ import { PREFETCH_OPTIONS, whenEnabled } from '@/hooks/queryUtils';
 import { useConnectionAttentionChange } from '@/hooks/useConnectionAttention';
 import { LOCAL_NODE, useConnectionWorkspace } from '@/pages/connections/shared';
 import React from 'react';
-import { useSWRConfig } from 'swr';
 import {
   NO_CONNECTIONS,
   type EditorConnections,
@@ -64,41 +63,28 @@ function hasTools(connection: Connection): boolean {
   );
 }
 
-/** Whether key is the SWR key of a model choices read of dag. */
-function isModelChoicesOf(key: unknown, dag: string): boolean {
-  if (!Array.isArray(key) || key[1] !== '/model-choices') {
-    return false;
-  }
-  const init = key[2] as { params?: { query?: { dag?: string } } } | null;
-  return init?.params?.query?.dag === dag;
+/** The saved DAG of the editor, whose model choices its steps read. */
+export interface SavedDag {
+  name: string;
+  /** The saved text. */
+  spec: string | undefined;
+  /** The workspace that the saved DAG names, or null before it is read. */
+  workspace: string | null;
 }
 
 /**
- * Drops the model choices of dag, for every consumer, when its saved text
- * or its connections change after they were first read, so that a field
- * reads its consumer's choices again.
+ * Counts the changes of the saved text and of the list, during the render
+ * that shows them, so that no render pairs a new list with older choices.
  */
-function useModelChoicesReset(
-  dag: string | undefined,
-  saved: string | undefined,
+function useChoicesRevision(
+  spec: string | undefined,
   connections: unknown
-): void {
-  const { mutate } = useSWRConfig();
-  const seen = React.useRef({ saved, connections });
-  React.useEffect(() => {
-    const before = seen.current;
-    seen.current = { saved, connections };
-    if (
-      !dag ||
-      before.connections === undefined ||
-      (before.saved === saved && before.connections === connections)
-    ) {
-      return;
-    }
-    void mutate((key) => isModelChoicesOf(key, dag), undefined, {
-      revalidate: true,
-    });
-  }, [connections, dag, mutate, saved]);
+): number {
+  const seen = React.useRef({ spec, connections, revision: 0 });
+  if (seen.current.spec !== spec || seen.current.connections !== connections) {
+    seen.current = { spec, connections, revision: seen.current.revision + 1 };
+  }
+  return seen.current.revision;
 }
 
 /**
@@ -113,16 +99,15 @@ function useModelChoicesReset(
  * `retrying`, until the new one replaces it. It reads nothing and is
  * unavailable while connections are off, while workspace is null because
  * the DAG is not read yet, or for a DAG of a remote node, whose connections
- * this server does not serve. dag names the edited DAG in the list; the
- * model choices of the DAG are read again when saved, its saved text, or
- * the list changes.
+ * this server does not serve. With saved, the list names the saved DAG
+ * while the server reads its model choices for the list's owner, and a
+ * revision that changes with the list and the saved text.
  */
 export function useEditorConnections(
   workspace: string | null,
   remoteNode: string,
   spec: string | null,
-  dag?: string,
-  saved?: string
+  saved?: SavedDag
 ): EditorConnections {
   const enabled =
     useConfig().connectionsEnabled === true &&
@@ -131,6 +116,11 @@ export function useEditorConnections(
   const client = useClient();
   // A project owns the connections of its DAGs, whatever their labels.
   const scope = useConnectionWorkspace(workspace);
+  const savedScope = useConnectionWorkspace(saved?.workspace ?? null);
+  const dag =
+    saved && saved.workspace !== null && savedScope === scope
+      ? saved.name
+      : undefined;
   const { data, error, mutate } = useQuery(
     '/connections',
     whenEnabled(enabled, {
@@ -141,7 +131,7 @@ export function useEditorConnections(
     { ...PREFETCH_OPTIONS, shouldRetryOnError: false }
   );
   const connections = enabled ? data?.connections : undefined;
-  useModelChoicesReset(dag, saved, connections);
+  const choicesRevision = useChoicesRevision(saved?.spec, connections);
 
   // Tools by workspace and name: another DAG's workspace has its own
   // connections. A key without an entry is not asked yet.
@@ -280,6 +270,7 @@ export function useEditorConnections(
       state: 'ready',
       workspace: scope,
       dag,
+      choicesRevision: dag === undefined ? undefined : choicesRevision,
       // A failed read keeps the list read before, with the error.
       readFailed: Boolean(error),
       list: connections.map((connection) => ({
@@ -294,6 +285,7 @@ export function useEditorConnections(
       readTools,
     };
   }, [
+    choicesRevision,
     connections,
     dag,
     enabled,

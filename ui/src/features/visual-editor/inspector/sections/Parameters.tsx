@@ -368,36 +368,25 @@ export function ParametersSection({
     }
   }, [readOnly, step.key, onEdit]);
 
-  // The pending form changes go first, so that the edits land in one task,
-  // which the editor's history keeps as one undo step.
+  // The pending form changes go first, in the same task, which the editor's
+  // history keeps as one undo step with the changes. The changes apply
+  // together or not at all.
   const editAtOnce = useCallback(
     (changes: FieldChange[]) => {
       flush();
       if (readOnly) {
         return;
       }
-      // A removed key that the step lacks needs no edit.
-      const present = (path: FieldPath) => {
-        let node: unknown = step.value.with;
-        for (const key of path) {
-          if (!isPlainObject(node) || !(key in node)) {
-            return false;
-          }
-          node = node[key];
-        }
-        return true;
-      };
-      const ops = toFieldOps(
-        step.key,
-        changes
-          .filter(({ path, value }) => value !== undefined || present(path))
-          .map(({ path, value }) => ({ path: ['with', ...path], value }))
-      );
-      for (const op of ops) {
-        onEdit(op);
-      }
+      onEdit({
+        kind: 'setStepFields',
+        step: step.key,
+        fields: changes.map(({ path, value }) => ({
+          path: ['with', ...path],
+          value,
+        })),
+      });
     },
-    [flush, readOnly, onEdit, step.key, step.value.with]
+    [flush, readOnly, onEdit, step.key]
   );
 
   const writesWhole = useCallback((path: FieldPath) => {

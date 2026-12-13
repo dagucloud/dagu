@@ -67,7 +67,8 @@ export interface InspectorFormContext {
   /**
    * Writes changes of the step's `with`, shown in the form or not, after
    * the pending ones and as one undo step, as when a picked connection
-   * replaces the old keys of a chat step.
+   * replaces the old keys of a chat step. The changes apply together or
+   * not at all.
    */
   editAtOnce(changes: { path: FieldPathList; value: unknown }[]): void;
   /** The DAG-level keys that a model step inherits, from the draft. */

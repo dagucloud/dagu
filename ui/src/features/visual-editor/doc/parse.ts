@@ -156,6 +156,10 @@ function buildModel(
   return model;
 }
 
+function isNullValue(node: unknown): boolean {
+  return node === null || (isScalar(node) && node.value === null);
+}
+
 function stringAt(map: unknown, key: string): string | undefined {
   if (!isMap(map)) return undefined;
   const value = map.get(key);
@@ -174,12 +178,20 @@ function modelDefaultsOf(doc: Document): ModelDefaults | undefined {
       replacesConnection: llm.has('provider') || isSeq(llm.get('model')),
     };
   }
-  const provider = stringAt(doc.contents.get('harness'), 'provider');
-  if (provider !== undefined) defaults.harnessProvider = provider;
+  const harness = doc.contents.get('harness');
+  if (isMap(harness)) {
+    defaults.harness = {
+      provider: stringAt(harness, 'provider'),
+      connection: stringAt(harness, 'connection'),
+      model: stringAt(harness, 'model'),
+    };
+  }
   const harnesses = doc.contents.get('harnesses');
   if (isMap(harnesses)) {
     defaults.harnesses = harnesses.items.flatMap((pair) =>
-      isScalar(pair.key) ? [String(pair.key.value)] : []
+      isScalar(pair.key) && !isNullValue(pair.value)
+        ? [String(pair.key.value)]
+        : []
     );
   }
   return Object.keys(defaults).length > 0 ? defaults : undefined;

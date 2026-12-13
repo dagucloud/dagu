@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { getUiOptions, type FieldProps } from '@rjsf/utils';
-import { useRef } from 'react';
+import { useMemo, useRef } from 'react';
+import type { Middleware } from 'swr';
 import {
   ConnectionStatus,
   PathsModelChoicesGetParametersQueryConsumer as Consumer,
@@ -72,7 +73,7 @@ export function stepConsumer(
   const harness = action === 'harness.run';
   const own = typeof provider === 'string' ? provider.trim() : '';
   const name =
-    own || (harness ? (defaults?.harnessProvider?.trim() ?? '') : '');
+    own || (harness ? (defaults?.harness?.provider?.trim() ?? '') : '');
   if (harness && defaults?.harnesses?.includes(name)) {
     return null;
   }
@@ -83,28 +84,41 @@ export function stepConsumer(
  * The model choices of a step. `plain` while the editor has no list of
  * connections, names no DAG, or the step has no consumer: the fields then
  * take text. `failed` when the read failed, which retry reads again.
+ * `fresh` is false for the choices read before the latest change of the
+ * list or the saved DAG, which stay shown while they are read again.
  */
 export type ModelChoicesState =
   | { state: 'plain' }
   | { state: 'loading' }
-  | { state: 'failed'; retry(): void }
-  | { state: 'ready'; choices: ModelChoices };
+  | { state: 'failed'; retry(): Promise<unknown> }
+  | { state: 'ready'; choices: ModelChoices; fresh: boolean };
 
 const PLAIN: ModelChoicesState = { state: 'plain' };
 const LOADING: ModelChoicesState = { state: 'loading' };
 
 /**
+ * Adds revision to the SWR key of a read, so that a read of another
+ * revision has its own entry. The request stays as it is.
+ */
+function keyedBy(revision: number): Middleware {
+  return (useSWRNext) => (key, fetcher, config) =>
+    useSWRNext(Array.isArray(key) ? [...key, revision] : key, fetcher, config);
+}
+
+/**
  * Reads the model choices of the editor's DAG for consumer, once for each
- * consumer in a session. The editor drops them when the DAG is saved or
- * its connections change (`useEditorConnections`); the choices read before
- * stay shown while they are read again.
+ * consumer and revision of the editor's connections. The choices of an
+ * earlier revision stay shown, not fresh, while the new ones load.
  */
 function useModelChoices(
   connections: EditorConnections,
   consumer: Consumer | null
 ): ModelChoicesState {
   const dag = connections.state === 'ready' ? (connections.dag ?? '') : '';
+  const revision =
+    connections.state === 'ready' ? (connections.choicesRevision ?? 0) : 0;
   const enabled = dag !== '' && consumer !== null;
+  const use = useMemo(() => [keyedBy(revision)], [revision]);
   const { data, error, mutate } = useQuery(
     '/model-choices',
     whenEnabled(enabled, {
@@ -112,7 +126,7 @@ function useModelChoices(
         query: { dag, consumer: consumer!, remoteNode: LOCAL_NODE },
       },
     }),
-    { ...PREFETCH_OPTIONS, shouldRetryOnError: false }
+    { ...PREFETCH_OPTIONS, shouldRetryOnError: false, use }
   );
   const key = `${dag}\n${consumer}`;
   const last = useRef<{ key: string; choices: ModelChoices } | null>(null);
@@ -123,17 +137,21 @@ function useModelChoices(
     return PLAIN;
   }
   if (error && !data) {
-    return { state: 'failed', retry: () => void mutate() };
+    return { state: 'failed', retry: () => mutate() };
   }
-  const shown =
-    data ?? (last.current?.key === key ? last.current.choices : null);
-  return shown ? { state: 'ready', choices: shown } : LOADING;
+  if (data) {
+    return { state: 'ready', choices: data, fresh: true };
+  }
+  return last.current?.key === key
+    ? { state: 'ready', choices: last.current.choices, fresh: false }
+    : LOADING;
 }
 
 /**
- * What a step takes with no `connection` (Spec 093 Keys): the DAG's
- * `llm.connection`, the CLI's own sign-in, or the provider keys of a chat
- * step. `required` for an agent.run step that cannot use the inherited
+ * What a step takes with no `connection` (Spec 093 Keys): the inherited
+ * connection, the `llm.connection` of the DAG or the project, or the
+ * `connection` of the DAG's `harness` block for a harness.run step; the
+ * CLI's own sign-in; or the provider keys of a chat step. `required` for an agent.run step that cannot use the inherited
  * connection, or has none.
  */
 export type Fallback =
@@ -154,7 +172,7 @@ export interface ModelStep {
   choice?: ModelChoice;
   /** The step's model as text: empty when it has none or a model list. */
   model: string;
-  /** The DAG's `llm.model`, when the step takes it in place of its own. */
+  /** The inherited model, when the step takes it in place of its own. */
   inheritedModel: string;
   effort: string;
   /** Whether a chat step has a model list, whose entries name their connections. */
@@ -171,8 +189,8 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
-/** The DAG's `llm.connection` and its single `llm.model`. */
-interface LLMDefault {
+/** An inherited connection and its single model. */
+interface Inherited {
   connection: string;
   model: string;
 }
@@ -185,7 +203,7 @@ interface LLMDefault {
 function llmDefaultOf(
   choices: ModelChoicesState,
   defaults: ModelDefaults | undefined
-): LLMDefault {
+): Inherited {
   const draft = defaults?.llm;
   if (draft?.connection) {
     return { connection: draft.connection, model: draft.model ?? '' };
@@ -199,6 +217,25 @@ function llmDefaultOf(
   };
 }
 
+/**
+ * The connection and model that a step of action inherits: for a
+ * harness.run step, those of the draft's `harness` block; for another, the
+ * `llm` default.
+ */
+function inheritedOf(
+  action: ModelAction,
+  choices: ModelChoicesState,
+  defaults: ModelDefaults | undefined
+): Inherited {
+  if (action !== 'harness.run') {
+    return llmDefaultOf(choices, defaults);
+  }
+  return {
+    connection: defaults?.harness?.connection ?? '',
+    model: defaults?.harness?.model ?? '',
+  };
+}
+
 function fallbackOf(
   action: ModelAction,
   values: Record<string, unknown>,
@@ -207,7 +244,7 @@ function fallbackOf(
 ): Fallback {
   switch (action) {
     case 'harness.run':
-      return { kind: 'sign-in' };
+      return llm ? { kind: 'llm', name: llm } : { kind: 'sign-in' };
     case 'chat.completion':
       // A model list and the old keys come before llm.connection.
       return values[PROVIDER_PROPERTY] !== undefined ||
@@ -237,7 +274,7 @@ export function modelStepOf(
   consumer: Consumer | null,
   defaults?: ModelDefaults
 ): ModelStep {
-  const llm = llmDefaultOf(choices, defaults);
+  const llm = inheritedOf(action, choices, defaults);
   const fallback = fallbackOf(action, values, choices, llm.connection);
   const own = textOf(values[CONNECTION_PROPERTY]);
   const connection = own || (fallback.kind === 'llm' ? fallback.name : '');

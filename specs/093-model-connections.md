@@ -164,7 +164,8 @@ Implemented so far:
   the removal of a chat step's old keys at a pick; and the warnings. Each
   `fallback` entry keeps the fields of its schema. The first item of a
   `harness.run` step names the CLI's own sign-in also under
-  [Policy](#policy), which the editor does not read.
+  [Policy](#policy), which the editor does not read. The forms read the
+  DAG's own `harness` and `harnesses`, not those of the base config.
 
 Not implemented yet: shared keys, the items 4 and 6 of the
 adapter [Contract](#contract), the item 5 beyond an `agent.run` step of

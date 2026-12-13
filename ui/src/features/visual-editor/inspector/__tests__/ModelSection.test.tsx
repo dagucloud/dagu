@@ -40,9 +40,11 @@ vi.mock('@/pages/connections/shared', async (importOriginal) => ({
 
 // The model choices that GET /model-choices answers, by consumer, and the
 // consumers of the reads.
+// A read waits for gate when it is set.
 const api = vi.hoisted(() => ({
   choices: {} as Record<string, unknown>,
   reads: [] as string[],
+  gate: null as Promise<void> | null,
 }));
 
 // Another query, which a call site makes always or never, reads as in the
@@ -53,6 +55,7 @@ vi.mock('@/hooks/api', async (importOriginal) => {
   type Init = { params: { query: { consumer: string } } } | null;
   const readChoices = async (init: Init) => {
     api.reads.push(init!.params.query.consumer);
+    await api.gate;
     const choices = api.choices[init!.params.query.consumer];
     if (!choices) throw new Error('no choices');
     return choices;
@@ -151,6 +154,7 @@ const connections: EditorConnections = {
 beforeEach(() => {
   api.choices = {};
   api.reads = [];
+  api.gate = null;
 });
 
 /** The YAML of a DAG whose one step is action with the `with` block. */
@@ -178,9 +182,12 @@ function setup(text: string) {
     text,
     ops: [] as DagEditOp[],
     session: null as EditSession | null,
+    setConnections: null as ((next: EditorConnections) => void) | null,
   };
   function Editor() {
     const [shown, setShown] = useState(text);
+    const [listed, setListed] = useState(connections);
+    doc.setConnections = setListed;
     doc.text = shown;
     const model = useMemo(() => parseDagDocLenient(shown), [shown]);
     const names = useMemo(() => resolveStepNames(model), [model]);
@@ -201,7 +208,7 @@ function setup(text: string) {
         fieldIssues={{}}
         schema={realSchema!}
         customActions={[]}
-        connections={connections}
+        connections={listed}
         modelDefaults={model.modelDefaults}
         candidates={[]}
       />
@@ -218,6 +225,8 @@ function setup(text: string) {
     ops: doc.ops,
     text: () => doc.text,
     undo: () => act(() => doc.session!.undo()),
+    setConnections: (next: EditorConnections) =>
+      act(() => doc.setConnections!(next)),
     withValue: () => parseDagDoc(doc.text).steps[0]?.value.with,
   };
 }
@@ -478,6 +487,37 @@ describe.skipIf(!realSchema)('Model section', () => {
     expect(text()).toBe(original);
   });
 
+  // Removing the anchored provider would leave the alias of the second
+  // step unresolved, so the pick as a whole is refused.
+  it('leaves the text as it was when part of a chat pick fails', async () => {
+    api.choices['chat.completion'] = claudeChoices({
+      llmConnection: undefined,
+    });
+    const original = [
+      'steps:',
+      '  - name: s',
+      '    action: chat.completion',
+      '    with:',
+      '      prompt: hi',
+      '      provider: &p openai',
+      '      base_url: https://llm.example.com/v1',
+      '      api_key_name: LLM_KEY',
+      '  - name: t',
+      '    action: chat.completion',
+      '    with:',
+      '      prompt: hi',
+      '      provider: *p',
+      '',
+    ].join('\n');
+    const { text } = setup(original);
+
+    await open('Connection');
+    fireEvent.click(screen.getByRole('option', { name: /^anthropic-main/ }));
+    await flush();
+
+    expect(text()).toBe(original);
+  });
+
   it('locks the connection of a chat step with a model list', async () => {
     api.choices['chat.completion'] = claudeChoices();
     const { ops } = setup(
@@ -511,6 +551,41 @@ describe.skipIf(!realSchema)('Model section', () => {
         "The CLI's own sign-in"
       );
       expect(api.reads).toEqual(['claude']);
+    });
+
+    it("takes the harness block's connection and model", async () => {
+      api.choices.claude = claudeChoices();
+      setup(
+        [
+          'harness:',
+          '  provider: claude',
+          '  connection: anthropic-main',
+          `  model: ${OPUS.id}`,
+          dagText('harness.run', { prompt: 'hi' }),
+        ].join('\n')
+      );
+
+      expect(await picker('Connection')).toHaveTextContent(
+        'Project default (anthropic-main)'
+      );
+      expect(await picker('Model')).toHaveTextContent(
+        'Project default model (claude-opus-4-7)'
+      );
+    });
+
+    it('is the built-in CLI that a null harness restores', async () => {
+      api.choices.claude = claudeChoices();
+      setup(
+        [
+          'harnesses:',
+          '  claude: null',
+          dagText('harness.run', { provider: 'claude', prompt: 'hi' }),
+        ].join('\n')
+      );
+
+      expect(await picker('Connection')).toHaveTextContent(
+        "The CLI's own sign-in"
+      );
     });
 
     it('is a custom harness that shadows a built-in CLI', () => {
@@ -547,6 +622,41 @@ describe.skipIf(!realSchema)('Model section', () => {
     api.choices.claude = claudeChoices();
     fireEvent.click(retry);
     expect(await picker('Connection')).toHaveTextContent('anthropic-main');
+  });
+
+  it('focuses the Connection control once a retry held the focus', async () => {
+    setup(dagText('agent.run', { provider: 'claude', prompt: 'hi' }));
+    const retry = await screen.findByRole('button', { name: 'Try again' });
+
+    api.choices.claude = claudeChoices();
+    retry.focus();
+    fireEvent.keyDown(retry, { key: 'Enter' });
+    fireEvent.click(retry);
+
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: /^Connection/ })).toHaveFocus()
+    );
+  });
+
+  it('picks no connection until the choices of a new list load', async () => {
+    api.choices.claude = claudeChoices();
+    const { setConnections } = setup(
+      dagText('agent.run', { provider: 'claude', prompt: 'hi' })
+    );
+    await picker('Connection');
+
+    let release = () => {};
+    api.gate = new Promise((done) => (release = done));
+    setConnections({ ...connections, choicesRevision: 1 });
+    await open('Connection');
+    expect(
+      screen.queryByRole('option', { name: /^anthropic-main/ })
+    ).toBeNull();
+
+    await act(async () => release());
+    expect(
+      await screen.findByRole('option', { name: /^anthropic-main/ })
+    ).not.toHaveAttribute('aria-disabled');
   });
 
   it("takes the draft's llm.connection and llm.model", async () => {

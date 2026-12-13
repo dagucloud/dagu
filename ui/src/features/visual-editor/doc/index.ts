@@ -17,6 +17,7 @@ import {
   opRenameStep,
   opRenameStepField,
   opSetStepField,
+  opSetStepFields,
   opSetStepId,
 } from './ops/fields';
 import { opSetRestartPolicy } from './ops/setRestart';
@@ -136,6 +137,8 @@ function applyStrict(
       return opRemoveDependency(text, op, options);
     case 'setStepField':
       return opSetStepField(text, op, options);
+    case 'setStepFields':
+      return opSetStepFields(text, op);
     case 'renameStepField':
       return opRenameStepField(text, op, options);
     case 'replaceStepYaml':

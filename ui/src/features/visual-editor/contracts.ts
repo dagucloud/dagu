@@ -125,9 +125,12 @@ export interface ModelDefaults {
    * of the base config.
    */
   llm?: { connection?: string; model?: string; replacesConnection: boolean };
-  /** The `provider` of the `harness` block. */
-  harnessProvider?: string;
-  /** The names of the custom harnesses of `harnesses`. */
+  /** The literal `provider`, `connection`, and `model` of the `harness` block. */
+  harness?: { provider?: string; connection?: string; model?: string };
+  /**
+   * The names of the custom harnesses of `harnesses`, without those set to
+   * null, which restore a built-in CLI.
+   */
   harnesses?: string[];
 }
 
@@ -160,6 +163,16 @@ export type DagEditOp =
       path: (string | number)[];
       value: unknown;
     } // value undefined removes the key
+  /**
+   * Sets or removes several fields of a step as one edit, as `setStepField`
+   * does each: the text changes only when every field applies. A removed
+   * field that the step lacks is skipped.
+   */
+  | {
+      kind: 'setStepFields';
+      step: StepKey;
+      fields: { path: (string | number)[]; value: unknown }[];
+    }
   /** Renames the map key at the end of `path`; its value, place and comments stay. */
   | {
       kind: 'renameStepField';
