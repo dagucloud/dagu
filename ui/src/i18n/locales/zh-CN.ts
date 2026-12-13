@@ -1509,7 +1509,8 @@ export const baseChinese = {
   'Open the connection to fix it': '打开连接以修复',
   'Open connection': '打开连接',
   'Open connection {name}': '打开连接 {name}',
-  '{name} was added but is not listed yet.': '已添加 {name}，但尚未出现在列表中。',
+  '{name} was added but is not listed yet.':
+    '已添加 {name}，但尚未出现在列表中。',
   '{name} was added but is not connected yet.': '已添加 {name}，但尚未连接。',
   'Only a manager of this workspace adds or reconnects connections.':
     '只有此工作区的管理者可以添加或重新连接连接。',
@@ -1902,7 +1903,6 @@ export const baseChinese = {
   'Select an action to inspect its configuration.': '选择操作以检查其配置。',
   'Select an artifact': '选择产物',
   'Select at least one event before saving.': '保存前请至少选择一个事件。',
-  'Select attribution': '选择归属',
   'Select channel': '选择频道',
   'Select connection': '选择连接',
   'Select one workspace in the sidebar.': '请在侧边栏中选择一个工作区。',
@@ -1922,7 +1922,6 @@ export const baseChinese = {
   'Server Status': '服务器状态',
   Service: '服务',
   'Service account': '服务账号',
-  'Service Account Name': '服务账户名称',
   Services: '服务',
   Session: '会话',
   'Session scope:': '会话范围:',
@@ -3389,6 +3388,41 @@ export const baseChinese = {
   "Couldn't load inventories.": '无法加载清单。',
   "Couldn't load node labels.": '无法加载节点标签。',
   'Dagu restarted. Reload to continue.': 'Dagu 已重新启动。请重新加载以继续。',
+  'Open service account': '打开服务账号',
+  "A service account's keys are created on its page.":
+    '服务账号的密钥在该账号的页面上创建。',
+  'The service account or key no longer exists, or you no longer manage it.':
+    '服务账号或密钥已不存在，或你已无法管理它。',
+  'A service account with this name already exists.': '已存在同名的服务账号。',
+  'A service account holds at most 10 keys. Delete one of its keys to create another.':
+    '一个服务账号最多有 10 个密钥。请先删除一个密钥再创建新的。',
+  'An API key with this name already exists.': '已存在同名的 API 密钥。',
+  'Only an admin can give a service account a server-wide role, a workspace grant, or a grant on a project you do not manage.':
+    '只有管理员可以为服务账号授予全局角色、工作区权限或你不管理的项目的权限。',
+  'The request failed.': '请求失败。',
+  'Edit service account': '编辑服务账号',
+  'Create service account': '创建服务账号',
+  'Create account': '创建账号',
+  'Service Accounts': '服务账号',
+  'Identities for automation. An account holds the access; its keys prove the caller is the account.':
+    '用于自动化的身份。账号持有权限，其密钥证明调用方就是该账号。',
+  'Loading service accounts...': '正在加载服务账号...',
+  'No service accounts found. Create one to get started.':
+    '没有服务账号。创建一个即可开始。',
+  'Failed to load service accounts': '无法加载服务账号',
+  'Failed to load the service account': '无法加载该服务账号',
+  'This account has no keys.': '此账号没有密钥。',
+  'Disable service account': '停用服务账号',
+  'Delete service account': '删除服务账号',
+  'Delete API key': '删除 API 密钥',
+  'Disable "{name}"? Its keys stop working until the account is enabled again.':
+    '停用“{name}”？在重新启用该账号之前，它的密钥都无法使用。',
+  'Delete "{name}" and its keys? Anything using its keys loses access at once.':
+    '删除“{name}”及其密钥？使用这些密钥的程序将立即失去访问权限。',
+  'Delete the key "{name}"? Anything using it loses access at once. The account and its other keys stay.':
+    '删除密钥“{name}”？使用它的程序将立即失去访问权限。账号及其其他密钥保留。',
+  'Select at least one accepted surface': '请至少选择一个允许的接口',
+  'Select at least one workspace': '请至少选择一个工作区',
 } as const satisfies Record<BaseStaticMessage, string>;
 
 // Base entries are listed last: an existing translation always wins over a

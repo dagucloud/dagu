@@ -1986,7 +1986,6 @@ export const baseGerman = {
   'Select an artifact': 'Artefakt wählen',
   'Select at least one event before saving.':
     'Vor dem Speichern mindestens ein Ereignis wählen.',
-  'Select attribution': 'Zuordnung wählen',
   'Select channel': 'Kanal wählen',
   'Select connection': 'Verbindung wählen',
   'Select one workspace in the sidebar.':
@@ -2007,7 +2006,6 @@ export const baseGerman = {
   'Server Status': 'Serverstatus',
   Service: 'Dienst',
   'Service account': 'Dienstkonto',
-  'Service Account Name': 'Name des Dienstkontos',
   Services: 'Dienste',
   Session: 'Sitzung',
   'Session scope:': 'Sitzungsbereich:',
@@ -3536,6 +3534,46 @@ export const baseGerman = {
   "Couldn't load node labels.": 'Knoten-Labels konnten nicht geladen werden.',
   'Dagu restarted. Reload to continue.':
     'Dagu wurde neu gestartet. Zum Fortfahren neu laden.',
+  'Open service account': 'Dienstkonto öffnen',
+  "A service account's keys are created on its page.":
+    'Die Schlüssel eines Dienstkontos werden auf seiner Seite angelegt.',
+  'The service account or key no longer exists, or you no longer manage it.':
+    'Das Dienstkonto oder der Schlüssel existiert nicht mehr, oder Sie verwalten es nicht mehr.',
+  'A service account with this name already exists.':
+    'Ein Dienstkonto mit diesem Namen existiert bereits.',
+  'A service account holds at most 10 keys. Delete one of its keys to create another.':
+    'Ein Dienstkonto hat höchstens 10 Schlüssel. Löschen Sie einen seiner Schlüssel, um einen weiteren anzulegen.',
+  'An API key with this name already exists.':
+    'Ein API-Schlüssel mit diesem Namen existiert bereits.',
+  'Only an admin can give a service account a server-wide role, a workspace grant, or a grant on a project you do not manage.':
+    'Nur ein Admin kann einem Dienstkonto eine serverweite Rolle, eine Arbeitsbereichsberechtigung oder eine Berechtigung für ein Projekt geben, das Sie nicht verwalten.',
+  'The request failed.': 'Die Anfrage ist fehlgeschlagen.',
+  'Edit service account': 'Dienstkonto bearbeiten',
+  'Create service account': 'Dienstkonto anlegen',
+  'Create account': 'Konto anlegen',
+  'Service Accounts': 'Dienstkonten',
+  'Identities for automation. An account holds the access; its keys prove the caller is the account.':
+    'Identitäten für Automatisierung. Ein Konto hält die Berechtigungen; seine Schlüssel weisen nach, dass der Aufrufer das Konto ist.',
+  'Loading service accounts...': 'Dienstkonten werden geladen...',
+  'No service accounts found. Create one to get started.':
+    'Keine Dienstkonten gefunden. Legen Sie eines an, um zu beginnen.',
+  'Failed to load service accounts':
+    'Dienstkonten konnten nicht geladen werden',
+  'Failed to load the service account':
+    'Das Dienstkonto konnte nicht geladen werden',
+  'This account has no keys.': 'Dieses Konto hat keine Schlüssel.',
+  'Disable service account': 'Dienstkonto deaktivieren',
+  'Delete service account': 'Dienstkonto löschen',
+  'Delete API key': 'API-Schlüssel löschen',
+  'Disable "{name}"? Its keys stop working until the account is enabled again.':
+    '„{name}“ deaktivieren? Seine Schlüssel funktionieren nicht mehr, bis das Konto wieder aktiviert wird.',
+  'Delete "{name}" and its keys? Anything using its keys loses access at once.':
+    '„{name}“ und seine Schlüssel löschen? Alles, was seine Schlüssel verwendet, verliert sofort den Zugriff.',
+  'Delete the key "{name}"? Anything using it loses access at once. The account and its other keys stay.':
+    'Den Schlüssel „{name}“ löschen? Alles, was ihn verwendet, verliert sofort den Zugriff. Das Konto und seine anderen Schlüssel bleiben.',
+  'Select at least one accepted surface':
+    'Wählen Sie mindestens einen zugelassenen Bereich',
+  'Select at least one workspace': 'Wählen Sie mindestens einen Arbeitsbereich',
 } as const satisfies Record<BaseStaticMessage, string>;
 
 // Base entries are listed last: an existing translation always wins over a

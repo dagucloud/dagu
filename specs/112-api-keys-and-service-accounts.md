@@ -22,13 +22,14 @@ Partially implemented. Implemented:
 - [A User's Key Follows Its Owner](#a-users-key-follows-its-owner):
   requests with a user's key on REST, MCP, and A2A run with its
   `effectiveAccess`, which `/api-keys` answers.
-- On the API keys page, the mark of a user's key whose `effectiveAccess`
-  differs from its own access, from the
-  [User Interface](#user-interface).
+- The [User Interface](#user-interface) without Rotate: the Service
+  accounts page, an account's page, and on the API keys page, the link
+  from a service-account key to its account and the mark of a user's key
+  whose `effectiveAccess` differs from its own access.
 
-Not implemented: `expiresAt`, [Rotation](#rotation), the audit entry of an
-account that a [Project Delete](#project-delete) deletes, and the rest of
-the [User Interface](#user-interface).
+Not implemented: `expiresAt`, [Rotation](#rotation) and its Rotate action,
+and the audit entry of an account that a
+[Project Delete](#project-delete) deletes.
 
 ## Scope
 
@@ -321,7 +322,8 @@ an account to every service-account key that has none:
   last use, and state. An account's page shows its access and keys, with
   Create key, Rotate, Delete, and Disable or Enable.
 - The API keys page lists users' keys. A service-account key there links
-  to its account.
+  to its account. The page creates and edits only users' keys, and never
+  changes a key's attribution class.
 - A user's key whose `effectiveAccess` differs from its own access is
   marked and shows both.
 

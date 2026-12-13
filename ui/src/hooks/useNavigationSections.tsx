@@ -6,6 +6,7 @@ import {
   Bell,
   Blocks,
   BookOpen,
+  Bot,
   ClipboardList,
   FileCode2,
   CalendarDays,
@@ -241,6 +242,12 @@ export function useNavigationSections(): {
             text: t('navigation.apiKeys'),
             icon: <KeyRound size={16} />,
           },
+        !isAdmin &&
+          canManageAPIKeys && {
+            to: '/service-accounts',
+            text: t('navigation.serviceAccounts'),
+            icon: <Bot size={16} />,
+          },
         isAdmin &&
           withSubpages(
             {
@@ -263,6 +270,11 @@ export function useNavigationSections(): {
                 to: '/api-keys',
                 text: t('navigation.apiKeys'),
                 icon: <KeyRound size={16} />,
+              },
+              config.authMode === 'builtin' && {
+                to: '/service-accounts',
+                text: t('navigation.serviceAccounts'),
+                icon: <Bot size={16} />,
               },
               {
                 to: '/settings',

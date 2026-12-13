@@ -2016,7 +2016,6 @@ export const baseFrench = {
   'Select an artifact': 'Sélectionnez un artefact',
   'Select at least one event before saving.':
     'Sélectionnez au moins un événement avant d’enregistrer.',
-  'Select attribution': 'Sélectionner l’attribution',
   'Select channel': 'Sélectionner un canal',
   'Select connection': 'Sélectionner une connexion',
   'Select one workspace in the sidebar.':
@@ -2037,7 +2036,6 @@ export const baseFrench = {
   'Server Status': 'Statut du serveur',
   Service: 'Service',
   'Service account': 'Compte de service',
-  'Service Account Name': 'Nom du compte de service',
   Services: 'Services',
   Session: 'Session',
   'Session scope:': 'Portée de la session\u00a0:',
@@ -3595,6 +3593,46 @@ export const baseFrench = {
     'Impossible de charger les étiquettes des nœuds.',
   'Dagu restarted. Reload to continue.':
     'Dagu a redémarré. Rechargez pour continuer.',
+  'Open service account': 'Ouvrir le compte de service',
+  "A service account's keys are created on its page.":
+    'Les clés d’un compte de service se créent sur sa page.',
+  'The service account or key no longer exists, or you no longer manage it.':
+    'Le compte de service ou la clé n’existe plus, ou vous ne le gérez plus.',
+  'A service account with this name already exists.':
+    'Un compte de service portant ce nom existe déjà.',
+  'A service account holds at most 10 keys. Delete one of its keys to create another.':
+    'Un compte de service a au plus 10 clés. Supprimez l’une de ses clés pour en créer une autre.',
+  'An API key with this name already exists.':
+    'Une clé d’API portant ce nom existe déjà.',
+  'Only an admin can give a service account a server-wide role, a workspace grant, or a grant on a project you do not manage.':
+    'Seul un administrateur peut donner à un compte de service un rôle sur tout le serveur, un accès à un espace de travail ou un accès à un projet que vous ne gérez pas.',
+  'The request failed.': 'La requête a échoué.',
+  'Edit service account': 'Modifier le compte de service',
+  'Create service account': 'Créer un compte de service',
+  'Create account': 'Créer le compte',
+  'Service Accounts': 'Comptes de service',
+  'Identities for automation. An account holds the access; its keys prove the caller is the account.':
+    'Des identités pour l’automatisation. Un compte porte les accès ; ses clés prouvent que l’appelant est ce compte.',
+  'Loading service accounts...': 'Chargement des comptes de service…',
+  'No service accounts found. Create one to get started.':
+    'Aucun compte de service. Créez-en un pour commencer.',
+  'Failed to load service accounts':
+    'Impossible de charger les comptes de service',
+  'Failed to load the service account':
+    'Impossible de charger le compte de service',
+  'This account has no keys.': 'Ce compte n’a aucune clé.',
+  'Disable service account': 'Désactiver le compte de service',
+  'Delete service account': 'Supprimer le compte de service',
+  'Delete API key': 'Supprimer la clé d’API',
+  'Disable "{name}"? Its keys stop working until the account is enabled again.':
+    'Désactiver « {name} » ? Ses clés ne fonctionnent plus tant que le compte n’est pas réactivé.',
+  'Delete "{name}" and its keys? Anything using its keys loses access at once.':
+    'Supprimer « {name} » et ses clés ? Tout ce qui utilise ses clés perd l’accès immédiatement.',
+  'Delete the key "{name}"? Anything using it loses access at once. The account and its other keys stay.':
+    'Supprimer la clé « {name} » ? Tout ce qui l’utilise perd l’accès immédiatement. Le compte et ses autres clés restent.',
+  'Select at least one accepted surface':
+    'Sélectionnez au moins une interface acceptée',
+  'Select at least one workspace': 'Sélectionnez au moins un espace de travail',
 } as const satisfies Record<BaseStaticMessage, string>;
 
 // Base entries are listed last: an existing translation always wins over a

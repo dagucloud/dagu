@@ -85,6 +85,11 @@ export default function AdministrationPage(): React.ReactElement {
                 label: t('navigation.apiKeys'),
                 description: t('administration.apiKeysDescription'),
               },
+              {
+                to: '/service-accounts',
+                label: t('navigation.serviceAccounts'),
+                description: t('administration.serviceAccountsDescription'),
+              },
             ]
           : []),
       ],

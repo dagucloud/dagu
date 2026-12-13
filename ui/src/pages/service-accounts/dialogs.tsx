@@ -1,0 +1,330 @@
+// Copyright (C) 2026 Yota Hamada
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+import { useContext, useState } from 'react';
+import { APIKeyAllowedSurfaces, components } from '@/api/v1/schema';
+import { Button } from '@/components/ui/button';
+import {
+  Dialog,
+  DialogContent,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog';
+import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
+import { AppBarContext } from '@/contexts/AppBarContext';
+import { useIsAdmin } from '@/contexts/AuthContext';
+import { useProjects } from '@/contexts/ProjectContext';
+import { useClient } from '@/hooks/api';
+import { useLicense } from '@/hooks/useLicense';
+import { I18nProps } from '@/i18n/I18nProps';
+import { I18nText } from '@/i18n/I18nText';
+import { useI18n } from '@/i18n/I18nProvider';
+import { isFreeLicense } from '@/lib/license';
+import {
+  AccessFields,
+  accessDraftOf,
+  accessError,
+  accessPayload,
+  CreatedKeyDialog,
+  DEFAULT_SURFACES,
+  SurfaceFields,
+  type AccessDraft,
+} from '../api-keys/keyForm';
+import { refusalMessage, type ServiceAccount } from './shared';
+
+type APIKey = components['schemas']['APIKey'];
+
+/** The parts of a form dialog both dialogs share. */
+function FormDialog({
+  title,
+  error,
+  saving,
+  submitText,
+  canSubmit,
+  onSubmit,
+  onClose,
+  children,
+}: {
+  title: string;
+  error: string | null;
+  saving: boolean;
+  submitText: string;
+  canSubmit: boolean;
+  onSubmit: () => void;
+  onClose: () => void;
+  children: React.ReactNode;
+}) {
+  const { ts } = useI18n();
+  return (
+    <Dialog open onOpenChange={onClose}>
+      <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-lg">
+        <DialogHeader>
+          <DialogTitle>
+            <I18nText text={title} />
+          </DialogTitle>
+        </DialogHeader>
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            onSubmit();
+          }}
+        >
+          <div className="space-y-4 py-4">
+            {error && (
+              <div
+                role="alert"
+                className="p-3 text-sm text-destructive bg-destructive/10 rounded-md"
+              >
+                {ts(error)}
+              </div>
+            )}
+            {children}
+          </div>
+          <DialogFooter>
+            <Button type="button" variant="outline" onClick={onClose}>
+              <I18nText text={'Cancel'} />
+            </Button>
+            <Button
+              type="submit"
+              variant="primary"
+              disabled={saving || !canSubmit}
+            >
+              <I18nText text={saving ? 'Saving...' : submitText} />
+            </Button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+/** The name and description fields both dialogs share. */
+function NameFields({
+  name,
+  description,
+  onName,
+  onDescription,
+}: {
+  name: string;
+  description: string;
+  onName: (value: string) => void;
+  onDescription: (value: string) => void;
+}) {
+  return (
+    <>
+      <div className="space-y-2">
+        <Label htmlFor="name">
+          <I18nText text={'Name'} />
+        </Label>
+        <Input
+          id="name"
+          value={name}
+          onChange={(e) => onName(e.target.value)}
+          required
+        />
+      </div>
+      <div className="space-y-2">
+        <Label htmlFor="description">
+          <I18nText text={'Description (optional)'} />
+        </Label>
+        <I18nProps>
+          <Input
+            id="description"
+            value={description}
+            onChange={(e) => onDescription(e.target.value)}
+            placeholder="Used for CI/CD pipeline"
+          />
+        </I18nProps>
+      </div>
+    </>
+  );
+}
+
+/**
+ * Creates a service account, or edits the name, description, and access of
+ * one. Calls onSaved with the account the server answers.
+ */
+export function AccountDialog({
+  account,
+  onClose,
+  onSaved,
+}: {
+  account?: ServiceAccount;
+  onClose: () => void;
+  onSaved: (account: ServiceAccount) => void;
+}) {
+  const client = useClient();
+  const { t } = useI18n();
+  const isAdmin = useIsAdmin();
+  const { enabled: projectsOn } = useProjects();
+  const license = useLicense();
+  const remoteNode = useContext(AppBarContext).selectedRemoteNode || 'local';
+  const [name, setName] = useState(account?.name ?? '');
+  const [description, setDescription] = useState(account?.description ?? '');
+  const [access, setAccess] = useState<AccessDraft>(() =>
+    accessDraftOf(account, isAdmin)
+  );
+  const [error, setError] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+
+  const submit = async () => {
+    const invalid = accessError(
+      access,
+      projectsOn,
+      t('common.needRole'),
+      account
+    );
+    if (invalid) {
+      setError(invalid);
+      return;
+    }
+    setSaving(true);
+    setError(null);
+    const fields = {
+      name,
+      description,
+      ...accessPayload(access, projectsOn, account),
+    };
+    const result = account
+      ? await client.PATCH('/service-accounts/{serviceAccountId}', {
+          params: {
+            path: { serviceAccountId: account.id },
+            query: { remoteNode },
+          },
+          body: fields,
+        })
+      : await client.POST('/service-accounts', {
+          params: { query: { remoteNode } },
+          body: {
+            ...fields,
+            role: fields.role ?? access.role,
+            description: description || undefined,
+          },
+        });
+    setSaving(false);
+    if (!result.data) {
+      setError(refusalMessage(result, 'account', isFreeLicense(license)));
+      return;
+    }
+    onSaved(result.data.serviceAccount);
+  };
+
+  return (
+    <FormDialog
+      title={account ? 'Edit service account' : 'Create service account'}
+      error={error}
+      saving={saving}
+      submitText={account ? 'Save changes' : 'Create account'}
+      canSubmit={name.trim() !== ''}
+      onSubmit={() => void submit()}
+      onClose={onClose}
+    >
+      <NameFields
+        name={name}
+        description={description}
+        onName={setName}
+        onDescription={setDescription}
+      />
+      <AccessFields value={access} onChange={setAccess} />
+    </FormDialog>
+  );
+}
+
+/**
+ * Creates a key of a service account and shows its secret once, or edits the
+ * name, description, and surfaces of one. Calls onSaved after a change.
+ */
+export function KeyDialog({
+  accountId,
+  apiKey,
+  onClose,
+  onSaved,
+}: {
+  accountId: string;
+  apiKey?: APIKey;
+  onClose: () => void;
+  onSaved: () => void;
+}) {
+  const client = useClient();
+  const license = useLicense();
+  const remoteNode = useContext(AppBarContext).selectedRemoteNode || 'local';
+  const [name, setName] = useState(apiKey?.name ?? '');
+  const [description, setDescription] = useState(apiKey?.description ?? '');
+  const [surfaces, setSurfaces] = useState<APIKeyAllowedSurfaces[]>(
+    apiKey?.allowedSurfaces?.length ? apiKey.allowedSurfaces : DEFAULT_SURFACES
+  );
+  const [secret, setSecret] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+
+  const submit = async () => {
+    if (surfaces.length === 0) {
+      setError('Select at least one accepted surface');
+      return;
+    }
+    setSaving(true);
+    setError(null);
+    const body = { name, description, allowedSurfaces: surfaces };
+    const result = apiKey
+      ? await client.PATCH(
+          '/service-accounts/{serviceAccountId}/keys/{keyId}',
+          {
+            params: {
+              path: { serviceAccountId: accountId, keyId: apiKey.id },
+              query: { remoteNode },
+            },
+            body,
+          }
+        )
+      : await client.POST('/service-accounts/{serviceAccountId}/keys', {
+          params: {
+            path: { serviceAccountId: accountId },
+            query: { remoteNode },
+          },
+          body: { ...body, description: description || undefined },
+        });
+    setSaving(false);
+    if (!result.data) {
+      setError(
+        refusalMessage(
+          result,
+          apiKey ? 'key' : 'createKey',
+          isFreeLicense(license)
+        )
+      );
+      return;
+    }
+    if ('key' in result.data) {
+      setSecret(result.data.key);
+      return;
+    }
+    onSaved();
+  };
+
+  if (secret) {
+    return (
+      <CreatedKeyDialog secret={secret} surfaces={surfaces} onDone={onSaved} />
+    );
+  }
+  return (
+    <FormDialog
+      title={apiKey ? 'Edit API Key' : 'Create API Key'}
+      error={error}
+      saving={saving}
+      submitText={apiKey ? 'Save changes' : 'Create key'}
+      canSubmit={name.trim() !== ''}
+      onSubmit={() => void submit()}
+      onClose={onClose}
+    >
+      <NameFields
+        name={name}
+        description={description}
+        onName={setName}
+        onDescription={setDescription}
+      />
+      <SurfaceFields value={surfaces} onChange={setSurfaces} />
+    </FormDialog>
+  );
+}

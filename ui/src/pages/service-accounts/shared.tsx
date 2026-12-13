@@ -1,0 +1,96 @@
+// Copyright (C) 2026 Yota Hamada
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+import { components } from '@/api/v1/schema';
+import { RoleBadge } from '@/components/project/RoleBadge';
+import { useProjects } from '@/contexts/ProjectContext';
+import { I18nText } from '@/i18n/I18nText';
+
+export type ServiceAccount = components['schemas']['ServiceAccount'];
+
+/** What the API client answers for a request that may be refused. */
+export type APIResult = {
+  error?: { code?: string; message?: string };
+  response: Response;
+};
+
+/** The request a refusal answers, which decides how its status reads. */
+export type Request = 'account' | 'createKey' | 'key';
+
+/**
+ * Plain words, in English for translation, for a refused request of the
+ * service-account API.
+ */
+export function refusalMessage(
+  result: APIResult,
+  request: Request,
+  freePlan: boolean
+): string {
+  switch (result.response.status) {
+    case 404:
+      return 'The service account or key no longer exists, or you no longer manage it.';
+    case 409:
+      if (request === 'account') {
+        return 'A service account with this name already exists.';
+      }
+      // The key limit answers "conflict"; a taken name, "already_exists".
+      return result.error?.code === 'conflict'
+        ? 'A service account holds at most 10 keys. Delete one of its keys to create another.'
+        : 'An API key with this name already exists.';
+    case 403:
+      if (request === 'createKey') {
+        return freePlan
+          ? 'The Free plan supports up to 2 API keys.'
+          : 'Community installs can manage up to 2 API keys.';
+      }
+      if (request === 'account') {
+        return 'Only an admin can give a service account a server-wide role, a workspace grant, or a grant on a project you do not manage.';
+      }
+  }
+  return result.error?.message || 'The request failed.';
+}
+
+/** Shows an account's role, and its grants on projects or workspaces. */
+export function AccessSummary({ account }: { account: ServiceAccount }) {
+  const { enabled: projectsOn } = useProjects();
+  const grants = projectsOn
+    ? (account.projectGrants ?? []).map((grant) => ({
+        name: grant.project,
+        role: grant.role,
+      }))
+    : account.workspaceAccess.all
+      ? []
+      : account.workspaceAccess.grants.map((grant) => ({
+          name: grant.workspace,
+          role: grant.role,
+        }));
+  return (
+    <div className="flex flex-col items-start gap-0.5">
+      <RoleBadge
+        role={account.role}
+        workspaceAccess={account.workspaceAccess}
+      />
+      {grants.map((grant) => (
+        <span
+          key={grant.name}
+          className="whitespace-normal break-words text-xs text-muted-foreground"
+        >
+          {grant.name}: {grant.role}
+        </span>
+      ))}
+    </div>
+  );
+}
+
+/** Shows whether an account's keys work, as the users list shows a user. */
+export function AccountState({ disabled }: { disabled: boolean }) {
+  return disabled ? (
+    <span className="text-destructive">
+      <I18nText text={'Disabled'} />
+    </span>
+  ) : (
+    <span className="text-muted-foreground">
+      <I18nText text={'Enabled'} />
+    </span>
+  );
+}
