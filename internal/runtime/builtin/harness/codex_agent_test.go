@@ -9,11 +9,13 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"regexp"
 	goruntime "runtime"
 	"strings"
 	"testing"
 	"time"
 
+	mcpsdk "github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -292,6 +294,176 @@ func TestCodexStreamLongLine(t *testing.T) {
 	transcript = stream.transcript(0)
 	assert.Equal(t, executor.AgentKindError, transcript.outcome.kind)
 	assert.Equal(t, "no_result", transcript.outcome.reason)
+}
+
+// newCodexBridgeRun prepares an agent.run step of the fake codex with the DAG
+// tool lookup, which fixes its input TICKET, and max_tool_calls, in a run
+// whose environment already has the variable of the bridge secret.
+func newCodexBridgeRun(t *testing.T, maxToolCalls int) *cliRun {
+	t.Helper()
+	cli, err := setUpStep(t, "codex", agentRunStepOf("codex", ir.AgentRun{
+		Connection: "anthropic-main", Model: "gpt-5", Prompt: "Review.", System: "Be brief.", MaxToolCalls: maxToolCalls,
+		CLI: &ir.AgentCLIConfig{Tools: []ir.ToolEntry{{Kind: ir.ToolEntryDAG, Name: "lookup", DAG: "lookup",
+			Params: map[string]ir.ToolParam{"TICKET": {Value: "t-42"}}}}},
+	}), nil,
+		runtime.WithEnvVars(codexBridgeTokenVar+"=stale"),
+		runtime.WithDAGLoader(toolDAGs{"lookup": {Name: "lookup", Description: "Look up a ticket",
+			ParamDefs: []ir.ParamDef{{Name: "TICKET", Type: ir.ParamDefTypeString}},
+			YamlData:  []byte("name: lookup\nparams: [TICKET]\nsteps:\n  - run: echo $TICKET\n")}}),
+		runtime.WithRootDAGRun(ir.NewDAGRunRef("release", "run-1")))
+	require.NoError(t, err)
+	return cli
+}
+
+// codexBridgeServer matches the setting of the server of the tool bridge,
+// and gives its URL.
+var codexBridgeServer = regexp.MustCompile(`^mcp_servers\.dagu=\{url="(http://127\.0\.0\.1:[0-9]+/mcp)",bearer_token_env_var="TOOL_BRIDGE_TOKEN",required=true,default_tools_approval_mode="approve",tool_timeout_sec=31536000\}$`)
+
+// bridgeOfCodex returns the URL of the tool bridge in the arguments of the
+// fake codex, after the fixed settings and before the system text.
+func bridgeOfCodex(t *testing.T, run *cliRun) string {
+	t.Helper()
+	args := strings.Split(strings.TrimSuffix(run.file(t, "args"), "\n"), "\n")
+	require.GreaterOrEqual(t, len(args), 8)
+	tail := args[len(args)-8:]
+	match := codexBridgeServer.FindStringSubmatch(tail[3])
+	require.NotNil(t, match, "the server of the bridge in %q", tail)
+	assert.Equal(t, []string{
+		"--config", `permissions.dagu.filesystem={"/"="deny"}`,
+		"--config", tail[3],
+		"--config", `developer_instructions="Be brief."`,
+		"--", "-",
+	}, tail)
+	return match[1]
+}
+
+// An attempt of a step with dags gives codex the tool bridge as the MCP
+// server dagu of its arguments, required and with each call approved, and the
+// secret of the attempt in a variable, never in an argument. A call through
+// the bridge runs the DAG as a child run, a call over max_tool_calls gets an
+// error result, tool_calls lists each MCP tool call of the stream, and the
+// record holds the catalog and the child run. The bridge ends with the
+// attempt (Spec 091, "Tool bridge", "The provider codex").
+func TestAgentRunCodexToolBridge(t *testing.T) {
+	t.Parallel()
+	stdoutLog := filepath.Join(t.TempDir(), "review.out")
+	run := newCodexBridgeRun(t, 1)
+	run.exec.(executor.StdoutLogAware).SetStdoutLog(stdoutLog)
+	runs := toolRuns{params: make(chan string, 1)}
+	env, done := run.start(t, executor.WithSubWorkflowRunner(run.ctx, runs))
+
+	url := bridgeOfCodex(t, run)
+	secret := env[codexBridgeTokenVar]
+	require.Len(t, secret, 43, "32 random bytes, in place of the variable of the run")
+	assert.NotContains(t, run.file(t, "args"), secret, "the secret is in no argument")
+	run.maskMu.Lock()
+	assert.Contains(t, run.masked, secret, "the step's logs mask the secret")
+	run.maskMu.Unlock()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	client := mcpsdk.NewClient(&mcpsdk.Implementation{Name: "codex-mcp-client", Version: "v0"}, nil)
+	session, err := client.Connect(ctx, &mcpsdk.StreamableClientTransport{
+		Endpoint: url, HTTPClient: &http.Client{Transport: bearerTransport{token: secret}},
+		DisableStandaloneSSE: true, MaxRetries: -1,
+	}, nil)
+	require.NoError(t, err)
+	result, err := session.CallTool(ctx, &mcpsdk.CallToolParams{Name: "lookup"})
+	require.NoError(t, err)
+	assert.False(t, result.IsError)
+	assert.JSONEq(t, `{"answer":"42"}`, result.Content[0].(*mcpsdk.TextContent).Text)
+	assert.Equal(t, `{"TICKET":"t-42"}`, <-runs.params)
+	result, err = session.CallTool(ctx, &mcpsdk.CallToolParams{Name: "lookup"})
+	require.NoError(t, err)
+	assert.True(t, result.IsError)
+	assert.Equal(t, "tool call refused: the attempt reached the limit of 1 tool calls", result.Content[0].(*mcpsdk.TextContent).Text)
+	_ = session.Close()
+
+	run.finish(t, `{"type":"thread.started","thread_id":"t-1"}
+{"type":"turn.started"}
+{"type":"item.started","item":{"id":"item_0","type":"mcp_tool_call","server":"dagu","tool":"lookup","arguments":{},"status":"in_progress"}}
+{"type":"item.completed","item":{"id":"item_0","type":"mcp_tool_call","server":"dagu","tool":"lookup","arguments":{},"status":"completed"}}
+{"type":"item.started","item":{"id":"item_1","type":"mcp_tool_call","server":"dagu","tool":"lookup","arguments":{"key":"`+secret+`"},"status":"in_progress"}}
+{"type":"item.completed","item":{"id":"item_1","type":"mcp_tool_call","server":"dagu","tool":"lookup","arguments":{"key":"`+secret+`"},"status":"failed"}}
+{"type":"item.completed","item":{"id":"item_2","type":"agent_message","text":"done"}}
+{"type":"turn.completed","usage":{"input_tokens":3,"output_tokens":2}}`, "0")
+	require.NoError(t, <-done)
+	assert.Equal(t, "done\n", run.stdout.String())
+	assert.Equal(t, map[string]any{"tool_calls": []string{"lookup", "lookup"}}, run.exec.(executor.OutputsProvider).GetOutputs())
+	tools := run.exec.(executor.ToolDefinitionProvider).GetToolDefinitions()
+	require.Len(t, tools, 1)
+	assert.Equal(t, "dag:lookup", tools[0].Source)
+	subRuns := run.exec.(executor.SubRunProvider).GetSubRuns()
+	require.Len(t, subRuns, 1, "the refused call started no child run")
+	assert.Equal(t, "lookup", subRuns[0].DAGName)
+	stream, err := os.ReadFile(stdoutLog + agentStreamSuffix)
+	require.NoError(t, err)
+	assert.NotContains(t, string(stream), secret)
+	requireBridgeClosed(t, url, secret)
+}
+
+// An attempt of codex whose CLI sent no request with the secret to the tool
+// bridge fails with bridge_unavailable, also when the CLI reports success:
+// a failed start of the CLI writes no event. A failure of the kind
+// auth_required keeps its kind, and an attempt that reached the bridge keeps
+// the reason of its stream (Spec 091, "Check at start").
+func TestAgentRunCodexBridgeUnreached(t *testing.T) {
+	t.Parallel()
+	const answered = `{"type":"turn.started"}` + "\n" +
+		`{"type":"item.completed","item":{"id":"item_0","type":"agent_message","text":"done"}}` + "\n" +
+		`{"type":"turn.completed","usage":{"input_tokens":1}}`
+	const failed = `{"type":"turn.started"}` + "\n" + `{"type":"turn.failed","error":{"message":"boom"}}`
+	for name, tc := range map[string]struct {
+		stream, exit string
+		// status, when set, is the status of the provider's answer to a
+		// request through the relay.
+		status int
+		// reach makes the CLI open an MCP session with the bridge.
+		reach    bool
+		kind     executor.AgentFailureKind
+		reason   string
+		exitCode int
+	}{
+		"failed start":               {exit: "1", kind: executor.AgentKindError, reason: "bridge_unavailable", exitCode: 1},
+		"success without the bridge": {stream: answered, exit: "0", kind: executor.AgentKindError, reason: "bridge_unavailable", exitCode: 1},
+		"auth_required keeps its kind": {
+			stream: failed, exit: "1", status: http.StatusUnauthorized,
+			kind: executor.AgentKindAuthRequired, reason: "key_rejected", exitCode: 77,
+		},
+		"reached then failed": {stream: failed, exit: "1", reach: true, kind: executor.AgentKindError, reason: "turn_failed", exitCode: 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			run := newCodexBridgeRun(t, 0)
+			env, done := run.start(t, run.ctx)
+			url := bridgeOfCodex(t, run)
+			if tc.status != 0 {
+				run.status.Store(int32(tc.status))
+				resp := respond(t, codexBaseURL.FindStringSubmatch(run.file(t, "args"))[1], env["MODEL_RELAY_API_KEY"], "gpt-5")
+				_, _ = io.Copy(io.Discard, resp.Body)
+				_ = resp.Body.Close()
+			}
+			if tc.reach {
+				client := mcpsdk.NewClient(&mcpsdk.Implementation{Name: "codex-mcp-client", Version: "v0"}, nil)
+				session, err := client.Connect(t.Context(), &mcpsdk.StreamableClientTransport{
+					Endpoint: url, HTTPClient: &http.Client{Transport: bearerTransport{token: env[codexBridgeTokenVar]}},
+					DisableStandaloneSSE: true, MaxRetries: -1,
+				}, nil)
+				require.NoError(t, err)
+				_ = session.Close()
+			}
+			run.finish(t, tc.stream, tc.exit)
+
+			agentErr, ok := executor.AsAgentError(<-done)
+			require.True(t, ok)
+			assert.Equal(t, tc.kind, agentErr.Kind)
+			assert.Equal(t, tc.reason, agentErr.Reason)
+			assert.Equal(t, tc.exitCode, run.exec.(executor.ExitCoder).ExitCode())
+			assert.Contains(t, run.stderr.String(), "agent: attempt ended "+string(tc.kind)+"\n")
+			assert.Nil(t, run.exec.(executor.OutputsProvider).GetOutputs())
+			requireBridgeClosed(t, url, env[codexBridgeTokenVar])
+		})
+	}
 }
 
 // A step whose codex is not installed fails before the CLI starts, with an

@@ -28,8 +28,9 @@ import (
 
 // The dialect of the agent provider codex (Spec 091, "The provider codex"):
 // `codex exec --json` reads the prompt from stdin and writes one JSON event
-// per line. A step of codex has no tool bridge and no skills in this
-// version, which the loader refuses.
+// per line. The CLI takes the tool bridge of the attempt as an MCP server of
+// its arguments. A step of codex has no skills in this version, which the
+// loader refuses.
 
 // codexAgentSettings are the settings of every attempt of codex beyond those
 // of its adapter. They leave the model no tool with an effect and keep the
@@ -72,6 +73,20 @@ const codexPermissionProfile = "dagu"
 // codexHomeVar names the home directory of the user for codex on Unix, below
 // which it looks for skills.
 const codexHomeVar = "HOME"
+
+const (
+	// codexBridgeTokenVar names the variable from which the CLI reads the
+	// secret of the tool bridge. A name that starts with DAGU_ would not
+	// reach an untrusted process.
+	codexBridgeTokenVar = "TOOL_BRIDGE_TOKEN"
+	// maxCodexToolNameLen is the longest name of a tool of an MCP server,
+	// mcp__dagu__<name> for one of the bridge, that the CLI does not cut.
+	maxCodexToolNameLen = 128
+	// codexBridgeCallTimeoutSec is the time limit of the CLI for one call of
+	// the bridge, one year: the stop of the step, not the CLI, ends a call,
+	// as for claude.
+	codexBridgeCallTimeoutSec = 365 * 24 * 60 * 60
+)
 
 // errCodexOnWindows refuses a step of codex in a process on Windows, where
 // this version has not shown that the settings of the attempt hold.
@@ -147,7 +162,8 @@ func firstCodexHostConfig(paths []string) (string, error) {
 // the reader ends. The CLI runs in the empty config directory of the attempt,
 // which is also its home directory, so it finds no skill of the user or of a
 // repository. With isolation, it runs in the empty working directory that
-// the isolation made, and the isolation gives it a private HOME.
+// the isolation made, and the isolation gives it a private HOME. An attempt
+// with a tool bridge gives the CLI its server, with the secret in a variable.
 func codexLaunch(in agentInvocation) agentCommand {
 	args := []string{"exec", "--json", "--ephemeral", "--skip-git-repo-check", "--strict-config"}
 	if in.model != "" {
@@ -156,6 +172,11 @@ func codexLaunch(in agentInvocation) agentCommand {
 	// The adapter's settings point the CLI at the relay and map effort.
 	adapter, _ := in.attempt.flags[codexConfigFlag].([]string)
 	settings := append(slices.Clone(adapter), codexAgentSettings...)
+	env := []string{codexHomeVar + "=" + in.configDir}
+	if in.bridge != nil {
+		settings = append(settings, codexBridgeSetting(in.bridge))
+		env = append(env, codexBridgeTokenVar+"="+in.bridge.Secret())
+	}
 	if in.system != "" {
 		settings = append(settings, "developer_instructions="+tomlString(in.system))
 	}
@@ -164,10 +185,18 @@ func codexLaunch(in agentInvocation) agentCommand {
 	}
 	return agentCommand{
 		args:  append(args, "--", "-"),
-		env:   []string{codexHomeVar + "=" + in.configDir},
+		env:   env,
 		stdin: strings.NewReader(in.prompt),
 		dir:   cmp.Or(in.workDir, in.configDir),
 	}
+}
+
+// codexBridgeSetting returns the setting of the MCP server of bridge. The CLI
+// reads the secret from codexBridgeTokenVar, fails to start when it cannot
+// reach the server, and runs each call of its tools without asking anyone.
+func codexBridgeSetting(bridge *agenttools.Bridge) string {
+	return fmt.Sprintf(`mcp_servers.%s={url=%s,bearer_token_env_var=%s,required=true,default_tools_approval_mode="approve",tool_timeout_sec=%d}`,
+		agenttools.BridgeServerName, tomlString(bridge.URL()), tomlString(codexBridgeTokenVar), codexBridgeCallTimeoutSec)
 }
 
 // tomlString returns text as a TOML basic string, the value form of a
@@ -196,10 +225,20 @@ func tomlString(text string) string {
 	return b.String()
 }
 
-// codexNoBridge is the bridgeConfig of codex, which takes no tool bridge in
-// this version.
-func codexNoBridge(*untrusted.Step, string, *agenttools.Bridge) (string, func() error, error) {
+// codexBridgeConfig is the bridgeConfig of codex, which writes nothing:
+// codexLaunch gives the CLI the bridge in its arguments and environment.
+func codexBridgeConfig(*untrusted.Step, string, *agenttools.Bridge) (string, func() error, error) {
 	return "", nil, nil
+}
+
+// codexBridgeMissed is the bridgeMissed of codex. Its stream tells nothing
+// of the bridge, and a failed start writes no event, so the bridge decides:
+// the CLI reached it when it sent a request with the secret.
+func codexBridgeMissed(_ agentTranscript, bridge *agenttools.Bridge) string {
+	if bridge.Reached() {
+		return ""
+	}
+	return "the CLI sent no request with the secret of the attempt to the tool bridge"
 }
 
 // codexNoSkills is the mountSkills of codex, which mounts no skill in this

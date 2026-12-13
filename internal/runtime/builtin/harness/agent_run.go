@@ -121,6 +121,9 @@ type agentDialect struct {
 	// the tool bridge. It returns false once exited is closed. It is nil for
 	// a CLI that tells nothing about the bridge while it runs.
 	bridgeUnreached func(path string, exited <-chan struct{}) bool
+	// bridgeMissed tells, once the CLI exited, why the CLI of an attempt
+	// with transcript did not reach bridge, or "" when it reached it.
+	bridgeMissed func(transcript agentTranscript, bridge *agenttools.Bridge) string
 }
 
 // agentDialects are the dialects of this version, by agent provider.
@@ -129,9 +132,12 @@ var agentDialects = map[string]agentDialect{
 		launch: claudeLaunch, bridgeConfig: writeMCPConfig,
 		bridgeToolPrefix: bridgeToolPrefix, maxToolNameLen: maxCLIToolNameLen,
 		mountSkills: mountSkills, parse: parseClaudeStream, bridgeUnreached: bridgeUnreached,
+		bridgeMissed: claudeBridgeMissed,
 	},
 	connection.ConsumerCodex: {
-		check: checkCodexHost, emptyWorkDir: true, launch: codexLaunch, bridgeConfig: codexNoBridge, mountSkills: codexNoSkills, parse: parseCodexStream,
+		check: checkCodexHost, emptyWorkDir: true, launch: codexLaunch, bridgeConfig: codexBridgeConfig,
+		bridgeToolPrefix: bridgeToolPrefix, maxToolNameLen: maxCodexToolNameLen,
+		mountSkills: codexNoSkills, parse: parseCodexStream, bridgeMissed: codexBridgeMissed,
 	},
 }
 
@@ -139,7 +145,7 @@ var agentDialects = map[string]agentDialect{
 type agentCommand struct {
 	args []string
 	// env holds the variables that the environment of the CLI gets after
-	// those of the adapter.
+	// those of the adapter, each in place of any of the same name.
 	env []string
 	// stdin is the stdin of the CLI, or nil for none.
 	stdin io.Reader
@@ -444,9 +450,13 @@ func (a *agentHarness) run(ctx context.Context) error {
 			errors.Join(ctx.Err(), waitErr, saveErr)))
 	}
 	outcome := transcript.outcome
-	// The stream decides the check at start, so the result does not depend
-	// on whether the early stop of runCLI came first.
-	bridgeFailed := bridge != nil && transcript.bridgeUnreached
+	// The exited CLI decides the check at start, so the result does not
+	// depend on whether the early stop of runCLI came first.
+	var bridgeMissed string
+	if bridge != nil {
+		bridgeMissed = a.dialect.bridgeMissed(transcript, bridge)
+	}
+	bridgeFailed := bridgeMissed != ""
 	if outcome.kind == executor.AgentKindOK && !bridgeFailed {
 		if saveErr != nil {
 			return a.endAttempt(conn, executor.NewAgentError(executor.AgentKindError, 1, reasonStdout, saveErr))
@@ -474,7 +484,7 @@ func (a *agentHarness) run(ctx context.Context) error {
 	// rate_limited keeps its kind (Spec 091, "Check at start").
 	kind, reason, detail := outcome.kind, outcome.reason, outcome.detail
 	if bridgeFailed && !keepsAgentKind(kind) {
-		kind, reason, detail = executor.AgentKindError, reasonBridgeUnavailable, "the CLI did not report the tool bridge as connected"
+		kind, reason, detail = executor.AgentKindError, reasonBridgeUnavailable, bridgeMissed
 	}
 	// The CLI has exited, so the relay settles the reason that the gateway
 	// gave the latest request. Its kind and reason replace those of the CLI
@@ -609,7 +619,13 @@ func (a *agentHarness) runCLI(ctx context.Context, cfg providerConfig, command a
 		a.mu.Unlock()
 		return 0, nil, err
 	}
-	cmd.Env = append(conn.environ(cmd.Env), command.env...)
+	// A variable of the command replaces each of its name: a start under
+	// isolation passes the list as it is, and a CLI reads the first.
+	cmd.Env = conn.environ(cmd.Env)
+	for _, entry := range command.env {
+		key, value, _ := strings.Cut(entry, "=")
+		cmd.Env = setEnv(cmd.Env, key, value)
+	}
 	if command.dir != "" {
 		cmd.Dir = command.dir
 	}
