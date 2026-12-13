@@ -5,11 +5,13 @@
 Partially implemented.
 
 `dagu validate` and the loader check an `agent.run` step. Dagu runs a step of the built-in provider
-`claude` on a model connection in a local run. The loader refuses a step that uses a part of the
-action that has no runtime yet, with an error that names the part: the provider `codex`, and the
-key `mcp_servers`. A DAG with such a step does not load, so Dagu never saves, queues or runs it. The
-error for a provider names it. For `codex`, it is
-`the provider "codex" of agent.run is not supported by this version of Dagu yet; it runs only the built-in provider "claude"`.
+`claude` on a model connection in a local run, and a step of `codex` with a text result. The loader
+refuses a step that uses a part of the action that has no runtime yet, with an error that names the
+part: the key `mcp_servers` of any provider, and for `codex` each of the keys `dags`, `tools`,
+`skills`, `max_tool_iterations` and `max_tool_calls` and the step key `output_schema`. A DAG with
+such a step does not load, so Dagu never saves, queues or runs it. The error for a key of `codex`
+names the provider, such as
+`key "dags" of agent.run is not supported by this version of Dagu yet for the provider "codex"`.
 
 The checks are:
 
@@ -39,7 +41,7 @@ A step with `container` is refused. An agent node in the body of a `foreach` ste
 `type: agent` gets an error that names the place. `dagu validate` prints every error of a step, and
 then the refusals of the step, such as
 `key "mcp_servers" of agent.run is not supported by this version of Dagu yet`. A `codex` step gets
-the checks of a `claude` step, and then the refusal of its provider.
+the checks of a `claude` step, and then the refusal of each key that `codex` does not run yet.
 
 The runtime of a `claude` step: the [flags](#flags-of-the-claude-provider) with the built-in tools
 of `tools.builtin` and the tools of the bridge, an MCP config with the server `dagu` of the bridge or
@@ -50,6 +52,13 @@ file, and the [failure kinds](#failure-kinds) with the exit codes 75 and 77 and 
 `auth_required`. A step with no model connection fails before its CLI starts with
 `connection_required`. A step on a worker fails before its CLI starts: Dagu does not run
 `agent.run` on a worker yet ([Spec 092](092-agent-workers.md#status)).
+
+The runtime of a `codex` step in a local run: the [command](#command-of-codex) with the prompt on
+stdin, the adapter of `codex` of [Spec 093](093-model-connections.md#adapters) on the relay of the
+attempt, the text result, `tool_calls`, the token counts, the stream file, and the [failure
+kinds](#stream-of-codex) with the exit codes 75 and 77 and no retry of `auth_required`. A step with
+no model connection fails before its CLI starts with `connection_required`, and a step on a worker
+fails as a `claude` step does.
 
 The [Skills](#skills) of a `claude` step in a local run: the mount with `--add-dir`, the tool `Skill`,
 the modes with and without isolation, the reason `skills_mount`, and `skillDefinitions` in the record
@@ -75,7 +84,9 @@ is not a command step that runs on this host or has `approval`, if the DAG has `
 shares its file with another DAG, or if the child run would go to a worker. A child run of a call runs the definition and the base config
 that the step checked, in a work directory of its own.
 
-Not implemented: the provider [`codex`](#the-provider-codex); the MCP gateway of the step; the other admission errors of Spec 093; and the UI contract.
+Not implemented: for [`codex`](#the-provider-codex), the tool bridge, the skills, the typed result
+and `max_tool_iterations`; the MCP gateway of the step; the other admission errors of Spec 093; and
+the UI contract.
 
 [Spec 090](090-agent-tools.md) and [Spec 092](092-agent-workers.md) are its companions. Each open
 item has a default, or for `codex` a proposal. See [Open items](#open-items).
@@ -650,8 +661,60 @@ A setting of the attempt that decides the model route, the tools or the tool bri
 CLI in a way that no configuration file can override, and that the user of the CLI cannot
 replace. No secret is in the arguments of the CLI.
 
-The command, the settings and the events of `codex` are not defined yet. See [Open
-items](#open-items).
+### Command of `codex`
+
+| Key | CLI value |
+| --- | --- |
+| `prompt` | The whole stdin of the CLI. Dagu ends stdin after the prompt, so a prompt that starts with `-` is never an option. |
+| `system` | The setting `developer_instructions`, as a TOML string. |
+| `connection` | No flag. The adapter of `codex` points the CLI at the relay of the attempt ([Spec 093](093-model-connections.md#adapters)). |
+| `model` | `--model`. |
+| `effort` | The setting `model_reasoning_effort`. |
+| `timeout_sec` | Dagu stops the step. The CLI does not end by itself while the provider does not answer. |
+
+Dagu runs `codex exec --json --ephemeral --skip-git-repo-check --strict-config`, then `--model`,
+then each setting of the attempt as one `--config key=value` argument, then `-- -`. A `--config`
+argument ranks above every configuration file of the CLI. The settings are those of the adapter,
+then these, then `developer_instructions`:
+
+| Settings | Effect |
+| --- | --- |
+| `approval_policy="never"`, `sandbox_mode="read-only"` | The CLI asks no one, and its sandbox refuses each write, command and connection of a tool. |
+| `web_search="disabled"`, `features.shell_tool=false`, `features.view_image=false`, `features.goals=false`, `features.sleep_tool=false`, `agents.enabled=false`, `tools.experimental_request_user_input.enabled=false` | The model gets none of these tools of the CLI. |
+| `features.plugins=false`, `skills.include_instructions=false`, `skills.bundled.enabled=false`, `project_doc_max_bytes=0` | No plugin, skill or instruction file of the host or the project reaches the model. |
+| `check_for_update_on_startup=false`, `analytics.enabled=false`, `feedback.enabled=false`, `otel.metrics_exporter="none"`, `history.persistence="none"` | The CLI sends no other traffic and keeps no history. |
+
+A tool that the CLI keeps for a model, such as its file-edit tool, has no effect: the read-only
+sandbox refuses it. `CODEX_HOME` is a new, empty folder of the attempt ([Spec
+093](093-model-connections.md#clis)), so no configuration, sign-in or skill of the user loads.
+
+### Stream of `codex`
+
+**Extraction.** The CLI writes one JSON event per line. Dagu ignores a line that is not JSON. The
+text result is the field `text` of the last completed item `agent_message`. An item `error` is a
+notice of the CLI, not a failure.
+
+**tool_calls.** The list has the `tool` of each item `mcp_tool_call`, once, in the order in which
+the items start.
+
+**Token counts.** The step records the `usage` of each event `turn.completed`.
+
+**Detection with codex.** The CLI reports no failure kind, so a failed attempt has the kind `error`
+unless the relay of the attempt gives another ([Failure kinds](#failure-kinds)).
+
+| Kind | Case |
+| --- | --- |
+| `ok` | Exit code 0, an event `turn.completed`, and an agent message. |
+| `error` | Any other case. |
+
+| Reason | Case |
+| --- | --- |
+| `turn_failed` | The CLI wrote the event `turn.failed`. |
+| `exit` | The CLI exited with a code other than 0 and wrote no `turn.failed`. A failed start writes no event. |
+| `no_result` | The CLI exited with the code 0 and wrote no `turn.completed`, or no agent message. |
+| `interrupted` | A stop or a timeout of the step ended the CLI. |
+| `stdout` | Dagu could not write the result. |
+| A reason of Spec 093 | The gateway of the attempt failed a model request. See [Spec 093](093-model-connections.md#errors). |
 
 ## UI contract
 
@@ -843,12 +906,14 @@ The outputs are `verdict` equal to `accept` and `tool_calls` equal to `["search"
 
 Black-box tests are in `conformance/spec091_agent_node/`. The tests run a fake
 `claude` executable that prints canned `stream-json` lines and records its arguments. For the tool
-bridge, the fake runs a small MCP client that reads the MCP config and calls the bridge. Each
-project has a model connection that the fixtures name. Its model API is a stub that the fake
-`claude` never calls. No test needs an external service or the user ID 0. The tests check the
-diagnostics of this version, as [Status](#status) states: the error of [Provider](#provider), the
-error of [Built-in tools](#built-in-tools) and the refusal of `codex`. Tests of the runtime of
-`codex` are planned.
+bridge, the fake runs a small MCP client that reads the MCP config and calls the bridge. A fake
+`codex` prints canned JSON events and records its arguments, the names of its environment, its
+`CODEX_HOME` and its stdin. Each project has a model connection for each provider that the
+fixtures name. Its model API is a stub that the fakes never call. A case whose contract is the same
+for both providers, such as the timeout and the missing connection, runs for each. No test needs an
+external service or the user ID 0. The tests check the diagnostics of this version, as
+[Status](#status) states: the error of [Provider](#provider), the error of [Built-in
+tools](#built-in-tools) and the refusal of each key that `codex` does not run yet.
 
 ## Not covered by this spec
 
@@ -876,13 +941,12 @@ Each item of this table has a default. The default applies until the owner decid
 | The server name of the MCP gateway and the names of its tools. Spec 095 does not state them. | `dagu_gateway`, with the tool names of [Flags of the claude provider](#flags-of-the-claude-provider). |
 
 The open points of `codex` have no default in force. Each row gives a proposal. The pull request
-that implements `codex` settles it, with its conformance tests.
+that implements the part of `codex` that a row is about settles it, with its conformance tests.
 
 | Item | Proposal |
 | --- | --- |
 | The tools that the CLI keeps for a model, and how Dagu removes them. | A model catalog of the attempt that turns off the tool wrapper and the file-edit tool of the CLI, with the read-only sandbox. The catalog file meets the rule of [The provider `codex`](#the-provider-codex) for a setting of the attempt. |
 | How the agent sees the tools of the bridge. | Listed directly, not as a deferred namespace. |
-| The text result when the CLI writes more than one agent message. | The last agent message. |
 | How Dagu reads the tool calls from the events. | One entry for each MCP tool call of the bridge or the MCP gateway, in the order in which the calls start. |
 | How Dagu learns that the CLI did not connect to the bridge or to the MCP gateway. | From the requests that the bridge and the MCP gateway accepted from the CLI before it ended. |
 | The typed result, which the CLI sends to the model as a strict JSON schema. A model API can refuse a strict schema with a property that is not in `required`. | Dagu passes the schema as the step gives it, and checks the value itself. |

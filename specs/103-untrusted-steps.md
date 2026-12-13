@@ -24,7 +24,7 @@ the step ([rule 3](#isolation)). With `sandbox.mode: off`, untrusted steps run w
 user](#the-restricted-user).
 
 Dagu applies the [default of the key](#default-of-the-key) in a DAG with an agent node, in
-`dagu validate` and in a run. Dagu runs an `agent.run` step of the provider `claude` ([Spec
+`dagu validate` and in a run. Dagu runs an `agent.run` step of the providers `claude` and `codex` ([Spec
 091](091-agent-node.md#status)), so such a run has steps that are untrusted by default. A child run
 of a tool call of its tool bridge is trusted and runs in a work directory of its own, and its trusted
 steps get the protections of [Protections for later trusted steps](#protections-for-later-trusted-steps).
