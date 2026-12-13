@@ -115,9 +115,9 @@ describe('envOps', () => {
     expect(envOps('steps[2]', { A: '1', B: '2' }, { C: '1', B: '2' })).toEqual([
       rename('A', 'C'),
     ]);
+    // A new value goes with the rename, so a refused rename writes neither.
     expect(envOps('steps[2]', { A: '1', B: '2' }, { A: '1', C: '3' })).toEqual([
-      rename('B', 'C'),
-      op(['env', 'C'], '3'),
+      { ...rename('B', 'C'), value: '3' },
     ]);
   });
 

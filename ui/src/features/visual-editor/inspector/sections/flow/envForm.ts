@@ -133,11 +133,13 @@ export function envOps(
   switch (current.form) {
     case 'map': {
       const renames = renamedKeys(current.entries, next);
+      // A renamed key takes its new value in the rename, so a refused
+      // rename writes neither.
       const renamed = Object.fromEntries(
-        Object.entries(current.entries).map(([key, v]) => [
-          renames.get(key) ?? key,
-          v,
-        ])
+        Object.entries(current.entries).map(([key, v]) => {
+          const name = renames.get(key);
+          return name === undefined ? [key, v] : [name, next[name]];
+        })
       );
       return [
         ...[...renames].map(
@@ -146,6 +148,9 @@ export function envOps(
             step,
             path: ['env', key],
             name,
+            ...(next[name] === current.entries[key]
+              ? {}
+              : { value: next[name] }),
           })
         ),
         ...toFieldOps(step, diffFormData(renamed, next, ['env'])),

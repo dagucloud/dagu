@@ -244,22 +244,33 @@ export function opSetStepField(
         return;
       }
 
-      const existing = childOf(container, last);
-      const newText = stringScalar(existing);
-      if (typeof value === 'string' && newText) {
-        setScalarString(newText, value);
-        return;
-      }
-      const node = doc.createNode(value);
-      copyLeadingTrivia(existing, node);
-      putChild(container, last, node);
+      writeValue(doc, container, last, value);
     })
   );
 }
 
+/** Sets a value; a string that replaces a string keeps its style. */
+function writeValue(
+  doc: Document,
+  container: Container,
+  key: string | number,
+  value: unknown
+): void {
+  const existing = childOf(container, key);
+  const text = stringScalar(existing);
+  if (typeof value === 'string' && text) {
+    setScalarString(text, value);
+    return;
+  }
+  const node = doc.createNode(value);
+  copyLeadingTrivia(existing, node);
+  putChild(container, key, node);
+}
+
 /**
- * Renames the map key at the end of a field path of a step entry. The value,
- * the place of the key and the comments stay.
+ * Renames the map key at the end of a field path of a step entry. The place
+ * of the key and the comments stay, and so does the value unless `op.value`
+ * gives a new one, which the rename and the value change apply together.
  */
 export function opRenameStepField(
   text: string,
@@ -303,6 +314,9 @@ export function opRenameStepField(
       // An alias of the key would read the new name.
       if (isNode(pair.key) && pair.key.anchor) {
         throw new OpError('invalidYaml', `The key "${last}" has an anchor.`);
+      }
+      if (op.value !== undefined) {
+        writeValue(doc, container as YAMLMap, last, op.value);
       }
       if (isScalar(pair.key)) setScalarString(pair.key, name);
       else pair.key = doc.createNode(name);

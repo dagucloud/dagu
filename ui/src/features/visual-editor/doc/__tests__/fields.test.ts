@@ -935,6 +935,19 @@ describe('opRenameStepField', () => {
     expect(failure(rename(input, ['env', 'A'], 'A2'))).toBe('invalidYaml');
   });
 
+  it('sets the value given with the name', () => {
+    const result = opRenameStepField(env, {
+      kind: 'renameStepField',
+      step: 'steps[0]',
+      path: ['env', 'HOST'],
+      name: 'API_HOST',
+      value: 'example.org',
+    });
+    expect(textOf(env, result)).toBe(
+      env.replace('"HOST": example.com', '"API_HOST": example.org')
+    );
+  });
+
   // The tag of a key that held a boolean would turn the name back into one.
   it('drops the tag of a key that was not a string', () => {
     const input = 'steps:\n  - name: a\n    env:\n      !!bool true: x\n';

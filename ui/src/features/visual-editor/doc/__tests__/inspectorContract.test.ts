@@ -438,6 +438,23 @@ describe('form edits that replace the keys of a map', () => {
     );
   });
 
+  // The editor sends a rename and a new value of one row in one commit.
+  it('writes nothing of an env row whose rename is refused', () => {
+    const input = `steps:
+  - name: a
+    env:
+      &k A: "1"
+      B: *k
+    run: y
+`;
+    const ops = env(input, { A2: '2', B: 'A' });
+    const out = ops.reduce((text, op) => {
+      const result = applyEdit(text, op);
+      return result.ok ? result.text : text;
+    }, input);
+    expect(out).toBe(input);
+  });
+
   it('reaches the form value when values change kind', () => {
     const input = `steps:
   - name: a
