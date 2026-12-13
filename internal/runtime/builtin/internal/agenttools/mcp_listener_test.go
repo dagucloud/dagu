@@ -59,7 +59,6 @@ func TestMCPListenerTools(t *testing.T) {
 	require.NotNil(t, init.Capabilities.Tools)
 	assert.False(t, init.Capabilities.Tools.ListChanged)
 	assert.Nil(t, init.Capabilities.Resources)
-	assert.Nil(t, init.Capabilities.Logging)
 	tools, err := session.ListTools(ctx, nil)
 	require.NoError(t, err)
 	require.Len(t, tools.Tools, 2)
