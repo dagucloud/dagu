@@ -29,7 +29,7 @@ func (a *API) createModel(ctx context.Context, ws string, body *api.CreateConnec
 	details := connectionAuditDetails(created)
 	details["key_set"] = created.Grant == connection.GrantAPIKey
 	a.logAudit(ctx, audit.CategoryConnection, "connection_create", details)
-	a.refreshModels(ctx, created)
+	a.refreshModels(created)
 	resp, err := a.connectionResponse(ctx, created)
 	if err != nil {
 		return nil, err
@@ -124,6 +124,7 @@ func (a *API) updateModelConnection(ctx context.Context, conn *connection.Connec
 		}
 		u.Endpoints = endpoints
 	}
+	generation := a.credentialGeneration(ctx, conn)
 	updated, previous, err := a.connectEngine.UpdateModel(ctx, conn, u)
 	if errors.Is(err, connection.ErrNotFound) {
 		return api.Connection{}, errConnectionNotFound
@@ -137,15 +138,31 @@ func (a *API) updateModelConnection(ctx context.Context, conn *connection.Connec
 		details["previous_origins"] = before
 	}
 	a.logAudit(ctx, audit.CategoryConnection, "connection_update", details)
-	a.refreshModels(ctx, updated)
+	if a.credentialGeneration(ctx, updated) != generation {
+		a.refreshModels(updated)
+	}
 	return a.connectionResponse(ctx, updated)
 }
 
-// refreshModels starts a read of conn's models in the background when a
-// change replaced its credential.
-func (a *API) refreshModels(ctx context.Context, conn *connection.Connection) {
+// credentialGeneration returns the generation of conn's stored credential,
+// which a change that writes a key or base URLs increases, or -1 when it
+// is not read: without a model catalog, or after an error.
+func (a *API) credentialGeneration(ctx context.Context, conn *connection.Connection) int64 {
+	if a.modelCatalog == nil {
+		return -1
+	}
+	state, err := a.connectionStore.TokenState(ctx, conn)
+	if err != nil {
+		return -1
+	}
+	return state.Generation
+}
+
+// refreshModels starts a read of conn's models in the background after a
+// change wrote a new credential.
+func (a *API) refreshModels(conn *connection.Connection) {
 	if a.modelCatalog != nil {
-		a.modelCatalog.Refresh(ctx, conn)
+		a.modelCatalog.Refresh(conn)
 	}
 }
 
@@ -223,64 +240,43 @@ func (a *API) GetConnectionModels(ctx context.Context, request api.GetConnection
 }
 
 // ReloadConnectionModels reads the models of a model connection now and
-// returns the catalog that the read saved. Each reload that started is
-// audited once with its outcome, also when the client left before it ended.
+// returns the catalog that the read saved. The read runs to its end, within
+// its budget, also when the client leaves, so each reload is audited once
+// with its outcome before the answer.
 func (a *API) ReloadConnectionModels(ctx context.Context, request api.ReloadConnectionModelsRequestObject) (api.ReloadConnectionModelsResponseObject, error) {
 	conn, err := a.getConnection(ctx, request.Name, request.Params.Workspace, auth.Role.CanWrite)
 	if err != nil {
 		return nil, err
 	}
-	rd, err := a.startModelsRead(conn)
-	if err != nil {
-		return nil, err
+	if a.modelCatalog == nil {
+		return nil, errConnectionsUnavailable
 	}
-	record := func() {
-		catalog, err := rd.Result()
-		details := connectionAuditKey(conn)
-		details["ok"] = err == nil && catalog.Error == ""
-		a.logAudit(context.WithoutCancel(ctx), audit.CategoryConnection, "connection_models_reload", details)
+	catalog, err := a.reloadModels(ctx, conn)
+	if refused(err) {
+		return nil, modelCatalogError(err)
 	}
-	select {
-	case <-rd.Done():
-		record()
-	case <-ctx.Done():
-		// The read ends within its budget; its outcome is audited then.
-		go record()
-		return nil, ctx.Err()
-	}
-	catalog, err := rd.Result()
+	details := connectionAuditKey(conn)
+	details["ok"] = err == nil && catalog.Error == ""
+	a.logAudit(context.WithoutCancel(ctx), audit.CategoryConnection, "connection_models_reload", details)
 	if err != nil {
 		return nil, modelCatalogError(err)
 	}
 	return api.ReloadConnectionModels200JSONResponse(toModelCatalog(catalog)), nil
 }
 
-// startModelsRead starts a read of conn's models now, as Reload and Test of
-// a model connection do, or joins one in flight.
-func (a *API) startModelsRead(conn *connection.Connection) (*modelcatalog.Read, error) {
+// reloadModels reads the models of conn now, as Reload and Test of a model
+// connection do, and waits for the read even when the client leaves.
+func (a *API) reloadModels(ctx context.Context, conn *connection.Connection) (*connection.ModelCatalog, error) {
 	if a.modelCatalog == nil {
 		return nil, errConnectionsUnavailable
 	}
-	rd, err := a.modelCatalog.Reload(conn)
-	if err != nil {
-		return nil, modelCatalogError(err)
-	}
-	return rd, nil
+	return a.modelCatalog.Reload(context.WithoutCancel(ctx), conn)
 }
 
 // testModelConnection reads the models of conn, a model connection, and
 // returns the read's result as the one probe of the connection.
 func (a *API) testModelConnection(ctx context.Context, conn *connection.Connection) (api.TestConnectionResponseObject, error) {
-	rd, err := a.startModelsRead(conn)
-	if err != nil {
-		return nil, err
-	}
-	select {
-	case <-rd.Done():
-	case <-ctx.Done():
-		return nil, ctx.Err()
-	}
-	catalog, err := rd.Result()
+	catalog, err := a.reloadModels(ctx, conn)
 	if err != nil {
 		return nil, modelCatalogError(err)
 	}
@@ -289,10 +285,20 @@ func (a *API) testModelConnection(ctx context.Context, conn *connection.Connecti
 
 // modelCatalogError maps an error of the model catalog to the API's.
 func modelCatalogError(err error) error {
-	if errors.Is(err, modelcatalog.ErrNoModelsURL) || errors.Is(err, connection.ErrNotModelConnection) {
+	var apiErr *Error
+	switch {
+	case errors.As(err, &apiErr):
+		return err
+	case refused(err):
 		return badConnectionRequest(err.Error())
 	}
 	return fmt.Errorf("failed to read the model catalog: %w", err)
+}
+
+// refused reports whether err refuses a connection that has no catalog,
+// before any read starts.
+func refused(err error) bool {
+	return errors.Is(err, modelcatalog.ErrNoModelsURL) || errors.Is(err, connection.ErrNotModelConnection)
 }
 
 func toModelCatalog(c *connection.ModelCatalog) api.ModelCatalog {

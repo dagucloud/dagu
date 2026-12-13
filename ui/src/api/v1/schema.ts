@@ -5916,7 +5916,7 @@ export interface paths {
         put?: never;
         /**
          * Read a model connection's models now
-         * @description Reads the models from the provider with the connection's key and returns the catalog it saved. A read in flight, also one of another server process that shares the data directory, is joined instead. A failed read is no error of this route: the catalog keeps the last good models and holds the error. A read, its waits included, ends within 25 seconds, and a client that leaves does not end it. A read that a rotation overtakes saves nothing and reads again with the new key. A connection that is not a model connection, or has no models URL, is refused with 400. Each reload is audited once, when its read ends, with whether the read was good. Needs developer or above in the workspace.
+         * @description Reads the models from the provider with the connection's key and returns the catalog it saved. A read in flight in this server process is joined instead; another server process that shares the data directory reads after it. A failed read is no error of this route: the catalog keeps the last good models and holds the error. A read, its waits included, ends within 25 seconds, and the request runs to its end even when the client leaves. A read that a rotation overtakes saves nothing and reads again with the new key. A connection that is not a model connection, or has no models URL, is refused with 400. Each reload is audited once, before the answer, with whether its read was good. Needs developer or above in the workspace.
          */
         post: operations["reloadConnectionModels"];
         delete?: never;

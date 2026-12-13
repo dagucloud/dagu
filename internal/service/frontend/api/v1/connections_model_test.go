@@ -17,7 +17,6 @@ import (
 	"github.com/stretchr/testify/require"
 
 	apigen "github.com/dagucloud/dagu/v2/api/v1"
-	"github.com/dagucloud/dagu/v2/internal/audit"
 	"github.com/dagucloud/dagu/v2/internal/auth"
 	"github.com/dagucloud/dagu/v2/internal/connection"
 )
@@ -334,8 +333,8 @@ func TestModelCatalogRoutes(t *testing.T) {
 	requireStatus(t, http.StatusForbidden, err)
 }
 
-// A reload whose client leaves before the read ends is audited once the
-// read ends, with its outcome.
+// A reload whose client leaves before the read ends still waits for it,
+// and is audited once with its outcome.
 func TestModelReloadAuditedAfterDisconnect(t *testing.T) {
 	t.Parallel()
 	release := make(chan struct{})
@@ -350,26 +349,35 @@ func TestModelReloadAuditedAfterDisconnect(t *testing.T) {
 		Protocols: &map[string]apigen.ModelProtocolRequest{"openai-chat": {BaseUrl: new(provider.URL + "/v1")}},
 	})
 	require.NoError(t, err)
-
-	// The create's read waits for the provider, and the reload joins it.
-	ctx, cancel := context.WithTimeout(opsManager(), 200*time.Millisecond)
-	defer cancel()
-	_, err = f.reloadModels(ctx, "local")
-	require.ErrorIs(t, err, context.DeadlineExceeded)
 	reloads := func() []string {
-		result, err := f.audit.Query(t.Context(), audit.QueryFilter{})
-		require.NoError(t, err)
 		var details []string
-		for _, entry := range result.Entries {
+		for _, entry := range f.audit.entries {
 			if entry.Action == "connection_models_reload" {
 				details = append(details, entry.Details)
 			}
 		}
 		return details
 	}
-	assert.Empty(t, reloads(), "the read has not ended")
+
+	// The create's read waits for the provider, and the reload joins it;
+	// the client leaves once the reload has started.
+	ctx, cancel := context.WithCancel(opsManager())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() {
+		_, err := f.reloadModels(ctx, "local")
+		done <- err
+	}()
+	time.AfterFunc(50*time.Millisecond, cancel)
+	select {
+	case err := <-done:
+		t.Fatalf("the reload answered before its read ended: %v", err)
+	case <-time.After(300 * time.Millisecond):
+	}
+	assert.Empty(t, reloads())
 	close(release)
-	require.Eventually(t, func() bool { return len(reloads()) == 1 }, 10*time.Second, 10*time.Millisecond)
+	require.NoError(t, <-done)
+	require.Len(t, reloads(), 1)
 	assert.Contains(t, reloads()[0], `"ok":true`)
 }
 
