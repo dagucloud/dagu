@@ -59,7 +59,12 @@ attempt, the text result, `tool_calls`, the token counts, the stream file, and t
 kinds](#stream-of-codex) with the exit codes 75 and 77 and no retry of `auth_required`. A step with
 no model connection fails before its CLI starts with `connection_required`, and a step on a worker
 fails as a `claude` step does. A step fails before its CLI starts on a host with a [configuration of
-codex](#configuration-of-the-host) that its arguments cannot override.
+codex](#configuration-of-the-host) that its arguments cannot override. A step of `codex` that a
+process on Windows runs fails before its CLI starts: this version does not run `codex` on Windows,
+and a `claude` step runs there as before. On macOS, the patch tool that the CLI keeps for a model can
+still tell the model whether a name at the top of the file system is a link to nothing, since the
+CLI resolves that name outside its sandbox; this version accepts it, as a step on macOS runs
+without isolation by the choice of the operator (`sandbox.mode: user` needs Linux).
 
 The [Skills](#skills) of a `claude` step in a local run: the mount with `--add-dir`, the tool `Skill`,
 the modes with and without isolation, the reason `skills_mount`, and `skillDefinitions` in the record
@@ -86,8 +91,7 @@ shares its file with another DAG, or if the child run would go to a worker. A ch
 that the step checked, in a work directory of its own.
 
 Not implemented: for [`codex`](#the-provider-codex), the tool bridge, the skills, the typed result
-and `max_tool_iterations`; the proof on Windows that the read policy of the CLI answers alike for
-every path ([Command of `codex`](#command-of-codex)), which is measured on Linux and macOS only; the MCP gateway of the step; the other admission errors of Spec 093; and
+and `max_tool_iterations`, and `codex` on Windows; the MCP gateway of the step; the other admission errors of Spec 093; and
 the UI contract.
 
 [Spec 090](090-agent-tools.md) and [Spec 092](092-agent-workers.md) are its companions. Each open
@@ -676,8 +680,11 @@ replace. No secret is in the arguments of the CLI.
 
 Dagu runs `codex exec --json --ephemeral --skip-git-repo-check --strict-config`, then `--model`,
 then each setting of the attempt as one `--config key=value` argument, then `-- -`. A `--config`
-argument ranks above every configuration file of the CLI. The CLI runs in the empty config folder
-of the attempt, which is also its `HOME`, not in the working directory of the step. The settings are
+argument ranks above every configuration file of the CLI. The CLI does not run in the working
+directory of the step. Without isolation, it runs in the empty config folder of the attempt, which
+is also its `HOME`. With isolation ([Spec 103](103-untrusted-steps.md#isolation)), it runs in a new,
+empty folder of the attempt that the isolation makes in the work directory of the run, with the
+private `HOME` of the step. The settings are
 those of the adapter, then these, then `developer_instructions`:
 
 | Settings | Effect |
@@ -696,7 +703,8 @@ so a tool that reads a file, such as the check of a patch, answers the same for 
 the file exists or not, and the JavaScript tool reaches no file, network or process.
 
 `CODEX_HOME` is a new, empty folder of the attempt ([Spec 093](093-model-connections.md#clis)), and
-the CLI runs in it with it as its `HOME`. So no configuration, sign-in or skill of the user loads,
+the CLI runs in an empty folder with a `HOME` that holds no skill. So no configuration, sign-in or
+skill of the user loads,
 no configuration or skill of a repository loads, and no skill of the host, the user or the working
 directory reaches the model, also when the prompt names it with `$<name>`.
 
@@ -713,10 +721,8 @@ names the file. Dagu looks for these, as codex finds them:
 | --- | --- |
 | Linux and macOS | `/etc/codex/config.toml`, `/etc/codex/managed_config.toml`, `/etc/codex/requirements.toml`, `/etc/codex/skills` |
 | macOS | Also the managed preferences of the domain `com.openai.codex` in `/Library/Managed Preferences` |
-| Windows | `config.toml` and `skills` in the folder `OpenAI\Codex` of the known folder ProgramData; the requirements file that the machine policy `SOFTWARE\Policies\OpenAI\Codex` names in `RequirementsPath`, or else `requirements.toml` in that folder; and `.agents\skills` in the known folder of the profile of the user, which codex reads whatever `HOME` is |
 
-A file whose presence Dagu cannot read counts as present, and so does a policy that Dagu cannot
-read.
+A file whose presence Dagu cannot read counts as present.
 
 ### Stream of `codex`
 
