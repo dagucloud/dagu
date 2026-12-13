@@ -1302,6 +1302,34 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/dag-run-attention": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the runs that need the user
+         * @description Lists the root runs that wait for approval, and the latest run of
+         *     each DAG when it failed in the last 24 hours. The server keeps them
+         *     from the run events that it reads, so a read reads no runs once the
+         *     first read has. The `dagrunattention:all` topic of the stream gives
+         *     the same lists as the runs change. Runs of service DAGs are left
+         *     out. While projects are on, the lists are of the project that
+         *     `project` names. While they are off, a run is listed when the caller
+         *     can see it, by the workspace label of the run.
+         *
+         */
+        get: operations["getDAGRunAttention"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/dag-runs": {
         parameters: {
             query?: never;
@@ -8720,6 +8748,17 @@ export interface components {
             readAt: string;
             /** @description Each DAG file once, with its latest change, the newest first */
             changes: components["schemas"]["DAGRunChange"][];
+        };
+        /** @description The root runs that need the user. Each list holds at most 50 runs, the newest first; its count holds them all. */
+        DAGRunAttention: {
+            /** @description Runs that wait for approval */
+            waiting: components["schemas"]["DAGRunActivityRun"][];
+            /** @description Every run that waits for approval */
+            waitingCount: number;
+            /** @description The latest run of each DAG when it failed in the last 24 hours, with its first failed step and error */
+            failed: components["schemas"]["DAGRunActivityRun"][];
+            /** @description Every DAG whose latest run failed in the last 24 hours */
+            failedCount: number;
         };
         /** @description The latest change of the root runs of a DAG file */
         DAGRunChange: {
@@ -16975,6 +17014,49 @@ export interface operations {
                 };
             };
             /** @description The server does not run the event store, which alone feeds the change feed */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Generic error response */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    getDAGRunAttention: {
+        parameters: {
+            query?: {
+                /** @description name of the remote node */
+                remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                project?: components["parameters"]["ProjectSelector"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A successful response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DAGRunAttention"];
+                };
+            };
+            /** @description The server does not run the event store, which alone keeps the lists */
             501: {
                 headers: {
                     [name: string]: unknown;

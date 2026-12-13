@@ -1335,6 +1335,14 @@ func TestRunChangesTopicNeedsTheEventService(t *testing.T) {
 	assert.Contains(t, body, topicEvent("dagrunchanges:all"))
 }
 
+// The run events alone keep the runs that need the user, so a server without
+// them refuses the topic.
+func TestRunAttentionTopicNeedsTheEventService(t *testing.T) {
+	t.Parallel()
+	body := firstTopicEvent(t, &Server{apiV1: &apiv1.API{}}, "dagrunattention:all")
+	assert.Contains(t, body, `"code":"unsupported_topic"`)
+}
+
 // While connections are off, the connection attention topic is refused as a
 // topic of an unknown type is.
 func TestConnectionAttentionTopicNeedsConnections(t *testing.T) {

@@ -128,13 +128,14 @@ var externalOperations = map[string][]externalCheck{
 	"DismissDAGWebhookPublicMissed":       {{extauthz.ActionWorkflowsWrite, scopeWorkflow}},
 
 	// Runs.
-	"ListDAGRuns":       {{extauthz.ActionRunsList, scopeProject}},
-	"GetDAGRunActivity": {{extauthz.ActionRunsList, scopeProject}},
-	"GetDAGRunChanges":  {{extauthz.ActionRunsList, scopeProject}},
-	"ListArtifacts":     {{extauthz.ActionRunsList, scopeProject}},
-	"ListBackfills":     {{extauthz.ActionRunsList, scopeProject}},
-	"GetBackfill":       {{extauthz.ActionRunsList, scopeProject}},
-	"ListBackfillSlots": {{extauthz.ActionRunsList, scopeProject}},
+	"ListDAGRuns":        {{extauthz.ActionRunsList, scopeProject}},
+	"GetDAGRunActivity":  {{extauthz.ActionRunsList, scopeProject}},
+	"GetDAGRunChanges":   {{extauthz.ActionRunsList, scopeProject}},
+	"GetDAGRunAttention": {{extauthz.ActionRunsList, scopeProject}},
+	"ListArtifacts":      {{extauthz.ActionRunsList, scopeProject}},
+	"ListBackfills":      {{extauthz.ActionRunsList, scopeProject}},
+	"GetBackfill":        {{extauthz.ActionRunsList, scopeProject}},
+	"ListBackfillSlots":  {{extauthz.ActionRunsList, scopeProject}},
 
 	"GetDAGDAGRunHistory":          {{extauthz.ActionRunsRead, scopeWorkflow}},
 	"GetDAGDAGRunDetails":          {{extauthz.ActionRunsRead, scopeWorkflow}},

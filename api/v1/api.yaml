@@ -3763,6 +3763,44 @@ paths:
               schema:
                 $ref: "#/components/schemas/Error"
 
+  /dag-run-attention:
+    get:
+      summary: "List the runs that need the user"
+      description: |
+        Lists the root runs that wait for approval, and the latest run of
+        each DAG when it failed in the last 24 hours. The server keeps them
+        from the run events that it reads, so a read reads no runs once the
+        first read has. The `dagrunattention:all` topic of the stream gives
+        the same lists as the runs change. Runs of service DAGs are left
+        out. While projects are on, the lists are of the project that
+        `project` names. While they are off, a run is listed when the caller
+        can see it, by the workspace label of the run.
+      operationId: "getDAGRunAttention"
+      tags:
+        - "dag-runs"
+      parameters:
+        - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
+      responses:
+        "200":
+          description: "A successful response"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DAGRunAttention"
+        "501":
+          description: "The server does not run the event store, which alone keeps the lists"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        default:
+          description: "Generic error response"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+
   /dag-runs:
     get:
       summary: "List all DAG-runs"
@@ -22211,6 +22249,34 @@ components:
         - since
         - readAt
         - changes
+
+    DAGRunAttention:
+      type: object
+      description: "The root runs that need the user. Each list holds at most 50 runs, the newest first; its count holds them all."
+      properties:
+        waiting:
+          type: array
+          maxItems: 50
+          description: "Runs that wait for approval"
+          items:
+            $ref: "#/components/schemas/DAGRunActivityRun"
+        waitingCount:
+          type: integer
+          description: "Every run that waits for approval"
+        failed:
+          type: array
+          maxItems: 50
+          description: "The latest run of each DAG when it failed in the last 24 hours, with its first failed step and error"
+          items:
+            $ref: "#/components/schemas/DAGRunActivityRun"
+        failedCount:
+          type: integer
+          description: "Every DAG whose latest run failed in the last 24 hours"
+      required:
+        - waiting
+        - waitingCount
+        - failed
+        - failedCount
 
     DAGRunChange:
       type: object
