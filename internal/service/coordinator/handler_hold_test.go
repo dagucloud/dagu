@@ -750,7 +750,8 @@ func TestHeldSandboxDispatchFailsWithSpecError(t *testing.T) {
 	runStatus := f.status(t, "run-sandbox")
 	assert.Equal(t, ir.Failed, runStatus.Status)
 	assert.Equal(t, "no worker has a sandbox: set the block sandbox in the configuration of a worker that runs in a container", runStatus.Error)
-	assert.Equal(t, "no worker matched the selector {type: tpu} within 1m0s", f.status(t, "run-unmatched").Error)
+	assert.Equal(t, "no worker matched the selector {type: tpu} within 1m0s; the DAG declares connections, so the matching workers must support them: upgrade older ones",
+		f.status(t, "run-unmatched").Error)
 }
 
 // The sandbox is diagnosed over the workers that pass every other criterion
