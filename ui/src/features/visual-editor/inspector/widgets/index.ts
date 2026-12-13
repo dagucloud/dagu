@@ -15,6 +15,7 @@ import { JsonValueField } from './JsonValueField';
 import { McpArgumentsField } from './McpArgumentsField';
 import { McpServerField } from './McpServerField';
 import { McpToolField } from './McpToolField';
+import { ObjectField } from './ObjectField';
 import { CollapsibleObjectFieldTemplate } from './ObjectTemplate';
 import {
   ReferenceTextareaWidget,
@@ -50,6 +51,18 @@ export interface InspectorFormContext {
    * written as one, not key by key.
    */
   writesWhole(path: FieldPathList): void;
+  /**
+   * Takes the path of a map row that the form removes. A map that the
+   * removal of its rows leaves without keys is removed from the step, not
+   * written as `{}` as the empty map of a JSON editor is.
+   */
+  removesRow(path: FieldPathList): void;
+  /**
+   * Takes the path of a list that the form replaces, as on adding,
+   * removing, or moving an item: a path below it may now lead to another
+   * item.
+   */
+  replacesList(path: FieldPathList): void;
 }
 
 /** Widgets of the parameters form: the Dagu widgets with reference-aware text. */
@@ -59,8 +72,12 @@ export const inspectorWidgets: RegistryWidgetsType = {
   TextareaWidget: ReferenceTextareaWidget,
 };
 
-/** Custom fields that `buildUiSchema` selects with `ui:field`. */
+/**
+ * Custom fields that `buildUiSchema` selects with `ui:field`, and the
+ * object field in place of rjsf's own.
+ */
 export const inspectorFields: RegistryFieldsType = {
+  ObjectField,
   KeyValue: KeyValueField,
   ValueOrReference: ValueOrReferenceField,
   FreeValue: FreeValueField,

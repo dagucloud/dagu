@@ -151,17 +151,29 @@ function valueAt(data: unknown, path: FieldPath): unknown {
   return value;
 }
 
+/** Tells if path starts with prefix. */
+function startsWith(path: FieldPath, prefix: FieldPath): boolean {
+  return (
+    prefix.length <= path.length && prefix.every((part, i) => part === path[i])
+  );
+}
+
 /**
  * The changes from prev to next: one for each changed leaf, but one for
  * the whole value at each of wholes, the paths of values that a field owns
  * whole, such as a JSON editor. Written key by key, such a value could end
  * in the step other than the field shows it, since the step drops a map
  * that a removal empties.
+ *
+ * A map at one of emptied, the paths of maps whose rows the form removed,
+ * that holds no key is removed rather than written as `{}`, unless it is a
+ * list item, so the step drops the maps that its removal empties too.
  */
 function formChanges(
   prev: Record<string, unknown>,
   next: Record<string, unknown>,
-  wholes: Iterable<FieldPath>
+  wholes: Iterable<FieldPath>,
+  emptied: Iterable<FieldPath>
 ): FieldChange[] {
   // The outermost path wins where one holds another.
   const roots = [...wholes].sort((a, b) => a.length - b.length);
@@ -180,7 +192,27 @@ function formChanges(
       changes.push({ path: root, value: valueAt(next, root) });
     }
   }
-  return changes;
+  const emptiedKeys = new Set([...emptied].map((path) => JSON.stringify(path)));
+  const written = changes.flatMap((change) => {
+    const { path, value } = change;
+    const removesMap =
+      isPlainObject(value) &&
+      Object.keys(value).length === 0 &&
+      typeof path[path.length - 1] === 'string' &&
+      emptiedKeys.has(JSON.stringify(path));
+    if (!removesMap) {
+      return [change];
+    }
+    // Where the step holds no map, the rows came and went within the send.
+    return isPlainObject(valueAt(prev, path))
+      ? [{ path, value: undefined }]
+      : [];
+  });
+  // Removals come last, as in diffFormData.
+  return [
+    ...written.filter((change) => change.value !== undefined),
+    ...written.filter((change) => change.value === undefined),
+  ];
 }
 
 function OtherKeys({ entries }: { entries: [string, unknown][] }) {
@@ -267,6 +299,8 @@ export function ParametersSection({
   const pending = useRef<Record<string, unknown> | null>(null);
   // The paths of the values that fields wrote whole since the last send.
   const wholes = useRef(new Map<string, FieldPath>());
+  // The paths of the maps whose rows the form removed since the last send.
+  const emptied = useRef(new Map<string, FieldPath>());
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // A value other than the one last sent counts as from outside: undo, an
@@ -278,6 +312,7 @@ export function ParametersSection({
       sent.current = base;
       pending.current = null;
       wholes.current.clear();
+      emptied.current.clear();
       setDraft(base);
       setRevision((count) => count + 1);
     }
@@ -292,10 +327,12 @@ export function ParametersSection({
     pending.current = null;
     const owned = [...wholes.current.values()];
     wholes.current.clear();
+    const maps = [...emptied.current.values()];
+    emptied.current.clear();
     if (!next || readOnly) {
       return;
     }
-    const changes = formChanges(sent.current, next, owned);
+    const changes = formChanges(sent.current, next, owned, maps);
     if (changes.length > 0) {
       sent.current = next;
       const ops = toFieldOps(
@@ -310,6 +347,19 @@ export function ParametersSection({
 
   const writesWhole = useCallback((path: FieldPath) => {
     wholes.current.set(JSON.stringify(path), path);
+  }, []);
+
+  const removesRow = useCallback((path: FieldPath) => {
+    const map = path.slice(0, -1);
+    emptied.current.set(JSON.stringify(map), map);
+  }, []);
+
+  const replacesList = useCallback((path: FieldPath) => {
+    for (const [key, map] of emptied.current) {
+      if (startsWith(map, path)) {
+        emptied.current.delete(key);
+      }
+    }
   }, []);
 
   const flushRef = useRef(flush);
@@ -346,8 +396,15 @@ export function ParametersSection({
     [fieldIssues]
   );
   const formContext: InspectorFormContext = useMemo(
-    () => ({ candidates, connections, revision, writesWhole }),
-    [candidates, connections, revision, writesWhole]
+    () => ({
+      candidates,
+      connections,
+      revision,
+      writesWhole,
+      removesRow,
+      replacesList,
+    }),
+    [candidates, connections, revision, writesWhole, removesRow, replacesList]
   );
   const routes = isPlainObject(step.value.with)
     ? step.value.with.routes
