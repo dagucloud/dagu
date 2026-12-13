@@ -21,6 +21,8 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/runtime/executor"
 	"github.com/dagucloud/dagu/v2/internal/runtime/untrusted"
 	"github.com/dagucloud/dagu/v2/internal/skill"
+	"golang.org/x/text/cases"
+	"golang.org/x/text/unicode/norm"
 )
 
 // Spec 091, "Skills": the agent directory of an attempt, with each skill of
@@ -139,6 +141,9 @@ type skillMount struct {
 	budget int64
 	total  int64
 	files  []skill.File
+	// folded maps the case-folded form of each path and folder of the skill
+	// to its spelling.
+	folded map[string]string
 }
 
 // file writes the file rel of size bytes from content.
@@ -160,6 +165,9 @@ func (m *skillMount) admit(rel string, size int64) error {
 	if _, err := skill.CheckPath(rel); err != nil {
 		return fmt.Errorf("the path %q is not a path of a skill file", rel)
 	}
+	if err := m.checkCase(rel); err != nil {
+		return err
+	}
 	switch {
 	case len(m.files) >= skill.MaxFiles:
 		return fmt.Errorf("the skill has more than %d files", skill.MaxFiles)
@@ -171,6 +179,27 @@ func (m *skillMount) admit(rel string, size int64) error {
 		return fmt.Errorf("the skills of the step are above the limit of %d bytes", int64(maxMountBytes))
 	}
 	m.total += size
+	return nil
+}
+
+// checkCase refuses a path whose file or a folder of which differs only by
+// case or Unicode normalization from one that the skill has already: a file
+// system that ignores them would merge the two.
+func (m *skillMount) checkCase(rel string) error {
+	if m.folded == nil {
+		m.folded = make(map[string]string)
+	}
+	for i := 0; i <= len(rel); i++ {
+		if i < len(rel) && rel[i] != '/' {
+			continue
+		}
+		prefix := rel[:i]
+		key := cases.Fold().String(norm.NFC.String(prefix))
+		if seen, ok := m.folded[key]; ok && seen != prefix {
+			return fmt.Errorf("the path %q collides with %q on a file system that ignores case", rel, seen)
+		}
+		m.folded[key] = prefix
+	}
 	return nil
 }
 
@@ -270,15 +299,27 @@ func (a *agentHarness) mountSkills(ctx context.Context, skills []ir.SkillEntry, 
 	return dir, remove, nil
 }
 
+// errChildSkillsOnWorker fails the mount of a step of a child DAG that runs
+// in the process of a worker.
+var errChildSkillsOnWorker = errors.New("a step of a child DAG that runs in the process of a worker cannot mount skills yet; only a step of the DAG that the coordinator dispatched can")
+
 // skillSource returns the reader of the skills of the step stepName: the
-// source of skill files of the run, or else its skills directory. It is nil
-// when the run has neither.
+// source of skill files of the run, or else its skills directory. On a
+// worker, a run without a source gets a reader that refuses. It is nil when
+// the run has neither.
 func skillSource(ctx context.Context, stepName string) skillReader {
 	rCtx, ok := runtime.LookupDAGContext(ctx)
 	if !ok {
 		return nil
 	}
 	files := rCtx.SkillFiles
+	// A run on a worker that has no source is a child DAG in the process of
+	// the worker, which the coordinator does not serve yet.
+	if files == nil && rCtx.LogWriterFactory != nil {
+		return func(context.Context, ir.SkillEntry, func(string, int64, io.Reader) error) error {
+			return errChildSkillsOnWorker
+		}
+	}
 	if files == nil && rCtx.SkillsDir != "" {
 		files = dirSkillFiles{store: skill.NewStore(rCtx.SkillsDir)}
 	}

@@ -302,8 +302,17 @@ func TestMountSkillsFromSourceRefused(t *testing.T) {
 		"outside the layout": {files: with(sourceFile{path: "notes.md", size: 1, content: "x"}), want: "is not a path of a skill file"},
 		"hidden file":        {files: with(sourceFile{path: "references/.env", size: 1, content: "x"}), want: "is not a path of a skill file"},
 		"same path twice":    {files: with(sourceFile{path: "scripts/run.sh", size: 1, content: "x"}), want: `skill "guide": file scripts/run.sh: `},
-		"short file":         {files: with(sourceFile{path: "references/b.md", size: 10, content: "short"}), want: "the source gave 5 of the 10 bytes of the file"},
-		"long file":          {files: with(sourceFile{path: "references/b.md", size: 2, content: "longer"}), want: "the source gave more than the 2 bytes of the file"},
+		// A file system that ignores case or normalization would merge them.
+		"folder that differs by case": {
+			files: with(sourceFile{path: "references/Deep/b.md", size: 1, content: "x"}),
+			want:  `the path "references/Deep/b.md" collides with "references/deep" on a file system that ignores case`,
+		},
+		"file that differs by normalization": {
+			files: with(sourceFile{path: "references/caf\u00e9.md", size: 1, content: "x"}, sourceFile{path: "references/cafe\u0301.md", size: 1, content: "y"}),
+			want:  "collides with",
+		},
+		"short file": {files: with(sourceFile{path: "references/b.md", size: 10, content: "short"}), want: "the source gave 5 of the 10 bytes of the file"},
+		"long file":  {files: with(sourceFile{path: "references/b.md", size: 2, content: "longer"}), want: "the source gave more than the 2 bytes of the file"},
 		"file above the limit": {
 			files: with(sourceFile{path: "assets/big.bin", size: skill.MaxFileBytes + 1}),
 			want:  "the file assets/big.bin is 4194305 bytes; the limit is 4194304 bytes",
@@ -365,4 +374,22 @@ func TestAgentRunClaudeSkillsFromSource(t *testing.T) {
 	assert.ErrorContains(t, err, "are not the version")
 	assert.Equal(t, []string{"release review guide"}, source.reads)
 	assert.NoFileExists(t, filepath.Join(run.out, "args"), "the CLI did not start")
+}
+
+// logFactory is the log writer factory of a run on a worker.
+type logFactory struct{}
+
+func (logFactory) NewStepWriter(context.Context, string, int) io.WriteCloser { return nil }
+
+// A step of a child DAG that runs in the process of a worker gets no source
+// of skill files: the coordinator serves the steps of the dispatched
+// attempt alone. Its mount fails with a reason that says so.
+func TestMountSkillsChildOnWorker(t *testing.T) {
+	t.Parallel()
+	guide := writeSkillFolder(t, t.TempDir(), "guide", guideFiles)
+	ctx := runtime.NewContext(context.Background(), &ir.DAG{Name: "child"}, "run-1", "", runtime.WithLogWriterFactory(logFactory{}))
+
+	_, remove, err := mountSkills(ctx, nil, skillSource(ctx, "review"), []ir.SkillEntry{guide})
+	require.ErrorIs(t, err, errChildSkillsOnWorker)
+	require.NoError(t, remove())
 }

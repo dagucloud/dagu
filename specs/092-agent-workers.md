@@ -41,7 +41,8 @@ On main:
   a snapshot of each skill of its DAG.
 - A coordinator sends an attempt on a worker the files of a skill as the contract of
   [`agent.run` on a worker](#agentrun-on-a-worker) states. No step uses them while an `agent.run`
-  step on a worker is refused.
+  step on a worker is refused. Only a step of the DAG of the dispatched attempt gets them: a step of
+  a child DAG that runs in the process of the worker fails its mount with `skills_mount`.
 
 Not implemented yet: one restricted user for each run
 ([Spec 103](103-untrusted-steps.md#the-restricted-user)), the checks of a user before a run gets
