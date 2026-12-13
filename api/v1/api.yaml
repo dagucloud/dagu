@@ -1158,7 +1158,7 @@ paths:
   /service-accounts/{serviceAccountId}/keys/{keyId}:
     patch:
       summary: "Update service account key"
-      description: "Changes a key's name, description, or allowed surfaces. Fields left out stay as they are."
+      description: "Changes a key's name, description, allowed surfaces, or expiry. Fields left out stay as they are."
       operationId: "updateServiceAccountKey"
       tags:
         - "service-accounts"
@@ -26033,6 +26033,13 @@ components:
           format: date-time
           nullable: true
           description: "Last authentication timestamp"
+        expiresAt:
+          type: string
+          format: date-time
+          description: "Time from which the key fails as an unknown key. Absent means the key never expires."
+        expired:
+          type: boolean
+          description: "True from expiresAt on. An expired key stays listed until it is deleted."
       required:
         - id
         - name
@@ -26116,6 +26123,10 @@ components:
         serviceAccountName:
           type: string
           description: "Service-account display name when attributionClass is service_account"
+        expiresAt:
+          type: string
+          format: date-time
+          description: "Time from which the key fails. Must be in the future. Absent means the key never expires."
       required:
         - name
         - role
@@ -26172,6 +26183,15 @@ components:
         serviceAccountName:
           type: string
           description: "Service-account display name when attributionClass is service_account"
+        expiresAt:
+          type: string
+          format: date-time
+          nullable: true
+          x-go-type: nullable.Nullable[time.Time]
+          x-go-type-import:
+            path: github.com/oapi-codegen/nullable
+          x-go-type-skip-optional-pointer: true
+          description: "New time from which the key fails. A past time expires the key at once; null removes the expiry."
 
     ServiceAccount:
       type: object
@@ -26323,6 +26343,10 @@ components:
           items:
             type: string
             enum: [rest_api, mcp, a2a]
+        expiresAt:
+          type: string
+          format: date-time
+          description: "Time from which the key fails. Must be in the future. Absent means the key never expires."
       required:
         - name
         - allowedSurfaces
@@ -26348,6 +26372,15 @@ components:
           items:
             type: string
             enum: [rest_api, mcp, a2a]
+        expiresAt:
+          type: string
+          format: date-time
+          nullable: true
+          x-go-type: nullable.Nullable[time.Time]
+          x-go-type-import:
+            path: github.com/oapi-codegen/nullable
+          x-go-type-skip-optional-pointer: true
+          description: "New time from which the key fails. A past time expires the key at once; null removes the expiry."
 
     SuccessResponse:
       type: object

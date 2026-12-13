@@ -385,7 +385,7 @@ export interface paths {
         head?: never;
         /**
          * Update service account key
-         * @description Changes a key's name, description, or allowed surfaces. Fields left out stay as they are.
+         * @description Changes a key's name, description, allowed surfaces, or expiry. Fields left out stay as they are.
          */
         patch: operations["updateServiceAccountKey"];
         trace?: never;
@@ -10784,6 +10784,13 @@ export interface components {
              * @description Last authentication timestamp
              */
             lastUsedAt?: string | null;
+            /**
+             * Format: date-time
+             * @description Time from which the key fails as an unknown key. Absent means the key never expires.
+             */
+            expiresAt?: string;
+            /** @description True from expiresAt on. An expired key stays listed until it is deleted. */
+            expired?: boolean;
         };
         /** @description Access of a user's API key under its owner's current access: in the server, each workspace, and each project, the lower of the key's role and the owner's, and no role where either has none. Present only on a user's key whose owner exists, is enabled, and can be read. */
         APIKeyAccess: {
@@ -10819,6 +10826,11 @@ export interface components {
             ownerUserId?: string;
             /** @description Service-account display name when attributionClass is service_account */
             serviceAccountName?: string;
+            /**
+             * Format: date-time
+             * @description Time from which the key fails. Must be in the future. Absent means the key never expires.
+             */
+            expiresAt?: string;
         };
         /** @description Create API key response */
         CreateAPIKeyResponse: {
@@ -10846,6 +10858,11 @@ export interface components {
             ownerUserId?: string;
             /** @description Service-account display name when attributionClass is service_account */
             serviceAccountName?: string;
+            /**
+             * Format: date-time
+             * @description New time from which the key fails. A past time expires the key at once; null removes the expiry.
+             */
+            expiresAt?: string | null;
         };
         /** @description An identity that holds API keys. Its access applies to every request made with any of its keys. */
         ServiceAccount: {
@@ -10924,6 +10941,11 @@ export interface components {
             description?: string;
             /** @description Interfaces where this API key may be accepted */
             allowedSurfaces: CreateServiceAccountKeyRequestAllowedSurfaces[];
+            /**
+             * Format: date-time
+             * @description Time from which the key fails. Must be in the future. Absent means the key never expires.
+             */
+            expiresAt?: string;
         };
         /** @description Update service account key request. Fields left out stay as they are. */
         UpdateServiceAccountKeyRequest: {
@@ -10933,6 +10955,11 @@ export interface components {
             description?: string;
             /** @description Interfaces where this API key may be accepted */
             allowedSurfaces?: UpdateServiceAccountKeyRequestAllowedSurfaces[];
+            /**
+             * Format: date-time
+             * @description New time from which the key fails. A past time expires the key at once; null removes the expiry.
+             */
+            expiresAt?: string | null;
         };
         /** @description Generic success response */
         SuccessResponse: {
