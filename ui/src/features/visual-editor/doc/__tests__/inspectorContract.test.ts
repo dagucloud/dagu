@@ -419,6 +419,25 @@ describe('form edits that replace the keys of a map', () => {
     );
   });
 
+  // A cleared field stays in the form as a key without a value.
+  it('keeps a with and its comment when cleared fields empty a map', () => {
+    const input = `steps:
+  - name: a
+    # request
+    with:
+      headers:
+        X: "1"
+    run: y
+`;
+    const out = runAll(
+      input,
+      diff({ headers: { X: '1' } }, { headers: { X: undefined }, url: 'u' })
+    );
+    expect(out).toBe(
+      input.replace('      headers:\n        X: "1"\n', '      url: u\n')
+    );
+  });
+
   it('reaches the form value when values change kind', () => {
     const input = `steps:
   - name: a

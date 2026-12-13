@@ -41,24 +41,42 @@ export function sameValue(a: unknown, b: unknown): boolean {
  * Compares two form values and gives one change for each changed leaf.
  *
  * - Plain objects compare key by key: a new or changed key gives its new
- *   value, a removed key gives `value: undefined`. The removals of an
- *   object come after its other changes.
- * - An object that `next` empties gives one change to `{}`, since a step
- *   drops a map that removals empty. The outermost object is removed key
- *   by key, and the step drops it with them.
+ *   value, a removed key gives `value: undefined`.
+ * - An object whose keys hold no value, as a form leaves an object whose
+ *   fields are cleared, counts as absent; a list item stays as `{}`.
+ * - An object with no keys is an empty map: a change to one is one change
+ *   to `{}`. The outermost object is removed key by key, and the step
+ *   drops it with them.
  * - Arrays of the same length compare item by item.
  * - Arrays of different lengths, and a change of kind (object, array,
  *   scalar), give one change for the whole value.
  * - `undefined` and an absent key are equal.
  *
- * So no map that `next` keeps is empty between two changes.
+ * Removals come after every other change, so no map that `next` keeps is
+ * empty between two changes.
  */
 export function diffFormData(
   prev: unknown,
   next: unknown,
   base: FieldPath = []
 ): FieldChange[] {
-  return changesOf(prev, next, base, true);
+  const changes = changesOf(prev, next, base, true);
+  return [
+    ...changes.filter((change) => change.value !== undefined),
+    ...changes.filter((change) => change.value === undefined),
+  ];
+}
+
+/** Tells if an object has keys and none of them holds a value. */
+function holdsNoValue(value: unknown): boolean {
+  if (!isPlainObject(value)) {
+    return false;
+  }
+  const keys = Object.keys(value);
+  return (
+    keys.length > 0 &&
+    keys.every((key) => value[key] === undefined || holdsNoValue(value[key]))
+  );
 }
 
 function changesOf(
@@ -71,24 +89,24 @@ function changesOf(
     return [];
   }
   if (isPlainObject(prev) && isPlainObject(next)) {
-    if (!outermost && sameValue(next, {})) {
+    if (!outermost && Object.keys(next).length === 0) {
       return [{ path, value: {} }];
     }
-    const changes: FieldChange[] = [];
-    const removals: FieldChange[] = [];
     const keys = [
       ...Object.keys(prev),
       ...Object.keys(next).filter(
         (k) => !Object.prototype.hasOwnProperty.call(prev, k)
       ),
     ];
-    for (const key of keys) {
+    return keys.flatMap((key) => {
       const value = ownValue(next, key);
-      (value === undefined ? removals : changes).push(
-        ...changesOf(ownValue(prev, key), value, [...path, key], false)
+      return changesOf(
+        ownValue(prev, key),
+        holdsNoValue(value) ? undefined : value,
+        [...path, key],
+        false
       );
-    }
-    return [...changes, ...removals];
+    });
   }
   if (
     Array.isArray(prev) &&
@@ -96,7 +114,12 @@ function changesOf(
     prev.length === next.length
   ) {
     return prev.flatMap((item, index) =>
-      changesOf(item, next[index], [...path, index], false)
+      changesOf(
+        item,
+        holdsNoValue(next[index]) ? {} : next[index],
+        [...path, index],
+        false
+      )
     );
   }
   return [{ path, value: next }];
