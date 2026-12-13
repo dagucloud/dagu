@@ -4,6 +4,7 @@
 package runtime
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -35,15 +36,17 @@ func beginUntrustedStep(ctx context.Context, node *Node) (context.Context, *untr
 	if !ok {
 		env = NewEnv(ctx, step)
 	}
+	cfg := config.GetConfig(ctx)
 	session, err := untrusted.Begin(ctx, untrusted.Request{
 		StepName:    step.Name,
-		Config:      config.GetConfig(ctx).Sandbox,
+		Config:      cfg.Sandbox,
 		WorkDir:     GetDAGContext(ctx).RunWorkDir,
 		PrivateDir:  GetDAGContext(ctx).RunPrivateDir,
-		ManagedRoot: config.GetConfig(ctx).Paths.DAGRunWorkDir,
+		ManagedRoot: cfg.Paths.DAGRunWorkDir,
 		WorkingDir:  env.WorkingDir,
 		OutputLimit: maxOutputSize(ctx),
-		LockDir:     config.GetConfig(ctx).Paths.DataDir,
+		ConfigFile:  cmp.Or(cfg.Paths.ConfigFileUsed, cfg.Paths.DefaultConfigFile),
+		LockDir:     cfg.Paths.DataDir,
 		Log:         node.outputs.stderrLog(),
 	})
 	if err != nil {

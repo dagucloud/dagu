@@ -46,9 +46,7 @@ const reasonSandboxRequired = "sandbox_required"
 // ErrSandboxRequired is the error of an untrusted step that cannot start
 // because the configuration sets no sandbox.mode. The step fails before it
 // starts.
-var ErrSandboxRequired = errors.New(reasonSandboxRequired +
-	": this step needs a sandbox: run Dagu in a container with sandbox.mode: user," +
-	" or set sandbox.mode: off to run without one")
+var ErrSandboxRequired = errors.New(reasonSandboxRequired + ": this step needs a sandbox")
 
 // WaitingLine is the line of the step log while the step waits for the end of
 // another untrusted step.
@@ -91,6 +89,9 @@ type Request struct {
 	WorkingDir string
 	// OutputLimit is the size limit of the output file.
 	OutputLimit int64
+	// ConfigFile is the configuration file that the process read, or where
+	// it looked for one when it read none. ErrSandboxRequired names it.
+	ConfigFile string
 	// LockDir is the data directory of Dagu. Its folder untrusted holds the
 	// lock file of the host when /run/dagu is not available.
 	LockDir string
@@ -174,7 +175,7 @@ func Begin(ctx context.Context, req Request) (*Step, error) {
 		writeLine(req.Log, SandboxOffLine)
 		return step, nil
 	default:
-		return nil, fmt.Errorf("untrusted step %q: %w", req.StepName, ErrSandboxRequired)
+		return nil, fmt.Errorf("untrusted step %q: %w. %s", req.StepName, ErrSandboxRequired, sandboxHint(req.ConfigFile))
 	}
 	if parent, ok := ctx.Value(ancestorKey{}).(string); ok {
 		// The parent step holds the restricted user until it ends: a wait for it
@@ -187,6 +188,17 @@ func Begin(ctx context.Context, req Request) (*Step, error) {
 		return nil, fmt.Errorf("untrusted step %q: %w", req.StepName, errNotSeparateUser)
 	}
 	return isolate(ctx, req, step)
+}
+
+// sandboxHint tells how to give an untrusted step a sandbox in the
+// configuration file configFile. It is one line, since a step error shows
+// on one line in the status of a run.
+func sandboxHint(configFile string) string {
+	if configFile == "" {
+		configFile = "the configuration file"
+	}
+	return `To run it as the Dagu user, add the line "sandbox: {mode: off}" to ` + configFile +
+		"; to isolate it as a restricted user, run Dagu in a container with mode: user instead."
 }
 
 // CheckWorkerSandbox runs the checks of CheckLocalSandbox for a worker that

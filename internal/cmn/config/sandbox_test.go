@@ -111,9 +111,9 @@ func TestSandboxErrors(t *testing.T) {
 		yaml string
 		want []string
 	}{
-		// The group ID of a restricted user is its user ID: sandbox.gid is an
-		// unknown key.
-		{"gid", "sandbox:\n  mode: user\n  gid: 10001\n", []string{`config: unknown key "sandbox.gid" in the block sandbox; valid keys are mode, uid`}},
+		// The group ID of a restricted user is its user ID: the error for
+		// sandbox.gid says so.
+		{"gid", "sandbox:\n  mode: user\n  gid: 10001\n", []string{`config: key "sandbox.gid" is gone: the group ID of each restricted user is its user ID; remove the key`}},
 		{"uid without mode", "sandbox:\n  uid: 10001\n", []string{`"sandbox.mode" is required with "sandbox.uid"`}},
 		{"off with uid", "sandbox:\n  mode: off\n  uid: 10001\n", []string{`"sandbox.mode" is "off" with "sandbox.uid": the mode off has no restricted user`}},
 		{"zero", "sandbox:\n  mode: user\n  uid: 0\n", []string{`"sandbox.uid"`, "from 1 to 4294967294", "got 0"}},

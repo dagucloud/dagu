@@ -39,10 +39,11 @@ func TestNestedUntrustedStep(t *testing.T) {
 func TestBeginWithoutRestrictedUser(t *testing.T) {
 	t.Parallel()
 
-	_, err := Begin(context.Background(), Request{StepName: "verify", Log: io.Discard})
+	_, err := Begin(context.Background(), Request{StepName: "verify", ConfigFile: "/etc/dagu/config.yaml", Log: io.Discard})
 	require.ErrorIs(t, err, ErrSandboxRequired)
-	assert.EqualError(t, err, `untrusted step "verify": sandbox_required: this step needs a sandbox: `+
-		`run Dagu in a container with sandbox.mode: user, or set sandbox.mode: off to run without one`)
+	assert.EqualError(t, err, `untrusted step "verify": sandbox_required: this step needs a sandbox. `+
+		`To run it as the Dagu user, add the line "sandbox: {mode: off}" to /etc/dagu/config.yaml; `+
+		`to isolate it as a restricted user, run Dagu in a container with mode: user instead.`)
 
 	var log strings.Builder
 	step, err := Begin(context.Background(), Request{StepName: "verify", Config: config.SandboxConfig{Mode: config.SandboxModeOff}, Log: &log})

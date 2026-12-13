@@ -19,7 +19,7 @@ var tokenEnv = []string{"SPEC103_TOKEN=spec103-token-value"}
 
 // Spec 103, "Without isolation": with no sandbox.mode, an untrusted step fails
 // before it starts with the reason sandbox_required. The message names the
-// keys to set.
+// line to add and the configuration file to add it to.
 func TestUntrustedStepFailsWithoutSandbox(t *testing.T) {
 	t.Parallel()
 
@@ -27,8 +27,9 @@ func TestUntrustedStepFailsWithoutSandbox(t *testing.T) {
 	result := dagu.RunWithEnv(tokenEnv, "start", "untrusted_plain.yaml")
 	result.ExpectNonZeroExitCode()
 	out := result.Stdout() + result.Stderr()
-	require.Contains(t, out, `untrusted step "verify": sandbox_required: this step needs a sandbox: `+
-		`run Dagu in a container with sandbox.mode: user, or set sandbox.mode: off to run without one`)
+	require.Contains(t, out, `untrusted step "verify": sandbox_required: this step needs a sandbox. `+
+		`To run it as the Dagu user, add the line "sandbox: {mode: off}" to `)
+	require.Contains(t, out, "config.yaml; to isolate it as a restricted user, run Dagu in a container with mode: user instead.")
 	assert.Contains(t, out, "push:done", "the trusted step before it ran")
 	assert.NotContains(t, out, "verify:done", "the untrusted step did not start")
 	assert.NotContains(t, out, "after:done", "a step after the failed step did not run")
@@ -105,7 +106,7 @@ func TestSandboxConfigErrorsStopTheProcess(t *testing.T) {
 	}{
 		{"sandbox_mode_bad_config.yaml", []string{`"sandbox.mode"`, `expected "user" or "off"`, `got "maybe"`}},
 		{"sandbox_off_with_uid_config.yaml", []string{`"sandbox.mode" is "off" with "sandbox.uid": the mode off has no restricted user`}},
-		{"sandbox_gid_config.yaml", []string{`unknown key "sandbox.gid" in the block sandbox; valid keys are mode, uid`}},
+		{"sandbox_gid_config.yaml", []string{`key "sandbox.gid" is gone: the group ID of each restricted user is its user ID; remove the key`}},
 		{"sandbox_uid_without_mode_config.yaml", []string{`"sandbox.mode" is required with "sandbox.uid"`}},
 	} {
 		t.Run(tc.fixture, func(t *testing.T) {

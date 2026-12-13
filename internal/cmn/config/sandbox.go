@@ -183,6 +183,10 @@ func parseSandboxConfig(raw any) (SandboxConfig, error) {
 			"sandbox", showConfigValue(raw))
 	}
 	for _, key := range sortedMapKeys(block) {
+		if key == "gid" {
+			return SandboxConfig{}, fmt.Errorf("config: key %q is gone: the group ID of each restricted user is its user ID; remove the key",
+				"sandbox.gid")
+		}
 		if key != "uid" && key != "mode" {
 			return SandboxConfig{}, fmt.Errorf("config: unknown key %q in the block sandbox; valid keys are mode, uid",
 				"sandbox."+key)
