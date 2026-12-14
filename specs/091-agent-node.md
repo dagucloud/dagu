@@ -1911,6 +1911,162 @@ with 0 only for a completed turn, but also when a signal stops it, with no event
 
 The reason of an attempt of the kind `auth_required` or `rate_limited` is the name of the kind.
 
+## The provider `opencode`
+
+`opencode` has every capability of [Capabilities](#capabilities) but a schema input, and the
+built-in tools `read`, `write`, `edit`, `search` and `shell`. `write` and `edit` turn on only
+together, since one permission of opencode turns on both.
+
+The skills of the step reach the agent through the tools `load_skill` and `read_skill_file` of the
+tool bridge, as for [`codex`](#the-provider-codex). The agent may use no skill of opencode itself.
+
+For `max_tool_iterations` set to N, the relay of the attempt counts the model requests of the CLI.
+A request does not count when its last message is a message of the user whose last text starts
+with a prompt with which opencode asks the model to summarize the conversation, a compaction of
+the history. Every other request counts, one that Dagu cannot read included. The CLI makes no
+request for a title, since the session has one. The relay passes N requests that count, and
+refuses each later one with the reason `max_tool_iterations` of [Spec
+094](094-ai-gateway.md#failure-reasons), so no provider gets it. The CLI then fails, and the
+attempt fails with the kind `error` and that reason. The CLI keeps no limit that Dagu sets: its
+own limit of steps ends a run with the exit code 0 and no sign in its stream.
+
+This version does not give:
+
+- `output_schema`: opencode has no structured output, and Dagu never reads JSON from free text.
+
+### Command of `opencode`
+
+| Key | CLI value |
+| --- | --- |
+| `prompt` | The whole stdin of the CLI. Dagu ends stdin after the prompt, so a prompt that starts with `-` is never an option. |
+| `system` | The setting `instructions` of the config of the attempt: a new file of the attempt that holds the text, which the CLI can read and cannot change. opencode adds the text after its own system prompt. |
+| `connection` | No flag. The adapter of `opencode` points the CLI at the relay of the attempt ([Spec 093](093-model-connections.md#adapters)). |
+| `model` | `--model dagu/<model>`. |
+| `effort` | `#<effort>` after the model of `--model`. |
+| `tools.builtin` | Permissions of the agent of the attempt: `read` is the permission `read`, `write` and `edit` the permission `edit`, `search` the permissions `grep` and `glob`, and `shell` the permission `shell`, with each pattern of `allow` and `deny` as a command. |
+| `dags` | The tool bridge, as the server `dagu`. See [Tool bridge of `opencode`](#tool-bridge-of-opencode). |
+| `mcp_servers` | The MCP gateway of the step, as the server `dagu-gateway`. See [Tool bridge of `opencode`](#tool-bridge-of-opencode). |
+| `max_tool_calls` | The tool bridge refuses a call over the limit. |
+| `skills` | The tools `load_skill` and `read_skill_file` of the tool bridge. The system file lists the skills as the section `Skills` of [Spec 090](090-agent-tools.md#use-at-run-time), after the text of `system`. |
+| `max_tool_iterations` | No flag. The relay of the attempt refuses a model turn over the limit. |
+| `timeout_sec` | Dagu stops the step. |
+
+Dagu runs `opencode run --format json --agent dagu`, then the options of the adapter: `--model`,
+`--standalone` and `--title dagu`. The CLI runs in the folder of [Working
+directory](#working-directory), with the prompt as its stdin. `OPENCODE_CONFIG` names the config of
+the attempt, a new file of the attempt that the CLI can read and cannot change. The config of the
+adapter ranks above it.
+
+| Arguments and settings | Effect |
+| --- | --- |
+| `--format json` | The CLI writes one JSON event per line. |
+| `--standalone` | The CLI runs the prompt in its own process, never in a background service of the user, which has its own configuration and sign-in. |
+| `--title dagu` | The session has a title, so the CLI makes no model request for one. |
+| `--agent dagu`, `agents.dagu.permissions` | The model gets only the tools that the agent `dagu` of the config may use. Its first permission denies every action, and later ones allow each tool of the loopback servers, then the built-in tools of the step, with the `deny` patterns of `shell` after its `allow` patterns. The last permission that matches decides, and the CLI offers the model no tool that it denies for every use. |
+| `snapshots: false` | The CLI keeps no copy of the working directory. |
+
+The tools `read`, `write`, `edit` and `search` reach only the files of the project of the working
+directory: that folder, or the git repository that holds it. A path outside it needs the
+permission `external_directory`, which the agent does not have. The tool `shell` runs each
+command that the patterns allow, whatever path it names: opencode checks each command of a line
+against the patterns, and refuses a line that it cannot parse.
+
+The adapter of `opencode` gives the CLI new homes in the config folder of the attempt, and keeps
+out the config of the project and everything of Claude Code ([Spec
+093](093-model-connections.md#clis)). So no configuration, sign-in, agent, plugin, MCP server,
+instruction file or skill of the user or of the repository reaches the model.
+
+#### Tool bridge of `opencode`
+
+An attempt with a tool bridge or an MCP gateway gives the CLI its servers in the config of the
+attempt:
+
+```json
+{"mcp":{"servers":{"dagu":{"type":"remote","url":"<url>","headers":{"Authorization":"Bearer {env:TOOL_BRIDGE_AUTH}"},"oauth":false,"codemode":false,"protocol":"legacy","timeout":{"execution":<milliseconds>}}}}}
+```
+
+| Part | Effect |
+| --- | --- |
+| `url` | The address of the server. |
+| `headers` | The CLI reads the secret of the server from a variable of its environment, which Dagu sets for the attempt: `TOOL_BRIDGE_AUTH` for `dagu`, and `MCP_GATEWAY_AUTH` for `dagu-gateway`. The file holds no secret. |
+| `oauth` | `false`: the CLI authenticates with the header only. |
+| `codemode` | `false`: the model gets each tool of the server as a tool of its own. |
+| `protocol` | `legacy`: the CLI starts the session with the handshake `initialize` of MCP. |
+| `timeout.execution` | The time limit of the CLI for one call: `timeout_sec` of the step, rounded up to a millisecond, or 2147483647 for a step with no `timeout_sec`, and at most that, the longest limit that the CLI keeps. |
+
+The CLI runs each call of a tool of a server that the agent may use and asks no one. opencode names
+a tool `<server>_<tool>`, with `_` for each character other than an ASCII letter, a digit, `_` or
+`-`. The tool names of the bridge and of the MCP gateway hold no other character, and the gateway
+is the server `dagu-gateway`, so no tool of the gateway takes the name of a tool of the bridge.
+opencode passes a name of any length to the model, so no tool is too long.
+
+**Check at start.** opencode connects to its MCP servers before its first model request. It runs on
+without a server that it cannot reach, and writes no event about it. When the bridge got no request
+with the secret of the attempt before the CLI ended, the attempt fails with the kind `error` and the
+reason `bridge_unavailable`, also when the CLI answered. The same holds for the MCP gateway, with
+the reason `gateway_unavailable`. A failure of the kind `auth_required` or `rate_limited` of the
+gateway of Spec 094 keeps its kind.
+
+#### Configuration of the host
+
+opencode loads a configuration of the system after the configs of the attempt, so it ranks above
+them, and no argument removes it. Such a file can point the provider `dagu` elsewhere, add an MCP
+server, a plugin or a skill, or let the agent `dagu` use any tool. While the host has one, a step
+of `opencode` fails before its CLI starts, and the error names the file. Dagu looks for these, as
+opencode finds them:
+
+| OS | Files and folders |
+| --- | --- |
+| Linux | `/etc/opencode` |
+| macOS | `/Library/Application Support/opencode`, and the managed preferences of the domain `ai.opencode.managed` in `/Library/Managed Preferences` |
+| Windows | `ProgramData\opencode` on the drive of Windows |
+
+A file whose presence Dagu cannot read counts as present.
+
+### Stream of `opencode`
+
+**Extraction.** The CLI writes one JSON event per line. Dagu ignores a line that is not a JSON
+object. Each step of the agent, one model request, is an assistant message of its own. The text
+result is the field `text` of each event `text` of the last assistant message, in order, joined
+with nothing between them. That field MUST be a string. When a line of the last assistant message
+does not decode, or is longer than Dagu reads, the final answer is lost: the attempt fails with
+`no_result`, and no earlier message stands in for it.
+
+**tool_calls.** Each event `tool_use` is a call, in the order of the stream. The CLI writes it when
+the call ends, a refused or failed one included.
+
+| Call | Name |
+| --- | --- |
+| `dagu_<name>` | `<name>`, the tool name of the bridge |
+| `dagu-gateway_<tool>` | `<tool>`, the name that the MCP gateway gives the tool |
+| `grep`, `glob` | `search` |
+| Any other name, such as `read`, `write`, `edit` or `shell` | The name that opencode gave |
+
+**Token counts.** The step records the `tokens` of each event `step_finish`, one model request
+each. Its input tokens are `input`, `cache.read` and `cache.write`, and its output tokens
+`output` and `reasoning`. A request that compacts the history reports no tokens.
+
+**Detection with opencode.** opencode exits with 1 after an event `error`, which ends the run, and
+with 0 otherwise, also when its agent ran out of steps.
+
+| Kind | Case |
+| --- | --- |
+| `ok` | Exit code 0, and the last assistant message has a text. |
+| `auth_required` | An exit code other than 0 after the event `error` of the type `provider.auth`. |
+| `rate_limited` | An exit code other than 0 after the event `error` of the type `provider.rate-limit`. |
+| `error` | Any other case. |
+
+| Reason | Case |
+| --- | --- |
+| `exit` | The CLI exited with a code other than 0 for another error, or wrote no event `error`. A failed start writes no event. |
+| `no_result` | The CLI exited with the code 0 and the last assistant message has no text, or Dagu lost the final answer. |
+| `max_tool_iterations` | The relay of the attempt refused a model turn over the limit. See [The provider `opencode`](#the-provider-opencode). |
+| `interrupted` | A stop or a timeout of the step ended the CLI. |
+| `bridge_unavailable`, `gateway_unavailable` | The CLI did not reach the tool bridge or the MCP gateway. See [Tool bridge of `opencode`](#tool-bridge-of-opencode). |
+| `command`, `stdout` | Dagu could not write the config of the attempt or the result. |
+| A reason of Spec 093 | The gateway of the attempt failed a model request. See [Spec 093](093-model-connections.md#errors). |
+| A reason of Spec 095 | A server of `mcp_servers` failed at use, or its MCP gateway failed. See [Spec 095](095-mcp-servers.md#errors). |
+
 ## `agent.run` on a worker
 
 A worker reports whether it supports the contract of this section, for each [provider](#provider)
