@@ -367,8 +367,8 @@ The error of `output_schema` names the step key `output_schema`.
 ### Text and ACP agents
 
 A provider with no section in this spec runs as `harness.run` runs it, with the prompt of the step
-and with no argument and no variable that holds a secret of the run. A CLI with an adapter runs on the model
-connection of the step, as [Model](#model) states, and any other on its own sign-in.
+and with no argument and no variable that holds a secret of the run. A CLI with an adapter runs on
+the model connection of the step, as [Model](#model) states, and any other on its own sign-in.
 
 - A text agent is a built-in CLI or an entry with no `protocol`. Its stdout, up to 64 MiB and with
   no final line end, is the text result. A larger stdout fails the attempt. An exit code other
