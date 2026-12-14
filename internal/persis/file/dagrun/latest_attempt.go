@@ -146,7 +146,7 @@ func latestAttemptInfoFromPointer(dagRunsDir string) (attemptStatusFileInfo, err
 	if !ok || info.dagRunsDir != filepath.Clean(dagRunsDir) {
 		return attemptStatusFileInfo{}, errLatestAttemptPointerInvalid
 	}
-	if _, err := os.Stat(info.statusFile); err != nil {
+	if _, err := statStatusFile(info.statusFile); err != nil {
 		return attemptStatusFileInfo{}, err
 	}
 	return info, nil
