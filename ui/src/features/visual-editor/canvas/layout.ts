@@ -212,7 +212,14 @@ export function nodeSize(
   }
   const sub = (node as CanvasNodeWithRoutes).sub;
   if (sub) {
-    return subItemSize(sub.model ? 'model' : 'add', compact);
+    return subItemSize(
+      sub.model
+        ? { kind: 'model' }
+        : sub.card
+          ? { kind: 'card', lines: sub.card.length }
+          : { kind: 'add' },
+      compact
+    );
   }
   if (node.kind === 'agent') {
     const tasks = (node as CanvasNodeWithRoutes).hub?.tasks.length ?? 0;

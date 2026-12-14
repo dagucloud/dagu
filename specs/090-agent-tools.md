@@ -80,13 +80,13 @@ Implemented:
   that the first add or remove of a DAG tool writes, and the `params` of
   an entry read-only.
 - The slots of the canvas beside a step of the main lane, in their places
-  for each direction of the graph.
+  for each direction of the graph, and the card of a slot with an entry,
+  with the label of each kind of tool.
 
 Not implemented yet: the store of the versions of a skill; the key
 `tool_for`; the inline entry of `mcp_servers`; and the rest of the
-[UI contract](#ui-contract): the card of a slot with an entry and the slots
-of a handler step. Each change that implements a part of this spec updates
-this status.
+[UI contract](#ui-contract): the slots of a handler step. Each change that
+implements a part of this spec updates this status.
 
 ## Scope
 

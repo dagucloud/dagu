@@ -54,6 +54,16 @@ function subKeys(graph: CanvasGraph): string[] {
     .map((node) => node.key);
 }
 
+/** The lines of the card of a slot of the first step. */
+function cardOf(graph: CanvasGraph, slot: 'tools' | 'skills') {
+  const key = subNodeKey(graph.nodes[0]!.key, slot);
+  return (
+    graph.nodes.find((node) => node.key === key) as
+      | CanvasNodeWithRoutes
+      | undefined
+  )?.sub?.card;
+}
+
 function modelOf(graph: CanvasGraph) {
   return (graph.nodes[0] as CanvasNodeWithRoutes).ai?.model;
 }
@@ -89,26 +99,84 @@ describe('AI slots of a step', () => {
   it('draws the Model node and a "+" for each empty slot', () => {
     const graph = graphOf([
       agent(0),
-      agent(1, { dags: [{ name: 'lookup' }] }),
-      step(2, 'chat.completion', { skills: ['review'] }),
-      step(3, 'harness.run', { provider: 'claude' }),
+      step(1, 'harness.run', { provider: 'claude' }),
     ]);
 
     expect(subKeys(withAiSlots(graph, true))).toEqual([
       subNodeKey('steps[0]', 'model'),
       subNodeKey('steps[0]', 'skills'),
       subNodeKey('steps[0]', 'tools'),
-      subNodeKey('steps[1]', 'model'),
-      subNodeKey('steps[1]', 'skills'),
-      subNodeKey('steps[2]', 'model'),
-      subNodeKey('steps[2]', 'tools'),
     ]);
     // The run view draws the same nodes without "+".
     expect(subKeys(withAiSlots(graph, false))).toEqual([
       subNodeKey('steps[0]', 'model'),
-      subNodeKey('steps[1]', 'model'),
-      subNodeKey('steps[2]', 'model'),
     ]);
+  });
+
+  it('draws a card for each slot with entries, in the run view too', () => {
+    const graph = graphOf([
+      agent(0, { dags: [{ name: 'lookup' }], skills: ['review'] }),
+    ]);
+    const keys = [
+      subNodeKey('steps[0]', 'model'),
+      subNodeKey('steps[0]', 'skills'),
+      subNodeKey('steps[0]', 'tools'),
+    ];
+
+    expect(subKeys(withAiSlots(graph, true))).toEqual(keys);
+    expect(subKeys(withAiSlots(graph, false))).toEqual(keys);
+    expect(cardOf(withAiSlots(graph, false), 'skills')).toEqual([
+      {
+        type: 'entry',
+        entry: { kind: 'skill', name: 'review', path: 'with.skills[0]' },
+      },
+    ]);
+  });
+
+  // Each entry has the kind of Spec 090 and the field path that the form
+  // shows it at.
+  it('reads the entries of each kind with their paths', () => {
+    const ai = (text: string) =>
+      (yamlGraph(text).nodes[0] as CanvasNodeWithRoutes).ai;
+
+    expect(
+      ai(`
+steps:
+  - action: agent.run
+    with:
+      provider: claude
+      prompt: hi
+      sandbox: true
+      dags: [{ name: lookup }, { bad: 1 }]
+      mcp_servers: [github, { name: docs, url: "https://x" }]
+      tools: { builtin: { read: true, write: false, shell: { allow: [git] } } }
+      skills: [review]
+`)
+    ).toMatchObject({
+      tools: [
+        { kind: 'dag', name: 'lookup', path: 'with.dags[0]' },
+        { kind: 'dag', name: '', path: 'with.dags[1]' },
+        { kind: 'mcp', name: 'github', path: 'with.mcp_servers[0]' },
+        { kind: 'mcp', name: 'docs', path: 'with.mcp_servers[1]' },
+        { kind: 'builtin', name: 'read', path: 'with.tools.builtin.read' },
+        { kind: 'builtin', name: 'shell', path: 'with.tools.builtin.shell' },
+      ],
+      skills: [{ kind: 'skill', name: 'review', path: 'with.skills[0]' }],
+      sandbox: true,
+    });
+    // The list form of tools names DAG tools; a value that only the YAML
+    // editor shows is one entry with no name.
+    expect(
+      ai(`
+steps:
+  - action: chat.completion
+    with: { prompt: hi, tools: [lookup], skills: review, sandbox: true }
+`)
+    ).toMatchObject({
+      tools: [{ kind: 'dag', name: 'lookup', path: 'with.tools[0]' }],
+      skills: [{ kind: 'skill', name: '', path: 'with.skills' }],
+      sandbox: false,
+    });
   });
 
   it('counts MCP servers and built-in tools as tools', () => {
@@ -118,9 +186,13 @@ describe('AI slots of a step', () => {
       agent(2, { tools: { builtin: { read: false } } }),
     ]);
 
-    expect(
-      subKeys(withAiSlots(graph, true)).filter((key) => key.endsWith('tools'))
-    ).toEqual([subNodeKey('steps[2]', 'tools')]);
+    const adds = withAiSlots(graph, true).nodes.filter((node) => {
+      const sub = (node as CanvasNodeWithRoutes).sub;
+      return sub?.slot === 'tools' && !sub.card;
+    });
+    expect(adds.map((node) => node.key)).toEqual([
+      subNodeKey('steps[2]', 'tools'),
+    ]);
   });
 
   it('shows the connection and the model, else the provider', () => {
@@ -242,7 +314,8 @@ steps:
     const graph = (own: string) =>
       withAiSlots(
         yamlGraph(`
-llm: { provider: openai, model: gpt-4o, dags: [lookup], skills: [review] }
+llm:
+  { provider: openai, model: gpt-4o, dags: [{ name: lookup }], skills: [review] }
 steps:
   - action: chat.completion
     with: { prompt: hi${own} }
@@ -250,11 +323,19 @@ steps:
         true
       );
 
-    expect(subKeys(graph(''))).toEqual([subNodeKey('steps[0]', 'model')]);
+    // The cards list the DAG's entries, which are no fields of the step.
+    expect(subKeys(graph(''))).toEqual([
+      subNodeKey('steps[0]', 'model'),
+      subNodeKey('steps[0]', 'skills'),
+      subNodeKey('steps[0]', 'tools'),
+    ]);
     expect((graph('').nodes[0] as CanvasNodeWithRoutes).ai).toMatchObject({
-      hasTools: true,
-      hasSkills: true,
+      tools: [{ kind: 'dag', name: 'lookup' }],
+      skills: [{ kind: 'skill', name: 'review' }],
     });
+    expect(cardOf(graph(''), 'tools')).toEqual([
+      { type: 'entry', entry: { kind: 'dag', name: 'lookup' } },
+    ]);
     expect(subKeys(graph(', model: gpt-4o-mini'))).toEqual([
       subNodeKey('steps[0]', 'model'),
       subNodeKey('steps[0]', 'skills'),
@@ -288,15 +369,21 @@ steps:
     expect(lr[skills!]!.x).toBeLessThan(lr[tools!]!.x);
   });
 
-  // The layout ranks each step with the room of its sub-nodes: no box touches
-  // another, in a fan and a chain.
+  // The layout ranks each step with the room of its sub-nodes, cards
+  // included: no box touches another, in a fan and a chain.
   it('keeps the sub-nodes clear of the neighbours', () => {
+    const many = {
+      dags: ['a', 'b', 'c', 'd'].map((name) => ({ name })),
+      mcp_servers: ['github', 'slack'],
+      tools: { builtin: { read: true } },
+      skills: ['review', 'triage'],
+    };
     const graph = withAiSlots(
       graphOf([
         step(0, 'command', {}),
-        agent(1, {}, ['s0']),
-        step(2, 'chat.completion', {}, ['s0']),
-        agent(3, {}, ['s0']),
+        agent(1, many, ['s0']),
+        step(2, 'chat.completion', { skills: ['review'] }, ['s0']),
+        agent(3, many, ['s0']),
         agent(4, {}, ['s1', 's2']),
         step(5, 'command', {}, ['s4']),
       ]),

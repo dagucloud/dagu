@@ -2541,6 +2541,114 @@ describe('VisualCanvas AI slots', () => {
     );
   });
 
+  /** A graph of one agent step `ask` with these keys in its `with`. */
+  function askGraph(values: Record<string, unknown>) {
+    const model = makeModel([
+      makeStep({
+        key: 'steps[0]',
+        explicitName: 'ask',
+        kind: 'action',
+        action: 'agent.run',
+        value: {
+          name: 'ask',
+          action: 'agent.run',
+          with: { provider: 'claude', ...values },
+        },
+      }),
+    ]);
+    return buildCanvasGraph({
+      model,
+      names: makeNames(model),
+      issues: { byStep: {}, dag: [] },
+    });
+  }
+
+  const toolGraph = askGraph({
+    dags: [{ name: 'lookup' }],
+    mcp_servers: ['github'],
+    tools: { builtin: { read: true } },
+    skills: ['review'],
+  });
+
+  const opened = (focus: string) => ({
+    kind: 'openInspector',
+    step: 'steps[0]',
+    focus,
+  });
+
+  // Spec 090 UI contract: one label for each kind of tool.
+  it('lists the tools by kind and opens the form at a row', () => {
+    const { props } = renderCanvas({ graph: toolGraph });
+    const tools = screen.getByRole('group', { name: 'Tools of ask' });
+    expect(
+      within(tools)
+        .getAllByTestId('ve-slot-heading')
+        .map((heading) => heading.textContent)
+    ).toEqual(['DAG', 'MCP', 'Built-in']);
+    fireEvent.click(within(tools).getByRole('button', { name: 'github' }));
+    expect(props.onCommand).toHaveBeenLastCalledWith(
+      opened('with.mcp_servers[0]')
+    );
+    fireEvent.click(within(tools).getByRole('button', { name: 'read' }));
+    expect(props.onCommand).toHaveBeenLastCalledWith(
+      opened('with.tools.builtin.read')
+    );
+
+    const skills = screen.getByRole('group', { name: 'Skills of ask' });
+    expect(within(skills).queryByTestId('ve-slot-heading')).toBeNull();
+    fireEvent.click(within(skills).getByRole('button', { name: 'review' }));
+    expect(props.onCommand).toHaveBeenLastCalledWith(opened('with.skills[0]'));
+    expect(document.querySelector('[data-shape="add"]')).toBeNull();
+  });
+
+  it('shows the label of a single kind in the header', () => {
+    renderCanvas({ graph: askGraph({ dags: [{ name: 'lookup' }] }) });
+    const tools = screen.getByRole('group', { name: 'Tools of ask' });
+    expect(within(tools).queryByTestId('ve-slot-heading')).toBeNull();
+    expect(within(tools).getByText('DAG')).toBeInTheDocument();
+  });
+
+  it('opens the first entry it does not list from "+N more"', () => {
+    const names = ['a', 'b', 'c', 'd', 'e', 'f', 'g'];
+    const { props } = renderCanvas({ graph: askGraph({ skills: names }) });
+    const skills = screen.getByRole('group', { name: 'Skills of ask' });
+    expect(within(skills).getAllByTestId('ve-slot-row')).toHaveLength(5);
+    expect(within(skills).getByTestId('ve-slot-count')).toHaveTextContent('7');
+    fireEvent.click(within(skills).getByRole('button', { name: '+2 more' }));
+    expect(props.onCommand).toHaveBeenLastCalledWith(opened('with.skills[5]'));
+  });
+
+  it('marks an agent step that runs with the sandbox', () => {
+    const { unmount } = renderCanvas({ graph: askGraph({ sandbox: true }) });
+    expect(
+      screen.getByRole('img', { name: 'Runs in the sandbox' })
+    ).toBeInTheDocument();
+    unmount();
+    renderCanvas({ graph: agentGraph });
+    expect(screen.queryByTestId('ve-node-sandbox')).toBeNull();
+  });
+
+  // The run view opens the read-only form of the step at the row.
+  it('draws the same cards in a read-only view', () => {
+    const { props } = renderCanvas({ graph: toolGraph, readOnly: true });
+    const tools = screen.getByRole('group', { name: 'Tools of ask' });
+    fireEvent.click(within(tools).getByRole('button', { name: 'lookup' }));
+    expect(props.onCommand).toHaveBeenLastCalledWith(opened('with.dags[0]'));
+    expect(
+      screen.getByRole('group', { name: 'Skills of ask' })
+    ).toBeInTheDocument();
+  });
+
+  it('keeps the cards of a frozen canvas and opens nothing', () => {
+    const { props } = renderCanvas({ graph: toolGraph, frozen: true });
+    const row = within(
+      screen.getByRole('group', { name: 'Tools of ask' })
+    ).getByRole('button', { name: 'lookup' });
+    expect(row).toBeDisabled();
+    fireEvent.click(row);
+    expect(props.onCommand).not.toHaveBeenCalled();
+  });
+
   // On a canvas of a run, node keys are step names.
   it('keeps the gestures of a step named like a sub-node', () => {
     const { props } = renderCanvas({

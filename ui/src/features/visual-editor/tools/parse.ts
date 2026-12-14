@@ -11,6 +11,7 @@ export const DAGS_KEY = 'dags';
 /** The key of a step's `with` whose deprecated list form names DAG tools. */
 export const TOOLS_KEY = 'tools';
 
+const BUILTIN_KEY = 'builtin';
 const NAME_KEY = 'name';
 const PARAMS_KEY = 'params';
 
@@ -87,6 +88,24 @@ export function readDagTools(value: unknown): DagTools | null {
       ),
     ],
   };
+}
+
+/**
+ * The built-in tools that a step with the `with` block value selects: each
+ * key of `tools.builtin` whose value is not false, in the order of the
+ * YAML. Empty when `tools` is absent or the list form; null when `tools`
+ * or `builtin` is a value that only the YAML editor edits.
+ */
+export function readBuiltinTools(value: unknown): string[] | null {
+  const tools = isRecord(value) ? value[TOOLS_KEY] : undefined;
+  if (tools === undefined || Array.isArray(tools)) return [];
+  if (!isRecord(tools)) return null;
+  const builtin = tools[BUILTIN_KEY];
+  if (builtin === undefined) return [];
+  if (!isRecord(builtin)) return null;
+  return Object.keys(builtin).filter(
+    (name) => builtin[name] !== false && builtin[name] !== null
+  );
 }
 
 /**

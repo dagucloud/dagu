@@ -2176,4 +2176,23 @@ describe.skipIf(realSchema === null)('VisualEditor AI slots', () => {
       control('with.skills', 'button', /^Add a skill$/)
     );
   });
+
+  // A row of a card opens the form at its entry.
+  it('focuses the entry of a row of a card', () => {
+    const text = initial.replace(
+      '      prompt: hi\n',
+      '      prompt: hi\n      dags: [{ name: lookup }]\n      skills: [review]\n'
+    );
+    state.text = text;
+    render(wrap(<Harness initial={text} connections={connections(0)} />));
+
+    fireEvent.click(screen.getByRole('button', { name: 'lookup' }));
+    expect(document.activeElement).toBe(
+      control('with.dags[0]', 'button', /^Remove lookup$/)
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'review' }));
+    expect(document.activeElement).toBe(
+      control('with.skills[0]', 'button', /^Remove review$/)
+    );
+  });
 });
