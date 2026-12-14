@@ -36,12 +36,12 @@ func StartMCP(ctx context.Context, step string, servers []ir.MCPServer, sources 
 	if err := rCtx.MCPGateway.Admit(ctx); err != nil {
 		return nil, err
 	}
-	// A run gets its connections when it declares one, so only an empty
-	// mcp_servers runs without them.
-	if len(servers) > 0 && rCtx.Connections == nil {
+	// A run gets its connections when it declares one, so only a step
+	// whose entries are all inline runs without them.
+	if slices.ContainsFunc(servers, func(s ir.MCPServer) bool { return !s.Inline() }) && rCtx.Connections == nil {
 		return nil, ErrNoMCPGateway
 	}
-	attempt := rCtx.MCPGateway.Attempt(step)
+	attempt := newInlineAttempt(rCtx.MCPGateway.Attempt(step))
 	pinned, err := PinMCPServers(ctx, attempt, servers, sources, prefix)
 	if err != nil {
 		attempt.End()
@@ -51,14 +51,14 @@ func StartMCP(ctx context.Context, step string, servers []ir.MCPServer, sources 
 }
 
 // PinMCPServers makes the start checks of servers (Spec 095 "Tools", "Tool
-// Names"): each connection is connected and its catalog readable, each name
-// in tools and unattended is in the catalog, each name in unattended is
-// offered, and each offered tool has a name, after prefix, of at most 64
-// characters that no other tool of the step has. sources maps each other
-// tool name of the step to its source. It returns each server with the
-// catalog that attempt read and the tools offered.
+// Names"): each connection is connected and its catalog readable, the url
+// and the headers of each inline entry resolve and its server lists its
+// tools, each name in tools and unattended is in the catalog, each name in
+// unattended is offered, and each offered tool has a name, after prefix, of
+// at most 64 characters that no other tool of the step has. sources maps
+// each other tool name of the step to its source. It returns each server
+// with the catalog that attempt read and the tools offered.
 func PinMCPServers(ctx context.Context, attempt runctx.MCPAttempt, servers []ir.MCPServer, sources map[string]string, prefix string) ([]MCPServer, error) {
-	rCtx := runtime.GetDAGContext(ctx)
 	// taken maps each name of the step's tools to the tool that gives it,
 	// for an error that names both.
 	taken := make(map[string]string, len(sources))
@@ -67,9 +67,14 @@ func PinMCPServers(ctx context.Context, attempt runctx.MCPAttempt, servers []ir.
 	attended, _ := attempt.(runctx.MCPAttendedTools)
 	var pins []MCPServer
 	for _, server := range servers {
-		conn, err := rCtx.Connections.Connection(ctx, server.Connection)
+		conn, err := mcpServerConnection(ctx, attempt, server)
 		if err != nil {
 			return nil, err
+		}
+		// what names the server in an error.
+		what := fmt.Sprintf("connection %q", conn.Name)
+		if server.Inline() {
+			what = fmt.Sprintf("inline entry %q", conn.Name)
 		}
 		catalog, err := attempt.Tools(ctx, conn)
 		if err != nil {
@@ -88,12 +93,12 @@ func PinMCPServers(ctx context.Context, attempt runctx.MCPAttempt, servers []ir.
 		}
 		for _, name := range slices.Concat(server.Tools, server.Unattended) {
 			if !listed(name) {
-				return nil, fmt.Errorf("mcp_servers: connection %q lists no tool %q", server.Connection, name)
+				return nil, fmt.Errorf("mcp_servers: %s lists no tool %q", what, name)
 			}
 		}
 		for _, name := range server.Unattended {
 			if server.Tools != nil && !slices.Contains(server.Tools, name) {
-				return nil, fmt.Errorf("mcp_servers: connection %q: unattended names %q, which tools does not offer", server.Connection, name)
+				return nil, fmt.Errorf("mcp_servers: %s: unattended names %q, which tools does not offer", what, name)
 			}
 		}
 		pinned := MCPServer{Connection: conn, Catalog: catalog}
@@ -102,7 +107,7 @@ func PinMCPServers(ctx context.Context, attempt runctx.MCPAttempt, servers []ir.
 				continue
 			}
 			name := server.ToolName(tool.Name)
-			source := fmt.Sprintf("the tool %q of mcp:%s", tool.Name, server.Connection)
+			source := fmt.Sprintf("the tool %q of mcp:%s", tool.Name, conn.Name)
 			if written := prefix + name; len(written) > ir.MaxToolNameLen {
 				return nil, fmt.Errorf("mcp_servers: %s gets the name %q, of %d characters, above the limit of %d",
 					source, written, len(written), ir.MaxToolNameLen)
@@ -120,4 +125,18 @@ func PinMCPServers(ctx context.Context, attempt runctx.MCPAttempt, servers []ir.
 		pins = append(pins, pinned)
 	}
 	return pins, nil
+}
+
+// mcpServerConnection returns the connection of server in the run's
+// project, or, for an inline entry, the one that stands for it in attempt,
+// which StartMCP gives.
+func mcpServerConnection(ctx context.Context, attempt runctx.MCPAttempt, server ir.MCPServer) (*connection.Connection, error) {
+	if !server.Inline() {
+		return runtime.GetDAGContext(ctx).Connections.Connection(ctx, server.Connection)
+	}
+	inline, ok := attempt.(*inlineAttempt)
+	if !ok {
+		return nil, fmt.Errorf("mcp_servers: inline entry %q: %w", server.Name, ErrNoMCPGateway)
+	}
+	return inline.open(ctx, server)
 }

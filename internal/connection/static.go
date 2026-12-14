@@ -120,6 +120,34 @@ func CanonicalStaticResource(raw string) (string, error) {
 	return u.String(), nil
 }
 
+// ValidateInlineURL checks the url of an inline entry of mcp_servers (Spec
+// 090 "MCP servers"): an absolute http or https URL. An error names the
+// host at most, since the rest can hold a secret.
+func ValidateInlineURL(raw string) error {
+	u, err := url.Parse(raw)
+	switch {
+	case err != nil || u.Opaque != "" || u.Hostname() == "":
+		return errors.New("url: expected an absolute URL")
+	case !strings.EqualFold(u.Scheme, "http") && !strings.EqualFold(u.Scheme, "https"):
+		return fmt.Errorf("url of host %s: expected the scheme http or https", u.Host)
+	}
+	return nil
+}
+
+// ValidateInlineHeaders checks the headers of an inline entry of
+// mcp_servers by the rules of the headers of a static connection, as
+// ValidateStaticValues does, and returns them keyed by lower-case name. An
+// error names a header, never a value.
+func ValidateInlineHeaders(headers map[string]string) (map[string]string, error) {
+	out, err := ValidateStaticValues(StaticValues{Headers: headers})
+	if err != nil {
+		// The entry is no connection record, so the error leaves out the
+		// words of ErrInvalid.
+		return nil, errors.New(strings.TrimPrefix(err.Error(), ErrInvalid.Error()+": "))
+	}
+	return out, nil
+}
+
 // validEscapes reports whether each "%" of s starts an escape of two hex
 // digits. url.Parse checks the escapes of a path but not of a query.
 func validEscapes(s string) bool {

@@ -8,9 +8,13 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net/http"
+	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 
+	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -210,6 +214,80 @@ func TestMCPServersWithoutGateway(t *testing.T) {
 	exec, err := newChatExecutor(ctx, mcpStep(ir.MCPServer{Connection: "docs"}))
 	require.NoError(t, err)
 	require.ErrorIs(t, exec.Run(ctx), agenttools.ErrNoMCPGateway)
+}
+
+// An inline entry runs from the DAG file alone, with no connection: the
+// step resolves its url and headers, lists the server's tools, and the
+// model calls one, whose result has the header value and the url past its
+// host masked. A server that rejects the headers fails the step when it
+// starts with auth_rejected.
+func TestMCPServersInline(t *testing.T) {
+	t.Parallel()
+	const token, path = "tok-inline-123", "path-secret-456"
+	var calls atomic.Int32
+	server := sdk.NewServer(&sdk.Implementation{Name: "docs", Version: "1"}, nil)
+	server.AddTool(&sdk.Tool{Name: "search", InputSchema: map[string]any{"type": "object"}},
+		func(context.Context, *sdk.CallToolRequest) (*sdk.CallToolResult, error) {
+			calls.Add(1)
+			return &sdk.CallToolResult{Content: []sdk.Content{&sdk.TextContent{Text: "found with " + token + " at " + path}}}, nil
+		})
+	handler := sdk.NewStreamableHTTPHandler(func(*http.Request) *sdk.Server { return server }, nil)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("X-Api-Key") != token {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		handler.ServeHTTP(w, r)
+	}))
+	t.Cleanup(srv.Close)
+	inline := ir.MCPServer{
+		Name:       "docs",
+		URL:        srv.URL + "/${DOCS_PATH}",
+		Headers:    map[string]string{"x-api-key": "${DOCS_TOKEN}"},
+		Unattended: []string{"search"},
+	}
+	run := func(t *testing.T, sent string) (*scriptedProvider, string, error) {
+		t.Helper()
+		// The run declares no connection.
+		ctx := runctx.NewContext(context.Background(), &ir.DAG{Name: "release"}, "run-1", "/tmp/log",
+			runctx.WithMCPGateway(fakeMCPGateway{}), runctx.WithEnvVars("DOCS_TOKEN="+sent, "DOCS_PATH="+path))
+		ctx = runtime.WithEnv(ctx, runtime.NewEnv(ctx, ir.Step{Name: "ask"}))
+		exec, err := newChatExecutor(ctx, mcpStep(inline))
+		require.NoError(t, err)
+		var stderr strings.Builder
+		exec.SetStderr(&stderr)
+		exec.SetStdout(io.Discard)
+		model := &scriptedProvider{responses: []*llmpkg.ChatResponse{
+			{ToolCalls: []llmpkg.ToolCall{{ID: "call-1", Type: "function", Function: llmpkg.ToolCallFunction{Name: "docs__search", Arguments: `{}`}}}},
+			{Content: "Found it."},
+		}}
+		exec.(*Executor).newProvider = func(context.Context, *ir.LLMConfig) (llmpkg.Provider, error) { return model, nil }
+		err = exec.Run(ctx)
+		if err == nil {
+			assert.Equal(t, "mcp:docs", exec.(*Executor).GetToolDefinitions()[0].Source)
+		}
+		return model, stderr.String(), err
+	}
+
+	t.Run("Call", func(t *testing.T) {
+		model, stepLog, err := run(t, token)
+		require.NoError(t, err)
+		requests := model.Requests()
+		require.Len(t, requests, 2)
+		require.Len(t, requests[0].Tools, 1)
+		assert.Equal(t, "docs__search", requests[0].Tools[0].Function.Name)
+		result := requests[1].Messages[len(requests[1].Messages)-1].Content
+		assert.Equal(t, "found with ******* at *******", result)
+		assert.Contains(t, stepLog, "mcp call docs search: ok in ")
+	})
+
+	t.Run("Rejected", func(t *testing.T) {
+		before := calls.Load()
+		model, _, err := run(t, "wrong-token")
+		require.ErrorContains(t, err, `inline entry "docs": auth_rejected`)
+		assert.Empty(t, model.Requests())
+		assert.Equal(t, before, calls.Load())
+	})
 }
 
 func mcpStep(servers ...ir.MCPServer) ir.Step {

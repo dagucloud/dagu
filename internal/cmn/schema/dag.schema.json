@@ -8881,10 +8881,42 @@
                 "description": "The offered tools that the step may call without a person."
               }
             }
+          },
+          {
+            "type": "object",
+            "required": ["name", "url"],
+            "additionalProperties": false,
+            "properties": {
+              "name": {
+                "$ref": "#/definitions/connectionName",
+                "description": "The name of the server, which starts the name of each of its tools. Not dagu, and not the connection of another entry."
+              },
+              "url": {
+                "type": "string",
+                "minLength": 1,
+                "description": "The http or https URL of the MCP server. It can hold a reference, such as a secret, resolved when the step starts."
+              },
+              "headers": {
+                "type": "object",
+                "maxProperties": 16,
+                "additionalProperties": { "type": "string", "minLength": 1 },
+                "description": "Headers that the MCP gateway sends to the server, and to no other URL. A value can hold a reference, such as a secret."
+              },
+              "tools": {
+                "type": "array",
+                "items": { "type": "string", "pattern": "\\S" },
+                "description": "The tools that the step offers. Left out, every tool of the server; empty, none."
+              },
+              "unattended": {
+                "type": "array",
+                "items": { "type": "string", "pattern": "\\S" },
+                "description": "The offered tools that the step may call without a person."
+              }
+            }
           }
         ]
       },
-      "description": "MCP servers that the step reaches through the MCP gateway, each an mcp connection."
+      "description": "MCP servers that the step reaches through the MCP gateway: an mcp connection, or an inline entry that names the server by its url."
     },
     "modelFiles": {
       "oneOf": [

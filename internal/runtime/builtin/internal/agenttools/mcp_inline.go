@@ -1,0 +1,150 @@
+// Copyright The Dagu Authors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+package agenttools
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/dagucloud/dagu/v2/internal/connection"
+	"github.com/dagucloud/dagu/v2/internal/connection/mcpclient/mcpprobe"
+	"github.com/dagucloud/dagu/v2/internal/connection/toolcatalog"
+	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v2/internal/runctx"
+	"github.com/dagucloud/dagu/v2/internal/runtime"
+	"github.com/dagucloud/dagu/v2/internal/runtime/builtin/mcp"
+)
+
+// inlineAttempt is the gateway of an attempt that serves the inline entries
+// of the step's mcp_servers in the step's process, local or on a worker
+// (Spec 090 "MCP servers"), and passes every connection to the gateway of
+// the run. An inline entry has no connection record, so no status,
+// rotation, or account applies to it.
+type inlineAttempt struct {
+	runctx.MCPAttempt
+	// servers maps the connection that stands for each inline entry to
+	// its server.
+	servers map[*connection.Connection]*toolcatalog.InlineServer
+	// client is the MCP client of the inline servers.
+	client *mcpprobe.Client
+}
+
+var _ runctx.MCPAttendedTools = (*inlineAttempt)(nil)
+
+func newInlineAttempt(base runctx.MCPAttempt) *inlineAttempt {
+	return &inlineAttempt{
+		MCPAttempt: base,
+		servers:    make(map[*connection.Connection]*toolcatalog.InlineServer),
+		client:     mcpprobe.New(nil).WithPlainHTTP(),
+	}
+}
+
+// open resolves the url and the header values of server, an inline entry,
+// and returns the connection that stands for it in the attempt. An error
+// never shows the url or a header value.
+func (a *inlineAttempt) open(ctx context.Context, server ir.MCPServer) (*connection.Connection, error) {
+	resolved, err := runtime.EvalObject(ctx, struct {
+		URL     string
+		Headers map[string]string
+	}{server.URL, server.Headers})
+	if err != nil {
+		return nil, fmt.Errorf("mcp_servers: inline entry %q: could not resolve its url and headers", server.Name)
+	}
+	if strings.Contains(resolved.URL, "${") {
+		return nil, fmt.Errorf("mcp_servers: inline entry %q: its url holds a reference that did not resolve", server.Name)
+	}
+	if err := connection.ValidateInlineURL(resolved.URL); err != nil {
+		return nil, fmt.Errorf("mcp_servers: inline entry %q: %w", server.Name, err)
+	}
+	for name, value := range resolved.Headers {
+		if strings.Contains(value, "${") {
+			return nil, fmt.Errorf("mcp_servers: inline entry %q: header %q holds a reference that did not resolve", server.Name, name)
+		}
+	}
+	headers, err := connection.ValidateInlineHeaders(resolved.Headers)
+	if err != nil {
+		return nil, fmt.Errorf("mcp_servers: inline entry %q: %w", server.Name, err)
+	}
+	conn := &connection.Connection{
+		Name:     server.Name,
+		Provider: connection.ProviderMCP,
+		Grant:    connection.GrantStatic,
+		Resource: connection.ResourceOrigin(resolved.URL),
+	}
+	a.servers[conn] = toolcatalog.NewInlineServer(a.client, resolved.URL, headers)
+	return conn, nil
+}
+
+// Tools lists the tools of an inline entry's server.
+func (a *inlineAttempt) Tools(ctx context.Context, conn *connection.Connection) (*connection.Catalog, error) {
+	server, ok := a.servers[conn]
+	if !ok {
+		return a.MCPAttempt.Tools(ctx, conn)
+	}
+	listedAt := time.Now()
+	tools, err := server.List(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("inline entry %q: %w", conn.Name, err)
+	}
+	return &connection.Catalog{ListedAt: listedAt, Tools: tools}, nil
+}
+
+// Account returns no account for an inline entry, which has none.
+func (a *inlineAttempt) Account(ctx context.Context, conn *connection.Connection, generation int64) (string, error) {
+	if _, ok := a.servers[conn]; ok {
+		return "", nil
+	}
+	return a.MCPAttempt.Account(ctx, conn, generation)
+}
+
+// Check lets every call of an inline entry through: no stored state can
+// change under it.
+func (a *inlineAttempt) Check(ctx context.Context, conn *connection.Connection, generation int64) error {
+	if _, ok := a.servers[conn]; ok {
+		return nil
+	}
+	return a.MCPAttempt.Check(ctx, conn, generation)
+}
+
+// Call sends one tools/call to an inline entry's server, which a 401 fails
+// with auth_rejected, sending nothing again.
+func (a *inlineAttempt) Call(ctx context.Context, conn *connection.Connection, generation int64, tool string, args json.RawMessage) (*runctx.MCPResult, error) {
+	server, ok := a.servers[conn]
+	if !ok {
+		return a.MCPAttempt.Call(ctx, conn, generation, tool, args)
+	}
+	call := mcp.GatewayCall{
+		Access:     inlineAccess{InlineCall: server.Call(), name: conn.Name},
+		Connection: conn.Name,
+		Tool:       tool,
+		Arguments:  args,
+	}
+	return call.Run(ctx)
+}
+
+// Attended reports what the run's gateway reports of a connection, and
+// nothing of an inline entry, whose unattended the step alone decides.
+func (a *inlineAttempt) Attended(conn *connection.Connection, tool string) bool {
+	if _, ok := a.servers[conn]; ok {
+		return false
+	}
+	attended, ok := a.MCPAttempt.(runctx.MCPAttendedTools)
+	return ok && attended.Attended(conn, tool)
+}
+
+// inlineAccess is a call's access to an inline entry's server.
+type inlineAccess struct {
+	*toolcatalog.InlineCall
+	name string
+}
+
+// Rejected gives a 401 the outcome auth_rejected: an inline entry has no
+// status to change, and its headers stay as the step resolved them.
+func (a inlineAccess) Rejected(context.Context) error {
+	return &runctx.MCPCallError{Outcome: runctx.MCPAuthRejected,
+		Text: fmt.Sprintf("the server rejected the headers of the inline entry %q", a.name)}
+}

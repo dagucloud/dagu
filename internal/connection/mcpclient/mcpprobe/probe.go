@@ -163,6 +163,8 @@ type Client struct {
 	requestTimeout     time.Duration
 	probeTimeout       time.Duration
 	listRequestTimeout time.Duration
+	// plainHTTP lets the client send to an http URL too.
+	plainHTTP bool
 }
 
 // New returns a client that verifies servers with roots, or with the
@@ -186,6 +188,20 @@ func (c *Client) WithDial(dial func(ctx context.Context, network, addr string) (
 	out := *c
 	out.dial = dial
 	return &out
+}
+
+// WithPlainHTTP returns a copy of c that also sends to an http URL,
+// unencrypted, as an inline entry of mcp_servers may name one (Spec 090
+// "MCP servers"). A static connection's resource is always HTTPS.
+func (c *Client) WithPlainHTTP() *Client {
+	out := *c
+	out.plainHTTP = true
+	return &out
+}
+
+// takes reports whether c sends to target.
+func (c *Client) takes(target *url.URL) bool {
+	return target.Hostname() != "" && (target.Scheme == "https" || c.plainHTTP && target.Scheme == "http")
 }
 
 // Probe asks the server at cred.Resource, with cred's values, to list its
@@ -249,10 +265,10 @@ func (c *Client) List(ctx context.Context, cred connection.StaticCredential, cur
 
 // open returns the session of one probe or listing of cred, whose
 // responses are read up to bodyLimit bytes and timeout each. It reports
-// false for a URL that is not HTTPS.
+// false for a URL that c does not send to.
 func (c *Client) open(cred connection.StaticCredential, bodyLimit int64, timeout time.Duration) (*session, bool) {
 	target, err := url.Parse(cred.Resource)
-	if err != nil || target.Scheme != "https" || target.Hostname() == "" {
+	if err != nil || !c.takes(target) {
 		return nil, false
 	}
 	transport := c.transport(timeout)
@@ -292,7 +308,7 @@ func (s *session) close() { s.transport.CloseIdleConnections() }
 // request per connection, no proxy, no compression, and no HTTP/2, also
 // not through ALPN. timeout bounds each dial and response header.
 func (c *Client) transport(timeout time.Duration) *http.Transport {
-	return &http.Transport{
+	t := &http.Transport{
 		DialTLSContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
 			return c.dialTLS(ctx, network, addr, timeout)
 		},
@@ -304,6 +320,29 @@ func (c *Client) transport(timeout time.Duration) *http.Transport {
 		ResponseHeaderTimeout:  timeout,
 		// TLSHandshakeTimeout does not apply: dialTLS bounds its handshake.
 	}
+	if c.plainHTTP {
+		t.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
+			return c.dialPlain(ctx, network, addr, timeout)
+		}
+	}
+	return t
+}
+
+// dialPlain dials addr for an http URL. The connection it returns holds
+// back reads until the first write, as one of dialTLS does.
+func (c *Client) dialPlain(ctx context.Context, network, addr string, timeout time.Duration) (net.Conn, error) {
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	raw, err := c.dial(ctx, network, addr)
+	switch {
+	case err == nil:
+		return newGatedConn(raw, raw), nil
+	case errors.Is(err, ErrAddressRefused):
+		return nil, ErrAddressRefused
+	case ctx.Err() != nil:
+		return nil, context.DeadlineExceeded
+	}
+	return nil, errDial
 }
 
 // dialTLS dials addr and completes a TLS handshake that verifies the

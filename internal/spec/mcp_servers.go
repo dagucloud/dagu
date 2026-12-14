@@ -28,22 +28,29 @@ const (
 	// mcpServerKeyServer names a Google preset beside connection.
 	mcpServerKeyServer = "server"
 	// mcpServerKeyURL makes an entry the inline entry of Spec 090, which
-	// mcpServerKeyName names.
-	mcpServerKeyURL  = "url"
-	mcpServerKeyName = "name"
+	// mcpServerKeyName names and mcpServerKeyHeaders gives its headers.
+	mcpServerKeyURL     = "url"
+	mcpServerKeyName    = "name"
+	mcpServerKeyHeaders = "headers"
+	// mcpBridgeServer is the name of the tool bridge's server (Spec 091),
+	// which no inline entry takes.
+	mcpBridgeServer = "dagu"
 )
 
 // mcpServerKeys lists the keys of an entry that names a connection.
 var mcpServerKeys = []string{mcpServerKeyConnection, mcpServerKeyTools, mcpServerKeyUnattended}
 
+// mcpInlineKeys lists the keys of an inline entry.
+var mcpInlineKeys = []string{mcpServerKeyName, mcpServerKeyURL, mcpServerKeyHeaders, mcpServerKeyTools, mcpServerKeyUnattended}
+
 var errMCPServersChatOnly = errors.New("mcp_servers works only on a chat.completion step, under with")
 
 // parseMCPServers reads the key mcp_servers at path: a list of entries, each
-// a connection name or an object with connection and the optional tools and
-// unattended (Spec 095 "One Key"). Every name is a literal, and no two
-// entries name one connection. A Google preset and the inline entry of Spec
-// 090 are refused by name, as this release does not serve them yet. It reads
-// no connection record.
+// a connection name, an object with connection and the optional tools and
+// unattended (Spec 095 "One Key"), or an inline entry with name and url
+// (Spec 090 "MCP servers"). Every name is a literal, and no two entries
+// name one server. A Google preset is refused by name, as this release does
+// not serve it yet. It reads no connection record.
 func parseMCPServers(raw any, path string) ([]ir.MCPServer, error) {
 	if raw == nil {
 		return nil, nil
@@ -60,9 +67,15 @@ func parseMCPServers(raw any, path string) ([]ir.MCPServer, error) {
 		if err != nil {
 			return nil, err
 		}
-		if slices.ContainsFunc(servers, func(s ir.MCPServer) bool { return s.Connection == server.Connection }) {
+		j := slices.IndexFunc(servers, func(s ir.MCPServer) bool { return s.ServerName() == server.ServerName() })
+		switch {
+		case j < 0:
+		case !server.Inline() && !servers[j].Inline():
 			return nil, ir.NewValidationError(entryPath, nil,
 				fmt.Errorf("two entries name the connection %q; list its tools in one entry", server.Connection))
+		default:
+			return nil, ir.NewValidationError(entryPath, nil,
+				fmt.Errorf("two entries name the server %q; give the inline entry a name that no other entry names", server.ServerName()))
 		}
 		servers = append(servers, server)
 	}
@@ -83,11 +96,15 @@ func parseMCPServer(item any, path string) (ir.MCPServer, error) {
 	raw, ok := item.(map[string]any)
 	if !ok {
 		return ir.MCPServer{}, ir.NewValidationError(path, nil,
-			fmt.Errorf("an entry of mcp_servers must be a connection name or an object with the key connection, got %s", describeYAMLKind(item)))
+			fmt.Errorf("an entry of mcp_servers must be a connection name or an object with the key connection or url, got %s", describeYAMLKind(item)))
 	}
 	name, _ := raw[mcpServerKeyConnection].(string)
 	if _, inline := raw[mcpServerKeyURL]; inline {
-		return ir.MCPServer{}, ir.NewValidationError(path, nil, inlineUnsupported(raw))
+		if _, both := raw[mcpServerKeyConnection]; both {
+			return ir.MCPServer{}, ir.NewValidationError(path, nil,
+				errors.New("an entry names a connection or a url, never both"))
+		}
+		return parseInlineMCPServer(raw, path)
 	}
 	if server, preset := raw[mcpServerKeyServer]; preset {
 		return ir.MCPServer{}, ir.NewValidationError(path, nil, presetUnsupported(fmt.Sprintf("%s/%v", name, server)))
@@ -105,14 +122,90 @@ func parseMCPServer(item any, path string) (ir.MCPServer, error) {
 		return ir.MCPServer{}, ir.NewValidationError(path+"."+mcpServerKeyConnection, nil, err)
 	}
 	server := ir.MCPServer{Connection: name}
-	var err error
-	if server.Tools, err = mcpToolNames(raw, mcpServerKeyTools, path); err != nil {
-		return ir.MCPServer{}, err
-	}
-	if server.Unattended, err = mcpToolNames(raw, mcpServerKeyUnattended, path); err != nil {
+	if err := parseMCPToolLists(raw, path, &server); err != nil {
 		return ir.MCPServer{}, err
 	}
 	return server, nil
+}
+
+// parseInlineMCPServer reads the inline entry raw at path (Spec 090 "MCP
+// servers"). A url and a header value can hold a reference, which the step
+// resolves when it starts; the checks of a value apply as written. An error
+// never shows the url or a header value, since either can hold a secret.
+func parseInlineMCPServer(raw map[string]any, path string) (ir.MCPServer, error) {
+	for _, key := range sortedKeys(raw) {
+		if !slices.Contains(mcpInlineKeys, key) {
+			return ir.MCPServer{}, unknownEntryKey(path, key, mcpInlineKeys)
+		}
+	}
+	name, ok := raw[mcpServerKeyName].(string)
+	if !ok || name == "" {
+		return ir.MCPServer{}, ir.NewValidationError(path+"."+mcpServerKeyName, nil,
+			errors.New("an inline entry needs a name"))
+	}
+	if err := validateLiteralName(name); err != nil {
+		return ir.MCPServer{}, ir.NewValidationError(path+"."+mcpServerKeyName, nil, err)
+	}
+	if name == mcpBridgeServer {
+		return ir.MCPServer{}, ir.NewValidationError(path+"."+mcpServerKeyName, nil,
+			fmt.Errorf("the name %q belongs to the tool bridge; give the inline entry another name", mcpBridgeServer))
+	}
+	server := ir.MCPServer{Name: name}
+	server.URL, _ = raw[mcpServerKeyURL].(string)
+	if strings.TrimSpace(server.URL) == "" {
+		return ir.MCPServer{}, ir.NewValidationError(path+"."+mcpServerKeyURL, nil,
+			errors.New("url must be the URL of the MCP server"))
+	}
+	if !value.HasAnyReference(server.URL) {
+		if err := connection.ValidateInlineURL(server.URL); err != nil {
+			return ir.MCPServer{}, ir.NewValidationError(path+"."+mcpServerKeyURL, nil, err)
+		}
+	}
+	if v, ok := raw[mcpServerKeyHeaders]; ok {
+		headers, err := inlineHeaders(v, path+"."+mcpServerKeyHeaders)
+		if err != nil {
+			return ir.MCPServer{}, err
+		}
+		server.Headers = headers
+	}
+	if err := parseMCPToolLists(raw, path, &server); err != nil {
+		return ir.MCPServer{}, err
+	}
+	return server, nil
+}
+
+// inlineHeaders reads the headers v of an inline entry at path: a map of
+// string values, under the rules of the headers of a static connection
+// (Spec 095 "Static Credentials"). It returns them keyed by lower-case name.
+func inlineHeaders(v any, path string) (map[string]string, error) {
+	raw, ok := v.(map[string]any)
+	if !ok {
+		return nil, ir.NewValidationError(path, nil, fmt.Errorf("headers must be a map of header names to values, got %s", describeYAMLKind(v)))
+	}
+	values := make(map[string]string, len(raw))
+	for _, name := range sortedKeys(raw) {
+		s, ok := raw[name].(string)
+		if !ok {
+			return nil, ir.NewValidationError(path+"."+name, nil, fmt.Errorf("a header value must be a string, got %s", describeYAMLKind(raw[name])))
+		}
+		values[name] = s
+	}
+	headers, err := connection.ValidateInlineHeaders(values)
+	if err != nil {
+		return nil, ir.NewValidationError(path, nil, err)
+	}
+	return headers, nil
+}
+
+// parseMCPToolLists reads tools and unattended of the entry raw at path
+// into server.
+func parseMCPToolLists(raw map[string]any, path string, server *ir.MCPServer) error {
+	var err error
+	if server.Tools, err = mcpToolNames(raw, mcpServerKeyTools, path); err != nil {
+		return err
+	}
+	server.Unattended, err = mcpToolNames(raw, mcpServerKeyUnattended, path)
+	return err
 }
 
 // mcpToolNames reads the list of tool names under key of the entry raw at
@@ -150,12 +243,15 @@ func presetUnsupported(entry string) error {
 }
 
 // mcpServerConnections returns the connections that steps name in
-// mcp_servers, each once with the consumer mcp_servers, in the order
+// mcp_servers, inline entries left out, each once with the consumer mcp_servers, in the order
 // written.
 func mcpServerConnections(dag *ir.DAG) []ir.ConnectionRef {
 	var refs []ir.ConnectionRef
 	walkSteps(dag, func(step ir.Step, _ string) {
 		for _, server := range step.MCPServers() {
+			if server.Inline() {
+				continue
+			}
 			if !slices.ContainsFunc(refs, func(ref ir.ConnectionRef) bool { return ref.Name == server.Connection }) {
 				refs = append(refs, ir.ConnectionRef{Name: server.Connection, Consumers: []string{ConnectionConsumerMCPServers}})
 			}
@@ -176,7 +272,7 @@ func MCPServerSteps(dag *ir.DAG, stepName, conn string) (found bool, entries []i
 		}
 		found = true
 		servers := step.MCPServers()
-		i := slices.IndexFunc(servers, func(server ir.MCPServer) bool { return server.Connection == conn })
+		i := slices.IndexFunc(servers, func(server ir.MCPServer) bool { return !server.Inline() && server.Connection == conn })
 		if i < 0 {
 			names = false
 			return
@@ -198,16 +294,6 @@ func rejectNullMCPServers(raw map[string]any) error {
 		return ir.NewValidationError("llm."+mcpServersKey, nil, fmt.Errorf("%s must be a list of entries, got null", mcpServersKey))
 	}
 	return nil
-}
-
-// inlineUnsupported refuses the inline entry raw by its name, and leaves out
-// its URL and headers, which can hold a secret.
-func inlineUnsupported(raw map[string]any) error {
-	const text = "an inline entry, an entry with url, which this version of Dagu does not support yet; add an mcp connection and name it in connection"
-	if name, ok := raw[mcpServerKeyName].(string); ok && name != "" {
-		return fmt.Errorf("the entry %q is %s", name, text)
-	}
-	return errors.New("the entry is " + text)
 }
 
 // declareMCPConnections declares each connection of mcp_servers in refs:

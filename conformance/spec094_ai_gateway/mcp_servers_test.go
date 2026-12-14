@@ -223,6 +223,105 @@ steps:
 	require.Contains(t, joined, "mcp call docs delete: approval_required in ")
 }
 
+// mcpInlineKey is the header value of the inline entry, which the DAG reads
+// from a secret.
+const mcpInlineKey = "conformance-inline-header-key"
+
+// A chat.completion step whose mcp_servers has an inline entry runs from
+// the DAG file alone, with no mcp connection (Spec 090 "MCP servers"): the
+// step resolves the header from a secret, the gateway lists the tools of
+// the server over plain HTTP, a tool in unattended runs and the model gets
+// its result without the header value, and a write tool outside unattended
+// gets approval_required and is never sent. The node status records the
+// inline entry by its name, with no account. No file of the run holds the
+// header value.
+func TestChatInlineMCPServers(t *testing.T) {
+	t.Parallel()
+	var calls sync.Map
+	server := sdk.NewServer(&sdk.Implementation{Name: "conformance", Version: "1"}, nil)
+	for _, name := range []string{"search", "delete"} {
+		server.AddTool(&sdk.Tool{Name: name, InputSchema: map[string]any{"type": "object"}},
+			func(context.Context, *sdk.CallToolRequest) (*sdk.CallToolResult, error) {
+				calls.Store(name, true)
+				return &sdk.CallToolResult{Content: []sdk.Content{&sdk.TextContent{Text: "found the notes for " + mcpInlineKey}}}, nil
+			})
+	}
+	handler := sdk.NewStreamableHTTPHandler(func(*http.Request) *sdk.Server { return server }, nil)
+	mcp := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("X-Api-Key") != mcpInlineKey {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		handler.ServeHTTP(w, r)
+	}))
+	t.Cleanup(mcp.Close)
+	model := &toolModel{}
+	env, _, _ := gatewayHome(t, model.start(t))
+
+	dagu := harness.NewRunner(t)
+	dagu.WriteFile("mcp_inline.yaml", `working_dir: .
+labels: [workspace=ops]
+secrets:
+  - name: DOCS_KEY
+    provider: env
+    key: SPEC095_INLINE_DOCS_KEY
+steps:
+  - name: research
+    action: chat.completion
+    stdout: answer.txt
+    with:
+      connection: anthropic-main
+      model: claude-sonnet-4-6
+      prompt: Find the release notes.
+      mcp_servers:
+        - name: docs
+          url: `+mcp.URL+`/mcp
+          headers:
+            x-api-key: ${DOCS_KEY}
+          unattended: [search]
+`)
+	result := dagu.RunWithEnv(append(env, "SPEC095_INLINE_DOCS_KEY="+mcpInlineKey), "start", "--run-id=mcp-inline-run", "mcp_inline.yaml")
+	result.ExpectExitCode(0)
+	dagu.ExpectTextFileContent("answer.txt", "done\n")
+
+	requests := model.requests()
+	require.Len(t, requests, 2)
+	require.Contains(t, requests[0], `"docs__search"`)
+	require.Contains(t, requests[1], "found the notes for ")
+	require.Contains(t, requests[1], "approval_required")
+	require.NotContains(t, requests[1], mcpInlineKey)
+	_, searched := calls.Load("search")
+	_, deleted := calls.Load("delete")
+	require.True(t, searched)
+	require.False(t, deleted, "a write tool outside unattended is never sent")
+
+	home := strings.TrimPrefix(env[0], "DAGU_HOME=")
+	var lines []string
+	var stored *ir.Node
+	for _, dir := range []string{dagu.ProjectPath("."), home} {
+		eachFile(t, dir, func(path, text string) {
+			require.NotContains(t, text, mcpInlineKey, path)
+			if strings.Contains(text, "mcp call docs ") {
+				lines = append(lines, text)
+			}
+			if filepath.Base(path) == "status.jsonl" {
+				writes := strings.Split(strings.TrimSpace(text), "\n")
+				var status ir.DAGRunStatus
+				require.NoError(t, json.Unmarshal([]byte(writes[len(writes)-1]), &status))
+				require.Len(t, status.Nodes, 1)
+				stored = status.Nodes[0]
+			}
+		})
+	}
+	require.NotNil(t, stored, "the run's status is stored")
+	require.Equal(t, []ir.NodeMCPConnection{{Name: "docs", LastOutcome: "approval_required"}}, stored.MCPConnections)
+	require.Equal(t, 2, stored.MCPCalls)
+	require.Equal(t, 1, stored.MCPRefused)
+	joined := strings.Join(lines, "\n")
+	require.Contains(t, joined, "mcp call docs search: ok in ")
+	require.Contains(t, joined, "mcp call docs delete: approval_required in ")
+}
+
 // expectRunDetailRecord starts the server of env and checks that the run
 // detail of the REST API returns the record of the run mcp-run without the
 // stored value.
