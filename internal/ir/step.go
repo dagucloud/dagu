@@ -58,6 +58,10 @@ type Step struct {
 	// HarnessPromptFiles contains ordered, literal paths relative to the authored DAG.
 	// The runtime resolves them to a single prompt before creating the harness executor.
 	HarnessPromptFiles []string `json:"harnessPromptFiles,omitempty"`
+	// HarnessMCPServers are the MCP servers of a harness.run step, in the
+	// order written (Spec 067 "MCP servers"): nil without the key, and empty
+	// with an empty list.
+	HarnessMCPServers []MCPServer `json:"harnessMCPServers,omitzero"`
 	// Stdin is the file whose contents are piped to the standard input.
 	Stdin string `json:"stdin,omitempty"`
 	// Stdout is the file to store the standard output.
@@ -342,11 +346,14 @@ func (s *Step) HasMultipleCommands() bool {
 }
 
 // MCPServers returns the entries of mcp_servers of the step when it is a
-// chat.completion or an agent.run step: nil without the key, and empty with
-// an empty list.
+// chat.completion, an agent.run, or a harness.run step: nil without the key,
+// and empty with an empty list.
 func (s Step) MCPServers() []MCPServer {
 	if s.AgentRun != nil {
 		return s.AgentRun.MCPServers
+	}
+	if s.HarnessMCPServers != nil {
+		return s.HarnessMCPServers
 	}
 	if s.ExecutorConfig.Type != ExecutorTypeChat || s.LLM == nil {
 		return nil

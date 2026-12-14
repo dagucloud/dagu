@@ -33,6 +33,9 @@ const (
 type MCPRecord struct {
 	mu  sync.Mutex
 	use mcpUse
+	// listed is how many connections of mcp_servers the record lists
+	// before a connection past them fails the start.
+	listed int
 }
 
 // mcpUse is what an MCPRecord holds when its attempt ends.
@@ -62,7 +65,24 @@ func watchMCP(ctx context.Context, step ir.Step) (context.Context, func() mcpUse
 	for _, server := range servers[:min(len(servers), maxMCPRecordConnections)] {
 		record.use.connections = append(record.use.connections, ir.NodeMCPConnection{Name: server.Connection})
 	}
+	record.listed = len(record.use.connections)
 	return context.WithValue(ctx, mcpRecordKey{}, record), record.snapshot
+}
+
+// Restart forgets what the record holds, for a new attempt of the step,
+// such as the fallback provider of a harness.run step, so that the node
+// records the last one.
+func (r *MCPRecord) Restart() {
+	if r == nil {
+		return
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	connections := r.use.connections[:r.listed]
+	for i := range connections {
+		connections[i] = ir.NodeMCPConnection{Name: connections[i].Name}
+	}
+	r.use = mcpUse{connections: connections}
 }
 
 // Started records the start of the server of the connection name in the
