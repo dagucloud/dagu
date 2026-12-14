@@ -17,7 +17,7 @@ COPY scripts/notices/ /notices/
 RUN apk add --no-cache jq && sh /notices/generate.sh ui . /notices/web-ui.txt
 
 # Stage 2: Go Builder
-FROM --platform=$TARGETPLATFORM golang:1.27.4 AS go-builder
+FROM --platform=$TARGETPLATFORM golang:1.27.5 AS go-builder
 ARG LDFLAGS
 ARG TARGETOS
 ARG TARGETARCH

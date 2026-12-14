@@ -69,7 +69,7 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
-  GO_VERSION: "1.27.4"
+  GO_VERSION: "1.27.5"
   NODE_VERSION: "20"
   # CI never reads the symbol table or debug info of the binaries it builds,
   # and leaving them out makes each link several times faster.
