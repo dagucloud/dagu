@@ -9,7 +9,7 @@ import (
 	"fmt"
 	"io"
 	"maps"
-	"path/filepath"
+	"slices"
 	"sync"
 
 	"github.com/dagucloud/dagu/v2/internal/agentcli"
@@ -100,7 +100,8 @@ type modelConnection struct {
 // startModelConnection starts the relay of cfg, an attempt on a model
 // connection, with the limit of model turns turns, or nil for none, makes
 // the step's logs mask its secret, and gives the CLI the private folder of
-// files as its empty config directory. The relay ends with ctx.
+// files, with the files of the adapter's config, as its config directory.
+// The relay ends with ctx.
 func (e *harnessExecutor) startModelConnection(ctx context.Context, cfg providerConfig, turns *aigateway.TurnLimit, files *attemptFiles) (*modelConnection, error) {
 	name, adapter := cfg.connection, cfg.cli.Model
 	rCtx := runtime.GetDAGContext(ctx)
@@ -127,16 +128,16 @@ func (e *harnessExecutor) startModelConnection(ctx context.Context, cfg provider
 		_ = relay.Close()
 		return nil, fmt.Errorf("connection %q: %w", name, err)
 	}
-	var config []string
-	if adapter.File != nil {
-		fileName, content := adapter.File.Content(protocol, relay.URL(), cfg.flags)
-		path, err := files.ReadOnly(fileName, content)
-		if err != nil {
-			_ = relay.Close()
-			return nil, fmt.Errorf("connection %q: write the config of the CLI: %w", name, err)
+	if adapter.Files != nil {
+		contents := adapter.Files(protocol, relay.URL(), cfg.flags)
+		for _, fileName := range slices.Sorted(maps.Keys(contents)) {
+			if _, err := files.Private(fileName, contents[fileName]); err != nil {
+				_ = relay.Close()
+				return nil, fmt.Errorf("connection %q: write the config of the CLI: %w", name, err)
+			}
 		}
-		config = append(config, adapter.File.Env+"="+filepath.Dir(path))
 	}
+	var config []string
 	if adapter.Config != nil {
 		config = append(config, adapter.Config(protocol, relay.URL(), cfg.flags)...)
 	}

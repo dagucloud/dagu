@@ -31,9 +31,9 @@ func piEnv(t *testing.T, dagu *harness.Runner, env []string) []string {
 // expectPiCLI checks what the fake pi saw: the relay as the base URL of
 // the provider dagu, the only provider of its models.json, in
 // anthropic-messages, the relay secret as its only key, no project-local
-// files, an agent folder of the attempt that holds only models.json, and a
-// session folder of the attempt apart from it, both gone once the attempt
-// ends. It returns the relay secret.
+// files, and an agent folder of the attempt that holds only the config of
+// the adapter and keeps the sessions, gone once the attempt ends. It
+// returns the relay secret.
 func expectPiCLI(t *testing.T, dagu *harness.Runner) string {
 	t.Helper()
 	cli := cliValues(t, dagu)
@@ -44,11 +44,9 @@ func expectPiCLI(t *testing.T, dagu *harness.Runner) string {
 	require.Len(t, secret, 43, "the relay secret, not a key of the environment")
 	require.NotEqual(t, dagu.ProjectPath("user-pi"), cli["PI_CODING_AGENT_DIR"])
 	require.Empty(t, cli["PI_PACKAGE_DIR"])
-	require.Equal(t, "models.json", cli["agent_entries"], "the agent folder holds no login and no settings")
+	require.Equal(t, "models.json", cli["agent_entries"], "the agent folder holds no login and no other settings")
 	require.NoDirExists(t, cli["PI_CODING_AGENT_DIR"], "the agent folder ends with the attempt")
-	require.NotEmpty(t, cli["PI_CODING_AGENT_SESSION_DIR"])
-	require.NotEqual(t, cli["PI_CODING_AGENT_DIR"], cli["PI_CODING_AGENT_SESSION_DIR"])
-	require.NoDirExists(t, cli["PI_CODING_AGENT_SESSION_DIR"], "the session folder ends with the attempt")
+	require.Empty(t, cli["PI_CODING_AGENT_SESSION_DIR"], "the sessions stay in the agent folder")
 	require.Equal(t, "--provider dagu -p Review the change. --model claude-sonnet-4-6 --no-approve --thinking high", cli["args"])
 	return secret
 }

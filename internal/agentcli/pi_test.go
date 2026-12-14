@@ -44,9 +44,8 @@ func TestPiModels(t *testing.T) {
 	for protocol, api := range tests {
 		t.Run(string(protocol), func(t *testing.T) {
 			t.Parallel()
-			name, content := piModels(protocol, "http://127.0.0.1:4242", map[string]any{"model": "$HOME"})
-			assert.Equal(t, "models.json", name)
-			dagu := parsePiModels(t, content).Providers["dagu"]
+			config := piConfig(protocol, "http://127.0.0.1:4242", map[string]any{"model": "$HOME"})
+			dagu := parsePiModels(t, config["models.json"]).Providers["dagu"]
 			assert.Equal(t, api, dagu.API)
 			assert.Equal(t, "http://127.0.0.1:4242", dagu.BaseURL)
 			assert.Equal(t, []map[string]any{{"id": "$HOME"}}, dagu.Models)
@@ -56,7 +55,8 @@ func TestPiModels(t *testing.T) {
 
 // The environment of the deployment can name another agent folder of pi,
 // directly or through its package folder, and another session folder, in
-// any letter case. The step drops them.
+// any letter case. The step drops them, and the config directory of the
+// attempt is the agent folder.
 func TestPiEnvironment(t *testing.T) {
 	t.Parallel()
 	env := piEnvironment([]string{
@@ -67,14 +67,14 @@ func TestPiEnvironment(t *testing.T) {
 		"PI_OFFLINE=1",
 		"Model_Relay_Api_Key=stale",
 		"HTTPS_PROXY=http://egress-proxy:3128",
-	}, "http://127.0.0.1:4242", "the-secret", "/tmp/sessions")
+	}, "http://127.0.0.1:4242", "the-secret", "/tmp/config")
 	assert.Equal(t, []string{
 		"PATH=/usr/bin",
 		"PI_OFFLINE=1",
 		"HTTPS_PROXY=http://egress-proxy:3128",
 		"NO_PROXY=127.0.0.1,localhost",
 		"no_proxy=127.0.0.1,localhost",
-		"PI_CODING_AGENT_SESSION_DIR=/tmp/sessions",
+		"PI_CODING_AGENT_DIR=/tmp/config",
 		"MODEL_RELAY_API_KEY=the-secret",
 	}, env)
 }
