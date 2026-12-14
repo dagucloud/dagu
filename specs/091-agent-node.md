@@ -28,8 +28,6 @@ The checks are:
 - a secret reference in `prompt` or `system`, and a `secrets` list on the step: an agent node
   gets no secret ([Spec 103](103-agent-sandbox.md#step-secrets)). A secret reference in a fixed
   input of a DAG tool, as for `chat.completion`.
-- a reference to agent data in `prompt`, `system` or a fixed input of a DAG tool ([Spec
-  104](104-agent-output.md))
 - the closed schema of the step key `output_schema`, as [Typed result](#typed-result) defines it
 
 A step with `container` is refused. An agent node in the body of a `foreach` step or in a DAG of
@@ -77,12 +75,9 @@ and of references to the child runs of calls of DAG tools whose run status Dagu 
 `chat.completion` records them. The check applies only when
 the attempt configured a bridge. For `claude`, it reads the first event `system/init` and stops the CLI when that event does not give the server `dagu` the status
 `connected`; a stream with no such event gets no check. For `codex`, it applies to a failed attempt
-and reads whether the bridge got a request with the secret of the attempt. Each
-DAG of `dags` gets the check of a tool DAG of [Spec 059](059-chat-completion.md#tool-calling) when
-the step starts, not yet the check of [Spec 104](104-agent-output.md#when-dagu-checks). Until D03
-(#4189) decides how a tool DAG reads an input that the agent sets, a DAG tool of the bridge takes
-none: the step fails when it starts if an entry of `dags` leaves an input of its DAG to the agent,
-and a call of a DAG tool with arguments gets an error result. The step also fails when it starts if a step of a tool DAG
+and reads whether the bridge got a request with the secret of the attempt. A call of a DAG tool
+passes the arguments of the agent to its child run as params, as [Spec
+090](090-agent-tools.md#params) states. The step fails when it starts if a step of a tool DAG
 is not a command step that runs on this host or has `approval`, if the DAG has `type: agent` or
 shares its file with another DAG, or if the child run would go to a worker. On a worker, the step
 also fails when it starts, before these checks, if the worker gets a DAG of `dags` by name from the
@@ -135,7 +130,6 @@ This spec does not define:
   092.
 - the step key `secrets`, and the sandbox of an agent node. See
   [Spec 103](103-agent-sandbox.md).
-- the references that a step may make to agent output. See [Spec 104](104-agent-output.md).
 - the egress proxy. See [Spec 105](105-egress-proxy.md).
 - a model API. A step that calls a model API uses `chat.completion`. See [Spec
   059](059-chat-completion.md).
@@ -260,7 +254,7 @@ adds no controller.
 | Need | Dagu feature |
 | --- | --- |
 | Stages and order | `depends` |
-| A check of a typed field | A `run` step that reads the field in a form of [Spec 104](104-agent-output.md#the-two-allowed-forms) |
+| A check of a typed field | A later step that reads the field, such as a `run` step |
 | Parallel judges | `parallel` with an `agent.run` child. Sandboxed judges run at the same time, except those that share the private folder of a run, which take turns ([Spec 103](103-agent-sandbox.md#which-steps-still-take-turns)). |
 | An attempt loop | `retry_policy`, or `repeat_policy` on the agent step |
 | A new round after a failed verify | More pairs of an agent step and a verify step in the same DAG |
@@ -468,7 +462,9 @@ tool through which the CLI returns a structured result is not in the list.
 
 **Free text.** Dagu never puts the free text of an agent in another step. The stdout, the stream and
 the text result are not interpolated. A prompt has only the references that the author wrote in
-it. A later step reads agent data only in the forms of [Spec 104](104-agent-output.md).
+it. Each output of an `agent.run` step, its typed result and `tool_calls` included, is an ordinary
+step output that any field can read. The agent controls it, so a workflow that decides on it checks
+it in a later step.
 
 ## Failure kinds
 
@@ -995,8 +991,7 @@ tools of such a server count as write tools, so the step lists them in `unattend
           unattended: [search_issues, get_issue]
 ```
 
-A check of the typed result and of `tool_calls`. The step reads them in the forms of [Spec
-104](104-agent-output.md#the-two-allowed-forms):
+A check of the typed result and of `tool_calls`:
 
 ```yaml
   - id: check
@@ -1062,8 +1057,6 @@ tools](#built-in-tools) and the refusal of `mcp_servers`.
 
 ## Not covered by this spec
 
-- Values that the agent controls in the data of a step. [Spec 104](104-agent-output.md) checks the references to
-  agent data, not the data.
 - Refinement loops between agents and gates: the graph features above define them.
 
 ## Open items
