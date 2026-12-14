@@ -3334,7 +3334,8 @@
             "properties": {
               "with": { "$ref": "#/definitions/agentRunActionConfig" },
               "output_schema": { "$ref": "#/definitions/agentRunOutputSchema" }
-            }
+            },
+            "allOf": [{ "$ref": "#/definitions/agentRunProviderRules" }]
           }
         },
         {
@@ -7446,63 +7447,74 @@
         {
           "if": { "required": ["connection"] },
           "then": { "required": ["model"] }
-        },
-        { "$ref": "#/definitions/agentRunProviderRules" }
+        }
       ],
       "description": "Configuration for action: agent.run. The action runs the CLI agent of an agent provider (Spec 091). Each key has the same meaning for every agent provider, and a key that needs a capability that the provider lacks is a validation error."
     },
     "agentRunProviderRules": {
       "allOf": [
         {
-          "if": { "properties": { "provider": { "type": "string", "pattern": "^[\u0009-\u000d \u0085\u00a0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000]*aider[\u0009-\u000d \u0085\u00a0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000]*$" } }, "required": ["provider"] },
-          "then": { "properties": { "system": false, "dags": false, "max_tool_calls": false, "tools": false, "skills": false, "max_tool_iterations": false, "mcp_servers": false, "connection": false, "model": false, "effort": false } }
+          "if": { "properties": { "with": { "properties": { "provider": { "type": "string", "pattern": "^[\u0009-\u000d \u0085\u00a0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000]*aider[\u0009-\u000d \u0085\u00a0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000]*$" } }, "required": ["provider"] } }, "required": ["with"] },
+          "then": { "properties": { "with": { "properties": { "system": false, "dags": false, "max_tool_calls": false, "tools": false, "skills": false, "max_tool_iterations": false, "mcp_servers": false, "connection": false, "model": false, "effort": false } }, "output_schema": false } }
         },
         {
-          "if": { "properties": { "provider": { "type": "string", "pattern": "^[\u0009-\u000d \u0085\u00a0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000]*amp[\u0009-\u000d \u0085\u00a0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000]*$" } }, "required": ["provider"] },
-          "then": { "properties": { "system": false, "dags": false, "max_tool_calls": false, "tools": false, "skills": false, "max_tool_iterations": false, "mcp_servers": false, "connection": false, "model": false, "effort": false } }
+          "if": { "properties": { "with": { "properties": { "provider": { "type": "string", "pattern": "^[\u0009-\u000d \u0085\u00a0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000]*amp[\u0009-\u000d \u0085\u00a0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000]*$" } }, "required": ["provider"] } }, "required": ["with"] },
+          "then": { "properties": { "with": { "properties": { "system": false, "dags": false, "max_tool_calls": false, "tools": false, "skills": false, "max_tool_iterations": false, "mcp_servers": false, "connection": false, "model": false, "effort": false } }, "output_schema": false } }
         },
         {
-          "if": { "properties": { "provider": { "type": "string", "pattern": "^[\u0009-\u000d \u0085\u00a0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000]*cline[\u0009-\u000d \u0085\u00a0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000]*$" } }, "required": ["provider"] },
-          "then": { "properties": { "tools": { "properties": { "builtin": { "properties": { "shell": false } } } } } }
+          "if": { "properties": { "with": { "properties": { "provider": { "type": "string", "pattern": "^[\u0009-\u000d \u0085\u00a0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000]*cline[\u0009-\u000d \u0085\u00a0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000]*$" } }, "required": ["provider"] } }, "required": ["with"] },
+          "then": { "properties": { "with": { "properties": { "tools": { "properties": { "builtin": { "properties": { "shell": false }, "dependencies": { "write": ["edit"], "edit": ["write"] } } } } } }, "output_schema": false } }
         },
         {
-          "if": { "properties": { "provider": { "type": "string", "pattern": "^[\u0009-\u000d \u0085\u00a0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000]*codex[\u0009-\u000d \u0085\u00a0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000]*$" } }, "required": ["provider"] },
-          "then": { "properties": { "tools": { "properties": { "builtin": { "properties": { "read": false, "search": false } } } } } }
+          "if": { "properties": { "with": { "properties": { "provider": { "type": "string", "pattern": "^[\u0009-\u000d \u0085\u00a0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000]*codex[\u0009-\u000d \u0085\u00a0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000]*$" } }, "required": ["provider"] } }, "required": ["with"] },
+          "then": { "properties": { "with": { "properties": { "tools": { "properties": { "builtin": { "properties": { "read": false, "search": false }, "dependencies": { "write": ["edit"], "edit": ["write"] }, "not": { "anyOf": [{ "required": ["shell", "write"] }, { "required": ["shell", "edit"] }] } } } } } } } }
         },
         {
-          "if": { "properties": { "provider": { "type": "string", "pattern": "^[\u0009-\u000d \u0085\u00a0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000]*copilot[\u0009-\u000d \u0085\u00a0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000]*$" } }, "required": ["provider"] },
-          "then": { "properties": { "tools": { "properties": { "builtin": { "properties": { "shell": false } } } } } }
+          "if": { "properties": { "with": { "properties": { "provider": { "type": "string", "pattern": "^[\u0009-\u000d \u0085\u00a0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000]*copilot[\u0009-\u000d \u0085\u00a0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000]*$" } }, "required": ["provider"] } }, "required": ["with"] },
+          "then": { "properties": { "with": { "properties": { "tools": { "properties": { "builtin": { "properties": { "shell": false }, "dependencies": { "write": ["edit"], "edit": ["write"] } } } } } }, "output_schema": false } }
         },
         {
-          "if": { "properties": { "provider": { "type": "string", "pattern": "^[\u0009-\u000d \u0085\u00a0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000]*cursor[\u0009-\u000d \u0085\u00a0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000]*$" } }, "required": ["provider"] },
-          "then": { "properties": { "system": false, "dags": false, "max_tool_calls": false, "tools": false, "skills": false, "max_tool_iterations": false, "mcp_servers": false, "connection": false, "model": false, "effort": false } }
+          "if": { "properties": { "with": { "properties": { "provider": { "type": "string", "pattern": "^[\u0009-\u000d \u0085\u00a0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000]*cursor[\u0009-\u000d \u0085\u00a0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000]*$" } }, "required": ["provider"] } }, "required": ["with"] },
+          "then": { "properties": { "with": { "properties": { "system": false, "dags": false, "max_tool_calls": false, "tools": false, "skills": false, "max_tool_iterations": false, "mcp_servers": false, "connection": false, "model": false, "effort": false } }, "output_schema": false } }
         },
         {
-          "if": { "properties": { "provider": { "type": "string", "pattern": "^[\u0009-\u000d \u0085\u00a0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000]*deepseek[\u0009-\u000d \u0085\u00a0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000]*$" } }, "required": ["provider"] },
-          "then": { "properties": { "system": false, "tools": { "properties": { "builtin": { "properties": { "shell": false } } } } } }
+          "if": { "properties": { "with": { "properties": { "provider": { "type": "string", "pattern": "^[\u0009-\u000d \u0085\u00a0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000]*deepseek[\u0009-\u000d \u0085\u00a0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000]*$" } }, "required": ["provider"] } }, "required": ["with"] },
+          "then": { "properties": { "with": { "properties": { "system": false, "tools": { "properties": { "builtin": { "properties": { "shell": false } } } } } }, "output_schema": false } }
         },
         {
-          "if": { "properties": { "provider": { "type": "string", "pattern": "^[\u0009-\u000d \u0085\u00a0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000]*droid[\u0009-\u000d \u0085\u00a0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000]*$" } }, "required": ["provider"] },
-          "then": { "properties": { "tools": { "properties": { "builtin": { "properties": { "shell": false } } } } } }
+          "if": { "properties": { "with": { "properties": { "provider": { "type": "string", "pattern": "^[\u0009-\u000d \u0085\u00a0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000]*droid[\u0009-\u000d \u0085\u00a0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000]*$" } }, "required": ["provider"] } }, "required": ["with"] },
+          "then": { "properties": { "with": { "properties": { "tools": { "properties": { "builtin": { "properties": { "shell": false } } } } } }, "output_schema": false } }
         },
         {
-          "if": { "properties": { "provider": { "type": "string", "pattern": "^[\u0009-\u000d \u0085\u00a0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000]*goose[\u0009-\u000d \u0085\u00a0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000]*$" } }, "required": ["provider"] },
-          "then": { "properties": { "tools": { "properties": { "builtin": { "properties": { "read": false, "search": false, "shell": false } } } } } }
+          "if": { "properties": { "with": { "properties": { "provider": { "type": "string", "pattern": "^[\u0009-\u000d \u0085\u00a0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000]*gemini[\u0009-\u000d \u0085\u00a0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000]*$" } }, "required": ["provider"] } }, "required": ["with"] },
+          "then": { "properties": { "with": { "properties": { "tools": { "properties": { "builtin": { "dependencies": { "write": ["edit"], "edit": ["write"] } } } } } }, "output_schema": false } }
         },
         {
-          "if": { "properties": { "provider": { "type": "string", "pattern": "^[\u0009-\u000d \u0085\u00a0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000]*kiro[\u0009-\u000d \u0085\u00a0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000]*$" } }, "required": ["provider"] },
-          "then": { "properties": { "system": false, "dags": false, "max_tool_calls": false, "tools": false, "skills": false, "max_tool_iterations": false, "mcp_servers": false, "connection": false, "model": false, "effort": false } }
+          "if": { "properties": { "with": { "properties": { "provider": { "type": "string", "pattern": "^[\u0009-\u000d \u0085\u00a0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000]*goose[\u0009-\u000d \u0085\u00a0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000]*$" } }, "required": ["provider"] } }, "required": ["with"] },
+          "then": { "properties": { "with": { "properties": { "tools": { "properties": { "builtin": { "properties": { "read": false, "search": false, "shell": false } } } } } } } }
         },
         {
-          "if": { "properties": { "provider": { "type": "string", "pattern": "^[\u0009-\u000d \u0085\u00a0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000]*pi[\u0009-\u000d \u0085\u00a0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000]*$" } }, "required": ["provider"] },
-          "then": { "properties": { "tools": { "properties": { "builtin": { "properties": { "shell": false } } } } } }
+          "if": { "properties": { "with": { "properties": { "provider": { "type": "string", "pattern": "^[\u0009-\u000d \u0085\u00a0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000]*kilo[\u0009-\u000d \u0085\u00a0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000]*$" } }, "required": ["provider"] } }, "required": ["with"] },
+          "then": { "properties": { "with": { "properties": { "tools": { "properties": { "builtin": { "dependencies": { "write": ["edit"], "edit": ["write"] } } } } } }, "output_schema": false } }
         },
         {
-          "if": { "properties": { "provider": { "type": "string", "pattern": "^[\u0009-\u000d \u0085\u00a0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000]*qwen[\u0009-\u000d \u0085\u00a0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000]*$" } }, "required": ["provider"] },
-          "then": { "properties": { "tools": { "properties": { "builtin": { "properties": { "search": false } } } } } }
+          "if": { "properties": { "with": { "properties": { "provider": { "type": "string", "pattern": "^[\u0009-\u000d \u0085\u00a0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000]*kiro[\u0009-\u000d \u0085\u00a0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000]*$" } }, "required": ["provider"] } }, "required": ["with"] },
+          "then": { "properties": { "with": { "properties": { "system": false, "dags": false, "max_tool_calls": false, "tools": false, "skills": false, "max_tool_iterations": false, "mcp_servers": false, "connection": false, "model": false, "effort": false } }, "output_schema": false } }
+        },
+        {
+          "if": { "properties": { "with": { "properties": { "provider": { "type": "string", "pattern": "^[\u0009-\u000d \u0085\u00a0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000]*opencode[\u0009-\u000d \u0085\u00a0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000]*$" } }, "required": ["provider"] } }, "required": ["with"] },
+          "then": { "properties": { "with": { "properties": { "tools": { "properties": { "builtin": { "dependencies": { "write": ["edit"], "edit": ["write"] } } } } } }, "output_schema": false } }
+        },
+        {
+          "if": { "properties": { "with": { "properties": { "provider": { "type": "string", "pattern": "^[\u0009-\u000d \u0085\u00a0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000]*pi[\u0009-\u000d \u0085\u00a0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000]*$" } }, "required": ["provider"] } }, "required": ["with"] },
+          "then": { "properties": { "with": { "properties": { "tools": { "properties": { "builtin": { "properties": { "shell": false } } } } } }, "output_schema": false } }
+        },
+        {
+          "if": { "properties": { "with": { "properties": { "provider": { "type": "string", "pattern": "^[\u0009-\u000d \u0085\u00a0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000]*qwen[\u0009-\u000d \u0085\u00a0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000]*$" } }, "required": ["provider"] } }, "required": ["with"] },
+          "then": { "properties": { "with": { "properties": { "tools": { "properties": { "builtin": { "properties": { "search": false }, "dependencies": { "write": ["edit"], "edit": ["write"] } } } } } } } }
         }
       ],
-      "description": "The keys and the built-in tools of agent.run that each built-in CLI lacks (Spec 091 \"Capabilities\"), refused when the provider names the CLI, with the white space around it that the loader removes. An entry of harnesses that takes the name of a built-in CLI lacks them too. make schema writes allOf from the definitions of the CLIs."
+      "description": "The rules of an agent.run step whose provider names a built-in CLI, with the white space around it that the loader removes (Spec 091 \"Capabilities\"): the step has none of the keys that the CLI lacks, output_schema included, and only the built-in tools that the CLI turns on, with those that turn on only together and without a pair that it cannot turn on together. An entry of harnesses that takes the name of a built-in CLI lacks them too. make schema writes allOf from the definitions of the CLIs."
     },
     "agentRunOutputSchema": {
       "allOf": [{ "$ref": "#/definitions/agentRunClosedSchema" }],

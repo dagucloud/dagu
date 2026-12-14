@@ -2,9 +2,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 // Package schemagen writes the parts of the DAG schema that derive from the
-// built-in agent CLIs: the provider names of harness.run and agent.run, and
-// the keys and built-in tools of agent.run that each CLI lacks. Every other
-// part of the schema is written by hand.
+// built-in agent CLIs: the provider names of harness.run and agent.run, the
+// keys of agent.run that each CLI lacks, and the built-in tools that it
+// turns on, alone or together. Every other part of the schema is written by
+// hand.
 package schemagen
 
 import (
@@ -40,7 +41,7 @@ var parts = []part{
 }
 
 // outputSchemaKey is the key of agent.run that belongs to the step, not to
-// its with, so a rule of the with cannot refuse it.
+// its with.
 const outputSchemaKey = "output_schema"
 
 // WriteFile writes the generated parts of the DAG schema at path.
@@ -76,53 +77,80 @@ func providerNames() any {
 	return agentcli.Names()
 }
 
-// providerRules returns one rule for each built-in CLI that lacks a key or
-// a built-in tool of agent.run: when the provider names the CLI, the step
-// has none of them. An entry of harnesses that takes the name of the CLI is
-// a text or ACP agent, which lacks them too.
+// providerRules returns one rule of the agent.run step for each built-in
+// CLI that lacks a key of agent.run or limits its built-in tools: when the
+// with of the step names the CLI as its provider, the step has none of the
+// keys that the CLI lacks, and only the built-in tools that the CLI turns
+// on, in the combinations that it accepts. An entry of harnesses that takes
+// the name of the CLI is a text or ACP agent, which lacks them too.
 func providerRules() any {
 	var rules []any
 	for _, cli := range agentcli.All() {
 		provider := agentcli.Resolve(cli.Name, nil)
+		var with, step object
 		_, lacks := spec.AgentRunKeys(provider)
-		var refused object
 		for _, key := range lacks {
-			if key != outputSchemaKey {
-				refused = append(refused, member{key, false})
+			if key == outputSchemaKey {
+				step = append(step, member{key, false})
+			} else {
+				with = append(with, member{key, false})
 			}
 		}
-		if tools := lackedTools(provider.Driver()); len(tools) > 0 {
-			builtin := object{{"properties", tools}}
-			refused = append(refused, member{"tools", object{{"properties", object{{"builtin", builtin}}}}})
+		if builtin := builtinRule(provider.Driver()); len(builtin) > 0 {
+			with = append(with, member{"tools", object{{"properties", object{{"builtin", builtin}}}}})
 		}
-		if len(refused) == 0 {
+		if len(with) > 0 {
+			step = append(object{{"with", object{{"properties", with}}}}, step...)
+		}
+		if len(step) == 0 {
 			continue
 		}
 		rules = append(rules, object{
 			{"if", object{
-				{"properties", object{{"provider", object{{"type", "string"}, {"pattern", trimmedName(cli.Name)}}}}},
-				{"required", []any{"provider"}},
+				{"properties", object{{"with", object{
+					{"properties", object{{"provider", object{{"type", "string"}, {"pattern", trimmedName(cli.Name)}}}}},
+					{"required", []any{"provider"}},
+				}}}},
+				{"required", []any{"with"}},
 			}},
-			{"then", object{{"properties", refused}}},
+			{"then", object{{"properties", step}}},
 		})
 	}
 	return rules
 }
 
-// lackedTools returns the built-in tools that the driver d cannot turn on,
-// each refused, or none when d cannot turn off its own tools, since such a
-// CLI takes no key tools at all.
-func lackedTools(d *agentcli.Driver) object {
+// builtinRule returns the rule of the category builtin for the driver d: a
+// built-in tool that d cannot turn on is refused, a tool that turns on only
+// with others needs them, and two tools that d cannot turn on together are
+// refused as a pair. It returns none when d cannot turn off its own tools,
+// since such a CLI takes no key tools at all.
+func builtinRule(d *agentcli.Driver) object {
 	if d == nil || d.Tools == nil {
 		return nil
 	}
-	var lacked object
+	var lacked, together object
 	for _, name := range spec.BuiltinToolNames() {
 		if _, ok := d.Tools[name]; !ok {
 			lacked = append(lacked, member{name, false})
+		} else if others := d.Tools.Together(name); len(others) > 0 {
+			together = append(together, member{name, others})
 		}
 	}
-	return lacked
+	var conflicts []any
+	for _, pair := range d.ToolConflicts {
+		conflicts = append(conflicts, object{{"required", pair[:]}})
+	}
+	var rule object
+	if len(lacked) > 0 {
+		rule = append(rule, member{"properties", lacked})
+	}
+	if len(together) > 0 {
+		rule = append(rule, member{"dependencies", together})
+	}
+	if len(conflicts) > 0 {
+		rule = append(rule, member{"not", object{{"anyOf", conflicts}}})
+	}
+	return rule
 }
 
 // trimmedName returns a pattern that matches name with any white space that
