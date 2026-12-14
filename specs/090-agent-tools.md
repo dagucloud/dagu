@@ -400,10 +400,14 @@ validation errors.
 
 Dagu resolves `url` and the `headers` values when the step starts. A value can
 hold a value reference, such as a secret that the step gets
-([Spec 103](103-agent-sandbox.md#step-secrets)). A reference with no value
-fails the step, and the error names the reference. A value that a reference
-brings in is used as it is, even when it holds text such as `${NAME}`. Dagu
-does not write a resolved value in a log or in a record.
+([Spec 103](103-agent-sandbox.md#step-secrets)). Each reference is
+replaced by its value once, by lookup alone: a value that a reference
+brings in is used as it is, even when it holds text such as `${NAME}`, no
+command runs, and no variable of the host process is read. A reference
+with no value, such as a missing variable or a JSON path such as
+`${CREDS.token}` that selects nothing, fails the step, and the error names
+the reference. Dagu does not write a resolved value in a log or in a
+record.
 
 A credential belongs in a secret. Dagu stores the DAG as written, so a
 literal value of `url` or `headers` is stored and shown with the DAG, as a
@@ -412,14 +416,17 @@ literal value of `env` is.
 On a step that runs a CLI, `agent.run` or `harness.run`, the `url` and the
 `headers` values MUST NOT refer to a secret, by its name or by the variable
 that an `env` secret reads, because the CLI would hold the value. A server
-that needs a key takes an `mcp` connection there. On a `chat.completion` step,
-the values can refer to a secret that the step gets.
+that needs a key takes an `mcp` connection there. `dagu validate` refuses a
+reference to a secret that the DAG declares, and the step fails when it
+starts, before the CLI starts, when a value comes from any secret of the
+step, such as one of a runtime profile. On a `chat.completion` step, the
+values can refer to a secret that the step gets.
 
 The [MCP gateway](095-mcp-servers.md#mcp-gateway) of Spec 095 serves an
 inline entry, in the process of the step, also on a worker. It sends the
 header values only to `url`, follows no redirect, and removes the values,
-the value of each secret that they hold, and `url` past its host, from what
-the server returns, as for a static connection, so the agent never sees
+each value that a secret brought into them, whatever its length, and `url`
+past its host, from what the server returns, as for a static connection, so the agent never sees
 them. RFC 026 counts each tool of an
 inline entry as a write tool, as for a static connection. The gateway lists
 the tools when the step starts. A
@@ -690,9 +697,11 @@ These cases fail the step at run time.
 - a tool DAG or a tool step that evaluates text that the model sets
 - an inline entry whose `url` or `headers` value holds a reference with no
   value. The error names the reference.
+- an inline entry on an `agent.run` or `harness.run` step whose `url` or
+  `headers` take a value from a secret
 - an inline entry whose `url` is not `http` or `https`, or has user
   information, once resolved, or whose resolved header value breaks the rules
-  of a header value
+  of a header value. The error about `url` holds no part of it.
 - a tool in `tools` of an inline entry that the server does not list
 - an inline entry whose server lists more than 1,000 tools or 1,000 pages
 - a failed connection to an MCP server during the build of the catalog

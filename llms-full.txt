@@ -1748,9 +1748,9 @@ steps:
 ```
 
 - Put a credential in a secret. A literal `url` or header value is stored and shown with the DAG, like a literal `env` value.
-- The step resolves `url` and the headers when it starts; a reference with no value fails the step. The gateway sends the headers only to `url`, follows no redirect, and removes the header values, each referenced secret's value, and the `url` past its host from what the server returns. A 401 fails the listing, or gives a call `auth_rejected`, with no retry.
-- On `agent.run` and `harness.run`, an inline `url` or header cannot refer to a secret, since the CLI would hold it; `dagu validate` refuses it. Use an `mcp` connection for a server that needs a key there.
-- The step's own process lists and calls the server, also on a worker, so an inline-only step needs no coordinator support. Every tool counts as a write tool; list in `unattended` each tool the step should call.
+- The step resolves `url` and the headers when it starts, each reference once, with no command and no host variable; a reference with no value, such as `${CREDS.missing}`, fails the step. The gateway sends the headers only to `url`, follows no redirect, and removes the header values, each value a secret brought in, and the `url` past its host from what the server returns. A 401 fails the listing, or gives a call `auth_rejected`, with no retry.
+- On `agent.run` and `harness.run`, an inline `url` or header cannot refer to a secret, since the CLI would hold it; `dagu validate` refuses it, and a value from any other secret, such as a runtime profile's, fails the step before the CLI starts. Use an `mcp` connection for a server that needs a key there.
+- The step's own process lists and calls the server, also on a worker, so an inline-only step needs no coordinator support. `experimental_connections: false` on the host that runs the step turns inline entries off too. Every tool counts as a write tool; list in `unattended` each tool the step should call.
 
 **Skills.** `skills` lists skill names on `chat.completion` (in `with` or the DAG-level `llm` block) and `agent.run`, at most 20 per step. A skill is a folder `skills/<name>/` at the top of the project's DAGs directory, which DAG discovery skips. Its `SKILL.md` starts with front matter:
 

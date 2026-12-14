@@ -773,13 +773,17 @@ with these differences:
   process of its parent.
 - An older binary does not read an inline entry. A DAG with one runs on a
   worker only when the coordinator and the worker both read it.
+- `experimental_connections` of the host that runs the step turns inline
+  entries off with every other entry: while it is off there, a step with
+  `mcp_servers` fails when it starts with `gateway_unavailable`, before it
+  dials any server.
 - `url` may be `http`. Each request goes only to `url` itself, with no
   redirect and no proxy of the environment, and an `https` one with a
   verified certificate.
-- The gateway removes the header values, the value of each secret that
-  `url` or a header value holds, on its own anywhere when it has at least
-  8 bytes, and `url` past its host from what the server returns, as for a
-  static connection, so `catalog_unsafe` applies the same way.
+- The gateway removes the header values, each value that a secret brought
+  into `url` or a header value, on its own anywhere whatever its length,
+  and `url` past its host from what the server returns, as for a static
+  connection, so `catalog_unsafe` applies the same way.
 - The gateway lists the tools itself when the attempt starts, and again
   as [Tools](#tools) states. No catalog is stored.
 - An inline entry has no status, no account, and no credential
@@ -968,8 +972,9 @@ steps:
   entry by its name with no account. No model request holds the key, the
   path, or the query that the server echoes in a tool description and a
   result, and neither the output of the process nor a file of the run
-  holds the key or the query. A server that answers the call with 401 gives
-  `auth_rejected` after one call that reaches it.
+  holds the key or the query. The key is four bytes long. A server that
+  answers the call with 401 gives `auth_rejected` after one call that
+  reaches it.
 - `conformance/spec091_agent_node/gateway_test.go`: an `agent.run` step
   of `claude` in a local run gets the server `dagu_gateway` with a new
   secret for each attempt and the allow rule of each offered tool, an

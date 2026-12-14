@@ -311,7 +311,10 @@ with the attempt's secret fails the step with
 `gateway_unavailable`, and no `fallback` entry runs, since the attempt may
 already have had effects. A CLI that exits non-zero falls back as
 [Fallback](#fallback) states. A coordinator that does not serve the
-gateway fails the step once, before any attempt, with no fallback.
+gateway fails a step whose `mcp_servers` names a connection once, before
+any attempt, with no fallback. A step whose entries are all inline does
+not need the coordinator, as Spec 095
+[Inline Entries](095-mcp-servers.md#inline-entries) states.
 A `Retry-After` hold of a connection lasts across the step's `fallback`
 attempts, as Spec 095 [Limits](095-mcp-servers.md#limits) states.
 
