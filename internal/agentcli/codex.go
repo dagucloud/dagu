@@ -13,7 +13,6 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -221,43 +220,13 @@ var codexServerAuthEnv = map[string]string{BridgeServer: "TOOL_BRIDGE_AUTH", Gat
 // of a loopback MCP server with no CallTimeout: one year.
 const codexCallCeilingSec = 365 * 24 * 60 * 60
 
-// errCodexOnWindows refuses a step of codex in a process on Windows, where
-// this version has not shown that the settings of the attempt hold.
-var errCodexOnWindows = errors.New(`agent.run: this version of Dagu does not run the provider "codex" on Windows`)
-
-// codexHostConfigs are the files of the host from which codex loads a
-// configuration of the system, a managed configuration that ranks above its
-// arguments, or requirements that can name a provider, a model catalog or a
-// config server, and the folder of the skills of the system.
-var codexHostConfigs = []string{
-	"/etc/codex/config.toml", "/etc/codex/managed_config.toml", "/etc/codex/requirements.toml", "/etc/codex/skills",
-}
-
-// codexHostConfigPatterns returns the patterns of the configuration files
-// and the skill folders of the host that codex reads on this OS, whatever
-// its CODEX_HOME. The skills of the user are below HOME, which the attempt
-// sets.
-func codexHostConfigPatterns() []string {
-	if runtime.GOOS != "darwin" {
-		return codexHostConfigs
-	}
-	// A configuration profile delivers the managed preferences of the domain
-	// com.openai.codex as these files.
-	return append(slices.Clone(codexHostConfigs),
-		"/Library/Managed Preferences/com.openai.codex.plist",
-		"/Library/Managed Preferences/*/com.openai.codex.plist")
-}
-
-// checkCodexHost fails a step of codex before its CLI starts on Windows, and
-// while the host has a configuration file or a skill folder that codex reads
-// beside its arguments. Such a file can add an MCP server, change the model
-// route, rank above the settings of the attempt or give the model a skill,
-// and no argument removes it.
+// checkCodexHost fails a step of codex before its CLI starts while the host
+// has a configuration or a skill folder that codex reads beside its
+// arguments. Such a file can add an MCP server, change the model route, rank
+// above the settings of the attempt or give the model a skill, and no
+// argument removes it.
 func checkCodexHost() error {
-	if runtime.GOOS == "windows" {
-		return errCodexOnWindows
-	}
-	path, err := firstCodexHostConfig(codexHostConfigPatterns())
+	path, err := codexHostConfig()
 	if err != nil {
 		return fmt.Errorf("agent.run: check the configuration of codex on the host: %w", err)
 	}
