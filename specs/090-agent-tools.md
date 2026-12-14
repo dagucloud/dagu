@@ -418,15 +418,15 @@ On a step that runs a CLI, `agent.run` or `harness.run`, the `url` and the
 that an `env` secret reads, because the CLI would hold the value. A server
 that needs a key takes an `mcp` connection there. `dagu validate` refuses a
 reference to a secret that the DAG declares, and the step fails when it
-starts, before the CLI starts, when a value comes from any secret of the
-step, such as one of a runtime profile. On a `chat.completion` step, the
+starts, before the CLI starts, when a value holds any secret of the step,
+such as one of a runtime profile or one that a variable passes on. On a `chat.completion` step, the
 values can refer to a secret that the step gets.
 
 The [MCP gateway](095-mcp-servers.md#mcp-gateway) of Spec 095 serves an
 inline entry, in the process of the step, also on a worker. It sends the
 header values only to `url`, follows no redirect, and removes the values,
-each value that a secret brought into them, whatever its length, and `url`
-past its host, from what the server returns, as for a static connection, so the agent never sees
+each secret value of the step that they hold, also through a variable set
+to a secret, whatever its length, and `url` past its host, from what the server returns, as for a static connection, so the agent never sees
 them. RFC 026 counts each tool of an
 inline entry as a write tool, as for a static connection. The gateway lists
 the tools when the step starts. A

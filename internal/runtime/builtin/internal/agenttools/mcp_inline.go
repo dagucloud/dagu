@@ -8,6 +8,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/dagucloud/dagu/v2/internal/connection"
@@ -78,6 +81,9 @@ func (a *inlineAttempt) open(ctx context.Context, server ir.MCPServer) (*connect
 			return nil, fail(err)
 		}
 	}
+	// A value derived from a secret, such as a variable of the step set to
+	// ${API_KEY}, reaches the text without a secret lookup.
+	secrets = append(secrets, heldSecrets(ctx, url, resolved)...)
 	if a.cli && len(secrets) > 0 {
 		return nil, fail(errCLIInlineSecret)
 	}
@@ -96,6 +102,19 @@ func (a *inlineAttempt) open(ctx context.Context, server ir.MCPServer) (*connect
 	}
 	a.servers[conn] = toolcatalog.NewInlineServer(a.client, url, headers, secrets)
 	return conn, nil
+}
+
+// heldSecrets returns each value of the step's secrets, the set that the
+// step's output masker uses, that url or a header value holds.
+func heldSecrets(ctx context.Context, url string, headers map[string]string) []string {
+	texts := append([]string{url}, slices.Collect(maps.Values(headers))...)
+	var held []string
+	for _, secret := range runtime.GetEnv(ctx).Scope.AllSecrets() {
+		if secret != "" && slices.ContainsFunc(texts, func(text string) bool { return strings.Contains(text, secret) }) {
+			held = append(held, secret)
+		}
+	}
+	return held
 }
 
 // Tools lists the tools of an inline entry's server.

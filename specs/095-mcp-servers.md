@@ -780,10 +780,10 @@ with these differences:
 - `url` may be `http`. Each request goes only to `url` itself, with no
   redirect and no proxy of the environment, and an `https` one with a
   verified certificate.
-- The gateway removes the header values, each value that a secret brought
-  into `url` or a header value, on its own anywhere whatever its length,
-  and `url` past its host from what the server returns, as for a static
-  connection, so `catalog_unsafe` applies the same way.
+- The gateway removes the header values, each secret value of the step
+  that `url` or a header value holds, on its own anywhere whatever its
+  length, and `url` past its host from what the server returns, as for a
+  static connection, so `catalog_unsafe` applies the same way.
 - The gateway lists the tools itself when the attempt starts, and again
   as [Tools](#tools) states. No catalog is stored.
 - An inline entry has no status, no account, and no credential
