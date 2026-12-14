@@ -54,7 +54,7 @@ Setting `DAGU_HOME` or `DAGU_DAGS_DIR` only points a local CLI at the server's f
 | Add a worker on another host (admin) | `dagu_execute` `add_worker`: first without `address` for readiness, then with `address` | `GET /workers/join-readiness`, then `POST /workers/invites` | not supported; `dagu worker invite` runs on a host with the coordinator's peer token |
 | List or delete worker invites (admin; ask before deleting) | not supported | `GET /workers/invites`, `DELETE /workers/invites/{id}` | no |
 | Remove a worker that joined with an invite (admin; ask first) | not supported | `POST /workers/removals` `{"workerId": "<worker ID>", "certificateId": "<certificate ID>", "runs": "finish"}` (`runs`: `finish` or `stop`) | no |
-| List or manage API keys and service accounts (admin, or project `manager`; ask before delete, disable, or expiry changes) | not supported | `GET /api-keys` (every key the caller manages), `GET`/`POST /service-accounts`, `PATCH`/`DELETE /service-accounts/{id}`, `POST /service-accounts/{id}/keys`, `PATCH`/`DELETE /service-accounts/{id}/keys/{keyId}` | no |
+| List or manage API keys and service accounts (admin, or project `manager`; ask before delete, disable, or expiry changes) | not supported | `GET`/`POST /api-keys` and `GET`/`PATCH`/`DELETE /api-keys/{keyId}` (every key the caller manages, both kinds), `GET`/`POST /service-accounts`, `PATCH`/`DELETE /service-accounts/{id}`, `POST /service-accounts/{id}/keys`, `PATCH`/`DELETE /service-accounts/{id}/keys/{keyId}` | no |
 | Approve, reject, push back a waiting step | `dagu_execute` | where supported | not supported |
 | Schedule | `schedule:` via `dagu_change` | edit the DAG spec | no separate command |
 
@@ -72,9 +72,10 @@ The live MCP `tools/list` schema and the server's OpenAPI document are authorita
 - `PATCH /service-accounts/{id}` with `"disabled": true` stops all the account's keys. `false` restores them.
 - `expiresAt` (RFC 3339) on create or `PATCH` makes a key fail from that time. `null` removes it. Answers show `expired: true` once it passes.
 - To rotate a service account's key:
-  1. `POST /service-accounts/{id}/keys` with the old key's `allowedSurfaces`.
-  2. `PATCH /service-accounts/{id}/keys/{oldKeyId}` with an `expiresAt` a few days ahead. The Web UI's Rotate uses 7 days.
-  3. Both keys work until then. Hand over the new secret once.
+  1. Read the old key with `GET /service-accounts/{id}`. If it has expired, create a new key instead.
+  2. `POST /service-accounts/{id}/keys` with a new, unique `name` and the old key's `allowedSurfaces`.
+  3. `PATCH /service-accounts/{id}/keys/{oldKeyId}` with an `expiresAt` a few days ahead, or its current `expiresAt` if that is sooner. Never extend it. The Web UI's Rotate uses 7 days.
+  4. Both keys work until then. Hand over the new secret once.
 - An invite from `POST /workers/invites` appears only in that response. Hand it to the user for the worker host; never log, store, or repeat it. Take `certificateId` for a removal from `GET /workers`.
 
 ## Publish a DAG as an A2A agent
@@ -107,8 +108,9 @@ Endpoints, under `public_url`:
 | `POST /a2a/agents/<id>` | JSON-RPC: `SendMessage`, `GetTask`, `CancelTask` |
 | `GET /.well-known/ai-catalog.json` | Agents this key may run |
 
-- A message's data part becomes the DAG's params. A text part fills `text_param`.
-- A completed task's `outputs` artifact holds the DAG's root `outputs`.
+- A message holds exactly one part. A data part (a JSON object) becomes the DAG's params. A text part fills `text_param`, and is refused when the file sets none.
+- A completed task's `outputs` artifact holds the DAG's root `outputs`. It is absent when the DAG has no root `outputs`, or when they exceed `max_output_size` (the status message then says so).
+- A partially succeeded run is also `completed`. Check the run in Dagu when that difference matters.
 - `a2a.max_wait` (default `30s`) bounds a blocking `SendMessage`. Then it answers the task as it is; poll `GetTask`.
 - Another Dagu DAG calls the agent with `a2a.send` and `a2a.get_task` (`steptypes.md`).
 
