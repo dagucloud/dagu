@@ -210,7 +210,9 @@ Instances can also each keep their own copy of the DAGs directory and sync the c
 Each copy then has its own lock, so the lock and the precondition guard the writes to one copy only.
 Two instances can each accept a write with the same hash. Dagu does not merge the two changes: the
 git sync meets them as changes of any other file of the DAGs directory and settles them by its own
-rules. Each instance then reads the files that the sync leaves, with their hash.
+rules. Each instance then reads the files that the sync leaves, with their hash. Dagu's Git Sync
+lists each file that a skill can hold as an item of the kind `skill`, also one made on this instance
+that the repository does not have yet, and keeps its execute bit.
 
 A read can use a cache in the process. The key of the cache is the path of the folder and the data of
 each entry: the path, the kind, the mode, the size, the modification time and, on Linux and macOS,

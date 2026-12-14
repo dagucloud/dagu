@@ -832,7 +832,7 @@ func toAPISyncStatus(s gitsync.SyncStatus) api.SyncStatus {
 
 func syncItemFilePath(itemID string, kind gitsync.SyncItemKind, fileExtension string) string {
 	switch kind {
-	case gitsync.SyncItemKindFile:
+	case gitsync.SyncItemKindFile, gitsync.SyncItemKindSkill:
 		return itemID
 	case gitsync.SyncItemKindWikiPageAsset:
 		// Asset IDs already carry their extension.
@@ -903,6 +903,8 @@ func toAPISyncItemKind(kind gitsync.SyncItemKind) api.SyncItemKind {
 		return api.SyncItemKindCalendar
 	case gitsync.SyncItemKindA2APublishing:
 		return api.SyncItemKindA2aPublishing
+	case gitsync.SyncItemKindSkill:
+		return api.SyncItemKindSkill
 	case gitsync.SyncItemKindDAG:
 	}
 	return api.SyncItemKindDag

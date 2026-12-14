@@ -26655,6 +26655,7 @@ components:
         - file
         - calendar
         - a2a-publishing
+        - skill
 
     SyncItem:
       type: object

@@ -2448,3 +2448,105 @@ func TestMoveYMLDAGWithinA2AFolder(t *testing.T) {
 	assert.FileExists(t, filepath.Join(env.dagsDir, "a2a", "ops-v2.yml"))
 	assert.NoFileExists(t, filepath.Join(env.dagsDir, "a2a", "ops.yml"))
 }
+
+const pullExternalSkill = "---\nname: refund-policy\ndescription: How to refund.\n---\nRefund within 30 days.\n"
+
+// Skills sync as their own item kind. A pull places the files of a skill in
+// the skills folder with their execute bits, a YAML file of a skill is no
+// DAG, and a file that no skill can hold stays a supporting file. A skill
+// made on the server is offered for publishing, and its files move only
+// within skills.
+func TestSkillSyncLifecycle(t *testing.T) {
+	t.Parallel()
+
+	env := newPullExternalPushTest(t, []pullExternalTestFile{
+		{path: "skills/refund-policy/SKILL.md", content: pullExternalSkill},
+		{path: "skills/refund-policy/scripts/refund.sh", content: "#!/bin/sh\necho refunded\n", executable: true},
+		{path: "skills/refund-policy/references/regions.yaml", content: "eu: 14\n"},
+		{path: "skills/README.md", content: "# Skills\n"},
+	})
+	status, err := env.svc.GetStatus(env.ctx)
+	require.NoError(t, err)
+	for _, id := range []string{
+		"skills/refund-policy/SKILL.md",
+		"skills/refund-policy/scripts/refund.sh",
+		"skills/refund-policy/references/regions.yaml",
+	} {
+		require.Contains(t, status.Items, id)
+		assert.Equal(t, gitsync.SyncItemKindSkill, status.Items[id].Kind, id)
+		assert.Equal(t, gitsync.StatusSynced, status.Items[id].Status, id)
+	}
+	assert.Equal(t, gitsync.SyncItemKindFile, status.Items["skills/README.md"].Kind)
+	if runtime.GOOS != "windows" {
+		info, err := os.Stat(filepath.Join(env.dagsDir, "skills", "refund-policy", "scripts", "refund.sh"))
+		require.NoError(t, err)
+		assert.NotZero(t, info.Mode().Perm()&0o100)
+	}
+
+	// The lock folder of the skill store, a temporary file and a file that
+	// no skill can hold are not offered.
+	skillsDir := filepath.Join(env.dagsDir, "skills")
+	for rel, perm := range map[string]os.FileMode{
+		"tone/SKILL.md":         0o600,
+		"tone/scripts/greet.sh": 0o700,
+		"tone/notes.txt":        0o600,
+		"tone/SKILL.md.tmp.42":  0o600,
+		".locks/tone/owner":     0o600,
+	} {
+		path := filepath.Join(skillsDir, filepath.FromSlash(rel))
+		require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o750))
+		require.NoError(t, os.WriteFile(path, []byte("---\nname: tone\ndescription: How to talk.\n---\n"), perm))
+	}
+	status, err = env.svc.GetStatus(env.ctx)
+	require.NoError(t, err)
+	for _, id := range []string{"skills/tone/SKILL.md", "skills/tone/scripts/greet.sh"} {
+		require.Contains(t, status.Items, id)
+		assert.Equal(t, gitsync.SyncItemKindSkill, status.Items[id].Kind, id)
+		assert.Equal(t, gitsync.StatusUntracked, status.Items[id].Status, id)
+	}
+	for _, id := range []string{"skills/tone/notes.txt", "skills/tone/SKILL.md.tmp.42", "skills/.locks/tone/owner"} {
+		assert.NotContains(t, status.Items, id)
+	}
+
+	_, err = env.svc.PublishAll(env.ctx, "add skill", []string{"skills/tone/SKILL.md", "skills/tone/scripts/greet.sh"})
+	require.NoError(t, err)
+	assert.Equal(t, "---\nname: tone\ndescription: How to talk.\n---\n", pullExternalFileContent(t, env.remoteRepo, "skills/tone/SKILL.md"))
+	if runtime.GOOS != "windows" {
+		assert.Equal(t, filemode.Executable, pullExternalHeadFile(t, env.remoteRepo, "skills/tone/scripts/greet.sh").Mode)
+	}
+
+	require.Error(t, env.svc.Move(env.ctx, "skills/tone/scripts/greet.sh", "scripts/greet.sh", "move out", false))
+	require.NoError(t, env.svc.Move(env.ctx, "skills/tone/scripts/greet.sh", "skills/tone/scripts/hello.sh", "rename", false))
+	assertPullExternalHeadFileMissing(t, env.remoteRepo, "skills/tone/scripts/greet.sh")
+	assert.FileExists(t, filepath.Join(skillsDir, "tone", "scripts", "hello.sh"))
+}
+
+// Files of skills synced before the skill kind were supporting files, and a
+// YAML file of a skill was a DAG without the extension in its ID. Loading
+// the state makes them skill items with their sync state.
+func TestSkillItemsTrackedAsOtherKinds(t *testing.T) {
+	t.Parallel()
+
+	dataDir := t.TempDir()
+	statePath := filepath.Join(dataDir, "gitsync", "state.json")
+	require.NoError(t, os.MkdirAll(filepath.Dir(statePath), 0o750))
+	require.NoError(t, os.WriteFile(statePath, []byte(`{"version":1,"dags":{
+		"skills/refund-policy/SKILL.md":{"status":"synced","kind":"file","lastSyncedHash":"sha256:a"},
+		"skills/refund-policy/references/regions":{"status":"modified","kind":"dag","fileExtension":".yaml","lastSyncedHash":"sha256:b"},
+		"skills/README.md":{"status":"synced","kind":"file"},
+		"daily":{"status":"synced","kind":"dag"}
+	}}`), 0o600))
+
+	state, err := gitsync.NewStateManager(dataDir).Load()
+	require.NoError(t, err)
+	assert.Equal(t, gitsync.SyncItemKindSkill, state.Items["skills/refund-policy/SKILL.md"].Kind)
+	assert.NotContains(t, state.Items, "skills/refund-policy/references/regions")
+	regions := state.Items["skills/refund-policy/references/regions.yaml"]
+	require.NotNil(t, regions)
+	assert.Equal(t, gitsync.SyncItemKindSkill, regions.Kind)
+	assert.Equal(t, gitsync.StatusModified, regions.Status)
+	assert.Equal(t, "sha256:b", regions.LastSyncedHash)
+	assert.Empty(t, regions.FileExtension)
+	assert.Equal(t, gitsync.SyncItemKindFile, state.Items["skills/README.md"].Kind)
+	assert.Equal(t, gitsync.SyncItemKindDAG, state.Items["daily"].Kind)
+}

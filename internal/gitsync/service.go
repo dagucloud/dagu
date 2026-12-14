@@ -25,6 +25,7 @@ import (
 
 	"github.com/dagucloud/dagu/v2/internal/a2apub"
 	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
+	"github.com/dagucloud/dagu/v2/internal/skill"
 	"github.com/dagucloud/dagu/v2/internal/wiki"
 )
 
@@ -651,7 +652,7 @@ func (s *serviceImpl) syncFilesToLocal(ctx context.Context, pullResult *PullResu
 			if err != nil {
 				return false, err
 			}
-			remoteExecutable := item.kind == SyncItemKindFile && item.executable
+			remoteExecutable := isFileKind(item.kind) && item.executable
 
 			localHash, err := s.hashItemFile(item.id, item.kind, localPath)
 			if err != nil {
@@ -693,7 +694,7 @@ func (s *serviceImpl) syncFilesToLocal(ctx context.Context, pullResult *PullResu
 			if itemState != nil {
 				localExecutable = itemState.LastSyncedExecutable
 			}
-			if item.kind == SyncItemKindFile {
+			if isFileKind(item.kind) {
 				if info, statErr := os.Stat(localPath); statErr == nil {
 					localExecutable = executableMode(info.Mode(), localExecutable)
 				}
@@ -716,7 +717,7 @@ func (s *serviceImpl) syncFilesToLocal(ctx context.Context, pullResult *PullResu
 			}
 
 			remoteChanged := itemState == nil || itemState.RemoteDeleted || itemState.LastSyncedHash != repoHash ||
-				(item.kind == SyncItemKindFile && itemState.LastSyncedExecutable != remoteExecutable)
+				(isFileKind(item.kind) && itemState.LastSyncedExecutable != remoteExecutable)
 			// A local file of any kind that Git Sync never synced holds local
 			// work, also one that a status read recorded as untracked, so
 			// differing content is a conflict.
@@ -725,7 +726,7 @@ func (s *serviceImpl) syncFilesToLocal(ctx context.Context, pullResult *PullResu
 			// were refreshed counts as local work too.
 			localChanged := neverSynced || itemState.Status == StatusModified || itemState.Status == StatusConflict ||
 				localHash != itemState.LastSyncedHash ||
-				(item.kind == SyncItemKindFile && localExecutable != itemState.LastSyncedExecutable)
+				(isFileKind(item.kind) && localExecutable != itemState.LastSyncedExecutable)
 			if localChanged {
 				if remoteChanged {
 					var remoteAuthor, remoteMessage string
@@ -855,6 +856,9 @@ func (s *serviceImpl) repoFileItem(file TrackedFile) (repoSyncItem, bool) {
 		if extension == dagYAMLExtension || extension == dagYMLExtension {
 			return repoSyncItem{}, false
 		}
+	}
+	if isSkillItemID(relPath) {
+		return repoSyncItem{id: relPath, repoPath: repoPath, kind: SyncItemKindSkill, executable: file.Executable}, true
 	}
 	if extension == calendarFileExtension && isCalendarItemID(baseID) {
 		return repoSyncItem{id: baseID, repoPath: repoPath, kind: SyncItemKindCalendar, extension: extension}, true
@@ -1050,13 +1054,13 @@ func (s *serviceImpl) localItemMatchesBase(itemID string, itemState *SyncItemSta
 		return false, err
 	}
 
-	localExecutable := itemState.Kind == SyncItemKindFile && executableMode(info.Mode(), itemState.LastSyncedExecutable)
+	localExecutable := isFileKind(itemState.Kind) && executableMode(info.Mode(), itemState.LastSyncedExecutable)
 	itemState.LocalHash = localHash
 	itemState.LocalExecutable = localExecutable
 	updateStatCache(itemState, info, checkedAt)
 
 	matchesBase := localHash == itemState.LastSyncedHash &&
-		(itemState.Kind != SyncItemKindFile || localExecutable == itemState.LastSyncedExecutable)
+		(!isFileKind(itemState.Kind) || localExecutable == itemState.LastSyncedExecutable)
 	if !matchesBase && (itemState.Status == StatusSynced || itemState.Status == StatusMissing) {
 		itemState.Status = StatusModified
 		itemState.ModifiedAt = new(time.Now())
@@ -1163,6 +1167,7 @@ func (s *serviceImpl) scanLocalItems(state *State) error {
 
 	s.scanWikiPageFiles(state)
 	s.scanCalendarFiles(state)
+	s.scanSkillFiles(state)
 	s.scanKindFiles(state, s.a2aDir, a2aDir, SyncItemKindA2APublishing, a2aFileExtension, isA2AItemID)
 
 	// Local files under an excluded path belong to another sync.
@@ -1217,6 +1222,57 @@ func (s *serviceImpl) scanKindFiles(state *State, dir, repoDir string, kind Sync
 		}
 		state.Items[itemID] = itemState
 	}
+}
+
+// scanSkillFiles registers the untracked files of the skills in the skills
+// folder.
+func (s *serviceImpl) scanSkillFiles(state *State) {
+	root := filepath.Join(s.dagsDir, skillsDir)
+	_ = filepath.WalkDir(root, func(filePath string, entry os.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return nil
+		}
+		if entry.IsDir() {
+			// The skill store keeps its locks and deleted skills in hidden
+			// folders.
+			if filepath.Dir(filePath) == root && !skill.IsSafeFolderName(entry.Name()) {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if !entry.Type().IsRegular() {
+			return nil
+		}
+		relPath, err := filepath.Rel(s.dagsDir, filePath)
+		if err != nil {
+			return nil
+		}
+		itemID := filepath.ToSlash(relPath)
+		if !isSkillItemID(itemID) {
+			return nil
+		}
+		if _, exists := state.Items[itemID]; exists {
+			return nil
+		}
+		checkedAt := time.Now()
+		content, err := safeReadFileWithinBase(s.dagsDir, filePath)
+		if err != nil {
+			return nil
+		}
+		now := time.Now()
+		itemState := &SyncItemState{
+			Status:     StatusUntracked,
+			Kind:       SyncItemKindSkill,
+			LocalHash:  ComputeContentHash(content),
+			ModifiedAt: &now,
+		}
+		if info, err := os.Stat(filePath); err == nil {
+			itemState.LocalExecutable = executableMode(info.Mode(), false)
+			updateStatCache(itemState, info, checkedAt)
+		}
+		state.Items[itemID] = itemState
+		return nil
+	})
 }
 
 func (s *serviceImpl) scanWikiPageFiles(state *State) {
@@ -1344,7 +1400,7 @@ func (s *serviceImpl) refreshLocalHashes(state *State, now time.Time) bool {
 			continue
 		}
 
-		localExecutable := dagState.Kind == SyncItemKindFile && executableMode(info.Mode(), dagState.LastSyncedExecutable)
+		localExecutable := isFileKind(dagState.Kind) && executableMode(info.Mode(), dagState.LastSyncedExecutable)
 		if statMatchesCache(dagState, info) && dagState.LocalExecutable == localExecutable {
 			continue
 		}
@@ -1367,7 +1423,7 @@ func (s *serviceImpl) refreshLocalHashes(state *State, now time.Time) bool {
 		}
 
 		matchesBase := currentHash == dagState.LastSyncedHash &&
-			(dagState.Kind != SyncItemKindFile || localExecutable == dagState.LastSyncedExecutable)
+			(!isFileKind(dagState.Kind) || localExecutable == dagState.LastSyncedExecutable)
 		if dagState.Status == StatusSynced && !matchesBase {
 			dagState.Status = StatusModified
 			dagState.ModifiedAt = new(time.Now())
@@ -1463,9 +1519,9 @@ func (s *serviceImpl) reconcile(ctx context.Context, state *State) bool {
 				if err != nil {
 					continue
 				}
-				localExecutable := dagState.Kind == SyncItemKindFile && executableMode(info.Mode(), dagState.LastSyncedExecutable)
+				localExecutable := isFileKind(dagState.Kind) && executableMode(info.Mode(), dagState.LastSyncedExecutable)
 				if currentHash == dagState.LastSyncedHash &&
-					(dagState.Kind != SyncItemKindFile || localExecutable == dagState.LastSyncedExecutable) {
+					(!isFileKind(dagState.Kind) || localExecutable == dagState.LastSyncedExecutable) {
 					dagState.Status = StatusSynced
 				} else {
 					dagState.Status = StatusModified
@@ -1581,8 +1637,8 @@ func (s *serviceImpl) Publish(ctx context.Context, dagID, message string, force 
 		return nil, fmt.Errorf("failed to read sync item file: %w", err)
 	}
 
-	executable := dagState.Kind == SyncItemKindFile && dagState.LastSyncedExecutable
-	if info, err := os.Stat(dagFilePath); err == nil && dagState.Kind == SyncItemKindFile {
+	executable := isFileKind(dagState.Kind) && dagState.LastSyncedExecutable
+	if info, err := os.Stat(dagFilePath); err == nil && isFileKind(dagState.Kind) {
 		executable = executableMode(info.Mode(), executable)
 	}
 	perm := os.FileMode(0600)
@@ -1679,8 +1735,8 @@ func (s *serviceImpl) PublishAll(ctx context.Context, message string, dagIDs []s
 				continue
 			}
 
-			executable := dagState.Kind == SyncItemKindFile && dagState.LastSyncedExecutable
-			if info, err := os.Stat(dagFilePath); err == nil && dagState.Kind == SyncItemKindFile {
+			executable := isFileKind(dagState.Kind) && dagState.LastSyncedExecutable
+			if info, err := os.Stat(dagFilePath); err == nil && isFileKind(dagState.Kind) {
 				executable = executableMode(info.Mode(), executable)
 			}
 			perm := os.FileMode(0600)
@@ -1718,8 +1774,8 @@ func (s *serviceImpl) PublishAll(ctx context.Context, message string, dagIDs []s
 		checkedAt := time.Now()
 		content, _ := s.readItemFile(dagID, dagState.Kind, dagFilePath)
 		contentHash := ComputeContentHash(content)
-		executable := dagState.Kind == SyncItemKindFile && dagState.LastSyncedExecutable
-		if info, err := os.Stat(dagFilePath); err == nil && dagState.Kind == SyncItemKindFile {
+		executable := isFileKind(dagState.Kind) && dagState.LastSyncedExecutable
+		if info, err := os.Stat(dagFilePath); err == nil && isFileKind(dagState.Kind) {
 			executable = executableMode(info.Mode(), executable)
 		}
 		newState := s.newSyncedItemState(dagState.Kind, fileExtension, commitHash, contentHash, executable)
@@ -2326,10 +2382,14 @@ func (s *serviceImpl) Move(ctx context.Context, oldID, newID, message string, fo
 	if oldState.Kind == SyncItemKindA2APublishing && !isA2AItemID(newID) {
 		return &ValidationError{Field: "newItemId", Message: "destination must be a publishing file in the a2a folder"}
 	}
-	if oldState.Kind == SyncItemKindFile {
+	if isFileKind(oldState.Kind) {
 		item, ok := s.repoFileItem(TrackedFile{Path: newID})
-		if !ok || item.kind != SyncItemKindFile {
-			return &ValidationError{Field: "newItemId", Message: "destination must remain a supporting file"}
+		if !ok || item.kind != oldState.Kind {
+			noun := "a supporting file"
+			if oldState.Kind == SyncItemKindSkill {
+				noun = "a file of a skill"
+			}
+			return &ValidationError{Field: "newItemId", Message: "destination must remain " + noun}
 		}
 	}
 
@@ -2423,7 +2483,7 @@ func (s *serviceImpl) Move(ctx context.Context, oldID, newID, message string, fo
 		return err
 	}
 
-	executable := oldState.Kind == SyncItemKindFile && executableMode(fileInfo.Mode(), oldState.LastSyncedExecutable)
+	executable := isFileKind(oldState.Kind) && executableMode(fileInfo.Mode(), oldState.LastSyncedExecutable)
 	newRepoAbsPath := s.gitClient.GetFilePath(newRepoPath)
 	perm := os.FileMode(0600)
 	if executable {
@@ -2673,7 +2733,7 @@ func (s *serviceImpl) GetSyncItemDiff(_ context.Context, itemID string) (*SyncIt
 		}
 	}
 
-	if itemState.Kind == SyncItemKindFile {
+	if isFileKind(itemState.Kind) {
 		localExecutable := itemState.LastSyncedExecutable
 		if localInfo != nil {
 			localExecutable = executableMode(localInfo.Mode(), localExecutable)
@@ -3826,7 +3886,7 @@ func (s *serviceImpl) writeItemFile(itemID string, kind SyncItemKind, filePath s
 		return err
 	}
 	perm := os.FileMode(0600)
-	if kind == SyncItemKindFile && executable {
+	if isFileKind(kind) && executable {
 		perm = 0700
 	}
 	return safeWriteFileWithinBase(s.itemBaseDir(kind), filePath, content, perm)
@@ -3877,7 +3937,7 @@ func (s *serviceImpl) copyRepoItemFile(itemID string, kind SyncItemKind, repoPat
 		return err
 	}
 	perm := os.FileMode(0600)
-	if kind == SyncItemKindFile && executable {
+	if isFileKind(kind) && executable {
 		perm = 0700
 	}
 	return safeCopyFileWithinBases(s.gitClient.repoPath, repoPath, s.itemBaseDir(kind), filePath, perm)
@@ -3915,7 +3975,7 @@ func (s *serviceImpl) safeItemFilePath(itemID string, kind SyncItemKind, extensi
 		localID = strings.TrimPrefix(normalized, calendarsDir+"/")
 	case SyncItemKindA2APublishing:
 		localID = strings.TrimPrefix(normalized, a2aDir+"/")
-	case SyncItemKindFile:
+	case SyncItemKindFile, SyncItemKindSkill:
 		extension = ""
 	case SyncItemKindDAG:
 	default:
@@ -3965,7 +4025,7 @@ func (s *serviceImpl) itemRepoPath(itemID string, kind SyncItemKind, extension s
 
 func normalizeItemExtension(kind SyncItemKind, extension string) string {
 	switch kind {
-	case SyncItemKindFile, SyncItemKindWikiPageAsset:
+	case SyncItemKindFile, SyncItemKindSkill, SyncItemKindWikiPageAsset:
 		return ""
 	case SyncItemKindWikiPage:
 		if strings.EqualFold(extension, wikiPageExtension) {
@@ -3984,7 +4044,7 @@ func normalizeItemExtension(kind SyncItemKind, extension string) string {
 }
 
 func normalizeItemID(itemID string, kind SyncItemKind) (string, error) {
-	if kind != SyncItemKindFile {
+	if !isFileKind(kind) {
 		return normalizeDAGID(itemID)
 	}
 	if itemID == "" {
@@ -4043,7 +4103,7 @@ func (s *serviceImpl) itemBaseDir(kind SyncItemKind) string {
 		return s.calendarsDir
 	case SyncItemKindA2APublishing:
 		return s.a2aDir
-	case SyncItemKindDAG, SyncItemKindFile:
+	case SyncItemKindDAG, SyncItemKindFile, SyncItemKindSkill:
 	}
 	return s.dagsDir
 }
@@ -4110,7 +4170,7 @@ func (s *serviceImpl) syncItemFileExtension(dagID string, dagState *SyncItemStat
 		kind = dagState.Kind
 	}
 
-	if kind == SyncItemKindFile {
+	if isFileKind(kind) {
 		if dagState != nil {
 			dagState.FileExtension = ""
 		}

@@ -19,6 +19,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/a2apub"
 	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v2/internal/skill"
 	"github.com/dagucloud/dagu/v2/internal/workspace"
 )
 
@@ -50,6 +51,8 @@ const (
 	calendarsDir = "calendars"
 	// a2aDir is the repository folder of A2A publishing files.
 	a2aDir = "a2a"
+	// skillsDir is the repository folder of skills.
+	skillsDir = "skills"
 
 	// wikiPageAssetsDirName is the reserved subtree holding page attachments.
 	wikiPageAssetsDirName = ".attachments"
@@ -72,6 +75,9 @@ const (
 	// SyncItemKindA2APublishing is an A2A publishing file. Its ID is the
 	// agent ID in the a2a folder.
 	SyncItemKindA2APublishing SyncItemKind = "a2a-publishing"
+	// SyncItemKindSkill is a file of a skill in the skills folder. Like a
+	// supporting file, its ID is its path and it keeps its execute bit.
+	SyncItemKindSkill SyncItemKind = "skill"
 )
 
 // SyncItemKindForID derives the item type from its normalized ID.
@@ -83,6 +89,9 @@ func SyncItemKindForID(id string) SyncItemKind {
 	if hasWikiPrefix(id, "") {
 		return SyncItemKindWikiPage
 	}
+	if isSkillItemID(id) {
+		return SyncItemKindSkill
+	}
 	if isCalendarItemID(id) {
 		return SyncItemKindCalendar
 	}
@@ -90,6 +99,27 @@ func SyncItemKindForID(id string) SyncItemKind {
 		return SyncItemKindA2APublishing
 	}
 	return SyncItemKindDAG
+}
+
+// isSkillItemID reports whether an item ID names a file that a skill in the
+// skills folder can hold.
+func isSkillItemID(id string) bool {
+	rest, ok := strings.CutPrefix(id, skillsDir+"/")
+	if !ok {
+		return false
+	}
+	name, rel, ok := strings.Cut(rest, "/")
+	if !ok || !skill.IsSafeFolderName(name) {
+		return false
+	}
+	_, err := skill.CheckPath(rel)
+	return err == nil
+}
+
+// isFileKind reports whether items of kind are files named by their path that
+// keep their execute bit: supporting files and the files of skills.
+func isFileKind(kind SyncItemKind) bool {
+	return kind == SyncItemKindFile || kind == SyncItemKindSkill
 }
 
 // isCalendarItemID reports whether an item ID names a calendar file: a
@@ -311,13 +341,28 @@ func normalizeTrackedItems(state *State) {
 		}
 		switch itemState.Kind {
 		case "":
-			// A record without a kind predates calendar and publishing items,
-			// so a calendars/ or a2a/ ID in it names a DAG.
+			// A record without a kind predates calendar, publishing and skill
+			// items, so a calendars/, a2a/ or skills/ ID in it names a DAG.
 			itemState.Kind = SyncItemKindForID(itemID)
-			if itemState.Kind == SyncItemKindCalendar || itemState.Kind == SyncItemKindA2APublishing {
+			if itemState.Kind == SyncItemKindCalendar || itemState.Kind == SyncItemKindA2APublishing || itemState.Kind == SyncItemKindSkill {
 				itemState.Kind = SyncItemKindDAG
 			}
-		case SyncItemKindDAG, SyncItemKindWikiPage, SyncItemKindWikiPageAsset, SyncItemKindFile, SyncItemKindCalendar, SyncItemKindA2APublishing:
+		case SyncItemKindFile:
+			// The files of skills were supporting files before skill items.
+			if isSkillItemID(itemID) {
+				itemState.Kind = SyncItemKindSkill
+			}
+		case SyncItemKindDAG:
+			// A YAML file of a skill was a DAG, whose ID drops the extension.
+			if id := itemID + normalizeDAGFileExtension(itemState.FileExtension); isSkillItemID(id) {
+				delete(state.Items, itemID)
+				if _, taken := state.Items[id]; !taken {
+					itemState.Kind = SyncItemKindSkill
+					itemState.FileExtension = ""
+					state.Items[id] = itemState
+				}
+			}
+		case SyncItemKindWikiPage, SyncItemKindWikiPageAsset, SyncItemKindCalendar, SyncItemKindA2APublishing, SyncItemKindSkill:
 		default:
 			delete(state.Items, itemID)
 		}
