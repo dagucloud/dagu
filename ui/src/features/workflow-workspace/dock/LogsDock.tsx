@@ -10,11 +10,11 @@ import {
   useRef,
   useState,
   type KeyboardEvent,
-  type MouseEvent,
   type PointerEvent,
 } from 'react';
 import { IconButton } from '@/components/ui/icon-button';
 import { useMediaQuery } from '@/hooks/useMediaQuery';
+import { useMouseDrag } from '@/hooks/useMouseDrag';
 import { WIDE_QUERY } from '@/lib/breakpoints';
 import { useActiveRightPanel } from '@/contexts/RightPanelContext';
 import { useI18n } from '@/i18n/I18nProvider';
@@ -49,7 +49,8 @@ const KEYBOARD_STEP_PX = 40;
 const STEPS_NAV_ID = 'ww-run-steps-nav';
 
 interface Drag {
-  pointerId: number;
+  /** Null for a mouse, which useMouseDrag follows. */
+  pointerId: number | null;
   startY: number;
   startHeight: number;
 }
@@ -122,50 +123,29 @@ export function LogsDock({
   const [dragHeight, setDragHeight] = useState<number | null>(null);
   const height = dragHeight ?? dock.height;
 
-  // Chrome on Linux can change pointer IDs mid-drag. Follow mouse events
-  // across the document; touch and pen still use pointer capture.
-  const mouseDrag = useRef<AbortController | null>(null);
-  useEffect(() => () => mouseDrag.current?.abort(), []);
-
-  const startMouseDrag = (event: MouseEvent<HTMLDivElement>) => {
-    if (event.button !== 0 || drag.current || mouseDrag.current) return;
-    event.preventDefault();
-    const doc = event.currentTarget.ownerDocument;
-    const startY = event.clientY;
-    const bottom = dock.height + startY;
-    const controller = new AbortController();
-    mouseDrag.current = controller;
-    const options = { capture: true, signal: controller.signal };
-    const cancel = () => {
-      controller.abort();
-      mouseDrag.current = null;
-      setDragHeight(null);
-    };
-    doc.addEventListener(
-      'mousemove',
-      (move) => setDragHeight(clampDockHeight(bottom - move.clientY)),
-      options
-    );
-    doc.addEventListener(
-      'mouseup',
-      (up) => {
-        if (up.button !== 0) return;
-        cancel();
-        if (up.clientY !== startY) frame.resize(bottom - up.clientY);
-      },
-      options
-    );
-    doc.defaultView?.addEventListener('blur', cancel, options);
-  };
-
-  const endDrag = (event: PointerEvent<HTMLDivElement>) => {
+  const dragTo = (clientY: number) => {
     const current = drag.current;
-    if (current?.pointerId !== event.pointerId) return;
+    if (!current) return;
+    setDragHeight(
+      clampDockHeight(current.startHeight + current.startY - clientY)
+    );
+  };
+  // A null position ends the drag without a resize.
+  const endDrag = (clientY: number | null) => {
+    const current = drag.current;
     drag.current = null;
     setDragHeight(null);
-    if (event.clientY !== current.startY) {
-      frame.resize(current.startHeight + current.startY - event.clientY);
+    if (current && clientY !== null && clientY !== current.startY) {
+      frame.resize(current.startHeight + current.startY - clientY);
     }
+  };
+  const followMouse = useMouseDrag({
+    move: (event) => dragTo(event.clientY),
+    end: (event) => endDrag(event.clientY),
+    cancel: () => endDrag(null),
+  });
+  const endPointerDrag = (event: PointerEvent<HTMLDivElement>) => {
+    if (drag.current?.pointerId === event.pointerId) endDrag(event.clientY);
   };
 
   const onSeparatorKey = (event: KeyboardEvent<HTMLDivElement>) => {
@@ -281,29 +261,33 @@ export function LogsDock({
             tabIndex={0}
             title={ts('Resize logs')}
             className="absolute inset-x-0 -top-1 z-10 h-2 cursor-row-resize touch-none outline-none hover:bg-primary/20 focus-visible:bg-primary/30"
-            onMouseDown={startMouseDrag}
+            // A mouse press keeps its pointerdown uncancelled for
+            // useMouseDrag; its mousedown is cancelled instead.
+            onMouseDown={(event) => {
+              if (event.button === 0) event.preventDefault();
+            }}
             onPointerDown={(event) => {
-              if (event.pointerType === 'mouse' || mouseDrag.current) return;
               if (event.button !== 0) return;
-              event.preventDefault();
-              event.currentTarget.setPointerCapture(event.pointerId);
+              const mouse = event.pointerType === 'mouse';
               drag.current = {
-                pointerId: event.pointerId,
+                pointerId: mouse ? null : event.pointerId,
                 startY: event.clientY,
                 startHeight: dock.height,
               };
+              if (mouse) {
+                followMouse();
+                return;
+              }
+              event.preventDefault();
+              event.currentTarget.setPointerCapture(event.pointerId);
             }}
             onPointerMove={(event) => {
-              const current = drag.current;
-              if (current?.pointerId !== event.pointerId) return;
-              setDragHeight(
-                clampDockHeight(
-                  current.startHeight + current.startY - event.clientY
-                )
-              );
+              if (drag.current?.pointerId === event.pointerId) {
+                dragTo(event.clientY);
+              }
             }}
-            onPointerUp={endDrag}
-            onPointerCancel={endDrag}
+            onPointerUp={endPointerDrag}
+            onPointerCancel={endPointerDrag}
             onKeyDown={onSeparatorKey}
             onDoubleClick={() => frame.resize(null)}
           />
