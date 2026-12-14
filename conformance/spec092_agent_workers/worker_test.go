@@ -69,7 +69,7 @@ func TestWorkerAgentRun(t *testing.T) {
 	fake := &provider{}
 	env := modelHome(t, startOn(t, fake, outboundIP(t)))
 	dagu := harness.NewRunner(t)
-	workerHome := startDistributed(t, dagu, env, installClaude(t, dagu)...)
+	workerHome := startDistributed(t, dagu, env, installClaude(t)...)
 	dagu.WriteFile("agent_worker.yaml", fmt.Sprintf(agentRunDAG, dagu.ProjectPath(".")))
 
 	const runID = "spec092-worker-agent-run"
@@ -186,9 +186,10 @@ var fakeClaude = sync.OnceValues(func() ([]byte, error) {
 	return fileutil.ReadFile(path)
 })
 
-// installClaude puts the fake claude in the project and returns the PATH
-// that puts it first.
-func installClaude(t *testing.T, dagu *harness.Runner) []string {
+// installClaude puts the fake claude in a folder that every user can pass,
+// as a restricted user must to run it, and returns the PATH that puts it
+// first.
+func installClaude(t *testing.T) []string {
 	t.Helper()
 	data, err := fakeClaude()
 	require.NoError(t, err)
@@ -196,9 +197,20 @@ func installClaude(t *testing.T, dagu *harness.Runner) []string {
 	if runtime.GOOS == "windows" {
 		name += ".exe"
 	}
-	require.NoError(t, os.MkdirAll(dagu.ProjectPath("bin"), 0o750))
-	require.NoError(t, os.WriteFile(dagu.ProjectPath(filepath.Join("bin", name)), data, 0o755)) //nolint:gosec // the fake CLI runs
-	return []string{"PATH=" + dagu.ProjectPath("bin") + string(os.PathListSeparator) + os.Getenv("PATH")}
+	bin := openDir(t, 0o755)
+	require.NoError(t, os.WriteFile(filepath.Join(bin, name), data, 0o755)) //nolint:gosec // the fake CLI runs
+	return []string{"PATH=" + bin + string(os.PathListSeparator) + os.Getenv("PATH")}
+}
+
+// openDir makes a folder with mode in the temp folder of the host. A
+// restricted user can reach it, unlike a folder of t.TempDir.
+func openDir(t *testing.T, mode fs.FileMode) string {
+	t.Helper()
+	dir, err := os.MkdirTemp("", "spec092-")
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = fileutil.RemoveAll(dir) })
+	require.NoError(t, os.Chmod(dir, mode)) //nolint:gosec // restricted users pass or write the folder
+	return dir
 }
 
 // startDistributed starts the services with a coordinator in env's home and
@@ -206,15 +218,23 @@ func installClaude(t *testing.T, dagu *harness.Runner) []string {
 // own, which it returns.
 func startDistributed(t *testing.T, dagu *harness.Runner, env []string, workerEnv ...string) string {
 	t.Helper()
+	workerHome := t.TempDir()
+	startWorker(t, dagu, startServices(t, dagu, env, 0), "spec092-worker", workerHome, workerEnv...)
+	return workerHome
+}
+
+// startServices starts the services with a coordinator in env's home and
+// the web server on port, and returns the address of the coordinator.
+// Port 0 lets the system choose one for a test that uses no HTTP endpoint,
+// which a port from FreePort cannot share with the coordinator's.
+func startServices(t *testing.T, dagu *harness.Runner, env []string, port int) string {
+	t.Helper()
 	env = append(env, "DAGU_PEER_TOKEN="+peerToken)
 	coordinatorPort := harness.FreePort(t)
 	services := dagu.StartWithEnv(env,
 		"start-all",
 		"--host=127.0.0.1",
-		// The test uses no HTTP endpoint. Port 0 lets the system choose
-		// one, which a port from FreePort cannot share with the
-		// coordinator's.
-		"--port=0",
+		fmt.Sprintf("--port=%d", port),
 		"--dags="+dagu.ProjectPath("."),
 		"--coordinator.host=127.0.0.1",
 		"--coordinator.advertise=127.0.0.1",
@@ -222,21 +242,27 @@ func startDistributed(t *testing.T, dagu *harness.Runner, env []string, workerEn
 	)
 	t.Cleanup(services.Stop)
 	logOnFailure(t, "services", services)
-	waitForListener(t, services, fmt.Sprintf("127.0.0.1:%d", coordinatorPort))
+	coordinator := fmt.Sprintf("127.0.0.1:%d", coordinatorPort)
+	waitForListener(t, services, coordinator)
+	return coordinator
+}
 
-	workerHome := t.TempDir()
+// startWorker starts the worker id with the label spec092=true and env in
+// the Dagu home home, which polls the coordinator at address coordinator.
+func startWorker(t *testing.T, dagu *harness.Runner, coordinator, id, home string, env ...string) *harness.Process {
+	t.Helper()
 	worker := dagu.StartWithEnv(append([]string{
-		"DAGU_HOME=" + workerHome, "DAGU_PEER_TOKEN=" + peerToken, "DAGU_EXPERIMENTAL_CONNECTIONS=true",
-	}, workerEnv...),
+		"DAGU_HOME=" + home, "DAGU_PEER_TOKEN=" + peerToken, "DAGU_EXPERIMENTAL_CONNECTIONS=true",
+	}, env...),
 		"worker",
-		"--worker.id=spec092-worker",
+		"--worker.id="+id,
 		"--worker.health-port=0",
 		"--worker.labels=spec092=true",
-		fmt.Sprintf("--worker.coordinators=127.0.0.1:%d", coordinatorPort),
+		"--worker.coordinators="+coordinator,
 	)
 	t.Cleanup(worker.Stop)
-	logOnFailure(t, "worker", worker)
-	return workerHome
+	logOnFailure(t, id, worker)
+	return worker
 }
 
 // expectNoKey fails when a file under one of dirs holds modelKey.
