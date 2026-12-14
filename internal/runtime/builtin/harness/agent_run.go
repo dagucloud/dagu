@@ -454,7 +454,7 @@ func (a *agentHarness) run(ctx context.Context) error {
 		a.skills = skillSet.Definitions(masker.MaskString)
 	}
 
-	spool, err := newStdoutSpool()
+	spool, err := newStepSpool(ctx)
 	if err != nil {
 		return fmt.Errorf("agent.run: create the stdout spool: %w", err)
 	}

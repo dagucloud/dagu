@@ -537,7 +537,7 @@ func (e *harnessExecutor) runHostSubprocessOnce(ctx context.Context, cfg provide
 		args = append(gateway.args(), args...)
 	}
 
-	stdout, err := newStdoutSpool()
+	stdout, err := newStepSpool(ctx)
 	if err != nil {
 		e.exitCode = 1
 		e.mu.Unlock()
@@ -1778,6 +1778,27 @@ func newStdoutSpool() (*os.File, error) {
 	return os.CreateTemp("", "dagu-harness-stdout-*")
 }
 
+// stepSpoolName is the name of the spool in the folder that newStepSpool
+// makes for it.
+const stepSpoolName = "stdout"
+
+// newStepSpool creates the spool of the raw stdout of the step's CLI in a
+// folder of its own that the step's processes cannot write: in the private
+// folder of the step under isolation, and in the temp folder of the system
+// otherwise. cleanupStdoutSpool removes the folder with the spool.
+func newStepSpool(ctx context.Context) (*os.File, error) {
+	dir, remove, err := sandbox.FromContext(ctx).ReadOnlyDir("dagu-harness-stdout-")
+	if err != nil {
+		return nil, err
+	}
+	file, err := os.OpenFile(filepath.Join(dir, stepSpoolName), os.O_RDWR|os.O_CREATE|os.O_EXCL, 0o600) //nolint:gosec // dir is a new folder of this step.
+	if err != nil {
+		_ = remove()
+		return nil, err
+	}
+	return file, nil
+}
+
 func cleanupStdoutSpool(file *os.File) error {
 	if file == nil {
 		return nil
@@ -1786,6 +1807,9 @@ func cleanupStdoutSpool(file *os.File) error {
 	name := file.Name()
 	closeErr := file.Close()
 	removeErr := fileutil.Remove(name)
+	if removeErr == nil && filepath.Base(name) == stepSpoolName {
+		removeErr = os.Remove(filepath.Dir(name))
+	}
 	if closeErr != nil {
 		return closeErr
 	}
