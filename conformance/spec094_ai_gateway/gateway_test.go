@@ -121,15 +121,15 @@ func expectNoKey(t *testing.T, dirs ...string) {
 
 // eachFile calls visit with each file under dir and its text. It passes over
 // a file that a running service removes during the walk, and lock files,
-// which hold nothing and which Windows does not let others read while a
-// running service holds the lock.
+// such as the lock of a worker's certificate, which hold nothing and which
+// Windows does not let others read while a running service holds the lock.
 func eachFile(t *testing.T, dir string, visit func(path, text string)) {
 	t.Helper()
 	require.NoError(t, filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
 		if errors.Is(err, fs.ErrNotExist) {
 			return nil
 		}
-		if err != nil || d.IsDir() || strings.HasSuffix(path, ".flock") {
+		if err != nil || d.IsDir() || strings.HasSuffix(path, ".flock") || d.Name() == "lock" {
 			return err
 		}
 		data, err := fileutil.ReadFile(path)

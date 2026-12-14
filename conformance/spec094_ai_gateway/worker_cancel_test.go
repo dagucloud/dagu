@@ -116,6 +116,10 @@ func startHeldRun(t *testing.T, held *heldProvider, runID string) ([]string, *ha
 // a slow CI host.
 const leaseCheckBudget = 10*time.Second + 20*time.Second
 
+// runningReportWait outlasts the report of the running status that a worker
+// sends 100 ms after a run starts, with slack for a slow CI host.
+const runningReportWait = 2 * time.Second
+
 // A lost lease cancels the open stream of its attempt: once the lease of a
 // run on a worker is gone, while the worker still runs the step, the
 // coordinator ends the call to the provider at its next check of the lease,
@@ -126,6 +130,12 @@ func TestWorkerLeaseLost(t *testing.T) {
 	held := newHeldProvider()
 	const runID = "spec094-worker-lease-lost"
 	env, _, services := startHeldRun(t, held, runID)
+	// The worker reports the run's status when the step starts and 100 ms
+	// after the run starts, then not until the step ends. A report that
+	// reaches the coordinator after the lease is gone is refused, and the
+	// worker then stops the step itself, which would end the call before the
+	// coordinator's check of the lease does.
+	time.Sleep(runningReportWait)
 
 	// The coordinator removes the lease of an attempt that its worker no
 	// longer renews. The test removes it while the worker still runs.
