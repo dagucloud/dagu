@@ -33,8 +33,8 @@ On main:
 - When a task returns, the worker tries to remove the work directory and the staging directories
   that it made for the run. A removal can fail, and the worker then logs it. An abrupt end of the
   process leaves the files.
-- When isolation is lost for a restricted user, the run of the step fails and that user stays out of
-  use until the process exits. The worker keeps polling, and its later isolated steps run as its
+- When isolation is lost for a restricted user, the step fails, the run stops as Aborted, and that
+  user stays out of use until the process exits. The worker keeps polling, and its later isolated steps run as its
   other users, as [When isolation is lost](#when-isolation-is-lost) states.
 - On a worker, a `harness.run` attempt with a model connection sends its requests through the relay
   to the gateway in the coordinator, within the limits of [Spec 094](094-ai-gateway.md#status).
@@ -268,7 +268,7 @@ Isolation is lost for a restricted user when, during a sandboxed agent step or a
 clear the processes of that user, a protected `.git` entry or git folder entry changed or is
 missing, or Dagu cannot take back the access of that user to the private folder of the run
 ([Spec 103](103-agent-sandbox.md#the-check-at-the-end)), also before the step or in the undo of a step that
-failed to start. The run of the step fails. That user stays out of use in the worker until the
+failed to start. The step fails and the run stops as Aborted. That user stays out of use in the worker until the
 process exits, and the worker keeps polling and claiming runs, which run their sandboxed agent steps
 as its other users. When no user of its range is free, its sandboxed agent steps wait or fail as
 [Spec 103](103-agent-sandbox.md#pool-of-restricted-users) states. A restart of the worker, which
@@ -405,7 +405,7 @@ never goes to the proxy. On main, Dagu adds `127.0.0.1` and `localhost` to `NO_P
 | A run with an `agent.run` step, when workers match the other rules and none runs `agent.run` | The rules of [No worker that runs `agent.run`](#no-worker-that-runs-agentrun). |
 | A failed check of [Start](#start) | The worker exits with code 1. |
 | An agent step with `sandbox: true` on a worker without a sandbox | The step fails before its CLI starts ([Spec 103](103-agent-sandbox.md#default-and-errors)). |
-| Isolation lost for a restricted user | The step fails and the run stops (Spec 103). That user is out of use in the worker until the process exits, and the worker keeps polling. |
+| Isolation lost for a restricted user | The step fails and the run stops as Aborted (Spec 103). That user is out of use in the worker until the process exits, and the worker keeps polling. |
 | A run with an `agent.run` step on a worker whose coordinator does not state that it runs [its contract](#agentrun-on-a-worker) | The run fails before any step runs. |
 | A DAG of `dags` that a worker gets by name from the coordinator | The step fails before its CLI starts. |
 

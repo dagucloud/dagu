@@ -11,16 +11,14 @@ export type ConnectionTool = components['schemas']['ConnectionTool'];
 
 /**
  * The MCP servers of a connection and their tools, as the editor read them.
- * `none` for a connection without MCP servers, `unlisted` for a static mcp
- * connection, whose tools the server does not list, and `unread` while no
- * step names the connection and no field asks for them: the editor lists
- * the tools of a named connection alone. `retrying` marks a listing that
+ * `none` for a connection without MCP servers, and `unread` while no step
+ * names the connection and no field asks for them: the editor lists the
+ * tools of a named connection alone. `retrying` marks a listing that
  * failed, as a whole or for a server, while it is read again: it stays
  * shown until the new listing replaces it.
  */
 export type EditorConnectionTools =
   | { state: 'none' }
-  | { state: 'unlisted' }
   | { state: 'unread' }
   | { state: 'loading' }
   | { state: 'failed'; retrying?: boolean }

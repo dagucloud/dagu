@@ -624,6 +624,7 @@ func toConnectionResponse(conn *connection.Connection, state *connection.TokenSt
 	resp.RefreshTokenConfigured = state.RefreshToken != ""
 	resp.RefreshTokenExpiresAt = ptrOf(state.RefreshTokenExpiresAt)
 	resp.RefreshedAt = ptrOf(state.RefreshedAt)
+	resp.Generation = ptrOf(state.Generation)
 	// A connection that never connected has no grant to lack scopes in.
 	if state.Status != connection.TokenStatusPending {
 		for i, svc := range conn.Services {

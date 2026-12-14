@@ -95,6 +95,30 @@ func TestMCPServersEmpty(t *testing.T) {
 	require.NotNil(t, snapshot.Steps[0].LLM.MCPServers)
 }
 
+// A tool name that the YAML reader takes as a number when it is plain
+// loads as a string when quoted, as the editor writes it
+// (ui/src/features/visual-editor/doc/ops/fields.ts readsAsNumber).
+func TestMCPServersNumericNames(t *testing.T) {
+	t.Parallel()
+
+	for _, name := range []string{"1_000", "0b10", "0o17", "0777", "0x1f", "1.5", "0X1.0p0"} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			load := func(written string) (*ir.DAG, error) {
+				return spec.LoadYAML(context.Background(), []byte(
+					"steps:\n  - action: chat.completion\n    with:\n      provider: openai\n      model: gpt-5\n      prompt: Hi.\n      mcp_servers:\n        - connection: tracker\n          tools: ["+written+"]\n"))
+			}
+
+			dag, err := load(`"` + name + `"`)
+			require.NoError(t, err)
+			assert.Equal(t, []string{name}, dag.Steps[0].LLM.MCPServers[0].Tools)
+
+			_, err = load(name)
+			require.Error(t, err, "a plain %s is not a tool name", name)
+		})
+	}
+}
+
 // dagu validate refuses each malformed entry, naming it, and mcp_servers
 // outside a chat.completion step.
 func TestMCPServersErrors(t *testing.T) {

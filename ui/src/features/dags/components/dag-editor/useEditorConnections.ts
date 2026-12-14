@@ -23,7 +23,6 @@ type Connection = components['schemas']['Connection'];
 
 const LOADING: EditorConnections = { state: 'loading' };
 const NO_TOOLS: EditorConnectionTools = { state: 'none' };
-const UNLISTED_TOOLS: EditorConnectionTools = { state: 'unlisted' };
 const UNREAD_TOOLS: EditorConnectionTools = { state: 'unread' };
 const LOADING_TOOLS: EditorConnectionTools = { state: 'loading' };
 const FAILED_TOOLS: EditorConnectionTools = { state: 'failed' };
@@ -49,18 +48,11 @@ function listingFailed(
   );
 }
 
-// The server keeps no tools of a static mcp connection, and refuses to
-// list them.
-function isUnlisted(connection: Connection): boolean {
-  return connection.grant === ConnectionGrant.static;
-}
-
 /** Whether the connection has MCP tools to list. */
 function hasTools(connection: Connection): boolean {
   return (
-    !isUnlisted(connection) &&
-    (connection.provider === ConnectionProviderName.mcp ||
-      connection.services.length > 0)
+    connection.provider === ConnectionProviderName.mcp ||
+    connection.services.length > 0
   );
 }
 
@@ -88,10 +80,10 @@ function useChoicesRevision(
 
 /**
  * Returns the connections of the DAG's project for the editor, with the
- * tools of each one that spec names or that a field asks for with
- * `readTools`. The list is read
- * once, and the tools of each connection once, for the editor's session: a
- * keystroke reads nothing. The list, and the tools that failed to list for
+ * tools of each one that spec names, other than a static mcp connection,
+ * or that a field asks for with `readTools`. The list is read once, and the
+ * tools of each connection once for each state of it that the list shows:
+ * a keystroke reads nothing. The list, and the tools that failed to list for
  * a connection or one of its servers, are read again on refresh, and when
  * the live connection attention changes, as when a connection is
  * reconnected in another tab. A listing read again stays shown, marked
@@ -122,8 +114,10 @@ export function useEditorConnections(
   const connections = enabled ? data?.connections : undefined;
   const choicesRevision = useChoicesRevision(saved?.spec, connections);
 
-  // Tools by project and name: another project has its own connections.
-  // A key without an entry is not asked yet.
+  // Tools by project, name, status, and credential generation: another
+  // project has its own connections, and a connection whose credential
+  // changes, as by a rotation or a reconnect, lists anew. A key without an
+  // entry is not asked yet.
   const [tools, setTools] = React.useState<
     Record<string, EditorConnectionTools>
   >({});
@@ -133,8 +127,16 @@ export function useEditorConnections(
   const [refreshes, setRefreshes] = React.useState(0);
   const handledRefreshes = React.useRef(refreshes);
   const toolsKey = React.useCallback(
-    (name: string) => JSON.stringify([project, name]),
-    [project]
+    (name: string) => {
+      const listed = connections?.find((c) => c.name === name);
+      return JSON.stringify([
+        project,
+        name,
+        listed?.status,
+        listed?.generation,
+      ]);
+    },
+    [connections, project]
   );
 
   // The names, each once, of the connections with tools that spec names or
@@ -146,9 +148,18 @@ export function useEditorConnections(
     const withTools = new Set(
       connections.filter(hasTools).map((connection) => connection.name)
     );
+    // Only mcp_servers takes a static mcp connection, and its field asks
+    // for the tools of the entries it reads.
+    const scanned = new Set(
+      connections
+        .filter((c) => hasTools(c) && c.grant !== ConnectionGrant.static)
+        .map((c) => c.name)
+    );
     const names = new Set<string>();
     for (const match of spec?.matchAll(CONNECTION_FIELD) ?? []) {
-      names.add(match[3] ?? '');
+      if (scanned.has(match[3] ?? '')) {
+        names.add(match[3] ?? '');
+      }
     }
     for (const [key, name] of Object.entries(asked)) {
       if (key === toolsKey(name)) {
@@ -260,11 +271,9 @@ export function useEditorConnections(
       readFailed: Boolean(error),
       list: connections.map((connection) => ({
         ...connection,
-        tools: isUnlisted(connection)
-          ? UNLISTED_TOOLS
-          : hasTools(connection)
-            ? (tools[toolsKey(connection.name)] ?? UNREAD_TOOLS)
-            : NO_TOOLS,
+        tools: hasTools(connection)
+          ? (tools[toolsKey(connection.name)] ?? UNREAD_TOOLS)
+          : NO_TOOLS,
       })),
       refresh,
       readTools,

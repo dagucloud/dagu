@@ -118,6 +118,16 @@ describe('getBreadcrumbItems', () => {
     ]);
   });
 
+  // A skill of the same name in another project is another skill.
+  it('keeps the project of a skill in its crumbs', () => {
+    expect(
+      getBreadcrumbItems('/skills/pdf', undefined, '?project=team')
+    ).toEqual([
+      { label: 'Home', to: '/home' },
+      { label: 'Skills', to: '/skills?project=team' },
+      { label: 'pdf', to: '/skills/pdf?project=team' },
+    ]);
+  });
   it('keeps an unknown segment as its path name', () => {
     const items = getBreadcrumbItems('/dags/etl/some-page');
     expect(last(items.map((item) => item.label))).toBe('Some Page');

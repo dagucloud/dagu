@@ -2,15 +2,18 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import {
+  Scalar,
   YAMLMap,
   YAMLSeq,
   isAlias,
   isMap,
   isNode,
+  isPair,
   isScalar,
   isSeq,
+  visit,
 } from 'yaml';
-import type { Document, Node, Scalar } from 'yaml';
+import type { Document, Node } from 'yaml';
 import type {
   ApplyEditOptions,
   DagEditOp,
@@ -94,8 +97,49 @@ function entryMap(step: IndexedStep, create: boolean): YAMLMap | null {
 }
 
 /**
- * Sets the text of a scalar and keeps its quote or block style. A scalar that
- * held a number or a boolean loses its number format and its tag.
+ * Whether the server reads text written plain as a number, as `toNumber`
+ * of its YAML reader (goccy/go-yaml) decides: `0b10`, `1_000`, `0777`, and
+ * `0X1.8p1` are numbers there. Its other plain scalars match those of YAML
+ * 1.2, which the YAML library quotes itself.
+ */
+function readsAsNumber(text: string): boolean {
+  if (text === '' || text.startsWith('_')) return false;
+  const dots = text.split('.').length - 1;
+  if (dots > 1) return false;
+  const digits = text.replace(/^\+/, '').replace(/^-/, '').replace(/_/g, '');
+  if (digits.startsWith('0x')) return /^0x[0-9a-fA-F]+$/.test(digits);
+  if (digits.startsWith('0o')) return /^0o[0-7]+$/.test(digits);
+  if (digits.startsWith('0b')) return /^0b[01]+$/.test(digits);
+  if (digits.startsWith('0') && digits.length > 1 && dots === 0) {
+    return /^[0-7]+$/.test(digits);
+  }
+  if (dots === 1) {
+    // strconv.ParseFloat, with its hexadecimal form.
+    return (
+      /^(?:[0-9]+\.[0-9]*|\.[0-9]+)(?:[eE][+-]?[0-9]+)?$/.test(digits) ||
+      /^0[xX](?:[0-9a-fA-F]+\.[0-9a-fA-F]*|\.[0-9a-fA-F]+)[pP][+-]?[0-9]+$/.test(
+        digits
+      )
+    );
+  }
+  return /^[0-9]+$/.test(digits);
+}
+
+/** Quotes a plain string scalar that the server would read as a number. */
+function keepString(node: Scalar): void {
+  if (
+    typeof node.value === 'string' &&
+    (node.type === undefined || node.type === Scalar.PLAIN) &&
+    readsAsNumber(node.value)
+  ) {
+    node.type = Scalar.QUOTE_DOUBLE;
+  }
+}
+
+/**
+ * Sets the text of a scalar and keeps its quote or block style, unless the
+ * server would read the plain text as a number. A scalar that held a
+ * number or a boolean loses its number format and its tag.
  */
 function setScalarString(node: Scalar, value: string): void {
   if (node.value === value) return;
@@ -106,6 +150,7 @@ function setScalarString(node: Scalar, value: string): void {
     delete node.minFractionDigits;
   }
   node.value = value;
+  keepString(node);
 }
 
 function stringScalar(node: unknown): Scalar<string> | null {
@@ -165,6 +210,51 @@ function isNullScalar(node: unknown): boolean {
     node === null ||
     (isScalar(node) && node.value === null)
   );
+}
+
+function sharesNode(node: unknown): boolean {
+  return isAlias(node) || (isNode(node) && node.anchor !== undefined);
+}
+
+/** Whether item is a YAML merge key, `<<: *base`. */
+function isMergePair(item: unknown): boolean {
+  return (
+    isPair(item) &&
+    isScalar(item.key) &&
+    (item.key.value === '<<' || item.key.source === '<<')
+  );
+}
+
+/**
+ * Whether the field at path of the step with key, the step, or a node
+ * between them or under the field is an alias or has an anchor, or a
+ * merge key can give the field or a node over it: an edit of the field
+ * would also change the places that share the node, override what the
+ * merge gives, or fail.
+ */
+export function stepFieldShared(
+  text: string,
+  key: StepKey,
+  path: (string | number)[]
+): boolean {
+  const step = findStep(parseDocumentAsServer(text), key);
+  let node: unknown = step?.node;
+  for (const part of path) {
+    if (sharesNode(node)) return true;
+    if (isMap(node) && !node.has(part) && node.items.some(isMergePair)) {
+      return true;
+    }
+    node = isMap(node) || isSeq(node) ? node.get(part, true) : undefined;
+  }
+  if (!isNode(node)) return false;
+  let shared = false;
+  visit(node, (_, item) => {
+    if (sharesNode(item) || isMergePair(item)) {
+      shared = true;
+      return visit.BREAK;
+    }
+  });
+  return shared;
 }
 
 /**
@@ -277,7 +367,10 @@ function setField(
   writeValue(doc, container, last, value);
 }
 
-/** Sets a value; a string that replaces a string keeps its style. */
+/**
+ * Sets a value; a string that replaces a string keeps its style. Each
+ * string of the value stays a string for the server.
+ */
 function writeValue(
   doc: Document,
   container: Container,
@@ -291,6 +384,7 @@ function writeValue(
     return;
   }
   const node = doc.createNode(value);
+  visit(node, { Scalar: (_, scalar) => keepString(scalar) });
   copyLeadingTrivia(existing, node);
   putChild(container, key, node);
 }

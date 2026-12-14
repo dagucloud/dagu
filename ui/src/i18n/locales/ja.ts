@@ -6,6 +6,7 @@ import { addWorkerMessages } from '@/features/workers/add-worker/messages';
 import { workspaceMessages } from '@/features/workflow-workspace/messages';
 import { connectionMessages } from '@/pages/connections/messages';
 import { libraryMessages } from '@/pages/library/messages';
+import { skillMessages } from '@/pages/skills/messages';
 import { gitSyncMessages } from '@/pages/git-sync/messages';
 import { projectMessages } from '@/pages/projects/messages';
 import { inventoryMessages } from '@/pages/nodes/inventories/messages';
@@ -1555,6 +1556,17 @@ export const baseJapanese = {
   "Couldn't load the model choices.": 'モデルの候補を読み込めませんでした。',
   'Each entry of the model list names its own connection.':
     'モデルリストの各エントリーが自身の接続を指定します。',
+  'MCP servers': 'MCP サーバー',
+  'Add an MCP server': 'MCP サーバーを追加',
+  'Run without a person': '人の確認なしで実行',
+  '{action} steps cannot use MCP servers in this version of Dagu.':
+    'このバージョンの Dagu では、{action} ステップは MCP サーバーを使えません。',
+  'Edit this in YAML': 'YAML で編集してください',
+  'Entry {number}': 'エントリー {number}',
+  'Only the agent CLI claude can use MCP servers in this version of Dagu.':
+    'このバージョンの Dagu で MCP サーバーを使えるのはエージェント CLI claude だけです。',
+  'These MCP servers share YAML through an anchor or alias. Edit them in YAML.':
+    'これらの MCP サーバーはアンカーまたはエイリアスで YAML を共有しています。YAML で編集してください。',
   Routes: 'ルート',
   'Add entry': 'エントリを追加',
   Targets: 'ターゲット',
@@ -3521,6 +3533,7 @@ export const japanese = {
   ...connectionMessages.ja,
   ...projectMessages.ja,
   ...libraryMessages.ja,
+  ...skillMessages.ja,
   ...gitSyncMessages.ja,
   ...baseJapanese,
 } as const satisfies Record<StaticMessage, string>;

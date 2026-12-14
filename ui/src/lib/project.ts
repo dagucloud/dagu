@@ -76,10 +76,10 @@ export function persistProject(name: string): void {
 }
 
 // A page of one resource of a project: a workflow and its runs, a run, a
-// backfill, a queue, a wiki page, a connection, or a saved view.
+// backfill, a queue, a wiki page, a connection, a skill, or a saved view.
 // The router matches paths without regard to case.
 const PROJECT_RESOURCE_PAGE =
-  /^\/(dags|dag-runs|backfills|queues|wiki|connections|views)\/[^/]/i;
+  /^\/(dags|dag-runs|backfills|queues|wiki|connections|skills|views)\/[^/]/i;
 
 // The list page of each kind of resource page.
 const RESOURCE_LISTS: Record<string, string> = {
@@ -89,6 +89,7 @@ const RESOURCE_LISTS: Record<string, string> = {
   queues: '/queues',
   wiki: '/wiki',
   connections: '/connections',
+  skills: '/skills',
   // A saved view opens from the overview.
   views: '/',
 };

@@ -108,6 +108,12 @@ describe('ProjectLinkSync', () => {
     );
   });
 
+  // A skill of the same name in another project is another skill.
+  it('names the selected project in the address of a skill', async () => {
+    renderLink('/skills/pdf');
+    await waitFor(() => expect(location()).toBe('/skills/pdf?project=default'));
+  });
+
   // A saved view belongs to its project too.
   it('names the selected project in the address of a saved view', async () => {
     renderLink('/views/v1');
