@@ -105,11 +105,10 @@ export function localDagNames(text: string): string[] {
   return parseAllDocumentsAsServer(text)
     .slice(1)
     .flatMap((doc) => {
-      const name = isMap(doc.contents)
+      const node: unknown = isMap(doc.contents)
         ? doc.contents.get('name', true)
         : undefined;
-      return isScalar(name) && typeof name.value === 'string'
-        ? [name.value.trim()]
-        : [];
+      const name: unknown = isScalar(node) ? node.value : undefined;
+      return typeof name === 'string' ? [name.trim()] : [];
     });
 }
