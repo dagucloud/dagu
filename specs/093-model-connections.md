@@ -658,6 +658,7 @@ and its consumer accept:
 | `chat.completion` | `anthropic-messages`, `openai-chat` |
 | `claude` | `anthropic-messages` |
 | `codex` | `openai-responses` |
+| `goose` | `anthropic-messages`, `openai-responses`, `openai-chat` |
 | `opencode` | `anthropic-messages`, `openai-chat` |
 | `pi` | `anthropic-messages`, `openai-responses`, `openai-chat` |
 
@@ -711,13 +712,14 @@ For a step with a model connection, an adapter:
 ### CLIs
 
 The values come from the help and documentation of Claude Code 2.1.332,
-codex-cli 0.172.0, opencode 1.18.32, and pi 1.10.0. Each adapter's
-conformance test confirms them.
+codex-cli 0.172.0, goose 1.63.0, opencode 1.18.32, and pi 1.10.0. Each
+adapter's conformance test confirms them.
 
 | CLI | Gateway | Removed | Model | Effort |
 | --- | --- | --- | --- | --- |
 | `claude` | `ANTHROPIC_BASE_URL`, `ANTHROPIC_API_KEY` | Every other `ANTHROPIC_` variable, every `CLAUDE_CODE_USE_` variable, `CLAUDE_CODE_OAUTH_TOKEN`. A new, empty `CLAUDE_CONFIG_DIR` for each attempt, with `--setting-sources user`, so no project or local settings file loads. `CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST=1`, so the CLI ignores the provider, endpoint, and credential variables of any settings file | `--model` | `--effort`: `low` to `max` |
 | `codex` | `-c model_provider=dagu`, and `model_providers.dagu` with the relay `base_url`, `wire_api = "responses"`, and `env_key`, a variable that holds the relay secret, as command-line overrides, which the CLI reads above its user and project config files | Every `OPENAI_` and `CODEX_` variable, `OPENAI_API_KEY`, `OPENAI_BASE_URL`, and `CODEX_API_KEY` among them. A new, empty `CODEX_HOME` for each attempt, so no login and no user config loads; a project config cannot set the provider | `-m` | `model_reasoning_effort`: the levels the model lists |
+| `goose` | `GOOSE_PROVIDER=anthropic` with `ANTHROPIC_HOST`, or `GOOSE_PROVIDER=openai` with `OPENAI_HOST` and `OPENAI_BASE_PATH` `responses` or `chat/completions`, which keeps the protocol whatever the model ID. The secret is `ANTHROPIC_API_KEY` and `OPENAI_API_KEY`. The openai provider also reads `GET /models` of the relay when it starts | Every `GOOSE_`, `OPENAI_`, and `ANTHROPIC_` variable, since goose reads each key of its config from a variable of the same name. A new, empty `GOOSE_PATH_ROOT` for each attempt, so no login and no user config loads, and `GOOSE_DISABLE_KEYRING=1`, so no key of the keyring of the system loads | `--model` | None: goose sends an effort only for a model of its own catalog, so a step on a connection with `effort` fails validation with `effort_unsupported` |
 | `opencode` | A `dagu` provider in `OPENCODE_CONFIG_CONTENT`, the only one of `enabled_providers`, with the AI SDK package of the protocol, the relay `baseURL`, and the secret as `{env:<variable>}` | Every `OPENCODE_` variable but `OPENCODE_PERMISSION`, `OPENCODE_AUTH_CONTENT`, `OPENCODE_API_KEY`, `OPENCODE_CONFIG`, and `OPENCODE_CONFIG_DIR` among them. `OPENCODE_DISABLE_PROJECT_CONFIG=1`, so no project config or project `.opencode` folder loads. A new, empty folder for each attempt as `XDG_CONFIG_HOME` and `XDG_DATA_HOME`, so no login and no global config loads | `-m dagu/<model>` | `--variant`, with the model marked as one that reasons, since opencode applies a variant only to such a model |
 | `pi` | A `dagu` provider in a generated `models.json`, with the relay `baseUrl`, the `api` of the protocol, and the secret as `$<variable>`, and a `settings.json` that turns off the retries of the CLI. Both are in a new `PI_CODING_AGENT_DIR` for each attempt, a private folder where the CLI keeps its state and its sessions | `PI_CODING_AGENT_DIR`, `PI_CODING_AGENT_SESSION_DIR`, and `PI_PACKAGE_DIR`, so no login and no user settings load; `--agent-dir` is an `option_conflict`. Project-local files, with `--no-approve`, so no project settings, extensions, packages, or project skills load. Instruction files such as `AGENTS.md`, with `--no-context-files`, and the skills of the user, with `--no-skills` | `--provider dagu --model <model>` | `--thinking`: `low` to `xhigh`, with the model marked as one that reasons, since pi applies a level only to such a model |
 
