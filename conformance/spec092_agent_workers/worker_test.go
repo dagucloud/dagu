@@ -171,8 +171,13 @@ func modelHome(t *testing.T, baseURL string) []string {
 	return []string{"DAGU_HOME=" + home, "DAGU_DATA_DIR=" + cfg.Paths.DataDir, "DAGU_EXPERIMENTAL_CONNECTIONS=true"}
 }
 
-// fakeClaude builds testdata/claude.go once for every test that uses it.
+// fakeClaude builds testdata/claude.go once for every test that uses it. A
+// run as root reads the build that DAGU_TEST_FAKE_CLAUDE names instead, so
+// that root builds nothing.
 var fakeClaude = sync.OnceValues(func() ([]byte, error) {
+	if path := os.Getenv("DAGU_TEST_FAKE_CLAUDE"); path != "" {
+		return fileutil.ReadFile(path)
+	}
 	dir, err := os.MkdirTemp("", "spec092-claude-")
 	if err != nil {
 		return nil, err

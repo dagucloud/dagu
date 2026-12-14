@@ -125,8 +125,10 @@ func TestWorkDirCleanupFailure(t *testing.T) {
 	// lets the test remove it again.
 	tmp := t.TempDir()
 	t.Cleanup(func() { allowRemoval(tmp) })
+	// Each command of the runner gets a new home without one of its own.
+	env := []string{"DAGU_HOME=" + t.TempDir()}
 	dagu := harness.NewRunner(t)
-	worker := startWorker(t, dagu, startServices(t, dagu, nil, 0), "spec092-worker", t.TempDir(), "TMPDIR="+tmp)
+	worker := startWorker(t, dagu, startServices(t, dagu, env, 0), "spec092-worker", t.TempDir(), "TMPDIR="+tmp)
 	dagu.WriteFile("locked.yaml", `worker_selector:
   spec092: "true"
 steps:
@@ -134,8 +136,8 @@ steps:
     run: mkdir -p locked/sub && touch locked/sub/file && chmod 0500 locked/sub
 `)
 
-	enqueue(dagu, nil, "spec092-locked", "locked.yaml")
-	dagu.WaitForStatus(nil, "spec092-locked", "locked.yaml", "Succeeded")
+	enqueue(dagu, env, "spec092-locked", "locked.yaml")
+	dagu.WaitForStatus(env, "spec092-locked", "locked.yaml", "Succeeded")
 	require.Eventually(t, func() bool {
 		return strings.Contains(worker.Output(), "Failed to remove temp work dir")
 	}, harness.WaitTimeout(t), 50*time.Millisecond, "the worker logs the failed removal")
@@ -143,7 +145,7 @@ steps:
 
 // A run that needs a sandbox waits while only a worker without one matches
 // it, and goes to a worker with a sandbox once one polls, where its agent
-// step runs as a restricted user (Spec 092, "Match").
+// step runs as its restricted user (Spec 092, "Match").
 func TestRootPlacement(t *testing.T) {
 	t.Parallel()
 	requireIsolation(t)
@@ -160,7 +162,7 @@ func TestRootPlacement(t *testing.T) {
 	const runID = "spec092-placement"
 	enqueue(dagu, env, runID, "sandbox_agent.yaml")
 	waitForSandboxWait(t, port, "sandbox_agent", runID)
-	startWorker(t, dagu, coordinator, "spec092-sandbox", sandboxHome(t, first, 2), path...)
+	startWorker(t, dagu, coordinator, "spec092-sandbox", sandboxHome(t, first, 1), path...)
 	dagu.WaitForStatus(env, runID, "sandbox_agent.yaml", "Succeeded")
 
 	require.Equal(t, []string{"POST /v1/messages " + modelKey}, fake.requests())
@@ -178,8 +180,10 @@ func TestRootTwoRunsAtOnce(t *testing.T) {
 	env := modelHome(t, startOn(t, fake, outboundIP(t)))
 	dagu := harness.NewRunner(t)
 	path := installClaude(t)
-	startWorker(t, dagu, startServices(t, dagu, env, 0), "spec092-sandbox", sandboxHome(t, first, 2), path...)
 	meet := openDir(t, os.ModeSticky|0o777)
+	startWorker(t, dagu, startServices(t, dagu, env, 0), "spec092-sandbox", sandboxHome(t, first, 2), path...)
+	// A CLI that waits for its peer ends before the worker stops.
+	t.Cleanup(func() { release(meet) })
 
 	// The runs of one DAG would take turns in its queue.
 	names := []string{"meet_a", "meet_b"}
@@ -202,9 +206,10 @@ func TestRootTwoRunsAtOnce(t *testing.T) {
 
 // Isolation is lost for the restricted user of a step that leaves a tree in
 // the work directory deeper than Dagu walks. Its step fails and its run
-// stops, while another run that is active at the time goes on. The user
-// stays out of use: the worker keeps polling, and its next sandboxed agent
-// step runs as another user (Spec 092, "When isolation is lost").
+// stops as aborted, while another run that is active at the time goes on.
+// The user stays out of use: the worker keeps polling, and its next
+// sandboxed agent step runs as a user other than the lost one (Spec 092,
+// "When isolation is lost").
 func TestRootIsolationLost(t *testing.T) {
 	t.Parallel()
 	requireIsolation(t)
@@ -213,27 +218,42 @@ func TestRootIsolationLost(t *testing.T) {
 	env := modelHome(t, startOn(t, fake, outboundIP(t)))
 	dagu := harness.NewRunner(t)
 	path := installClaude(t)
-	startWorker(t, dagu, startServices(t, dagu, env, 0), "spec092-sandbox", sandboxHome(t, first, 3), path...)
 	held := openDir(t, os.ModeSticky|0o777)
+	port := harness.FreePort(t)
+	startWorker(t, dagu, startServices(t, dagu, env, port), "spec092-sandbox", sandboxHome(t, first, 3), path...)
+	// The held CLI ends before the worker stops.
+	t.Cleanup(func() { release(held) })
 	writeSandboxDAG(dagu, "held", "hold "+held)
 	writeSandboxDAG(dagu, "lost", "deep")
 	writeSandboxDAG(dagu, "after", reviewPrompt)
 
 	enqueue(dagu, env, "spec092-held", "held.yaml")
-	harness.WaitForFileContent(t, filepath.Join(held, strconv.Itoa(first)), "")
+	require.Eventually(t, func() bool {
+		marks, err := os.ReadDir(held)
+		return err == nil && len(marks) == 1
+	}, harness.WaitTimeout(t), 50*time.Millisecond, "the held CLI marks its user")
 	enqueue(dagu, env, "spec092-lost", "lost.yaml")
 	dagu.WaitForStatus(env, "spec092-lost", "lost.yaml", "Aborted")
 	enqueue(dagu, env, "spec092-after", "after.yaml")
 	dagu.WaitForStatus(env, "spec092-after", "after.yaml", "Succeeded")
-	require.NoError(t, os.WriteFile(filepath.Join(held, "release"), nil, 0o600))
+	release(held)
 	dagu.WaitForStatus(env, "spec092-held", "held.yaml", "Succeeded")
 
-	reason := false
-	eachFile(t, strings.TrimPrefix(env[0], "DAGU_HOME="), func(_, text string) {
-		reason = reason || strings.Contains(text, "the tree is deeper than 256 folders")
-	})
-	require.True(t, reason, "the run of the lost user gives the reason")
-	require.Equal(t, map[string]int{"hold " + held: first, "deep": first + 1, reviewPrompt: first + 2}, cliUsers(t, env))
+	lost, err := runDetails(port, "lost", "spec092-lost")
+	require.NoError(t, err)
+	require.Len(t, lost.Nodes, 1)
+	step := lost.Nodes[0]
+	require.Equal(t, "code", step.Step.Name)
+	require.Equal(t, api.NodeStatusLabelFailed, step.StatusLabel)
+	require.NotNil(t, step.Error)
+	require.Contains(t, *step.Error, "the tree is deeper than 256 folders")
+
+	// Three distinct users of the range: the step after the loss runs as
+	// neither the lost user nor the held one.
+	users := cliUsers(t, env)
+	require.Len(t, users, 3)
+	require.ElementsMatch(t, []int{first, first + 1, first + 2},
+		[]int{users["hold "+held], users["deep"], users[reviewPrompt]})
 }
 
 // writeSandboxDAG writes sandboxDAG with prompt to the file <name>.yaml.
@@ -261,18 +281,11 @@ func sandboxHome(t *testing.T, uid, size int) string {
 // NoMatchingWorker and a message that names the sandbox.
 func waitForSandboxWait(t *testing.T, port int, dag, runID string) {
 	t.Helper()
-	url := fmt.Sprintf("http://127.0.0.1:%d/api/v1/dag-runs/%s/%s", port, dag, runID)
 	require.EventuallyWithT(t, func(c *assert.CollectT) {
-		resp, err := http.Get(url)
+		run, err := runDetails(port, dag, runID)
 		if !assert.NoError(c, err) {
 			return
 		}
-		defer func() { _ = resp.Body.Close() }()
-		var details api.GetDAGRunDetails200JSONResponse
-		if !assert.Equal(c, http.StatusOK, resp.StatusCode) || !assert.NoError(c, json.NewDecoder(resp.Body).Decode(&details)) {
-			return
-		}
-		run := details.DagRunDetails
 		assert.Equal(c, api.StatusLabelQueued, run.StatusLabel)
 		if !assert.NotNil(c, run.Conditions) {
 			return
@@ -288,6 +301,28 @@ func waitForSandboxWait(t *testing.T, port int, dag, runID string) {
 			assert.Contains(c, condition.Message, "sandbox", kind)
 		}
 	}, harness.WaitTimeout(t), 100*time.Millisecond)
+}
+
+// runDetails returns the details of the run runID of dag that the server on
+// port reports.
+func runDetails(port int, dag, runID string) (api.DAGRunDetails, error) {
+	resp, err := http.Get(fmt.Sprintf("http://127.0.0.1:%d/api/v1/dag-runs/%s/%s", port, dag, runID))
+	if err != nil {
+		return api.DAGRunDetails{}, err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusOK {
+		return api.DAGRunDetails{}, fmt.Errorf("GET run %s of %s: %s", runID, dag, resp.Status)
+	}
+	var details api.GetDAGRunDetails200JSONResponse
+	err = json.NewDecoder(resp.Body).Decode(&details)
+	return details.DagRunDetails, err
+}
+
+// release ends the wait of a fake claude on dir: a CLI that holds sees the
+// file release, and one that meets sees a second entry.
+func release(dir string) {
+	_ = os.WriteFile(filepath.Join(dir, "release"), nil, 0o600)
 }
 
 // ranAs matches the line of the fake claude that names its user and prompt.
