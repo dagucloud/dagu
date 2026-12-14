@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -78,10 +79,22 @@ type project struct {
 
 func newProject(t *testing.T) *project {
 	t.Helper()
-	stub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	return newProjectOn(t, "127.0.0.1")
+}
+
+// newProjectOn is newProject with the stub of the model API on the address
+// host. A run on a worker needs one that is not local to the coordinator.
+func newProjectOn(t *testing.T, host string) *project {
+	t.Helper()
+	listener, err := net.Listen("tcp", net.JoinHostPort(host, "0"))
+	require.NoError(t, err)
+	stub := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		t.Errorf("the model API got %s %s", r.Method, r.URL.Path)
 		w.WriteHeader(http.StatusInternalServerError)
 	}))
+	_ = stub.Listener.Close()
+	stub.Listener = listener
+	stub.Start()
 	t.Cleanup(stub.Close)
 
 	ctx := context.Background()
