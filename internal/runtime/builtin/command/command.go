@@ -89,7 +89,7 @@ func (e *commandExecutor) Run(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
-		stdin, err := os.Open(stdinPath)
+		stdin, err := os.Open(stdinPath) // #nosec G304 -- the path comes from the workflow.
 		if err != nil {
 			return fmt.Errorf("failed to open stdin file %q: %w", stdinPath, err)
 		}

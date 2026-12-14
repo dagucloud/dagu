@@ -94,11 +94,30 @@ func TestPublishSkillIgnoresRuntimeCache(t *testing.T) {
 	require.Equal(t, "revision 2", string(data))
 }
 
+// A copy published from the skills directory stays Dagu's to replace when
+// the same name later comes from GitHub, also when the copy holds a file
+// that the comparison of an installed copy leaves out.
+func TestPublishSkillReplacesCopyOfOtherOrigin(t *testing.T) {
+	t.Parallel()
+	project, github, workDir := t.TempDir(), t.TempDir(), t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(project, "SKILL.md"), []byte("project"), 0o600))
+	require.NoError(t, os.Mkdir(filepath.Join(project, "assets"), 0o750))
+	require.NoError(t, os.WriteFile(filepath.Join(project, "assets", "metadata.json"), []byte("{}"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(github, "SKILL.md"), []byte("github"), 0o600))
+
+	require.NoError(t, publishSkill(context.Background(), workDir, project, ".agents", "implement", projectSkillOrigin))
+	require.NoError(t, publishSkill(context.Background(), workDir, github, ".agents", "implement", skillOrigin("owner/repo")))
+	data, err := fileutil.ReadFile(filepath.Join(workDir, ".agents", "skills", "implement", "SKILL.md"))
+	require.NoError(t, err)
+	require.Equal(t, "github", string(data))
+}
+
 func TestSkillPrompt(t *testing.T) {
 	t.Parallel()
-	prompt := skillPrompt("Implement", []ir.HarnessSkill{{Name: "test-driven-development"}})
-	require.Contains(t, prompt, "Implement")
-	require.Contains(t, prompt, "test-driven-development")
+	workDir := t.TempDir()
+	prompt := skillPrompt(workDir, []installedSkill{{name: "test-driven-development", root: ".agents"}, {name: "refund-policy", root: ".claude"}})
+	require.Contains(t, prompt, "test-driven-development at "+filepath.Join(workDir, ".agents", "skills", "test-driven-development", "SKILL.md"))
+	require.Contains(t, prompt, "refund-policy at "+filepath.Join(workDir, ".claude", "skills", "refund-policy", "SKILL.md"))
 	require.Empty(t, agentcli.Invocation{}.Flags(map[string]any{"skills": []any{"ignored"}}))
 }
 
@@ -113,18 +132,38 @@ func TestSkillProviderMapping(t *testing.T) {
 	} {
 		t.Run(provider, func(t *testing.T) {
 			cfg := cliConfig(t, provider)
-			require.NoError(t, configureSkillProvider(&cfg))
+			require.NoError(t, configureSkillProvider(&cfg, true))
 			require.Equal(t, agent, cfg.skillAgent.ID)
 		})
 	}
 	for _, provider := range []string{"aider", "deepseek"} {
 		cfg := cliConfig(t, provider)
-		require.Error(t, configureSkillProvider(&cfg))
+		require.Error(t, configureSkillProvider(&cfg, true))
 	}
-	require.Error(t, configureSkillProvider(&providerConfig{name: "claude", definition: &ir.HarnessDefinition{}}))
+	require.Error(t, configureSkillProvider(&providerConfig{name: "claude", definition: &ir.HarnessDefinition{}}, true))
 	managed := cliConfig(t, "opencode")
 	managed.required = true
-	require.Error(t, configureSkillProvider(&managed))
+	require.Error(t, configureSkillProvider(&managed, false))
+}
+
+// Skills of the skills directory go to any provider that runs on this host,
+// in the shared folder when the provider has no folder of its own.
+func TestProjectSkillProviders(t *testing.T) {
+	t.Parallel()
+	for name, cfg := range map[string]providerConfig{
+		"CLI without a skills folder": cliConfig(t, "aider"),
+		"harnesses entry":             {name: "mycli", definition: &ir.HarnessDefinition{Binary: "mycli"}},
+	} {
+		require.NoError(t, configureSkillProvider(&cfg, false), name)
+		require.Equal(t, ".agents", cfg.skillRoot, name)
+	}
+	claude := cliConfig(t, "claude")
+	require.NoError(t, configureSkillProvider(&claude, false))
+	require.Equal(t, ".claude", claude.skillRoot)
+	remote := providerConfig{name: "remote", definition: &ir.HarnessDefinition{
+		Protocol: ir.HarnessProtocolACP, Transport: ir.HarnessTransportWebSocket, URL: "wss://agent.example.com",
+	}}
+	require.ErrorContains(t, configureSkillProvider(&remote, false), "remote ACP agent")
 }
 
 // cliConfig returns the attempt of the built-in CLI provider.
@@ -135,10 +174,13 @@ func cliConfig(t *testing.T, provider string) providerConfig {
 	return cfg
 }
 
-// skillAgent returns the skills installer agent of the built-in CLI provider.
-func skillAgent(t *testing.T, provider string) *agentcli.SkillAgent {
+// skillConfig returns the attempt of the built-in CLI provider, configured for
+// skills from GitHub.
+func skillConfig(t *testing.T, provider string) providerConfig {
 	t.Helper()
-	return cliConfig(t, provider).cli.SkillAgent
+	cfg := cliConfig(t, provider)
+	require.NoError(t, configureSkillProvider(&cfg, true))
+	return cfg
 }
 
 func TestStagedSkillRoots(t *testing.T) {

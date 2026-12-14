@@ -1194,6 +1194,9 @@ message FetchSkillFilesRequest {
   // The versions that the worker holds: raw SHA-256 digests, concatenated,
   // at most 64.
   bytes skill_hashes = 8;
+  // The versions of skill_hashes also name the files with an execute bit.
+  // A worker without it names a version by the hash of the skill alone.
+  bool execute_bit_versions = 9;
 }
 
 // One part of the files of a skill. A chunk with a path starts the file of
@@ -1206,6 +1209,7 @@ message SkillFileChunk {
   int64 size = 2;
   bytes data = 3;   // At most 65536 bytes
   string held_hash = 4;  // The version that the worker holds and the skill has now
+  bool executable = 5;   // The file has an execute bit; set with path
 }
 
 // MCPCaller names the step of an attempt dispatched to the calling worker

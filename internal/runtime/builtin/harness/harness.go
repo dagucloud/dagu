@@ -67,7 +67,13 @@ type providerConfig struct {
 	managed    bool
 	required   bool
 	modeReason string
+	// skillAgent is the agent of the provider in the skills installer, or
+	// nil when the installer does not know the provider.
 	skillAgent *agentcli.SkillAgent
+	// skillRoot is the folder of the working directory whose skills folder
+	// gets the skills of the step for the attempt, or "" when the step has
+	// none.
+	skillRoot string
 	// connection is the model connection of an attempt of a CLI with an
 	// adapter, or "". model and effort are the model and the effort level
 	// of an attempt on it, or "" for none.
@@ -120,6 +126,9 @@ type harnessExecutor struct {
 	// mcpSession is the MCP gateway policy of the latest attempt, whose
 	// holds of a 429 the next attempt keeps.
 	mcpSession *agenttools.MCPSession
+	// skillPrompt ends the prompt of the current attempt: it names the
+	// skills of the step and where the attempt's provider finds them.
+	skillPrompt string
 
 	// container-run state (SDK path); set under mu while a containerized step runs
 	containerClient *dockerexec.Client
@@ -303,12 +312,13 @@ func (e *harnessExecutor) effectivePrompt() string {
 }
 
 func (e *harnessExecutor) pushBackPrompt() string {
+	prompt := e.prompt + e.skillPrompt
 	if e.pushBackIteration == 0 {
-		return e.prompt
+		return prompt
 	}
 
 	var sb strings.Builder
-	sb.WriteString(e.prompt)
+	sb.WriteString(prompt)
 	sb.WriteString("\n\n## Push-back Context\n\n")
 	fmt.Fprintf(&sb, "Push-back iteration: %d\n", e.pushBackIteration)
 	if e.pushBackPreviousStdout != "" {
@@ -335,8 +345,8 @@ func (e *harnessExecutor) Run(ctx context.Context) error {
 	var lastErr error
 
 	for i, cfg := range e.configs {
-		if len(e.skills) > 0 {
-			if err := e.provisionSkills(ctx, cfg.skillAgent); err != nil {
+		if cfg.skillRoot != "" {
+			if err := e.provisionSkills(ctx, cfg); err != nil {
 				e.mu.Lock()
 				stopCode := e.acpStopCode
 				stopped := e.stopRequested
@@ -1132,16 +1142,15 @@ func newHarness(ctx context.Context, step ir.Step) (executor.Executor, error) {
 	}
 
 	prompt := extractPrompt(step)
-	if len(skills) > 0 {
+	if len(skills) > 0 || len(step.HarnessSkills) > 0 {
 		for i := range configs {
-			if err := configureSkillProvider(&configs[i]); err != nil {
+			if err := configureSkillProvider(&configs[i], len(skills) > 0); err != nil {
 				return nil, err
 			}
 			if err := validateSkillWorkingDirectory(configs[i], env.WorkingDir); err != nil {
 				return nil, err
 			}
 		}
-		prompt = skillPrompt(prompt, skills)
 	}
 	if err := checkMCPServers(step, env.DAG, configs, prompt); err != nil {
 		return nil, err

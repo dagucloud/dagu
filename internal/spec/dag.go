@@ -4128,7 +4128,16 @@ func composeHandlerOn(inherited, current ir.HandlerOn) (ir.HandlerOn, error) {
 		{current.Wait, dest.HandlerOn.Wait},
 	} {
 		authored, effective := pair[0], pair[1]
-		if authored == nil || effective == nil || authored.ExecutorConfig.Type != "harness" {
+		if authored == nil || effective == nil {
+			continue
+		}
+		// A handler of another action, agent.run included, which compiles
+		// to harness, names none of the skills of an inherited harness.run
+		// handler.
+		if authored.ExecutorConfig.Type != "harness" || authored.AgentRun != nil {
+			if authored.ExecutorConfig.Type != "" {
+				effective.HarnessSkills = nil
+			}
 			continue
 		}
 		if authored.HarnessMCPServers != nil && len(authored.HarnessMCPServers) == 0 {
@@ -4138,6 +4147,8 @@ func composeHandlerOn(inherited, current ir.HandlerOn) (ir.HandlerOn, error) {
 		if !ok {
 			continue
 		}
+		// The list replaces the inherited one, skill names included.
+		effective.HarnessSkills = authored.HarnessSkills
 		skills, err := ir.ParseHarnessSkills(raw)
 		if err == nil && len(skills) == 0 {
 			effective.ExecutorConfig.Config = cloneMap(effective.ExecutorConfig.Config)

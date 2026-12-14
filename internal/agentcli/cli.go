@@ -8,7 +8,6 @@
 package agentcli
 
 import (
-	"cmp"
 	"fmt"
 	"maps"
 	"slices"
@@ -41,14 +40,8 @@ type SkillAgent struct {
 	// ID names the agent to the installer.
 	ID string
 	// Root is the project folder where the installer puts the skills of the
-	// agent, when it is not .agents.
+	// agent, or "" for .agents, the folder that most agents read.
 	Root string
-}
-
-// ProjectDir returns the project folder where the installer puts the skills
-// of the agent.
-func (s *SkillAgent) ProjectDir() string {
-	return cmp.Or(s.Root, ".agents")
 }
 
 // registry holds every defined CLI by name.
