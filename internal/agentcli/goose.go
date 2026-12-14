@@ -4,6 +4,15 @@
 package agentcli
 
 import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io/fs"
+	"math"
+	"os"
+	"runtime"
+	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/dagucloud/dagu/v2/internal/connection"
@@ -33,6 +42,26 @@ func init() {
 			Use:       useGooseConnection,
 			Environ:   gooseEnvironment,
 			Config:    gooseRelayRoute,
+		},
+		MCP: &MCP{
+			Prefix:      gooseToolPrefix,
+			MaxToolName: gooseMaxToolName,
+			Deliver:     gooseDeliver,
+		},
+		Agent: &Driver{
+			Preflight: checkGooseHost,
+			Build:     gooseCommand,
+			Read:      parseGooseStream,
+			System:    &SystemInput{},
+			// goose has no tool that reads or searches files, and its shell
+			// tool takes no command patterns of Spec 090.
+			Tools:         gooseTools,
+			Skills:        SkillFiles{Dir: gooseSkillsDir},
+			Schema:        &SchemaInput{},
+			Turns:         CLITurns{},
+			BridgeMissed:  gooseBridgeMissed,
+			GatewayMissed: gooseGatewayMissed,
+			ToolCalls:     gooseToolCalls,
 		},
 	})
 }
@@ -114,4 +143,225 @@ func gooseEnvironment(env []string, _, secret, pathRoot string) []string {
 	out = LoopbackNoProxy(out)
 	return append(out, goosePathRootEnv+"="+pathRoot, gooseNoKeyringEnv+"=1",
 		"ANTHROPIC_API_KEY="+secret, "OPENAI_API_KEY="+secret)
+}
+
+// The goose driver of Spec 091, "The provider goose": `goose run` takes a
+// recipe of the attempt that holds the prompt, the system text, the
+// extensions, and the schema, and writes one JSON event per line.
+
+const (
+	// gooseRecipeFile names the recipe of an attempt.
+	gooseRecipeFile = "recipe.json"
+	// gooseSkillsDir is the folder of the skills of the user below HOME, and
+	// so below the agent directory, which is HOME when a skill is mounted.
+	gooseSkillsDir = ".agents/skills"
+	// gooseMaxToolName is the longest tool name that goose passes to a model
+	// as it is. goose cuts a longer name and adds a hash to it.
+	gooseMaxToolName = 64
+	// gooseCallCeilingSec is the time limit of goose for a request to a
+	// loopback MCP server with no CallTimeout: one year.
+	gooseCallCeilingSec = 365 * 24 * 60 * 60
+	// gooseSystemConfig is the configuration of the system that goose reads
+	// on Linux and macOS, whatever its GOOSE_PATH_ROOT.
+	gooseSystemConfig = "/etc/goose/config.yaml"
+)
+
+// gooseTools are the built-in tools of goose: the tools of its platform
+// extension developer.
+var gooseTools = ToolControl{"write": {"write"}, "edit": {"edit"}}
+
+// gooseAgentEnv are the variables of every attempt of goose beyond those of
+// its adapter.
+var gooseAgentEnv = []string{
+	// goose runs each tool call and asks no one.
+	"GOOSE_MODE=auto",
+	// No hint file, such as AGENTS.md or .goosehints, reaches the model.
+	"CONTEXT_FILE_NAMES=[]",
+	// goose asks the model for no title of the session.
+	"GOOSE_DISABLE_SESSION_NAMING=true",
+}
+
+// errGooseOnWindows refuses a step of goose in a process on Windows, where
+// goose looks for the skills of the user in the profile folder, whatever
+// HOME holds.
+var errGooseOnWindows = errors.New(`agent.run: this version of Dagu does not run the provider "goose" on Windows`)
+
+// checkGooseHost fails a step of goose before its CLI starts on Windows, and
+// while the host has the configuration of the system of goose. goose reads
+// that file beside its own config, and a key of it that no variable of the
+// attempt sets, such as a lead model or a system prompt file, can change
+// the model route or the instructions of the CLI.
+func checkGooseHost() error {
+	if runtime.GOOS == "windows" {
+		return errGooseOnWindows
+	}
+	if _, err := os.Lstat(gooseSystemConfig); !errors.Is(err, fs.ErrNotExist) {
+		return fmt.Errorf("agent.run: goose reads %s of the host, which can change the model route or the instructions of the CLI; a goose step does not run while it exists", gooseSystemConfig)
+	}
+	return nil
+}
+
+// gooseCommand is the Command of goose: `goose run` with the recipe of the
+// attempt, in a read-only file of its own. The prompt is in the recipe, so a
+// prompt that starts with "-" is never an option. HOME is the agent
+// directory when a skill is mounted, and the empty config directory of the
+// attempt otherwise, so goose finds no skill of the user.
+func gooseCommand(in Input) (Command, error) {
+	recipe, err := gooseRecipeOf(in)
+	if err != nil {
+		return Command{}, err
+	}
+	path, err := in.Files.ReadOnly(gooseRecipeFile, recipe)
+	if err != nil {
+		return Command{}, fmt.Errorf("write the recipe of goose: %w", err)
+	}
+	args := []string{"run", "--no-session", "--output-format", "stream-json", "--recipe", path}
+	if in.Model != "" {
+		args = append(args, "--"+gooseModelFlag, in.Model)
+	}
+	if in.MaxTurns != nil {
+		args = append(args, "--max-turns", strconv.Itoa(*in.MaxTurns))
+	}
+	home := in.ConfigDir
+	if in.AgentDir != "" {
+		home = in.AgentDir
+	}
+	return Command{Args: args, Env: append(slices.Clone(gooseAgentEnv), "HOME="+home)}, nil
+}
+
+// gooseRecipe is the recipe of an attempt.
+type gooseRecipe struct {
+	Version     string `json:"version"`
+	Title       string `json:"title"`
+	Description string `json:"description"`
+	// Instructions is the system text, which goose adds to its own.
+	Instructions string `json:"instructions,omitempty"`
+	Prompt       string `json:"prompt"`
+	// Extensions are all the extensions of the attempt. An empty list, unlike
+	// none, also keeps out each extension of the profile of goose.
+	Extensions []gooseExtension `json:"extensions"`
+	Response   *gooseResponse   `json:"response,omitempty"`
+}
+
+// gooseExtension is an extension of a recipe: the platform extension
+// developer with the built-in tools of the step, or a loopback MCP server.
+type gooseExtension struct {
+	Type string `json:"type"`
+	Name string `json:"name"`
+	// AvailableTools are the only tools of the extension that the model
+	// gets.
+	AvailableTools []string `json:"available_tools,omitempty"`
+	URI            string   `json:"uri,omitempty"`
+	// Headers hold the secret of the server.
+	Headers map[string]string `json:"headers,omitempty"`
+	// Timeout is the time limit of goose for a request to the server, in
+	// seconds.
+	Timeout int64 `json:"timeout,omitempty"`
+}
+
+// gooseResponse asks goose for a structured result: the model returns it
+// through the tool final_output, which checks it against JSONSchema.
+type gooseResponse struct {
+	JSONSchema json.RawMessage `json:"json_schema"`
+}
+
+// gooseRecipeOf returns the recipe of in as JSON, which the YAML reader of
+// goose reads.
+func gooseRecipeOf(in Input) ([]byte, error) {
+	recipe := gooseRecipe{
+		Version:      "1.0.0",
+		Title:        "Dagu agent.run",
+		Description:  "An attempt of an agent.run step of Dagu",
+		Instructions: in.System,
+		Prompt:       in.Prompt,
+		Extensions:   []gooseExtension{},
+	}
+	if in.Tools != nil {
+		if tools := gooseTools.Settings(in.Tools.Builtin); len(tools) > 0 {
+			recipe.Extensions = append(recipe.Extensions,
+				gooseExtension{Type: "platform", Name: "developer", AvailableTools: tools})
+		}
+	}
+	for _, server := range in.Servers {
+		limit := int64(gooseCallCeilingSec)
+		if server.CallTimeout > 0 {
+			limit = int64(math.Ceil(server.CallTimeout.Seconds()))
+		}
+		recipe.Extensions = append(recipe.Extensions, gooseExtension{
+			Type: "streamable_http", Name: server.Name, URI: server.URL,
+			Headers: map[string]string{"Authorization": "Bearer " + server.Secret},
+			Timeout: limit,
+		})
+	}
+	if in.SchemaJSON != "" {
+		recipe.Response = &gooseResponse{JSONSchema: json.RawMessage(in.SchemaJSON)}
+	}
+	doc, err := json.Marshal(recipe)
+	if err != nil {
+		return nil, fmt.Errorf("encode the recipe of goose: %w", err)
+	}
+	return gooseEscapeBraces(doc), nil
+}
+
+// gooseEscapeBraces returns doc, a compact JSON document, with each "{" of
+// its strings as the escape \u007b. goose renders the whole recipe as a
+// template before it reads it, and each template tag starts with "{".
+// Outside the strings, a "{" of compact JSON comes before `"` or "}", which
+// starts no tag.
+func gooseEscapeBraces(doc []byte) []byte {
+	out := make([]byte, 0, len(doc))
+	inString, escaped := false, false
+	for _, c := range doc {
+		switch {
+		case escaped:
+			escaped = false
+		case inString && c == '\\':
+			escaped = true
+		case c == '"':
+			inString = !inString
+		case inString && c == '{':
+			out = append(out, `\u007b`...)
+			continue
+		}
+		out = append(out, c)
+	}
+	return out
+}
+
+// gooseToolPrefix is the Prefix of goose, which names a tool of an extension
+// <extension>__<tool>.
+func gooseToolPrefix(server string) string {
+	return server + "__"
+}
+
+// gooseDeliver is the Deliver of goose, which takes its MCP servers from
+// the extensions of the recipe of the attempt, with the secret of each
+// server in its header, so they need no argument and no variable.
+func gooseDeliver([]Server, Files) (Delivery, error) {
+	return Delivery{}, nil
+}
+
+// gooseBridgeMissed is the BridgeMissed of goose. goose connects to each
+// extension when it starts, and goes on without one that it cannot reach,
+// so an attempt whose bridge got no request with the secret of the attempt
+// missed the bridge, whatever its outcome.
+func gooseBridgeMissed(_ Transcript, reached bool) string {
+	if reached {
+		return ""
+	}
+	return "the CLI sent no request with the secret of the attempt to the tool bridge"
+}
+
+// gooseGatewayMissed is the GatewayMissed of goose, as gooseBridgeMissed
+// is its BridgeMissed.
+func gooseGatewayMissed(_ Transcript, reached bool) string {
+	if reached {
+		return ""
+	}
+	return "the CLI sent no request with the secret of the attempt to the MCP gateway"
+}
+
+// gooseToolCalls is the ToolCalls of goose, whose stream lists each call.
+func gooseToolCalls(t Transcript, _ []Call) []string {
+	return t.Calls
 }
