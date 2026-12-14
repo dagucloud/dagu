@@ -121,29 +121,18 @@ func TestSkillPrompt(t *testing.T) {
 	require.Empty(t, agentcli.Invocation{}.Flags(map[string]any{"skills": []any{"ignored"}}))
 }
 
-func TestSkillProviderMapping(t *testing.T) {
+// Skills from GitHub need a CLI that the installer knows, which a harnesses
+// entry does not become by taking the name of one, and managed OpenCode takes
+// no skill.
+func TestSkillProviderRefused(t *testing.T) {
 	t.Parallel()
-	for provider, agent := range map[string]string{
-		"amp": "amp", "claude": "claude-code", "cline": "cline",
-		"codex": "codex", "copilot": "github-copilot", "cursor": "cursor",
-		"droid": "droid", "gemini": "gemini-cli", "goose": "goose",
-		"kilo": "kilo", "kiro": "kiro-cli", "opencode": "opencode",
-		"pi": "pi", "qwen": "qwen-code",
-	} {
-		t.Run(provider, func(t *testing.T) {
-			cfg := cliConfig(t, provider)
-			require.NoError(t, configureSkillProvider(&cfg, true))
-			require.Equal(t, agent, cfg.skillAgent.ID)
-		})
-	}
-	for _, provider := range []string{"aider", "deepseek"} {
-		cfg := cliConfig(t, provider)
-		require.Error(t, configureSkillProvider(&cfg, true))
-	}
-	require.Error(t, configureSkillProvider(&providerConfig{name: "claude", definition: &ir.HarnessDefinition{}}, true))
+	noInstallerAgent := cliConfig(t, "aider")
+	require.ErrorContains(t, configureSkillProvider(&noInstallerAgent, true), "not supported for provider")
+	entry := providerConfig{name: "claude", definition: &ir.HarnessDefinition{}}
+	require.ErrorContains(t, configureSkillProvider(&entry, true), "not supported for provider")
 	managed := cliConfig(t, "opencode")
 	managed.required = true
-	require.Error(t, configureSkillProvider(&managed, false))
+	require.ErrorContains(t, configureSkillProvider(&managed, false), "managed OpenCode")
 }
 
 // Skills of the skills directory go to any provider that runs on this host,
