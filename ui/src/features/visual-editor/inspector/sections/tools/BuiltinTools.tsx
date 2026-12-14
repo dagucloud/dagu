@@ -10,8 +10,9 @@ import { useI18n } from '@/i18n/I18nProvider';
 import { I18nText } from '@/i18n/I18nText';
 import type { ValidationIssue } from '../../../contracts';
 import {
-  isCommandPattern,
+  isShellEntry,
   providerBuiltinTools,
+  trimPattern,
   type BuiltinToolName,
 } from '../../../tools/builtin';
 import { KindBadge } from '../../../tools/KindBadge';
@@ -162,8 +163,10 @@ function Patterns({
   patterns,
   readOnly,
   issues,
-  addBlocked,
-  removeBlocked,
+  canAdd,
+  canRemove,
+  addHint,
+  removeHint,
   onAdd,
   onRemove,
 }: {
@@ -174,21 +177,23 @@ function Patterns({
   patterns: string[];
   readOnly: boolean;
   issues: ValidationIssue[];
+  /** Whether adding pattern leaves a shell entry that the loader takes. */
+  canAdd(pattern: string): boolean;
+  /** Whether removing the pattern at index leaves such a shell entry. */
+  canRemove(index: number): boolean;
   /** Why no pattern can be added now, as a key of the translations. */
-  addBlocked?: string;
-  /** Why the last pattern cannot be removed now, as a key of the translations. */
-  removeBlocked?: string;
+  addHint?: string;
+  /** Why a pattern cannot be removed now, as a key of the translations. */
+  removeHint?: string;
   onAdd(pattern: string): void;
   onRemove(index: number): void;
 }): ReactElement {
   const { ts } = useI18n();
   const [draft, setDraft] = useState('');
-  const pattern = draft.trim();
-  const canAdd =
-    !addBlocked && isCommandPattern(pattern) && !patterns.includes(pattern);
-  const lastLocked = removeBlocked !== undefined && patterns.length === 1;
+  const pattern = trimPattern(draft);
+  const addable = !patterns.includes(pattern) && canAdd(pattern);
   const add = () => {
-    if (!canAdd) return;
+    if (!addable) return;
     onAdd(pattern);
     setDraft('');
   };
@@ -214,7 +219,7 @@ function Patterns({
                   variant="ghost"
                   size="icon-sm"
                   aria-label={ts('Remove {key}', { key: item })}
-                  disabled={lastLocked}
+                  disabled={!canRemove(index)}
                   onClick={() => onRemove(index)}
                 >
                   <X />
@@ -243,21 +248,21 @@ function Patterns({
             variant="ghost"
             size="icon-sm"
             aria-label={ts(addLabel)}
-            disabled={!canAdd}
+            disabled={!addable}
             onClick={add}
           >
             <Plus />
           </Button>
         </div>
       )}
-      {!readOnly && lastLocked && (
+      {!readOnly && removeHint && (
         <p className="text-xs text-muted-foreground">
-          <I18nText text={removeBlocked} />
+          <I18nText text={removeHint} />
         </p>
       )}
-      {!readOnly && addBlocked && (
+      {!readOnly && addHint && (
         <p className="text-xs text-muted-foreground">
-          <I18nText text={addBlocked} />
+          <I18nText text={addHint} />
         </p>
       )}
       {pattern === '*' && (
@@ -290,26 +295,44 @@ function ShellTool({
     allow: patternsOf(shell?.allow),
     deny: patternsOf(shell?.deny),
   };
-  // The loader needs a non-empty allow list: no edit writes a shell
-  // without one.
-  const allowed = (byList.allow ?? []).length > 0;
-  const removal = (
+  // A key besides allow and deny would be lost when the shell goes.
+  const editable =
+    shell !== null &&
+    Object.keys(shell).every((key) => key === 'allow' || key === 'deny');
+  /**
+   * The changes that give list the items, or null when the shell would be
+   * one that the loader rejects. A shell left with empty lists alone goes.
+   */
+  const changesFor = (
     list: PatternList,
-    patterns: string[],
-    index: number
-  ): FieldChange[] => {
-    if (patterns.length > 1) {
-      return [{ path: [...SHELL_KEYS, list, index], value: undefined }];
-    }
-    // The last allowed pattern goes with the whole shell entry, since only
-    // empty lists remain. The last denied one takes its list along.
-    return [
-      {
-        path: list === 'allow' ? [...SHELL_KEYS] : [...SHELL_KEYS, list],
-        value: undefined,
-      },
-    ];
+    items: string[],
+    change: FieldChange
+  ): FieldChange[] | null => {
+    if (!editable) return null;
+    const next: Record<string, unknown> = { ...(shell ?? {}) };
+    if (items.length > 0) next[list] = items;
+    else delete next[list];
+    const empty = Object.values(next).every(
+      (item) => Array.isArray(item) && item.length === 0
+    );
+    if (empty) return [{ path: [...SHELL_KEYS], value: undefined }];
+    if (!isShellEntry(next)) return null;
+    return items.length > 0
+      ? [change]
+      : [{ path: [...SHELL_KEYS, list], value: undefined }];
   };
+  const adding = (list: PatternList, patterns: string[], pattern: string) =>
+    changesFor(list, [...patterns, pattern], {
+      path: [...SHELL_KEYS, list, patterns.length],
+      value: pattern,
+    });
+  const removing = (list: PatternList, patterns: string[], index: number) =>
+    changesFor(
+      list,
+      patterns.filter((_, at) => at !== index),
+      { path: [...SHELL_KEYS, list, index], value: undefined }
+    );
+  const allowed = (byList.allow ?? []).length > 0;
   return (
     <li className="space-y-1" data-field-path={SHELL_PATH}>
       <div className="flex items-center gap-2">
@@ -318,7 +341,7 @@ function ShellTool({
           <I18nText text={DESCRIPTIONS.shell} />
         </span>
       </div>
-      {shell === null ? (
+      {!editable ? (
         <YamlOnly />
       ) : (
         <>
@@ -333,7 +356,6 @@ function ShellTool({
                 </div>
               );
             }
-            const path = [...SHELL_KEYS, list];
             return (
               <Patterns
                 key={list}
@@ -344,20 +366,28 @@ function ShellTool({
                 patterns={patterns}
                 readOnly={readOnly}
                 issues={issues}
-                addBlocked={
+                canAdd={(pattern) => adding(list, patterns, pattern) !== null}
+                canRemove={(index) => removing(list, patterns, index) !== null}
+                addHint={
                   list === 'deny' && !allowed
                     ? 'Add an allowed command before a denied one.'
                     : undefined
                 }
-                removeBlocked={
-                  list === 'allow' && byList.deny?.length !== 0
+                removeHint={
+                  list === 'allow' &&
+                  patterns.length === 1 &&
+                  removing(list, patterns, 0) === null
                     ? 'Remove the denied commands before the last allowed one.'
                     : undefined
                 }
-                onAdd={(pattern) =>
-                  edit([{ path: [...path, patterns.length], value: pattern }])
-                }
-                onRemove={(index) => edit(removal(list, patterns, index))}
+                onAdd={(pattern) => {
+                  const changes = adding(list, patterns, pattern);
+                  if (changes) edit(changes);
+                }}
+                onRemove={(index) => {
+                  const changes = removing(list, patterns, index);
+                  if (changes) edit(changes);
+                }}
               />
             );
           })}

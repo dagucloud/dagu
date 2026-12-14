@@ -277,6 +277,54 @@ describe.skipIf(!realSchema)('built-in tools of an agent step', () => {
     expect(text()).toBe(before);
   });
 
+  // An edit applies only when the loader takes the shell that it leaves.
+  it.each([
+    ['denied', "{ allow: ['*'] }"],
+    ['allowed', '{ allow: [git *], deny: null }'],
+  ])('adds no %s command to a shell the loader rejects', (list, shell) => {
+    const before = agent('claude', `tools: { builtin: { shell: ${shell} } }`);
+    const { text } = setup(before);
+
+    addPattern(list as 'allowed' | 'denied', 'go test *');
+    expect(text()).toBe(before);
+    expect(
+      within(block()).getByRole('button', { name: `Add ${list} command` })
+    ).toBeDisabled();
+  });
+
+  // A removal of the shell would drop the key that the form does not know.
+  it('leaves a shell with an unknown key to the YAML editor', () => {
+    setup(
+      agent(
+        'claude',
+        'tools: { builtin: { shell: { allow: [echo ok], denny: [echo no] } } }'
+      )
+    );
+
+    const shell = block().querySelector<HTMLElement>(
+      '[data-field-path="with.tools.builtin.shell"]'
+    )!;
+    expect(within(shell).getByText('Edit this in YAML')).toBeVisible();
+    expect(within(shell).queryByRole('button')).toBeNull();
+  });
+
+  // The loader trims with Go's white space, which has U+0085.
+  it('trims a pattern as the loader does', () => {
+    const { tools } = setup(agent('claude'));
+
+    fireEvent.change(input('New allowed command'), {
+      target: { value: '\u0085*\u0085' },
+    });
+    expect(
+      within(block()).getByRole('button', { name: 'Add allowed command' })
+    ).toBeDisabled();
+
+    addPattern('allowed', '\u0085git diff *\u00a0');
+    expect(tools()).toEqual({
+      builtin: { shell: { allow: ['git diff *'] } },
+    });
+  });
+
   // Each edit touches its own key: comments and other keys stay.
   it('keeps comments and the rest of the tool map', () => {
     const before = agent(
@@ -415,6 +463,30 @@ describe.skipIf(!realSchema)('built-in tools of an agent step', () => {
       )
     ).toBeVisible();
     expect(within(block()).queryByRole('checkbox')).toBeNull();
+  });
+
+  // A key of a merge source can be an alias that names `tools`.
+  it('leaves a local tool map over an aliased merged key to YAML', () => {
+    setup(
+      [
+        'x-key: &toolKey tools',
+        'x-defaults: &defaults',
+        '  *toolKey : { builtin: { write: true } }',
+        'steps:',
+        '  - name: s',
+        '    action: agent.run',
+        '    with:',
+        '      <<: *defaults',
+        '      provider: claude',
+        '      prompt: hi',
+        '      tools: { builtin: { read: true } }',
+        '',
+      ].join('\n')
+    );
+
+    expect(
+      within(block()).queryByRole('checkbox', { name: 'read' })
+    ).toBeNull();
   });
 
   it('shows the tools read-only', () => {

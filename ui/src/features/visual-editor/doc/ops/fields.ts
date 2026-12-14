@@ -288,7 +288,8 @@ export function stepFieldMerged(
 
 /**
  * Whether the value of a merge key can give key: a source that is not a
- * map, or that merges a map itself, counts as one that can.
+ * map, that merges a map itself, or that has an alias as a key counts as
+ * one that can.
  */
 function mergeGives(
   doc: Document,
@@ -298,7 +299,11 @@ function mergeGives(
   const sources = isSeq(value) ? value.items : [value];
   return sources.some((source) => {
     const map = isAlias(source) ? source.resolve(doc) : source;
-    return !isMap(map) || map.has(key) || map.items.some(isMergePair);
+    return (
+      !isMap(map) ||
+      map.has(key) ||
+      map.items.some((item) => isMergePair(item) || isAlias(item.key))
+    );
   });
 }
 
