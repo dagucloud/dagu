@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package sse
@@ -26,6 +26,10 @@ const dagRunChangesIdentifier = "all"
 // connectionAttentionIdentifier is the only identifier of the connection
 // attention topic, whose subscribers each see their own workspaces.
 const connectionAttentionIdentifier = "all"
+
+// dagRunNoticesIdentifier is the only identifier of the topic of the latest
+// changes of runs, whose subscribers each see their own workspaces.
+const dagRunNoticesIdentifier = "all"
 
 // ParsedTopic is the canonical representation of a topic string.
 type ParsedTopic struct {
@@ -100,6 +104,11 @@ func canonicalizeTopicIdentifier(topicType TopicType, identifier string) (string
 	case TopicTypeDAGRunChanges:
 		if identifier != dagRunChangesIdentifier {
 			return "", fmt.Errorf("topic %q takes only the identifier %q", topicType, dagRunChangesIdentifier)
+		}
+		return identifier, nil
+	case TopicTypeDAGRunNotices:
+		if identifier != dagRunNoticesIdentifier {
+			return "", fmt.Errorf("topic %q takes only the identifier %q", topicType, dagRunNoticesIdentifier)
 		}
 		return identifier, nil
 	case TopicTypeConnectionAttention:

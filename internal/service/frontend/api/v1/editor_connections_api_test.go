@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package api_test
@@ -158,7 +158,7 @@ func TestEditorOAuthBlockQuiet(t *testing.T) {
 	on := test.SetupServer(t, enable)
 	withBase := test.SetupServer(t, enable)
 	require.NoError(t, os.WriteFile(withBase.Config.Paths.BaseConfig, []byte(refreshBlock), 0o600))
-	off := test.SetupServer(t)
+	off := test.SetupServer(t, test.WithConfigMutator(func(c *config.Config) { c.ConnectionsEnabled = false }))
 
 	for _, tt := range []struct {
 		name   string
@@ -178,6 +178,20 @@ func TestEditorOAuthBlockQuiet(t *testing.T) {
 	}
 }
 
+// With ai.require_connections, the editor warns on each model step that
+// admission refuses with connection_required, and on no other step (Spec 093
+// "Policy").
+func TestEditorRequireConnections(t *testing.T) {
+	t.Parallel()
+	server := test.SetupServer(t, test.WithConfigMutator(func(c *config.Config) { c.AI.RequireConnections = true }))
+	body := validateIssues(t, server, "steps:\n  - run: echo ok\n  - id: review\n    action: harness.run\n    with: {provider: claude, prompt: Review.}\n")
+	require.True(t, body.Valid, body.Errors)
+	issues := connectionIssues(body)
+	require.Len(t, issues, 1)
+	assert.Equal(t, api.ValidationIssueSeverityWarning, issues[0].Severity)
+	assert.Contains(t, issues[0].Message, `step "review": field 'with.connection': connection_required`)
+}
+
 // The editor checks the model connections of a chat.completion step as a run
 // does: a model connection that serves a protocol of chat.completion passes,
 // one that serves none fails with protocol_mismatch, and a connection of
@@ -186,10 +200,12 @@ func TestEditorOAuthBlockQuiet(t *testing.T) {
 // modelConnectionServer returns a server with connections on and, in the
 // global workspace, the model connections anthropic-main, which serves
 // anthropic-messages, and openai-responses, which serves openai-responses,
-// and the oauth2 connection api.
-func modelConnectionServer(t *testing.T) test.Server {
+// and the oauth2 connection api. opts set up the server further.
+func modelConnectionServer(t *testing.T, opts ...test.HelperOption) test.Server {
 	t.Helper()
-	server := test.SetupServer(t, test.WithConfigMutator(func(c *config.Config) { c.ConnectionsEnabled = true }))
+	server := test.SetupServer(t, append([]test.HelperOption{
+		test.WithConfigMutator(func(c *config.Config) { c.ConnectionsEnabled = true }),
+	}, opts...)...)
 	store, err := persisfile.NewServerStores(server.Config).ConnectionStore()
 	require.NoError(t, err)
 	modelConnection := func(name, preset string, protocol connection.Protocol, origin string) *connection.Connection {
@@ -296,6 +312,9 @@ func TestEditorHarnessConnectionIssues(t *testing.T) {
 		message   string
 	}{
 		{name: "ModelConnection", spec: harnessStep + "    with: {provider: claude, connection: anthropic-main, model: sonnet, prompt: Review.}\n"},
+		// An attempt that names no connection takes llm.connection only
+		// under ai.require_connections, so without it nothing is checked.
+		{name: "InheritedWithoutPolicy", spec: "llm: {connection: absent, model: gpt-5}\n" + harnessStep + "    with: {provider: codex, prompt: Review.}\n"},
 		{
 			name:      "ProtocolMismatch",
 			spec:      harnessStep + "    with: {provider: codex, connection: anthropic-main, model: gpt-5, prompt: Review.}\n",
@@ -319,12 +338,6 @@ func TestEditorHarnessConnectionIssues(t *testing.T) {
 			spec:      harnessStep + "    with: {provider: claude, connection: api, model: sonnet, prompt: Review.}\n",
 			fieldPath: "steps[0].with.connection",
 			message:   `step "review": connection "api": a model step needs a model connection, not a oauth2 connection (claude)`,
-		},
-		{
-			name:      "Untrusted",
-			spec:      "llm: {connection: openai-responses, model: gpt-5}\n" + harnessStep + "    untrusted: true\n    with: {provider: claude, prompt: Review.}\n",
-			fieldPath: "llm.connection",
-			message:   claudeMismatch,
 		},
 		{
 			name:      "HarnessDefaults",

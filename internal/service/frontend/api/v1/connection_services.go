@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package api
@@ -42,7 +42,9 @@ func (a *API) ListConnectionProviders(ctx context.Context, _ api.ListConnectionP
 	resp.Providers = []api.ConnectionProvider{}
 	for _, provider := range connection.Providers() {
 		p := toConnectionProvider(provider, a.connectEngine.Guide(provider))
-		p.Available = new(slices.Contains(available, provider))
+		// A model connection holds a key and signs in no one, so every
+		// server with connections creates one.
+		p.Available = new(provider.HoldsModelKey() || slices.Contains(available, provider))
 		resp.Providers = append(resp.Providers, p)
 	}
 	return resp, nil
@@ -88,11 +90,15 @@ func (a *API) StoredConnectionTools(ctx context.Context, name string, workspace 
 }
 
 // TestConnection probes each of a connection's services with its live
-// token, or a static mcp connection's server with its stored credential.
+// token, or a static mcp connection's server with its stored credential. A
+// model connection reads its models instead.
 func (a *API) TestConnection(ctx context.Context, request api.TestConnectionRequestObject) (api.TestConnectionResponseObject, error) {
 	conn, err := a.getConnection(ctx, request.Name, request.Params.Workspace, auth.Role.CanWrite)
 	if err != nil {
 		return nil, err
+	}
+	if conn.Provider.HoldsModelKey() {
+		return a.testModelConnection(ctx, conn)
 	}
 	probes, err := a.connectEngine.Test(ctx, conn)
 	if err != nil {
@@ -110,9 +116,6 @@ func (a *API) ListConnectionTools(ctx context.Context, request api.ListConnectio
 	}
 	if a.toolCatalog == nil {
 		return nil, errConnectionsUnavailable
-	}
-	if conn.Grant == connection.GrantStatic {
-		return nil, badConnectionRequest(toolcatalog.ErrStaticTools.Error())
 	}
 	servers := mcpServers(conn)
 	if request.Params.Server != nil {
@@ -178,6 +181,26 @@ func toConnectionProvider(provider connection.Provider, guide connect.Guide) api
 			preset.EnableApisUrl = ptrOf(guide.EnableAPIsLink(preset.Apis))
 		}
 		resp.Services = append(resp.Services, preset)
+	}
+	if provider.HoldsModelKey() {
+		resp.ModelPresets = new(toModelPresets(connection.ModelPresets()))
+	}
+	return resp
+}
+
+func toModelPresets(presets []connection.ModelPreset) []api.ModelPreset {
+	resp := make([]api.ModelPreset, len(presets))
+	for i, p := range presets {
+		protocols := make([]api.ModelPresetProtocol, len(p.Protocols))
+		for j, row := range p.Protocols {
+			protocols[j] = api.ModelPresetProtocol{
+				Protocol:     api.ModelProtocolName(row.Protocol),
+				BaseUrl:      ptrOf(row.BaseURL),
+				Auth:         ptrOf(api.ModelAuth(row.Auth)),
+				HasModelsUrl: row.HasModelsURL,
+			}
+		}
+		resp[i] = api.ModelPreset{Name: p.Name, Local: p.Local, Protocols: protocols}
 	}
 	return resp
 }

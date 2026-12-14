@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package cmd
@@ -139,7 +139,7 @@ func testConnectionCLI(client *remoteClient, input io.Reader, browser func(strin
 func testApp(clientType api.OAuthClientType) api.OAuthApp {
 	return api.OAuthApp{
 		Id: "app-1", Name: "google-agent", Provider: api.ConnectionProviderNameGoogle,
-		ClientId: "123-abc.apps.googleusercontent.com", ClientType: clientType, Agent: true, Status: api.OAuthAppStatusOk,
+		ClientId: new("123-abc.apps.googleusercontent.com"), ClientType: &clientType, Agent: true, Status: api.OAuthAppStatusOk,
 	}
 }
 

@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import {
@@ -14,6 +14,7 @@ import React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   HostEnvironment,
+  WorkerAccessReason,
   WorkerConnection,
   WorkerInviteKind,
   type components,
@@ -759,6 +760,33 @@ describe('Remove', () => {
       )
     ).toBeInTheDocument();
     expect(document.body).not.toHaveTextContent('raw coordinator words');
+  });
+
+  // A list that no coordinator answered names the cause and what to change,
+  // and shows no counts it could not read.
+  it('names why no coordinator listed the workers', async () => {
+    server.workers = {
+      status: 200,
+      body: {
+        workers: [],
+        errors: ['raw coordinator words'],
+        errorReason: WorkerAccessReason.no_coordinator,
+      },
+    };
+    render(<LivePage />, { wrapper: Providers });
+
+    expect(
+      await screen.findByText('No coordinator is running or reachable.')
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        'Start the coordinator, or check that this server can reach it, then try again.'
+      )
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByText(/could not report the workers/)
+    ).not.toBeInTheDocument();
+    expect(screen.queryByText('pollers')).not.toBeInTheDocument();
   });
 
   // The invite can expire while the confirmation is open with the refresh

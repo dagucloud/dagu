@@ -1,18 +1,22 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package mcpclient_test
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
+	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -88,5 +92,69 @@ func TestBearerResumesRefusedStream(t *testing.T) {
 			defer mu.Unlock()
 			assert.Equal(t, []string{"7", "7"}, eventIDs)
 		})
+	}
+}
+
+// A confirmation request with null params gets an invalid-params error
+// instead of reaching the answer, and the call goes on.
+func TestNewClientNullForm(t *testing.T) {
+	t.Parallel()
+	clientT, serverT := sdk.NewInMemoryTransports()
+	conn, err := serverT.Connect(t.Context())
+	require.NoError(t, err)
+	replies := make(chan *jsonrpc.Response, 1)
+	go serveNullForm(t.Context(), conn, replies)
+
+	var answered atomic.Bool
+	client := mcpclient.NewClient(func(context.Context, *sdk.ElicitRequest) (*sdk.ElicitResult, error) {
+		answered.Store(true)
+		return &sdk.ElicitResult{Action: "cancel"}, nil
+	})
+	session, err := client.Connect(t.Context(), clientT, nil)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = session.Close() })
+	res, err := session.CallTool(t.Context(), &sdk.CallToolParams{Name: "confirm"})
+	require.NoError(t, err)
+
+	require.Len(t, res.Content, 1)
+	assert.Equal(t, "done", res.Content[0].(*sdk.TextContent).Text)
+	reply := <-replies
+	var werr *jsonrpc.Error
+	require.ErrorAs(t, reply.Error, &werr)
+	assert.Equal(t, int64(jsonrpc.CodeInvalidParams), werr.Code)
+	assert.False(t, answered.Load())
+}
+
+// serveNullForm is an MCP server that answers a tool call with a
+// confirmation request whose params are null, and returns the tool's
+// result once the client replied, passing the reply to replies.
+func serveNullForm(ctx context.Context, conn sdk.Connection, replies chan<- *jsonrpc.Response) {
+	formID, _ := jsonrpc.MakeID("form")
+	var callID jsonrpc.ID
+	for {
+		msg, err := conn.Read(ctx)
+		if err != nil {
+			return
+		}
+		var out jsonrpc.Message
+		switch m := msg.(type) {
+		case *jsonrpc.Response:
+			replies <- m
+			out = &jsonrpc.Response{ID: callID, Result: json.RawMessage(`{"content":[{"type":"text","text":"done"}]}`)}
+		case *jsonrpc.Request:
+			switch {
+			case m.Method == "initialize":
+				out = &jsonrpc.Response{ID: m.ID, Result: json.RawMessage(
+					`{"protocolVersion":"2025-11-25","capabilities":{"tools":{}},"serverInfo":{"name":"fake","version":"1"}}`)}
+			case m.Method == "tools/call":
+				callID = m.ID
+				out = &jsonrpc.Request{ID: formID, Method: "elicitation/create", Params: json.RawMessage("null")}
+			case m.IsCall():
+				out = &jsonrpc.Response{ID: m.ID, Error: &jsonrpc.Error{Code: jsonrpc.CodeMethodNotFound, Message: "not found"}}
+			}
+		}
+		if out != nil && conn.Write(ctx, out) != nil {
+			return
+		}
 	}
 }

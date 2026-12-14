@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package spec093_model_connections_test
@@ -159,13 +159,12 @@ func TestChatConnectionProtocolMismatch(t *testing.T) {
 }
 
 // dagu validate accepts a harness.run step that names a model connection,
-// or takes llm.connection as an untrusted step, also through a provider
-// that is a reference, and rejects a connection on a built-in CLI with no
-// adapter (Spec 093 §Keys, §Errors).
+// and rejects a connection on a built-in CLI with no adapter (Spec 093
+// §Keys, §Errors).
 func TestHarnessConnectionValidate(t *testing.T) {
 	t.Parallel()
 	dagu := harness.NewRunner(t)
-	dagu.Run("validate", "harness.yaml", "harness_inherited.yaml", "harness_reference.yaml").ExpectExitCode(0)
+	dagu.Run("validate", "harness.yaml").ExpectExitCode(0)
 
 	result := dagu.Run("validate", "harness_no_adapter.yaml")
 	result.ExpectExitCode(1)
@@ -183,4 +182,75 @@ func TestHarnessConnectionProtocolMismatch(t *testing.T) {
 	result.ExpectNonZeroExitCode()
 	result.ExpectStderrContains(`codex cannot use connection "anthropic-main": it serves anthropic-messages, and codex needs openai-responses`)
 	dagu.ExpectNoFile("executed.txt")
+}
+
+// With ai.require_connections, dagu validate rejects a chat.completion step
+// on the provider keys and a harness.run step on the CLI's own sign-in, and
+// a run of them fails admission before the first step with
+// connection_required. Without it, both are valid (Spec 093 §Policy,
+// §Errors).
+func TestRequireConnections(t *testing.T) {
+	t.Parallel()
+	dagu := harness.NewRunner(t)
+	dagu.Run("validate", "own_sign_in.yaml").ExpectExitCode(0)
+
+	configFile := dagu.ProjectPath("config_require_connections.yaml")
+	result := dagu.Run("validate", "--config", configFile, "own_sign_in.yaml")
+	result.ExpectExitCode(1)
+	output := result.Stdout() + result.Stderr()
+	require.Contains(t, output, `step "summarize": field 'llm.connection': connection_required`)
+	require.Contains(t, output, `step "review": field 'with.connection': connection_required`)
+
+	result = dagu.RunWithEnv(modelHome(t), "start", "--config", configFile, "own_sign_in.yaml")
+	result.ExpectNonZeroExitCode()
+	result.ExpectStderrContains(`step "summarize": field 'llm.connection': connection_required`,
+		`step "review": field 'with.connection': connection_required`)
+	dagu.ExpectNoFile("executed.txt")
+}
+
+// With ai.require_connections, a harness.run step that names no connection
+// takes llm.connection, so dagu validate accepts it, and a run fails
+// admission before the first step with connection_required when the
+// connection serves none of the CLI's protocols (Spec 093 §Keys).
+func TestRequireConnectionsInheritsLLMConnection(t *testing.T) {
+	t.Parallel()
+	dagu := harness.NewRunner(t)
+	configFile := dagu.ProjectPath("config_require_connections.yaml")
+	dagu.Run("validate", "harness_inherited.yaml").ExpectExitCode(0)
+	dagu.Run("validate", "--config", configFile, "harness_inherited.yaml").ExpectExitCode(0)
+
+	result := dagu.RunWithEnv(modelHome(t), "start", "--config", configFile, "harness_inherited.yaml")
+	result.ExpectNonZeroExitCode()
+	result.ExpectStderrContains(`step "review": field 'with.connection': connection_required`,
+		`codex cannot take llm.connection "anthropic-main"`)
+	dagu.ExpectNoFile("executed.txt")
+}
+
+// A value of the block ai out of its range stops Dagu at start, naming the
+// key, the range, and the value. An unknown key of the block is a warning,
+// and Dagu starts (Spec 093 §Configuration).
+func TestAIConfiguration(t *testing.T) {
+	t.Parallel()
+	dagu := harness.NewRunner(t)
+	result := dagu.Run("config", "--config", dagu.ProjectPath("config_ai_out_of_range.yaml"))
+	result.ExpectNonZeroExitCode()
+	result.ExpectStderrContains(`"ai.models_timeout_sec"`, "an integer from 1 to 300", "got 0")
+
+	result = dagu.Run("config", "--config", dagu.ProjectPath("config_ai_unknown_key.yaml"))
+	result.ExpectExitCode(0)
+	require.Contains(t, result.Stdout()+result.Stderr(), "ai.relay")
+	require.Contains(t, result.Stdout()+result.Stderr(), "in the block ai is ignored")
+}
+
+// dagu config --values prints each key of the block ai with the value that
+// applies and its source (Spec 093 §Configuration).
+func TestAIConfigValues(t *testing.T) {
+	t.Parallel()
+	dagu := harness.NewRunner(t)
+	result := dagu.Run("config", "--values", "--config", dagu.ProjectPath("config_require_connections.yaml"))
+	result.ExpectExitCode(0)
+	out := strings.Join(strings.Fields(result.Stdout()), " ")
+	require.Contains(t, out, "ai.models_refresh_hours 24 default")
+	require.Contains(t, out, "ai.models_timeout_sec 20 default")
+	require.Contains(t, out, "ai.require_connections true file")
 }

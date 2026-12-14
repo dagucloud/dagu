@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package masking
@@ -170,6 +170,19 @@ func TestMasker_MaskString(t *testing.T) {
 }
 
 // A pattern match and a value that overlap are masked as one span.
+// Matches finds a value in each spelling that MaskString masks, a value that
+// equals the mask included, and nothing else.
+func TestMasker_Matches(t *testing.T) {
+	t.Parallel()
+
+	m := NewValueMasker([]string{`s3cr3t/"v"`, DefaultMaskString})
+	assert.True(t, m.Matches(`token s3cr3t/"v" here`))
+	assert.True(t, m.Matches(`{"token":"s3cr3t/\"v\""}`), "a JSON spelling")
+	assert.True(t, m.Matches("x"+DefaultMaskString+"y"), "a value equal to the mask")
+	assert.False(t, m.Matches("plain text"))
+	assert.False(t, NewValueMasker(nil).Matches("anything"))
+}
+
 func TestNewValueMasker_JoinsPatternMatches(t *testing.T) {
 	t.Parallel()
 

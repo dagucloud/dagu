@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 //! Registration of the service with the systemd user manager on Linux
@@ -287,11 +287,12 @@ impl Installation {
         }
     }
 
-    /// Returns the unit of the other installation, and its name for the user.
+    /// Returns the unit of the other installation, and the key of its name
+    /// for the user.
     fn other(&self) -> (&'static str, &'static str) {
         match self {
-            Self::Package => (APPIMAGE_UNIT, "the Dagu Desktop AppImage"),
-            Self::AppImage(_) => (PACKAGE_UNIT, "the Dagu Desktop package"),
+            Self::Package => (APPIMAGE_UNIT, "registration.appImage"),
+            Self::AppImage(_) => (PACKAGE_UNIT, "registration.package"),
         }
     }
 }
@@ -900,10 +901,7 @@ mod tests {
 
         let registered = register_with(&appimage, &places, &manager, "1.0.0", false);
 
-        assert_eq!(
-            registered,
-            Ok(Registration::Other("the Dagu Desktop package"))
-        );
+        assert_eq!(registered, Ok(Registration::Other("registration.package")));
         assert!(!places.desktop.exists());
         manager.commands();
 
@@ -926,10 +924,7 @@ mod tests {
 
         // The app of the package then finds the AppImage the owner.
         let registered = register_with(&Installation::Package, &places, &manager, "1.0.0", false);
-        assert_eq!(
-            registered,
-            Ok(Registration::Other("the Dagu Desktop AppImage"))
-        );
+        assert_eq!(registered, Ok(Registration::Other("registration.appImage")));
 
         // A switch that fails leaves the service with the package.
         let other = TestDir::new();

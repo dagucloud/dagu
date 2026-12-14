@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import {
@@ -53,6 +53,7 @@ const STATIC_ROUTE_LABELS: Record<string, TranslationKey> = {
   '/administration': 'navigation.administration',
   '/remote-nodes': 'navigation.remoteNodes',
   '/api-keys': 'navigation.apiKeys',
+  '/service-accounts': 'navigation.serviceAccounts',
   '/webhooks': 'navigation.webhooks',
   '/terminal': 'navigation.terminal',
   '/event-logs': 'navigation.events',
@@ -265,6 +266,7 @@ export function getBreadcrumbItems(
       'administration',
       'remote-nodes',
       'api-keys',
+      'service-accounts',
       'terminal',
       'license',
       'settings',
@@ -278,12 +280,14 @@ export function getBreadcrumbItems(
         to: '/administration',
       });
     }
+    // A service account's page sits under the list, which names it.
+    const root = `/${segments[0] ?? ''}`;
     items.push({
       label:
-        (STATIC_ROUTE_LABELS[normalized]
-          ? t(STATIC_ROUTE_LABELS[normalized])
+        (STATIC_ROUTE_LABELS[root]
+          ? t(STATIC_ROUTE_LABELS[root])
           : undefined) ?? humanizePathSegment(segments[0] ?? ''),
-      to: normalized,
+      to: root,
     });
     return items;
   }

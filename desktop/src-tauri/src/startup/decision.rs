@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 //! The startup decision (RFC 033 §Port, discovery and readiness): whether
@@ -15,6 +15,7 @@ use std::time::Duration;
 use serde::Deserialize;
 
 use super::import::DATA_DIR;
+use crate::i18n::{t, tf};
 use crate::service;
 use crate::window::{Listed, Locator};
 
@@ -39,7 +40,7 @@ pub(super) enum Decision {
     /// it.
     Open,
     /// A server of the profile without the local socket, the process pid,
-    /// answers at url; the app leaves it alone and offers it in the browser
+    /// answers at url. The app leaves it alone and shows its address
     /// while it runs and its discovery record, at record, remains.
     Browser {
         url: String,
@@ -115,10 +116,7 @@ fn choose(servers: Vec<Listed>, signs: Vec<String>, listens: fn(u32, u16) -> boo
                 record: server.path,
             };
         }
-        found.push(format!(
-            "A Dagu server of this profile runs as process {}, and Dagu Desktop cannot check it",
-            server.pid
-        ));
+        found.push(tf("decision.serverUnchecked", &[("pid", &server.pid)]));
     }
     found.extend(signs);
     if found.is_empty() {
@@ -160,7 +158,7 @@ fn signs(paths: &BTreeMap<String, String>) -> Vec<String> {
                 .iter()
                 .fold(data.to_owned(), |path, part| path.join(part)),
         ) {
-            signs.push("A Dagu scheduler holds the scheduler lock of this profile".to_owned());
+            signs.push(t("decision.schedulerLock").to_owned());
         }
     }
     signs
@@ -194,12 +192,7 @@ fn shared_servers(id: &str, paths: &BTreeMap<String, String>, servers: &[Listed]
                 && !servers.iter().any(|server| server.pid == record.pid)
                 && service::process_runs(record.pid)
         })
-        .map(|record| {
-            format!(
-                "A Dagu server of this profile runs as process {}",
-                record.pid
-            )
-        })
+        .map(|record| tf("decision.server", &[("pid", &record.pid)]))
         .collect()
 }
 
@@ -225,11 +218,13 @@ fn registered(registry: &Path) -> Vec<String> {
             else {
                 continue;
             };
-            found.push(format!(
-                "A Dagu {} runs on {} as process {}",
-                service.file_name().to_string_lossy(),
-                instance.host,
-                instance.pid
+            found.push(tf(
+                "decision.registered",
+                &[
+                    ("service", &service.file_name().to_string_lossy()),
+                    ("host", &instance.host),
+                    ("pid", &instance.pid),
+                ],
             ));
         }
     }
@@ -244,32 +239,32 @@ fn fresh(path: &Path) -> bool {
 }
 
 /// The service definitions that installers of Dagu set up, by path in the
-/// home folder, with what the user reads of each. An absolute path
-/// replaces the home folder.
+/// home folder, with the key of what the user reads of each. An absolute
+/// path replaces the home folder.
 #[cfg(target_os = "macos")]
 const DEFINITIONS: &[(&str, &str)] = &[
     (
         "Library/LaunchAgents/local.dagu.server.plist",
-        "The launchd agent local.dagu.server of the Dagu installer",
+        "decision.launchdAgent",
     ),
     (
         "Library/LaunchAgents/homebrew.mxcl.dagu.plist",
-        "The Homebrew service of Dagu",
+        "decision.homebrew",
     ),
 ];
 #[cfg(all(unix, not(target_os = "macos")))]
 const DEFINITIONS: &[(&str, &str)] = &[
     (
         "/etc/systemd/system/dagu.service",
-        "The systemd service dagu.service of the Dagu installer",
+        "decision.systemdService",
     ),
     (
         ".config/systemd/user/dagu.service",
-        "The systemd user service dagu.service of the Dagu installer",
+        "decision.systemdUserService",
     ),
     (
         ".config/systemd/user/homebrew.dagu.service",
-        "The Homebrew service of Dagu",
+        "decision.homebrew",
     ),
 ];
 
@@ -280,15 +275,19 @@ fn installed_services() -> Vec<String> {
         return Vec::new();
     };
     defined(&home, DEFINITIONS)
+        .into_iter()
+        .map(|key| t(key).to_owned())
+        .collect()
 }
 
-/// Returns what the user reads of each of definitions that exists in home.
+/// Returns what the user reads, or its key, of each of definitions that
+/// exists in home.
 #[cfg(unix)]
-fn defined(home: &Path, definitions: &[(&str, &str)]) -> Vec<String> {
+fn defined(home: &Path, definitions: &[(&str, &'static str)]) -> Vec<&'static str> {
     definitions
         .iter()
         .filter(|(path, _)| home.join(path).exists())
-        .map(|(_, what)| (*what).to_owned())
+        .map(|(_, what)| *what)
         .collect()
 }
 
@@ -323,7 +322,7 @@ fn installed_services() -> Vec<String> {
         )
     } == ERROR_SUCCESS;
     if found {
-        vec!["The Windows service Dagu of the Dagu installer".to_owned()]
+        vec![t("decision.windowsService").to_owned()]
     } else {
         Vec::new()
     }

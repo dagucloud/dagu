@@ -227,26 +227,32 @@
       "properties": {
         "mode": {
           "type": "string",
-          "enum": ["user", "off"],
-          "description": "How an untrusted step runs. With user, it runs as a restricted user from the range that starts at uid. With off, it runs as the user that runs Dagu. Without a mode, an untrusted step fails before it starts."
+          "enum": ["user"],
+          "description": "The sandbox of the host. With user, an agent step with sandbox: true runs as a restricted user from the range that starts at uid. Without the block, the host has no sandbox, and such a step fails before it starts."
         },
         "uid": {
           "type": "integer",
           "minimum": 1,
           "maximum": 4294967294,
           "default": 61000,
-          "description": "First user ID of the range of restricted users of the mode user. The range holds worker.max_active_runs IDs for a worker and one ID for another process, and no ID of the process. The group ID of each restricted user is its user ID."
+          "description": "First user ID of the range of restricted users. The range holds no ID of the process. The group ID of each restricted user is its user ID."
+        },
+        "size": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1024,
+          "default": 128,
+          "description": "Number of restricted users of the range, from uid. Each sandboxed agent step runs as a free one."
         }
       },
-      "if": {
-        "properties": { "mode": { "const": "user" } },
-        "required": ["mode"]
-      },
-      "else": { "not": { "required": ["uid"] } },
-      "description": "The sandbox of untrusted steps (Spec 103). Read from the configuration file only."
+      "required": ["mode"],
+      "description": "The sandbox of agent steps with sandbox: true (Spec 103). Read from the configuration file only."
     },
     "agent_tools": {
       "$ref": "#/definitions/AgentToolsDef"
+    },
+    "ai": {
+      "$ref": "#/definitions/AIDef"
     },
     "proc": {
       "$ref": "#/definitions/ProcDef"
@@ -1392,6 +1398,31 @@
           "minimum": 0,
           "description": "The size limit of one tool result that goes to the model. Zero means no limit.",
           "default": 524288
+        }
+      }
+    },
+    "AIDef": {
+      "type": "object",
+      "description": "Model catalogs of model connections and the policy of model steps (Spec 093). A wrong type or a value out of range stops Dagu at start. An unknown key is logged as a warning and ignored. The file is the only source of these values.",
+      "properties": {
+        "models_refresh_hours": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 720,
+          "description": "Age in hours after which a reader of a model catalog starts a read of it in the background. 0 reads a catalog only on a create, a change, or a Reload.",
+          "default": 24
+        },
+        "models_timeout_sec": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 300,
+          "description": "Time limit in seconds of one read of a model catalog, all its pages together. A value above 20 can make a Reload or a Test exceed the 30-second default timeout of the dagu CLI.",
+          "default": 20
+        },
+        "require_connections": {
+          "type": "boolean",
+          "description": "Fail a step at admission with connection_required when it would use a CLI's own sign-in, or when chat.completion would use its provider keys.",
+          "default": false
         }
       }
     },

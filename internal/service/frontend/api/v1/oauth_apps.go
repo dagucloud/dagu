@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package api
@@ -17,6 +17,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/connection"
 	"github.com/dagucloud/dagu/v2/internal/connection/broker"
 	"github.com/dagucloud/dagu/v2/internal/connection/connect"
+	"github.com/dagucloud/dagu/v2/internal/project"
 )
 
 var errOAuthAppNotFound = &Error{
@@ -52,6 +53,12 @@ func (a *API) CreateOAuthApp(ctx context.Context, request api.CreateOAuthAppRequ
 		return nil, badConnectionRequest("Request body is required")
 	}
 	provider := connection.Provider(body.Provider)
+	if provider.HoldsModelKey() {
+		return a.createSharedKey(ctx, body)
+	}
+	if body.Preset != nil || body.Protocols != nil || body.ModelsUrl != nil || body.Key != nil {
+		return nil, badConnectionRequest("preset, protocols, modelsUrl, and key are taken only with provider model")
+	}
 	app := &connection.App{
 		Provider:     provider,
 		Kind:         connection.AppKindBYO,
@@ -114,6 +121,20 @@ func (a *API) UpdateOAuthApp(ctx context.Context, request api.UpdateOAuthAppRequ
 	body := request.Body
 	if body == nil {
 		return nil, badConnectionRequest("Request body is required")
+	}
+	current, err := a.connectionStore.GetApp(ctx, request.AppId)
+	if errors.Is(err, connection.ErrAppNotFound) {
+		return nil, errOAuthAppNotFound
+	}
+	if err != nil {
+		return nil, fmt.Errorf("failed to read OAuth app: %w", err)
+	}
+	// A shared key never becomes a client, nor a client a shared key.
+	if current.Provider.HoldsModelKey() {
+		return a.updateSharedKey(ctx, current, body)
+	}
+	if body.Protocols != nil || body.ModelsUrl != nil || body.Key != nil {
+		return nil, badConnectionRequest("protocols, modelsUrl, and key are taken only by a shared key")
 	}
 	var (
 		secretChanged bool
@@ -200,10 +221,25 @@ func (a *API) DeleteOAuthApp(ctx context.Context, request api.DeleteOAuthAppRequ
 	if errors.Is(err, connection.ErrAppNotFound) {
 		return nil, errOAuthAppNotFound
 	}
+	// A connection created after the check above, which the error names
+	// when it is still there.
+	if errors.Is(err, connection.ErrAppInUse) {
+		if usedErr := a.requireAppUnused(ctx, app, "delete it"); usedErr != nil {
+			return nil, usedErr
+		}
+		return nil, &Error{HTTPStatus: http.StatusConflict, Code: api.ErrorCodeConflict, Message: fmt.Sprintf("Shared key %q is in use. Try again", app.Name)}
+	}
+	if errors.Is(err, project.ErrLifecycleBusy) {
+		return nil, projectError(err)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("failed to delete OAuth app: %w", err)
 	}
-	a.logAudit(ctx, audit.CategoryConnection, "oauth_app_delete", oauthAppAuditDetails(app, false))
+	details := oauthAppAuditDetails(app, false)
+	if app.Provider.HoldsModelKey() {
+		details = sharedKeyAuditDetails(app)
+	}
+	a.logAudit(ctx, audit.CategoryConnection, "oauth_app_delete", details)
 	return api.DeleteOAuthApp204Response{}, nil
 }
 
@@ -224,10 +260,14 @@ func (a *API) requireAppUnused(ctx context.Context, app *connection.App, action 
 	if len(users) == 0 {
 		return nil
 	}
+	noun := "OAuth app"
+	if app.Provider.HoldsModelKey() {
+		noun = "Shared key"
+	}
 	return &Error{
 		HTTPStatus: http.StatusConflict,
 		Code:       api.ErrorCodeConflict,
-		Message:    fmt.Sprintf("OAuth app %q is used by connections %s. Remove them first to %s", app.Name, strings.Join(users, ", "), action),
+		Message:    fmt.Sprintf("%s %q is used by connections %s. Remove them first to %s", noun, app.Name, strings.Join(users, ", "), action),
 	}
 }
 
@@ -266,13 +306,13 @@ func (a *API) requireOAuthAppWrite(ctx context.Context) error {
 }
 
 func toOAuthAppResponse(app *connection.App) api.OAuthApp {
-	return api.OAuthApp{
+	resp := api.OAuthApp{
 		Id:                     app.ID,
 		Name:                   app.Name,
 		Provider:               api.ConnectionProviderName(app.Provider),
-		Kind:                   api.OAuthAppKind(app.Kind),
-		ClientId:               app.ClientID,
-		ClientType:             api.OAuthClientType(app.ClientType),
+		Kind:                   ptrOf(api.OAuthAppKind(app.Kind)),
+		ClientId:               ptrOf(app.ClientID),
+		ClientType:             ptrOf(api.OAuthClientType(app.ClientType)),
 		CallbackUri:            ptrOf(app.CallbackURI),
 		Agent:                  app.Agent,
 		Endpoints:              toAppEndpoints(app.Endpoints),
@@ -285,6 +325,8 @@ func toOAuthAppResponse(app *connection.App) api.OAuthApp {
 		CreatedAt:              app.CreatedAt,
 		UpdatedAt:              app.UpdatedAt,
 	}
+	setSharedKeyFields(&resp, app)
+	return resp
 }
 
 // mergeEndpoints returns stored with each URL that e gives in place of

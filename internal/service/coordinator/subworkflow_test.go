@@ -1,16 +1,21 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package coordinator_test
 
 import (
 	"context"
+	"errors"
+	"sync"
 	"testing"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/dispatch"
 	"github.com/dagucloud/dagu/v2/internal/ir"
+	runtimeexec "github.com/dagucloud/dagu/v2/internal/runtime/executor"
 	"github.com/dagucloud/dagu/v2/internal/service/coordinator"
+	"github.com/dagucloud/dagu/v2/internal/test"
+	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -56,4 +61,104 @@ func (*borrowedDispatcher) GetDAGRunStatus(
 
 func (*borrowedDispatcher) RequestCancel(context.Context, string, string, *ir.DAGRunRef) error {
 	return nil
+}
+
+// A runner of a worker pushes the status of a child run to the coordinator
+// and writes none to the local store. With ConfirmRecord, the result of a
+// fresh child run names the attempt of the child only when its last push
+// carried a final status and the coordinator answered it naming that attempt
+// as saved. It names none when a coordinator that predates the answer names
+// no attempt, when the answer names another attempt, such as a newer attempt
+// of the same run that took the record, when the last push failed after an
+// earlier update was saved, or when the last push was Queued, as for a child
+// that waits for a retry by its parent.
+func TestSubWorkflowRunnerConfirmsRecordOnWorker(t *testing.T) {
+	t.Parallel()
+
+	const (
+		succeeds = "name: worker-tool\nsteps:\n  - name: work\n    run: echo ok\n"
+		retries  = "name: worker-retry\nsteps:\n  - name: work\n    run: exit 1\n    retry_policy:\n      limit: 1\n      interval_sec: 30\n"
+	)
+	th := test.Setup(t)
+	root := ir.NewDAGRunRef("worker-root", uuid.Must(uuid.NewV7()).String())
+	parent := ir.NewDAGRunRef("worker-parent", uuid.Must(uuid.NewV7()).String())
+	run := func(yaml string, externalRetry bool, answer func(ir.DAGRunStatus) (string, error)) (*ir.RunStatus, []ir.DAGRunStatus) {
+		coord := &workerCoordinator{answer: answer}
+		factory := coordinator.NewSubWorkflowRunnerFactory(coordinator.SubWorkflowRunnerConfig{
+			Dispatcher:    coord,
+			DAGRunMgr:     th.DAGRunMgr,
+			DAGRepository: th.DAGRepository,
+			StatusPusher:  coord,
+			WorkerID:      "worker-1",
+		})
+		runner, err := factory(th.Context)
+		require.NoError(t, err)
+		child := th.DAG(t, yaml)
+		runID := uuid.Must(uuid.NewV7()).String()
+		result, _ := runner.Run(th.Context, runtimeexec.SubWorkflowRequest{
+			DAG: child.DAG, RootDAGRun: root, ParentDAGRun: parent, RunID: runID,
+			ConfirmRecord: true, ExternalStepRetry: externalRetry,
+		})
+		require.NotNil(t, result)
+		_, err = th.DAGRunMgr.FindSubDAGRunStatus(th.Context, root, runID)
+		require.Error(t, err, "the worker keeps no local status of the child run")
+		pushed := coord.pushes()
+		require.NotEmpty(t, pushed, "the child run pushed its status")
+		last := pushed[len(pushed)-1]
+		require.Equal(t, root, last.Root)
+		require.Equal(t, parent, last.Parent)
+		return result, pushed
+	}
+	saves := func(status ir.DAGRunStatus) (string, error) { return status.AttemptID, nil }
+
+	result, pushed := run(succeeds, false, saves)
+	require.NotEmpty(t, result.AttemptID)
+	assert.Equal(t, pushed[len(pushed)-1].AttemptID, result.AttemptID)
+
+	result, _ = run(succeeds, false, func(ir.DAGRunStatus) (string, error) { return "", nil })
+	assert.Empty(t, result.AttemptID, "an older coordinator names no saved attempt")
+
+	result, _ = run(succeeds, false, func(ir.DAGRunStatus) (string, error) { return "newer-attempt", nil })
+	assert.Empty(t, result.AttemptID, "the coordinator saved another attempt")
+
+	result, pushed = run(succeeds, false, func(status ir.DAGRunStatus) (string, error) {
+		if status.Status.IsTerminal() {
+			return "", errors.New("coordinator unavailable")
+		}
+		return status.AttemptID, nil
+	})
+	require.Greater(t, len(pushed), 1, "an update was saved before the final push")
+	assert.Empty(t, result.AttemptID, "the final push failed")
+
+	result, pushed = run(retries, true, saves)
+	require.Equal(t, ir.Queued, pushed[len(pushed)-1].Status, "the child waits for a retry by its parent")
+	assert.Empty(t, result.AttemptID, "a queued child has no final status")
+}
+
+// workerCoordinator stands in for the coordinator of a worker: it answers
+// each pushed status as answer does.
+type workerCoordinator struct {
+	borrowedDispatcher
+	answer func(ir.DAGRunStatus) (string, error)
+
+	mu     sync.Mutex
+	pushed []ir.DAGRunStatus
+}
+
+func (c *workerCoordinator) Push(ctx context.Context, status ir.DAGRunStatus) error {
+	_, err := c.PushAcknowledged(ctx, status)
+	return err
+}
+
+func (c *workerCoordinator) PushAcknowledged(_ context.Context, status ir.DAGRunStatus) (string, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.pushed = append(c.pushed, status)
+	return c.answer(status)
+}
+
+func (c *workerCoordinator) pushes() []ir.DAGRunStatus {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return append([]ir.DAGRunStatus(nil), c.pushed...)
 }

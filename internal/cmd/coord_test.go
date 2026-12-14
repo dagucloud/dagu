@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package cmd_test
@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/dagucloud/dagu/v2/internal/cmd"
+	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/test"
 	"github.com/dagucloud/dagu/v2/internal/test/peercert"
 	"github.com/stretchr/testify/assert"
@@ -118,7 +119,7 @@ func TestCoordinatorCommand(t *testing.T) {
 	t.Run("NoConnectionStoreWhileOff", func(t *testing.T) {
 		t.Parallel()
 
-		th := test.SetupCommand(t)
+		th := test.SetupCommand(t, test.WithConfigMutator(func(c *config.Config) { c.ConnectionsEnabled = false }))
 		cancelWhenLogContains(t, th, "Starting to serve on coordinator service")
 		port := findPort(t)
 		th.RunCommand(t, cmd.CmdCoordinator(), test.CmdTest{

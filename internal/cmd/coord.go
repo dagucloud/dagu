@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package cmd
@@ -303,6 +303,7 @@ func newCoordinator(
 		ConnectionTokens:          tokens,
 		ConnectionsEnabled:        cfg.ConnectionsEnabled,
 		ModelGateway:              models,
+		SkillsDir:                 ctx.projectSkillsDir(),
 		Projects:                  coordinatorProjectSource(cfg, projects),
 		ProjectsEnabled:           cfg.ProjectsEnabled,
 		NodeInventory:             nodeInventory,

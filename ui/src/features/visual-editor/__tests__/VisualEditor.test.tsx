@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
@@ -568,7 +568,7 @@ describe.skipIf(realSchema === null)('VisualEditor', () => {
     });
     openForm('ve-canvas-node-steps[0]');
     const inspector = within(screen.getByTestId('ve-inspector'));
-    fireEvent.focus(inspector.getByRole('combobox', { name: 'provider' }));
+    fireEvent.focus(inspector.getByRole('combobox', { name: 'Agent CLI' }));
     expect(
       inspector.getByRole('option', { name: 'team-agent' })
     ).toBeInTheDocument();

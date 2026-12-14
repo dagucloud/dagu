@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 //! The service host, `dagu-desktop --service`, which the OS service manager
@@ -194,8 +194,9 @@ pub(crate) enum Registration {
     /// registers none, as a development build does.
     #[default]
     Registered,
-    /// The service manager runs the host of the other installation, which
-    /// this names; the running app can take the service over.
+    /// The service manager runs the host of the other installation, whose
+    /// name for the user this gives by its key; the running app can take
+    /// the service over.
     Other(&'static str),
     /// No service manager: the app runs the host while it is open.
     WhileOpen,
@@ -216,6 +217,10 @@ pub(crate) fn settings_file(desktop: &Path) -> PathBuf {
 /// The log of the service in the Desktop folder desktop.
 pub(crate) fn log_file(desktop: &Path) -> PathBuf {
     desktop.join("logs").join("service.log")
+}
+
+fn host_lock_file(desktop: &Path) -> PathBuf {
+    desktop.join("service-host.lock")
 }
 
 /// The files of the host: those of the Desktop folder and the `dagu` it runs.
@@ -242,7 +247,7 @@ impl Paths {
             launch: desktop.join("service-launch.json"),
             log: log_file(desktop),
             dagu,
-            lock: desktop.join("service-host.lock"),
+            lock: host_lock_file(desktop),
         }
     }
 }

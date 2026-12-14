@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package harness
@@ -289,15 +289,28 @@ const (
 )
 
 // FreePort returns a loopback TCP port, outside the ephemeral range, that is
-// free for a test service to bind.
+// free for a test service to bind. No other FreePort call, in this process
+// or in another test process, returns the port until t ends.
 func FreePort(t *testing.T) int {
 	t.Helper()
 	for range servicePortAttempts {
 		port := servicePortMin + rand.IntN(servicePortMax-servicePortMin) //nolint:gosec // Spreads test ports; needs no unpredictability.
-		listener, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", port))
+		address := fmt.Sprintf("127.0.0.1:%d", port)
+		// The service binds the port only after it starts, and test packages
+		// run side by side, so two tests could each find the same port free
+		// and one would reach the other's service. A UDP socket on the same
+		// number marks the port as taken: no TCP service contends for it,
+		// and the system frees it even when the test process is killed.
+		reservation, err := net.ListenPacket("udp", address)
 		if err != nil {
 			continue
 		}
+		listener, err := net.Listen("tcp", address)
+		if err != nil {
+			_ = reservation.Close()
+			continue
+		}
+		t.Cleanup(func() { _ = reservation.Close() })
 		if err := listener.Close(); err != nil {
 			t.Fatalf("releasing TCP port: %v", err)
 		}

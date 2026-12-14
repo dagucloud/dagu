@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package sse
@@ -17,6 +17,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
+	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
 	"github.com/dagucloud/dagu/v2/internal/project"
 	"github.com/dagucloud/dagu/v2/internal/remotenode"
 )
@@ -348,6 +350,12 @@ func (h *MultiplexHandler) proxyStreamToRemoteNode(w http.ResponseWriter, r *htt
 	flusher, ok := w.(http.Flusher)
 	if !ok {
 		http.Error(w, "streaming not supported", http.StatusInternalServerError)
+		return
+	}
+	if redact := h.mux.redactRemoteDAG; redact != nil {
+		if err := streamRemoteEvents(ctx, w, flusher, resp.Body, redact); err != nil && ctx.Err() == nil {
+			logger.Warn(ctx, "Remote node stream ended", tag.Error(err))
+		}
 		return
 	}
 	streamResponse(w, flusher, resp.Body)

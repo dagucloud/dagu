@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package cmd
@@ -39,6 +39,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/project"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
 	runtimeexec "github.com/dagucloud/dagu/v2/internal/runtime/executor"
+	"github.com/dagucloud/dagu/v2/internal/runtime/sandbox"
 	"github.com/dagucloud/dagu/v2/internal/runtime/workspacebundle"
 	"github.com/dagucloud/dagu/v2/internal/service/coordinator"
 	"github.com/spf13/cobra"
@@ -185,6 +186,10 @@ func (c *Context) LogToFile(f *os.File) {
 // Returns an initialized Context or an error if flag retrieval, configuration loading,
 // or other initialization steps fail.
 func NewContext(cmd *cobra.Command, flags []commandLineFlag) (*Context, error) {
+	return newContext(cmd, flags, false)
+}
+
+func newContext(cmd *cobra.Command, flags []commandLineFlag, runPlaced bool) (*Context, error) {
 	// Before this process starts any other.
 	launcher.KeepRunBinaryLease()
 	launcher.KeepCoordinator()
@@ -208,6 +213,14 @@ func NewContext(cmd *cobra.Command, flags []commandLineFlag) (*Context, error) {
 			return nil, err
 		}
 	}
+	// A command that can run steps in this process checks the sandbox of its
+	// agent steps before it loads a workflow or touches state, also when
+	// its run then goes to a coordinator or a queue (Spec 103).
+	if runsSteps(cmd) {
+		if _, err := sandbox.CheckSandbox(cfg); err != nil {
+			return nil, err
+		}
+	}
 	// Refuse before any store creates a directory.
 	if err := cfg.CheckProjectPaths(); err != nil {
 		return nil, err
@@ -225,6 +238,10 @@ func NewContext(cmd *cobra.Command, flags []commandLineFlag) (*Context, error) {
 	requestedContextName, err := requestedCLIContextName(cmd)
 	if err != nil {
 		return nil, err
+	}
+	// A run a Dagu process placed on this host ignores the saved context.
+	if runPlaced {
+		requestedContextName = localContextName
 	}
 	selectedContextName := localContextName
 	selectedContext := &cliContext{Name: localContextName}
@@ -602,11 +619,6 @@ func loadCommandConfig(cmd *cobra.Command, flags []commandLineFlag, opts ...conf
 
 	// Set service type based on command to load only necessary config sections
 	configLoaderOpts = append(configLoaderOpts, config.WithService(serviceForCommand(commandFamilyName(cmd))))
-	if commandFamilyName(cmd) == "worker" {
-		// dagu worker and dagu worker --check check the whole range of
-		// restricted users before anything else, and name it in the error.
-		configLoaderOpts = append(configLoaderOpts, config.WithWorkerSandboxCheck())
-	}
 	configLoaderOpts = append(configLoaderOpts, opts...)
 
 	loader := config.NewConfigLoader(v, configLoaderOpts...)
@@ -792,6 +804,19 @@ func (c *Context) coordinatorEnabled() bool {
 	return c.configLoader.CoordinatorEnabled()
 }
 
+// runsSteps reports whether cmd can run the steps of a run in this process:
+// start, retry, restart, exec, and test unless it only writes a test file.
+func runsSteps(cmd *cobra.Command) bool {
+	switch commandFamilyName(cmd) {
+	case "start", "retry", "restart", "exec":
+		return true
+	case "test":
+		initOnly, _ := cmd.Flags().GetBool(testInitFlag.name)
+		return !initOnly
+	}
+	return false
+}
+
 // coordinatorClient creates a coordinator client using the global peer
 // configuration, whether or not this host enables a coordinator.
 func (c *Context) coordinatorClient() (coordinator.Client, error) {
@@ -948,7 +973,7 @@ func NewCommand(cmd *cobra.Command, flags []commandLineFlag, runFunc func(cmd *C
 		// The marker leaves the environment before the configuration copies
 		// it, so no step of the run inherits it.
 		runPlaced := claimRunPlaced()
-		ctx, err := NewContext(cmd, flags)
+		ctx, err := newContext(cmd, flags, runPlaced)
 		if errors.Is(err, errProjectFlagUnknown) {
 			return cmd.FlagErrorFunc()(cmd, err)
 		}

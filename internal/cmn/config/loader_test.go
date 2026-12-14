@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package config
@@ -296,9 +296,12 @@ func TestLoad_Env(t *testing.T) {
 			},
 			BaseEnv: cfg.Core.BaseEnv, // Dynamic, copy from actual
 		},
-		OpenCode:   OpenCodeConfig{Executable: "opencode", EnvPassthrough: []string{}},
-		Browser:    BrowserConfig{SlotsDir: userBrowserSlotsDir(t)},
+		OpenCode: OpenCodeConfig{Executable: "opencode", EnvPassthrough: []string{}},
+		Browser:  BrowserConfig{SlotsDir: userBrowserSlotsDir(t)},
+		// The block names the file it was read from (Spec 103).
+		Sandbox:    SandboxConfig{file: configFile},
 		AgentTools: defaultAgentTools(t),
+		AI:         defaultAI(),
 		Server: Server{
 			Host:         "test.example.com",
 			Port:         9876,
@@ -1254,6 +1257,7 @@ scheduler:
 		OpenCode:   OpenCodeConfig{Executable: "opencode", EnvPassthrough: []string{}},
 		Browser:    BrowserConfig{SlotsDir: userBrowserSlotsDir(t)},
 		AgentTools: defaultAgentTools(t),
+		AI:         defaultAI(),
 		Server: Server{
 			Host:              "0.0.0.0",
 			Port:              9090,
@@ -2077,6 +2081,11 @@ func defaultAgentTools(t *testing.T) AgentToolsConfig {
 	return cfg
 }
 
+// defaultAI is the block ai of a file without one.
+func defaultAI() AIConfig {
+	return AIConfig{ModelsRefresh: 24 * time.Hour, ModelsTimeout: 20 * time.Second}
+}
+
 func loadFromYAML(t *testing.T, yamlContent string) *Config {
 	t.Helper()
 
@@ -2088,6 +2097,7 @@ func loadFromYAML(t *testing.T, yamlContent string) *Config {
 	cfg.Paths.ConfigFileUsed = ""
 	cfg.Paths.ConfigFilesUsed = nil
 	cfg.Paths.DefaultConfigFile = ""
+	cfg.Sandbox.file = ""
 	return cfg
 }
 

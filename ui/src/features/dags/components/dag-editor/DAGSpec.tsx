@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 /**
@@ -692,10 +692,16 @@ function DAGSpec({
       : undefined,
     localHasUnsavedChanges
   );
+  const savedWorkspace = useCompletionWorkspace(data?.dag, undefined, false);
   const editorConnections = useEditorConnections(
     completionWorkspace,
     remoteNode,
-    currentValue
+    currentValue,
+    {
+      name: fileName,
+      spec: serverSpec ?? undefined,
+      workspace: savedWorkspace,
+    }
   );
 
   // The validation trails the text: after a `type` key is removed, the type

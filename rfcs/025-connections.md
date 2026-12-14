@@ -204,7 +204,7 @@ coordinator.
  +--------------------------------------------------------^--------------+
                                                           |
      ResolveConnectionToken: token, lifetime, binding     | gRPC
-     ResolveConnectionTools (RFC 026): tool catalog       |
+     ListMCPTools, CallMCPTool (RFC 026): MCP gateway     |
                                                           |
  worker: no <data_dir>, no encryption key                 |
    run: steps, token cache; never refreshes --------------+
@@ -718,7 +718,8 @@ into `ir.DAG.Connections`, as `CredentialRefs` collects SSH refs
   base config;
 - `secrets` entries with `provider: connection`.
 
-RFC 026 adds `mcp_servers` on AI steps.
+RFC 026 adds `mcp_servers` on AI steps, as a declaration for its gateway
+alone, which authorizes no token request.
 
 Each name must be a literal. A name taken from a parameter or variable fails
 validation, since the coordinator checks every token request against the
@@ -1462,7 +1463,7 @@ milestones span this RFC and RFC 026.
   4. The `connection.*` events and the navigation badge, so a broken
      connection, such as one from an app in Testing status after seven
      days, is reported once with Reconnect.
-  5. RFC 026's gateway and harness steps.
+  5. RFC 026's gateway, with chat steps first and harness steps next.
 - **M2.** Mail comes first, since it fixes the Microsoft rotation bug that
   mail accounts have today.
   - Mail: `connection` in mail accounts, a DAG's `smtp`, and the
@@ -1478,7 +1479,7 @@ milestones span this RFC and RFC 026.
     the run failure messages a broken connection causes.
 - **M3.**
   - Any MCP server: discovery, registration, and the gallery tile.
-  - RFC 026's agent DAGs and chat steps.
+  - RFC 026's agent DAGs.
 
 ## Verification and acceptance criteria
 

@@ -1,0 +1,11 @@
+{
+  "identifier": "shortcuts",
+  "description": "Only the bundled keyboard shortcuts panel can edit desktop bindings.",
+  "windows": ["shortcuts"],
+  "permissions": [
+    "allow-read-shortcuts",
+    "allow-save-shortcuts",
+    "core:window:allow-close",
+    "allow-read-messages"
+  ]
+}

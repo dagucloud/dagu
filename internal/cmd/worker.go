@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package cmd
@@ -15,7 +15,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
 	"github.com/dagucloud/dagu/v2/internal/inventory"
-	"github.com/dagucloud/dagu/v2/internal/runtime/untrusted"
+	"github.com/dagucloud/dagu/v2/internal/runtime/sandbox"
 	"github.com/dagucloud/dagu/v2/internal/service/healthcheck"
 	"github.com/dagucloud/dagu/v2/internal/service/resource"
 	"github.com/dagucloud/dagu/v2/internal/service/worker"
@@ -115,8 +115,8 @@ func runWorker(ctx *Context, _ []string) error {
 		return runWorkerCheck(ctx)
 	}
 	// The worker checks its sandbox before it enrolls, so a worker that cannot
-	// use it spends no invite; Start checks it again for other callers.
-	if err := untrusted.CheckSandbox(ctx.Config.Sandbox, ctx.Config.Worker.MaxActiveRuns); err != nil {
+	// use it spends no invite; Start reuses the result.
+	if _, err := sandbox.CheckSandbox(ctx.Config); err != nil {
 		return err
 	}
 	signalCtx, stop := notifyShutdownContext(ctx.Context, syscall.SIGINT, syscall.SIGTERM)

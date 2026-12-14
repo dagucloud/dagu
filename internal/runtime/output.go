@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package runtime
@@ -36,6 +36,10 @@ type OutputCoordinator struct {
 	stderrFileName string
 	stderrFile     *os.File
 	stderrWriter   io.Writer
+
+	// agentStreamWriter streams the stream file of an agent.run step when
+	// the logs of the run go to another host. It ends with the step's logs.
+	agentStreamWriter io.WriteCloser
 
 	stdoutRedirectFile   *os.File
 	stdoutRedirectWriter io.Writer
@@ -409,7 +413,7 @@ func (oc *OutputCoordinator) closeResources() error {
 	// Log streaming failures are non-fatal - they shouldn't fail an otherwise
 	// successful step execution. Lost logs are unfortunate but acceptable.
 	closedWriters := make(map[io.Writer]bool)
-	for _, w := range []io.Writer{oc.stdoutWriter, oc.stderrWriter, oc.stdoutRedirectWriter, oc.stderrRedirectWriter} {
+	for _, w := range []io.Writer{oc.stdoutWriter, oc.stderrWriter, oc.stdoutRedirectWriter, oc.stderrRedirectWriter, oc.agentStreamWriter} {
 		if w == nil || closedWriters[w] {
 			continue
 		}
@@ -595,6 +599,12 @@ func (oc *OutputCoordinator) setupRemoteWriters(ctx context.Context, data NodeDa
 	}
 	oc.stderrFileName = data.State.Stderr
 
+	// The executor of the step writes the stream, already masked, through
+	// the AgentStreamSaver of the factory.
+	oc.agentStreamWriter = nil
+	if data.Step.AgentRun != nil {
+		oc.agentStreamWriter = factory.NewStepWriter(ctx, stepName, runctx.StreamTypeAgentStream)
+	}
 	return nil
 }
 
@@ -665,14 +675,22 @@ func (oc *OutputCoordinator) setupFile(ctx context.Context, stepName, filePath s
 		absFilePath = moved
 	}
 
-	open := fileutil.OpenOrCreateFile
+	var open func(string) (*os.File, error)
 	if artifact {
 		// Keep existing content until an attempt starts, and avoid append mode:
 		// Windows does not allow truncating an append-mode file.
 		open = fileutil.OpenOrCreateFileForRandomWrite
-	} else if guardedStepFiles(ctx) {
+	} else {
+		// The check and the open hold off the start of an agent CLI, so an
+		// agent that starts at the same time cannot put a link in between
+		// (Spec 103).
 		open = func(path string) (*os.File, error) {
-			return OpenStepFile(ctx, path, os.O_CREATE|os.O_WRONLY|os.O_APPEND|fileutil.SyncWritesFlag(), 0o600)
+			agentRan, release := holdAgentStart(ctx)
+			defer release()
+			if stepFilesGuarded(ctx, agentRan) {
+				return openStepFile(ctx, agentRan, path, os.O_CREATE|os.O_WRONLY|os.O_APPEND|fileutil.SyncWritesFlag(), 0o600)
+			}
+			return fileutil.OpenOrCreateFile(path)
 		}
 	}
 	file, err := open(absFilePath)

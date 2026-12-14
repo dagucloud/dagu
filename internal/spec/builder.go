@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package spec
@@ -435,6 +435,9 @@ func validateHarnessPromptCommand(ctx stepBuildContext, raw map[string]any) erro
 // the error of a key that a step does not define.
 func decodeStep(raw map[string]any, location string) (*step, error) {
 	if err := validateStepConfigAliasRaw(raw); err != nil {
+		return nil, err
+	}
+	if err := rejectNullMCPServers(raw); err != nil {
 		return nil, err
 	}
 

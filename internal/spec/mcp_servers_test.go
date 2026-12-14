@@ -1,0 +1,188 @@
+// Copyright The Dagu Authors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+package spec_test
+
+import (
+	"context"
+	"encoding/json"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v2/internal/spec"
+)
+
+// mcp_servers takes a connection name or an object, keeps an omitted tools
+// apart from an empty one, and declares each connection once. One that
+// only mcp_servers names serves the gateway alone, outside Connections; one
+// that mcp.call names too stays in Connections with both consumers.
+func TestMCPServers(t *testing.T) {
+	t.Parallel()
+
+	dag, err := spec.LoadYAML(context.Background(), []byte(`
+steps:
+  - id: ask
+    action: chat.completion
+    with:
+      provider: openai
+      model: gpt-5
+      prompt: Hi.
+      mcp_servers:
+        - docs
+        - connection: tracker
+          tools: [search_issues, add_comment]
+          unattended: [add_comment]
+        - connection: wiki
+          tools: []
+  - id: call
+    action: mcp.call
+    with: {connection: tracker, tool: search_issues}
+`))
+	require.NoError(t, err)
+
+	assert.Equal(t, []ir.MCPServer{
+		{Connection: "docs"},
+		{Connection: "tracker", Tools: []string{"search_issues", "add_comment"}, Unattended: []string{"add_comment"}},
+		{Connection: "wiki", Tools: []string{}},
+	}, dag.Steps[0].LLM.MCPServers)
+	assert.Equal(t, []ir.ConnectionRef{
+		{Name: "tracker", Consumers: []string{spec.ConnectionConsumerMCP, spec.ConnectionConsumerMCPServers}},
+	}, dag.Connections)
+	assert.Equal(t, []ir.ConnectionRef{
+		{Name: "docs", Consumers: []string{spec.ConnectionConsumerMCPServers}},
+		{Name: "wiki", Consumers: []string{spec.ConnectionConsumerMCPServers}},
+	}, dag.MCPConnections)
+	assert.Contains(t, spec.ConnectionConsumers(dag), spec.ConnectionConsumerMCPServers)
+	assert.NotContains(t, spec.SupportedConnectionConsumers(), spec.ConnectionConsumerMCPServers,
+		"no worker runs mcp_servers yet, so such a DAG is not dispatched")
+
+	// The snapshot keeps tools apart, and a reader of an older release
+	// finds no gateway-only connection among the declared ones.
+	data, err := json.Marshal(dag)
+	require.NoError(t, err)
+	var snapshot ir.DAG
+	require.NoError(t, json.Unmarshal(data, &snapshot))
+	assert.Equal(t, dag.Steps[0].LLM.MCPServers, snapshot.Steps[0].LLM.MCPServers)
+	var older struct {
+		Connections []ir.ConnectionRef `json:"connections"`
+	}
+	require.NoError(t, json.Unmarshal(data, &older))
+	assert.Equal(t, []ir.ConnectionRef{
+		{Name: "tracker", Consumers: []string{spec.ConnectionConsumerMCP, spec.ConnectionConsumerMCPServers}},
+	}, older.Connections)
+}
+
+// An empty mcp_servers offers no tool, keeps its presence in the snapshot,
+// and still keeps the DAG off workers.
+func TestMCPServersEmpty(t *testing.T) {
+	t.Parallel()
+
+	dag, err := spec.LoadYAML(context.Background(), []byte(
+		"steps:\n  - action: chat.completion\n    with: {provider: openai, model: gpt-5, prompt: Hi., mcp_servers: []}\n"))
+	require.NoError(t, err)
+	require.NotNil(t, dag.Steps[0].LLM.MCPServers)
+	assert.Empty(t, dag.Steps[0].LLM.MCPServers)
+	assert.Empty(t, dag.MCPConnections)
+	assert.Contains(t, spec.ConnectionConsumers(dag), spec.ConnectionConsumerMCPServers)
+
+	data, err := json.Marshal(dag)
+	require.NoError(t, err)
+	var snapshot ir.DAG
+	require.NoError(t, json.Unmarshal(data, &snapshot))
+	require.NotNil(t, snapshot.Steps[0].LLM.MCPServers)
+}
+
+// dagu validate refuses each malformed entry, naming it, and mcp_servers
+// outside a chat.completion step.
+func TestMCPServersErrors(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name    string
+		servers string
+		// field is the path of the entry or key that the error names.
+		field   string
+		wantErr string
+	}{
+		{name: "NotAList", servers: "docs", wantErr: "mcp_servers must be a list of entries"},
+		{name: "Preset", servers: "[work/gmail]", field: "mcp_servers[0]", wantErr: `the entry "work/gmail" names a Google preset`},
+		{name: "PresetObject", servers: "[{connection: work, server: gmail}]", wantErr: `the entry "work/gmail" names a Google preset`},
+		{name: "Inline", servers: "[{name: docs, url: \"https://docs.example.com/mcp\", headers: {x-api-key: key-secret}}]", field: "mcp_servers[0]", wantErr: `the entry "docs" is an inline entry`},
+		{name: "Null", servers: "null", field: "llm.mcp_servers", wantErr: "mcp_servers must be a list of entries, got null"},
+		{name: "Reference", servers: `["${CONN}"]`, wantErr: "must be a literal name, not a reference"},
+		{name: "BadName", servers: "[Docs]", wantErr: "must be up to 63 lowercase letters"},
+		{name: "Duplicate", servers: "[docs, {connection: docs}]", field: "mcp_servers[1]", wantErr: `two entries name the connection "docs"`},
+		{name: "UnknownKey", servers: "[{connection: docs, tool: [a]}]", wantErr: `unknown field "tool". Did you mean "tools"?`},
+		{name: "NoConnection", servers: "[{tools: [a]}]", field: "mcp_servers[0].connection", wantErr: "connection must be the name of an mcp connection"},
+		{name: "ToolsNotList", servers: "[{connection: docs, tools: search}]", field: "mcp_servers[0].tools", wantErr: "tools must be a list of tool names"},
+		{name: "ToolReference", servers: `[{connection: docs, unattended: ["${TOOL}"]}]`, field: "mcp_servers[0].unattended[0]", wantErr: "must be a literal tool name"},
+		{name: "NotAnEntry", servers: "[1]", wantErr: "an entry of mcp_servers must be a connection name or an object"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			_, err := spec.LoadYAML(context.Background(), []byte(
+				"steps:\n  - action: chat.completion\n    with:\n      provider: openai\n      model: gpt-5\n      prompt: Hi.\n      mcp_servers: "+tt.servers+"\n"))
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), tt.wantErr)
+			assert.Contains(t, err.Error(), tt.field)
+			for _, secret := range []string{"https://docs.example.com", "key-secret"} {
+				assert.NotContains(t, err.Error(), secret)
+			}
+		})
+	}
+
+	// A legacy chat step's llm block refuses null as the action form does.
+	_, err := spec.LoadYAML(context.Background(), []byte(
+		"steps:\n  - type: chat\n    llm: {provider: openai, model: gpt-5, mcp_servers: null}\n    messages:\n      - role: user\n        content: Hi.\n"))
+	require.ErrorContains(t, err, "llm.mcp_servers")
+	require.ErrorContains(t, err, "mcp_servers must be a list of entries, got null")
+
+	for name, yaml := range map[string]string{
+		"DAGLevel":  "llm:\n  provider: openai\n  model: gpt-5\n  mcp_servers: [docs]\nsteps:\n  - action: chat.completion\n    with: {prompt: Hi.}\n",
+		"OtherStep": "steps:\n  - command: echo hi\n    llm: {provider: openai, model: gpt-5, mcp_servers: [docs]}\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			_, err := spec.LoadYAML(context.Background(), []byte(yaml))
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), "mcp_servers works only on a chat.completion step")
+		})
+	}
+}
+
+// An agent.run step of claude takes mcp_servers as chat.completion does, and
+// declares each connection with the consumer mcp_servers, so no worker runs
+// it. Its errors name the key of the step.
+func TestAgentRunMCPServers(t *testing.T) {
+	t.Parallel()
+
+	const head = "steps:\n  - action: agent.run\n    with:\n      provider: claude\n      connection: anthropic-main\n      model: m\n      prompt: Hi.\n      mcp_servers: "
+	dag, err := spec.LoadYAML(context.Background(), []byte(head+"[docs, {connection: tracker, tools: [search], unattended: [search]}]\n"))
+	require.NoError(t, err)
+	assert.Equal(t, []ir.MCPServer{
+		{Connection: "docs"},
+		{Connection: "tracker", Tools: []string{"search"}, Unattended: []string{"search"}},
+	}, dag.Steps[0].AgentRun.MCPServers)
+	assert.Equal(t, []ir.ConnectionRef{
+		{Name: "docs", Consumers: []string{spec.ConnectionConsumerMCPServers}},
+		{Name: "tracker", Consumers: []string{spec.ConnectionConsumerMCPServers}},
+	}, dag.MCPConnections)
+	assert.Contains(t, spec.ConnectionConsumers(dag), spec.ConnectionConsumerMCPServers)
+
+	dag, err = spec.LoadYAML(context.Background(), []byte(head+"[]\n"))
+	require.NoError(t, err)
+	require.NotNil(t, dag.Steps[0].AgentRun.MCPServers, "an empty list stays apart from no key")
+
+	for servers, wantErr := range map[string]string{
+		"null":                                   "with.mcp_servers': mcp_servers must be a list of entries, got null",
+		"[work/gmail]":                           `with.mcp_servers[0]': the entry "work/gmail" names a Google preset`,
+		"[{name: docs, url: \"https://x/mcp\"}]": `with.mcp_servers[0]': the entry "docs" is an inline entry`,
+	} {
+		_, err := spec.LoadYAML(context.Background(), []byte(head+servers+"\n"))
+		require.ErrorContains(t, err, wantErr, servers)
+	}
+}

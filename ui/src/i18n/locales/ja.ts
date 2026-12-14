@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { backfillMessages } from '@/features/backfills/messages';
@@ -1574,11 +1574,33 @@ export const baseJapanese = {
     '接続の追加と再接続は、このワークスペースのマネージャーだけが行えます。',
   'Only a manager of this project adds or reconnects connections.':
     '接続の追加と再接続は、このプロジェクトのマネージャーだけが行えます。',
-  'Add a model connection with {command}.':
-    'モデル接続は {command} で追加します。',
   "Couldn't load the connections.": '接続を読み込めませんでした。',
   'Edit the other fields in YAML':
     'その他のフィールドは YAML で編集してください',
+  'Project default ({name})': 'プロジェクトの既定 ({name})',
+  "The CLI's own sign-in": 'CLI 自身のサインイン',
+  "No connection: the step's provider settings":
+    '接続なし: ステップのプロバイダー設定',
+  'Project default model ({model})': 'プロジェクトの既定モデル ({model})',
+  'Choose a model': 'モデルを選択',
+  'Search models': 'モデルを検索',
+  'No matching models': '一致するモデルがありません',
+  'Clear the model': 'モデルをクリア',
+  'Loading models…': 'モデルを読み込み中…',
+  '{connection} does not allow the model {model}.':
+    '{connection} はモデル {model} を許可していません。',
+  '{model} is not a model of {connection}. Did you mean {closest}?':
+    '{model} は {connection} のモデルではありません。{closest} ですか？',
+  '{model} has no effort level {effort} on {connection}.':
+    '{connection} の {model} にはエフォートレベル {effort} がありません。',
+  'The provider rejected the key of {connection}. A manager can rotate it on the Connections page.':
+    'プロバイダーが {connection} のキーを拒否しました。マネージャーは接続ページでキーをローテーションできます。',
+  'Agent CLI': 'エージェント CLI',
+  Model: 'モデル',
+  Effort: '推論の強さ',
+  "Couldn't load the model choices.": 'モデルの候補を読み込めませんでした。',
+  'Each entry of the model list names its own connection.':
+    'モデルリストの各エントリーが自身の接続を指定します。',
   Routes: 'ルート',
   'Add entry': 'エントリを追加',
   Targets: 'ターゲット',
@@ -1984,7 +2006,6 @@ export const baseJapanese = {
   'Select an artifact': '成果物を選択',
   'Select at least one event before saving.':
     '保存する前にイベントを1つ以上選択してください。',
-  'Select attribution': '帰属を選択',
   'Select channel': 'チャネルを選択',
   'Select connection': '接続を選択',
   'Select one workspace in the sidebar.':
@@ -2005,7 +2026,10 @@ export const baseJapanese = {
   'Server Status': 'サーバー状態',
   Service: 'サービス',
   'Service account': 'サービスアカウント',
-  'Service Account Name': 'サービスアカウント名',
+  Owner: 'オーナー',
+  'Select a service account': 'サービスアカウントを選択',
+  'New service account': '新しいサービスアカウント',
+  "The key uses the account's access:": 'キーはアカウントの権限を使います:',
   Services: 'サービス',
   Session: 'セッション',
   'Session scope:': 'セッションスコープ:',
@@ -3525,6 +3549,57 @@ export const baseJapanese = {
   "Couldn't load node labels.": 'ノードのラベルを読み込めませんでした。',
   'Dagu restarted. Reload to continue.':
     'Dagu が再起動しました。続行するには再読み込みしてください。',
+  'The service account or key no longer exists, or you no longer manage it.':
+    'サービスアカウントまたはキーが存在しないか、管理できなくなりました。',
+  'A service account with this name already exists.':
+    '同じ名前のサービスアカウントがすでに存在します。',
+  'A service account holds at most 10 keys. Delete one of its keys to create another.':
+    'サービスアカウントが持てるキーは10個までです。別のキーを作成するには、既存のキーを削除してください。',
+  'An API key with this name already exists.':
+    '同じ名前のAPIキーがすでに存在します。',
+  'Only an admin can give a service account a server-wide role, a workspace grant, or a grant on a project you do not manage.':
+    'サーバー全体のロール、ワークスペースの権限、または管理していないプロジェクトの権限をサービスアカウントに与えられるのは管理者だけです。',
+  'The request failed.': 'リクエストに失敗しました。',
+  'Edit service account': 'サービスアカウントを編集',
+  'Create service account': 'サービスアカウントを作成',
+  'Create account': 'アカウントを作成',
+  'Service Accounts': 'サービスアカウント',
+  'Identities for automation. An account holds the access; its keys prove the caller is the account.':
+    '自動化のためのIDです。アカウントが権限を持ち、そのキーは呼び出し元がそのアカウントであることを証明します。',
+  'Loading service accounts...': 'サービスアカウントを読み込み中...',
+  'No service accounts found. Create one to get started.':
+    'サービスアカウントがありません。作成して始めましょう。',
+  'Failed to load service accounts': 'サービスアカウントを読み込めませんでした',
+  'Failed to load the service account':
+    'サービスアカウントを読み込めませんでした',
+  'This account has no keys.': 'このアカウントにはキーがありません。',
+  'Disable service account': 'サービスアカウントを無効化',
+  'Delete service account': 'サービスアカウントを削除',
+  'Delete API key': 'APIキーを削除',
+  'Disable "{name}"? Its keys stop working until the account is enabled again.':
+    '「{name}」を無効にしますか？アカウントを再び有効にするまで、そのキーは使えません。',
+  'Delete "{name}" and its keys? Anything using its keys loses access at once.':
+    '「{name}」とそのキーを削除しますか？そのキーを使っているものはすぐにアクセスできなくなります。',
+  'Delete the key "{name}"? Anything using it loses access at once. The account and its other keys stay.':
+    'キー「{name}」を削除しますか？このキーを使っているものはすぐにアクセスできなくなります。アカウントとほかのキーは残ります。',
+  'Select at least one accepted surface':
+    '許可されたサーフェスを1つ以上選択してください',
+  'Select at least one workspace': 'ワークスペースを1つ以上選択してください',
+  'Rotate API Key': 'API キーをローテーション',
+  'Creates a key with the surfaces of "{name}": {surfaces}. Both keys work until the old one expires.':
+    '「{name}」と同じインターフェース（{surfaces}）のキーを作成します。古いキーが期限切れになるまで、両方のキーが使えます。',
+  'Old key expires': '古いキーの有効期限',
+  'Pick a time in the future for the old key to expire.':
+    '古いキーの有効期限には未来の日時を選んでください。',
+  'The old key cannot expire later than it already does.':
+    '古いキーの有効期限を、現在の有効期限より後にはできません。',
+  'The old key has expired. Create a new key instead.':
+    '旧キーは期限切れです。代わりに新しいキーを作成してください。',
+  'The old key was not set to expire. It keeps its previous expiry. Delete it once the new key is in use.':
+    '古いキーに有効期限を設定できませんでした。以前の有効期限のままです。新しいキーに切り替えたら削除してください。',
+  'No expiry': '期限なし',
+  "No answer came when setting the old key's expiry, so it may or may not expire. Check the old key, and delete it once the new key is in use.":
+    '旧キーの有効期限を設定した応答が返りませんでした。期限が設定されたかどうかは分かりません。旧キーを確認し、新しいキーに切り替えたら削除してください。',
 } as const satisfies Record<BaseStaticMessage, string>;
 
 // Base entries are listed last: an existing translation always wins over a

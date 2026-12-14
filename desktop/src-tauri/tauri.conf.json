@@ -20,7 +20,7 @@
     "active": true,
     "targets": ["app", "dmg", "nsis", "appimage"],
     "publisher": "Dagu",
-    "copyright": "Copyright (C) 2026 Yota Hamada",
+    "copyright": "Copyright The Dagu Authors",
     "license": "GPL-3.0-or-later",
     "homepage": "https://dagu.sh",
     "category": "DeveloperTool",
@@ -41,6 +41,7 @@
       },
       "nsis": {
         "installMode": "currentUser",
+        "languages": ["English", "Japanese", "SimpChinese", "German", "French"],
         "installerHooks": "../packaging/windows/hooks.nsh"
       }
     }

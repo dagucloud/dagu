@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package coordinator
@@ -7394,6 +7394,32 @@ func TestReportStatusBootstrapClosesReplacedAttempt(t *testing.T) {
 	require.True(t, resp.Accepted)
 
 	assert.True(t, stale.WasClosed(), "the replaced cached attempt must be closed")
+}
+
+// An accepted status report names the attempt of the status the coordinator
+// saved, for the report that creates the sub-DAG attempt and for a later one.
+func TestReportStatusNamesSavedAttempt(t *testing.T) {
+	t.Parallel()
+
+	store := newMockDAGRunStore()
+	h := NewHandler(HandlerConfig{DAGRunRepository: store.repository})
+	ctx := context.Background()
+	rootRef := ir.DAGRunRef{Name: "root-dag", ID: "root-run"}
+	store.addAttempt(rootRef, &ir.DAGRunStatus{
+		Name: rootRef.Name, DAGRunID: rootRef.ID, Root: rootRef, AttemptID: "root-attempt", Status: ir.Running,
+	})
+
+	for _, state := range []ir.Status{ir.Running, ir.Succeeded} {
+		status, err := convert.DAGRunStatusToProto(&ir.DAGRunStatus{
+			Name: "child-dag", DAGRunID: "child-run", Root: rootRef, Parent: rootRef,
+			AttemptID: "child-attempt", Status: state,
+		})
+		require.NoError(t, err)
+		resp, err := h.ReportStatus(ctx, &coordinatorv1.ReportStatusRequest{Status: status, WorkerId: "worker-1"})
+		require.NoError(t, err)
+		require.True(t, resp.Accepted, state.String())
+		assert.Equal(t, "child-attempt", resp.SavedAttemptId, state.String())
+	}
 }
 
 func TestDispatchDynamicQueue(t *testing.T) {

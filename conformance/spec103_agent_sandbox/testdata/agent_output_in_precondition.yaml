@@ -1,0 +1,11 @@
+steps:
+  - id: verify
+    action: agent.run
+    with: {provider: claude, prompt: Review the patch.}
+    outputs:
+      - name: verdict
+  - id: push
+    depends: [verify]
+    preconditions:
+      - condition: test ${steps.verify.outputs.verdict} = pass
+    run: git push

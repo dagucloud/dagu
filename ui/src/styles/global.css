@@ -322,6 +322,15 @@
     letter-spacing: normal;
   }
 
+  /* Hanken Grotesk lacks the dot that hides a password, so the mask fell
+     back to a glyph that looked broken. The system font draws the
+     platform's own dots. */
+  input[type='password'] {
+    font-family:
+      system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto,
+      sans-serif;
+  }
+
   /* Clean dark mode - no gradients */
   .dark body {
     background-color: var(--background);

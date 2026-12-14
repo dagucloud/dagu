@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package harness
@@ -9,7 +9,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
-	"path/filepath"
 	"slices"
 	"time"
 
@@ -18,7 +17,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/runtime"
 	"github.com/dagucloud/dagu/v2/internal/runtime/builtin/internal/agenttools"
 	"github.com/dagucloud/dagu/v2/internal/runtime/executor"
-	"github.com/dagucloud/dagu/v2/internal/runtime/untrusted"
+	"github.com/dagucloud/dagu/v2/internal/runtime/sandbox"
 )
 
 // Spec 091, "Tool bridge": what an attempt of the provider claude builds
@@ -35,16 +34,29 @@ const maxCLIToolNameLen = 64
 // bridgeToolPrefix starts the name that the CLI gives a tool of the bridge.
 const bridgeToolPrefix = "mcp__" + agenttools.BridgeServerName + "__"
 
-// bridgeCatalog builds the effective catalog of the DAG tools of the step. It
-// returns nil when the step has no DAG tool. An error fails the step before
-// its CLI starts, also when a tool or DAG name holds one of secrets: the
-// record and the arguments of the CLI hold these names.
+// bridgeCatalog builds the effective catalog of the DAG tools of the step,
+// with the tools of its skills for a provider that reads them through tools.
+// It returns nil when the step has no such tool. An error fails the step
+// before its CLI starts, also when a tool, DAG or skill name holds one of
+// secrets: the record and the tools of the CLI hold these names.
 func (a *agentHarness) bridgeCatalog(ctx context.Context, secrets []string) (*agenttools.ToolRegistry, error) {
 	cli := a.step.AgentRun.CLI
-	if cli == nil || len(cli.Tools) == 0 {
+	if cli == nil {
 		return nil, nil
 	}
-	registry, err := agenttools.BuildAgentToolRegistry(ctx, cli.Tools)
+	var skills []ir.SkillEntry
+	if ir.HasAgentSkillTools(a.step.AgentRun.Provider) {
+		skills = cli.Skills
+	}
+	if len(cli.Tools) == 0 && len(skills) == 0 {
+		return nil, nil
+	}
+	for i, entry := range skills {
+		if holdsSecret(entry.Name, secrets) {
+			return nil, fmt.Errorf("agent.run: the name of with.skills[%d] holds the value of a secret of the run, which Dagu never records or passes to the CLI", i)
+		}
+	}
+	registry, err := agenttools.BuildAgentToolRegistry(ctx, cli.Tools, skills)
 	if err != nil {
 		return nil, fmt.Errorf("agent.run: %w", err)
 	}
@@ -114,10 +126,11 @@ type claudeMCPServer struct {
 	Headers map[string]string `json:"headers,omitempty"`
 }
 
-// claudeMCPConfig returns the MCP config of an attempt: the server of bridge,
-// or no server when bridge is nil. The header carries the secret of the
-// attempt, so the config goes to its file and nowhere else.
-func claudeMCPConfig(bridge *agenttools.Bridge) ([]byte, error) {
+// claudeMCPConfig returns the MCP config of an attempt: the server of bridge
+// and the server of gateway, each when it is not nil. A header carries a
+// secret of the attempt, so the config goes to its file and nowhere else.
+// The servers are in the order of their names.
+func claudeMCPConfig(bridge *agenttools.Bridge, gateway *agenttools.MCPListener) ([]byte, error) {
 	servers := map[string]claudeMCPServer{}
 	if bridge != nil {
 		servers[agenttools.BridgeServerName] = claudeMCPServer{
@@ -126,32 +139,27 @@ func claudeMCPConfig(bridge *agenttools.Bridge) ([]byte, error) {
 			Headers: map[string]string{"Authorization": "Bearer " + bridge.Secret()},
 		}
 	}
+	if gateway != nil {
+		servers[agenttools.MCPGatewayServerName] = claudeMCPServer{
+			Type:    "http",
+			URL:     gateway.URL(),
+			Headers: map[string]string{"Authorization": "Bearer " + gateway.Secret()},
+		}
+	}
 	return json.Marshal(map[string]any{"mcpServers": servers})
 }
 
-// writeMCPConfig writes the MCP config of an attempt, with the server of
-// bridge when it is not nil, in a new folder of step that the CLI can read
-// and cannot change, and not in the config directory of the attempt. It
-// returns the path of the file with the func that removes the folder.
-func writeMCPConfig(step *untrusted.Step, _ string, bridge *agenttools.Bridge) (string, func() error, error) {
-	config, err := claudeMCPConfig(bridge)
+// writeMCPConfig writes the MCP config of an attempt, with the servers of
+// bridge and gateway that are not nil, in a new folder of step that the CLI
+// can read and cannot change, and not in the config directory of the
+// attempt. It returns the path of the file with the func that removes the
+// folder.
+func writeMCPConfig(step *sandbox.Step, _ string, bridge *agenttools.Bridge, gateway *agenttools.MCPListener) (string, func() error, error) {
+	config, err := claudeMCPConfig(bridge, gateway)
 	if err != nil {
 		return "", nil, err
 	}
-	dir, remove, err := step.ReadOnlyDir("dagu-claude-mcp-")
-	if err != nil {
-		return "", nil, err
-	}
-	path := filepath.Join(dir, "mcp.json")
-	if err := os.WriteFile(path, config, 0o400); err != nil {
-		_ = remove()
-		return "", nil, err
-	}
-	if err := step.ShareReadOnly(path); err != nil {
-		_ = remove()
-		return "", nil, err
-	}
-	return path, remove, nil
+	return writeReadOnlyFile(step, "dagu-claude-mcp-", "mcp.json", config)
 }
 
 // bridgeAllowRules returns the allow rule of each tool of bridge, or nil when
@@ -168,21 +176,35 @@ func bridgeAllowRules(bridge *agenttools.Bridge) []string {
 	return rules
 }
 
+// claudeBridgeMissed is the bridgeMissed of claude, which tells in its event
+// system/init whether it connected to the bridge.
+func claudeBridgeMissed(transcript agentTranscript, _ *agenttools.Bridge) string {
+	if transcript.bridgeUnreached {
+		return "the CLI did not report the tool bridge as connected"
+	}
+	return ""
+}
+
+// claudeToolCalls is the toolCalls of claude, whose stream lists each call.
+func claudeToolCalls(transcript agentTranscript, _ *agenttools.Bridge) []string {
+	return transcript.toolCalls
+}
+
 const (
-	// maxInitWatchBytes bounds the part of the stream that bridgeUnreached
+	// maxInitWatchBytes bounds the part of the stream that serversUnreached
 	// reads for the event system/init, which the CLI writes first.
 	maxInitWatchBytes = 1 << 20
-	// initWatchInterval is the wait of bridgeUnreached for more output.
+	// initWatchInterval is the wait of serversUnreached for more output.
 	initWatchInterval = 50 * time.Millisecond
 )
 
-// bridgeUnreached follows the file at path, the stdout of the running CLI,
+// serversUnreached follows the file at path, the stdout of the running CLI,
 // from its start, and reports whether the first event system/init does not
-// give the server of the tool bridge the status connected. It returns false
-// once exited is closed, or after maxInitWatchBytes with no such event, and
-// keeps nothing but the line that it reads. It reads through a handle of its
-// own, so it never moves the file position that the CLI writes at.
-func bridgeUnreached(path string, exited <-chan struct{}) bool {
+// give each of servers the status connected. It returns false once exited is
+// closed, or after maxInitWatchBytes with no such event, and keeps nothing
+// but the line that it reads. It reads through a handle of its own, so it
+// never moves the file position that the CLI writes at.
+func serversUnreached(path string, exited <-chan struct{}, servers []string) bool {
 	spool, err := os.Open(path) //nolint:gosec // path is the stdout spool that the attempt created.
 	if err != nil {
 		return false
@@ -205,7 +227,7 @@ func bridgeUnreached(path string, exited <-chan struct{}) bool {
 			line = append(line, chunk[:end]...)
 			chunk = chunk[end+1:]
 			if event, ok := parseEvent(line); ok && event.isInit() {
-				return !event.bridgeConnected()
+				return slices.ContainsFunc(servers, func(name string) bool { return !event.connected(name) })
 			}
 			line = line[:0]
 		}

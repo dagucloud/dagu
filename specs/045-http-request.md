@@ -29,8 +29,8 @@ Workflow authors can make an HTTP request and consume its result.
   string. With `with.silent: true`, a successful response omits `status_code`
   and `headers`; a non-success response keeps them. An empty body on any other
   successful status is still invalid JSON.
-- An explicit `with.skip_tls_verify: false` rejects an untrusted server
-  certificate. Setting it to `true` permits that certificate.
+- An explicit `with.skip_tls_verify: false` rejects a server
+  certificate that the system does not verify. Setting it to `true` permits that certificate.
 - `with.status_exit_codes` maps a non-2xx status code (`"404"`) or class
   (`"5xx"`) to the step exit code (0–255). An exact code wins over a class. A
   status mapped to `0` is a success, and its response is written like a 2xx

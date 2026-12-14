@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package mcpprobe
@@ -477,8 +477,8 @@ func TestProbeConnectFailures(t *testing.T) {
 }
 
 // A server that sends bytes right after the handshake, before any
-// request, gets them read only as a malformed response, never into the
-// process log, where net/http writes bytes it finds on an idle
+// request, gets them read by a probe or a listing only as a malformed
+// response, never into the process log, where net/http writes bytes it finds on an idle
 // connection. It does not run in parallel, since it captures the log.
 func TestProbeUnsolicitedBytes(t *testing.T) {
 	var logs bytes.Buffer
@@ -509,8 +509,12 @@ func TestProbeUnsolicitedBytes(t *testing.T) {
 	roots := x509.NewCertPool()
 	roots.AddCert(certs.Certificate())
 	client := New(roots)
+	cred := connection.StaticCredential{Resource: "https://" + ln.Addr().String() + "/mcp", Token: testToken}
 	for range 20 {
-		r, err := client.Probe(context.Background(), connection.StaticCredential{Resource: "https://" + ln.Addr().String() + "/mcp", Token: testToken}, nil)
+		r, err := client.Probe(context.Background(), cred, nil)
+		require.NoError(t, err)
+		assert.NotEqual(t, OK, r.Outcome)
+		r, err = client.List(context.Background(), cred, nil, func([]json.RawMessage) error { return nil })
 		require.NoError(t, err)
 		assert.NotEqual(t, OK, r.Outcome)
 	}

@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package coordinator
@@ -53,7 +53,9 @@ type Client interface {
 	// Poll retrieves a task from the coordinator.
 	Poll(ctx context.Context, policy backoff.RetryPolicy, req *coordinatorv1.PollRequest) (*coordinatorv1.Task, error)
 
-	// GetWorkers retrieves the list of workers from the coordinator
+	// GetWorkers retrieves the list of workers from the coordinator. When
+	// some coordinators answer and others fail, it returns their workers
+	// with an error that wraps ErrPartialWorkers.
 	GetWorkers(ctx context.Context) ([]*coordinatorv1.WorkerInfo, error)
 
 	// Heartbeat sends a heartbeat to the coordinator and returns the response
@@ -1211,6 +1213,10 @@ func (cli *clientImpl) getCoordinatorMembers(ctx context.Context) ([]serviceregi
 	return sortCoordinatorMembers(members), nil
 }
 
+// ErrPartialWorkers reports a workers list that lacks the workers of the
+// coordinators that failed to answer.
+var ErrPartialWorkers = errors.New("partial failure getting workers")
+
 // GetWorkers retrieves the list of workers from all coordinators
 func (cli *clientImpl) GetWorkers(ctx context.Context) ([]*coordinatorv1.WorkerInfo, error) {
 	// Get all available coordinators from discovery
@@ -1221,7 +1227,8 @@ func (cli *clientImpl) GetWorkers(ctx context.Context) ([]*coordinatorv1.WorkerI
 
 	// Collect workers from all coordinators
 	workersByID := make(map[string]*coordinatorv1.WorkerInfo)
-	var lastErr error
+	// failure is the error that says most about what to change.
+	var failure error
 	var successfulReads bool
 
 	for _, member := range members {
@@ -1233,7 +1240,7 @@ func (cli *clientImpl) GetWorkers(ctx context.Context) ([]*coordinatorv1.WorkerI
 				tag.Host(member.Host),
 				tag.Port(member.Port),
 				tag.Error(err))
-			lastErr = err
+			failure = moreTelling(failure, err)
 			continue
 		}
 
@@ -1245,7 +1252,7 @@ func (cli *clientImpl) GetWorkers(ctx context.Context) ([]*coordinatorv1.WorkerI
 				tag.Host(member.Host),
 				tag.Port(member.Port),
 				tag.Error(err))
-			lastErr = err
+			failure = moreTelling(failure, err)
 			continue
 		}
 		successfulReads = true
@@ -1269,14 +1276,34 @@ func (cli *clientImpl) GetWorkers(ctx context.Context) ([]*coordinatorv1.WorkerI
 		return allWorkers[i].WorkerId < allWorkers[j].WorkerId
 	})
 
-	if lastErr != nil {
+	if failure != nil {
 		if successfulReads {
-			return allWorkers, fmt.Errorf("partial failure getting workers: %w", lastErr)
+			return allWorkers, fmt.Errorf("%w: %w", ErrPartialWorkers, failure)
 		}
-		return nil, fmt.Errorf("failed to get workers from any coordinator: %w", lastErr)
+		return nil, fmt.Errorf("failed to get workers from any coordinator: %w", failure)
 	}
 
 	return allWorkers, nil
+}
+
+// moreTelling returns whichever of current and next says more about what to
+// change: a coordinator's answer, such as a refusal, over a failure to reach
+// one, else next.
+func moreTelling(current, next error) error {
+	if current != nil && answered(current) && !answered(next) {
+		return current
+	}
+	return next
+}
+
+// answered reports whether err came from a coordinator that answered rather
+// than from one that could not be reached.
+func answered(err error) bool {
+	if RefusalReason(err) != "" {
+		return true
+	}
+	code := status.Code(err)
+	return code != codes.Unavailable && code != codes.DeadlineExceeded && code != codes.Unknown
 }
 
 func sortCoordinatorMembers(members []serviceregistry.HostInfo) []serviceregistry.HostInfo {

@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package worker
@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -2287,87 +2288,6 @@ steps:
 	require.Equal(t, ir.TriggerTypeManual, finalType)
 }
 
-// With sandbox.mode: off, an untrusted step of a worker run, with and without
-// a workspace bundle, runs in the work directory of the run, and the worker
-// removes that directory when the task ends.
-func TestHandleStartUntrustedStepWithSandboxOff(t *testing.T) {
-	t.Parallel()
-	if runtime.GOOS == "windows" {
-		t.Skip("the step uses a POSIX shell")
-	}
-
-	th := test.Setup(t, test.WithConfigMutator(func(cfg *config.Config) {
-		cfg.Sandbox = config.SandboxConfig{Mode: config.SandboxModeOff}
-	}))
-	run := func(t *testing.T, task *coordinatorv1.Task, bundle []byte, out string) (same bool, workDir string) {
-		t.Helper()
-		client := &workspaceRemoteCoordinatorClient{mockRemoteCoordinatorClient: newMockRemoteCoordinatorClient(), data: bundle}
-		handler := &remoteTaskHandler{
-			workerID:          "sandbox-off-worker",
-			coordinatorClient: client,
-			dagRepository:     th.DAGRepository,
-			dagRunMgr:         th.DAGRunMgr,
-			serviceRegistry:   th.ServiceRegistry,
-			peerConfig:        config.Peer{Insecure: true},
-			config:            th.Config,
-		}
-		require.NoError(t, handler.handleStart(th.Context, task, false))
-		data, err := os.ReadFile(out) //nolint:gosec // A file of the test.
-		require.NoError(t, err)
-		lines := strings.Split(strings.TrimSpace(string(data)), "\n")
-		require.Len(t, lines, 2, string(data))
-		return lines[0] == "same", lines[1]
-	}
-	// step prints whether its working directory is the work directory of the
-	// run, and the work directory, to the file out.
-	step := func(out string) string {
-		return `    untrusted: true
-    run: |
-      if [ "$(pwd -P)" = "$(cd "$DAG_RUN_WORK_DIR" && pwd -P)" ]; then echo same; else echo other; fi > ` + out + `
-      echo "$DAG_RUN_WORK_DIR" >> ` + out + `
-`
-	}
-
-	t.Run("without a bundle", func(t *testing.T) {
-		out := filepath.Join(t.TempDir(), "out")
-		task := &coordinatorv1.Task{
-			Target:         "sandbox-off",
-			Definition:     "name: sandbox-off\nsteps:\n  - name: verify\n" + step(out),
-			DagRunId:       "run-off-1",
-			RootDagRunName: "sandbox-off",
-			RootDagRunId:   "run-off-1",
-		}
-		same, workDir := run(t, task, nil, out)
-		assert.True(t, same, "the step runs in the work directory")
-		assert.NoDirExists(t, workDir)
-	})
-	t.Run("with a bundle", func(t *testing.T) {
-		out := filepath.Join(t.TempDir(), "out")
-		root := t.TempDir()
-		require.NoError(t, os.WriteFile(filepath.Join(root, "data.txt"), []byte("data"), 0o600))
-		desc, archive, err := workspacebundle.PackDirectory(root, workspacebundle.PackOptions{
-			DAGPath:  "dag.yaml",
-			DAGData:  []byte("name: sandbox-off-bundle\nsteps:\n  - name: verify\n    dependencies: data.txt\n" + step(out)),
-			Includes: []string{"data.txt"},
-		})
-		require.NoError(t, err)
-		task := &coordinatorv1.Task{
-			Target:                     "sandbox-off-bundle",
-			DagRunId:                   "run-off-2",
-			RootDagRunName:             "sandbox-off-bundle",
-			RootDagRunId:               "run-off-2",
-			WorkspaceBundleDigest:      desc.Digest,
-			WorkspaceBundleSize:        desc.Size,
-			WorkspaceBundleDagPath:     desc.DAGPath,
-			WorkspaceBundleOriginalRef: desc.OriginalRef,
-			WorkspaceBundleResolvedRef: desc.ResolvedRef,
-		}
-		same, workDir := run(t, task, archive, out)
-		assert.True(t, same, "the step runs in the workspace of the run")
-		assert.NoDirExists(t, workDir)
-	})
-}
-
 func TestRemoteRunReporter_FinalizesSchedulerLogByClosingLiveWriterOnce(t *testing.T) {
 	t.Parallel()
 
@@ -3362,8 +3282,159 @@ steps:
 	require.NotNil(t, dispatchedTask)
 }
 
+// A child that a worker fetches by name loads with the base config of its
+// caller, so its agent.run step takes llm.connection from it and the child
+// is dispatched. A child that gets no connection is refused with
+// connection_required before it is dispatched (Spec 093 "Policy").
+func TestExecuteDAGRun_RemoteSubDAGTakesCallerBaseConfig(t *testing.T) {
+	t.Parallel()
+
+	const childDAG = `name: worker-agent-child
+worker_selector:
+  os: windows
+steps:
+  - name: review
+    action: agent.run
+    with: {provider: claude, prompt: Review.}
+`
+	// Each case has its own run ID: the worker keeps the logs of a run in a
+	// directory named after it, which the cases would otherwise share.
+	for _, tc := range []struct {
+		name       string
+		runID      string
+		baseConfig string
+		dispatched bool
+	}{
+		{"inherited connection", "run-remote-agent-inherited", "llm: {connection: anthropic-main, model: claude-sonnet-4-6}\n", true},
+		{"no connection", "run-remote-agent-none", "", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			th := test.Setup(t)
+			rootDAG := th.DAG(t, `name: worker-agent-parent
+steps:
+  - name: run-child
+    action: dag.run
+    with:
+      dag: worker-agent-child
+`)
+			rootDAG.BaseConfigData = []byte(tc.baseConfig)
+
+			root := ir.NewDAGRunRef(rootDAG.Name, tc.runID)
+			var (
+				mu         sync.Mutex
+				dispatched *dispatch.DispatchTask
+				childErrs  []string
+			)
+			client := newMockRemoteCoordinatorClient()
+			client.GetDAGFunc = func(_ context.Context, name string) (string, error) {
+				require.Equal(t, "worker-agent-child", name)
+				return childDAG, nil
+			}
+			client.DispatchFunc = func(_ context.Context, task *dispatch.DispatchTask) error {
+				mu.Lock()
+				defer mu.Unlock()
+				dispatched = task
+				return nil
+			}
+			client.GetDAGRunStatusFunc = func(_ context.Context, dagName, dagRunID string, _ *ir.DAGRunRef) (*dispatch.DAGRunStatusResult, error) {
+				mu.Lock()
+				defer mu.Unlock()
+				if dispatched == nil {
+					return &dispatch.DAGRunStatusResult{Found: false}, nil
+				}
+				return &dispatch.DAGRunStatusResult{
+					Found:  true,
+					Status: &ir.DAGRunStatus{Name: dagName, DAGRunID: dagRunID, Status: ir.Succeeded},
+				}, nil
+			}
+			client.ReportStatusFunc = func(_ context.Context, req *coordinatorv1.ReportStatusRequest) (*coordinatorv1.ReportStatusResponse, error) {
+				status, err := convert.ProtoToDAGRunStatus(req.Status)
+				require.NoError(t, err)
+				mu.Lock()
+				defer mu.Unlock()
+				childErrs = append(childErrs, status.Error)
+				for _, node := range status.Nodes {
+					childErrs = append(childErrs, node.Error)
+				}
+				return &coordinatorv1.ReportStatusResponse{Accepted: true}, nil
+			}
+
+			handler := &remoteTaskHandler{
+				workerID:          "integration-test-worker",
+				coordinatorClient: client,
+				dagRunMgr:         th.DAGRunMgr,
+				config:            th.Config,
+			}
+			run := remoteRun{
+				task: &coordinatorv1.Task{DagRunId: root.ID},
+				root: root,
+			}
+			run.handlers = handler.createRemoteHandlers(run, rootDAG.Name)
+
+			err := handler.executeDAGRun(th.Context, rootDAG.DAG, run)
+			mu.Lock()
+			defer mu.Unlock()
+			if tc.dispatched {
+				require.NoError(t, err)
+				require.NotNil(t, dispatched)
+				return
+			}
+			assert.Nil(t, dispatched, "the child is not dispatched")
+			assert.True(t, slices.ContainsFunc(childErrs, func(msg string) bool {
+				return strings.Contains(msg, "connection_required")
+			}), "the run names connection_required: %v", childErrs)
+		})
+	}
+}
+
 // A worker has no control-plane queue, so a dag.enqueue step must fail with
 // an error that names the restriction.
+// A worker fails a run with an agent.run step at once, before any step
+// runs, when the coordinator that sent it does not state that it runs
+// agent.run on a worker, as one of an older release (Spec 092).
+func TestHandleStartRefusesAgentRunWithoutCoordinator(t *testing.T) {
+	t.Parallel()
+
+	marker := filepath.Join(t.TempDir(), "prepared")
+	var (
+		mu    sync.Mutex
+		final *ir.DAGRunStatus
+	)
+	client := newMockRemoteCoordinatorClient()
+	client.ReportStatusFunc = func(_ context.Context, req *coordinatorv1.ReportStatusRequest) (*coordinatorv1.ReportStatusResponse, error) {
+		status, err := convert.ProtoToDAGRunStatus(req.Status)
+		require.NoError(t, err)
+		mu.Lock()
+		final = status
+		mu.Unlock()
+		return &coordinatorv1.ReportStatusResponse{Accepted: true}, nil
+	}
+	handler := &remoteTaskHandler{
+		workerID:          "test-worker",
+		coordinatorClient: client,
+		config:            &config.Config{Paths: config.PathsConfig{DAGsDir: t.TempDir()}},
+	}
+
+	err := handler.handleStart(context.Background(), &coordinatorv1.Task{
+		Target: "review",
+		Definition: fmt.Sprintf("steps:\n  - name: prepare\n    run: touch %q\n"+
+			"  - name: review\n    action: agent.run\n"+
+			"    with: {provider: claude, connection: anthropic-main, model: claude-sonnet-4-6, prompt: Review.}\n", marker),
+		DagRunId:     "run-agent",
+		RootDagRunId: "run-agent",
+		AttemptId:    "attempt-agent",
+	}, false)
+	require.ErrorIs(t, err, dagruntime.ErrAgentRunWithoutCoordinator)
+	assert.NoFileExists(t, marker, "no step ran")
+	mu.Lock()
+	defer mu.Unlock()
+	require.NotNil(t, final)
+	assert.Equal(t, ir.Failed, final.Status)
+	assert.Equal(t, dagruntime.ErrAgentRunWithoutCoordinator.Error(), final.Error)
+}
+
 func TestExecuteDAGRun_RefusesDAGEnqueue(t *testing.T) {
 	t.Parallel()
 

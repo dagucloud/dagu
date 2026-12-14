@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package api
@@ -180,6 +180,7 @@ func (a *API) ValidateDAGSpecData(ctx context.Context, name, source string) (*ap
 		doc = firstDocument([]byte(source))
 	}
 	serverIssues = append(serverIssues, a.connectionIssues(ctx, dag, doc)...)
+	serverIssues = append(serverIssues, a.requiredConnectionIssues(dag)...)
 	serverIssues = append(serverIssues, a.oauthBlockIssues(doc)...)
 
 	response := &api.ValidateDAGSpec200JSONResponse{
@@ -422,10 +423,7 @@ func (a *API) UpdateDAGSpec(ctx context.Context, request api.UpdateDAGSpecReques
 	if err != nil {
 		return nil, err
 	}
-	if err := a.requireDAGWriteForWorkspace(ctx, dagWorkspaceName(currentDAG)); err != nil {
-		return nil, err
-	}
-	if err := a.requireLibraryWrite(ctx, request.FileName, currentDAG); err != nil {
+	if err := a.requireDAGEdit(ctx, request.FileName, currentDAG); err != nil {
 		return nil, err
 	}
 	expected := request.Body.ExpectedSha256
@@ -493,6 +491,16 @@ func (a *API) UpdateDAGSpec(ctx context.Context, request api.UpdateDAGSpecReques
 		Errors: errs,
 		Sha256: specSHA256(written),
 	}, nil
+}
+
+// requireDAGEdit allows a change to the definition of dag, the DAG called
+// name: DAG write permission in its workspace, which a read-only Git sync
+// blocks, and an admin for a library DAG.
+func (a *API) requireDAGEdit(ctx context.Context, name string, dag *ir.DAG) error {
+	if err := a.requireDAGWriteForWorkspace(ctx, dagWorkspaceName(dag)); err != nil {
+		return err
+	}
+	return a.requireLibraryWrite(ctx, name, dag)
 }
 
 // specConflict answers a save of a spec that changed since the client read it.
@@ -749,12 +757,18 @@ func (a *API) redactDAGEnvValues(ctx context.Context, details *api.DAGDetails) {
 	if details == nil || details.Env == nil || a.requireDeveloperInScope(ctx) == nil {
 		return
 	}
-	redacted := make([]string, len(*details.Env))
-	for i, entry := range *details.Env {
-		name, _, _ := strings.Cut(entry, "=")
-		redacted[i] = name + "=" + config.MaskedValue
-	}
+	redacted := maskEnvValues(*details.Env)
 	details.Env = &redacted
+}
+
+// maskEnvValues returns env with each value replaced by the mask.
+func maskEnvValues(env []string) []string {
+	masked := make([]string, len(env))
+	for i, entry := range env {
+		name, _, _ := strings.Cut(entry, "=")
+		masked[i] = name + "=" + config.MaskedValue
+	}
+	return masked
 }
 
 func (a *API) buildDAGEditorHints(ctx context.Context, dag *ir.DAG, fileName string) *api.DAGEditorHints {

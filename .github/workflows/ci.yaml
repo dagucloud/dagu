@@ -328,15 +328,16 @@ jobs:
           CGO_ENABLED: '0'
         run: go test ./internal/runtime/builtin/jq
 
-      # The isolation tests of untrusted steps need the user ID 0 and
+      # The isolation tests of sandboxed agent steps need the user ID 0 and
       # no-new-privileges; DAGU_TEST_REQUIRE_ISOLATION=1 makes them fail, not
       # skip, without these.
-      - name: Test untrusted step isolation as root
+      - name: Test agent sandbox isolation as root
         run: |
-          go test -c -o /tmp/untrusted.test ./internal/runtime/untrusted
-          chmod 0755 /tmp/untrusted.test
-          cd internal/runtime/untrusted
-          sudo env DAGU_TEST_REQUIRE_ISOLATION=1 setpriv --no-new-privs /tmp/untrusted.test -test.count=1 -test.v
+          go test -c -o /tmp/sandbox.test ./internal/runtime/sandbox
+          go test -c -o /tmp/runtime.test ./internal/runtime
+          chmod 0755 /tmp/sandbox.test /tmp/runtime.test
+          (cd internal/runtime/sandbox && sudo env DAGU_TEST_REQUIRE_ISOLATION=1 setpriv --no-new-privs /tmp/sandbox.test -test.count=1 -test.v)
+          (cd internal/runtime && sudo env DAGU_TEST_REQUIRE_ISOLATION=1 setpriv --no-new-privs /tmp/runtime.test -test.run '^TestIsolatedRoot' -test.count=1 -test.v)
 
       - name: Trim Go caches
         if: ${{ github.ref == 'refs/heads/main' }}

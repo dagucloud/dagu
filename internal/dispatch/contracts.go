@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package dispatch
@@ -53,7 +53,11 @@ type DispatchTask struct {
 	ParallelItem string
 	// PassedEnv carries resolved "KEY=value" pairs the parent opted to share
 	// with the child run via the step's pass_env field.
-	PassedEnv      []string
+	PassedEnv []string
+	// ParentSecrets holds the values of the secrets of the parent run that
+	// Params, PassedEnv or PreviousStatus carry. The child masks each, and
+	// its agent.run steps never get one.
+	ParentSecrets  []string
 	QueueName      string
 	WorkerID       string
 	TargetWorkerID string
@@ -105,8 +109,8 @@ type DispatchTask struct {
 	// so only a worker that runs each of them may claim the task.
 	ConnectionConsumers []string `json:",omitempty"`
 	// NeedsSandbox is set when the run's DAG or a local DAG has an
-	// untrusted step, so only a worker with a sandbox mode may claim the
-	// task. A task of an older coordinator has it unset and is matched as
+	// agent.run step with sandbox: true, so only a worker with a sandbox
+	// may claim the task. A task of an older coordinator has it unset and is matched as
 	// before.
 	NeedsSandbox bool `json:",omitempty"`
 

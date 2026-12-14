@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package schema
@@ -13,7 +13,7 @@ import (
 // refuses what they refuse: a provider that is not an agent provider, the
 // keys of a later version, a built-in tool that the provider lacks, the
 // rules of Spec 093 that need no catalog, and an output_schema that is not
-// closed. Each key of the with is valid for every agent provider.
+// closed. A codex step takes each key but a built-in tool and mcp_servers.
 func TestDAGSchemaAgentRun(t *testing.T) {
 	t.Parallel()
 
@@ -24,13 +24,18 @@ func TestDAGSchemaAgentRun(t *testing.T) {
 	for _, doc := range []string{
 		step("", "provider: claude, system: Be brief., connection: cle1, model: sonnet, effort: max, max_tool_iterations: 20, max_tool_calls: 5"),
 		step("    timeout_sec: 60\n", "provider: codex, connection: openai-team, model: '${MODEL}', effort: high"),
-		step("", "provider: codex, system: Be brief., dags: [{ name: lookup }], tools: {}, skills: [tone], max_tool_iterations: 3, max_tool_calls: 5"),
+		step("", "provider: codex, system: Be brief."),
+		step("", "provider: claude, sandbox: true"),
+		step("", "provider: codex, sandbox: false"),
+		step("", "provider: codex, dags: [{ name: lookup, params: { A: b } }], tools: {}, max_tool_calls: 5"),
+		step("", "provider: codex, skills: [tone]"),
+		step("", "provider: codex, max_tool_iterations: 3"),
+		step("", "provider: claude, mcp_servers: [docs, { connection: tracker, tools: [search], unattended: [search] }]"),
 		step("    output_schema: { type: object, additionalProperties: false, properties: {} }\n", "provider: codex"),
 		// The loader trims the provider with strings.TrimSpace.
 		step("", "provider: ' claude '"),
 		step("", "provider: \"\\u0085claude\\u3000\""),
 		step("", "provider: claude, dags: [{ name: lookup, params: { A: b, Q: { from_ai: true } } }], tools: { builtin: { read: true, search: true, shell: { allow: ['git diff *'], deny: ['git push *'] } } }, skills: [tone]"),
-		step("    untrusted: true\n", "provider: claude"),
 		step("    output_schema: { type: object, additionalProperties: false, properties: {} }\n", "provider: claude"),
 		step("    output_schema: { type: object, additionalProperties: false, required: [a], properties: { a: { type: array, items: { $ref: '#/$defs/item' } } }, "+
 			"$defs: { item: { type: object, additionalProperties: false, properties: { b: { type: string } } } } }\n", "provider: claude"),
@@ -51,12 +56,17 @@ func TestDAGSchemaAgentRun(t *testing.T) {
 		step("", "provider: codex, tools: { builtin: { read: true } }"),
 		step("", "provider: ' codex ', tools: { builtin: { read: true } }"),
 		step("", "provider: \"\\u0085codex\", tools: { builtin: { read: true } }"),
+		// The built-in tools of codex, also when empty.
+		step("", "provider: codex, tools: { builtin: {} }"),
 		// A byte order mark is not a space that the loader trims.
 		step("", "provider: \"\\ufeffclaude\""),
-		step("", "provider: claude, mcp_servers: [{ connection: tracker }]"),
+		step("", "provider: codex, mcp_servers: [{ connection: tracker }]"),
+		step("", "provider: claude, mcp_servers: [{ connection: tracker, bogus: 1 }]"),
 		step("", "provider: claude, connection: '${CONN}', model: m"),
 		step("", "provider: claude, connection: cle1"),
 		step("", "provider: claude, effort: extreme"),
+		step("", "provider: claude, sandbox: 'true'"),
+		step("", "provider: claude, sandbox: '${SANDBOX}'"),
 		step("    output_schema: { type: object }\n", "provider: claude"),
 		step("    output_schema: { type: string }\n", "provider: claude"),
 		step("    output_schema: { type: object, properties: { a: { type: string } } }\n", "provider: claude"),
@@ -67,7 +77,6 @@ func TestDAGSchemaAgentRun(t *testing.T) {
 		step("    output_schema: { type: object, additionalProperties: false, properties: { a: { contentSchema: { type: object } } } }\n", "provider: claude"),
 		step("    container: { image: alpine }\n", "provider: claude"),
 		step("    secrets: [TOKEN]\n", "provider: claude"),
-		step("    untrusted: false\n", "provider: claude"),
 		"steps:\n  - id: each\n    foreach:\n      items: [a]\n      steps:\n        - action: agent.run\n          with: { provider: claude, prompt: hi }\n",
 	} {
 		require.Error(t, resolved.Validate(mustParseYAMLDocument(t, doc)), doc)

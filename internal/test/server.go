@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package test
@@ -22,6 +22,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/persis/file/projectregistry"
 	"github.com/dagucloud/dagu/v2/internal/persis/store"
 	"github.com/dagucloud/dagu/v2/internal/project"
+	"github.com/dagucloud/dagu/v2/internal/runtime"
 	"github.com/dagucloud/dagu/v2/internal/service/coordinator"
 	"github.com/dagucloud/dagu/v2/internal/service/frontend"
 	"github.com/dagucloud/dagu/v2/internal/service/frontend/api/pathutil"
@@ -164,6 +165,12 @@ func (srv *Server) newFrontendServer(t *testing.T, listener net.Listener) (*fron
 		srv.Backend.Collection(persis.CollectionSchedulerProcess),
 		pauses,
 	)
+	// While projects are on, the server's manager serves the default
+	// project, as the one of dagu server does.
+	manager := srv.DAGRunMgr
+	if srv.Config.ProjectsEnabled {
+		manager = runtime.NewManager(srv.DAGRunRepository, srv.ProcRepository, srv.Config, runtime.WithManagerProject(project.DefaultName))
+	}
 	server, err := frontend.NewServer(frontend.ServerConfig{
 		Context:              srv.Context,
 		Config:               srv.Config,
@@ -172,7 +179,7 @@ func (srv *Server) newFrontendServer(t *testing.T, listener net.Listener) (*fron
 		ArtifactRepository:   srv.ArtifactRepository,
 		ProcRepository:       srv.ProcRepository,
 		QueueStore:           srv.QueueStore,
-		DAGRunManager:        srv.DAGRunMgr,
+		DAGRunManager:        manager,
 		CoordinatorClient:    cc,
 		ServiceRegistry:      srv.ServiceRegistry,
 		DAGRunLeaseStore:     srv.DAGRunLeaseStore,
@@ -401,7 +408,7 @@ func (r *Request) Send(t *testing.T) *Response {
 
 	if r.expectedStatus != 0 {
 		t.Logf("expected status code: %d, actual status code: %d", r.expectedStatus, res.StatusCode())
-		require.Equal(t, r.expectedStatus, res.StatusCode(), "unexpected status code")
+		require.Equal(t, r.expectedStatus, res.StatusCode(), "unexpected status code; body: %s", res.Body())
 	}
 
 	return &Response{

@@ -2,33 +2,7 @@
 
 ## Status
 
-Partially implemented. Implemented:
-
-- A service-account key runs as its account: checks 1, 3, and 4 of
-  [Authentication](#authentication), and the service-account row of
-  [Subject](#subject).
-- The [Migration](#migration) of service-account keys, and the key copies
-  of [Downgrade](#downgrade).
-- Through [`/api-keys`](#api-keys): creating a service-account key creates
-  its account, a change of the key's access or `serviceAccountName`
-  changes the account, deleting the key keeps the account, and a change of
-  `attributionClass` answers 400.
-- [Project Delete](#project-delete), and the conversion of an account's
-  access by Spec 102.
-- The account paths of the [Management API](#management-api),
-  `/service-accounts` and `/service-accounts/{id}`, with who may manage an
-  account, and the account entries of [Audit](#audit).
-- [A User's Key Follows Its Owner](#a-users-key-follows-its-owner):
-  requests with a user's key on REST, MCP, and A2A run with its
-  `effectiveAccess`, which `/api-keys` answers.
-- On the API keys page, the mark of a user's key whose `effectiveAccess`
-  differs from its own access, from the
-  [User Interface](#user-interface).
-
-Not implemented: `expiresAt`, the key paths of the
-[Management API](#management-api), the 409 of `/api-keys` for an account
-with other keys, the 10-key limit, [Rotation](#rotation), and the rest of
-the [User Interface](#user-interface).
+Implemented.
 
 ## Scope
 
@@ -77,12 +51,16 @@ An account is an identity with access and keys. It never signs in to the UI.
 | `disabled` | `true` stops every key of the account. New accounts are enabled. |
 | `createdAt`, `createdBy`, `updatedAt` | Bookkeeping. |
 
-- An account holds 0 to 10 keys. Expired keys count until deleted.
+- An account holds 0 to 10 keys. Expired keys count until deleted. An 11th
+  key answers 409, before the key limit of a server without a license is
+  checked. Creates that race, also from several processes, never leave
+  more than 10.
 - An account named from a key takes the key's `serviceAccountName`, else
   its name, else its ID, cut to 64 characters. A taken name gets `-2`,
   `-3`, and so on, within 64 characters.
 - Deleting an account deletes its keys. Runs, audit entries, and A2A tasks
-  keep its ID. Audit entries keep the name they recorded.
+  keep its ID. Audit entries keep the name they recorded. A key created
+  while its account is deleted is deleted with it, or answers 404.
 - A change to an account applies to the next request with any of its keys.
 
 ### Keys
@@ -94,6 +72,7 @@ across all keys. These fields are new or change meaning:
 | --- | --- |
 | `serviceAccountId` | The key's account. Set at creation, never changed. Absent on a user's key. |
 | `expiresAt` | Optional on any key. The key fails from this time on. Absent means no expiry. |
+| `expired` | In answers only: `true` from `expiresAt` on, so clients need not compare clocks. |
 | `effectiveAccess` | User's keys only: the key's access after the [owner cap](#a-users-key-follows-its-owner), in the shape of `role` and `projectGrants`. Absent while the owner is missing, disabled, or cannot be read, since the key then fails. |
 
 - A service-account key has no access of its own. Answers show its
@@ -103,7 +82,9 @@ across all keys. These fields are new or change meaning:
 - A key never moves to another account or changes its kind of owner.
 - On create, `expiresAt` must be in the future, else 400. A change may set
   any time. A past time expires the key at once. `null` removes the expiry.
-- An expired key stays listed until it is deleted.
+  On create and on change, a time whose UTC year is outside 1 through
+  9999 answers 400.
+- An expired key stays listed, with `expired: true`, until it is deleted.
 - The secret is returned once, when the key is created.
 - Grants on projects the caller cannot see are left out of every answer.
 
@@ -217,7 +198,8 @@ and create and change accept `expiresAt`.
   request because of the account's name.
 - Resending a field's current value is not a change.
 - `ownerUserId` on a service-account key is ignored, as today.
-- Deleting the last key of an account keeps the account.
+- Deleting a key deletes only that key. The account stays, also when it
+  has no key left.
 
 `/api-keys` refuses two requests it accepted before:
 
@@ -228,14 +210,35 @@ and create and change accept `expiresAt`.
 
 ### Rotation
 
-The account page has a Rotate action on each key. It creates a key with the
-old key's surfaces and a name the operator gives. It sets the old key to
+```text
+Rotate "ci-bot-1"
+  1. GET   /service-accounts/{id}                ci-bot-1 as stored now
+  2. POST  /service-accounts/{id}/keys          new key, same surfaces
+  3. PATCH /service-accounts/{id}/keys/{keyId}  ci-bot-1 expires in 7 days
+  4. show the new secret once
+```
+
+A service-account key that has not expired has a Rotate action, on its
+account's page and on the API keys page. A user's key has none, nor has a
+key whose answer names no account.
+
+Rotate creates a key on the same account with the old key's surfaces and
+description, and a name the operator gives. It then sets the old key to
 expire in 7 days, or at a time the operator gives, but never later than its
-current expiry. It shows the new secret once. When the account already
-holds 10 keys, Rotate answers 409 and changes nothing. If the new key is
-created but the old key's expiry cannot be set, the new key stays created,
-the old key keeps its previous expiry, and the UI shows the new secret and
-says the old key was not set to expire.
+current expiry. It shows the new secret once. While the account is enabled,
+both keys work until the old one expires.
+
+- When the account already holds 10 keys, the create answers 409, the UI
+  shows the refusal, and nothing changes.
+- A time that is not in the future, or is later than the old key's current
+  expiry, is refused in the form, before any request. Rotate then reads the
+  old key as stored, and refuses before either write when it has expired
+  or now expires sooner than the time given.
+- If the new key is created but the old key's expiry cannot be set, the new
+  key stays created, the old key keeps its previous expiry, and the UI
+  shows the new secret and says the old key was not set to expire. When no
+  answer comes, or the server or a proxy fails, the UI shows the new secret
+  and says the old key's expiry is not known.
 
 ### Audit
 
@@ -250,6 +253,9 @@ the account and, for a key change, the key. No entry holds a secret.
 
 - A `PATCH` that changes `disabled` and other fields writes two entries.
 - Deleting an account writes only `service_account_delete`.
+- Deleting a project writes `service_account_delete` for each account it
+  deletes, as the user who deleted the project. With
+  `dagu project delete`, that is the OS user who ran it.
 - Through `/api-keys`, creating a service-account key also writes
   `service_account_create`, and changing its account writes
   `service_account_update`.
@@ -313,8 +319,15 @@ an account to every service-account key that has none:
 - A Service accounts page lists accounts with their access, key count,
   last use, and state. An account's page shows its access and keys, with
   Create key, Rotate, Delete, and Disable or Enable.
-- The API keys page lists users' keys. A service-account key there links
-  to its account.
+- The API keys page lists every key, a user's and a service account's.
+  Create asks who owns the key. For a service account it asks which
+  account, and can create one there; the key takes the account's access,
+  so the form has no access fields.
+- A service-account key on the API keys page links to its account.
+  Editing it there changes its name, description, and surfaces. Rotate
+  there works as on its account's page.
+- Both pages show when each key expires, and mark an expired key.
+- No page changes whom a key belongs to.
 - A user's key whose `effectiveAccess` differs from its own access is
   marked and shows both.
 
@@ -330,7 +343,7 @@ A refused request changes nothing.
 | Account name empty or over 64 characters, on `/service-accounts` | 400 |
 | Invalid role, grant, or surface, or a grant on a project the caller cannot see | 400 |
 | A request that sends `workspaceAccess`, which v3.0 removed | 400, saying to send `role` and `projectGrants` |
-| `expiresAt` on create that is not in the future | 400 |
+| `expiresAt` on create that is not in the future, or any `expiresAt` whose UTC year is outside 1 through 9999 | 400 |
 | `attributionClass` change through `/api-keys` | 400 |
 | Account name taken, ignoring case, on `/service-accounts` | 409 |
 | Key name taken | 409 |

@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package ir
@@ -300,7 +300,7 @@ type DAG struct {
 	// credentials from, each named by field path. They resolve at run start
 	// and never become environment variables.
 	CredentialRefs []secretref.Ref `json:"credentialRefs,omitempty"`
-	// SecretStepScope is true when a step is untrusted or has the key secrets.
+	// SecretStepScope is true when a step has the key secrets.
 	// A step then gets only the secrets that its list names (Spec 103).
 	SecretStepScope bool `json:"secretStepScope,omitempty"`
 	// RunStartSecrets names the secrets that a DAG-level field that only Dagu
@@ -312,15 +312,25 @@ type DAG struct {
 	// accounts name, each once. A run checks each before its first step,
 	// except those marked CheckAtUse.
 	Connections []ConnectionRef `json:"connections,omitempty"`
+	// MCPConnections lists the connections that steps name in mcp_servers
+	// and that Connections does not check before the first step, each once
+	// with the consumer mcp_servers. A run checks each before its first
+	// step. One that Connections lacks serves the MCP gateway alone, so no
+	// token request answers it (Spec 107 "Workers").
+	MCPConnections []ConnectionRef `json:"mcpConnections,omitempty"`
+	// InheritedConnections lists llm.connection, each with the CLIs of the
+	// harness.run attempts that name no connection and so can take it,
+	// which they do only under ai.require_connections (Spec 093 "Keys").
+	// Admission and the model relay accept it; no token request does.
+	InheritedConnections []ConnectionRef `json:"inheritedConnections,omitempty"`
 	// Tools declares external CLI tools that must be installed before the DAG runs.
 	Tools *ToolConfig `json:"tools,omitempty"`
 }
 
 // DeclaresConnections reports whether d or one of its local DAGs declares
-// a connection, or has llm.connection, which a harness step whose provider
-// is a reference takes only once the reference resolves.
+// a connection.
 func (d *DAG) DeclaresConnections() bool {
-	if len(d.Connections) > 0 || (d.LLM != nil && d.LLM.Connection != "") {
+	if len(d.Connections) > 0 || len(d.MCPConnections) > 0 {
 		return true
 	}
 	for _, child := range d.LocalDAGs {

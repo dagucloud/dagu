@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package api
@@ -351,14 +351,7 @@ func (b a2aBackend) Cancel(ctx context.Context, entry a2apub.Entry, runID string
 		_, err := a.TerminateDAGRun(ctx, api.TerminateDAGRunRequestObject{Name: name, DagRunId: runID})
 		return err
 	}
-	err = stop(run.Status.Status)
-	if err == nil {
-		// A run that ended on its own while the stop was on its way is not a
-		// canceled one.
-		if after, readErr := b.Run(ctx, entry, runID, a2ainbound.AccessExecute); readErr == nil &&
-			after.Status.Status.IsTerminal() && after.Status.Status != ir.Aborted {
-			return a2ainbound.ErrNotCancelable
-		}
+	if err = stop(run.Status.Status); err == nil {
 		return nil
 	}
 	// The run can have ended, started, or resumed while the cancel was on its

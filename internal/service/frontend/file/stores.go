@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 // Package file creates file-backed dependencies for the frontend service.
@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/dagucloud/dagu/v2/internal/aigateway"
 	"github.com/dagucloud/dagu/v2/internal/audit"
 	authmodel "github.com/dagucloud/dagu/v2/internal/auth"
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
@@ -27,6 +28,8 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/connection/connect/google"
 	"github.com/dagucloud/dagu/v2/internal/connection/connect/mcpauth"
 	"github.com/dagucloud/dagu/v2/internal/connection/mailauth"
+	"github.com/dagucloud/dagu/v2/internal/connection/mcpclient/mcpprobe"
+	"github.com/dagucloud/dagu/v2/internal/connection/modelcatalog"
 	"github.com/dagucloud/dagu/v2/internal/connection/statusevent"
 	"github.com/dagucloud/dagu/v2/internal/connection/toolcatalog"
 	"github.com/dagucloud/dagu/v2/internal/dagsettings"
@@ -299,7 +302,7 @@ func initEncryptedStores(
 
 	if cfg.ConnectionsEnabled {
 		connectEvents := &frontend.ConnectEvents{}
-		connections, connectEngine, err := newConnectEngine(cfg, server, encryptor, connectEvents, stores)
+		connections, connectEngine, err := newConnectEngine(ctx, cfg, server, encryptor, connectEvents, stores)
 		if err != nil {
 			logger.Warn(ctx, "Failed to create connect engine", tag.Error(err))
 		} else {
@@ -366,10 +369,12 @@ func connectionEventsOf(cfg *config.Config, server *eventstore.Service, owner st
 // each status change and removal to events, and an engine that runs
 // connect sessions over it and reports to events. Providers register as
 // they are added. It sets the process's one tool catalog reader, which the
-// engine's probes save through, in stores. The status changes that the
-// server's broker, engine, and API make are recorded in the event store
-// and audit log of stores.
+// engine's probes save through, and its one model catalog reader, whose
+// reads end with ctx, in stores. The status changes that the server's
+// broker, engine, and API make are recorded in the event store and audit
+// log of stores.
 func newConnectEngine(
+	ctx context.Context,
 	cfg *config.Config,
 	server *persisfile.ServerStores,
 	encryptor *crypto.Encryptor,
@@ -407,10 +412,30 @@ func newConnectEngine(
 	if err != nil {
 		return nil, nil, err
 	}
+	static := toolcatalog.NewStaticMCPLister(tokens, mcpprobe.New(nil))
 	catalog, err := toolcatalog.New(toolcatalog.Config{
-		Store:  connections,
-		Locks:  server.ConnectionCatalogLocks(),
-		Lister: toolcatalog.NewMCPLister(tokens, nil),
+		Store:           connections,
+		Locks:           server.ConnectionCatalogLocks(),
+		Lister:          toolcatalog.NewMCPLister(tokens, nil),
+		Static:          static,
+		ConnectionLocks: server.ConnectionLocks(),
+	})
+	if err != nil {
+		return nil, nil, err
+	}
+	models, err := aigateway.NewModelsReader(tokens)
+	if err != nil {
+		return nil, nil, err
+	}
+	refreshAge, readTimeout := cfg.AI.ModelCatalog()
+	stores.ModelCatalog, err = modelcatalog.New(modelcatalog.Config{
+		Context:      ctx,
+		Store:        connections,
+		Locks:        server.ConnectionLocks(),
+		CatalogLocks: server.ConnectionCatalogLocks(),
+		Fetcher:      models,
+		RefreshAge:   refreshAge,
+		ReadTimeout:  readTimeout,
 	})
 	if err != nil {
 		return nil, nil, err
@@ -437,6 +462,7 @@ func newConnectEngine(
 		return nil, nil, err
 	}
 	stores.ToolCatalog = catalog
+	stores.StaticMCP = static
 	return connections, engine, nil
 }
 

@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { backfillMessages } from '@/features/backfills/messages';
@@ -1608,10 +1608,33 @@ export const baseFrench = {
     'Seul un gestionnaire de cet espace de travail ajoute ou reconnecte des connexions.',
   'Only a manager of this project adds or reconnects connections.':
     'Seul un gestionnaire de ce projet ajoute ou reconnecte des connexions.',
-  'Add a model connection with {command}.':
-    'Ajoutez une connexion de modèle avec {command}.',
   "Couldn't load the connections.": 'Impossible de charger les connexions.',
   'Edit the other fields in YAML': 'Modifiez les autres champs dans le YAML',
+  'Project default ({name})': 'Valeur par défaut du projet ({name})',
+  "The CLI's own sign-in": 'Connexion propre à la CLI',
+  "No connection: the step's provider settings":
+    'Aucune connexion : paramètres de fournisseur de l’étape',
+  'Project default model ({model})': 'Modèle par défaut du projet ({model})',
+  'Choose a model': 'Choisir un modèle',
+  'Search models': 'Rechercher des modèles',
+  'No matching models': 'Aucun modèle correspondant',
+  'Clear the model': 'Effacer le modèle',
+  'Loading models…': 'Chargement des modèles…',
+  '{connection} does not allow the model {model}.':
+    '{connection} n’autorise pas le modèle {model}.',
+  '{model} is not a model of {connection}. Did you mean {closest}?':
+    '{model} n’est pas un modèle de {connection}. Vouliez-vous dire {closest} ?',
+  '{model} has no effort level {effort} on {connection}.':
+    '{model} n’a pas de niveau d’effort {effort} sur {connection}.',
+  'The provider rejected the key of {connection}. A manager can rotate it on the Connections page.':
+    'Le fournisseur a refusé la clé de {connection}. Un responsable peut la renouveler sur la page Connexions.',
+  'Agent CLI': 'CLI de l’agent',
+  Model: 'Modèle',
+  Effort: 'Niveau d’effort',
+  "Couldn't load the model choices.":
+    'Impossible de charger les choix de modèles.',
+  'Each entry of the model list names its own connection.':
+    'Chaque entrée de la liste de modèles indique sa propre connexion.',
   Routes: 'Routes',
   'Add entry': 'Ajouter une entrée',
   Targets: 'Cibles',
@@ -2016,7 +2039,6 @@ export const baseFrench = {
   'Select an artifact': 'Sélectionnez un artefact',
   'Select at least one event before saving.':
     'Sélectionnez au moins un événement avant d’enregistrer.',
-  'Select attribution': 'Sélectionner l’attribution',
   'Select channel': 'Sélectionner un canal',
   'Select connection': 'Sélectionner une connexion',
   'Select one workspace in the sidebar.':
@@ -2037,7 +2059,10 @@ export const baseFrench = {
   'Server Status': 'Statut du serveur',
   Service: 'Service',
   'Service account': 'Compte de service',
-  'Service Account Name': 'Nom du compte de service',
+  Owner: 'Propriétaire',
+  'Select a service account': 'Sélectionner un compte de service',
+  'New service account': 'Nouveau compte de service',
+  "The key uses the account's access:": 'La clé utilise les accès du compte :',
   Services: 'Services',
   Session: 'Session',
   'Session scope:': 'Portée de la session\u00a0:',
@@ -3595,6 +3620,58 @@ export const baseFrench = {
     'Impossible de charger les étiquettes des nœuds.',
   'Dagu restarted. Reload to continue.':
     'Dagu a redémarré. Rechargez pour continuer.',
+  'The service account or key no longer exists, or you no longer manage it.':
+    'Le compte de service ou la clé n’existe plus, ou vous ne le gérez plus.',
+  'A service account with this name already exists.':
+    'Un compte de service portant ce nom existe déjà.',
+  'A service account holds at most 10 keys. Delete one of its keys to create another.':
+    'Un compte de service a au plus 10 clés. Supprimez l’une de ses clés pour en créer une autre.',
+  'An API key with this name already exists.':
+    'Une clé d’API portant ce nom existe déjà.',
+  'Only an admin can give a service account a server-wide role, a workspace grant, or a grant on a project you do not manage.':
+    'Seul un administrateur peut donner à un compte de service un rôle sur tout le serveur, un accès à un espace de travail ou un accès à un projet que vous ne gérez pas.',
+  'The request failed.': 'La requête a échoué.',
+  'Edit service account': 'Modifier le compte de service',
+  'Create service account': 'Créer un compte de service',
+  'Create account': 'Créer le compte',
+  'Service Accounts': 'Comptes de service',
+  'Identities for automation. An account holds the access; its keys prove the caller is the account.':
+    'Des identités pour l’automatisation. Un compte porte les accès ; ses clés prouvent que l’appelant est ce compte.',
+  'Loading service accounts...': 'Chargement des comptes de service…',
+  'No service accounts found. Create one to get started.':
+    'Aucun compte de service. Créez-en un pour commencer.',
+  'Failed to load service accounts':
+    'Impossible de charger les comptes de service',
+  'Failed to load the service account':
+    'Impossible de charger le compte de service',
+  'This account has no keys.': 'Ce compte n’a aucune clé.',
+  'Disable service account': 'Désactiver le compte de service',
+  'Delete service account': 'Supprimer le compte de service',
+  'Delete API key': 'Supprimer la clé d’API',
+  'Disable "{name}"? Its keys stop working until the account is enabled again.':
+    'Désactiver « {name} » ? Ses clés ne fonctionnent plus tant que le compte n’est pas réactivé.',
+  'Delete "{name}" and its keys? Anything using its keys loses access at once.':
+    'Supprimer « {name} » et ses clés ? Tout ce qui utilise ses clés perd l’accès immédiatement.',
+  'Delete the key "{name}"? Anything using it loses access at once. The account and its other keys stay.':
+    'Supprimer la clé « {name} » ? Tout ce qui l’utilise perd l’accès immédiatement. Le compte et ses autres clés restent.',
+  'Select at least one accepted surface':
+    'Sélectionnez au moins une interface acceptée',
+  'Select at least one workspace': 'Sélectionnez au moins un espace de travail',
+  'Rotate API Key': 'Renouveler la clé API',
+  'Creates a key with the surfaces of "{name}": {surfaces}. Both keys work until the old one expires.':
+    'Crée une clé avec les interfaces de « {name} » : {surfaces}. Les deux clés fonctionnent jusqu’à l’expiration de l’ancienne.',
+  'Old key expires': 'Expiration de l’ancienne clé',
+  'Pick a time in the future for the old key to expire.':
+    'Choisissez une date future pour l’expiration de l’ancienne clé.',
+  'The old key cannot expire later than it already does.':
+    'L’ancienne clé ne peut pas expirer plus tard que prévu.',
+  'The old key has expired. Create a new key instead.':
+    'L’ancienne clé a expiré. Créez plutôt une nouvelle clé.',
+  'The old key was not set to expire. It keeps its previous expiry. Delete it once the new key is in use.':
+    'L’expiration de l’ancienne clé n’a pas été définie. Elle garde son expiration précédente. Supprimez-la quand la nouvelle clé est en service.',
+  'No expiry': 'Sans expiration',
+  "No answer came when setting the old key's expiry, so it may or may not expire. Check the old key, and delete it once the new key is in use.":
+    'Aucune réponse n’est arrivée lors du réglage de l’expiration de l’ancienne clé, elle peut donc expirer ou non. Vérifiez l’ancienne clé et supprimez-la dès que la nouvelle est utilisée.',
 } as const satisfies Record<BaseStaticMessage, string>;
 
 // Base entries are listed last: an existing translation always wins over a
