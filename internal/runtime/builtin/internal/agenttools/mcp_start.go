@@ -23,21 +23,37 @@ import (
 // as a workflow test case.
 var ErrNoMCPGateway = errors.New("gateway_unavailable: this run has no MCP gateway")
 
-// ToolNaming is how the model or the CLI of a step writes the name of a tool
-// of the MCP gateway: Prefix starts it, and it has at most Max characters.
-type ToolNaming struct {
-	Prefix string
-	Max    int
+// ToolForm is how the model or the CLI of a step takes a tool of a
+// loopback MCP server: Prefix starts the name of the tool, which has at
+// most Max characters, and AddedInputs are the inputs that the CLI adds to
+// each tool for its own use.
+type ToolForm struct {
+	Prefix      string
+	Max         int
+	AddedInputs []string
+}
+
+// AddedInput returns the input of AddedInputs that schema, the input schema
+// of a tool, declares, or "" for none. The CLI would take such an input as
+// its own, and the loopback MCP servers drop it from each call.
+func (f ToolForm) AddedInput(schema map[string]any) string {
+	properties, _ := schema["properties"].(map[string]any)
+	for _, input := range f.AddedInputs {
+		if _, ok := properties[input]; ok {
+			return input
+		}
+	}
+	return ""
 }
 
 // StartMCP makes the start checks of servers, the mcp_servers of the step
 // named step, and returns the gateway's policy of the attempt, whose calls
 // write their lines to stepLog. sources maps each other tool name of the
-// step to the source of the tool, and naming is how the model or the CLI
-// writes the name of a tool of the gateway. cli marks a step whose CLI
+// step to the source of the tool, and form is how the model or the CLI
+// takes a tool of the gateway. cli marks a step whose CLI
 // reaches the gateway, whose inline entries may use no secret. The caller
 // closes the session when the attempt ends.
-func StartMCP(ctx context.Context, step string, servers []ir.MCPServer, sources map[string]string, naming ToolNaming, cli bool, stepLog io.Writer) (*MCPSession, error) {
+func StartMCP(ctx context.Context, step string, servers []ir.MCPServer, sources map[string]string, form ToolForm, cli bool, stepLog io.Writer) (*MCPSession, error) {
 	rCtx := runtime.GetDAGContext(ctx)
 	if rCtx.MCPGateway == nil {
 		return nil, ErrNoMCPGateway
@@ -55,7 +71,7 @@ func StartMCP(ctx context.Context, step string, servers []ir.MCPServer, sources 
 		}
 	}
 	attempt := newInlineAttempt(rCtx.MCPGateway.Attempt(step), cli)
-	pinned, err := PinMCPServers(ctx, attempt, servers, sources, naming)
+	pinned, err := PinMCPServers(ctx, attempt, servers, sources, form)
 	if err != nil {
 		attempt.End()
 		return nil, err
@@ -68,10 +84,10 @@ func StartMCP(ctx context.Context, step string, servers []ir.MCPServer, sources 
 // and the headers of each inline entry resolve and its server lists its
 // tools, each name in tools and unattended is in the catalog, each name in
 // unattended is offered, and each offered tool has a name that no other tool
-// of the step has and that naming accepts. sources maps each other tool name
+// of the step has and that form accepts. sources maps each other tool name
 // of the step to its source. It returns each server with the catalog that
 // attempt read and the tools offered.
-func PinMCPServers(ctx context.Context, attempt runctx.MCPAttempt, servers []ir.MCPServer, sources map[string]string, naming ToolNaming) ([]MCPServer, error) {
+func PinMCPServers(ctx context.Context, attempt runctx.MCPAttempt, servers []ir.MCPServer, sources map[string]string, form ToolForm) ([]MCPServer, error) {
 	// taken maps each name of the step's tools to the tool that gives it,
 	// for an error that names both.
 	taken := make(map[string]string, len(sources))
@@ -121,9 +137,13 @@ func PinMCPServers(ctx context.Context, attempt runctx.MCPAttempt, servers []ir.
 			}
 			name := server.ToolName(tool.Name)
 			source := fmt.Sprintf("the tool %q of mcp:%s", tool.Name, conn.Name)
-			if written := naming.Prefix + name; len(written) > naming.Max {
+			if written := form.Prefix + name; len(written) > form.Max {
 				return nil, fmt.Errorf("mcp_servers: %s gets the name %q, of %d characters, above the limit of %d",
-					source, written, len(written), naming.Max)
+					source, written, len(written), form.Max)
+			}
+			if input := form.AddedInput(inputSchema(tool.InputSchema)); input != "" {
+				return nil, fmt.Errorf("mcp_servers: %s declares the input %q, which the CLI adds to each tool for its own use",
+					source, input)
 			}
 			if other, ok := taken[name]; ok {
 				return nil, fmt.Errorf("mcp_servers: the tool name %q comes from both %s and %s", name, other, source)

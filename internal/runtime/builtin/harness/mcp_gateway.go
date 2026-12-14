@@ -94,7 +94,7 @@ func (e *harnessExecutor) openGateway(ctx context.Context, servers []ir.MCPServe
 	// The node records the last attempt, and the session of the attempt
 	// keeps only the holds of the earlier ones.
 	runtime.MCPRecordFrom(ctx).Restart()
-	session, err := agenttools.StartMCP(startCtx, e.step.Name, servers, sources, toolNaming(cli, agentcli.GatewayServer), true, stepLog)
+	session, err := agenttools.StartMCP(startCtx, e.step.Name, servers, sources, toolForm(cli, agentcli.GatewayServer), true, stepLog)
 	stopped := err != nil && ctx.Err() == nil && startCtx.Err() != nil
 	cancel()
 	e.mu.Lock()
@@ -124,10 +124,10 @@ func (e *harnessExecutor) openGateway(ctx context.Context, servers []ir.MCPServe
 	}, nil
 }
 
-// toolNaming returns how cli writes the name of a tool of the loopback MCP
-// server named server.
-func toolNaming(cli *agentcli.CLI, server string) agenttools.ToolNaming {
-	return agenttools.ToolNaming{Prefix: cli.MCP.Prefix(server), Max: cli.MCP.MaxToolName}
+// toolForm returns how cli takes a tool of the loopback MCP server named
+// server.
+func toolForm(cli *agentcli.CLI, server string) agenttools.ToolForm {
+	return agenttools.ToolForm{Prefix: cli.MCP.Prefix(server), Max: cli.MCP.MaxToolName, AddedInputs: cli.MCP.AddedInputs}
 }
 
 // loopbackListener is the listener of a loopback MCP server of an attempt:

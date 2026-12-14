@@ -66,16 +66,20 @@ func (a *agentHarness) bridgeCatalog(ctx context.Context, secrets []string) (*ag
 			return nil, fmt.Errorf("agent.run: a tool or DAG name of with.dags[%d] holds the value of a secret of the run, which Dagu never records or passes to the CLI", i)
 		}
 	}
-	naming := toolNaming(a.cli, agentcli.BridgeServer)
+	form := toolForm(a.cli, agentcli.BridgeServer)
 	tools := registry.ToLLMTools()
 	if err := checkServedTools(tools, secrets); err != nil {
 		return nil, err
 	}
 	for _, tool := range tools {
+		name := tool.Function.Name
 		// Dagu does not cut the name: the author uses a DAG with a shorter name.
-		if name := tool.Function.Name; len(naming.Prefix+name) > naming.Max {
+		if len(form.Prefix+name) > form.Max {
 			return nil, fmt.Errorf("agent.run: the tool %q is too long for the tool bridge: the CLI takes at most %d characters for %s<name>",
-				name, naming.Max, naming.Prefix)
+				name, form.Max, form.Prefix)
+		}
+		if input := form.AddedInput(tool.Function.Parameters); input != "" {
+			return nil, fmt.Errorf("agent.run: the tool %q declares the input %q, which the CLI adds to each tool for its own use", name, input)
 		}
 	}
 	return registry, nil
