@@ -450,8 +450,7 @@ func (a *remoteMCPAttempt) Call(ctx context.Context, conn *connection.Connection
 	case err != nil:
 		err = mcpRPCError(err)
 		// The coordinator may have sent the call before its answer was lost.
-		var cerr *runctx.MCPCallError
-		if errors.As(err, &cerr) {
+		if cerr, ok := errors.AsType[*runctx.MCPCallError](err); ok {
 			cerr.Dispatched = true
 		}
 		return nil, err
