@@ -4126,7 +4126,15 @@ func composeHandlerOn(inherited, current ir.HandlerOn) (ir.HandlerOn, error) {
 		{current.Wait, dest.HandlerOn.Wait},
 	} {
 		authored, effective := pair[0], pair[1]
-		if authored == nil || effective == nil || authored.ExecutorConfig.Type != "harness" {
+		if authored == nil || effective == nil {
+			continue
+		}
+		if authored.ExecutorConfig.Type != "harness" {
+			// A handler of another action names none of the skills of an
+			// inherited harness.run handler.
+			if authored.ExecutorConfig.Type != "" {
+				effective.HarnessSkills = nil
+			}
 			continue
 		}
 		if authored.HarnessMCPServers != nil && len(authored.HarnessMCPServers) == 0 {

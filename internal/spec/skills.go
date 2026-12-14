@@ -264,9 +264,9 @@ func catalogTokens(entries []ir.SkillEntry) int {
 
 // StepNamesSkill reports whether each step of dag named stepName, among its
 // steps, foreach bodies and handlers, is a chat, agent.run, or harness.run
-// step that names the skill name, and one such step exists. A request names a step by its
-// name alone, so it cannot tell same-named steps apart. A step that names
-// more skills than a step may names none.
+// step that names the skill name, and one such step exists. A request names
+// a step by its name alone, so it cannot tell same-named steps apart. A step
+// that names more skills than a step may names none.
 func StepNamesSkill(dag *ir.DAG, stepName, name string) bool {
 	found, named := false, true
 	walkSteps(dag, func(step ir.Step, _ string) {

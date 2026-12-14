@@ -545,4 +545,15 @@ handler_on:
 	require.NoError(t, err)
 	require.Empty(t, dag.HandlerOn.Success.HarnessSkills)
 	require.Empty(t, ir.SkillEntries(dag))
+
+	// A handler of another action names its own skills only.
+	writeSkill(t, dir, "tone", skillFile("tone", "How to talk", "Be kind.\n"))
+	chat := "handler_on:\n  success:\n    action: chat.completion\n    with:\n      provider: openrouter\n      model: deepseek/deepseek-v4-flash\n      prompt: Reply\n      skills: [tone]\n" + child
+	dag, err = spec.LoadYAML(t.Context(), []byte(chat), spec.WithBaseConfigContent(base), spec.WithDAGsDir(dir))
+	require.NoError(t, err)
+	require.Empty(t, dag.HandlerOn.Success.HarnessSkills)
+	entries := ir.SkillEntries(dag)
+	require.Len(t, entries, 1)
+	require.Equal(t, "tone", entries[0].Name)
+	require.True(t, spec.StepNamesSkill(dag, dag.HandlerOn.Success.Name, "tone"))
 }
