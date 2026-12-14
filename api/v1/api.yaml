@@ -16072,6 +16072,35 @@ paths:
         default:
           $ref: "#/components/responses/ConnectionError"
 
+  /cli-providers:
+    get:
+      summary: "List the built-in CLI providers"
+      description: "Lists the built-in CLIs that harness.run runs, each also a provider of agent.run (Spec 091), with what a step of each one takes: the model protocols and effort levels of its adapter, its built-in tools, and the keys of agent.run whose capability it has. The list is fixed for the build of the server, and the response reads no file. Needs a signed-in user."
+      operationId: "listCliProviders"
+      tags:
+        - "dags"
+      parameters:
+        - $ref: "#/components/parameters/RemoteNode"
+      responses:
+        "200":
+          description: "The built-in CLI providers"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CliProviderListResponse"
+        "401":
+          description: "Not authenticated"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        default:
+          description: "Unexpected error"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+
   /model-choices:
     get:
       summary: "List the model choices of a step"
@@ -16091,15 +16120,9 @@ paths:
         - name: consumer
           in: query
           required: true
-          description: "What uses the connection: chat.completion, or the CLI of an agent.run or harness.run step."
+          description: "What uses the connection: chat.completion, or the built-in CLI of an agent.run or harness.run step, which needs a model adapter (GET /cli-providers)."
           schema:
             type: string
-            enum:
-              - chat.completion
-              - claude
-              - codex
-              - opencode
-              - pi
       responses:
         "200":
           description: "The model choices"
@@ -28522,6 +28545,89 @@ components:
         - high
         - xhigh
         - max
+
+    CliProviderListResponse:
+      type: object
+      required:
+        - providers
+      properties:
+        providers:
+          type: array
+          description: "The built-in CLIs, sorted by name."
+          items:
+            $ref: "#/components/schemas/CliProvider"
+
+    CliProvider:
+      type: object
+      description: "A built-in CLI of harness.run, which is also a provider of agent.run (Spec 091)."
+      required:
+        - name
+        - binary
+        - agentRun
+        - protocols
+        - efforts
+        - agentRunKeys
+        - builtinTools
+      properties:
+        name:
+          type: string
+          description: "The provider name that a step gives the CLI."
+        binary:
+          type: string
+          description: "The program that a step of the CLI runs."
+        agentRun:
+          $ref: "#/components/schemas/CliAgentRun"
+        protocols:
+          type: array
+          description: "The protocols that the model adapter of the CLI accepts, in the order it prefers them (Spec 093 \"Choosing the Protocol\"). Empty for a CLI with no adapter, which runs on its own sign-in."
+          items:
+            $ref: "#/components/schemas/ModelProtocolName"
+        efforts:
+          type: array
+          description: "The effort levels that the CLI accepts on a model connection, from the lowest. Empty for a CLI that takes none."
+          items:
+            $ref: "#/components/schemas/EffortLevel"
+        agentRunKeys:
+          type: array
+          description: "The keys of an agent.run step that need a capability of the provider and that the CLI has (Spec 091 \"Capabilities\"): keys of with, and the step key output_schema. mcp_servers is among them when the CLI reaches the MCP gateway."
+          items:
+            type: string
+        builtinTools:
+          type: array
+          description: "The built-in tools that an agent.run step of the CLI can turn on, in the order read, write, edit, search, shell (Spec 091 \"Built-in tools\"). Empty for a CLI that has none, or that cannot turn its own tools off."
+          items:
+            $ref: "#/components/schemas/CliBuiltinTool"
+
+    CliAgentRun:
+      type: string
+      description: "How agent.run runs the CLI: driven, as its section of Spec 091 states, or as a text agent, whose stdout is the result."
+      enum:
+        - driven
+        - text
+
+    CliBuiltinTool:
+      type: object
+      required:
+        - name
+        - together
+      properties:
+        name:
+          $ref: "#/components/schemas/BuiltinToolName"
+        together:
+          type: array
+          description: "The other tools that the CLI turns on only together with this one, so a step that names this tool names them too."
+          items:
+            $ref: "#/components/schemas/BuiltinToolName"
+
+    BuiltinToolName:
+      type: string
+      description: "A built-in tool of an agent.run step (Spec 090 \"The builtin category\")."
+      enum:
+        - read
+        - write
+        - edit
+        - search
+        - shell
 
     ModelChoiceListResponse:
       type: object
