@@ -257,26 +257,31 @@ func TestFetchSkillFiles(t *testing.T) {
 }
 
 // A worker gets the execute bit of each file of a skill with its bytes, so a
-// script of the skill keeps it on the worker (Spec 092).
+// script of the skill keeps it on the worker (Spec 091). A change of the bit
+// alone makes a new version, which the worker fetches; a version that it
+// holds already, it reuses.
 func TestFetchSkillFilesExecuteBit(t *testing.T) {
 	if goruntime.GOOS == "windows" {
 		t.Skip("files on Windows have no execute bit")
 	}
 	t.Parallel()
 	r := newSkillRun(t, skillRunOptions{})
-	require.NoError(t, os.Chmod(filepath.Join(r.skillsDir, "guide", "scripts", "run.sh"), 0o755))
+	script := filepath.Join(r.skillsDir, "guide", "scripts", "run.sh")
 	files := newSource(t, r.client, r.run, "claim-1")
 
 	ctx, cancel := context.WithTimeout(context.Background(), hangGuard)
 	defer cancel()
-	dir, err := files.SkillsDir(ctx, "agent-dag", "review", "guide")
-	require.NoError(t, err)
-	script, err := os.Stat(filepath.Join(dir, "guide", "scripts", "run.sh"))
-	require.NoError(t, err)
-	assert.NotZero(t, script.Mode().Perm()&0o100)
-	doc, err := os.Stat(filepath.Join(dir, "guide", "SKILL.md"))
-	require.NoError(t, err)
-	assert.Zero(t, doc.Mode().Perm()&0o111)
+	for _, perm := range []os.FileMode{0o755, 0o600, 0o755} {
+		require.NoError(t, os.Chmod(script, perm))
+		dir, err := files.SkillsDir(ctx, "agent-dag", "review", "guide")
+		require.NoError(t, err)
+		got, err := os.Stat(filepath.Join(dir, "guide", "scripts", "run.sh"))
+		require.NoError(t, err)
+		assert.Equal(t, perm&0o100, got.Mode().Perm()&0o100, "source mode %o", perm)
+		doc, err := os.Stat(filepath.Join(dir, "guide", "SKILL.md"))
+		require.NoError(t, err)
+		assert.Zero(t, doc.Mode().Perm()&0o111)
+	}
 }
 
 // A run of a project other than the default one gets the skills of the

@@ -910,7 +910,8 @@ contract adds:
   that the worker keeps, the coordinator sends no file, and the step reads that folder after it
   checks the version again. The coordinator sends each version of a skill to an attempt at most
   three times: once, and again after a transfer that failed. The limits apply per coordinator
-  process; a restart or another replica starts a fresh count. Each file keeps its execute bit.
+  process; a restart or another replica starts a fresh count. Each file keeps its execute bit, and
+  a change of an execute bit alone makes a new version.
 - A DAG of `dags` that the worker gets by name from the coordinator comes as its text alone,
   without the base config and the file that a local run gives it. The step fails when it starts,
   before its CLI starts and before the other checks of a tool DAG, with an error that names the DAG

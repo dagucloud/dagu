@@ -229,16 +229,43 @@ func (h *Handler) readSkill(ctx context.Context, id relayIdentity, store *skill.
 		return nil, status.Error(codes.FailedPrecondition, err.Error())
 	}
 	t := &skillTransfer{id: id, store: store}
-	if slices.Contains(held, sk.Hash) {
-		t.held = sk.Hash
+	version := skillVersion(sk.Hash, executablePaths(sk))
+	if slices.Contains(held, version) {
+		t.held = version
 		return t, nil
 	}
-	if !h.skillTransfers.fetch(id.attemptKey, name+"@"+sk.Hash) {
+	if !h.skillTransfers.fetch(id.attemptKey, name+"@"+version) {
 		return nil, status.Errorf(codes.ResourceExhausted, "%s: the attempt got the version %s of the skill %q %d times already",
-			skillFilesDenied, sk.Hash, name, maxSkillFetchesPerAttempt)
+			skillFilesDenied, version, name, maxSkillFetchesPerAttempt)
 	}
 	t.skill = sk
 	return t, nil
+}
+
+// skillVersion identifies a version of a skill in a transfer: hash, which
+// covers the paths and bytes of its files, and the paths of the files with
+// an execute bit. A version without such a file is its hash.
+func skillVersion(hash string, executable []string) string {
+	if len(executable) == 0 {
+		return hash
+	}
+	digest := sha256.New()
+	_, _ = io.WriteString(digest, hash)
+	for _, rel := range slices.Sorted(slices.Values(executable)) {
+		_, _ = io.WriteString(digest, "\x00"+rel)
+	}
+	return hex.EncodeToString(digest.Sum(nil))
+}
+
+// executablePaths returns the paths of the files of sk with an execute bit.
+func executablePaths(sk *skill.Skill) []string {
+	var paths []string
+	for _, file := range sk.Files {
+		if file.Executable {
+			paths = append(paths, file.Path)
+		}
+	}
+	return paths
 }
 
 // heldVersions returns the versions that skill_hashes names: raw SHA-256
