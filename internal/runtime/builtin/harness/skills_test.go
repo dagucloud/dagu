@@ -96,8 +96,8 @@ func TestPublishSkillIgnoresRuntimeCache(t *testing.T) {
 func TestSkillPrompt(t *testing.T) {
 	t.Parallel()
 	workDir := t.TempDir()
-	prompt := skillPrompt(workDir, ".claude", []string{"test-driven-development", "refund-policy"})
-	require.Contains(t, prompt, "test-driven-development at "+filepath.Join(workDir, ".claude", "skills", "test-driven-development", "SKILL.md"))
+	prompt := skillPrompt(workDir, []installedSkill{{name: "test-driven-development", root: ".agents"}, {name: "refund-policy", root: ".claude"}})
+	require.Contains(t, prompt, "test-driven-development at "+filepath.Join(workDir, ".agents", "skills", "test-driven-development", "SKILL.md"))
 	require.Contains(t, prompt, "refund-policy at "+filepath.Join(workDir, ".claude", "skills", "refund-policy", "SKILL.md"))
 	require.Empty(t, configToFlags(map[string]any{"skills": []any{"ignored"}}, nil))
 }

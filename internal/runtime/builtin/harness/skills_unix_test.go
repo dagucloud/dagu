@@ -57,6 +57,20 @@ func TestSkillInstallerInstalledOnce(t *testing.T) {
 	require.Len(t, readStubLog(t, filepath.Join(nodeDir, "node.log")), 2)
 }
 
+// The prompt names the SKILL.md that the installer wrote, also when it wrote
+// the skill outside the folder of the provider.
+func TestSkillPromptNamesInstalledCopy(t *testing.T) {
+	t.Parallel()
+	nodeDir, workDir := writeNodeStubs(t), t.TempDir()
+	path := nodeDir + string(os.PathListSeparator) + os.Getenv("PATH")
+	e, ctx := newSkillTestExecutor(t, workDir, path, "owner/repo")
+
+	require.NoError(t, e.provisionSkills(ctx, skillConfig(t, "claude")))
+	installed := filepath.Join(workDir, ".agents", "skills", "implement", "SKILL.md")
+	require.FileExists(t, installed)
+	require.Contains(t, e.skillPrompt, "implement at "+installed)
+}
+
 // A copy Dagu published from a full commit SHA needs neither Node.js nor the
 // network again, until it is edited.
 func TestPinnedSkillReusedOffline(t *testing.T) {

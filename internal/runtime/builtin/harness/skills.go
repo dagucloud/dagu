@@ -73,15 +73,22 @@ func skillAgentRoot(agent string) string {
 // directory, in the record of a published copy.
 const projectSkillOrigin = "dagu skills directory"
 
+// installedSkill is a skill of an attempt and the folder of the working
+// directory whose skills folder holds its copy.
+type installedSkill struct {
+	name string
+	root string
+}
+
 // skillPrompt is the text that ends the prompt of an attempt. It names each
 // skill of the step with the path of its SKILL.md, so an agent without native
 // skill discovery can read it too.
-func skillPrompt(workDir, root string, names []string) string {
-	skills := make([]string, len(names))
-	for i, name := range names {
-		skills[i] = name + " at " + filepath.Join(workDir, root, "skills", name, "SKILL.md")
+func skillPrompt(workDir string, skills []installedSkill) string {
+	paths := make([]string, len(skills))
+	for i, sk := range skills {
+		paths[i] = sk.name + " at " + filepath.Join(workDir, sk.root, "skills", sk.name, "SKILL.md")
 	}
-	return "\n\nLoad and follow these Agent Skills, installed in the working directory: " + strings.Join(skills, ", ") + "."
+	return "\n\nLoad and follow these Agent Skills, installed in the working directory: " + strings.Join(paths, ", ") + "."
 }
 
 // configureSkillProvider checks that the provider of an attempt can take the
@@ -208,60 +215,62 @@ func (e *harnessExecutor) provisionSkills(ctx context.Context, cfg providerConfi
 	if err := fileutil.MkdirAll(workDir, 0o750); err != nil {
 		return err
 	}
-	if err := e.installSkills(ctx, workDir, cfg.skillAgent); err != nil {
+	skills, err := e.installSkills(ctx, workDir, cfg.skillAgent)
+	if err != nil {
 		return err
 	}
 	if err := e.publishProjectSkills(ctx, workDir, cfg.skillRoot); err != nil {
 		return err
 	}
-	names := make([]string, 0, len(e.skills)+len(e.step.HarnessSkills))
-	for _, skill := range e.skills {
-		names = append(names, skill.Name)
-	}
 	for _, entry := range e.step.HarnessSkills {
-		names = append(names, entry.Name)
+		skills = append(skills, installedSkill{name: entry.Name, root: cfg.skillRoot})
 	}
-	e.skillPrompt = skillPrompt(workDir, cfg.skillRoot, names)
+	e.skillPrompt = skillPrompt(workDir, skills)
 	return nil
 }
 
 // installSkills installs the skills of the step from GitHub with the skills
-// installer, for the installer's agent.
-func (e *harnessExecutor) installSkills(ctx context.Context, workDir, agent string) error {
+// installer, for the installer's agent, and returns where each copy is.
+func (e *harnessExecutor) installSkills(ctx context.Context, workDir, agent string) ([]installedSkill, error) {
 	if len(e.skills) == 0 {
-		return nil
+		return nil, nil
 	}
 	if agent == "" {
-		return errors.New("harness: no skills installer agent configured")
+		return nil, errors.New("harness: no skills installer agent configured")
 	}
 	// A copy published from the same full commit SHA needs no network.
-	var pending []ir.HarnessSkill
-	for _, skill := range e.skills {
+	installed := make([]installedSkill, len(e.skills))
+	var pending []int
+	for i, skill := range e.skills {
+		installed[i] = installedSkill{name: skill.Name, root: skillAgentRoot(agent)}
 		if !publishedPinnedSkill(workDir, agent, skill) {
-			pending = append(pending, skill)
+			pending = append(pending, i)
 		}
 	}
 	if len(pending) == 0 {
-		return nil
+		return installed, nil
 	}
 
 	envs := runtime.AllEnvsMap(ctx)
 	installer, err := e.prepareSkillsInstaller(ctx, workDir, envs)
 	if err != nil {
-		return fmt.Errorf("harness: prepare skills installer: %w", err)
+		return nil, fmt.Errorf("harness: prepare skills installer: %w", err)
 	}
 
 	// Stage outside the project: the installer can overwrite skill directories
 	// and generates a project lockfile. Only the requested directory is copied.
-	for _, skill := range pending {
+	for _, i := range pending {
 		if err := ctx.Err(); err != nil {
-			return err
+			return nil, err
 		}
-		if err := e.installSkill(ctx, workDir, installer, agent, skill, envs); err != nil {
-			return fmt.Errorf("harness: provision skill %q: %w", skill.Name, err)
+		skill := e.skills[i]
+		root, err := e.installSkill(ctx, workDir, installer, agent, skill, envs)
+		if err != nil {
+			return nil, fmt.Errorf("harness: provision skill %q: %w", skill.Name, err)
 		}
+		installed[i].root = root
 	}
-	return nil
+	return installed, nil
 }
 
 // publishProjectSkills copies each skill of the skills directory that the step
@@ -468,10 +477,13 @@ func skillInstallerEnv(envs map[string]string, binDir string) []string {
 	return append(env, "PATH="+pathValue, "DISABLE_TELEMETRY=1", "DO_NOT_TRACK=1")
 }
 
-func (e *harnessExecutor) installSkill(ctx context.Context, workDir string, installer skillsInstaller, agent string, skill ir.HarnessSkill, envs map[string]string) error {
+// installSkill installs a skill from GitHub with the skills installer and
+// returns the folder of the working directory whose skills folder holds the
+// copy that the provider reads.
+func (e *harnessExecutor) installSkill(ctx context.Context, workDir string, installer skillsInstaller, agent string, skill ir.HarnessSkill, envs map[string]string) (string, error) {
 	staging, err := os.MkdirTemp("", "dagu-skill-")
 	if err != nil {
-		return err
+		return "", err
 	}
 	defer func() { _ = fileutil.RemoveAll(staging) }()
 
@@ -482,15 +494,15 @@ func (e *harnessExecutor) installSkill(ctx context.Context, workDir string, inst
 	if repo, revision, versioned := strings.Cut(skill.Source, "@"); versioned {
 		git, err := resolveBinaryPath("git", workDir, envs)
 		if err != nil {
-			return fmt.Errorf("resolve git for versioned skill: %w", err)
+			return "", fmt.Errorf("resolve git for versioned skill: %w", err)
 		}
 		checkout, err := os.MkdirTemp("", "dagu-skill-source-")
 		if err != nil {
-			return err
+			return "", err
 		}
 		defer func() { _ = fileutil.RemoveAll(checkout) }()
 		if err := e.checkoutSkillRevision(ctx, git, "https://github.com/"+repo+".git", revision, checkout); err != nil {
-			return err
+			return "", err
 		}
 		installSource = checkout
 	}
@@ -504,28 +516,32 @@ func (e *harnessExecutor) installSkill(ctx context.Context, workDir string, inst
 	if err := adaptBatchCommand(cmd, func(name string) (string, error) {
 		return resolveBinaryPath(name, workDir, envs)
 	}); err != nil {
-		return err
+		return "", err
 	}
 	if err := e.runSkillInstaller(ctx, cmd); err != nil {
-		return fmt.Errorf("skills CLI failed: %w", err)
+		return "", fmt.Errorf("skills CLI failed: %w", err)
 	}
 	roots, err := stagedSkillRoots(staging, skill.Name)
 	if err != nil {
-		return err
+		return "", err
 	}
 	for _, root := range roots {
 		if err := ctx.Err(); err != nil {
-			return err
+			return "", err
 		}
 		source := filepath.Join(staging, root, "skills", skill.Name)
 		if e.isStopRequested() {
-			return context.Canceled
+			return "", context.Canceled
 		}
 		if err := publishSkill(ctx, workDir, source, root, skill.Name, skillOrigin(skill.Source)); err != nil {
-			return err
+			return "", err
 		}
 	}
-	return nil
+	// The provider reads its own folder when the installer wrote one there.
+	if root := skillAgentRoot(agent); slices.Contains(roots, root) {
+		return root, nil
+	}
+	return roots[0], nil
 }
 
 // checkoutSkillRevision fetches a full commit SHA or an exact tag into a fresh
