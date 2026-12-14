@@ -133,8 +133,16 @@ func Generate(opts Options) (Files, error) {
 }
 
 // WriteFiles writes the generated llms.txt content to indexPath and the
-// llms-full.txt content to fullPath.
+// llms-full.txt content to fullPath. The two paths must differ.
 func WriteFiles(indexPath, fullPath string, opts Options) error {
+	same, err := samePath(indexPath, fullPath)
+	if err != nil {
+		return err
+	}
+	if same {
+		return fmt.Errorf("index and full output both name %s", indexPath)
+	}
+
 	files, err := Generate(opts)
 	if err != nil {
 		return err
@@ -143,6 +151,18 @@ func WriteFiles(indexPath, fullPath string, opts Options) error {
 		return err
 	}
 	return writeFile(fullPath, files.Full)
+}
+
+func samePath(a, b string) (bool, error) {
+	absA, err := filepath.Abs(a)
+	if err != nil {
+		return false, fmt.Errorf("resolve %s: %w", a, err)
+	}
+	absB, err := filepath.Abs(b)
+	if err != nil {
+		return false, fmt.Errorf("resolve %s: %w", b, err)
+	}
+	return absA == absB, nil
 }
 
 // renderIndex follows the llms.txt convention: an H1, a blockquote summary,
@@ -227,10 +247,16 @@ func firstHeading(content string) string {
 }
 
 // parseGuide maps each reference path the SKILL.md reference guide lists to
-// the text that says when to load it.
+// the text that says when to load it. Indented lines continue the entry above.
 func parseGuide(content string) map[string]string {
 	guide := make(map[string]string)
+	var current string
 	for line := range strings.SplitSeq(content, "\n") {
+		if current != "" && strings.TrimSpace(line) != "" && strings.TrimLeft(line, " \t") != line {
+			guide[current] = strings.TrimSpace(guide[current] + " " + strings.TrimSpace(line))
+			continue
+		}
+		current = ""
 		if !strings.HasPrefix(line, guideEntryPrefix) {
 			continue
 		}
@@ -239,6 +265,7 @@ func parseGuide(content string) map[string]string {
 			continue
 		}
 		guide[path] = strings.TrimSpace(when)
+		current = path
 	}
 	return guide
 }

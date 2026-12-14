@@ -192,6 +192,22 @@ func TestWriteFiles(t *testing.T) {
 	}
 }
 
+func TestWriteFilesRejectsSamePath(t *testing.T) {
+	t.Parallel()
+
+	path := filepath.Join(t.TempDir(), "llms.txt")
+	err := llmsgen.WriteFiles(path, path, llmsgen.Options{
+		SourceDir:    writeSkillTree(t),
+		SourcePrefix: "skills/dagu",
+	})
+	if err == nil {
+		t.Fatal("WriteFiles() error = nil, want same path error")
+	}
+	if _, statErr := os.Stat(path); !os.IsNotExist(statErr) {
+		t.Fatalf("WriteFiles() wrote %s despite the error", path)
+	}
+}
+
 func generate(t *testing.T, sourceDir string) llmsgen.Files {
 	t.Helper()
 
@@ -214,6 +230,8 @@ func writeSkillTree(t *testing.T) string {
 		t.Fatalf("create references dir: %v", err)
 	}
 
+	// The last guide entry wraps its text onto the next line, as Markdown
+	// allows, and must still describe its reference.
 	files := map[string]string{
 		"SKILL.md": `---
 name: dagu
@@ -235,7 +253,8 @@ Use graph DAGs.
 - ` + "`references/file-dependencies.md`" + ` when a DAG needs files
 - ` + "`references/harnesses.md`" + ` only when using harnesses
 - ` + "`references/coming-from-rundeck.md`" + ` when moving from Rundeck
-- ` + "`references/coming-from-ansible.md`" + ` when moving from Ansible
+- ` + "`references/coming-from-ansible.md`" + `
+  when moving from Ansible
 `,
 		filepath.Join("references", "steptypes.md"): `# Actions
 
