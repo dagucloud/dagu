@@ -24,6 +24,7 @@ import {
   Server,
   Settings,
   SlidersHorizontal,
+  Sparkles,
   SquareTerminal,
   UserCog,
   Users,
@@ -125,6 +126,11 @@ export function useNavigationSections(): {
           },
         ]
       : []),
+    {
+      to: '/skills',
+      text: t('navigation.skills'),
+      icon: <Sparkles size={16} />,
+    },
     {
       to: '/dag-runs',
       text: t('navigation.executions'),
