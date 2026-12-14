@@ -5,8 +5,13 @@ package agentcli
 
 import (
 	"encoding/json"
+	"fmt"
+	"math"
+	"net/http"
+	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/dagucloud/dagu/v2/internal/connection"
 	"github.com/dagucloud/dagu/v2/internal/ir"
@@ -30,6 +35,25 @@ func init() {
 			Use:       useClineConnection,
 			Environ:   clineEnvironment,
 			Files:     clineConfig,
+		},
+		MCP: &MCP{
+			Prefix: clineToolPrefix,
+			// cline cuts a tool name of more than 64 characters and adds a
+			// hash to it.
+			MaxToolName: 64,
+			Deliver:     clineDeliver,
+		},
+		Agent: &Driver{
+			Build:  clineCommand,
+			Read:   parseClineStream,
+			System: &SystemInput{},
+			Tools:  clineTools,
+			Skills: SkillFiles{Dir: clineSkillsDir},
+			// The CLI has no limit of turns for one prompt.
+			Turns:         RelayTurns{IsTurn: clineTurnRequest},
+			BridgeMissed:  clineBridgeMissed,
+			GatewayMissed: clineGatewayMissed,
+			ToolCalls:     clineToolCalls,
 		},
 	})
 }
@@ -155,4 +179,190 @@ func clineConfig(protocol connection.Protocol, baseURL string, _ map[string]any)
 		}},
 	})
 	return map[string][]byte{clineProvidersFile: content}
+}
+
+// The cline driver of Spec 091, "The provider cline": `cline --json --act`
+// reads the prompt from stdin and writes one JSON object per line. The
+// settings of an attempt are files of its data folder, which the CLI also
+// writes, and the system text is a rule of the home folder of the CLI.
+
+// clineTools are the built-in tools of the CLI for each tool of Spec 090.
+// One tool both writes and edits files: editor, or apply_patch for the
+// models that the CLI gives it.
+var clineTools = ToolControl{
+	"read":   {"read_files"},
+	"write":  {"editor", "apply_patch"},
+	"edit":   {"editor", "apply_patch"},
+	"search": {"search_codebase"},
+}
+
+// clineBuiltinTools are the tools of cline 3.0.76. The settings of an
+// attempt turn off each one that the step does not turn on.
+var clineBuiltinTools = []string{
+	"read_files", "search_codebase", "run_commands", "fetch_web_content", "editor", "apply_patch",
+	clineSkillTool, "ask_question", "submit_and_exit", "spawn_agent", "ux_verifier",
+	"team_spawn_teammate", "team_shutdown_teammate", "team_status", "team_task", "team_run_task",
+	"team_cancel_run", "team_list_runs", "team_await_runs", "team_send_message", "team_broadcast",
+	"team_read_mailbox", "team_mission_log", "team_cleanup", "team_create_outcome",
+	"team_attach_outcome_fragment", "team_review_outcome_fragment", "team_finalize_outcome",
+	"team_list_outcomes",
+}
+
+const (
+	// clineSkillTool is the tool of the CLI that reads a skill of its
+	// config folder.
+	clineSkillTool = "skills"
+	// clineSkillsDir is the folder of the config folder, the agent
+	// directory of a step with skills, where the CLI finds the skills.
+	clineSkillsDir = "skills"
+	// clineGlobalSettingsFile is the file of the data folder that turns
+	// the tools of the CLI off.
+	clineGlobalSettingsFile = clineDataDir + "/settings/global-settings.json"
+	// clineMCPSettingsFile is the file of the data folder that names the
+	// MCP servers of the CLI.
+	clineMCPSettingsFile = clineDataDir + "/settings/cline_mcp_settings.json"
+	// clineSystemRuleFile is a rule of the home folder of the CLI, which
+	// the CLI adds to its instructions.
+	clineSystemRuleFile = "Documents/Cline/Rules/system.md"
+	// clineSystemRule is the frontmatter of the rule of the system text,
+	// which names the rule. With it, a system text that starts with its own
+	// frontmatter passes as written.
+	clineSystemRule = "---\nname: system\n---\n"
+	// clineMaxCallSec is the longest time limit, in seconds, that the CLI
+	// takes for one request to an MCP server.
+	clineMaxCallSec = 3600
+)
+
+// clineHomeEnv are the variables of the home folder of the CLI, below which
+// it finds the rules, the skills and the hooks of the user: HOME, and
+// USERPROFILE on Windows.
+var clineHomeEnv = []string{"HOME", "USERPROFILE"}
+
+// clineOneDriveEnv are the variables that name the OneDrive folders of
+// Windows, whose Documents folders also hold rules of the user. The command
+// of an attempt sets each one empty, which the CLI passes over.
+var clineOneDriveEnv = []string{"OneDrive", "OneDriveConsumer", "OneDriveCommercial"}
+
+// clineCommand is the Command of cline: the command of an attempt for in,
+// with the prompt as its stdin. The CLI runs the prompt in act mode and
+// approves each call of a tool that its settings leave on. Its config
+// folder is the agent directory of the skills, or the private folder, which
+// also holds its data folder and is its home folder, so no setting, rule,
+// skill or hook of the user loads.
+func clineCommand(in Input) (Command, error) {
+	if err := writeClineSettings(in); err != nil {
+		return Command{}, err
+	}
+	config := in.ConfigDir
+	if in.AgentDir != "" {
+		config = in.AgentDir
+	}
+	attempt := Attempt{Options: in.Attempt.Options, Args: append(slices.Clone(in.Attempt.Args),
+		"--json", "--act", "--auto-approve", "true",
+		"--config", config, "--data-dir", filepath.Join(in.ConfigDir, clineDataDir),
+	)}
+	args, stdin, err := clineHarness.Args(attempt, in.Prompt, "")
+	if err != nil {
+		return Command{}, err
+	}
+	var env []string
+	for _, name := range clineHomeEnv {
+		env = append(env, name+"="+in.ConfigDir)
+	}
+	for _, name := range clineOneDriveEnv {
+		env = append(env, name+"=")
+	}
+	return Command{Args: args, Env: env, Stdin: stdin}, nil
+}
+
+// writeClineSettings writes the settings of the attempt for in: the tools of
+// the CLI that stay off, and the rule of the system text. The skill tool is
+// on only for a step with skills. The hosted web search, which the CLI gives
+// a model that it knows, is off.
+func writeClineSettings(in Input) error {
+	var builtin *ir.BuiltinTools
+	if in.Tools != nil {
+		builtin = in.Tools.Builtin
+	}
+	on := clineTools.Settings(builtin)
+	if in.AgentDir != "" {
+		on = append(on, clineSkillTool)
+	}
+	off := slices.DeleteFunc(slices.Clone(clineBuiltinTools), func(tool string) bool { return slices.Contains(on, tool) })
+	settings, err := json.Marshal(map[string]any{
+		"disabledTools": off,
+		"tools":         map[string]any{"web_search": map[string]bool{"enabled": false}},
+	})
+	if err != nil {
+		return err
+	}
+	if _, err := in.Files.Private(clineGlobalSettingsFile, settings); err != nil {
+		return fmt.Errorf("write the settings of cline: %w", err)
+	}
+	// The CLI refuses a rule with no text.
+	if strings.TrimSpace(in.System) == "" {
+		return nil
+	}
+	if _, err := in.Files.Private(clineSystemRuleFile, []byte(clineSystemRule+in.System)); err != nil {
+		return fmt.Errorf("write the system rule of cline: %w", err)
+	}
+	return nil
+}
+
+// clineToolPrefix is the Prefix of cline, which names a tool of an MCP
+// server <server>__<tool>.
+func clineToolPrefix(server string) string {
+	return server + "__"
+}
+
+// clineMCPServer is a server of the MCP settings of an attempt.
+type clineMCPServer struct {
+	Type    string            `json:"type"`
+	URL     string            `json:"url"`
+	Headers map[string]string `json:"headers"`
+	// Timeout is the time limit of one request to the server, in seconds.
+	Timeout int64 `json:"timeout"`
+}
+
+// clineDeliver is the Deliver of cline: the MCP settings of the data folder,
+// with servers as their only servers. The secret of each server is a
+// literal header, since the CLI expands no variable in a header, and the
+// CLI rewrites the file when it connects, so the file is private, not
+// read-only. The CLI runs each call of a tool of the servers without asking
+// anyone, with the time limit of clineCallTimeout.
+func clineDeliver(servers []Server, files Files) (Delivery, error) {
+	entries := make(map[string]clineMCPServer, len(servers))
+	for _, server := range servers {
+		entries[server.Name] = clineMCPServer{
+			Type:    "streamableHttp",
+			URL:     server.URL,
+			Headers: map[string]string{"Authorization": "Bearer " + server.Secret},
+			Timeout: clineCallTimeout(server.CallTimeout),
+		}
+	}
+	content, err := json.Marshal(map[string]any{"mcpServers": entries})
+	if err != nil {
+		return Delivery{}, err
+	}
+	if _, err := files.Private(clineMCPSettingsFile, content); err != nil {
+		return Delivery{}, fmt.Errorf("write the MCP settings of cline: %w", err)
+	}
+	return Delivery{}, nil
+}
+
+// clineCallTimeout returns the time limit of the CLI for one call of a tool
+// of a server whose CallTimeout is callTimeout: callTimeout rounded up to a
+// second, and clineMaxCallSec when it is longer or 0.
+func clineCallTimeout(callTimeout time.Duration) int64 {
+	if callTimeout <= 0 {
+		return clineMaxCallSec
+	}
+	return min(int64(math.Ceil(callTimeout.Seconds())), clineMaxCallSec)
+}
+
+// clineTurnRequest is the IsTurn of cline. The CLI marks none of its model
+// requests, so each one counts as a turn, a retry and a compaction of the
+// history included.
+func clineTurnRequest(http.Header, []byte) bool {
+	return true
 }
