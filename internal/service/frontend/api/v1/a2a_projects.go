@@ -154,8 +154,7 @@ func (a *API) loadA2ADAG(ctx context.Context, name string) (*ir.DAG, error) {
 		return nil, err
 	}
 	if a.projectRequests != nil && a.config.Paths.AltDAGsDir != "" && dag.Location != "" && a.inLibraryDir(dag.Location) {
-		return nil, fmt.Errorf("%s is a library DAG, which cannot be published since its runs cannot be queued: publish a DAG of the project instead",
-			dag.Location)
+		return nil, a2apub.LibraryDAGError(dag.Location)
 	}
 	return dag, nil
 }
