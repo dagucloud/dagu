@@ -55,7 +55,7 @@ Setting `DAGU_HOME` or `DAGU_DAGS_DIR` only points a local CLI at the server's f
 | Add a worker on another host (admin) | `dagu_execute` `add_worker`: first without `address` for readiness, then with `address` | `GET /workers/join-readiness`, then `POST /workers/invites` | not supported; `dagu worker invite` runs on a host with the coordinator's peer token |
 | List or delete worker invites (admin; ask before deleting) | not supported | `GET /workers/invites`, `DELETE /workers/invites/{id}` | no |
 | Remove a worker that joined with an invite (admin; ask first) | not supported | `POST /workers/removals` `{"workerId": "<worker ID>", "certificateId": "<certificate ID>", "runs": "finish"}` (`runs`: `finish` or `stop`) | no |
-| List or manage API keys and service accounts (admin; with projects on, a project `manager` for accounts and own user keys scoped only to projects they manage; others answer 404; ask before delete, disable, or expiry changes) | not supported | `GET`/`POST /api-keys` and `GET`/`PATCH`/`DELETE /api-keys/{keyId}` (every key the caller manages, both kinds), `GET`/`POST /service-accounts`, `GET`/`PATCH`/`DELETE /service-accounts/{id}`, `POST /service-accounts/{id}/keys`, `PATCH`/`DELETE /service-accounts/{id}/keys/{keyId}` | no |
+| List or manage API keys and service accounts (builtin auth; admin, or with projects on a project `manager` for accounts and own user keys scoped only to projects they manage; no management role answers 403; out-of-scope IDs answer 404 and lists omit them; ask before delete, disable, or expiry changes) | not supported | `GET`/`POST /api-keys` and `GET`/`PATCH`/`DELETE /api-keys/{keyId}` (every key the caller manages, both kinds), `GET`/`POST /service-accounts`, `GET`/`PATCH`/`DELETE /service-accounts/{id}`, `POST /service-accounts/{id}/keys`, `PATCH`/`DELETE /service-accounts/{id}/keys/{keyId}` | no |
 | Approve, reject, push back a waiting step | `dagu_execute` | where supported | not supported |
 | Schedule | `schedule:` via `dagu_change` | edit the DAG spec | no separate command |
 
@@ -74,7 +74,7 @@ The live MCP `tools/list` schema and the server's OpenAPI document are authorita
 - `expiresAt` (RFC 3339) makes a key fail from that time. On create it must be in the future. On `PATCH`, a past time expires the key at once, and `null` removes the expiry, which revives an expired key. Answers show `expired: true` once it passes.
 - To rotate a service account's key, confirm the old key's new expiry with the user first, then:
   1. Read the old key with `GET /service-accounts/{id}`. If it has expired, create a new key instead.
-  2. `POST /service-accounts/{id}/keys` with a new, unique `name` and the old key's `allowedSurfaces`.
+  2. `POST /service-accounts/{id}/keys` with a new, unique `name` and the old key's `allowedSurfaces`. If it times out, look for that name under the account before retrying; if it exists and the secret is lost, report that and leave the old key alone.
   3. `PATCH /service-accounts/{id}/keys/{oldKeyId}` with an `expiresAt` a few days ahead, or its current `expiresAt` if that is sooner. Never extend it. The Web UI's Rotate uses 7 days.
   4. If the `PATCH` is refused, the new key exists and the old expiry is unchanged. If its outcome is unknown, read the old key back. Report the result; do not create another key on retry.
   5. Both keys work until the old one expires, while the account is enabled.
@@ -87,9 +87,9 @@ A server can serve DAGs to other agents over A2A 1.0 JSON-RPC. It is off by defa
 It needs `auth.mode: builtin` (other modes answer 401 to every A2A call) and `queues.enabled: true` (otherwise new messages are refused). Ask before changing the server configuration or restarting it.
 
 1. Set `a2a.enabled: true` and `public_url` in the server configuration, then restart. Without `public_url` the server refuses to start. Agent URLs are built from it.
-2. Add one YAML file per agent to `paths.a2a_dir` (default `<dags_dir>/a2a`). No restart is needed. Deleting the file removes the agent.
+2. Confirm who may run the DAG, then add one YAML file per agent to `paths.a2a_dir` (default `<dags_dir>/a2a`). It goes live at once for every A2A key that can run the DAG. Deleting the file removes the agent.
 3. Check the files with `dagu validate <paths.a2a_dir>`. An invalid file answers 404 on its agent URLs and is left out of the catalog, so read the reason from `dagu validate` or the server log.
-4. Confirm who receives the key and what it may run. Give them a key with `allowedSurfaces: ["a2a"]`, usually a service account's key whose role can run the DAG (`operator`). The key can run every published DAG its owner can run. Adding `a2a` to an existing key keeps its REST and MCP surfaces.
+4. Confirm who receives the key and what it may run. Give them a key with `allowedSurfaces: ["a2a"]`, usually a service account's key whose role can run the DAG (`operator`). The key can run every published DAG its effective access can run. `PATCH` replaces `allowedSurfaces`, so send the full list when adding `a2a`.
 
 Publishing file fields:
 
@@ -113,6 +113,7 @@ Endpoints, under `public_url`:
 | `GET /.well-known/ai-catalog.json` | Agents this key may run |
 
 - A message holds exactly one part. A data part (a JSON object) becomes the DAG's params. A text part fills `text_param`, and is refused when the file sets none.
+- Send integers beyond 2^53 as strings; larger JSON numbers are rounded.
 - A `TASK_STATE_COMPLETED` task's `outputs` artifact holds the DAG's root `outputs`. It is absent when the DAG has none, when every result is missing, skipped, or masked, or when they exceed `max_output_size` (the status message then says so).
 - A partially succeeded run is also `TASK_STATE_COMPLETED`. Check the run in Dagu when that difference matters.
 - A blocking `SendMessage` returns when the run ends or waits for a person, or after `a2a.max_wait` (default `30s`, counted from admission). Poll `GetTask` while the task is still submitted or working.
