@@ -1,7 +1,10 @@
 working_dir: .
 labels: [workspace=ops]
 steps:
+  - id: prepare
+    run: echo prepared
   - id: review
+    depends: [prepare]
     action: agent.run
     with:
       provider: claude

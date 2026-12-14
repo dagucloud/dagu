@@ -5,6 +5,8 @@ package spec091_agent_node_test
 
 import (
 	"encoding/json"
+	"fmt"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
@@ -225,8 +227,8 @@ func TestCodexBridgeTimeout(t *testing.T) {
 // a DAG that fails one fails the step before its CLI starts, with the path
 // of its entry: an input that the entry leaves to the agent, a step that is
 // not a command step of this host or has approval, type: agent, a file that
-// holds another DAG, and a child run that would go to a worker (Spec 091
-// §Status).
+// holds another DAG, and a child run that would go to a worker. The step
+// before it runs, so the run was admitted (Spec 091 §Status).
 func TestBridgeToolDAGChecks(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -285,20 +287,50 @@ steps:
 			t.Parallel()
 			p := newProject(t)
 			p.dagu.WriteFile("tool.yaml", tc.tool)
-			result := p.start("tool_checks.yaml")
-			result.ExpectNonZeroExitCode()
-			require.Contains(t, result.Stdout()+result.Stderr(), `agent.run: with.dags[0]: tool DAG "tool": `+tc.want)
+			p.start("tool_checks.yaml").ExpectNonZeroExitCode()
+			require.Equal(t, ir.NodeSucceeded, p.node("tool_checks", "prepare").Status)
+			review := p.node("tool_checks", "review")
+			require.Equal(t, ir.NodeFailed, review.Status)
+			require.Contains(t, review.Error, `agent.run: with.dags[0]: tool DAG "tool": `+tc.want)
 			require.Zero(t, p.attempts(), "the CLI did not start")
 		})
 	}
 }
 
-// A call of a DAG tool with arguments gets an error result and starts no
-// child run, and the step goes on: a call without arguments runs the tool
-// DAG (Spec 091 §Status).
+// bridgeArgumentsDAG is an agent.run step whose fake CLI calls the DAG tool
+// lookup with an argument and then without. Each run of lookup appends a line
+// to the file %s.
+const bridgeArgumentsDAG = `working_dir: .
+labels: [workspace=ops]
+steps:
+  - id: review
+    action: agent.run
+    with:
+      provider: claude
+      connection: anthropic-main
+      model: claude-sonnet-4-6
+      prompt: arguments
+      dags:
+        - name: lookup
+          params:
+            TICKET: t-42
+---
+name: lookup
+params: [TICKET]
+steps:
+  - run: echo ran >> '%s'
+  - run: echo "ticket $TICKET"
+    output: ANSWER
+`
+
+// A call of a DAG tool with arguments gets an error result and runs no child
+// run, and the step goes on: a call without arguments runs the tool DAG
+// (Spec 091 §Status).
 func TestBridgeCallWithArguments(t *testing.T) {
 	t.Parallel()
 	p := newProject(t)
+	runs := filepath.ToSlash(p.dagu.ProjectPath("lookup.runs"))
+	p.dagu.WriteFile("bridge_arguments.yaml", fmt.Sprintf(bridgeArgumentsDAG, runs))
 	p.start("bridge_arguments.yaml").ExpectExitCode(0)
 
 	var bridge struct {
@@ -313,6 +345,7 @@ func TestBridgeCallWithArguments(t *testing.T) {
 	require.True(t, strings.HasPrefix(bridge.Calls[0].Text, "tool call refused: a tool of agent.run takes no arguments"), bridge.Calls[0].Text)
 	require.False(t, bridge.Calls[1].IsError, bridge.Calls[1].Text)
 	require.JSONEq(t, `{"ANSWER":"ticket t-42"}`, bridge.Calls[1].Text)
+	p.dagu.ExpectTextFileContent("lookup.runs", "ran\n")
 
 	children := p.node("bridge_arguments", "review").SubRuns
 	require.Len(t, children, 1, "only the call without arguments ran a child run")

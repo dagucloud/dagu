@@ -22,7 +22,8 @@ const peerToken = "spec091-peer-token"
 
 // workerToolDAG is an agent.run step that runs on the worker of startWorker,
 // in the directory %s, with the DAG tool ticket, which only the DAGs
-// directory of the coordinator holds.
+// directory of the coordinator holds. The entry leaves the input TICKET to
+// the agent, which a check of a tool DAG would also refuse.
 const workerToolDAG = `working_dir: %q
 labels: [workspace=ops]
 worker_selector:
@@ -37,8 +38,6 @@ steps:
       prompt: quiet
       dags:
         - name: ticket
-          params:
-            TICKET: t-42
 `
 
 // ticketDAG is the DAG tool of workerToolDAG.
@@ -49,8 +48,9 @@ steps:
 `
 
 // On a worker, a step whose DAG tool the worker gets by name from the
-// coordinator fails when it starts, before its CLI: the coordinator sends
-// the text of that DAG without its base config and its file (Spec 091
+// coordinator fails when it starts, before its CLI and before the other
+// checks of a tool DAG, and the error tells where to put the DAG: the
+// coordinator sends its text without its base config and its file (Spec 091
 // §Status, Spec 092 §The contract).
 func TestWorkerToolDAGByName(t *testing.T) {
 	t.Parallel()
@@ -65,6 +65,8 @@ func TestWorkerToolDAGByName(t *testing.T) {
 
 	node := p.node("worker_tool", "review")
 	require.Contains(t, node.Error, `with.dags[0]: tool DAG "ticket": this worker got it by name from the coordinator`)
+	require.Contains(t, node.Error, "on a worker, put a tool DAG of agent.run in the file of its step")
+	require.NotContains(t, node.Error, "which the agent would set")
 	require.Zero(t, p.attempts(), "the CLI did not start")
 }
 

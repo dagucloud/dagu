@@ -249,15 +249,12 @@ func TestSkillRecordMasksASecretInTheDescription(t *testing.T) {
 
 	requests := l.captured()
 	require.Len(t, requests, 1)
-	system := requests[0].message("system")
-	require.Contains(t, system, "- secret-note: Notes for the token *")
-	require.NotContains(t, system, noteSecret)
+	require.Regexp(t, `(?m)^- secret-note: Notes for the token \*+$`, requests[0].message("system"))
 
 	skills := savedNode(t, home, "skills_secret_description", "ask").SkillDefinitions
 	require.Len(t, skills, 1)
 	require.Equal(t, "secret-note", skills[0].Name)
-	require.True(t, strings.HasPrefix(skills[0].Description, "Notes for the token *"), skills[0].Description)
-	require.NotContains(t, skills[0].Description, noteSecret)
+	require.Regexp(t, `^Notes for the token \*+$`, skills[0].Description)
 }
 
 // savedNode returns the saved node of step in the run of the DAG dag, from
