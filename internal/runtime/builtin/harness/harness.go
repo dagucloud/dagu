@@ -560,7 +560,7 @@ func (e *harnessExecutor) runHostSubprocessOnce(ctx context.Context, cfg provide
 		cmd.Env = conn.environ(cmd.Env)
 	}
 	if gateway != nil {
-		cmd.Env = loopbackNoProxy(cmd.Env)
+		cmd.Env = agentcli.LoopbackNoProxy(cmd.Env)
 	}
 
 	if cmd.Dir != "" {
@@ -1123,7 +1123,7 @@ func newHarness(ctx context.Context, step ir.Step) (executor.Executor, error) {
 	}
 	dropInheritedRemoteOptions(&configs[0], step.ExecutorConfig.Metadata)
 	for _, use := range uses {
-		cliAdapters[use.Provider].options(&configs[use.Attempt], use)
+		useModelConnection(&configs[use.Attempt], use)
 	}
 
 	prompt := extractPrompt(step)

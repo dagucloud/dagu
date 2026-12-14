@@ -158,16 +158,6 @@ type HarnessDefinitions map[string]*HarnessDefinition
 // passes it to its CLI as a flag (Spec 093 "Keys").
 const HarnessConnectionKey = "connection"
 
-// harnessAdapterProviders lists the built-in CLI providers that have an
-// adapter for a model connection (Spec 093 "CLIs").
-var harnessAdapterProviders = []string{"claude", "codex", "opencode", "pi"}
-
-// HasHarnessAdapter reports whether provider resolves under defs to a
-// built-in CLI that has an adapter for a model connection.
-func HasHarnessAdapter(provider string, defs HarnessDefinitions) bool {
-	return slices.Contains(harnessAdapterProviders, provider) && defs[provider] == nil
-}
-
 // agentProviderBuiltinTools lists the agent providers of an agent.run step,
 // each with the names of the category builtin of tools that it has (Spec
 // 091 "Built-in tools").
@@ -315,111 +305,6 @@ func HarnessMCPSwitchValues(attempt map[string]any) []string {
 // "-".
 func HarnessMCPSwitchValue(key string) error {
 	return fmt.Errorf("option_conflict: a value of option %q starts with \"-\", which the CLI can read as an option that changes the MCP servers or the tool permissions, which mcp_servers decides", key)
-}
-
-// HarnessModelConnection is the model connection that one attempt of a
-// harness.run step uses.
-type HarnessModelConnection struct {
-	// Attempt is 0 for the step's own provider and i+1 for its fallback[i].
-	Attempt int
-	// Provider is the CLI of the attempt, which consumes the connection.
-	Provider string
-	// Name is the connection's name.
-	Name string
-	// Model is the attempt's model, or llm.model of the DAG when the attempt
-	// has no model key and llm.connection names the same connection. It is
-	// empty when neither applies or the attempt's model is not a string.
-	Model string
-	// Inherited reports that the attempt names no connection and takes
-	// llm.connection of the DAG, step 2 of the CLI order, which applies
-	// only under ai.require_connections and only when the CLI accepts a
-	// protocol of the connection.
-	Inherited bool
-}
-
-// HarnessModelConnections returns the model connections that step uses when
-// it is a harness.run step, an agent.run step included, one for each attempt
-// that uses one (Spec 093 "Keys"). An attempt whose provider has an adapter
-// uses its own connection, or else, when inherit is set, llm.connection of
-// dagLLM, the DAG-level block. A custom harness, a built-in CLI with no
-// adapter, and a provider that is a reference use none.
-//
-// inherit is set by a caller that runs the step under ai.require_connections,
-// and by one that declares or authorizes every connection that the step can
-// use, whatever the policy of the process that runs it.
-func HarnessModelConnections(step Step, defs HarnessDefinitions, dagLLM *LLMConfig, inherit bool) []HarnessModelConnection {
-	if step.ExecutorConfig.Type != "harness" {
-		return nil
-	}
-	inherit = inherit && dagLLM != nil && dagLLM.Connection != ""
-	var uses []HarnessModelConnection
-	for i, attempt := range HarnessAttempts(step.ExecutorConfig.Config) {
-		provider, _ := attempt["provider"].(string)
-		provider = strings.TrimSpace(provider)
-		if strings.Contains(provider, "${") || !HasHarnessAdapter(provider, defs) {
-			continue
-		}
-		raw, own := attempt[HarnessConnectionKey]
-		if !own && !inherit {
-			continue
-		}
-		use := HarnessModelConnection{Attempt: i, Provider: provider, Inherited: !own}
-		switch {
-		case !own:
-			use.Name = dagLLM.Connection
-		// A value of another type is a load error; it still counts here, so
-		// that no attempt runs beside it.
-		case raw != nil:
-			use.Name = fmt.Sprint(raw)
-		}
-		rawModel, ownModel := attempt["model"]
-		use.Model, _ = rawModel.(string)
-		if !ownModel && dagLLM != nil && dagLLM.Connection == use.Name && len(dagLLM.Models) == 0 {
-			use.Model = dagLLM.Model
-		}
-		uses = append(uses, use)
-	}
-	return uses
-}
-
-// harnessConflictOptions lists, for each CLI with an adapter, the options
-// that change the CLI's provider, base URL, credential, or server, which a
-// model connection decides (Spec 093 "Keys"). The settings files that
-// setting-sources loads can set each of them.
-var harnessConflictOptions = map[string][]string{
-	"claude":   {"settings", "setting-sources"},
-	"codex":    {"config", "profile", "oss", "local-provider", "remote", "remote-auth-token-env", "cloud"},
-	"opencode": {"attach", "managed"},
-	"pi":       {"api-key", "approve", "extension"},
-}
-
-// HarnessConflictingOptions returns the sorted keys of attempt, an attempt
-// of provider on a model connection, that conflict with the connection. A
-// key names the option that the CLI reads from its flag, up to an "=" that
-// the flag would carry. An option set to false changes nothing.
-func HarnessConflictingOptions(provider string, attempt map[string]any) []string {
-	var keys []string
-	for key, value := range attempt {
-		name, _, _ := strings.Cut(key, "=")
-		option := strings.ReplaceAll(name, "_", "-")
-		if slices.Contains(harnessConflictOptions[provider], option) && value != false {
-			keys = append(keys, key)
-		}
-	}
-	slices.Sort(keys)
-	return keys
-}
-
-// HarnessOptionConflict is the option_conflict error of the option key of
-// an attempt that uses use.
-func HarnessOptionConflict(use HarnessModelConnection, key string) error {
-	return fmt.Errorf("option_conflict: option %q changes the provider, base URL, credential, or server of %s, which connection %q decides", key, use.Provider, use.Name)
-}
-
-// HarnessContainerConflict is the option_conflict error of a step that runs
-// in a container and uses use, which no adapter supports there yet.
-func HarnessContainerConflict(use HarnessModelConnection) error {
-	return fmt.Errorf("option_conflict: a harness.run step that runs in a container cannot use model connection %q yet", use.Name)
 }
 
 // HarnessAttempts returns the provider attempts of a harness step config: the

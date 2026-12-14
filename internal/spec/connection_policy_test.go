@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/dagucloud/dagu/v2/internal/agentcli"
 	"github.com/dagucloud/dagu/v2/internal/connection"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/spec"
@@ -133,20 +134,20 @@ func TestCLIStepsCanTakeLLMConnection(t *testing.T) {
 	var snapshot ir.DAG
 	require.NoError(t, json.Unmarshal(data, &snapshot))
 
-	own := ir.HarnessModelConnection{Attempt: 0, Provider: "claude", Name: "anthropic-team", Model: "claude-opus-4-6"}
+	own := agentcli.ModelConnection{Attempt: 0, Provider: "claude", Name: "anthropic-team", Model: "claude-opus-4-6"}
 	for _, dag := range []*ir.DAG{loaded, &snapshot} {
 		for _, inherit := range []bool{false, true} {
-			assert.Equal(t, []ir.HarnessModelConnection{own}, ir.HarnessModelConnections(dag.Steps[0], dag.Harnesses, dag.LLM, inherit))
+			assert.Equal(t, []agentcli.ModelConnection{own}, agentcli.ModelConnections(dag.Steps[0], dag.Harnesses, dag.LLM, inherit))
 		}
-		assert.Empty(t, ir.HarnessModelConnections(dag.Steps[1], dag.Harnesses, dag.LLM, false))
-		assert.Equal(t, []ir.HarnessModelConnection{
+		assert.Empty(t, agentcli.ModelConnections(dag.Steps[1], dag.Harnesses, dag.LLM, false))
+		assert.Equal(t, []agentcli.ModelConnection{
 			{Attempt: 0, Provider: "claude", Name: "anthropic-main", Model: "claude-sonnet-4-6", Inherited: true},
 			{Attempt: 1, Provider: "codex", Name: "anthropic-main", Model: "gpt-5", Inherited: true},
-		}, ir.HarnessModelConnections(dag.Steps[1], dag.Harnesses, dag.LLM, true))
+		}, agentcli.ModelConnections(dag.Steps[1], dag.Harnesses, dag.LLM, true))
 		assert.Equal(t, []ir.ConnectionRef{{Name: "anthropic-team", Consumers: []string{"claude"}}}, dag.Connections)
 		assert.Equal(t, []ir.ConnectionRef{{Name: "anthropic-main", Consumers: []string{"claude", "codex"}}}, dag.InheritedConnections)
 		assert.Equal(t, []string{
-			spec.ConnectionConsumerModel, spec.ConnectionConsumerModelClaude, spec.ConnectionConsumerModelCodex,
+			spec.ConnectionConsumerModel, "model.claude", "model.codex",
 		}, spec.ConnectionConsumers(dag))
 		assert.Empty(t, spec.MissingModelConnections(dag))
 	}

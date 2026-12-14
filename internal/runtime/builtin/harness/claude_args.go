@@ -84,7 +84,7 @@ func (c claudeInvocation) args() []string {
 	if c.jsonSchema != "" {
 		args = append(args, "--json-schema", c.jsonSchema)
 	}
-	return append(args, "--"+claudeSettingSourcesFlag, "user")
+	return append(args, "--setting-sources", "user")
 }
 
 // toolArgs returns --tools with the built-in tools of the step, then the

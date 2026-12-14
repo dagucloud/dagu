@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/dagucloud/dagu/v2/internal/agentcli"
 	"github.com/dagucloud/dagu/v2/internal/connection"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/spec"
@@ -304,7 +305,7 @@ steps:
       provider: copilot
       prompt: Review.
       fallback: [{provider: claude, connection: anthropic-main, model: claude-sonnet-4-6}]
-`, want: []string{spec.ConnectionConsumerModel, spec.ConnectionConsumerModelClaude}},
+`, want: []string{spec.ConnectionConsumerModel, "model.claude"}},
 		// A DAG with codex on a model connection goes only to a worker that
 		// runs the codex adapter.
 		{name: "CodexAndClaude", yaml: `
@@ -316,7 +317,7 @@ steps:
       model: gpt-5
       prompt: Review.
       fallback: [{provider: claude, connection: anthropic-main, model: claude-sonnet-4-6}]
-`, want: []string{spec.ConnectionConsumerModel, spec.ConnectionConsumerModelClaude, spec.ConnectionConsumerModelCodex}},
+`, want: []string{spec.ConnectionConsumerModel, "model.claude", "model.codex"}},
 		// A DAG with an agent.run step, also in a local DAG, goes only to a
 		// worker that runs agent.run (Spec 092).
 		{name: "AgentRunInLocalDAG", yaml: `
@@ -328,7 +329,7 @@ name: child
 steps:
   - action: agent.run
     with: {provider: claude, connection: anthropic-main, model: claude-sonnet-4-6, prompt: Review.}
-`, want: []string{spec.ConnectionConsumerAgentRun, spec.ConnectionConsumerModel, spec.ConnectionConsumerModelClaude}},
+`, want: []string{spec.ConnectionConsumerAgentRun, spec.ConnectionConsumerModel, "model.claude"}},
 		// A DAG with mcp_servers on a chat.completion step goes only to a
 		// worker that serves the MCP gateway (Spec 095 "On a Worker").
 		{name: "MCPServersOnChat", yaml: `
@@ -355,7 +356,7 @@ steps:
     with: {provider: claude, connection: anthropic-main, model: claude-sonnet-4-6, prompt: Review., mcp_servers: [docs]}
 `, want: []string{
 			spec.ConnectionConsumerAgentRun, spec.ConnectionConsumerMCPServers, spec.ConnectionConsumerMCPServersClaude,
-			spec.ConnectionConsumerModel, spec.ConnectionConsumerModelClaude,
+			spec.ConnectionConsumerModel, "model.claude",
 		}},
 		{name: "MCPServersOnClaudeFallback", yaml: `
 steps:
@@ -442,7 +443,7 @@ steps:
 			dag, err := spec.LoadYAML(context.Background(), []byte(tt.yaml))
 			require.NoError(t, err)
 			assert.Equal(t, []ir.ConnectionRef{
-				{Name: "anthropic-main", Consumers: []string{connection.ConsumerChatCompletion}},
+				{Name: "anthropic-main", Consumers: []string{connection.ChatCompletion.Name}},
 			}, dag.Connections)
 			got := dag.Steps[0].LLM
 			assert.Equal(t, tt.want.Connection, got.Connection)
@@ -511,16 +512,16 @@ handler_on:
 		found      bool
 		consumers  []string
 	}{
-		{step: "ask", conn: "anthropic-main", found: true, consumers: []string{connection.ConsumerChatCompletion}},
-		{step: "inner", conn: "anthropic-main", found: true, consumers: []string{connection.ConsumerChatCompletion}},
+		{step: "ask", conn: "anthropic-main", found: true, consumers: []string{connection.ChatCompletion.Name}},
+		{step: "inner", conn: "anthropic-main", found: true, consumers: []string{connection.ChatCompletion.Name}},
 		{step: "ask", conn: "openai-team", found: true},
 		{step: "onExit", conn: "anthropic-main", found: true},
 		{step: "missing", conn: "anthropic-main"},
-		{step: "review", conn: "anthropic-main", found: true, consumers: []string{connection.ConsumerClaude}},
-		{step: "review", conn: "openai-team", found: true, consumers: []string{connection.ConsumerPi}},
+		{step: "review", conn: "anthropic-main", found: true, consumers: []string{"claude"}},
+		{step: "review", conn: "openai-team", found: true, consumers: []string{"pi"}},
 		// A step with no connection of its own can take llm.connection, as
 		// a run does under ai.require_connections.
-		{step: "signed_in", conn: "anthropic-main", found: true, consumers: []string{connection.ConsumerClaude}},
+		{step: "signed_in", conn: "anthropic-main", found: true, consumers: []string{"claude"}},
 		{step: "custom", conn: "anthropic-main", found: true},
 	} {
 		found, steps := spec.ModelConnectionStep(dag, tt.step, tt.conn)
@@ -780,13 +781,13 @@ func TestHarnessConnections(t *testing.T) {
 	tests := []struct {
 		name string
 		yaml string
-		want ir.HarnessModelConnection
+		want agentcli.ModelConnection
 	}{
 		{name: "Step", yaml: `
 steps:
   - action: harness.run
     with: {provider: codex, connection: openai-team, model: "${MODEL}", effort: high, prompt: Review.}
-`, want: ir.HarnessModelConnection{Provider: "codex", Name: "openai-team", Model: "${MODEL}"}},
+`, want: agentcli.ModelConnection{Provider: "codex", Name: "openai-team", Model: "${MODEL}"}},
 		{name: "Fallback", yaml: `
 steps:
   - action: harness.run
@@ -794,19 +795,19 @@ steps:
       provider: copilot
       prompt: Review.
       fallback: [{provider: pi, connection: openai-team, model: gpt-5, api-key: false}]
-`, want: ir.HarnessModelConnection{Attempt: 1, Provider: "pi", Name: "openai-team", Model: "gpt-5"}},
+`, want: agentcli.ModelConnection{Attempt: 1, Provider: "pi", Name: "openai-team", Model: "gpt-5"}},
 		{name: "DAGModel", yaml: `
 llm: {connection: openai-team, model: gpt-5}
 steps:
   - action: harness.run
     with: {provider: claude, connection: openai-team, prompt: Review.}
-`, want: ir.HarnessModelConnection{Provider: "claude", Name: "openai-team", Model: "gpt-5"}},
+`, want: agentcli.ModelConnection{Provider: "claude", Name: "openai-team", Model: "gpt-5"}},
 		{name: "HarnessDefaults", yaml: `
 harness: {provider: opencode, connection: openai-team, model: gpt-5, managed: false}
 steps:
   - action: harness.run
     with: {prompt: Review.}
-`, want: ir.HarnessModelConnection{Provider: "opencode", Name: "openai-team", Model: "gpt-5"}},
+`, want: agentcli.ModelConnection{Provider: "opencode", Name: "openai-team", Model: "gpt-5"}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -816,20 +817,10 @@ steps:
 			assert.Equal(t, []ir.ConnectionRef{
 				{Name: "openai-team", Consumers: []string{tt.want.Provider}},
 			}, dag.Connections)
-			consumers := []string{spec.ConnectionConsumerModel}
-			switch tt.want.Provider {
-			case "claude":
-				consumers = append(consumers, spec.ConnectionConsumerModelClaude)
-			case "codex":
-				consumers = append(consumers, spec.ConnectionConsumerModelCodex)
-			case "opencode":
-				consumers = append(consumers, spec.ConnectionConsumerModelOpenCode)
-			case "pi":
-				consumers = append(consumers, spec.ConnectionConsumerModelPi)
-			}
+			consumers := []string{spec.ConnectionConsumerModel, "model." + tt.want.Provider}
 			assert.Equal(t, consumers, spec.ConnectionConsumers(dag))
-			assert.Equal(t, []ir.HarnessModelConnection{tt.want},
-				ir.HarnessModelConnections(dag.Steps[0], dag.Harnesses, dag.LLM, true))
+			assert.Equal(t, []agentcli.ModelConnection{tt.want},
+				agentcli.ModelConnections(dag.Steps[0], dag.Harnesses, dag.LLM, true))
 		})
 	}
 }

@@ -131,27 +131,27 @@ func newConnectionRun(t *testing.T) connectionRun {
 			"models": {
 				Name:        "models",
 				Labels:      ir.NewLabels([]string{"workspace=ops"}),
-				Connections: []ir.ConnectionRef{{Name: "work", Consumers: []string{connection.ConsumerClaude}}},
+				Connections: []ir.ConnectionRef{{Name: "work", Consumers: []string{"claude"}}},
 			},
 			"inherits": {
 				Name:                 "inherits",
 				Labels:               ir.NewLabels([]string{"workspace=ops"}),
 				LLM:                  &ir.LLMConfig{Connection: "work", Model: "claude-sonnet-4-6"},
-				InheritedConnections: []ir.ConnectionRef{{Name: "work", Consumers: []string{connection.ConsumerClaude}}},
+				InheritedConnections: []ir.ConnectionRef{{Name: "work", Consumers: []string{"claude"}}},
 			},
 			"mixed": {
 				Name:                 "mixed",
 				Labels:               ir.NewLabels([]string{"workspace=ops"}),
 				LLM:                  &ir.LLMConfig{Connection: "work", Model: "claude-sonnet-4-6"},
-				Connections:          []ir.ConnectionRef{{Name: "work", Consumers: []string{connection.ConsumerCodex}}},
-				InheritedConnections: []ir.ConnectionRef{{Name: "work", Consumers: []string{connection.ConsumerClaude}}},
+				Connections:          []ir.ConnectionRef{{Name: "work", Consumers: []string{"codex"}}},
+				InheritedConnections: []ir.ConnectionRef{{Name: "work", Consumers: []string{"claude"}}},
 			},
 			"docs-inherits": {
 				Name:                 "docs-inherits",
 				Labels:               ir.NewLabels([]string{"workspace=ops"}),
 				LLM:                  &ir.LLMConfig{Connection: "docs"},
 				MCPConnections:       []ir.ConnectionRef{{Name: "docs", Consumers: []string{connection.ConsumerMCPServers}}},
-				InheritedConnections: []ir.ConnectionRef{{Name: "docs", Consumers: []string{connection.ConsumerClaude}}},
+				InheritedConnections: []ir.ConnectionRef{{Name: "docs", Consumers: []string{"claude"}}},
 			},
 		},
 	}

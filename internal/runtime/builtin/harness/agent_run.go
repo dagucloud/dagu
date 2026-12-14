@@ -25,7 +25,6 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/masking"
 	"github.com/dagucloud/dagu/v2/internal/cmn/runenv"
 	cmnvalue "github.com/dagucloud/dagu/v2/internal/cmn/value"
-	"github.com/dagucloud/dagu/v2/internal/connection"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
 	"github.com/dagucloud/dagu/v2/internal/runtime/builtin/internal/agentrun"
@@ -142,13 +141,13 @@ type agentDialect struct {
 
 // agentDialects are the dialects of this version, by agent provider.
 var agentDialects = map[string]agentDialect{
-	connection.ConsumerClaude: {
+	"claude": {
 		launch: claudeLaunch, bridgeConfig: writeMCPConfig,
 		bridgeToolPrefix: bridgeToolPrefix, maxToolNameLen: maxCLIToolNameLen,
 		mountSkills: mountSkills, parse: parseClaudeStream, serversUnreached: serversUnreached,
 		bridgeMissed: claudeBridgeMissed, gatewayMissed: claudeGatewayMissed, toolCalls: claudeToolCalls,
 	},
-	connection.ConsumerCodex: {
+	"codex": {
 		check: checkCodexHost, emptyWorkDir: true, launch: codexLaunch, bridgeConfig: codexBridgeConfig,
 		bridgeToolPrefix: bridgeToolPrefix, maxToolNameLen: maxCodexToolNameLen,
 		mountSkills: codexNoSkills, parse: parseCodexStream, bridgeMissed: codexBridgeMissed, toolCalls: codexToolCalls,

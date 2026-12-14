@@ -47,31 +47,24 @@ const (
 	maxModelIDBytes = 256
 )
 
-// The model consumers of Spec 093 "Choosing the Protocol": the steps and
-// CLIs that send model requests through a model connection.
-const (
-	ConsumerChatCompletion = "chat.completion"
-	ConsumerClaude         = "claude"
-	ConsumerCodex          = "codex"
-	ConsumerOpenCode       = "opencode"
-	ConsumerPi             = "pi"
-)
-
-// consumerProtocols are the protocols that each model consumer accepts, in
-// the order it prefers them.
-var consumerProtocols = map[string][]Protocol{
-	ConsumerChatCompletion: {ProtocolAnthropicMessages, ProtocolOpenAIChat},
-	ConsumerClaude:         {ProtocolAnthropicMessages},
-	ConsumerCodex:          {ProtocolOpenAIResponses},
-	ConsumerOpenCode:       {ProtocolAnthropicMessages, ProtocolOpenAIChat},
-	ConsumerPi:             {ProtocolAnthropicMessages, ProtocolOpenAIResponses, ProtocolOpenAIChat},
+// Consumer is a way a run uses a connection. A model consumer of Spec 093
+// "Choosing the Protocol", a step or a CLI that sends model requests
+// through a model connection, has the protocols it accepts, in the order it
+// prefers them. Any other consumer has none.
+type Consumer struct {
+	Name      string
+	Protocols []Protocol
 }
 
-// IsModelConsumer reports whether consumer is a model consumer of Spec 093
-// "Choosing the Protocol".
-func IsModelConsumer(consumer string) bool {
-	_, ok := consumerProtocols[consumer]
-	return ok
+// ChatCompletion is the chat.completion step as a model consumer.
+var ChatCompletion = Consumer{
+	Name:      "chat.completion",
+	Protocols: []Protocol{ProtocolAnthropicMessages, ProtocolOpenAIChat},
+}
+
+// IsModel reports whether c is a model consumer.
+func (c Consumer) IsModel() bool {
+	return len(c.Protocols) > 0
 }
 
 var (
@@ -296,22 +289,21 @@ func ModelProtocols(endpoints map[Protocol]ModelEndpoint) map[Protocol]ModelProt
 // "Choosing the Protocol"). It fails with ErrNotModelConnection when c is
 // not a model connection, and with ErrProtocolMismatch when c serves none
 // of the consumer's protocols.
-func (c *Connection) ProtocolFor(consumer string) (Protocol, error) {
-	accepted, ok := consumerProtocols[consumer]
-	if !ok {
-		return "", fmt.Errorf("connection %q: %s is not a model consumer", c.Name, consumer)
+func (c *Connection) ProtocolFor(consumer Consumer) (Protocol, error) {
+	if !consumer.IsModel() {
+		return "", fmt.Errorf("connection %q: %s is not a model consumer", c.Name, consumer.Name)
 	}
 	if !c.Provider.HoldsModelKey() || c.Model == nil {
-		return "", fmt.Errorf("connection %q: %w, not a %s connection (%s)", c.Name, ErrNotModelConnection, c.Provider, consumer)
+		return "", fmt.Errorf("connection %q: %w, not a %s connection (%s)", c.Name, ErrNotModelConnection, c.Provider, consumer.Name)
 	}
-	for _, protocol := range accepted {
+	for _, protocol := range consumer.Protocols {
 		if _, ok := c.Model.Protocols[protocol]; ok {
 			return protocol, nil
 		}
 	}
 	served := slices.Sorted(maps.Keys(c.Model.Protocols))
 	return "", &protocolMismatchError{text: fmt.Sprintf("%s cannot use connection %q: it serves %s, and %s needs %s",
-		consumer, c.Name, joinProtocols(served, " and "), consumer, joinProtocols(accepted, " or "))}
+		consumer.Name, c.Name, joinProtocols(served, " and "), consumer.Name, joinProtocols(consumer.Protocols, " or "))}
 }
 
 // protocolMismatchError is an ErrProtocolMismatch with the text of Spec
@@ -335,17 +327,16 @@ func joinProtocols(protocols []Protocol, sep string) string {
 // protocol that c serves. A connection of another provider takes no model
 // consumer. So a reference that mixes a model consumer with another one
 // fails on every connection.
-func (c *Connection) admitConsumers(consumers []string) error {
+func (c *Connection) admitConsumers(consumers []Consumer) error {
 	model := c.Provider.HoldsModelKey()
 	if model && len(consumers) == 0 {
 		return fmt.Errorf("connection %q: %w", c.Name, ErrModelConnection)
 	}
 	for _, consumer := range consumers {
-		_, modelConsumer := consumerProtocols[consumer]
 		switch {
-		case model && !modelConsumer:
+		case model && !consumer.IsModel():
 			return fmt.Errorf("connection %q: %w", c.Name, ErrModelConnection)
-		case modelConsumer:
+		case consumer.IsModel():
 			if _, err := c.ProtocolFor(consumer); err != nil {
 				return err
 			}

@@ -26,6 +26,9 @@ type CLI struct {
 	// SkillAgent is the agent of the CLI in the pinned skills installer, or
 	// nil when harness.run cannot give the CLI skills (Spec 067 "Skills").
 	SkillAgent *SkillAgent
+	// Model runs the CLI on a model connection, or is nil when the CLI has
+	// no adapter for one (Spec 093 "CLIs").
+	Model *ModelAdapter
 }
 
 // SkillAgent is the agent of a CLI in the pinned skills installer.
@@ -47,11 +50,16 @@ func (s *SkillAgent) ProjectDir() string {
 var registry = map[string]*CLI{}
 
 // define registers c, the definition of one CLI file, and returns it. It
-// panics when c has no name or no binary, or when another file defines the
-// same name.
+// panics when c has no name or no binary, when a capability of c lacks a
+// part that every CLI with it needs, or when another file defines the same
+// name.
 func define(c CLI) *CLI {
 	if c.Name == "" || c.Harness.Binary == "" {
 		panic(fmt.Sprintf("agentcli: CLI %q needs a name and a binary", c.Name))
+	}
+	if m := c.Model; m != nil && (len(m.Protocols) == 0 || m.Use == nil || m.Environ == nil ||
+		m.File != nil && (m.File.Env == "" || m.File.Content == nil)) {
+		panic(fmt.Sprintf("agentcli: the model adapter of CLI %q is incomplete", c.Name))
 	}
 	if _, dup := registry[c.Name]; dup {
 		panic(fmt.Sprintf("agentcli: duplicate CLI %q", c.Name))

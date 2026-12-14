@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/dagucloud/dagu/v2/internal/agentcli"
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
@@ -46,7 +47,7 @@ func usesModelConnection(ctx context.Context, step ir.Step) bool {
 	if rCtx, ok := LookupDAGContext(ctx); ok && rCtx.DAG != nil {
 		defs, llm = rCtx.DAG.Harnesses, rCtx.DAG.LLM
 	}
-	return len(ir.HarnessModelConnections(step, defs, llm, config.GetConfig(ctx).AI.RequireConnections)) > 0
+	return len(agentcli.ModelConnections(step, defs, llm, config.GetConfig(ctx).AI.RequireConnections)) > 0
 }
 
 // withConnectionToken gets the token of the connection that step uses

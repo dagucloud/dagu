@@ -49,7 +49,7 @@ func (e *Executor) connectionProvider(ctx context.Context, name string) (llmpkg.
 	if err != nil {
 		return nil, nil, err
 	}
-	protocol, err := conn.ProtocolFor(connection.ConsumerChatCompletion)
+	protocol, err := conn.ProtocolFor(connection.ChatCompletion)
 	if err != nil {
 		return nil, nil, err
 	}

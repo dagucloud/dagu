@@ -179,6 +179,23 @@ func TestModelConnectionValidate(t *testing.T) {
 	}
 }
 
+// The CLI consumers of these tests, each with the protocols of its adapter
+// in the order of Spec 093 "Choosing the Protocol".
+var (
+	claudeConsumer = connection.Consumer{Name: "claude", Protocols: []connection.Protocol{
+		connection.ProtocolAnthropicMessages,
+	}}
+	codexConsumer = connection.Consumer{Name: "codex", Protocols: []connection.Protocol{
+		connection.ProtocolOpenAIResponses,
+	}}
+	openCodeConsumer = connection.Consumer{Name: "opencode", Protocols: []connection.Protocol{
+		connection.ProtocolAnthropicMessages, connection.ProtocolOpenAIChat,
+	}}
+	piConsumer = connection.Consumer{Name: "pi", Protocols: []connection.Protocol{
+		connection.ProtocolAnthropicMessages, connection.ProtocolOpenAIResponses, connection.ProtocolOpenAIChat,
+	}}
+)
+
 // Each model consumer takes the first protocol of its order in Spec 093
 // "Choosing the Protocol" that the connection serves, for every set of
 // protocols a connection can serve; an empty want is protocol_mismatch.
@@ -196,17 +213,17 @@ func TestProtocolFor(t *testing.T) {
 	}
 	// want holds the protocol chosen for each entry of served, in order.
 	tests := []struct {
-		consumer string
+		consumer connection.Consumer
 		want     []connection.Protocol
 	}{
-		{connection.ConsumerChatCompletion, []connection.Protocol{messages, chat, "", messages, messages, chat, messages}},
-		{connection.ConsumerClaude, []connection.Protocol{messages, "", "", messages, messages, "", messages}},
-		{connection.ConsumerCodex, []connection.Protocol{"", "", responses, "", responses, responses, responses}},
-		{connection.ConsumerOpenCode, []connection.Protocol{messages, chat, "", messages, messages, chat, messages}},
-		{connection.ConsumerPi, []connection.Protocol{messages, chat, responses, messages, messages, responses, messages}},
+		{connection.ChatCompletion, []connection.Protocol{messages, chat, "", messages, messages, chat, messages}},
+		{claudeConsumer, []connection.Protocol{messages, "", "", messages, messages, "", messages}},
+		{codexConsumer, []connection.Protocol{"", "", responses, "", responses, responses, responses}},
+		{openCodeConsumer, []connection.Protocol{messages, chat, "", messages, messages, chat, messages}},
+		{piConsumer, []connection.Protocol{messages, chat, responses, messages, messages, responses, messages}},
 	}
 	for _, tt := range tests {
-		t.Run(tt.consumer, func(t *testing.T) {
+		t.Run(tt.consumer.Name, func(t *testing.T) {
 			t.Parallel()
 			for i, protocols := range served {
 				conn := &connection.Connection{Name: "m", Provider: connection.ProviderModel, Model: &connection.ModelSettings{
@@ -234,14 +251,14 @@ func TestProtocolForErrors(t *testing.T) {
 	conn := &connection.Connection{Name: "openai-main", Provider: connection.ProviderModel, Model: &connection.ModelSettings{
 		Protocols: map[connection.Protocol]connection.ModelProtocol{connection.ProtocolOpenAIResponses: {}},
 	}}
-	_, err := conn.ProtocolFor(connection.ConsumerChatCompletion)
+	_, err := conn.ProtocolFor(connection.ChatCompletion)
 	assert.EqualError(t, err, `chat.completion cannot use connection "openai-main": it serves openai-responses, and chat.completion needs anthropic-messages or openai-chat`)
 
-	_, err = conn.ProtocolFor("http.request")
+	_, err = conn.ProtocolFor(connection.Consumer{Name: "http.request"})
 	assert.EqualError(t, err, `connection "openai-main": http.request is not a model consumer`)
 
 	google := &connection.Connection{Name: "work", Provider: connection.ProviderGoogle}
-	_, err = google.ProtocolFor(connection.ConsumerClaude)
+	_, err = google.ProtocolFor(claudeConsumer)
 	assert.ErrorIs(t, err, connection.ErrNotModelConnection)
 }
 

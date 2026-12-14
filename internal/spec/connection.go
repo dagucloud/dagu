@@ -38,20 +38,10 @@ const (
 	ConnectionConsumerSecret = "secret"
 	ConnectionConsumerMail   = "mail"
 	// ConnectionConsumerModel is a step that uses a model connection, whose
-	// requests go through the model gateway (Spec 094 "Version Check").
+	// requests go through the model gateway (Spec 094 "Version Check"). An
+	// attempt of a CLI on a model connection, which its adapter points at
+	// the gateway, is also the consumer model.<cli>.
 	ConnectionConsumerModel = "model"
-	// ConnectionConsumerModelClaude is an attempt of the claude CLI on a
-	// model connection, which its adapter points at the gateway.
-	ConnectionConsumerModelClaude = "model.claude"
-	// ConnectionConsumerModelCodex is an attempt of the codex CLI on a
-	// model connection, which its adapter points at the gateway.
-	ConnectionConsumerModelCodex = "model.codex"
-	// ConnectionConsumerModelOpenCode is an attempt of the opencode CLI on a
-	// model connection, which its adapter points at the gateway.
-	ConnectionConsumerModelOpenCode = "model.opencode"
-	// ConnectionConsumerModelPi is an attempt of the pi CLI on a model
-	// connection, which its adapter points at the gateway.
-	ConnectionConsumerModelPi = "model.pi"
 	// ConnectionConsumerMCPServersClaude is an attempt of the claude CLI in
 	// a step with mcp_servers, which reaches the MCP gateway of the attempt
 	// through its loopback listener (Spec 095 "On a Worker").
@@ -62,19 +52,10 @@ const (
 	ConnectionConsumerAgentRun = "agent.run"
 )
 
-// modelAdapterConsumers maps each CLI whose adapter this build runs to its
-// worker consumer.
-var modelAdapterConsumers = map[string]string{
-	connection.ConsumerClaude:   ConnectionConsumerModelClaude,
-	connection.ConsumerCodex:    ConnectionConsumerModelCodex,
-	connection.ConsumerOpenCode: ConnectionConsumerModelOpenCode,
-	connection.ConsumerPi:       ConnectionConsumerModelPi,
-}
-
 // mcpAdapterConsumers maps each CLI whose MCP adapter this build runs to its
 // worker consumer.
 var mcpAdapterConsumers = map[string]string{
-	connection.ConsumerClaude: ConnectionConsumerMCPServersClaude,
+	"claude": ConnectionConsumerMCPServersClaude,
 }
 
 // connectionStepConsumers maps each executor whose with block takes a
@@ -87,18 +68,51 @@ var connectionStepConsumers = map[string]string{
 // SupportedConnectionConsumers returns every connection consumer this build
 // runs. A worker of this build sends its model requests through the
 // coordinator's gateway, so it runs ConnectionConsumerModel, runs the
-// claude, codex, opencode, and pi adapters, so it runs the consumer of each,
-// runs agent.run steps, so it runs ConnectionConsumerAgentRun, and serves
-// the MCP gateway through the coordinator, to chat.completion steps and to
-// the claude CLI, so it runs ConnectionConsumerMCPServers and
+// adapter of each CLI that has one, so it runs the consumer of each, runs
+// agent.run steps, so it runs ConnectionConsumerAgentRun, and serves the
+// MCP gateway through the coordinator, to chat.completion steps and to the
+// claude CLI, so it runs ConnectionConsumerMCPServers and
 // ConnectionConsumerMCPServersClaude.
 func SupportedConnectionConsumers() []string {
-	return []string{
+	consumers := []string{
 		ConnectionConsumerAgentRun, ConnectionConsumerHTTP, ConnectionConsumerMail, ConnectionConsumerMCP,
-		ConnectionConsumerModel, ConnectionConsumerModelClaude, ConnectionConsumerModelCodex,
-		ConnectionConsumerModelOpenCode, ConnectionConsumerModelPi, ConnectionConsumerSecret, ConnectionConsumerMCPServers,
+		ConnectionConsumerModel, ConnectionConsumerSecret, ConnectionConsumerMCPServers,
 		ConnectionConsumerMCPServersClaude,
 	}
+	for _, cli := range agentcli.All() {
+		if cli.Model != nil {
+			consumers = append(consumers, modelAdapterConsumer(cli.Name))
+		}
+	}
+	return consumers
+}
+
+// modelAdapterConsumer returns the worker consumer of an attempt of the CLI
+// named cli on a model connection.
+func modelAdapterConsumer(cli string) string {
+	return ConnectionConsumerModel + "." + cli
+}
+
+// RefConsumer returns the consumer that name, a consumer of a connection
+// reference, is: chat.completion and a CLI with a model adapter are model
+// consumers, and every other name is not.
+func RefConsumer(name string) connection.Consumer {
+	if name == connection.ChatCompletion.Name {
+		return connection.ChatCompletion
+	}
+	if cli, ok := agentcli.Lookup(name); ok {
+		return cli.Consumer()
+	}
+	return connection.Consumer{Name: name}
+}
+
+// RefConsumers returns the consumers of the names of a connection reference.
+func RefConsumers(names []string) []connection.Consumer {
+	consumers := make([]connection.Consumer, len(names))
+	for i, name := range names {
+		consumers[i] = RefConsumer(name)
+	}
+	return consumers
 }
 
 // StepConnection returns the consumer of the connection that step names in
@@ -170,14 +184,12 @@ func ConnectionConsumers(dag *ir.DAG) []string {
 	var visit func(*ir.DAG)
 	visit = func(dag *ir.DAG) {
 		walkSteps(dag, func(step ir.Step, _ string) {
-			harnessUses := ir.HarnessModelConnections(step, dag.Harnesses, dag.LLM, true)
+			harnessUses := agentcli.ModelConnections(step, dag.Harnesses, dag.LLM, true)
 			if len(ChatConnections(step)) > 0 || len(harnessUses) > 0 {
 				add(ConnectionConsumerModel)
 			}
 			for _, use := range harnessUses {
-				if consumer, ok := modelAdapterConsumers[use.Provider]; ok {
-					add(consumer)
-				}
+				add(modelAdapterConsumer(use.Provider))
 			}
 			if step.AgentRun != nil {
 				add(ConnectionConsumerAgentRun)
@@ -276,9 +288,9 @@ func (s *dagBuildState) collectConnections() {
 	walkSteps(s.result, func(step ir.Step, path string) {
 		// The llm parser has checked the names.
 		for _, use := range ChatConnections(step) {
-			indexOf(use.Name, connection.ConsumerChatCompletion)
+			indexOf(use.Name, connection.ChatCompletion.Name)
 		}
-		for _, use := range ir.HarnessModelConnections(step, s.result.Harnesses, s.result.LLM, true) {
+		for _, use := range agentcli.ModelConnections(step, s.result.Harnesses, s.result.LLM, true) {
 			if !use.Inherited {
 				indexOf(use.Name, use.Provider)
 				continue
@@ -543,7 +555,7 @@ func checkHarnessConnections(ctx stepBuildContext, step *ir.Step) ir.ErrorList {
 		switch {
 		case strings.Contains(provider, "${"):
 			add(field, errReferenceProviderConnection)
-		case ir.HasHarnessAdapter(provider, defs):
+		case agentcli.Resolve(provider, defs).Model() != nil:
 			name, ok := raw.(string)
 			if !ok {
 				add(field, errors.New("connection must be a literal name"))
@@ -557,7 +569,7 @@ func checkHarnessConnections(ctx stepBuildContext, step *ir.Step) ir.ErrorList {
 	containerConflict := false
 	// An attempt that takes llm.connection does so only under the policy of
 	// the process that runs it, which MissingModelConnections checks.
-	for _, use := range ir.HarnessModelConnections(*step, defs, dagLLM, false) {
+	for _, use := range agentcli.ModelConnections(*step, defs, dagLLM, false) {
 		attempt, prefix := attempts[use.Attempt], harnessAttemptField(use.Attempt)
 		_, ownModel := attempt["model"]
 		switch {
@@ -574,12 +586,12 @@ func checkHarnessConnections(ctx stepBuildContext, step *ir.Step) ir.ErrorList {
 				add(prefix+"effort", err)
 			}
 		}
-		for _, key := range ir.HarnessConflictingOptions(use.Provider, attempt) {
-			add(prefix+key, ir.HarnessOptionConflict(use, key))
+		for _, key := range use.ConflictingOptions(attempt) {
+			add(prefix+key, use.OptionConflict(key))
 		}
 		if inContainer && !containerConflict {
 			containerConflict = true
-			add("container", ir.HarnessContainerConflict(use))
+			add("container", use.ContainerConflict())
 		}
 	}
 	return errs
@@ -589,7 +601,7 @@ func checkHarnessConnections(ctx stepBuildContext, step *ir.Step) ir.ErrorList {
 // attempt, which uses the model connection of use, or nil (Spec 093
 // "Keys"). The load checks them, and set-up checks them again before the
 // CLI starts.
-func HarnessAttemptError(use ir.HarnessModelConnection, attempt map[string]any) error {
+func HarnessAttemptError(use agentcli.ModelConnection, attempt map[string]any) error {
 	if use.Model == "" {
 		return missingConnectionModel(use.Name)
 	}
@@ -600,14 +612,14 @@ func HarnessAttemptError(use ir.HarnessModelConnection, attempt map[string]any) 
 }
 
 // harnessEffortError returns the error of the effort raw of an attempt of
-// provider on a model connection, or nil.
+// provider, a CLI with a model adapter, on a model connection, or nil.
 func harnessEffortError(provider string, raw any) error {
 	effort, _ := raw.(string)
-	levels, limited := cliEffortLevels[provider]
+	levels := CLIEffortLevels(provider)
 	switch {
 	case !slices.Contains(effortLevels, effort):
 		return fmt.Errorf("effort must be one of %s", strings.Join(effortLevels, ", "))
-	case limited && !slices.Contains(levels, effort):
+	case !slices.Contains(levels, effort):
 		return effortUnsupported(provider, levels)
 	}
 	return nil
@@ -655,9 +667,9 @@ func ModelConnectionStep(dag *ir.DAG, stepName, conn string) (found bool, steps 
 		found = true
 		var consumers []string
 		if slices.ContainsFunc(ChatConnections(step), func(c ChatModelConnection) bool { return c.Name == conn }) {
-			consumers = append(consumers, connection.ConsumerChatCompletion)
+			consumers = append(consumers, connection.ChatCompletion.Name)
 		}
-		for _, use := range ir.HarnessModelConnections(step, dag.Harnesses, dag.LLM, true) {
+		for _, use := range agentcli.ModelConnections(step, dag.Harnesses, dag.LLM, true) {
 			if use.Name == conn && declaresUse(dag, use) && !slices.Contains(consumers, use.Provider) {
 				consumers = append(consumers, use.Provider)
 			}

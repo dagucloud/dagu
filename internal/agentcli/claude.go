@@ -3,7 +3,13 @@
 
 package agentcli
 
-import "github.com/dagucloud/dagu/v2/internal/ir"
+import (
+	"slices"
+	"strings"
+
+	"github.com/dagucloud/dagu/v2/internal/connection"
+	"github.com/dagucloud/dagu/v2/internal/ir"
+)
 
 // The provider claude runs Claude Code.
 func init() {
@@ -11,5 +17,74 @@ func init() {
 		Name:       "claude",
 		Harness:    Invocation{Binary: "claude", Prompt: Prompt{Mode: ir.HarnessPromptModeFlag, Flag: "-p"}},
 		SkillAgent: &SkillAgent{ID: "claude-code", Root: ".claude"},
+		Model: &ModelAdapter{
+			Protocols: []connection.Protocol{connection.ProtocolAnthropicMessages},
+			Aliases:   []string{"fable", "haiku", "opus", "sonnet"},
+			Conflicts: []string{"settings", claudeSettingSourcesFlag},
+			Use:       useClaudeConnection,
+			Environ:   claudeEnvironment,
+		},
 	})
+}
+
+const (
+	// claudeConfigDirEnv names the config directory of Claude Code, which
+	// holds its settings, its login, and its state.
+	claudeConfigDirEnv = "CLAUDE_CONFIG_DIR"
+	// claudeHostRoutingEnv makes Claude Code ignore the provider, endpoint,
+	// and credential variables of its settings files, so no settings file,
+	// managed ones included, routes the CLI past the relay.
+	claudeHostRoutingEnv = "CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST"
+	// claudeSettingSourcesFlag selects the settings files that Claude Code
+	// loads. Only "user", the empty config directory, is passed, so no
+	// project or local settings file sets a variable or a credential.
+	claudeSettingSourcesFlag = "setting-sources"
+)
+
+// useClaudeConnection sets the options of an attempt of claude on a model
+// connection: the model ID, its own or an inherited llm.model, passes as
+// written, and only the settings of the empty config directory load.
+func useClaudeConnection(a *Attempt, model string) {
+	if model != "" {
+		// The options hold scalars as their YAML types, so a model ID such
+		// as "false" would otherwise be a bool and pass no flag.
+		a.Options["model"] = model
+	}
+	a.Options[claudeSettingSourcesFlag] = "user"
+}
+
+// claudeEnvironment returns env with the relay as the only route and
+// credential of claude, routing that no settings file overrides, and
+// configDir as its config directory.
+func claudeEnvironment(env []string, baseURL, secret, configDir string) []string {
+	env = slices.DeleteFunc(relayEnvironment(env, baseURL, secret), func(entry string) bool {
+		key, _, _ := strings.Cut(entry, "=")
+		return strings.EqualFold(key, claudeConfigDirEnv) || strings.EqualFold(key, claudeHostRoutingEnv)
+	})
+	return append(env, claudeConfigDirEnv+"="+configDir, claudeHostRoutingEnv+"=1")
+}
+
+// relayEnvironment returns the environment of the CLI for an attempt with a
+// relay: the base URL of the relay, the relay secret as the placeholder key, and
+// NO_PROXY with 127.0.0.1 and localhost added, so that a proxy of the deployment
+// never gets a request for the relay. It drops each variable of the environment
+// that can give the CLI another route or another credential: the names that
+// start with ANTHROPIC_ or CLAUDE_CODE_USE_, and CLAUDE_CODE_OAUTH_TOKEN, in
+// any letter case, as Windows reads them. The step gets no model route of
+// the egress proxy.
+func relayEnvironment(env []string, baseURL, secret string) []string {
+	out := make([]string, 0, len(env)+4)
+	for _, entry := range env {
+		key, _, _ := strings.Cut(entry, "=")
+		key = strings.ToUpper(key)
+		if strings.HasPrefix(key, "ANTHROPIC_") || strings.HasPrefix(key, "CLAUDE_CODE_USE_") || key == "CLAUDE_CODE_OAUTH_TOKEN" {
+			continue
+		}
+		out = append(out, entry)
+	}
+	out = LoopbackNoProxy(out)
+	return append(out,
+		"ANTHROPIC_BASE_URL="+baseURL,
+		"ANTHROPIC_API_KEY="+secret,
+	)
 }

@@ -152,7 +152,7 @@ func (c *storeConnectionChecker) CheckConnection(ctx context.Context, workspace 
 	if err := c.load(); err != nil {
 		return fmt.Errorf("connection %q: %w", ref.Name, err)
 	}
-	return connection.Admit(ctx, c.store, workspace, ref.Name, ref.Consumers, ref.Servers, ref.Origins)
+	return connection.Admit(ctx, c.store, workspace, ref.Name, spec.RefConsumers(ref.Consumers), ref.Servers, ref.Origins)
 }
 
 func (c *storeConnectionChecker) Connections(workspace string) runtime.Connections {
@@ -389,7 +389,7 @@ func (a *Agent) checkConnections(ctx context.Context) error {
 			if err != nil {
 				return err
 			}
-			_, err = conn.ProtocolFor(cli)
+			_, err = conn.ProtocolFor(spec.RefConsumer(cli))
 			return err
 		})...)
 	}
