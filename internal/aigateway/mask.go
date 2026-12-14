@@ -218,10 +218,12 @@ func matchText(buf []byte, p int, text []byte, hex bool, partial *bool) int {
 	return p + len(text)
 }
 
-// maskHeader returns header with its values masked.
+// maskHeader returns header with its names and values masked. Names that
+// mask to the same name keep all their values.
 func (m *masker) maskHeader(header http.Header) http.Header {
 	out := make(http.Header, len(header))
 	for name, values := range header {
+		name = m.maskText(name)
 		for _, value := range values {
 			out[name] = append(out[name], m.maskText(value))
 		}

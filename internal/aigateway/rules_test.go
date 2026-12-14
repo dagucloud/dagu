@@ -196,6 +196,22 @@ func TestMaskURLEchoes(t *testing.T) {
 	}
 }
 
+// A header name can echo the key as a value can, so it is masked too.
+func TestMaskHeaderName(t *testing.T) {
+	t.Parallel()
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("X-Echo-"+realKey, "v")
+	}))
+	defer upstream.Close()
+	src := sourceFor(upstream.URL, connection.ProtocolAnthropicMessages, connection.AuthXAPIKey)
+	sink := &recSink{}
+	require.Nil(t, failureOnly(newGateway(t, src, testLimits(), nil).Do(context.Background(), request("/v1/messages", `{}`), sink)))
+	assert.Equal(t, []string{"v"}, sink.header.Values("X-Echo-"+strings.Repeat("*", len(realKey))))
+	for name := range sink.header {
+		assert.NotContains(t, strings.ToLower(name), strings.ToLower(realKey))
+	}
+}
+
 // A connection with a secret path that still decodes after three passes
 // cannot be masked, so its requests fail before the provider is called.
 func TestUnsettledSecretPath(t *testing.T) {
