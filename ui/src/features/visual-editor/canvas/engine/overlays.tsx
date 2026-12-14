@@ -774,15 +774,22 @@ export function MiniMap({
   const stopDragging = () => {
     dragLayout.current = null;
   };
+  // Each input acts only on the drag that it started; null is the mouse.
+  const owns = (pointerId: number | null) =>
+    dragLayout.current !== null && dragPointer.current === pointerId;
   const followMouse = useMouseDrag({
-    move: (event) => centerOn(event.clientX, event.clientY),
-    end: stopDragging,
-    cancel: stopDragging,
+    move: (event) => {
+      if (owns(null)) centerOn(event.clientX, event.clientY);
+    },
+    end: () => {
+      if (owns(null)) stopDragging();
+    },
+    cancel: () => {
+      if (owns(null)) stopDragging();
+    },
   });
-  const ownsDrag = (event: ReactPointerEvent<HTMLDivElement>) =>
-    dragLayout.current !== null && dragPointer.current === event.pointerId;
   const stopPointerDrag = (event: ReactPointerEvent<HTMLDivElement>) => {
-    if (ownsDrag(event)) stopDragging();
+    if (owns(event.pointerId)) stopDragging();
   };
 
   const rects = store.nodeRects();
@@ -846,7 +853,7 @@ export function MiniMap({
           centerOn(event.clientX, event.clientY);
         }}
         onPointerMove={(event) => {
-          if (ownsDrag(event)) {
+          if (owns(event.pointerId)) {
             centerOn(event.clientX, event.clientY);
           }
         }}

@@ -139,13 +139,22 @@ export function LogsDock({
       frame.resize(current.startHeight + current.startY - clientY);
     }
   };
+  // Each input acts only on the drag that it started; null is the mouse.
+  const owns = (pointerId: number | null) =>
+    drag.current?.pointerId === pointerId;
   const followMouse = useMouseDrag({
-    move: (event) => dragTo(event.clientY),
-    end: (event) => endDrag(event.clientY),
-    cancel: () => endDrag(null),
+    move: (event) => {
+      if (owns(null)) dragTo(event.clientY);
+    },
+    end: (event) => {
+      if (owns(null)) endDrag(event.clientY);
+    },
+    cancel: () => {
+      if (owns(null)) endDrag(null);
+    },
   });
   const endPointerDrag = (event: PointerEvent<HTMLDivElement>) => {
-    if (drag.current?.pointerId === event.pointerId) endDrag(event.clientY);
+    if (owns(event.pointerId)) endDrag(event.clientY);
   };
 
   const onSeparatorKey = (event: KeyboardEvent<HTMLDivElement>) => {
@@ -282,9 +291,7 @@ export function LogsDock({
               event.currentTarget.setPointerCapture(event.pointerId);
             }}
             onPointerMove={(event) => {
-              if (drag.current?.pointerId === event.pointerId) {
-                dragTo(event.clientY);
-              }
+              if (owns(event.pointerId)) dragTo(event.clientY);
             }}
             onPointerUp={endPointerDrag}
             onPointerCancel={endPointerDrag}

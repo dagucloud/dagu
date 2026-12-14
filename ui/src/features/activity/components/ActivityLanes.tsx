@@ -307,14 +307,20 @@ export function ActivityLanes({
     );
   };
 
+  // The mouse acts only on a drag that it started, whose pointerId is null.
   const followMouse = useMouseDrag({
     move: (event) =>
-      setDrag((current) => current && { ...current, currentX: event.clientX }),
+      setDrag((current) =>
+        current?.pointerId === null
+          ? { ...current, currentX: event.clientX }
+          : current
+      ),
     end: (event) => {
       const current = drag;
+      if (!current || current.pointerId !== null) return;
       setDrag(null);
-      const workflow = lanes.find((lane) => lane.name === current?.lane);
-      if (current && workflow) {
+      const workflow = lanes.find((lane) => lane.name === current.lane);
+      if (workflow) {
         finishDrag(
           workflow,
           { ...current, currentX: event.clientX },
@@ -323,7 +329,8 @@ export function ActivityLanes({
         );
       }
     },
-    cancel: () => setDrag(null),
+    cancel: () =>
+      setDrag((current) => (current?.pointerId === null ? null : current)),
   });
 
   const handleKeyDown = (

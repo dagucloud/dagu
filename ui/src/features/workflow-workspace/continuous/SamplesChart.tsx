@@ -185,15 +185,20 @@ export function SamplesChart({
     }
     onSelect({ time: bar.time, resolutionSeconds: samples.resolutionSeconds });
   };
+  // Each input acts only on the drag that it started; null is the mouse.
+  const owns = (pointerId: number | null) =>
+    drag.current?.pointerId === pointerId;
   const followMouse = useMouseDrag({
-    move: (event) => panTo(event.clientX),
-    end: (event) => release(event.clientX),
+    move: (event) => {
+      if (owns(null)) panTo(event.clientX);
+    },
+    end: (event) => {
+      if (owns(null)) release(event.clientX);
+    },
     cancel: () => {
-      drag.current = null;
+      if (owns(null)) drag.current = null;
     },
   });
-  const ownsDrag = (event: PointerEvent<SVGSVGElement>) =>
-    drag.current?.pointerId === event.pointerId;
 
   const onPointerDown = (event: PointerEvent<SVGSVGElement>) => {
     const mouse = event.pointerType === 'mouse';
@@ -215,7 +220,7 @@ export function SamplesChart({
   };
   const onPointerMove = (event: PointerEvent<SVGSVGElement>) => {
     if (drag.current) {
-      if (ownsDrag(event)) panTo(event.clientX);
+      if (owns(event.pointerId)) panTo(event.clientX);
       return;
     }
     const x = localX(event);
@@ -225,11 +230,11 @@ export function SamplesChart({
   // The pointer left, or the browser took it (pointercancel): no drag, no
   // hover. A mouse drag goes on outside the chart.
   const endDrag = (event: PointerEvent<SVGSVGElement>) => {
-    if (ownsDrag(event)) drag.current = null;
+    if (owns(event.pointerId)) drag.current = null;
     setHover(null);
   };
   const onPointerUp = (event: PointerEvent<SVGSVGElement>) => {
-    if (ownsDrag(event)) release(event.clientX);
+    if (owns(event.pointerId)) release(event.clientX);
   };
 
   const summary = ts('{count} buckets of {resolution}, from {from} to {to}', {

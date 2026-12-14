@@ -122,17 +122,31 @@ export function useResizableGraphHeight() {
     }
   };
 
+  // Each input acts only on the drag that it started; null is the mouse.
+  const owns = (pointerId: number | null) =>
+    dragRef.current?.pointerId === pointerId;
+
   // A lost mouse keeps the height that shows, for this visit only.
   const followMouse = useMouseDrag({
-    move: (event) => dragTo(event.clientY),
-    end: (event) => endDrag(event.clientY),
+    move: (event) => {
+      if (owns(null)) {
+        dragTo(event.clientY);
+      }
+    },
+    end: (event) => {
+      if (owns(null)) {
+        endDrag(event.clientY);
+      }
+    },
     cancel: () => {
-      dragRef.current = null;
+      if (owns(null)) {
+        dragRef.current = null;
+      }
     },
   });
 
   const endPointerDrag = (event: React.PointerEvent<HTMLDivElement>) => {
-    if (dragRef.current?.pointerId === event.pointerId) {
+    if (owns(event.pointerId)) {
       endDrag(event.clientY);
     }
   };
@@ -165,7 +179,7 @@ export function useResizableGraphHeight() {
       event.currentTarget.setPointerCapture(event.pointerId);
     },
     onPointerMove: (event) => {
-      if (dragRef.current?.pointerId === event.pointerId) {
+      if (owns(event.pointerId)) {
         dragTo(event.clientY);
       }
     },
