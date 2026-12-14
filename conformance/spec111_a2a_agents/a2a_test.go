@@ -257,7 +257,7 @@ func TestAICatalog(t *testing.T) {
 	}
 	code, body := in.do(t, http.MethodGet, path, agentKey, "")
 	require.Equal(t, http.StatusOK, code, body)
-	card := "https://dagu.example.test/dagu/a2a/agents/hello/.well-known/agent-card.json"
+	card := "https://dagu.example.test/dagu/a2a/agents/default/hello/.well-known/agent-card.json"
 	require.Contains(t, body, `"specVersion":"0.9"`)
 	require.Contains(t, body, `"identifier":"`+card+`"`)
 	require.Contains(t, body, `"type":"application/a2a-agent-card+json"`)
@@ -282,7 +282,7 @@ func TestAgentLifecycle(t *testing.T) {
 	}
 	code, body := in.do(t, http.MethodGet, card, agentKey, "")
 	require.Equal(t, http.StatusOK, code, body)
-	require.Contains(t, body, `"url":"https://dagu.example.test/dagu/a2a/agents/hello"`)
+	require.Contains(t, body, `"url":"https://dagu.example.test/dagu/a2a/agents/default/hello"`)
 	require.Contains(t, body, "urn:dagu:a2a:workflow:v1")
 	code, _ = in.do(t, http.MethodGet, "/a2a/agents/missing/.well-known/agent-card.json", agentKey, "")
 	require.Equal(t, http.StatusNotFound, code)

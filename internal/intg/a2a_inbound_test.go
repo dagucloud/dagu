@@ -354,7 +354,7 @@ func TestA2AAuthentication(t *testing.T) {
 		} `json:"supportedInterfaces"`
 	}
 	env.get(t, card, a2aKey.secret, http.StatusOK).Unmarshal(t, &got)
-	assert.Equal(t, "http://dagu.example.test/a2a/agents/hello", got.SupportedInterfaces[0].URL)
+	assert.Equal(t, "http://dagu.example.test/a2a/agents/default/hello", got.SupportedInterfaces[0].URL)
 	assert.NotEmpty(t, got.Version)
 	env.get(t, "/a2a/agents/nope/.well-known/agent-card.json", a2aKey.secret, http.StatusNotFound)
 
@@ -846,7 +846,7 @@ func TestA2ACatalogDisabledAnd401(t *testing.T) {
 
 func TestA2ACatalogReflectsAccessAndChanges(t *testing.T) {
 	env := newA2AEnv(t, true)
-	card := "http://dagu.example.test/a2a/agents/hello/.well-known/agent-card.json"
+	card := "http://dagu.example.test/a2a/agents/default/hello/.well-known/agent-card.json"
 	operator := env.key(t, "op", api.UserRoleOperator, "", api.CreateAPIKeyRequestAllowedSurfacesA2a)
 	viewer := env.key(t, "viewer", api.UserRoleViewer, "", api.CreateAPIKeyRequestAllowedSurfacesA2a)
 	env.publish(t, "bad", "dag: hello\nunknown: 1\n")
