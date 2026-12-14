@@ -10,6 +10,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/a2apub"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
+	"golang.org/x/sync/errgroup"
 )
 
 const (
@@ -37,60 +38,87 @@ type catalog struct {
 	Entries     []catalogEntry `json:"entries"`
 }
 
-// Catalog serves the AI Catalog of the agents the caller may run. Retired
-// and invalid agents are left out; invalid files are logged once per change
-// and never reported to the client.
+// catalogReads is how many projects' publishing folders the AI Catalog
+// reads at once.
+const catalogReads = 4
+
+// Catalog serves the AI Catalog of the agents the caller may run, ordered by
+// project, then ID. Retired and invalid agents are left out; invalid files
+// are logged once per change and never reported to the client.
 func (s *Server) Catalog(w http.ResponseWriter, r *http.Request) {
-	res, err := s.Registry.Load(r.Context())
-	if r.Context().Err() != nil {
+	ctx := r.Context()
+	projects, err := s.Projects.List(ctx)
+	loads := make([]a2apub.Result, len(projects))
+	if err == nil {
+		var reads errgroup.Group
+		reads.SetLimit(catalogReads)
+		for i, project := range projects {
+			reads.Go(func() (err error) {
+				loads[i], err = project.Registry.Load(ctx)
+				return err
+			})
+		}
+		err = reads.Wait()
+	}
+	if ctx.Err() != nil {
 		// What an ended context found may be only the end itself, such as a
 		// disconnect or a shutdown: nothing is reported or served.
 		http.Error(w, "service unavailable", http.StatusServiceUnavailable)
 		return
 	}
 	if err != nil {
-		logger.Error(r.Context(), "Failed to read A2A publishing files", tag.Error(err))
+		logger.Error(ctx, "Failed to read A2A publishing files", tag.Error(err))
 		http.Error(w, "internal error", http.StatusInternalServerError)
 		return
 	}
-	s.reportProblems(r, res.Problems)
 	doc := catalog{SpecVersion: catalogSpecVersion, Host: catalogHost{DisplayName: "Dagu"}, Entries: []catalogEntry{}}
-	for _, entry := range res.Entries {
-		if entry.Retired || !s.Backend.MayRun(r.Context(), entry) {
-			continue
+	for i, project := range projects {
+		s.reportProblems(r, project.Registry.Dir(), loads[i].Problems)
+		for _, entry := range loads[i].Entries {
+			if entry.Retired || !project.Backend.MayRun(ctx, entry) {
+				continue
+			}
+			url := s.AgentURL(project.Name, entry.ID) + cardPath
+			doc.Entries = append(doc.Entries, catalogEntry{
+				Identifier:  url,
+				Type:        cardMediaType,
+				URL:         url,
+				DisplayName: entry.Name,
+				Description: entry.Description,
+				Tags:        append([]string{}, entry.Tags...),
+			})
 		}
-		url := s.AgentURL(entry.ID) + cardPath
-		doc.Entries = append(doc.Entries, catalogEntry{
-			Identifier:  url,
-			Type:        cardMediaType,
-			URL:         url,
-			DisplayName: entry.Name,
-			Description: entry.Description,
-			Tags:        append([]string{}, entry.Tags...),
-		})
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "private, no-store")
 	if err := json.NewEncoder(w).Encode(doc); err != nil {
-		logger.Warn(r.Context(), "Failed to write A2A AI Catalog", tag.Error(err))
+		logger.Warn(ctx, "Failed to write A2A AI Catalog", tag.Error(err))
 	}
 }
 
-// reportProblems warns of each invalid publishing file once per change. The
-// reported set is pruned to the current problems, so it stays bounded by the
-// number of problem files and a fixed-then-broken file warns again.
-func (s *Server) reportProblems(r *http.Request, problems []a2apub.Problem) {
+// reportProblems warns of each invalid publishing file of the folder dir
+// once per change. The folder's reported set is replaced by its current
+// problems, so it stays bounded by the number of problem files and a
+// fixed-then-broken file warns again.
+func (s *Server) reportProblems(r *http.Request, dir string, problems []a2apub.Problem) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	current := make(map[string]struct{}, len(problems))
 	for _, p := range problems {
 		key := p.File + "\x00" + p.Err.Error()
 		current[key] = struct{}{}
-		if _, done := s.reported[key]; done {
+		if _, done := s.reported[dir][key]; done {
 			continue
 		}
 		logger.Warn(r.Context(), "Invalid A2A publishing file left out of the AI Catalog",
 			tag.File(p.File), tag.Error(p.Err))
 	}
-	s.reported = current
+	if len(current) == 0 {
+		delete(s.reported, dir)
+		return
+	}
+	if s.reported == nil {
+		s.reported = map[string]map[string]struct{}{}
+	}
+	s.reported[dir] = current
 }
