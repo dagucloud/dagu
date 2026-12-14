@@ -145,6 +145,22 @@ func (p Provider) Driver() *Driver {
 	return p.CLI.Agent
 }
 
+// Type returns the agent that the provider selects, or "" for a name that
+// selects neither a built-in CLI nor an entry.
+func (p Provider) Type() ir.AgentType {
+	switch {
+	case p.CLI != nil && p.CLI.Agent != nil:
+		return ir.AgentDriven
+	case p.CLI != nil:
+		return ir.AgentText
+	case p.Definition != nil && p.Definition.Protocol == ir.HarnessProtocolACP:
+		return ir.AgentACP
+	case p.Definition != nil:
+		return ir.AgentCustom
+	}
+	return ""
+}
+
 // Invocation returns how harness.run runs the provider. It is the zero
 // Invocation for a name that selects neither.
 func (p Provider) Invocation() Invocation {

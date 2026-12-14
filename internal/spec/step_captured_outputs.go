@@ -66,7 +66,7 @@ type capturedOutputContract struct {
 // run time, mirroring the precedence in Node.captureOutput.
 func capturedOutputs(step *ir.Step) capturedOutputContract {
 	contract := capturedOutputsOf(step)
-	if step.AgentRun != nil && step.AgentRun.ToolCalls {
+	if step.AgentRun != nil && step.AgentRun.Agent == ir.AgentDriven {
 		// An agent.run step of a driven CLI also publishes the normalized
 		// calls of the agent.
 		contract.declarations = append(contract.declarations, ir.StepOutputDeclaration{

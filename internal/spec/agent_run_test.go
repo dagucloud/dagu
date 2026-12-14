@@ -98,7 +98,7 @@ func TestAgentRunDefaults(t *testing.T) {
 
 // The provider is a built-in CLI or an entry of harnesses, which takes the
 // name before a CLI does, as harness.run selects it (Spec 091, "Provider").
-// Only a CLI that agent.run drives publishes tool_calls. Any other name, no
+// The step keeps the agent that the provider selects. Any other name, no
 // provider and a value reference are validation errors. The error of an
 // unknown name does not print the value.
 func TestAgentRunProvider(t *testing.T) {
@@ -112,19 +112,19 @@ func TestAgentRunProvider(t *testing.T) {
 	const harnesses = "harnesses:\n  acp-agent:\n    protocol: acp\n    binary: codex-acp\n  my-cli:\n    binary: my-agent\n"
 	for _, tc := range []struct {
 		name, head, with string
-		driven           bool
+		agent            ir.AgentType
 		want             string
 	}{
-		{"claude", "", "provider: claude", true, ""},
-		{"codex", "", "provider: codex", true, ""},
-		{"CLI with no driver", "", "provider: aider", false, ""},
-		{"harnesses entry", harnesses, "provider: my-cli", false, ""},
-		{"ACP entry", harnesses, "provider: acp-agent", false, ""},
-		{"harnesses entry named claude", "harnesses:\n  claude:\n    binary: my-claude\n", "provider: claude", false, ""},
-		{"chat provider", "", "provider: anthropic\n      model: m", false, unknown},
-		{"unknown provider", "", "provider: nowhere", false, unknown},
-		{"no provider", "", "model: m", false, "field 'steps': field 'with.provider': agent.run needs a provider; it names the CLI provider"},
-		{"value reference", "", "provider: ${PROVIDER}", false, "field 'steps': field 'with.provider': provider must be a literal name, not a reference: Dagu routes the run when it loads the DAG"},
+		{"claude", "", "provider: claude", ir.AgentDriven, ""},
+		{"codex", "", "provider: codex", ir.AgentDriven, ""},
+		{"CLI with no driver", "", "provider: aider", ir.AgentText, ""},
+		{"harnesses entry", harnesses, "provider: my-cli", ir.AgentCustom, ""},
+		{"ACP entry", harnesses, "provider: acp-agent", ir.AgentACP, ""},
+		{"harnesses entry named claude", "harnesses:\n  claude:\n    binary: my-claude\n", "provider: claude", ir.AgentCustom, ""},
+		{"chat provider", "", "provider: anthropic\n      model: m", "", unknown},
+		{"unknown provider", "", "provider: nowhere", "", unknown},
+		{"no provider", "", "model: m", "", "field 'steps': field 'with.provider': agent.run needs a provider; it names the CLI provider"},
+		{"value reference", "", "provider: ${PROVIDER}", "", "field 'steps': field 'with.provider': provider must be a literal name, not a reference: Dagu routes the run when it loads the DAG"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -136,7 +136,7 @@ func TestAgentRunProvider(t *testing.T) {
 			}
 			require.NoError(t, err)
 			require.NotNil(t, dag.Steps[0].AgentRun)
-			assert.Equal(t, tc.driven, dag.Steps[0].AgentRun.ToolCalls)
+			assert.Equal(t, tc.agent, dag.Steps[0].AgentRun.Agent)
 		})
 	}
 }
@@ -636,15 +636,21 @@ steps:
 }
 
 // A key that needs a capability of the provider fails the step when the
-// provider lacks it, with an error that names the provider, the capability
-// and the key, not with the unknown-field error (Spec 091, "Capabilities").
+// provider lacks it, whatever its value, with an error that names the
+// provider, the capability and the key, not with the unknown-field error
+// (Spec 091, "Capabilities"). An error of the value does not hide it.
 func TestAgentRunNeeds(t *testing.T) {
 	t.Parallel()
 
 	for _, tc := range []struct{ provider, with, key, capability string }{
 		{"aider", "mcp_servers: [{ connection: tracker }]", "mcp_servers", "an MCP gateway"},
 		{"aider", "system: be brief", "system", "a system channel"},
+		{"aider", `system: ""`, "system", "a system channel"},
 		{"aider", "dags: [{ name: lookup }]", "dags", "a tool bridge"},
+		{"aider", "dags: []", "dags", "a tool bridge"},
+		{"aider", "tools: {}", "tools", "control of its built-in tools"},
+		{"aider", "skills: []", "skills", "a skill delivery"},
+		{"aider", "skills: [missing]", "skills", "a skill delivery"},
 		{"aider", "max_tool_iterations: 3", "max_tool_iterations", "a turn limit"},
 		{"aider", "connection: openai-team", "connection", "a model adapter"},
 	} {
@@ -912,17 +918,23 @@ steps:
 
 // A step or a handler of the base config is checked against the harnesses
 // entries of the DAG that inherits it: an entry that takes the name of its
-// provider selects another agent than the one that the step was checked for.
+// provider selects another agent than the one that the step was checked for,
+// also when neither is driven.
 func TestAgentRunChecksAnInheritedProvider(t *testing.T) {
 	t.Parallel()
 
-	base := "handler_on:\n  exit:\n    action: agent.run\n    with: { provider: claude, prompt: report }\n"
-	dag, err := spec.LoadYAML(t.Context(),
-		[]byte("harnesses:\n  claude:\n    binary: my-claude\nsteps:\n  - run: echo hi\n"),
-		spec.WithDAGsDir(t.TempDir()), spec.WithBaseConfigContent([]byte(base)), spec.WithAllowBuildErrors())
-	require.NoError(t, err)
-	require.EqualError(t, errors.Join(dag.BuildErrors...),
-		`field 'handler_on.exit.with.provider': the provider "claude" selects another agent in this DAG than in its base config`)
+	for _, tc := range []struct{ provider, entry string }{
+		{"claude", "{ binary: my-claude }"},
+		{"amp", "{ protocol: acp, binary: amp-acp }"},
+	} {
+		base := "handler_on:\n  exit:\n    action: agent.run\n    with: { provider: " + tc.provider + ", prompt: report }\n"
+		dag, err := spec.LoadYAML(t.Context(),
+			[]byte("harnesses:\n  "+tc.provider+": "+tc.entry+"\nsteps:\n  - run: echo hi\n"),
+			spec.WithDAGsDir(t.TempDir()), spec.WithBaseConfigContent([]byte(base)), spec.WithAllowBuildErrors())
+		require.NoError(t, err)
+		require.EqualError(t, errors.Join(dag.BuildErrors...),
+			`field 'handler_on.exit.with.provider': the provider "`+tc.provider+`" selects another agent in this DAG than in its base config`)
+	}
 }
 
 // The output tool_calls of an agent.run step lists the tool calls of its

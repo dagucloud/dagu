@@ -49,10 +49,32 @@ type AgentRun struct {
 	// MCPServers are the MCP servers of the step, in the order written (Spec
 	// 095 "One Key"). Empty, not nil, when the key holds an empty list.
 	MCPServers []MCPServer `json:"mcpServers,omitzero"`
-	// ToolCalls reports that the step publishes the output tool_calls: its
-	// provider is a CLI that agent.run drives (Spec 091, "Tool calls").
-	ToolCalls bool `json:"toolCalls,omitempty"`
+	// Agent is the agent that the provider selected when Dagu loaded the
+	// step. Only an AgentDriven step publishes the output tool_calls (Spec
+	// 091, "Tool calls").
+	Agent AgentType `json:"agent,omitempty"`
+	// Needs are the keys of the step that need a capability of its provider
+	// (Spec 091, "Capabilities"): each such key of with that the step names,
+	// and output_schema when the step has it.
+	Needs []string `json:"needs,omitempty"`
 }
+
+// AgentType is the agent that the provider of an agent.run step selects
+// (Spec 091, "Provider").
+type AgentType string
+
+// The agents of a provider.
+const (
+	// AgentDriven is a built-in CLI that agent.run drives.
+	AgentDriven AgentType = "driven"
+	// AgentText is another built-in CLI, which runs as a text agent.
+	AgentText AgentType = "text"
+	// AgentCustom is an entry of harnesses with no protocol, which runs as
+	// a text agent.
+	AgentCustom AgentType = "custom"
+	// AgentACP is an entry of harnesses with the protocol acp.
+	AgentACP AgentType = "acp"
+)
 
 // AgentCLIConfig holds the tool keys and the skills of an agent.run step.
 type AgentCLIConfig struct {

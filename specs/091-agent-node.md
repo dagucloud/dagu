@@ -245,7 +245,8 @@ With no provider, the error is `agent.run needs a provider; it names the CLI pro
 
 A step or a handler of the base config is checked again in each DAG that inherits it. When its
 provider selects another agent there, the error is
-`the provider "<name>" selects another agent in this DAG than in its base config`.
+`the provider "<name>" selects another agent in this DAG than in its base config`. Two agents are
+the same when both are the same built-in CLI, or both are entries of the same protocol.
 
 Model names do not translate between providers.
 
@@ -343,7 +344,8 @@ field 'with.tools.builtin.<name>': the provider "<provider>" cannot turn on the 
 A key of the step needs a capability of its provider. The section of each driven provider states
 its capabilities. A built-in CLI with an adapter of [Spec 093](093-model-connections.md#adapters)
 has a model adapter, also as a text agent. A text or ACP agent has no other capability. A key that
-needs a capability that the provider lacks is a validation error:
+needs a capability that the provider lacks is a validation error, whatever its value, an empty one
+included:
 
 ```text
 field 'with.<key>': the provider "<provider>" lacks <capability>, which <key> needs

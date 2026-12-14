@@ -190,7 +190,7 @@ func appendAgentRunNeeds(ctx stepBuildContext, errs ir.ErrorList, run *ir.AgentR
 	if run == nil || run.Provider == "" {
 		return errs
 	}
-	return append(errs, agentRunNeeds("", run, s.OutputSchema != nil, agentcli.Resolve(run.Provider, agentRunHarnesses(ctx)))...)
+	return append(errs, agentRunNeeds("", run, agentcli.Resolve(run.Provider, agentRunHarnesses(ctx)))...)
 }
 
 // validateAgentRunSteps checks each agent.run step of the DAG, at any depth,
@@ -204,7 +204,7 @@ func validateAgentRunSteps(dag *ir.DAG) ir.ErrorList {
 	walkSteps(dag, func(step ir.Step, path string) {
 		if run := step.AgentRun; run != nil {
 			provider, err := resolveAgentRunProvider(run.Provider, dag.Harnesses)
-			if err == nil && run.ToolCalls != (provider.Driver() != nil) {
+			if err == nil && provider.Type() != run.Agent {
 				err = fmt.Errorf("the provider %q selects another agent in this DAG than in its base config", run.Provider)
 			}
 			if err != nil {
@@ -219,7 +219,7 @@ func validateAgentRunSteps(dag *ir.DAG) ir.ErrorList {
 					"an agent.run step with output_schema publishes each property of its result; it cannot also have stdout.outputs, the object form of output, or an output named as a property")))
 			}
 			if err == nil {
-				errs = append(errs, agentRunNeeds(path+".", run, step.HasOutputSchema(), provider)...)
+				errs = append(errs, agentRunNeeds(path+".", run, provider)...)
 			}
 		}
 	})
@@ -295,7 +295,8 @@ func readAgentRun(ctx stepBuildContext, src agentRunSource, s *step) (*ir.AgentR
 	provider, err := readAgentRunProvider(ctx, src)
 	add(err)
 	run.Provider = provider.Name
-	run.ToolCalls = provider.Driver() != nil
+	run.Agent = provider.Type()
+	run.Needs = authoredNeeds(src, s)
 
 	prompt, present, err := src.str("prompt")
 	add(err)
@@ -514,69 +515,69 @@ func asInt(value any) (int, bool) {
 type agentRunNeed struct {
 	key        string
 	capability string
-	// uses reports whether a step uses the key; schema reports whether the
-	// step has output_schema.
-	uses func(run *ir.AgentRun, schema bool) bool
 	// has reports whether the provider, whose driver is d or nil, has the
 	// capability.
 	has func(p agentcli.Provider, d *agentcli.Driver) bool
 }
 
+// outputSchemaKey is the step key output_schema, the one key of
+// agentRunNeedTable that is not a key of with.
+const outputSchemaKey = "output_schema"
+
 // agentRunNeedTable lists each key of an agent.run step that needs a
 // capability of the provider.
 var agentRunNeedTable = []agentRunNeed{
 	{"system", "a system channel",
-		func(r *ir.AgentRun, _ bool) bool { return r.System != "" },
 		func(_ agentcli.Provider, d *agentcli.Driver) bool { return d != nil && d.System != nil }},
-	{"dags", "a tool bridge",
-		func(r *ir.AgentRun, _ bool) bool { return r.CLI != nil && len(r.CLI.Tools) > 0 },
-		hasToolBridge},
-	{"max_tool_calls", "a tool bridge",
-		func(r *ir.AgentRun, _ bool) bool { return r.MaxToolCalls > 0 },
-		hasToolBridge},
+	{"dags", "a tool bridge", hasToolBridge},
+	{"max_tool_calls", "a tool bridge", hasToolBridge},
 	{"tools", "control of its built-in tools",
-		func(r *ir.AgentRun, _ bool) bool { return r.CLI != nil && r.CLI.Builtin != nil },
 		func(_ agentcli.Provider, d *agentcli.Driver) bool { return d != nil && d.Tools != nil }},
 	{"skills", "a skill delivery",
-		func(r *ir.AgentRun, _ bool) bool { return r.CLI != nil && len(r.CLI.Skills) > 0 },
 		func(_ agentcli.Provider, d *agentcli.Driver) bool { return d != nil && d.Skills != nil }},
 	{"max_tool_iterations", "a turn limit",
-		func(r *ir.AgentRun, _ bool) bool { return r.MaxToolIterations != nil },
 		func(_ agentcli.Provider, d *agentcli.Driver) bool { return d != nil && d.Turns != nil }},
 	{mcpServersKey, "an MCP gateway",
-		func(r *ir.AgentRun, _ bool) bool { return r.MCPServers != nil },
 		func(_ agentcli.Provider, d *agentcli.Driver) bool { return d != nil && d.GatewayMissed != nil }},
-	{"output_schema", "a schema input",
-		func(_ *ir.AgentRun, schema bool) bool { return schema },
+	{outputSchemaKey, "a schema input",
 		func(_ agentcli.Provider, d *agentcli.Driver) bool { return d != nil && d.Schema != nil }},
-	{"connection", "a model adapter",
-		func(r *ir.AgentRun, _ bool) bool { return r.Connection != "" },
-		hasModelAdapter},
-	{"model", "a model adapter",
-		func(r *ir.AgentRun, _ bool) bool { return r.Model != "" },
-		hasModelAdapter},
-	{"effort", "a model adapter",
-		func(r *ir.AgentRun, _ bool) bool { return r.Effort != "" },
-		hasModelAdapter},
+	{"connection", "a model adapter", hasModelAdapter},
+	{"model", "a model adapter", hasModelAdapter},
+	{"effort", "a model adapter", hasModelAdapter},
 }
 
 func hasToolBridge(p agentcli.Provider, d *agentcli.Driver) bool { return d != nil && p.CLI.MCP != nil }
 
 func hasModelAdapter(p agentcli.Provider, _ *agentcli.Driver) bool { return p.Model() != nil }
 
-// agentRunNeeds returns an error for each key of run, a step of provider,
-// whose capability the provider lacks, for each built-in tool of the step
-// that the provider cannot turn on alone or at all, and for each pair of its
-// built-in tools that the provider cannot turn on together. schema reports
-// whether the step has output_schema. The field of each error starts with
-// at.
-func agentRunNeeds(at string, run *ir.AgentRun, schema bool, provider agentcli.Provider) ir.ErrorList {
+// authoredNeeds returns the keys of agentRunNeedTable that the step s names,
+// whatever their values: the keys of its with src, and output_schema.
+func authoredNeeds(src agentRunSource, s *step) []string {
+	var keys []string
+	for _, need := range agentRunNeedTable {
+		authored := src.has(need.key)
+		if need.key == outputSchemaKey {
+			authored = s.OutputSchema != nil
+		}
+		if authored {
+			keys = append(keys, need.key)
+		}
+	}
+	return keys
+}
+
+// agentRunNeeds returns an error for each key of run.Needs, the keys of a
+// step of provider, whose capability the provider lacks, for each built-in
+// tool of the step that the provider cannot turn on alone or at all, and for
+// each pair of its built-in tools that the provider cannot turn on together.
+// The field of each error starts with at.
+func agentRunNeeds(at string, run *ir.AgentRun, provider agentcli.Provider) ir.ErrorList {
 	driver := provider.Driver()
 	var errs ir.ErrorList
 	for _, need := range agentRunNeedTable {
-		if need.uses(run, schema) && !need.has(provider, driver) {
+		if slices.Contains(run.Needs, need.key) && !need.has(provider, driver) {
 			field := at + "with." + need.key
-			if need.key == "output_schema" {
+			if need.key == outputSchemaKey {
 				field = at + need.key
 			}
 			errs = append(errs, ir.NewValidationError(field, nil,
