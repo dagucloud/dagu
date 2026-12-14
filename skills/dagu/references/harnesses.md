@@ -257,7 +257,13 @@ steps:
           model: gpt-5
 ```
 
-- With `connection`, Dagu passes `model` and `effort` (`low` to `max`; `pi` to `xhigh`) to the CLI itself, points the CLI at a relay of the attempt, and starts it without its stored login, so the CLI never holds the connection's key. Each adapter removes only its own CLI's variables from the step environment: `claude` every `ANTHROPIC_` and `CLAUDE_CODE_USE_` variable and `CLAUDE_CODE_OAUTH_TOKEN`; `codex` every `OPENAI_` and `CODEX_` variable; `opencode` its `OPENCODE_` variables except `OPENCODE_PERMISSION`; `pi` `PI_CODING_AGENT_DIR`, `PI_CODING_AGENT_SESSION_DIR`, and `PI_PACKAGE_DIR`. Other variables, another provider's keys included, stay visible to the CLI.
+- With `connection`, Dagu passes `model` and `effort` (`low` to `max`; `pi` to `xhigh`) to the CLI itself, points the CLI at a relay of the attempt, and starts it without its stored login, so the CLI never holds the connection's key. Each adapter removes or replaces only its own CLI's variables in the step environment:
+  - `claude` removes every `ANTHROPIC_` and `CLAUDE_CODE_USE_` variable and `CLAUDE_CODE_OAUTH_TOKEN`, and sets `CLAUDE_CONFIG_DIR` to a new folder of the attempt and `CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST=1`.
+  - `codex` removes every `OPENAI_` and `CODEX_` variable and sets `CODEX_HOME` to a new folder of the attempt.
+  - `opencode` removes its `OPENCODE_` variables except `OPENCODE_PERMISSION`, and sets `XDG_CONFIG_HOME` and `XDG_DATA_HOME` to new folders of the attempt.
+  - `pi` replaces `PI_CODING_AGENT_DIR`, `PI_CODING_AGENT_SESSION_DIR`, and `PI_PACKAGE_DIR`.
+
+  Credentials of other providers in the step environment, such as `OPENAI_API_KEY` on a `claude` step, stay visible to the CLI.
 - Another built-in provider fails validation with `adapter_missing`; a local custom `harnesses:` provider gets `connection` as a CLI flag, and a remote ACP provider refuses it. A step whose `provider` is a reference cannot set `connection`.
 - A step on a connection cannot run in a container or set an option that changes the CLI's provider, endpoint, or credential, such as `cloud: true` for `codex` or `managed: true` and `attach` for `opencode` (`option_conflict`). An `opencode` step on a connection runs the one-shot CLI, not a managed session.
 - A harness step takes the DAG's `llm.connection` only when the server sets `ai.require_connections: true`; that setting also refuses an attempt on a CLI's own sign-in.
@@ -276,7 +282,7 @@ steps:
       provider: claude
       connection: anthropic-main
       model: claude-sonnet-4-6
-      prompt: Answer the question from the docs.
+      prompt: Search the docs for how to rotate an API key, and answer in three sentences.
       mcp_servers:
         - connection: docs
           tools: [search, read_page]

@@ -1919,14 +1919,14 @@ steps:
 - `max_tool_iterations` caps model turns. Reaching it fails the attempt, as on a `chat.completion` step with `output_schema`; an unstructured `chat.completion` step still succeeds there.
 - `output_schema` must be closed: `type: object` with `properties`, `additionalProperties: false` on every object, each `required` name listed, top-level property names of a letter followed by letters, digits, or `_`, and no property named `tool_calls`. It cannot be combined with `stdout.outputs`, object-form `output:`, or an `outputs:` entry of the same name. Each property becomes `${steps.<id>.outputs.<name>}`. Without it, the step's stdout is the agent's text reply.
 - Every successful attempt publishes `${steps.<id>.outputs.tool_calls}`, a JSON array of the names of the tools the agent called.
-- Read agent output as `report` does above: the whole value of a step `env` entry, then `"$NAME"` in a `run` that `sh` or `bash` runs on the Dagu host (set by `with.shell` or the DAG's `shell`). `dagu validate` rejects any other reference to it in a field that runs as a command (`run`, `script`, `command` and their arguments, `shell` and its arguments, a container `command`, a `preconditions` or `repeat_policy` condition without `expected`, `eval`), and any reference in `prompt`, `system`, or a fixed input of `dags`. Other fields are not checked yet; do not pass agent output through them either.
+- Read agent output as `report` does above: the whole value of a step `env` entry, then `"$NAME"` in a `run` that `sh` or `bash` runs on the Dagu host (set by `with.shell` or the DAG's `shell`). `dagu validate` rejects any other reference to it in a field that runs as a command (`run`, `script`, `command` and their arguments, `shell` and its arguments, a container `command`, a `preconditions` or `repeat_policy` condition without `expected`, `eval`), and any reference in the `prompt`, `system`, or a fixed input of `dags` of an `agent.run` step. Other fields are not checked yet; do not pass agent output through them either.
 - Exit code 77 is `auth_required`, such as a rejected key (`key_rejected`) or one waiting for rotation (`reconnect_required`); it is never retried. Exit code 75 means rate limited; retry it with `retry_policy.exit_code: [75]` as above.
 - An agent step gets no secret: `secrets` on the step, and a secret reference in `prompt` or `system`, fail validation, and a variable whose value holds a secret does not reach the CLI.
 - Not allowed: `container` (step or DAG level), an `agent.run` step in a `foreach` body or in a `type: agent` DAG. `codex` does not run on Windows.
 
 `with.sandbox: true` runs the CLI as a restricted Unix user of the host; the value is a literal. That user owns the step's work directory (`.git` stays read-only to it) and gets a private `HOME` and `TMPDIR`, but keeps the ordinary Unix access of any user: it can read whatever files and folders are readable by others. The step runs alone in its run. It needs Linux and `sandbox: {mode: user}` in the configuration file of the process that runs the step, with Dagu running as root with the capabilities that `dagu sandbox check` verifies. On a host without one, the step fails before the CLI starts; with distributed execution, the run goes only to a worker with a sandbox. Without the sandbox, the agent runs as the Dagu user and can read Dagu's data directory.
 
-The DAG tools of a sandboxed step, and every later step, run as the Dagu user. A DAG tool or step that runs files the agent changed, such as a test command, runs agent code with the Dagu user's rights, and so does another run of the same files. Run such a check inside the agent step, or under an isolation of its own, such as a container that sees only a copy of the files.
+The DAG tools of a sandboxed step run as the Dagu user, and so does every later step that runs on the host without an isolation of its own; a later `agent.run` step with `sandbox: true` runs as a restricted user again. A DAG tool or host command that runs files the agent changed, such as a test command, runs agent code with the Dagu user's rights, and so does another run of the same files. Run such a check inside the agent step, or under an isolation of its own, such as a container that sees only a copy of the files.
 
 `agent.run` steps also run on workers, which need the CLI on their `PATH`. The coordinator relays their model requests and MCP calls, so a worker never holds a key.
 
@@ -3483,7 +3483,13 @@ steps:
           model: gpt-5
 ```
 
-- With `connection`, Dagu passes `model` and `effort` (`low` to `max`; `pi` to `xhigh`) to the CLI itself, points the CLI at a relay of the attempt, and starts it without its stored login, so the CLI never holds the connection's key. Each adapter removes only its own CLI's variables from the step environment: `claude` every `ANTHROPIC_` and `CLAUDE_CODE_USE_` variable and `CLAUDE_CODE_OAUTH_TOKEN`; `codex` every `OPENAI_` and `CODEX_` variable; `opencode` its `OPENCODE_` variables except `OPENCODE_PERMISSION`; `pi` `PI_CODING_AGENT_DIR`, `PI_CODING_AGENT_SESSION_DIR`, and `PI_PACKAGE_DIR`. Other variables, another provider's keys included, stay visible to the CLI.
+- With `connection`, Dagu passes `model` and `effort` (`low` to `max`; `pi` to `xhigh`) to the CLI itself, points the CLI at a relay of the attempt, and starts it without its stored login, so the CLI never holds the connection's key. Each adapter removes or replaces only its own CLI's variables in the step environment:
+  - `claude` removes every `ANTHROPIC_` and `CLAUDE_CODE_USE_` variable and `CLAUDE_CODE_OAUTH_TOKEN`, and sets `CLAUDE_CONFIG_DIR` to a new folder of the attempt and `CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST=1`.
+  - `codex` removes every `OPENAI_` and `CODEX_` variable and sets `CODEX_HOME` to a new folder of the attempt.
+  - `opencode` removes its `OPENCODE_` variables except `OPENCODE_PERMISSION`, and sets `XDG_CONFIG_HOME` and `XDG_DATA_HOME` to new folders of the attempt.
+  - `pi` replaces `PI_CODING_AGENT_DIR`, `PI_CODING_AGENT_SESSION_DIR`, and `PI_PACKAGE_DIR`.
+
+  Credentials of other providers in the step environment, such as `OPENAI_API_KEY` on a `claude` step, stay visible to the CLI.
 - Another built-in provider fails validation with `adapter_missing`; a local custom `harnesses:` provider gets `connection` as a CLI flag, and a remote ACP provider refuses it. A step whose `provider` is a reference cannot set `connection`.
 - A step on a connection cannot run in a container or set an option that changes the CLI's provider, endpoint, or credential, such as `cloud: true` for `codex` or `managed: true` and `attach` for `opencode` (`option_conflict`). An `opencode` step on a connection runs the one-shot CLI, not a managed session.
 - A harness step takes the DAG's `llm.connection` only when the server sets `ai.require_connections: true`; that setting also refuses an attempt on a CLI's own sign-in.
@@ -3502,7 +3508,7 @@ steps:
       provider: claude
       connection: anthropic-main
       model: claude-sonnet-4-6
-      prompt: Answer the question from the docs.
+      prompt: Search the docs for how to rotate an API key, and answer in three sentences.
       mcp_servers:
         - connection: docs
           tools: [search, read_page]
