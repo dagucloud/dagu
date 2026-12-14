@@ -2204,4 +2204,29 @@ describe.skipIf(realSchema === null)('VisualEditor AI slots', () => {
       expect(state.text).toBe(text);
     }
   });
+
+  // The provider that a merge key gives opens the MCP servers in the form,
+  // as the canvas shows them.
+  it('focuses an MCP server of a step whose provider a merge gives', () => {
+    const text = [
+      'x-agent: &agent { provider: claude }',
+      'steps:',
+      '  - name: ask',
+      '    action: agent.run',
+      '    with:',
+      '      <<: *agent',
+      '      prompt: hi',
+      '      mcp_servers: [github]',
+      '',
+    ].join('\n');
+    state.text = text;
+    render(wrap(<Harness initial={text} connections={connections(0)} />));
+
+    fireEvent.click(screen.getByRole('button', { name: 'github' }));
+    expect(document.activeElement).toBe(
+      screen
+        .getByTestId('ve-inspector')
+        .querySelector('[data-field-path="with.mcp_servers[0]"]')
+    );
+  });
 });

@@ -296,6 +296,31 @@ export function stepFieldsInYaml(
   }));
 }
 
+/**
+ * The plain value of the step with key with its merge keys applied, as the
+ * loader reads it, or null when the YAML gives no map, such as for a map
+ * that merges itself.
+ */
+export function stepValueMerged(
+  text: string,
+  key: StepKey
+): Record<string, unknown> | null {
+  const doc = parseDocumentAsServer(text, { merge: true });
+  const step = findStep(doc, key);
+  // An alias entry reads like the node it refers to.
+  const node = step?.target ?? step?.node;
+  if (!node) return null;
+  try {
+    const value: unknown = node.toJS(doc);
+    return value !== null && typeof value === 'object' && !Array.isArray(value)
+      ? (value as Record<string, unknown>)
+      : null;
+  } catch {
+    // A recursive merge has no value.
+    return null;
+  }
+}
+
 /** Whether a merge key of map can give key. */
 function mergeGivesKey(
   doc: Document,

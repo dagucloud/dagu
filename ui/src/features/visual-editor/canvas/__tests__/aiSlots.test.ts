@@ -273,15 +273,72 @@ steps:
     }
   });
 
-  // The loader takes a skill once.
+  // The loader takes a skill once, trimmed as it trims, U+0085 included.
   it('keeps the first row of a repeated skill', () => {
     const ai = (
-      graphOf([agent(0, { skills: ['review', ' review ', 'triage'] })])
+      graphOf([agent(0, { skills: ['review', '\u0085review ', 'triage'] })])
         .nodes[0] as CanvasNodeWithRoutes
     ).ai;
     expect(ai?.skills).toEqual([
       { kind: 'skill', name: 'review', path: 'with.skills[0]' },
       { kind: 'skill', name: 'triage', path: 'with.skills[2]' },
+    ]);
+  });
+
+  // A map that merges itself has no value: the step draws no slots.
+  it('draws no slots for a recursive merge', () => {
+    const graph = yamlGraph(`
+steps:
+  - action: agent.run
+    with: &w
+      <<: *w
+      provider: claude
+`);
+    expect((graph.nodes[0] as CanvasNodeWithRoutes).ai).toBeUndefined();
+    expect(subKeys(withAiSlots(graph, true))).toEqual([]);
+  });
+
+  // The anchor of `- &base` shares the whole step.
+  it('opens the group of a step with an anchor', () => {
+    const graph = yamlGraph(`
+steps:
+  - &base
+    action: agent.run
+    with: { provider: claude, prompt: hi, skills: [review] }
+`);
+    expect((graph.nodes[0] as CanvasNodeWithRoutes).ai?.skills).toEqual([
+      { kind: 'skill', name: 'review', path: 'with.skills' },
+    ]);
+  });
+
+  it('names no MCP entry whose connection the loader refuses', () => {
+    const ai = (
+      graphOf([
+        agent(0, { mcp_servers: [{ connection: 'https://u:secret@h/mcp' }] }),
+      ]).nodes[0] as CanvasNodeWithRoutes
+    ).ai;
+    expect(ai?.tools).toEqual([
+      { kind: 'mcp', name: '', path: 'with.mcp_servers[0]' },
+    ]);
+  });
+
+  // The rows that the form edits stay beside the notice of a category that
+  // it does not show; a shell with only denied commands is one to repair.
+  it('keeps the built-in rows beside an unknown category', () => {
+    const ai = (
+      graphOf([
+        agent(0, {
+          tools: {
+            builtin: { read: true, shell: { deny: ['ls'] } },
+            bogus: 1,
+          },
+        }),
+      ]).nodes[0] as CanvasNodeWithRoutes
+    ).ai;
+    expect(ai?.tools).toEqual([
+      { kind: 'builtin', name: 'read', path: 'with.tools.builtin.read' },
+      { kind: 'builtin', name: 'shell', path: 'with.tools.builtin.shell' },
+      { kind: 'builtin', name: '', path: 'with.tools' },
     ]);
   });
 

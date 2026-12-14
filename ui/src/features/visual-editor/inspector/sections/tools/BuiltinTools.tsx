@@ -11,6 +11,7 @@ import { I18nText } from '@/i18n/I18nText';
 import type { ValidationIssue } from '../../../contracts';
 import {
   isShellEntry,
+  isShellForm,
   providerBuiltinTools,
   trimPattern,
   type BuiltinToolName,
@@ -299,10 +300,7 @@ function ShellTool({
     allow: patternsOf(shell?.allow),
     deny: patternsOf(shell?.deny),
   };
-  // A key besides allow and deny would be lost when the shell goes.
-  const editable =
-    shell !== null &&
-    Object.keys(shell).every((key) => key === 'allow' || key === 'deny');
+  const editable = value === undefined || isShellForm(value);
   /**
    * The changes that give list the items, or null when the shell would be
    * one that the loader rejects. A shell left with empty lists alone goes.

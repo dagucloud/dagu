@@ -5,12 +5,13 @@ import type { StepView } from '../contracts';
 import { stepFieldsInYaml } from '../doc';
 import type { AiAction } from '../inspector/sections/ai/sections';
 import {
+  isConnectionName,
   MCP_SERVERS_PROPERTY,
   mcpServersRefusal,
   readEntries,
 } from '../inspector/sections/mcpServerEntries';
 import { isRecord } from '../record';
-import { isShellEntry, providerBuiltinTools } from '../tools/builtin';
+import { isShellForm, providerBuiltinTools } from '../tools/builtin';
 import {
   dagToolsShowTools,
   DAGS_KEY,
@@ -48,6 +49,16 @@ export const NO_SHARED_GROUPS: SharedGroups = {
 const SHARING = /[&*]|<</;
 
 /**
+ * The YAML of a step in text, from the line of the dash before it, which
+ * holds the anchor or tag of `- &base` on a step of a list.
+ */
+export function stepSource(text: string, step: StepView): string {
+  const dash = text.lastIndexOf('-', step.range.from - 1);
+  const start = Math.min(text.lastIndexOf('\n', dash) + 1, step.range.from);
+  return text.slice(start, step.range.to);
+}
+
+/**
  * The shared groups of the step, by the rules of the step form. `text` is
  * the YAML of the DAG; a step whose YAML has no anchor, alias or merge key
  * shares nothing, and its YAML is not read again.
@@ -58,7 +69,7 @@ export function sharedGroups(
   action: AiAction,
   values: Values
 ): SharedGroups {
-  if (!SHARING.test(text.slice(step.range.from, step.range.to))) {
+  if (!SHARING.test(stepSource(text, step))) {
     return NO_SHARED_GROUPS;
   }
   const keys = [DAGS_KEY, TOOLS_KEY, MCP_SERVERS_PROPERTY, SKILLS_PROPERTY];
@@ -126,35 +137,34 @@ function builtinEntries(values: Values, shared: boolean): SlotEntry[] {
   const tools = values[TOOLS_KEY];
   if (tools === undefined || Array.isArray(tools)) return [];
   const group = [yamlOnly('builtin', TOOLS_KEY)];
-  const other = (key: string) => key !== BUILTIN_KEY;
-  if (!isRecord(tools) || Object.keys(tools).some(other)) return group;
+  if (!isRecord(tools)) return group;
   const builtin = tools[BUILTIN_KEY];
-  if (builtin === undefined) return [];
-  if (!isRecord(builtin)) return group;
+  if (builtin !== undefined && !isRecord(builtin)) return group;
   const offered: readonly string[] =
     providerBuiltinTools(values.provider) ?? [];
-  const names = Object.keys(builtin);
+  const names = Object.keys(builtin ?? {});
   const rows = names
     .filter((name) => offered.includes(name))
     .map((name): SlotEntry => {
-      const value = builtin[name];
-      const valid =
-        name === SHELL_TOOL
-          ? isRecord(value) && isShellEntry(value)
-          : value === true;
+      const value = builtin?.[name];
+      const valid = name === SHELL_TOOL ? isShellForm(value) : value === true;
       return {
         kind: 'builtin',
         name: valid ? name : '',
         path: `with.${TOOLS_KEY}.${BUILTIN_KEY}.${name}`,
       };
     });
-  // The form shows nothing of a tool that the provider lacks.
-  const unshown = names.some((name) => !offered.includes(name));
+  // The form shows nothing of a tool that the provider lacks, nor of a
+  // category besides builtin.
+  const unshown =
+    names.some((name) => !offered.includes(name)) ||
+    Object.keys(tools).some((key) => key !== BUILTIN_KEY);
   return atGroup([...rows, ...(unshown ? group : [])], TOOLS_KEY, shared);
 }
 
-// The servers of `mcp_servers`. An entry that names no mcp connection has
-// no name here: the raw value can hold a credential.
+// The servers of `mcp_servers`. An entry that names no mcp connection, or
+// a name that the loader refuses, has no name here: the raw value can hold
+// a credential.
 function mcpEntries(
   action: AiAction,
   values: Values,
@@ -169,7 +179,10 @@ function mcpEntries(
   return atGroup(
     entries.map((entry, index) => ({
       kind: 'mcp' as const,
-      name: entry.kind === 'connection' ? entry.connection.trim() : '',
+      name:
+        entry.kind === 'connection' && isConnectionName(entry.connection)
+          ? entry.connection
+          : '',
       path: `with.${MCP_SERVERS_PROPERTY}[${index}]`,
     })),
     MCP_SERVERS_PROPERTY,

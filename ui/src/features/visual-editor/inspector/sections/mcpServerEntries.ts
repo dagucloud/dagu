@@ -74,6 +74,14 @@ export function mcpServersRefusal(
   }
 }
 
+/** The rule of the loader for the name of a connection. */
+const CONNECTION_NAME = /^[a-z0-9][a-z0-9-]{0,62}$/;
+
+/** Whether the loader takes name as the name of a connection. */
+export function isConnectionName(name: string): boolean {
+  return CONNECTION_NAME.test(name);
+}
+
 /**
  * Whether the server takes name as a tool name: a name that is blank or
  * holds a reference fails validation.

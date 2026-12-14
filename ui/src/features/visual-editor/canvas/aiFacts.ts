@@ -3,6 +3,7 @@
 
 import { CONNECTION_PROPERTY } from '@/features/dags/components/dag-editor/connectionSchema';
 import type { ModelDefaults, StepView } from '../contracts';
+import { stepValueMerged } from '../doc';
 import { aiActionOf } from '../inspector/sections/ai/sections';
 import {
   MODEL_PROPERTY,
@@ -13,6 +14,7 @@ import {
   NO_SHARED_GROUPS,
   sharedGroups,
   skillEntries,
+  stepSource,
   toolEntries,
 } from './slotEntries';
 import type { AiStepFacts, SlotEntry, StepModelFacts } from './types';
@@ -111,30 +113,12 @@ function agentModel(
 }
 
 /**
- * A value with its YAML merge keys applied, as the loader applies them: the
- * keys of a map win over those that `<<` gives, and an earlier map of a
- * merged list wins over a later one. The plain value has its aliases
- * resolved already.
- */
-function withMerges(value: unknown): unknown {
-  if (Array.isArray(value)) return value.map(withMerges);
-  if (!isRecord(value)) return value;
-  const own = Object.fromEntries(
-    Object.entries(value)
-      .filter(([key]) => key !== MERGE_KEY)
-      .map(([key, item]) => [key, withMerges(item)])
-  );
-  if (!Object.prototype.hasOwnProperty.call(value, MERGE_KEY)) return own;
-  const sources = [value[MERGE_KEY]].flat().map(withMerges).filter(isRecord);
-  return Object.assign({}, ...sources.reverse(), own);
-}
-
-/**
  * What the slots of a chat or agent step show, or undefined for a step of
  * another action. It reads the step and the DAG's `llm` block as the loader
  * does, without the defaults of the project, which only the server knows.
- * With `docText`, the YAML of the DAG, an entry that YAML nodes share
- * points at the notice of its group in the form.
+ * With `docText`, the YAML of the DAG, the merge keys of the step apply,
+ * a step whose YAML gives no map has no slots, and an entry that YAML
+ * nodes share points at the notice of its group in the form.
  */
 export function readAiFacts(
   step: StepView,
@@ -143,10 +127,14 @@ export function readAiFacts(
 ): AiStepFacts | undefined {
   const action = aiActionOf(step);
   if (!action || step.broken !== undefined) return undefined;
-  const entry = withMerges(step.value) as Values;
+  // The loader applies the merge keys of the step.
+  const entry =
+    docText !== undefined && stepSource(docText, step).includes(MERGE_KEY)
+      ? stepValueMerged(docText, step.key)
+      : step.value;
+  if (entry === null) return undefined;
   const values = isRecord(entry.with) ? entry.with : {};
-  const block = defaults?.llm?.block;
-  const dag = block && (withMerges(block) as Values);
+  const dag = defaults?.llm?.block;
   const llm = action === 'chat.completion' ? chatLlm(values, dag) : values;
   const inherited = dag !== undefined && llm === dag;
   // An entry of the DAG's block is no field of the step.

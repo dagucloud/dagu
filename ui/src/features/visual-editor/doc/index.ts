@@ -27,6 +27,7 @@ export {
   stepFieldShared,
   stepFieldsInYaml,
   stepFieldYaml,
+  stepValueMerged,
 } from './ops/fields';
 import { opSetRestartPolicy } from './ops/setRestart';
 import { opSetSchedule, opSetScheduleParam } from './ops/schedule';
