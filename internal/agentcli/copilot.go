@@ -63,8 +63,6 @@ const (
 	// unpacked program of each version that runs, and no login or config.
 	// The attempts share it, as a new cache unpacks the program again.
 	copilotCacheHomeEnv = "COPILOT_CACHE_HOME"
-	// copilotEffortKey is the step key that becomes the reasoning effort.
-	copilotEffortKey = "effort"
 	// copilotEffortFlag sets the reasoning effort of the model.
 	copilotEffortFlag = "reasoning-effort"
 )
@@ -85,26 +83,23 @@ var copilotProviders = map[connection.Protocol][]string{
 	connection.ProtocolOpenAIChat:        {"COPILOT_PROVIDER_TYPE=openai", "COPILOT_PROVIDER_WIRE_API=completions"},
 }
 
-// useCopilotConnection sets the options of an attempt of copilot on a model
-// connection: the model ID, its own or an inherited llm.model, passes as
-// written, and effort becomes the reasoning effort.
-func useCopilotConnection(a *Attempt, model string) {
-	if model != "" {
-		// The options hold scalars as their YAML types, so a model ID such
-		// as "false" would otherwise be a bool and pass no flag.
-		a.Options["model"] = model
+// useCopilotConnection sets the options of an attempt of copilot on route:
+// the model ID passes as written, and the effort level becomes the
+// reasoning effort.
+func useCopilotConnection(a *Attempt, route Route) {
+	if route.Model != "" {
+		a.Options["model"] = route.Model
 	}
-	if effort, _ := a.Options[copilotEffortKey].(string); effort != "" {
-		a.Options[copilotEffortFlag] = effort
+	if route.Effort != "" {
+		a.Options[copilotEffortFlag] = route.Effort
 	}
-	delete(a.Options, copilotEffortKey)
 }
 
 // copilotProvider returns the provider of the CLI that sends the requests
-// of protocol to the relay at baseURL. The CLI uses it in place of any
+// of the protocol of route to its relay. The CLI uses it in place of any
 // provider of a config file.
-func copilotProvider(protocol connection.Protocol, baseURL string, _ map[string]any) []string {
-	return append([]string{"COPILOT_PROVIDER_BASE_URL=" + baseURL}, copilotProviders[protocol]...)
+func copilotProvider(route Route) []string {
+	return append([]string{"COPILOT_PROVIDER_BASE_URL=" + route.BaseURL}, copilotProviders[route.Protocol]...)
 }
 
 // copilotEnvironment returns env with the relay secret as the only
@@ -115,7 +110,7 @@ func copilotProvider(protocol connection.Protocol, baseURL string, _ map[string]
 // COPILOT_GITHUB_TOKEN among them can give the CLI another route or
 // credential, and COPILOT_ALLOW_ALL and COPILOT_SKILLS_DIRS another
 // permission or skill. The relay's address is in the CLI's provider.
-func copilotEnvironment(env []string, _, secret, home string) []string {
+func copilotEnvironment(env []string, _ Route, secret, home string) []string {
 	out := make([]string, 0, len(env)+6)
 	for _, entry := range env {
 		key, _, _ := strings.Cut(entry, "=")

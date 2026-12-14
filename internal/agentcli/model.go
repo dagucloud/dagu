@@ -35,25 +35,33 @@ type ModelAdapter struct {
 	// the adapter's and that can change the route of the CLI. Its error
 	// names the configuration.
 	HostCheck func() error
-	// Use sets the options of an attempt on a connection whose model is
-	// model, or "" when the attempt has none.
-	Use func(a *Attempt, model string)
-	// RelayOptions, when set, changes options, the attempt's own copy, so
-	// that they point the CLI at the relay at baseURL.
-	RelayOptions func(options map[string]any, baseURL string)
-	// Environ returns env with the relay at baseURL as the CLI's only route
+	// Use, when set, sets the options of an attempt on route: those that
+	// pass the model and the effort level of route, which the options of the
+	// attempt do not hold, and those that point the CLI at the relay.
+	Use func(a *Attempt, route Route)
+	// Environ returns env with the relay of route as the CLI's only route
 	// and secret as its only credential, and configDir as its config
 	// directory.
-	Environ func(env []string, baseURL, secret, configDir string) []string
+	Environ func(env []string, route Route, secret, configDir string) []string
 	// Config, when set, returns the variables that hold the CLI's config
-	// for the relay at baseURL, which serves protocol, and options, the
-	// attempt's options. The CLI's environment gets them after Environ.
-	Config func(protocol connection.Protocol, baseURL string, options map[string]any) []string
-	// Files, when set, returns the files of the CLI's config by name, for
-	// the relay at baseURL, which serves protocol, and options, the
-	// attempt's options. They go in the config directory of the attempt,
-	// where the CLI can also write.
-	Files func(protocol connection.Protocol, baseURL string, options map[string]any) map[string][]byte
+	// for route. The CLI's environment gets them after Environ.
+	Config func(route Route) []string
+	// Files, when set, returns the files of the CLI's config for route, by
+	// name. They go in the config directory of the attempt, where the CLI
+	// can also write.
+	Files func(route Route) map[string][]byte
+}
+
+// Route is the route of one attempt on a model connection.
+type Route struct {
+	// Protocol is the protocol that the attempt uses on its connection.
+	Protocol connection.Protocol
+	// BaseURL is the address of the relay of the attempt.
+	BaseURL string
+	// Model is the model ID of the attempt, and Effort its effort level, or
+	// "" for none.
+	Model  string
+	Effort string
 }
 
 // relayKeyEnv holds the relay secret for a CLI whose config names the

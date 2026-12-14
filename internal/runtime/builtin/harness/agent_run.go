@@ -178,9 +178,9 @@ func (a *agentHarness) run(ctx context.Context) error {
 	// output of another step can carry one that the load cannot see, and a
 	// shell pattern passes as written.
 	secrets := runSecrets(ctx)
-	// The adapter gave the attempt the model of its connection, with its
-	// references resolved.
-	model, _ := a.configs[0].flags["model"].(string)
+	// The model of the connection of the attempt, with its references
+	// resolved.
+	model := a.configs[0].model
 	checked := []struct{ field, text string }{{"prompt", prompt}, {"system", system}, {"model", model}}
 	if run.CLI != nil && run.CLI.Builtin != nil && run.CLI.Builtin.Shell != nil {
 		for _, list := range []struct {
@@ -236,7 +236,8 @@ func (a *agentHarness) run(ctx context.Context) error {
 		secrets = append(secrets, conn.relay.Secret())
 		// The driver gets the options that point the CLI at the relay, as
 		// harness.run passes them.
-		cfg.flags = conn.flags(cfg.flags)
+		attempt := conn.attempt(cfg)
+		cfg.flags, cfg.args = attempt.Options, attempt.Args
 	} else {
 		// A CLI on its own sign-in reports no usage that Dagu reads.
 		modelusage.FromContext(ctx).MarkNotReported(cfg.name)

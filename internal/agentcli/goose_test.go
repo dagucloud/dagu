@@ -95,7 +95,7 @@ func TestGooseEnvironment(t *testing.T) {
 		"Openai_Host=http://egress-proxy:8080",
 		"ANTHROPIC_API_KEY=key",
 		"HTTPS_PROXY=http://egress-proxy:3128",
-	}, "http://127.0.0.1:4242", "the-secret", "/tmp/root")
+	}, Route{BaseURL: "http://127.0.0.1:4242"}, "the-secret", "/tmp/root")
 	assert.Equal(t, []string{
 		"PATH=/usr/bin",
 		"HTTPS_PROXY=http://egress-proxy:3128",

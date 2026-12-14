@@ -69,8 +69,10 @@ type providerConfig struct {
 	modeReason string
 	skillAgent *agentcli.SkillAgent
 	// connection is the model connection of an attempt of a CLI with an
-	// adapter, or "".
-	connection string
+	// adapter, or "". model and effort are the model and the effort level
+	// of an attempt on it, or "" for none.
+	connection    string
+	model, effort string
 }
 
 type containerRunResult struct {
@@ -507,7 +509,8 @@ func (e *harnessExecutor) runHostSubprocessOnce(ctx context.Context, cfg provide
 		}
 		defer conn.close(ctx)
 		stderr = conn.stepLog
-		cfg.flags = conn.flags(cfg.flags)
+		attempt := conn.attempt(cfg)
+		cfg.flags, cfg.args = attempt.Options, attempt.Args
 	}
 	var gateway *attemptGateway
 	if e.step.HarnessMCPServers != nil {

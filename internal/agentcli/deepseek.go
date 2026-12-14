@@ -33,11 +33,9 @@ func init() {
 				connection.ProtocolOpenAIChat, connection.ProtocolOpenAIResponses,
 				connection.ProtocolAnthropicMessages, connection.ProtocolGeminiGenerateContent,
 			},
-			Conflicts:    []string{deepseekPatchFlag},
-			Use:          useDeepseekConnection,
-			RelayOptions: deepseekRelayOptions,
-			Environ:      deepseekEnvironment,
-			Files:        deepseekConfig,
+			Conflicts: []string{deepseekPatchFlag},
+			Environ:   deepseekEnvironment,
+			Files:     deepseekConfig,
 		},
 		MCP: &MCP{
 			Prefix:      mcpToolPrefix,
@@ -141,10 +139,6 @@ const (
 	deepseekProvider = "dagu"
 	// deepseekRouteName is the plugin of a route of the pi-ai package.
 	deepseekRouteName = "@deepseek-ai/dsh-llm-pi-ai/provider"
-	// deepseekModelKey and deepseekEffortKey are the step keys of the model
-	// and the effort, which the patch layer selects.
-	deepseekModelKey  = "model"
-	deepseekEffortKey = "effort"
 )
 
 // deepseekAPI is the API of a route of the pi-ai package, and the path that
@@ -164,45 +158,26 @@ var deepseekAPIs = map[connection.Protocol]deepseekAPI{
 	connection.ProtocolGeminiGenerateContent: {name: "google-generative-ai", path: "/v1beta"},
 }
 
-// useDeepseekConnection sets the options of an attempt of dsh on a model
-// connection: the model ID, its own or an inherited llm.model, passes as
-// written to the patch layer of the attempt.
-func useDeepseekConnection(a *Attempt, model string) {
-	if model != "" {
-		// The options hold scalars as their YAML types, so a model ID such
-		// as "false" would otherwise be a bool.
-		a.Options[deepseekModelKey] = model
-	}
-}
-
-// deepseekRelayOptions drops the model and the effort from the options of
-// the attempt: dsh has no flag for either, and the patch layer of its
-// DSH_HOME selects both.
-func deepseekRelayOptions(options map[string]any, _ string) {
-	delete(options, deepseekModelKey)
-	delete(options, deepseekEffortKey)
-}
-
-// deepseekConfig returns the patch layer of DSH_HOME: the route dagu, which
-// sends the requests of the model of options to the relay at baseURL in
-// protocol, with the secret of relayKeyEnv as its key and no retry of its
-// own, since a rate-limited attempt fails at once (Spec 091 "Failure
-// kinds"), and the model of options as the default model of the agent, with
-// the effort of options. dsh evaluates no part of a value of the layer, so
-// the model ID reaches the CLI as written.
-func deepseekConfig(protocol connection.Protocol, baseURL string, options map[string]any) map[string][]byte {
-	api := deepseekAPIs[protocol]
-	model := deepseekModel{}
-	model.ID, _ = options[deepseekModelKey].(string)
+// deepseekConfig returns the patch layer of DSH_HOME, as dsh has no flag
+// for the model or the effort: the route dagu, which sends the requests of
+// the model of route to its relay in its protocol, with the secret of
+// relayKeyEnv as its key and no retry of its own, since a rate-limited
+// attempt fails at once (Spec 091 "Failure kinds"), and the model of route
+// as the default model of the agent, with the effort of route. dsh
+// evaluates no part of a value of the layer, so the model ID reaches the
+// CLI as written.
+func deepseekConfig(route Route) map[string][]byte {
+	api := deepseekAPIs[route.Protocol]
+	model := deepseekModel{ID: route.Model}
 	selection := deepseekSelection{Provider: deepseekProvider, Model: model.ID}
-	if effort, _ := options[deepseekEffortKey].(string); effort != "" {
-		model.ReasoningEfforts = map[string]string{effort: effort}
-		selection.ReasoningEffort = effort
+	if route.Effort != "" {
+		model.ReasoningEfforts = map[string]string{route.Effort: route.Effort}
+		selection.ReasoningEffort = route.Effort
 	}
 	// JSON is YAML, and a JSON string holds no tag of YAML.
 	content, _ := json.Marshal([]deepseekRow{
 		{Insert: []deepseekEntry{{ID: "dagu-route", Name: deepseekRouteName, Config: deepseekRoute{
-			Provider: deepseekProvider, API: api.name, BaseURL: baseURL + api.path,
+			Provider: deepseekProvider, API: api.name, BaseURL: route.BaseURL + api.path,
 			APIKeyEnv: relayKeyEnv, RetryPolicy: deepseekRetryPolicy{Mode: "normal"}, Models: []deepseekModel{model},
 		}}}},
 		{ID: "agent-default-model", Config: selection},
@@ -217,7 +192,7 @@ func deepseekConfig(protocol connection.Protocol, baseURL string, options map[st
 // DEEPSEEK_API_KEY stays set and empty: dsh reads a .env file of its
 // working directory for each variable that its environment lacks, and its
 // web search sends that key to DeepSeek. configDir is the new DSH_HOME.
-func deepseekEnvironment(env []string, _, secret, configDir string) []string {
+func deepseekEnvironment(env []string, _ Route, secret, configDir string) []string {
 	out := make([]string, 0, len(env)+4)
 	for _, entry := range env {
 		key, _, _ := strings.Cut(entry, "=")

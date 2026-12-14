@@ -63,25 +63,28 @@ const (
 	// loads. Only "user", the empty config directory, is passed, so no
 	// project or local settings file sets a variable or a credential.
 	claudeSettingSourcesFlag = "setting-sources"
+	// claudeEffortFlag is the effort level of the model.
+	claudeEffortFlag = "effort"
 )
 
-// useClaudeConnection sets the options of an attempt of claude on a model
-// connection: the model ID, its own or an inherited llm.model, passes as
-// written, and only the settings of the empty config directory load.
-func useClaudeConnection(a *Attempt, model string) {
-	if model != "" {
-		// The options hold scalars as their YAML types, so a model ID such
-		// as "false" would otherwise be a bool and pass no flag.
-		a.Options["model"] = model
+// useClaudeConnection sets the options of an attempt of claude on route:
+// the model ID and the effort level pass as written, and only the settings
+// of the empty config directory load.
+func useClaudeConnection(a *Attempt, route Route) {
+	if route.Model != "" {
+		a.Options["model"] = route.Model
+	}
+	if route.Effort != "" {
+		a.Options[claudeEffortFlag] = route.Effort
 	}
 	a.Options[claudeSettingSourcesFlag] = "user"
 }
 
-// claudeEnvironment returns env with the relay as the only route and
-// credential of claude, routing that no settings file overrides, and
+// claudeEnvironment returns env with the relay of route as the only route
+// and credential of claude, routing that no settings file overrides, and
 // configDir as its config directory.
-func claudeEnvironment(env []string, baseURL, secret, configDir string) []string {
-	env = slices.DeleteFunc(relayEnvironment(env, baseURL, secret), func(entry string) bool {
+func claudeEnvironment(env []string, route Route, secret, configDir string) []string {
+	env = slices.DeleteFunc(relayEnvironment(env, route.BaseURL, secret), func(entry string) bool {
 		key, _, _ := strings.Cut(entry, "=")
 		return strings.EqualFold(key, claudeConfigDirEnv) || strings.EqualFold(key, claudeHostRoutingEnv)
 	})

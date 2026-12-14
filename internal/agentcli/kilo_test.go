@@ -67,9 +67,7 @@ func TestKiloConfig(t *testing.T) {
 	for protocol, want := range tests {
 		t.Run(string(protocol), func(t *testing.T) {
 			t.Parallel()
-			attempt := Attempt{Options: map[string]any{"effort": "high"}}
-			useKiloConnection(&attempt, "{env:HOME}")
-			config := kiloConfig(protocol, "http://127.0.0.1:4242", attempt.Options)
+			config := kiloConfig(Route{Protocol: protocol, BaseURL: "http://127.0.0.1:4242", Model: "{env:HOME}", Effort: "high"})
 			require.Len(t, config, 1)
 			content, ok := strings.CutPrefix(config[0], "KILO_CONFIG_CONTENT=")
 			require.True(t, ok, config[0])
@@ -99,7 +97,7 @@ func TestKiloEnvironment(t *testing.T) {
 		"KILO_PERMISSION={\"bash\":\"deny\"}",
 		"XDG_CONFIG_HOME=/home/user/.config",
 		"Model_Relay_Api_Key=stale",
-	}, "http://127.0.0.1:4242", "the-secret", "/tmp/config")
+	}, Route{BaseURL: "http://127.0.0.1:4242"}, "the-secret", "/tmp/config")
 
 	for _, name := range []string{"KILO_CONFIG", "kilo_config_dir", "Kilo_Config_Content", "Model_Relay_Api_Key"} {
 		assert.False(t, slices.ContainsFunc(env, func(e string) bool { return strings.HasPrefix(e, name+"=") }), name)
@@ -123,9 +121,8 @@ func TestKiloEnvironment(t *testing.T) {
 // secrets of the servers.
 func TestKiloCommand(t *testing.T) {
 	t.Parallel()
-	attempt := Attempt{Options: map[string]any{"effort": "high"}}
-	useKiloConnection(&attempt, "claude-sonnet-4-6")
-	kiloRelayOptions(attempt.Options, "http://127.0.0.1:4242")
+	attempt := Attempt{Options: map[string]any{}}
+	useKiloConnection(&attempt, Route{Model: "claude-sonnet-4-6", Effort: "high"})
 	servers := []Server{
 		{Name: BridgeServer, URL: "http://127.0.0.1:1/mcp", Secret: "s1", CallTimeout: 90*time.Second + 1},
 		{Name: GatewayServer, URL: "http://127.0.0.1:2/mcp", Secret: "s2"},

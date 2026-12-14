@@ -88,8 +88,6 @@ const (
 	// and of the reasoning effort.
 	clineModelFlag    = "model"
 	clineThinkingFlag = "thinking"
-	// clineEffortKey is the step key that becomes the reasoning effort.
-	clineEffortKey = "effort"
 	// clineSettingsTime is the updatedAt of the provider, which
 	// providers.json requires. The CLI rewrites it when it runs.
 	clineSettingsTime = "1970-01-01T00:00:00.000Z"
@@ -128,19 +126,16 @@ var clineAttemptEnv = []string{
 	"CLINE_SESSION_BACKEND_MODE=local", "CLINE_TELEMETRY_DISABLED=1", "CLINE_NO_AUTO_UPDATE=1",
 }
 
-// useClineConnection sets the options of an attempt of cline on a model
-// connection: the model ID, its own or an inherited llm.model, passes as
-// written, and effort becomes the reasoning effort.
-func useClineConnection(a *Attempt, model string) {
-	if model != "" {
-		// The options hold scalars as their YAML types, so a model ID such
-		// as "false" would otherwise be a bool and pass no flag.
-		a.Options[clineModelFlag] = model
+// useClineConnection sets the options of an attempt of cline on route: the
+// model ID passes as written, and the effort level becomes the reasoning
+// effort.
+func useClineConnection(a *Attempt, route Route) {
+	if route.Model != "" {
+		a.Options[clineModelFlag] = route.Model
 	}
-	if effort, _ := a.Options[clineEffortKey].(string); effort != "" {
-		a.Options[clineThinkingFlag] = effort
+	if route.Effort != "" {
+		a.Options[clineThinkingFlag] = route.Effort
 	}
-	delete(a.Options, clineEffortKey)
 }
 
 // clineEnvironment returns env with the relay secret as the only key of
@@ -148,7 +143,7 @@ func useClineConnection(a *Attempt, model string) {
 // clineDroppedEnvPrefixes, in any letter case, as Windows reads them, and
 // adds clineAttemptEnv and configDir as the config folder of cline, whose
 // providers.json holds the relay's address.
-func clineEnvironment(env []string, _, secret, configDir string) []string {
+func clineEnvironment(env []string, _ Route, secret, configDir string) []string {
 	out := make([]string, 0, len(env)+len(clineAttemptEnv)+len(clineKeyEnvs)+3)
 	for _, entry := range env {
 		key, _, _ := strings.Cut(entry, "=")
@@ -168,13 +163,13 @@ func clineEnvironment(env []string, _, secret, configDir string) []string {
 // clineConfig returns the config of cline in its config folder:
 // providers.json with the provider of protocol as its only and last used
 // provider, which sends the requests of the CLI to the relay at baseURL.
-func clineConfig(protocol connection.Protocol, baseURL string, _ map[string]any) map[string][]byte {
-	provider := clineProviders[protocol]
+func clineConfig(route Route) map[string][]byte {
+	provider := clineProviders[route.Protocol]
 	content, _ := json.Marshal(map[string]any{
 		"version":          1,
 		"lastUsedProvider": provider.id,
 		"providers": map[string]any{provider.id: map[string]any{
-			"settings":  map[string]string{"provider": provider.id, "baseUrl": baseURL + provider.path},
+			"settings":  map[string]string{"provider": provider.id, "baseUrl": route.BaseURL + provider.path},
 			"updatedAt": clineSettingsTime,
 		}},
 	})

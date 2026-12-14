@@ -46,7 +46,7 @@ func TestPiModels(t *testing.T) {
 	for protocol, api := range tests {
 		t.Run(string(protocol), func(t *testing.T) {
 			t.Parallel()
-			config := piConfig(protocol, "http://127.0.0.1:4242", map[string]any{"model": "$HOME"})
+			config := piConfig(Route{Protocol: protocol, BaseURL: "http://127.0.0.1:4242", Model: "$HOME"})
 			dagu := parsePiModels(t, config["models.json"]).Providers["dagu"]
 			assert.Equal(t, api, dagu.API)
 			assert.Equal(t, "http://127.0.0.1:4242", dagu.BaseURL)
@@ -69,7 +69,7 @@ func TestPiEnvironment(t *testing.T) {
 		"PI_OFFLINE=1",
 		"Model_Relay_Api_Key=stale",
 		"HTTPS_PROXY=http://egress-proxy:3128",
-	}, "http://127.0.0.1:4242", "the-secret", "/tmp/config")
+	}, Route{BaseURL: "http://127.0.0.1:4242"}, "the-secret", "/tmp/config")
 	assert.Equal(t, []string{
 		"PATH=/usr/bin",
 		"PI_OFFLINE=1",
@@ -100,8 +100,8 @@ func (f memFiles) ReadOnly(name string, content []byte) (string, error) {
 // prompt that starts with "/" gets a leading space, so pi runs no command.
 func TestPiCommand(t *testing.T) {
 	t.Parallel()
-	attempt := Attempt{Options: map[string]any{"effort": "high"}}
-	usePiConnection(&attempt, "claude-sonnet-4-6")
+	attempt := Attempt{Options: map[string]any{}}
+	usePiConnection(&attempt, Route{Model: "claude-sonnet-4-6", Effort: "high"})
 	servers := []Server{{Name: BridgeServer, URL: "http://127.0.0.1:1/mcp"}, {Name: GatewayServer, URL: "http://127.0.0.1:2/mcp"}}
 	delivery, err := piDeliver(servers, memFiles{})
 	require.NoError(t, err)

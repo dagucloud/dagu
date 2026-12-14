@@ -32,9 +32,7 @@ func TestDroidModels(t *testing.T) {
 	for protocol, provider := range tests {
 		t.Run(string(protocol), func(t *testing.T) {
 			t.Parallel()
-			attempt := Attempt{Options: map[string]any{"effort": "xhigh"}}
-			useDroidConnection(&attempt, "${HOME}")
-			config := droidConfig(protocol, "http://127.0.0.1:4242", attempt.Options)
+			config := droidConfig(Route{Protocol: protocol, BaseURL: "http://127.0.0.1:4242", Model: "${HOME}", Effort: "xhigh"})
 
 			var settings struct {
 				CustomModels []map[string]any `json:"customModels"`
@@ -62,7 +60,7 @@ func TestDroidEnvironment(t *testing.T) {
 		"Droid_Whole_Process_Sandbox_Private_Settings_Dir=/home/user",
 		"Model_Relay_Api_Key=stale",
 		"HTTPS_PROXY=http://egress-proxy:3128",
-	}, "http://127.0.0.1:4242", "the-secret", "/tmp/config")
+	}, Route{BaseURL: "http://127.0.0.1:4242"}, "the-secret", "/tmp/config")
 	assert.Equal(t, []string{
 		"PATH=/usr/bin",
 		"HTTPS_PROXY=http://egress-proxy:3128",
@@ -81,8 +79,8 @@ func TestDroidEnvironment(t *testing.T) {
 // the step and the servers with a tool.
 func TestDroidCommand(t *testing.T) {
 	t.Parallel()
-	attempt := Attempt{Options: map[string]any{"effort": "high"}}
-	useDroidConnection(&attempt, "claude-sonnet-4-6")
+	attempt := Attempt{Options: map[string]any{}}
+	useDroidConnection(&attempt, Route{Model: "claude-sonnet-4-6", Effort: "high"})
 	servers := []Server{
 		{Name: BridgeServer, URL: "http://127.0.0.1:1/mcp", Tools: []string{"lookup"}},
 		{Name: GatewayServer, URL: "http://127.0.0.1:2/mcp"},

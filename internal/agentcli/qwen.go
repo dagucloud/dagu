@@ -53,60 +53,66 @@ func init() {
 }
 
 // The qwen adapter of Spec 093 "Adapters": an attempt of qwen on a model
-// connection selects the OpenAI-compatible route, whose base URL and key
-// come from variables that point at the relay of the attempt. It runs bare,
-// so no settings file of the user, the project or the system, and no stored
+// connection selects the route of the protocol, whose base URL and key come
+// from variables that point at the relay of the attempt. It runs bare, so no
+// settings file of the user, the project or the system, and no stored
 // login, takes part, and its QWEN_HOME is the empty config directory of the
 // attempt.
 
 const (
 	// qwenAuthTypeFlag selects the model route of the CLI.
 	qwenAuthTypeFlag = "auth-type"
-	// qwenAuthType is the route that sends Chat Completions requests to
-	// OPENAI_BASE_URL with OPENAI_API_KEY as the bearer key.
-	qwenAuthType = "openai"
 	// qwenBareFlag makes the CLI load no settings, context files, skills,
 	// hooks, or MCP servers but those of its arguments.
 	qwenBareFlag = "bare"
 	// qwenHomeEnv names the home of Qwen Code, which holds its settings,
 	// its login, and its state.
 	qwenHomeEnv = "QWEN_HOME"
-	// qwenBaseURLEnv and qwenAPIKeyEnv are the base URL and the key of the
-	// route of qwenAuthType.
-	qwenBaseURLEnv = "OPENAI_BASE_URL"
-	qwenAPIKeyEnv  = "OPENAI_API_KEY"
 )
 
-// useQwenConnection sets the options of an attempt of qwen on a model
-// connection: the model ID, its own or an inherited llm.model, passes as
-// written, the route is qwenAuthType, and the run is bare.
-func useQwenConnection(a *Attempt, model string) {
-	if model != "" {
-		// The options hold scalars as their YAML types, so a model ID such
-		// as "false" would otherwise be a bool and pass no flag.
-		a.Options["model"] = model
+// qwenRoute is the model route of qwen for a protocol: its auth type, and
+// the variables of its base URL and its key, which it sends as a bearer
+// key.
+type qwenRoute struct {
+	authType, baseURLEnv, keyEnv string
+}
+
+// qwenRoutes are the routes of the protocols of the qwen consumer (Spec 093
+// "Choosing the Protocol").
+var qwenRoutes = map[connection.Protocol]qwenRoute{
+	connection.ProtocolOpenAIChat:        {authType: "openai", baseURLEnv: "OPENAI_BASE_URL", keyEnv: "OPENAI_API_KEY"},
+	connection.ProtocolAnthropicMessages: {authType: "anthropic", baseURLEnv: "ANTHROPIC_BASE_URL", keyEnv: "ANTHROPIC_API_KEY"},
+}
+
+// useQwenConnection sets the options of an attempt of qwen on route: the
+// model ID passes as written, the auth type is that of the protocol, and
+// the run is bare.
+func useQwenConnection(a *Attempt, route Route) {
+	if route.Model != "" {
+		a.Options["model"] = route.Model
 	}
-	a.Options[qwenAuthTypeFlag] = qwenAuthType
+	a.Options[qwenAuthTypeFlag] = qwenRoutes[route.Protocol].authType
 	a.Options[qwenBareFlag] = true
 }
 
-// qwenEnvironment returns env with the relay at baseURL as the only route
-// and secret as the only credential of qwen, and home as its QWEN_HOME. It
-// drops each variable whose name starts with QWEN_ or OPENAI_, in any letter
-// case, as Windows reads them: such a variable can select another route,
-// model or home, or replace the system prompt, also in a bare run.
-func qwenEnvironment(env []string, baseURL, secret, home string) []string {
+// qwenEnvironment returns env with the relay of route as the only route and
+// secret as the only credential of qwen, and home as its QWEN_HOME. It drops
+// each variable whose name starts with QWEN_, OPENAI_ or ANTHROPIC_, in any
+// letter case, as Windows reads them: such a variable can select another
+// route, model or home, or replace the system prompt, also in a bare run.
+func qwenEnvironment(env []string, route Route, secret, home string) []string {
 	out := make([]string, 0, len(env)+5)
 	for _, entry := range env {
 		key, _, _ := strings.Cut(entry, "=")
 		key = strings.ToUpper(key)
-		if strings.HasPrefix(key, "QWEN_") || strings.HasPrefix(key, "OPENAI_") {
+		if strings.HasPrefix(key, "QWEN_") || strings.HasPrefix(key, "OPENAI_") || strings.HasPrefix(key, "ANTHROPIC_") {
 			continue
 		}
 		out = append(out, entry)
 	}
 	out = LoopbackNoProxy(out)
-	return append(out, qwenHomeEnv+"="+home, qwenBaseURLEnv+"="+baseURL, qwenAPIKeyEnv+"="+secret)
+	qwen := qwenRoutes[route.Protocol]
+	return append(out, qwenHomeEnv+"="+home, qwen.baseURLEnv+"="+route.BaseURL, qwen.keyEnv+"="+secret)
 }
 
 // The qwen driver of Spec 091, "The provider qwen": a bare run of qwen reads
@@ -145,15 +151,17 @@ var qwenAgentEnv = []string{
 
 // qwenCommand is the Command of qwen: the command of an attempt for in, with
 // the prompt as its stdin, so a prompt that starts with "-" is never an
-// option. The MCP config and the schema are files of the attempt.
+// option. The MCP config and the schema are files of the attempt, and the
+// auth type is that of the adapter.
 func qwenCommand(in Input) (Command, error) {
 	tools, err := qwenToolArgs(in.Tools)
 	if err != nil {
 		return Command{}, err
 	}
+	authType, _ := in.Attempt.Options[qwenAuthTypeFlag].(string)
 	args := []string{
 		"--output-format", "stream-json",
-		"--" + qwenAuthTypeFlag, qwenAuthType,
+		"--" + qwenAuthTypeFlag, authType,
 		"--" + qwenBareFlag,
 		"--chat-recording=false",
 	}

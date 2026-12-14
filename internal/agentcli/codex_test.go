@@ -31,7 +31,7 @@ func TestCodexEnvironment(t *testing.T) {
 		"openai_api_key=key",
 		"Model_Relay_Api_Key=stale",
 		"HTTPS_PROXY=http://egress-proxy:3128",
-	}, "http://127.0.0.1:4242", "the-secret", "/tmp/home")
+	}, Route{BaseURL: "http://127.0.0.1:4242"}, "the-secret", "/tmp/home")
 	assert.Equal(t, []string{
 		"PATH=/usr/bin",
 		"HTTPS_PROXY=http://egress-proxy:3128",

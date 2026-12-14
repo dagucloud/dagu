@@ -69,28 +69,23 @@ const (
 	// geminiSkipTrustFlag trusts the working directory for one run, and
 	// loads no settings of the folder .gemini there.
 	geminiSkipTrustFlag = "skip-trust"
-	// geminiModelKey and geminiEffortKey are the options of the model ID
-	// and of the effort level.
-	geminiModelKey  = "model"
-	geminiEffortKey = "effort"
+	// geminiModelFlag is the option of the model ID.
+	geminiModelFlag = "model"
 	// geminiAPIVersion is the version of the Gemini API that the relay
 	// serves.
 	geminiAPIVersion = "v1beta"
 )
 
-// useGeminiConnection sets the options of an attempt of gemini on a model
-// connection: the model ID, its own or an inherited llm.model, passes as
-// written. The CLI has no effort flag: the settings of the adapter carry
-// effort.
-func useGeminiConnection(a *Attempt, model string) {
-	if model != "" {
-		// The options hold scalars as their YAML types, so a model ID such
-		// as "false" would otherwise be a bool and pass no flag.
-		a.Options[geminiModelKey] = model
+// useGeminiConnection sets the options of an attempt of gemini on route:
+// the model ID passes as written. The CLI has no effort flag: the settings
+// of the adapter carry the effort level.
+func useGeminiConnection(a *Attempt, route Route) {
+	if route.Model != "" {
+		a.Options[geminiModelFlag] = route.Model
 	}
 }
 
-// geminiEnvironment returns env with the relay at baseURL as the only route
+// geminiEnvironment returns env with the relay of route as the only route
 // of gemini, secret as its only credential, and home as its
 // GEMINI_CLI_HOME. It drops each variable whose name starts with GEMINI_ or
 // GOOGLE_, in any letter case, as Windows reads them: GOOGLE_API_KEY,
@@ -98,7 +93,7 @@ func useGeminiConnection(a *Attempt, model string) {
 // give the CLI another route or credential. A .env file that the CLI finds
 // sets only a variable that is not set, so each variable of the route is
 // set, an empty GEMINI_CLI_CUSTOM_HEADERS included.
-func geminiEnvironment(env []string, baseURL, secret, home string) []string {
+func geminiEnvironment(env []string, route Route, secret, home string) []string {
 	out := make([]string, 0, len(env)+9)
 	for _, entry := range env {
 		key, _, _ := strings.Cut(entry, "=")
@@ -111,7 +106,7 @@ func geminiEnvironment(env []string, baseURL, secret, home string) []string {
 	out = LoopbackNoProxy(out)
 	return append(out,
 		geminiHomeEnv+"="+home,
-		"GOOGLE_GEMINI_BASE_URL="+baseURL,
+		"GOOGLE_GEMINI_BASE_URL="+route.BaseURL,
 		"GOOGLE_GENAI_API_VERSION="+geminiAPIVersion,
 		"GEMINI_API_KEY="+secret,
 		"GEMINI_CLI_CUSTOM_HEADERS=",
@@ -123,11 +118,9 @@ func geminiEnvironment(env []string, baseURL, secret, home string) []string {
 }
 
 // geminiConfig is the Files of gemini: the settings of the home of an
-// attempt with options, the attempt's options.
-func geminiConfig(_ connection.Protocol, _ string, options map[string]any) map[string][]byte {
-	model, _ := options[geminiModelKey].(string)
-	effort, _ := options[geminiEffortKey].(string)
-	content, _ := json.Marshal(geminiConnectionSettings(model, effort))
+// attempt on route.
+func geminiConfig(route Route) map[string][]byte {
+	content, _ := json.Marshal(geminiConnectionSettings(route.Model, route.Effort))
 	return map[string][]byte{geminiSettingsFile: content}
 }
 

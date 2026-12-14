@@ -28,7 +28,7 @@ func TestGeminiEnvironment(t *testing.T) {
 		"google_application_credentials=/home/user/adc.json",
 		"Gemini_System_Md=/home/user/system.md",
 		"HTTPS_PROXY=http://egress-proxy:3128",
-	}, "http://127.0.0.1:4242", "the-secret", "/tmp/config")
+	}, Route{BaseURL: "http://127.0.0.1:4242"}, "the-secret", "/tmp/config")
 	assert.Equal(t, []string{
 		"PATH=/usr/bin",
 		"HTTPS_PROXY=http://egress-proxy:3128",
@@ -93,10 +93,14 @@ func parseGeminiSettings(t *testing.T, content []byte) geminiSettingsView {
 // there, and the shell patterns are a policy, where no variable expands.
 func TestGeminiCommand(t *testing.T) {
 	t.Parallel()
-	attempt := Attempt{Options: map[string]any{"effort": "medium"}}
-	useGeminiConnection(&attempt, "gemini-3-pro-preview")
+	route := Route{
+		Protocol: connection.ProtocolGeminiGenerateContent, BaseURL: "http://127.0.0.1:4242",
+		Model: "gemini-3-pro-preview", Effort: "medium",
+	}
+	attempt := Attempt{Options: map[string]any{}}
+	useGeminiConnection(&attempt, route)
 	files := memFiles{}
-	for name, content := range geminiConfig(connection.ProtocolGeminiGenerateContent, "http://127.0.0.1:4242", attempt.Options) {
+	for name, content := range geminiConfig(route) {
 		_, err := files.Private(name, content)
 		require.NoError(t, err)
 	}

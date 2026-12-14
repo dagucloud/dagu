@@ -712,7 +712,12 @@ For a step with a model connection, an adapter:
    variables, its stored login, and its project config files that can
    change the provider. The CLI runs with a home or config directory
    that holds no login.
-3. Passes the model ID, and maps `effort` to the CLI's levels.
+3. Passes the model ID, and maps `effort` to the CLI's levels. For each
+   attempt, the adapter gets the protocol, the relay address, the model,
+   and the effort level, and gives each to the CLI only in the form that
+   the CLI reads: a flag, a variable, or a file of the attempt's config
+   directory. `gemini`, for example, has no effort flag and gets the level
+   only in its settings.
 4. Writes the step's `mcp_servers` (RFC 026) into the CLI's MCP config,
    when the CLI supports MCP. See Spec 095.
 5. Reads the token counts from the CLI's JSON output, when the CLI

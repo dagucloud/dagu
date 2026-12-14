@@ -92,9 +92,6 @@ const (
 	// openCodeModelFlag is the option of the model, as provider/model, with
 	// the effort after a "#".
 	openCodeModelFlag = "model"
-	// openCodeEffortKey is the step key that becomes the effort of the
-	// model.
-	openCodeEffortKey = "effort"
 	// openCodeStandaloneFlag runs the prompt in the process of the CLI.
 	// Without it, a background service of the user takes the prompt, with
 	// the config and the login of the service.
@@ -218,43 +215,32 @@ var openCodePackages = map[connection.Protocol]openCodePackage{
 	connection.ProtocolOpenAIChat:        {npm: "@ai-sdk/openai-compatible"},
 }
 
-// useOpenCodeConnection sets the options of an attempt of opencode on a
-// model connection: the model ID, its own or an inherited llm.model, is a
-// model of the provider dagu with effort after a "#", the CLI runs the
-// prompt itself, and the session has a title unless the step gives one.
-func useOpenCodeConnection(a *Attempt, model string) {
-	if model != "" {
-		ref := openCodeProvider + "/" + model
-		if effort, _ := a.Options[openCodeEffortKey].(string); effort != "" {
-			ref += "#" + effort
+// useOpenCodeConnection sets the options of an attempt of opencode on
+// route: the model ID of route is a model of the provider dagu with the
+// effort level of route after a "#", the CLI runs the prompt itself, and the
+// session has a title unless the step gives one.
+func useOpenCodeConnection(a *Attempt, route Route) {
+	if route.Model != "" {
+		ref := openCodeProvider + "/" + route.Model
+		if route.Effort != "" {
+			ref += "#" + route.Effort
 		}
 		a.Options[openCodeModelFlag] = ref
 	}
-	delete(a.Options, openCodeEffortKey)
 	a.Options[openCodeStandaloneFlag] = true
 	if _, ok := a.Options[openCodeTitleFlag]; !ok {
 		a.Options[openCodeTitleFlag] = openCodeTitle
 	}
 }
 
-// openCodeModelRef returns the model ID and the effort of ref, a model of
-// the provider dagu as the option model holds it, as opencode reads them:
-// the effort is the text after the first "#".
-func openCodeModelRef(ref string) (model, effort string) {
-	model, effort, _ = strings.Cut(strings.TrimPrefix(ref, openCodeProvider+"/"), "#")
-	return model, effort
-}
-
 // openCodeConfig returns the config of opencode whose only provider, dagu,
-// sends the requests of the model of options to the relay at baseURL in
-// protocol, with the secret of relayKeyEnv as its key. The model accepts
-// the effort of options. The CLI has no skill and no web search.
-func openCodeConfig(protocol connection.Protocol, baseURL string, options map[string]any) []string {
-	ref, _ := options[openCodeModelFlag].(string)
-	model, effort := openCodeModelRef(ref)
-	pkg := openCodePackages[protocol]
-	dagu := openCodeProviderEntry{Package: pkg.npm, Models: openCodeModels{id: openCodeText(model), effort: openCodeText(effort)}}
-	dagu.Settings.BaseURL = openCodeText(baseURL + pkg.path)
+// sends the requests of the model of route to its relay in its protocol,
+// with the secret of relayKeyEnv as its key. The model accepts the effort
+// level of route. The CLI has no skill and no web search.
+func openCodeConfig(route Route) []string {
+	pkg := openCodePackages[route.Protocol]
+	dagu := openCodeProviderEntry{Package: pkg.npm, Models: openCodeModels{id: openCodeText(route.Model), effort: openCodeText(route.Effort)}}
+	dagu.Settings.BaseURL = openCodeText(route.BaseURL + pkg.path)
 	dagu.Settings.APIKey = "{env:" + relayKeyEnv + "}"
 	content, _ := json.Marshal(openCodeAdapterConfig{
 		Policies:    []openCodeRule{denyOpenCode("provider.use", "*"), allowOpenCode("provider.use", openCodeProvider)},
@@ -272,7 +258,7 @@ func openCodeConfig(protocol connection.Protocol, baseURL string, options map[st
 // OPENCODE_AUTH_CONTENT, OPENCODE_API_KEY, OPENCODE_CONFIG, and
 // OPENCODE_CONFIG_DIR among them can give the CLI another route or
 // credential. The relay's address is in the CLI's config.
-func openCodeEnvironment(env []string, _, secret, home string) []string {
+func openCodeEnvironment(env []string, _ Route, secret, home string) []string {
 	out := make([]string, 0, len(env)+len(openCodeHomes)+6)
 	for _, entry := range env {
 		key, _, _ := strings.Cut(entry, "=")

@@ -101,25 +101,23 @@ var gooseRoutes = map[connection.Protocol]gooseRoute{
 	connection.ProtocolOpenAIChat:        {provider: "openai", hostEnv: "OPENAI_HOST", basePath: "chat/completions"},
 }
 
-// useGooseConnection sets the model ID of an attempt of goose on a model
-// connection, its own or an inherited llm.model, as written.
-func useGooseConnection(a *Attempt, model string) {
-	if model != "" {
-		// The options hold scalars as their YAML types, so a model ID such
-		// as "false" would otherwise be a bool and pass no flag.
-		a.Options[gooseModelFlag] = model
+// useGooseConnection sets the model ID of an attempt of goose on route, as
+// written.
+func useGooseConnection(a *Attempt, route Route) {
+	if route.Model != "" {
+		a.Options[gooseModelFlag] = route.Model
 	}
 }
 
-// gooseRelayRoute selects the provider of protocol and points its host at
-// the relay at baseURL. A path of the openai provider other than its
-// default keeps the protocol whatever the model ID, which would otherwise
-// send a model such as gpt-5 or o3 to the Responses API.
-func gooseRelayRoute(protocol connection.Protocol, baseURL string, _ map[string]any) []string {
-	route := gooseRoutes[protocol]
-	env := []string{"GOOSE_PROVIDER=" + route.provider, route.hostEnv + "=" + baseURL}
-	if route.basePath != "" {
-		env = append(env, "OPENAI_BASE_PATH="+route.basePath)
+// gooseRelayRoute selects the provider of the protocol of route and points
+// its host at the relay of route. A path of the openai provider other than
+// its default keeps the protocol whatever the model ID, which would
+// otherwise send a model such as gpt-5 or o3 to the Responses API.
+func gooseRelayRoute(route Route) []string {
+	provider := gooseRoutes[route.Protocol]
+	env := []string{"GOOSE_PROVIDER=" + provider.provider, provider.hostEnv + "=" + route.BaseURL}
+	if provider.basePath != "" {
+		env = append(env, "OPENAI_BASE_PATH="+provider.basePath)
 	}
 	return env
 }
@@ -131,7 +129,7 @@ func gooseRelayRoute(protocol connection.Protocol, baseURL string, _ map[string]
 // letter case, as Windows reads them: such a variable can name another
 // provider, host, key, config file, or system prompt. The key of each
 // provider that the adapter selects is the secret.
-func gooseEnvironment(env []string, _, secret, pathRoot string) []string {
+func gooseEnvironment(env []string, _ Route, secret, pathRoot string) []string {
 	out := make([]string, 0, len(env)+6)
 	for _, entry := range env {
 		key, _, _ := strings.Cut(entry, "=")

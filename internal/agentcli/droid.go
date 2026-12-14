@@ -91,8 +91,6 @@ const (
 	// the sessions of droid on the host.
 	droidNoTelemetryFlag = "no-telemetry"
 	droidNoCloudSyncFlag = "no-cloud-sync"
-	// droidEffortKey is the step key that becomes the effort level.
-	droidEffortKey = "effort"
 	// droidAPIEnv names the address of the API of Factory, where droid asks
 	// for its feature flags. droid does not document it.
 	droidAPIEnv = "FACTORY_API_BASE_URL"
@@ -109,41 +107,39 @@ var droidProviders = map[connection.Protocol]string{
 	connection.ProtocolOpenAIChat:        "generic-chat-completion-api",
 }
 
-// useDroidConnection sets the options of an attempt of droid on a model
-// connection: the model is the custom model of the model ID, its own or an
-// inherited llm.model, effort becomes the effort level, no configuration of
-// the working directory loads, and no telemetry or session leaves the host.
-func useDroidConnection(a *Attempt, model string) {
-	if model != "" {
-		a.Options[droidModelFlag] = droidModelPrefix + model
+// useDroidConnection sets the options of an attempt of droid on route: the
+// model is the custom model of the model ID of route, the effort level of
+// route passes as written, no configuration of the working directory
+// loads, and no telemetry or session leaves the host.
+func useDroidConnection(a *Attempt, route Route) {
+	if route.Model != "" {
+		a.Options[droidModelFlag] = droidModelPrefix + route.Model
 	}
-	if effort, _ := a.Options[droidEffortKey].(string); effort != "" {
-		a.Options[droidEffortFlag] = effort
+	if route.Effort != "" {
+		a.Options[droidEffortFlag] = route.Effort
 	}
-	delete(a.Options, droidEffortKey)
 	for _, flag := range []string{droidFolderTrustFlag, droidNoTelemetryFlag, droidNoCloudSyncFlag} {
 		a.Options[flag] = true
 	}
 }
 
 // droidConfig returns the user settings of the droid home with one custom
-// model, the model of options, which sends its requests to the relay at
-// baseURL in protocol with the secret of relayKeyEnv as its key. The model
-// has the effort level of options as its own, since droid takes a level of
+// model, the model of route, which sends its requests to the relay of route
+// in its protocol with the secret of relayKeyEnv as its key. The model has
+// the effort level of route as its own, since droid takes a level of
 // --reasoning-effort only among the levels of the model. droid expands
 // variables in the key only, so the model ID, which a run can set, reaches
 // the CLI as written.
-func droidConfig(protocol connection.Protocol, baseURL string, options map[string]any) map[string][]byte {
-	id, _ := options[droidModelFlag].(string)
+func droidConfig(route Route) map[string][]byte {
 	model := map[string]any{
-		"id":       id,
-		"model":    strings.TrimPrefix(id, droidModelPrefix),
-		"provider": droidProviders[protocol],
-		"baseUrl":  baseURL,
+		"id":       droidModelPrefix + route.Model,
+		"model":    route.Model,
+		"provider": droidProviders[route.Protocol],
+		"baseUrl":  route.BaseURL,
 		"apiKey":   "${" + relayKeyEnv + "}",
 	}
-	if effort, _ := options[droidEffortFlag].(string); effort != "" {
-		model["reasoningEffort"] = effort
+	if route.Effort != "" {
+		model["reasoningEffort"] = route.Effort
 	}
 	content, _ := json.Marshal(map[string]any{"customModels": []any{model}})
 	return map[string][]byte{droidSettingsFile: content}
@@ -156,7 +152,7 @@ func droidConfig(protocol connection.Protocol, baseURL string, options map[strin
 // FACTORY_API_KEY, the addresses of Factory, and the paths of other settings
 // among them can give the CLI another route, credential, or configuration.
 // The relay's address is in the settings of configDir.
-func droidEnvironment(env []string, _, secret, configDir string) []string {
+func droidEnvironment(env []string, _ Route, secret, configDir string) []string {
 	out := make([]string, 0, len(env)+6)
 	for _, entry := range env {
 		key, _, _ := strings.Cut(entry, "=")

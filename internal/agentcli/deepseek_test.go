@@ -33,7 +33,7 @@ func TestDeepseekEnvironment(t *testing.T) {
 		"DeepSeek_Base_Url=http://egress-proxy:8080",
 		"Model_Relay_Api_Key=stale",
 		"HTTPS_PROXY=http://egress-proxy:3128",
-	}, "http://127.0.0.1:4242", "the-secret", "/tmp/home")
+	}, Route{BaseURL: "http://127.0.0.1:4242"}, "the-secret", "/tmp/home")
 	assert.Equal(t, []string{
 		"PATH=/usr/bin",
 		"DSH_TELEMETRY_DISABLED=1",
@@ -51,9 +51,9 @@ func TestDeepseekEnvironment(t *testing.T) {
 // effort of the step and no retry of the CLI's own.
 func TestDeepseekConfig(t *testing.T) {
 	t.Parallel()
-	attempt := Attempt{Options: map[string]any{"effort": "xhigh"}}
-	useDeepseekConnection(&attempt, "gemini-3-pro")
-	files := deepseekConfig(connection.ProtocolGeminiGenerateContent, "http://127.0.0.1:4242", attempt.Options)
+	files := deepseekConfig(Route{
+		Protocol: connection.ProtocolGeminiGenerateContent, BaseURL: "http://127.0.0.1:4242", Model: "gemini-3-pro", Effort: "xhigh",
+	})
 	assert.JSONEq(t, `[
 		{"insert":[{"id":"dagu-route","name":"@deepseek-ai/dsh-llm-pi-ai/provider","config":{
 			"provider":"dagu","api":"google-generative-ai","baseURL":"http://127.0.0.1:4242/v1beta",

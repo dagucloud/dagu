@@ -91,8 +91,6 @@ const (
 	// piNoSkillsFlag makes pi load no skill that it finds, such as one of
 	// ~/.agents/skills, which it reads beside its agent folder.
 	piNoSkillsFlag = "no-skills"
-	// piEffortKey is the step key that becomes the thinking level.
-	piEffortKey = "effort"
 	// piXHigh is the thinking level that pi applies only to a model that
 	// maps it, and the highest effort level that pi accepts.
 	piXHigh = "xhigh"
@@ -110,20 +108,17 @@ var piAPIs = map[connection.Protocol]string{
 	connection.ProtocolOpenAIChat:        "openai-completions",
 }
 
-// usePiConnection sets the options of an attempt of pi on a model
-// connection: the provider is dagu, the model ID, its own or an inherited
-// llm.model, passes as written, effort becomes the thinking level, and no
-// project-local file, instruction file, or skill that pi finds loads.
-func usePiConnection(a *Attempt, model string) {
-	if model != "" {
-		// The options hold scalars as their YAML types, so a model ID such
-		// as "false" would otherwise be a bool and pass no flag.
-		a.Options[piModelFlag] = model
+// usePiConnection sets the options of an attempt of pi on route: the
+// provider is dagu, the model ID of route passes as written, its effort
+// level becomes the thinking level, and no project-local file, instruction
+// file, or skill that pi finds loads.
+func usePiConnection(a *Attempt, route Route) {
+	if route.Model != "" {
+		a.Options[piModelFlag] = route.Model
 	}
-	if effort, _ := a.Options[piEffortKey].(string); effort != "" {
-		a.Options[piThinkingFlag] = effort
+	if route.Effort != "" {
+		a.Options[piThinkingFlag] = route.Effort
 	}
-	delete(a.Options, piEffortKey)
 	a.Options[piNoApproveFlag] = true
 	a.Options[piNoContextFilesFlag] = true
 	a.Options[piNoSkillsFlag] = true
@@ -134,22 +129,21 @@ func usePiConnection(a *Attempt, model string) {
 
 // piConfig returns the config of pi in its agent folder: piSettings, and
 // models.json with the provider dagu as its only provider, which sends the
-// requests of the model of options to the relay at baseURL in protocol,
-// with the secret of relayKeyEnv as its key. The model reasons, and
-// accepts every level up to xhigh, when options set a thinking level,
-// since pi lowers a level that the model does not declare. pi expands
-// variables and runs commands in the key and the headers only, so the
-// model ID, which a run can set, reaches the CLI as written.
-func piConfig(protocol connection.Protocol, baseURL string, options map[string]any) map[string][]byte {
-	model, _ := options[piModelFlag].(string)
-	entry := map[string]any{"id": model}
-	if _, ok := options[piThinkingFlag]; ok {
+// requests of the model of route to its relay in its protocol, with the
+// secret of relayKeyEnv as its key. The model reasons, and accepts every
+// level up to xhigh, when route has an effort level, since pi lowers a
+// level that the model does not declare. pi expands variables and runs
+// commands in the key and the headers only, so the model ID, which a run
+// can set, reaches the CLI as written.
+func piConfig(route Route) map[string][]byte {
+	entry := map[string]any{"id": route.Model}
+	if route.Effort != "" {
 		entry["reasoning"] = true
 		entry["thinkingLevelMap"] = map[string]string{piXHigh: piXHigh}
 	}
 	content, _ := json.Marshal(map[string]any{"providers": map[string]any{piProvider: map[string]any{
-		"baseUrl": baseURL,
-		"api":     piAPIs[protocol],
+		"baseUrl": route.BaseURL,
+		"api":     piAPIs[route.Protocol],
 		"apiKey":  "$" + relayKeyEnv,
 		"models":  []any{entry},
 	}}})
@@ -162,7 +156,7 @@ func piConfig(protocol connection.Protocol, baseURL string, options map[string]a
 // Windows reads them: the first names another login and other settings,
 // the second other sessions, and the last can rename the first. The
 // relay's address is in the models.json of configDir.
-func piEnvironment(env []string, _, secret, configDir string) []string {
+func piEnvironment(env []string, _ Route, secret, configDir string) []string {
 	out := make([]string, 0, len(env)+4)
 	for _, entry := range env {
 		key, _, _ := strings.Cut(entry, "=")

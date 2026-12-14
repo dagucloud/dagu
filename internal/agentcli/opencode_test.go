@@ -54,14 +54,15 @@ func TestOpenCodeConfig(t *testing.T) {
 	for protocol, want := range tests {
 		t.Run(string(protocol), func(t *testing.T) {
 			t.Parallel()
-			dagu := openCodeProviderOf(t, openCodeConfig(protocol, "http://127.0.0.1:4242", map[string]any{"model": "dagu/claude-sonnet-4-6"}))
+			dagu := openCodeProviderOf(t, openCodeConfig(Route{Protocol: protocol, BaseURL: "http://127.0.0.1:4242", Model: "claude-sonnet-4-6"}))
 			assert.Equal(t, want.npm, dagu.Package)
 			assert.Equal(t, want.baseURL, dagu.Settings.BaseURL)
 			assert.Equal(t, map[string]map[string]any{"claude-sonnet-4-6": {}}, dagu.Models)
 		})
 	}
-	dagu := openCodeProviderOf(t, openCodeConfig(connection.ProtocolAnthropicMessages, "http://127.0.0.1:4242",
-		map[string]any{"model": "dagu/claude-sonnet-4-6#high"}))
+	dagu := openCodeProviderOf(t, openCodeConfig(Route{
+		Protocol: connection.ProtocolAnthropicMessages, BaseURL: "http://127.0.0.1:4242", Model: "claude-sonnet-4-6", Effort: "high",
+	}))
 	assert.Equal(t, map[string]map[string]any{"claude-sonnet-4-6": {"capabilities": map[string]any{
 		"reasoning": map[string]any{"supported": true, "effort": []any{"high"}},
 	}}}, dagu.Models)
@@ -97,7 +98,7 @@ func TestOpenCodeEnvironment(t *testing.T) {
 		"xdg_cache_home=/home/user/.cache",
 		"Model_Relay_Api_Key=stale",
 		"HTTPS_PROXY=http://egress-proxy:3128",
-	}, "http://127.0.0.1:4242", "the-secret", "/tmp/home")
+	}, Route{BaseURL: "http://127.0.0.1:4242"}, "the-secret", "/tmp/home")
 	assert.Equal(t, []string{
 		"PATH=/usr/bin",
 		"HTTPS_PROXY=http://egress-proxy:3128",
@@ -121,7 +122,7 @@ func TestOpenCodeEnvironment(t *testing.T) {
 func TestOpenCodeConfigModelID(t *testing.T) {
 	t.Parallel()
 	for _, model := range []string{"{env:HOME}", "{file:/etc/passwd}", "a}b{"} {
-		env := openCodeConfig(connection.ProtocolAnthropicMessages, "http://127.0.0.1:4242", map[string]any{"model": "dagu/" + model})
+		env := openCodeConfig(Route{Protocol: connection.ProtocolAnthropicMessages, BaseURL: "http://127.0.0.1:4242", Model: model})
 		content := strings.TrimPrefix(env[0], "OPENCODE_CONFIG_CONTENT=")
 		assert.NotContains(t, content, model)
 		assert.Equal(t, 1, strings.Count(content, "{env:"), "only the adapter's own apiKey is a reference")
@@ -146,8 +147,8 @@ func TestOpenCodeCommand(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, []string{"TOOL_BRIDGE_AUTH=s1", "MCP_GATEWAY_AUTH=s2"}, delivery.Env)
 
-	attempt := Attempt{Options: map[string]any{"effort": "high"}}
-	useOpenCodeConnection(&attempt, "claude-sonnet-4-6")
+	attempt := Attempt{Options: map[string]any{}}
+	useOpenCodeConnection(&attempt, Route{Model: "claude-sonnet-4-6", Effort: "high"})
 	files := memFiles{}
 	command, err := openCodeCommand(Input{
 		Attempt: attempt, Files: files, Prompt: "-review the diff", SystemFile: "/read-only/system.md",

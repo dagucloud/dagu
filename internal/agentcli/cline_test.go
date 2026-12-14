@@ -31,7 +31,7 @@ func TestClineEnvironment(t *testing.T) {
 		"OPENAI_API_KEY=key",
 		"GOOGLE_GENERATIVE_AI_API_KEY=key",
 		"HTTPS_PROXY=http://egress-proxy:3128",
-	}, "http://127.0.0.1:4242", "the-secret", "/tmp/home")
+	}, Route{BaseURL: "http://127.0.0.1:4242"}, "the-secret", "/tmp/home")
 	assert.Equal(t, []string{
 		"PATH=/usr/bin",
 		"HTTPS_PROXY=http://egress-proxy:3128",
@@ -59,8 +59,8 @@ func TestClineCommand(t *testing.T) {
 	require.True(t, ok)
 	home, agentDir := t.TempDir(), t.TempDir()
 	files := clineTestFiles(home)
-	attempt := Attempt{Options: map[string]any{"provider": "cline", "effort": "high"}}
-	cli.Model.Use(&attempt, "claude-sonnet")
+	attempt := Attempt{Options: map[string]any{"provider": "cline"}}
+	cli.Model.Use(&attempt, Route{Model: "claude-sonnet", Effort: "high"})
 	servers := []Server{
 		{Name: BridgeServer, URL: "http://127.0.0.1:4243/mcp", Secret: "bridge-secret", CallTimeout: 90500 * time.Millisecond},
 		{Name: GatewayServer, URL: "http://127.0.0.1:4244/mcp", Secret: "gateway-secret"},

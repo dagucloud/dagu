@@ -32,6 +32,14 @@ import (
 // gateway, so the CLI never falls back to its own sign-in.
 var errNoModelGateway = errors.New("this run has no model gateway, which a model connection needs")
 
+// modelKey and effortKey are the keys of the model and the effort level of
+// an attempt, which reach the CLI of an attempt on a model connection only
+// through its route.
+const (
+	modelKey  = "model"
+	effortKey = "effort"
+)
+
 // checkModelConnections returns the model connections that the attempts of
 // step use, llm.connection included under ai.require_connections. It fails the step before any CLI starts when an attempt has an
 // option that conflicts with its connection, runs in a container, or has no
@@ -70,15 +78,17 @@ func checkModelConnections(ctx context.Context, step ir.Step, dag *ir.DAG) ([]ag
 }
 
 // useModelConnection sets cfg, the attempt of use, on its model connection:
-// connection is no flag, the CLI runs, never a managed server, and the
-// adapter sets the options of the connection.
+// the CLI runs, never a managed server, and the connection, the model and
+// the effort level are no flags, since the route of each attempt passes
+// them.
 func useModelConnection(cfg *providerConfig, use agentcli.ModelConnection) {
 	cfg.connection = use.Name
 	cfg.managed, cfg.required, cfg.modeReason = false, false, ""
-	delete(cfg.flags, ir.HarnessConnectionKey)
-	attempt := agentcli.Attempt{Options: cfg.flags, Args: cfg.args}
-	cfg.cli.Model.Use(&attempt, use.Model)
-	cfg.args = attempt.Args
+	cfg.model = use.Model
+	cfg.effort, _ = cfg.flags[effortKey].(string)
+	for _, key := range []string{ir.HarnessConnectionKey, modelKey, effortKey} {
+		delete(cfg.flags, key)
+	}
 }
 
 // modelConnection is the relay and the config directory of one attempt of
@@ -87,6 +97,7 @@ type modelConnection struct {
 	name    string
 	adapter *agentcli.ModelAdapter
 	relay   *aigateway.Relay
+	route   agentcli.Route
 	// configDir is the private folder of the attempt.
 	configDir string
 	// config holds the variables of the CLI's config, from the adapter's
@@ -133,8 +144,9 @@ func (e *harnessExecutor) startModelConnection(ctx context.Context, cfg provider
 		_ = relay.Close()
 		return nil, fmt.Errorf("connection %q: %w", name, err)
 	}
+	route := agentcli.Route{Protocol: protocol, BaseURL: relay.URL(), Model: cfg.model, Effort: cfg.effort}
 	if adapter.Files != nil {
-		contents := adapter.Files(protocol, relay.URL(), cfg.flags)
+		contents := adapter.Files(route)
 		for _, fileName := range slices.Sorted(maps.Keys(contents)) {
 			if _, err := files.Private(fileName, contents[fileName]); err != nil {
 				_ = relay.Close()
@@ -144,28 +156,31 @@ func (e *harnessExecutor) startModelConnection(ctx context.Context, cfg provider
 	}
 	var config []string
 	if adapter.Config != nil {
-		config = append(config, adapter.Config(protocol, relay.URL(), cfg.flags)...)
+		config = append(config, adapter.Config(route)...)
 	}
 	return &modelConnection{
-		name: name, adapter: adapter, relay: relay, configDir: configDir, config: config, stepLog: stepLog,
+		name: name, adapter: adapter, relay: relay, route: route, configDir: configDir, config: config, stepLog: stepLog,
 	}, nil
 }
 
-// flags returns the options of the attempt that point its CLI at the
-// relay. flags stays as it is, since the step's later attempts read it.
-func (c *modelConnection) flags(flags map[string]any) map[string]any {
-	if c.adapter.RelayOptions == nil {
-		return flags
+// attempt returns the options and the arguments of cfg with those that the
+// adapter sets for the route of the attempt. cfg stays as it is, since the
+// step's later attempts read it.
+func (c *modelConnection) attempt(cfg providerConfig) agentcli.Attempt {
+	attempt := agentcli.Attempt{Options: maps.Clone(cfg.flags), Args: slices.Clone(cfg.args)}
+	if attempt.Options == nil {
+		attempt.Options = map[string]any{}
 	}
-	flags = maps.Clone(flags)
-	c.adapter.RelayOptions(flags, c.relay.URL())
-	return flags
+	if c.adapter.Use != nil {
+		c.adapter.Use(&attempt, c.route)
+	}
+	return attempt
 }
 
 // environ returns env with the relay as the CLI's only route and
 // credential, and the attempt's config directory and config.
 func (c *modelConnection) environ(env []string) []string {
-	return append(c.adapter.Environ(env, c.relay.URL(), c.relay.Secret(), c.configDir), c.config...)
+	return append(c.adapter.Environ(env, c.route, c.relay.Secret(), c.configDir), c.config...)
 }
 
 // failed returns err of the attempt with the connection and the reason that

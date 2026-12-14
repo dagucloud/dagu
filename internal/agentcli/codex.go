@@ -28,12 +28,11 @@ func init() {
 		},
 		SkillAgent: &SkillAgent{ID: "codex"},
 		Model: &ModelAdapter{
-			Protocols:    []connection.Protocol{connection.ProtocolOpenAIResponses},
-			Conflicts:    []string{codexConfigFlag, "profile", "oss", "local-provider", "remote", "remote-auth-token-env", "cloud"},
-			HostCheck:    checkCodexHost,
-			Use:          useCodexConnection,
-			RelayOptions: codexRelayOptions,
-			Environ:      codexEnvironment,
+			Protocols: []connection.Protocol{connection.ProtocolOpenAIResponses},
+			Conflicts: []string{codexConfigFlag, "profile", "oss", "local-provider", "remote", "remote-auth-token-env", "cloud"},
+			HostCheck: checkCodexHost,
+			Use:       useCodexConnection,
+			Environ:   codexEnvironment,
 		},
 		MCP: &MCP{
 			Prefix: mcpToolPrefix,
@@ -76,37 +75,25 @@ const (
 	// value is TOML. It is an option_conflict for a step on a connection,
 	// so only the adapter sets it.
 	codexConfigFlag = "config"
-	// codexEffortKey is the step key that becomes model_reasoning_effort.
-	codexEffortKey = "effort"
 )
 
-// useCodexConnection sets the options of an attempt of codex on a model
-// connection: the model ID, its own or an inherited llm.model, passes as
-// written, and effort becomes the config value model_reasoning_effort, as
-// codex has no effort flag.
-func useCodexConnection(a *Attempt, model string) {
-	if model != "" {
-		// The options hold scalars as their YAML types, so a model ID such
-		// as "false" would otherwise be a bool and pass no flag.
-		a.Options["model"] = model
+// useCodexConnection sets the options of an attempt of codex on route: the
+// model ID passes as written, the effort level becomes the config value
+// model_reasoning_effort, as codex has no effort flag, and the model
+// provider dagu sends the Responses requests of codex to the relay with the
+// secret of relayKeyEnv as its bearer key.
+func useCodexConnection(a *Attempt, route Route) {
+	if route.Model != "" {
+		a.Options["model"] = route.Model
 	}
 	var config []string
-	if effort, _ := a.Options[codexEffortKey].(string); effort != "" {
-		config = append(config, "model_reasoning_effort="+strconv.Quote(effort))
+	if route.Effort != "" {
+		config = append(config, "model_reasoning_effort="+strconv.Quote(route.Effort))
 	}
-	delete(a.Options, codexEffortKey)
-	a.Options[codexConfigFlag] = config
-}
-
-// codexRelayOptions selects the model provider dagu, which sends the
-// Responses requests of codex to the relay at baseURL with the secret of
-// relayKeyEnv as its bearer key.
-func codexRelayOptions(options map[string]any, baseURL string) {
-	config, _ := options[codexConfigFlag].([]string)
-	options[codexConfigFlag] = append(slices.Clone(config),
+	a.Options[codexConfigFlag] = append(config,
 		`model_provider="dagu"`,
 		fmt.Sprintf(`model_providers.dagu={name="dagu",base_url=%s,env_key=%s,wire_api="responses"}`,
-			strconv.Quote(baseURL), strconv.Quote(relayKeyEnv)),
+			strconv.Quote(route.BaseURL), strconv.Quote(relayKeyEnv)),
 	)
 }
 
@@ -116,7 +103,7 @@ func codexRelayOptions(options map[string]any, baseURL string) {
 // letter case, as Windows reads them: OPENAI_API_KEY, OPENAI_BASE_URL, and
 // CODEX_API_KEY among them can give the CLI another route or credential.
 // The relay's address is in the CLI's arguments.
-func codexEnvironment(env []string, _, secret, home string) []string {
+func codexEnvironment(env []string, _ Route, secret, home string) []string {
 	out := make([]string, 0, len(env)+4)
 	for _, entry := range env {
 		key, _, _ := strings.Cut(entry, "=")

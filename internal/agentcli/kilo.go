@@ -31,12 +31,11 @@ func init() {
 				connection.ProtocolAnthropicMessages, connection.ProtocolOpenAIResponses,
 				connection.ProtocolGeminiGenerateContent, connection.ProtocolOpenAIChat,
 			},
-			Conflicts:    []string{"attach", "cloud-fork"},
-			HostCheck:    checkKiloHost,
-			Use:          useKiloConnection,
-			RelayOptions: kiloRelayOptions,
-			Environ:      kiloEnvironment,
-			Config:       kiloConfig,
+			Conflicts: []string{"attach", "cloud-fork"},
+			HostCheck: checkKiloHost,
+			Use:       useKiloConnection,
+			Environ:   kiloEnvironment,
+			Config:    kiloConfig,
 		},
 		MCP: &MCP{
 			Prefix: kiloToolPrefix,
@@ -89,8 +88,6 @@ const (
 	// kiloVariantFlag selects a variant of the model, which the adapter's
 	// config defines for the effort of the step.
 	kiloVariantFlag = "variant"
-	// kiloEffortKey is the step key that becomes the variant.
-	kiloEffortKey = "effort"
 )
 
 // kiloHomeEnvs name the folders where kilo reads its global config and
@@ -136,51 +133,40 @@ func kiloReasoningEffort(level string) kiloObject {
 	return kiloObject{{key: "reasoningEffort", value: level}}
 }
 
-// useKiloConnection sets the options of an attempt of kilo on a model
-// connection: the model ID, its own or an inherited llm.model, passes as
-// written, and effort becomes the variant.
-func useKiloConnection(a *Attempt, model string) {
-	if model != "" {
-		// The options hold scalars as their YAML types, so a model ID such
-		// as "false" would otherwise be a bool and pass no flag.
-		a.Options[kiloModelFlag] = model
+// useKiloConnection sets the options of an attempt of kilo on route: the
+// model is the model of route of the provider dagu, which points at the
+// relay, and the effort level of route becomes the variant.
+func useKiloConnection(a *Attempt, route Route) {
+	if route.Model != "" {
+		a.Options[kiloModelFlag] = kiloProvider + "/" + route.Model
 	}
-	if effort, _ := a.Options[kiloEffortKey].(string); effort != "" {
-		a.Options[kiloVariantFlag] = effort
-	}
-	delete(a.Options, kiloEffortKey)
-}
-
-// kiloRelayOptions makes the model of options a model of the provider dagu,
-// which points at the relay.
-func kiloRelayOptions(options map[string]any, _ string) {
-	if model, _ := options[kiloModelFlag].(string); model != "" {
-		options[kiloModelFlag] = kiloProvider + "/" + model
+	if route.Effort != "" {
+		a.Options[kiloVariantFlag] = route.Effort
 	}
 }
 
 // kiloConfig returns the config of kilo whose only provider, dagu, sends the
-// requests of the model of options to the relay at baseURL in protocol,
-// with the secret of relayKeyEnv as its key. The variant of options is a
-// variant of the model that sets the effort option of the package of
-// protocol, since kilo passes over a variant that it does not know. The
-// model ID and the variant reach the CLI as written.
-func kiloConfig(protocol connection.Protocol, baseURL string, options map[string]any) []string {
-	pkg := kiloPackages[protocol]
+// requests of the model of route to its relay in its protocol, with the
+// secret of relayKeyEnv as its key. The effort level of route is a variant
+// of the model that sets the effort option of the package of the protocol,
+// since kilo passes over a variant that it does not know. The model ID and
+// the variant reach the CLI as written.
+func kiloConfig(route Route) []string {
+	pkg := kiloPackages[route.Protocol]
 	var models kiloObject
-	if model, _ := options[kiloModelFlag].(string); model != "" {
+	if route.Model != "" {
 		var settings kiloObject
-		if variant, _ := options[kiloVariantFlag].(string); variant != "" {
-			settings = kiloObject{{key: "variants", value: kiloObject{{key: variant, value: pkg.effort(variant)}}}}
+		if route.Effort != "" {
+			settings = kiloObject{{key: "variants", value: kiloObject{{key: route.Effort, value: pkg.effort(route.Effort)}}}}
 		}
-		models = kiloObject{{key: model, value: settings}}
+		models = kiloObject{{key: route.Model, value: settings}}
 	}
 	content, _ := json.Marshal(map[string]any{
 		"enabled_providers": []string{kiloProvider},
 		"provider": map[string]any{kiloProvider: map[string]any{
 			"npm": pkg.npm,
 			"options": map[string]any{
-				"baseURL": baseURL + pkg.path,
+				"baseURL": route.BaseURL + pkg.path,
 				"apiKey":  "{env:" + relayKeyEnv + "}",
 			},
 			"models": models,
@@ -195,7 +181,7 @@ func kiloConfig(protocol connection.Protocol, baseURL string, options map[string
 // letter case, as Windows reads them, but the permission rules: KILO_CONFIG,
 // KILO_CONFIG_DIR and KILO_CONFIG_CONTENT among them can give the CLI
 // another route or credential. The relay's address is in the CLI's config.
-func kiloEnvironment(env []string, _, secret, home string) []string {
+func kiloEnvironment(env []string, _ Route, secret, home string) []string {
 	out := make([]string, 0, len(env)+len(kiloHomeEnvs)+len(kiloAdapterSwitches)+3)
 	for _, entry := range env {
 		key, _, _ := strings.Cut(entry, "=")

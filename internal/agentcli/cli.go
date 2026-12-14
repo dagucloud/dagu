@@ -62,7 +62,7 @@ func define(c CLI) *CLI {
 	if c.Name == "" || c.Harness.Binary == "" {
 		panic(fmt.Sprintf("agentcli: CLI %q needs a name and a binary", c.Name))
 	}
-	if m := c.Model; m != nil && (len(m.Protocols) == 0 || m.Use == nil || m.Environ == nil) {
+	if m := c.Model; m != nil && (len(m.Protocols) == 0 || m.Environ == nil) {
 		panic(fmt.Sprintf("agentcli: the model adapter of CLI %q is incomplete", c.Name))
 	}
 	if m := c.MCP; m != nil && (m.Prefix == nil || m.MaxToolName <= 0 || m.Deliver == nil ||

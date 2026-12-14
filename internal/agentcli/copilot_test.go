@@ -26,7 +26,7 @@ func TestCopilotEnvironment(t *testing.T) {
 		"copilot_providers_config=/home/user/providers.json",
 		"Copilot_Allow_All=true",
 		"COPILOT_HOME=/home/user/.copilot",
-	}, "http://127.0.0.1:4242", "the-secret", "/tmp/home")
+	}, Route{BaseURL: "http://127.0.0.1:4242"}, "the-secret", "/tmp/home")
 	assert.Equal(t, []string{
 		"PATH=/usr/bin",
 		"COPILOT_CACHE_HOME=/var/cache/copilot",
