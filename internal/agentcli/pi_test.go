@@ -6,11 +6,13 @@ package agentcli
 import (
 	"encoding/json"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/dagucloud/dagu/v2/internal/connection"
+	"github.com/dagucloud/dagu/v2/internal/ir"
 )
 
 // piProviders is the part of models.json that the adapter writes.
@@ -77,4 +79,81 @@ func TestPiEnvironment(t *testing.T) {
 		"PI_CODING_AGENT_DIR=/tmp/config",
 		"MODEL_RELAY_API_KEY=the-secret",
 	}, env)
+}
+
+// memFiles keeps the files of an attempt by name.
+type memFiles map[string][]byte
+
+func (f memFiles) Private(name string, content []byte) (string, error) {
+	f[name] = content
+	return "/config/" + name, nil
+}
+
+func (f memFiles) ReadOnly(name string, content []byte) (string, error) {
+	f[name] = content
+	return "/read-only/" + name, nil
+}
+
+// An attempt of pi on its model connection runs the prompt in JSON mode
+// with the adapter's options, the system text as a file, and only the
+// built-in tools of the step and the tools of the loopback MCP servers. A
+// prompt that starts with "/" gets a leading space, so pi runs no command.
+func TestPiCommand(t *testing.T) {
+	t.Parallel()
+	attempt := Attempt{Options: map[string]any{"effort": "high"}}
+	usePiConnection(&attempt, "claude-sonnet-4-6")
+	servers := []Server{{Name: BridgeServer, URL: "http://127.0.0.1:1/mcp"}, {Name: GatewayServer, URL: "http://127.0.0.1:2/mcp"}}
+	delivery, err := piDeliver(servers, memFiles{})
+	require.NoError(t, err)
+
+	command, err := piCommand(Input{
+		Attempt: attempt, Prompt: "/review the diff", SystemFile: "/read-only/system.md",
+		Tools:   &ir.AgentCLIConfig{Builtin: &ir.BuiltinTools{Read: true, Edit: true}},
+		Servers: servers, MCP: delivery,
+	})
+	require.NoError(t, err)
+	assert.Equal(t, []string{
+		"--mode", "json", "--no-session", "--offline", "--no-prompt-templates", "--no-extensions",
+		"--extension", "builtin:mcp", "--provider", "dagu",
+		"--model", "claude-sonnet-4-6", "--no-approve", "--no-context-files", "--no-skills", "--thinking", "high",
+		"--append-system-prompt", "/read-only/system.md",
+		"--tools", "read,edit,mcp__dagu__*,mcp__dagu_gateway__*",
+		"--", " /review the diff",
+	}, command.Args)
+	assert.Nil(t, command.Stdin)
+}
+
+// pi needs rg and fd for its tools grep and find, and cannot download
+// them, so a step with search fails before pi starts while one is missing.
+func TestPiCommandSearch(t *testing.T) {
+	t.Setenv("PATH", t.TempDir())
+	_, err := piCommand(Input{Tools: &ir.AgentCLIConfig{Builtin: &ir.BuiltinTools{Search: true}}})
+	require.ErrorContains(t, err, "runs rg, which is not on the PATH")
+}
+
+// The mcp.json of an attempt gives the model each tool of the bridge
+// directly, with the secret in a variable. A call may last as long as the
+// step: pi keeps no limit of 2147484 seconds or more, and never connects
+// to a server with one.
+func TestPiDeliver(t *testing.T) {
+	t.Parallel()
+	for timeout, want := range map[time.Duration]int64{
+		0:                     86400,
+		90*time.Second + 1:    91,
+		1000 * 24 * time.Hour: 2147483,
+	} {
+		files := memFiles{}
+		delivery, err := piDeliver([]Server{{Name: BridgeServer, URL: "http://127.0.0.1:1/mcp", Secret: "s1", CallTimeout: timeout}}, files)
+		require.NoError(t, err)
+		assert.Equal(t, []string{"TOOL_BRIDGE_AUTH=s1"}, delivery.Env)
+
+		var config struct {
+			MCPServers map[string]piMCPServer `json:"mcpServers"`
+		}
+		require.NoError(t, json.Unmarshal(files["mcp.json"], &config))
+		assert.Equal(t, map[string]piMCPServer{BridgeServer: {
+			URL: "http://127.0.0.1:1/mcp", Headers: map[string]string{"Authorization": "Bearer ${TOOL_BRIDGE_AUTH}"},
+			Exposure: "direct", Timeout: want,
+		}}, config.MCPServers, timeout)
+	}
 }
