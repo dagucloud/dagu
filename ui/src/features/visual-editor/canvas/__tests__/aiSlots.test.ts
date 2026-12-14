@@ -208,6 +208,34 @@ steps:
     ).toEqual({ name: 'gpt', via: 'shared', more: 0 });
   });
 
+  // The loader reads the block with its aliases resolved.
+  it("reads the aliases of the DAG's llm block", () => {
+    expect(
+      modelOf(
+        yamlGraph(`
+env: { MODEL: &m gpt-4o }
+llm: { provider: openai, model: *m }
+steps:
+  - action: chat.completion
+    with: { prompt: hi }
+`)
+      )
+    ).toEqual({ name: 'gpt-4o', via: 'openai', more: 0 });
+
+    const graph = withAiSlots(
+      yamlGraph(`
+x-llm: &llm { provider: openai, model: gpt-4o }
+llm: *llm
+steps:
+  - action: chat.completion
+    with: { prompt: hi }
+`),
+      true
+    );
+    expect(modelOf(graph)).toEqual({ name: 'gpt-4o', via: 'openai', more: 0 });
+    expect(subKeys(graph)).toEqual([subNodeKey('steps[0]', 'model')]);
+  });
+
   // A chat step with no keys of its own takes the DAG's tools and skills
   // with its model: an entry of its own would replace them all.
   it('draws no "+" on a step that takes the DAG\'s llm block', () => {

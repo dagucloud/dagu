@@ -12,11 +12,13 @@ import type { StepFlowNode } from '../types';
 /**
  * The small round "+" of a Tools or Skills slot with no entry. A click opens
  * the section of the slot in the form of the step, with the control that
- * adds an entry focused: the form is the only place to pick one.
+ * adds an entry focused: the form is the only place to pick one. It is
+ * disabled while the canvas cannot edit, as when a YAML error freezes it,
+ * and keeps its place.
  */
 function AddSubNodeComponent({ data }: NodeProps<StepFlowNode>) {
   const { ts } = useI18n();
-  const { onCommand } = useCanvasActions();
+  const { editable, onCommand } = useCanvasActions();
   const { node } = data;
   const sub = node.sub;
   if (!sub || sub.slot === 'model') return null;
@@ -35,6 +37,8 @@ function AddSubNodeComponent({ data }: NodeProps<StepFlowNode>) {
         kind="add"
         aria-label={label}
         title={label}
+        disabled={!editable}
+        className="disabled:opacity-50"
         onClick={() =>
           onCommand({
             kind: 'openInspector',

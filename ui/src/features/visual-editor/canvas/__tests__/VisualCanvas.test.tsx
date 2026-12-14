@@ -2492,6 +2492,16 @@ describe('VisualCanvas AI slots', () => {
     expect(screen.queryByRole('button', { name: /^Add a / })).toBeNull();
   });
 
+  // A YAML error freezes the last valid graph: its "+" keep their place and
+  // open nothing.
+  it('disables the "+" of a frozen canvas', () => {
+    const { props } = renderCanvas({ graph: agentGraph, frozen: true });
+    const add = screen.getByRole('button', { name: 'Add a tool to ask' });
+    expect(add).toBeDisabled();
+    fireEvent.click(add);
+    expect(props.onCommand).not.toHaveBeenCalled();
+  });
+
   // The Model link ends at the round icon and never crosses its text: top to
   // bottom at the side of the icon, left to right under it, where the text
   // sits over the icon.

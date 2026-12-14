@@ -4,6 +4,7 @@
 import {
   LineCounter,
   Scalar,
+  isAlias,
   isMap,
   isNode,
   isPair,
@@ -170,13 +171,20 @@ function stringAt(map: unknown, key: string): string | undefined {
 function modelDefaultsOf(doc: Document): ModelDefaults | undefined {
   if (!isMap(doc.contents)) return undefined;
   const defaults: ModelDefaults = {};
-  const llm = doc.contents.get('llm');
+  // The block with its aliases resolved, as the loader reads it.
+  const node = doc.contents.get('llm', true);
+  const llm = isAlias(node) ? node.resolve(doc) : node;
   if (isMap(llm)) {
+    const block = llm.toJS(doc) as Record<string, unknown>;
+    const text = (key: string) => {
+      const value = block[key];
+      return typeof value === 'string' ? value : undefined;
+    };
     defaults.llm = {
-      connection: stringAt(llm, 'connection'),
-      model: stringAt(llm, 'model'),
-      replacesConnection: llm.has('provider') || isSeq(llm.get('model')),
-      block: llm.toJSON() as Record<string, unknown>,
+      connection: text('connection'),
+      model: text('model'),
+      replacesConnection: 'provider' in block || Array.isArray(block.model),
+      block,
     };
   }
   const harness = doc.contents.get('harness');
