@@ -152,7 +152,8 @@ func definedDAG(name, description string, params ...string) *ir.DAG {
 }
 
 // startTestBridge starts a bridge for the local DAGs lookup, quiet and boom,
-// as the tools of an agent step. The entry lookup fixes the input ID.
+// as the tools of an agent step. The entry lookup fixes the input ID and
+// leaves QUERY to the agent.
 func startTestBridge(t *testing.T, runs *childRuns) *Bridge {
 	t.Helper()
 	bridge, _ := startTestBridgeWith(t, runs, 0, "", nil)
@@ -165,7 +166,7 @@ func startTestBridgeWith(t *testing.T, runs *childRuns, maxToolCalls int, skills
 	t.Helper()
 
 	locals := map[string]*ir.DAG{
-		"lookup": definedDAG("lookup", "Look up a ticket", "ID"),
+		"lookup": definedDAG("lookup", "Look up a ticket", "ID", "QUERY"),
 		"boom":   definedDAG("boom", "Always fails"),
 		"quiet":  definedDAG("quiet", "Publishes nothing"),
 	}
@@ -178,7 +179,7 @@ func startTestBridgeWith(t *testing.T, runs *childRuns, maxToolCalls int, skills
 	ctx = sandbox.WithStep(ctx, step)
 
 	registry, err := BuildAgentToolRegistry(ctx, []ir.ToolEntry{
-		{Kind: ir.ToolEntryDAG, Name: "lookup", DAG: "lookup", Params: map[string]ir.ToolParam{"ID": {Value: "c-42"}}},
+		{Kind: ir.ToolEntryDAG, Name: "lookup", DAG: "lookup", Params: map[string]ir.ToolParam{"ID": {Value: "c-42"}, "QUERY": {FromAI: true}}},
 		dagEntry("boom"),
 		dagEntry("quiet"),
 	}, skills)
@@ -273,12 +274,13 @@ func TestBridgeAuth(t *testing.T) {
 	assert.Empty(t, lastSession, "the bridge keeps no session")
 }
 
-// tools/list returns the catalog with no input, since the entries fix every
-// input. A call runs the DAG that the catalog checked as a child run outside
-// the sandbox, in a work directory of its own, with the fixed inputs, and
-// returns the outputs as JSON, {} for none. An unknown tool, a call with
-// arguments and a failed child run give a result with isError true that holds
-// no secret, and the bridge keeps serving.
+// tools/list returns the catalog with the inputs that the entries leave to
+// the agent. A call runs the DAG that the catalog checked as a child run
+// outside the sandbox, in a work directory of its own, with the fixed inputs
+// and the arguments of the agent as its params, and returns the outputs as
+// JSON, {} for none. An unknown tool, an argument for a fixed input and a
+// failed child run give a result with isError true that holds no secret, and
+// the bridge keeps serving.
 func TestBridgeCallsTheTools(t *testing.T) {
 	t.Parallel()
 
@@ -301,8 +303,9 @@ func TestBridgeCallsTheTools(t *testing.T) {
 	schema, err := json.Marshal(lookup.InputSchema)
 	require.NoError(t, err)
 	assert.NotContains(t, string(schema), `"ID"`, "a fixed input is not in the schema")
+	assert.Contains(t, string(schema), `"QUERY"`, "an input left to the agent is in the schema")
 
-	text, isError := call(t, ctx, session, "lookup", nil)
+	text, isError := call(t, ctx, session, "lookup", map[string]any{"QUERY": "refund"})
 	assert.False(t, isError)
 	assert.JSONEq(t, `{"answer":"42"}`, text)
 	text, isError = call(t, ctx, session, "quiet", map[string]any{})
@@ -315,7 +318,7 @@ func TestBridgeCallsTheTools(t *testing.T) {
 		want       string
 	}{
 		{"unknown tool", "hidden", nil, `tool "hidden" not found`},
-		{"arguments", "lookup", map[string]any{"ID": "other"}, "tool call refused: a tool of agent.run takes no arguments until D03 (#4189) decides how a tool DAG reads an input that the agent sets"},
+		{"fixed input", "lookup", map[string]any{"ID": "other"}, `tool "lookup" has no input "ID"`},
 		{"failed child run", "boom", nil, "Tool execution failed with status: failed"},
 	} {
 		text, isError := call(t, ctx, session, tc.tool, tc.args)
@@ -328,7 +331,7 @@ func TestBridgeCallsTheTools(t *testing.T) {
 
 	recorded := runs.recorded()
 	require.Len(t, recorded, 3, "a refused call starts no child run")
-	assert.Equal(t, childRun{dag: "lookup", params: `{"ID":"c-42"}`, outsideStep: true, parentWorkDir: testWorkDir,
+	assert.Equal(t, childRun{dag: "lookup", params: `{"ID":"c-42","QUERY":"refund"}`, outsideStep: true, parentWorkDir: testWorkDir,
 		definition: "name: lookup\nsteps:\n  - run: echo lookup\n", baseConfig: "{}\n", sourceFile: "/srv/dags/lookup.yaml"}, recorded[0])
 	assert.Equal(t, "boom", recorded[2].dag)
 

@@ -15,18 +15,13 @@ import (
 )
 
 // The tool bridge runs a tool DAG as a child run outside the sandbox while
-// the CLI agent of the step keeps running. Until D03 (#4189) decides
-// how a tool DAG reads an input that the agent sets, a tool of agent.run takes
-// no input from the agent, and its child run must end within the call.
+// the CLI agent of the step keeps running. Its child run must end within the
+// call.
 
-// checkAgentToolDAG refuses a tool DAG of an agent.run step when visible, the
-// inputs that the entry does not fix, is not empty, when its child run would
-// go to a worker or wait after the call, or when a step of it is not a command
-// step that runs on this host.
-func checkAgentToolDAG(ctx context.Context, dag *ir.DAG, visible []toolParam) error {
-	if len(visible) > 0 {
-		return fmt.Errorf("tool DAG %q: the entry does not fix the input %q, which the agent would set; a tool of agent.run takes no input from the agent until D03 (#4189) decides how a tool DAG reads one", dag.Name, visible[0].Name)
-	}
+// checkAgentToolDAG refuses a tool DAG of an agent.run step when its child run
+// would go to a worker or wait after the call, or when a step of it is not a
+// command step that runs on this host.
+func checkAgentToolDAG(ctx context.Context, dag *ir.DAG) error {
 	if err := checkAgentToolLocal(ctx, dag); err != nil {
 		return err
 	}

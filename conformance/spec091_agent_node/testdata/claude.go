@@ -162,11 +162,10 @@ func bridge(server mcpServer) {
 	fmt.Println(done)
 }
 
-// argumentCalls are the calls of the arguments scenario, in order: one with
-// an argument and one without.
+// argumentCalls are the calls of the arguments scenario: one that sets the
+// input that the entry leaves to the agent.
 var argumentCalls = []bridgeCall{
 	{Name: "lookup", Args: map[string]any{"TICKET": "t-1"}},
-	{Name: "lookup"},
 }
 
 // gatewayCalls are the calls of the gateway scenario, in order.

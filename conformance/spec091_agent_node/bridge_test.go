@@ -223,10 +223,10 @@ func TestCodexBridgeTimeout(t *testing.T) {
 
 // Each DAG of dags gets the checks of a tool DAG when the step starts, and
 // a DAG that fails one fails the step before its CLI starts, with the path
-// of its entry: an input that the entry leaves to the agent, a step that is
-// not a command step of this host or has approval, type: agent, a file that
-// holds another DAG, and a child run that would go to a worker. The step
-// before it runs, so the run was admitted (Spec 091 §Status).
+// of its entry: a step that is not a command step of this host or has
+// approval, type: agent, a file that holds another DAG, and a child run that
+// would go to a worker. The step before it runs, so the run was admitted
+// (Spec 091 §Status).
 func TestBridgeToolDAGChecks(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -234,11 +234,6 @@ func TestBridgeToolDAGChecks(t *testing.T) {
 		// tool is the file of the DAG tool that the step names.
 		tool, want string
 	}{
-		{"input left to the agent", `
-params: [TICKET]
-steps:
-  - run: echo ticket
-`, `the entry does not fix the input "TICKET", which the agent would set`},
 		{"not a command step", `
 steps:
   - id: fetch
@@ -295,30 +290,33 @@ steps:
 	}
 }
 
-// A call of a DAG tool with arguments gets an error result and runs no child
-// run, and the step goes on: a call without arguments runs the tool DAG
-// (Spec 091 §Status).
+// An input that the entry of dags leaves to the agent is in the schema of
+// tools/list, and the argument of the agent for it reaches the tool DAG as
+// a param of its child run (Spec 090 §params).
 func TestBridgeCallWithArguments(t *testing.T) {
 	t.Parallel()
 	p := newProject(t)
 	p.start("bridge_arguments.yaml").ExpectExitCode(0)
 
 	var bridge struct {
+		Tools []struct {
+			InputSchema struct {
+				Properties map[string]any `json:"properties"`
+			} `json:"inputSchema"`
+		} `json:"tools"`
 		Calls []struct {
 			IsError bool   `json:"isError"`
 			Text    string `json:"text"`
 		} `json:"calls"`
 	}
 	require.NoError(t, json.Unmarshal([]byte(p.file("bridge.json")), &bridge))
-	require.Len(t, bridge.Calls, 2)
-	require.True(t, bridge.Calls[0].IsError)
-	require.True(t, strings.HasPrefix(bridge.Calls[0].Text, "tool call refused: a tool of agent.run takes no arguments"), bridge.Calls[0].Text)
-	require.False(t, bridge.Calls[1].IsError, bridge.Calls[1].Text)
-	require.JSONEq(t, `{"ANSWER":"ticket t-42"}`, bridge.Calls[1].Text)
-	// Each run of lookup appends a line to lookup.runs.
-	p.dagu.ExpectTextFileContent("lookup.runs", "ran\n")
+	require.Len(t, bridge.Tools, 1)
+	require.Contains(t, bridge.Tools[0].InputSchema.Properties, "TICKET")
+	require.Len(t, bridge.Calls, 1)
+	require.False(t, bridge.Calls[0].IsError, bridge.Calls[0].Text)
+	require.JSONEq(t, `{"ANSWER":"ticket t-1"}`, bridge.Calls[0].Text)
 
 	children := p.node("bridge_arguments", "review").SubRuns
-	require.Len(t, children, 1, "only the call without arguments ran a child run")
+	require.Len(t, children, 1)
 	require.Equal(t, "lookup", children[0].DAGName)
 }

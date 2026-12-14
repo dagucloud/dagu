@@ -5,12 +5,10 @@ package agenttools
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
-	"strings"
 	"sync"
 	"syscall"
 
@@ -222,9 +220,8 @@ func (b *Bridge) routeCalls(next mcpsdk.MethodHandler) mcpsdk.MethodHandler {
 }
 
 // handleCall runs one tool call, after each call admitted before it. A call
-// over the limit, an unknown tool, a call of a DAG tool with arguments, a
-// failed child run and a failed read of a skill give a result with isError
-// true; the attempt goes on.
+// over the limit, an unknown tool, a failed child run and a failed read of a
+// skill give a result with isError true; the attempt goes on.
 func (b *Bridge) handleCall(ctx context.Context, req *mcpsdk.CallToolRequest) (*mcpsdk.CallToolResult, error) {
 	b.mu.Lock()
 	if b.closed.Load() {
@@ -259,14 +256,7 @@ func (b *Bridge) handleCall(ctx context.Context, req *mcpsdk.CallToolRequest) (*
 	if _, ok := b.known[name]; !ok {
 		return b.errorResult(fmt.Sprintf("tool %q not found", name)), nil
 	}
-	// A tool of skills reads the skill and the file from its arguments.
-	var arguments string
 	skillTool := b.executor.registry.isSkillTool(name)
-	if skillTool {
-		arguments = string(req.Params.Arguments)
-	} else if hasArguments(req.Params.Arguments) {
-		return b.errorResult("tool call refused: a tool of agent.run takes no arguments until D03 (#4189) decides how a tool DAG reads an input that the agent sets"), nil
-	}
 
 	// The call runs under the context of the step, as a child run outside the
 	// sandbox. A request that the client cancels ends the call too.
@@ -278,7 +268,7 @@ func (b *Bridge) handleCall(ctx context.Context, req *mcpsdk.CallToolRequest) (*
 	results := b.executor.ExecuteToolCalls(callCtx, []llmpkg.ToolCall{{
 		ID:       "bridge",
 		Type:     "function",
-		Function: llmpkg.ToolCallFunction{Name: name, Arguments: arguments},
+		Function: llmpkg.ToolCallFunction{Name: name, Arguments: string(req.Params.Arguments)},
 	}})
 	call := results[0]
 	if call.Started {
@@ -297,16 +287,6 @@ func (b *Bridge) handleCall(ctx context.Context, req *mcpsdk.CallToolRequest) (*
 		Content: []mcpsdk.Content{&mcpsdk.TextContent{Text: b.resultText(text)}},
 		IsError: call.Failed,
 	}, nil
-}
-
-// hasArguments reports whether a call sends arguments: anything but nothing,
-// null or an empty object.
-func hasArguments(arguments json.RawMessage) bool {
-	var args map[string]any
-	if err := json.Unmarshal(arguments, &args); err != nil {
-		return len(strings.TrimSpace(string(arguments))) > 0
-	}
-	return len(args) > 0
 }
 
 // resultText masks the secrets in text and cuts it at the result limit.
