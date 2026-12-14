@@ -125,10 +125,10 @@ Implemented so far:
   `connection_forbidden`. A worker reports the consumer `mcp_servers`,
   and a coordinator that serves the gateway states it with each task.
   Under another coordinator, admission asks nothing for a connection
-  that the DAG names only in `mcp_servers`, and a step with
-  `mcp_servers` fails when it starts with `gateway_unavailable`. As in a
-  local run, the gateway opens a session with the server for each call,
-  and closes it when the call ends. The coordinator keeps the state of an
+  that the DAG names only in `mcp_servers`, and a step whose
+  `mcp_servers` names a connection fails when it starts with
+  `gateway_unavailable`. As in a local run, the gateway opens a session
+  with the server for each call, and closes it when the call ends. The coordinator keeps the state of an
   attempt, which removes the tokens it sent from later answers, until the
   attempt reports its end or its lease is gone. It writes the
   process-log line of each call that it receives, and the worker writes
@@ -736,11 +736,11 @@ A CLI step reaches the gateway of its attempt through one listener.
   whether the server got the call, so the call counts as a call and not
   as refused. A failure that the coordinator answers states whether the
   server may have received the call, and counts as in a local run.
-- A step uses the gateway on a worker only in the DAG of its own
+- A step reaches a connection on a worker only in the DAG of its own
   dispatched attempt. A step of a child DAG that runs in the process of
-  its parent fails when it starts with `connection_forbidden`, and the
-  error says to dispatch the child DAG to a worker of its own, such as
-  with `worker_selector`.
+  its parent and names a connection in `mcp_servers` fails when it starts
+  with `connection_forbidden`, and the error says to dispatch the child
+  DAG to a worker of its own, such as with `worker_selector`.
 - A worker reports the connection consumer `mcp_servers` with its polls
   and heartbeats when it serves the gateway, and `mcp_servers.<cli>` for
   each CLI adapter it runs. The coordinator dispatches a DAG with
@@ -749,9 +749,12 @@ A CLI step reaches the gateway of its attempt through one listener.
 - A worker uses the gateway only under a coordinator that states that it
   serves it. Under another coordinator, admission makes no check-only
   request for a connection that the DAG names only in `mcp_servers`, and
-  each step with `mcp_servers` fails when it starts with
-  `gateway_unavailable`, saying that the coordinator must be upgraded.
-  The run's other steps run.
+  each step whose `mcp_servers` names a connection fails when it starts
+  with `gateway_unavailable`, saying that the coordinator must be
+  upgraded. The run's other steps run.
+- These rules hold for an entry that names a connection. A step whose
+  entries are all inline needs neither the coordinator nor admission, as
+  [Inline Entries](#inline-entries) states.
 - The deployment makes a server that trusts its network reachable from
   the coordinator, and not from the worker, directly or through any proxy
   route that the agent can use.
@@ -764,13 +767,19 @@ with these differences:
 
 - The process of the step resolves `url` and the header values, and
   lists and calls the server itself, in a local run and on a worker. The
-  coordinator takes no part, and admission makes no connection check.
+  coordinator takes no part, and admission makes no connection check. A
+  step whose entries are all inline runs on a worker under a coordinator
+  that does not serve the gateway, and in a child DAG that runs in the
+  process of its parent.
+- An older binary does not read an inline entry. A DAG with one runs on a
+  worker only when the coordinator and the worker both read it.
 - `url` may be `http`. Each request goes only to `url` itself, with no
   redirect and no proxy of the environment, and an `https` one with a
   verified certificate.
-- The gateway removes the header values and `url` past its host from what
-  the server returns, as for a static connection, so `catalog_unsafe`
-  applies the same way.
+- The gateway removes the header values, the value of each secret that
+  `url` or a header value holds, on its own anywhere when it has at least
+  8 bytes, and `url` past its host from what the server returns, as for a
+  static connection, so `catalog_unsafe` applies the same way.
 - The gateway lists the tools itself when the attempt starts, and again
   as [Tools](#tools) states. No catalog is stored.
 - An inline entry has no status, no account, and no credential
@@ -953,10 +962,14 @@ steps:
   the worker, of the coordinator, or of the run holds the stored value.
 - `conformance/spec094_ai_gateway/mcp_servers_test.go`,
   `TestChatInlineMCPServers`: a `chat.completion` step of a local run calls
-  a tool of an inline entry over plain HTTP, with its header from a secret,
-  a write tool outside `unattended` gets `approval_required` and is never
-  sent, the node status records the entry by its name with no account, and
-  no file of the run holds the header value.
+  a tool of an inline entry over plain HTTP, with a bearer header and a
+  query from secrets, a write tool outside `unattended` gets
+  `approval_required` and is never sent, and the node status records the
+  entry by its name with no account. No model request holds the key, the
+  path, or the query that the server echoes in a tool description and a
+  result, and neither the output of the process nor a file of the run
+  holds the key or the query. A server that answers the call with 401 gives
+  `auth_rejected` after one call that reaches it.
 - `conformance/spec091_agent_node/gateway_test.go`: an `agent.run` step
   of `claude` in a local run gets the server `dagu_gateway` with a new
   secret for each attempt and the allow rule of each offered tool, an

@@ -400,14 +400,27 @@ validation errors.
 
 Dagu resolves `url` and the `headers` values when the step starts. A value can
 hold a value reference, such as a secret that the step gets
-([Spec 103](103-agent-sandbox.md#step-secrets)). Dagu does not write a header
-value in a log or in a record.
+([Spec 103](103-agent-sandbox.md#step-secrets)). A reference with no value
+fails the step, and the error names the reference. A value that a reference
+brings in is used as it is, even when it holds text such as `${NAME}`. Dagu
+does not write a resolved value in a log or in a record.
+
+A credential belongs in a secret. Dagu stores the DAG as written, so a
+literal value of `url` or `headers` is stored and shown with the DAG, as a
+literal value of `env` is.
+
+On a step that runs a CLI, `agent.run` or `harness.run`, the `url` and the
+`headers` values MUST NOT refer to a secret, by its name or by the variable
+that an `env` secret reads, because the CLI would hold the value. A server
+that needs a key takes an `mcp` connection there. On a `chat.completion` step,
+the values can refer to a secret that the step gets.
 
 The [MCP gateway](095-mcp-servers.md#mcp-gateway) of Spec 095 serves an
 inline entry, in the process of the step, also on a worker. It sends the
-header values only to `url`, follows no redirect, and removes the values, and
-`url` past its host, from what the server returns, as for a static
-connection, so the agent never sees them. RFC 026 counts each tool of an
+header values only to `url`, follows no redirect, and removes the values,
+the value of each secret that they hold, and `url` past its host, from what
+the server returns, as for a static connection, so the agent never sees
+them. RFC 026 counts each tool of an
 inline entry as a write tool, as for a static connection. The gateway lists
 the tools when the step starts. A
 failed listing, or one of more than 1,000 tools or 1,000 pages, fails the step,
@@ -655,6 +668,8 @@ gives the path of the key.
   whose `name` is the connection of another entry
 - a tool map on a `chat.completion` step
 - an inline entry named `dagu`
+- an inline entry on an `agent.run` or `harness.run` step whose `url` or
+  `headers` refer to a secret. The error tells to use an `mcp` connection.
 - a skill that does not exist, or a skill that breaks the format. See [Skill errors](#skill-errors).
 - the list form of `tools` on an `agent.run` step
 - the list form of `tools` and the key `dags` in the same step
@@ -673,8 +688,11 @@ These cases fail the step at run time.
 - a DAG of an entry of `dags` that Dagu cannot find
 - a `params` key that the schema does not declare
 - a tool DAG or a tool step that evaluates text that the model sets
+- an inline entry whose `url` or `headers` value holds a reference with no
+  value. The error names the reference.
 - an inline entry whose `url` is not `http` or `https`, or has user
-  information, once resolved
+  information, once resolved, or whose resolved header value breaks the rules
+  of a header value
 - a tool in `tools` of an inline entry that the server does not list
 - an inline entry whose server lists more than 1,000 tools or 1,000 pages
 - a failed connection to an MCP server during the build of the catalog
