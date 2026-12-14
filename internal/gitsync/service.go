@@ -690,8 +690,10 @@ func (s *serviceImpl) syncFilesToLocal(ctx context.Context, pullResult *PullResu
 				return false, nil
 			}
 
+			// Only a synced baseline knows the bit, which Windows does not
+			// keep in file modes; an untracked record has none.
 			localExecutable := remoteExecutable
-			if itemState != nil {
+			if itemState != nil && itemState.LastSyncedHash != "" {
 				localExecutable = itemState.LastSyncedExecutable
 			}
 			if isFileKind(item.kind) {

@@ -2529,6 +2529,34 @@ func TestSkillSyncLifecycle(t *testing.T) {
 	assert.FileExists(t, filepath.Join(skillsDir, "tone", "scripts", "hello.sh"))
 }
 
+// A local script that a status read recorded as untracked, and that the
+// remote then adds with the same bytes and an execute bit, is the remote's
+// file. Windows keeps no execute bit, so the pull must not take the bit from
+// the untracked record.
+func TestPullAdoptsUntrackedExecutableSkillFile(t *testing.T) {
+	t.Parallel()
+
+	env := newPullExternalPushTest(t, []pullExternalTestFile{{path: "skills/refund-policy/SKILL.md", content: pullExternalSkill}})
+	const id, content = "skills/refund-policy/scripts/refund.sh", "#!/bin/sh\necho refunded\n"
+	local := filepath.Join(env.dagsDir, filepath.FromSlash(id))
+	require.NoError(t, os.MkdirAll(filepath.Dir(local), 0o750))
+	require.NoError(t, os.WriteFile(local, []byte(content), 0o700))
+	status, err := env.svc.GetStatus(env.ctx)
+	require.NoError(t, err)
+	require.Contains(t, status.Items, id)
+	require.Equal(t, gitsync.StatusUntracked, status.Items[id].Status)
+
+	commitPullExternalExecutableFile(t, env.seedRepo, env.seedPath, id, content, "add "+id)
+	require.NoError(t, env.seedRepo.Push(&git.PushOptions{
+		RemoteName: "upstream",
+		RefSpecs:   []gitconfig.RefSpec{"refs/heads/main:refs/heads/main"},
+	}))
+	result, err := env.svc.Pull(env.ctx)
+	require.NoError(t, err)
+	assert.Empty(t, result.Conflicts)
+	assert.Contains(t, result.Synced, id)
+}
+
 // A sync path whose name is also a folder of the items, such as skills, does
 // not change the kind of a move destination.
 func TestSkillMoveUnderSyncPath(t *testing.T) {
