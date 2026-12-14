@@ -5,6 +5,7 @@ package spec094_ai_gateway_test
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"net/http"
 	"strings"
@@ -21,43 +22,75 @@ import (
 
 // heldProvider is a fake provider that answers the first request with the
 // head and the first event of a stream, then holds the stream open until the
-// request ends. It records the key of each request.
+// request ends or release is closed, which ends the answer whole. It answers
+// each later request with a whole stream whose text echoes the key. It
+// records the key of each request and counts the requests it is serving.
 type heldProvider struct {
-	opened chan struct{} // Closed once the answer of the first request has started
-	ended  chan struct{} // Closed once the first request has ended
+	opened  chan struct{} // Closed once the answer of the first request has started
+	ended   chan struct{} // Closed once the first request has ended before its release
+	release chan struct{} // Closing it ends the answer of the first request
 
-	once sync.Once
-	mu   sync.Mutex
-	keys []string
+	once   sync.Once
+	mu     sync.Mutex
+	keys   []string
+	active int
 }
 
 func newHeldProvider() *heldProvider {
-	return &heldProvider{opened: make(chan struct{}), ended: make(chan struct{})}
+	return &heldProvider{opened: make(chan struct{}), ended: make(chan struct{}), release: make(chan struct{})}
 }
 
 func (p *heldProvider) serve(w http.ResponseWriter, r *http.Request) {
+	key := r.Header.Get("X-Api-Key")
 	p.mu.Lock()
-	p.keys = append(p.keys, r.Header.Get("X-Api-Key"))
+	p.keys = append(p.keys, key)
+	p.active++
 	p.mu.Unlock()
+	defer func() {
+		p.mu.Lock()
+		p.active--
+		p.mu.Unlock()
+	}()
 	first := false
 	p.once.Do(func() { first = true })
-	if !first {
-		http.Error(w, "the fake provider holds one request only", http.StatusServiceUnavailable)
-		return
-	}
 	w.Header().Set("Content-Type", "text/event-stream")
+	if first {
+		_, _ = io.WriteString(w, "event: content_block_delta\n"+
+			`data: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"partial "}}`+"\n\n")
+		_ = http.NewResponseController(w).Flush()
+		close(p.opened)
+		select {
+		case <-r.Context().Done():
+			close(p.ended)
+			return
+		case <-p.release:
+		}
+	}
 	_, _ = io.WriteString(w, "event: content_block_delta\n"+
-		`data: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"partial"}}`+"\n\n")
-	_ = http.NewResponseController(w).Flush()
-	close(p.opened)
-	<-r.Context().Done()
-	close(p.ended)
+		`data: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"done `+key+`"}}`+"\n\n"+
+		"event: message_stop\n"+`data: {"type":"message_stop"}`+"\n\n")
 }
 
 func (p *heldProvider) requestKeys() []string {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	return append([]string(nil), p.keys...)
+}
+
+func (p *heldProvider) activeRequests() int {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.active
+}
+
+// expectOpen fails the test when the first request has ended.
+func (p *heldProvider) expectOpen(t *testing.T) {
+	t.Helper()
+	select {
+	case <-p.ended:
+		t.Fatal("the call to the provider has ended")
+	default:
+	}
 }
 
 // startHeldRun starts the services, a worker, and a run of chat_worker.yaml
@@ -78,47 +111,56 @@ func startHeldRun(t *testing.T, held *heldProvider, runID string) ([]string, *ha
 	return env, dagu, services
 }
 
+// leaseCheckBudget is how long the coordinator may take to cancel a stream
+// once its lease is gone: the 10-second cadence of its checks, and slack for
+// a slow CI host.
+const leaseCheckBudget = 10*time.Second + 20*time.Second
+
 // A lost lease cancels the open stream of its attempt: once the lease of a
 // run on a worker is gone, while the worker still runs the step, the
-// coordinator ends the call to the provider within its check of the lease,
-// and the audit line gives connection_forbidden (Spec 094 §Identity Checks,
-// §Stream, Cancel, and Backpressure).
+// coordinator ends the call to the provider at its next check of the lease,
+// and the audit line of the request gives connection_forbidden (Spec 094
+// §Identity Checks, §Stream, Cancel, and Backpressure).
 func TestWorkerLeaseLost(t *testing.T) {
 	t.Parallel()
 	held := newHeldProvider()
-	env, _, services := startHeldRun(t, held, "spec094-worker-lease-lost")
-	select {
-	case <-held.ended:
-		t.Fatal("the call to the provider ended before the lease was lost")
-	default:
-	}
+	const runID = "spec094-worker-lease-lost"
+	env, _, services := startHeldRun(t, held, runID)
 
 	// The coordinator removes the lease of an attempt that its worker no
 	// longer renews. The test removes it while the worker still runs.
 	ctx := context.Background()
-	cfg := &config.Config{Paths: config.PathsConfig{DataDir: envValue(env, "DAGU_DATA_DIR")}}
-	leases := file.NewServerStores(cfg).DAGRunLeaseStore
+	leases := coordinatorStores(env).DAGRunLeaseStore
 	all, err := leases.ListAll(ctx)
 	require.NoError(t, err)
 	require.Len(t, all, 1)
+	held.expectOpen(t)
 	require.NoError(t, leases.Delete(ctx, all[0].AttemptKey))
 
-	waitClosed(t, held.ended, "the call to the provider outlived the lease")
-	waitForLine(t, services, "action=model_relay_request", "reason=connection_forbidden")
+	select {
+	case <-held.ended:
+	case <-time.After(leaseCheckBudget):
+		t.Fatalf("the call to the provider outlived the lease by %s", leaseCheckBudget)
+	}
+	waitForLine(t, services, "action=model_relay_request", "run_id="+runID, "reason=connection_forbidden")
 }
 
 // A stop of the step cancels the call to the provider: dagu stop of a run on
-// a worker whose step waits on an open stream ends the call, and the run is
-// aborted (Spec 094 §Stream, Cancel, and Backpressure).
+// a worker whose step waits on an open stream ends the call as canceled, not
+// by a later check of the attempt, the run is aborted, and the provider
+// then serves no request (Spec 094 §Stream, Cancel, and Backpressure).
 func TestWorkerStop(t *testing.T) {
 	t.Parallel()
 	held := newHeldProvider()
 	const runID = "spec094-worker-stop"
-	env, dagu, _ := startHeldRun(t, held, runID)
+	env, dagu, services := startHeldRun(t, held, runID)
 
+	held.expectOpen(t)
 	dagu.RunWithEnv(env, "stop", "--run-id="+runID, "chat_worker.yaml").ExpectExitCode(0)
 	waitClosed(t, held.ended, "the call to the provider outlived the stop")
+	waitForLine(t, services, "action=model_relay_request", "run_id="+runID, "reason=canceled")
 	dagu.WaitForStatus(env, runID, "chat_worker.yaml", "Aborted")
+	require.Zero(t, held.activeRequests(), "the provider still serves a request of the aborted run")
 }
 
 // waitClosed waits until ch is closed, and fails the test with message when
@@ -136,18 +178,14 @@ func waitClosed(t *testing.T, ch <-chan struct{}, message string) {
 // and fails the test when none does within the wait budget.
 func waitForLine(t *testing.T, process *harness.Process, parts ...string) {
 	t.Helper()
-	deadline := time.Now().Add(harness.WaitTimeout(t))
-	for {
+	waitFor(t, fmt.Sprintf("no line of the output holds %q", parts), func() bool {
 		for line := range strings.Lines(process.Output()) {
 			if containsAll(line, parts) {
-				return
+				return true
 			}
 		}
-		if !time.Now().Before(deadline) {
-			t.Fatalf("no line of the output holds %q", parts)
-		}
-		time.Sleep(100 * time.Millisecond)
-	}
+		return false
+	})
 }
 
 func containsAll(s string, parts []string) bool {
@@ -159,12 +197,14 @@ func containsAll(s string, parts []string) bool {
 	return true
 }
 
-// envValue returns the value of key in env.
-func envValue(env []string, key string) string {
+// coordinatorStores returns the stores of the coordinator whose home env
+// names.
+func coordinatorStores(env []string) *file.ServerStores {
+	var dataDir string
 	for _, entry := range env {
-		if value, ok := strings.CutPrefix(entry, key+"="); ok {
-			return value
+		if value, ok := strings.CutPrefix(entry, "DAGU_DATA_DIR="); ok {
+			dataDir = value
 		}
 	}
-	return ""
+	return file.NewServerStores(&config.Config{Paths: config.PathsConfig{DataDir: dataDir}})
 }
