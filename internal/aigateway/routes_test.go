@@ -106,8 +106,13 @@ func TestFilterHeaders(t *testing.T) {
 	assert.Equal(t, []string{"a", "b"}, out.Values("Anthropic-Beta"))
 	assert.Positive(t, size)
 
-	_, _, failure = aigateway.FilterRequestHeaders(http.Header{"Content-Encoding": {"gzip"}})
-	require.NotNil(t, failure)
+	// Each line of content-encoding counts, so an empty first line hides no
+	// other.
+	for _, values := range [][]string{{"gzip"}, {"", "gzip"}} {
+		_, _, failure = aigateway.FilterRequestHeaders(http.Header{"Content-Encoding": values})
+		require.NotNil(t, failure, "%q", values)
+		assert.Equal(t, aigateway.ReasonRequestNotAllowed, failure.Reason)
+	}
 
 	resp := aigateway.FilterResponseHeaders(http.Header{
 		"Retry-After": {"5"}, "Set-Cookie": {"a"}, "Connection": {"close"}, "Transfer-Encoding": {"chunked"},
