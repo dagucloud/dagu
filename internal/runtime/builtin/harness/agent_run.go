@@ -10,7 +10,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/dagucloud/dagu/v2/internal/agentcli"
@@ -52,6 +54,9 @@ const (
 	// agentStreamSuffix ends the name of the file that holds the raw stream
 	// of the CLI, next to the stdout log of the step.
 	agentStreamSuffix = logpath.AgentStreamSuffix
+	// usageFile is the file of the private folder of an attempt where the
+	// CLI of a driver with Usage writes its token usage.
+	usageFile = "usage.json"
 )
 
 // Reasons of a failed attempt of Spec 091, "Failure kinds".
@@ -332,6 +337,9 @@ func (a *agentHarness) run(ctx context.Context) error {
 			return fmt.Errorf("agent.run: %w", err)
 		}
 	}
+	if a.driver != nil && a.driver.Usage != nil {
+		in.UsageFile = filepath.Join(in.ConfigDir, usageFile)
+	}
 	command, err := a.agent.Command(in)
 	if err != nil {
 		return executor.NewAgentError(ir.AgentKindError, 1, reasonCommand, err)
@@ -365,6 +373,9 @@ func (a *agentHarness) run(ctx context.Context) error {
 	transcript, err := a.parseStream(spool, exitCode)
 	if err != nil {
 		return a.endAttempt(stepLog, executor.NewAgentError(ir.AgentKindError, 1, reasonStdout, err))
+	}
+	if in.UsageFile != "" {
+		transcript.Usage = a.fileUsage(in.UsageFile, stepLog)
 	}
 	saveErr := saveStream(ctx, a.step.Name, a.stdoutLog, spool, masker)
 
@@ -734,6 +745,24 @@ func (a *agentHarness) parseStream(spool *os.File, exitCode int) (agentcli.Trans
 		return agentcli.Transcript{}, err
 	}
 	return a.driver.Parse(spool, exitCode)
+}
+
+// fileUsage returns the token usage that the CLI wrote to path, or nil when
+// it wrote none. A file that the driver cannot read leaves a line in
+// stepLog.
+func (a *agentHarness) fileUsage(path string, stepLog io.Writer) *ir.ModelUsage {
+	content, err := fileutil.ReadFile(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	var usage *ir.ModelUsage
+	if err == nil {
+		usage, err = a.driver.Usage(content)
+	}
+	if err != nil {
+		_, _ = fmt.Fprintf(stepLog, "agent: read the token usage of the CLI: %v\n", err)
+	}
+	return usage
 }
 
 // saveStream appends the stream of the CLI in spool, masked, to the stream

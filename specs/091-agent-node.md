@@ -1648,7 +1648,6 @@ This version does not give:
 - the built-in tool `shell`: the CLI runs each command that it holds to be read-only without any
   rule, and a pattern of `deny` does not stop a chained command that a pattern of `allow` matches,
   so the patterns of a step cannot limit it.
-- token counts: the stream gives only the output tokens of each message.
 
 ### Command of `copilot`
 
@@ -1668,7 +1667,8 @@ This version does not give:
 | `timeout_sec` | Dagu stops the step. |
 
 Dagu runs `copilot --output-format json --no-custom-instructions`, then `--model` and
-`--reasoning-effort`, then `--available-tools=<names>` and `--allow-tool=write`, then
+`--reasoning-effort`, then `--usage-output-file <file>`, then `--available-tools=<names>` and
+`--allow-tool=write`, then
 `--disable-builtin-mcps` and the arguments of the [tool bridge](#tool-bridge-of-copilot), then
 `--agent=dagu` for a step with a system text or skills. The CLI runs in the folder of [Working
 directory](#working-directory), with the prompt as its stdin.
@@ -1677,6 +1677,7 @@ directory](#working-directory), with the prompt as its stdin.
 | --- | --- |
 | `--output-format json` | The CLI writes one JSON event per line. With no prompt in its arguments, it reads the prompt from stdin, and asks no one: it refuses each call of a tool that no rule allows. |
 | `--no-custom-instructions` | No instruction file of the user or the project, such as `AGENTS.md` or `.github/copilot-instructions.md`, reaches the model. |
+| `--usage-output-file <file>` | When it exits, the CLI writes the token counts of the attempt to a new file of the config folder of the attempt. |
 | `--available-tools=<names>` | The model gets only these tools: the built-in tools of the step, then `dagu-<name>` and `dagu_gateway-<tool>` for the tools of the loopback servers of the attempt. An empty list gives none. So the model gets no shell, no `sql`, and no tool `skill` or `task`, in which the CLI would list the skills, commands and agents of the project. |
 | `--disable-builtin-mcps` | No MCP server that the CLI brings loads. |
 
@@ -1735,6 +1736,12 @@ the CLI refused, such as one of a tool that the step does not name, is in the li
 | `grep`, `rg`, `glob` | `search` |
 | `bash`, `powershell` | `shell` |
 | Any other name | The name that copilot gave |
+
+**Token counts.** The stream gives only the output tokens of each message, so the step records the
+counts of the file of `--usage-output-file`, summed over the models of `modelMetrics`. The count of
+calls is `requests.count`. The input tokens are `usage.inputTokens`, which count `cacheReadTokens`
+and `cacheWriteTokens`, and the output tokens `usage.outputTokens`. A CLI that writes no file
+reports no counts.
 
 **Detection with copilot.** The CLI sends a failed model request again a few times. It then writes
 the event `session.error`, whose `errorType` tells the failure, and exits with 1.

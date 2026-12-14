@@ -135,3 +135,19 @@ func TestCopilotServerReport(t *testing.T) {
 	assert.Empty(t, copilotBridgeMissed(transcript, true))
 	assert.Equal(t, "the CLI did not report the MCP gateway as connected", copilotGatewayMissed(transcript, false))
 }
+
+// The usage file of copilot gives the counts of each model of the session,
+// and the attempt records their sum. Its input tokens count the cache
+// tokens. A file with no model reports no usage.
+func TestCopilotUsage(t *testing.T) {
+	t.Parallel()
+	usage, err := copilotUsage([]byte(`{"totalPremiumRequestCost":0,"modelMetrics":{
+		"gpt-5":{"requests":{"count":2,"cost":0},"usage":{"inputTokens":246,"outputTokens":90,"cacheReadTokens":14,"cacheWriteTokens":3,"reasoningTokens":20}},
+		"gpt-5-mini":{"requests":{"count":1,"cost":0},"usage":{"inputTokens":10,"outputTokens":5,"cacheReadTokens":0,"cacheWriteTokens":0}}}}`))
+	require.NoError(t, err)
+	assert.Equal(t, &ir.ModelUsage{Calls: 3, InputTokens: 256, CachedInputTokens: 14, CacheWriteTokens: 3, OutputTokens: 95, ReasoningTokens: 20}, usage)
+
+	usage, err = copilotUsage([]byte(`{"modelMetrics":{}}`))
+	require.NoError(t, err)
+	assert.Nil(t, usage)
+}

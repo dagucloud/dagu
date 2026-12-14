@@ -263,3 +263,46 @@ func copilotServerMissed(t Transcript, server, label string) string {
 func copilotToolCalls(t Transcript, _ []Call) []string {
 	return t.Calls
 }
+
+// copilotUsageReport is the part of the usage file of copilot that Dagu
+// reads: the counts of each model of the session.
+type copilotUsageReport struct {
+	ModelMetrics map[string]struct {
+		Requests struct {
+			Count int64 `json:"count"`
+		} `json:"requests"`
+		// InputTokens counts the cache tokens, and OutputTokens the
+		// reasoning tokens.
+		Usage struct {
+			InputTokens      int64 `json:"inputTokens"`
+			CacheReadTokens  int64 `json:"cacheReadTokens"`
+			CacheWriteTokens int64 `json:"cacheWriteTokens"`
+			OutputTokens     int64 `json:"outputTokens"`
+			ReasoningTokens  int64 `json:"reasoningTokens"`
+		} `json:"usage"`
+	} `json:"modelMetrics"`
+}
+
+// copilotUsage is the Usage of copilot: the sum of the counts of the models
+// that the session used.
+func copilotUsage(content []byte) (*ir.ModelUsage, error) {
+	var report copilotUsageReport
+	if err := json.Unmarshal(content, &report); err != nil {
+		return nil, err
+	}
+	if len(report.ModelMetrics) == 0 {
+		return nil, nil
+	}
+	usage := &ir.ModelUsage{}
+	for _, metrics := range report.ModelMetrics {
+		usage.Add(ir.ModelUsage{
+			Calls:             metrics.Requests.Count,
+			InputTokens:       metrics.Usage.InputTokens,
+			CachedInputTokens: metrics.Usage.CacheReadTokens,
+			CacheWriteTokens:  metrics.Usage.CacheWriteTokens,
+			OutputTokens:      metrics.Usage.OutputTokens,
+			ReasoningTokens:   metrics.Usage.ReasoningTokens,
+		})
+	}
+	return usage, nil
+}

@@ -45,6 +45,7 @@ func init() {
 			BridgeMissed:  copilotBridgeMissed,
 			GatewayMissed: copilotGatewayMissed,
 			ToolCalls:     copilotToolCalls,
+			Usage:         copilotUsage,
 		},
 	})
 }
@@ -180,6 +181,7 @@ func copilotCommand(in Input) (Command, error) {
 	if in.Effort != "" {
 		args = append(args, "--"+copilotEffortFlag+"="+in.Effort)
 	}
+	args = append(args, "--usage-output-file", in.UsageFile)
 	args = append(args, copilotToolArgs(in.Tools, in.Servers)...)
 	args = append(args, in.MCP.Args...)
 	if in.System != "" {

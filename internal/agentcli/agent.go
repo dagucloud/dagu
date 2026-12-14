@@ -72,6 +72,11 @@ type Driver struct {
 	// transcript t. calls are the calls that the loopback MCP servers of the
 	// attempt admitted, in their order.
 	ToolCalls func(t Transcript, calls []Call) []string
+	// Usage, when set, returns the token usage of an attempt, with no
+	// provider and no model, from content, the file Input.UsageFile that the
+	// CLI wrote, or nil when the file reports none. The usage of the stream
+	// does not count then.
+	Usage func(content []byte) (*ir.ModelUsage, error)
 }
 
 // Command implements Agent.
@@ -242,6 +247,9 @@ type Input struct {
 	// has File. Each is empty when the step has no output_schema.
 	SchemaJSON string
 	SchemaFile string
+	// UsageFile is the path of a file of the private folder of the attempt,
+	// which the CLI creates, for a driver with Usage.
+	UsageFile string
 }
 
 // Command is the command of the CLI of one attempt, which runs in
