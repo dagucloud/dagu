@@ -25,7 +25,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/persis"
 	"github.com/dagucloud/dagu/v2/internal/persis/file"
-	"github.com/dagucloud/dagu/v2/internal/secret"
+	"github.com/dagucloud/dagu/v2/internal/project"
 	"github.com/dagucloud/dagu/v2/internal/test"
 )
 
@@ -131,7 +131,7 @@ func TestSandboxedStepNamesConfigFile(t *testing.T) {
 }
 
 // addModelConnection adds the connected model connection anthropic-main to
-// the global workspace of th, so that an agent.run step on it passes
+// the default project of th, so that an agent.run step on it passes
 // admission. Its model API is never called.
 func addModelConnection(t *testing.T, th test.Command) {
 	t.Helper()
@@ -141,7 +141,7 @@ func addModelConnection(t *testing.T, th test.Command) {
 		connection.ProtocolAnthropicMessages: {BaseURL: "http://127.0.0.1:1", Auth: connection.AuthXAPIKey},
 	}
 	conn, err := store.Create(th.Context, &connection.Connection{
-		Workspace: secret.GlobalWorkspace, Name: "anthropic-main", Provider: connection.ProviderModel, Grant: connection.GrantAPIKey,
+		Workspace: project.DefaultName, Name: "anthropic-main", Provider: connection.ProviderModel, Grant: connection.GrantAPIKey,
 		Model: &connection.ModelSettings{Preset: "custom", Protocols: connection.ModelProtocols(endpoints)},
 	})
 	require.NoError(t, err)

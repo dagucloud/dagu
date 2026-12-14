@@ -211,14 +211,20 @@ func (p *project) node(dag, step string) *ir.Node {
 	return found
 }
 
-// stream returns the stream file of node, next to its stdout log. A run
-// record keeps the log relative to its project's log directory.
+// stream returns the stream file of node, next to its stdout log.
 func (p *project) stream(node *ir.Node) string {
+	p.t.Helper()
+	return p.log(node.Stdout + ".stream.jsonl")
+}
+
+// log returns the log file name, which a run record keeps relative to its
+// project's log directory.
+func (p *project) log(name string) string {
 	p.t.Helper()
 	cfg := &config.Config{Paths: config.PathsConfig{DataDir: filepath.Join(p.home, "data")}}
 	paths, err := cfg.ProjectPaths(projectpkg.DefaultName)
 	require.NoError(p.t, err)
-	data, err := fileutil.ReadFile(filepath.Join(paths.LogDir, node.Stdout) + ".stream.jsonl")
+	data, err := fileutil.ReadFile(filepath.Join(paths.LogDir, name))
 	require.NoError(p.t, err)
 	return string(data)
 }

@@ -657,7 +657,7 @@ func TestProjectCommands(t *testing.T) {
 // deletes, as the OS user who ran the command.
 func TestProjectDeleteAuditsAccounts(t *testing.T) {
 	t.Parallel()
-	h := newProjectsHome(t, true)
+	h := newProjectsHome(t)
 	ctx, err := NewContext(h.command(t, "project", ""), nil)
 	require.NoError(t, err)
 	weather, err := projectregistry.New(ctx.Config.Paths.DataDir).Get(ctx, "weather")

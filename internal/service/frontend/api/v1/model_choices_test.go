@@ -22,7 +22,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/connection"
 	"github.com/dagucloud/dagu/v2/internal/connection/modelcatalog"
 	persisfile "github.com/dagucloud/dagu/v2/internal/persis/file"
-	"github.com/dagucloud/dagu/v2/internal/secret"
+	"github.com/dagucloud/dagu/v2/internal/project"
 	"github.com/dagucloud/dagu/v2/internal/service/frontend"
 	apiv1 "github.com/dagucloud/dagu/v2/internal/service/frontend/api/v1"
 	"github.com/dagucloud/dagu/v2/internal/test"
@@ -81,7 +81,7 @@ func TestListModelChoices(t *testing.T) {
 	require.NoError(t, err)
 	// mistral has a models URL and no catalog.
 	_, err = store.Create(server.Context, &connection.Connection{
-		Workspace: secret.GlobalWorkspace, Name: "mistral", Provider: connection.ProviderModel, Grant: connection.GrantAPIKey,
+		Workspace: project.DefaultName, Name: "mistral", Provider: connection.ProviderModel, Grant: connection.GrantAPIKey,
 		Model: &connection.ModelSettings{Preset: "mistral", Protocols: map[connection.Protocol]connection.ModelProtocol{
 			connection.ProtocolOpenAIChat: {Origin: "https://api.mistral.ai", Auth: connection.AuthBearer},
 		}},
@@ -95,7 +95,7 @@ func TestListModelChoices(t *testing.T) {
 		}},
 		"openai-responses": {RefreshedAt: refreshed.Add(-48 * time.Hour), Models: []connection.Model{{ID: "gpt-5"}}},
 	} {
-		conn, err := store.Get(server.Context, connection.Key{Workspace: secret.GlobalWorkspace, Name: name})
+		conn, err := store.Get(server.Context, connection.Key{Workspace: project.DefaultName, Name: name})
 		require.NoError(t, err)
 		require.NoError(t, store.SaveModelCatalog(server.Context, conn, catalog, func() error { return nil }))
 	}

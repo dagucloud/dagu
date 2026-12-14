@@ -98,8 +98,6 @@ func TestConnections_CheckedOnWorker(t *testing.T) {
 // it, so the parent goes to a worker, which runs it in process.
 const docsChildDAG = `
 name: docs-child
-labels:
-  - workspace=ops
 steps:
   - name: ask
     action: chat.completion
@@ -119,8 +117,6 @@ func TestConnections_MCPServersInProcessChild(t *testing.T) {
 	f := newTestFixture(t, `
 worker_selector:
   test: "true"
-labels:
-  - workspace=ops
 steps:
   - name: child
     action: dag.run
@@ -131,7 +127,7 @@ steps:
 	store, err := persisfile.NewServerStores(f.coord.Config).ConnectionStore()
 	require.NoError(t, err)
 	_, err = store.Create(f.coord.Context, &connection.Connection{
-		Workspace: "ops", Name: "docs", Provider: connection.ProviderMCP, Grant: connection.GrantStatic,
+		Workspace: project.DefaultName, Name: "docs", Provider: connection.ProviderMCP, Grant: connection.GrantStatic,
 		Resource: "https://docs.example.com",
 	})
 	require.NoError(t, err)
