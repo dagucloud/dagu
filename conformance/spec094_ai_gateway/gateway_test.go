@@ -129,7 +129,7 @@ func eachFile(t *testing.T, dir string, visit func(path, text string)) {
 		if errors.Is(err, fs.ErrNotExist) {
 			return nil
 		}
-		if err != nil || d.IsDir() || strings.HasSuffix(path, ".flock") || d.Name() == "lock" {
+		if err != nil || d.IsDir() || strings.HasSuffix(path, ".flock") || isCertificateLock(path) {
 			return err
 		}
 		data, err := fileutil.ReadFile(path)
@@ -140,6 +140,12 @@ func eachFile(t *testing.T, dir string, visit func(path, text string)) {
 		visit(path, string(data))
 		return nil
 	}))
+}
+
+// isCertificateLock reports whether path is the lock that a worker holds on
+// its certificate, in the worker directory of its data directory.
+func isCertificateLock(path string) bool {
+	return filepath.Base(path) == "lock" && filepath.Base(filepath.Dir(path)) == "worker"
 }
 
 // A chat.completion step that names a model connection runs in a local run:
