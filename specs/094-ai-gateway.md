@@ -240,6 +240,12 @@ process.
   `localhost:<port>`, with `host_not_allowed`.
 - It answers a refusal without reading the rest of the request body, and
   closes the connection after it.
+- It gives each answer with a status of 400 or more, an answer of the
+  provider included, the header `x-should-retry: false` in place of the
+  answer's own, so the CLI does not repeat the request and the step's
+  `retry_policy` decides ([Spec 091](091-agent-node.md#failure-kinds)). A
+  refusal that [Failure Reasons](#failure-reasons) lets a later request
+  pass gets none.
 - It copies the body, and caches nothing.
 - The relay of an `agent.run` attempt with a limit of model turns
   ([Spec 091](091-agent-node.md#the-provider-codex), for a CLI with no

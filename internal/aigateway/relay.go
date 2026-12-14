@@ -221,6 +221,11 @@ func (r *Relay) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 		w.Header().Set("Connection", "close")
 	}
 	maps.Copy(w.Header(), resp.Header)
+	if resp.StatusCode >= http.StatusBadRequest && !isRetryable(refused) {
+		// The CLI repeats no error answer, an answer of the provider
+		// included, so the retry_policy of the step decides.
+		w.Header().Set("X-Should-Retry", "false")
+	}
 	w.WriteHeader(resp.StatusCode)
 	err = copyAnswer(rc, w, resp.Body)
 	if refused != nil {

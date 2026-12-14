@@ -111,6 +111,13 @@ var retryable = map[Reason]bool{
 	ReasonUpstreamTimeout:       true,
 }
 
+// isRetryable reports whether err is a refusal that a later request can
+// pass.
+func isRetryable(err error) bool {
+	failure, ok := errors.AsType[*Failure](err)
+	return ok && retryable[failure.Reason]
+}
+
 // Status returns the HTTP status that the client gets for the reason. An unknown
 // reason gives 502.
 func (r Reason) Status() int {

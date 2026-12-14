@@ -2214,7 +2214,8 @@ failed request.
 **Detection with droid.** droid ends with the code 1 after a failed model request, and writes the
 event `error` of the source `cli` with an `error_code`. It sends a failed request again, up to 5
 times for the status 429 and 10 times for a server error, unless the answer has the header
-`X-Should-Retry: false`, which the relay of the attempt sets on each refusal of its own.
+`X-Should-Retry: false`, which the relay of the attempt sets on each error answer but a refusal that
+a later request can pass ([Spec 094](094-ai-gateway.md#the-relay)).
 
 | Kind | Case |
 | --- | --- |

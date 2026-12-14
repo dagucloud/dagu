@@ -421,6 +421,29 @@ func TestRelayRetryHeader(t *testing.T) {
 	assert.Empty(t, resp.Header.Get("X-Should-Retry"))
 }
 
+// An error answer of the provider reaches the CLI with x-should-retry:
+// false in place of the provider's own header, so the CLI does not repeat
+// it, and a success keeps the provider's header.
+func TestRelayProviderRetryHeader(t *testing.T) {
+	t.Parallel()
+	for _, status := range []int{http.StatusTooManyRequests, http.StatusServiceUnavailable, http.StatusOK} {
+		gateway := &fakeDoer{handler: func(ctx context.Context, _ aigateway.Request, sink aigateway.ResponseSink) (aigateway.Reason, *aigateway.Failure) {
+			_ = sink.Head(ctx, status, http.Header{"X-Should-Retry": {"true"}})
+			_ = sink.Write(ctx, []byte(`{}`))
+			return "", nil
+		}}
+		relay := startRelay(t, context.Background(), gateway, nil)
+		resp := do(t, relay, http.MethodPost, "/v1/messages", `{}`, withSecret(relay))
+		_ = resp.Body.Close()
+		want := "false"
+		if status == http.StatusOK {
+			want = "true"
+		}
+		assert.Equal(t, status, resp.StatusCode)
+		assert.Equal(t, want, resp.Header.Get("X-Should-Retry"), status)
+	}
+}
+
 // A relay with a turn limit passes the first model turns up to the limit,
 // with their bodies, and refuses each later one with max_tool_iterations, a
 // 400 that the CLI does not retry, which becomes the reason of the attempt
