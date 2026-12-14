@@ -52,9 +52,9 @@ func (a *agentHarness) startGateway(ctx context.Context, registry *agenttools.To
 	listener, closeGateway, err := a.openGateway(ctx, servers, sources, stepLog)
 	switch {
 	case errors.Is(err, errGatewayStopped):
-		return nil, nil, executor.NewAgentError(executor.AgentKindError, 1, reasonInterrupted, err)
+		return nil, nil, executor.NewAgentError(ir.AgentKindError, 1, reasonInterrupted, err)
 	case errors.Is(err, agenttools.ErrNoMCPGateway), errors.Is(err, errGatewayListener), gatewayRefused(err):
-		return nil, nil, executor.NewAgentError(executor.AgentKindError, 1, reasonGatewayUnavailable, err)
+		return nil, nil, executor.NewAgentError(ir.AgentKindError, 1, reasonGatewayUnavailable, err)
 	}
 	return listener, closeGateway, err
 }

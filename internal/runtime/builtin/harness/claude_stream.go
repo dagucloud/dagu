@@ -12,8 +12,8 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/runtime/builtin/internal/agenttools"
-	"github.com/dagucloud/dagu/v2/internal/runtime/executor"
 )
 
 // Spec 091 reads the stream of `claude --output-format stream-json`: one JSON
@@ -240,43 +240,43 @@ func classifyClaude(exitCode int, stream *claudeStream) agentOutcome {
 	result := stream.result
 	if result == nil {
 		if exitCode != 0 {
-			return agentOutcome{kind: executor.AgentKindError, reason: "exit",
+			return agentOutcome{kind: ir.AgentKindError, reason: "exit",
 				detail: "the CLI exited with the code " + strconv.Itoa(exitCode) + " and wrote no result message"}
 		}
-		return agentOutcome{kind: executor.AgentKindError, reason: "no_result", detail: "the CLI wrote no result message"}
+		return agentOutcome{kind: ir.AgentKindError, reason: "no_result", detail: "the CLI wrote no result message"}
 	}
 
 	if result.IsError {
-		kind := executor.AgentKindError
+		kind := ir.AgentKindError
 		switch {
 		case stream.lastAssistantError == "authentication_failed" || statusIs(result.APIErrorStatus, 401):
-			kind = executor.AgentKindAuthRequired
+			kind = ir.AgentKindAuthRequired
 		case stream.lastAssistantError == "rate_limit" || statusIs(result.APIErrorStatus, 429):
-			kind = executor.AgentKindRateLimited
+			kind = ir.AgentKindRateLimited
 		case stream.lastAssistantError == "" && result.APIErrorStatus == nil:
 			kind = kindFromText(result.Result)
 		}
-		if kind != executor.AgentKindError {
+		if kind != ir.AgentKindError {
 			return agentOutcome{kind: kind, reason: string(kind), detail: "the CLI ended with " + string(kind)}
 		}
 	}
 
 	switch {
 	case result.Subtype == "success" && !result.IsError && exitCode == 0:
-		return agentOutcome{kind: executor.AgentKindOK}
+		return agentOutcome{kind: ir.AgentKindOK}
 	case result.Subtype == "error_max_turns":
-		return agentOutcome{kind: executor.AgentKindError, reason: "max_tool_iterations",
+		return agentOutcome{kind: ir.AgentKindError, reason: "max_tool_iterations",
 			detail: "the CLI reached max_tool_iterations before an answer"}
 	case result.Subtype == "error_max_structured_output_retries":
-		return agentOutcome{kind: executor.AgentKindError, reason: "schema_mismatch",
+		return agentOutcome{kind: ir.AgentKindError, reason: "schema_mismatch",
 			detail: "the CLI ended with error_max_structured_output_retries"}
 	case result.Subtype == "success" && exitCode != 0:
-		return agentOutcome{kind: executor.AgentKindError, reason: "exit",
+		return agentOutcome{kind: ir.AgentKindError, reason: "exit",
 			detail: "the CLI reported success and exited with the code " + strconv.Itoa(exitCode)}
 	case result.Subtype != "" && result.Subtype != "success":
-		return agentOutcome{kind: executor.AgentKindError, reason: result.Subtype, detail: "the CLI ended with " + result.Subtype}
+		return agentOutcome{kind: ir.AgentKindError, reason: result.Subtype, detail: "the CLI ended with " + result.Subtype}
 	default:
-		return agentOutcome{kind: executor.AgentKindError, reason: "error", detail: "the CLI ended with an error result"}
+		return agentOutcome{kind: ir.AgentKindError, reason: "error", detail: "the CLI ended with an error result"}
 	}
 }
 
@@ -285,17 +285,17 @@ func statusIs(status *int, want int) bool { return status != nil && *status == w
 // kindFromText is the fallback of Spec 091 for an error result with no
 // structured field: a text with /login is auth_required, and a text with
 // both "hit your" and "limit" is rate_limited.
-func kindFromText(text *string) executor.AgentFailureKind {
+func kindFromText(text *string) ir.AgentFailureKind {
 	if text == nil {
-		return executor.AgentKindError
+		return ir.AgentKindError
 	}
 	lower := strings.ToLower(*text)
 	switch {
 	case strings.Contains(lower, "/login"):
-		return executor.AgentKindAuthRequired
+		return ir.AgentKindAuthRequired
 	case strings.Contains(lower, "hit your") && strings.Contains(lower, "limit"):
-		return executor.AgentKindRateLimited
+		return ir.AgentKindRateLimited
 	default:
-		return executor.AgentKindError
+		return ir.AgentKindError
 	}
 }

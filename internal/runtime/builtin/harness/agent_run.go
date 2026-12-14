@@ -242,7 +242,7 @@ type agentTranscript struct {
 
 // agentOutcome is the class of one attempt.
 type agentOutcome struct {
-	kind executor.AgentFailureKind
+	kind ir.AgentFailureKind
 	// reason is a short key such as max_tool_iterations or no_result.
 	reason string
 	// detail is a short text for the error, without the answer of the agent.
@@ -359,7 +359,7 @@ func (a *agentHarness) run(ctx context.Context) error {
 	var jsonSchema []byte
 	if a.schema != nil {
 		if jsonSchema, err = jsonutil.MarshalUnescaped(a.step.OutputSchema); err != nil {
-			return executor.NewAgentError(executor.AgentKindError, 1, reasonJSONSchema, err)
+			return executor.NewAgentError(ir.AgentKindError, 1, reasonJSONSchema, err)
 		}
 		// The schema argument is checked as it is passed, in each spelling
 		// of a secret that the masker knows, its JSON escapes included.
@@ -420,7 +420,7 @@ func (a *agentHarness) run(ctx context.Context) error {
 
 	bridgeConfig, removeBridgeConfig, err := a.dialect.bridgeConfig(sandbox.FromContext(ctx), conn.configDir, bridge, gateway)
 	if err != nil {
-		return executor.NewAgentError(executor.AgentKindError, 1, reasonMCPConfig, err)
+		return executor.NewAgentError(ir.AgentKindError, 1, reasonMCPConfig, err)
 	}
 	if removeBridgeConfig != nil {
 		defer func() { _ = removeBridgeConfig() }()
@@ -429,7 +429,7 @@ func (a *agentHarness) run(ctx context.Context) error {
 	if a.dialect.schemaFile && jsonSchema != nil {
 		path, removeSchemaFile, err := writeReadOnlyFile(sandbox.FromContext(ctx), "dagu-agent-schema-", "schema.json", jsonSchema)
 		if err != nil {
-			return executor.NewAgentError(executor.AgentKindError, 1, reasonJSONSchema, err)
+			return executor.NewAgentError(ir.AgentKindError, 1, reasonJSONSchema, err)
 		}
 		defer func() { _ = removeSchemaFile() }()
 		schemaFile = path
@@ -510,7 +510,7 @@ func (a *agentHarness) run(ctx context.Context) error {
 	}
 	stream, err := a.parseStream(spool)
 	if err != nil {
-		return a.endAttempt(conn, executor.NewAgentError(executor.AgentKindError, 1, reasonStdout, err))
+		return a.endAttempt(conn, executor.NewAgentError(ir.AgentKindError, 1, reasonStdout, err))
 	}
 	saveErr := saveStream(ctx, a.step.Name, a.stdoutLog, spool, masker)
 
@@ -523,7 +523,7 @@ func (a *agentHarness) run(ctx context.Context) error {
 		modelusage.FromContext(ctx).Add([]ir.ModelUsage{used})
 	}
 	if ctx.Err() != nil || a.isStopRequested() {
-		return a.endAttempt(conn, executor.NewAgentError(executor.AgentKindError, exitCode, reasonInterrupted,
+		return a.endAttempt(conn, executor.NewAgentError(ir.AgentKindError, exitCode, reasonInterrupted,
 			errors.Join(ctx.Err(), waitErr, saveErr)))
 	}
 	outcome := transcript.outcome
@@ -537,9 +537,9 @@ func (a *agentHarness) run(ctx context.Context) error {
 		missedReason, missed = reasonGatewayUnavailable, a.dialect.gatewayMissed(transcript, gateway)
 	}
 	checkFailed := missed != ""
-	if outcome.kind == executor.AgentKindOK && !checkFailed {
+	if outcome.kind == ir.AgentKindOK && !checkFailed {
 		if saveErr != nil {
-			return a.endAttempt(conn, executor.NewAgentError(executor.AgentKindError, 1, reasonStdout, saveErr))
+			return a.endAttempt(conn, executor.NewAgentError(ir.AgentKindError, 1, reasonStdout, saveErr))
 		}
 		// A tool name comes from the agent, so it can hold the relay secret.
 		names := a.dialect.toolCalls(transcript, bridge)
@@ -553,7 +553,7 @@ func (a *agentHarness) run(ctx context.Context) error {
 		}
 		if stdout != "" {
 			if _, err := io.WriteString(a.stdoutWriter(), stdout); err != nil {
-				return a.endAttempt(conn, executor.NewAgentError(executor.AgentKindError, 1, reasonStdout, err))
+				return a.endAttempt(conn, executor.NewAgentError(ir.AgentKindError, 1, reasonStdout, err))
 			}
 		}
 		a.toolCalls = toolCalls
@@ -566,7 +566,7 @@ func (a *agentHarness) run(ctx context.Context) error {
 	// start").
 	kind, reason, detail := outcome.kind, outcome.reason, outcome.detail
 	if checkFailed && !keepsAgentKind(kind) {
-		kind, reason, detail = executor.AgentKindError, missedReason, missed
+		kind, reason, detail = ir.AgentKindError, missedReason, missed
 	}
 	// The CLI has exited, so the relay settles the reason that the gateway
 	// gave the latest request. Its kind and reason replace those of the CLI
@@ -574,7 +574,7 @@ func (a *agentHarness) run(ctx context.Context) error {
 	// log, which masks it.
 	cause := conn.failed(errors.Join(errors.New(detail), saveErr))
 	if failure, ok := errors.AsType[*aigateway.Failure](conn.relay.Failure()); ok {
-		if failureKind := executor.AgentFailureKind(failure.Reason.Kind()); !checkFailed || keepsAgentKind(failureKind) {
+		if failureKind := ir.AgentFailureKind(failure.Reason.Kind()); !checkFailed || keepsAgentKind(failureKind) {
 			kind, reason = failureKind, string(failure.Reason)
 		}
 	}
@@ -596,7 +596,7 @@ func (a *agentHarness) resultText(result agentTranscript, masker *masking.Masker
 		return result.text + "\n", nil
 	}
 	tooLarge := func(size int) *executor.AgentError {
-		return executor.NewAgentError(executor.AgentKindError, 1, reasonStdout,
+		return executor.NewAgentError(ir.AgentKindError, 1, reasonStdout,
 			fmt.Errorf("the typed result needs %d bytes, above max_output_size of %d bytes", size, limit))
 	}
 	if len(result.structuredOutput) > limit {
@@ -605,19 +605,19 @@ func (a *agentHarness) resultText(result agentTranscript, masker *masking.Masker
 	// The value comes from the agent, so it can hold the relay secret.
 	line, err := a.schema.Check(result.structuredOutput, masker.MaskString)
 	if err != nil {
-		return "", executor.NewAgentError(executor.AgentKindError, 1, string(err.Reason), err.Err)
+		return "", executor.NewAgentError(ir.AgentKindError, 1, string(err.Reason), err.Err)
 	}
 	// The text leaves Dagu as written, line end included, so a secret that
 	// the check kept in any spelling, such as the digits of a number, fails
 	// the attempt.
 	text := string(line) + "\n"
 	if masker.MaskString(text) != text {
-		return "", executor.NewAgentError(executor.AgentKindError, 1, reasonStdout,
+		return "", executor.NewAgentError(ir.AgentKindError, 1, reasonStdout,
 			errors.New("the typed result holds the value of a secret of the run"))
 	}
 	outputs, sizeErr := publishedSize(line, toolCalls)
 	if sizeErr != nil {
-		return "", executor.NewAgentError(executor.AgentKindError, 1, reasonStdout, sizeErr)
+		return "", executor.NewAgentError(ir.AgentKindError, 1, reasonStdout, sizeErr)
 	}
 	if size := max(len(text), outputs); size > limit {
 		return "", tooLarge(size)
@@ -724,8 +724,8 @@ func holdsSecret(text string, secrets []string) bool {
 
 // keepsAgentKind reports whether a failure of kind keeps its kind when the
 // CLI did not reach the tool bridge or the MCP gateway.
-func keepsAgentKind(kind executor.AgentFailureKind) bool {
-	return kind == executor.AgentKindAuthRequired || kind == executor.AgentKindRateLimited
+func keepsAgentKind(kind ir.AgentFailureKind) bool {
+	return kind == ir.AgentKindAuthRequired || kind == ir.AgentKindRateLimited
 }
 
 // endAttempt writes the line of a failed attempt to the step log, and

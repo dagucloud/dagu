@@ -7,6 +7,18 @@ package ir
 // normalized names of the tool calls of its agent.
 const AgentToolCallsOutput = "tool_calls"
 
+// AgentFailureKind is the class of one attempt of an agent.run step (Spec
+// 091, "Failure kinds").
+type AgentFailureKind string
+
+// The failure kinds of an attempt.
+const (
+	AgentKindOK           AgentFailureKind = "ok"
+	AgentKindAuthRequired AgentFailureKind = "auth_required"
+	AgentKindRateLimited  AgentFailureKind = "rate_limited"
+	AgentKindError        AgentFailureKind = "error"
+)
+
 // AgentRun is the compiled form of an agent.run step (Spec 091). The loader
 // keeps it with the step, next to the harness.run configuration that the step
 // runs as.

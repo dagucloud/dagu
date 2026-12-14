@@ -220,29 +220,29 @@ func TestAgentRunClaudeGatewayUnreached(t *testing.T) {
 		// call makes a request to the gateway before the CLI exits, and
 		// refused one that the gateway refuses.
 		call, refused bool
-		kind          executor.AgentFailureKind
+		kind          ir.AgentFailureKind
 		reason        string
 		exitCode      int
 	}{
 		"failed at start": {
 			init: `{"type":"system","subtype":"init","mcp_servers":[{"name":"dagu_gateway","status":"failed"}]}` + "\n",
-			kind: executor.AgentKindError, reason: "gateway_unavailable", exitCode: 1,
+			kind: ir.AgentKindError, reason: "gateway_unavailable", exitCode: 1,
 		},
 		"connected with no request": {
 			stream: `{"type":"system","subtype":"init","mcp_servers":[{"name":"dagu_gateway","status":"connected"}]}` + "\n" + success, code: "0",
-			kind: executor.AgentKindError, reason: "gateway_unavailable", exitCode: 1,
+			kind: ir.AgentKindError, reason: "gateway_unavailable", exitCode: 1,
 		},
 		"a refused request": {
 			stream: `{"type":"system","subtype":"init","mcp_servers":[{"name":"dagu_gateway","status":"connected"}]}` + "\n" + success, code: "0", refused: true,
-			kind: executor.AgentKindError, reason: "gateway_unavailable", exitCode: 1,
+			kind: ir.AgentKindError, reason: "gateway_unavailable", exitCode: 1,
 		},
 		"a request with no system/init": {
 			stream: success, code: "0", call: true,
-			kind: executor.AgentKindError, reason: "gateway_unavailable", exitCode: 1,
+			kind: ir.AgentKindError, reason: "gateway_unavailable", exitCode: 1,
 		},
 		"auth_required keeps its kind": {
 			stream: `{"type":"result","subtype":"success","is_error":true,"api_error_status":401}`, code: "1",
-			kind: executor.AgentKindAuthRequired, reason: "auth_required", exitCode: 77,
+			kind: ir.AgentKindAuthRequired, reason: "auth_required", exitCode: 77,
 		},
 	} {
 		t.Run(name, func(t *testing.T) {

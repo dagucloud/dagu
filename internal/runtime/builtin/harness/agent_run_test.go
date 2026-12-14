@@ -314,23 +314,23 @@ func TestAgentRunClaudeBridgeUnreached(t *testing.T) {
 	for name, tc := range map[string]struct {
 		// init is printed when the CLI starts, and stream when it exits.
 		init, stream string
-		kind         executor.AgentFailureKind
+		kind         ir.AgentFailureKind
 		reason       string
 		exitCode     int
 	}{
 		"failed at start": {
 			init: `{"type":"system","subtype":"init","mcp_servers":[{"name":"dagu","status":"failed"}]}` + "\n",
-			kind: executor.AgentKindError, reason: "bridge_unavailable", exitCode: 1,
+			kind: ir.AgentKindError, reason: "bridge_unavailable", exitCode: 1,
 		},
 		"absent from a successful attempt": {
 			stream: `{"type":"system","subtype":"init","mcp_servers":[]}
 {"type":"result","subtype":"success","is_error":false,"result":"done"}`,
-			kind: executor.AgentKindError, reason: "bridge_unavailable", exitCode: 1,
+			kind: ir.AgentKindError, reason: "bridge_unavailable", exitCode: 1,
 		},
 		"auth_required keeps its kind": {
 			stream: `{"type":"system","subtype":"init","mcp_servers":[{"name":"dagu","status":"pending"}]}
 {"type":"result","subtype":"success","is_error":true,"api_error_status":401}`,
-			kind: executor.AgentKindAuthRequired, reason: "auth_required", exitCode: 77,
+			kind: ir.AgentKindAuthRequired, reason: "auth_required", exitCode: 77,
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -396,30 +396,30 @@ func TestAgentRunClaudeFailure(t *testing.T) {
 		// status the status of the provider's answer to it.
 		model    string
 		status   int
-		kind     executor.AgentFailureKind
+		kind     ir.AgentFailureKind
 		reason   string
 		exitCode int
 		want     string
 	}{
 		"auth_required": {
 			stream: `{"type":"result","subtype":"success","is_error":true,"api_error_status":401,"result":"Invalid API key"}`, exit: "1",
-			kind: executor.AgentKindAuthRequired, reason: "auth_required", exitCode: 77,
+			kind: ir.AgentKindAuthRequired, reason: "auth_required", exitCode: 77,
 		},
 		"rate_limited": {
 			stream: `{"type":"assistant","error":"rate_limit","message":{"content":[]}}` + "\n" + `{"type":"result","subtype":"success","is_error":true}`, exit: "1",
-			kind: executor.AgentKindRateLimited, reason: "rate_limited", exitCode: 75,
+			kind: ir.AgentKindRateLimited, reason: "rate_limited", exitCode: 75,
 		},
 		"no result": {
-			exit: "3", kind: executor.AgentKindError, reason: "exit", exitCode: 3,
+			exit: "3", kind: ir.AgentKindError, reason: "exit", exitCode: 3,
 		},
 		"model not allowed": {
 			stream: `{"type":"result","subtype":"success","is_error":true,"api_error_status":400}`, exit: "1", model: "claude-opus-4-6",
-			kind: executor.AgentKindError, reason: "model_not_allowed", exitCode: 1,
+			kind: ir.AgentKindError, reason: "model_not_allowed", exitCode: 1,
 			want: `connection "anthropic-main": model_not_allowed: model "claude-opus-4-6" is not in allowed_models`,
 		},
 		"key rejected and no result": {
 			exit: "1", model: "claude-sonnet-4-6", status: http.StatusUnauthorized,
-			kind: executor.AgentKindAuthRequired, reason: "key_rejected", exitCode: 77,
+			kind: ir.AgentKindAuthRequired, reason: "key_rejected", exitCode: 77,
 			want: `connection "anthropic-main": key_rejected`,
 		},
 	} {
@@ -582,7 +582,7 @@ func TestAgentRunClaudeTypedResultFailure(t *testing.T) {
 			err := <-done
 			agentErr, ok := executor.AsAgentError(err)
 			require.True(t, ok, "%v", err)
-			assert.Equal(t, executor.AgentKindError, agentErr.Kind)
+			assert.Equal(t, ir.AgentKindError, agentErr.Kind)
 			assert.Equal(t, tc.reason, agentErr.Reason)
 			assert.ErrorContains(t, err, tc.want)
 			assert.Equal(t, 1, run.exec.(executor.ExitCoder).ExitCode())
