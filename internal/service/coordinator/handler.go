@@ -2584,7 +2584,7 @@ func (h *Handler) Heartbeat(ctx context.Context, req *coordinatorv1.HeartbeatReq
 			CertificateID:       info.certificateID,
 			InviteID:            info.inviteID,
 			Projects:            req.Projects,
-			SandboxMode:         &info.sandboxMode,
+			SandboxMode:         info.sandboxMode,
 		}); err != nil {
 			if pass != nil {
 				// The pass this heartbeat reserved did not happen, so the
@@ -3115,7 +3115,7 @@ func (h *Handler) listHealthyWorkers(ctx context.Context) ([]dispatch.WorkerHear
 
 				ConnectionConsumers: hb.connectionConsumers,
 				Projects:            hb.projects,
-				SandboxMode:         &hb.sandboxMode,
+				SandboxMode:         hb.sandboxMode,
 			})
 		}
 		h.mu.Unlock()
