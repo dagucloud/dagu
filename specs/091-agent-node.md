@@ -2416,6 +2416,191 @@ answer. The CLI does not send a failed model request again.
 | A reason of Spec 093 | The gateway of the attempt failed a model request. See [Spec 093](093-model-connections.md#errors). |
 | A reason of Spec 095 | A server of `mcp_servers` failed at use, or its MCP gateway failed. See [Spec 095](095-mcp-servers.md#errors). |
 
+## The provider `kilo`
+
+`kilo` has every capability of [Capabilities](#capabilities) but a schema input, and the built-in
+tools `read`, `write`, `edit`, `search` and `shell`. One permission of the CLI governs the tools
+that write and edit files, so a step turns on `write` only with `edit`, and `edit` only with
+`write`.
+
+The skills of the step reach the agent through the tools `load_skill` and `read_skill_file` of the
+tool bridge, as for [`codex`](#the-provider-codex). The skill tool of kilo stays off, so kilo lists
+no skill of its own.
+
+For `max_tool_iterations` set to N, the relay of the attempt counts the model requests of the CLI.
+Every request counts: kilo does not mark a compaction of the history, and it sends a failed request
+again, as [Stream of `kilo`](#stream-of-kilo) states. The config of the attempt turns off the title
+of the session, the only request that kilo makes for itself. The relay passes N requests, and
+refuses each later one with the reason `max_tool_iterations` of [Spec
+094](094-ai-gateway.md#failure-reasons), so no provider gets it. The attempt then fails with the
+kind `error` and that reason. The agent setting `steps` of kilo only tells the model to stop, and
+Dagu does not use it.
+
+This version does not give:
+
+- `output_schema`: `kilo run` has no structured output, and Dagu never reads JSON from free text.
+
+### Command of `kilo`
+
+| Key | CLI value |
+| --- | --- |
+| `prompt` | The argument after `--`, which the CLI takes as written, so a prompt that starts with `-` is never an option. |
+| `system` | The prompt of the agent `dagu` of the config file of the attempt. It replaces the prompt that kilo keeps for the provider of the model. kilo puts its persona before it, and a description of the environment, such as the working directory, the platform and the date, after it. With no text, the agent keeps the prompt of kilo. |
+| `connection` | No flag. The adapter of `kilo` points the CLI at the relay of the attempt ([Spec 093](093-model-connections.md#adapters)). |
+| `model` | `--model dagu/<model>`. |
+| `effort` | `--variant <effort>`, a variant of the model that the adapter defines ([Spec 093](093-model-connections.md#clis)). |
+| `tools.builtin` | The permission rules of the agent `dagu`. See [Permission rules of `kilo`](#permission-rules-of-kilo). |
+| `dags` | The tool bridge, as the server `dagu`. See [Tool bridge of `kilo`](#tool-bridge-of-kilo). |
+| `mcp_servers` | The MCP gateway of the step, as the server `dagu-gateway`. See [Tool bridge of `kilo`](#tool-bridge-of-kilo). |
+| `max_tool_calls` | The tool bridge refuses a call over the limit. |
+| `skills` | The tools `load_skill` and `read_skill_file` of the tool bridge. The prompt of the agent lists the skills as the section `Skills` of [Spec 090](090-agent-tools.md#use-at-run-time), after the text of `system`. |
+| `max_tool_iterations` | No flag. The relay of the attempt refuses a model turn over the limit. |
+| `timeout_sec` | Dagu stops the step. |
+
+Dagu runs `kilo run --pure --format json --agent dagu`, then `--model` and `--variant`, then
+`-- <prompt>`. The CLI runs in the folder of [Working directory](#working-directory), with no stdin.
+
+| Arguments | Effect |
+| --- | --- |
+| `--pure` | No plugin of the user or the project loads. |
+| `--format json` | The CLI writes one JSON event per line. |
+| `--agent dagu` | The agent `dagu` of the config file of the attempt runs the prompt. |
+| No `--auto` | kilo approves no call that it would ask a person about. Such a call that the permission rules do not decide ends the attempt with the reason `error`. |
+
+The variable `KILO_CONFIG` names the config file of the attempt, a new file that the CLI can read
+and cannot change. kilo ranks it above its global config and below the config of the adapter:
+
+```json
+{"snapshot":false,"agent":{"title":{"disable":true},"dagu":{"mode":"primary","prompt":"<system>","permission":{<rules>}}},"mcp":{<servers>}}
+```
+
+| Part | Effect |
+| --- | --- |
+| `snapshot` | `false`: kilo keeps no copy of the working directory. |
+| `agent.title` | Off: kilo asks the model for no title of the session. |
+| `agent.dagu` | The agent of the attempt, with the text of `system` as its prompt and the [permission rules](#permission-rules-of-kilo). |
+| `mcp` | The loopback MCP servers of the attempt. See [Tool bridge of `kilo`](#tool-bridge-of-kilo). |
+
+kilo replaces `{env:<name>}` and `{file:<path>}` anywhere in the text of its config. The braces of
+the system text and of a shell pattern are JSON escapes in the file, so the CLI takes each text as
+written.
+
+The config folder of the attempt is the home of the CLI, as `HOME` and, on Windows, `USERPROFILE`,
+and its config, data, state and cache folders ([Spec 093](093-model-connections.md#clis)). kilo
+keeps its session there. So no config, login, rule, skill, agent or MCP server of the user loads, and
+`KILO_DISABLE_CLAUDE_CODE=1` keeps the instructions and skills of Claude Code out. The commands of
+the tool `bash` get the same `HOME`.
+
+The adapter keeps the config of the project out, but kilo still loads its legacy files from its
+working directory: the rules of `.kilo/rules`, `.kilocode/rules` and `.kilocoderules`, which reach
+the system prompt, the MCP servers of `.kilo/mcp.json` and `.kilocode/mcp.json`, which kilo connects
+to and whose commands run, and the legacy modes and workflows. The empty folder of an attempt with
+no built-in tool holds none of them.
+
+The tools `grep` and `glob` run `rg`. kilo takes the `rg` of the `PATH` of Dagu. When there is
+none, and always on Windows, where kilo ignores the `rg` of the system, it downloads ripgrep from
+github.com into the config folder of the attempt at the first call. Where github.com is not
+reachable, such a call fails, and the model gets the error.
+
+#### Permission rules of `kilo`
+
+kilo takes the last rule that matches a call. The rules of the agent `dagu` deny every tool, which
+removes it from the tools of the model, then allow the tools of the loopback servers of the attempt
+and the built-in tools of the step:
+
+| Key | Rule |
+| --- | --- |
+| `read` | The tool `read`. |
+| `write`, `edit` | The permission `edit`, which turns on the tools `edit`, `write` and `apply_patch`. |
+| `search` | The tools `grep` and `glob`. |
+| `shell` | The tool `bash`: a rule `allow` for each pattern of `allow`, then a rule `deny` for each pattern of `deny`, so a command runs when an `allow` pattern matches it and no `deny` pattern does. |
+
+kilo asks a person before some calls. An attempt has no one to ask, so the rules deny each such
+call, as Dagu denies the permissions that an ACP agent asks for. The model gets the refusal of a
+call with a path outside the working directory of the CLI and the git work tree that holds it, and
+of a read of a `.env` file other than `.env.example`. kilo also asks when one model answer holds
+three identical calls in a row, and it ends the attempt with the reason `error` when that is
+denied.
+
+#### Tool bridge of `kilo`
+
+An attempt with a tool bridge or an MCP gateway gives the CLI its servers in the part `mcp` of the
+config file:
+
+```json
+{"mcp":{"dagu":{"type":"remote","url":"<url>","oauth":false,"timeout":<milliseconds>,"headers":{"Authorization":"Bearer {env:TOOL_BRIDGE_AUTH}"}}}}
+```
+
+| Part | Effect |
+| --- | --- |
+| `type`, `url` | A remote server at the address of the server. |
+| `oauth` | `false`: kilo looks for no OAuth server. |
+| `headers` | kilo reads the secret of the server from a variable of its environment, which Dagu sets for the attempt: `TOOL_BRIDGE_AUTH` for `dagu`, and `MCP_GATEWAY_AUTH` for `dagu-gateway`. The file holds no secret. |
+| `timeout` | The time limit of the CLI for the connection and for one call: `timeout_sec` of the step, rounded up to a millisecond, or 2147483647 milliseconds, about 24.8 days, for a step with no `timeout_sec`, and at most that. kilo would end a call with a longer limit at once. |
+
+The rules of the agent allow the tools of both servers, so the CLI runs each call of such a tool and
+asks no one. kilo names a tool `<server>_<tool>`, with `_` for each character other than an ASCII
+letter, a digit, `_` or `-`, so no tool of the bridge takes the name of a tool of the gateway. kilo
+cuts no name, and the Anthropic and OpenAI APIs take at most 64 characters, so a tool of the bridge
+or of the MCP gateway with a longer name fails the step when it starts.
+
+**Check at start.** kilo connects to its MCP servers before its first model request. It runs on
+without a server that it cannot reach, writes no event about it, and exits with 0. When the bridge
+got no request with the secret of the attempt before the CLI ended, the attempt fails with the kind
+`error` and the reason `bridge_unavailable`, also when the CLI answered. The same holds for the MCP
+gateway, with the reason `gateway_unavailable`. A failure of the kind `auth_required` or
+`rate_limited` of the gateway of Spec 094 keeps its kind.
+
+### Stream of `kilo`
+
+**Extraction.** The CLI writes one JSON event per line. Dagu ignores a line that is not JSON. A step
+of the model runs from an event `step_start` to its event `step_finish`, and each event `text` is a
+text part that ended. The text result is the text parts of the last step, joined with line ends.
+When a line of the last step is an object that does not decode, or is longer than Dagu reads, the
+final answer is lost: the attempt fails with `no_result`, and no earlier step stands in for it.
+
+**tool_calls.** Each event `tool_use` is a call that ended, a call of a tool that the rules deny
+included. kilo writes a call when it ends, so the list orders the calls by the time at which each
+started.
+
+| Call | Name |
+| --- | --- |
+| `dagu_<name>` | `<name>` |
+| `dagu-gateway_<tool>` | `<tool>`, the name that the MCP gateway gives the tool |
+| `read`, `write`, `edit` | `read`, `write`, `edit` |
+| `apply_patch` | `edit` |
+| `grep`, `glob` | `search` |
+| `bash` | `shell` |
+| Any other name | The name that kilo gave |
+
+**Token counts.** The step records the `tokens` of each event `step_finish`, one model request each.
+Its input tokens are `input`, `cache.read` and `cache.write`, and its output tokens `output` and
+`reasoning`.
+
+**Detection with kilo.** kilo reports no failure kind. A failed model request ends the CLI with an
+event `error` and the exit code 1, so a failed attempt has the kind `error` unless the relay of the
+attempt gives another ([Failure kinds](#failure-kinds)). kilo sends a model request that failed with
+the status 429 or 5xx, or that the model API marks as one to try again, up to five more times,
+after the wait that the answer asks for or a wait that grows.
+
+| Kind | Case |
+| --- | --- |
+| `ok` | Exit code 0, no event `error`, and the last step ended with the reason `stop` and has a text. |
+| `error` | Any other case. |
+
+| Reason | Case |
+| --- | --- |
+| `error` | The CLI wrote an event `error`, such as for a failed model request, a model that answered nothing, three identical calls in one model answer, or a call that kilo would ask a person about. |
+| `exit` | The CLI exited with a code other than 0 and wrote no event `error`. A failed start writes no event. |
+| `turn_failed` | The last step ended with another reason, such as `length`. |
+| `no_result` | The CLI exited with the code 0 and did not end its last step, or wrote no text in it, or Dagu lost the final answer. |
+| `max_tool_iterations` | The relay of the attempt refused a model turn over the limit. See [The provider `kilo`](#the-provider-kilo). |
+| `interrupted` | A stop or a timeout of the step ended the CLI. |
+| `bridge_unavailable`, `gateway_unavailable` | The CLI did not reach the tool bridge or the MCP gateway. See [Tool bridge of `kilo`](#tool-bridge-of-kilo). |
+| `command`, `stdout` | Dagu could not write the config file of the attempt or the result. |
+| A reason of Spec 093 | The gateway of the attempt failed a model request. See [Spec 093](093-model-connections.md#errors). |
+| A reason of Spec 095 | A server of `mcp_servers` failed at use, or its MCP gateway failed. See [Spec 095](095-mcp-servers.md#errors). |
+
 ## `agent.run` on a worker
 
 A worker reports whether it supports the contract of this section, for each [provider](#provider)

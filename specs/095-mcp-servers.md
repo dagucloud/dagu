@@ -410,6 +410,7 @@ Here `docs` and `tracker` are `mcp` connections of the step's project.
 | `copilot` | For `agent.run`, the server `dagu_gateway` of the MCP config file of the attempt ([Spec 091](091-agent-node.md#tool-bridge-of-copilot)). For `harness.run`, no adapter yet. See [Status](#status) |
 | `droid` | For `agent.run`, the server `dagu_gateway` of the `mcp.json` of the home of the attempt ([Spec 091](091-agent-node.md#tool-bridge-of-droid)). For `harness.run`, no adapter yet. See [Status](#status) |
 | `goose` | In `agent.run`, the extension `dagu_gateway` of the recipe of the attempt, with the secret in its header ([Spec 091](091-agent-node.md#tool-bridge-of-goose)). `harness.run` refuses `mcp_servers`: the flag of goose that adds an HTTP server takes no header |
+| `kilo` | For `agent.run`, the server `dagu-gateway` of the config file of the attempt ([Spec 091](091-agent-node.md#tool-bridge-of-kilo)). For `harness.run`, no adapter yet. See [Status](#status) |
 | A local ACP agent, such as `opencode acp` | HTTP MCP entries in `session/new`, as RFC 026 states |
 | A remote ACP agent | None. It cannot reach the gateway, and RFC 026 refuses it |
 | `opencode`, outside ACP | For `agent.run`, the server `dagu-gateway` of the config of the attempt ([Spec 091](091-agent-node.md#tool-bridge-of-opencode)). For `harness.run`, no adapter yet. See [Status](#status) |
