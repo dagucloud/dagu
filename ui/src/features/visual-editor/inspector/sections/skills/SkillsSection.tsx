@@ -1,7 +1,7 @@
 // Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-import { ChevronDown, X } from 'lucide-react';
+import { X } from 'lucide-react';
 import { useId, useMemo, useState, type ReactElement } from 'react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -24,11 +24,7 @@ import {
 } from '../../../tools/useSkillChoices';
 import { FieldIssues } from '../../FieldIssues';
 import { issuesUnder } from '../../issues';
-import {
-  PICKER_TRIGGER_CLASS,
-  SearchPicker,
-  WaitingTrigger,
-} from '../../SearchPicker';
+import { SearchPicker } from '../../SearchPicker';
 import type { SectionProps } from '../../types';
 
 const FIELD_PATH = `with.${SKILLS_PROPERTY}`;
@@ -187,107 +183,108 @@ function NameField({
 }
 
 /**
- * The control that adds a skill. Until a press asks for the list, it is a
- * trigger that reads nothing. Then it is a picker of the project's skills
- * that the step does not name yet, where a skill with an error shows its
- * reason and cannot be picked. A list that holds part of the skills adds a
- * text field, and a list that cannot be read is a text field alone.
+ * The control that adds a skill: a picker of the project's skills that the
+ * step does not name yet, where a skill with an error shows its reason and
+ * cannot be picked. Its trigger stays the same element and can take the
+ * focus while the list loads; until a press opens it, nothing is read. A
+ * list that holds part of the skills adds a text field, and so does a list
+ * that cannot be read.
  */
 function AddSkill({
   choices,
   named,
-  openOnReady,
   onWant,
   onAdd,
 }: {
   choices: SkillChoicesState;
   named: string[];
-  /** Whether the picker opens with its list when the list arrives. */
-  openOnReady: boolean;
   onWant(): void;
   onAdd(name: string): void;
 }): ReactElement {
   const { ts } = useI18n();
-  const id = useId();
   const placeholder = ts('Add a skill');
-  switch (choices.state) {
-    case 'idle':
-      return (
-        <button
-          id={id}
-          type="button"
-          aria-haspopup="listbox"
-          className={PICKER_TRIGGER_CLASS}
-          onClick={onWant}
-        >
-          <span className="truncate text-muted-foreground">{placeholder}</span>
-          <ChevronDown className="ml-auto size-3.5 shrink-0" aria-hidden />
-        </button>
-      );
-    case 'loading':
-      return (
-        <WaitingTrigger id={id} labelId={id} value="" waiting={placeholder} />
-      );
-    case 'failed':
-      return (
-        <div className="space-y-1">
+  const ready = choices.state === 'ready';
+  const offered = ready
+    ? choices.skills.filter((skill) => !named.includes(skill.name))
+    : [];
+  const want = () => {
+    if (choices.state === 'idle') onWant();
+  };
+  return (
+    <div className="space-y-1">
+      {/* A press that opens the list asks for it. */}
+      <div
+        onClickCapture={want}
+        onKeyDownCapture={(event) => {
+          if (event.key === 'ArrowDown' || event.key === 'ArrowUp') want();
+        }}
+      >
+        <SearchPicker<SkillChoice>
+          label={{ text: placeholder }}
+          value={
+            <span className="truncate text-muted-foreground">
+              {placeholder}
+            </span>
+          }
+          disabled={false}
+          searchLabel={ts('Search skills')}
+          listLabel={ts('Skills')}
+          search={(query) => {
+            const needle = query.trim().toLowerCase();
+            return offered.filter(
+              (skill) =>
+                skill.name.includes(needle) ||
+                skill.description.toLowerCase().includes(needle)
+            );
+          }}
+          rowKey={(skill) => skill.name}
+          renderRow={(skill) => (
+            <span className="min-w-0 flex-1 space-y-0.5">
+              <span className="flex items-center gap-2">
+                <span className="min-w-0 flex-1 truncate font-mono text-foreground">
+                  {skill.name}
+                </span>
+                {!skill.usable && <RefusedBadge />}
+              </span>
+              {skill.usable ? (
+                skill.description && (
+                  <span className="block truncate text-muted-foreground">
+                    {skill.description}
+                  </span>
+                )
+              ) : (
+                <span className="block whitespace-normal break-words text-destructive">
+                  {skill.reason}
+                </span>
+              )}
+            </span>
+          )}
+          isCurrent={() => false}
+          isDisabled={(skill) => !skill.usable}
+          onPick={(skill) => onAdd(skill.name)}
+          rowClassName="py-1"
+          noMatch={
+            <I18nText
+              text={
+                ready
+                  ? 'No matching skills'
+                  : choices.state === 'failed'
+                    ? "Couldn't load the skills"
+                    : 'Loading skills…'
+              }
+            />
+          }
+        />
+      </div>
+      {choices.state === 'failed' && (
+        <>
           <p className="text-xs text-muted-foreground">
             <I18nText text="Couldn't load the skills" />
           </p>
           <NameField named={named} known={[]} onAdd={onAdd} />
-        </div>
-      );
-  }
-  const offered = choices.skills.filter((skill) => !named.includes(skill.name));
-  return (
-    <div className="space-y-1">
-      <SearchPicker<SkillChoice>
-        id={id}
-        label={{ text: placeholder }}
-        value={
-          <span className="truncate text-muted-foreground">{placeholder}</span>
-        }
-        disabled={false}
-        defaultOpen={openOnReady}
-        searchLabel={ts('Search skills')}
-        listLabel={ts('Skills')}
-        search={(query) => {
-          const needle = query.trim().toLowerCase();
-          return offered.filter(
-            (skill) =>
-              skill.name.includes(needle) ||
-              skill.description.toLowerCase().includes(needle)
-          );
-        }}
-        rowKey={(skill) => skill.name}
-        renderRow={(skill) => (
-          <span className="min-w-0 flex-1 space-y-0.5">
-            <span className="flex items-center gap-2">
-              <span className="min-w-0 flex-1 truncate font-mono text-foreground">
-                {skill.name}
-              </span>
-              {!skill.usable && <RefusedBadge />}
-            </span>
-            {skill.usable ? (
-              skill.description && (
-                <span className="block truncate text-muted-foreground">
-                  {skill.description}
-                </span>
-              )
-            ) : (
-              <span className="block whitespace-normal break-words text-destructive">
-                {skill.reason}
-              </span>
-            )}
-          </span>
-        )}
-        isCurrent={() => false}
-        isDisabled={(skill) => !skill.usable}
-        onPick={(skill) => onAdd(skill.name)}
-        rowClassName="py-1"
-        noMatch={<I18nText text="No matching skills" />}
-      />
-      {choices.truncated && (
+        </>
+      )}
+      {ready && choices.truncated && (
         <>
           <p className="text-xs text-muted-foreground">
             <I18nText
@@ -366,7 +363,6 @@ export function SkillsSection({
               <AddSkill
                 choices={choices}
                 named={names}
-                openOnReady={wanted}
                 onWant={() => setWanted(true)}
                 onAdd={(name) => write([names.length], name)}
               />

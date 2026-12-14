@@ -4,7 +4,7 @@
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import { useCallback, useMemo, useState } from 'react';
 import { MemoryRouter } from 'react-router-dom';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { components } from '@/api/v1/schema';
 import { SkillIssueSeverity } from '@/api/v1/schema';
 import { WithProjectsOn } from '@/test/projects';
@@ -28,26 +28,45 @@ vi.mock('@/pages/connections/shared', async (importOriginal) => ({
 }));
 
 /**
- * The reads of the form, below the project scoping of `useQuery`: each
- * read of `/skills` is recorded with its request and answered with
- * `reads.skills`. The other reads stay unread.
+ * The reads of the form, below the project scoping of `useQuery`. A mount
+ * that SWR would read on records the request and reports its outcome,
+ * `reads.skills`, which every render of `/skills` shows as the cache.
+ * The other reads stay unread.
  */
 const reads = vi.hoisted(() => ({
   skills: {} as { data?: unknown; error?: unknown },
   requests: [] as unknown[],
 }));
-vi.mock('swr-openapi', () => {
-  const unread = () => ({ data: undefined, error: undefined, mutate: vi.fn() });
-  return {
-    createQueryHook: () => (path: string, init: unknown) => {
-      if (path !== '/skills' || init === null) return unread();
+vi.mock('swr-openapi', async () => {
+  const { useEffect } = await import('react');
+  const mutate = async () => undefined;
+  const unread = () => ({ data: undefined, error: undefined, mutate });
+  type Config = {
+    revalidateOnMount?: boolean;
+    onSuccess?: () => void;
+    onError?: () => void;
+  };
+  function useFakeQuery(path: string, init: unknown, config?: Config) {
+    const reading = path === '/skills' && init !== null;
+    const key = JSON.stringify(init);
+    useEffect(() => {
+      if (!reading || config?.revalidateOnMount === false) return;
       reads.requests.push(init);
-      return { ...unread(), ...reads.skills };
-    },
+      if (reads.skills.error) config?.onError?.();
+      else config?.onSuccess?.();
+      // SWR reads on a mount and on a change of key only.
+    }, [reading, key]);
+    return reading ? { ...unread(), ...reads.skills } : unread();
+  }
+  return {
+    createQueryHook: () => useFakeQuery,
     createImmutableHook: () => unread,
     createInfiniteHook: () => unread,
   };
 });
+
+/** Moves the clock of the tests, which the reuse of a read follows. */
+const clock = vi.hoisted(() => ({ skew: 0 }));
 
 function skill(name: string, extra: Partial<SkillSummary> = {}): SkillSummary {
   return {
@@ -127,14 +146,20 @@ function setup(text: string, readOnly = false) {
       />
     );
   }
-  render(
+  // A new element each time, so that a rerender renders the form again.
+  const tree = () => (
     <MemoryRouter>
       <WithProjectsOn>
         <Editor />
       </WithProjectsOn>
     </MemoryRouter>
   );
-  return { text: () => doc.text };
+  const view = render(tree());
+  return {
+    text: () => doc.text,
+    unmount: view.unmount,
+    rerender: () => view.rerender(tree()),
+  };
 }
 
 const skills = () =>
@@ -151,6 +176,14 @@ const addButton = () =>
 beforeEach(() => {
   reads.skills = {};
   reads.requests = [];
+  // Each test starts past the reuse of the reads of the last one.
+  clock.skew += 120_000;
+  const now = Date.now.bind(Date);
+  vi.spyOn(Date, 'now').mockImplementation(() => now() + clock.skew);
+});
+
+afterEach(() => {
+  vi.restoreAllMocks();
 });
 
 describe.skipIf(!realSchema)('Skills section', () => {
@@ -287,7 +320,50 @@ describe.skipIf(!realSchema)('Skills section', () => {
     expect(skills()).toHaveTextContent("Couldn't load the skills");
     expect(entry(0)).not.toHaveTextContent('no skill named');
     expect(nameField()).toBeVisible();
-    expect(addButton()).toBeNull();
+    fireEvent.click(addButton()!);
+    expect(screen.queryAllByRole('option')).toEqual([]);
+  });
+
+  // The editor reads the list at most once a minute for a project and
+  // node, also after a failed read.
+  it('reuses a read of the last minute', () => {
+    reads.skills = { error: new Error('down') };
+    const first = setup(chat('skills: [tone]'));
+    expect(reads.requests).toHaveLength(1);
+    first.unmount();
+
+    listed([skill('tone')]);
+    const second = setup(chat('skills: [tone]'));
+    expect(reads.requests).toHaveLength(1);
+    second.unmount();
+
+    clock.skew += 61_000;
+    setup(chat('skills: [tone]'));
+    expect(reads.requests).toHaveLength(2);
+  });
+
+  // The inspector focuses the first control of the section, also while
+  // the list loads, and the focus stays there when the list arrives.
+  it('keeps the focus on Add while the list loads', () => {
+    const view = setup(chat('skills: [tone]'));
+    const first = skills().querySelector<HTMLElement>(
+      'button:not([disabled]), input:not([disabled])'
+    );
+    expect(first).toBe(addButton());
+    first!.focus();
+
+    reads.skills = { error: new Error('down') };
+    view.rerender();
+    expect(document.activeElement).toBe(addButton());
+    expect(nameField()).toBeVisible();
+
+    listed([skill('refund-policy'), skill('tone')]);
+    view.rerender();
+    expect(document.activeElement).toBe(addButton());
+    fireEvent.click(addButton()!);
+    expect(
+      screen.getByRole('option', { name: /^refund-policy/ })
+    ).toBeVisible();
   });
 
   it('stops adding at the limit of a step', () => {
@@ -338,6 +414,22 @@ describe.skipIf(!realSchema)('Skills section', () => {
       'These skills share YAML through an anchor or alias. Edit them in YAML.'
     );
     expect(within(skills()).queryAllByRole('button')).toEqual([]);
+  });
+
+  it.each(['with: []', 'with: foo'])('leaves %s to the YAML editor', (line) => {
+    setup(
+      [
+        'steps:',
+        '  - name: s',
+        '    action: chat.completion',
+        `    ${line}`,
+        '',
+      ].join('\n')
+    );
+
+    expect(skills()).toHaveTextContent('Edit this in YAML');
+    expect(within(skills()).queryAllByRole('button')).toEqual([]);
+    expect(reads.requests).toEqual([]);
   });
 
   it('leaves an explicit null to the YAML editor', () => {

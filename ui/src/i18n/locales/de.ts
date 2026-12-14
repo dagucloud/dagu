@@ -1632,6 +1632,7 @@ export const baseGerman = {
   'Search skills': 'Skills durchsuchen',
   'Skill name': 'Name des Skills',
   'No matching skills': 'Keine passenden Skills',
+  'Loading skills…': 'Skills werden geladen…',
   'A step can use at most {max} skills.':
     'Ein Schritt kann höchstens {max} Skills verwenden.',
   'These skills share YAML through an anchor or alias. Edit them in YAML.':

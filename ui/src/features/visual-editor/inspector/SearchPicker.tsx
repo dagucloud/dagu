@@ -64,8 +64,6 @@ export interface SearchPickerProps<T> {
   describedBy?: string;
   /** With a label, a button beside the trigger that clears the value. */
   clear?: { label: string; onClear(): void };
-  /** Whether the list is open when the picker mounts. */
-  defaultOpen?: boolean;
 }
 
 /** The look of a picker's trigger, for a control that stands in for one. */
@@ -145,11 +143,10 @@ export function SearchPicker<T>({
   belowTrigger,
   describedBy,
   clear,
-  defaultOpen = false,
 }: SearchPickerProps<T>): ReactElement {
   const listId = useId();
   const belowId = useId();
-  const [open, setOpen] = useState(defaultOpen);
+  const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
   const [active, setActive] = useState(0);
   const button = useRef<HTMLButtonElement>(null);

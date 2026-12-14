@@ -1559,6 +1559,7 @@ export const baseChinese = {
   'Search skills': '搜索技能',
   'Skill name': '技能名称',
   'No matching skills': '没有匹配的技能',
+  'Loading skills…': '正在加载技能…',
   'A step can use at most {max} skills.': '一个步骤最多可以使用 {max} 个技能。',
   'These skills share YAML through an anchor or alias. Edit them in YAML.':
     '这些技能通过锚点或别名共享 YAML。请在 YAML 中编辑。',

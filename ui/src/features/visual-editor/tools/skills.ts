@@ -41,15 +41,14 @@ export interface SkillChoice {
 
 /**
  * The skill names of `with.skills` of a step, trimmed as the loader trims
- * them: an empty list when the key is absent, and null when it is not a
- * list of names, `null` included, which only the YAML editor edits.
+ * them: an empty list when `with` or the key is absent, and null when it
+ * is not a list of names, `null` included, or `with` is not a map, which
+ * only the YAML editor edits.
  */
 export function readStepSkills(withValue: unknown): string[] | null {
-  if (
-    typeof withValue !== 'object' ||
-    withValue === null ||
-    !Object.prototype.hasOwnProperty.call(withValue, SKILLS_PROPERTY)
-  ) {
+  if (withValue === undefined || withValue === null) return [];
+  if (typeof withValue !== 'object' || Array.isArray(withValue)) return null;
+  if (!Object.prototype.hasOwnProperty.call(withValue, SKILLS_PROPERTY)) {
     return [];
   }
   const value = (withValue as Record<string, unknown>)[SKILLS_PROPERTY];
