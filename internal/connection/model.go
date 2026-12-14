@@ -42,7 +42,7 @@ type Auth string
 // The authentication forms of Spec 093, "Fields".
 const (
 	AuthXAPIKey     Auth = "x-api-key"
-	AuthXGoogAPIKey Auth = "x-goog-api-key"
+	AuthXGoogAPIKey Auth = "x-goog-api-key" // #nosec G101 -- the name of a header, not a key.
 	AuthBearer      Auth = "bearer"
 )
 

@@ -708,13 +708,11 @@ func TestModelRelayHarness(t *testing.T) {
 			if tt.dag != "" {
 				call.dag = tt.dag
 			}
-			switch tt.protocol {
-			case connection.ProtocolAnthropicMessages:
-			case connection.ProtocolOpenAIChat:
-				call.path = "/chat/completions"
-			case connection.ProtocolOpenAIResponses:
-				call.path = "/responses"
-			}
+			call.path = map[connection.Protocol]string{
+				connection.ProtocolAnthropicMessages: "/v1/messages",
+				connection.ProtocolOpenAIChat:        "/chat/completions",
+				connection.ProtocolOpenAIResponses:   "/responses",
+			}[tt.protocol]
 			client := run.worker(call)
 			resp := client.post(t, t.Context(), call)
 			defer func() { _ = resp.Body.Close() }()
