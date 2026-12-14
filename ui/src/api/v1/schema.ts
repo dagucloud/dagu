@@ -5742,6 +5742,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/cli-providers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the built-in CLI providers
+         * @description Lists the built-in CLIs that harness.run runs, each also a provider of agent.run (Spec 091), with what a step of each one takes: the model protocols and effort levels of its adapter, its built-in tools, and the keys of agent.run whose capability it has. The list is fixed for the build of the server, and the response reads no file. Needs a signed-in user.
+         */
+        get: operations["listCliProviders"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/model-choices": {
         parameters: {
             query?: never;
@@ -12079,6 +12099,41 @@ export interface components {
          * @enum {string}
          */
         EffortLevel: EffortLevel;
+        CliProviderListResponse: {
+            /** @description The built-in CLIs, sorted by name. */
+            providers: components["schemas"]["CliProvider"][];
+        };
+        /** @description A built-in CLI of harness.run, which is also a provider of agent.run (Spec 091). */
+        CliProvider: {
+            /** @description The provider name that a step gives the CLI. */
+            name: string;
+            /** @description The program that a step of the CLI runs. */
+            binary: string;
+            agentRun: components["schemas"]["CliAgentRun"];
+            /** @description The protocols that the model adapter of the CLI accepts, in the order it prefers them (Spec 093 "Choosing the Protocol"). Empty for a CLI with no adapter, which runs on its own sign-in. */
+            protocols: components["schemas"]["ModelProtocolName"][];
+            /** @description The effort levels that the CLI accepts on a model connection, from the lowest. Empty for a CLI that takes none. */
+            efforts: components["schemas"]["EffortLevel"][];
+            /** @description The keys of an agent.run step that need a capability of the provider and that the CLI has (Spec 091 "Capabilities"): keys of with, and the step key output_schema. mcp_servers is among them when the CLI reaches the MCP gateway. */
+            agentRunKeys: string[];
+            /** @description The built-in tools that an agent.run step of the CLI can turn on, in the order read, write, edit, search, shell (Spec 091 "Built-in tools"). Empty for a CLI that has none, or that cannot turn its own tools off. */
+            builtinTools: components["schemas"]["CliBuiltinTool"][];
+        };
+        /**
+         * @description How agent.run runs the CLI: driven, as its section of Spec 091 states, or as a text agent, whose stdout is the result.
+         * @enum {string}
+         */
+        CliAgentRun: CliAgentRun;
+        CliBuiltinTool: {
+            name: components["schemas"]["BuiltinToolName"];
+            /** @description The other tools that the CLI turns on only together with this one, so a step that names this tool names them too. */
+            together: components["schemas"]["BuiltinToolName"][];
+        };
+        /**
+         * @description A built-in tool of an agent.run step (Spec 090 "The builtin category").
+         * @enum {string}
+         */
+        BuiltinToolName: BuiltinToolName;
         ModelChoiceListResponse: {
             /** @description The connection that the DAG's llm block names, from the DAG or the project's base config. Absent when it names none. */
             llmConnection?: string;
@@ -33032,6 +33087,47 @@ export interface operations {
             default: components["responses"]["ConnectionError"];
         };
     };
+    listCliProviders: {
+        parameters: {
+            query?: {
+                /** @description name of the remote node */
+                remoteNode?: components["parameters"]["RemoteNode"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The built-in CLI providers */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CliProviderListResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Unexpected error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
     listModelChoices: {
         parameters: {
             query: {
@@ -33041,8 +33137,8 @@ export interface operations {
                 project?: components["parameters"]["ProjectSelector"];
                 /** @description The name of the DAG whose step picks a model. */
                 dag: string;
-                /** @description What uses the connection: chat.completion, or the CLI of an agent.run or harness.run step. */
-                consumer: PathsModelChoicesGetParametersQueryConsumer;
+                /** @description What uses the connection: chat.completion, or the built-in CLI of an agent.run or harness.run step, which needs a model adapter (GET /cli-providers). */
+                consumer: string;
             };
             header?: never;
             path?: never;
@@ -34185,13 +34281,6 @@ export enum PathsWikiGetParametersQueryOrder {
     asc = "asc",
     desc = "desc"
 }
-export enum PathsModelChoicesGetParametersQueryConsumer {
-    chat_completion = "chat.completion",
-    claude = "claude",
-    codex = "codex",
-    opencode = "opencode",
-    pi = "pi"
-}
 export enum DAGRunActivityQueueBlockedReason {
     noMatchingWorker = "noMatchingWorker",
     noAvailableWorker = "noAvailableWorker",
@@ -35040,6 +35129,17 @@ export enum EffortLevel {
     high = "high",
     xhigh = "xhigh",
     max = "max"
+}
+export enum CliAgentRun {
+    driven = "driven",
+    text = "text"
+}
+export enum BuiltinToolName {
+    read = "read",
+    write = "write",
+    edit = "edit",
+    search = "search",
+    shell = "shell"
 }
 export enum ConnectionAuthorizationPhase {
     waiting = "waiting",

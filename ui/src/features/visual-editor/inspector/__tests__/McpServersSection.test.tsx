@@ -19,6 +19,11 @@ import { ParametersSection } from '../sections/Parameters';
 import { ping, ready, readyOf, tracker } from './mcpFixtures';
 import { realSchema } from './realSchema';
 
+// The built-in CLIs are those of the test fixture.
+vi.mock('@/hooks/useCliProviders', async () => {
+  const { CLI_PROVIDERS } = await import('@/test/cliProviders');
+  return { useCliProviders: () => CLI_PROVIDERS };
+});
 vi.mock('@/pages/connections/shared', async (importOriginal) => ({
   ...(await importOriginal<object>()),
   useConnectionAccess: () => ({ canTest: true, canManage: true }),
@@ -362,11 +367,7 @@ describe.skipIf(!realSchema)('MCP servers section', () => {
   );
 
   it.each([
-    [
-      'agent.run',
-      'codex',
-      'Only the agent CLI claude can use MCP servers in this version of Dagu.',
-    ],
+    ['agent.run', 'codex', 'This agent CLI cannot use MCP servers.'],
     [
       'harness.run',
       'claude',

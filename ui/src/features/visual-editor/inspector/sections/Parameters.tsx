@@ -19,6 +19,7 @@ import {
   NO_CONNECTIONS,
 } from '@/features/dags/components/dag-editor/connectionSchema';
 import { schemaFormTemplates } from '@/features/dags/components/dag-execution/schemaFormTemplates';
+import { useCliProviders } from '@/hooks/useCliProviders';
 import { useI18n } from '@/i18n/I18nProvider';
 import { I18nText } from '@/i18n/I18nText';
 import { cn } from '@/lib/utils';
@@ -360,14 +361,15 @@ export function ParametersSection({
   );
   // The gate reads the provider that a merge key gives, as the loader and
   // the canvas do.
+  const clis = useCliProviders();
   const mcpRefusal = useMemo(() => {
     if (!modelAction || !showsMcpServers) return null;
     const merged =
       docText !== undefined && docText.includes('<<')
         ? stepValueMerged(docText, step.key)?.with
         : undefined;
-    return mcpServersRefusal(modelAction, merged ?? step.value.with);
-  }, [modelAction, showsMcpServers, docText, step.key, step.value.with]);
+    return mcpServersRefusal(modelAction, merged ?? step.value.with, clis);
+  }, [modelAction, showsMcpServers, docText, step.key, step.value.with, clis]);
 
   // DAG tools that YAML nodes share or a merge key gives are edited in YAML.
   const dagsShared = useMemo(() => {

@@ -1,6 +1,7 @@
 // Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+import { type CliProvider, findCliProvider } from '@/lib/cliProviders';
 import type { StepView } from '../contracts';
 import { stepFieldsInYaml } from '../doc';
 import type { AiAction } from '../inspector/sections/ai/sections';
@@ -11,7 +12,7 @@ import {
   readEntries,
 } from '../inspector/sections/mcpServerEntries';
 import { isRecord } from '../record';
-import { isShellForm, providerBuiltinTools } from '../tools/builtin';
+import { isShellForm } from '../tools/builtin';
 import {
   dagToolsShowTools,
   DAGS_KEY,
@@ -131,17 +132,23 @@ function dagEntries(
 }
 
 // The category `builtin` of the tool map of an agent step: a row for each
-// tool that the provider has, and one YAML-only row for what the form
-// leaves to the YAML.
-function builtinEntries(values: Values, shared: boolean): SlotEntry[] {
+// tool that the built-in CLI of clis has, and one YAML-only row for what
+// the form leaves to the YAML.
+function builtinEntries(
+  values: Values,
+  shared: boolean,
+  clis: readonly CliProvider[] | undefined
+): SlotEntry[] {
   const tools = values[TOOLS_KEY];
   if (tools === undefined || Array.isArray(tools)) return [];
   const group = [yamlOnly('builtin', TOOLS_KEY)];
   if (!isRecord(tools)) return group;
   const builtin = tools[BUILTIN_KEY];
   if (builtin !== undefined && !isRecord(builtin)) return group;
-  const offered: readonly string[] =
-    providerBuiltinTools(values.provider) ?? [];
+  const offered: string[] =
+    findCliProvider(clis, values.provider)?.builtinTools.map(
+      (tool) => tool.name
+    ) ?? [];
   const names = Object.keys(builtin ?? {});
   const rows = names
     .filter((name) => offered.includes(name))
@@ -168,12 +175,13 @@ function builtinEntries(values: Values, shared: boolean): SlotEntry[] {
 function mcpEntries(
   action: AiAction,
   values: Values,
-  shared: boolean
+  shared: boolean,
+  clis: readonly CliProvider[] | undefined
 ): SlotEntry[] {
   const value = values[MCP_SERVERS_PROPERTY];
   if (value === undefined || value === null) return [];
   const entries = readEntries(value);
-  if (mcpServersRefusal(action, values) !== null || entries === null) {
+  if (mcpServersRefusal(action, values, clis) !== null || entries === null) {
     return [yamlOnly('mcp', MCP_SERVERS_PROPERTY)];
   }
   return atGroup(
@@ -192,19 +200,22 @@ function mcpEntries(
 
 /**
  * The tools of a chat or agent step with the `with` block values, as the
- * step form shows them: the DAG tools, the MCP servers, then the built-in
- * tools of an agent step. A value that the form leaves to the YAML is one
- * row with no name at the box that says so.
+ * step form shows them with clis, the built-in CLIs: the DAG tools, the
+ * MCP servers, then the built-in tools of an agent step. A value that the
+ * form leaves to the YAML is one row with no name at the box that says so.
  */
 export function toolEntries(
   action: AiAction,
   values: Values,
-  shared: SharedGroups
+  shared: SharedGroups,
+  clis: readonly CliProvider[] | undefined
 ): SlotEntry[] {
   return [
     ...dagEntries(action, values, shared.dags),
-    ...mcpEntries(action, values, shared.mcp),
-    ...(action === 'agent.run' ? builtinEntries(values, shared.builtin) : []),
+    ...mcpEntries(action, values, shared.mcp, clis),
+    ...(action === 'agent.run'
+      ? builtinEntries(values, shared.builtin, clis)
+      : []),
   ];
 }
 

@@ -1561,8 +1561,8 @@ export const baseChinese = {
     'tools 的列表形式已弃用。在此处修改会将其改写为 dags。',
   'These DAG tools share YAML through an anchor, alias or merge key. Edit them in YAML.':
     '这些 DAG 工具通过锚点、别名或合并键共享 YAML。请在 YAML 中编辑。',
-  'Only the agent CLI claude can use MCP servers in this version of Dagu.':
-    '此版本的 Dagu 中，只有智能体 CLI claude 可以使用 MCP 服务器。',
+  'This agent CLI cannot use MCP servers.':
+    '此智能体 CLI 不能使用 MCP 服务器。',
   'These MCP servers share YAML through an anchor or alias. Edit them in YAML.':
     '这些 MCP 服务器通过锚点或别名共享 YAML。请在 YAML 中编辑。',
   'System message': '系统消息',

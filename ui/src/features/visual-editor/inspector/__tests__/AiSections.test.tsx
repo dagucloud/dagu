@@ -28,6 +28,11 @@ import { sectionOfPath, StepInspector } from '../StepInspector';
 import { findFieldEditor } from './monacoMock';
 import { realSchema } from './realSchema';
 
+// The built-in CLIs are those of the test fixture.
+vi.mock('@/hooks/useCliProviders', async () => {
+  const { CLI_PROVIDERS } = await import('@/test/cliProviders');
+  return { useCliProviders: () => CLI_PROVIDERS };
+});
 vi.mock(
   '@monaco-editor/react',
   async () => (await import('./monacoMock')).monacoModule

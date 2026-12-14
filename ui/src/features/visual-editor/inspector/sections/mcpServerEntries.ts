@@ -1,6 +1,7 @@
 // Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+import { type CliProvider, findCliProvider } from '@/lib/cliProviders';
 import { isPlainObject } from '../paramsForm';
 import type { FieldChange } from '../types';
 import type { ModelAction } from '../widgets/modelStep';
@@ -50,22 +51,23 @@ export interface ToolRow {
  */
 export type McpServersRefusal = 'action' | 'provider' | null;
 
-/** The agent CLIs of agent.run that reach the MCP gateway. */
-const GATEWAY_PROVIDERS = ['claude'];
-
-/** Why a step of action with the `with` block value cannot name MCP servers. */
+/**
+ * Why a step of action with the `with` block value cannot name MCP servers,
+ * given clis, the built-in CLIs.
+ */
 export function mcpServersRefusal(
   action: ModelAction,
-  value: unknown
+  value: unknown,
+  clis: readonly CliProvider[] | undefined
 ): McpServersRefusal {
   switch (action) {
     case 'chat.completion':
       return null;
     case 'agent.run': {
-      // The loader trims the provider.
       const provider = isPlainObject(value) ? value.provider : undefined;
-      return typeof provider === 'string' &&
-        GATEWAY_PROVIDERS.includes(provider.trim())
+      return findCliProvider(clis, provider)?.agentRunKeys.includes(
+        MCP_SERVERS_PROPERTY
+      )
         ? null
         : 'provider';
     }

@@ -3,6 +3,7 @@
 
 import type { KeyboardEvent, ReactNode, Ref } from 'react';
 import type { components, Status } from '@/api/v1/schema';
+import type { CliProvider } from '@/lib/cliProviders';
 import type { RepeatPolicyView } from '@/components/ui/repeat-summary';
 import type { JSONSchema } from '@/lib/schema-utils';
 import type { AliveState } from './launchers/alive';
@@ -450,6 +451,8 @@ export interface CanvasGraphInput {
   details?: ApiDAGDetails;
   issues: IssueGroups;
   overlay?: RunOverlay;
+  /** The built-in CLIs, which the slots of agent steps read; undefined while unknown. */
+  clis?: CliProvider[];
 }
 export type CanvasCommand =
   // `focus` is a field path relative to the step (`with.model`): the form

@@ -15,6 +15,11 @@ import { useEditSession, type EditSession } from '../../useEditSession';
 import { ParametersSection } from '../sections/Parameters';
 import { realSchema } from './realSchema';
 
+// The built-in CLIs are those of the test fixture.
+vi.mock('@/hooks/useCliProviders', async () => {
+  const { CLI_PROVIDERS } = await import('@/test/cliProviders');
+  return { useCliProviders: () => CLI_PROVIDERS };
+});
 // The Model section of a step reads its model choices, which these tests
 // leave unread.
 vi.mock('@/hooks/api', async (importOriginal) => ({
@@ -368,10 +373,10 @@ describe.skipIf(!realSchema)('built-in tools of an agent step', () => {
       kind: 'setStepField',
       step: 'steps[0]',
       path: ['with', 'provider'],
-      value: 'codex',
+      value: 'amp',
     });
     expect(
-      within(block()).getByText('The agent CLI codex has no built-in tools.')
+      within(block()).getByText('The agent CLI amp has no built-in tools.')
     ).toBeVisible();
     expect(within(block()).queryByRole('checkbox')).toBeNull();
     expect(within(block()).queryByRole('textbox')).toBeNull();
@@ -385,24 +390,39 @@ describe.skipIf(!realSchema)('built-in tools of an agent step', () => {
     expect(box('read')).toBeChecked();
   });
 
-  it('says that codex has no built-in tools, with the error of a pick', () => {
-    setup(agent('codex', 'tools: { builtin: { read: true } }'), {
+  it('says that amp has no built-in tools, with the error of a pick', () => {
+    setup(agent('amp', 'tools: { builtin: { read: true } }'), {
       fieldIssues: {
-        'with.tools.builtin.read': [
+        'with.tools': [
           issue(
-            'with.tools.builtin.read',
-            'the provider "codex" has no built-in tool "read"'
+            'with.tools',
+            'the provider "amp" lacks control of its built-in tools, which tools needs'
           ),
         ],
       },
     });
 
     expect(
-      within(block()).getByText('The agent CLI codex has no built-in tools.')
+      within(block()).getByText('The agent CLI amp has no built-in tools.')
     ).toBeVisible();
     expect(within(block()).getByRole('alert')).toHaveTextContent(
-      'the provider "codex" has no built-in tool "read"'
+      'the provider "amp" lacks control of its built-in tools, which tools needs'
     );
+  });
+
+  // The codex of the fixture turns on write and edit only together.
+  it('turns on and off together the tools that the CLI joins', () => {
+    const { text, tools } = setup(agent('codex'));
+    expect(
+      within(block()).queryByRole('checkbox', { name: 'read' })
+    ).toBeNull();
+
+    fireEvent.click(box('write'));
+    expect(tools()).toEqual({ builtin: { write: true, edit: true } });
+    expect(box('edit')).toBeChecked();
+
+    fireEvent.click(box('edit'));
+    expect(text()).toBe(agent('codex'));
   });
 
   // A value that the server rejects shows its error at its place.
