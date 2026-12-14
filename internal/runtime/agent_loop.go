@@ -379,12 +379,15 @@ func (r *Runner) askUser(
 		question = resolved
 	}
 	// The question is shown to a person and kept in the run status and the
-	// agent state.
-	question = maskRunSecrets(ctx, question)
+	// agent state. Masking can make different questions read the same, so a
+	// question that held a secret records no answer and is always asked.
+	masked := maskRunSecrets(ctx, question)
+	reusable := masked == question
+	question = masked
 
 	// Hold the agent to an answer it already has, rather than putting the
 	// same question to a person twice.
-	if prior, ok := state.PriorAnswer(question); ok {
+	if prior, ok := state.PriorAnswer(question); ok && reusable {
 		state.Append(toolResult(ctx, decision.ToolCallID, fmt.Sprintf(
 			"You already asked this and were told: %s", prior)))
 		return false, nil
@@ -414,12 +417,15 @@ func (r *Runner) askUser(
 	})
 	r.report(ctx, progressCh, node)
 
-	state.SetPendingBatch([]agentloop.PendingAction{{
+	pending := agentloop.PendingAction{
 		ToolCallID: decision.ToolCallID,
 		ToolName:   decision.ToolName,
 		Step:       ir.AskUserStepName,
-		Question:   question,
-	}})
+	}
+	if reusable {
+		pending.Question = question
+	}
+	state.SetPendingBatch([]agentloop.PendingAction{pending})
 	return true, nil
 }
 

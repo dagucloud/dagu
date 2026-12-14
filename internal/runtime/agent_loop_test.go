@@ -1694,8 +1694,8 @@ func TestAgentLoop_MasksRunSecretBeforeLimit(t *testing.T) {
 
 // A question that holds a secret of the run is shown to a person and kept
 // in the run status, so it is masked there, in the agent state, and in the
-// tool-call arguments of the saved transcript. The answer is masked in the
-// agent state too.
+// tool-call arguments of the saved transcript. Masked questions can read the
+// same, so its answer is not kept and asking it again asks a person again.
 func TestAgentLoop_MasksSecretInQuestionAndAnswer(t *testing.T) {
 	t.Parallel()
 
@@ -1721,12 +1721,16 @@ func TestAgentLoop_MasksSecretInQuestionAndAnswer(t *testing.T) {
 		}
 	})
 	resumed := resumeAgentWith(t, ch, fmt.Sprintf(agentRunSecretDAG, 0), restored,
-		turn{tool: agentloop.SetTaskStatusTool, args: map[string]any{
-			"task": "fetched", "status": "skipped", "reason": "confirmed"}},
+		turn{tool: agentloop.AskUserTool, args: map[string]any{
+			"question": "Is " + agentRunSecretValue + " right?"}},
 	)
-	require.Equal(t, ir.Succeeded, resumed.status)
-	assert.Contains(t, string(resumed.agentState), "yes, *******")
+	require.Equal(t, ir.Waiting, resumed.status)
+	observations := resumed.model.observations()
+	require.Len(t, observations, 1)
+	assert.Contains(t, observations[0], "answer: yes, *******")
 	assert.NotContains(t, string(resumed.agentState), agentRunSecretValue)
+	assert.NotContains(t, string(resumed.agentState), "yes, *******",
+		"the answer to a masked question is not kept for reuse")
 }
 
 // The output limit of a child run summary falls inside a secret. A cut
