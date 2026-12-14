@@ -1668,8 +1668,6 @@ export const baseJapanese = {
     'エージェント CLI {provider} には組み込みツールがありません。',
   'These built-in tools share YAML through an anchor or alias. Edit them in YAML.':
     'これらの組み込みツールはアンカーまたはエイリアスで YAML を共有しています。YAML で編集してください。',
-  'The agent CLI runs as a restricted user, on a host or worker with a sandbox.':
-    'エージェント CLI は、サンドボックスのあるホストまたはワーカーで、制限されたユーザーとして実行されます。',
   'Require a specific output format': '出力形式を指定する',
   'The answer takes the shape of a JSON schema, written as YAML.':
     '回答は YAML で書かれた JSON スキーマの形になります。',
@@ -1844,7 +1842,6 @@ export const baseJapanese = {
   'Tools of {step}': '{step} のツール',
   'Skills of {step}': '{step} のスキル',
   'From the llm block of the DAG': 'DAG の llm ブロックから',
-  'Runs in the sandbox': 'サンドボックスで実行',
   'Search for an action': 'アクションを検索',
   'Recently used': '最近使用',
   Popular: '人気',

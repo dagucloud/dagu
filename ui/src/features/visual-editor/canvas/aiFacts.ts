@@ -21,7 +21,6 @@ import type { AiStepFacts, SlotEntry, StepModelFacts } from './types';
 
 /** The keys of a chat step's `with` that are not keys of its `llm` block. */
 const MESSAGE_KEYS = ['prompt', 'messages'];
-const SANDBOX_KEY = 'sandbox';
 const MERGE_KEY = '<<';
 
 type Values = Record<string, unknown>;
@@ -152,6 +151,5 @@ export function readAiFacts(
     tools: own(toolEntries(action, llm, shared)),
     skills: own(skillEntries(llm, shared)),
     inherited,
-    sandbox: action === 'agent.run' && values[SANDBOX_KEY] === true,
   };
 }

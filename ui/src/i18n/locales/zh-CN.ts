@@ -1606,8 +1606,6 @@ export const baseChinese = {
     '智能体 CLI {provider} 没有内置工具。',
   'These built-in tools share YAML through an anchor or alias. Edit them in YAML.':
     '这些内置工具通过锚点或别名共享 YAML。请在 YAML 中编辑。',
-  'The agent CLI runs as a restricted user, on a host or worker with a sandbox.':
-    '智能体 CLI 以受限用户身份运行在带有沙箱的主机或 Worker 上。',
   'Require a specific output format': '要求特定的输出格式',
   'The answer takes the shape of a JSON schema, written as YAML.':
     '回答采用以 YAML 编写的 JSON Schema 的结构。',
@@ -1776,7 +1774,6 @@ export const baseChinese = {
   'Tools of {step}': '{step} 的工具',
   'Skills of {step}': '{step} 的技能',
   'From the llm block of the DAG': '来自 DAG 的 llm 块',
-  'Runs in the sandbox': '在沙箱中运行',
   'Search for an action': '搜索操作',
   'Recently used': '最近使用',
   Popular: '常用',

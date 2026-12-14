@@ -26,7 +26,7 @@ import (
 // gives connection, model and effort to every CLI provider.
 var agentRunWithKeys = []string{
 	"prompt", "system", "provider", "connection", "model", "effort",
-	"dags", "tools", "skills", "max_tool_iterations", "max_tool_calls", "sandbox",
+	"dags", "tools", "skills", "max_tool_iterations", "max_tool_calls",
 }
 
 // agentRunPendingKeys lists the keys of Spec 091 that this version does not
@@ -327,8 +327,6 @@ func readAgentRun(ctx stepBuildContext, src agentRunSource, s *step) (*ir.AgentR
 		add(err)
 		run.MaxToolCalls = number
 	}
-	run.Sandbox, err = readAgentRunSandbox(src)
-	add(err)
 	add(inheritAgentRunModel(ctx, src, run))
 
 	errs = append(errs, compileAgentRunToolKeys(ctx, src, run)...)
@@ -484,22 +482,6 @@ func inheritAgentRunModel(ctx stepBuildContext, src agentRunSource, run *ir.Agen
 		return ir.NewValidationError(src.field("model"), nil, missingConnectionModel(run.Connection))
 	}
 	return nil
-}
-
-// readAgentRunSandbox reads the key sandbox. It must be a literal boolean,
-// since the worker that runs the step is chosen when the DAG loads (Spec 103,
-// "Default and errors").
-func readAgentRunSandbox(src agentRunSource) (bool, error) {
-	raw, present := src.raw["sandbox"]
-	if !present {
-		return false, nil
-	}
-	sandbox, ok := raw.(bool)
-	if !ok {
-		return false, ir.NewValidationError(src.field("sandbox"), nil,
-			fmt.Errorf("sandbox must be a literal true or false, not a reference: Dagu places the run on a worker when it loads the DAG"))
-	}
-	return sandbox, nil
 }
 
 // readAgentRunConnection reads the connection. It must be the literal name of

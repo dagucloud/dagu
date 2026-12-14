@@ -7434,11 +7434,6 @@
         "mcp_servers": {
           "$ref": "#/definitions/mcpServers",
           "description": "MCP servers that the CLI reaches through the MCP gateway of the step, each an mcp connection (Spec 095). This version runs them for claude in a local run; dagu validate refuses them on a codex step."
-        },
-        "sandbox": {
-          "type": "boolean",
-          "default": false,
-          "description": "With true, the agent CLI runs as a restricted user of the sandbox of the host (Spec 103), and the run goes only to a worker with a sandbox. On a host without a sandbox the step fails before the CLI starts. With false, the CLI runs as the Dagu user. The value is a literal true or false, not a reference."
         }
       },
       "required": ["prompt", "provider"],
