@@ -773,9 +773,9 @@ Each adapter's conformance test confirms them.
   user's home beside its global config, so they still load on
   `harness.run`; on `agent.run` the config folder of the attempt is the
   home of the CLI ([Spec 091](091-agent-node.md#command-of-kilo)). A
-  managed config of the host, in `/etc/kilo`,
-  `/Library/Application Support/kilo`, or `%ProgramData%\kilo`, ranks
-  above the adapter.
+  managed config of the host ranks above the adapter, so an `agent.run`
+  step of kilo does not run while the host has one ([Spec
+  091](091-agent-node.md#managed-config-of-kilo)).
 - Another built-in harness provider, such as `cursor` or `aider`, has no
   adapter. A step that gives it `connection` fails validation with
   `adapter_missing`.

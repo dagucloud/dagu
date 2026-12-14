@@ -5,9 +5,13 @@ package agentcli
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"math"
+	"os"
+	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"time"
@@ -43,6 +47,7 @@ func init() {
 		Agent: &Driver{
 			Build:         kiloCommand,
 			Read:          parseKiloStream,
+			Preflight:     checkKiloHost,
 			System:        &SystemInput{},
 			Tools:         kiloTools,
 			Skills:        SkillTools{},
@@ -327,6 +332,39 @@ func kiloDeliver(servers []Server, _ Files) (Delivery, error) {
 		delivery.Env = append(delivery.Env, known.authEnv+"="+server.Secret)
 	}
 	return delivery, nil
+}
+
+// kiloHostConfigs returns the managed config folder of the system that kilo
+// reads on this OS, and the files of its managed preferences on macOS. kilo
+// loads them after every other config, so they rank above the configs of
+// the attempt, and no switch of the CLI skips them.
+func kiloHostConfigs() []string {
+	switch runtime.GOOS {
+	case "darwin":
+		return []string{
+			"/Library/Application Support/kilo",
+			"/Library/Managed Preferences/ai.opencode.managed.plist",
+			"/Library/Managed Preferences/*/ai.opencode.managed.plist",
+		}
+	case "windows":
+		return []string{filepath.Join(cmp.Or(os.Getenv("ProgramData"), `C:\ProgramData`), "kilo")}
+	}
+	return []string{"/etc/kilo"}
+}
+
+// checkKiloHost is the Preflight of kilo: it fails a step of kilo before its
+// CLI starts while the host has a managed config that kilo reads. Such a
+// config can change the model route, add an MCP server, or allow a tool to
+// the agent of the attempt.
+func checkKiloHost() error {
+	path, err := firstHostConfig(kiloHostConfigs())
+	if err != nil {
+		return fmt.Errorf("agent.run: check the managed config of kilo on the host: %w", err)
+	}
+	if path != "" {
+		return fmt.Errorf("agent.run: kilo reads %s of the host, which can change the model route, the tools or the MCP servers of the CLI; a kilo step does not run while it exists", path)
+	}
+	return nil
 }
 
 // kiloAgentConfig is the config file of an attempt.

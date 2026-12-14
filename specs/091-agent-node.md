@@ -2502,6 +2502,22 @@ none, and always on Windows, where kilo ignores the `rg` of the system, it downl
 github.com into the config folder of the attempt at the first call. Where github.com is not
 reachable, such a call fails, and the model gets the error.
 
+#### Managed config of `kilo`
+
+kilo loads a managed config of the system after every other config, so it ranks above the configs
+of the attempt, and no argument removes it. Such a config can point the provider `dagu` elsewhere,
+add an MCP server, or let the agent `dagu` use any tool. While the host has one, a step of `kilo`
+fails before its CLI starts, and the error names the file. Dagu looks for these, as kilo finds
+them:
+
+| OS | Files and folders |
+| --- | --- |
+| Linux and other Unix systems | `/etc/kilo` |
+| macOS | `/Library/Application Support/kilo`, and the managed preferences of the domain `ai.opencode.managed` in `/Library/Managed Preferences` |
+| Windows | `kilo` in the folder that `ProgramData` names, or in `C:\ProgramData` |
+
+A file whose presence Dagu cannot read counts as present.
+
 #### Permission rules of `kilo`
 
 kilo takes the last rule that matches a call. The rules of the agent `dagu` deny every tool, which
