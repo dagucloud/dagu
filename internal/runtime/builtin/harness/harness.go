@@ -860,7 +860,7 @@ func (e *harnessExecutor) runContainerOnce(ctx context.Context, cfg providerConf
 	// cancel branch waits for it to unwind rather than stopping the container here.
 	runDone := make(chan containerRunResult, 1)
 	go func() {
-		ec, re := cli.Run(runCtx, runCmd, stdout, tw)
+		ec, re := cli.Run(runCtx, runCmd, nil, stdout, tw)
 		runDone <- containerRunResult{exitCode: ec, err: re}
 	}()
 
@@ -961,7 +961,7 @@ func (e *harnessExecutor) runSharedContainerOnce(ctx context.Context, cfg provid
 	}()
 
 	runCmd := append([]string{cfg.binaryName()}, args...)
-	exitCode, runErr := cli.Exec(runCtx, runCmd, stdout, tw, dockerexec.ExecOptions{
+	exitCode, runErr := cli.Exec(runCtx, runCmd, nil, stdout, tw, dockerexec.ExecOptions{
 		Env:               sharedContainerHarnessEnv(env.UserEnvsMap()),
 		Direct:            true,
 		TerminateOnCancel: true,

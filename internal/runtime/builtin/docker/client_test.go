@@ -5,6 +5,11 @@ package docker
 
 import (
 	"context"
+	"encoding/binary"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
@@ -13,10 +18,13 @@ import (
 	"runtime"
 	"sort"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"testing"
+	"time"
 
 	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/moby/moby/api/pkg/stdcopy"
 	"github.com/moby/moby/api/types/container"
 	"github.com/moby/moby/api/types/mount"
 	"github.com/moby/moby/api/types/network"
@@ -1915,5 +1923,225 @@ func TestWaitForContainerRunningTimesOut(t *testing.T) {
 			err = waitForContainerRunning(ctx, cli, "app")
 			require.EqualError(t, err, "timed out waiting for container to be running (current status: "+tc.status+")")
 		})
+	}
+}
+
+// The fake daemons below run each command as cat: it prints its stdin once the
+// client closes that stream. So the command's output holds the input only when
+// the client sends the input and then its end.
+const stdinTestInput = "prompt line 1\nprompt line 2\n"
+
+func TestClientExec_SendsStdin(t *testing.T) {
+	t.Parallel()
+
+	var attachStdin, exited atomic.Bool
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		path := req.URL.Path
+		switch {
+		case req.Method == http.MethodGet && strings.HasSuffix(path, "/containers/ctr/json"):
+			writeDockerJSON(w, `{"Id":"ctr","State":{"Running":true},"Config":{"Env":[]}}`)
+		case req.Method == http.MethodPost && strings.HasSuffix(path, "/containers/ctr/exec"):
+			var execConfig struct{ AttachStdin bool }
+			if err := json.NewDecoder(req.Body).Decode(&execConfig); err != nil {
+				http.Error(w, err.Error(), http.StatusBadRequest)
+				return
+			}
+			attachStdin.Store(execConfig.AttachStdin)
+			writeDockerJSON(w, `{"Id":"main-exec"}`)
+		case req.Method == http.MethodPost && strings.HasSuffix(path, "/exec/main-exec/start"):
+			conn, input, err := readAttachedStdin(w, req)
+			if err != nil {
+				t.Errorf("read exec stdin: %v", err)
+				return
+			}
+			defer func() { _ = conn.Close() }()
+			if attachStdin.Load() {
+				if err := writeStdoutFrame(conn, input); err != nil {
+					t.Errorf("write exec stdout: %v", err)
+				}
+			}
+			exited.Store(true)
+		case req.Method == http.MethodGet && strings.HasSuffix(path, "/exec/main-exec/json"):
+			writeDockerJSON(w, fmt.Sprintf(`{"ID":"main-exec","ContainerID":"ctr","Running":%t,"ExitCode":0}`, !exited.Load()))
+		default:
+			http.Error(w, "unexpected Docker API request: "+req.Method+" "+path, http.StatusNotFound)
+		}
+	}))
+	t.Cleanup(server.Close)
+
+	cli := &Client{
+		cfg:         &Config{Container: &container.Config{}},
+		containerID: "ctr",
+		cli:         newFakeDaemonSDK(t, server),
+	}
+	cli.started.Store(true)
+
+	var stdout strings.Builder
+	exitCode, err := runWithin(t, func() (int, error) {
+		return cli.Exec(context.Background(), []string{"cat"}, strings.NewReader(stdinTestInput), &stdout, io.Discard, nativeExecOptions())
+	})
+
+	require.NoError(t, err)
+	assert.Equal(t, 0, exitCode)
+	assert.Equal(t, stdinTestInput, stdout.String())
+}
+
+func TestClientRun_SendsStdinToNewContainer(t *testing.T) {
+	t.Parallel()
+
+	type stdinConfig struct{ OpenStdin, StdinOnce, AttachStdin bool }
+	created := make(chan stdinConfig, 1)
+	var started, attachedBeforeStart atomic.Bool
+	var input []byte
+	exited := make(chan struct{})
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		path := req.URL.Path
+		switch {
+		case req.Method == http.MethodPost && strings.HasSuffix(path, "/containers/create"):
+			var cfg stdinConfig
+			if err := json.NewDecoder(req.Body).Decode(&cfg); err != nil {
+				http.Error(w, err.Error(), http.StatusBadRequest)
+				return
+			}
+			created <- cfg
+			writeDockerJSON(w, `{"Id":"ctr","Warnings":[]}`)
+		case req.Method == http.MethodPost && strings.HasSuffix(path, "/containers/ctr/attach"):
+			defer close(exited)
+			attachedBeforeStart.Store(!started.Load())
+			if query := req.URL.Query(); query.Get("stdin") != "1" || query.Get("stream") != "1" {
+				http.Error(w, "attach must stream stdin", http.StatusBadRequest)
+				return
+			}
+			conn, stdin, err := readAttachedStdin(w, req)
+			if err != nil {
+				t.Errorf("read container stdin: %v", err)
+				return
+			}
+			input = stdin
+			_ = conn.Close()
+		case req.Method == http.MethodPost && strings.HasSuffix(path, "/containers/ctr/start"):
+			started.Store(true)
+			w.WriteHeader(http.StatusNoContent)
+		case req.Method == http.MethodGet && strings.HasSuffix(path, "/containers/ctr/logs"):
+			if waitForExit(t, exited) {
+				if err := writeStdoutFrame(w, input); err != nil {
+					t.Errorf("write container logs: %v", err)
+				}
+			}
+		case req.Method == http.MethodPost && strings.HasSuffix(path, "/containers/ctr/wait"):
+			if waitForExit(t, exited) {
+				writeDockerJSON(w, `{"StatusCode":0}`)
+			}
+		case req.Method == http.MethodGet && strings.HasSuffix(path, "/containers/ctr/json"):
+			writeDockerJSON(w, `{"Id":"ctr","State":{"Running":false,"Status":"exited"}}`)
+		default:
+			http.Error(w, "unexpected Docker API request: "+req.Method+" "+path, http.StatusNotFound)
+		}
+	}))
+	t.Cleanup(server.Close)
+
+	cli := &Client{
+		cfg: &Config{
+			Image:     "alpine",
+			Pull:      ir.PullPolicyNever,
+			Container: &container.Config{},
+			Host:      &container.HostConfig{},
+		},
+		cli: newFakeDaemonSDK(t, server),
+	}
+
+	var stdout strings.Builder
+	exitCode, err := runWithin(t, func() (int, error) {
+		return cli.Run(context.Background(), []string{"cat"}, strings.NewReader(stdinTestInput), &stdout, io.Discard)
+	})
+
+	require.NoError(t, err)
+	assert.Equal(t, 0, exitCode)
+	assert.Equal(t, stdinTestInput, stdout.String())
+	// The daemon passes stdin only to a container created with it open, and
+	// StdinOnce ends that input when the client closes its side.
+	assert.Equal(t, stdinConfig{OpenStdin: true, StdinOnce: true, AttachStdin: true}, <-created)
+	assert.True(t, attachedBeforeStart.Load(), "stdin must be attached before the container starts")
+}
+
+func newFakeDaemonSDK(t *testing.T, server *httptest.Server) *client.Client {
+	t.Helper()
+
+	dockerSDK, err := client.New(
+		client.WithHost("tcp://"+strings.TrimPrefix(server.URL, "http://")),
+		client.WithScheme("http"),
+		client.WithAPIVersion("1.52"),
+	)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = dockerSDK.Close() })
+	return dockerSDK
+}
+
+// readAttachedStdin takes over an attach request as the daemon does and reads
+// the input the client sends until it closes its write side.
+func readAttachedStdin(w http.ResponseWriter, req *http.Request) (net.Conn, []byte, error) {
+	// The request body carries the attach options, not the input.
+	if _, err := io.Copy(io.Discard, req.Body); err != nil {
+		return nil, nil, err
+	}
+	conn, buffered, err := w.(http.Hijacker).Hijack()
+	if err != nil {
+		return nil, nil, err
+	}
+	_, err = io.WriteString(conn, "HTTP/1.1 101 UPGRADED\r\n"+
+		"Content-Type: application/vnd.docker.multiplexed-stream\r\n"+
+		"Connection: Upgrade\r\nUpgrade: tcp\r\n\r\n")
+	if err != nil {
+		_ = conn.Close()
+		return nil, nil, err
+	}
+	input, err := io.ReadAll(buffered)
+	if err != nil {
+		_ = conn.Close()
+		return nil, nil, err
+	}
+	return conn, input, nil
+}
+
+// writeStdoutFrame writes p as one stdout frame of a multiplexed stream.
+func writeStdoutFrame(w io.Writer, p []byte) error {
+	header := make([]byte, 8)
+	header[0] = byte(stdcopy.Stdout)
+	binary.BigEndian.PutUint32(header[4:], uint32(len(p)))
+	_, err := w.Write(append(header, p...))
+	return err
+}
+
+// waitForExit reports whether the fake process exited before the test ended.
+// A handler must not outlive the test, or closing the server would wait on it.
+func waitForExit(t *testing.T, exited <-chan struct{}) bool {
+	select {
+	case <-exited:
+		return true
+	case <-t.Context().Done():
+		return false
+	}
+}
+
+// runWithin runs fn and fails the test when it does not return in time, as a
+// command whose stdin never ends would not.
+func runWithin(t *testing.T, fn func() (int, error)) (int, error) {
+	t.Helper()
+
+	type result struct {
+		exitCode int
+		err      error
+	}
+	done := make(chan result, 1)
+	go func() {
+		exitCode, err := fn()
+		done <- result{exitCode, err}
+	}()
+	select {
+	case res := <-done:
+		return res.exitCode, res.err
+	case <-time.After(10 * time.Second):
+		t.Fatal("command did not exit; its stdin never ended")
+		return 0, nil
 	}
 }
