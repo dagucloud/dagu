@@ -745,7 +745,7 @@ func (a *agentHarness) parseStream(spool *os.File, exitCode int) (agentcli.Trans
 	if _, err := spool.Seek(0, io.SeekStart); err != nil {
 		return agentcli.Transcript{}, err
 	}
-	return a.driver.Parse(spool, exitCode)
+	return a.agent.Parse(spool, exitCode)
 }
 
 // fileUsage returns the token usage that the CLI wrote to path, or nil when

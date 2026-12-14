@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	goruntime "runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -662,6 +663,23 @@ func TestAgentRunWorkingDirSecret(t *testing.T) {
 		runtime.WithSecrets([]string{"TOKEN=TestAgentRunWorkingDirSecret"}))
 	require.EqualError(t, run.exec.Run(run.ctx), "agent.run: the working directory holds the value of a secret of the run, which never reaches the CLI")
 	assert.NoFileExists(t, filepath.Join(run.out, "args"), "the CLI did not start")
+}
+
+// A provider that agent.run does not drive runs as a text agent: what its
+// CLI writes to stdout is the result of the step.
+func TestAgentRunTextAgent(t *testing.T) {
+	t.Parallel()
+	if goruntime.GOOS == "windows" {
+		t.Skip("the entry runs cat")
+	}
+	dag := &ir.DAG{Harnesses: ir.HarnessDefinitions{"reader": {Binary: "cat", PromptMode: ir.HarnessPromptModeStdin}}}
+	step := agentRunStepOf("reader", ir.AgentRun{Prompt: "Review the notes."})
+	exec, err := newHarness(newHarnessTestContext(t, dag, step), step)
+	require.NoError(t, err)
+	var stdout strings.Builder
+	exec.SetStdout(&stdout)
+	require.NoError(t, exec.Run(t.Context()))
+	assert.Equal(t, "Review the notes.\n", stdout.String())
 }
 
 // workerLogs stands in for the log stream of a run on a worker to its
