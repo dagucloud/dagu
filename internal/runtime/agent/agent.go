@@ -652,7 +652,7 @@ func New(
 		secretReferenceResolver:  secretReferenceResolverForDAG(dag, opts),
 		connectionChecker:        opts.ConnectionChecker,
 		secretValues:             opts.SecretValues,
-		parentSecrets:            slices.Clone(opts.ParentSecrets),
+		parentSecrets:            parentSecretsOf(opts),
 		agentStart:               runctx.NewAgentStart(opts.RetryTarget != nil && opts.RetryTarget.AgentStepRan),
 		redirectRoot:             opts.RedirectRoot,
 		profileStore:             opts.ProfileStore,
@@ -2034,6 +2034,7 @@ func (a *Agent) Status(ctx context.Context) ir.DAGRunStatus {
 				ir.WithTriggerSubject(source.TriggerSubject),
 				ir.WithRetryDisabled(source.RetryDisabled),
 				ir.WithA2AContextID(source.A2AContextID),
+				ir.WithParentSecrets(source.ParentSecrets),
 			)
 		}
 		statusOpts = append(statusOpts, a.slotStatusOptions(source)...)
@@ -2106,6 +2107,7 @@ func (a *Agent) Status(ctx context.Context) ir.DAGRunStatus {
 			ir.WithTriggerSubject(source.TriggerSubject),
 			ir.WithRetryDisabled(source.RetryDisabled),
 			ir.WithA2AContextID(source.A2AContextID),
+			ir.WithParentSecrets(source.ParentSecrets),
 		)
 	}
 	opts = append(opts, a.slotStatusOptions(source)...)
@@ -2920,6 +2922,16 @@ const credentialMaskPrefix = "ssh-credential:" //nolint:gosec // A mask label pr
 // parentSecretMaskPrefix starts the label of each value of a secret of the
 // parent run in the masked set.
 const parentSecretMaskPrefix = "parent-secret:" //nolint:gosec // A mask label prefix, not a credential.
+
+// parentSecretsOf returns the values of the secrets of the parent run that
+// reach the run: those of opts and those that the retried status keeps.
+func parentSecretsOf(opts Options) []string {
+	values := slices.Clone(opts.ParentSecrets)
+	if opts.RetryTarget != nil {
+		values = append(values, opts.RetryTarget.ParentSecrets...)
+	}
+	return values
+}
 
 // parentSecretMasks labels each value of a secret of the parent run, for
 // masking.

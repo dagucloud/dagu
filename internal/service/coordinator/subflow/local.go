@@ -425,6 +425,10 @@ func (r *Local) Enqueue(ctx context.Context, req executor.EnqueueRequest) (execu
 		ScheduleTime:     req.ScheduleTime,
 		ScheduleWindow:   req.ScheduleWindow,
 		TargetNodes:      req.TargetNodes,
+		// The run reads its params from its status when it starts, maybe
+		// after the parent ended, so the status keeps the parent's secrets
+		// that they carry.
+		ParentSecrets: carriedSecrets(req.ParentSecrets, append([]string{req.DAG.ParamsJSON, req.ParallelItem}, req.DAG.Params...)),
 	})
 	if err != nil {
 		return executor.EnqueueResult{}, fmt.Errorf("failed to enqueue DAG run: %w", err)

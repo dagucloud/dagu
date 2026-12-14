@@ -8,7 +8,10 @@ import (
 	"runtime"
 	"sync"
 	"testing"
+	"time"
 
+	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v2/internal/persis"
 	"github.com/dagucloud/dagu/v2/internal/runtime/agent"
 	secretref "github.com/dagucloud/dagu/v2/internal/secret/ref"
 	"github.com/dagucloud/dagu/v2/internal/test"
@@ -124,4 +127,84 @@ steps:
 	response := dag.ReadOutputs(t)["response"]
 	assert.NotContains(t, response, parentValue)
 	assert.Contains(t, response, "*******")
+}
+
+// dag.enqueue keeps in the status of the queued child each secret value of
+// the parent run that the child's params carry, and no other, since the
+// child may start after the parent ended (Spec 103).
+func TestAgentEnqueueKeepsParentSecrets(t *testing.T) {
+	t.Parallel()
+	th := test.Setup(t)
+	th.CreateDAGFile(t, th.Config.Paths.DAGsDir, "queued-child", []byte(`
+params:
+  - TARGET: default
+steps:
+  - name: main
+    run: echo ok
+`))
+	parent := th.DAG(t, `
+secrets:
+  - name: REG
+    ref: prod/reg
+steps:
+  - name: enqueue
+    secrets: [REG]
+    action: dag.enqueue
+    with:
+      dag: queued-child
+      params:
+        TARGET: ${REG}
+`)
+	a := parent.Agent(test.WithAgentOptions(agent.Options{
+		SecretReferenceResolver: &recordingResolver{},
+		ParentSecrets:           []string{"not-carried-xyz789"},
+	}))
+	a.RunSuccess(t)
+
+	subRuns := a.Status(th.Context).Nodes[0].SubRuns
+	require.Len(t, subRuns, 1)
+	attempt, err := th.DAGRunRepository.FindAttempt(th.Context, ir.NewDAGRunRef("queued-child", subRuns[0].DAGRunID))
+	require.NoError(t, err)
+	queued, err := attempt.ReadStatus(th.Context)
+	require.NoError(t, err)
+	assert.Equal(t, []string{stepSecretValue}, queued.ParentSecrets)
+}
+
+// A run that dag.enqueue admitted gets the secret values of its parent run
+// from its queued status: it masks them, and its status keeps them for a
+// later attempt (Spec 103).
+func TestAgentMasksQueuedParentSecrets(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS == "windows" {
+		t.Skip("the steps use a POSIX shell")
+	}
+	const parentValue = "parent-value-qu3u3d"
+	th := test.Setup(t)
+	dag := th.DAG(t, `
+params:
+  - TOKEN: `+parentValue+`
+steps:
+  - name: main
+    run: echo "token ${TOKEN}"
+    output: RESPONSE
+`)
+	const runID = "queued-child-run"
+	prepared, err := th.DAGRunRepository.CreateAttempt(th.Context, dag.DAG, time.Now(), runID, persis.DAGRunCreateAttemptOptions{})
+	require.NoError(t, err)
+	require.NoError(t, prepared.Open(th.Context))
+	queued := ir.NewStatusBuilder(dag.DAG).Create(runID, ir.Queued, 0, time.Time{},
+		ir.WithAttemptID(prepared.ID()), ir.WithParentSecrets([]string{parentValue}))
+	require.NoError(t, prepared.Write(th.Context, queued))
+	require.NoError(t, prepared.Close(th.Context))
+
+	a := dag.Agent(test.WithAgentOptions(agent.Options{
+		RetryTarget:   &queued,
+		RunStateStore: persis.NewRunStateStore(th.DAGRunRepository, prepared),
+	}))
+	a.RunSuccess(t)
+
+	response := dag.ReadOutputs(t)["response"]
+	assert.NotContains(t, response, parentValue)
+	assert.Contains(t, response, "*******")
+	assert.Equal(t, []string{parentValue}, a.Status(th.Context).ParentSecrets)
 }
