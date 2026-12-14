@@ -2,7 +2,7 @@
 
 ## Status
 
-Partially implemented (the API and the download).
+Partially implemented (the API, the download and the UI).
 
 DAG discovery skips the skills directory, as [Terms](#terms) states. `GET /skills` lists the skill
 folders with their hash and the errors and the warnings of the format and the folder rules.
@@ -17,7 +17,8 @@ stream ZIP files. A `chat.completion` step uses skills as
 mounts them in a local run as [Spec 091](091-agent-node.md#skills-of-claude) states, the tool bridge
 of an `agent.run` step of `codex` serves them in a local run as
 [Spec 091](091-agent-node.md#the-provider-codex) states, and `dagu validate` refuses a skill with an
-error. The UI comes later.
+error. The Skills page of [User interface](#user-interface) lists, shows, edits, deletes and
+downloads skills.
 
 ## Scope
 
@@ -27,6 +28,7 @@ This spec defines:
 - the folder of a skill: the layout, the files, and the limits of the files
 - the files as the only source of truth of the skills, the hash of a skill, and the preconditions of a write
 - the skill routes of the REST API, and the download of skills as a ZIP file
+- the Skills page of the UI
 - the skills directory, which DAG discovery skips
 
 This spec does not define:
@@ -34,8 +36,7 @@ This spec does not define:
 - the use of a skill by a step: the `skills` key, `chat.completion` and `agent.run`
 - the record of the version of a skill that a run uses, and its transfer to a worker. See
   [Spec 090](090-agent-tools.md#skill-list) and [Spec 091](091-agent-node.md#skills).
-- the UI for skills, and `dagu validate` for skills. See
-  [Spec 090](090-agent-tools.md#skill-errors).
+- `dagu validate` for skills. See [Spec 090](090-agent-tools.md#skill-errors).
 - the upload of a ZIP file, a command that checks a skill, and the other items of [Open items](#open-items)
 
 ## Goal
@@ -448,6 +449,29 @@ has no total time limit, and a request for a remote node streams through the pro
 
 A download gives one audit event `skill_download` with the names and the hashes of the skills. Its
 resource ID is the name when it holds one skill.
+
+## User interface
+
+The sidebar has a page **Skills** next to Library. It works on the skills of the selected project
+through the API, also on a remote node.
+
+- The page lists the skills by name, with the description, the errors and the warnings that the API
+  reports. A skill with an error is marked as refused.
+- A skill opens on its own page. The page shows `SKILL.md`, the list of the files and the errors
+  and the warnings of the skill. A file that the API marks as text opens in the editor. Another
+  file shows its size only.
+- A user who may write a skill, as [The API](#the-api) states, can create a skill, edit `SKILL.md`
+  and the text files, add a file, replace a file with a file from the computer, delete a file and
+  delete the skill. Other users see the skill read-only.
+- Each write sends the hash of the version that the editor shows, as
+  [Preconditions and conflicts](#preconditions-and-conflicts) states. A conflict keeps the text of
+  the editor, says that the skill changed, and blocks the save until the user reloads the skill,
+  which discards the text. The UI never retries a write with the new hash by itself. A refused
+  write shows the issues of the answer.
+- Leaving the page, by a link, by Back or Forward or by a reload, asks first while a change is not
+  saved.
+- The delete of a skill and of a file asks first, and the question names the skill or the file.
+- The page downloads one skill, or the skills that the user picks, as a ZIP file.
 
 ## Security
 
