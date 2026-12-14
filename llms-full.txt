@@ -14,7 +14,7 @@ Load only the reference file that matches the task.
 
 - Prefer `type: graph` for new DAGs. It supports both sequential flow via `depends:` and parallel flow.
 - Use an Agent DAG (`type: agent`) only when the step order cannot be written down in advance and an LLM must choose it. It requires `llm:` and a `tasks:` list stating when the run is finished. The model may select multiple distinct, independent actions in one turn; Dagu runs them concurrently up to `max_active_steps` (`0` is unlimited, `1` is serial). Same-batch actions cannot consume sibling outputs, while failures do not cancel siblings. `set_task_status` and `ask_user` must be called alone.
-- For a step that calls a model, name a model connection (`connection` and `model` on the step, or `llm.connection` and `llm.model` for the DAG or project, which `harness.run` takes only when the server sets `ai.require_connections: true`) so the DAG holds no API key. Use `chat.completion` for a chat step with optional DAG tools, skills, and MCP servers; `agent.run` (`claude` or `codex`) for a coding agent limited to the tools the step names, optionally in a sandbox; and `harness.run` for any other CLI or a CLI's own sign-in.
+- For a step that calls a model, name a model connection (`connection` and `model` on the step, or `llm.connection` and `llm.model` for the DAG or project, which `harness.run` takes only when the server sets `ai.require_connections: true`) so the DAG holds no API key. Use `chat.completion` for a chat step with optional DAG tools, skills, and MCP servers; `agent.run` (`claude` or `codex`) for a coding agent limited to the tools the step names; and `harness.run` for any other CLI or a CLI's own sign-in.
 - Use `type: build` only for local regular-file pipelines whose unchanged transformations should be reused across runs.
 - Prefer `id` on every step. Omit `name` unless the display label must differ from the step ID.
 - Prefer `dagu schema ...` and `dagu validate ...` over guessing field names or shapes.
@@ -1936,7 +1936,7 @@ steps:
     run: printf 'category=%s amount=%s\n' "$CATEGORY" "$AMOUNT"
 ```
 
-`with` is closed: `prompt` and `provider` are required, and the other keys are `system`, `connection`, `model`, `effort`, `dags`, `tools`, `skills`, `mcp_servers`, `max_tool_iterations`, `max_tool_calls`, and `sandbox`.
+`with` is closed: `prompt` and `provider` are required, and the other keys are `system`, `connection`, `model`, `effort`, `dags`, `tools`, `skills`, `mcp_servers`, `max_tool_iterations`, and `max_tool_calls`.
 
 - `provider` is the literal `claude` or `codex`. A DAG must not define a `harnesses:` entry of that name.
 - The model comes from `connection` and `model`, or from `llm.connection` and `llm.model`. Without one, `dagu validate` fails with `connection_required`. See the AI Steps section above.
@@ -1951,9 +1951,7 @@ steps:
 - An agent step gets no secret: `secrets` on the step, and a secret reference in `prompt` or `system`, fail validation, and a variable whose value holds a secret does not reach the CLI.
 - Not allowed: `container` (step or DAG level), an `agent.run` step in a `foreach` body or in a `type: agent` DAG. `codex` does not run on Windows.
 
-`with.sandbox: true` runs the CLI as a restricted Unix user of the host; the value is a literal. That user owns the step's work directory (`.git` stays read-only to it) and gets a private `HOME` and `TMPDIR`, but keeps the ordinary Unix access of any user: it can read whatever files and folders are readable by others. The step runs alone in its run. It needs Linux and `sandbox: {mode: user}` in the configuration file of the process that runs the step, with Dagu running as root with the capabilities that `dagu sandbox check` verifies. On a host without one, the step fails before the CLI starts; with distributed execution, the run goes only to a worker with a sandbox. Without the sandbox, the agent runs as the Dagu user and can read Dagu's data directory.
-
-The DAG tools of a sandboxed step run as the Dagu user, and so does every later step that runs on the host without an isolation of its own; a later `agent.run` step with `sandbox: true` runs as a restricted user again. A DAG tool or host command that runs files the agent changed, such as a test command, runs agent code with the Dagu user's rights, and so does another run of the same files. Run such a check inside the agent step, or under an isolation of its own, such as a container that sees only a copy of the files.
+The agent runs as the Dagu user and can read Dagu's data directory and any other file that user can read. A DAG tool or later step that runs files the agent changed, such as a test command, runs agent code with the Dagu user's rights and that step's secrets, and so does another run of the same files. Run such a check inside the agent step, or under an isolation of its own, such as a container that sees only a copy of the files.
 
 `agent.run` steps also run on workers, which need the CLI on their `PATH`. The coordinator relays their model requests and MCP calls, so a worker never holds a key.
 
@@ -2782,14 +2780,6 @@ Show resolved configuration paths.
 
 ```sh
 dagu config
-```
-
-### dagu sandbox check
-
-Run the sandbox checks that `start`, `retry`, `restart`, `exec` and `test` run at their entry, also when the run then goes to a coordinator or a queue, and print the range of restricted user IDs and the result. With `sandbox.mode: user`, the range (`sandbox.size` IDs from `sandbox.uid`) must hold no user or group ID of the process, the process must be able to use `/run/dagu` for the locks of the restricted users, and it must be able to switch to a free restricted user, which needs Linux. It reads only the configuration and opens no state; on Linux it may create the lock files of the restricted users. Exits 1 when the check fails, and when Dagu processes hold every restricted user so the switch could not be tried (reported as incomplete). Commands that run no step, such as `config`, `validate`, `status` and `dry`, do not check the range. `dagu worker --check` runs the same check.
-
-```sh
-dagu sandbox check [--config <file>]
 ```
 
 ### dagu nodes

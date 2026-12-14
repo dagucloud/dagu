@@ -1704,7 +1704,7 @@ steps:
     run: printf 'category=%s amount=%s\n' "$CATEGORY" "$AMOUNT"
 ```
 
-`with` is closed: `prompt` and `provider` are required, and the other keys are `system`, `connection`, `model`, `effort`, `dags`, `tools`, `skills`, `mcp_servers`, `max_tool_iterations`, `max_tool_calls`, and `sandbox`.
+`with` is closed: `prompt` and `provider` are required, and the other keys are `system`, `connection`, `model`, `effort`, `dags`, `tools`, `skills`, `mcp_servers`, `max_tool_iterations`, and `max_tool_calls`.
 
 - `provider` is the literal `claude` or `codex`. A DAG must not define a `harnesses:` entry of that name.
 - The model comes from `connection` and `model`, or from `llm.connection` and `llm.model`. Without one, `dagu validate` fails with `connection_required`. See the AI Steps section above.
@@ -1719,9 +1719,7 @@ steps:
 - An agent step gets no secret: `secrets` on the step, and a secret reference in `prompt` or `system`, fail validation, and a variable whose value holds a secret does not reach the CLI.
 - Not allowed: `container` (step or DAG level), an `agent.run` step in a `foreach` body or in a `type: agent` DAG. `codex` does not run on Windows.
 
-`with.sandbox: true` runs the CLI as a restricted Unix user of the host; the value is a literal. That user owns the step's work directory (`.git` stays read-only to it) and gets a private `HOME` and `TMPDIR`, but keeps the ordinary Unix access of any user: it can read whatever files and folders are readable by others. The step runs alone in its run. It needs Linux and `sandbox: {mode: user}` in the configuration file of the process that runs the step, with Dagu running as root with the capabilities that `dagu sandbox check` verifies. On a host without one, the step fails before the CLI starts; with distributed execution, the run goes only to a worker with a sandbox. Without the sandbox, the agent runs as the Dagu user and can read Dagu's data directory.
-
-The DAG tools of a sandboxed step run as the Dagu user, and so does every later step that runs on the host without an isolation of its own; a later `agent.run` step with `sandbox: true` runs as a restricted user again. A DAG tool or host command that runs files the agent changed, such as a test command, runs agent code with the Dagu user's rights, and so does another run of the same files. Run such a check inside the agent step, or under an isolation of its own, such as a container that sees only a copy of the files.
+The agent runs as the Dagu user and can read Dagu's data directory and any other file that user can read. A DAG tool or later step that runs files the agent changed, such as a test command, runs agent code with the Dagu user's rights and that step's secrets, and so does another run of the same files. Run such a check inside the agent step, or under an isolation of its own, such as a container that sees only a copy of the files.
 
 `agent.run` steps also run on workers, which need the CLI on their `PATH`. The coordinator relays their model requests and MCP calls, so a worker never holds a key.
 

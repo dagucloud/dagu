@@ -216,9 +216,8 @@ the connection of a model step in its status ([Runs](#runs)).
 This spec extends [Spec 107: Connections](107-connections.md) with the
 provider `model`. It uses [Spec 102: Projects](102-projects.md) for
 ownership and base config. [Spec 059](059-chat-completion.md),
-[Spec 067](067-harness.md), [Spec 091](091-agent-node.md), and
-[Spec 092](092-agent-workers.md) define the steps that use a model
-connection. [Spec 095](095-mcp-servers.md) and
+[Spec 067](067-harness.md), and [Spec 091](091-agent-node.md) define
+the steps that use a model connection. [Spec 095](095-mcp-servers.md) and
 [RFC 026](../rfcs/026-mcp-tools-for-ai-steps.md) give the same steps
 their MCP tools.
 
@@ -245,8 +244,6 @@ This spec does not define:
 - MCP servers. See Spec 095 and RFC 026.
 - the other keys of `chat.completion` (Spec 059), `harness.run`
   (Spec 067), and `agent.run` (Spec 091).
-- the agent sandbox and the restricted user. See
-  [Spec 103](103-agent-sandbox.md).
 - the egress proxy and its key injection. See Spec 105.
 
 ## Goal
@@ -665,8 +662,8 @@ admission with `protocol_mismatch`.
 
 ### Policy
 
-- An `agent.run` step never uses a CLI's own sign-in, with or without
-  the sandbox. Every agent provider of `agent.run` has an adapter
+- An `agent.run` step never uses a CLI's own sign-in. Every agent
+  provider of `agent.run` has an adapter
   (Spec 091), so an `agent.run` step always uses a model connection.
 - Any other step with no model connection uses the CLI's own sign-in, or
   the old keys of `chat.completion`.
@@ -676,11 +673,10 @@ admission with `protocol_mismatch`.
   entry of a chat step and to each `fallback` attempt of `harness.run`.
   It also fails an attempt of a custom harness, which no adapter can
   point at the gateway.
-- A step that runs as the Dagu user, an `agent.run` step without the
-  sandbox included (Spec 103), can read `<data_dir>`, which holds
-  `auth/encryption_key` by default. For such a step, a connection does
-  not hide its key from the agent or from DAG authors. Creating a connection
-  on such a server says so, as Spec 107 states.
+- A step runs as the Dagu user, an `agent.run` step included, and can
+  read `<data_dir>`, which holds `auth/encryption_key` by default. So a
+  connection does not hide its key from the agent or from DAG authors.
+  Creating a connection says so, as Spec 107 states.
 
 ## Adapters
 
@@ -766,7 +762,8 @@ conformance test confirms them.
   `models` or `fallbacks` fields of OpenRouter.
 - It maps the provider's answer to an unknown model to `model_unknown`,
   and a 401 to `key_rejected`.
-- For a step on a worker, it runs in the coordinator, as Specs 092 and
+- For a step on a worker, it runs in the coordinator, as Specs
+  [091](091-agent-node.md#agentrun-on-a-worker) and
   [094](094-ai-gateway.md#where-the-gateway-runs) state.
 - Every worker that serves the gateway reports the connection consumer
   `model` of Spec 094, and the consumer of each CLI

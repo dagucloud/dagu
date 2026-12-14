@@ -41,7 +41,7 @@ goal progress intact.
 
 - `002-yaml-schema.md` — root fields
 - `031-human-task.md` — the waiting checkpoint an action may open
-- `103-agent-sandbox.md` — the step key `secrets` and step scope
+- `103-step-secrets.md` — the step key `secrets` and step scope
 
 ## DAG shape
 
@@ -353,7 +353,7 @@ in scope.
 ## Secrets
 
 A step of an agent DAG MAY have the key `secrets` of
-[Spec 103](103-agent-sandbox.md#step-secrets). Such a key gives the DAG step
+[Spec 103](103-step-secrets.md). Such a key gives the DAG step
 scope:
 
 - Each action gets only the secrets that its list names, as variables of its

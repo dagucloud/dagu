@@ -218,7 +218,7 @@ This spec does not define:
 - A workflow author names an MCP server the same way in every AI step and
   for every CLI that supports MCP.
 - A manager adds a server that takes a static token once. No DAG or file
-  holds the token, and an isolated agent never sees it.
+  holds the token, and the agent never sees it.
 - The agent sees only the tools that the step allows.
 
 ## Overview

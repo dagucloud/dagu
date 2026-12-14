@@ -18,20 +18,19 @@ This spec defines `dagu egress-proxy serve`:
 - the upstream route, which adds the real key of a model API
 - destinations that only a client with the proxy credential can reach
 - its log lines and its errors
+- what a deployment that sends the traffic of a worker through it sets
 
 This spec does not define:
 
-- the network of a deployment and the environment of a worker that runs agent steps. See
-  [Spec 092](092-agent-workers.md#deployment-requirements).
 - the model gateway, which carries the model traffic of a step with a model connection without
   the proxy. See [Spec 094](094-ai-gateway.md).
 
 ## Goal
 
-In the deployment of [Spec 092](092-agent-workers.md#network), a worker that runs agent steps
-reaches the outside only through this proxy and the coordinator. The proxy limits where requests
-go, keeps the destinations of the other steps closed to the agent, and can add a model API key that
-the agent never sees.
+In the [deployment](#deployment) of this spec, a worker that runs agent steps reaches the outside
+only through this proxy and the coordinator. The proxy limits where requests go, keeps the
+destinations of the other steps closed to the agent, and can add a model API key that the agent
+never sees.
 
 ```text
   request from a client
@@ -125,7 +124,7 @@ egress proxy: allow POST api.anthropic.com:443 (upstream): client credential x-a
 
 These options open a destination only to a client that sends the proxy credential. A step that is
 not an agent step, such as a clone or a push, gets the credential as a step secret
-([Spec 103](103-agent-sandbox.md#step-secrets)). The agent does not get it.
+([Spec 103](103-step-secrets.md)). The agent does not get it.
 
 | Option | Rule |
 | --- | --- |
@@ -171,6 +170,25 @@ credential are never in an argument:
       - GIT_HTTP_PROXY_AUTHMETHOD: basic
     run: |
       git -c credential.helper='!f() { echo username=x-access-token; echo "password=$GIT_TOKEN"; }; f' clone "$REPO" repo
+```
+
+## Deployment
+
+Dagu does not check this section.
+
+**Network.** The worker reaches only the coordinator and the proxy, and no DNS query of the worker
+leaves the deployment. The proxy runs outside the network namespace of the worker: a separate
+container on Docker, a separate pod on Kubernetes. Dagu does not check the routes of the worker and
+does not stop a DNS query.
+
+**Environment of the worker.** The deployment sets the proxy variables that the clients of its
+steps honour, and passes them to the steps with `env_passthrough`. Its proxy exclusions name the
+coordinator, `127.0.0.1` and `localhost`, so that loopback traffic to the relay, the tool bridge and
+the MCP gateway of a step never goes to the proxy. Dagu adds `127.0.0.1` and `localhost` to
+`NO_PROXY` and `no_proxy` of a step that uses the relay ([Spec 094](094-ai-gateway.md#the-relay)).
+
+```yaml
+env_passthrough: [HTTP_PROXY, HTTPS_PROXY, NO_PROXY, http_proxy, https_proxy, no_proxy]
 ```
 
 ## Errors
