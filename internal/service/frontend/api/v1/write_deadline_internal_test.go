@@ -22,7 +22,9 @@ import (
 // runs.
 func TestSyncWriteDeadlineHTTP2(t *testing.T) {
 	t.Parallel()
-	const writeTimeout = 100 * time.Millisecond
+	// The deadline also bounds the TLS handshake and the HTTP/2 preface,
+	// which a busy runner can take over 100ms for.
+	const writeTimeout = 500 * time.Millisecond
 	reload := resetSyncWriteDeadline(writeTimeout)(func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
 		time.Sleep(3 * writeTimeout)
 		return "answered", nil

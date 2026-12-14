@@ -229,7 +229,7 @@ describe('ProjectSelector', () => {
     await choose('Infrastructure Team');
 
     await waitFor(() => expect(selectProject).toHaveBeenCalledWith('infra'));
-    expect(location()).toBe('/dags');
+    await waitFor(() => expect(location()).toBe('/dags'));
   });
 
   it('leaves the log of a run for its workflow', async () => {
@@ -265,7 +265,7 @@ describe('ProjectSelector', () => {
         query: { remoteNode: 'local', project: 'infra' },
       },
     });
-    expect(location()).toBe('/queues');
+    await waitFor(() => expect(location()).toBe('/queues'));
   });
 
   // A queue defined in config.yaml serves every project.
@@ -274,7 +274,7 @@ describe('ProjectSelector', () => {
     await choose('Infrastructure Team');
 
     await waitFor(() => expect(selectProject).toHaveBeenCalledWith('infra'));
-    expect(location()).toBe('/queues/shared?project=infra');
+    await waitFor(() => expect(location()).toBe('/queues/shared?project=infra'));
   });
 
   it('shows the connection list when the other project lacks the connection', async () => {

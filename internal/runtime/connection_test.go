@@ -118,6 +118,36 @@ func TestConnectionTokensMaskedInStepLog(t *testing.T) {
 	require.NotContains(t, string(log), "refreshed-token")
 }
 
+// A step with mcp_servers, and no secret or connection of its own, masks in
+// its log a secret that it learns while it runs, such as the secret of its
+// MCP gateway (Spec 095 "Loopback Listener").
+func TestMCPServersSecretMaskedInStepLog(t *testing.T) {
+	t.Parallel()
+
+	executorType := "test-mcp-executor-" + t.Name()
+	runtimeexec.RegisterExecutor(executorType, func(context.Context, ir.Step) (runtimeexec.Executor, error) {
+		return &tokenPrinter{}, nil
+	}, nil, registry.ExecutorCapabilities{})
+	t.Cleanup(func() {
+		runtimeexec.UnregisterExecutor(executorType)
+		registry.UnregisterExecutorCapabilities(executorType)
+	})
+	ctx := runtime.NewContext(context.Background(), &ir.DAG{Name: "mcp-dag"}, "run-1", "dag.log")
+	node := runtime.NewNode(ir.Step{
+		Name:              "print",
+		ExecutorConfig:    ir.ExecutorConfig{Type: executorType},
+		HarnessMCPServers: []ir.MCPServer{},
+	}, runtime.NodeState{})
+	require.NoError(t, node.Prepare(ctx, t.TempDir(), "run-1"))
+	require.NoError(t, runtime.NewStepExecutor().Execute(ctx, node))
+	require.NoError(t, node.Teardown())
+
+	log, err := os.ReadFile(node.StdoutFile())
+	require.NoError(t, err)
+	require.Contains(t, string(log), "issued-token")
+	require.NotContains(t, string(log), "refreshed-token")
+}
+
 // registerConnectionExecutor registers exec as an executor type whose steps
 // use connection work, and returns the type.
 func registerConnectionExecutor(t *testing.T, exec runtimeexec.Executor) string {
