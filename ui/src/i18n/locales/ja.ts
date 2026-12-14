@@ -1619,6 +1619,34 @@ export const baseJapanese = {
   Options: 'オプション',
   Output: '出力',
   'Built-in': '組み込み',
+  'Built-in tools': '組み込みツール',
+  'Read files of the workspace.': 'ワークスペースのファイルを読む。',
+  'Write files of the workspace.': 'ワークスペースのファイルを書く。',
+  'Replace one exact text in a file.':
+    'ファイル内の 1 つのテキストをそのまま置き換える。',
+  'Search files by content and by name.': '内容と名前でファイルを検索する。',
+  'Run the shell commands that the patterns allow.':
+    'パターンが許可するシェルコマンドを実行する。',
+  'Allowed commands': '許可するコマンド',
+  'Denied commands': '拒否するコマンド',
+  'New allowed command': '新しい許可コマンド',
+  'New denied command': '新しい拒否コマンド',
+  'Add allowed command': '許可コマンドを追加',
+  'Add denied command': '拒否コマンドを追加',
+  '* matches every command. Write a command prefix.':
+    '* はすべてのコマンドに一致します。コマンドの接頭辞を書いてください。',
+  'Add an allowed command before a denied one.':
+    '拒否コマンドの前に許可コマンドを追加してください。',
+  'Remove the denied commands before the last allowed one.':
+    '最後の許可コマンドを削除する前に、拒否コマンドを削除してください。',
+  'A pattern is a command prefix. A final * means any arguments. A deny pattern wins over an allow pattern.':
+    'パターンはコマンドの接頭辞です。末尾の * は任意の引数を表します。拒否パターンは許可パターンより優先されます。',
+  'Choose an agent CLI to pick its built-in tools.':
+    '組み込みツールを選ぶには、エージェント CLI を選んでください。',
+  'The agent CLI {provider} has no built-in tools.':
+    'エージェント CLI {provider} には組み込みツールがありません。',
+  'These built-in tools share YAML through an anchor or alias. Edit them in YAML.':
+    'これらの組み込みツールはアンカーまたはエイリアスで YAML を共有しています。YAML で編集してください。',
   'The agent CLI runs as a restricted user, on a host or worker with a sandbox.':
     'エージェント CLI は、サンドボックスのあるホストまたはワーカーで、制限されたユーザーとして実行されます。',
   'Require a specific output format': '出力形式を指定する',

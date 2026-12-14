@@ -1600,6 +1600,34 @@ export const baseEnglish = {
   Options: 'Options',
   Output: 'Output',
   'Built-in': 'Built-in',
+  'Built-in tools': 'Built-in tools',
+  'Read files of the workspace.': 'Read files of the workspace.',
+  'Write files of the workspace.': 'Write files of the workspace.',
+  'Replace one exact text in a file.': 'Replace one exact text in a file.',
+  'Search files by content and by name.':
+    'Search files by content and by name.',
+  'Run the shell commands that the patterns allow.':
+    'Run the shell commands that the patterns allow.',
+  'Allowed commands': 'Allowed commands',
+  'Denied commands': 'Denied commands',
+  'New allowed command': 'New allowed command',
+  'New denied command': 'New denied command',
+  'Add allowed command': 'Add allowed command',
+  'Add denied command': 'Add denied command',
+  '* matches every command. Write a command prefix.':
+    '* matches every command. Write a command prefix.',
+  'Add an allowed command before a denied one.':
+    'Add an allowed command before a denied one.',
+  'Remove the denied commands before the last allowed one.':
+    'Remove the denied commands before the last allowed one.',
+  'A pattern is a command prefix. A final * means any arguments. A deny pattern wins over an allow pattern.':
+    'A pattern is a command prefix. A final * means any arguments. A deny pattern wins over an allow pattern.',
+  'Choose an agent CLI to pick its built-in tools.':
+    'Choose an agent CLI to pick its built-in tools.',
+  'The agent CLI {provider} has no built-in tools.':
+    'The agent CLI {provider} has no built-in tools.',
+  'These built-in tools share YAML through an anchor or alias. Edit them in YAML.':
+    'These built-in tools share YAML through an anchor or alias. Edit them in YAML.',
   'The agent CLI runs as a restricted user, on a host or worker with a sandbox.':
     'The agent CLI runs as a restricted user, on a host or worker with a sandbox.',
   'Require a specific output format': 'Require a specific output format',

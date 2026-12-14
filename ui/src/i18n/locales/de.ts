@@ -1632,6 +1632,35 @@ export const baseGerman = {
   Options: 'Optionen',
   Output: 'Ausgabe',
   'Built-in': 'Integriert',
+  'Built-in tools': 'Integrierte Tools',
+  'Read files of the workspace.': 'Dateien des Arbeitsbereichs lesen.',
+  'Write files of the workspace.': 'Dateien des Arbeitsbereichs schreiben.',
+  'Replace one exact text in a file.':
+    'Einen exakten Text in einer Datei ersetzen.',
+  'Search files by content and by name.':
+    'Dateien nach Inhalt und Namen durchsuchen.',
+  'Run the shell commands that the patterns allow.':
+    'Die Shell-Befehle ausführen, die die Muster erlauben.',
+  'Allowed commands': 'Erlaubte Befehle',
+  'Denied commands': 'Verbotene Befehle',
+  'New allowed command': 'Neuer erlaubter Befehl',
+  'New denied command': 'Neuer verbotener Befehl',
+  'Add allowed command': 'Erlaubten Befehl hinzufügen',
+  'Add denied command': 'Verbotenen Befehl hinzufügen',
+  '* matches every command. Write a command prefix.':
+    '* passt auf jeden Befehl. Schreibe einen Befehlspräfix.',
+  'Add an allowed command before a denied one.':
+    'Füge vor einem verbotenen Befehl einen erlaubten hinzu.',
+  'Remove the denied commands before the last allowed one.':
+    'Entferne die verbotenen Befehle vor dem letzten erlaubten.',
+  'A pattern is a command prefix. A final * means any arguments. A deny pattern wins over an allow pattern.':
+    'Ein Muster ist ein Befehlspräfix. Ein abschließendes * steht für beliebige Argumente. Ein Verbotsmuster hat Vorrang vor einem Erlaubnismuster.',
+  'Choose an agent CLI to pick its built-in tools.':
+    'Wähle eine Agent-CLI, um ihre integrierten Tools auszuwählen.',
+  'The agent CLI {provider} has no built-in tools.':
+    'Die Agent-CLI {provider} hat keine integrierten Tools.',
+  'These built-in tools share YAML through an anchor or alias. Edit them in YAML.':
+    'Diese integrierten Tools teilen YAML über einen Anker oder Alias. Bearbeite sie in YAML.',
   'The agent CLI runs as a restricted user, on a host or worker with a sandbox.':
     'Die Agent-CLI läuft als eingeschränkter Benutzer auf einem Host oder Worker mit Sandbox.',
   'Require a specific output format': 'Ein bestimmtes Ausgabeformat verlangen',
