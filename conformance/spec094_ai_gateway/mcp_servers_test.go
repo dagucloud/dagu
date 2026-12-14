@@ -337,9 +337,14 @@ steps:
 
 // An agent.run step and a harness.run step of claude with mcp_servers run on
 // a worker that holds no credential of the server: each CLI reaches the
-// gateway of its attempt on the worker, the coordinator calls the server,
-// the CLI gets the result without the token, and no file of the worker, of
-// the coordinator, or of the run holds the token (Spec 095 "On a Worker").
+// gateway of its attempt on the worker, the coordinator sends the call that
+// the step lets run unattended, and the CLI gets the result without the
+// token, while a write tool outside unattended is never sent. The node
+// status of each step records the connection with its masked account, the
+// outcome of its last call, and the counts (Spec 107 Run Records). The step
+// logs mask the secret of the listener, and no log or file of the worker, of
+// the coordinator, or of the run holds the token, a stored header value, or
+// that secret (Spec 095 "On a Worker").
 func TestWorkerClaudeMCPServers(t *testing.T) {
 	t.Parallel()
 	ip := outboundIP(t)
@@ -382,17 +387,57 @@ steps:
 	dagu.WaitForStatus(env, runID, "mcp_claude_worker.yaml", "Succeeded")
 
 	_, searched := calls.Load("search")
+	_, deleted := calls.Load("delete")
 	require.True(t, searched)
+	require.False(t, deleted, "a write tool outside unattended is never sent")
 	results, err := os.ReadFile(dagu.ProjectPath("gateway.txt"))
 	require.NoError(t, err)
-	require.Equal(t, 2, strings.Count(string(results), "found the notes for "), "each CLI got the result")
+	lines := strings.Split(strings.TrimSpace(string(results)), "\n")
+	require.Len(t, lines, 4, "each CLI called two tools")
+	for i := 0; i < len(lines); i += 2 {
+		require.True(t, strings.HasPrefix(lines[i], "docs__search false found the notes for "), lines[i])
+		require.True(t, strings.HasPrefix(lines[i+1], "docs__delete true "), lines[i+1])
+		require.Contains(t, lines[i+1], "approval_required")
+	}
 	require.NotContains(t, string(results), mcpSecret)
 
+	// The fake keeps the secret of each listener so that the scan below can
+	// look for it; the file is removed first.
+	secretsPath := dagu.ProjectPath("gateway-secrets.txt")
+	data, err := os.ReadFile(secretsPath)
+	require.NoError(t, err)
+	secrets := strings.Fields(string(data))
+	require.Len(t, secrets, 2)
+	require.NoError(t, os.Remove(secretsPath))
+
 	coordinatorHome := strings.TrimPrefix(env[0], "DAGU_HOME=")
+	var stored []*ir.Node
 	for _, dir := range []string{workerHome, coordinatorHome, dagu.ProjectPath(".")} {
 		eachFile(t, dir, func(path, text string) {
-			require.NotContains(t, text, mcpSecret, path)
+			for _, secret := range append([]string{mcpSecret}, secrets...) {
+				require.NotContains(t, text, secret, path)
+			}
+			// The connection's own records keep its account as it is.
+			if !strings.Contains(path, string(filepath.Separator)+"connection") {
+				require.NotContains(t, text, mcpTenant, path)
+			}
+			if dir == coordinatorHome && filepath.Base(path) == "status.jsonl" {
+				writes := strings.Split(strings.TrimSpace(text), "\n")
+				var status ir.DAGRunStatus
+				require.NoError(t, json.Unmarshal([]byte(writes[len(writes)-1]), &status))
+				if status.DAGRunID == runID {
+					stored = status.Nodes
+				}
+			}
 		})
 	}
+	require.Len(t, stored, 2, "the run's status is stored")
+	for _, node := range stored {
+		require.Equal(t, []ir.NodeMCPConnection{{Name: "docs", Account: "ops *******", LastOutcome: "approval_required"}},
+			node.MCPConnections, node.Step.Name)
+		require.Equal(t, 2, node.MCPCalls, node.Step.Name)
+		require.Equal(t, 1, node.MCPRefused, node.Step.Name)
+	}
+	require.True(t, holdsText(t, coordinatorHome, "gateway secret *"), "the step logs mask the secret of the listener")
 	require.True(t, holdsText(t, coordinatorHome, "mcp call docs search: ok in "), "the step log has the line of the call")
 }
