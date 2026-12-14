@@ -170,6 +170,9 @@ describe.skipIf(!realSchema)('DAG tools', () => {
     ).toEqual(['with.dags[0]', 'with.dags[1]']);
     expect(within(block).getByText('lookup')).toBeVisible();
     expect(within(block).getByText('refund')).toBeVisible();
+    // A focus of the block, as from the Tools slot of the canvas, lands
+    // on the picker.
+    expect(within(block).getAllByRole('button')[0]).toBe(addPicker());
     // The form has no field of its own for dags.
     expect(
       document.querySelectorAll('[data-field-path="with.dags"]')

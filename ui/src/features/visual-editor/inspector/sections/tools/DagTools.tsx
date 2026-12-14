@@ -271,6 +271,17 @@ export function DagToolsSection({
             <I18nText text="These DAG tools share YAML through an anchor, alias or merge key. Edit them in YAML." />
           </p>
         )}
+        {/* The first control of the block, which a focus of it lands on. */}
+        {!shared && (
+          <AddDag
+            named={named}
+            docText={docText}
+            locked={readOnly}
+            onPick={(name) =>
+              change([{ path: [DAGS_KEY, entries.length], value: { name } }])
+            }
+          />
+        )}
         {entries.length > 0 && (
           <ul className="space-y-1">
             {entries.map((entry, index) => (
@@ -289,16 +300,6 @@ export function DagToolsSection({
               />
             ))}
           </ul>
-        )}
-        {!shared && (
-          <AddDag
-            named={named}
-            docText={docText}
-            locked={readOnly}
-            onPick={(name) =>
-              change([{ path: [DAGS_KEY, entries.length], value: { name } }])
-            }
-          />
         )}
       </>
     );
