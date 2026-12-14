@@ -376,7 +376,9 @@ the model connection of the step, as [Model](#model) states, and any other on it
   than 0 fails the attempt with the kind `error` and the reason `exit`. On a model connection, an
   exit code of 0 after the gateway gave the latest model request of the attempt a reason of
   [Failure Reasons](094-ai-gateway.md#failure-reasons) fails the attempt with that reason and its
-  kind, since a CLI such as `aider` exits with 0 after a failed model request.
+  kind, since a CLI such as `aider` exits with 0 after a failed model request. `aider` sends a
+  request that gets a status of 429 or 500 or more again, for about a minute, whatever the relay
+  answers.
 - An ACP agent is an entry with `protocol: acp`. The text of its answer is the text result. Dagu
   denies each permission that the agent asks for. A failed turn fails the attempt with the kind
   `error` and the reason `turn_failed`.
