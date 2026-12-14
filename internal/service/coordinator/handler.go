@@ -4211,6 +4211,14 @@ func (h *Handler) GetDAGRunStatus(ctx context.Context, req *coordinatorv1.GetDAG
 	if err != nil {
 		return nil, err
 	}
+	// A call on the peer token that names no attempt reads any run, as the
+	// scheduler's and the CLI's do; a worker's call follows the rule of its
+	// other reads.
+	if req.GetCaller() != nil || h.callerCertificate(ctx) != nil {
+		if err := h.authorizeCaller(ctx, req.GetCaller()); err != nil {
+			return nil, err
+		}
+	}
 	if h.stores(ctx).DAGRunRepository == nil {
 		return nil, status.Error(codes.FailedPrecondition, "DAG run status query not configured: dagRunRepository is nil")
 	}

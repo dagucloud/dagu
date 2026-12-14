@@ -1693,12 +1693,12 @@ func shuffleCoordinatorMembers(members []serviceregistry.HostInfo) {
 
 // GetDAGRunStatus retrieves the status of a DAG run from the coordinator.
 func (cli *clientImpl) GetDAGRunStatus(ctx context.Context, dagName, dagRunID string, rootRef *ir.DAGRunRef) (*dispatch.DAGRunStatusResult, error) {
-	return cli.getDAGRunStatus(ctx, dispatch.ProjectScope{}, dagName, dagRunID, rootRef)
+	return cli.getDAGRunStatus(ctx, dispatch.ProjectScope{}, nil, dagName, dagRunID, rootRef)
 }
 
 // getDAGRunStatus retrieves the status of a DAG run of the runs scope
-// addresses.
-func (cli *clientImpl) getDAGRunStatus(ctx context.Context, scope dispatch.ProjectScope, dagName, dagRunID string, rootRef *ir.DAGRunRef) (*dispatch.DAGRunStatusResult, error) {
+// addresses, for the attempt caller names.
+func (cli *clientImpl) getDAGRunStatus(ctx context.Context, scope dispatch.ProjectScope, caller *coordinatorv1.CallerAttempt, dagName, dagRunID string, rootRef *ir.DAGRunRef) (*dispatch.DAGRunStatusResult, error) {
 	members, err := cli.getCoordinatorMembers(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", dispatch.ErrCoordinatorUnavailable, err)
@@ -1711,6 +1711,7 @@ func (cli *clientImpl) getDAGRunStatus(ctx context.Context, scope dispatch.Proje
 		DagName:  dagName,
 		DagRunId: dagRunID,
 		Project:  convert.ProjectScopeToProto(scope),
+		Caller:   caller,
 	}
 
 	// Include root reference for sub-DAG queries
