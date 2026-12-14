@@ -40,7 +40,7 @@ export function flowNodeType(node: CanvasNode): CanvasNodeType {
   }
   const sub = (node as CanvasNodeWithRoutes).sub;
   if (sub) {
-    return sub.model ? 'submodel' : 'subadd';
+    return sub.model ? 'submodel' : sub.card ? 'subcard' : 'subadd';
   }
   if (node.kind === 'agent') {
     return 'agent';

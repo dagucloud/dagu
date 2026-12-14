@@ -111,6 +111,9 @@ function fieldBox(root: HTMLElement, path: string): HTMLElement | null {
 
 const PARAMETER_BOX = '[data-field-path^="with."]';
 
+/** The `data-field-entry` mark of the box of an entry of a list. */
+const ENTRY_ATTRIBUTE = 'fieldEntry';
+
 /** True when the parameter and every object that holds it are required. */
 function requiredToTop(box: HTMLElement): boolean {
   for (
@@ -137,16 +140,21 @@ function newStepBox(
   );
 }
 
-/** Focuses the first control in the box, or the box itself when it has none. */
-function focusBox(box: HTMLElement): () => void {
+/**
+ * Focuses the first control in the box, or the box itself when it has none
+ * or `whole` is set.
+ */
+function focusBox(box: HTMLElement, whole = false): () => void {
   for (let parent = box.parentElement; parent; parent = parent.parentElement) {
     if (parent instanceof HTMLDetailsElement) parent.open = true;
   }
-  const target = box.querySelector<HTMLElement>(FOCUSABLE) ?? box;
+  const target = whole
+    ? box
+    : (box.querySelector<HTMLElement>(FOCUSABLE) ?? box);
   if (target === box && !box.hasAttribute('tabindex')) box.tabIndex = -1;
   target.focus();
   target.scrollIntoView?.({ block: 'nearest' });
-  if (target !== box) return () => {};
+  if (target !== box || whole) return () => {};
   // A control that loads, such as the model picker, is disabled at first:
   // the box keeps the focus until the control can take it.
   const observer = new MutationObserver(() => {
@@ -277,7 +285,12 @@ export function StepInspector(props: StepInspectorProps): ReactElement {
       reveal.path === null
         ? newStepBox(root, reveal.naming ?? 'name')
         : fieldBox(root, reveal.path);
-    return box ? focusBox(box) : undefined;
+    if (!box) return undefined;
+    // The box of an entry of a list takes the focus itself: its first
+    // control, such as Remove, must not be one key away.
+    const entry =
+      box.dataset.fieldPath === reveal.path && ENTRY_ATTRIBUTE in box.dataset;
+    return focusBox(box, entry);
   }, [reveal]);
   const revealKey = (section: SectionId) =>
     reveal?.sections.includes(section) ? reveal.seq : undefined;
