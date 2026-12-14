@@ -324,6 +324,7 @@ export function StepInspector(props: StepInspectorProps): ReactElement {
         customActions={props.customActions}
         connections={props.connections}
         modelDefaults={props.model.modelDefaults}
+        docText={props.model.text}
       />
     </Section>
   );

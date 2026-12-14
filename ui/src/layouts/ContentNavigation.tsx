@@ -10,6 +10,7 @@ import {
 import { Button } from '@/components/ui/button';
 import { useIsAdmin } from '@/contexts/AuthContext';
 import { useConfig } from '@/contexts/ConfigContext';
+import { PROJECT_PARAM, projectLink } from '@/lib/project';
 import { cn } from '@/lib/utils';
 import { useI18n } from '@/i18n/I18nProvider';
 import { translate, type TranslationKey } from '@/i18n/messages';
@@ -37,6 +38,7 @@ const STATIC_ROUTE_LABELS: Record<string, TranslationKey> = {
   '/incident-policies': 'navigation.incidentRouting',
   '/dags': 'navigation.workflows',
   '/library': 'navigation.library',
+  '/skills': 'navigation.skills',
   '/search': 'navigation.search',
   '/base-config': 'navigation.baseConfig',
   '/calendars': 'navigation.calendars',
@@ -180,6 +182,22 @@ export function getBreadcrumbItems(
       items.push({
         label: decodePathSegment(segments[1]),
         to: `/library/${segments[1]}`,
+      });
+    }
+    return items;
+  }
+
+  if (segments[0] === 'skills') {
+    // A skill's name is unique only in its project.
+    const project = new URLSearchParams(search).get(PROJECT_PARAM) ?? '';
+    items.push({
+      label: t('navigation.skills'),
+      to: projectLink('/skills', project),
+    });
+    if (segments[1]) {
+      items.push({
+        label: decodePathSegment(segments[1]),
+        to: projectLink(`/skills/${segments[1]}`, project),
       });
     }
     return items;

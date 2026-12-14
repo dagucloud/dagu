@@ -6,6 +6,7 @@ import { addWorkerMessages } from '@/features/workers/add-worker/messages';
 import { workspaceMessages } from '@/features/workflow-workspace/messages';
 import { connectionMessages } from '@/pages/connections/messages';
 import { libraryMessages } from '@/pages/library/messages';
+import { skillMessages } from '@/pages/skills/messages';
 import { gitSyncMessages } from '@/pages/git-sync/messages';
 import { projectMessages } from '@/pages/projects/messages';
 import { inventoryMessages } from '@/pages/nodes/inventories/messages';
@@ -1588,6 +1589,17 @@ export const baseFrench = {
     'Impossible de charger les choix de modèles.',
   'Each entry of the model list names its own connection.':
     'Chaque entrée de la liste de modèles indique sa propre connexion.',
+  'MCP servers': 'Serveurs MCP',
+  'Add an MCP server': 'Ajouter un serveur MCP',
+  'Run without a person': 'Exécuter sans personne',
+  '{action} steps cannot use MCP servers in this version of Dagu.':
+    'Les étapes {action} ne peuvent pas utiliser de serveurs MCP dans cette version de Dagu.',
+  'Edit this in YAML': 'Modifier ceci en YAML',
+  'Entry {number}': 'Entrée {number}',
+  'Only the agent CLI claude can use MCP servers in this version of Dagu.':
+    'Dans cette version de Dagu, seule la CLI d’agent claude peut utiliser des serveurs MCP.',
+  'These MCP servers share YAML through an anchor or alias. Edit them in YAML.':
+    'Ces serveurs MCP partagent du YAML par une ancre ou un alias. Modifiez-les en YAML.',
   Routes: 'Routes',
   'Add entry': 'Ajouter une entrée',
   Targets: 'Cibles',
@@ -3590,6 +3602,7 @@ export const french = {
   ...connectionMessages.fr,
   ...projectMessages.fr,
   ...libraryMessages.fr,
+  ...skillMessages.fr,
   ...gitSyncMessages.fr,
   ...baseFrench,
 } as const satisfies Record<StaticMessage, string>;
