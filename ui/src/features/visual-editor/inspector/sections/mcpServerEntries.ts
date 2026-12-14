@@ -62,9 +62,10 @@ export function mcpServersRefusal(
     case 'chat.completion':
       return null;
     case 'agent.run': {
+      // The loader trims the provider.
       const provider = isPlainObject(value) ? value.provider : undefined;
       return typeof provider === 'string' &&
-        GATEWAY_PROVIDERS.includes(provider)
+        GATEWAY_PROVIDERS.includes(provider.trim())
         ? null
         : 'provider';
     }

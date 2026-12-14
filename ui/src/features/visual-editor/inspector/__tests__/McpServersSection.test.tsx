@@ -246,6 +246,8 @@ describe.skipIf(!realSchema)('MCP servers section', () => {
       ready([tracker()])
     );
 
+    // The catalog lacks gone, so the step cannot start offering it.
+    expect(offerBox('gone')).toBeDisabled();
     const gone = unattendedSwitch('gone');
     expect(gone).toBeEnabled();
     fireEvent.click(gone);
@@ -260,6 +262,7 @@ describe.skipIf(!realSchema)('MCP servers section', () => {
     );
 
     expect(screen.getByText('Unknown tool')).toBeVisible();
+    expect(unattendedSwitch('gone')).toBeDisabled();
     fireEvent.click(offerBox('gone'));
 
     expect(servers()).toEqual([{ connection: 'tracker', tools: ['ping'] }]);
@@ -300,27 +303,36 @@ describe.skipIf(!realSchema)('MCP servers section', () => {
     );
   });
 
-  it('leaves MCP servers that share YAML to the YAML editor', () => {
-    const input = [
-      'x-servers: &servers [tracker]',
-      'steps:',
-      '  - name: s',
-      '    action: chat.completion',
-      '    with:',
-      '      prompt: hi',
-      '      mcp_servers: *servers',
-      '',
-    ].join('\n');
-    setup(input, ready([tracker()]));
+  it.each([
+    ['an alias', '      mcp_servers: *servers'],
+    // A pick would override the list that the merge gives.
+    ['a merge key', '      <<: *base'],
+  ])(
+    'leaves MCP servers that share YAML through %s to the YAML editor',
+    (_, line) => {
+      const input = [
+        'x-servers: &servers [tracker]',
+        'x-base: &base',
+        '  mcp_servers: [{connection: tracker, tools: [ping]}]',
+        'steps:',
+        '  - name: s',
+        '    action: chat.completion',
+        '    with:',
+        '      prompt: hi',
+        line,
+        '',
+      ].join('\n');
+      setup(input, ready([tracker()]));
 
-    expect(
-      screen.getByText(
-        'These MCP servers share YAML through an anchor or alias. Edit them in YAML.'
-      )
-    ).toBeVisible();
-    expect(screen.queryByRole('checkbox')).toBeNull();
-    expect(addButton()).toBeNull();
-  });
+      expect(
+        screen.getByText(
+          'These MCP servers share YAML through an anchor or alias. Edit them in YAML.'
+        )
+      ).toBeVisible();
+      expect(screen.queryByRole('checkbox')).toBeNull();
+      expect(addButton()).toBeNull();
+    }
+  );
 
   // An inline entry can hold a credential in its url or headers.
   it('names an entry that the form leaves to the YAML by its place', () => {
@@ -336,14 +348,18 @@ describe.skipIf(!realSchema)('MCP servers section', () => {
     expect(screen.queryByText(/secret/)).toBeNull();
   });
 
-  it('offers a pick on an agent.run step of claude', () => {
-    setup(
-      dagText('agent.run', { provider: 'claude', prompt: 'hi' }),
-      ready([tracker()])
-    );
+  // The loader trims the provider.
+  it.each(['claude', ' claude '])(
+    'offers a pick on an agent.run step of %j',
+    (provider) => {
+      setup(
+        dagText('agent.run', { provider, prompt: 'hi' }),
+        ready([tracker()])
+      );
 
-    expect(addButton()).toBeVisible();
-  });
+      expect(addButton()).toBeVisible();
+    }
+  );
 
   it.each([
     [

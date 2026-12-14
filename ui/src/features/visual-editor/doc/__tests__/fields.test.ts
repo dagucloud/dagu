@@ -284,11 +284,24 @@ describe('opSetStepField quote style', () => {
     ).toBe('steps:\n  - name: a\n    run: x\n    timeout_sec: ${T}\n');
   });
 
-  // The server reads a plain 0b10 or 1_000 as a number.
-  it('quotes a string that the server reads as a number', () => {
+  // The server's YAML reader takes these plain forms as numbers
+  // (TestMCPServersNumericNames in internal/spec).
+  it.each(['1_000', '0b10', '0o17', '0777', '0x1f', '0X1.0p0'])(
+    'quotes %s, which the server reads as a number',
+    (text) => {
+      expect(
+        textOf(styled, setField(styled, 'steps[0]', ['env', 'PLAIN'], text))
+      ).toBe(styled.replace('three', `"${text}"`));
+    }
+  );
+
+  it.each(['0x1.8p1', 'v1.2', '1.2.3'])('keeps %s plain', (text) => {
     expect(
-      textOf(styled, setField(styled, 'steps[0]', ['env', 'PLAIN'], '1_000'))
-    ).toBe(styled.replace('three', '"1_000"'));
+      textOf(styled, setField(styled, 'steps[0]', ['env', 'PLAIN'], text))
+    ).toBe(styled.replace('three', text));
+  });
+
+  it('quotes such a string inside a new value', () => {
     expect(
       textOf(styled, setField(styled, 'steps[0]', ['env', 'NEW'], ['0b10']))
     ).toBe(

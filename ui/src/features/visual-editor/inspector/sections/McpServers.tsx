@@ -76,9 +76,10 @@ function ToolLine({
   const toggleId = useId();
   return (
     <li className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+      {/* A tool that the catalog lacks can only lose what the YAML gives it. */}
       <Checkbox
         checked={row.offered}
-        disabled={locked}
+        disabled={locked || (!row.listed && !row.offered)}
         aria-labelledby={nameId}
         onCheckedChange={(checked) => onOffer(checked === true)}
       />
@@ -102,7 +103,9 @@ function ToolLine({
         {/* A tool that is not offered can still lose its permission. */}
         <Switch
           checked={row.unattended}
-          disabled={locked || (!row.offered && !row.unattended)}
+          disabled={
+            locked || (!row.unattended && (!row.offered || !row.listed))
+          }
           aria-labelledby={`${toggleId} ${nameId}`}
           onCheckedChange={onUnattended}
         />

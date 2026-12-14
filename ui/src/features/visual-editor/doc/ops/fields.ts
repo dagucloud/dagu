@@ -8,6 +8,7 @@ import {
   isAlias,
   isMap,
   isNode,
+  isPair,
   isScalar,
   isSeq,
   visit,
@@ -96,17 +97,32 @@ function entryMap(step: IndexedStep, create: boolean): YAMLMap | null {
 }
 
 /**
- * Whether the server reads text written plain as a number although the
- * YAML library writes it plain: the server's YAML reader takes `0b10`,
- * `1_000`, and `0777` as numbers. Its other plain scalars match those of
- * YAML 1.2, which the library quotes itself.
+ * Whether the server reads text written plain as a number, as `toNumber`
+ * of its YAML reader (goccy/go-yaml) decides: `0b10`, `1_000`, `0777`, and
+ * `0X1.8p1` are numbers there. Its other plain scalars match those of YAML
+ * 1.2, which the YAML library quotes itself.
  */
 function readsAsNumber(text: string): boolean {
-  if (text.startsWith('_') || text.split('.').length > 2) return false;
+  if (text === '' || text.startsWith('_')) return false;
+  const dots = text.split('.').length - 1;
+  if (dots > 1) return false;
   const digits = text.replace(/^\+/, '').replace(/^-/, '').replace(/_/g, '');
-  const integer = /^(?:0x[0-9a-fA-F]+|0o[0-7]+|0b[01]+|0[0-7]+|[0-9]+)$/;
-  const float = /^(?:[0-9]+\.[0-9]*|\.[0-9]+)(?:[eE][+-]?[0-9]+)?$/;
-  return integer.test(digits) || float.test(digits);
+  if (digits.startsWith('0x')) return /^0x[0-9a-fA-F]+$/.test(digits);
+  if (digits.startsWith('0o')) return /^0o[0-7]+$/.test(digits);
+  if (digits.startsWith('0b')) return /^0b[01]+$/.test(digits);
+  if (digits.startsWith('0') && digits.length > 1 && dots === 0) {
+    return /^[0-7]+$/.test(digits);
+  }
+  if (dots === 1) {
+    // strconv.ParseFloat, with its hexadecimal form.
+    return (
+      /^(?:[0-9]+\.[0-9]*|\.[0-9]+)(?:[eE][+-]?[0-9]+)?$/.test(digits) ||
+      /^0[xX](?:[0-9a-fA-F]+\.[0-9a-fA-F]*|\.[0-9a-fA-F]+)[pP][+-]?[0-9]+$/.test(
+        digits
+      )
+    );
+  }
+  return /^[0-9]+$/.test(digits);
 }
 
 /** Quotes a plain string scalar that the server would read as a number. */
@@ -200,11 +216,21 @@ function sharesNode(node: unknown): boolean {
   return isAlias(node) || (isNode(node) && node.anchor !== undefined);
 }
 
+/** Whether item is a YAML merge key, `<<: *base`. */
+function isMergePair(item: unknown): boolean {
+  return (
+    isPair(item) &&
+    isScalar(item.key) &&
+    (item.key.value === '<<' || item.key.source === '<<')
+  );
+}
+
 /**
  * Whether the field at path of the step with key, the step, or a node
- * between them or under the field is an alias or has an anchor: an edit of
- * the field would also change the places that share the node, or fail. A
- * field that the step lacks shares nothing.
+ * between them or under the field is an alias or has an anchor, or a
+ * merge key can give the field or a node over it: an edit of the field
+ * would also change the places that share the node, override what the
+ * merge gives, or fail.
  */
 export function stepFieldShared(
   text: string,
@@ -215,12 +241,15 @@ export function stepFieldShared(
   let node: unknown = step?.node;
   for (const part of path) {
     if (sharesNode(node)) return true;
+    if (isMap(node) && !node.has(part) && node.items.some(isMergePair)) {
+      return true;
+    }
     node = isMap(node) || isSeq(node) ? node.get(part, true) : undefined;
   }
   if (!isNode(node)) return false;
   let shared = false;
   visit(node, (_, item) => {
-    if (sharesNode(item)) {
+    if (sharesNode(item) || isMergePair(item)) {
       shared = true;
       return visit.BREAK;
     }
