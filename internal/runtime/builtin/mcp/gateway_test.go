@@ -5,6 +5,7 @@ package mcp
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -294,9 +295,10 @@ func TestGatewayCallStatus(t *testing.T) {
 	}
 }
 
-// A call that fails before it sends tools/call, such as on a failed
-// opening of its session or a rotation once the session opened, is not
-// dispatched. One that failed after sending it is.
+// A call that fails before its transport gets tools/call, such as on a
+// failed opening of its session, a rotation once the session opened, or
+// arguments that the SDK cannot send, is not dispatched. One that failed
+// after the transport got it is.
 func TestGatewayCallDispatched(t *testing.T) {
 	t.Parallel()
 	unavailable := func(match func(*http.Request) bool) func(http.ResponseWriter, *http.Request) bool {
@@ -315,12 +317,14 @@ func TestGatewayCallDispatched(t *testing.T) {
 		name           string
 		intercept      func(http.ResponseWriter, *http.Request) bool
 		current        func(context.Context) error
+		args           string
 		wantOutcome    runctx.MCPOutcome
 		wantDispatched bool
 	}{
 		{name: "OpeningFails", intercept: unavailable(func(r *http.Request) bool { return !toolsCallRequest(r) }),
 			wantOutcome: runctx.MCPUpstreamUnavailable},
 		{name: "ChangedOnceOpened", current: changed, wantOutcome: runctx.MCPConnectionChanged},
+		{name: "RejectedBeforeRequest", args: `{"q":`, wantOutcome: runctx.MCPUpstreamError},
 		{name: "ToolsCallFails", intercept: unavailable(toolsCallRequest),
 			wantOutcome: runctx.MCPUpstreamUnavailable, wantDispatched: true},
 	}
@@ -328,8 +332,9 @@ func TestGatewayCallDispatched(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			srv := newGatewayServer(t, tt.intercept)
+			args := cmp.Or(tt.args, `{}`)
 			_, err := GatewayCall{Access: srv.access(gatewaySecret), Current: tt.current,
-				Connection: "docs", Tool: "leak", Arguments: json.RawMessage(`{}`)}.Run(context.Background())
+				Connection: "docs", Tool: "leak", Arguments: json.RawMessage(args)}.Run(context.Background())
 			cerr := mcpCallError(t, err)
 			assert.Equal(t, tt.wantOutcome, cerr.Outcome)
 			assert.Equal(t, tt.wantDispatched, cerr.Dispatched)

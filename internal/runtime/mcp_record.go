@@ -19,7 +19,9 @@ import (
 // each status write of the step stays small.
 const (
 	// maxMCPRecordConnections is how many connections of mcp_servers the
-	// record lists, the first ones in their order.
+	// record lists, the first ones in their order. A connection past them
+	// that fails the start is added, so that it stays the run's failure
+	// cause; a start stops at its first failure, so there is one at most.
 	maxMCPRecordConnections = 32
 	// maxMCPAccountBytes bounds the account recorded for a connection.
 	maxMCPAccountBytes = 256
@@ -83,8 +85,11 @@ func (r *MCPRecord) Started(name, account string, err error) {
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if entry := r.entry(name); entry != nil {
+	switch entry := r.entry(name); {
+	case entry != nil:
 		entry.Account, entry.Failure = account, failure
+	case failure != "":
+		r.use.connections = append(r.use.connections, ir.NodeMCPConnection{Name: name, Account: account, Failure: failure})
 	}
 }
 

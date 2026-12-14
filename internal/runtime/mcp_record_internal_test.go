@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/dagucloud/dagu/v2/internal/connection/broker"
+	"github.com/dagucloud/dagu/v2/internal/eventstore"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 )
 
@@ -51,7 +52,9 @@ func TestMCPRecord(t *testing.T) {
 
 // The record lists the first 32 connections of mcp_servers, and keeps at
 // most 256 bytes of an account, cut on a UTF-8 boundary, so that each
-// write of the step's status stays small.
+// write of the step's status stays small. A connection past them that
+// fails the start is added with its failure, which then reaches the run's
+// failure cause and its run event.
 func TestMCPRecordBounds(t *testing.T) {
 	t.Parallel()
 
@@ -63,10 +66,23 @@ func TestMCPRecordBounds(t *testing.T) {
 	account := strings.Repeat("a", maxMCPAccountBytes-1) + "é" + strings.Repeat("b", 64<<10)
 	MCPRecordFrom(ctx).Started("server0", account, nil)
 
+	MCPRecordFrom(ctx).Started("server33", "", nil)
+	attention := fmt.Errorf("%w: %w", broker.ErrReconnectRequired, broker.ErrNeedsAttention)
+	MCPRecordFrom(ctx).Started("server34", "", attention)
+
 	use := recorded()
-	require.Len(t, use.connections, maxMCPRecordConnections)
+	require.Len(t, use.connections, maxMCPRecordConnections+1)
 	assert.Equal(t, "server31", use.connections[maxMCPRecordConnections-1].Name)
+	assert.Equal(t, ir.NodeMCPConnection{Name: "server34", Failure: ir.ConnectionNeedsAttention}, use.connections[maxMCPRecordConnections])
 	assert.Equal(t, strings.Repeat("a", maxMCPAccountBytes-1), use.connections[0].Account)
+
+	node := &ir.Node{Step: ir.Step{Name: "triage"}, Status: ir.NodeFailed, MCPConnections: use.connections}
+	event := eventstore.NewDAGRunEvent(eventstore.Source{Service: eventstore.SourceServiceServer}, eventstore.TypeDAGRunFailed,
+		&ir.DAGRunStatus{Name: "mcp", DAGRunID: "run-1", AttemptID: "attempt-1", Status: ir.Failed, Nodes: []*ir.Node{node}}, nil)
+	require.NotNil(t, event)
+	decoded, err := eventstore.DAGRunStatusFromEvent(event)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"server34"}, decoded.ConnectionCause())
 }
 
 // A step without mcp_servers gets no record, and records nothing.

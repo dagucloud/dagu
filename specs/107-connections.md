@@ -1444,7 +1444,8 @@ the coordinator must be upgraded, and the run's other steps run.
 - A step with `mcp_servers` keeps the connection above, its own or its
   model's, with its meaning. Beside it, its node status has:
   - `mcpConnections`: each connection of its `mcp_servers`, at most the
-    first 32, with `name`, `account`, and `lastOutcome`, the outcome of
+    first 32 and the one that failed the start, with `name`, `account`,
+    and `lastOutcome`, the outcome of
     the last call of the final attempt, `ok` or an error of Spec 095,
     absent before a call. The account is that of the credential that the
     attempt uses, with the connection's stored values masked, and at most
