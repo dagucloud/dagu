@@ -760,6 +760,29 @@ func TestAgentRunClaudeRefused(t *testing.T) {
 	err = run.exec.Run(run.ctx)
 	require.EqualError(t, err, `agent.run: the description or input schema of the tool "lookup" holds the value of a secret of the run, which Dagu never passes to the CLI`)
 	assert.NoFileExists(t, filepath.Join(run.out, "args"), "the CLI did not start")
+
+	// An input that the entry leaves to the agent joins the served schema,
+	// with its default and its from_ai description, so neither can hold a
+	// secret.
+	for name, entry := range map[string]ir.ToolEntry{
+		"default": {Kind: ir.ToolEntryDAG, Name: "lookup", DAG: "lookup"},
+		"from_ai description": {Kind: ir.ToolEntryDAG, Name: "lookup", DAG: "lookup",
+			Params: map[string]ir.ToolParam{"QUERY": {FromAI: true, Description: "Ask for s3cr3t-value."}}},
+	} {
+		def := ir.ParamDef{Name: "QUERY", Type: ir.ParamDefTypeString}
+		if name == "default" {
+			def.Default = "s3cr3t-value"
+		}
+		tools = agentRunStep(ir.AgentRun{Connection: "anthropic-main", Model: "m", Prompt: "Review.", CLI: &ir.AgentCLIConfig{
+			Tools: []ir.ToolEntry{entry},
+		}})
+		run, err = setUpStep(t, "claude", tools, nil, runtime.WithSecrets([]string{"TOKEN=s3cr3t-value"}),
+			runtime.WithDAGLoader(toolDAGs{"lookup": {Name: "lookup", ParamDefs: []ir.ParamDef{def}, YamlData: []byte("steps:\n  - run: echo\n")}}))
+		require.NoError(t, err, name)
+		err = run.exec.Run(run.ctx)
+		require.EqualError(t, err, `agent.run: the description or input schema of the tool "lookup" holds the value of a secret of the run, which Dagu never passes to the CLI`, name)
+		assert.NoFileExists(t, filepath.Join(run.out, "args"), "the CLI did not start: %s", name)
+	}
 }
 
 // The bridge serves the input schema of each tool to the CLI, so a schema
