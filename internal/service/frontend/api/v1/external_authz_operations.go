@@ -74,6 +74,7 @@ var externalOperations = map[string][]externalCheck{
 	"GetDAGListActivity": {{extauthz.ActionWorkflowsList, scopeProject}},
 	"ListServiceDAGs":    {{extauthz.ActionWorkflowsList, scopeProject}},
 	"ListWebhooks":       {{extauthz.ActionWorkflowsList, scopeProject}},
+	"ListCliProviders":   {{extauthz.ActionWorkflowsList, scopeProject}},
 
 	"SearchDAGs":    {{extauthz.ActionWorkflowsSearch, scopeProject}},
 	"SearchDAGFeed": {{extauthz.ActionWorkflowsSearch, scopeProject}},

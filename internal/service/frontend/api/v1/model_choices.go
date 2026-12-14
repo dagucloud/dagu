@@ -33,7 +33,7 @@ func (a *API) ListModelChoices(ctx context.Context, request api.ListModelChoices
 	if a.connectionStore == nil || a.connectEngine == nil {
 		return nil, errConnectionsUnavailable
 	}
-	consumer := spec.RefConsumer(string(request.Params.Consumer))
+	consumer := spec.RefConsumer(request.Params.Consumer)
 	if !consumer.IsModel() {
 		return nil, badConnectionRequest(fmt.Sprintf("consumer %q is neither %s nor a CLI with an adapter", consumer.Name, connection.ChatCompletion.Name))
 	}
