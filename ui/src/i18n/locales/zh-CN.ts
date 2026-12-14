@@ -1541,6 +1541,17 @@ export const baseChinese = {
   "Couldn't load the model choices.": '无法加载模型选项。',
   'Each entry of the model list names its own connection.':
     '模型列表的每个条目各自指定连接。',
+  'MCP servers': 'MCP 服务器',
+  'Add an MCP server': '添加 MCP 服务器',
+  'Run without a person': '无需人工确认即可运行',
+  '{action} steps cannot use MCP servers in this version of Dagu.':
+    '此版本的 Dagu 中，{action} 步骤无法使用 MCP 服务器。',
+  'Edit this in YAML': '请在 YAML 中编辑',
+  'Entry {number}': '条目 {number}',
+  'Only the agent CLI claude can use MCP servers in this version of Dagu.':
+    '此版本的 Dagu 中，只有智能体 CLI claude 可以使用 MCP 服务器。',
+  'These MCP servers share YAML through an anchor or alias. Edit them in YAML.':
+    '这些 MCP 服务器通过锚点或别名共享 YAML。请在 YAML 中编辑。',
   Routes: '路由',
   'Add entry': '添加条目',
   Targets: '目标',

@@ -28,6 +28,7 @@ import type {
   JSONSchema,
   ModelDefaults,
 } from '../../contracts';
+import { stepFieldShared } from '../../doc';
 import { FieldIssues } from '../FieldIssues';
 import { diffFormData, sameValue, toFieldOps } from '../formDiff';
 import { issuesUnder } from '../issues';
@@ -46,11 +47,14 @@ import {
   RouteTable,
   type InspectorFormContext,
 } from '../widgets';
+import { isModelAction } from '../widgets/modelStep';
 import {
   getActionWithSchema,
   isLargeActionSchema,
   reduceToEssentialFields,
 } from '../withSchema';
+import { McpServersSection } from './McpServers';
+import { MCP_SERVERS_PROPERTY, mcpServersRefusal } from './mcpServerEntries';
 
 export interface ParametersSectionProps extends SectionProps {
   schema: JSONSchema;
@@ -59,6 +63,8 @@ export interface ParametersSectionProps extends SectionProps {
   connections?: EditorConnections;
   /** The DAG-level keys that a model step inherits, from the draft. */
   modelDefaults?: ModelDefaults;
+  /** The text of the DAG, whose YAML nodes tell what the form can edit. */
+  docText?: string;
 }
 
 /** Time between the last form change and the field edits that it sends. */
@@ -253,7 +259,7 @@ function OtherKeys({ entries }: { entries: [string, unknown][] }) {
  * changed value that a field owns whole (`sendWhole`). Keys that the
  * schema does not know are shown read-only and kept. Large schemas show
  * their essential fields only; `router.route` shows `value` and a route
- * table.
+ * table. An AI step shows its MCP servers below the form.
  */
 export function ParametersSection({
   step,
@@ -264,6 +270,7 @@ export function ParametersSection({
   customActions,
   connections = NO_CONNECTIONS,
   modelDefaults,
+  docText,
   candidates,
 }: ParametersSectionProps): ReactElement {
   const { ts } = useI18n();
@@ -273,6 +280,8 @@ export function ParametersSection({
       : (step.action ?? '');
   const isRouter = action === 'router.route';
   const large = isLargeActionSchema(action);
+  const trimmedAction = action.trim();
+  const modelAction = isModelAction(trimmedAction) ? trimmedAction : null;
 
   const fullSchema = useMemo(
     () => (action ? getActionWithSchema(schema, action, customActions) : null),
@@ -283,8 +292,23 @@ export function ParametersSection({
       return null;
     }
     const base = large ? reduceToEssentialFields(fullSchema) : fullSchema;
-    return formSchemaOf(base, isRouter ? ['value'] : undefined);
-  }, [fullSchema, large, isRouter]);
+    const form = formSchemaOf(base, isRouter ? ['value'] : undefined);
+    // The MCP servers of an AI step have a section of their own.
+    if (modelAction && form.properties?.[MCP_SERVERS_PROPERTY]) {
+      const properties = { ...form.properties };
+      delete properties[MCP_SERVERS_PROPERTY];
+      form.properties = properties;
+    }
+    return form;
+  }, [fullSchema, large, isRouter, modelAction]);
+
+  const mcpServersShared = useMemo(
+    () =>
+      modelAction !== null &&
+      docText !== undefined &&
+      stepFieldShared(docText, step.key, ['with', MCP_SERVERS_PROPERTY]),
+    [modelAction, docText, step.key]
+  );
 
   const known = useMemo(
     () => Object.keys(fullSchema?.properties ?? {}),
@@ -514,6 +538,22 @@ export function ParametersSection({
         showErrorList={false}
         onChange={onChange}
       />
+      {modelAction && (
+        <McpServersSection
+          action={modelAction}
+          refusal={mcpServersRefusal(modelAction, step.value.with)}
+          shared={mcpServersShared}
+          value={
+            isPlainObject(step.value.with)
+              ? step.value.with[MCP_SERVERS_PROPERTY]
+              : undefined
+          }
+          connections={connections}
+          readOnly={readOnly}
+          issues={issuesUnder(fieldIssues, `with.${MCP_SERVERS_PROPERTY}`)}
+          edit={editAtOnce}
+        />
+      )}
       {isRouter && (
         <div className="space-y-0.5" data-field-path="with.routes">
           <div className="text-xs font-medium text-muted-foreground">
