@@ -2557,6 +2557,7 @@ func TestSkillItemsTrackedAsOtherKinds(t *testing.T) {
 	require.NoError(t, os.WriteFile(statePath, []byte(`{"version":1,"dags":{
 		"skills/refund-policy/SKILL.md":{"status":"synced","kind":"file","lastSyncedHash":"sha256:a"},
 		"skills/refund-policy/references/regions":{"status":"modified","kind":"dag","fileExtension":".yaml","lastSyncedHash":"sha256:b"},
+		"skills/refund-policy/references/notes":{"status":"synced","fileExtension":".yaml","lastSyncedHash":"sha256:e"},
 		"skills/refund-policy/references/foo":{"status":"synced","kind":"dag","fileExtension":".yaml","lastSyncedHash":"sha256:c"},
 		"skills/refund-policy/references/foo.yaml":{"status":"synced","kind":"dag","fileExtension":".yaml","lastSyncedHash":"sha256:d"},
 		"skills/README.md":{"status":"synced","kind":"file"},
@@ -2573,13 +2574,17 @@ func TestSkillItemsTrackedAsOtherKinds(t *testing.T) {
 	assert.Equal(t, gitsync.StatusModified, regions.Status)
 	assert.Equal(t, "sha256:b", regions.LastSyncedHash)
 	assert.Empty(t, regions.FileExtension)
+	// A record without a kind, from before the kinds, migrates the same way.
 	for id, hash := range map[string]string{
 		"skills/refund-policy/references/foo.yaml":      "sha256:c",
 		"skills/refund-policy/references/foo.yaml.yaml": "sha256:d",
+		"skills/refund-policy/references/notes.yaml":    "sha256:e",
 	} {
 		require.Contains(t, state.Items, id)
+		assert.Equal(t, gitsync.SyncItemKindSkill, state.Items[id].Kind, id)
 		assert.Equal(t, hash, state.Items[id].LastSyncedHash, id)
 	}
+	assert.NotContains(t, state.Items, "skills/refund-policy/references/notes")
 	assert.Equal(t, gitsync.SyncItemKindFile, state.Items["skills/README.md"].Kind)
 	assert.Equal(t, gitsync.SyncItemKindDAG, state.Items["daily"].Kind)
 }

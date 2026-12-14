@@ -340,14 +340,15 @@ func normalizeTrackedItems(state *State) {
 		if itemState == nil {
 			continue
 		}
-		switch itemState.Kind {
-		case "":
+		if itemState.Kind == "" {
 			// A record without a kind predates calendar, publishing and skill
 			// items, so a calendars/, a2a/ or skills/ ID in it names a DAG.
 			itemState.Kind = SyncItemKindForID(itemID)
 			if itemState.Kind == SyncItemKindCalendar || itemState.Kind == SyncItemKindA2APublishing || itemState.Kind == SyncItemKindSkill {
 				itemState.Kind = SyncItemKindDAG
 			}
+		}
+		switch itemState.Kind {
 		case SyncItemKindFile:
 			// The files of skills were supporting files before skill items.
 			if isSkillItemID(itemID) {

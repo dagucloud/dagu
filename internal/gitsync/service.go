@@ -1232,23 +1232,20 @@ func (s *serviceImpl) scanSkillFiles(state *State) {
 		if walkErr != nil {
 			return nil
 		}
-		if entry.IsDir() {
-			// The skill store keeps its locks and deleted skills in hidden
-			// folders.
-			if filepath.Dir(filePath) == root && !skill.IsSafeFolderName(entry.Name()) {
-				return filepath.SkipDir
-			}
-			return nil
-		}
-		if !entry.Type().IsRegular() {
-			return nil
-		}
 		relPath, err := filepath.Rel(s.dagsDir, filePath)
 		if err != nil {
 			return nil
 		}
 		itemID := filepath.ToSlash(relPath)
-		if !isSkillItemID(itemID) {
+		if entry.IsDir() {
+			// The skill store keeps its locks and deleted skills in hidden
+			// folders, and a folder that another sync owns is not read.
+			if (filepath.Dir(filePath) == root && !skill.IsSafeFolderName(entry.Name())) || s.isExcluded(itemID) {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if !entry.Type().IsRegular() || !isSkillItemID(itemID) || s.isExcluded(itemID) {
 			return nil
 		}
 		if _, exists := state.Items[itemID]; exists {
