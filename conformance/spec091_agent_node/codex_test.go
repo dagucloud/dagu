@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"maps"
-	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -96,7 +95,6 @@ func catalogModel(t *testing.T, p *project) codexModel {
 // codex, §Typed result).
 func TestCodexTextResult(t *testing.T) {
 	t.Parallel()
-	skipCodexLaunch(t)
 	p := newProject(t)
 	p.start("codex_text.yaml").ExpectExitCode(0)
 
@@ -134,7 +132,6 @@ func TestCodexTextResult(t *testing.T) {
 // codex, §Model).
 func TestCodexPromptOnStdin(t *testing.T) {
 	t.Parallel()
-	skipCodexLaunch(t)
 	p := newProject(t)
 	p.start("codex_minimal.yaml").ExpectExitCode(0)
 
@@ -152,7 +149,6 @@ func TestCodexPromptOnStdin(t *testing.T) {
 // codex, Spec 090 §Use at run time).
 func TestCodexSkills(t *testing.T) {
 	t.Parallel()
-	skipCodexLaunch(t)
 	p := newProject(t)
 	p.start("codex_skills.yaml").ExpectExitCode(0)
 
@@ -209,7 +205,6 @@ func TestCodexSkills(t *testing.T) {
 // §Stream of codex, §Typed result).
 func TestCodexTypedResult(t *testing.T) {
 	t.Parallel()
-	skipCodexLaunch(t)
 	p := newProject(t)
 	p.start("codex_typed.yaml").ExpectExitCode(0)
 
@@ -228,7 +223,6 @@ func TestCodexTypedResult(t *testing.T) {
 // writes no stdout (Spec 091 §Typed result).
 func TestCodexTypedResultFailures(t *testing.T) {
 	t.Parallel()
-	skipCodexLaunch(t)
 	for _, tc := range []struct{ scenario, reason string }{
 		{"mismatch", "schema_mismatch"},
 		{"untyped", "invalid_json"},
@@ -251,7 +245,6 @@ func TestCodexTypedResultFailures(t *testing.T) {
 // §Detection with codex).
 func TestCodexFailureKinds(t *testing.T) {
 	t.Parallel()
-	skipCodexLaunch(t)
 	for _, tc := range []struct{ scenario, reason string }{
 		{"failed", "turn_failed"},
 		{"crash", "exit"},
@@ -273,7 +266,6 @@ func TestCodexFailureKinds(t *testing.T) {
 // ends with the attempt (Spec 091 §Command of codex, Spec 093 §CLIs).
 func TestCodexHomeOfEachAttempt(t *testing.T) {
 	t.Parallel()
-	skipCodexLaunch(t)
 	p := newProject(t)
 	p.start("codex_retry.yaml").ExpectExitCode(0)
 
@@ -294,7 +286,6 @@ func TestCodexHomeOfEachAttempt(t *testing.T) {
 // tools of codex).
 func TestCodexShell(t *testing.T) {
 	t.Parallel()
-	skipCodexLaunch(t)
 	p := newProject(t)
 	p.start("codex_shell.yaml").ExpectExitCode(0)
 
@@ -315,7 +306,6 @@ prefix_rule(pattern=["git","diff","--cached"], decision="forbidden")
 // no approval, and no shell (Spec 091 §Built-in tools of codex).
 func TestCodexPatchTool(t *testing.T) {
 	t.Parallel()
-	skipCodexLaunch(t)
 	p := newProject(t)
 	p.start("codex_patch.yaml").ExpectExitCode(0)
 
@@ -339,27 +329,11 @@ func TestCodexBuiltinRefused(t *testing.T) {
 	require.Contains(t, output, `with.tools.builtin.write': the provider "codex" cannot turn on the built-in tool "write" with "shell"`)
 	require.Contains(t, output, `with.tools.builtin.edit': the provider "codex" cannot turn on the built-in tool "edit" with "shell"`)
 
-	skipCodexLaunch(t)
 	p := newProject(t)
 	result = p.start("codex_shell_wildcard.yaml")
 	result.ExpectNonZeroExitCode()
 	output = result.Stdout() + result.Stderr()
 	require.Contains(t, output, "agent attempt ended error (command)")
 	require.Contains(t, output, `"git * --force"`)
-	require.Zero(t, p.attempts(), "the CLI did not start")
-}
-
-// On Windows, a step of codex on a valid model connection fails before its
-// CLI starts, with an error that says this version does not run codex
-// there (Spec 091 §Status).
-func TestCodexRefusedOnWindows(t *testing.T) {
-	t.Parallel()
-	if runtime.GOOS != "windows" {
-		t.Skip("the refusal applies to Windows only")
-	}
-	p := newProject(t)
-	result := p.start("codex_minimal.yaml")
-	result.ExpectNonZeroExitCode()
-	require.Contains(t, result.Stdout()+result.Stderr(), `this version of Dagu does not run the provider "codex" on Windows`)
 	require.Zero(t, p.attempts(), "the CLI did not start")
 }

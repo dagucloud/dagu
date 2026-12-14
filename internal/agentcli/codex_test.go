@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -75,16 +74,6 @@ func TestFirstCodexHostConfig(t *testing.T) {
 	found, err = firstCodexHostConfig(patterns)
 	require.NoError(t, err)
 	assert.Equal(t, system, found)
-}
-
-// On Windows, a step of codex fails before its CLI starts, whatever the host
-// holds (Spec 091, "Status").
-func TestCheckCodexHostOnWindows(t *testing.T) {
-	t.Parallel()
-	if runtime.GOOS != "windows" {
-		t.Skip("the refusal applies to Windows only")
-	}
-	require.ErrorIs(t, checkCodexHost(), errCodexOnWindows)
 }
 
 // attemptFiles is the Files of a test attempt: Private writes to home, and
