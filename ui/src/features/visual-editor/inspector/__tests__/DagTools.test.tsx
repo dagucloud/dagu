@@ -19,7 +19,8 @@ import { realSchema } from './realSchema';
 /**
  * A DAGs directory of 150 DAGs, `tool-000` to `tool-149`, then a few whose
  * file names differ from their declared names or share a tool name. The
- * list API serves them 100 at a time, filtered by file name.
+ * list API serves them 100 at a time, filtered by name, and fails a search
+ * for `fail` while it keeps the list of the read before.
  */
 const dagsApi = vi.hoisted(() => {
   const dag = (fileName: string, name = fileName) => ({
@@ -34,20 +35,27 @@ const dagsApi = vi.hoisted(() => {
     dag('billing', 'refund'),
     dag('ops.refund'),
     dag('ops_refund'),
+    dag('payout', 'Customer credit'),
   ];
   const requests: { name?: string; sort?: string }[] = [];
+  let last: unknown;
   return {
     requests,
     read(query: { name?: string; perPage: number }) {
       requests.push(query);
-      const found = all.filter((dag) =>
-        dag.fileName.includes(query.name ?? '')
+      const name = query.name ?? '';
+      if (name.includes('fail')) {
+        return { data: last, error: new Error('unavailable') };
+      }
+      const found = all.filter(
+        (dag) => dag.fileName.includes(name) || dag.dag.name.includes(name)
       );
-      return {
+      last = {
         dags: found.slice(0, query.perPage),
         errors: [],
         pagination: { hasNextPage: found.length > query.perPage },
       };
+      return { data: last, error: undefined };
     },
   };
 });
@@ -65,9 +73,9 @@ vi.mock('@/hooks/api', async (importOriginal) => ({
     path: string,
     init: { params: { query: { name?: string; perPage: number } } } | null
   ) => ({
-    data:
-      path === '/dags' && init ? dagsApi.read(init.params.query) : undefined,
-    error: undefined,
+    ...(path === '/dags' && init
+      ? dagsApi.read(init.params.query)
+      : { data: undefined, error: undefined }),
     isLoading: false,
     mutate: vi.fn(),
   }),
@@ -139,6 +147,15 @@ const dagTools = () =>
 const addPicker = () => screen.queryByRole('button', { name: 'Add a DAG' });
 const removeButton = (name: string) =>
   screen.getByRole('button', { name: `Remove ${name}` });
+
+/** Opens the picker and types query. */
+function openSearch(query: string) {
+  fireEvent.click(addPicker()!);
+  fireEvent.change(screen.getByRole('combobox', { name: 'Search DAGs' }), {
+    target: { value: query },
+  });
+  return act(() => new Promise((done) => setTimeout(done, 300)));
+}
 
 /** Opens the picker, types query, and picks the DAG name. */
 async function pick(name: string, query = '') {
@@ -239,6 +256,45 @@ describe.skipIf(!realSchema)('DAG tools', () => {
     ).toBeVisible();
   });
 
+  it('leaves out a directory DAG that an alias names in the same file', async () => {
+    setup(
+      agent() +
+        [
+          '---',
+          'description: &id refund',
+          'name: *id',
+          'steps:',
+          '  - run: echo hi',
+          '',
+        ].join('\n')
+    );
+
+    await openSearch('refund');
+
+    expect(
+      await screen.findByRole('option', { name: /^ops\.refund/ })
+    ).toBeVisible();
+    expect(screen.queryByRole('option', { name: /^refund/ })).toBeNull();
+  });
+
+  // The declared name finds a DAG; the step names it by its file.
+  it('finds a DAG by its declared name', async () => {
+    const { withBlock } = setup(agent());
+
+    await pick('payout', 'Customer');
+
+    expect(withBlock().dags).toEqual([{ name: 'payout' }]);
+  });
+
+  it('shows a failed read in place of the list of the read before', async () => {
+    setup(agent());
+
+    await openSearch('fail');
+
+    expect(screen.getByText("Couldn't load the DAGs.")).toBeVisible();
+    expect(screen.queryAllByRole('option')).toHaveLength(0);
+  });
+
   // The loader trims a name and writes each character outside
   // [A-Za-z0-9_-] as an underscore: two such names are one tool name.
   it('cannot pick a DAG whose tool name an entry has', async () => {
@@ -254,6 +310,17 @@ describe.skipIf(!realSchema)('DAG tools', () => {
     fireEvent.click(twin);
 
     expect(text()).toBe(before);
+  });
+
+  // NEL is space to the loader, though not to String.prototype.trim.
+  it('trims a name as the loader does', async () => {
+    setup(agent('dags:', '  - name: "\\u0085ops.refund"'));
+
+    await openSearch('refund');
+
+    expect(
+      await screen.findByRole('option', { name: /^ops_refund/ })
+    ).toHaveAttribute('aria-disabled', 'true');
   });
 
   it('writes the first DAG of a step under dags', async () => {
@@ -444,6 +511,46 @@ describe.skipIf(!realSchema)('DAG tools', () => {
     expect(addPicker()).toBeNull();
   });
 
+  it('edits dags beside a merge key that gives other keys', () => {
+    const { text, withBlock } = setup(
+      [
+        'x-defaults: &defaults',
+        '  prompt: hi',
+        'steps:',
+        '  - name: s',
+        '    action: chat.completion',
+        '    with:',
+        '      <<: *defaults',
+        '      dags:',
+        '        - name: lookup',
+        '        - name: refund',
+        '',
+      ].join('\n')
+    );
+
+    expect(addPicker()).toBeEnabled();
+    fireEvent.click(removeButton('lookup'));
+    expect(withBlock().dags).toEqual([{ name: 'refund' }]);
+    expect(text()).toContain('      <<: *defaults\n');
+  });
+
+  // An alias of the key would read dags after the rewrite.
+  it('leaves an anchored tools key to the YAML editor', () => {
+    setup(chat('&key tools: [lookup]', 'system: *key'));
+
+    expect(removeButton('lookup')).toBeDisabled();
+    expect(addPicker()).toBeNull();
+  });
+
+  // The built-in tools show the issues of tools of an agent step.
+  it('gives the tools of an agent step one focus target', () => {
+    setup(agent('tools: [lookup]'));
+
+    expect(
+      document.querySelectorAll('[data-field-path="with.tools"]')
+    ).toHaveLength(1);
+  });
+
   // The rewrite would change the other step that the anchor reaches.
   it('refuses to rewrite the list form of an anchored with', () => {
     const result = applyEdit(
@@ -482,6 +589,19 @@ describe.skipIf(!realSchema)('DAG tools', () => {
 
     expect(result.ok && result.text).toBe(
       chat('dags:', '  # Old tools.', '  - name: lookup', '  - name: refund')
+    );
+  });
+
+  // The comment of an empty flow list stays where it is.
+  it('writes the list form into an empty flow list of dags', () => {
+    const result = applyEdit(chat('tools: [lookup]', 'dags: [] # note'), {
+      kind: 'convertToolsListForm',
+      step: 'steps[0]',
+      fields: [],
+    });
+
+    expect(result.ok && result.text).toBe(
+      chat('dags: [{name: lookup}] # note')
     );
   });
 

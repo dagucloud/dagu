@@ -603,9 +603,9 @@ export function ParametersSection({
           dagsIssues={issuesUnder(fieldIssues, `with.${DAGS_KEY}`)}
           // The built-in tools show the issues of `tools` of an agent step.
           toolsIssues={
-            showsTools && !showsBuiltinTools
-              ? issuesUnder(fieldIssues, `with.${TOOLS_KEY}`)
-              : []
+            modelAction === 'agent.run'
+              ? null
+              : issuesUnder(fieldIssues, `with.${TOOLS_KEY}`)
           }
           edit={editAtOnce}
         />

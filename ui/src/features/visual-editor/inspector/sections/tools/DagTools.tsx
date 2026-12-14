@@ -40,7 +40,8 @@ export interface DagToolsProps {
   readOnly: boolean;
   /** The issues of `with.dags`, `with.tools` and the fields under them. */
   dagsIssues: ValidationIssue[];
-  toolsIssues: ValidationIssue[];
+  /** Null when another block shows the issues of `with.tools`. */
+  toolsIssues: ValidationIssue[] | null;
   /**
    * Writes changes of the step's `with` as one edit, after the rewrite of
    * the list form of `tools` as `dags` with listForm.
@@ -187,7 +188,9 @@ function AddDag({
         const needle = text.trim().toLowerCase();
         return catalog.dags.filter(
           (dag) =>
-            !local.includes(dag.name) && dag.name.toLowerCase().includes(needle)
+            !local.includes(dag.name) &&
+            (dag.name.toLowerCase().includes(needle) ||
+              dag.title.toLowerCase().includes(needle))
         );
       }}
       isDisabled={(dag) => taken.has(dagToolName(dag.name))}
@@ -199,6 +202,7 @@ function AddDag({
             {dag.name}
           </span>
           <span className="min-w-0 flex-1 truncate text-muted-foreground">
+            {dag.title !== dag.name && `${dag.title} · `}
             {dag.description}
           </span>
         </>
@@ -311,7 +315,11 @@ export function DagToolsSection({
         <KindBadge kind="dag" />
       </div>
       {showsTools && toolsValue !== undefined && toolsValue !== null && (
-        <div className="space-y-1" data-field-path={`with.${TOOLS_KEY}`}>
+        <div
+          className="space-y-1"
+          // The block that shows the issues of `tools` is their one target.
+          data-field-path={toolsIssues ? `with.${TOOLS_KEY}` : undefined}
+        >
           {tools?.listForm ? (
             <p className="text-xs text-warning">
               <I18nText text="The list form of tools is deprecated. A change here rewrites it as dags." />
@@ -321,7 +329,7 @@ export function DagToolsSection({
               <I18nText text="Edit this in YAML" />
             </p>
           )}
-          <FieldIssues issues={toolsIssues} />
+          {toolsIssues && <FieldIssues issues={toolsIssues} />}
         </div>
       )}
       {body}

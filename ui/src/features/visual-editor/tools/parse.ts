@@ -1,9 +1,10 @@
 // Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-import { isMap, isScalar } from 'yaml';
+import { isAlias, isMap, isScalar } from 'yaml';
 import { parseAllDocumentsAsServer } from '../doc';
 import { isRecord } from '../record';
+import { trimPattern } from './builtin';
 
 /** The key of a step's `with` that lists its DAG tools (Spec 090). */
 export const DAGS_KEY = 'dags';
@@ -90,11 +91,11 @@ export function readDagTools(value: unknown): DagTools | null {
 
 /**
  * The tool name that the loader gives an entry named name (Spec 090 Tool
- * names): the trimmed name, with each character outside [A-Za-z0-9_-] as
- * an underscore.
+ * names): the name without the space around it, with each character
+ * outside [A-Za-z0-9_-] as an underscore.
  */
 export function dagToolName(name: string): string {
-  return name.trim().replace(/[^A-Za-z0-9_-]/gu, '_');
+  return trimPattern(name).replace(/[^A-Za-z0-9_-]/gu, '_');
 }
 
 /**
@@ -105,10 +106,12 @@ export function localDagNames(text: string): string[] {
   return parseAllDocumentsAsServer(text)
     .slice(1)
     .flatMap((doc) => {
-      const node: unknown = isMap(doc.contents)
+      const found: unknown = isMap(doc.contents)
         ? doc.contents.get('name', true)
         : undefined;
+      // The loader reads a name that an alias gives.
+      const node = isAlias(found) ? found.resolve(doc) : found;
       const name: unknown = isScalar(node) ? node.value : undefined;
-      return typeof name === 'string' ? [name.trim()] : [];
+      return typeof name === 'string' ? [trimPattern(name)] : [];
     });
 }

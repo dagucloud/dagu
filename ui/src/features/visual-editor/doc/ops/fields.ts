@@ -245,26 +245,43 @@ function holdsSharedNode(node: unknown): boolean {
 
 /**
  * Whether the field at path of the step with key, the step, or a node
- * between them or under the field is an alias or has an anchor, or a
- * merge key can give the field or a node over it: an edit of the field
- * would also change the places that share the node, override what the
- * merge gives, or fail.
+ * between them or under the field is an alias or has an anchor, the key
+ * of the field or of a node over it has an anchor, or a merge key can
+ * give the field or a node over it: an edit of the field would also
+ * change the places that share the node, override what the merge gives,
+ * or fail.
  */
 export function stepFieldShared(
   text: string,
   key: StepKey,
   path: (string | number)[]
 ): boolean {
-  const step = findStep(parseDocumentAsServer(text), key);
-  let node: unknown = step?.node;
+  const doc = parseDocumentAsServer(text);
+  let node: unknown = findStep(doc, key)?.node;
   for (const part of path) {
     if (sharesNode(node)) return true;
-    if (isMap(node) && !node.has(part) && node.items.some(isMergePair)) {
-      return true;
+    if (isMap(node)) {
+      const pair = node.items.find(
+        (item) => keyText(item.key) === String(part)
+      );
+      if (pair ? sharesNode(pair.key) : mergeGivesKey(doc, node, part)) {
+        return true;
+      }
     }
     node = isMap(node) || isSeq(node) ? node.get(part, true) : undefined;
   }
   return holdsSharedNode(node);
+}
+
+/** Whether a merge key of map can give key. */
+function mergeGivesKey(
+  doc: Document,
+  map: YAMLMap,
+  key: string | number
+): boolean {
+  return map.items.some(
+    (item) => isMergePair(item) && mergeGives(doc, item.value, key)
+  );
 }
 
 /**
@@ -283,12 +300,7 @@ export function stepFieldMerged(
   if (!isMap(entry) || last === undefined) return false;
   const holder =
     path.length === 1 ? entry : entry.getIn(path.slice(0, -1), true);
-  return (
-    isMap(holder) &&
-    holder.items.some(
-      (item) => isMergePair(item) && mergeGives(doc, item.value, last)
-    )
-  );
+  return isMap(holder) && mergeGivesKey(doc, holder, last);
 }
 
 /**
@@ -472,12 +484,8 @@ function convertToolsList(doc: Document, step: IndexedStep): void {
   }
   // Another step or another key would change too, or a merged value would
   // come back.
-  const merged = withMap.items.some(
-    (item) =>
-      isMergePair(item) &&
-      (mergeGives(doc, item.value, 'tools') ||
-        mergeGives(doc, item.value, 'dags'))
-  );
+  const merged =
+    mergeGivesKey(doc, withMap, 'tools') || mergeGivesKey(doc, withMap, 'dags');
   if (
     sharesNode(step.node) ||
     sharesNode(withMap) ||
@@ -506,7 +514,8 @@ function convertToolsList(doc: Document, step: IndexedStep): void {
     // takes those of `tools`.
     const seq = isSeq(dags) ? dags : new YAMLSeq();
     const key = isNode(pair.key) ? pair.key : undefined;
-    const empty = isNode(dags) ? dags : undefined;
+    // The trivia of a null value that the list replaces.
+    const empty = isScalar(dags) ? dags : undefined;
     seq.commentBefore = [
       key?.commentBefore,
       list.commentBefore,

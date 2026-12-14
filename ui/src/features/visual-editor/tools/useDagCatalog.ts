@@ -19,6 +19,8 @@ const QUERY_OPTIONS = { keepPreviousData: true } as const;
 export interface DagCatalogItem {
   /** The name that a step uses to name the DAG: its file name. */
   name: string;
+  /** The name that the DAG declares. */
+  title: string;
   /** The description of the DAG, or empty. */
   description: string;
 }
@@ -58,12 +60,17 @@ export function useDagCatalog(enabled: boolean, search: string): DagCatalog {
     () =>
       (data?.dags ?? []).map((file) => ({
         name: file.fileName,
+        title: file.dag.name,
         description: file.dag.description?.trim() ?? '',
       })),
     [data?.dags]
   );
+  // The error of the current read wins over the list of an earlier one.
+  if (error && !isLoading) {
+    return { state: 'failed', dags: [], truncated: false };
+  }
   return {
-    state: data ? 'ready' : error && !isLoading ? 'failed' : 'loading',
+    state: data ? 'ready' : 'loading',
     dags,
     truncated: data?.pagination.hasNextPage ?? false,
   };
