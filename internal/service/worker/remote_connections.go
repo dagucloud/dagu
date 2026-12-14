@@ -190,6 +190,10 @@ func (childMCPGateway) Tools(context.Context, *connection.Connection) (*connecti
 	return nil, errChildMCPServers
 }
 
+func (childMCPGateway) Account(context.Context, *connection.Connection, int64) (string, error) {
+	return "", errChildMCPServers
+}
+
 func (childMCPGateway) Check(context.Context, *connection.Connection, int64) error {
 	return errChildMCPServers
 }

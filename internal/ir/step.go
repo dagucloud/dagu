@@ -341,6 +341,15 @@ func (s *Step) HasMultipleCommands() bool {
 	return len(s.Commands) > 1
 }
 
+// MCPServers returns the entries of mcp_servers of the step when it is a
+// chat.completion step: nil without the key, and empty with an empty list.
+func (s Step) MCPServers() []MCPServer {
+	if s.ExecutorConfig.Type != ExecutorTypeChat || s.LLM == nil {
+		return nil
+	}
+	return s.LLM.MCPServers
+}
+
 // HasStructuredOutput reports whether the step publishes object-form output.
 func (s Step) HasStructuredOutput() bool {
 	return len(s.StructuredOutput) > 0

@@ -198,11 +198,24 @@ func (a *storeMCPAttempt) Call(ctx context.Context, conn *connection.Connection,
 	// reconnect_required when either holds now.
 	var cerr *runctx.MCPCallError
 	if errors.As(err, &cerr) && (cerr.Outcome == runctx.MCPAuthRejected || cerr.Outcome == runctx.MCPReconnectRequired) {
-		if now := a.Check(ctx, conn, generation); now != nil && ctx.Err() == nil {
-			return nil, now
+		var now *runctx.MCPCallError
+		if errors.As(a.Check(ctx, conn, generation), &now) && ctx.Err() == nil {
+			failed := *now
+			failed.Dispatched = cerr.Dispatched
+			return nil, &failed
 		}
 	}
 	return res, err
+}
+
+// Account returns the account of conn under the credential of generation,
+// read with the connection's stored state.
+func (a *storeMCPAttempt) Account(ctx context.Context, conn *connection.Connection, generation int64) (string, error) {
+	catalogs, _, err := a.checker.toolCatalog()
+	if err != nil {
+		return "", fmt.Errorf("connection %q: %w", conn.Name, err)
+	}
+	return catalogs.Account(ctx, conn, generation)
 }
 
 // callFailure returns the outcome of a call of conn that err, a failure of

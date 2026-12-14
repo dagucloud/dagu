@@ -324,11 +324,23 @@ func CredentialFailure(conn *connection.Connection, err error) error {
 	case errors.Is(err, connection.ErrCorrupt):
 		return fmt.Errorf("connection %q: %w", conn.Name, errStaticUnreadable)
 	case errors.Is(err, broker.ErrNeedsAttention):
-		return fmt.Errorf("%w: connection %q needs a reconnect, or its OAuth app is invalid", broker.ErrReconnectRequired, conn.Name)
+		return &needsAttentionError{text: fmt.Sprintf("%v: connection %q needs a reconnect, or its OAuth app is invalid", broker.ErrReconnectRequired, conn.Name)}
 	case errors.Is(err, broker.ErrReconnectRequired):
 		return fmt.Errorf("%w: connection %q is not connected", broker.ErrReconnectRequired, conn.Name)
 	case errors.Is(err, broker.ErrRefreshFailed):
 		return fmt.Errorf("%w: connection %q could not refresh its token; try again later", errUpstreamUnavailable, conn.Name)
 	}
 	return err
+}
+
+// needsAttentionError is the reconnect_required of a connection that needs
+// attention. It stays a broker.ErrNeedsAttention, so that a step that it
+// fails records the connection as the cause of the run's failure (Spec
+// 107 §Run Records).
+type needsAttentionError struct{ text string }
+
+func (e *needsAttentionError) Error() string { return e.text }
+
+func (e *needsAttentionError) Is(target error) bool {
+	return target == broker.ErrReconnectRequired || target == broker.ErrNeedsAttention
 }

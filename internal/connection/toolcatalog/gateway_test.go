@@ -93,6 +93,38 @@ func TestGatewayCatalogAfterReconnect(t *testing.T) {
 	assert.Equal(t, []string{"second_account"}, toolNames(listed.Tools))
 }
 
+// The account recorded for a run is that of the pinned credential
+// generation, with the connection's token and the secret part of its URL
+// masked. After a reconnect to another account, the old generation fails
+// with connection_changed, and the new one reads the new account, so a
+// later attempt never records the old account.
+func TestGatewayAccount(t *testing.T) {
+	t.Parallel()
+	f := newGatewayFixtureAt(t, listPages(`{"name":"search"}`), "https://auth.example.com/token", func(st *connection.TokenState) {
+		st.AccessTokens = map[string]connection.AccessToken{"": {Token: gatewayToken, ExpiresAt: time.Now().Add(time.Hour)}}
+		st.RefreshToken = "oauth-refresh-secret"
+		st.Account = "ops oauth-secret-token oauth-refresh-secret path-secret-value"
+	})
+	r := f.gatewayReader(t)
+
+	account, err := r.Account(testCtx(t), f.docs, 1)
+	require.NoError(t, err)
+	assert.Equal(t, "ops ******* ******* *******", account)
+
+	_, err = f.store.UpdateTokenState(testCtx(t), f.docs, func(st *connection.TokenState) error {
+		st.Generation++
+		st.Account = "second@example.com"
+		st.AccessTokens = map[string]connection.AccessToken{"": {Token: "other-account-token", ExpiresAt: time.Now().Add(time.Hour)}}
+		return nil
+	})
+	require.NoError(t, err)
+	_, err = r.Account(testCtx(t), f.docs, 1)
+	require.ErrorContains(t, err, "connection_changed")
+	account, err = r.Account(testCtx(t), f.docs, 2)
+	require.NoError(t, err)
+	assert.Equal(t, "second@example.com", account)
+}
+
 // A reconnect during a listing, or between its checks and its write, saves
 // nothing and fails the listing with connection_changed.
 func TestGatewayCatalogReconnected(t *testing.T) {

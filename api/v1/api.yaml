@@ -23259,6 +23259,17 @@ components:
           description: "Connections that caused the failure of the sub-DAG runs of the step's latest attempt, each named once. Set only when every failed sub-DAG run is in the step's workspace and failed on a connection that needs attention"
           items:
             type: string
+        mcpConnections:
+          type: array
+          description: "The connections of the step's mcp_servers in its latest attempt, in the order of mcp_servers"
+          items:
+            $ref: "#/components/schemas/NodeMCPConnection"
+        mcpCalls:
+          type: integer
+          description: "Calls of the MCP gateway in the step's latest attempt, refused calls included"
+        mcpRefused:
+          type: integer
+          description: "Calls of the step's latest attempt that the MCP gateway did not send to a server"
       required:
         - step
         - stdout
@@ -23396,6 +23407,28 @@ components:
         failure:
           type: string
           description: "Why the connection handed the step no token. Both values need the connection reconnected; needs_attention also sent connection.needs_attention"
+          enum:
+            - reconnect_required
+            - needs_attention
+      required:
+        - name
+
+    NodeMCPConnection:
+      type: object
+      description: "A connection of a step's mcp_servers"
+      properties:
+        name:
+          type: string
+          description: "Name of the connection"
+        account:
+          type: string
+          description: "Account the connection acts as, such as an email address; empty when unknown"
+        lastOutcome:
+          type: string
+          description: "Outcome of the latest call to the connection in the attempt: ok, or an error of the MCP gateway such as approval_required. Absent before a call"
+        failure:
+          type: string
+          description: "Why the connection failed the start of the attempt. Both values need the connection reconnected; needs_attention also sent connection.needs_attention"
           enum:
             - reconnect_required
             - needs_attention

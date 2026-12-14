@@ -605,9 +605,14 @@ func (st *DAGRunStatus) ConnectionCause() []string {
 		if node == nil || node.Status != NodeFailed {
 			continue
 		}
-		cause := node.ConnectionCause
+		cause := slices.Clone(node.ConnectionCause)
 		if node.Connection != nil && node.Connection.Failure == ConnectionNeedsAttention {
-			cause = append(slices.Clone(cause), node.Connection.Name)
+			cause = append(cause, node.Connection.Name)
+		}
+		for _, conn := range node.MCPConnections {
+			if conn.Failure == ConnectionNeedsAttention {
+				cause = append(cause, conn.Name)
+			}
 		}
 		if len(cause) == 0 {
 			return nil

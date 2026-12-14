@@ -84,6 +84,24 @@ func newScrubber(cred connection.StaticCredential) *scrubber {
 	return &scrubber{parts: escapedForms(parts), wholes: escapedForms(wholes)}
 }
 
+// accountLabel returns the account of st, the token state of conn, with
+// each stored value of the state masked: a static credential's values and
+// resource, or the resource and every OAuth token.
+func accountLabel(conn *connection.Connection, st *connection.TokenState) string {
+	var s *scrubber
+	if st.StaticCredential != nil {
+		s = newScrubber(*st.StaticCredential)
+	} else {
+		s = newScrubber(connection.StaticCredential{Resource: conn.Resource, Token: st.RefreshToken})
+		var tokens []string
+		for _, token := range st.AccessTokens {
+			tokens = append(tokens, token.Token, textproto.TrimString(token.Token))
+		}
+		s.parts = append(s.parts, escapedForms(tokens)...)
+	}
+	return s.mask(st.Account)
+}
+
 // longForms returns the forms of at least 8 bytes.
 func longForms(forms []string) []string {
 	return slices.DeleteFunc(forms, func(f string) bool { return len(f) < minSecretPart })

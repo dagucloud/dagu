@@ -231,6 +231,11 @@ func (g fakeMCPGateway) Tools(_ context.Context, conn *connection.Connection) (*
 	return nil, fmt.Errorf("%w: connection %q: the connection was never connected", broker.ErrReconnectRequired, conn.Name)
 }
 
+// Account names the account after the connection.
+func (fakeMCPGateway) Account(_ context.Context, conn *connection.Connection, _ int64) (string, error) {
+	return conn.Name + "@example.com", nil
+}
+
 func (fakeMCPGateway) Check(context.Context, *connection.Connection, int64) error { return nil }
 
 // Call answers with the tool's name and the arguments it got.

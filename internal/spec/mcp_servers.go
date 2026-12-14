@@ -155,7 +155,7 @@ func presetUnsupported(entry string) error {
 func mcpServerConnections(dag *ir.DAG) []ir.ConnectionRef {
 	var refs []ir.ConnectionRef
 	walkSteps(dag, func(step ir.Step, _ string) {
-		for _, server := range stepMCPServers(step) {
+		for _, server := range step.MCPServers() {
 			if !slices.ContainsFunc(refs, func(ref ir.ConnectionRef) bool { return ref.Name == server.Connection }) {
 				refs = append(refs, ir.ConnectionRef{Name: server.Connection, Consumers: []string{ConnectionConsumerMCPServers}})
 			}
@@ -183,15 +183,6 @@ func inlineUnsupported(raw map[string]any) error {
 		return fmt.Errorf("the entry %q is %s", name, text)
 	}
 	return errors.New("the entry is " + text)
-}
-
-// stepMCPServers returns the entries of mcp_servers of step when it is a
-// chat.completion step: nil without the key, and empty with an empty list.
-func stepMCPServers(step ir.Step) []ir.MCPServer {
-	if step.ExecutorConfig.Type != ir.ExecutorTypeChat || step.LLM == nil {
-		return nil
-	}
-	return step.LLM.MCPServers
 }
 
 // declareMCPConnections declares each connection of mcp_servers in refs:

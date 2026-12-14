@@ -76,13 +76,30 @@ type GatewayCall struct {
 // IsError set. A call that gets no answer to hand to the agent fails with a
 // *runctx.MCPCallError whose text holds nothing the server sent, but the
 // scope of insufficient_scope and the Retry-After of rate_limited with the
-// stored values masked.
+// stored values masked. Its Dispatched is set once the transport of a try
+// got the tools/call request.
 func (c GatewayCall) Run(ctx context.Context) (*runctx.MCPResult, error) {
+	var dispatched bool
+	res, err := c.run(ctx, &dispatched)
+	if cerr, ok := errors.AsType[*runctx.MCPCallError](err); ok {
+		// A copy, since an outcome that Access or Current returned can be
+		// shared.
+		failed := *cerr
+		failed.Dispatched = dispatched
+		return nil, &failed
+	}
+	return res, err
+}
+
+// run is Run, which sets dispatched once the transport of a try gets the
+// tools/call request.
+func (c GatewayCall) run(ctx context.Context, dispatched *bool) (*runctx.MCPResult, error) {
 	// tried records the retry of a 401 while the session opens, and of one
 	// to tools/call.
 	var tried [2]bool
 	for {
 		t := c.try(ctx)
+		*dispatched = *dispatched || t.watch.dispatched.Load()
 		rejected, phase, retryable := t.watch.rejection()
 		if !rejected || t.obs().overLimit() || t.asked.Load() {
 			return c.answer(ctx, t)
@@ -194,6 +211,9 @@ type rejectWatch struct {
 	base http.RoundTripper
 	// calling is set once the session opened.
 	calling atomic.Bool
+	// dispatched is set once the session's tools/call request reached the
+	// transport, so the server may have received it.
+	dispatched atomic.Bool
 
 	mu        sync.Mutex
 	rejected  bool
@@ -203,14 +223,18 @@ type rejectWatch struct {
 
 func (w *rejectWatch) RoundTrip(req *http.Request) (*http.Response, error) {
 	phase := phaseOpening
+	toolsCall := false
 	if w.calling.Load() {
 		phase = phaseCall
+		if toolsCall = isToolsCall(req); toolsCall {
+			w.dispatched.Store(true)
+		}
 	}
 	resp, err := w.base.RoundTrip(req)
 	if err != nil || resp.StatusCode != http.StatusUnauthorized {
 		return resp, err
 	}
-	retryable := phase == phaseOpening || isToolsCall(req)
+	retryable := phase == phaseOpening || toolsCall
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	if !w.rejected {
