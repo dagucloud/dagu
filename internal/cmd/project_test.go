@@ -1083,3 +1083,23 @@ func TestProjectValidatePublishingFolder(t *testing.T) {
 	assert.NotContains(t, stderr, agent+":")
 	assert.Contains(t, stderr, "DAGs: 1 valid, 1 invalid")
 }
+
+// A project's a2a folder may link to a directory outside the DAG roots,
+// which the server reads through the link; it is still that project's
+// publishing folder.
+func TestProjectValidateLinkedPublishingFolder(t *testing.T) {
+	t.Parallel()
+	h := newProjectsHome(t, true)
+	h.write(t, "projects/weather/work.yaml", "params:\n  - PROMPT: hi\nsteps:\n  - run: echo ok\n")
+	target := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(target, "agent.yaml"), []byte("dag: work\ntext_param: PROMPT\n"), 0o600))
+	folder := filepath.Join(h.dags, "projects", "weather", "a2a")
+	if err := os.Symlink(target, folder); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+
+	for _, arg := range []string{folder, filepath.Join(folder, "agent.yaml")} {
+		_, stderr, err := h.runDagu(t, []*cobra.Command{Validate()}, "validate", arg)
+		require.NoError(t, err, stderr)
+	}
+}

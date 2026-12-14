@@ -16,6 +16,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/persis"
 	filedagrun "github.com/dagucloud/dagu/v2/internal/persis/file/dagrun"
+	"github.com/dagucloud/dagu/v2/internal/persis/file/projectregistry"
 	"github.com/dagucloud/dagu/v2/internal/project"
 )
 
@@ -23,8 +24,6 @@ import (
 // directly in it.
 type publishingArg struct {
 	path string
-	// folder is the publishing folder.
-	folder string
 	// project is the project whose agents the folder publishes.
 	project string
 }
@@ -45,7 +44,7 @@ func splitA2AArgs(ctx *Context, args []string) (a2a []publishingArg, dags []stri
 			dags = append(dags, arg)
 			continue
 		}
-		a2a = append(a2a, publishingArg{path: arg, folder: folder, project: name})
+		a2a = append(a2a, publishingArg{path: arg, project: name})
 	}
 	return a2a, dags, nil
 }
@@ -67,7 +66,8 @@ func folderOf(arg string) (string, bool) {
 // folder publishes, and false when it is no publishing folder. The
 // default project publishes from paths.a2a_dir. With projects on, another
 // project publishes from the a2a folder of its DAG directory, found as
-// dagu validate finds the project of a DAG file.
+// dagu validate finds the project of a DAG file there. The folder may link
+// elsewhere, so the project is that of the directory holding it.
 func (c *Context) publishingProject(folder string) (string, bool, error) {
 	info, err := os.Stat(folder)
 	if err != nil {
@@ -79,7 +79,7 @@ func (c *Context) publishingProject(folder string) (string, bool, error) {
 	if !c.Config.ProjectsEnabled || c.projectStores == nil {
 		return "", false, nil
 	}
-	owner, err := c.projectOf(filepath.Join(folder, ownerProbeFile))
+	owner, err := c.projectOf(filepath.Join(filepath.Dir(folder), ownerProbeFile))
 	if err != nil || owner == "" || strings.EqualFold(owner, project.DefaultName) {
 		return "", false, err
 	}
@@ -139,10 +139,14 @@ func selectPublishing(ctx *Context, args []publishingArg) ([]publishingFile, err
 // names, checked against the DAGs of its project as the server checks
 // them: a library DAG publishes nothing.
 func loadPublishing(ctx *Context, arg publishingArg) ([]publishingFile, error) {
-	projectCtx, err := ctx.inProject(defaultProject())
+	p := defaultProject()
 	if !strings.EqualFold(arg.project, project.DefaultName) {
-		projectCtx, err = ctx.inProjectOf(filepath.Join(arg.folder, ownerProbeFile))
+		var err error
+		if p, err = projectregistry.New(ctx.Config.Paths.DataDir).Get(ctx, arg.project); err != nil {
+			return nil, err
+		}
 	}
+	projectCtx, err := ctx.inProject(p)
 	if err != nil {
 		return nil, err
 	}
