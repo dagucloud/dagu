@@ -87,11 +87,12 @@ func listenLoopback(what string) (*loopbackServer, net.Listener, error) {
 	}, listener, nil
 }
 
-// serve serves handler on listener until shutdown. ctx is the base context
-// of each request.
+// serve serves handler on listener until shutdown, with a bound on the read
+// of each request body that holds before handler answers. ctx is the base
+// context of each request.
 func (s *loopbackServer) serve(ctx context.Context, listener net.Listener, handler http.Handler, what string) {
 	s.http = &http.Server{
-		Handler:           handler,
+		Handler:           s.limitBody(handler),
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       loopbackIdleTimeout,
 		MaxHeaderBytes:    64 << 10,
@@ -157,10 +158,8 @@ func (s *loopbackServer) trackConn(conn net.Conn, state http.ConnState) {
 	}
 }
 
-// authenticate bounds the read of the body of each request, refuses a request
-// that does not carry the secret of the attempt, answers 404 for another path,
-// and answers 401 when the server closes before the response starts.
-func (s *loopbackServer) authenticate(next http.Handler) http.Handler {
+// limitBody bounds the read of the body of each request.
+func (s *loopbackServer) limitBody(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Body != nil && r.Body != http.NoBody {
 			// Set before any answer, which can read the rest of the body.
@@ -169,12 +168,21 @@ func (s *loopbackServer) authenticate(next http.Handler) http.Handler {
 			// An open stream must not hit the deadline once its body is read.
 			r.Body = &deadlineBody{ReadCloser: r.Body, clear: func() { s.setBodyDeadline(rc, time.Time{}) }}
 		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+// authenticate refuses a request that does not carry the secret of the
+// attempt, answers 404 for another path, and answers 401 when the server
+// closes before the response starts.
+func (s *loopbackServer) authenticate(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !s.authorized(r.Header.Get("Authorization")) {
 			unauthorized(w)
 			return
 		}
 		if r.URL.Path != loopbackPath {
-			http.NotFound(w, r)
+			refuse(w, http.StatusNotFound, "404 page not found")
 			return
 		}
 		next.ServeHTTP(&closingWriter{ResponseWriter: w, closed: &s.closed}, r)
@@ -208,7 +216,16 @@ func (s *loopbackServer) authorized(header string) bool {
 
 func unauthorized(w http.ResponseWriter) {
 	w.Header().Set("WWW-Authenticate", `Bearer realm="dagu"`)
-	http.Error(w, "unauthorized", http.StatusUnauthorized)
+	refuse(w, http.StatusUnauthorized, "unauthorized")
+}
+
+// refuse answers status with text and closes the connection without waiting
+// for the rest of the request body, so a refused request frees its
+// connection at once.
+func refuse(w http.ResponseWriter, status int, text string) {
+	_ = http.NewResponseController(w).SetReadDeadline(time.Now())
+	w.Header().Set("Connection", "close")
+	http.Error(w, text, status)
 }
 
 // deadlineBody clears the read deadline of its connection when the body ends.

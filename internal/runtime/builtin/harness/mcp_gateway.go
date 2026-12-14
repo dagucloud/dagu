@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 
+	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/runtime/builtin/internal/agenttools"
 	"github.com/dagucloud/dagu/v2/internal/runtime/executor"
 )
@@ -29,7 +30,8 @@ const gatewayToolPrefix = "mcp__" + agenttools.MCPGatewayServerName + "__"
 // with the func that ends both. registry is the catalog of the tool bridge,
 // or nil, whose names no tool of the gateway may take, and stepLog takes a
 // line for each call. It returns no listener when the step has no
-// mcp_servers.
+// mcp_servers. A stop of the step ends the start as the end of ctx does,
+// with the reason interrupted.
 func (a *agentHarness) startGateway(ctx context.Context, registry *agenttools.ToolRegistry, stepLog io.Writer) (*agenttools.MCPListener, func(), error) {
 	servers := a.step.AgentRun.MCPServers
 	if servers == nil {
@@ -42,7 +44,7 @@ func (a *agentHarness) startGateway(ctx context.Context, registry *agenttools.To
 	for _, tool := range registry.ToolDefinitions() {
 		sources[tool.Name] = tool.Source
 	}
-	session, err := agenttools.StartMCP(ctx, servers, sources, gatewayToolPrefix, stepLog)
+	session, err := a.startMCP(ctx, servers, sources, stepLog)
 	if errors.Is(err, agenttools.ErrNoMCPGateway) {
 		return nil, nil, executor.NewAgentError(executor.AgentKindError, 1, reasonGatewayUnavailable, err)
 	}
@@ -61,6 +63,31 @@ func (a *agentHarness) startGateway(ctx context.Context, registry *agenttools.To
 		_ = listener.Close()
 		session.Close(ctx)
 	}, nil
+}
+
+// startMCP makes the start checks of the gateway, which a stop of the step
+// ends: the attempt then stops waiting for a catalog, whose shared read goes
+// on.
+func (a *agentHarness) startMCP(ctx context.Context, servers []ir.MCPServer, sources map[string]string, stepLog io.Writer) (*agenttools.MCPSession, error) {
+	a.mu.Lock()
+	if a.stopRequested {
+		a.mu.Unlock()
+		return nil, executor.NewAgentError(executor.AgentKindError, 1, reasonInterrupted, context.Canceled)
+	}
+	startCtx, cancel := context.WithCancel(ctx)
+	a.gatewayCancel = cancel
+	a.mu.Unlock()
+	defer func() {
+		cancel()
+		a.mu.Lock()
+		a.gatewayCancel = nil
+		a.mu.Unlock()
+	}()
+	session, err := agenttools.StartMCP(startCtx, servers, sources, gatewayToolPrefix, stepLog)
+	if err != nil && ctx.Err() == nil && startCtx.Err() != nil {
+		return nil, executor.NewAgentError(executor.AgentKindError, 1, reasonInterrupted, err)
+	}
+	return session, err
 }
 
 // gatewayAllowRules returns the allow rule of each tool of gateway, or nil

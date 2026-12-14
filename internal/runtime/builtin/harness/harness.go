@@ -76,6 +76,7 @@ type harnessExecutor struct {
 	mu                     sync.Mutex
 	process                *cmdutil.ManagedProcess
 	skillCancel            context.CancelFunc
+	gatewayCancel          context.CancelFunc
 	acpCancel              context.CancelFunc
 	acpClient              *acpHarnessClient
 	acpStopCode            int
@@ -201,6 +202,7 @@ func (e *harnessExecutor) stop(req cmdutil.StopRequest) error {
 	acpCancel, acpClient := e.acpCancel, e.acpClient
 	managedCancel := e.managedCancel
 	skillCancel := e.skillCancel
+	gatewayCancel := e.gatewayCancel
 	process := e.process
 	cli := e.containerClient
 	containerCancel := e.containerCancel
@@ -211,6 +213,9 @@ func (e *harnessExecutor) stop(req cmdutil.StopRequest) error {
 
 	if skillCancel != nil && req.Intent.IsTermination() {
 		skillCancel()
+	}
+	if gatewayCancel != nil && req.Intent.IsTermination() {
+		gatewayCancel()
 	}
 	if acpCancel != nil && req.Intent.IsTermination() {
 		// A graceful stop lets the agent end its turn; the run escalates to a

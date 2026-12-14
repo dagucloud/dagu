@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -32,11 +33,13 @@ const gatewayConnection = "docs"
 
 // fakeMCPGateway is the MCP gateway of a run whose connection docs lists
 // tools, and of each of its attempts. A call answers with the tool and its
-// arguments.
+// arguments. With listing set, the catalog is cold: a read closes listing
+// and waits for the end of its context.
 type fakeMCPGateway struct {
-	tools []string
-	mu    sync.Mutex
-	ended int
+	tools   []string
+	listing chan struct{}
+	mu      sync.Mutex
+	ended   int
 }
 
 func (g *fakeMCPGateway) Admit(context.Context) error { return nil }
@@ -55,7 +58,12 @@ func (g *fakeMCPGateway) attemptsEnded() int {
 	return g.ended
 }
 
-func (g *fakeMCPGateway) Tools(context.Context, *connection.Connection) (*connection.Catalog, error) {
+func (g *fakeMCPGateway) Tools(ctx context.Context, _ *connection.Connection) (*connection.Catalog, error) {
+	if g.listing != nil {
+		close(g.listing)
+		<-ctx.Done()
+		return nil, ctx.Err()
+	}
 	catalog := &connection.Catalog{Service: "mcp", Generation: 1, ListedAt: time.Now()}
 	for _, name := range g.tools {
 		catalog.Tools = append(catalog.Tools, connection.Tool{Name: name, Hash: "h-" + name, InputSchema: json.RawMessage(`{"type":"object"}`)})
@@ -314,6 +322,32 @@ func TestAgentRunClaudeGatewayStop(t *testing.T) {
 	assert.Equal(t, "interrupted", agentErr.Reason)
 	assert.NoFileExists(t, args[slices.Index(args, "--mcp-config")+1])
 	requireBridgeClosed(t, url, secret)
+	assert.Equal(t, 1, gateway.attemptsEnded())
+}
+
+// A graceful stop ends the start of the gateway: the attempt stops waiting
+// for a cold catalog, ends with the reason interrupted, and starts no CLI.
+func TestAgentRunClaudeGatewayStopAtStart(t *testing.T) {
+	t.Parallel()
+	gateway := &fakeMCPGateway{tools: []string{"search"}, listing: make(chan struct{})}
+	run := newGatewayAgentRun(t, gateway)
+	done := make(chan error, 1)
+	go func() { done <- run.exec.Run(run.ctx) }()
+	select {
+	case <-gateway.listing:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the step did not read the catalog")
+	}
+	require.NoError(t, run.exec.Kill(syscall.SIGTERM))
+	select {
+	case err := <-done:
+		agentErr, ok := executor.AsAgentError(err)
+		require.True(t, ok, "%v", err)
+		assert.Equal(t, "interrupted", agentErr.Reason)
+	case <-time.After(10 * time.Second):
+		t.Fatal("the stop did not end the wait for the catalog")
+	}
+	assert.NoFileExists(t, filepath.Join(run.out, "args"), "the CLI did not start")
 	assert.Equal(t, 1, gateway.attemptsEnded())
 }
 

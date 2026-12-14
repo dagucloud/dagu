@@ -209,3 +209,41 @@ func TestMCPListenerDisconnect(t *testing.T) {
 	require.NoError(t, err)
 	assert.False(t, result.IsError, "the listener goes on serving")
 }
+
+// A refused request whose body the client never sends does not hold its
+// connection: after more such requests than the listener takes connections
+// at once, each refused, a request with the secret is served.
+func TestMCPListenerRefusedBodies(t *testing.T) {
+	t.Parallel()
+	listener := startTestListener(t, newMCPFixture(t))
+	address := strings.TrimSuffix(strings.TrimPrefix(listener.URL(), "http://"), "/mcp")
+	for n := range maxLoopbackConnections + 1 {
+		conn, err := net.Dial("tcp", address)
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = conn.Close() })
+		// Each request says that a body follows, and none does.
+		refused := "Origin: http://127.0.0.1\r\nAuthorization: Bearer " + listener.Secret() + "\r\n"
+		if n%2 == 1 {
+			refused = ""
+		}
+		_, err = io.WriteString(conn, "POST /mcp HTTP/1.1\r\nHost: 127.0.0.1\r\n"+refused+"Content-Length: 1000\r\n\r\n")
+		require.NoError(t, err)
+		require.NoError(t, conn.SetReadDeadline(time.Now().Add(5*time.Second)))
+		resp, err := http.ReadResponse(bufio.NewReader(conn), nil)
+		require.NoError(t, err, "request %d", n)
+		_ = resp.Body.Close()
+		assert.Contains(t, []int{http.StatusForbidden, http.StatusUnauthorized}, resp.StatusCode)
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, listener.URL(), strings.NewReader(initializeRequest))
+	require.NoError(t, err)
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Accept", "application/json, text/event-stream")
+	req.Header.Set("Authorization", "Bearer "+listener.Secret())
+	resp, err := http.DefaultClient.Do(req)
+	require.NoError(t, err)
+	_ = resp.Body.Close()
+	assert.Equal(t, http.StatusOK, resp.StatusCode)
+}

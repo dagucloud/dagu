@@ -179,11 +179,11 @@ func screenGatewayRequest(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case headerBytes(r) > maxGatewayHeaderBytes:
-			http.Error(w, headerTooLargeText, http.StatusRequestEntityTooLarge)
+			refuse(w, http.StatusRequestEntityTooLarge, headerTooLargeText)
 		case !loopbackHost(r.Host):
-			http.Error(w, "forbidden: the Host is not a loopback name or address", http.StatusForbidden)
+			refuse(w, http.StatusForbidden, "forbidden: the Host is not a loopback name or address")
 		case len(r.Header.Values("Origin")) > 0:
-			http.Error(w, "forbidden: a request with Origin", http.StatusForbidden)
+			refuse(w, http.StatusForbidden, "forbidden: a request with Origin")
 		default:
 			next.ServeHTTP(w, r)
 		}
