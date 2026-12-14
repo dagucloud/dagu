@@ -17,7 +17,7 @@ Use `action: harness.run` to invoke external coding agents from DAG steps. Dagu 
 | `droid` | `droid` | `droid exec "<prompt>" [flags]` | Folded into the prompt |
 | `gemini` | `gemini` | `gemini -p "<prompt>" [flags]` | Piped to stdin |
 | `goose` | `goose` | `goose run --text "<prompt>" [flags]` | Folded into the prompt |
-| `kilo` | `kilo` | `kilo run "<prompt>" --auto [flags]` | Piped to stdin |
+| `kilo` | `kilo` | `kilo run --auto [flags] -- "<prompt>"` | Piped to stdin |
 | `kiro` | `kiro-cli` | `kiro-cli chat --no-interactive "<prompt>" [flags]` | Piped to stdin |
 | `opencode` | `opencode` | Managed session or `opencode run "<prompt>" [flags]` | Piped to stdin on the CLI path |
 | `pi` | `pi` | `pi -p "<prompt>" [flags]` | Piped to stdin |
@@ -589,7 +589,7 @@ steps:
     timeout_sec: 300
 ```
 
-Kilo runs as `kilo run "<prompt>" --auto` by default for unattended execution.
+Kilo runs as `kilo run --auto -- "<prompt>"` by default for unattended execution.
 
 ## Notes
 
