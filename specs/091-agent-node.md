@@ -47,19 +47,17 @@ states, and fails before its CLI starts when the coordinator that sent the run d
 
 The runtime of a `codex` step in a local run: the [command](#command-of-codex) with the prompt on
 stdin, the adapter of `codex` of [Spec 093](093-model-connections.md#adapters) on the relay of the
-attempt, the [tool bridge](#tool-bridge-of-codex) with `dags` and `max_tool_calls`, the
-[skills](#the-provider-codex) through the tools `load_skill` and `read_skill_file` of the bridge,
+attempt, the [built-in tools](#built-in-tools-of-codex) `write`, `edit` and `shell`, the [tool
+bridge](#tool-bridge-of-codex) with `dags` and `max_tool_calls`, the MCP gateway of `mcp_servers`,
+the [skills](#the-provider-codex) through the tools `load_skill` and `read_skill_file` of the bridge,
 with their list after the system text in `developer_instructions` and `skillDefinitions` in the
 record of the step, the text result, the [typed result](#typed-result) of `output_schema` with
 `--output-schema`, `max_tool_iterations` in the relay of the attempt, `tool_calls`, the token
 counts, the stream file, and the [failure kinds](#stream-of-codex) with the exit codes 75 and 77 and
 no retry of `auth_required`. A step on a worker runs or fails as a `claude` step does. A step fails
 before its CLI starts on a host with a [configuration of
-codex](#configuration-of-the-host) that its arguments cannot override. A step of `codex` that a
-process on Windows runs fails before its CLI starts: this version does not run `codex` on Windows,
-and a `claude` step runs there as before. On macOS, the patch tool that the CLI keeps for a model can
-still tell the model whether a name at the top of the file system is a link to nothing, since the
-CLI resolves that name outside its sandbox; this version accepts it.
+codex](#configuration-of-the-host) that its arguments cannot override. On Windows, a `codex` step
+keeps what [Built-in tools of `codex`](#built-in-tools-of-codex) states there.
 
 Every step runs its CLI in the folder of [Working directory](#working-directory).
 
@@ -89,7 +87,8 @@ A `claude` step with `mcp_servers` reaches the MCP gateway of each attempt throu
 Listener](095-mcp-servers.md#loopback-listener) of Spec 095, with the flags of [Flags of the claude
 provider](#flags-of-the-claude-provider) and the check at start of [Stream of
 claude](#stream-of-claude), in a local run and on a worker
-([Spec 095](095-mcp-servers.md#on-a-worker)).
+([Spec 095](095-mcp-servers.md#on-a-worker)). A `codex` step reaches it the same way, with the
+setting and the check at start of [Tool bridge of `codex`](#tool-bridge-of-codex).
 
 The editor form of an agent node has the sections of the [UI contract](#ui-contract), with the
 built-in tools of the provider in Tools. The canvas draws the Model slot of an agent node of the
@@ -97,10 +96,9 @@ main lane, with the model that the step and the `llm` block of the DAG give, the
 empty slot and the card of a slot with an entry. A run view that reads the YAML of the run draws
 the Model slot and the cards.
 
-Not implemented: `codex` on Windows; the MCP gateway of a `codex` step; the other admission errors
-of Spec 093; and the rest of the UI contract: the slots of a handler step, the slots on the canvas
-of a sub-run, which the API gives without the YAML, and a model that only the defaults of the
-project give.
+Not implemented: the other admission errors of Spec 093; and the rest of the UI contract: the slots
+of a handler step, the slots on the canvas of a sub-run, which the API gives without the YAML, and
+a model that only the defaults of the project give.
 
 [Spec 090](090-agent-tools.md) is its companion. Each open item has a default, or for `codex` a
 proposal. See [Open items](#open-items).
@@ -734,8 +732,8 @@ the field `result` of the result message, with case ignored. A text with `/login
 
 ## The provider `codex`
 
-`codex` has every capability of [Capabilities](#capabilities) but an MCP gateway. It has no
-built-in tool: `tools.builtin` names none.
+`codex` has every capability of [Capabilities](#capabilities), and the built-in tools `write`,
+`edit` and `shell` of [Built-in tools of `codex`](#built-in-tools-of-codex).
 
 The skills of the step reach the agent through the tools `load_skill` and `read_skill_file` of the
 tool bridge, as [Spec 090](090-agent-tools.md#use-at-run-time) defines them: their inputs, their
@@ -754,6 +752,15 @@ A setting of the attempt that decides the model route, the tools or the tool bri
 CLI in a way that no configuration file can override, and that the user of the CLI cannot
 replace. No secret is in the arguments of the CLI.
 
+This version does not give:
+
+- the built-in tools `read` and `search`: the CLI has no tool that reads or searches files other
+  than its shell.
+- `write` without `edit`, or `edit` without `write`: the one patch tool of the CLI adds, changes,
+  deletes and moves files.
+- `shell` with `write` or `edit`: the CLI holds its shell to the patterns of the step only in a
+  mode that refuses every patch.
+
 ### Command of `codex`
 
 | Key | CLI value |
@@ -763,43 +770,76 @@ replace. No secret is in the arguments of the CLI.
 | `connection` | No flag. The adapter of `codex` points the CLI at the relay of the attempt ([Spec 093](093-model-connections.md#adapters)). |
 | `model` | `--model`. |
 | `effort` | The setting `model_reasoning_effort`. |
+| `tools.builtin` | The model catalog and the settings of [Built-in tools of `codex`](#built-in-tools-of-codex). |
 | `dags` | The tool bridge, as the server `dagu` of a setting. See [Tool bridge of `codex`](#tool-bridge-of-codex). |
+| `mcp_servers` | The MCP gateway of the step, as the server `dagu_gateway` of a setting. See [Tool bridge of `codex`](#tool-bridge-of-codex). |
 | `max_tool_calls` | The tool bridge refuses a call over the limit. |
 | `skills` | The tools `load_skill` and `read_skill_file` of the tool bridge. The setting `developer_instructions` lists the skills as the section `Skills` of [Spec 090](090-agent-tools.md#use-at-run-time), after the text of `system`. |
 | `max_tool_iterations` | No flag. The relay of the attempt refuses a model turn over the limit. |
 | `output_schema` | `--output-schema <file>`: a new file of the attempt that holds the schema as one line, which the CLI can read and cannot change. Dagu removes it with the attempt. |
 | `timeout_sec` | Dagu stops the step. The CLI does not end by itself while the provider does not answer. |
 
-Dagu runs `codex exec --json --ephemeral --skip-git-repo-check --strict-config`, then `--model`,
-then each setting of the attempt as one `--config key=value` argument, then `--output-schema` for a
-step with `output_schema`, then `-- -`. A `--config`
-argument ranks above every configuration file of the CLI. The CLI runs in the folder of [Working
-directory](#working-directory). Its `HOME` is the empty config folder of the attempt. The settings are
-those of the adapter, then these, then the server of the [tool bridge](#tool-bridge-of-codex), then
-`developer_instructions`:
+Dagu runs `codex exec --json --ephemeral --skip-git-repo-check --strict-config --cd <folder>`, then
+`--model`, then each setting of the attempt as one `--config key=value` argument, then
+`--output-schema` for a step with `output_schema`, then `-- -`. A `--config` argument ranks above
+every configuration file of the CLI. The CLI runs in the folder of [Working
+directory](#working-directory), which `--cd` names. Its `HOME` is the empty config folder of the
+attempt. The settings are those of the adapter, then the model catalog, then these, then those of
+the [built-in tools](#built-in-tools-of-codex), then the servers of the [tool bridge and the MCP
+gateway](#tool-bridge-of-codex), then `developer_instructions`:
 
 | Settings | Effect |
 | --- | --- |
-| `approval_policy="never"`, `sandbox_mode="read-only"` | The CLI asks no one, and its sandbox refuses each write, command and connection of a tool. |
-| `web_search="disabled"`, `features.shell_tool=false`, `features.view_image=false`, `features.goals=false`, `features.sleep_tool=false`, `agents.enabled=false`, `tools.experimental_request_user_input.enabled=false` | The model gets none of these tools of the CLI. |
+| `model_catalog_json=<file>` | The model catalog of the attempt: a new file of the attempt, which the CLI can read and cannot change, with one entry for the model of the step. The entry decides the tools of the CLI, whatever the model: the shell tool only with `shell`, the patch tool only with `write` and `edit`, and no JavaScript tool. It gives the CLI no instructions of its own, and the rest of the metadata that the CLI gives a model that it does not know. |
+| `web_search="disabled"`, `features.view_image=false`, `features.goals=false`, `features.sleep_tool=false`, `agents.enabled=false`, `tools.experimental_request_user_input.enabled=false` | The model gets none of these tools of the CLI. |
 | `features.plugins=false`, `skills.include_instructions=false`, `skills.bundled.enabled=false`, `project_doc_max_bytes=0` | No plugin, skill or instruction file of the host or the project reaches the model. |
 | `check_for_update_on_startup=false`, `features.statsig_gates=false`, `analytics.enabled=false`, `feedback.enabled=false`, `otel.metrics_exporter="none"`, `history.persistence="none"` | The CLI sends no other traffic and keeps no history. |
 | `project_root_markers=[]` | No folder around the working directory counts as a project. |
-| `default_permissions="dagu"`, `permissions.dagu.filesystem={"/"="deny"}` | The sandbox denies each read of a tool. |
 
 The rule for a tool of the CLI is its effect. Reading a file, learning whether a file exists or
-whether it holds a text, is an effect. A tool that the CLI keeps for a model, such as its file-edit
-tool or its JavaScript tool, has no effect of its own: the sandbox denies each write and each read
-of a tool, so a tool that reads a file, such as the check of a patch, answers the same for every
-path, whether the file exists or not, and the JavaScript tool reaches no file, network or process.
-The JavaScript tool can call the tools of the [tool bridge](#tool-bridge-of-codex), which are tools
-that the step names.
+whether it holds a text, is an effect. The model has the tools that the catalog gives, the tools of
+the [tool bridge and the MCP gateway](#tool-bridge-of-codex), and no other tool of the CLI.
 
-`CODEX_HOME` is a new, empty folder of the attempt ([Spec 093](093-model-connections.md#clis)), and
-the CLI runs in an empty folder with a `HOME` that holds no skill. So no configuration, sign-in or
-skill of the user loads,
-no configuration or skill of a repository loads, and no skill of the host, the user or the working
-directory reaches the model, also when the prompt names it with `$<name>`.
+`CODEX_HOME` is a new folder of the attempt ([Spec 093](093-model-connections.md#clis)), empty but
+for the command rules of `shell`, and the `HOME` of the CLI holds no skill. So no configuration,
+sign-in or skill of the user loads. The project of the working directory is never trusted, so no
+configuration, rule or hook of the working directory or of a repository loads. A step with no
+built-in tool runs the CLI in an empty folder, so no skill of the host, the user or the working
+directory reaches the model, also when the prompt names it with `$<name>`. A step with a built-in
+tool runs the CLI in the working directory of the step, and a skill of its folder `.agents/skills`
+reaches the model when the prompt names it with `$<name>`.
+
+### Built-in tools of `codex`
+
+The built-in tools of the step decide the approval and the sandbox of the CLI:
+
+| `tools.builtin` | Tool of the model | Settings | Effect |
+| --- | --- | --- | --- |
+| None | None | `approval_policy="never"`, `default_permissions="dagu"`, `permissions.dagu.filesystem={":root"="deny"}` | The CLI asks no one, and its permission profile denies each read and write of a tool on every drive. |
+| `write` and `edit` | The patch tool | `approval_policy="never"`, `sandbox_mode="danger-full-access"` | The CLI asks no one and has no sandbox. A patch adds, changes, deletes or moves any file that the user of the CLI can change, also outside the working directory. |
+| `shell` | The shell tool | `projects={"<folder>"={trust_level="untrusted"}}`, `sandbox_mode="read-only"` | The working directory, as `--cd` names it, is an untrusted project, and the CLI has no approval policy. It runs a command that a rule of the attempt allows, and refuses every other command and every patch. An allowed command runs outside the sandbox of the CLI, as the user of the CLI, with every file and network that this user can reach. |
+
+For `shell`, Dagu writes the command rules of the attempt in `CODEX_HOME`: for each pattern of
+`allow` a rule that allows the commands that start with its words, and for each pattern of `deny` a
+rule that forbids them. A forbidding rule wins over an allowing one. A rule has no wildcard: the
+final ` *` of a pattern, any arguments, is no word of its rule, and a pattern with no final ` *`
+also matches a command with more arguments. A rule that names a program also matches the program by
+its path, such as `/usr/bin/git` for `git`. The CLI runs a script of several commands only when a
+rule allows each of them. A pattern with another `*`, a quote or a backslash fails the attempt
+before its CLI starts, with the kind `error` and the reason `command`, since the CLI matches no
+wildcard and matches the words of a command without their quotes.
+
+On Windows, the CLI has no sandbox unless its host sets one up:
+
+- Guaranteed: the tools of the model, as the model catalog decides them.
+- Guaranteed: with `shell`, the CLI runs only a command that a rule allows.
+- Guaranteed: a step does not run on a host with a [configuration of
+  codex](#configuration-of-the-host) that its arguments cannot override.
+- Not guaranteed: the permission profile of a step with no built-in tool, which no sandbox enforces;
+  the model has no tool of the CLI that it would confine.
+- Not guaranteed: a skill of the folder `.agents\skills` of the Windows profile of the user of the
+  CLI reaches the model when the prompt names it with `$<name>`, since the CLI finds that profile
+  from Windows, not from `HOME`.
 
 #### Tool bridge of `codex`
 
@@ -809,36 +849,40 @@ An attempt with a tool bridge gives the CLI the server `dagu` in one setting:
 mcp_servers.dagu={url="<url>",bearer_token_env_var="TOOL_BRIDGE_AUTH",required=true,default_tools_approval_mode="approve",tool_timeout_sec=<seconds>}
 ```
 
+An attempt with an MCP gateway gives the CLI the server `dagu_gateway` in a setting of the same
+form, with the variable `MCP_GATEWAY_AUTH`.
+
 | Part | Effect |
 | --- | --- |
-| `url` | The address of the bridge. |
-| `bearer_token_env_var` | The CLI reads the secret of the bridge from the variable `TOOL_BRIDGE_AUTH` of its environment, which Dagu sets for the attempt. No argument holds the secret. |
-| `required=true` | The CLI does not start when it cannot connect to the bridge. |
-| `default_tools_approval_mode="approve"` | The CLI runs each call of a tool of the bridge and asks no one. |
+| `url` | The address of the server. |
+| `bearer_token_env_var` | The CLI reads the secret of the server from a variable of its environment, which Dagu sets for the attempt: `TOOL_BRIDGE_AUTH` for `dagu`, and `MCP_GATEWAY_AUTH` for `dagu_gateway`. No argument holds the secret. |
+| `required=true` | The CLI does not start when it cannot connect to the server. |
+| `default_tools_approval_mode="approve"` | The CLI runs each call of a tool of the server and asks no one, also in an untrusted project. |
 | `tool_timeout_sec` | The time limit of the CLI for one call: `timeout_sec` of the step, rounded up to a second, or one year (31536000) for a step with no `timeout_sec`. A call starts after the step, so the timeout of the step, not the CLI, ends a call, and the stop of the step ends its child run. |
 
-The sandbox of the tools of the CLI does not limit the CLI itself, which connects to the bridge.
-The model reaches each tool of the bridge as `mcp__dagu__<name>`: a model that the CLI has no
-metadata for gets the tools of the namespace `mcp__dagu` directly, and a model of the catalog of
-the CLI calls them in its JavaScript tool. The name that the model sees has `_` for each `-`. When
-two tools of the bridge get the same such name, such as `a-b` and `a_b`, the CLI adds a hash of the
-tool to the name of each. The CLI calls a tool of the bridge by its own name, so each name reaches
-its own tool. The CLI takes at most 128 characters for `mcp__dagu__<name>`, more than any tool name
-of [Spec 090](090-agent-tools.md), so no tool of the bridge is too long.
+The sandbox of the tools of the CLI does not limit the CLI itself, which connects to the servers.
+The model reaches each tool of a server directly, in the namespace `mcp__<server>`, as
+`mcp__dagu__<name>` or `mcp__dagu_gateway__<name>`. The name that the model sees has `_` for each
+`.` and `-`. When two tools of a server get the same such name, such as `a-b` and `a_b`, the CLI
+adds a hash of the tool to the name of each. The CLI calls a tool by its own name, so each name
+reaches its own tool. The CLI takes at most 128 characters for `mcp__<server>__<name>`: more than
+any tool name of [Spec 090](090-agent-tools.md) for the bridge, and a tool of the MCP gateway with
+a name of more than 109 characters fails the step when it starts, with an error that names the
+tool.
 
 While the CLI has an MCP server, the model has the tools `list_mcp_resources`,
-`list_mcp_resource_templates` and `read_mcp_resource` of the CLI. They reach only the bridge, which
-has no resource, so they read nothing. A call of one is not a call of a tool of the bridge. The
-stream reports such a call under the server that the call names, `dagu` for a call to the bridge,
-and a call of `list_mcp_resources` or `list_mcp_resource_templates` that names no server under
-`codex`. A step of `codex` cannot have a tool of the bridge with one of their names: the loader
-refuses it with an error that names the tool.
+`list_mcp_resource_templates` and `read_mcp_resource` of the CLI. They reach only the bridge and
+the MCP gateway, which have no resource, so they read nothing. A call of one is not a call of a tool
+of a server. The stream reports such a call under the server that the call names, and a call of
+`list_mcp_resources` or `list_mcp_resource_templates` that names no server under `codex`. A step
+of `codex` cannot have a tool of the bridge with one of their names: the loader refuses it with an
+error that names the tool.
 
 **Check at start.** A failed start of the CLI writes no event. When the attempt fails and the bridge
 got no request with the secret of the attempt before the CLI ended, the reason is
-`bridge_unavailable`, with the kind `error`. A successful attempt stays a success, also when it
-called no tool. A failure of the kind `auth_required` or `rate_limited` of the gateway of Spec 094
-keeps its kind.
+`bridge_unavailable`, with the kind `error`. The same holds for the MCP gateway, with the reason
+`gateway_unavailable`. A successful attempt stays a success, also when it called no tool. A failure
+of the kind `auth_required` or `rate_limited` of the gateway of Spec 094 keeps its kind.
 
 #### Configuration of the host
 
@@ -853,6 +897,7 @@ names the file. Dagu looks for these, as codex finds them:
 | --- | --- |
 | Linux and macOS | `/etc/codex/config.toml`, `/etc/codex/managed_config.toml`, `/etc/codex/requirements.toml`, `/etc/codex/skills` |
 | macOS | Also the managed preferences of the domain `com.openai.codex` in `/Library/Managed Preferences` |
+| Windows | `config.toml`, `requirements.toml` and `skills` in the folder `OpenAI\Codex` of ProgramData, and the registry value `HKLM\SOFTWARE\Policies\OpenAI\Codex\RequirementsPath`, which names other requirements |
 
 A file whose presence Dagu cannot read counts as present.
 
@@ -874,11 +919,14 @@ valid JSON. An earlier message is never the result. A model API that
 refuses the schema as strict, such as one with a property that is not in `required`, fails the
 model request, and the attempt fails.
 
-**tool_calls.** The calls of the tools of the bridge come from the bridge, which records each call
-that it gets, a refused or failed one included, since the CLI can drop an event. An item
-`mcp_tool_call` of the server `dagu` stands for the next such call of its tool that the stream has
-not named, so no call is in the list twice. Every other item, such as a resource tool of the CLI or
-a call that never reached the bridge, is in the list as `<server>/<tool>`, a name that no tool of the
+**tool_calls.** The calls of the tools of the bridge and of the MCP gateway come from the server,
+which records each call that it gets, a refused or failed one included, since the CLI can drop an
+event. An item `mcp_tool_call` of the server `dagu` or `dagu_gateway` stands for the next such call
+of its tool that the stream has not named, so no call is in the list twice. An item
+`command_execution` is `shell`, a command that the CLI refused included. An item `file_change` is
+`write` when it only adds files, and `edit` otherwise. A forbidden command and a refused patch have
+no item, so the list does not name them. Every other item, such as a resource tool of the CLI or a
+call that never reached its server, is in the list as `<server>/<tool>`, a name that no tool of the
 bridge has, in the order in which the items start.
 
 **Token counts.** The step records the `usage` of each event `turn.completed`.
@@ -899,9 +947,11 @@ unless the relay of the attempt gives another ([Failure kinds](#failure-kinds)).
 | `max_tool_iterations` | The relay of the attempt refused a model turn over the limit. See [The provider `codex`](#the-provider-codex). |
 | `invalid_json`, `schema_mismatch` | See [Typed result](#typed-result). |
 | `interrupted` | A stop or a timeout of the step ended the CLI. |
-| `bridge_unavailable` | The attempt failed, and the CLI did not reach the tool bridge. See [Tool bridge of `codex`](#tool-bridge-of-codex). |
+| `command` | A pattern of `shell` that the CLI cannot match. See [Built-in tools of `codex`](#built-in-tools-of-codex). |
+| `bridge_unavailable`, `gateway_unavailable` | The attempt failed, and the CLI did not reach the tool bridge or the MCP gateway. See [Tool bridge of `codex`](#tool-bridge-of-codex). |
 | `json_schema`, `stdout` | Dagu could not write the schema file or the result. |
 | A reason of Spec 093 | The gateway of the attempt failed a model request. See [Spec 093](093-model-connections.md#errors). |
+| A reason of Spec 095 | A server of `mcp_servers` failed at use, or its MCP gateway failed. See [Spec 095](095-mcp-servers.md#errors). |
 
 ## The provider `goose`
 
@@ -2043,9 +2093,4 @@ that implements the part of `codex` that a row is about settles it, with its con
 
 | Item | Proposal |
 | --- | --- |
-| The tools that the CLI keeps for a model, and how Dagu removes them. | A model catalog of the attempt that turns off the tool wrapper and the file-edit tool of the CLI, with the read-only sandbox. The catalog file meets the rule of [The provider `codex`](#the-provider-codex) for a setting of the attempt. |
-| How Dagu reads the tool calls of the MCP gateway from the events. | One entry for each MCP tool call of the MCP gateway, in the order in which the calls start. |
-| How Dagu learns that the CLI did not connect to the MCP gateway. | From the requests that the MCP gateway accepted from the CLI before it ended. |
 | The retries of a model request by the CLI. | None, so the `retry_policy` of the step decides. |
-| The longest gateway tool name after the CLI rewrites it, and the rule for two names that collide once rewritten. | None yet. The change that brings the MCP gateway to `codex` settles them. |
-| How the CLI reaches the MCP gateway. | The server `dagu_gateway` beside `dagu`, required, with the secret of the gateway in an environment variable of the CLI that `bearer_token_env_var` names, its tools approved, and the timeout of a call of [Spec 095](095-mcp-servers.md#limits). |
