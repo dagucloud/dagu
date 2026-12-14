@@ -1619,6 +1619,8 @@ export const baseJapanese = {
   'Search skills': 'スキルを検索',
   'Skill name': 'スキル名',
   'No matching skills': '一致するスキルがありません',
+  'A step can use at most {max} skills.':
+    '1 つのステップで使えるスキルは最大 {max} 個です。',
   'These skills share YAML through an anchor or alias. Edit them in YAML.':
     'これらのスキルはアンカーまたはエイリアスで YAML を共有しています。YAML で編集してください。',
   Limits: '制限',

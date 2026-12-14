@@ -1,7 +1,7 @@
 // Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-import { X } from 'lucide-react';
+import { ChevronDown, X } from 'lucide-react';
 import { useId, useMemo, useState, type ReactElement } from 'react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -9,9 +9,12 @@ import { useI18n } from '@/i18n/I18nProvider';
 import { I18nText } from '@/i18n/I18nText';
 import { RefusedBadge } from '@/pages/skills/SkillIssues';
 import type { ValidationIssue } from '../../../contracts';
-import { stepFieldShared } from '../../../doc';
+import { stepFieldMerged, stepFieldShared } from '../../../doc';
 import {
+  MAX_STEP_SKILLS,
   readStepSkills,
+  SKILL_NAME_MAX,
+  skillNameProblem,
   SKILLS_PROPERTY,
   type SkillChoice,
 } from '../../../tools/skills';
@@ -21,7 +24,11 @@ import {
 } from '../../../tools/useSkillChoices';
 import { FieldIssues } from '../../FieldIssues';
 import { issuesUnder } from '../../issues';
-import { SearchPicker, WaitingTrigger } from '../../SearchPicker';
+import {
+  PICKER_TRIGGER_CLASS,
+  SearchPicker,
+  WaitingTrigger,
+} from '../../SearchPicker';
 import type { SectionProps } from '../../types';
 
 const FIELD_PATH = `with.${SKILLS_PROPERTY}`;
@@ -101,83 +108,135 @@ function SkillEntry({
   );
 }
 
-/** A text field that adds the skill it names, for a list that is not whole. */
+/**
+ * A text field that adds the skill it names, for a list that is not whole.
+ * It takes a name that follows the name rule of Spec 096 and that the
+ * known skills do not mark as refused.
+ */
 function NameField({
   named,
+  known,
   onAdd,
 }: {
   named: string[];
+  known: SkillChoice[];
   onAdd(name: string): void;
 }): ReactElement {
   const { ts } = useI18n();
+  const problemId = useId();
   const [text, setText] = useState('');
   const name = text.trim();
-  const addable = name !== '' && !named.includes(name);
+  let problem: string | null = null;
+  if (name !== '') {
+    const rule = skillNameProblem(name);
+    const refused = known.find((skill) => skill.name === name && !skill.usable);
+    if (rule === 'length') {
+      problem = ts('Use at most {max} characters.', { max: SKILL_NAME_MAX });
+    } else if (rule === 'charset') {
+      problem = ts(
+        'Use lower case letters and digits, joined by single hyphens.'
+      );
+    } else if (refused) {
+      problem = refused.reason || ts('Refused');
+    }
+  }
+  const addable = name !== '' && problem === null && !named.includes(name);
   const add = () => {
     if (!addable) return;
     onAdd(name);
     setText('');
   };
   return (
-    <div className="flex items-center gap-1">
-      <Input
-        className="h-7 flex-1 px-2 text-xs"
-        aria-label={ts('Skill name')}
-        placeholder={ts('Skill name')}
-        value={text}
-        onChange={(event) => setText(event.target.value)}
-        onKeyDown={(event) => {
-          if (event.key === 'Enter' && !event.nativeEvent.isComposing) {
-            event.preventDefault();
-            add();
-          }
-        }}
-      />
-      <Button
-        type="button"
-        variant="outline"
-        className="h-7 px-2 text-xs"
-        disabled={!addable}
-        onClick={add}
-      >
-        {ts('Add')}
-      </Button>
+    <div className="space-y-0.5">
+      <div className="flex items-center gap-1">
+        <Input
+          className="h-7 flex-1 px-2 text-xs"
+          aria-label={ts('Skill name')}
+          aria-invalid={problem !== null || undefined}
+          aria-describedby={problem !== null ? problemId : undefined}
+          placeholder={ts('Skill name')}
+          value={text}
+          onChange={(event) => setText(event.target.value)}
+          onKeyDown={(event) => {
+            if (event.key === 'Enter' && !event.nativeEvent.isComposing) {
+              event.preventDefault();
+              add();
+            }
+          }}
+        />
+        <Button
+          type="button"
+          variant="outline"
+          className="h-7 px-2 text-xs"
+          disabled={!addable}
+          onClick={add}
+        >
+          {ts('Add')}
+        </Button>
+      </div>
+      {problem !== null && (
+        <p
+          id={problemId}
+          className="whitespace-normal break-words text-xs text-destructive"
+        >
+          {problem}
+        </p>
+      )}
     </div>
   );
 }
 
 /**
- * The control that adds a skill: a picker of the project's skills that the
- * step does not name yet, where a skill with an error shows its reason and
- * cannot be picked. A list that holds part of the skills adds a text field,
- * and a list that cannot be read is a text field alone.
+ * The control that adds a skill. Until a press asks for the list, it is a
+ * trigger that reads nothing. Then it is a picker of the project's skills
+ * that the step does not name yet, where a skill with an error shows its
+ * reason and cannot be picked. A list that holds part of the skills adds a
+ * text field, and a list that cannot be read is a text field alone.
  */
 function AddSkill({
   choices,
   named,
+  openOnReady,
+  onWant,
   onAdd,
 }: {
   choices: SkillChoicesState;
   named: string[];
+  /** Whether the picker opens with its list when the list arrives. */
+  openOnReady: boolean;
+  onWant(): void;
   onAdd(name: string): void;
 }): ReactElement {
   const { ts } = useI18n();
   const id = useId();
   const placeholder = ts('Add a skill');
-  if (choices.state === 'loading') {
-    return (
-      <WaitingTrigger id={id} labelId={id} value="" waiting={placeholder} />
-    );
-  }
-  if (choices.state === 'failed') {
-    return (
-      <div className="space-y-1">
-        <p className="text-xs text-muted-foreground">
-          <I18nText text="Couldn't load the skills" />
-        </p>
-        <NameField named={named} onAdd={onAdd} />
-      </div>
-    );
+  switch (choices.state) {
+    case 'idle':
+      return (
+        <button
+          id={id}
+          type="button"
+          aria-haspopup="listbox"
+          className={PICKER_TRIGGER_CLASS}
+          onClick={onWant}
+        >
+          <span className="truncate text-muted-foreground">{placeholder}</span>
+          <ChevronDown className="ml-auto size-3.5 shrink-0" aria-hidden />
+        </button>
+      );
+    case 'loading':
+      return (
+        <WaitingTrigger id={id} labelId={id} value="" waiting={placeholder} />
+      );
+    case 'failed':
+      return (
+        <div className="space-y-1">
+          <p className="text-xs text-muted-foreground">
+            <I18nText text="Couldn't load the skills" />
+          </p>
+          <NameField named={named} known={[]} onAdd={onAdd} />
+        </div>
+      );
   }
   const offered = choices.skills.filter((skill) => !named.includes(skill.name));
   return (
@@ -189,6 +248,7 @@ function AddSkill({
           <span className="truncate text-muted-foreground">{placeholder}</span>
         }
         disabled={false}
+        defaultOpen={openOnReady}
         searchLabel={ts('Search skills')}
         listLabel={ts('Skills')}
         search={(query) => {
@@ -235,7 +295,7 @@ function AddSkill({
               values={{ count: choices.skills.length }}
             />
           </p>
-          <NameField named={named} onAdd={onAdd} />
+          <NameField named={named} known={choices.skills} onAdd={onAdd} />
         </>
       )}
     </div>
@@ -246,8 +306,11 @@ function AddSkill({
  * The skills of an AI step (Spec 090 UI contract): an entry for each name
  * of `with.skills`, with the description of the skill, and a control that
  * adds one of the skills that `GET /skills` lists for the project of the
- * page. A name that the list lacks is flagged. A list that shares YAML
- * nodes, or that holds more than names, is edited in YAML.
+ * page, up to the limit of a step. A name that the list lacks is flagged.
+ * The list is read only for a form that can add a skill, and for a step
+ * with no skill only once the author asks to add one. A list that shares
+ * YAML nodes, that a merge key also gives, or that holds more than names
+ * is edited in YAML.
  */
 export function SkillsSection({
   step,
@@ -256,15 +319,19 @@ export function SkillsSection({
   fieldIssues,
   docText,
 }: SkillsSectionProps): ReactElement {
-  const choices = useSkillChoices();
   const names = readStepSkills(step.value.with);
-  const shared = useMemo(
-    () =>
+  const shared = useMemo(() => {
+    const path = ['with', SKILLS_PROPERTY];
+    return (
       docText !== undefined &&
-      stepFieldShared(docText, step.key, ['with', SKILLS_PROPERTY]),
-    [docText, step.key]
-  );
-  const locked = readOnly || shared;
+      (stepFieldShared(docText, step.key, path) ||
+        stepFieldMerged(docText, step.key, path))
+    );
+  }, [docText, step.key]);
+  const editable = !readOnly && !shared && names !== null;
+  const [wanted, setWanted] = useState(false);
+  const choices = useSkillChoices(editable && (names.length > 0 || wanted));
+  const full = names !== null && new Set(names).size >= MAX_STEP_SKILLS;
   const write = (path: (string | number)[], value: unknown) =>
     onEdit({
       kind: 'setStepField',
@@ -286,6 +353,24 @@ export function SkillsSection({
               <I18nText text="These skills share YAML through an anchor or alias. Edit them in YAML." />
             </p>
           )}
+          {/* Add comes first: the canvas focuses the first control here. */}
+          {editable &&
+            (full ? (
+              <p className="text-xs text-muted-foreground">
+                <I18nText
+                  text="A step can use at most {max} skills."
+                  values={{ max: MAX_STEP_SKILLS }}
+                />
+              </p>
+            ) : (
+              <AddSkill
+                choices={choices}
+                named={names}
+                openOnReady={wanted}
+                onWant={() => setWanted(true)}
+                onAdd={(name) => write([names.length], name)}
+              />
+            ))}
           {names.length > 0 && (
             <ul className="space-y-1">
               {names.map((name, index) => (
@@ -294,7 +379,7 @@ export function SkillsSection({
                   index={index}
                   name={name}
                   choices={choices}
-                  locked={locked}
+                  locked={!editable}
                   issues={issuesUnder(fieldIssues, `${FIELD_PATH}[${index}]`)}
                   remove={() =>
                     // The last name takes the key with it.
@@ -305,13 +390,6 @@ export function SkillsSection({
                 />
               ))}
             </ul>
-          )}
-          {!locked && (
-            <AddSkill
-              choices={choices}
-              named={names}
-              onAdd={(name) => write([names.length], name)}
-            />
           )}
         </>
       )}

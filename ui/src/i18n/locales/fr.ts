@@ -1653,6 +1653,8 @@ export const baseFrench = {
   'Search skills': 'Rechercher des compétences',
   'Skill name': 'Nom de la compétence',
   'No matching skills': 'Aucune compétence correspondante',
+  'A step can use at most {max} skills.':
+    'Une étape peut utiliser au plus {max} compétences.',
   'These skills share YAML through an anchor or alias. Edit them in YAML.':
     'Ces compétences partagent du YAML par une ancre ou un alias. Modifiez-les en YAML.',
   Limits: 'Limites',

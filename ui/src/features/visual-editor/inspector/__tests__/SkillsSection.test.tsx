@@ -7,6 +7,7 @@ import { MemoryRouter } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { components } from '@/api/v1/schema';
 import { SkillIssueSeverity } from '@/api/v1/schema';
+import { WithProjectsOn } from '@/test/projects';
 import type { DagEditOp } from '../../contracts';
 import { parseDagDocLenient, resolveStepNames } from '../../doc';
 import { catalogSample } from '../../testing/fixtures';
@@ -26,17 +27,27 @@ vi.mock('@/pages/connections/shared', async (importOriginal) => ({
   useConnectionAccess: () => ({ canTest: true, canManage: true }),
 }));
 
-/** The answer of `GET /skills`; the other reads of the form stay unread. */
-const skillsRead = vi.hoisted(() => ({
-  current: {} as { data?: unknown; error?: unknown },
+/**
+ * The reads of the form, below the project scoping of `useQuery`: each
+ * read of `/skills` is recorded with its request and answered with
+ * `reads.skills`. The other reads stay unread.
+ */
+const reads = vi.hoisted(() => ({
+  skills: {} as { data?: unknown; error?: unknown },
+  requests: [] as unknown[],
 }));
-vi.mock('@/hooks/api', async (importOriginal) => ({
-  ...(await importOriginal<object>()),
-  useQuery: (path: string) => ({
-    ...(path === '/skills' ? skillsRead.current : {}),
-    mutate: vi.fn(),
-  }),
-}));
+vi.mock('swr-openapi', () => {
+  const unread = () => ({ data: undefined, error: undefined, mutate: vi.fn() });
+  return {
+    createQueryHook: () => (path: string, init: unknown) => {
+      if (path !== '/skills' || init === null) return unread();
+      reads.requests.push(init);
+      return { ...unread(), ...reads.skills };
+    },
+    createImmutableHook: () => unread,
+    createInfiniteHook: () => unread,
+  };
+});
 
 function skill(name: string, extra: Partial<SkillSummary> = {}): SkillSummary {
   return {
@@ -54,26 +65,42 @@ function skill(name: string, extra: Partial<SkillSummary> = {}): SkillSummary {
   };
 }
 
+const broken = skill('broken', {
+  valid: false,
+  errors: [
+    {
+      severity: SkillIssueSeverity.error,
+      rule: 'name-folder',
+      message: 'The name must match the folder.',
+    },
+  ],
+});
+
 function listed(skills: SkillSummary[], truncated = false): void {
-  skillsRead.current = { data: { skills, truncated } };
+  reads.skills = { data: { skills, truncated } };
 }
 
-/** The YAML of a DAG whose one step is a chat step with the `with` lines. */
-function chat(...withLines: string[]): string {
+/** The YAML of a DAG whose one step is action with the `with` lines. */
+function dagText(action: string, ...withLines: string[]): string {
   return [
     'steps:',
     '  - name: s',
-    '    action: chat.completion',
+    `    action: ${action}`,
     '    with:',
-    '      prompt: hi',
     ...withLines.map((line) => `      ${line}`),
     '',
   ].join('\n');
 }
 
+const chat = (...lines: string[]) =>
+  dagText('chat.completion', 'prompt: hi', ...lines);
+const agent = (...lines: string[]) =>
+  dagText('agent.run', 'provider: claude', 'prompt: hi', ...lines);
+
 /**
- * Renders the form of the first step of text as the editor does: each edit
- * goes through an edit session, and the step is parsed back from the text.
+ * Renders the form of the first step of text as the editor does, in the
+ * project payments: each edit goes through an edit session, and the step
+ * is parsed back from the text.
  */
 function setup(text: string, readOnly = false) {
   const doc = { text };
@@ -100,7 +127,13 @@ function setup(text: string, readOnly = false) {
       />
     );
   }
-  render(<Editor />, { wrapper: MemoryRouter });
+  render(
+    <MemoryRouter>
+      <WithProjectsOn>
+        <Editor />
+      </WithProjectsOn>
+    </MemoryRouter>
+  );
   return { text: () => doc.text };
 }
 
@@ -110,15 +143,14 @@ const entry = (index: number) =>
   document.querySelector<HTMLElement>(
     `[data-field-path="with.skills[${index}]"]`
   )!;
-
-function openPicker() {
-  fireEvent.click(
-    within(skills()).getByRole('button', { name: 'Add a skill' })
-  );
-}
+const nameField = () =>
+  within(skills()).getByRole('textbox', { name: 'Skill name' });
+const addButton = () =>
+  within(skills()).queryByRole('button', { name: 'Add a skill' });
 
 beforeEach(() => {
-  skillsRead.current = {};
+  reads.skills = {};
+  reads.requests = [];
 });
 
 describe.skipIf(!realSchema)('Skills section', () => {
@@ -128,7 +160,9 @@ describe.skipIf(!realSchema)('Skills section', () => {
     const { text } = setup(chat('skills:', '  - tone # voice'));
 
     expect(entry(0)).toHaveTextContent('About tone');
-    openPicker();
+    // The canvas focuses the first control of the section: Add.
+    expect(within(skills()).getAllByRole('button')[0]).toBe(addButton());
+    fireEvent.click(addButton()!);
     // A named skill is not offered again.
     expect(screen.queryByRole('option', { name: /^tone/ })).toBeNull();
     fireEvent.click(screen.getByRole('option', { name: /^refund-policy/ }));
@@ -138,11 +172,25 @@ describe.skipIf(!realSchema)('Skills section', () => {
     );
   });
 
+  it('reads the skills of the project for an agent step', () => {
+    listed([skill('tone')]);
+    setup(agent('skills: [tone]'));
+
+    expect(entry(0)).toHaveTextContent('About tone');
+    expect(reads.requests.at(-1)).toEqual({
+      params: { query: { remoteNode: 'local', project: 'payments' } },
+    });
+  });
+
+  // A step with no skill reads the list only when Add asks for it, and
+  // the picker then opens.
   it('creates the list with the first pick', () => {
     listed([skill('tone')]);
     const { text } = setup(chat());
 
-    openPicker();
+    expect(reads.requests).toEqual([]);
+    fireEvent.click(addButton()!);
+    expect(reads.requests).not.toEqual([]);
     fireEvent.click(screen.getByRole('option', { name: /^tone/ }));
 
     expect(text()).toBe(chat('skills:', '  - tone'));
@@ -166,16 +214,6 @@ describe.skipIf(!realSchema)('Skills section', () => {
   });
 
   it('shows a skill with an error as unusable, with the reason', () => {
-    const broken = skill('broken', {
-      valid: false,
-      errors: [
-        {
-          severity: SkillIssueSeverity.error,
-          rule: 'name-folder',
-          message: 'The name must match the folder.',
-        },
-      ],
-    });
     listed([broken, skill('tone')]);
     const { text } = setup(chat('skills:', '  - broken'));
 
@@ -183,7 +221,7 @@ describe.skipIf(!realSchema)('Skills section', () => {
     expect(entry(0)).toHaveTextContent('The name must match the folder.');
 
     fireEvent.click(within(entry(0)).getByRole('button', { name: /^Remove/ }));
-    openPicker();
+    fireEvent.click(addButton()!);
     const option = screen.getByRole('option', { name: /^broken/ });
     expect(option).toHaveAttribute('aria-disabled', 'true');
     expect(option).toHaveTextContent('The name must match the folder.');
@@ -199,44 +237,114 @@ describe.skipIf(!realSchema)('Skills section', () => {
   });
 
   // A partial list cannot tell a missing skill, and a skill past it can
-  // still be named.
+  // still be named, but not a skill that the list marks as refused.
   it('takes a name past a truncated list', () => {
-    listed([skill('tone')], true);
+    listed([broken, skill('tone')], true);
     const { text } = setup(chat('skills:', '  - later'));
 
     expect(entry(0)).not.toHaveTextContent('no skill named');
-    expect(skills()).toHaveTextContent('Only the first 1 skills are listed.');
-    const field = within(skills()).getByRole('textbox', { name: 'Skill name' });
-    fireEvent.change(field, { target: { value: ' beyond ' } });
-    fireEvent.keyDown(field, { key: 'Enter' });
+    expect(skills()).toHaveTextContent('Only the first 2 skills are listed.');
+    const add = within(skills()).getByRole('button', { name: 'Add' });
+    fireEvent.change(nameField(), { target: { value: 'broken' } });
+    expect(add).toBeDisabled();
+    expect(skills()).toHaveTextContent('The name must match the folder.');
 
+    fireEvent.change(nameField(), { target: { value: ' beyond ' } });
+    fireEvent.keyDown(nameField(), { key: 'Enter' });
     expect(text()).toBe(chat('skills:', '  - later', '  - beyond'));
   });
 
   it('takes a name as text when the list cannot be read', () => {
-    skillsRead.current = { error: new Error('down') };
+    reads.skills = { error: new Error('down') };
     const { text } = setup(chat('skills:', '  - tone'));
 
     expect(skills()).toHaveTextContent("Couldn't load the skills");
-    expect(entry(0)).not.toHaveTextContent('no skill named');
     const add = within(skills()).getByRole('button', { name: 'Add' });
-    const field = within(skills()).getByRole('textbox', { name: 'Skill name' });
-    // A name that the step has is not added again.
-    fireEvent.change(field, { target: { value: 'tone' } });
+    // A name that the step has is not added again, and a name follows the
+    // name rule of Spec 096.
+    fireEvent.change(nameField(), { target: { value: 'tone' } });
     expect(add).toBeDisabled();
-    fireEvent.change(field, { target: { value: 'refund-policy' } });
+    fireEvent.change(nameField(), { target: { value: 'Refund Policy' } });
+    expect(add).toBeDisabled();
+    expect(skills()).toHaveTextContent(
+      'Use lower case letters and digits, joined by single hyphens.'
+    );
+    fireEvent.change(nameField(), { target: { value: 'refund-policy' } });
     fireEvent.click(add);
 
     expect(text()).toBe(chat('skills:', '  - tone', '  - refund-policy'));
   });
 
-  it('leaves skills that share YAML nodes to the YAML editor', () => {
+  // After a good list, a failed read of it again shows the failure, not
+  // the old list.
+  it('shows a failed refresh over a cached list', () => {
+    reads.skills = {
+      data: { skills: [skill('tone')], truncated: false },
+      error: new Error('down'),
+    };
+    setup(agent('skills: [new-one]'));
+
+    expect(skills()).toHaveTextContent("Couldn't load the skills");
+    expect(entry(0)).not.toHaveTextContent('no skill named');
+    expect(nameField()).toBeVisible();
+    expect(addButton()).toBeNull();
+  });
+
+  it('stops adding at the limit of a step', () => {
     listed([skill('tone')]);
+    const twenty = Array.from({ length: 20 }, (_, i) => `  - s${i}`);
+    setup(chat('skills:', ...twenty));
+
+    expect(skills()).toHaveTextContent('A step can use at most 20 skills.');
+    expect(addButton()).toBeNull();
+  });
+
+  it('reads nothing for a read-only form', () => {
+    setup(chat('skills: [tone]'), true);
+
+    expect(entry(0)).toHaveTextContent('tone');
+    expect(within(skills()).queryAllByRole('button')).toEqual([]);
+    expect(reads.requests).toEqual([]);
+  });
+
+  it('leaves skills that share YAML nodes to the YAML editor', () => {
     setup(chat('skills: &shared', '  - tone'));
 
     expect(skills()).toHaveTextContent(
       'These skills share YAML through an anchor or alias. Edit them in YAML.'
     );
     expect(within(skills()).queryAllByRole('button')).toEqual([]);
+    expect(reads.requests).toEqual([]);
+  });
+
+  // Removing the step's own list would bring back the merged one.
+  it('leaves skills that a merge key also gives to the YAML editor', () => {
+    setup(
+      [
+        'x-defaults: &defaults',
+        '  skills: [other]',
+        'steps:',
+        '  - name: s',
+        '    action: chat.completion',
+        '    with:',
+        '      <<: *defaults',
+        '      prompt: hi',
+        '      skills: [tone]',
+        '',
+      ].join('\n')
+    );
+
+    expect(skills()).toHaveTextContent(
+      'These skills share YAML through an anchor or alias. Edit them in YAML.'
+    );
+    expect(within(skills()).queryAllByRole('button')).toEqual([]);
+  });
+
+  it('leaves an explicit null to the YAML editor', () => {
+    setup(chat('skills: null'));
+
+    expect(skills()).toHaveTextContent('Edit this in YAML');
+    expect(within(skills()).queryAllByRole('button')).toEqual([]);
+    expect(reads.requests).toEqual([]);
   });
 });
