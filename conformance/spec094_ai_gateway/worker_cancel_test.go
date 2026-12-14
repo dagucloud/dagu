@@ -118,10 +118,11 @@ func startHeldRun(t *testing.T, held *heldProvider, runID string) ([]string, *ha
 // a slow CI host.
 const leaseCheckBudget = 10*time.Second + 20*time.Second
 
-// runningReportWait outlasts the report of the running status that a worker
-// sends 100 ms after a run starts, once the report of a started step is in,
-// with slack for a slow CI host.
-const runningReportWait = 2 * time.Second
+// runningReportWait outlasts the reports a worker may still be sending once
+// the coordinator holds the report of a started step: the rest of that
+// report, then the report the worker sends 100 ms after a run starts. The
+// worker gives up on each report after 5 seconds.
+const runningReportWait = 2*5*time.Second + time.Second
 
 // A lost lease cancels the open stream of its attempt: once the lease of a
 // run on a worker is gone, while the worker still runs the step, the
