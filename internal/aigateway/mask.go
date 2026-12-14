@@ -144,8 +144,10 @@ func matchAtoms(buf []byte, p int, atoms []atom, k int, memo map[matchState]matc
 	}
 	// The first atom starts each match once, so only later states are kept.
 	state := matchState{offset: p, atom: k}
-	if r, ok := memo[state]; ok && k > 0 {
-		return r.end, r.partial
+	if k > 0 {
+		if r, ok := memo[state]; ok {
+			return r.end, r.partial
+		}
 	}
 	end, partial := -1, false
 	for _, e := range atomForms(buf, p, atoms[k], &partial) {
