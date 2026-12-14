@@ -211,9 +211,9 @@ implemented as far as [Spec 095](095-mcp-servers.md#status) states: its
 connections are declared and admitted, the MCP gateway reads its own
 catalog of an OAuth connection ([Tool Catalog](#tool-catalog)), and the
 coordinator answers a connection that a DAG names only in `mcp_servers`
-to a check-only request alone ([Workers](#workers)). Not implemented yet:
-a worker that reports the consumer `mcp_servers`, and
-[Run Records](#run-records).
+to a check-only request alone ([Workers](#workers)), and a worker reports
+the consumer `mcp_servers`. Not implemented yet: the consumers
+`mcp_servers.<cli>`, and [Run Records](#run-records).
 
 Google documents that revoking a token ends the account's grant to every
 client of the project, so [Token Cleanup](#token-cleanup) leaves Google's

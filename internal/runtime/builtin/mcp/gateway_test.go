@@ -22,6 +22,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/dagucloud/dagu/v2/internal/connection/mcpclient/mcpprobe"
 	"github.com/dagucloud/dagu/v2/internal/runctx"
 )
 
@@ -47,6 +48,17 @@ func TestGatewayCallAnswers(t *testing.T) {
 	require.NoError(t, err)
 	assert.True(t, res.IsError)
 	assert.Contains(t, res.Text, "missing")
+}
+
+// A call whose dial the access refuses for the server's address gets
+// connection_forbidden.
+func TestGatewayCallAddressRefused(t *testing.T) {
+	t.Parallel()
+	access := &fakeAccess{endpoint: "https://mcp.example.com/mcp", token: gatewaySecret,
+		base: roundTripFunc(func(*http.Request) (*http.Response, error) { return nil, mcpprobe.ErrAddressRefused })}
+
+	_, err := GatewayCall{Access: access, Connection: "docs", Tool: "leak", Arguments: json.RawMessage(`{}`)}.Run(context.Background())
+	assert.Equal(t, runctx.MCPConnectionForbidden, mcpCallError(t, err).Outcome)
 }
 
 // A server that asks to confirm the action gets a decline at once, and the

@@ -22,6 +22,7 @@ import (
 
 	"github.com/dagucloud/dagu/v2/internal/connection/broker"
 	"github.com/dagucloud/dagu/v2/internal/connection/mcpclient"
+	"github.com/dagucloud/dagu/v2/internal/connection/mcpclient/mcpprobe"
 	"github.com/dagucloud/dagu/v2/internal/runctx"
 )
 
@@ -324,6 +325,8 @@ func (c GatewayCall) answer(ctx context.Context, t *gatewayTry) (*runctx.MCPResu
 		return c.result(t.res)
 	case ctx.Err() != nil:
 		return nil, gatewayError(runctx.MCPUpstreamUnavailable, "the call did not finish in time")
+	case errors.Is(obs.networkError(), mcpprobe.ErrAddressRefused):
+		return nil, gatewayError(runctx.MCPConnectionForbidden, fmt.Sprintf("the server of connection %q has an address that the gateway does not dial", c.Connection))
 	}
 	if scope, ok := obs.insufficientScope(); ok {
 		masked := c.Access.Mask(scope)

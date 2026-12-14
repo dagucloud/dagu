@@ -81,6 +81,30 @@ func TestMCPServersCall(t *testing.T) {
 	assert.Equal(t, "mcp:docs", exec.(*Executor).GetToolDefinitions()[0].Source)
 }
 
+// A tool that the attempt of the gateway needs an approval for, as on a
+// worker where another step of the name does not let it run unattended, is
+// refused with approval_required whatever the step's unattended names.
+func TestMCPServersAttended(t *testing.T) {
+	t.Parallel()
+	ctx := mcpContext(t, attendedGateway{fakeMCPGateway{"docs": catalogOf("search")}})
+	exec, err := newChatExecutor(ctx, mcpStep(ir.MCPServer{Connection: "docs", Unattended: []string{"search"}}))
+	require.NoError(t, err)
+	var stderr strings.Builder
+	exec.SetStderr(&stderr)
+	exec.SetStdout(io.Discard)
+	model := &scriptedProvider{responses: []*llmpkg.ChatResponse{
+		{ToolCalls: []llmpkg.ToolCall{{ID: "call-1", Type: "function", Function: llmpkg.ToolCallFunction{Name: "docs__search", Arguments: `{}`}}}},
+		{Content: "Done."},
+	}}
+	exec.(*Executor).newProvider = func(context.Context, *ir.LLMConfig) (llmpkg.Provider, error) { return model, nil }
+
+	require.NoError(t, exec.Run(ctx))
+	requests := model.Requests()
+	require.Len(t, requests, 2)
+	assert.Contains(t, requests[1].Messages[len(requests[1].Messages)-1].Content, "approval_required")
+	assert.Contains(t, stderr.String(), "mcp call docs search: approval_required in ")
+}
+
 // Each failed start check fails the step before any model request, naming
 // the tool or both sources of a name.
 func TestMCPServersStartFailures(t *testing.T) {
@@ -178,7 +202,7 @@ steps:
 	assert.Empty(t, model.Requests()[0].Tools)
 }
 
-// A run without the MCP gateway, such as a run on a worker, fails the step
+// A run without the MCP gateway, such as a workflow test case, fails the step
 // with gateway_unavailable.
 func TestMCPServersWithoutGateway(t *testing.T) {
 	t.Parallel()
@@ -198,7 +222,7 @@ func mcpStep(servers ...ir.MCPServer) ir.Step {
 
 // mcpContext returns the context of a run whose MCP gateway is gateway and
 // whose connections are mcp connections of every name.
-func mcpContext(t *testing.T, gateway fakeMCPGateway) context.Context {
+func mcpContext(t *testing.T, gateway runtime.MCPGateway) context.Context {
 	t.Helper()
 	ctx := runctx.NewContext(context.Background(), &ir.DAG{Name: "release"}, "run-1", "/tmp/log",
 		runctx.WithConnections(mcpConnections{}), runctx.WithMCPGateway(gateway))
@@ -219,7 +243,7 @@ type fakeMCPGateway map[string]*connection.Catalog
 
 func (fakeMCPGateway) Admit(context.Context) error { return nil }
 
-func (g fakeMCPGateway) Attempt() runtime.MCPAttempt { return g }
+func (g fakeMCPGateway) Attempt(string) runtime.MCPAttempt { return g }
 
 func (fakeMCPGateway) End() {}
 
@@ -241,6 +265,14 @@ func (fakeMCPGateway) Check(context.Context, *connection.Connection, int64) erro
 func (fakeMCPGateway) Call(_ context.Context, _ *connection.Connection, _ int64, tool string, args json.RawMessage) (*runtime.MCPResult, error) {
 	return &runtime.MCPResult{Text: tool + " answered " + string(args)}, nil
 }
+
+// attendedGateway is a fakeMCPGateway whose attempts need an approval for
+// every tool.
+type attendedGateway struct{ fakeMCPGateway }
+
+func (g attendedGateway) Attempt(string) runtime.MCPAttempt { return g }
+
+func (attendedGateway) Attended(*connection.Connection, string) bool { return true }
 
 func catalogOf(names ...string) *connection.Catalog {
 	catalog := &connection.Catalog{Service: "mcp", Generation: 1}
