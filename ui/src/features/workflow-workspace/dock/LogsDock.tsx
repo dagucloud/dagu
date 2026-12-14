@@ -10,6 +10,7 @@ import {
   useRef,
   useState,
   type KeyboardEvent,
+  type MouseEvent,
   type PointerEvent,
 } from 'react';
 import { IconButton } from '@/components/ui/icon-button';
@@ -120,6 +121,42 @@ export function LogsDock({
   const drag = useRef<Drag | null>(null);
   const [dragHeight, setDragHeight] = useState<number | null>(null);
   const height = dragHeight ?? dock.height;
+
+  // Chrome on Linux can change pointer IDs mid-drag. Follow mouse events
+  // across the document; touch and pen still use pointer capture.
+  const mouseDrag = useRef<AbortController | null>(null);
+  useEffect(() => () => mouseDrag.current?.abort(), []);
+
+  const startMouseDrag = (event: MouseEvent<HTMLDivElement>) => {
+    if (event.button !== 0 || drag.current || mouseDrag.current) return;
+    event.preventDefault();
+    const doc = event.currentTarget.ownerDocument;
+    const startY = event.clientY;
+    const bottom = dock.height + startY;
+    const controller = new AbortController();
+    mouseDrag.current = controller;
+    const options = { capture: true, signal: controller.signal };
+    const cancel = () => {
+      controller.abort();
+      mouseDrag.current = null;
+      setDragHeight(null);
+    };
+    doc.addEventListener(
+      'mousemove',
+      (move) => setDragHeight(clampDockHeight(bottom - move.clientY)),
+      options
+    );
+    doc.addEventListener(
+      'mouseup',
+      (up) => {
+        if (up.button !== 0) return;
+        cancel();
+        if (up.clientY !== startY) frame.resize(bottom - up.clientY);
+      },
+      options
+    );
+    doc.defaultView?.addEventListener('blur', cancel, options);
+  };
 
   const endDrag = (event: PointerEvent<HTMLDivElement>) => {
     const current = drag.current;
@@ -244,7 +281,9 @@ export function LogsDock({
             tabIndex={0}
             title={ts('Resize logs')}
             className="absolute inset-x-0 -top-1 z-10 h-2 cursor-row-resize touch-none outline-none hover:bg-primary/20 focus-visible:bg-primary/30"
+            onMouseDown={startMouseDrag}
             onPointerDown={(event) => {
+              if (event.pointerType === 'mouse' || mouseDrag.current) return;
               if (event.button !== 0) return;
               event.preventDefault();
               event.currentTarget.setPointerCapture(event.pointerId);
