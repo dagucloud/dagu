@@ -48,7 +48,7 @@ func TestBuiltinProviderInvocations(t *testing.T) {
 		{"copilot", map[string]any{"provider": "copilot"}, "copilot", []string{"-p", "hello"}, "context"},
 		{"opencode", map[string]any{"provider": "opencode"}, "opencode", []string{"run", "hello"}, "context"},
 		{"pi", map[string]any{"provider": "pi"}, "pi", []string{"-p", "hello"}, "context"},
-		{"gemini", map[string]any{"provider": "gemini"}, "gemini", []string{"-p", "hello"}, "context"},
+		{"gemini", map[string]any{"provider": "gemini"}, "gemini", []string{"-p", "hello", "--skip-trust"}, "context"},
 		{"cursor", map[string]any{"provider": "cursor"}, "cursor-agent", []string{"-p", "hello\n\ncontext", "--output-format", "text"}, ""},
 		{"cline", map[string]any{"provider": "cline", "model": "model-id"}, "cline", []string{" ", "--model", "model-id"}, "hello\n\ncontext"},
 		{"aider", map[string]any{"provider": "aider"}, "aider", []string{"--message", "hello\n\ncontext"}, ""},

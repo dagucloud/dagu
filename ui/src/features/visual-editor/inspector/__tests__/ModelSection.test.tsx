@@ -318,7 +318,7 @@ describe.skipIf(!realSchema)('Model section', () => {
   });
 
   it('keeps the fields of the schema for a CLI without an adapter', () => {
-    setup(dagText('harness.run', { provider: 'gemini', prompt: 'hi' }));
+    setup(dagText('harness.run', { provider: 'cursor', prompt: 'hi' }));
 
     expect(screen.queryByRole('button', { name: /^Connection/ })).toBeNull();
   });

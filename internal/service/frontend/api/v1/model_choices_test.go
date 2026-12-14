@@ -152,7 +152,7 @@ func TestListModelChoices(t *testing.T) {
 	assert.NotNil(t, chat.Connections[2].DisabledReason)
 
 	server.Client().Get(modelChoicesPath("", "absent", "pi")).ExpectStatus(http.StatusNotFound).Send(t)
-	server.Client().Get(modelChoicesPath("", "choices", "gemini")).ExpectStatus(http.StatusBadRequest).Send(t)
+	server.Client().Get(modelChoicesPath("", "choices", "cursor")).ExpectStatus(http.StatusBadRequest).Send(t)
 	// The DAG is named as the editor names it: a file name, not a path.
 	for _, dag := range []string{"", "team/choices", "../choices"} {
 		server.Client().Get(modelChoicesPath("", dag, "pi")).ExpectStatus(http.StatusBadRequest).Send(t)

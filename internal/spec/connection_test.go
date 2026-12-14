@@ -885,8 +885,8 @@ steps:
 		{name: "AdapterMissing", yaml: `
 steps:
   - action: harness.run
-    with: {provider: gemini, connection: openai-team, model: m, prompt: Review.}
-`, wantErr: `adapter_missing: the provider "gemini" has no adapter`},
+    with: {provider: cursor, connection: openai-team, model: m, prompt: Review.}
+`, wantErr: `adapter_missing: the provider "cursor" has no adapter`},
 		{name: "ProviderReference", yaml: `
 steps:
   - action: harness.run
