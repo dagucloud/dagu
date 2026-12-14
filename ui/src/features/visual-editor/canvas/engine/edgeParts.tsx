@@ -20,6 +20,7 @@ export const EdgeLabelRootContext = createContext<HTMLElement | null>(null);
 /** Box of a node in flow coordinates, for the edges that route around it. */
 export interface NodeBox {
   id: string;
+  type: string;
   x: number;
   y: number;
   width: number;

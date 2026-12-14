@@ -122,9 +122,14 @@ export interface ModelDefaults {
   /**
    * The `llm` block: its literal `connection` and single `model`, and
    * whether it sets `provider` or a model list, which replace a connection
-   * of the base config.
+   * of the base config. `block` is the whole block as plain values.
    */
-  llm?: { connection?: string; model?: string; replacesConnection: boolean };
+  llm?: {
+    connection?: string;
+    model?: string;
+    replacesConnection: boolean;
+    block?: Record<string, unknown>;
+  };
   /** The literal `provider`, `connection`, and `model` of the `harness` block. */
   harness?: { provider?: string; connection?: string; model?: string };
   /**
@@ -447,7 +452,9 @@ export interface CanvasGraphInput {
   overlay?: RunOverlay;
 }
 export type CanvasCommand =
-  | { kind: 'openInspector'; step: StepKey }
+  // `focus` is a field path relative to the step (`with.model`): the form
+  // opens on it in place of the YAML.
+  | { kind: 'openInspector'; step: StepKey; focus?: string }
   | { kind: 'runStep'; step: StepKey }
   | { kind: 'showRun'; step: StepKey }
   | { kind: 'rename'; step: StepKey }

@@ -17,6 +17,7 @@ import type {
 import { NodeStatus } from '@/api/v1/schema';
 import { previousOfExecuted } from '../run/upstreamSteps';
 import { readAgentHeader } from './agentHeader';
+import { readAiFacts } from './aiFacts';
 import {
   carriesCondition,
   edgeCondition,
@@ -236,6 +237,11 @@ function buildNode(
   const retry = readRetry(step.value.retry_policy);
   if (retry) {
     node.retry = retry;
+  }
+  // The steps of an agent DAG draw as tool cards, with no slots.
+  if (lane === 'main' && input.model.dagType !== 'agent') {
+    const ai = readAiFacts(step, input.model.modelDefaults);
+    if (ai) node.ai = ai;
   }
   if (isRouter(step)) {
     const value = routeValue(step);
