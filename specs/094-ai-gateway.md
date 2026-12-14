@@ -44,8 +44,8 @@ Implemented so far:
   `opencode`, or `pi` in a `harness.run` step: the relay of the attempt, its
   secret, its checks and refusals, and its end with the attempt, in front
   of the gateway of the local mode in a local run, and of the RPC on a
-  worker. An `agent.run` step of `claude` or `codex` uses the same relay
-  in a local run and on a worker, and the relay of a `codex` step
+  worker. An `agent.run` step of a CLI with an adapter uses the same
+  relay in a local run and on a worker, and the relay of a `codex` step
   enforces its `max_tool_iterations`.
 - [Version Check](#version-check): a worker reports the consumer `model`,
   so a DAG that uses a model connection goes only to a worker of this

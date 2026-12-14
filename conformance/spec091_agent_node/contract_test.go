@@ -172,7 +172,7 @@ func TestContract(t *testing.T) {
 }
 
 // A harness entry with no protocol is a text agent: the stdout of its CLI is
-// the text result of the step (Spec 091 §Agent providers).
+// the text result of the step (Spec 091 §Text and ACP agents).
 func TestTextAgent(t *testing.T) {
 	t.Parallel()
 	if runtime.GOOS == "windows" {

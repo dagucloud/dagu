@@ -574,7 +574,7 @@ bridge. The servers of `mcp_servers` reach it through the gateway of
 [Spec 095](095-mcp-servers.md#one-key).
 
 The keys of `builtin` are `read`, `write`, `edit`, `search` and `shell`. Any
-other key is a validation error. Each agent provider of
+other key is a validation error. Each driven provider of
 [Spec 091](091-agent-node.md#built-in-tools) states which of these keys it has.
 A key that the provider of the step does not have is a validation error. The
 value of the first four is `true`. The value of `shell` is an object with

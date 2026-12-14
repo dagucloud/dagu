@@ -4,22 +4,23 @@
 
 Partially implemented.
 
-`dagu validate` and the loader check an `agent.run` step. Dagu runs a step of the built-in provider
-`claude` or `codex` on a model connection in a local run and on a worker. The loader refuses a step
-that uses a part of the action that has no runtime yet, with an error that names the part: the key
-`mcp_servers` of a `codex` step. A DAG with such a step does not load, so Dagu never saves, queues or
-runs it.
+`dagu validate` and the loader check an `agent.run` step. Dagu runs a step of every
+[provider](#provider) in a local run and on a worker: `claude` and `codex` as their sections state,
+on a model connection, and every other built-in CLI and entry of `harnesses` as a [text or ACP
+agent](#text-and-acp-agents). A key that needs a [capability](#capabilities) that the provider
+lacks is a validation error, so Dagu never saves, queues or runs such a step.
 
 The checks are:
 
 - the closed `with` of [The action](#the-action), with the keys `prompt`, `system`, `provider`,
   `connection`, `model`, `effort`, `max_tool_iterations` and `max_tool_calls`
 - the provider, as [Provider](#provider) defines it, with its error
+- each key against the [capabilities](#capabilities) of the provider
 - the errors of [Spec 093](093-model-connections.md#errors) that `dagu validate` finds: a
   `connection` that is not a literal and a `connection` with no `model`. A step that names no
   `connection` takes `llm.connection` of the DAG, and a step on that connection with no `model`
-  takes `llm.model`. A step that gets no connection either way fails with
-  `connection_required`, so a run of it is refused before its first step.
+  takes `llm.model`. A step whose provider has a model adapter and that gets no connection either
+  way fails with `connection_required`, so a run of it is refused before its first step.
 - the keys `dags`, `tools` with the category `builtin`, and `skills` of every agent provider, as
   [Spec 090](090-agent-tools.md) defines them: the entries and their `params`, the tool names, the
   list form of `tools`, the category `builtin`, and the skills with their files and limits. A name
@@ -32,9 +33,7 @@ The checks are:
 
 A step with `container` is refused. An agent node in the body of a `foreach` step or in a DAG of
 `type: agent` gets an error that names the place. `dagu validate` prints every error of a step, and
-then the refusals of the step, such as
-`key "mcp_servers" of agent.run is not supported by this version of Dagu yet`. A `codex` step gets
-the checks of a `claude` step.
+then the errors of its capabilities.
 
 The runtime of a `claude` step: the [flags](#flags-of-the-claude-provider) with the built-in tools
 of `tools.builtin` and the tools of the bridge, an MCP config with the server `dagu` of the bridge or
@@ -61,6 +60,8 @@ process on Windows runs fails before its CLI starts: this version does not run `
 and a `claude` step runs there as before. On macOS, the patch tool that the CLI keeps for a model can
 still tell the model whether a name at the top of the file system is a link to nothing, since the
 CLI resolves that name outside its sandbox; this version accepts it.
+
+Every step runs its CLI in the folder of [Working directory](#working-directory).
 
 The [Skills](#skills) of a `claude` step in a local run: the mount with `--add-dir`, the tool `Skill`,
 the reason `skills_mount`, and `skillDefinitions` in the record of the step. The tools of a `codex`
@@ -109,7 +110,8 @@ proposal. See [Open items](#open-items).
 This spec defines:
 
 - the action `agent.run` and the keys of an agent node
-- the agent providers and what each gives Dagu
+- the agent providers, their capabilities, and what each gives Dagu
+- how Dagu runs a provider with no section of its own, as a text or ACP agent
 - how Dagu runs `claude`, and the decided contract of `codex`
 - the tool bridge of a CLI agent
 - the way the skills of a step reach a CLI agent
@@ -144,8 +146,9 @@ Dagu are for the model calls that Dagu makes itself.
 
 An agent node is one step with the action `agent.run`.
 
-An agent provider is a CLI for which this spec defines how Dagu runs it as an agent. The agent
-providers are `claude` and `codex`.
+An agent provider, or provider, is a provider of `harness.run`: a built-in CLI of [Spec
+067](067-harness.md) or an entry of `harnesses`. A driven provider is a built-in CLI whose section
+in this spec states how Dagu drives it: `claude` and `codex`.
 
 An attempt is one run of the CLI agent. A retry of `retry_policy` makes a new attempt.
 
@@ -193,7 +196,8 @@ that names the key `dags`.
 
 Each key has the same meaning for every agent provider. The section of each provider states how
 Dagu passes the key to its CLI: [The provider `claude`](#the-provider-claude) and [The provider
-`codex`](#the-provider-codex).
+`codex`](#the-provider-codex). A key that needs a capability that the provider lacks is a
+validation error ([Capabilities](#capabilities)).
 
 With `max_tool_iterations` set to N, the agent may take N model turns in one attempt. When the
 agent needs another turn, the attempt fails with the kind `error` and the reason
@@ -207,20 +211,27 @@ step and the compiled configuration.
 
 ### Provider
 
-The provider of the step MUST be an agent provider: `claude` or `codex`. A literal name is
-required: a value reference such as `${PROVIDER}` is a validation error.
-
-Any other name is a validation error: an entry of `harnesses`, an ACP entry included, a chat
-provider of [Spec 059](059-chat-completion.md), another built-in provider of [Spec
-067](067-harness.md), and an unknown name. A DAG whose `harnesses` has an entry with the name of
-the agent provider of the step gets the same error, so an `agent.run` step never runs an
-executable that a `harnesses` entry names. The error does not print the value:
+The provider of the step names its agent as the key `provider` of `harness.run` does ([Spec
+067](067-harness.md)): an entry of `harnesses`, which comes before a built-in CLI of the same name,
+or a built-in CLI. A literal name is required: a value reference such as `${PROVIDER}` is a
+validation error. Any other name, such as a chat provider of [Spec 059](059-chat-completion.md), is
+a validation error that lists the built-in CLIs and does not print the value:
 
 ```text
-field 'with.provider': agent.run runs the agent providers "claude" and "codex"
+field 'with.provider': the provider is neither a built-in CLI ("aider", "amp", ...) nor an entry of harnesses
 ```
 
 With no provider, the error is `agent.run needs a provider; it names the CLI provider`.
+
+| Provider | Agent |
+| --- | --- |
+| `claude` or `codex`, with no entry of that name | The CLI, as its section states |
+| Another built-in CLI, or an entry with no `protocol` | A [text agent](#text-and-acp-agents) |
+| An entry with `protocol: acp` | An [ACP agent](#text-and-acp-agents) |
+
+A step or a handler of the base config is checked again in each DAG that inherits it. When its
+provider selects another agent there, the error is
+`the provider "<name>" selects another agent in this DAG than in its base config`.
 
 Model names do not translate between providers.
 
@@ -232,12 +243,17 @@ connection and the model can also come from the `llm` block of the DAG.
 [Keys](093-model-connections.md#keys) defines these keys and the order in which a step takes them.
 The section of each provider states how Dagu passes them to the CLI.
 
-An agent node never uses the CLI's own sign-in. Every agent provider has an adapter of [Spec
-093](093-model-connections.md#adapters), and an `agent.run` step MUST use a model connection. The
-adapter points the CLI at the relay of the attempt, so the CLI never holds the key. See [Model
-Traffic](093-model-connections.md#model-traffic). A step with no model connection fails validation
-with `connection_required`, so a run of it is refused before its first step
+A step whose provider has an adapter of [Spec 093](093-model-connections.md#adapters) never uses
+the CLI's own sign-in: it MUST use a model connection. The adapter points the CLI at the relay of
+the attempt, so the CLI never holds the key. See [Model Traffic](093-model-connections.md#model-traffic).
+Such a step with no model connection fails validation with `connection_required`, so a run of it is
+refused before its first step
 ([Policy](093-model-connections.md#policy)).
+
+A step whose provider has no adapter runs the CLI on its own sign-in. The keys `connection`,
+`model` and `effort` need an adapter ([Capabilities](#capabilities)). With
+`ai.require_connections: true`, such a step fails `dagu validate` and the admission of its run
+with `connection_required`.
 
 ## Orchestration stays in Dagu
 
@@ -273,7 +289,7 @@ validation error. The check covers each form that Dagu or a shell expands: `${NA
 
 ### What an agent provider gives Dagu
 
-An agent provider MUST give Dagu all of these:
+A driven provider MUST give Dagu all of these:
 
 1. It runs one prompt without a terminal and ends by itself.
 2. It takes the tool bridge for one attempt, and it reads none of the user's own configuration of
@@ -286,7 +302,7 @@ An agent provider MUST give Dagu all of these:
 ### Built-in tools
 
 The category `builtin` of `tools` selects the tools of the CLI itself ([Spec
-090](090-agent-tools.md#the-builtin-category)). Each agent provider states which of the names
+090](090-agent-tools.md#the-builtin-category)). Each driven provider states which of the names
 `read`, `write`, `edit`, `search` and `shell` it has. A name that the provider of the step does not
 have is a validation error:
 
@@ -294,16 +310,73 @@ have is a validation error:
 field 'with.tools.builtin.<name>': the provider "<provider>" has no built-in tool "<name>"
 ```
 
+When the CLI of a provider turns on a tool only together with others, a step that names the tool
+without them gets a validation error:
+
+```text
+field 'with.tools.builtin.<name>': the provider "<provider>" turns on the built-in tool "<name>" only with <names>
+```
+
 | Provider | Built-in tools |
 | --- | --- |
 | `claude` | `read`, `write`, `edit`, `search`, `shell` |
 | `codex` | None |
 
+### Capabilities
+
+A key of the step needs a capability of its provider. A driven provider has the capabilities that
+its section states. A built-in CLI with an adapter of [Spec 093](093-model-connections.md#adapters)
+has a model adapter, also as a text agent. A text or ACP agent has no other capability. A key that
+needs a capability that the provider lacks is a validation error:
+
+```text
+field 'with.<key>': the provider "<provider>" lacks <capability>, which <key> needs
+```
+
+The error of `output_schema` names the step key `output_schema`.
+
+| Key | Capability |
+| --- | --- |
+| `system` | a system channel |
+| `dags`, `max_tool_calls` | a tool bridge |
+| `tools` | control of its built-in tools |
+| `skills` | a skill delivery |
+| `max_tool_iterations` | a turn limit |
+| `mcp_servers` | an MCP gateway |
+| `output_schema` | a schema input |
+| `connection`, `model`, `effort` | a model adapter |
+
+| Provider | Capabilities |
+| --- | --- |
+| `claude` | All |
+| `codex` | All but an MCP gateway |
+
+### Text and ACP agents
+
+A provider with no section in this spec runs as `harness.run` runs it, with the prompt of the step
+and with no variable that holds a secret of the run. A CLI with an adapter runs on the model
+connection of the step, as [Model](#model) states, and any other on its own sign-in.
+
+- A text agent is a built-in CLI or an entry with no `protocol`. Its stdout, up to 64 MiB and with
+  no final line end, is the text result. A larger stdout fails the attempt. An exit code other
+  than 0 fails the attempt with the kind `error` and the reason `exit`.
+- An ACP agent is an entry with `protocol: acp`. The text of its answer is the text result. Dagu
+  denies each permission that the agent asks for. A failed turn fails the attempt with the kind
+  `error` and the reason `turn_failed`.
+
+The step publishes no `tool_calls`, since Dagu cannot see the calls of such an agent.
+
+### Working directory
+
+A driven provider runs its CLI in a new, empty folder of the attempt, which Dagu removes with the
+attempt, so no file of the working directory of the step reaches the agent. A step that turns on
+a built-in tool runs the CLI in the working directory of the step, where its tools work. A text or ACP agent runs in the working directory of the step, as `harness.run` runs it.
+
 ## Skills
 
 The `skills` key of `agent.run` is a list of skill names. [Spec 096](096-skills.md) defines the
 skill folders, the format, the rules that refuse a skill and the limits. [Spec 090](090-agent-tools.md)
-defines the key. The key is valid with every agent provider.
+defines the key. The key needs a skill delivery ([Capabilities](#capabilities)).
 
 For each skill of the step, as the step reads it when the attempt starts ([Spec
 090](090-agent-tools.md#skill-list)):
@@ -461,7 +534,8 @@ it in a later step.
 Each attempt has one kind: `ok`, `auth_required`, `rate_limited` or `error`. Dagu writes
 `agent: attempt ended <kind>` to stderr for each failed attempt of the CLI. A failure before the CLI
 starts, such as a failed start check, writes no such line. A failure of the kind `error` has a
-reason.
+reason. The reason `command` is a command that Dagu cannot build for the attempt, and the reason
+`exit` an exit code of the CLI other than 0 for which the provider gives no other reason.
 
 The step exit code is 77 for `auth_required` and 75 for `rate_limited`. For `error` it is the
 process exit code, or 1. A workflow can select these codes with `continue_on` and `retry_policy`.
@@ -698,9 +772,8 @@ replace. No secret is in the arguments of the CLI.
 Dagu runs `codex exec --json --ephemeral --skip-git-repo-check --strict-config`, then `--model`,
 then each setting of the attempt as one `--config key=value` argument, then `--output-schema` for a
 step with `output_schema`, then `-- -`. A `--config`
-argument ranks above every configuration file of the CLI. The CLI does not run in the working
-directory of the step. It runs in the empty config folder of the attempt, which is also its
-`HOME`. The settings are
+argument ranks above every configuration file of the CLI. The CLI runs in the folder of [Working
+directory](#working-directory). Its `HOME` is the empty config folder of the attempt. The settings are
 those of the adapter, then these, then the server of the [tool bridge](#tool-bridge-of-codex), then
 `developer_instructions`:
 
@@ -831,10 +904,12 @@ unless the relay of the attempt gives another ([Failure kinds](#failure-kinds)).
 
 ## `agent.run` on a worker
 
-A worker reports whether it supports the contract of this section. The coordinator sends a run of a
-DAG with an `agent.run` step, with or without a model connection, counting the steps and the handler
-steps of the DAG and of each local DAG of its file, only to a worker that reports this support, and
-only when the coordinator supports it too. This holds for a queued run, a run bound to a worker
+A worker reports whether it supports the contract of this section, for each [provider](#provider)
+that it runs: each built-in CLI by name, and the entries of `harnesses` together. The coordinator
+sends a run of a DAG with an `agent.run` step, with or without a model connection, counting the
+steps and the handler steps of the DAG and of each local DAG of its file, only to a worker that
+reports this support for the provider of each such step, and only when the coordinator supports it
+too. This holds for a queued run, a run bound to a worker
 node and a retry. The match keeps its other rules, such as `worker_selector` and the connection
 consumers of [Spec 094](094-ai-gateway.md#version-check).
 
@@ -856,8 +931,8 @@ worker.
 
 A step sends its model requests through the relay to the gateway in the coordinator ([Spec
 094](094-ai-gateway.md#where-the-gateway-runs)), not through the egress proxy. The worker never
-holds the key. Every agent provider has an adapter, so an `agent.run` step always uses a model
-connection ([Model](#model)).
+holds the key. A step of a CLI with an adapter always uses a model connection, and a step of a
+provider with no adapter runs on the CLI's own sign-in on the worker ([Model](#model)).
 
 When a task returns, the worker tries to remove the work directory and the staging directories that
 it made for the run. A removal can fail, and the worker then logs it. An abrupt end of the process
@@ -953,12 +1028,13 @@ The run view shows the same sections, read-only.
 `dagu validate` rejects these cases with a nonzero exit code.
 
 - an unknown key, a duplicate key or a value of the wrong type in the `with` of `agent.run`
-- no provider, a provider that is not an agent provider, or a `harnesses` entry with the name of
-  the agent provider of the step
+- no provider, or a provider that names neither a built-in CLI nor an entry of `harnesses`
+- a key that needs a capability that the provider lacks
 - an error of the keys `connection`, `model` and `effort` of [Spec
-  093](093-model-connections.md#errors), and a step with no model connection
+  093](093-model-connections.md#errors), a step whose provider has an adapter and no model
+  connection, and with `ai.require_connections: true` a step whose provider has no adapter
   (`connection_required`)
-- a name of `tools.builtin` that the provider does not have
+- a name of `tools.builtin` that the provider does not have, or turns on only with others
 - the list form of `tools`. It is valid on `chat.completion` only.
 - an error of the tool map or of an inline entry of Spec 090, such as the key `if` on an entry, or
   an inline entry named `dagu`
@@ -1097,7 +1173,7 @@ at intervals of 300 seconds wait up to one hour, and only the code 75 starts a r
 A step with a chat provider fails:
 
 ```text
-field 'with.provider': agent.run runs the agent providers "claude" and "codex"
+field 'with.provider': the provider is neither a built-in CLI ("aider", "amp", ...) nor an entry of harnesses
 ```
 
 A step with the list form of `tools` fails:
@@ -1118,21 +1194,22 @@ The outputs are `verdict` equal to `accept` and `tool_calls` equal to `["search"
 
 ## Conformance
 
-Black-box tests are in `conformance/spec091_agent_node/`. The tests run a fake
-`claude` executable that prints canned `stream-json` lines and records its arguments. A fake
-`codex` prints canned JSON events and records its arguments, the names of its environment, the path
-and the entries of its `CODEX_HOME`, its stdin, and the file of `--output-schema`. For the tool bridge, each fake runs the same
-small MCP client, which calls the bridge of the attempt: the fake `claude` reads the MCP config, and
-the fake `codex` reads its arguments and the variable that they name. Each project has a model connection for each provider that the
-fixtures name. Its model API is a stub that the fakes never call. A case whose contract is the same
-for both providers, such as the timeout, the missing connection and the tool bridge, runs for each.
-The tests of [`agent.run` on a worker](#agentrun-on-a-worker) start a coordinator and a worker: the
-provider gets the key from the coordinator, the step gets the masked result, the coordinator keeps
-the stream file, a DAG of `dags` that the worker gets by name fails the step, and the worker logs a
-work directory that it cannot remove. No test needs an
-external service or the user ID 0. The tests check the diagnostics of this version, as
-[Status](#status) states: the error of [Provider](#provider), the error of [Built-in
-tools](#built-in-tools) and the refusal of `mcp_servers`.
+Black-box tests are in `conformance/spec091_agent_node/`. Each driven provider has a fake CLI that
+prints canned events of its stream and records its arguments, the names of its environment and its
+working directory. The fakes share one runtime with a small MCP client, which calls the tool bridge
+and the MCP gateway of the attempt. Each project has a model connection for each protocol. Its model
+API is a stub that a fake calls only to get a 401 or to pass a turn.
+
+One contract test runs the same cases for every driven provider: a text result, a DAG tool call
+through the tool bridge, an MCP gateway call, the `tool_calls` that record them, a 401 that gives
+`auth_required`, and the limit `max_tool_iterations`. A case that needs a capability that the
+provider lacks is skipped. A new driven provider adds its fake and joins the test. Other tests cover
+the flags of each provider, a text agent, the errors of [Provider](#provider), [Built-in
+tools](#built-in-tools) and [Capabilities](#capabilities). The tests of [`agent.run` on a
+worker](#agentrun-on-a-worker) start a coordinator and a worker: the provider gets the key from the
+coordinator, the step gets the masked result, the coordinator keeps the stream file, a DAG of `dags`
+that the worker gets by name fails the step, and the worker logs a work directory that it cannot
+remove. No test needs an external service or the user ID 0.
 
 ## Not covered by this spec
 

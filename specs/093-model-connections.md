@@ -77,13 +77,13 @@ Implemented so far:
   `model.codex`, `model.opencode`, or `model.pi` of that CLI, so such a
   run goes only to a worker that runs that adapter. A custom harness
   passes `connection` as a flag.
-- The [Keys](#keys) of an `agent.run` step of the built-in `claude` or
-  `codex`: its `connection`, `model` and `effort`, or `llm.connection`
-  and `llm.model`, which it always takes, are a
-  declared connection with the consumer of its CLI, and the step runs in
-  a local run through the relay of its attempt, as the adapter of its CLI
-  states. A step with no connection fails `dagu validate` and the load of
-  its run with `connection_required`, before the first step. A `codex`
+- The [Keys](#keys) of an `agent.run` step of a CLI with an adapter:
+  its `connection`, `model` and `effort`, or `llm.connection` and
+  `llm.model`, which it always takes, are a declared connection with the
+  consumer of its CLI, and the step runs through the relay of its
+  attempt, as the adapter of its CLI states. Such a step with no
+  connection fails `dagu validate` and the load of its run with
+  `connection_required`, before the first step. A `codex`
   step records the token counts that
   the CLI reports, as [Runs](#runs) states.
 - The key lookup of the gateway: a request gets the stored key with the
@@ -201,8 +201,9 @@ the connection of a model step in its status ([Runs](#runs)).
   subscription credential: Spec 107 defines no OAuth app for the
   provider `model`, and Anthropic's terms restrict storing or relaying a
   subscription token in another product. A `harness.run` step uses the
-  CLI's own sign-in for a subscription. An `agent.run` step has no path
-  for one yet.
+  CLI's own sign-in for a subscription, and so does an `agent.run` step
+  of a CLI with no adapter. An `agent.run` step of a CLI with an adapter
+  has no path for one yet.
 - Whether a page sums the token counts of [Runs](#runs) per connection,
   and through which index.
 - The protocols that each preset serves. A value marked "To verify" is
@@ -308,8 +309,9 @@ sequenceDiagram
   R-->>C: response
 ```
 
-A step other than `agent.run` that names no connection keeps the CLI's
-own sign-in, so a personal machine needs no setup. [Policy](#policy)
+A step that names no connection keeps the CLI's own sign-in, except an
+`agent.run` step of a CLI with an adapter, so a personal machine needs no
+setup. [Policy](#policy)
 states when a step needs a connection.
 
 ## Terms
@@ -597,7 +599,7 @@ The same order for a CLI with an adapter, with [Policy](#policy):
 flowchart TD
   c{"with.connection set?"}
   c -- yes --> use["That connection"]
-  c -- no --> p{"agent.run step, or<br/>ai.require_connections?"}
+  c -- no --> p{"agent.run step of a CLI with an adapter,<br/>or ai.require_connections?"}
   p -- no --> own["The CLI's own sign-in"]
   p -- yes --> l{"llm.connection serves<br/>a protocol of the CLI?"}
   l -- yes --> llm["llm.connection"]
@@ -662,9 +664,9 @@ admission with `protocol_mismatch`.
 
 ### Policy
 
-- An `agent.run` step never uses a CLI's own sign-in. Every agent
-  provider of `agent.run` has an adapter
-  (Spec 091), so an `agent.run` step always uses a model connection.
+- An `agent.run` step of a CLI with an adapter never uses the CLI's own
+  sign-in: it always uses a model connection. An `agent.run` step of a provider with no adapter runs on
+  the CLI's own sign-in (Spec 091).
 - Any other step with no model connection uses the CLI's own sign-in, or
   the old keys of `chat.completion`.
 - With `ai.require_connections: true`, a step that would use a
@@ -911,9 +913,10 @@ No entry holds a key or a value derived from it.
 - `option_conflict`: a step that uses a model connection has a CLI option
   that changes the CLI's provider, base URL, credential, or server, or
   runs in a container
-- `connection_required`: an `agent.run` step with no `connection` that
-  takes none from `llm`, also with `ai.require_connections` off, as Spec
-  091 states
+- `connection_required`: an `agent.run` step of a CLI with an adapter
+  that has no `connection` and takes none from `llm`, also with
+  `ai.require_connections` off, and with it on, an `agent.run` step of a
+  provider with no adapter, as Spec 091 states
 
 Admission, at the start of a run and in the editor, fails with:
 

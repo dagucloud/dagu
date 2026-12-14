@@ -13,7 +13,7 @@ import (
 )
 
 // unknownProvider is the error of a provider that names neither a built-in
-// CLI nor an entry of harnesses (Spec 091 §Agent providers).
+// CLI nor an entry of harnesses (Spec 091 §Provider).
 const unknownProvider = `field 'with.provider': the provider is neither a built-in CLI ("aider", `
 
 // dagu validate rejects an agent.run step with an error that names the key,

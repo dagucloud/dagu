@@ -151,9 +151,10 @@ Implemented so far:
   and on a worker.
 
 `mcp_servers` on `codex` and on ACP agents, and the DAGs on a row of the
-Connections Page come later. Until then
-`dagu validate` refuses `mcp_servers` on `codex` `agent.run` steps, and on
-`harness.run` steps with an attempt of a provider other than `claude`.
+Connections Page come later. Until then `dagu validate` refuses
+`mcp_servers` on an `agent.run` step whose provider has no MCP gateway
+([Spec 091](091-agent-node.md#capabilities)), and on `harness.run` steps
+with an attempt of a provider other than `claude`.
 
 The gateway comes in this order, each step working on its own:
 
