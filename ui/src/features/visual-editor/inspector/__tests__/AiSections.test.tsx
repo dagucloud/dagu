@@ -10,7 +10,12 @@ import {
   ValidationIssueSource,
 } from '@/api/v1/schema';
 import type { DagEditOp, ValidationIssue } from '../../contracts';
-import { parseDagDoc, parseDagDocLenient, resolveStepNames } from '../../doc';
+import {
+  applyEdit,
+  parseDagDoc,
+  parseDagDocLenient,
+  resolveStepNames,
+} from '../../doc';
 import { catalogSample } from '../../testing/fixtures';
 import { useEditSession } from '../../useEditSession';
 import {
@@ -85,13 +90,14 @@ function setup(
   text: string,
   options: { readOnly?: boolean; issues?: ValidationIssue[] } = {}
 ) {
-  const doc = { text };
+  const doc = { text, undo: () => {} };
   function Editor() {
     const [shown, setShown] = useState(text);
     doc.text = shown;
     const model = useMemo(() => parseDagDocLenient(shown), [shown]);
     const names = useMemo(() => resolveStepNames(model), [model]);
     const session = useEditSession({ text: shown, setText: setShown, names });
+    doc.undo = session.undo;
     const onEdit = useCallback((op: DagEditOp) => session.apply(op), [session]);
     return (
       <StepInspector
@@ -119,6 +125,7 @@ function setup(
   return {
     text: () => doc.text,
     step: () => parseDagDoc(doc.text).steps[0]!.value,
+    undo: () => act(() => doc.undo()),
   };
 }
 
@@ -282,6 +289,26 @@ describe.skipIf(!realSchema)('AI step sections', () => {
   });
 
   // Off overrides the sandbox that a merge key also gives.
+  it('leaves a sandbox that a merge key gives to the YAML editor', () => {
+    setup(
+      [
+        'x-sandboxed: &sandboxed',
+        '  sandbox: true',
+        'steps:',
+        '  - name: s',
+        '    action: agent.run',
+        '    with:',
+        '      <<: *sandboxed',
+        '      provider: claude',
+        '      prompt: hi',
+        '',
+      ].join('\n')
+    );
+    const limits = sectionOf('Limits');
+    expect(within(limits).queryByRole('switch')).toBeNull();
+    expect(within(limits).getByText('Edit this in YAML')).toBeVisible();
+  });
+
   it('turns off a sandbox that a merge key gives', () => {
     const { step, text } = setup(
       [
@@ -320,6 +347,7 @@ describe.skipIf(!realSchema)('AI step sections', () => {
     expect(step().output_schema).toEqual({
       type: 'object',
       properties: { answer: { type: 'string' } },
+      required: ['answer'],
       additionalProperties: false,
     });
 
@@ -384,6 +412,8 @@ describe.skipIf(!realSchema)('AI step sections', () => {
     fireEvent.change(editor, {
       target: {
         value: [
+          '# The verdict of the review.',
+          '',
           'type: object',
           'properties:',
           '  score:',
@@ -391,13 +421,109 @@ describe.skipIf(!realSchema)('AI step sections', () => {
           '  note:',
           '    type: string # one line',
           'additionalProperties: false',
+          '# No other keys.',
         ].join('\n'),
       },
     });
     fireEvent.blur(editor);
 
-    expect(text()).toContain('type: number # from 0 to 1\n');
-    expect(text()).toContain('type: string # one line\n');
+    for (const comment of [
+      '# The verdict of the review.',
+      'type: number # from 0 to 1\n',
+      'type: string # one line\n',
+      '# No other keys.',
+    ]) {
+      expect(text()).toContain(comment);
+    }
+    // The field reads its comments back.
+    expect((editor as HTMLTextAreaElement).value).toContain(
+      '# The verdict of the review.'
+    );
+    expect((editor as HTMLTextAreaElement).value).toContain('# No other keys.');
+  });
+
+  // An integer past the precision of a float stays as written.
+  it('shows the integers of output_schema exactly', async () => {
+    setup(
+      agent() +
+        [
+          '    output_schema:',
+          '      type: object',
+          '      properties:',
+          '        id: { const: 9007199254740993 }',
+          '',
+        ].join('\n')
+    );
+    expect(((await findFieldEditor()) as HTMLTextAreaElement).value).toContain(
+      '9007199254740993'
+    );
+  });
+
+  // A property named '<<' is not a merge key.
+  it('edits a schema with a quoted << property', async () => {
+    setup(
+      agent() +
+        [
+          '    output_schema:',
+          '      type: object',
+          '      properties:',
+          "        '<<': { type: string }",
+          '',
+        ].join('\n')
+    );
+    expect(await findFieldEditor()).toBeEnabled();
+    expect(
+      within(sectionOf('Output')).queryByText('Edit this in YAML')
+    ).toBeNull();
+  });
+
+  it('clears the error of a failed commit on undo', async () => {
+    const { step, undo } = setup(agent());
+    const output = sectionOf('Output');
+    // Edits in one task make one undo step.
+    const nextTask = () =>
+      act(() => new Promise((done) => setTimeout(done, 0)));
+    fireEvent.click(
+      within(output).getByRole('switch', {
+        name: 'Require a specific output format',
+      })
+    );
+    await nextTask();
+    const editor = await findFieldEditor();
+    fireEvent.change(editor, {
+      target: { value: 'type: object\nproperties: { n: { type: number } }' },
+    });
+    fireEvent.blur(editor);
+    await nextTask();
+    fireEvent.change(editor, { target: { value: 'type: [' } });
+    fireEvent.blur(editor);
+    expect(within(output).getByRole('alert')).toBeVisible();
+
+    undo();
+    expect(step().output_schema).toMatchObject({
+      properties: { answer: { type: 'string' } },
+    });
+    expect(within(output).queryByRole('alert')).toBeNull();
+  });
+
+  // The edit itself refuses YAML that would tie the field to other nodes.
+  it('refuses a field text with an alias in the edit', () => {
+    const text = [
+      'x-schema: &existing',
+      '  answer: { type: string }',
+      'steps:',
+      '  - name: s',
+      '    action: agent.run',
+      '    with: { provider: claude, prompt: hi }',
+      '',
+    ].join('\n');
+    const result = applyEdit(text, {
+      kind: 'setStepFieldYaml',
+      step: 'steps[0]',
+      path: ['output_schema'],
+      yaml: 'type: object\nproperties: *existing',
+    });
+    expect(result.ok).toBe(false);
   });
 
   it('refuses an alias in output_schema', async () => {

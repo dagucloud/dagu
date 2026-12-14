@@ -205,7 +205,7 @@ function modelSectionUiSchema(
 }
 
 /** The key of agent.run that runs its CLI in the sandbox (Spec 103). */
-const SANDBOX_PROPERTY = 'sandbox';
+export const SANDBOX_PROPERTY = 'sandbox';
 /** The key of the system message of agent.run and chat.completion. */
 const SYSTEM_PROPERTY = 'system';
 

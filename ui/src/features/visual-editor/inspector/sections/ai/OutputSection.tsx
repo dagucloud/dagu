@@ -22,12 +22,13 @@ import { OUTPUT_SCHEMA_KEY } from './sections';
 const SCHEMA_LINES = 10;
 
 /**
- * What the switch writes: a closed schema with one text property, which
- * both chat.completion and agent.run take.
+ * What the switch writes: a closed schema with one required text property,
+ * which chat.completion and both agent providers take.
  */
 const STARTER_SCHEMA = {
   type: 'object',
   properties: { answer: { type: 'string' } },
+  required: ['answer'],
   additionalProperties: false,
 } as const;
 
@@ -106,7 +107,13 @@ export function OutputSection({
         : stepFieldYaml(docText, step.key, [OUTPUT_SCHEMA_KEY]);
     return source ?? stringify(schema).trimEnd();
   }, [editable, docText, step.key, schema]);
-  const [error, setError] = useState<SchemaError | null>(null);
+  // The error of a commit of the field, while the field shows the text
+  // that it replaced: an undo or another edit of the schema clears it.
+  const [failure, setFailure] = useState<{
+    text: string;
+    error: SchemaError;
+  } | null>(null);
+  const error = failure?.text === text ? failure.error : null;
   const write = (value: unknown) =>
     onEdit({
       kind: 'setStepField',
@@ -134,7 +141,7 @@ export function OutputSection({
           checked={on}
           disabled={readOnly || shared || (on && !editable)}
           onCheckedChange={(checked) => {
-            setError(null);
+            setFailure(null);
             write(checked ? STARTER_SCHEMA : undefined);
           }}
         />
@@ -150,11 +157,11 @@ export function OutputSection({
             lines={SCHEMA_LINES}
             readOnly={readOnly}
             ariaLabel={ts('Output format')}
-            onChange={() => setError(null)}
+            onChange={() => setFailure(null)}
             onCommit={(next) => {
-              const failure = schemaTextError(next);
-              setError(failure);
-              if (!failure) {
+              const nextError = schemaTextError(next);
+              setFailure(nextError && { text, error: nextError });
+              if (!nextError) {
                 onEdit({
                   kind: 'setStepFieldYaml',
                   step: step.key,

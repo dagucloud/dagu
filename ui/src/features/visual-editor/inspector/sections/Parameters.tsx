@@ -3,7 +3,7 @@
 
 import Form, { Templates } from '@rjsf/shadcn';
 import type { IChangeEvent } from '@rjsf/core';
-import type { FieldTemplateProps, RJSFSchema } from '@rjsf/utils';
+import type { FieldTemplateProps, RJSFSchema, UiSchema } from '@rjsf/utils';
 import validator from '@rjsf/validator-ajv8';
 import {
   useCallback,
@@ -48,6 +48,8 @@ import {
   type InspectorFormContext,
 } from '../widgets';
 import { isModelAction } from '../widgets/modelStep';
+import { YAML_ONLY_OPTION } from '../widgets/SwitchWidget';
+import { SANDBOX_PROPERTY } from '../widgets/uiSchema';
 import {
   getActionWithSchema,
   isLargeActionSchema,
@@ -470,20 +472,32 @@ export function ParametersSection({
     );
   };
 
-  const uiSchema = useMemo(
-    () => ({
-      ...(formSchema
-        ? buildUiSchema(
-            formSchema,
-            connectionNamePattern(schema),
-            action.trim(),
-            ts
-          )
-        : {}),
-      'ui:submitButtonOptions': { norender: true },
-    }),
-    [formSchema, schema, action, ts]
+  const sandboxShared = useMemo(
+    () =>
+      modelAction === 'agent.run' &&
+      docText !== undefined &&
+      formSchema?.properties?.[SANDBOX_PROPERTY] !== undefined &&
+      stepFieldShared(docText, step.key, ['with', SANDBOX_PROPERTY]),
+    [modelAction, docText, formSchema, step.key]
   );
+  const uiSchema = useMemo(() => {
+    const built: UiSchema = formSchema
+      ? buildUiSchema(
+          formSchema,
+          connectionNamePattern(schema),
+          action.trim(),
+          ts
+        )
+      : {};
+    // A sandbox that YAML nodes share or a merge key gives is edited in YAML.
+    if (sandboxShared) {
+      built[SANDBOX_PROPERTY] = {
+        ...built[SANDBOX_PROPERTY],
+        'ui:options': { [YAML_ONLY_OPTION]: true },
+      };
+    }
+    return { ...built, 'ui:submitButtonOptions': { norender: true } };
+  }, [formSchema, schema, action, ts, sandboxShared]);
   const extraErrors = useMemo(
     () => issuesToErrorSchema(fieldIssues),
     [fieldIssues]
