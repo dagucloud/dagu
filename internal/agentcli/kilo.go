@@ -39,9 +39,8 @@ func init() {
 		},
 		MCP: &MCP{
 			Prefix: kiloToolPrefix,
-			// kilo sends a tool name of any length to the model, and the
-			// Anthropic and OpenAI APIs take at most 64 characters.
-			MaxToolName: 64,
+			// kilo passes a tool name of any length to the model.
+			MaxToolName: math.MaxInt,
 			Deliver:     kiloDeliver,
 		},
 		Agent: &Driver{

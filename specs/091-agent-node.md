@@ -2557,8 +2557,7 @@ config file:
 The rules of the agent allow the tools of both servers, so the CLI runs each call of such a tool and
 asks no one. kilo names a tool `<server>_<tool>`, with `_` for each character other than an ASCII
 letter, a digit, `_` or `-`, so no tool of the bridge takes the name of a tool of the gateway. kilo
-cuts no name, and the Anthropic and OpenAI APIs take at most 64 characters, so a tool of the bridge
-or of the MCP gateway with a longer name fails the step when it starts.
+passes a name of any length to the model.
 
 **Check at start.** kilo connects to its MCP servers before its first model request. It runs on
 without a server that it cannot reach, writes no event about it, and exits with 0. When the bridge
