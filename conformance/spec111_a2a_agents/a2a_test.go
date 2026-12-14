@@ -480,7 +480,7 @@ func TestProjects(t *testing.T) {
 	in := startIn(t, home, true, "DAGU_ALT_DAGS_DIR="+filepath.Join(home, "library"))
 	in.login(t)
 	key := in.key(t, "agent", "a2a")
-	billing := in.createKey(t, "/api/v1/api-keys", `{"name":"billing","role":"viewer","workspaceAccess":{"all":false,"grants":[]},`+
+	billing := in.createKey(t, "/api/v1/api-keys", `{"name":"billing",`+
 		`"projectGrants":[{"project":"billing","role":"operator"}],"allowedSurfaces":["a2a"],`+
 		`"attributionClass":"service_account","serviceAccountName":"billing"}`).secret
 	card := func(path string) string { return "/a2a/agents/" + path + "/.well-known/agent-card.json" }

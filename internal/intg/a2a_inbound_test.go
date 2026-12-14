@@ -486,10 +486,9 @@ func (e *a2aEnv) projectKey(t *testing.T, name string, projects ...string) a2aKe
 		grants = append(grants, api.ProjectGrant{Project: p, Role: api.UserRoleOperator})
 	}
 	req := api.CreateAPIKeyRequest{
-		Name: name, Role: api.UserRoleViewer, AllowedSurfaces: []api.CreateAPIKeyRequestAllowedSurfaces{api.CreateAPIKeyRequestAllowedSurfacesA2a},
+		Name: name, AllowedSurfaces: []api.CreateAPIKeyRequestAllowedSurfaces{api.CreateAPIKeyRequestAllowedSurfacesA2a},
 		AttributionClass: api.CreateAPIKeyRequestAttributionClassServiceAccount, ServiceAccountName: &name,
-		WorkspaceAccess: &api.WorkspaceAccess{All: false, Grants: []api.WorkspaceGrant{}},
-		ProjectGrants:   &grants,
+		ProjectGrants: &grants,
 	}
 	resp := e.server.Client().Post("/api/v1/api-keys", req).WithBearerToken(e.admin).ExpectStatus(http.StatusCreated).Send(t)
 	var body api.CreateAPIKeyResponse
