@@ -1,7 +1,7 @@
 // Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-import { isMap } from 'yaml';
+import { isMap, isScalar } from 'yaml';
 import { parseAllDocumentsAsServer } from '../doc';
 import { isRecord } from '../record';
 
@@ -105,7 +105,11 @@ export function localDagNames(text: string): string[] {
   return parseAllDocumentsAsServer(text)
     .slice(1)
     .flatMap((doc) => {
-      const name = isMap(doc.contents) ? doc.contents.get('name') : undefined;
-      return typeof name === 'string' ? [name.trim()] : [];
+      const name = isMap(doc.contents)
+        ? doc.contents.get('name', true)
+        : undefined;
+      return isScalar(name) && typeof name.value === 'string'
+        ? [name.value.trim()]
+        : [];
     });
 }
