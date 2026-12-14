@@ -1615,6 +1615,15 @@ export const baseJapanese = {
     'これらの MCP サーバーはアンカーまたはエイリアスで YAML を共有しています。YAML で編集してください。',
   'System message': 'システムメッセージ',
   Skills: 'スキル',
+  'Add a skill': 'スキルを追加',
+  'Search skills': 'スキルを検索',
+  'Skill name': 'スキル名',
+  'No matching skills': '一致するスキルがありません',
+  'Loading skills…': 'スキルを読み込み中…',
+  'A step can use at most {max} skills.':
+    '1 つのステップで使えるスキルは最大 {max} 個です。',
+  'These skills share YAML through an anchor or alias. Edit them in YAML.':
+    'これらのスキルはアンカーまたはエイリアスで YAML を共有しています。YAML で編集してください。',
   Limits: '制限',
   Options: 'オプション',
   Output: '出力',

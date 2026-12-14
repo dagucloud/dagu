@@ -72,13 +72,14 @@ Implemented:
   [UI contract](#ui-contract), and the label `MCP` of its MCP servers.
 - The built-in tools of the provider of an `agent.run` step in its editor
   form, with the label `Built-in`.
+- The skills that the editor offers, as the [UI contract](#ui-contract)
+  states.
 
 Not implemented yet: the store of the versions of a skill; the key
 `tool_for`; the inline entry of `mcp_servers`; and the rest of the
-[UI contract](#ui-contract): the label `DAG`, the slots of
-the canvas, the note of the list form, the `params` of an entry, and the
-skills that the editor offers. Each change that implements a part of this
-spec updates this status.
+[UI contract](#ui-contract): the label `DAG`, the slots of the canvas, the
+note of the list form, and the `params` of an entry. Each change that
+implements a part of this spec updates this status.
 
 ## Scope
 

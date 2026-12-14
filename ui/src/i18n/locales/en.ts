@@ -1596,6 +1596,15 @@ export const baseEnglish = {
     'These MCP servers share YAML through an anchor or alias. Edit them in YAML.',
   'System message': 'System message',
   Skills: 'Skills',
+  'Add a skill': 'Add a skill',
+  'Search skills': 'Search skills',
+  'Skill name': 'Skill name',
+  'No matching skills': 'No matching skills',
+  'Loading skills…': 'Loading skills…',
+  'A step can use at most {max} skills.':
+    'A step can use at most {max} skills.',
+  'These skills share YAML through an anchor or alias. Edit them in YAML.':
+    'These skills share YAML through an anchor or alias. Edit them in YAML.',
   Limits: 'Limits',
   Options: 'Options',
   Output: 'Output',

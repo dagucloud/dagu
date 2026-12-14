@@ -1649,6 +1649,15 @@ export const baseFrench = {
     'Ces serveurs MCP partagent du YAML par une ancre ou un alias. Modifiez-les en YAML.',
   'System message': 'Message système',
   Skills: 'Compétences',
+  'Add a skill': 'Ajouter une compétence',
+  'Search skills': 'Rechercher des compétences',
+  'Skill name': 'Nom de la compétence',
+  'No matching skills': 'Aucune compétence correspondante',
+  'Loading skills…': 'Chargement des compétences…',
+  'A step can use at most {max} skills.':
+    'Une étape peut utiliser au plus {max} compétences.',
+  'These skills share YAML through an anchor or alias. Edit them in YAML.':
+    'Ces compétences partagent du YAML par une ancre ou un alias. Modifiez-les en YAML.',
   Limits: 'Limites',
   Options: 'Options',
   Output: 'Sortie',
