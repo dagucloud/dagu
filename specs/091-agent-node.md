@@ -460,9 +460,9 @@ tool through which the CLI returns a structured result is not in the list.
 | A built-in tool | Its name in `tools.builtin`: `read`, `write`, `edit`, `search` or `shell` |
 | Any other tool | The name that the CLI gave |
 
-**Free text.** Dagu never puts the free text of an agent in another step. The stdout, the stream and
-the text result are not interpolated. A prompt has only the references that the author wrote in
-it. Each output of an `agent.run` step, its typed result and `tool_calls` included, is an ordinary
+**Free text.** Dagu puts the free text of an agent in no other step by itself. The stdout, the stream
+and the text result reach a later step only through a reference that the author writes, such as the
+`output:` variable of the step. A prompt has only the references that the author wrote in it. Each output of an `agent.run` step, its typed result and `tool_calls` included, is an ordinary
 step output that any field can read. The agent controls it, so a workflow that decides on it checks
 it in a later step.
 
