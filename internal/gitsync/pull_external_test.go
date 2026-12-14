@@ -1597,6 +1597,13 @@ type pullExternalPushTest struct {
 
 func newPullExternalPushTest(t *testing.T, files []pullExternalTestFile) *pullExternalPushTest {
 	t.Helper()
+	return newPullExternalPushTestAt(t, "", files)
+}
+
+// newPullExternalPushTestAt is newPullExternalPushTest with the sync path
+// syncPath, under which files must lie to be synced.
+func newPullExternalPushTestAt(t *testing.T, syncPath string, files []pullExternalTestFile) *pullExternalPushTest {
+	t.Helper()
 
 	ctx := context.Background()
 	root := t.TempDir()
@@ -1635,6 +1642,7 @@ func newPullExternalPushTest(t *testing.T, files []pullExternalTestFile) *pullEx
 		Enabled:     true,
 		Repository:  remotePath,
 		Branch:      "main",
+		Path:        syncPath,
 		PushEnabled: true,
 		Commit: gitsync.CommitConfig{
 			AuthorName:  "Test User",
@@ -2521,9 +2529,25 @@ func TestSkillSyncLifecycle(t *testing.T) {
 	assert.FileExists(t, filepath.Join(skillsDir, "tone", "scripts", "hello.sh"))
 }
 
+// A sync path whose name is also a folder of the items, such as skills, does
+// not change the kind of a move destination.
+func TestSkillMoveUnderSyncPath(t *testing.T) {
+	t.Parallel()
+
+	env := newPullExternalPushTestAt(t, "skills", []pullExternalTestFile{
+		{path: "skills/skills/tone/SKILL.md", content: "---\nname: tone\ndescription: How to talk.\n---\n"},
+		{path: "skills/skills/tone/scripts/greet.sh", content: "#!/bin/sh\necho hi\n", executable: true},
+	})
+	require.Error(t, env.svc.Move(env.ctx, "skills/tone/scripts/greet.sh", "scripts/greet.sh", "move out", false))
+	require.NoError(t, env.svc.Move(env.ctx, "skills/tone/scripts/greet.sh", "skills/tone/scripts/hello.sh", "rename", false))
+	assert.Equal(t, "#!/bin/sh\necho hi\n", pullExternalFileContent(t, env.remoteRepo, "skills/skills/tone/scripts/hello.sh"))
+	assertPullExternalHeadFileMissing(t, env.remoteRepo, "skills/skills/tone/scripts/greet.sh")
+}
+
 // Files of skills synced before the skill kind were supporting files, and a
 // YAML file of a skill was a DAG without the extension in its ID. Loading
-// the state makes them skill items with their sync state.
+// the state makes them skill items with their sync state, also when the ID
+// of one is the old ID of another (foo.yaml and foo.yaml.yaml).
 func TestSkillItemsTrackedAsOtherKinds(t *testing.T) {
 	t.Parallel()
 
@@ -2533,6 +2557,8 @@ func TestSkillItemsTrackedAsOtherKinds(t *testing.T) {
 	require.NoError(t, os.WriteFile(statePath, []byte(`{"version":1,"dags":{
 		"skills/refund-policy/SKILL.md":{"status":"synced","kind":"file","lastSyncedHash":"sha256:a"},
 		"skills/refund-policy/references/regions":{"status":"modified","kind":"dag","fileExtension":".yaml","lastSyncedHash":"sha256:b"},
+		"skills/refund-policy/references/foo":{"status":"synced","kind":"dag","fileExtension":".yaml","lastSyncedHash":"sha256:c"},
+		"skills/refund-policy/references/foo.yaml":{"status":"synced","kind":"dag","fileExtension":".yaml","lastSyncedHash":"sha256:d"},
 		"skills/README.md":{"status":"synced","kind":"file"},
 		"daily":{"status":"synced","kind":"dag"}
 	}}`), 0o600))
@@ -2547,6 +2573,13 @@ func TestSkillItemsTrackedAsOtherKinds(t *testing.T) {
 	assert.Equal(t, gitsync.StatusModified, regions.Status)
 	assert.Equal(t, "sha256:b", regions.LastSyncedHash)
 	assert.Empty(t, regions.FileExtension)
+	for id, hash := range map[string]string{
+		"skills/refund-policy/references/foo.yaml":      "sha256:c",
+		"skills/refund-policy/references/foo.yaml.yaml": "sha256:d",
+	} {
+		require.Contains(t, state.Items, id)
+		assert.Equal(t, hash, state.Items[id].LastSyncedHash, id)
+	}
 	assert.Equal(t, gitsync.SyncItemKindFile, state.Items["skills/README.md"].Kind)
 	assert.Equal(t, gitsync.SyncItemKindDAG, state.Items["daily"].Kind)
 }

@@ -2383,7 +2383,12 @@ func (s *serviceImpl) Move(ctx context.Context, oldID, newID, message string, fo
 		return &ValidationError{Field: "newItemId", Message: "destination must be a publishing file in the a2a folder"}
 	}
 	if isFileKind(oldState.Kind) {
-		item, ok := s.repoFileItem(TrackedFile{Path: newID})
+		// The kind of a path depends on the folders under the sync path.
+		destRepoPath, err := s.itemRepoPath(newID, oldState.Kind, "")
+		if err != nil {
+			return err
+		}
+		item, ok := s.repoFileItem(TrackedFile{Path: destRepoPath})
 		if !ok || item.kind != oldState.Kind {
 			noun := "a supporting file"
 			if oldState.Kind == SyncItemKindSkill {

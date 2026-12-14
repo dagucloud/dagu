@@ -334,9 +334,10 @@ func (m *StateManager) Load() (*State, error) {
 }
 
 func normalizeTrackedItems(state *State) {
+	items := make(map[string]*SyncItemState, len(state.Items))
+	moved := make(map[string]*SyncItemState)
 	for itemID, itemState := range state.Items {
 		if itemState == nil {
-			delete(state.Items, itemID)
 			continue
 		}
 		switch itemState.Kind {
@@ -355,18 +356,24 @@ func normalizeTrackedItems(state *State) {
 		case SyncItemKindDAG:
 			// A YAML file of a skill was a DAG, whose ID drops the extension.
 			if id := itemID + normalizeDAGFileExtension(itemState.FileExtension); isSkillItemID(id) {
-				delete(state.Items, itemID)
-				if _, taken := state.Items[id]; !taken {
-					itemState.Kind = SyncItemKindSkill
-					itemState.FileExtension = ""
-					state.Items[id] = itemState
-				}
+				itemState.Kind = SyncItemKindSkill
+				itemState.FileExtension = ""
+				moved[id] = itemState
+				continue
 			}
 		case SyncItemKindWikiPage, SyncItemKindWikiPageAsset, SyncItemKindCalendar, SyncItemKindA2APublishing, SyncItemKindSkill:
 		default:
-			delete(state.Items, itemID)
+			continue
+		}
+		items[itemID] = itemState
+	}
+	// A record kept under its own ID wins over one moved to that ID.
+	for id, itemState := range moved {
+		if _, taken := items[id]; !taken {
+			items[id] = itemState
 		}
 	}
+	state.Items = items
 }
 
 // Save saves the state to disk.
