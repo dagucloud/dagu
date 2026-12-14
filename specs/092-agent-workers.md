@@ -472,10 +472,9 @@ Each item has a default. The default applies until the owner decides.
 
 `conformance/spec092_agent_workers` runs `agent.run` on a worker with a fake `claude`: the
 provider gets the key from the coordinator, the step gets the masked result, and the coordinator
-keeps the stream file.
-
-Planned black-box tests cover the match by sandbox and its condition, the check at start, the
-two runs with sandboxed agent steps at once on the same worker as two restricted users, a failed cleanup,
-and a run that is active when isolation is lost. A test that
+keeps the stream file. Its other tests cover the match by sandbox and its conditions, the
+dispatch error, the check at start and `dagu worker --check`, a failed cleanup of the work
+directory, the placement on a worker with a sandbox, two runs with sandboxed agent steps at once on
+one worker as two restricted users, and a run that is active when isolation is lost. A test that
 switches to the restricted user needs Linux, user ID 0 and the no-new-privileges flag, like the
-tests of [Spec 103](103-agent-sandbox.md#conformance).
+tests of [Spec 103](103-agent-sandbox.md#conformance), and skips on other hosts.

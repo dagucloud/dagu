@@ -2242,6 +2242,19 @@ func buildStepExecutor(ctx stepBuildContext, s *step, result *ir.Step) error {
 			stepConfig = maps.Clone(stepConfig)
 			delete(stepConfig, "prompt_files")
 		}
+		if raw, ok := stepConfig[ir.HarnessMCPServersKey]; ok && result.AgentRun == nil {
+			field := s.executorConfigFieldName() + "." + ir.HarnessMCPServersKey
+			if raw == nil {
+				return ir.NewValidationError(field, nil, fmt.Errorf("%s must be a list of entries, got null", ir.HarnessMCPServersKey))
+			}
+			servers, err := parseMCPServers(raw, field)
+			if err != nil {
+				return err
+			}
+			result.HarnessMCPServers = servers
+			stepConfig = maps.Clone(stepConfig)
+			delete(stepConfig, ir.HarnessMCPServersKey)
+		}
 	}
 	maps.Copy(result.ExecutorConfig.Config, stepConfig)
 

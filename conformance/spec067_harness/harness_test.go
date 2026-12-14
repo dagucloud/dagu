@@ -253,9 +253,9 @@ steps:
 			wantStderr: "config.prompt_args is not supported",
 		},
 		{
-			name:       "with.mcp_servers is refused until the MCP gateway exists",
+			name:       "with.mcp_servers is refused for a CLI without an MCP adapter",
 			file:       "invalid_mcp_servers_in_with.yaml",
-			wantStderr: `key "mcp_servers" of harness.run is not supported by this version of Dagu yet`,
+			wantStderr: `harness provider "fake_ok" cannot use mcp_servers: Dagu has no MCP adapter for fake_ok`,
 		},
 		{
 			name:       "a harnesses: definition missing binary",

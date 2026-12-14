@@ -5938,6 +5938,10 @@
         },
         "skills": {
           "$ref": "#/definitions/harnessSkills"
+        },
+        "mcp_servers": {
+          "$ref": "#/definitions/mcpServers",
+          "description": "MCP servers that the CLI reaches through the MCP gateway of each attempt, each an mcp connection (Spec 095). Declare them on the step, not in harness defaults or fallback providers. This version runs them for claude in a local run, outside a container."
         }
       },
       "additionalProperties": {
@@ -8075,14 +8079,13 @@
       "description": "Configuration for action: harness.run."
     },
     "harnessRunReservedKeys": {
-      "propertyNames": { "not": { "const": "mcp_servers" } },
       "not": {
         "required": ["fallback"],
         "properties": {
           "fallback": { "type": "array", "contains": { "type": "object", "required": ["mcp_servers"] } }
         }
       },
-      "description": "A harness.run step does not take mcp_servers in this version, in its with or a fallback. dagu validate also refuses it when inherited from harness defaults."
+      "description": "A fallback entry of a harness.run step does not take mcp_servers. dagu validate also refuses it when inherited from harness defaults."
     },
     "humanTaskActionConfig": {
       "type": "object",
