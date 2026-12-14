@@ -292,11 +292,14 @@ steps:
 
 // An input that the entry of dags leaves to the agent is in the schema of
 // tools/list, and the argument of the agent for it reaches the tool DAG as
-// a param of its child run (Spec 090 §params).
+// a param of its child run (Spec 090 §params). A call whose argument holds
+// the secret of the bridge gets an error result and starts no child run, so
+// the secret reaches no file of the run.
 func TestBridgeCallWithArguments(t *testing.T) {
 	t.Parallel()
 	p := newProject(t)
-	p.start("bridge_arguments.yaml").ExpectExitCode(0)
+	result := p.start("bridge_arguments.yaml")
+	result.ExpectExitCode(0)
 
 	var bridge struct {
 		Tools []struct {
@@ -305,18 +308,31 @@ func TestBridgeCallWithArguments(t *testing.T) {
 			} `json:"inputSchema"`
 		} `json:"tools"`
 		Calls []struct {
-			IsError bool   `json:"isError"`
-			Text    string `json:"text"`
+			Args    map[string]any `json:"args"`
+			IsError bool           `json:"isError"`
+			Text    string         `json:"text"`
 		} `json:"calls"`
 	}
 	require.NoError(t, json.Unmarshal([]byte(p.file("bridge.json")), &bridge))
 	require.Len(t, bridge.Tools, 1)
 	require.Contains(t, bridge.Tools[0].InputSchema.Properties, "TICKET")
-	require.Len(t, bridge.Calls, 1)
+	require.Len(t, bridge.Calls, 2)
 	require.False(t, bridge.Calls[0].IsError, bridge.Calls[0].Text)
 	require.JSONEq(t, `{"ANSWER":"ticket t-1"}`, bridge.Calls[0].Text)
+	require.True(t, bridge.Calls[1].IsError)
+	require.Equal(t, "tool call refused: the arguments hold a secret of the run or of the attempt", bridge.Calls[1].Text)
 
 	children := p.node("bridge_arguments", "review").SubRuns
-	require.Len(t, children, 1)
+	require.Len(t, children, 1, "the refused call started no child run")
 	require.Equal(t, "lookup", children[0].DAGName)
+
+	// The copies that the fake keeps hold the secret; no file of Dagu does.
+	secret, ok := bridge.Calls[1].Args["TICKET"].(string)
+	require.True(t, ok)
+	require.Regexp(t, bridgeSecret, secret)
+	for _, name := range []string{"bridge.json", "mcp.1.json"} {
+		require.NoError(t, fileutil.Remove(p.dagu.ProjectPath(name)))
+	}
+	require.NotContains(t, result.Stdout()+result.Stderr(), secret)
+	p.expectNotInFiles(secret)
 }

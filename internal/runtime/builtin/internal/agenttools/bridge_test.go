@@ -280,9 +280,11 @@ func TestBridgeAuth(t *testing.T) {
 // and the arguments of the agent as its params, and returns the outputs as
 // JSON, {} for none. An unknown tool, an argument for a fixed input and a
 // failed child run give a result with isError true that holds no secret, and
-// the bridge keeps serving.
+// the bridge keeps serving. A call whose arguments hold a secret of the
+// run or of the attempt is refused before it reaches a child run.
 func TestBridgeCallsTheTools(t *testing.T) {
 	t.Parallel()
+	const refusedSecret = "tool call refused: the arguments hold a secret of the run or of the attempt"
 
 	runs := &childRuns{}
 	bridge := startTestBridge(t, runs)
@@ -319,6 +321,9 @@ func TestBridgeCallsTheTools(t *testing.T) {
 	}{
 		{"unknown tool", "hidden", nil, `tool "hidden" not found`},
 		{"fixed input", "lookup", map[string]any{"ID": "other"}, `tool "lookup" has no input "ID"`},
+		{"bridge secret", "lookup", map[string]any{"QUERY": bridge.Secret()}, refusedSecret},
+		{"relay secret in a name", "lookup", map[string]any{"x" + relaySecret: "1"}, refusedSecret},
+		{"relay secret deep in a value", "lookup", map[string]any{"QUERY": map[string]any{"q": relaySecret}}, refusedSecret},
 		{"failed child run", "boom", nil, "Tool execution failed with status: failed"},
 	} {
 		text, isError := call(t, ctx, session, tc.tool, tc.args)

@@ -372,8 +372,10 @@ that holds it. With the sandbox, the user that runs the CLI is the restricted us
 **List and call.** `tools/list` returns the effective catalog: the name, the description and the
 input schema of each tool. Fixed inputs of `params` are not in the schema. `tools/call` runs a DAG
 tool as in Spec 090. The result is the JSON text of the outputs. A tool of skills gives the result
-that [Spec 090](090-agent-tools.md#use-at-run-time) defines. A failed child run, an unknown tool
-or a refused call gives a result with `isError` true, and the step does not fail.
+that [Spec 090](090-agent-tools.md#use-at-run-time) defines. A call whose arguments hold a secret
+of the run, or the secret of the bridge, of the relay or of the MCP gateway of the attempt, is
+refused and starts no child run. A failed child run, an unknown tool or a refused call gives a
+result with `isError` true, and the step does not fail.
 
 **Names.** Dagu does not cut the name of a tool. When the CLI limits the length of a name, the
 section of the provider states the limit, and a tool with a longer name fails the step when it

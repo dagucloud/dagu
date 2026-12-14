@@ -5,6 +5,7 @@ package agenttools
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -52,9 +53,9 @@ type BridgeOptions struct {
 	// MaxToolCalls is the number of calls that the attempt can make. Zero
 	// means the default of 100.
 	MaxToolCalls int
-	// Secrets are the values that a result must not hold, such as the secrets
-	// of the run and the relay secret of the attempt. The bridge adds its own
-	// secret.
+	// Secrets are the values that a result and the arguments of a call must
+	// not hold, such as the secrets of the run and the secrets of the relay
+	// and of the MCP gateway of the attempt. The bridge adds its own secret.
 	Secrets []string
 	// DAGRunID and Step name what the secret is bound to, for the log.
 	DAGRunID string
@@ -220,8 +221,9 @@ func (b *Bridge) routeCalls(next mcpsdk.MethodHandler) mcpsdk.MethodHandler {
 }
 
 // handleCall runs one tool call, after each call admitted before it. A call
-// over the limit, an unknown tool, a failed child run and a failed read of a
-// skill give a result with isError true; the attempt goes on.
+// over the limit, an unknown tool, a call whose arguments hold a secret, a
+// failed child run and a failed read of a skill give a result with isError
+// true; the attempt goes on.
 func (b *Bridge) handleCall(ctx context.Context, req *mcpsdk.CallToolRequest) (*mcpsdk.CallToolResult, error) {
 	b.mu.Lock()
 	if b.closed.Load() {
@@ -256,6 +258,10 @@ func (b *Bridge) handleCall(ctx context.Context, req *mcpsdk.CallToolRequest) (*
 	if _, ok := b.known[name]; !ok {
 		return b.errorResult(fmt.Sprintf("tool %q not found", name)), nil
 	}
+	// A refused call never reaches the log of the call or a child run.
+	if b.holdsSecret(req.Params.Arguments) {
+		return b.errorResult("tool call refused: the arguments hold a secret of the run or of the attempt"), nil
+	}
 	skillTool := b.executor.registry.isSkillTool(name)
 
 	// The call runs under the context of the step, as a child run outside the
@@ -287,6 +293,24 @@ func (b *Bridge) handleCall(ctx context.Context, req *mcpsdk.CallToolRequest) (*
 		Content: []mcpsdk.Content{&mcpsdk.TextContent{Text: b.resultText(text)}},
 		IsError: call.Failed,
 	}, nil
+}
+
+// holdsSecret reports whether arguments hold a secret of the bridge: in the
+// text of the request, or in a name or a value that a child run would get.
+func (b *Bridge) holdsSecret(arguments json.RawMessage) bool {
+	if b.masker.Matches(string(arguments)) {
+		return true
+	}
+	var args map[string]any
+	if err := json.Unmarshal(arguments, &args); err != nil {
+		return false
+	}
+	for name, value := range args {
+		if b.masker.Matches(name) || b.masker.Matches(formatArgValue(value)) {
+			return true
+		}
+	}
+	return false
 }
 
 // resultText masks the secrets in text and cuts it at the result limit.

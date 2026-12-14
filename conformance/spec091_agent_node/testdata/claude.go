@@ -116,7 +116,8 @@ func play(scenario string, n int, config mcpConfig) {
 	case "arguments":
 		server := config.MCPServers["dagu"]
 		fmt.Println(initDagu)
-		callBridge(server.URL, server.Headers, argumentCalls, func(int, string) {}, func(int, bridgeCall) {})
+		calls := append(slices.Clone(argumentCalls), bridgeCall{Name: "lookup", Args: map[string]any{"TICKET": server.secret()}})
+		callBridge(server.URL, server.Headers, calls, func(int, string) {}, func(int, bridgeCall) {})
 		fmt.Println(done)
 	case "unreached":
 		fmt.Println(initNoDag)
@@ -163,7 +164,8 @@ func bridge(server mcpServer) {
 }
 
 // argumentCalls are the calls of the arguments scenario: one that sets the
-// input that the entry leaves to the agent.
+// input that the entry leaves to the agent. The scenario adds a call that
+// sets it to the secret of the bridge.
 var argumentCalls = []bridgeCall{
 	{Name: "lookup", Args: map[string]any{"TICKET": "t-1"}},
 }
