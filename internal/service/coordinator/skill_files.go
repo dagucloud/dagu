@@ -109,7 +109,7 @@ func (h *Handler) FetchSkillFiles(req *coordinatorv1.FetchSkillFilesRequest, str
 			logger.Warn(ctx, "Skill file cannot be sent to a worker", tag.Name(t.skill.Name), tag.Path(file.Path), tag.Error(err))
 			return status.Errorf(codes.FailedPrecondition, "skill %q changed while the coordinator sent its file %s", t.skill.Name, file.Path)
 		}
-		chunk := &coordinatorv1.SkillFileChunk{Path: file.Path, Size: file.Size}
+		chunk := &coordinatorv1.SkillFileChunk{Path: file.Path, Size: file.Size, Executable: file.Executable}
 		for sent := 0; ; {
 			if time.Since(checked) >= interval {
 				if err := h.recheckSkillFiles(ctx, t); err != nil {

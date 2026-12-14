@@ -295,8 +295,8 @@ func (e *harnessExecutor) publishProjectSkills(ctx context.Context, workDir, roo
 	return nil
 }
 
-// stageSkill writes the files of sk, with the bytes that its hash covers, into
-// the new folder dir.
+// stageSkill writes the files of sk, with the bytes that its hash covers and
+// their execute bits, into the new folder dir.
 func stageSkill(ctx context.Context, dir string, sk *skill.Skill) error {
 	if err := os.Mkdir(dir, 0o700); err != nil {
 		return err
@@ -310,7 +310,11 @@ func stageSkill(ctx context.Context, dir string, sk *skill.Skill) error {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		if err := copySkillFile(ctx, root, sk, ".", file.Path, 0o700, 0o600); err != nil {
+		perm := os.FileMode(0o644)
+		if file.Executable {
+			perm = 0o755
+		}
+		if err := copySkillFile(ctx, root, sk, ".", file.Path, 0o755, perm); err != nil {
 			return fmt.Errorf("file %s: %w", file.Path, pathCause(err))
 		}
 	}

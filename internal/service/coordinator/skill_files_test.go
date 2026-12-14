@@ -11,6 +11,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	goruntime "runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -253,6 +254,29 @@ func TestFetchSkillFiles(t *testing.T) {
 	got, err = readSkill(t, files, "child", "review", "tone")
 	require.NoError(t, err)
 	assert.Equal(t, map[string]string{"SKILL.md": "---\nname: tone\ndescription: How to talk.\n---\nBe kind.\n"}, got)
+}
+
+// A worker gets the execute bit of each file of a skill with its bytes, so a
+// script of the skill keeps it on the worker (Spec 092).
+func TestFetchSkillFilesExecuteBit(t *testing.T) {
+	if goruntime.GOOS == "windows" {
+		t.Skip("files on Windows have no execute bit")
+	}
+	t.Parallel()
+	r := newSkillRun(t, skillRunOptions{})
+	require.NoError(t, os.Chmod(filepath.Join(r.skillsDir, "guide", "scripts", "run.sh"), 0o755))
+	files := newSource(t, r.client, r.run, "claim-1")
+
+	ctx, cancel := context.WithTimeout(context.Background(), hangGuard)
+	defer cancel()
+	dir, err := files.SkillsDir(ctx, "agent-dag", "review", "guide")
+	require.NoError(t, err)
+	script, err := os.Stat(filepath.Join(dir, "guide", "scripts", "run.sh"))
+	require.NoError(t, err)
+	assert.NotZero(t, script.Mode().Perm()&0o100)
+	doc, err := os.Stat(filepath.Join(dir, "guide", "SKILL.md"))
+	require.NoError(t, err)
+	assert.Zero(t, doc.Mode().Perm()&0o111)
 }
 
 // A run of a project other than the default one gets the skills of the

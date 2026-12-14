@@ -260,7 +260,8 @@ directory, under the skills folder of a project folder: the folder where the
 skills installer puts skills for the attempt's CLI (for example
 `.claude/skills/<name>`), or `.agents/skills/<name>` for a provider that has
 none. Dagu reads a skill of the skills directory as it is at that moment and
-copies its whole folder. It installs a skill from GitHub with the skills
+copies its whole folder. A file with an execute bit keeps it in the copy, so
+the agent can run a script of the skill directly. It installs a skill from GitHub with the skills
 installer. A lockfile in the `dagu` binary pins the installer and every
 package it loads; npm installs them once per tools directory and checks each
 against its integrity hash. Dagu then publishes the complete skill directory.

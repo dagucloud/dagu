@@ -160,6 +160,9 @@ type File struct {
 	// Text is true when the file is valid UTF-8 text that the model can read
 	// (SKILL.md, references and scripts).
 	Text bool `json:"text"`
+	// Executable is true when the file has an execute bit. It is always
+	// false on a system without execute bits.
+	Executable bool `json:"executable,omitempty"`
 }
 
 // Skill is the result of the read of one skill folder. A skill with an error

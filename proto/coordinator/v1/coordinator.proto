@@ -1206,6 +1206,7 @@ message SkillFileChunk {
   int64 size = 2;
   bytes data = 3;   // At most 65536 bytes
   string held_hash = 4;  // The version that the worker holds and the skill has now
+  bool executable = 5;   // The file has an execute bit; set with path
 }
 
 // MCPCaller names the step of an attempt dispatched to the calling worker

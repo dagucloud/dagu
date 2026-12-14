@@ -12356,6 +12356,7 @@ type SkillFileChunk struct {
 	Size          int64                  `protobuf:"varint,2,opt,name=size,proto3" json:"size,omitempty"`
 	Data          []byte                 `protobuf:"bytes,3,opt,name=data,proto3" json:"data,omitempty"`                         // At most 65536 bytes
 	HeldHash      string                 `protobuf:"bytes,4,opt,name=held_hash,json=heldHash,proto3" json:"held_hash,omitempty"` // The version that the worker holds and the skill has now
+	Executable    bool                   `protobuf:"varint,5,opt,name=executable,proto3" json:"executable,omitempty"`            // The file has an execute bit; set with path
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -12413,6 +12414,13 @@ func (x *SkillFileChunk) GetHeldHash() string {
 	return ""
 }
 
+func (x *SkillFileChunk) GetExecutable() bool {
+	if x != nil {
+		return x.Executable
+	}
+	return false
+}
+
 func (x *SkillFileChunk) SetPath(v string) {
 	x.Path = v
 }
@@ -12432,13 +12440,18 @@ func (x *SkillFileChunk) SetHeldHash(v string) {
 	x.HeldHash = v
 }
 
+func (x *SkillFileChunk) SetExecutable(v bool) {
+	x.Executable = v
+}
+
 type SkillFileChunk_builder struct {
 	_ [0]func() // Prevents comparability and use of unkeyed literals for the builder.
 
-	Path     string
-	Size     int64
-	Data     []byte
-	HeldHash string
+	Path       string
+	Size       int64
+	Data       []byte
+	HeldHash   string
+	Executable bool
 }
 
 func (b0 SkillFileChunk_builder) Build() *SkillFileChunk {
@@ -12449,6 +12462,7 @@ func (b0 SkillFileChunk_builder) Build() *SkillFileChunk {
 	x.Size = b.Size
 	x.Data = b.Data
 	x.HeldHash = b.HeldHash
+	x.Executable = b.Executable
 	return m0
 }
 
@@ -14046,12 +14060,15 @@ const file_proto_coordinator_v1_coordinator_proto_rawDesc = "" +
 	"\tstep_name\x18\x06 \x01(\tR\bstepName\x12\x1d\n" +
 	"\n" +
 	"skill_name\x18\a \x01(\tR\tskillName\x12!\n" +
-	"\fskill_hashes\x18\b \x01(\fR\vskillHashes\"i\n" +
+	"\fskill_hashes\x18\b \x01(\fR\vskillHashes\"\x89\x01\n" +
 	"\x0eSkillFileChunk\x12\x12\n" +
 	"\x04path\x18\x01 \x01(\tR\x04path\x12\x12\n" +
 	"\x04size\x18\x02 \x01(\x03R\x04size\x12\x12\n" +
 	"\x04data\x18\x03 \x01(\fR\x04data\x12\x1b\n" +
-	"\theld_hash\x18\x04 \x01(\tR\bheldHash\"\xc1\x01\n" +
+	"\theld_hash\x18\x04 \x01(\tR\bheldHash\x12\x1e\n" +
+	"\n" +
+	"executable\x18\x05 \x01(\bR\n" +
+	"executable\"\xc1\x01\n" +
 	"\tMCPCaller\x12\x1b\n" +
 	"\tworker_id\x18\x01 \x01(\tR\bworkerId\x12\x1f\n" +
 	"\vattempt_key\x18\x02 \x01(\tR\n" +

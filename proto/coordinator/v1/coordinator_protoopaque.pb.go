@@ -12255,13 +12255,14 @@ func (b0 FetchSkillFilesRequest_builder) Build() *FetchSkillFilesRequest {
 // the skill has a version that the worker holds, the stream is one chunk
 // with held_hash alone.
 type SkillFileChunk struct {
-	state               protoimpl.MessageState `protogen:"opaque.v1"`
-	xxx_hidden_Path     string                 `protobuf:"bytes,1,opt,name=path,proto3"`
-	xxx_hidden_Size     int64                  `protobuf:"varint,2,opt,name=size,proto3"`
-	xxx_hidden_Data     []byte                 `protobuf:"bytes,3,opt,name=data,proto3"`
-	xxx_hidden_HeldHash string                 `protobuf:"bytes,4,opt,name=held_hash,json=heldHash,proto3"`
-	unknownFields       protoimpl.UnknownFields
-	sizeCache           protoimpl.SizeCache
+	state                 protoimpl.MessageState `protogen:"opaque.v1"`
+	xxx_hidden_Path       string                 `protobuf:"bytes,1,opt,name=path,proto3"`
+	xxx_hidden_Size       int64                  `protobuf:"varint,2,opt,name=size,proto3"`
+	xxx_hidden_Data       []byte                 `protobuf:"bytes,3,opt,name=data,proto3"`
+	xxx_hidden_HeldHash   string                 `protobuf:"bytes,4,opt,name=held_hash,json=heldHash,proto3"`
+	xxx_hidden_Executable bool                   `protobuf:"varint,5,opt,name=executable,proto3"`
+	unknownFields         protoimpl.UnknownFields
+	sizeCache             protoimpl.SizeCache
 }
 
 func (x *SkillFileChunk) Reset() {
@@ -12317,6 +12318,13 @@ func (x *SkillFileChunk) GetHeldHash() string {
 	return ""
 }
 
+func (x *SkillFileChunk) GetExecutable() bool {
+	if x != nil {
+		return x.xxx_hidden_Executable
+	}
+	return false
+}
+
 func (x *SkillFileChunk) SetPath(v string) {
 	x.xxx_hidden_Path = v
 }
@@ -12336,13 +12344,18 @@ func (x *SkillFileChunk) SetHeldHash(v string) {
 	x.xxx_hidden_HeldHash = v
 }
 
+func (x *SkillFileChunk) SetExecutable(v bool) {
+	x.xxx_hidden_Executable = v
+}
+
 type SkillFileChunk_builder struct {
 	_ [0]func() // Prevents comparability and use of unkeyed literals for the builder.
 
-	Path     string
-	Size     int64
-	Data     []byte
-	HeldHash string
+	Path       string
+	Size       int64
+	Data       []byte
+	HeldHash   string
+	Executable bool
 }
 
 func (b0 SkillFileChunk_builder) Build() *SkillFileChunk {
@@ -12353,6 +12366,7 @@ func (b0 SkillFileChunk_builder) Build() *SkillFileChunk {
 	x.xxx_hidden_Size = b.Size
 	x.xxx_hidden_Data = b.Data
 	x.xxx_hidden_HeldHash = b.HeldHash
+	x.xxx_hidden_Executable = b.Executable
 	return m0
 }
 
@@ -13944,12 +13958,15 @@ const file_proto_coordinator_v1_coordinator_proto_rawDesc = "" +
 	"\tstep_name\x18\x06 \x01(\tR\bstepName\x12\x1d\n" +
 	"\n" +
 	"skill_name\x18\a \x01(\tR\tskillName\x12!\n" +
-	"\fskill_hashes\x18\b \x01(\fR\vskillHashes\"i\n" +
+	"\fskill_hashes\x18\b \x01(\fR\vskillHashes\"\x89\x01\n" +
 	"\x0eSkillFileChunk\x12\x12\n" +
 	"\x04path\x18\x01 \x01(\tR\x04path\x12\x12\n" +
 	"\x04size\x18\x02 \x01(\x03R\x04size\x12\x12\n" +
 	"\x04data\x18\x03 \x01(\fR\x04data\x12\x1b\n" +
-	"\theld_hash\x18\x04 \x01(\tR\bheldHash\"\xc1\x01\n" +
+	"\theld_hash\x18\x04 \x01(\tR\bheldHash\x12\x1e\n" +
+	"\n" +
+	"executable\x18\x05 \x01(\bR\n" +
+	"executable\"\xc1\x01\n" +
 	"\tMCPCaller\x12\x1b\n" +
 	"\tworker_id\x18\x01 \x01(\tR\bworkerId\x12\x1f\n" +
 	"\vattempt_key\x18\x02 \x01(\tR\n" +

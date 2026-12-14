@@ -269,7 +269,7 @@ func writeSkillStream(stream coordinatorv1.CoordinatorService_FetchSkillFilesCli
 		if err != nil {
 			return files, "", err
 		}
-		if err := writeSkillFile(root, rel, content); err != nil {
+		if err := writeSkillFile(root, rel, content, head.GetExecutable()); err != nil {
 			return files, "", fmt.Errorf("file %s: %w", rel, err)
 		}
 	}
@@ -310,13 +310,17 @@ func checkSpelling(spellings map[string]string, rel string) error {
 }
 
 // writeSkillFile writes content, which ends at the size of the file, to a
-// new file at rel.
-func writeSkillFile(root *os.Root, rel string, content *skillContent) error {
+// new file at rel, with the owner's execute bit when executable.
+func writeSkillFile(root *os.Root, rel string, content *skillContent, executable bool) error {
 	name := filepath.FromSlash(rel)
 	if err := root.MkdirAll(filepath.Dir(name), 0o700); err != nil {
 		return err
 	}
-	f, err := root.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	perm := os.FileMode(0o600)
+	if executable {
+		perm = 0o700
+	}
+	f, err := root.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, perm)
 	if err != nil {
 		return err
 	}

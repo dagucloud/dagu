@@ -119,16 +119,20 @@ func readStubLog(t *testing.T, path string) []string {
 }
 
 // A harness.run step gives a custom harness each skill of the skills directory
-// that it names: the attempt copies the skill as it is now into the shared
-// folder of the working directory, and the prompt names its SKILL.md. An edit
-// of the skill reaches the next run (Spec 067 "Skills").
+// that it names: the attempt copies the skill as it is now, execute bits
+// included, into the shared folder of the working directory, and the prompt
+// names its SKILL.md. An edit of the skill reaches the next run (Spec 067
+// "Skills").
 func TestProjectSkillsForCustomHarness(t *testing.T) {
 	t.Parallel()
 	skillsDir, workDir := t.TempDir(), t.TempDir()
 	const front = "---\nname: refund-policy\ndescription: Refund rules. Use when a customer asks for a refund.\n---\n"
-	entry := writeSkillFolder(t, skillsDir, "refund-policy", map[string]string{
+	writeSkillFolder(t, skillsDir, "refund-policy", map[string]string{
 		"SKILL.md": front + "Refund within 30 days.\n", "references/regions.md": "EU: 14 days.\n",
+		"scripts/refund.sh": "#!/bin/sh\necho refunded\n",
 	})
+	require.NoError(t, os.Chmod(filepath.Join(skillsDir, "refund-policy", "scripts", "refund.sh"), 0o755))
+	entry := ir.SkillEntry{Name: "refund-policy"}
 	agent := writeHarnessTestBinary(t, "agent", "#!/bin/sh\nprintf '%s' \"$1\"\n")
 	dag := &ir.DAG{Name: "support", WorkingDir: workDir, Harnesses: ir.HarnessDefinitions{
 		"mycli": {Binary: agent, PromptMode: ir.HarnessPromptModeArg, FlagStyle: ir.HarnessFlagStyleGNULong},
@@ -160,6 +164,13 @@ func TestProjectSkillsForCustomHarness(t *testing.T) {
 	data, err := os.ReadFile(filepath.Join(installed, "references", "regions.md"))
 	require.NoError(t, err)
 	require.Equal(t, "EU: 14 days.\n", string(data))
+	// A script keeps its execute bit, and the other files get none.
+	script, err := os.Stat(filepath.Join(installed, "scripts", "refund.sh"))
+	require.NoError(t, err)
+	require.Equal(t, os.FileMode(0o111), script.Mode().Perm()&0o111)
+	doc, err := os.Stat(filepath.Join(installed, "SKILL.md"))
+	require.NoError(t, err)
+	require.Zero(t, doc.Mode().Perm()&0o111)
 
 	writeSkillFolder(t, skillsDir, "refund-policy", map[string]string{"SKILL.md": front + "Refund within 60 days.\n"})
 	run()
