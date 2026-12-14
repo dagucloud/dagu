@@ -182,7 +182,9 @@ composition. Instead the agent declines to ask when it is not the root run.
 
 A question already answered MUST NOT be put to a person again: the answers so
 far are restated to the agent each turn, an exact repeat is refused with the
-prior answer, and a run may ask at most 5 questions.
+prior answer, and a run may ask at most 5 questions. A question that holds the
+value of a secret is shown masked and is the exception: it is always put to a
+person, and its answer is neither restated nor reused. It counts toward the 5.
 
 `set_task_status` is always offered. It takes a `task`
 name, a `status`, and a `reason`. It is reserved: no step tool may take that
