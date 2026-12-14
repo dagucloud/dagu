@@ -3393,7 +3393,7 @@ steps:
 // an error that names the restriction.
 // A worker fails a run with an agent.run step at once, before any step
 // runs, when the coordinator that sent it does not state that it runs
-// agent.run on a worker, as one of an older release (Spec 092).
+// agent.run on a worker, as one of an older release (Spec 091).
 func TestHandleStartRefusesAgentRunWithoutCoordinator(t *testing.T) {
 	t.Parallel()
 

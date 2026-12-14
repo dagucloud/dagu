@@ -12,7 +12,6 @@ import (
 
 	cmnvalue "github.com/dagucloud/dagu/v2/internal/cmn/value"
 	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/runtime/sandbox"
 	secretref "github.com/dagucloud/dagu/v2/internal/secret/ref"
 )
 
@@ -26,43 +25,12 @@ const withheldSecretPrefix = "withheld-secret:" //nolint:gosec // A mask label p
 // secret, and a step of a DAG with step scope gets the secrets of its list. A
 // step with no name stands for the DAG itself and keeps the scope. AllSecrets
 // of the scope still returns every secret of the run, so that each masker
-// masks them all. Once an agent.run step of the run has started, the scope of
-// another step also holds the git setting of Spec 103, "Protections for later
-// steps".
+// masks them all.
 func (e Context) StepContext(step ir.Step) Context {
 	if step.Name == "" || e.EnvScope == nil {
 		return e
 	}
-	e = e.withSecretScope(e.DAG.SecretScopeOf(step))
-	if step.AgentRun == nil && e.AgentStepRan() {
-		e.EnvScope = withGitSafety(e.EnvScope)
-	}
-	return e
-}
-
-// replacedSecretPrefix starts the label of a secret value that the git
-// setting extended, in the masked set of the scope.
-const replacedSecretPrefix = "replaced-secret:" //nolint:gosec // A mask label prefix, not a credential.
-
-// withGitSafety returns scope with the git setting of Spec 103, "Protections
-// for later steps". A variable that the setting extends, such as
-// GIT_CONFIG_PARAMETERS, keeps its source, so a secret stays a secret, and
-// its value before the setting stays masked.
-func withGitSafety(scope *cmnvalue.EnvScope) *cmnvalue.EnvScope {
-	var entries []cmnvalue.EnvEntry
-	replaced := make(map[string]string)
-	for key, value := range sandbox.GitSafetyEntries(scope.Get) {
-		entry, ok := scope.GetEntry(key)
-		switch {
-		case !ok:
-			entry = cmnvalue.EnvEntry{Key: key, Source: cmnvalue.EnvSourceDAGEnv}
-		case entry.Source == cmnvalue.EnvSourceSecret:
-			replaced[replacedSecretPrefix+key] = entry.Value
-		}
-		entry.Value = value
-		entries = append(entries, entry)
-	}
-	return scope.WithEnvEntries(entries).WithMaskedSecrets(replaced)
+	return e.withSecretScope(e.DAG.SecretScopeOf(step))
 }
 
 // SharedContext returns the context of the run for a DAG-level value that

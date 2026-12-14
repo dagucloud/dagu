@@ -27,7 +27,6 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/runtime"
 	"github.com/dagucloud/dagu/v2/internal/runtime/builtin/internal/agenttools"
 	"github.com/dagucloud/dagu/v2/internal/runtime/executor"
-	"github.com/dagucloud/dagu/v2/internal/runtime/sandbox"
 )
 
 // agentRunStep is an agent.run step of claude on the model connection
@@ -545,7 +544,7 @@ func TestAgentRunClaudeTypedResult(t *testing.T) {
 func TestAgentRunNoBridgeCleanup(t *testing.T) {
 	t.Parallel()
 	run := newAgentRun(t, ir.AgentRun{Connection: "anthropic-main", Model: "claude-sonnet-4-6", Prompt: "Review."}, nil)
-	run.exec.(*agentHarness).dialect.bridgeConfig = func(_ *sandbox.Step, configDir string, bridge *agenttools.Bridge, gateway *agenttools.MCPListener) (string, func() error, error) {
+	run.exec.(*agentHarness).dialect.bridgeConfig = func(configDir string, bridge *agenttools.Bridge, gateway *agenttools.MCPListener) (string, func() error, error) {
 		content, err := claudeMCPConfig(bridge, gateway)
 		if err != nil {
 			return "", nil, err
@@ -616,19 +615,14 @@ func TestAgentRunClaudeSchemaSecret(t *testing.T) {
 	assert.NoFileExists(t, filepath.Join(run.out, "args"), "the CLI did not start")
 }
 
-// agentEnv runs an agent.run step of the fake claude without a sandbox, in a
-// run with opts, and returns the variables that its CLI got and its step log.
+// agentEnv runs an agent.run step of the fake claude in a run with opts, and
+// returns the variables that its CLI got and its step log.
 func agentEnv(t *testing.T, opts ...runtime.ContextOption) (map[string]string, string) {
 	t.Helper()
 	run := newAgentRun(t, ir.AgentRun{Connection: "anthropic-main", Model: "claude-sonnet-4-6", Prompt: "Review."}, nil, opts...)
-	session, err := sandbox.Begin(run.ctx, sandbox.Request{
-		StepName: "review", Log: io.Discard,
-	})
-	require.NoError(t, err)
-	env, done := run.start(t, sandbox.WithStep(run.ctx, session))
+	env, done := run.start(t, run.ctx)
 	run.finish(t, `{"type":"result","subtype":"success","is_error":false,"result":"ok"}`, "0")
 	require.NoError(t, <-done)
-	require.NoError(t, session.End(run.ctx))
 	return env, run.stderr.String()
 }
 
@@ -702,7 +696,7 @@ func (nopWriteCloser) Close() error { return nil }
 
 // An agent.run step fails before its CLI starts on a worker whose
 // coordinator does not state that it runs agent.run there, whatever the
-// worker's ID (Spec 092), and sets up on one whose coordinator does; and
+// worker's ID (Spec 091), and sets up on one whose coordinator does; and
 // when its resolved prompt or system text holds a secret of the run, since
 // the arguments of the CLI hold no secret (Spec 091).
 func TestAgentRunClaudeRefused(t *testing.T) {

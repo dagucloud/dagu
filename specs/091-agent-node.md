@@ -26,7 +26,7 @@ The checks are:
   of `tools.builtin` that the provider does not have gets the error of
   [Built-in tools](#built-in-tools).
 - a secret reference in `prompt` or `system`, and a `secrets` list on the step: an agent node
-  gets no secret ([Spec 103](103-agent-sandbox.md#step-secrets)). A secret reference in a fixed
+  gets no secret ([Spec 103](103-step-secrets.md)). A secret reference in a fixed
   input of a DAG tool, as for `chat.completion`.
 - the closed schema of the step key `output_schema`, as [Typed result](#typed-result) defines it
 
@@ -42,7 +42,7 @@ no server, the adapter of `claude` of
 [Spec 093](093-model-connections.md#adapters) on the relay of the attempt, the text result, the
 [typed result](#typed-result) of `output_schema` with `--json-schema`, `tool_calls`, the stream
 file, and the [failure kinds](#failure-kinds) with the exit codes 75 and 77 and no retry of
-`auth_required`. A step on a worker runs as [Spec 092](092-agent-workers.md#agentrun-on-a-worker)
+`auth_required`. A step on a worker runs as [`agent.run` on a worker](#agentrun-on-a-worker)
 states, and fails before its CLI starts when the coordinator that sent the run does not run
 `agent.run` on a worker.
 
@@ -60,13 +60,11 @@ codex](#configuration-of-the-host) that its arguments cannot override. A step of
 process on Windows runs fails before its CLI starts: this version does not run `codex` on Windows,
 and a `claude` step runs there as before. On macOS, the patch tool that the CLI keeps for a model can
 still tell the model whether a name at the top of the file system is a link to nothing, since the
-CLI resolves that name outside its sandbox; this version accepts it, as a step on macOS runs
-without the sandbox of Spec 103, which needs Linux.
+CLI resolves that name outside its sandbox; this version accepts it.
 
 The [Skills](#skills) of a `claude` step in a local run: the mount with `--add-dir`, the tool `Skill`,
-the modes with and without isolation, the reason `skills_mount`, and `skillDefinitions` in the record
-of the step. The tools of a `codex` step read the skills as for `chat.completion` ([Spec
-090](090-agent-tools.md#status)).
+the reason `skills_mount`, and `skillDefinitions` in the record of the step. The tools of a `codex`
+step read the skills as for `chat.completion` ([Spec 090](090-agent-tools.md#status)).
 
 The [tool bridge](#tool-bridge) serves the entries of `dags`: its lifetime, address,
 authentication, list and call, names and limits, with `max_tool_calls` and its default of 100 calls
@@ -81,13 +79,10 @@ passes the arguments of the agent to its child run as params, as [Spec
 is not a command step that runs on this host or has `approval`, if the DAG has `type: agent` or
 shares its file with another DAG, or if the child run would go to a worker. On a worker, the step
 also fails when it starts, before these checks, if the worker gets a DAG of `dags` by name from the
-coordinator, which sends its text without its base config and its file ([Spec
-092](092-agent-workers.md#the-contract)).
+coordinator, which sends its text without its base config and its file ([The
+contract](#the-contract)).
 A child run of a call runs the definition and the base config
 that the step checked, in a work directory of its own.
-
-The key `with.sandbox` runs the CLI as [Spec 103](103-agent-sandbox.md#status) states, and a run
-that sets it goes only to a worker with a sandbox ([Spec 092](092-agent-workers.md#routing)).
 
 A `claude` step with `mcp_servers` reaches the MCP gateway of each attempt through the [Loopback
 Listener](095-mcp-servers.md#loopback-listener) of Spec 095, with the flags of [Flags of the claude
@@ -96,19 +91,18 @@ claude](#stream-of-claude), in a local run and on a worker
 ([Spec 095](095-mcp-servers.md#on-a-worker)).
 
 The editor form of an agent node has the sections of the [UI contract](#ui-contract), with the
-switch of `sandbox` in Limits and the built-in tools of the provider in Tools. The canvas draws the
-Model slot of an agent node of the main lane, with the model that the step and the `llm` block of
-the DAG give, the "+" node of an empty slot, the card of a slot with an entry and the sandbox mark
-of the agent card. A run view that reads the YAML of the run draws the Model slot, the cards and the
-mark.
+built-in tools of the provider in Tools. The canvas draws the Model slot of an agent node of the
+main lane, with the model that the step and the `llm` block of the DAG give, the "+" node of an
+empty slot and the card of a slot with an entry. A run view that reads the YAML of the run draws
+the Model slot and the cards.
 
 Not implemented: `codex` on Windows; the MCP gateway of a `codex` step; the other admission errors
-of Spec 093; and the rest of the UI contract: the slots of a handler step, the slots and the mark
-on the canvas of a sub-run, which the API gives without the YAML, and a model that only the
-defaults of the project give.
+of Spec 093; and the rest of the UI contract: the slots of a handler step, the slots on the canvas
+of a sub-run, which the API gives without the YAML, and a model that only the defaults of the
+project give.
 
-[Spec 090](090-agent-tools.md) and [Spec 092](092-agent-workers.md) are its companions. Each open
-item has a default, or for `codex` a proposal. See [Open items](#open-items).
+[Spec 090](090-agent-tools.md) is its companion. Each open item has a default, or for `codex` a
+proposal. See [Open items](#open-items).
 
 ## Scope
 
@@ -120,16 +114,16 @@ This spec defines:
 - the tool bridge of a CLI agent
 - the way the skills of a step reach a CLI agent
 - the typed result, `tool_calls` and the failure kinds
+- what `agent.run` needs on a worker
 - the slots of the agent card in the editor
 
 This spec does not define:
 
 - the key `dags`, the tool map with its category `builtin`, and the inline entry of
   `mcp_servers`. See [Spec 090](090-agent-tools.md).
-- the routing of a run with an agent node to a worker, and what such a run needs there. See Spec
-  092.
-- the step key `secrets`, and the sandbox of an agent node. See
-  [Spec 103](103-agent-sandbox.md).
+- the connection consumers that place a run on a worker. See [Spec
+  094](094-ai-gateway.md#version-check).
+- the step key `secrets`. See [Spec 103](103-step-secrets.md).
 - the egress proxy. See [Spec 105](105-egress-proxy.md).
 - a model API. A step that calls a model API uses `chat.completion`. See [Spec
   059](059-chat-completion.md).
@@ -180,7 +174,6 @@ examples of this spec show the inner part.
 | `skills` | list | Optional. A list of skill names. See [Skills](#skills). |
 | `max_tool_iterations` | integer | Optional. At least 1. The limit of model turns of one attempt. It has the name that `chat.completion` has. |
 | `max_tool_calls` | integer | Optional. At least 1. Default 100. The limit of the calls of the tool bridge in one attempt. See [Tool bridge](#tool-bridge). |
-| `sandbox` | boolean | Optional. Default `false`. A literal `true` runs the CLI and everything it starts as a restricted user; the host must have a sandbox. See [Spec 103](103-agent-sandbox.md#the-sandbox-of-an-agent-step). |
 
 These step keys apply to an agent node:
 
@@ -191,7 +184,7 @@ These step keys apply to an agent node:
 | `retry_policy` | Optional. As for any step, with the rules of [Failure kinds](#failure-kinds). |
 | `repeat_policy` | Optional. [Spec 075](075-repeat-policy.md). Each repetition is a new execution of the step. |
 | `preconditions` | Optional. A gate that Dagu evaluates before the step. |
-| `secrets` | Not valid. An agent node gets no secret ([Spec 103](103-agent-sandbox.md#step-secrets)). |
+| `secrets` | Not valid. An agent node gets no secret ([Spec 103](103-step-secrets.md)). |
 
 An unknown key gives the unknown-field error of [Spec 002](002-yaml-schema.md#command), which does
 not include the value, so a mistyped key that holds a secret does not leak it.
@@ -239,7 +232,7 @@ connection and the model can also come from the `llm` block of the DAG.
 [Keys](093-model-connections.md#keys) defines these keys and the order in which a step takes them.
 The section of each provider states how Dagu passes them to the CLI.
 
-An agent node never uses the CLI's own sign-in, with or without the sandbox. Every agent provider has an adapter of [Spec
+An agent node never uses the CLI's own sign-in. Every agent provider has an adapter of [Spec
 093](093-model-connections.md#adapters), and an `agent.run` step MUST use a model connection. The
 adapter points the CLI at the relay of the attempt, so the CLI never holds the key. See [Model
 Traffic](093-model-connections.md#model-traffic). A step with no model connection fails validation
@@ -255,7 +248,7 @@ adds no controller.
 | --- | --- |
 | Stages and order | `depends` |
 | A check of a typed field | A later step that reads the field, such as a `run` step |
-| Parallel judges | `parallel` with an `agent.run` child. Sandboxed judges run at the same time, except those that share the private folder of a run, which take turns ([Spec 103](103-agent-sandbox.md#which-steps-still-take-turns)). |
+| Parallel judges | `parallel` with an `agent.run` child |
 | An attempt loop | `retry_policy`, or `repeat_policy` on the agent step |
 | A new round after a failed verify | More pairs of an agent step and a verify step in the same DAG |
 | A decision of a person | `human.task` |
@@ -316,7 +309,6 @@ For each skill of the step, as the step reads it when the attempt starts ([Spec
 090](090-agent-tools.md#skill-list)):
 
 - The agent can read `SKILL.md` and the files of the skill that the section of its provider names.
-- With the sandbox ([Spec 103](103-agent-sandbox.md#isolation)), the agent cannot change the skill.
 - Dagu never runs a script of a skill and gives no file the execute permission.
 - A skill holds no secret: Dagu does not evaluate value references in the body of a skill.
 - When Dagu cannot give the agent a skill, such as a skill that no longer exists, the attempt fails
@@ -327,8 +319,8 @@ The section of each provider states how the skills reach the agent: [Skills of
 
 On a worker, the agent of a step gets every file of each skill from the coordinator, which reads the
 skills directory of the run's project. This holds for a step of the DAG of the dispatched attempt and
-for a step of a child DAG of the same file that runs in the process of the worker. See [Spec
-092](092-agent-workers.md#the-contract).
+for a step of a child DAG of the same file that runs in the process of the worker. See [The
+contract](#the-contract).
 
 The record of the step lists the skills in `skillDefinitions`: the name, the description and the
 hash of each skill that the step read.
@@ -348,26 +340,22 @@ that is open at that time gets the status 401, unless its response has already s
 response ends with its connection.
 
 A step with no tool of the bridge starts no bridge. The bridge runs in the process that
-executes the step. A call of a DAG tool starts a child run in the normal way. Its steps run as
-the worker user, not as the restricted user of [Spec 103](103-agent-sandbox.md#isolation). A
-sandboxed agent step of the child run of a sandboxed agent step fails before it starts ([Spec
-103](103-agent-sandbox.md#limits)). A stop request of the step also stops the child runs.
+executes the step. A call of a DAG tool starts a child run in the normal way. A stop request of the
+step also stops the child runs.
 
 **Address.** The bridge uses the MCP streamable HTTP transport at the path `/mcp`, on the address
 `127.0.0.1` and a random free port. The CLI knows it as the server `dagu`, and sends the header
 `Authorization: Bearer <secret>`.
 A proxy of the environment must not get the requests of the CLI to the bridge or to the MCP
 gateway, which also serves on `127.0.0.1` ([Spec 095](095-mcp-servers.md#loopback-listener)): put
-`127.0.0.1` and `localhost` in `NO_PROXY` ([Spec
-092](092-agent-workers.md#environment-of-the-worker)).
+`127.0.0.1` and `localhost` in `NO_PROXY`, as the relay of the attempt does ([Spec
+094](094-ai-gateway.md#the-relay)).
 
 **Authentication.** Dagu makes a new secret for each attempt: 32 random bytes from the system random
 generator. The secret is bound to the run and the step. The bridge refuses any other value with the
 status 401 and compares in constant time. Dagu masks the secret in the raw stream and in the stderr
 of the step. Dagu never writes it in a log, a record or an error. The section of each provider
-states where the CLI reads it. Only the user that runs the CLI and the worker user can read a file
-that holds it. With the sandbox, the user that runs the CLI is the restricted user ([Spec
-103](103-agent-sandbox.md#the-handoff)).
+states where the CLI reads it. Only the user that runs the CLI can read a file that holds it.
 
 **List and call.** `tools/list` returns the effective catalog: the name, the description and the
 input schema of each tool. Fixed inputs of `params` are not in the schema. `tools/call` runs a DAG
@@ -558,7 +546,7 @@ Dagu does not pass `--bare`: the mount of [Skills of `claude`](#skills-of-claude
 the bare mode off. A `with` key of an `agent.run` step never becomes a free CLI flag.
 
 The prompt, the system text and the schema are arguments of the CLI process, and any local user can
-read them ([Spec 103](103-agent-sandbox.md#limits)). They must hold no secret. [Prompt
+read them ([Spec 103](103-step-secrets.md#limits)). They must hold no secret. [Prompt
 template](#prompt-template) refuses a secret reference in the prompt and the system text.
 
 The MCP config has the server `dagu` of the tool bridge, with its URL and the header
@@ -569,8 +557,7 @@ The MCP config has the server `dagu` of the tool bridge, with its URL and the he
 characters for the name `mcp__dagu_gateway__<tool>`, so a gateway tool with a name of more than 45
 characters fails the step when it starts, and the error names the tool. Dagu does not cut the name.
 The servers are in the order of their names. The `type` of each server is `http`. The file has the
-mode 0400; with the sandbox, the restricted user reads it as [Spec
-103](103-agent-sandbox.md#the-handoff) states. Dagu deletes it at the end of the attempt.
+mode 0400. Dagu deletes it at the end of the attempt.
 
 The CLI takes at most 64 characters for the name `mcp__dagu__<name>`. A tool of the bridge with a
 name of more than 53 characters fails the step when it starts.
@@ -589,12 +576,9 @@ mount holds the original bytes of `SKILL.md` and every file of `references/`, `a
 directory is a new directory of the attempt. Dagu passes it with `--add-dir` and adds the tool
 `Skill` to the tool lists. Dagu deletes the directory at the end of the attempt.
 
-The worker user owns the agent directory and every file in it. With the sandbox ([Spec
-103](103-agent-sandbox.md#isolation)), the CLI runs as the restricted user. Each directory and
-file has the group of the restricted user, each directory the mode 0750 and each file the mode
-0440, so the CLI can read a skill and cannot change it. Without the sandbox, each directory has
-the mode 0700 and each file the mode 0400. The CLI then runs as the owner and can change the
-directory, as it can change any file of the worker user.
+The worker user owns the agent directory and every file in it. Each directory has the mode 0700
+and each file the mode 0400. The CLI runs as the owner and can change the directory, as it can
+change any file of the worker user.
 
 The real CLI finds the mounted skills. Claude Code 2.1.311 lists each one in the field `skills` of the
 event `system/init`, and lists the agent directory in `additional_directories`. The tool `Skill` gives
@@ -715,10 +699,8 @@ Dagu runs `codex exec --json --ephemeral --skip-git-repo-check --strict-config`,
 then each setting of the attempt as one `--config key=value` argument, then `--output-schema` for a
 step with `output_schema`, then `-- -`. A `--config`
 argument ranks above every configuration file of the CLI. The CLI does not run in the working
-directory of the step. Without the sandbox, it runs in the empty config folder of the attempt,
-which is also its `HOME`. With the sandbox ([Spec 103](103-agent-sandbox.md#isolation)), it runs in
-a new, empty folder of the attempt that Dagu makes in the work directory of the run, with the
-private `HOME` of the step. The settings are
+directory of the step. It runs in the empty config folder of the attempt, which is also its
+`HOME`. The settings are
 those of the adapter, then these, then the server of the [tool bridge](#tool-bridge-of-codex), then
 `developer_instructions`:
 
@@ -847,6 +829,95 @@ unless the relay of the attempt gives another ([Failure kinds](#failure-kinds)).
 | `json_schema`, `stdout` | Dagu could not write the schema file or the result. |
 | A reason of Spec 093 | The gateway of the attempt failed a model request. See [Spec 093](093-model-connections.md#errors). |
 
+## `agent.run` on a worker
+
+A worker reports whether it supports the contract of this section. The coordinator sends a run of a
+DAG with an `agent.run` step, with or without a model connection, counting the steps and the handler
+steps of the DAG and of each local DAG of its file, only to a worker that reports this support, and
+only when the coordinator supports it too. This holds for a queued run, a run bound to a worker
+node and a retry. The match keeps its other rules, such as `worker_selector` and the connection
+consumers of [Spec 094](094-ai-gateway.md#version-check).
+
+A worker runs an `agent.run` step only when it supports the contract and the coordinator that sent
+the run also states that it supports it. Otherwise the worker fails a run whose DAG or a local DAG
+of it has an `agent.run` step before any step runs, with the error:
+
+```text
+the coordinator that sent this run does not run agent.run on a worker; upgrade the coordinator
+```
+
+A step that reaches its executor without that statement, as in a child run that the worker runs in
+its own process, fails before the CLI starts with `step "<name>": ` and the same error.
+
+How each side states its support is left to the implementation. A worker or a coordinator of an
+older release states none: a coordinator that supports the contract never sends a run with an
+`agent.run` step to an older worker, and under an older coordinator such a step fails on every
+worker.
+
+A step sends its model requests through the relay to the gateway in the coordinator ([Spec
+094](094-ai-gateway.md#where-the-gateway-runs)), not through the egress proxy. The worker never
+holds the key. Every agent provider has an adapter, so an `agent.run` step always uses a model
+connection ([Model](#model)).
+
+When a task returns, the worker tries to remove the work directory and the staging directories that
+it made for the run. A removal can fail, and the worker then logs it. An abrupt end of the process
+leaves the files.
+
+### No worker that runs `agent.run`
+
+A run bound to a worker node keeps its admission rules ([Spec 089](089-node-targeting.md)), and
+fails at once when that worker does not run `agent.run`. Another run whose matching workers run
+every other consumer of its connections ([Spec 094](094-ai-gateway.md#version-check)) but not
+`agent.run` follows the rules for a run with no matching worker: the coordinator holds a direct
+dispatch for `coordinator.worker_wait_timeout`, or refuses it at once when the timeout is 0, and a
+run of the scheduler's queue stays queued. `Runnable` and `WorkerReady` are false with the reason
+`NoMatchingWorker` and a message that names `agent.run` and tells to upgrade the matching workers.
+A dispatch that fails has the error:
+
+```text
+no worker runs agent.run: upgrade the matching workers
+```
+
+A held run whose wait passes while its matching workers still lack only `agent.run` fails with the
+same error.
+
+### The contract
+
+A worker reports the status of each step, with its child runs, to the coordinator. In a task, the
+DAG names each skill by its name, its description and its hash, and holds no file of a skill. The
+contract adds:
+
+- The coordinator keeps the stream file of each execution of the step, masked, as a local run keeps
+  it, also for a failed execution: one file for the step, with the name that a local run gives it,
+  next to the stdout log of the step that the coordinator keeps, and a record for each execution in
+  the order of the executions. Dagu removes the file with the logs of the run. When the stream
+  cannot be saved whole, as when the coordinator keeps no logs, an otherwise successful attempt
+  fails with the reason `stdout`, as in a local run ([Failure kinds](#failure-kinds)). The file
+  reaches the coordinator and ends as the log streams of the step do, so an error that comes after
+  the data reached the coordinator can leave the record in the file while the attempt fails with
+  the reason `stdout`.
+- The child runs of the tool bridge report to the coordinator as the child runs of a local run do.
+  The references to them travel in the step status, so they follow the rules of step status.
+- The worker gets every file of each skill that a step reads, for every provider, as the
+  coordinator reads it from the skills directory of the run's project when the step starts
+  ([Spec 090](090-agent-tools.md#skill-list)). A `claude` step mounts them as [Skills of
+  `claude`](#skills-of-claude) states. The coordinator sends an attempt only a skill that a step of
+  its DAG, or of a DAG of the same file, names, and only while the attempt runs. It reads only
+  inside the skills directory of the run's project and follows no link: a skills directory that is
+  a link gives no skill. A skill that the worker cannot get whole fails the step, and an
+  `agent.run` step with `skills_mount`. The worker keeps the files of each version of a skill for
+  the attempt in a folder that only the worker user can write. When the skill still has a version
+  that the worker keeps, the coordinator sends no file, and the step reads that folder after it
+  checks the version again. The coordinator sends each version of a skill to an attempt at most
+  three times: once, and again after a transfer that failed. The limits apply per coordinator
+  process; a restart or another replica starts a fresh count.
+- A DAG of `dags` that the worker gets by name from the coordinator comes as its text alone,
+  without the base config and the file that a local run gives it. The step fails when it starts,
+  before its CLI starts and before the other checks of a tool DAG, with an error that names the DAG
+  and says to put it in the file of the step. A local DAG of the file of the step, also of a child
+  DAG that the worker got as text, or a DAG of a DAG folder of the worker, keeps the rules of a local
+  run ([Tool bridge](#tool-bridge)).
+
 ## UI contract
 
 The agent card of the canvas has the same slots as a `chat.completion` card: Model, Tools and
@@ -871,13 +942,11 @@ same slots read-only, from the DAG of the run, with no "+" node.
 The editor form of an agent node has these sections: Model, System message, Prompt, Tools, Skills,
 Limits and Output. The provider is required, and the list of providers has the agent providers only.
 The section Model is the Model section of [Spec 093](093-model-connections.md#step-forms). The
-Limits section has the keys `max_tool_iterations` and `max_tool_calls`, and a switch for the key
-`sandbox` ([Spec 103](103-agent-sandbox.md#the-sandbox-of-an-agent-step)). The Tools section shows
+Limits section has the keys `max_tool_iterations` and `max_tool_calls`. The Tools section shows
 the DAG tools of `dags`, the category `builtin` of the tool map, and the servers of `mcp_servers`:
 connections ([Spec 095](095-mcp-servers.md#step-forms)) and inline entries.
 
-The agent card shows a mark when the step runs with the sandbox. The run view shows the same
-sections, read-only.
+The run view shows the same sections, read-only.
 
 ## Errors
 
@@ -902,12 +971,8 @@ sections, read-only.
 - an `output_schema` that is not closed, above 100000 bytes, with a property named `tool_calls` or a
   property name that an output reference cannot name, or beside another form of named outputs
 - a secret reference in `prompt` or `system`
-- a `secrets` list on an agent node ([Spec 103](103-agent-sandbox.md#the-key))
+- a `secrets` list on an agent node ([Spec 103](103-step-secrets.md#the-key))
 - `container` on an agent node, or an agent node in a DAG with `container`
-- a value of `sandbox` other than a literal `true` or `false`
-
-`sandbox: true` on a host without a sandbox fails the step before its CLI starts, with the error
-of [Spec 103](103-agent-sandbox.md#default-and-errors).
 
 These cases fail the attempt at run time:
 
@@ -916,6 +981,14 @@ These cases fail the attempt at run time:
 - the limit `max_tool_iterations` reached before an answer
 - a tool bridge that the CLI did not reach (`bridge_unavailable`)
 - an MCP gateway that the CLI did not reach (`gateway_unavailable`)
+
+On a worker, these cases also apply ([`agent.run` on a worker](#agentrun-on-a-worker)):
+
+| Case | Result |
+| --- | --- |
+| A run with an `agent.run` step, when workers match the other rules and none runs `agent.run` | The rules of [No worker that runs `agent.run`](#no-worker-that-runs-agentrun). |
+| A run with an `agent.run` step on a worker whose coordinator does not state that it runs [the contract](#the-contract) | The run fails before any step runs. |
+| A DAG of `dags` that a worker gets by name from the coordinator | The step fails before its CLI starts. |
 
 ## Examples
 
@@ -1052,7 +1125,11 @@ and the entries of its `CODEX_HOME`, its stdin, and the file of `--output-schema
 small MCP client, which calls the bridge of the attempt: the fake `claude` reads the MCP config, and
 the fake `codex` reads its arguments and the variable that they name. Each project has a model connection for each provider that the
 fixtures name. Its model API is a stub that the fakes never call. A case whose contract is the same
-for both providers, such as the timeout, the missing connection and the tool bridge, runs for each. No test needs an
+for both providers, such as the timeout, the missing connection and the tool bridge, runs for each.
+The tests of [`agent.run` on a worker](#agentrun-on-a-worker) start a coordinator and a worker: the
+provider gets the key from the coordinator, the step gets the masked result, the coordinator keeps
+the stream file, a DAG of `dags` that the worker gets by name fails the step, and the worker logs a
+work directory that it cannot remove. No test needs an
 external service or the user ID 0. The tests check the diagnostics of this version, as
 [Status](#status) states: the error of [Provider](#provider), the error of [Built-in
 tools](#built-in-tools) and the refusal of `mcp_servers`.

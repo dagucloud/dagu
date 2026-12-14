@@ -146,7 +146,6 @@ steps:
     with:
       provider: claude
       prompt: hi
-      sandbox: true
       dags: [{ name: lookup }, { bad: 1 }]
       mcp_servers: [github, { name: docs, url: "https://x" }]
       tools: { builtin: { read: true, write: false, shell: { allow: [git] } } }
@@ -163,7 +162,6 @@ steps:
         { kind: 'builtin', name: 'shell', path: 'with.tools.builtin.shell' },
       ],
       skills: [{ kind: 'skill', name: 'review', path: 'with.skills[0]' }],
-      sandbox: true,
     });
     // The list form of tools names DAG tools; a value that only the YAML
     // editor shows is one entry with no name.
@@ -171,12 +169,11 @@ steps:
       ai(`
 steps:
   - action: chat.completion
-    with: { prompt: hi, tools: [lookup], skills: review, sandbox: true }
+    with: { prompt: hi, tools: [lookup], skills: review }
 `)
     ).toMatchObject({
       tools: [{ kind: 'dag', name: 'lookup', path: 'with.tools[0]' }],
       skills: [{ kind: 'skill', name: '', path: 'with.skills' }],
-      sandbox: false,
     });
   });
 
@@ -257,7 +254,7 @@ steps:
 steps:
   - name: a
     action: agent.run
-    with: &w { provider: claude, prompt: hi, sandbox: true, tools: { builtin: { read: true } } }
+    with: &w { provider: claude, prompt: hi, tools: { builtin: { read: true } } }
   - name: b
     action: agent.run
     with: { <<: *w, prompt: again }
@@ -267,7 +264,6 @@ steps:
 `);
     for (const node of graph.nodes.slice(1, 3)) {
       expect((node as CanvasNodeWithRoutes).ai).toMatchObject({
-        sandbox: true,
         tools: [{ kind: 'builtin', name: 'read', path: 'with.tools' }],
       });
     }

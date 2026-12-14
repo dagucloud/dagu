@@ -235,7 +235,7 @@ func (h *remoteTaskHandler) handleStart(ctx context.Context, task *coordinatorv1
 	}
 	dag := loaded.dag
 	run.workspaceSeed = loaded.workspaceSeed
-	run.workspacePrivateDir = loaded.privateDir
+	run.workspaceRunDir = loaded.runDir
 
 	run.handlers = h.createRemoteHandlers(run, dag.Name)
 	err = h.executeDAGRun(ctx, dag, run)
@@ -296,7 +296,7 @@ func (h *remoteTaskHandler) handleRetry(ctx context.Context, task *coordinatorv1
 	}
 	dag := loaded.dag
 	run.workspaceSeed = loaded.workspaceSeed
-	run.workspacePrivateDir = loaded.privateDir
+	run.workspaceRunDir = loaded.runDir
 
 	run.handlers = h.createRemoteHandlers(run, dag.Name)
 	err = h.executeDAGRun(ctx, dag, run)
@@ -453,9 +453,9 @@ type remoteRun struct {
 	retry         *retryConfig
 	profileName   string
 	workspaceSeed *runtimeexec.WorkspaceSeed
-	// workspacePrivateDir is the private folder that holds the workspace of
+	// workspaceRunDir is the folder that holds the workspace of
 	// workspaceSeed.
-	workspacePrivateDir string
+	workspaceRunDir string
 }
 
 // triggerType is how the run was started: a retry carries the queued run's type.
@@ -553,10 +553,9 @@ func (h *remoteTaskHandler) createRemoteHandlers(run remoteRun, dagName string) 
 type loadedTaskDAG struct {
 	dag           *ir.DAG
 	workspaceSeed *runtimeexec.WorkspaceSeed
-	// privateDir is the private folder that holds the workspace of
-	// workspaceSeed.
-	privateDir string
-	cleanup    func()
+	// runDir is the folder that holds the workspace of workspaceSeed.
+	runDir  string
+	cleanup func()
 }
 
 // loadDAG loads the DAG a task runs. The child of a command step with nodes
@@ -665,22 +664,18 @@ func (h *remoteTaskHandler) loadWorkspaceDAG(ctx context.Context, task *coordina
 		return nil, fmt.Errorf("coordinator client does not support workspace bundles")
 	}
 
-	var sandbox config.SandboxConfig
-	if h.config != nil {
-		sandbox = h.config.Sandbox
-	}
-	privateDir, removePrivate, err := remoteWorkspacePrivateDir(task, sandbox)
+	runDir, err := remoteWorkspaceRunDir(task)
 	if err != nil {
 		return nil, fmt.Errorf("create task workspace: %w", err)
 	}
 	cleanupFunc := func() {
-		if err := removePrivate(); err != nil {
+		if err := os.RemoveAll(runDir); err != nil {
 			logger.Warn(ctx, "Failed to remove task workspace",
-				slog.String("path", privateDir),
+				slog.String("path", runDir),
 				tag.Error(err))
 		}
 	}
-	workspace, err := materializeTaskWorkspace(ctx, task, client, taskWorkspaceDir(privateDir))
+	workspace, err := materializeTaskWorkspace(ctx, task, client, taskWorkspaceDir(runDir))
 	if err != nil {
 		cleanupFunc()
 		return nil, err
@@ -727,8 +722,8 @@ func (h *remoteTaskHandler) loadWorkspaceDAG(ctx context.Context, task *coordina
 			Descriptor: workspace.desc,
 			Archive:    workspace.archive,
 		},
-		privateDir: privateDir,
-		cleanup:    cleanupFunc,
+		runDir:  runDir,
+		cleanup: cleanupFunc,
 	}, nil
 }
 
@@ -1015,8 +1010,7 @@ func (h *remoteTaskHandler) executeDAGRun(
 		WorkspaceSeed:            run.workspaceSeed,
 	}
 	if run.workspaceSeed != nil {
-		opts.WorkDir = taskWorkspaceDir(run.workspacePrivateDir)
-		opts.PrivateDir = run.workspacePrivateDir
+		opts.WorkDir = taskWorkspaceDir(run.workspaceRunDir)
 	}
 
 	if run.retry != nil {
@@ -1121,7 +1115,7 @@ func (h *remoteTaskHandler) profileResolver(
 
 // checkAgentRunCoordinator fails a run whose DAG or a local DAG of it has an
 // agent.run step before any step runs, when the coordinator that sent task
-// does not state that it runs agent.run on a worker (Spec 092).
+// does not state that it runs agent.run on a worker (Spec 091).
 func checkAgentRunCoordinator(dag *ir.DAG, task *coordinatorv1.Task) error {
 	if dag == nil || task.AgentRun {
 		return nil

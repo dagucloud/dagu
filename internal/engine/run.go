@@ -31,16 +31,12 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/profile"
 	rtagent "github.com/dagucloud/dagu/v2/internal/runtime/agent"
 	runtimeexec "github.com/dagucloud/dagu/v2/internal/runtime/executor"
-	"github.com/dagucloud/dagu/v2/internal/runtime/sandbox"
 	"github.com/dagucloud/dagu/v2/internal/secret"
 	"github.com/dagucloud/dagu/v2/internal/spec"
 )
 
 func (e *Engine) RunFile(ctx context.Context, path string, opts RunOptions) (*Run, error) {
 	ctx = e.context(ctx)
-	if err := e.checkSandbox(opts); err != nil {
-		return nil, err
-	}
 	dag, err := e.loadFile(ctx, path, opts)
 	if err != nil {
 		return nil, err
@@ -50,25 +46,11 @@ func (e *Engine) RunFile(ctx context.Context, path string, opts RunOptions) (*Ru
 
 func (e *Engine) RunYAML(ctx context.Context, data []byte, opts RunOptions) (*Run, error) {
 	ctx = e.context(ctx)
-	if err := e.checkSandbox(opts); err != nil {
-		return nil, err
-	}
 	dag, err := e.loadYAML(ctx, data, opts)
 	if err != nil {
 		return nil, err
 	}
 	return e.runLoaded(ctx, dag, opts)
-}
-
-// checkSandbox checks the sandbox of the agent steps of a run before the
-// load of its DAG can evaluate parameters (Spec 103). A dry run that stays
-// in this process starts no step and needs no check.
-func (e *Engine) checkSandbox(opts RunOptions) error {
-	if opts.DryRun && e.runMode(opts) == ExecutionModeLocal {
-		return nil
-	}
-	_, err := sandbox.CheckSandbox(e.cfg)
-	return err
 }
 
 // runMode returns the execution mode of a run with opts.

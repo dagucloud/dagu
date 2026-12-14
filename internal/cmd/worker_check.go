@@ -11,8 +11,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
-	"github.com/dagucloud/dagu/v2/internal/runtime/sandbox"
 	"github.com/dagucloud/dagu/v2/internal/service/coordinator"
 	"github.com/dagucloud/dagu/v2/internal/service/worker"
 	"github.com/dagucloud/dagu/v2/internal/serviceregistry"
@@ -28,23 +26,16 @@ func isWorkerCheck(cmd *cobra.Command) bool {
 	return check
 }
 
-// runWorkerCheck checks the sandbox of the worker, then prints the worker's
-// transport and what each coordinator it would use showed. It fails when the
-// sandbox check fails or a coordinator does not pass, and reports both.
-// Without worker.coordinators it checks the coordinators in the service
-// registry, and fails since the worker does not start without them.
+// runWorkerCheck prints the worker's transport, then what each coordinator
+// it would use showed. It fails when a coordinator does not pass. Without
+// worker.coordinators it checks the coordinators in the service registry,
+// and fails since the worker does not start without them.
 func runWorkerCheck(ctx *Context) error {
-	out := ctx.Command.OutOrStdout()
-	return errors.Join(checkWorkerSandbox(out, ctx.Config), checkWorkerLink(ctx, out))
-}
-
-// checkWorkerLink prints the worker's transport, then what each coordinator
-// it would use showed, and fails when a coordinator does not pass.
-func checkWorkerLink(ctx *Context, out io.Writer) error {
 	start, err := worker.CoordinatorClientConfig(ctx.Config, ctx.serverStores.ServiceRegistry)
 	if err != nil {
 		return err
 	}
+	out := ctx.Command.OutOrStdout()
 	line, ignored := peerTransport(ctx.Config, start.Config.StartTransport)
 	for _, setting := range ignored {
 		_, _ = fmt.Fprintln(out, ignoredSettingWarning(setting))
@@ -67,38 +58,6 @@ func checkWorkerLink(ctx *Context, out io.Writer) error {
 		}
 	}
 	return workerCheckVerdict(out, start.Removed, failed, len(members), len(ctx.Config.Worker.Coordinators) == 0)
-}
-
-// checkWorkerSandbox runs, on a host with a sandbox, the check of a worker at
-// start (Spec 092) and prints its result. A host without one needs no check.
-func checkWorkerSandbox(out io.Writer, cfg *config.Config) error {
-	if cfg.Sandbox.Mode != config.SandboxModeUser {
-		return nil
-	}
-	result, err := sandbox.CheckSandbox(cfg)
-	return printUserSandboxCheck(out, result, err)
-}
-
-// errSandboxIncomplete is the error of a sandbox diagnostic that could not
-// try the switch to the restricted user.
-var errSandboxIncomplete = errors.New("the check is incomplete: Dagu processes hold every restricted user, so no switch was tried; run the check again when a restricted user is free")
-
-// printUserSandboxCheck prints the result of the check of sandbox.mode: user
-// and returns its error. A check that could not try the switch is no
-// success, and returns errSandboxIncomplete.
-func printUserSandboxCheck(out io.Writer, result sandbox.SandboxResult, err error) error {
-	switch {
-	case err != nil && result.Range.Size == 0:
-		_, _ = fmt.Fprintf(out, "Sandbox: user, check failed (%v)\n", err)
-	case err != nil:
-		_, _ = fmt.Fprintf(out, "Sandbox: user, check failed for the restricted user IDs %s (%v)\n", result.Range, err)
-	case result.Incomplete:
-		err = errSandboxIncomplete
-		_, _ = fmt.Fprintf(out, "Sandbox: user, check incomplete for the restricted user IDs %s (%v)\n", result.Range, err)
-	default:
-		_, _ = fmt.Fprintf(out, "Sandbox: user, can use the restricted user IDs %s\n", result.Range)
-	}
-	return err
 }
 
 // workerCheckVerdict returns how the check ends after failed of total

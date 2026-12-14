@@ -39,7 +39,6 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/project"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
 	runtimeexec "github.com/dagucloud/dagu/v2/internal/runtime/executor"
-	"github.com/dagucloud/dagu/v2/internal/runtime/sandbox"
 	"github.com/dagucloud/dagu/v2/internal/runtime/workspacebundle"
 	"github.com/dagucloud/dagu/v2/internal/service/coordinator"
 	"github.com/spf13/cobra"
@@ -210,14 +209,6 @@ func newContext(cmd *cobra.Command, flags []commandLineFlag, runPlaced bool) (*C
 	var launch desktopLaunch
 	if isDesktopService(cfg) {
 		if launch, err = readDesktopLaunch(cmd); err != nil {
-			return nil, err
-		}
-	}
-	// A command that can run steps in this process checks the sandbox of its
-	// agent steps before it loads a workflow or touches state, also when
-	// its run then goes to a coordinator or a queue (Spec 103).
-	if runsSteps(cmd) {
-		if _, err := sandbox.CheckSandbox(cfg); err != nil {
 			return nil, err
 		}
 	}
@@ -802,19 +793,6 @@ func (c *Context) coordinatorEnabled() bool {
 		return c.Config.Coordinator.Enabled
 	}
 	return c.configLoader.CoordinatorEnabled()
-}
-
-// runsSteps reports whether cmd can run the steps of a run in this process:
-// start, retry, restart, exec, and test unless it only writes a test file.
-func runsSteps(cmd *cobra.Command) bool {
-	switch commandFamilyName(cmd) {
-	case "start", "retry", "restart", "exec":
-		return true
-	case "test":
-		initOnly, _ := cmd.Flags().GetBool(testInitFlag.name)
-		return !initOnly
-	}
-	return false
 }
 
 // coordinatorClient creates a coordinator client using the global peer

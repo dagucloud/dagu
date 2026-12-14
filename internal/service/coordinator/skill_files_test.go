@@ -220,7 +220,7 @@ func readSkill(t *testing.T, files runctx.SkillFiles, dagName, stepName, name st
 // gets no file again while the skill has a version that the worker keeps,
 // also after edits that go back and forth between two versions, and gets
 // the new version after an edit. A step of a local DAG of the attempt's file
-// gets the skills that it names (Spec 092).
+// gets the skills that it names (Spec 091).
 func TestFetchSkillFiles(t *testing.T) {
 	t.Parallel()
 	r := newSkillRun(t, skillRunOptions{})

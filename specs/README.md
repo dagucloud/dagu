@@ -90,7 +90,6 @@ It must not be treated as product behavior until implementation catches up.
 | [089: Node Targeting](089-node-targeting.md) | Partially implemented |
 | [090: Agent Tools](090-agent-tools.md) | Partially implemented |
 | [091: Agent Node](091-agent-node.md) | Partially implemented |
-| [092: Agent Runs on Workers](092-agent-workers.md) | Partially implemented |
 | [093: Model Connections](093-model-connections.md) | Partially implemented |
 | [094: Model Gateway](094-ai-gateway.md) | Partially implemented |
 | [095: MCP Servers](095-mcp-servers.md) | Partially implemented |
@@ -101,7 +100,7 @@ It must not be treated as product behavior until implementation catches up.
 | [100: Service Run History](100-service-run-history.md) | Implemented |
 | [101: Workflow Tests](101-workflow-tests.md) | Implemented |
 | [102: Projects](102-projects.md) | Not implemented |
-| [103: Agent Sandbox and Step Secrets](103-agent-sandbox.md) | Partially implemented |
+| [103: Step Secrets](103-step-secrets.md) | Partially implemented |
 | [105: Egress Proxy](105-egress-proxy.md) | Partially implemented |
 | [106: DAG Outputs](106-dag-outputs.md) | Implemented |
 | [107: Connections](107-connections.md) | Partially implemented |

@@ -25,7 +25,7 @@ import (
 	"google.golang.org/grpc/status"
 )
 
-// Spec 092, "The contract": a step on a worker gets every file of each skill
+// Spec 091, "The contract": a step on a worker gets every file of each skill
 // that it names, as the skills directory of the run's project holds it now.
 // The coordinator serves a skill only while the attempt runs, to a step of
 // the attempt's DAG or of a local DAG of its file that names it, after the

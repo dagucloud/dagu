@@ -1682,8 +1682,6 @@ export const baseGerman = {
     'Die Agent-CLI {provider} hat keine integrierten Tools.',
   'These built-in tools share YAML through an anchor or alias. Edit them in YAML.':
     'Diese integrierten Tools teilen YAML über einen Anker oder Alias. Bearbeite sie in YAML.',
-  'The agent CLI runs as a restricted user, on a host or worker with a sandbox.':
-    'Die Agent-CLI läuft als eingeschränkter Benutzer auf einem Host oder Worker mit Sandbox.',
   'Require a specific output format': 'Ein bestimmtes Ausgabeformat verlangen',
   'The answer takes the shape of a JSON schema, written as YAML.':
     'Die Antwort hat die Form eines JSON-Schemas, in YAML geschrieben.',
@@ -1852,7 +1850,6 @@ export const baseGerman = {
   'Tools of {step}': 'Werkzeuge von {step}',
   'Skills of {step}': 'Skills von {step}',
   'From the llm block of the DAG': 'Aus dem llm-Block des DAG',
-  'Runs in the sandbox': 'Läuft in der Sandbox',
   'Search for an action': 'Nach einer Aktion suchen',
   'Recently used': 'Zuletzt verwendet',
   Popular: 'Beliebt',

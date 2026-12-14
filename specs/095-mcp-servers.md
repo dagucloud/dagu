@@ -217,18 +217,21 @@ This spec does not define:
 
 - A workflow author names an MCP server the same way in every AI step and
   for every CLI that supports MCP.
-- A manager adds a server that takes a static token once. No DAG or file
-  holds the token, and an isolated agent never sees it.
-- The agent sees only the tools that the step allows.
+- A manager adds a server that takes a static token once. No DAG holds
+  the token. Dagu stores it encrypted, and the gateway of the step adds it
+  to each request that it sends. A step on the host that stores it can
+  read it, as [Static Credentials](#static-credentials) states.
+- The gateway offers and calls only the tools that the step allows.
 
 ## Overview
 
 This section is informative. The sections after it state the rules.
 
 A manager adds an MCP server with its token or headers once, as a
-connection. A step names the connection in `mcp_servers`. The agent
-reaches the server only through the MCP gateway of its step, which adds
-the credential and offers only the tools that the step allows.
+connection. A step names the connection in `mcp_servers`. Dagu gives the
+agent the MCP gateway of its step, not the server. The gateway adds the
+credential to each request that it sends, and offers only the tools that
+the step allows.
 
 ```mermaid
 sequenceDiagram
@@ -285,9 +288,10 @@ fixed headers.
 - The bound host is the host of `resource`. The gateway sends the values
   only there. The gateway, Test, Try it, and catalog reads send them only to
   `resource` itself, and follow no redirect.
-- A step that runs as the Dagu user can read the values, as Spec 093
-  [Policy](093-model-connections.md#policy) states for keys. Creating a
-  connection on such a server says so.
+- A step that runs as the Dagu user on the host that stores the values
+  can read them, as Spec 093 [Policy](093-model-connections.md#policy)
+  states for keys. Creating a connection on a server that runs DAGs
+  locally says so.
 - `resource` is a credential past its host, since its path or query can
   hold a secret. Dagu stores it encrypted, as the values. Responses,
   errors, audit entries, and the check-only reply of a worker's admission
@@ -384,7 +388,7 @@ Here `docs` and `tracker` are `mcp` connections of the step's project.
   starts, as [MCP Gateway](#mcp-gateway) states.
 - The [MCP gateway](#mcp-gateway) offers the agent only the tools in
   `tools`, or every listed tool when `tools` is left out. It refuses a call of another
-  tool. The agent never sees a tool that `tools` leaves out.
+  tool. Its tool list never names a tool that `tools` leaves out.
 - A server of a static connection is not a preset, so RFC 026 counts each
   of its tools as a write tool. Only an agent DAG waits for a person before
   a write tool. `chat.completion` and `harness.run` refuse a write tool
@@ -394,7 +398,7 @@ Here `docs` and `tracker` are `mcp` connections of the step's project.
 - An entry with `url` in place of `connection` is the inline entry of
   [Spec 090](090-agent-tools.md#mcp-servers). The DAG file names the
   server, so the step needs no connection. The gateway sends its header
-  values only to its `url`, and the agent never sees them.
+  values only to its `url`, and Dagu does not give them to the agent.
 
 ### CLIs
 
@@ -419,8 +423,9 @@ field 'steps.triage.with.provider': harness provider "pi" cannot use mcp_servers
 
 Each attempt of a step with `mcp_servers` has its own MCP gateway. The
 gateway holds the credential of each server, offers the agent only the
-tools that the step allows, and calls the server for the agent. The agent
-never holds a credential of a server.
+tools that the step allows, and calls the server for the agent. Dagu gives
+the agent the address and the secret of the gateway, not a credential of
+a server.
 
 An attempt is one run of the step's model loop or CLI: an attempt of
 [Spec 091](091-agent-node.md#terms) for `agent.run`, each provider that
@@ -608,8 +613,8 @@ The removal has limits:
 
 - A server can encode a value, such as in base64, so that the removal
   misses it.
-- A step that runs as the Dagu user can read the state of the host, the
-  stored credentials included, as Spec 093
+- A step that runs as the Dagu user on the host that stores the
+  credentials can read them, as Spec 093
   [Policy](093-model-connections.md#policy) states.
 - A server that trusts its network is safe only while the deployment lets
   the agent reach it neither directly nor through a proxy, as

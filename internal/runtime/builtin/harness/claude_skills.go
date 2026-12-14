@@ -17,7 +17,6 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
 	"github.com/dagucloud/dagu/v2/internal/runtime/executor"
-	"github.com/dagucloud/dagu/v2/internal/runtime/sandbox"
 	"github.com/dagucloud/dagu/v2/internal/skill"
 )
 
@@ -36,8 +35,7 @@ const claudeSkillTool = "Skill"
 const claudeSkillsDir = ".claude/skills"
 
 const (
-	// mountDirPerm and mountFilePerm let only the owner read the mount. With
-	// isolation, ShareReadOnlyTree then gives the restricted user read access.
+	// mountDirPerm and mountFilePerm let only the owner read the mount.
 	mountDirPerm  = 0o700
 	mountFilePerm = 0o400
 )
@@ -65,9 +63,9 @@ func noMount() skillMount {
 
 // mountSkills reads each skill of the step stepName as it is now and copies
 // its whole folder into <agent directory>/.claude/skills/<name>/, in a new
-// folder of the attempt that the CLI of step can read and cannot change. A
-// skill that is gone or refused fails the mount, and so does the end of ctx.
-func mountSkills(ctx context.Context, step *sandbox.Step, stepName string, entries []ir.SkillEntry) (skillMount, error) {
+// temp folder of the attempt. A skill that is gone or refused fails the
+// mount, and so does the end of ctx.
+func mountSkills(ctx context.Context, stepName string, entries []ir.SkillEntry) (skillMount, error) {
 	if len(entries) == 0 {
 		return noMount(), nil
 	}
@@ -75,14 +73,11 @@ func mountSkills(ctx context.Context, step *sandbox.Step, stepName string, entri
 	if err != nil {
 		return noMount(), err
 	}
-	dir, remove, err := step.ReadOnlyDir("dagu-claude-agent-")
+	dir, remove, err := newTempDir("dagu-claude-agent-")
 	if err != nil {
 		return noMount(), fmt.Errorf("create the agent directory: %w", err)
 	}
 	err = copySkills(ctx, dir, skills)
-	if err == nil {
-		err = step.ShareReadOnlyTree(ctx, dir)
-	}
 	// A stop that comes after the last check of a step still fails the mount.
 	if err == nil {
 		err = ctx.Err()
@@ -160,7 +155,7 @@ func (a *agentHarness) mountSkills(ctx context.Context, skills []ir.SkillEntry, 
 	mount := noMount()
 	stopped, err := a.whileSkillsLoad(ctx, func(ctx context.Context) error {
 		var err error
-		mount, err = a.dialect.mountSkills(ctx, sandbox.FromContext(ctx), a.step.Name, skills)
+		mount, err = a.dialect.mountSkills(ctx, a.step.Name, skills)
 		return err
 	})
 	if err != nil {

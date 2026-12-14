@@ -56,7 +56,7 @@ const (
 	// through its loopback listener (Spec 095 "On a Worker").
 	ConnectionConsumerMCPServersClaude = "mcp_servers.claude"
 	// ConnectionConsumerAgentRun is an agent.run step, which a worker runs
-	// under the contract of Spec 092, "agent.run on a worker". A DAG uses it
+	// under the contract of Spec 091, "agent.run on a worker". A DAG uses it
 	// with or without a connection.
 	ConnectionConsumerAgentRun = "agent.run"
 )

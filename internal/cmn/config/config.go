@@ -24,7 +24,6 @@ type Config struct {
 	Core            Core
 	OpenCode        OpenCodeConfig
 	Browser         BrowserConfig
-	Sandbox         SandboxConfig
 	AgentTools      AgentToolsConfig
 	AI              AIConfig
 	Server          Server

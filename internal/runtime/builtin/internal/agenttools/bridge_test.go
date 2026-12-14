@@ -22,7 +22,6 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/runctx"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
 	"github.com/dagucloud/dagu/v2/internal/runtime/executor"
-	"github.com/dagucloud/dagu/v2/internal/runtime/sandbox"
 	mcpsdk "github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -52,12 +51,6 @@ type childRuns struct {
 
 type childRun struct {
 	dag, params string
-	// outsideStep is true when the child run has no agent step in its
-	// context.
-	outsideStep bool
-	// parentWorkDir is the work directory of the run of the agent step
-	// that started the child run.
-	parentWorkDir string
 	// workDir is the work directory that the parent gives the child run.
 	workDir string
 	// definition is the text of the definition that the child run loads,
@@ -74,9 +67,7 @@ func (c *childRuns) Run(ctx context.Context, req executor.SubWorkflowRequest) (*
 	for seen := c.peak.Load(); now > seen && !c.peak.CompareAndSwap(seen, now); seen = c.peak.Load() {
 	}
 	c.mu.Lock()
-	parentWorkDir, _ := sandbox.ParentWorkDir(ctx)
-	c.runs = append(c.runs, childRun{dag: req.DAG.Name, params: req.Params, outsideStep: sandbox.FromContext(ctx) == nil,
-		parentWorkDir: parentWorkDir, workDir: req.WorkDir, definition: string(req.DAG.YamlData),
+	c.runs = append(c.runs, childRun{dag: req.DAG.Name, params: req.Params, workDir: req.WorkDir, definition: string(req.DAG.YamlData),
 		baseConfig: string(req.DAG.BaseConfigData), location: req.DAG.Location, sourceFile: req.DAG.SourceFile})
 	c.runIDs = append(c.runIDs, req.RunID)
 	hold := c.hold
@@ -133,8 +124,6 @@ func (c *childRuns) recorded() []childRun {
 }
 
 const (
-	// testWorkDir is the work directory of the run of the tests of the bridge.
-	testWorkDir = "/tmp/run-1"
 	// relaySecret stands for the relay secret of the attempt.
 	relaySecret = "relay-secret-value"
 	// testAttempt is the attempt that records each child run of childRuns.
@@ -172,11 +161,8 @@ func startTestBridgeWith(t *testing.T, runs *childRuns, maxToolCalls int, skills
 	}
 	base := executor.WithSubWorkflowRunner(context.Background(), runs)
 	ctx := runctx.NewContext(base, &ir.DAG{Name: "parent", LocalDAGs: locals}, "run-1", "/tmp/log",
-		runctx.WithRootDAGRun(ir.NewDAGRunRef("parent", "run-1")), runctx.WithWorkDir(testWorkDir), runctx.WithSkillsDir(skillsDir))
+		runctx.WithRootDAGRun(ir.NewDAGRunRef("parent", "run-1")), runctx.WithSkillsDir(skillsDir))
 	ctx = runtime.WithEnv(ctx, runtime.NewEnv(ctx, ir.Step{Name: "ask"}))
-	step, err := sandbox.Begin(ctx, sandbox.Request{StepName: "ask", Log: io.Discard})
-	require.NoError(t, err)
-	ctx = sandbox.WithStep(ctx, step)
 
 	registry, err := BuildAgentToolRegistry(ctx, []ir.ToolEntry{
 		{Kind: ir.ToolEntryDAG, Name: "lookup", DAG: "lookup", Params: map[string]ir.ToolParam{"ID": {Value: "c-42"}, "QUERY": {FromAI: true}}},
@@ -275,10 +261,9 @@ func TestBridgeAuth(t *testing.T) {
 }
 
 // tools/list returns the catalog with the inputs that the entries leave to
-// the agent. A call runs the DAG that the catalog checked as a child run
-// outside the sandbox, in a work directory of its own, with the fixed inputs
-// and the arguments of the agent as its params, and returns the outputs as
-// JSON, {} for none. An unknown tool, an argument for a fixed input and a
+// the agent. A call runs the DAG that the catalog checked as a child run, in
+// a work directory of its own, with the fixed inputs and the arguments of the
+// agent as its params, and returns the outputs as JSON, {} for none. An unknown tool, an argument for a fixed input and a
 // failed child run give a result with isError true that holds no secret, and
 // the bridge keeps serving. A call whose arguments hold a secret of the
 // run or of the attempt is refused before it reaches a child run.
@@ -336,7 +321,7 @@ func TestBridgeCallsTheTools(t *testing.T) {
 
 	recorded := runs.recorded()
 	require.Len(t, recorded, 3, "a refused call starts no child run")
-	assert.Equal(t, childRun{dag: "lookup", params: `{"ID":"c-42","QUERY":"refund"}`, outsideStep: true, parentWorkDir: testWorkDir,
+	assert.Equal(t, childRun{dag: "lookup", params: `{"ID":"c-42","QUERY":"refund"}`,
 		definition: "name: lookup\nsteps:\n  - run: echo lookup\n", baseConfig: "{}\n", sourceFile: "/srv/dags/lookup.yaml"}, recorded[0])
 	assert.Equal(t, "boom", recorded[2].dag)
 

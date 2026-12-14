@@ -387,7 +387,7 @@ validation errors.
 
 Dagu resolves `url` and the `headers` values when the step starts. A value can
 hold a value reference, such as a secret that the step gets
-([Spec 103](103-agent-sandbox.md#step-secrets)). Each reference is
+([Spec 103](103-step-secrets.md)). Each reference is
 replaced by its value once, by lookup alone: a value that a reference
 brings in is used as it is, even when it holds text such as `${NAME}`, no
 command runs, and no variable of the host process is read. A reference

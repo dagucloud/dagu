@@ -7,7 +7,6 @@ import (
 	"context"
 	"slices"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/dispatch"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/spec"
@@ -15,15 +14,11 @@ import (
 )
 
 // taskNeeds is what the definition of a task needs of the worker that
-// claims it. The sandbox need only places the run: a worker without a
-// sandbox fails a sandboxed agent step whatever the need says (Spec 103).
+// claims it.
 type taskNeeds struct {
 	// connectionConsumers are the connection consumers that the definition
 	// and its local DAGs use.
 	connectionConsumers []string
-	// sandbox is set when the definition or a local DAG has an agent.run
-	// step with sandbox: true (Spec 092).
-	sandbox bool
 }
 
 // loadTaskNeeds reads the needs of the definition of task. A definition that
@@ -34,7 +29,7 @@ func loadTaskNeeds(ctx context.Context, task *coordinatorv1.Task) taskNeeds {
 	if err != nil {
 		return taskNeeds{}
 	}
-	return taskNeeds{connectionConsumers: runConnectionConsumers(dag, task.NodeStep), sandbox: runNeedsSandbox(dag, task.NodeStep)}
+	return taskNeeds{connectionConsumers: runConnectionConsumers(dag, task.NodeStep)}
 }
 
 // runConnectionConsumers returns the connection consumers that a run of dag
@@ -67,17 +62,6 @@ func loadNeedsDAG(ctx context.Context, task *coordinatorv1.Task) (*ir.DAG, error
 	return spec.LoadYAML(ctx, []byte(task.Definition), opts...)
 }
 
-// runNeedsSandbox reports whether a run of dag, or of its command step with
-// nodes nodeStep when one is named, needs a worker with a sandbox. A
-// step that dag does not hold needs none here.
-func runNeedsSandbox(dag *ir.DAG, nodeStep string) bool {
-	if nodeStep == "" {
-		return dag.NeedsSandbox()
-	}
-	child, err := dag.NodeStepChild(nodeStep)
-	return err == nil && child.NeedsSandbox()
-}
-
 // apply records the needs on task, where a claim reads them. agent.run
 // alone needs no connection token.
 func (n taskNeeds) apply(task *coordinatorv1.Task) {
@@ -85,27 +69,15 @@ func (n taskNeeds) apply(task *coordinatorv1.Task) {
 	task.NeedsConnectionTokens = slices.ContainsFunc(n.connectionConsumers, func(consumer string) bool {
 		return consumer != spec.ConnectionConsumerAgentRun
 	})
-	task.NeedsSandbox = n.sandbox
 }
 
 // metByPoller reports whether a waiting poller's worker meets the needs.
 func (n taskNeeds) metByPoller(worker *workerInfo) bool {
-	return dispatch.RunsConnectionConsumers(worker.connectionConsumers, n.connectionConsumers) &&
-		dispatch.MeetsSandboxNeed(worker.sandboxMode, n.sandbox)
+	return dispatch.RunsConnectionConsumers(worker.connectionConsumers, n.connectionConsumers)
 }
 
 // metByRecord reports whether the worker of a heartbeat record meets the
 // needs.
 func (n taskNeeds) metByRecord(record dispatch.WorkerHeartbeatRecord) bool {
-	return dispatch.RunsConnectionConsumers(record.ConnectionConsumers, n.connectionConsumers) &&
-		dispatch.MeetsSandboxNeed(record.SandboxMode, n.sandbox)
-}
-
-// reportedSandboxMode returns the sandbox mode a worker reported, user, or
-// empty for any other value.
-func reportedSandboxMode(mode string) string {
-	if config.SandboxMode(mode) == config.SandboxModeUser {
-		return mode
-	}
-	return ""
+	return dispatch.RunsConnectionConsumers(record.ConnectionConsumers, n.connectionConsumers)
 }

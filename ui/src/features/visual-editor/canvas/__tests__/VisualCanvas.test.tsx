@@ -2623,16 +2623,6 @@ describe('VisualCanvas AI slots', () => {
     expect(props.onCommand).toHaveBeenLastCalledWith(opened('with.skills[5]'));
   });
 
-  it('marks an agent step that runs with the sandbox', () => {
-    const { unmount } = renderCanvas({ graph: askGraph({ sandbox: true }) });
-    expect(
-      screen.getByRole('img', { name: 'Runs in the sandbox' })
-    ).toBeInTheDocument();
-    unmount();
-    renderCanvas({ graph: agentGraph });
-    expect(screen.queryByTestId('ve-node-sandbox')).toBeNull();
-  });
-
   // The run view opens the read-only form of the step at the row.
   it('draws the same cards in a read-only view', () => {
     const { props } = renderCanvas({ graph: toolGraph, readOnly: true });

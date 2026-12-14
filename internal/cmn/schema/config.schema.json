@@ -221,33 +221,6 @@
     "browser": {
       "$ref": "#/definitions/BrowserDef"
     },
-    "sandbox": {
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "mode": {
-          "type": "string",
-          "enum": ["user"],
-          "description": "The sandbox of the host. With user, an agent step with sandbox: true runs as a restricted user from the range that starts at uid. Without the block, the host has no sandbox, and such a step fails before it starts."
-        },
-        "uid": {
-          "type": "integer",
-          "minimum": 1,
-          "maximum": 4294967294,
-          "default": 61000,
-          "description": "First user ID of the range of restricted users. The range holds no ID of the process. The group ID of each restricted user is its user ID."
-        },
-        "size": {
-          "type": "integer",
-          "minimum": 1,
-          "maximum": 1024,
-          "default": 128,
-          "description": "Number of restricted users of the range, from uid. Each sandboxed agent step runs as a free one."
-        }
-      },
-      "required": ["mode"],
-      "description": "The sandbox of agent steps with sandbox: true (Spec 103). Read from the configuration file only."
-    },
     "agent_tools": {
       "$ref": "#/definitions/AgentToolsDef"
     },

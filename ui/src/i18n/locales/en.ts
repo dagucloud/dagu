@@ -1649,8 +1649,6 @@ export const baseEnglish = {
     'The agent CLI {provider} has no built-in tools.',
   'These built-in tools share YAML through an anchor or alias. Edit them in YAML.':
     'These built-in tools share YAML through an anchor or alias. Edit them in YAML.',
-  'The agent CLI runs as a restricted user, on a host or worker with a sandbox.':
-    'The agent CLI runs as a restricted user, on a host or worker with a sandbox.',
   'Require a specific output format': 'Require a specific output format',
   'The answer takes the shape of a JSON schema, written as YAML.':
     'The answer takes the shape of a JSON schema, written as YAML.',
@@ -1825,7 +1823,6 @@ export const baseEnglish = {
   'Tools of {step}': 'Tools of {step}',
   'Skills of {step}': 'Skills of {step}',
   'From the llm block of the DAG': 'From the llm block of the DAG',
-  'Runs in the sandbox': 'Runs in the sandbox',
   'Search for an action': 'Search for an action',
   'Recently used': 'Recently used',
   Popular: 'Popular',

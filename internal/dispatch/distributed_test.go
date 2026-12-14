@@ -127,14 +127,3 @@ func TestWorkerHeartbeatMatches(t *testing.T) {
 		})
 	}
 }
-
-// A worker runs a task that needs a sandbox only when it reported user. One
-// that reports no mode or another value does not.
-func TestMeetsSandboxNeed(t *testing.T) {
-	t.Parallel()
-
-	for mode, want := range map[string]bool{"user": true, "off": false, "": false} {
-		assert.Equal(t, want, dispatch.MeetsSandboxNeed(mode, true), mode)
-		assert.True(t, dispatch.MeetsSandboxNeed(mode, false), mode)
-	}
-}

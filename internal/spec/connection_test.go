@@ -318,7 +318,7 @@ steps:
       fallback: [{provider: claude, connection: anthropic-main, model: claude-sonnet-4-6}]
 `, want: []string{spec.ConnectionConsumerModel, spec.ConnectionConsumerModelClaude, spec.ConnectionConsumerModelCodex}},
 		// A DAG with an agent.run step, also in a local DAG, goes only to a
-		// worker that runs agent.run (Spec 092).
+		// worker that runs agent.run (Spec 091).
 		{name: "AgentRunInLocalDAG", yaml: `
 steps:
   - action: dag.run

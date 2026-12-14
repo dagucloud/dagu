@@ -68,8 +68,7 @@ step keys, the adapters, and the short rules of
 [Spec 107: Connections](107-connections.md) for the broker, binding, and
 token delivery to workers, and [Spec 108](108-peer-transport.md) for the
 link between a worker and the coordinator.
-[Spec 091](091-agent-node.md), [Spec 092](092-agent-workers.md), and
-[Spec 103](103-agent-sandbox.md) define the steps and workers that use
+[Spec 091](091-agent-node.md) defines the steps and the workers that use
 the gateway.
 
 ## Scope
@@ -97,8 +96,8 @@ This spec does not define:
   [Spec 095](095-mcp-servers.md) and
   [RFC 026](../rfcs/026-mcp-tools-for-ai-steps.md).
 - the kinds and reasons of an `agent.run` attempt. See Spec 091.
-- the workers that run agent steps, and the network of a deployment. See
-  Spec 092.
+- what `agent.run` needs on a worker. See
+  [Spec 091](091-agent-node.md#agentrun-on-a-worker).
 - the egress proxy and its key injection. See
   [Spec 105](105-egress-proxy.md).
 
@@ -147,7 +146,7 @@ get the same checks, limits, masking, and audit line.
 For a step on a worker, the gateway runs in the coordinator, not in the
 worker or in the egress proxy:
 
-- The worker never holds the key (Spec 092), and a model connection never
+- The worker never holds the key (Spec 091), and a model connection never
   exports it (Spec 093). The MCP gateway of
   [Spec 095](095-mcp-servers.md#on-a-worker) keeps its credentials in the
   coordinator too.
@@ -176,7 +175,7 @@ single point of failure for their model requests.
 | An admin, and a manager of the project | Trusted. They add and rotate keys, as Spec 093 [Credentials](093-model-connections.md#credentials) states |
 | The coordinator and the server | Trusted. They hold the keys and use them |
 | The Dagu worker process | Trusted for the attempts dispatched to it. It never holds a key |
-| The CLI agent and its processes | Not trusted. See Spec 092 and Spec 103 |
+| The CLI agent and its processes | Not trusted. A prompt, a repository file, or a tool result can control it |
 | A worker with a stolen claim token or certificate | Trusted for the attempts that the token or certificate proves, while their leases last |
 | The provider | Trusted with the key and with the data of each request |
 
@@ -185,7 +184,7 @@ single point of failure for their model requests.
 | Threat | Control | What remains |
 | --- | --- | --- |
 | The agent reads the key. | The key stays in the gateway. The agent holds only the relay secret. | None. |
-| The agent sends the key or data to another host. | The gateway sends a request only to a bound host of the step's connection, with an operation of its protocol. | Data goes to the provider. Tools that the provider runs, such as its MCP connector or web fetch, let a request make the provider call other hosts, outside the network limits of Spec 092. See [Open Items](#open-items). |
+| The agent sends the key or data to another host. | The gateway sends a request only to a bound host of the step's connection, with an operation of its protocol. | Data goes to the provider. Tools that the provider runs, such as its MCP connector or web fetch, let a request make the provider call other hosts, outside the network limits of a deployment ([Spec 105](105-egress-proxy.md#deployment)). See [Open Items](#open-items). |
 | The agent uses the relay of another step or run. | Each relay has its own secret. The gateway checks the run, the step, and the connection. | None. |
 | The agent spends the quota of the key. | A run has a limit of open streams. A request has limits of bytes and time. | The agent can call each allowed operation while the attempt lasts, at the cost of the owner. |
 | The agent uses a model outside `allowed_models`. | The gateway reads the model of each request, and refuses a body that can select a model it cannot check: a body that is not a JSON object, repeats a key, or has a key that differs from `model`, `models`, or `fallbacks` only in letter case. | None. |
@@ -593,8 +592,7 @@ Code repeats a 401 that lacks this header. See
   run read at its start, so a change applies from the next run.
 - A process that cannot read the connection or decrypt its key fails the
   request with `connection_unavailable`.
-- The key is in the memory of the process of the run. An agent is safe
-  from it only with the sandbox of Spec 103. Spec 093
+- The key is in the memory of the process of the run. Spec 093
   [Policy](093-model-connections.md#policy) states what a step that runs as
   the Dagu user can read.
 

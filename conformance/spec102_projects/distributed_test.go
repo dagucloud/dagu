@@ -143,7 +143,7 @@ func TestProjectStepOnWorkerNode(t *testing.T) {
 	})
 }
 
-// TestProjectSkillOnWorker proves Spec 092 "The contract" in a project other
+// TestProjectSkillOnWorker proves Spec 091 "The contract" in a project other
 // than the default one: a step on a worker gets the skill that it names from
 // the skills directory of the run's project. The default project has no
 // skill of that name.

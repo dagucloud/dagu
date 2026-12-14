@@ -216,9 +216,8 @@ the connection of a model step in its status ([Runs](#runs)).
 This spec extends [Spec 107: Connections](107-connections.md) with the
 provider `model`. It uses [Spec 102: Projects](102-projects.md) for
 ownership and base config. [Spec 059](059-chat-completion.md),
-[Spec 067](067-harness.md), [Spec 091](091-agent-node.md), and
-[Spec 092](092-agent-workers.md) define the steps that use a model
-connection. [Spec 095](095-mcp-servers.md) and
+[Spec 067](067-harness.md), and [Spec 091](091-agent-node.md) define
+the steps that use a model connection. [Spec 095](095-mcp-servers.md) and
 [RFC 026](../rfcs/026-mcp-tools-for-ai-steps.md) give the same steps
 their MCP tools.
 
@@ -245,8 +244,6 @@ This spec does not define:
 - MCP servers. See Spec 095 and RFC 026.
 - the other keys of `chat.completion` (Spec 059), `harness.run`
   (Spec 067), and `agent.run` (Spec 091).
-- the agent sandbox and the restricted user. See
-  [Spec 103](103-agent-sandbox.md).
 - the egress proxy and its key injection. See Spec 105.
 
 ## Goal
@@ -665,8 +662,8 @@ admission with `protocol_mismatch`.
 
 ### Policy
 
-- An `agent.run` step never uses a CLI's own sign-in, with or without
-  the sandbox. Every agent provider of `agent.run` has an adapter
+- An `agent.run` step never uses a CLI's own sign-in. Every agent
+  provider of `agent.run` has an adapter
   (Spec 091), so an `agent.run` step always uses a model connection.
 - Any other step with no model connection uses the CLI's own sign-in, or
   the old keys of `chat.completion`.
@@ -676,11 +673,13 @@ admission with `protocol_mismatch`.
   entry of a chat step and to each `fallback` attempt of `harness.run`.
   It also fails an attempt of a custom harness, which no adapter can
   point at the gateway.
-- A step that runs as the Dagu user, an `agent.run` step without the
-  sandbox included (Spec 103), can read `<data_dir>`, which holds
-  `auth/encryption_key` by default. For such a step, a connection does
-  not hide its key from the agent or from DAG authors. Creating a connection
-  on such a server says so, as Spec 107 states.
+- A step runs as the Dagu user, an `agent.run` step included. On a host
+  that holds the connections, the coordinator or a server that runs DAGs
+  locally, a step can read `<data_dir>`, which holds
+  `auth/encryption_key` by default. There a connection does not hide its
+  key from the agent or from DAG authors. Creating a connection on a
+  server that runs DAGs locally says so, as Spec 107 states. A separate
+  worker never holds the key ([Spec 094](094-ai-gateway.md#where-the-gateway-runs)).
 
 ## Adapters
 
@@ -716,7 +715,7 @@ conformance test confirms them.
 | `claude` | `ANTHROPIC_BASE_URL`, `ANTHROPIC_API_KEY` | Every other `ANTHROPIC_` variable, every `CLAUDE_CODE_USE_` variable, `CLAUDE_CODE_OAUTH_TOKEN`. A new, empty `CLAUDE_CONFIG_DIR` for each attempt, with `--setting-sources user`, so no project or local settings file loads. `CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST=1`, so the CLI ignores the provider, endpoint, and credential variables of any settings file | `--model` | `--effort`: `low` to `max` |
 | `codex` | `-c model_provider=dagu`, and `model_providers.dagu` with the relay `base_url`, `wire_api = "responses"`, and `env_key`, a variable that holds the relay secret, as command-line overrides, which the CLI reads above its user and project config files | Every `OPENAI_` and `CODEX_` variable, `OPENAI_API_KEY`, `OPENAI_BASE_URL`, and `CODEX_API_KEY` among them. A new, empty `CODEX_HOME` for each attempt, so no login and no user config loads; a project config cannot set the provider | `-m` | `model_reasoning_effort`: the levels the model lists |
 | `opencode` | A `dagu` provider in `OPENCODE_CONFIG_CONTENT`, the only one of `enabled_providers`, with the AI SDK package of the protocol, the relay `baseURL`, and the secret as `{env:<variable>}` | Every `OPENCODE_` variable but `OPENCODE_PERMISSION`, `OPENCODE_AUTH_CONTENT`, `OPENCODE_API_KEY`, `OPENCODE_CONFIG`, and `OPENCODE_CONFIG_DIR` among them. `OPENCODE_DISABLE_PROJECT_CONFIG=1`, so no project config or project `.opencode` folder loads. A new, empty folder for each attempt as `XDG_CONFIG_HOME` and `XDG_DATA_HOME`, so no login and no global config loads | `-m dagu/<model>` | `--variant`, with the model marked as one that reasons, since opencode applies a variant only to such a model |
-| `pi` | A `dagu` provider in a generated `models.json`, the only file of a new `PI_CODING_AGENT_DIR` for each attempt that the CLI can read and cannot write or replace, with the relay `baseUrl`, the `api` of the protocol, and the secret as `$<variable>`. Sessions go to another new folder of the attempt, `PI_CODING_AGENT_SESSION_DIR` | `PI_CODING_AGENT_DIR`, `PI_CODING_AGENT_SESSION_DIR`, and `PI_PACKAGE_DIR`, so no login and no user settings load. Project-local files, with `--no-approve`, so no project settings, extensions, packages, or project skills load | `--provider dagu --model <model>` | `--thinking`: `low` to `xhigh`, with the model marked as one that reasons, since pi applies a level only to such a model |
+| `pi` | A `dagu` provider in a generated `models.json`, the only file of a new `PI_CODING_AGENT_DIR` for each attempt, with the relay `baseUrl`, the `api` of the protocol, and the secret as `$<variable>`. Sessions go to another new folder of the attempt, `PI_CODING_AGENT_SESSION_DIR` | `PI_CODING_AGENT_DIR`, `PI_CODING_AGENT_SESSION_DIR`, and `PI_PACKAGE_DIR`, so no login and no user settings load. Project-local files, with `--no-approve`, so no project settings, extensions, packages, or project skills load | `--provider dagu --model <model>` | `--thinking`: `low` to `xhigh`, with the model marked as one that reasons, since pi applies a level only to such a model |
 
 - The effort select offers the levels that both the CLI and the model
   accept. A level that the CLI does not accept fails validation with
@@ -766,7 +765,8 @@ conformance test confirms them.
   `models` or `fallbacks` fields of OpenRouter.
 - It maps the provider's answer to an unknown model to `model_unknown`,
   and a 401 to `key_rejected`.
-- For a step on a worker, it runs in the coordinator, as Specs 092 and
+- For a step on a worker, it runs in the coordinator, as Specs
+  [091](091-agent-node.md#agentrun-on-a-worker) and
   [094](094-ai-gateway.md#where-the-gateway-runs) state.
 - Every worker that serves the gateway reports the connection consumer
   `model` of Spec 094, and the consumer of each CLI

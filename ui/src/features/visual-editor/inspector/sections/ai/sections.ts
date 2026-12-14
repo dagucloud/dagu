@@ -47,7 +47,7 @@ const SECTIONS: Record<AiAction, readonly AiSection[]> = {
     {
       id: 'limits',
       title: 'Limits',
-      keys: ['max_tool_iterations', 'max_tool_calls', 'sandbox'],
+      keys: ['max_tool_iterations', 'max_tool_calls'],
     },
     { id: 'output', title: 'Output', keys: [] },
   ],

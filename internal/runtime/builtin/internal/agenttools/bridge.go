@@ -18,8 +18,6 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/masking"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	llmpkg "github.com/dagucloud/dagu/v2/internal/llm"
-	"github.com/dagucloud/dagu/v2/internal/runtime"
-	"github.com/dagucloud/dagu/v2/internal/runtime/sandbox"
 	mcpsdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -265,9 +263,9 @@ func (b *Bridge) handleCall(ctx context.Context, req *mcpsdk.CallToolRequest) (*
 	}
 	skillTool := b.executor.registry.isSkillTool(name)
 
-	// The call runs under the context of the step, as a child run outside the
-	// sandbox. A request that the client cancels ends the call too.
-	callCtx, cancel := context.WithCancel(sandbox.ForChildRun(b.ctx, runtime.GetDAGContext(b.ctx).RunWorkDir))
+	// The call runs under the context of the step, as a child run. A request
+	// that the client cancels ends the call too.
+	callCtx, cancel := context.WithCancel(b.ctx)
 	defer cancel()
 	stop := context.AfterFunc(ctx, cancel)
 	defer stop()

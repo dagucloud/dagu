@@ -6,13 +6,9 @@ package runctx_test
 import (
 	"context"
 	"encoding/json"
-	"io"
-	"maps"
 	"os"
 	"path/filepath"
 	"runtime"
-	"slices"
-	"strconv"
 	"testing"
 	"time"
 
@@ -22,8 +18,6 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/runctx"
-	"github.com/dagucloud/dagu/v2/internal/runtime/sandbox"
-	secretref "github.com/dagucloud/dagu/v2/internal/secret/ref"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -314,20 +308,13 @@ func TestNewContext_DAGRunWorkDir(t *testing.T) {
 }
 
 // The payload file of a webhook run reaches the steps as WEBHOOK_PAYLOAD_FILE.
-// The variable alone, which a workflow can set, names no payload file.
 func TestNewContext_WebhookPayloadFile(t *testing.T) {
 	t.Parallel()
 
 	const payloadFile = "/tmp/dagu-webhook-1/payload"
 	ctx := runctx.NewContext(context.Background(), &ir.DAG{Name: "test-dag"}, "run-1", "test.log",
 		runctx.WithWebhookPayloadFile(payloadFile))
-	rCtx := runctx.GetContext(ctx)
-	assert.Equal(t, payloadFile, rCtx.WebhookPayloadFile)
-	assert.Equal(t, payloadFile, rCtx.UserEnvsMap()[runenv.EnvKeyWebhookPayloadFile])
-
-	dag := &ir.DAG{Name: "test-dag", Env: []string{runenv.EnvKeyWebhookPayloadFile + "=/etc/passwd"}}
-	ctx = runctx.NewContext(context.Background(), dag, "run-1", "test.log")
-	assert.Empty(t, runctx.GetContext(ctx).WebhookPayloadFile)
+	assert.Equal(t, payloadFile, runctx.GetContext(ctx).UserEnvsMap()[runenv.EnvKeyWebhookPayloadFile])
 }
 
 func TestNewContext_DAGRunArtifactsDir(t *testing.T) {
@@ -752,59 +739,4 @@ func TestInferredSkillToolsStayOutOfSharedDAGEnvironment(t *testing.T) {
 	require.Equal(t, "/worker/bin", rCtx.HarnessSkillToolEnvs["PATH"])
 	require.Equal(t, "/worker/manifest.json", rCtx.HarnessSkillToolEnvs["DAGU_TOOLS_MANIFEST"])
 	require.NotContains(t, rCtx.PassableEnvs(), "PATH=/worker/bin")
-}
-
-// A child run that an agent step started has the git setting of a run with
-// an agent step, also when it has no agent step of its own (Spec 103).
-func TestNewContextChildOfAgentGetsGitSafety(t *testing.T) {
-	t.Parallel()
-
-	parent := runctx.NewContext(context.Background(), &ir.DAG{Name: "agent"}, "run-1", "")
-	step, err := sandbox.Begin(parent, sandbox.Request{StepName: "ask", Log: io.Discard})
-	require.NoError(t, err)
-	gitSafety := func(ctx context.Context) bool {
-		scope := runctx.GetContext(runctx.NewContext(ctx, &ir.DAG{Name: "tool"}, "child-1", "")).EnvScope
-		count, _ := scope.Get("GIT_CONFIG_COUNT")
-		n, err := strconv.Atoi(count)
-		if err != nil || n < 1 {
-			return false
-		}
-		key, _ := scope.Get("GIT_CONFIG_KEY_" + strconv.Itoa(n-1))
-		return key == "safe.bareRepository"
-	}
-
-	assert.True(t, gitSafety(sandbox.ForChildRun(sandbox.WithStep(parent, step), t.TempDir())))
-	assert.False(t, gitSafety(context.Background()), "a run with no agent step keeps git as it is")
-}
-
-// The git setting of a child run that an agent step started extends a secret
-// GIT_CONFIG_PARAMETERS as a secret: a step whose list does not name it does
-// not get it, and masking keeps its value before the setting (Spec 103).
-func TestNewContextChildOfAgentGitSafetyKeepsSecret(t *testing.T) {
-	t.Parallel()
-
-	const params = "'http.extraHeader=Authorization: Bearer tok3n'"
-	dag := &ir.DAG{
-		Name:            "tool",
-		Secrets:         []secretref.Ref{{Name: "GIT_CONFIG_PARAMETERS", Provider: "env", Key: "X"}},
-		SecretStepScope: true,
-		Steps:           []ir.Step{{Name: "push", Secrets: []string{"GIT_CONFIG_PARAMETERS"}}, {Name: "plain"}},
-	}
-	parent := runctx.NewContext(context.Background(), &ir.DAG{Name: "agent"}, "run-1", "")
-	step, err := sandbox.Begin(parent, sandbox.Request{StepName: "ask", Log: io.Discard})
-	require.NoError(t, err)
-	ctx := sandbox.ForChildRun(sandbox.WithStep(parent, step), t.TempDir())
-	rCtx := runctx.GetContext(runctx.NewContext(ctx, dag, "child-1", "",
-		runctx.WithSecrets([]string{"GIT_CONFIG_PARAMETERS=" + params})))
-
-	entry, ok := rCtx.StepContext(dag.Steps[0]).EnvScope.GetEntry("GIT_CONFIG_PARAMETERS")
-	require.True(t, ok)
-	assert.Equal(t, params+" 'safe.bareRepository=explicit'", entry.Value)
-	assert.Equal(t, cmnvalue.EnvSourceSecret, entry.Source)
-
-	plain := rCtx.StepContext(dag.Steps[1]).EnvScope
-	for _, env := range plain.ToSlice() {
-		assert.NotContains(t, env, "tok3n", "the step does not list the secret")
-	}
-	assert.Contains(t, slices.Collect(maps.Values(plain.AllSecrets())), params, "masking keeps the value before the setting")
 }
