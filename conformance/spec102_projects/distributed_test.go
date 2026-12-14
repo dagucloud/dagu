@@ -8,10 +8,12 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -139,6 +141,69 @@ func TestProjectStepOnWorkerNode(t *testing.T) {
 		}, harness.WaitTimeout(t), 100*time.Millisecond)
 		ranOn(t, marker, "@project-"+weatherID)
 	})
+}
+
+// TestProjectSkillOnWorker proves Spec 092 "The contract" in a project other
+// than the default one: a step on a worker gets the skill that it names from
+// the skills directory of the run's project. The default project has no
+// skill of that name.
+func TestProjectSkillOnWorker(t *testing.T) {
+	t.Parallel()
+
+	const body = "Report the rain in millimetres."
+	var mu sync.Mutex
+	var toolResult string
+	calls := 0
+	llm := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Messages []struct {
+				Role    string `json:"role"`
+				Content string `json:"content"`
+			} `json:"messages"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		mu.Lock()
+		calls++
+		first := calls == 1
+		if last := req.Messages[len(req.Messages)-1]; last.Role == "tool" {
+			toolResult = last.Content
+		}
+		mu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		if first {
+			_, _ = w.Write([]byte(`{"choices":[{"message":{"role":"assistant","content":"","tool_calls":[` +
+				`{"id":"call_1","type":"function","function":{"name":"load_skill","arguments":"{\"name\":\"rain\"}"}}` +
+				`]},"finish_reason":"tool_calls"}]}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"choices":[{"message":{"role":"assistant","content":"done"},"finish_reason":"stop"}]}`))
+	}))
+	defer llm.Close()
+
+	in := newLibraryInstall(t)
+	in.write(t, "projects/weather/skills/rain/SKILL.md", "---\nname: rain\ndescription: How to report rain\n---\n"+body+"\n")
+	in.write(t, "projects/weather/ask.yaml", fmt.Sprintf(`worker_selector:
+  gpu: "true"
+steps:
+  - id: ask
+    action: chat.completion
+    with:
+      prompt: How much rain fell?
+      provider: local
+      model: test-model
+      base_url: %s
+      skills: [rain]
+`, llm.URL))
+	stop := startCluster(t, in)
+	defer stop()
+
+	in.run(true, []string{"DAGU_CHECK_UPDATES=false"}, "start", "--project", "weather", "ask").ExpectExitCode(0)
+	mu.Lock()
+	defer mu.Unlock()
+	require.Contains(t, toolResult, body)
 }
 
 // ranOn reads the log path a step wrote to marker, requires that the step

@@ -305,15 +305,36 @@ func TestClaudeSkills(t *testing.T) {
 	require.NotEmpty(t, skills[0].Hash)
 }
 
-// A skill that changed after the run named its version fails the attempt
-// with skills_mount before the CLI starts, and the error names the skill. A
-// step before the agent step edits the skill (Spec 091 §Status, §Skills).
+// A step mounts each skill as the skills directory holds it when the step
+// starts: a step before the agent step edits the skill, and the agent gets
+// the edited SKILL.md. The record names the version that the step mounted
+// (Spec 090 §Skill list, Spec 091 §Skills).
 func TestClaudeSkillChanged(t *testing.T) {
 	t.Parallel()
 	p := newProject(t)
-	result := p.start("skills_changed.yaml")
+	p.start("skills_changed.yaml").ExpectExitCode(0)
+
+	edited, err := fileutil.ReadFile(p.dagu.ProjectPath("skills/review-guide/SKILL.md"))
+	require.NoError(t, err)
+	require.Contains(t, string(edited), "Edited after the run started.")
+	require.Equal(t, string(edited), p.file("mounted-review-guide.md"))
+
+	node := p.node("skills_changed", "review")
+	loaded, mounted := node.Step.AgentRun.CLI.Skills, node.SkillDefinitions
+	require.Len(t, loaded, 1)
+	require.Len(t, mounted, 1)
+	require.NotEqual(t, loaded[0].Hash, mounted[0].Hash, "the record names the edited version")
+}
+
+// A skill that no longer exists when the step starts fails the attempt with
+// skills_mount before the CLI starts, and the error names the skill (Spec
+// 091 §Skills).
+func TestClaudeSkillRemoved(t *testing.T) {
+	t.Parallel()
+	p := newProject(t)
+	result := p.start("skills_removed.yaml")
 	result.ExpectNonZeroExitCode()
 	require.Contains(t, result.Stdout()+result.Stderr(),
-		`agent attempt ended error (skills_mount): skill "review-guide" changed after the run took version`)
+		`agent attempt ended error (skills_mount): skill "review-guide" no longer exists in the skills directory`)
 	require.Zero(t, p.attempts(), "the CLI did not start")
 }
