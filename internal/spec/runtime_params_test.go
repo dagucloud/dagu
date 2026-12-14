@@ -392,8 +392,7 @@ func TestResolveLegacyRuntimePairs_InternalOverridesLastWriteWins(t *testing.T) 
 	t.Parallel()
 
 	pairs, err := resolveLegacyRuntimePairs(
-		nil,
-		nil,
+		&dagParamPlan{},
 		`WEBHOOK_PAYLOAD=first`,
 		[]string{`WEBHOOK_PAYLOAD=second`},
 	)
@@ -407,8 +406,7 @@ func TestResolveLegacyRuntimePairs_WebhookHeadersInternalOverridesLastWriteWins(
 	t.Parallel()
 
 	pairs, err := resolveLegacyRuntimePairs(
-		nil,
-		nil,
+		&dagParamPlan{},
 		`WEBHOOK_HEADERS=first`,
 		[]string{`WEBHOOK_HEADERS=second`},
 	)
@@ -465,7 +463,9 @@ steps:
 	assert.Contains(t, err.Error(), "regoin")
 }
 
-func TestResolveRuntimeParams_AcceptsAnythingWhenNoParamsDeclared(t *testing.T) {
+// A param becomes an environment variable of every step, so a DAG that
+// declares no named params takes none.
+func TestResolveRuntimeParams_RejectsNamedParamWhenNoneDeclared(t *testing.T) {
 	t.Parallel()
 
 	yaml := []byte(`
@@ -479,9 +479,12 @@ steps:
 	require.NoError(t, err)
 	dag.YamlData = yaml
 
-	resolved, err := ResolveRuntimeParams(context.Background(), dag, "foo=bar baz=qux", ResolveRuntimeParamsOptions{})
+	_, err = ResolveRuntimeParams(context.Background(), dag, "foo=bar", ResolveRuntimeParamsOptions{})
+	require.ErrorContains(t, err, `unknown parameter(s): "foo"; the DAG declares no named parameters`)
+
+	resolved, err := ResolveRuntimeParams(context.Background(), dag, "first second", ResolveRuntimeParamsOptions{})
 	require.NoError(t, err)
-	assert.NotNil(t, resolved)
+	assert.Equal(t, []string{"1=first", "2=second"}, resolved.Params)
 }
 
 func TestResolveRuntimeParams_RejectsUnknownViaJSON_InlineTyped(t *testing.T) {

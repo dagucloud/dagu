@@ -8788,6 +8788,9 @@
           },
           "description": "Explicit chat messages."
         },
+        "system": {
+          "$ref": "#/definitions/llmConfig/properties/system"
+        },
         "dags": {
           "$ref": "#/definitions/llmConfig/properties/dags"
         },
@@ -8804,6 +8807,28 @@
         },
         "tool_result_max_bytes": {
           "$ref": "#/definitions/llmConfig/properties/tool_result_max_bytes"
+        },
+        "max_tool_iterations": {
+          "type": ["integer", "null"],
+          "minimum": 1,
+          "description": "Maximum tool-calling rounds of the step, 10 by default."
+        },
+        "temperature": {
+          "type": ["number", "null"],
+          "minimum": 0,
+          "maximum": 2,
+          "description": "Controls randomness in responses (0.0-2.0). Lower values are more deterministic."
+        },
+        "top_p": {
+          "type": ["number", "null"],
+          "minimum": 0,
+          "maximum": 1,
+          "description": "Nucleus sampling parameter (0.0-1.0). Alternative to temperature for controlling randomness."
+        },
+        "max_tokens": {
+          "type": ["integer", "null"],
+          "minimum": 1,
+          "description": "Maximum number of tokens to generate in the response."
         },
         "files": {
           "$ref": "#/definitions/modelFiles"

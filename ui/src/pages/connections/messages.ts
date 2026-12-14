@@ -265,8 +265,8 @@ export const connectionMessages = defineMessages({
     'A comma does not separate scopes: {scopes}. Separate scopes with spaces.':
       'A comma does not separate scopes: {scopes}. Separate scopes with spaces.',
     'Any MCP server': 'Any MCP server',
-    'Any remote MCP server that follows the MCP authorization spec, by its URL.':
-      'Any remote MCP server that follows the MCP authorization spec, by its URL.',
+    'Any remote MCP server, by its URL, with a sign-in, a token, or headers.':
+      'Any remote MCP server, by its URL, with a sign-in, a token, or headers.',
     'Connect an MCP server': 'Connect an MCP server',
     'Try again with DCR': 'Try again with DCR',
     'Enter a full URL, such as https://mcp.example.com/mcp.':
@@ -425,6 +425,48 @@ export const connectionMessages = defineMessages({
     'A project already has a connection on this key, so Share picks projects one by one.':
       'A project already has a connection on this key, so Share picks projects one by one.',
     'Each project created later': 'Each project created later',
+    'Sign in': 'Sign in',
+    'Sign in with OAuth, for a server that follows the MCP specification for sign-in.':
+      'Sign in with OAuth, for a server that follows the MCP specification for sign-in.',
+    'A token that Dagu sends as authorization: Bearer.':
+      'A token that Dagu sends as authorization: Bearer.',
+    Headers: 'Headers',
+    'Fixed headers, such as an API key header.':
+      'Fixed headers, such as an API key header.',
+    'No credential, for a server that needs none.':
+      'No credential, for a server that needs none.',
+    Credential: 'Credential',
+    'Name of header {number}': 'Name of header {number}',
+    'Value of header {number}': 'Value of header {number}',
+    'Remove header {number}': 'Remove header {number}',
+    'A header name starts with a letter, and has up to 64 letters, digits, and hyphens.':
+      'A header name starts with a letter, and has up to 64 letters, digits, and hyphens.',
+    'Add header': 'Add header',
+    'At most {limit} headers. Dagu never shows a value again.':
+      'At most {limit} headers. Dagu never shows a value again.',
+    'Dagu lists the server’s tools when the connection is created, and sends the credential only to this URL. Pages show only its host.':
+      'Dagu lists the server’s tools when the connection is created, and sends the credential only to this URL. Pages show only its host.',
+    'Token set': 'Token set',
+    'Headers {names}': 'Headers {names}',
+    'No credential': 'No credential',
+    'Could not list the tools.': 'Could not list the tools.',
+    '1 tool': '1 tool',
+    '{count} tools': '{count} tools',
+    'Rotate the credential of {name}': 'Rotate the credential of {name}',
+    'The new values replace every stored one, and Dagu lists the server’s tools with them.':
+      'The new values replace every stored one, and Dagu lists the server’s tools with them.',
+    'Could not rotate the credential.': 'Could not rotate the credential.',
+    'Rotate credentials': 'Rotate credentials',
+    'Credential rejected': 'Credential rejected',
+    'Remove {name}? Its credential and tool list are deleted, and DAGs that name it fail when they start.':
+      'Remove {name}? Its credential and tool list are deleted, and DAGs that name it fail when they start.',
+    'Two headers have the name {name}. Header names ignore case.':
+      'Two headers have the name {name}. Header names ignore case.',
+    'New MCP server URL': 'New MCP server URL',
+    'The connection holds no URL that Dagu can read. Enter the server’s URL again.':
+      'The connection holds no URL that Dagu can read. Enter the server’s URL again.',
+    'Optional. Leave it empty to keep the URL of {host}.':
+      'Optional. Leave it empty to keep the URL of {host}.',
   },
   'zh-CN': {
     Account: '账号',
@@ -676,8 +718,8 @@ export const connectionMessages = defineMessages({
     'A comma does not separate scopes: {scopes}. Separate scopes with spaces.':
       '逗号不能分隔权限范围：{scopes}。请用空格分隔权限范围。',
     'Any MCP server': '任意 MCP 服务器',
-    'Any remote MCP server that follows the MCP authorization spec, by its URL.':
-      '任意遵循 MCP 授权规范的远程 MCP 服务器，按其 URL 配置。',
+    'Any remote MCP server, by its URL, with a sign-in, a token, or headers.':
+      '任意远程 MCP 服务器，按其 URL 配置，可使用登录、令牌或请求头。',
     'Connect an MCP server': '连接 MCP 服务器',
     'Try again with DCR': '改用 DCR 重试',
     'Enter a full URL, such as https://mcp.example.com/mcp.':
@@ -831,6 +873,48 @@ export const connectionMessages = defineMessages({
     'A project already has a connection on this key, so Share picks projects one by one.':
       '已有项目在此密钥上有连接，因此只能逐个选择项目共享。',
     'Each project created later': '之后创建的每个项目',
+    'Sign in': '登录',
+    'Sign in with OAuth, for a server that follows the MCP specification for sign-in.':
+      '通过 OAuth 登录，适用于遵循 MCP 授权规范的服务器。',
+    'A token that Dagu sends as authorization: Bearer.':
+      'Dagu 以 authorization: Bearer 发送的令牌。',
+    Headers: '请求头',
+    'Fixed headers, such as an API key header.':
+      '固定的请求头，例如 API 密钥头。',
+    'No credential, for a server that needs none.':
+      '无凭据，适用于不需要凭据的服务器。',
+    Credential: '凭据',
+    'Name of header {number}': '请求头 {number} 的名称',
+    'Value of header {number}': '请求头 {number} 的值',
+    'Remove header {number}': '移除请求头 {number}',
+    'A header name starts with a letter, and has up to 64 letters, digits, and hyphens.':
+      '请求头名称以字母开头，最多 64 个字母、数字和连字符。',
+    'Add header': '添加请求头',
+    'At most {limit} headers. Dagu never shows a value again.':
+      '最多 {limit} 个请求头。Dagu 不会再次显示任何值。',
+    'Dagu lists the server’s tools when the connection is created, and sends the credential only to this URL. Pages show only its host.':
+      '创建连接时 Dagu 会列出服务器的工具，并且只把凭据发送到此 URL。页面只显示其主机。',
+    'Token set': '已设置令牌',
+    'Headers {names}': '请求头 {names}',
+    'No credential': '无凭据',
+    'Could not list the tools.': '无法列出工具。',
+    '1 tool': '1 个工具',
+    '{count} tools': '{count} 个工具',
+    'Rotate the credential of {name}': '轮换 {name} 的凭据',
+    'The new values replace every stored one, and Dagu lists the server’s tools with them.':
+      '新值将替换所有已存储的值，Dagu 会用它们列出服务器的工具。',
+    'Could not rotate the credential.': '无法轮换凭据。',
+    'Rotate credentials': '轮换凭据',
+    'Credential rejected': '凭据被拒绝',
+    'Remove {name}? Its credential and tool list are deleted, and DAGs that name it fail when they start.':
+      '移除 {name}？其凭据和工具列表将被删除，引用它的 DAG 将在启动时失败。',
+    'Two headers have the name {name}. Header names ignore case.':
+      '有两个请求头名为 {name}。请求头名称不区分大小写。',
+    'New MCP server URL': '新的 MCP 服务器 URL',
+    'The connection holds no URL that Dagu can read. Enter the server’s URL again.':
+      '此连接没有 Dagu 可读取的 URL。请重新输入服务器的 URL。',
+    'Optional. Leave it empty to keep the URL of {host}.':
+      '可选。留空则保留 {host} 的 URL。',
   },
   ja: {
     Account: 'アカウント',
@@ -1094,8 +1178,8 @@ export const connectionMessages = defineMessages({
     'A comma does not separate scopes: {scopes}. Separate scopes with spaces.':
       'カンマではスコープを区切れません: {scopes}。スコープはスペースで区切ってください。',
     'Any MCP server': '任意の MCP サーバー',
-    'Any remote MCP server that follows the MCP authorization spec, by its URL.':
-      'MCP 認可仕様に従う任意のリモート MCP サーバー。URL で指定します。',
+    'Any remote MCP server, by its URL, with a sign-in, a token, or headers.':
+      '任意のリモート MCP サーバー。URL で指定し、サインイン、トークン、ヘッダーのいずれかを使います。',
     'Connect an MCP server': 'MCP サーバーに接続',
     'Try again with DCR': 'DCR で再試行',
     'Enter a full URL, such as https://mcp.example.com/mcp.':
@@ -1255,6 +1339,49 @@ export const connectionMessages = defineMessages({
     'A project already has a connection on this key, so Share picks projects one by one.':
       'このキーの接続を持つプロジェクトがあるため、共有先はプロジェクトを個別に選びます。',
     'Each project created later': '今後作成される各プロジェクト',
+    'Sign in': 'サインイン',
+    'Sign in with OAuth, for a server that follows the MCP specification for sign-in.':
+      'OAuth でサインインします。MCP 認可仕様に従うサーバー向けです。',
+    'A token that Dagu sends as authorization: Bearer.':
+      'Dagu が authorization: Bearer として送るトークン。',
+    Headers: 'ヘッダー',
+    'Fixed headers, such as an API key header.':
+      'API キーのヘッダーなどの固定ヘッダー。',
+    'No credential, for a server that needs none.':
+      '認証情報なし。認証情報が不要なサーバー向けです。',
+    Credential: '認証情報',
+    'Name of header {number}': 'ヘッダー {number} の名前',
+    'Value of header {number}': 'ヘッダー {number} の値',
+    'Remove header {number}': 'ヘッダー {number} を削除',
+    'A header name starts with a letter, and has up to 64 letters, digits, and hyphens.':
+      'ヘッダー名は英字で始まり、英数字とハイフンで最大 64 文字です。',
+    'Add header': 'ヘッダーを追加',
+    'At most {limit} headers. Dagu never shows a value again.':
+      'ヘッダーは最大 {limit} 個です。Dagu が値を再び表示することはありません。',
+    'Dagu lists the server’s tools when the connection is created, and sends the credential only to this URL. Pages show only its host.':
+      '接続の作成時に Dagu はサーバーのツールを一覧し、認証情報はこの URL にだけ送ります。ページにはホストだけが表示されます。',
+    'Token set': 'トークン設定済み',
+    'Headers {names}': 'ヘッダー {names}',
+    'No credential': '認証情報なし',
+    'Could not list the tools.': 'ツールを一覧できませんでした。',
+    '1 tool': 'ツール 1 個',
+    '{count} tools': 'ツール {count} 個',
+    'Rotate the credential of {name}': '{name} の認証情報をローテーション',
+    'The new values replace every stored one, and Dagu lists the server’s tools with them.':
+      '新しい値が保存済みの値をすべて置き換え、Dagu はそれを使ってサーバーのツールを一覧します。',
+    'Could not rotate the credential.':
+      '認証情報をローテーションできませんでした。',
+    'Rotate credentials': '認証情報をローテーション',
+    'Credential rejected': '認証情報が拒否されました',
+    'Remove {name}? Its credential and tool list are deleted, and DAGs that name it fail when they start.':
+      '{name} を削除しますか？認証情報とツール一覧が削除され、これを指定する DAG は開始時に失敗します。',
+    'Two headers have the name {name}. Header names ignore case.':
+      '2 つのヘッダーが {name} という名前です。ヘッダー名は大文字と小文字を区別しません。',
+    'New MCP server URL': '新しい MCP サーバー URL',
+    'The connection holds no URL that Dagu can read. Enter the server’s URL again.':
+      'この接続には Dagu が読み取れる URL がありません。サーバーの URL を再入力してください。',
+    'Optional. Leave it empty to keep the URL of {host}.':
+      '任意。空欄のままにすると {host} の URL を維持します。',
   },
   de: {
     Account: 'Konto',
@@ -1522,8 +1649,8 @@ export const connectionMessages = defineMessages({
     'A comma does not separate scopes: {scopes}. Separate scopes with spaces.':
       'Ein Komma trennt keine Scopes: {scopes}. Trennen Sie Scopes durch Leerzeichen.',
     'Any MCP server': 'Beliebiger MCP-Server',
-    'Any remote MCP server that follows the MCP authorization spec, by its URL.':
-      'Jeder entfernte MCP-Server, der der MCP-Autorisierungsspezifikation folgt, über seine URL.',
+    'Any remote MCP server, by its URL, with a sign-in, a token, or headers.':
+      'Jeder entfernte MCP-Server, über seine URL, mit Anmeldung, Token oder Headern.',
     'Connect an MCP server': 'MCP-Server verbinden',
     'Try again with DCR': 'Mit DCR erneut versuchen',
     'Enter a full URL, such as https://mcp.example.com/mcp.':
@@ -1688,6 +1815,49 @@ export const connectionMessages = defineMessages({
     'A project already has a connection on this key, so Share picks projects one by one.':
       'Ein Projekt hat bereits eine Verbindung auf diesem Schlüssel, daher wählt Teilen Projekte einzeln.',
     'Each project created later': 'Jedes später erstellte Projekt',
+    'Sign in': 'Anmelden',
+    'Sign in with OAuth, for a server that follows the MCP specification for sign-in.':
+      'Mit OAuth anmelden, für einen Server, der der MCP-Autorisierungsspezifikation folgt.',
+    'A token that Dagu sends as authorization: Bearer.':
+      'Ein Token, das Dagu als authorization: Bearer sendet.',
+    Headers: 'Header',
+    'Fixed headers, such as an API key header.':
+      'Feste Header, etwa ein API-Schlüssel-Header.',
+    'No credential, for a server that needs none.':
+      'Keine Anmeldedaten, für einen Server, der keine braucht.',
+    Credential: 'Anmeldedaten',
+    'Name of header {number}': 'Name von Header {number}',
+    'Value of header {number}': 'Wert von Header {number}',
+    'Remove header {number}': 'Header {number} entfernen',
+    'A header name starts with a letter, and has up to 64 letters, digits, and hyphens.':
+      'Ein Headername beginnt mit einem Buchstaben und hat bis zu 64 Buchstaben, Ziffern und Bindestriche.',
+    'Add header': 'Header hinzufügen',
+    'At most {limit} headers. Dagu never shows a value again.':
+      'Höchstens {limit} Header. Dagu zeigt keinen Wert erneut an.',
+    'Dagu lists the server’s tools when the connection is created, and sends the credential only to this URL. Pages show only its host.':
+      'Dagu listet die Tools des Servers, wenn die Verbindung erstellt wird, und sendet die Anmeldedaten nur an diese URL. Seiten zeigen nur ihren Host.',
+    'Token set': 'Token gesetzt',
+    'Headers {names}': 'Header {names}',
+    'No credential': 'Keine Anmeldedaten',
+    'Could not list the tools.': 'Die Tools konnten nicht gelistet werden.',
+    '1 tool': '1 Tool',
+    '{count} tools': '{count} Tools',
+    'Rotate the credential of {name}': 'Anmeldedaten von {name} rotieren',
+    'The new values replace every stored one, and Dagu lists the server’s tools with them.':
+      'Die neuen Werte ersetzen alle gespeicherten, und Dagu listet damit die Tools des Servers.',
+    'Could not rotate the credential.':
+      'Die Anmeldedaten konnten nicht rotiert werden.',
+    'Rotate credentials': 'Anmeldedaten rotieren',
+    'Credential rejected': 'Anmeldedaten abgelehnt',
+    'Remove {name}? Its credential and tool list are deleted, and DAGs that name it fail when they start.':
+      '{name} entfernen? Die Anmeldedaten und die Tool-Liste werden gelöscht, und DAGs, die die Verbindung nennen, schlagen beim Start fehl.',
+    'Two headers have the name {name}. Header names ignore case.':
+      'Zwei Header heißen {name}. Headernamen unterscheiden keine Groß- und Kleinschreibung.',
+    'New MCP server URL': 'Neue MCP-Server-URL',
+    'The connection holds no URL that Dagu can read. Enter the server’s URL again.':
+      'Die Verbindung enthält keine URL, die Dagu lesen kann. Geben Sie die URL des Servers erneut ein.',
+    'Optional. Leave it empty to keep the URL of {host}.':
+      'Optional. Leer lassen, um die URL von {host} zu behalten.',
   },
   fr: {
     Account: 'Compte',
@@ -1954,8 +2124,8 @@ export const connectionMessages = defineMessages({
     'A comma does not separate scopes: {scopes}. Separate scopes with spaces.':
       'Une virgule ne sépare pas les portées\u00a0: {scopes}. Séparez les portées par des espaces.',
     'Any MCP server': 'Tout serveur MCP',
-    'Any remote MCP server that follows the MCP authorization spec, by its URL.':
-      'Tout serveur MCP distant qui suit la spécification d’autorisation MCP, par son URL.',
+    'Any remote MCP server, by its URL, with a sign-in, a token, or headers.':
+      'Tout serveur MCP distant, par son URL, avec une connexion, un jeton ou des en-têtes.',
     'Connect an MCP server': 'Connecter un serveur MCP',
     'Try again with DCR': 'Réessayer avec DCR',
     'Enter a full URL, such as https://mcp.example.com/mcp.':
@@ -2122,5 +2292,48 @@ export const connectionMessages = defineMessages({
     'A project already has a connection on this key, so Share picks projects one by one.':
       'Un projet a déjà une connexion sur cette clé, le partage choisit donc les projets un par un.',
     'Each project created later': 'Chaque projet créé plus tard',
+    'Sign in': 'Se connecter',
+    'Sign in with OAuth, for a server that follows the MCP specification for sign-in.':
+      'Se connecter avec OAuth, pour un serveur qui suit la spécification d’autorisation MCP.',
+    'A token that Dagu sends as authorization: Bearer.':
+      'Un jeton que Dagu envoie dans l’en-tête authorization, avec le schéma Bearer.',
+    Headers: 'En-têtes',
+    'Fixed headers, such as an API key header.':
+      'Des en-têtes fixes, comme un en-tête de clé d’API.',
+    'No credential, for a server that needs none.':
+      'Aucun identifiant, pour un serveur qui n’en demande pas.',
+    Credential: 'Identifiants',
+    'Name of header {number}': 'Nom de l’en-tête {number}',
+    'Value of header {number}': 'Valeur de l’en-tête {number}',
+    'Remove header {number}': 'Retirer l’en-tête {number}',
+    'A header name starts with a letter, and has up to 64 letters, digits, and hyphens.':
+      'Un nom d’en-tête commence par une lettre et compte jusqu’à 64 lettres, chiffres et tirets.',
+    'Add header': 'Ajouter un en-tête',
+    'At most {limit} headers. Dagu never shows a value again.':
+      'Au plus {limit} en-têtes. Dagu n’affiche plus jamais une valeur.',
+    'Dagu lists the server’s tools when the connection is created, and sends the credential only to this URL. Pages show only its host.':
+      'Dagu liste les outils du serveur à la création de la connexion et n’envoie les identifiants qu’à cette URL. Les pages n’en montrent que l’hôte.',
+    'Token set': 'Jeton défini',
+    'Headers {names}': 'En-têtes {names}',
+    'No credential': 'Aucun identifiant',
+    'Could not list the tools.': 'Impossible de lister les outils.',
+    '1 tool': '1 outil',
+    '{count} tools': '{count} outils',
+    'Rotate the credential of {name}': 'Renouveler les identifiants de {name}',
+    'The new values replace every stored one, and Dagu lists the server’s tools with them.':
+      'Les nouvelles valeurs remplacent toutes celles enregistrées, et Dagu liste avec elles les outils du serveur.',
+    'Could not rotate the credential.':
+      'Impossible de renouveler les identifiants.',
+    'Rotate credentials': 'Renouveler les identifiants',
+    'Credential rejected': 'Identifiants refusés',
+    'Remove {name}? Its credential and tool list are deleted, and DAGs that name it fail when they start.':
+      'Supprimer {name}\u00a0? Ses identifiants et sa liste d’outils sont supprimés, et les DAG qui la nomment échouent au démarrage.',
+    'Two headers have the name {name}. Header names ignore case.':
+      'Deux en-têtes portent le nom {name}. Les noms d’en-tête ignorent la casse.',
+    'New MCP server URL': 'Nouvelle URL du serveur MCP',
+    'The connection holds no URL that Dagu can read. Enter the server’s URL again.':
+      'La connexion ne contient aucune URL lisible par Dagu. Saisissez de nouveau l’URL du serveur.',
+    'Optional. Leave it empty to keep the URL of {host}.':
+      'Facultatif. Laissez vide pour conserver l’URL de {host}.',
   },
 });

@@ -4,4 +4,4 @@ steps:
     run: echo executed > executed.txt
   - name: messages
     action: http.request
-    with: {connection: anthropic-main, method: GET, url: "https://api.anthropic.com/v1/models"}
+    with: {connection: anthropic-main, method: GET, url: "${PROVIDER_URL}/v1/models"}

@@ -6,6 +6,8 @@ package agentloop_test
 import (
 	"context"
 	"encoding/json"
+	"maps"
+	"slices"
 	"strings"
 	"testing"
 
@@ -443,8 +445,14 @@ func TestParamString_SurvivesTheChildParser(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			dag, err := spec.LoadYAML(t.Context(),
-				[]byte("steps:\n  - name: a\n    run: echo hi\n"),
+			var yaml strings.Builder
+			yaml.WriteString("params:\n")
+			for _, name := range slices.Sorted(maps.Keys(tt.args)) {
+				yaml.WriteString("  - " + name + ": \"\"\n")
+			}
+			yaml.WriteString("steps:\n  - name: a\n    run: echo hi\n")
+
+			dag, err := spec.LoadYAML(t.Context(), []byte(yaml.String()),
 				spec.WithParams(agentloop.ParamString(tt.args)))
 			require.NoError(t, err)
 			assert.Equal(t, tt.want, dag.Params)

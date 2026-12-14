@@ -183,6 +183,13 @@ export type DagEditOp =
       value?: unknown;
     }
   | { kind: 'replaceStepYaml'; step: StepKey; yaml: string }
+  /** Sets one field of a step to the node of `yaml`, with its comments. */
+  | {
+      kind: 'setStepFieldYaml';
+      step: StepKey;
+      path: (string | number)[];
+      yaml: string;
+    }
   | {
       kind: 'setRouteTargets';
       step: StepKey;
