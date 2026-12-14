@@ -1241,7 +1241,9 @@ describe.skipIf(realSchema === null)('RunSnapshotCanvas', () => {
         Status.Success
       )
     );
-    renderCanvas('/dags/demo?run=run-1&def=run&step=extract&ndv=expanded');
+    return renderCanvas(
+      '/dags/demo?run=run-1&def=run&step=extract&ndv=expanded'
+    );
   }
 
   it('lists the upstream data of the step in the INPUT column', async () => {
@@ -1252,6 +1254,26 @@ describe.skipIf(realSchema === null)('RunSnapshotCanvas', () => {
       expect(within(input).getByText('Direct upstream')).toBeInTheDocument()
     );
     expect(within(input).queryByText('No reference data yet')).toBeNull();
+  });
+
+  // The definition of the last run stays while the next one loads, and the
+  // references that came with it stay too.
+  it('keeps the INPUT column while the next run loads', async () => {
+    const view = renderExtractStep();
+    const input = await screen.findByRole('region', { name: 'Input' });
+    await waitFor(() =>
+      expect(within(input).getByText('Direct upstream')).toBeInTheDocument()
+    );
+
+    h.runLoading = true;
+    h.run = makeRun(
+      runDetails('run-2', [node('fetch'), node('extract')], Status.Success)
+    );
+    view.rerender(
+      canvasTree('/dags/demo?run=run-1&def=run&step=extract&ndv=expanded')
+    );
+
+    expect(within(input).getByText('Direct upstream')).toBeInTheDocument();
   });
 
   // A step link of the INPUT column moves to the YAML of that step, never

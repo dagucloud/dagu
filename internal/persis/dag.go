@@ -123,6 +123,9 @@ type DAGDefinitionStore interface {
 type DAGLoadOptions struct {
 	// AllowBuildErrors returns a partially built DAG with its build errors attached.
 	AllowBuildErrors bool
+	// WithoutSchemaFetch leaves unread a params schema that a path or a URL
+	// names; see spec.WithoutSchemaFetch.
+	WithoutSchemaFetch bool
 }
 
 // DAGRepositoryOptions configures DAG specification loading.

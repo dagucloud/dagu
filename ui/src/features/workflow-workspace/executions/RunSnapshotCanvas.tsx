@@ -340,6 +340,7 @@ function useKeptSpec(
   const kept = useRef<{
     text: string;
     type: RunSpec['type'];
+    referenceScope: RunSpec['referenceScope'];
     modelUri: string;
   } | null>(null);
   if (spec.text !== null) {
@@ -347,6 +348,7 @@ function useKeptSpec(
     kept.current = {
       text: spec.text,
       type: spec.type,
+      referenceScope: spec.referenceScope,
       modelUri:
         kept.current?.text === spec.text ? kept.current.modelUri : modelUri,
     };
@@ -357,6 +359,7 @@ function useKeptSpec(
       ...spec,
       text: kept.current.text,
       type: kept.current.type,
+      referenceScope: kept.current.referenceScope,
       modelUri: kept.current.modelUri,
     };
   }

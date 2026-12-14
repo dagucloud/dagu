@@ -309,7 +309,9 @@ func TestGetDAGRunSpec(t *testing.T) {
 	const dagName = "spec_test_dag"
 	const dagRunID = "spec-test-run"
 
-	dagSpec := `env:
+	dagSpec := `params:
+  - TIER: gold
+env:
   - REGION: us
 steps:
   - name: main
@@ -334,6 +336,8 @@ steps:
 	require.Contains(t, specBody.Spec, "echo spec_test")
 	// The stored DAG of a run keeps no env; the scope still names it.
 	require.NotNil(t, specBody.ReferenceScope)
+	require.Len(t, specBody.ReferenceScope.Params, 1)
+	require.Equal(t, "TIER", specBody.ReferenceScope.Params[0].Name)
 	require.Len(t, specBody.ReferenceScope.Env, 1)
 	require.Equal(t, "REGION", specBody.ReferenceScope.Env[0].Name)
 

@@ -2836,11 +2836,18 @@ func (a *API) GetSubDAGRunSpec(ctx context.Context, request api.GetSubDAGRunSpec
 // getSpecDAGFromAttempt reads the DAG of a DAG run attempt that has a YAML
 // spec, or returns an error when the attempt has none.
 // runSpecReferenceScope lists the values that steps of a run's definition can
-// reference. The stored DAG of a run keeps no env, so the scope comes from
-// its definition text. It is nil when that text does not load.
+// reference. The stored DAG of a run holds all of them but env, which comes
+// from its definition text, loaded without fetching a params schema.
 func (a *API) runSpecReferenceScope(ctx context.Context, dag *ir.DAG) *api.ReferenceScope {
-	loaded, _ := a.dagRepository.LoadSpec(ctx, dag.YamlData, dag.Name, persis.DAGLoadOptions{AllowBuildErrors: true})
-	return buildReferenceScope(loaded)
+	scope := buildReferenceScope(dag)
+	loaded, _ := a.dagRepository.LoadSpec(ctx, dag.YamlData, dag.Name, persis.DAGLoadOptions{
+		AllowBuildErrors:   true,
+		WithoutSchemaFetch: true,
+	})
+	if loaded != nil {
+		scope.Env = scopeEnv(loaded)
+	}
+	return scope
 }
 
 func (a *API) getSpecDAGFromAttempt(ctx context.Context, attempt dagrun.Attempt) (*ir.DAG, error) {
