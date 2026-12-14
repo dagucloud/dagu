@@ -1,7 +1,13 @@
 // Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-import { render, screen, waitFor, within } from '@testing-library/react';
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react';
 import userEvent from '@/test/userEvent';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -99,6 +105,16 @@ function writeResult(hash: string) {
   return {
     data: { hash, errors: [], warnings: [], files: [] },
     response: new Response(null, { status: 200 }),
+  };
+}
+
+function fileRead(text: string) {
+  return {
+    data: text,
+    response: new Response(null, {
+      status: 200,
+      headers: { ETag: `"${HASH}"` },
+    }),
   };
 }
 
@@ -290,6 +306,112 @@ describe('SkillPage', () => {
       query: { path: 'assets/logo.png ' },
       header: { 'If-Match': HASH },
     });
+  });
+
+  // The editor caches one file text: a saved file reopened after another
+  // file is read again, never left loading.
+  it('reads a saved file again after another file was open', async () => {
+    const files = ['references/a.md', 'references/b.md'];
+    h.detail = detail({
+      files: [
+        { path: 'SKILL.md', size: 30, sha256: 's', text: true },
+        ...files.map((path) => ({ path, size: 6, sha256: path, text: true })),
+      ],
+    });
+    const texts: Record<string, string> = {
+      'references/a.md': 'a text',
+      'references/b.md': 'b text',
+    };
+    h.get.mockImplementation(
+      async (_route: string, init: { params: { query: { path: string } } }) =>
+        fileRead(texts[init.params.query.path] ?? '')
+    );
+    h.put.mockImplementation(
+      async (
+        _route: string,
+        init: { params: { query: { path: string } }; body: Blob }
+      ) => {
+        texts[init.params.query.path] = await init.body.text();
+        return writeResult(NEW_HASH);
+      }
+    );
+    // The reread after a save gets the version that the write made.
+    h.mutate.mockImplementation(async (data?: unknown) => {
+      h.detail = data ?? { ...(h.detail as SkillDetail), hash: NEW_HASH };
+    });
+    renderPage();
+    const editor = () => screen.getByRole('textbox', { name: 'Editor' });
+
+    await userEvent.click(screen.getByRole('button', { name: /a\.md/ }));
+    await waitFor(() => expect(editor()).toHaveValue('a text'));
+    fireEvent.change(editor(), { target: { value: 'a saved' } });
+    await userEvent.click(screen.getByRole('button', { name: /Save/ }));
+    await waitFor(() => expect(h.mutate).toHaveBeenCalled());
+
+    await userEvent.click(screen.getByRole('button', { name: /b\.md/ }));
+    await waitFor(() => expect(editor()).toHaveValue('b text'));
+    await userEvent.click(screen.getByRole('button', { name: /a\.md/ }));
+    await waitFor(() => expect(editor()).toHaveValue('a saved'));
+  });
+
+  // A reload drops the draft only once it has the text that replaces it.
+  it('keeps the draft and the conflict when a reload cannot read the open file', async () => {
+    h.get.mockResolvedValue(fileRead('form rules'));
+    h.put.mockResolvedValue({
+      error: { code: 'conflict', message: 'changed' },
+      response: new Response(null, { status: 409 }),
+    });
+    renderPage();
+    const editor = () => screen.getByRole('textbox', { name: 'Editor' });
+
+    await userEvent.click(
+      screen.getByRole('button', { name: /references\/forms\.md/ })
+    );
+    await waitFor(() => expect(editor()).toHaveValue('form rules'));
+    fireEvent.change(editor(), { target: { value: 'mine' } });
+    await userEvent.click(screen.getByRole('button', { name: /Save/ }));
+    await screen.findByText(/The skill changed on the server/);
+
+    let answer: (value: unknown) => void = () => undefined;
+    h.get.mockImplementation((route: string) =>
+      route === '/skills/{name}'
+        ? new Promise((resolve) => {
+            answer = resolve;
+          })
+        : Promise.reject(new Error('read failed'))
+    );
+    await userEvent.click(screen.getByRole('button', { name: 'Reload' }));
+    // A second reload cannot start while the first one runs.
+    expect(screen.getByRole('button', { name: 'Reload' })).toBeDisabled();
+
+    answer({
+      data: detail({ hash: NEW_HASH }),
+      response: new Response(null, { status: 200 }),
+    });
+
+    expect(await screen.findByText('read failed')).toBeInTheDocument();
+    expect(editor()).toHaveValue('mine');
+    expect(
+      screen.getByText(/The skill changed on the server/)
+    ).toBeInTheDocument();
+  });
+
+  // Undo back to the text that the edit started from is no change, also
+  // when a revalidation brought a newer version meanwhile.
+  it('drops a draft whose text is back at the version it started from', async () => {
+    const original = (h.detail as SkillDetail).content;
+    const rerender = renderPage();
+    const editor = await screen.findByRole('textbox', { name: 'Editor' });
+
+    fireEvent.change(editor, { target: { value: 'mine' } });
+    h.detail = detail({ hash: NEW_HASH, content: 'theirs' });
+    rerender();
+    fireEvent.change(editor, { target: { value: original } });
+
+    expect(screen.getByRole('button', { name: /Save/ })).toBeDisabled();
+    expect(
+      screen.queryByRole('button', { name: /Discard/ })
+    ).not.toBeInTheDocument();
   });
 
   it('addresses the project that the link names and keeps it on the way back', async () => {

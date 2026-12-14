@@ -27,6 +27,7 @@ import { useRequestProject } from '@/contexts/ProjectContext';
 import { useClient, useQuery } from '@/hooks/api';
 import { useI18n } from '@/i18n/I18nProvider';
 import { downloadSkills, SKILL_DOWNLOAD_MAX } from './api';
+import { LinkedProjectScope } from './LinkedProjectScope';
 import { NewSkillDialog } from './NewSkillDialog';
 import { skillPath } from './paths';
 import { RefusedBadge, SkillIssues } from './SkillIssues';
@@ -36,6 +37,14 @@ type SkillSummary = components['schemas']['SkillSummary'];
 
 /** Lists the skills of the project and downloads the ones picked. */
 export default function SkillsPage(): React.ReactElement {
+  return (
+    <LinkedProjectScope>
+      <Skills />
+    </LinkedProjectScope>
+  );
+}
+
+function Skills(): React.ReactElement {
   const { t, ts } = useI18n();
   const appBar = React.useContext(AppBarContext);
   const remoteNode = appBar.selectedRemoteNode || 'local';

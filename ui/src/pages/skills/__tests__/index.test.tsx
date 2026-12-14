@@ -8,6 +8,7 @@ import { MemoryRouter } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { SkillIssueSeverity, type components } from '@/api/v1/schema';
 import { AppBarContext } from '@/contexts/AppBarContext';
+import { WithProjectsOn } from '@/test/projects';
 import SkillsPage from '..';
 
 type SkillSummary = components['schemas']['SkillSummary'];
@@ -17,18 +18,27 @@ const h = vi.hoisted(() => ({
   canWrite: false,
   post: vi.fn(),
   downloadBlob: vi.fn(),
-  project: '',
+  /** The project that the list read and the client address. */
+  projects: [] as string[],
 }));
 
-vi.mock('@/hooks/api', () => ({
-  useQuery: () => ({ data: h.list, mutate: vi.fn() }),
-  useClient: () => ({ POST: h.post }),
-}));
+// The real hooks name the project of useRequestProject in each request; the
+// fakes record it.
+vi.mock('@/hooks/api', async () => {
+  const { useRequestProject } = await import('@/contexts/ProjectContext');
+  return {
+    useQuery: () => {
+      h.projects.push(useRequestProject());
+      return { data: h.list, mutate: vi.fn() };
+    },
+    useClient: () => {
+      h.projects.push(useRequestProject());
+      return { POST: h.post };
+    },
+  };
+});
 vi.mock('../useCanWriteSkills', () => ({
   useCanWriteSkills: () => h.canWrite,
-}));
-vi.mock('@/contexts/ProjectContext', () => ({
-  useRequestProject: () => h.project,
 }));
 vi.mock('@/lib/download', () => ({ downloadBlob: h.downloadBlob }));
 
@@ -51,15 +61,17 @@ function summary(
   };
 }
 
-function renderPage() {
+function renderPage(path = '/skills') {
   render(
-    <MemoryRouter>
-      <AppBarContext.Provider
-        value={{ setTitle: vi.fn(), selectedRemoteNode: 'local' } as never}
-      >
-        <SkillsPage />
-      </AppBarContext.Provider>
-    </MemoryRouter>
+    <WithProjectsOn>
+      <MemoryRouter initialEntries={[path]}>
+        <AppBarContext.Provider
+          value={{ setTitle: vi.fn(), selectedRemoteNode: 'local' } as never}
+        >
+          <SkillsPage />
+        </AppBarContext.Provider>
+      </MemoryRouter>
+    </WithProjectsOn>
   );
 }
 
@@ -68,7 +80,7 @@ describe('SkillsPage', () => {
     h.canWrite = false;
     h.post.mockReset();
     h.downloadBlob.mockReset();
-    h.project = '';
+    h.projects = [];
     h.list = {
       truncated: false,
       skills: [
@@ -101,7 +113,7 @@ describe('SkillsPage', () => {
 
     expect(screen.getByRole('link', { name: 'pdf' })).toHaveAttribute(
       'href',
-      '/skills/pdf'
+      '/skills/pdf?project=payments'
     );
     expect(screen.getByText('Reads PDF files')).toBeInTheDocument();
     expect(screen.getByText('Refused')).toBeInTheDocument();
@@ -113,9 +125,11 @@ describe('SkillsPage', () => {
 
   // A copied row link opens the skill of this project, never one of the
   // same name in the reader's project.
-  it('links each skill in its project', () => {
-    h.project = 'team';
-    renderPage();
+  // The address decides from the first render, before the selection
+  // follows it; a copied row link opens the skill of that project.
+  it('reads and links in the project that the address names', () => {
+    renderPage('/skills?project=team');
+    expect(new Set(h.projects)).toEqual(new Set(['team']));
     expect(screen.getByRole('link', { name: 'pdf' })).toHaveAttribute(
       'href',
       '/skills/pdf?project=team'

@@ -12,13 +12,7 @@ import {
   Upload,
 } from 'lucide-react';
 import React from 'react';
-import {
-  Link,
-  useHref,
-  useNavigate,
-  useParams,
-  useSearchParams,
-} from 'react-router-dom';
+import { Link, useHref, useNavigate, useParams } from 'react-router-dom';
 import {
   InlineLoadError,
   LoadErrorState,
@@ -32,16 +26,12 @@ import { useErrorModal } from '@/components/ui/error-modal';
 import Title from '@/components/ui/title';
 import { AppBarContext } from '@/contexts/AppBarContext';
 import { useLeaveGuardHost } from '@/contexts/LeaveGuardHostContext';
-import {
-  ProjectScopeProvider,
-  useRequestProject,
-} from '@/contexts/ProjectContext';
+import { useRequestProject } from '@/contexts/ProjectContext';
 import { useLeaveGuardLinks } from '@/features/workflow-workspace/settings/useLeaveGuardLinks';
 import { useSettingsLeaveGuard } from '@/features/workflow-workspace/settings/useSettingsLeaveGuard';
 import { useClient, useQuery } from '@/hooks/api';
 import { useI18n } from '@/i18n/I18nProvider';
 import { formatBytes } from '@/lib/formatBytes';
-import { PROJECT_PARAM } from '@/lib/project';
 import { isNotFoundQueryError } from '@/lib/queryErrors';
 import { cn } from '@/lib/utils';
 import {
@@ -50,12 +40,14 @@ import {
   downloadSkills,
   readSkillFile,
   SKILL_FILE,
+  SKILL_FILE_MAX_BYTES,
   writeSkill,
   writeSkillFile,
   type SkillIssue,
   type SkillTarget,
   type WriteFailure,
 } from '../api';
+import { LinkedProjectScope } from '../LinkedProjectScope';
 import { skillPath, skillsPath } from '../paths';
 import { RefusedBadge, SkillIssues } from '../SkillIssues';
 import { useCanWriteSkills } from '../useCanWriteSkills';
@@ -80,6 +72,8 @@ interface Draft {
   path: string;
   text: string;
   base: string;
+  /** The text of the version that the edit started from. */
+  original: string;
 }
 
 /** A dialog that writes over the version shown when it opened. */
@@ -96,14 +90,10 @@ interface Pending {
  */
 export default function SkillPage(): React.ReactElement {
   const { name = '' } = useParams();
-  // The project that the address names decides every request of the page,
-  // from the first read on.
-  const [searchParams] = useSearchParams();
-  const linked = searchParams.get(PROJECT_PARAM)?.trim() ?? '';
   return (
-    <ProjectScopeProvider project={linked}>
+    <LinkedProjectScope>
       <ScopedSkill name={name} />
-    </ProjectScopeProvider>
+    </LinkedProjectScope>
   );
 }
 
@@ -192,6 +182,14 @@ function Skill({
   // A draft shows only in the file that it was typed in.
   const shownDraft = draft?.path === open ? draft : null;
   const dirty = draft !== null;
+  // The API refuses a file above the limit; the page says so before a save.
+  const draftText = shownDraft?.text;
+  const draftTooLarge = React.useMemo(
+    () =>
+      draftText !== undefined &&
+      new TextEncoder().encode(draftText).length > SKILL_FILE_MAX_BYTES,
+    [draftText]
+  );
   // A file read without the hash of its version cannot be written.
   const editable =
     canWrite && !busy && !conflict && loaded !== null && loaded.hash !== '';
@@ -222,7 +220,7 @@ function Skill({
   };
 
   const save = async () => {
-    if (!shownDraft || !editable) return;
+    if (!shownDraft || !editable || draftTooLarge) return;
     const { path, text, base } = shownDraft;
     setBusy(true);
     setFailure(null);
@@ -266,17 +264,42 @@ function Skill({
         data: undefined,
         error: { message: error instanceof Error ? error.message : '' },
       }));
-    if (fresh.data) {
-      await detail.mutate(fresh.data, { revalidate: false });
-      setDraft(null);
-      setConflict(false);
-      setReloads((count) => count + 1);
-    } else {
+    if (!fresh.data) {
       setFailure({
         message: fresh.error?.message || ts("Couldn't load the skill"),
         issues: [],
       });
+      setBusy(false);
+      return;
     }
+    // The open text file is read too before the draft goes; a file that the
+    // skill no longer has closes.
+    const next = reloads + 1;
+    const file = fresh.data.files.find((entry) => entry.path === open);
+    if (open !== SKILL_FILE && file?.text) {
+      try {
+        const value = await readSkillFile(
+          client,
+          target,
+          open,
+          new AbortController().signal
+        );
+        primeFileText(open, `${fresh.data.hash}:${next}`, value);
+      } catch (error) {
+        setFailure({
+          message:
+            (error instanceof Error && error.message) ||
+            ts('The file could not be read.'),
+          issues: [],
+        });
+        setBusy(false);
+        return;
+      }
+    }
+    await detail.mutate(fresh.data, { revalidate: false });
+    setDraft(null);
+    setConflict(false);
+    setReloads(next);
     setBusy(false);
   };
 
@@ -414,14 +437,15 @@ function Skill({
             if (value === undefined || !loaded || !editable) return;
             const base = loaded;
             const path = open;
-            // A text back at the version shown is no change.
-            setDraft((previous) =>
-              value === base.text
-                ? null
-                : previous?.path === path
-                  ? { ...previous, text: value }
-                  : { path, text: value, base: base.hash }
-            );
+            // A text back at the version that the edit started from is no
+            // change, also when a newer version came in meanwhile.
+            setDraft((previous) => {
+              const current = previous?.path === path ? previous : null;
+              if (value === (current?.original ?? base.text)) return null;
+              return current
+                ? { ...current, text: value }
+                : { path, text: value, base: base.hash, original: base.text };
+            });
           }}
         />
       </React.Suspense>
@@ -492,7 +516,7 @@ function Skill({
               label={ts('Copy my change')}
             />
           )}
-          <Button size="sm" onClick={() => void reload()}>
+          <Button size="sm" disabled={busy} onClick={() => void reload()}>
             {ts('Reload')}
           </Button>
         </div>
@@ -554,6 +578,13 @@ function Skill({
             <span className="min-w-0 flex-1 break-all font-mono text-xs">
               {open}
             </span>
+            {draftTooLarge && (
+              <span role="alert" className="text-xs text-destructive">
+                {ts('A file can hold at most {max}.', {
+                  max: formatBytes(SKILL_FILE_MAX_BYTES),
+                })}
+              </span>
+            )}
             {canWrite && (
               <>
                 {dirty && (
@@ -571,7 +602,7 @@ function Skill({
                   <Button
                     size="xs"
                     variant="primary"
-                    disabled={!shownDraft || !editable}
+                    disabled={!shownDraft || !editable || draftTooLarge}
                     onClick={() => void save()}
                   >
                     <Save />
@@ -666,11 +697,12 @@ function useSkillFileText(
   } | null>(null);
   const key = path === null ? '' : `${path}\0${version}`;
 
-  // The key of a text that a write set; it is not read back.
-  const primed = React.useRef<string | null>(null);
+  // A text that is cached for this version, read or set by a write, is not
+  // read again. The cache holds one text, so another file replaces it.
+  const cachedKey = state?.key;
 
   React.useEffect(() => {
-    if (path === null || primed.current === key) return;
+    if (path === null || cachedKey === key) return;
     const controller = new AbortController();
     readSkillFile(client, target, path, controller.signal).then(
       (value) => setState({ key, value }),
@@ -687,14 +719,11 @@ function useSkillFileText(
       }
     );
     return () => controller.abort();
-  }, [client, target, path, key, ts]);
+  }, [client, target, path, key, cachedKey, ts]);
 
   const prime = React.useCallback(
-    (primedPath: string, primedVersion: string, value: Loaded) => {
-      const primedKey = `${primedPath}\0${primedVersion}`;
-      primed.current = primedKey;
-      setState({ key: primedKey, value });
-    },
+    (primedPath: string, primedVersion: string, value: Loaded) =>
+      setState({ key: `${primedPath}\0${primedVersion}`, value }),
     []
   );
   return [state?.key === key ? state.value : null, prime];
