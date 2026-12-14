@@ -8,6 +8,7 @@ import {
   type PointerEvent,
   type ReactElement,
 } from 'react';
+import { useMouseDrag } from '@/hooks/useMouseDrag';
 import { writeLocalStorage } from '@/lib/local-storage-migration';
 import { useI18n } from '@/i18n/I18nProvider';
 
@@ -84,27 +85,46 @@ export function OverlayResizeHandle({
 }): ReactElement {
   const { ts } = useI18n();
   const [drag, setDrag] = useState<{
+    /** Null for a mouse, which useMouseDrag follows. */
+    pointerId: number | null;
     startX: number;
     startWidth: number;
   } | null>(null);
 
-  const onPointerDown = (event: PointerEvent<HTMLDivElement>) => {
-    if (event.button !== 0) return;
-    event.preventDefault();
-    event.currentTarget.setPointerCapture(event.pointerId);
-    setDrag({ startX: event.clientX, startWidth: width() });
-  };
   // The overlay stands at the right: a move to the left widens it.
   const widthAt = (clientX: number) =>
     drag ? drag.startWidth + drag.startX - clientX : width();
-  const onPointerMove = (event: PointerEvent<HTMLDivElement>) => {
-    if (drag) onResize(widthAt(event.clientX), false);
+  const dragTo = (clientX: number) => {
+    if (drag) onResize(widthAt(clientX), false);
   };
-  const onPointerUp = (event: PointerEvent<HTMLDivElement>) => {
+  const endDrag = (clientX: number) => {
     if (!drag) return;
-    onResize(widthAt(event.clientX), true);
+    onResize(widthAt(clientX), true);
     setDrag(null);
   };
+  const followMouse = useMouseDrag({
+    move: (event) => dragTo(event.clientX),
+    end: (event) => endDrag(event.clientX),
+    cancel: () => setDrag(null),
+  });
+
+  const onPointerDown = (event: PointerEvent<HTMLDivElement>) => {
+    if (event.button !== 0) return;
+    const mouse = event.pointerType === 'mouse';
+    setDrag({
+      pointerId: mouse ? null : event.pointerId,
+      startX: event.clientX,
+      startWidth: width(),
+    });
+    if (mouse) {
+      followMouse();
+      return;
+    }
+    event.preventDefault();
+    event.currentTarget.setPointerCapture(event.pointerId);
+  };
+  const ownsDrag = (event: PointerEvent<HTMLDivElement>) =>
+    drag?.pointerId === event.pointerId;
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
     event.preventDefault();
@@ -121,10 +141,21 @@ export function OverlayResizeHandle({
       tabIndex={0}
       title={label ?? ts('Resize workflow view')}
       className="group absolute inset-y-0 left-0 z-20 hidden w-3 -translate-x-1.5 cursor-col-resize touch-none outline-none md:block"
+      // A mouse press keeps its pointerdown uncancelled for useMouseDrag;
+      // its mousedown is cancelled instead.
+      onMouseDown={(event) => {
+        if (event.button === 0) event.preventDefault();
+      }}
       onPointerDown={onPointerDown}
-      onPointerMove={onPointerMove}
-      onPointerUp={onPointerUp}
-      onPointerCancel={() => setDrag(null)}
+      onPointerMove={(event) => {
+        if (ownsDrag(event)) dragTo(event.clientX);
+      }}
+      onPointerUp={(event) => {
+        if (ownsDrag(event)) endDrag(event.clientX);
+      }}
+      onPointerCancel={(event) => {
+        if (ownsDrag(event)) setDrag(null);
+      }}
       onKeyDown={onKeyDown}
       onDoubleClick={onReset}
     >

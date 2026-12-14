@@ -72,6 +72,27 @@ describe('useResizableGraphHeight', () => {
     expect(graphHeight()).toBe('360');
   });
 
+  // Chrome on Linux can give the moves of a mouse drag another pointer ID
+  // than its press: the drag follows the mouse events instead.
+  it('follows a mouse drag across the page', () => {
+    render(<ResizableGraph />);
+
+    fireEvent.pointerDown(handle(), {
+      pointerType: 'mouse',
+      pointerId: 1,
+      button: 0,
+      clientY: 100,
+    });
+    fireEvent.pointerMove(handle(), { pointerId: 9, clientY: 400 });
+    fireEvent.mouseMove(document.body, { clientY: 160 });
+    expect(graphHeight()).toBe('360');
+    expect(localStorage.getItem(STORAGE_KEY)).toBeNull();
+
+    fireEvent.mouseUp(document.body, { button: 0, clientY: 180 });
+    expect(graphHeight()).toBe('380');
+    expect(localStorage.getItem(STORAGE_KEY)).toBe('380');
+  });
+
   it('keeps the automatic size after a press without movement', () => {
     render(<ResizableGraph />);
 
