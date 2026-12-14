@@ -21,6 +21,12 @@ export type CanvasNodeType =
   | 'launcher'
   | 'ghost';
 
+/** The types of the sub-nodes that the canvas draws beside a step. */
+export const SUB_NODE_TYPES: ReadonlySet<string> = new Set<CanvasNodeType>([
+  'submodel',
+  'subadd',
+]);
+
 /** Key of the agent node of an agent DAG. It is not a step of the YAML. */
 export const AGENT_NODE_KEY = 'agent';
 
@@ -91,6 +97,11 @@ export interface AiStepFacts {
   /** The step names a DAG tool, an MCP server or a built-in tool. */
   hasTools: boolean;
   hasSkills: boolean;
+  /**
+   * The step takes the whole `llm` block of the DAG, its tools and skills
+   * included: an entry of its own would replace that block.
+   */
+  inherited: boolean;
 }
 
 /**

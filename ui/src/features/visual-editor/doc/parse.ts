@@ -176,6 +176,7 @@ function modelDefaultsOf(doc: Document): ModelDefaults | undefined {
       connection: stringAt(llm, 'connection'),
       model: stringAt(llm, 'model'),
       replacesConnection: llm.has('provider') || isSeq(llm.get('model')),
+      block: llm.toJSON() as Record<string, unknown>,
     };
   }
   const harness = doc.contents.get('harness');

@@ -17,19 +17,23 @@ export const SLOT_FOCUS: Record<SubSlot, string> = {
   skills: 'with.skills',
 };
 
-/** Key of the sub-node of a slot of a step. */
+/**
+ * Key of the sub-node of a slot of a step. Only a step of the YAML has
+ * sub-nodes, and the keys of those steps are positions such as `steps[0]`,
+ * so no step of the graph takes this key.
+ */
 export function subNodeKey(owner: StepKey, slot: SubSlot): string {
   return `${SUB_PREFIX}${owner}:${slot}`;
-}
-
-/** True for the key of a sub-node, which is not a step. */
-export function isSubNodeKey(key: string): boolean {
-  return key.startsWith(SUB_PREFIX);
 }
 
 /** True for a sub-node of a step. */
 export function isSubNode(node: CanvasNode): boolean {
   return (node as CanvasNodeWithRoutes).sub !== undefined;
+}
+
+/** The keys of the sub-nodes of a drawn graph, which are not steps. */
+export function subNodeKeys(graph: CanvasGraph): ReadonlySet<string> {
+  return new Set(graph.nodes.filter(isSubNode).map((node) => node.key));
 }
 
 /**
@@ -68,8 +72,11 @@ export function withAiSlots(graph: CanvasGraph, adds: boolean): CanvasGraph {
       });
     };
     add('model', 'model');
-    if (adds && !ai.hasSkills) add('skills', 'add');
-    if (adds && !ai.hasTools) add('tools', 'add');
+    // A step that takes the DAG's whole `llm` block has no "+": an entry of
+    // its own would replace the block, and with it the model.
+    const empty = adds && !ai.inherited;
+    if (empty && !ai.hasSkills) add('skills', 'add');
+    if (empty && !ai.hasTools) add('tools', 'add');
     const owner: CanvasNodeWithRoutes = {
       ...node,
       subRow: subs.map((sub) => sub.item),
@@ -88,9 +95,10 @@ export function withFollowers(
   positions: NodePositions,
   moved: NodePositions
 ): NodePositions {
+  const subs = subNodeKeys(graph);
   const result: NodePositions = {};
   for (const [key, to] of Object.entries(moved)) {
-    if (isSubNodeKey(key)) continue;
+    if (subs.has(key)) continue;
     result[key] = to;
     const node = graph.nodes.find((item) => item.key === key) as
       | CanvasNodeWithRoutes

@@ -77,7 +77,7 @@ import { MINIMAP_RESERVE } from './engine/overlays';
 import type { Viewport } from './engine/types';
 import { useFlowStore, type ViewMotion } from './engine/store';
 
-import { isSubNodeKey, withAiSlots, withFollowers } from './aiSlots';
+import { subNodeKeys, withAiSlots, withFollowers } from './aiSlots';
 import { buildExportSvg, downloadPng, downloadSvg } from './exportCanvas';
 import {
   ghostFlowEdges,
@@ -421,6 +421,7 @@ function CanvasView({
     () => withAiSlots(launched.graph, !readOnly),
     [launched, readOnly]
   );
+  const subKeys = useMemo(() => subNodeKeys(drawn), [drawn]);
   const { positions, waypoints, bundles, moveNodes, realign } = useCanvasLayout(
     drawn,
     direction,
@@ -1599,7 +1600,7 @@ function CanvasView({
                 const launcher = launcherIdOf(key);
                 if (launcher) onLauncher?.(launcher);
                 // A sub-node opens the form of its step with its own button.
-                else if (!isGhostKey(key) && !isSubNodeKey(key)) {
+                else if (!isGhostKey(key) && !subKeys.has(key)) {
                   selectStep(key);
                   if (isCardClick(event)) {
                     const { clientX, clientY } = event;
@@ -1608,11 +1609,7 @@ function CanvasView({
                 }
               }}
               onNodeDoubleClick={(id) => {
-                if (
-                  !isLauncherKey(id) &&
-                  !isGhostKey(id) &&
-                  !isSubNodeKey(id)
-                ) {
+                if (!isLauncherKey(id) && !isGhostKey(id) && !subKeys.has(id)) {
                   onCommand({ kind: 'openInspector', step: id });
                 }
               }}
@@ -1621,7 +1618,7 @@ function CanvasView({
                 if (
                   !isLauncherKey(key) &&
                   !isGhostKey(key) &&
-                  !isSubNodeKey(key)
+                  !subKeys.has(key)
                 ) {
                   setMenu({ kind: 'node', key, point });
                 }

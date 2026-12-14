@@ -2,11 +2,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { describe, expect, it } from 'vitest';
-import type {
-  CanvasDirection,
-  CanvasGraph,
-  ModelDefaults,
-} from '../../contracts';
+import type { CanvasDirection, CanvasGraph } from '../../contracts';
+import { parseDagDoc, resolveStepNames } from '../../doc';
 import { subNodeKey, withAiSlots, withFollowers } from '../aiSlots';
 import { buildCanvasGraph } from '../graph';
 import { layoutRoutes, nodeSize } from '../layout';
@@ -30,11 +27,17 @@ function step(
   });
 }
 
-function graphOf(
-  steps: ReturnType<typeof step>[],
-  modelDefaults?: ModelDefaults
-): CanvasGraph {
-  const model = makeModel(steps, modelDefaults ? { modelDefaults } : {});
+function yamlGraph(text: string): CanvasGraph {
+  const model = parseDagDoc(text);
+  return buildCanvasGraph({
+    model,
+    names: resolveStepNames(model),
+    issues: { byStep: {}, dag: [] },
+  });
+}
+
+function graphOf(steps: ReturnType<typeof step>[]): CanvasGraph {
+  const model = makeModel(steps);
   return buildCanvasGraph({
     model,
     names: makeNames(model),
@@ -122,45 +125,113 @@ describe('AI slots of a step', () => {
 
   it('shows the connection and the model, else the provider', () => {
     expect(
-      modelOf(graphOf([agent(0, { connection: 'main', model: 'opus' })]))
+      modelOf(
+        yamlGraph(`
+steps:
+  - action: agent.run
+    with: { provider: claude, connection: main, model: opus, prompt: hi }
+`)
+      )
     ).toEqual({ name: 'opus', via: 'main', more: 0 });
-    expect(modelOf(graphOf([agent(0, { model: 'sonnet' })]))).toEqual({
-      name: 'sonnet',
-      via: 'claude',
-      more: 0,
-    });
-    // A chat step takes the connection and the model of the DAG.
     expect(
       modelOf(
-        graphOf([step(0, 'chat.completion', {})], {
-          llm: {
-            connection: 'shared',
-            model: 'gpt',
-            replacesConnection: false,
-          },
-        })
+        yamlGraph(`
+steps:
+  - action: agent.run
+    with: { provider: claude, model: sonnet, prompt: hi }
+`)
       )
-    ).toEqual({ name: 'gpt', via: 'shared', more: 0 });
-    // ...and its provider and model, which name no connection.
+    ).toEqual({ name: 'sonnet', via: 'claude', more: 0 });
     expect(
       modelOf(
-        graphOf([step(0, 'chat.completion', {})], {
-          llm: { model: 'gpt-4o', replacesConnection: true },
-        })
-      )
-    ).toEqual({ name: 'gpt-4o', via: '', more: 0 });
-    expect(
-      modelOf(
-        graphOf([
-          step(0, 'chat.completion', {
-            model: [
-              { name: 'a', connection: 'one' },
-              { name: 'b', provider: 'openai' },
-            ],
-          }),
-        ])
+        yamlGraph(`
+steps:
+  - action: chat.completion
+    with:
+      prompt: hi
+      model:
+        - { name: a, connection: one }
+        - { name: b, provider: openai }
+`)
       )
     ).toEqual({ name: 'a', via: 'one', more: 1 });
+  });
+
+  // Spec 093 Keys: what the loader resolves from the step and the DAG's
+  // `llm` block.
+  it('shows the model that the step takes from the DAG', () => {
+    // An agent step on a CLI with an adapter takes the connection and its model.
+    expect(
+      modelOf(
+        yamlGraph(`
+llm: { connection: openai-team, model: gpt-5 }
+steps:
+  - action: agent.run
+    with: { provider: codex, prompt: hi }
+`)
+      )
+    ).toEqual({ name: 'gpt-5', via: 'openai-team', more: 0 });
+    // A chat step with no keys of its own takes the whole block.
+    expect(
+      modelOf(
+        yamlGraph(`
+llm: { provider: openai, model: gpt-4o }
+steps:
+  - action: chat.completion
+    with: { prompt: hi }
+`)
+      )
+    ).toEqual({ name: 'gpt-4o', via: 'openai', more: 0 });
+    expect(
+      modelOf(
+        yamlGraph(`
+llm:
+  model:
+    - { name: a, provider: openai }
+    - { name: b, provider: anthropic }
+steps:
+  - action: chat.completion
+    with: { prompt: hi }
+`)
+      )
+    ).toEqual({ name: 'a', via: 'openai', more: 1 });
+    // A chat step with keys of its own takes the connection and its model.
+    expect(
+      modelOf(
+        yamlGraph(`
+llm: { connection: shared, model: gpt, skills: [review] }
+steps:
+  - action: chat.completion
+    with: { prompt: hi, temperature: 0.2 }
+`)
+      )
+    ).toEqual({ name: 'gpt', via: 'shared', more: 0 });
+  });
+
+  // A chat step with no keys of its own takes the DAG's tools and skills
+  // with its model: an entry of its own would replace them all.
+  it('draws no "+" on a step that takes the DAG\'s llm block', () => {
+    const graph = (own: string) =>
+      withAiSlots(
+        yamlGraph(`
+llm: { provider: openai, model: gpt-4o, dags: [lookup], skills: [review] }
+steps:
+  - action: chat.completion
+    with: { prompt: hi${own} }
+`),
+        true
+      );
+
+    expect(subKeys(graph(''))).toEqual([subNodeKey('steps[0]', 'model')]);
+    expect((graph('').nodes[0] as CanvasNodeWithRoutes).ai).toMatchObject({
+      hasTools: true,
+      hasSkills: true,
+    });
+    expect(subKeys(graph(', model: gpt-4o-mini'))).toEqual([
+      subNodeKey('steps[0]', 'model'),
+      subNodeKey('steps[0]', 'skills'),
+      subNodeKey('steps[0]', 'tools'),
+    ]);
   });
 
   // Spec 090: top to bottom, the Model sits left of the step, and the Skills
@@ -236,5 +307,35 @@ describe('AI slots of a step', () => {
       x: positions[model]!.x + 30,
       y: positions[model]!.y - 10,
     });
+  });
+
+  // On a canvas of a run, node keys are step names.
+  it('moves a step named like a sub-node', () => {
+    const graph = withAiSlots(
+      {
+        nodes: [
+          {
+            key: 'slot:prepare',
+            label: 'slot:prepare',
+            kind: 'run',
+            lane: 'main',
+            issues: { errors: 0, warnings: 0 },
+          },
+        ],
+        edges: [],
+        editableEdges: false,
+      },
+      true
+    );
+
+    expect(
+      withFollowers(
+        graph,
+        { 'slot:prepare': { x: 0, y: 0 } },
+        {
+          'slot:prepare': { x: 5, y: 5 },
+        }
+      )
+    ).toEqual({ 'slot:prepare': { x: 5, y: 5 } });
   });
 });
