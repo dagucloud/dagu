@@ -20,15 +20,15 @@ import (
 )
 
 // ErrNoMCPGateway refuses mcp_servers in a run without the MCP gateway, such
-// as a run on a worker.
-var ErrNoMCPGateway = errors.New("gateway_unavailable: this run has no MCP gateway; run the DAG locally")
+// as a workflow test case.
+var ErrNoMCPGateway = errors.New("gateway_unavailable: this run has no MCP gateway")
 
-// StartMCP makes the start checks of servers, the mcp_servers of a step, and
-// returns the gateway's policy of the attempt, whose calls write their lines
+// StartMCP makes the start checks of servers, the mcp_servers of the step
+// named step, and returns the gateway's policy of the attempt, whose calls write their lines
 // to stepLog. sources maps each other tool name of the step to the source of
 // the tool, and prefix starts the name of a tool of the gateway as the model
 // or the CLI writes it. The caller closes the session when the attempt ends.
-func StartMCP(ctx context.Context, servers []ir.MCPServer, sources map[string]string, prefix string, stepLog io.Writer) (*MCPSession, error) {
+func StartMCP(ctx context.Context, step string, servers []ir.MCPServer, sources map[string]string, prefix string, stepLog io.Writer) (*MCPSession, error) {
 	rCtx := runtime.GetDAGContext(ctx)
 	if rCtx.MCPGateway == nil {
 		return nil, ErrNoMCPGateway
@@ -41,7 +41,7 @@ func StartMCP(ctx context.Context, servers []ir.MCPServer, sources map[string]st
 	if len(servers) > 0 && rCtx.Connections == nil {
 		return nil, ErrNoMCPGateway
 	}
-	attempt := rCtx.MCPGateway.Attempt()
+	attempt := rCtx.MCPGateway.Attempt(step)
 	pinned, err := PinMCPServers(ctx, attempt, servers, sources, prefix)
 	if err != nil {
 		attempt.End()
@@ -64,6 +64,7 @@ func PinMCPServers(ctx context.Context, attempt runctx.MCPAttempt, servers []ir.
 	taken := make(map[string]string, len(sources))
 	maps.Copy(taken, sources)
 	record := runtime.MCPRecordFrom(ctx)
+	attended, _ := attempt.(runctx.MCPAttendedTools)
 	var pins []MCPServer
 	for _, server := range servers {
 		conn, err := rCtx.Connections.Connection(ctx, server.Connection)
@@ -113,7 +114,7 @@ func PinMCPServers(ctx context.Context, attempt runctx.MCPAttempt, servers []ir.
 			pinned.Tools = append(pinned.Tools, MCPTool{
 				Name:       name,
 				Tool:       tool,
-				Unattended: slices.Contains(server.Unattended, tool.Name),
+				Unattended: slices.Contains(server.Unattended, tool.Name) && (attended == nil || !attended.Attended(conn, tool.Name)),
 			})
 		}
 		pins = append(pins, pinned)

@@ -306,6 +306,39 @@ func TestGatewayTokenCall(t *testing.T) {
 		later.Mask("a first-oauth-token b second-oauth-token c third-oauth-token d path-secret-value"))
 }
 
+// Overlapping attempts on one connection: a token stays masked while an
+// attempt that held the connection when the token was sent lasts, and is
+// no longer masked once each of them ended.
+func TestGatewayTokenHolds(t *testing.T) {
+	t.Parallel()
+	own := newTokenServer(t)
+	roots := x509.NewCertPool()
+	roots.AddCert(own.srv.Certificate())
+	source := &fakeTokenSource{}
+	lister := toolcatalog.NewGatewayMCPLister(source, mcpprobe.New(roots))
+	conn := &connection.Connection{ID: "conn-1", Name: "docs", Provider: connection.ProviderMCP, Resource: own.srv.URL + gatewayPath}
+	current := func(context.Context) error { return nil }
+	send := func(token string) *toolcatalog.TokenCall {
+		source.token = token
+		call, err := lister.Call(testCtx(t), conn, current)
+		require.NoError(t, err)
+		require.NoError(t, roundTrip(t, call.Transport(), conn.Resource))
+		return call
+	}
+
+	releaseA := lister.Hold(conn)
+	send("token-a")
+	releaseB := lister.Hold(conn)
+	send("token-b")
+	releaseA()
+	call := send("token-c")
+	assert.Equal(t, "token-a ******* *******", call.Mask("token-a token-b token-c"),
+		"token-a ended with the only attempt that held it")
+	releaseB()
+	call = send("token-d")
+	assert.Equal(t, "token-a token-b token-c *******", call.Mask("token-a token-b token-c token-d"))
+}
+
 // The token that the broker returns after a 401 is never sent once the
 // connection changed: Rejected fails with the error of current, and the
 // call keeps its first token.

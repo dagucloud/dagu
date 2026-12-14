@@ -57,6 +57,8 @@ const (
 	CoordinatorService_RenewCertificate_FullMethodName            = "/coordinator.v1.CoordinatorService/RenewCertificate"
 	CoordinatorService_RemoveWorker_FullMethodName                = "/coordinator.v1.CoordinatorService/RemoveWorker"
 	CoordinatorService_FetchSkillFiles_FullMethodName             = "/coordinator.v1.CoordinatorService/FetchSkillFiles"
+	CoordinatorService_ListMCPTools_FullMethodName                = "/coordinator.v1.CoordinatorService/ListMCPTools"
+	CoordinatorService_CallMCPTool_FullMethodName                 = "/coordinator.v1.CoordinatorService/CallMCPTool"
 )
 
 // CoordinatorServiceClient is the client API for CoordinatorService service.
@@ -163,6 +165,15 @@ type CoordinatorServiceClient interface {
 	// FetchSkillFiles sends every file of one version of a skill that a step
 	// of the caller's attempt names (Spec 092), so the worker can mount it.
 	FetchSkillFiles(ctx context.Context, in *FetchSkillFilesRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[SkillFileChunk], error)
+	// ListMCPTools answers one page of the tools of an mcp connection that a
+	// step of the caller's attempt names in mcp_servers: those that every step
+	// of the name offers, with every stored value removed (Spec 095 "On a
+	// Worker").
+	ListMCPTools(ctx context.Context, in *ListMCPToolsRequest, opts ...grpc.CallOption) (*ListMCPToolsResponse, error)
+	// CallMCPTool sends one tool call of such a step to the connection's MCP
+	// server and answers the result, with every stored value removed, or
+	// only checks the connection. No message carries a credential.
+	CallMCPTool(ctx context.Context, in *CallMCPToolRequest, opts ...grpc.CallOption) (*CallMCPToolResponse, error)
 }
 
 type coordinatorServiceClient struct {
@@ -553,6 +564,26 @@ func (c *coordinatorServiceClient) FetchSkillFiles(ctx context.Context, in *Fetc
 // This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
 type CoordinatorService_FetchSkillFilesClient = grpc.ServerStreamingClient[SkillFileChunk]
 
+func (c *coordinatorServiceClient) ListMCPTools(ctx context.Context, in *ListMCPToolsRequest, opts ...grpc.CallOption) (*ListMCPToolsResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ListMCPToolsResponse)
+	err := c.cc.Invoke(ctx, CoordinatorService_ListMCPTools_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *coordinatorServiceClient) CallMCPTool(ctx context.Context, in *CallMCPToolRequest, opts ...grpc.CallOption) (*CallMCPToolResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(CallMCPToolResponse)
+	err := c.cc.Invoke(ctx, CoordinatorService_CallMCPTool_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // CoordinatorServiceServer is the server API for CoordinatorService service.
 // All implementations must embed UnimplementedCoordinatorServiceServer
 // for forward compatibility.
@@ -657,6 +688,15 @@ type CoordinatorServiceServer interface {
 	// FetchSkillFiles sends every file of one version of a skill that a step
 	// of the caller's attempt names (Spec 092), so the worker can mount it.
 	FetchSkillFiles(*FetchSkillFilesRequest, grpc.ServerStreamingServer[SkillFileChunk]) error
+	// ListMCPTools answers one page of the tools of an mcp connection that a
+	// step of the caller's attempt names in mcp_servers: those that every step
+	// of the name offers, with every stored value removed (Spec 095 "On a
+	// Worker").
+	ListMCPTools(context.Context, *ListMCPToolsRequest) (*ListMCPToolsResponse, error)
+	// CallMCPTool sends one tool call of such a step to the connection's MCP
+	// server and answers the result, with every stored value removed, or
+	// only checks the connection. No message carries a credential.
+	CallMCPTool(context.Context, *CallMCPToolRequest) (*CallMCPToolResponse, error)
 	mustEmbedUnimplementedCoordinatorServiceServer()
 }
 
@@ -771,6 +811,12 @@ func (UnimplementedCoordinatorServiceServer) RemoveWorker(context.Context, *Remo
 }
 func (UnimplementedCoordinatorServiceServer) FetchSkillFiles(*FetchSkillFilesRequest, grpc.ServerStreamingServer[SkillFileChunk]) error {
 	return status.Errorf(codes.Unimplemented, "method FetchSkillFiles not implemented")
+}
+func (UnimplementedCoordinatorServiceServer) ListMCPTools(context.Context, *ListMCPToolsRequest) (*ListMCPToolsResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method ListMCPTools not implemented")
+}
+func (UnimplementedCoordinatorServiceServer) CallMCPTool(context.Context, *CallMCPToolRequest) (*CallMCPToolResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method CallMCPTool not implemented")
 }
 func (UnimplementedCoordinatorServiceServer) mustEmbedUnimplementedCoordinatorServiceServer() {}
 func (UnimplementedCoordinatorServiceServer) testEmbeddedByValue()                            {}
@@ -1365,6 +1411,42 @@ func _CoordinatorService_FetchSkillFiles_Handler(srv interface{}, stream grpc.Se
 // This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
 type CoordinatorService_FetchSkillFilesServer = grpc.ServerStreamingServer[SkillFileChunk]
 
+func _CoordinatorService_ListMCPTools_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ListMCPToolsRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(CoordinatorServiceServer).ListMCPTools(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: CoordinatorService_ListMCPTools_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(CoordinatorServiceServer).ListMCPTools(ctx, req.(*ListMCPToolsRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _CoordinatorService_CallMCPTool_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(CallMCPToolRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(CoordinatorServiceServer).CallMCPTool(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: CoordinatorService_CallMCPTool_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(CoordinatorServiceServer).CallMCPTool(ctx, req.(*CallMCPToolRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // CoordinatorService_ServiceDesc is the grpc.ServiceDesc for CoordinatorService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -1487,6 +1569,14 @@ var CoordinatorService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "RemoveWorker",
 			Handler:    _CoordinatorService_RemoveWorker_Handler,
+		},
+		{
+			MethodName: "ListMCPTools",
+			Handler:    _CoordinatorService_ListMCPTools_Handler,
+		},
+		{
+			MethodName: "CallMCPTool",
+			Handler:    _CoordinatorService_CallMCPTool_Handler,
 		},
 	},
 	Streams: []grpc.StreamDesc{

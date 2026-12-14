@@ -77,12 +77,14 @@ var connectionStepConsumers = map[string]string{
 // runs. A worker of this build sends its model requests through the
 // coordinator's gateway, so it runs ConnectionConsumerModel, runs the
 // claude, codex, opencode, and pi adapters, so it runs the consumer of each,
-// and runs agent.run steps, so it runs ConnectionConsumerAgentRun.
+// runs agent.run steps, so it runs ConnectionConsumerAgentRun, and serves
+// the MCP gateway of chat.completion steps through the coordinator, so it
+// runs ConnectionConsumerMCPServers.
 func SupportedConnectionConsumers() []string {
 	return []string{
 		ConnectionConsumerAgentRun, ConnectionConsumerHTTP, ConnectionConsumerMail, ConnectionConsumerMCP,
 		ConnectionConsumerModel, ConnectionConsumerModelClaude, ConnectionConsumerModelCodex,
-		ConnectionConsumerModelOpenCode, ConnectionConsumerModelPi, ConnectionConsumerSecret,
+		ConnectionConsumerModelOpenCode, ConnectionConsumerModelPi, ConnectionConsumerSecret, ConnectionConsumerMCPServers,
 	}
 }
 

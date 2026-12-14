@@ -627,3 +627,30 @@ func TestProbeLeavesNothingRunning(t *testing.T) {
 			!strings.Contains(stacks, "net/http.(*persistConn)") && !strings.Contains(stacks, "mcpprobe.(*Client)")
 	}, 5*time.Second, 10*time.Millisecond)
 }
+
+// A dial of WithDial that refuses the server's address ends a probe and a
+// listing as AddressRefused, and fails a request of Transport with an error
+// that wraps ErrAddressRefused.
+func TestAddressRefused(t *testing.T) {
+	t.Parallel()
+	c := New(nil).WithDial(func(context.Context, string, string) (net.Conn, error) {
+		return nil, errors.Join(errors.New("the address is local"), ErrAddressRefused)
+	})
+	cred := connection.StaticCredential{Resource: "https://mcp.example.com/mcp"}
+	ctx := context.Background()
+
+	r, err := c.Probe(ctx, cred, nil)
+	require.NoError(t, err)
+	assert.Equal(t, AddressRefused, r.Outcome)
+	r, err = c.List(ctx, cred, nil, func([]json.RawMessage) error { return nil })
+	require.NoError(t, err)
+	assert.Equal(t, AddressRefused, r.Outcome)
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, cred.Resource, strings.NewReader("{}"))
+	require.NoError(t, err)
+	resp, err := c.Transport(cred).RoundTrip(req)
+	if resp != nil {
+		_ = resp.Body.Close()
+	}
+	assert.ErrorIs(t, err, ErrAddressRefused)
+}

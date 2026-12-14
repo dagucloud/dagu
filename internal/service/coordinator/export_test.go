@@ -92,6 +92,18 @@ func SetRelayRecheckIntervalForTest(h *Handler, interval time.Duration) {
 	h.relayRecheckInterval = interval
 }
 
+// SetMCPAttemptCheckForTest sets how often h reads the lease of an attempt
+// with state of the MCP gateway.
+func SetMCPAttemptCheckForTest(h *Handler, every time.Duration) {
+	h.mcpAttempts.every = every
+}
+
+// SetMCPStepWaitForTest sets how long a request of the MCP gateway waits
+// for the report that its step runs.
+func SetMCPStepWaitForTest(h *Handler, wait time.Duration) {
+	h.mcpStepWait = wait
+}
+
 // SetSkillFilesTimeoutForTest sets how long a source of skill files that
 // NewSkillFiles returns waits for the transfer of one skill.
 func SetSkillFilesTimeoutForTest(files runctx.SkillFiles, timeout time.Duration) {
