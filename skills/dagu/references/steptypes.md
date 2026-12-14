@@ -1461,10 +1461,10 @@ steps:
 ```
 
 - `connection` is a literal name; a `${...}` reference fails validation. `model` may be a reference. Set `model` beside `connection`, unless `llm.connection` names the same connection and `llm.model` gives one model.
-- `effort` (`low`, `medium`, `high`, `xhigh`, `max`) applies to `agent.run` and `harness.run`; `chat.completion` keeps `thinking`.
+- `effort` (`low`, `medium`, `high`, `xhigh`, `max`; `pi` stops at `xhigh`) applies to `agent.run` and `harness.run`; `chat.completion` keeps `thinking`.
 - `llm.connection` is the default of every `chat.completion` step that sets neither `provider`, `connection`, nor a model list, and of every `agent.run` step without `connection`. In a project's base config it is the project's default model. `harness.run` takes it only when the server sets `ai.require_connections: true`.
 - A `chat.completion` step with `connection` sets no `provider`, `base_url`, or `api_key_name`, and no model list. To fall back across connections, give `with.model` entries of `{connection, name}` instead.
-- `harness.run` takes `connection` on `claude`, `codex`, `opencode`, and `pi`, on the step and on each `fallback` entry. Another built-in CLI fails validation with `adapter_missing`; a custom harness gets `connection` as a CLI flag. A harness step on a connection cannot run in a container or set an option that changes the CLI's provider or credential (`option_conflict`).
+- `harness.run` takes `connection` on `claude`, `codex`, `opencode`, and `pi`, on the step and on each `fallback` entry. Another built-in CLI fails validation with `adapter_missing`; a local custom harness gets `connection` as a CLI flag, and a remote ACP harness refuses it. A harness step on a connection cannot run in a container or set an option that changes the CLI's provider or credential (`option_conflict`).
 - The connection must serve a protocol of its consumer: `chat.completion` uses `anthropic-messages` or `openai-chat`, `claude` needs `anthropic-messages`, `codex` needs `openai-responses`, `opencode` uses `anthropic-messages` or `openai-chat`, and `pi` uses any of the three. Otherwise the run fails at start with `protocol_mismatch`.
 - Without a connection, `harness.run` uses the CLI's own sign-in and `chat.completion` its `provider` keys. With `ai.require_connections: true` in the server configuration, both fail with `connection_required`.
 - A run on a worker cannot use a connection whose base URL is a loopback address, such as the default of the `ollama` preset.
@@ -1481,13 +1481,14 @@ steps:
       model: claude-sonnet-4-6
       prompt: Find the open issues about login errors.
       mcp_servers:
-        - docs
+        - connection: docs
+          unattended: [search]
         - connection: tracker
           tools: [search_issues, get_issue]
           unattended: [search_issues, get_issue]
 ```
 
-- An entry is a connection name, or `{connection, tools, unattended}`. `tools` limits the tools offered; left out, every tool of the server is offered. Names are literals.
+- An entry is a connection name, or `{connection, tools, unattended}`. A bare name offers every tool but lets the step call none, since it has no `unattended`. `tools` limits the tools offered; left out, every tool of the server is offered. Names are literals.
 - Every tool of an `mcp` connection counts as a write tool, and these steps refuse a call of a tool that `unattended` does not name (`approval_required`). List in `unattended` each tool the step should call.
 - A name in `tools` or `unattended` that the server does not list fails the step when it starts.
 - Supported on `chat.completion`, on `agent.run` with `provider: claude`, and on `harness.run` when every attempt, `fallback` entries included, is `claude` outside a container; in a local run and on a worker. Declare it on the step, not in `harness:` defaults or `fallback`. `dagu validate` refuses it on `codex` and other CLIs, and refuses an inline entry with `url` in place of `connection`.
@@ -1658,17 +1659,17 @@ steps:
 - `provider` is the literal `claude` or `codex`. A DAG must not define a `harnesses:` entry of that name.
 - The model comes from `connection` and `model`, or from `llm.connection` and `llm.model`. Without one, `dagu validate` fails with `connection_required`. See the AI Steps section above.
 - `tools.builtin` picks the CLI's own tools; it is the only key of `tools`. `claude` has `read`, `write`, `edit`, and `search` (each `true`) and `shell`, which takes `allow`, a non-empty list of command prefixes where a final ` *` means any arguments, and an optional `deny` that wins over `allow`. `shell: true` and a `*` pattern are invalid. `codex` has no built-in tools. A tool the step does not name has no effect.
-- `dags` offers DAGs as tools, as on `chat.completion`, through a local MCP bridge of each attempt; `max_tool_calls` (default 100) caps the calls in one attempt. For now a tool DAG takes no input from the agent: fix every declared param in `params` (no `from_ai`). Its steps must be command steps on this host (no container, SSH, `approval`, or sub-DAG), it cannot be `type: agent`, and its child run must stay local (`worker_selector: local` under distributed execution). Put it in the step's file, or alone in its own file.
+- `dags` offers DAGs as tools, as on `chat.completion`, through a local MCP bridge of each attempt; `max_tool_calls` (default 100) caps the calls in one attempt. For now a tool DAG takes no input from the agent: fix every declared param in `params` (no `from_ai`). Its steps must be command steps on this host (no container, SSH, `approval`, or sub-DAG), it cannot be `type: agent`, and its child run must stay local (`worker_selector: local` under distributed execution). Put it in the step's file, or alone in its own file; on a worker, only a tool DAG in the step's file works.
 - `skills` and `mcp_servers` are as in the AI Steps section; `mcp_servers` works on `claude` only.
 - `max_tool_iterations` caps model turns. Reaching it fails the attempt, unlike on `chat.completion`.
-- `output_schema` must be closed: `type: object` with `properties`, `additionalProperties: false` on every object, each `required` name listed, and no property named `tool_calls`. It cannot be combined with `stdout.outputs`, object-form `output:`, or an `outputs:` entry of the same name. Each property becomes `${steps.<id>.outputs.<name>}`. Without it, the step's stdout is the agent's text reply.
+- `output_schema` must be closed: `type: object` with `properties`, `additionalProperties: false` on every object, each `required` name listed, top-level property names of a letter followed by letters, digits, or `_`, and no property named `tool_calls`. It cannot be combined with `stdout.outputs`, object-form `output:`, or an `outputs:` entry of the same name. Each property becomes `${steps.<id>.outputs.<name>}`. Without it, the step's stdout is the agent's text reply.
 - Every successful attempt publishes `${steps.<id>.outputs.tool_calls}`, a JSON array of the names of the tools the agent called.
 - A later step reads agent output only as the whole value of a step `env` entry, then as `"$NAME"` in a `run` with `with.shell: sh` or `bash` on the Dagu host, as `gate` does above. `dagu validate` rejects any other reference, and any reference to agent output in `prompt`, `system`, or a fixed input of `dags`.
 - Exit code 77 means the provider rejected the credential; it is never retried. Exit code 75 means rate limited; retry it with `retry_policy.exit_code: [75]` as above.
 - An agent step gets no secret: `secrets` on the step, and a secret reference in `prompt` or `system`, fail validation, and a variable whose value holds a secret does not reach the CLI.
 - Not allowed: `container` (step or DAG level), an `agent.run` step in a `foreach` body or in a `type: agent` DAG. `codex` does not run on Windows.
 
-`with.sandbox: true` runs the CLI as a restricted user of the host, isolated from the Dagu user's files; the value is a literal. It needs Linux and `sandbox: {mode: user}` in the configuration file of the process that runs the step, with Dagu running as root with the capabilities that `dagu sandbox check` verifies. On a host without one, the step fails before the CLI starts; with distributed execution, the run goes only to a worker with a sandbox. Without the sandbox, the agent runs as the Dagu user and can read Dagu's data directory. Either way, a later step that runs files the agent changed, such as a test command, runs agent code as the Dagu user; run such checks inside the agent step or in a separate run.
+`with.sandbox: true` runs the CLI as a restricted user of the host, isolated from the Dagu user's files; the value is a literal. It needs Linux and `sandbox: {mode: user}` in the configuration file of the process that runs the step, with Dagu running as root with the capabilities that `dagu sandbox check` verifies. On a host without one, the step fails before the CLI starts; with distributed execution, the run goes only to a worker with a sandbox. Without the sandbox, the agent runs as the Dagu user and can read Dagu's data directory. The DAG tools of a sandboxed step still run as the Dagu user. Either way, a DAG tool or later step that runs files the agent changed, such as a test command, runs agent code as the Dagu user; run such checks inside the agent step or in a separate run.
 
 `agent.run` steps also run on workers, which need the CLI on their `PATH`. The coordinator relays their model requests and MCP calls, so a worker never holds a key.
 

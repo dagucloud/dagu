@@ -465,7 +465,7 @@ dagu nodes export [--inventory <name|id>]
 
 While the server sets `experimental_connections: false`, every subcommand fails, saying the server does not serve connections.
 
-Add and manage connections: named OAuth sign-ins, such as a Google Workspace account, any OAuth 2.0 server, or any remote MCP server, that a workspace's DAGs name from `mcp.call` and from `mcp_servers` of AI steps (Spec 107), and model connections, which hold a model provider's API key (Spec 093). `connections` is an alias. Every subcommand calls the server's REST API: a remote context's server, or, with the local context, the server this host's configuration describes (`localhost` when it binds every address), which must be running; with builtin auth, the local context has no API key, so use a remote context. No command prints a client secret, API key, refresh token, or access token.
+Add and manage connections: named OAuth sign-ins, such as a Google Workspace account, any OAuth 2.0 server, or any remote MCP server, that a workspace's DAGs name from `mcp.call`, and, for `mcp` connections only, from `mcp_servers` of AI steps (Spec 107), and model connections, which hold a model provider's API key (Spec 093). `connections` is an alias. Every subcommand calls the server's REST API: a remote context's server, or, with the local context, the server this host's configuration describes (`localhost` when it binds every address), which must be running; with builtin auth, the local context has no API key, so use a remote context. No command prints a client secret, API key, refresh token, or access token.
 
 ```sh
 dagu connection providers
