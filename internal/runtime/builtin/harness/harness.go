@@ -26,6 +26,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
+	"github.com/dagucloud/dagu/v2/internal/cmn/masking"
 	"github.com/dagucloud/dagu/v2/internal/executor/registry"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/opencodehost"
@@ -543,8 +544,18 @@ func (e *harnessExecutor) runHostSubprocessOnce(ctx context.Context, cfg provide
 		e.mu.Unlock()
 		return nil, fmt.Errorf("harness: failed to create stdout spool: %w", err)
 	}
+	// The spool keeps the stdout masked, so no secret of the attempt reaches
+	// the disk.
+	secrets := runSecrets(ctx)
+	if conn != nil {
+		secrets = append(secrets, conn.relay.Secret())
+	}
+	if gateway != nil {
+		secrets = append(secrets, gateway.listener.Secret())
+	}
+	masked := masking.NewMaskingWriter(stdout, masking.NewValueMasker(secrets))
 
-	cmd, err := e.invocationCommand(ctx, cfg, args, stdin, stdout, tw)
+	cmd, err := e.invocationCommand(ctx, cfg, args, stdin, masked, tw)
 	if err != nil {
 		e.exitCode = exitCodeFromError(err)
 		_ = cleanupStdoutSpool(stdout)
@@ -567,7 +578,7 @@ func (e *harnessExecutor) runHostSubprocessOnce(ctx context.Context, cfg provide
 		}
 	}
 
-	out, err := e.startAndWaitLocked(ctx, cmd, stdout, tw, env.LogEncodingCharset)
+	out, err := e.startAndWaitLocked(ctx, cmd, stdout, masked, tw, env.LogEncodingCharset)
 	if err == nil && gateway != nil {
 		if missed := gateway.missed(); missed != nil {
 			e.exitCode = 1
@@ -581,7 +592,7 @@ func (e *harnessExecutor) runHostSubprocessOnce(ctx context.Context, cfg provide
 	return out, err
 }
 
-func (e *harnessExecutor) invocationCommand(ctx context.Context, cfg providerConfig, args []string, stdin io.Reader, stdout *os.File, stderr io.Writer) (*exec.Cmd, error) {
+func (e *harnessExecutor) invocationCommand(ctx context.Context, cfg providerConfig, args []string, stdin io.Reader, stdout, stderr io.Writer) (*exec.Cmd, error) {
 	envs := runtime.AllEnvsMap(ctx)
 	binaryPath, err := resolveBinaryPath(cfg.binaryName(), e.workDir, envs)
 	if err != nil {
@@ -1001,7 +1012,10 @@ func sharedContainerHarnessEnv(userEnv map[string]string) []string {
 	return envs
 }
 
-func (e *harnessExecutor) startAndWaitLocked(ctx context.Context, cmd *exec.Cmd, stdout *os.File, tw *executor.TailWriter, logEncoding string) (*os.File, error) {
+// startAndWaitLocked runs cmd, whose stdout goes to the spool stdout, and
+// returns the spool rewound. masked, when set, is the writer of the stdout
+// to the spool, whose held tail goes to the spool once the CLI exits.
+func (e *harnessExecutor) startAndWaitLocked(ctx context.Context, cmd *exec.Cmd, stdout *os.File, masked *masking.MaskingWriter, tw *executor.TailWriter, logEncoding string) (*os.File, error) {
 	process, err := sandbox.StartManagedProcess(ctx, cmd)
 	if err != nil {
 		e.exitCode = exitCodeFromError(err)
@@ -1038,6 +1052,10 @@ func (e *harnessExecutor) startAndWaitLocked(ctx context.Context, cmd *exec.Cmd,
 		_ = cleanupStdoutSpool(stdout)
 		return nil, ctx.Err()
 	case err := <-waitDone:
+		var flushErr error
+		if masked != nil {
+			flushErr = masked.Flush()
+		}
 		if err != nil {
 			e.exitCode = exitCodeFromError(err)
 			stdoutTail, tailErr := readSpoolTail(stdout, failedStdoutTailLimit, logEncoding)
@@ -1049,6 +1067,11 @@ func (e *harnessExecutor) startAndWaitLocked(ctx context.Context, cmd *exec.Cmd,
 				_, _ = fmt.Fprintf(e.stderrWriter(), "recent stdout (tail):\n%s\n", stdoutTail)
 			}
 			return nil, formatProcessFailure(err, tw.Tail(), stdoutTail)
+		}
+		if flushErr != nil {
+			e.exitCode = 1
+			_ = cleanupStdoutSpool(stdout)
+			return nil, fmt.Errorf("harness: failed to write stdout spool: %w", flushErr)
 		}
 		if _, err := stdout.Seek(0, io.SeekStart); err != nil {
 			e.exitCode = 1
