@@ -1194,6 +1194,9 @@ message FetchSkillFilesRequest {
   // The versions that the worker holds: raw SHA-256 digests, concatenated,
   // at most 64.
   bytes skill_hashes = 8;
+  // The versions of skill_hashes also name the files with an execute bit.
+  // A worker without it names a version by the hash of the skill alone.
+  bool execute_bit_versions = 9;
 }
 
 // One part of the files of a skill. A chunk with a path starts the file of

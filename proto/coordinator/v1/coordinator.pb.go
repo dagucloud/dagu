@@ -12194,9 +12194,12 @@ type FetchSkillFilesRequest struct {
 	SkillName  string                 `protobuf:"bytes,7,opt,name=skill_name,json=skillName,proto3" json:"skill_name,omitempty"`
 	// The versions that the worker holds: raw SHA-256 digests, concatenated,
 	// at most 64.
-	SkillHashes   []byte `protobuf:"bytes,8,opt,name=skill_hashes,json=skillHashes,proto3" json:"skill_hashes,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	SkillHashes []byte `protobuf:"bytes,8,opt,name=skill_hashes,json=skillHashes,proto3" json:"skill_hashes,omitempty"`
+	// The versions of skill_hashes also name the files with an execute bit.
+	// A worker without it names a version by the hash of the skill alone.
+	ExecuteBitVersions bool `protobuf:"varint,9,opt,name=execute_bit_versions,json=executeBitVersions,proto3" json:"execute_bit_versions,omitempty"`
+	unknownFields      protoimpl.UnknownFields
+	sizeCache          protoimpl.SizeCache
 }
 
 func (x *FetchSkillFilesRequest) Reset() {
@@ -12280,6 +12283,13 @@ func (x *FetchSkillFilesRequest) GetSkillHashes() []byte {
 	return nil
 }
 
+func (x *FetchSkillFilesRequest) GetExecuteBitVersions() bool {
+	if x != nil {
+		return x.ExecuteBitVersions
+	}
+	return false
+}
+
 func (x *FetchSkillFilesRequest) SetWorkerId(v string) {
 	x.WorkerId = v
 }
@@ -12315,6 +12325,10 @@ func (x *FetchSkillFilesRequest) SetSkillHashes(v []byte) {
 	x.SkillHashes = v
 }
 
+func (x *FetchSkillFilesRequest) SetExecuteBitVersions(v bool) {
+	x.ExecuteBitVersions = v
+}
+
 type FetchSkillFilesRequest_builder struct {
 	_ [0]func() // Prevents comparability and use of unkeyed literals for the builder.
 
@@ -12328,6 +12342,9 @@ type FetchSkillFilesRequest_builder struct {
 	// The versions that the worker holds: raw SHA-256 digests, concatenated,
 	// at most 64.
 	SkillHashes []byte
+	// The versions of skill_hashes also name the files with an execute bit.
+	// A worker without it names a version by the hash of the skill alone.
+	ExecuteBitVersions bool
 }
 
 func (b0 FetchSkillFilesRequest_builder) Build() *FetchSkillFilesRequest {
@@ -12342,6 +12359,7 @@ func (b0 FetchSkillFilesRequest_builder) Build() *FetchSkillFilesRequest {
 	x.StepName = b.StepName
 	x.SkillName = b.SkillName
 	x.SkillHashes = b.SkillHashes
+	x.ExecuteBitVersions = b.ExecuteBitVersions
 	return m0
 }
 
@@ -14047,7 +14065,7 @@ const file_proto_coordinator_v1_coordinator_proto_rawDesc = "" +
 	"\x14RemoveWorkerResponse\x128\n" +
 	"\x05state\x18\x01 \x01(\x0e2\".coordinator.v1.WorkerRemovalStateR\x05state\x12'\n" +
 	"\x0fcertificate_ids\x18\x02 \x03(\tR\x0ecertificateIds\x12\x1b\n" +
-	"\tworker_id\x18\x03 \x01(\tR\bworkerId\"\x90\x02\n" +
+	"\tworker_id\x18\x03 \x01(\tR\bworkerId\"\xc2\x02\n" +
 	"\x16FetchSkillFilesRequest\x12\x1b\n" +
 	"\tworker_id\x18\x01 \x01(\tR\bworkerId\x12\x1f\n" +
 	"\vattempt_key\x18\x02 \x01(\tR\n" +
@@ -14060,7 +14078,8 @@ const file_proto_coordinator_v1_coordinator_proto_rawDesc = "" +
 	"\tstep_name\x18\x06 \x01(\tR\bstepName\x12\x1d\n" +
 	"\n" +
 	"skill_name\x18\a \x01(\tR\tskillName\x12!\n" +
-	"\fskill_hashes\x18\b \x01(\fR\vskillHashes\"\x89\x01\n" +
+	"\fskill_hashes\x18\b \x01(\fR\vskillHashes\x120\n" +
+	"\x14execute_bit_versions\x18\t \x01(\bR\x12executeBitVersions\"\x89\x01\n" +
 	"\x0eSkillFileChunk\x12\x12\n" +
 	"\x04path\x18\x01 \x01(\tR\x04path\x12\x12\n" +
 	"\x04size\x18\x02 \x01(\x03R\x04size\x12\x12\n" +

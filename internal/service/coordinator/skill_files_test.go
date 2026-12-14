@@ -284,6 +284,41 @@ func TestFetchSkillFilesExecuteBit(t *testing.T) {
 	}
 }
 
+// A worker of an earlier release names the versions that it holds by the
+// hash of the skill alone. The coordinator matches them so, also for a skill
+// with an executable file, so the worker does not run out of transfers.
+func TestFetchSkillFilesOlderWorker(t *testing.T) {
+	t.Parallel()
+	r := newSkillRun(t, skillRunOptions{})
+	require.NoError(t, os.Chmod(filepath.Join(r.skillsDir, "guide", "scripts", "run.sh"), 0o755))
+	sk, err := skill.Read(filepath.Join(r.skillsDir, "guide"))
+	require.NoError(t, err)
+	held, err := hex.DecodeString(sk.Hash)
+	require.NoError(t, err)
+
+	stream := &recordedStream{ctx: t.Context()}
+	require.NoError(t, r.handler.FetchSkillFiles(&coordinatorv1.FetchSkillFilesRequest{
+		WorkerId: r.run.WorkerID, AttemptKey: r.run.AttemptKey, AttemptId: r.run.AttemptID, ClaimToken: "claim-1",
+		DagName: "agent-dag", StepName: "review", SkillName: "guide", SkillHashes: held,
+	}, stream))
+	require.Len(t, stream.chunks, 1)
+	assert.Equal(t, sk.Hash, stream.chunks[0].GetHeldHash())
+}
+
+// recordedStream keeps the chunks that a transfer sends.
+type recordedStream struct {
+	grpc.ServerStream
+	ctx    context.Context
+	chunks []*coordinatorv1.SkillFileChunk
+}
+
+func (s *recordedStream) Context() context.Context { return s.ctx }
+
+func (s *recordedStream) Send(chunk *coordinatorv1.SkillFileChunk) error {
+	s.chunks = append(s.chunks, chunk)
+	return nil
+}
+
 // A run of a project other than the default one gets the skills of the
 // skills directory of its project. A skills directory that is a link, or a
 // skill folder that is a link, gives no file.

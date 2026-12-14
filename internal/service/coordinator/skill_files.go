@@ -141,10 +141,11 @@ func (h *Handler) authorizeSkillFiles(ctx context.Context, req *coordinatorv1.Fe
 	if req.GetStepName() == "" || req.GetSkillName() == "" {
 		return nil, nil, status.Error(codes.InvalidArgument, "step_name and skill_name are required")
 	}
-	held, err := heldVersions(req.GetSkillHashes())
+	versions, err := heldVersions(req.GetSkillHashes())
 	if err != nil {
 		return nil, nil, err
 	}
+	held := heldSkill{versions: versions, executeBits: req.GetExecuteBitVersions()}
 	id := relayIdentity{
 		workerID: req.GetWorkerId(), attemptKey: req.GetAttemptKey(), attemptID: req.GetAttemptId(),
 		claimToken: req.GetClaimToken(), dagName: req.GetDagName(), stepName: req.GetStepName(),
@@ -174,9 +175,9 @@ func (h *Handler) authorizeSkillFiles(ctx context.Context, req *coordinatorv1.Fe
 }
 
 // authorizeSkill runs the checks of authorizeSkillFiles that read the
-// attempt, its DAG and the skill. held are the versions that the caller
+// attempt, its DAG and the skill. held names the versions that the caller
 // holds.
-func (h *Handler) authorizeSkill(ctx context.Context, id relayIdentity, lease *dispatch.DAGRunLease, name string, held []string) (*skillTransfer, error) {
+func (h *Handler) authorizeSkill(ctx context.Context, id relayIdentity, lease *dispatch.DAGRunLease, name string, held heldSkill) (*skillTransfer, error) {
 	attempt, err := h.authorizedAttempt(ctx, lease, skillFilesDenied)
 	if err != nil {
 		return nil, err
@@ -220,7 +221,7 @@ func (h *Handler) authorizeSkill(ctx context.Context, id relayIdentity, lease *d
 
 // readSkill reads the skill name from store and counts its transfer, unless
 // the caller holds its version. The transfer holds store.
-func (h *Handler) readSkill(ctx context.Context, id relayIdentity, store *skill.RootStore, name string, held []string) (*skillTransfer, error) {
+func (h *Handler) readSkill(ctx context.Context, id relayIdentity, store *skill.RootStore, name string, held heldSkill) (*skillTransfer, error) {
 	sk, err := store.ReadValid(ctx, name)
 	if err != nil {
 		if ctx.Err() != nil {
@@ -229,8 +230,11 @@ func (h *Handler) readSkill(ctx context.Context, id relayIdentity, store *skill.
 		return nil, status.Error(codes.FailedPrecondition, err.Error())
 	}
 	t := &skillTransfer{id: id, store: store}
-	version := skillVersion(sk.Hash, executablePaths(sk))
-	if slices.Contains(held, version) {
+	version := sk.Hash
+	if held.executeBits {
+		version = skillVersion(sk.Hash, executablePaths(sk))
+	}
+	if slices.Contains(held.versions, version) {
 		t.held = version
 		return t, nil
 	}
@@ -240,6 +244,15 @@ func (h *Handler) readSkill(ctx context.Context, id relayIdentity, store *skill.
 	}
 	t.skill = sk
 	return t, nil
+}
+
+// heldSkill names the versions of a skill that a worker holds.
+type heldSkill struct {
+	versions []string
+	// executeBits is true when a version also names the files with an
+	// execute bit. A worker of an earlier release names a version by its
+	// hash alone, and never gets an execute bit.
+	executeBits bool
 }
 
 // skillVersion identifies a version of a skill in a transfer: hash, which

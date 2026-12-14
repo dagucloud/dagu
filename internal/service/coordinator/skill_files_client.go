@@ -181,21 +181,19 @@ func (s *skillFiles) fetch(ctx context.Context, dagName, stepName, name string, 
 	}
 	stream, err := s.client.FetchSkillFiles(transferCtx, s.owner, &coordinatorv1.FetchSkillFilesRequest{
 		WorkerId: s.run.WorkerID, AttemptKey: s.run.AttemptKey, AttemptId: s.run.AttemptID, ClaimToken: s.claimToken,
-		DagName: dagName, StepName: stepName, SkillName: name, SkillHashes: digests,
+		DagName: dagName, StepName: stepName, SkillName: name, SkillHashes: digests, ExecuteBitVersions: true,
 	})
-	var sent int
-	var live string
-	var executable []string
+	var got streamedSkill
 	if err == nil {
-		sent, executable, live, err = writeSkillStream(stream, folder)
+		got, err = writeSkillStream(stream, folder)
 	}
 	switch {
-	case err == nil && live != "" && !slices.Contains(held, live):
+	case err == nil && got.held != "" && !slices.Contains(held, got.held):
 		return "", nil, fmt.Errorf("skill %q: the coordinator named a version that the worker does not keep", name)
-	case err == nil && sent == 0 && live == "":
+	case err == nil && got.files == 0 && got.held == "":
 		return "", nil, fmt.Errorf("skill %q: the coordinator sent no file of the skill", name)
 	case err == nil:
-		return live, executable, nil
+		return got.held, got.executable, nil
 	// The stream can report the deadline before transferCtx records it.
 	case ctx.Err() == nil && (errors.Is(transferCtx.Err(), context.DeadlineExceeded) || status.Code(err) == codes.DeadlineExceeded):
 		return "", nil, fmt.Errorf("skill %q: the coordinator did not send the files within %s", name, s.timeout)
@@ -227,61 +225,66 @@ func (s *skillFiles) remove() error {
 	return os.RemoveAll(s.dir)
 }
 
-// writeSkillStream writes each file that the stream carries into folder,
-// and returns how many it wrote and the paths of those with an execute bit,
-// or the version that the worker holds when the stream names one in place
-// of files. The coordinator is not trusted: a
-// path must be one that a skill can hold, must not differ from another of
-// the skill only by case or Unicode normalization, which a file system that
-// ignores them would merge, and the files must stay within the limits of a
-// skill.
-func writeSkillStream(stream coordinatorv1.CoordinatorService_FetchSkillFilesClient, folder string) (int, []string, string, error) {
+// streamedSkill is what a stream of the files of a skill carried: how many
+// files it wrote and the paths of those with an execute bit, or the version
+// that the worker holds in place of files.
+type streamedSkill struct {
+	files      int
+	executable []string
+	held       string
+}
+
+// writeSkillStream writes each file that the stream carries into folder.
+// The coordinator is not trusted: a path must be one that a skill can hold,
+// must not differ from another of the skill only by case or Unicode
+// normalization, which a file system that ignores them would merge, and the
+// files must stay within the limits of a skill.
+func writeSkillStream(stream coordinatorv1.CoordinatorService_FetchSkillFilesClient, folder string) (streamedSkill, error) {
+	var got streamedSkill
 	if err := os.MkdirAll(folder, 0o700); err != nil {
-		return 0, nil, "", err
+		return got, err
 	}
 	root, err := os.OpenRoot(folder)
 	if err != nil {
-		return 0, nil, "", err
+		return got, err
 	}
 	defer func() { _ = root.Close() }()
 	spellings := make(map[string]string)
-	var files int
-	var executable []string
 	var total int64
 	for {
 		head, err := stream.Recv()
 		if errors.Is(err, io.EOF) {
-			return files, executable, "", nil
+			return got, nil
 		}
 		if err != nil {
-			return files, nil, "", err
+			return got, err
 		}
 		if held := head.GetHeldHash(); held != "" {
-			return files, nil, held, heldEnd(stream, head, files)
+			return streamedSkill{held: held}, heldEnd(stream, head, got.files)
 		}
 		rel, size := head.GetPath(), head.GetSize()
 		if _, err := skill.CheckPath(rel); err != nil {
-			return files, nil, "", fmt.Errorf("the coordinator sent the path %q, which a skill cannot hold", rel)
+			return got, fmt.Errorf("the coordinator sent the path %q, which a skill cannot hold", rel)
 		}
 		if err := checkSpelling(spellings, rel); err != nil {
-			return files, nil, "", err
+			return got, err
 		}
-		files, total = files+1, total+size
+		got.files, total = got.files+1, total+size
 		switch {
-		case files > skill.MaxFiles:
-			return files, nil, "", fmt.Errorf("the coordinator sent more than %d files", skill.MaxFiles)
+		case got.files > skill.MaxFiles:
+			return got, fmt.Errorf("the coordinator sent more than %d files", skill.MaxFiles)
 		case size < 0 || size > skill.MaxFileBytes || total > skill.MaxTotalBytes:
-			return files, nil, "", fmt.Errorf("the coordinator sent files above the size limits of a skill")
+			return got, fmt.Errorf("the coordinator sent files above the size limits of a skill")
 		}
 		content, err := newSkillContent(stream, head)
 		if err != nil {
-			return files, nil, "", err
+			return got, err
 		}
 		if err := writeSkillFile(root, rel, content, head.GetExecutable()); err != nil {
-			return files, nil, "", fmt.Errorf("file %s: %w", rel, err)
+			return got, fmt.Errorf("file %s: %w", rel, err)
 		}
 		if head.GetExecutable() {
-			executable = append(executable, rel)
+			got.executable = append(got.executable, rel)
 		}
 	}
 }
