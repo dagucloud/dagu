@@ -5,6 +5,10 @@ package agent_test
 
 import (
 	"context"
+	"net/http"
+	"net/url"
+	"os"
+	"path/filepath"
 	"runtime"
 	"sync"
 	"testing"
@@ -167,12 +171,13 @@ steps:
 	require.NoError(t, err)
 	queued, err := attempt.ReadStatus(th.Context)
 	require.NoError(t, err)
-	assert.Equal(t, []string{stepSecretValue}, queued.ParentSecrets)
+	assert.Equal(t, []string{stepSecretValue}, queued.ParentSecrets())
 }
 
 // A run that dag.enqueue admitted gets the secret values of its parent run
-// from its queued status: it masks them, and its status keeps them for a
-// later attempt (Spec 103).
+// from where its queued status locates them: it masks them in its outputs
+// and in the status that its socket serves, and its status locates them
+// again for a later attempt (Spec 103).
 func TestAgentMasksQueuedParentSecrets(t *testing.T) {
 	t.Parallel()
 	if runtime.GOOS == "windows" {
@@ -180,6 +185,7 @@ func TestAgentMasksQueuedParentSecrets(t *testing.T) {
 	}
 	const parentValue = "parent-value-qu3u3d"
 	th := test.Setup(t)
+	release := filepath.Join(t.TempDir(), "release")
 	dag := th.DAG(t, `
 params:
   - TOKEN: `+parentValue+`
@@ -187,13 +193,17 @@ steps:
   - name: main
     run: echo "token ${TOKEN}"
     output: RESPONSE
+  - name: wait
+    depends: [main]
+    run: until [ -f `+release+` ]; do sleep 0.05; done
 `)
 	const runID = "queued-child-run"
 	prepared, err := th.DAGRunRepository.CreateAttempt(th.Context, dag.DAG, time.Now(), runID, persis.DAGRunCreateAttemptOptions{})
 	require.NoError(t, err)
 	require.NoError(t, prepared.Open(th.Context))
-	queued := ir.NewStatusBuilder(dag.DAG).Create(runID, ir.Queued, 0, time.Time{},
-		ir.WithAttemptID(prepared.ID()), ir.WithParentSecrets([]string{parentValue}))
+	queued := ir.NewStatusBuilder(dag.DAG).Create(runID, ir.Queued, 0, time.Time{}, ir.WithAttemptID(prepared.ID()))
+	queued.SetParentSecrets([]string{parentValue})
+	require.NotEmpty(t, queued.ParentSecretSpans)
 	require.NoError(t, prepared.Write(th.Context, queued))
 	require.NoError(t, prepared.Close(th.Context))
 
@@ -201,10 +211,30 @@ steps:
 		RetryTarget:   &queued,
 		RunStateStore: persis.NewRunStateStore(th.DAGRunRepository, prepared),
 	}))
-	a.RunSuccess(t)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		a.RunSuccess(t)
+	}()
+
+	// Once main has run, the run is past its startup and serves its socket.
+	var body string
+	require.Eventually(t, func() bool {
+		rw := mockResponseWriter{}
+		a.HandleHTTP(th.Context)(&rw, &http.Request{Method: http.MethodGet, URL: &url.URL{Path: "/status"}})
+		body = rw.body
+		status, err := ir.StatusFromJSON(body)
+		return err == nil && len(status.Nodes) == 2 && status.Nodes[0].Status == ir.NodeSucceeded
+	}, 30*time.Second, 50*time.Millisecond)
+	assert.Contains(t, body, "TOKEN")
+	assert.NotContains(t, body, parentValue, "the socket serves no secret value")
+	assert.NotContains(t, body, "parentSecretSpans")
+
+	require.NoError(t, os.WriteFile(release, []byte("ok"), 0o600))
+	<-done
 
 	response := dag.ReadOutputs(t)["response"]
 	assert.NotContains(t, response, parentValue)
 	assert.Contains(t, response, "*******")
-	assert.Equal(t, []string{parentValue}, a.Status(th.Context).ParentSecrets)
+	assert.Equal(t, []string{parentValue}, a.Status(th.Context).ParentSecrets())
 }

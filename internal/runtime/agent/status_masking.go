@@ -35,6 +35,21 @@ func (a *Agent) maskStatusSecrets(status *ir.DAGRunStatus) {
 	status.Error = masker.MaskString(status.Error)
 }
 
+// maskInputSecrets masks each secret of the status in the params and the
+// parallel item of status, for a reader outside the run, such as a process
+// that reads the socket of the run. It drops ParentSecretSpans, which locate
+// values in the inputs before the mask.
+func (a *Agent) maskInputSecrets(status *ir.DAGRunStatus) {
+	status.Params = a.maskSecrets(status.Params)
+	params := make([]string, len(status.ParamsList))
+	for i, param := range status.ParamsList {
+		params[i] = a.maskSecrets(param)
+	}
+	status.ParamsList = params
+	status.ParallelItem = a.maskSecrets(status.ParallelItem)
+	status.ParentSecretSpans = nil
+}
+
 // statusSecretMasker returns the masker of the status. It also covers each
 // registry secret value that a step fetched when it started (Spec 103).
 func (a *Agent) statusSecretMasker() *masking.Masker {

@@ -44,7 +44,7 @@ type EnqueueRequest struct {
 	// Location is the file the DAG was written in. DAG.Location is empty.
 	Location string
 	// ParentSecrets holds the value of each secret of the parent run. The
-	// queued run keeps those that its params carry (Spec 103).
+	// queued status locates those that its params carry (Spec 103).
 	ParentSecrets []string
 }
 

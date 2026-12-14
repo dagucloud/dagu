@@ -294,10 +294,11 @@ type DAGRunStatus struct {
 	// each step's model usage, so a run that shows none used no model
 	// rather than ran before the engine recorded it.
 	ModelUsageRecorded bool `json:"modelUsageRecorded,omitempty"`
-	// ParentSecrets holds the values of the secrets of the parent run that
-	// the params of a run that dag.enqueue admitted carry. Each attempt masks
-	// them and keeps them from its agent.run steps (Spec 103).
-	ParentSecrets []string `json:"parentSecrets,omitempty"`
+	// ParentSecretSpans locates, in the params and the parallel item of a run
+	// that dag.enqueue admitted, each secret value of the parent run that
+	// they carry. Each attempt masks these values and keeps them from its
+	// agent.run steps (Spec 103). The status holds no copy of a value.
+	ParentSecretSpans []SecretSpan `json:"parentSecretSpans,omitempty"`
 	// AgentStepRan records that the CLI of an agent.run step of the run
 	// started, in this attempt or an earlier one, so that a retry keeps the
 	// protections for later steps of Spec 103.

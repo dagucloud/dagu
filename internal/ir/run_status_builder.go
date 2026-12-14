@@ -173,14 +173,6 @@ func WithTriggerSubject(subject *TriggerSubject) StatusOption {
 	}
 }
 
-// WithParentSecrets sets the values of the secrets of the parent run that
-// the params of the run carry.
-func WithParentSecrets(values []string) StatusOption {
-	return func(status *DAGRunStatus) {
-		status.ParentSecrets = values
-	}
-}
-
 // WithA2AContextID sets the A2A contextId the run was started with.
 func WithA2AContextID(id string) StatusOption {
 	return func(status *DAGRunStatus) {

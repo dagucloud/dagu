@@ -108,8 +108,10 @@ secrets from the variables of every later process.
 An agent step also gets no value of a secret of the run, however the value reached the step, such
 as in the `output:` variable of an earlier step or in a param. A child run gets the secret values
 of its parent run, masks them, and applies this rule with them. A run that `dag.enqueue` admits
-keeps, with its status, the secret values of its parent run that its params carry, so each of its
-attempts does the same. A value matches in each spelling that masking knows.
+records in its status where its params and parallel item hold a secret value of its parent run,
+and no copy of the value, so each of its attempts does the same. The status that a running run
+serves to other processes masks its params and parallel item. A value matches in each spelling
+that masking knows.
 
 - Each variable of the agent step whose value holds a secret value does not reach the CLI. The
   step log names the variable, never the value.
