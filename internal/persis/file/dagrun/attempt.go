@@ -157,7 +157,16 @@ func statusFileExists(path string) bool {
 	// at path between a stat and an open.
 	f, err := openStatusFileWithRetry(path)
 	if err != nil {
-		return !os.IsNotExist(err)
+		if os.IsNotExist(err) {
+			return false
+		}
+		// A file that cannot be read is taken to hold a status unless it is
+		// empty.
+		info, statErr := os.Stat(path)
+		if statErr != nil {
+			return !os.IsNotExist(statErr)
+		}
+		return info.Size() > 0
 	}
 	defer func() {
 		_ = f.Close()
