@@ -172,6 +172,28 @@ func TestHarnessConnectionValidate(t *testing.T) {
 		`adapter_missing: the provider "gemini" has no adapter, so it cannot use a model connection`)
 }
 
+// dagu validate accepts a harness.run step whose provider is a reference in
+// a DAG whose llm block names a model connection, since the step takes the
+// connection only under the policy. With ai.require_connections, it rejects
+// the step with connection_required, and it rejects a connection that the
+// step names itself (Spec 093 §Keys, §Policy, §Errors).
+func TestHarnessProviderReference(t *testing.T) {
+	t.Parallel()
+	dagu := harness.NewRunner(t)
+	dagu.Run("validate", "harness_reference.yaml").ExpectExitCode(0)
+
+	result := dagu.Run("validate", "--config", dagu.ProjectPath("config_require_connections.yaml"), "harness_reference.yaml")
+	result.ExpectExitCode(1)
+	output := result.Stdout() + result.Stderr()
+	require.Contains(t, output, `step "review": field 'with.connection': connection_required`)
+	require.Contains(t, output, "a provider that is a reference cannot use a model connection")
+
+	result = dagu.Run("validate", "harness_reference_connection.yaml")
+	result.ExpectExitCode(1)
+	require.Contains(t, result.Stdout()+result.Stderr(),
+		"a step whose provider is a reference cannot have connection, since its meaning depends on the provider")
+}
+
 // A harness.run step on a model connection that serves none of its CLI's
 // protocols fails admission before the first step with protocol_mismatch
 // (Spec 093 §Choosing the Protocol).
