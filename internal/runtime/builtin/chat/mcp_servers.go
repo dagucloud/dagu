@@ -19,7 +19,7 @@ func (e *Executor) startMCP(ctx context.Context) (*agenttools.MCPSession, error)
 	for _, def := range e.toolRegistry.ToolDefinitions() {
 		sources[def.Name] = def.Source
 	}
-	session, err := agenttools.StartMCP(ctx, e.step.Name, e.step.LLM.MCPServers, sources, "", e.stderr)
+	session, err := agenttools.StartMCP(ctx, e.step.Name, e.step.LLM.MCPServers, sources, "", false, e.stderr)
 	if err != nil {
 		return nil, err
 	}

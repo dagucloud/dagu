@@ -42,6 +42,9 @@ type ReferenceField struct {
 	// agentText marks the prompt, the system text or a fixed input of a DAG
 	// tool of an agent.run step, which takes no agent data (Spec 104).
 	agentText bool
+	// cliMCPCredential marks the url or a header value of an inline entry of
+	// mcp_servers on a step that runs a CLI, which takes no secret.
+	cliMCPCredential bool
 }
 
 type referenceFieldWalker struct {
@@ -174,14 +177,21 @@ func (w *referenceFieldWalker) walkStep(path string, step ir.Step) {
 	w.walkLLM(path+".llm", step.LLM, base)
 	w.walkMessages(path+".messages", step.Messages, base)
 	w.walkAgentRun(path, step.AgentRun, base)
+	cli := base
+	cli.cliMCPCredential = true
+	w.walkMCPServers(path+".with.mcp_servers", step.HarnessMCPServers, cli)
 }
 
 // walkAgentRun adds the fields of an agent.run step that no other walker
-// reaches: the prompt, the system text, and the fixed inputs of the DAG tools.
+// reaches: the prompt, the system text, the fixed inputs of the DAG tools,
+// and the url and header values of its inline mcp_servers entries.
 func (w *referenceFieldWalker) walkAgentRun(path string, agent *ir.AgentRun, base ReferenceField) {
 	if agent == nil {
 		return
 	}
+	cli := base
+	cli.cliMCPCredential = true
+	w.walkMCPServers(path+".with.mcp_servers", agent.MCPServers, cli)
 	base.agentText = true
 	promptPath := path + ".with.prompt"
 	w.add(base.withPathValue(promptPath, agent.Prompt).withField(cmnvalue.WorkflowField(promptPath)))
@@ -189,6 +199,22 @@ func (w *referenceFieldWalker) walkAgentRun(path string, agent *ir.AgentRun, bas
 	w.add(base.withPathValue(systemPath, agent.System).withField(cmnvalue.WorkflowField(systemPath)))
 	if agent.CLI != nil {
 		w.walkToolEntries(path+".with.dags", agent.CLI.Tools, base)
+	}
+}
+
+// walkMCPServers adds the url and the header values of each inline entry of
+// mcp_servers at path, which the step resolves when it starts.
+func (w *referenceFieldWalker) walkMCPServers(path string, servers []ir.MCPServer, base ReferenceField) {
+	for i, server := range servers {
+		if !server.Inline() {
+			continue
+		}
+		urlPath := fmt.Sprintf("%s[%d].url", path, i)
+		w.add(base.withPathValue(urlPath, server.URL).withField(cmnvalue.ExecutorConfigField(urlPath)))
+		for _, name := range sortedKeys(server.Headers) {
+			headerPath := fmt.Sprintf("%s[%d].headers.%s", path, i, name)
+			w.add(base.withPathValue(headerPath, server.Headers[name]).withField(cmnvalue.ExecutorConfigField(headerPath)))
+		}
 	}
 }
 
@@ -271,6 +297,7 @@ func (w *referenceFieldWalker) walkLLM(path string, llm *ir.LLMConfig, base Refe
 		w.add(base.withPathValue(modelPath+".base_url", model.BaseURL).withField(cmnvalue.ExecutorConfigField(modelPath + ".base_url")))
 	}
 	w.walkToolEntries(path+".dags", llm.ToolEntries, base)
+	w.walkMCPServers(path+".mcp_servers", llm.MCPServers, base)
 }
 
 // walkToolEntries adds the fields of the tool entries that the step resolves

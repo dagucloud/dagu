@@ -63,7 +63,7 @@ func watchMCP(ctx context.Context, step ir.Step) (context.Context, func() mcpUse
 	}
 	record := &MCPRecord{}
 	for _, server := range servers[:min(len(servers), maxMCPRecordConnections)] {
-		record.use.connections = append(record.use.connections, ir.NodeMCPConnection{Name: server.Connection})
+		record.use.connections = append(record.use.connections, ir.NodeMCPConnection{Name: server.ServerName()})
 	}
 	record.listed = len(record.use.connections)
 	return context.WithValue(ctx, mcpRecordKey{}, record), record.snapshot

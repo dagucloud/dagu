@@ -3,8 +3,8 @@
 ## Status
 
 Partially implemented. A step with `with.mcp_servers` of
-[Tool calling](#tool-calling) calls its MCP tools in a local run only, as
-[Spec 095](095-mcp-servers.md#status) states.
+[Tool calling](#tool-calling) calls its MCP tools in a local run and on a
+worker, as [Spec 095](095-mcp-servers.md#status) states.
 
 ## Scope
 

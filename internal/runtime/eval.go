@@ -44,6 +44,13 @@ func EvalObject[T any](ctx context.Context, obj T) (T, error) {
 	return val, nil
 }
 
+// Interpolate replaces each reference in value with its value in the scope
+// of ctx, by lookup alone, and returns each value it inserted, as
+// cmnvalue.Resolver.Interpolate states.
+func Interpolate(ctx context.Context, value string) (string, []cmnvalue.Insertion, error) {
+	return newResolver(GetEnv(ctx)).Interpolate(ctx, value)
+}
+
 // resolverFromEnv builds a resolver that reports preserved strict step-output
 // references and rejects foreach item fields written without the foreach
 // namespace. Use resolverWithoutNotices for phases where an unresolved

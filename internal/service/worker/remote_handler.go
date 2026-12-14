@@ -1084,6 +1084,7 @@ func (h *remoteTaskHandler) connectionChecker(dag *ir.DAG, owner serviceregistry
 	}
 	c := newRemoteConnections(client, owner, run, claimToken)
 	c.inParentProcess, c.servesMCP = child, servesMCP
+	c.connectionsOff = h.config != nil && !h.config.ConnectionsEnabled
 	return c
 }
 

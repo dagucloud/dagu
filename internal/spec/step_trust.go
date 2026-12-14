@@ -629,8 +629,9 @@ func validateSecretReferences(dag *ir.DAG, fields []ReferenceField, steps []trus
 	reported := make(map[string]struct{})
 	for _, field := range fields {
 		// validateToolInputSecrets refuses each secret in a fixed tool input,
+		// and validateCLIMCPSecrets each in an inline entry of a CLI step,
 		// whatever the step lists.
-		if field.fixedToolInput {
+		if field.fixedToolInput || field.cliMCPCredential {
 			continue
 		}
 		if agentPath != "" && field.OwnerStepPath == agentPath {

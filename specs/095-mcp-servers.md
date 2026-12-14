@@ -125,10 +125,10 @@ Implemented so far:
   `connection_forbidden`. A worker reports the consumer `mcp_servers`,
   and a coordinator that serves the gateway states it with each task.
   Under another coordinator, admission asks nothing for a connection
-  that the DAG names only in `mcp_servers`, and a step with
-  `mcp_servers` fails when it starts with `gateway_unavailable`. As in a
-  local run, the gateway opens a session with the server for each call,
-  and closes it when the call ends. The coordinator keeps the state of an
+  that the DAG names only in `mcp_servers`, and a step whose
+  `mcp_servers` names a connection fails when it starts with
+  `gateway_unavailable`. As in a local run, the gateway opens a session
+  with the server for each call, and closes it when the call ends. The coordinator keeps the state of an
   attempt, which removes the tokens it sent from later answers, until the
   attempt reports its end or its lease is gone. It writes the
   process-log line of each call that it receives, and the worker writes
@@ -146,6 +146,9 @@ Implemented so far:
   coordinator that does not serve the gateway, the step fails before its
   CLI starts with `gateway_unavailable`, and a `harness.run` step starts
   no `fallback` attempt.
+- The inline entry of [Spec 090](090-agent-tools.md#mcp-servers) on every
+  step above, as [Inline Entries](#inline-entries) states, in a local run
+  and on a worker.
 
 `mcp_servers` on `codex` and on ACP agents, and the DAGs on a row of the
 Connections Page come later. Until then
@@ -160,7 +163,7 @@ The gateway comes in this order, each step working on its own:
    [Credentials](#credentials), and then Try it, as Credentials states.
    Both are implemented.
 2. `mcp_servers` on `chat.completion`. `dagu validate` accepts it, and
-   rejects a Google preset and an inline entry, naming the entry. A run
+   rejects a Google preset, naming the entry. A run
    makes the checks of [Tools](#tools) and [Tool Names](#tool-names)
    when the step starts. Implemented.
 3. The calls of `chat.completion` in a local run. Implemented.
@@ -172,8 +175,7 @@ The gateway comes in this order, each step working on its own:
 6. `agent.run` and `harness.run` of `claude` on a worker, and `codex`.
    `claude` on a worker is implemented.
 
-A Google preset, the inline entry of Spec 090, and ACP agents come after
-these.
+A Google preset and ACP agents come after these.
 
 **Open items.** These points are not decided:
 
@@ -207,8 +209,8 @@ This spec does not define:
   tools of a Google preset. See RFC 026.
 - tool catalogs. See Spec 107.
 - the connect flow of an `mcp` connection with OAuth. See Spec 107.
-- the inline entry of `mcp_servers`, which names a server in the DAG
-  file. See Spec 090.
+- the keys of the inline entry of `mcp_servers`, which names a server in
+  the DAG file. See Spec 090.
 - the model of a step. See Spec 093.
 
 ## Goal
@@ -425,10 +427,10 @@ An attempt is one run of the step's model loop or CLI: an attempt of
 `harness.run` tries, and each execution of a `chat.completion` step,
 with its model fallbacks.
 
-This section covers the entries that name an `mcp` connection. A Google
-preset and the inline entry of Spec 090 come later, as
-[Status](#status) states. [Errors](#errors) gives each error of the
-gateway once, with its phase and the form of its result.
+This section covers the entries that name an `mcp` connection, and
+[Inline Entries](#inline-entries) the inline entry of Spec 090. A Google
+preset comes later, as [Status](#status) states. [Errors](#errors) gives
+each error of the gateway once, with its phase and the form of its result.
 
 ### Where It Runs
 
@@ -436,6 +438,7 @@ gateway once, with its phase and the form of its result.
 | --- | --- | --- |
 | A local run | The process of the run | The process of the run |
 | A step on a worker | The worker process | The coordinator. See [On a Worker](#on-a-worker) |
+| An inline entry, in a local run or on a worker | The process of the step | The process of the step. See [Inline Entries](#inline-entries) |
 
 The policy is the allow-list, `unattended`, the pinned tools, the budget,
 and the limits of this section. A `chat.completion` step calls the
@@ -733,11 +736,11 @@ A CLI step reaches the gateway of its attempt through one listener.
   whether the server got the call, so the call counts as a call and not
   as refused. A failure that the coordinator answers states whether the
   server may have received the call, and counts as in a local run.
-- A step uses the gateway on a worker only in the DAG of its own
+- A step reaches a connection on a worker only in the DAG of its own
   dispatched attempt. A step of a child DAG that runs in the process of
-  its parent fails when it starts with `connection_forbidden`, and the
-  error says to dispatch the child DAG to a worker of its own, such as
-  with `worker_selector`.
+  its parent and names a connection in `mcp_servers` fails when it starts
+  with `connection_forbidden`, and the error says to dispatch the child
+  DAG to a worker of its own, such as with `worker_selector`.
 - A worker reports the connection consumer `mcp_servers` with its polls
   and heartbeats when it serves the gateway, and `mcp_servers.<cli>` for
   each CLI adapter it runs. The coordinator dispatches a DAG with
@@ -746,12 +749,49 @@ A CLI step reaches the gateway of its attempt through one listener.
 - A worker uses the gateway only under a coordinator that states that it
   serves it. Under another coordinator, admission makes no check-only
   request for a connection that the DAG names only in `mcp_servers`, and
-  each step with `mcp_servers` fails when it starts with
-  `gateway_unavailable`, saying that the coordinator must be upgraded.
-  The run's other steps run.
+  each step whose `mcp_servers` names a connection fails when it starts
+  with `gateway_unavailable`, saying that the coordinator must be
+  upgraded. The run's other steps run.
+- These rules hold for an entry that names a connection. A step whose
+  entries are all inline needs neither the coordinator nor admission, as
+  [Inline Entries](#inline-entries) states.
 - The deployment makes a server that trusts its network reachable from
   the coordinator, and not from the worker, directly or through any proxy
   route that the agent can use.
+
+### Inline Entries
+
+The gateway serves an inline entry of
+[Spec 090](090-agent-tools.md#mcp-servers) under the rules of this section,
+with these differences:
+
+- The process of the step resolves `url` and the header values, and
+  lists and calls the server itself, in a local run and on a worker. The
+  coordinator takes no part, and admission makes no connection check. A
+  step whose entries are all inline runs on a worker under a coordinator
+  that does not serve the gateway, and in a child DAG that runs in the
+  process of its parent.
+- An older binary does not read an inline entry. A DAG with one runs on a
+  worker only when the coordinator and the worker both read it.
+- `experimental_connections` of the host that runs the step turns inline
+  entries off with every other entry: while it is off there, a step with
+  `mcp_servers` fails when it starts with `gateway_unavailable`, before it
+  dials any server.
+- `url` may be `http`. Each request goes only to `url` itself, with no
+  redirect and no proxy of the environment, and an `https` one with a
+  verified certificate.
+- The gateway removes the header values, each secret value of the step
+  that `url` or a header value holds, on its own anywhere whatever its
+  length, and `url` past its host from what the server returns, as for a
+  static connection, so `catalog_unsafe` applies the same way.
+- The gateway lists the tools itself when the attempt starts, and again
+  as [Tools](#tools) states. No catalog is stored.
+- An inline entry has no status, no account, and no credential
+  generation, so `reconnect_required` and `connection_changed` never hold
+  for it. A 401 fails a listing, and gives a call `auth_rejected`, with no
+  retry.
+- The deployment of the host that runs the step arranges which servers its
+  agent can reach, as in a local run.
 
 ### Records
 
@@ -849,7 +889,7 @@ the step goes on.
 | `tool_changed` | Call | A newer catalog lacked the pinned tool, or listed it with another hash. It holds for the rest of the attempt, in the order of [Credentials](#credentials) |
 | `budget_exhausted` | Call | The attempt has made 100 calls |
 | `rate_limited` | Call | The server answered 429, its `Retry-After` has not passed, or a long `Retry-After` stopped the server for the step. The error carries the `Retry-After` as [Limits](#limits) states |
-| `auth_rejected` | Call | The server rejected the retried credential, and the connection stays `connected` |
+| `auth_rejected` | Listing, call | The server rejected the retried credential, and the connection stays `connected`. For an inline entry, the server answered 401 |
 | `insufficient_scope` | Call | The server answered 403 with `insufficient_scope`. The error names the scope |
 | `upstream_unavailable` | Listing, call | A network failure, a timeout, a 5xx, or a refresh that failed for a reason that may pass. On a worker, also a call whose answer the worker never got from the coordinator |
 | `request_too_large` | Call | On `chat.completion`, the arguments are over 1 MiB. On a worker, the request to the coordinator would be over 1 MiB, and the worker does not send it. A CLI's request over a limit of the listener gets the status 413 instead, with no MCP result |
@@ -924,6 +964,17 @@ steps:
   step of `claude` run on a worker: each CLI calls a tool through the
   listener of its attempt, the coordinator sends the call, and no file of
   the worker, of the coordinator, or of the run holds the stored value.
+- `conformance/spec094_ai_gateway/mcp_servers_test.go`,
+  `TestChatInlineMCPServers`: a `chat.completion` step of a local run calls
+  a tool of an inline entry over plain HTTP, with a bearer header and a
+  query from secrets, a write tool outside `unattended` gets
+  `approval_required` and is never sent, and the node status records the
+  entry by its name with no account. No model request holds the key, the
+  path, or the query that the server echoes in a tool description and a
+  result, and neither the output of the process nor a file of the run
+  holds the key or the query. The key is four bytes long. A server that
+  answers the call with 401 gives `auth_rejected` after one call that
+  reaches it.
 - `conformance/spec091_agent_node/gateway_test.go`: an `agent.run` step
   of `claude` in a local run gets the server `dagu_gateway` with a new
   secret for each attempt and the allow rule of each offered tool, an

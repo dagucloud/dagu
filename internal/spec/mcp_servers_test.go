@@ -95,6 +95,114 @@ func TestMCPServersEmpty(t *testing.T) {
 	require.NotNil(t, snapshot.Steps[0].LLM.MCPServers)
 }
 
+// An inline entry names its server by url, with its headers keyed by
+// lower-case name and its references kept as written for the step to
+// resolve. It declares no connection, yet keeps the DAG on workers that
+// serve the gateway.
+func TestMCPServersInline(t *testing.T) {
+	t.Parallel()
+
+	dag, err := spec.LoadYAML(context.Background(), []byte(`
+steps:
+  - id: ask
+    action: chat.completion
+    with:
+      provider: openai
+      model: gpt-5
+      prompt: Hi.
+      mcp_servers:
+        - tracker
+        - name: docs
+          url: https://docs.example.com/mcp?key=${DOCS_KEY}
+          headers: {X-Api-Key: "${DOCS_TOKEN}"}
+          tools: [search]
+          unattended: [search]
+`))
+	require.NoError(t, err)
+
+	assert.Equal(t, []ir.MCPServer{
+		{Connection: "tracker"},
+		{
+			Name:       "docs",
+			URL:        "https://docs.example.com/mcp?key=${DOCS_KEY}",
+			Headers:    map[string]string{"x-api-key": "${DOCS_TOKEN}"},
+			Tools:      []string{"search"},
+			Unattended: []string{"search"},
+		},
+	}, dag.Steps[0].LLM.MCPServers)
+	assert.Equal(t, "docs__search", dag.Steps[0].LLM.MCPServers[1].ToolName("search"))
+	assert.Equal(t, []ir.ConnectionRef{
+		{Name: "tracker", Consumers: []string{spec.ConnectionConsumerMCPServers}},
+	}, dag.MCPConnections)
+	assert.Contains(t, spec.ConnectionConsumers(dag), spec.ConnectionConsumerMCPServers)
+
+	data, err := json.Marshal(dag)
+	require.NoError(t, err)
+	var snapshot ir.DAG
+	require.NoError(t, json.Unmarshal(data, &snapshot))
+	assert.Equal(t, dag.Steps[0].LLM.MCPServers, snapshot.Steps[0].LLM.MCPServers)
+}
+
+// The url and the header values of an inline entry are fields of their
+// step: a step output that they name orders the step after its producer,
+// and an agent.run step cannot refer to a secret in them, since it gets
+// none.
+func TestMCPServersInlineReferences(t *testing.T) {
+	t.Parallel()
+
+	dag, err := spec.LoadYAML(context.Background(), []byte(`
+steps:
+  - id: prep
+    run: printf 'URL=https://docs.example.com/mcp\n' >> "$DAGU_OUTPUT_FILE"
+    outputs:
+      - name: URL
+  - id: ask
+    action: chat.completion
+    with:
+      provider: openai
+      model: gpt-5
+      prompt: Hi.
+      mcp_servers:
+        - name: docs
+          url: ${steps.prep.outputs.URL}
+`))
+	require.NoError(t, err)
+	require.NotEmpty(t, dag.Steps[1].InferredDepends)
+	assert.Equal(t, "prep", dag.Steps[1].InferredDepends[0].Step)
+
+	// A CLI step would hold a secret of an inline entry, so neither agent.run
+	// nor harness.run may refer to one, even when the step lists it.
+	for name, step := range map[string]string{
+		"AgentRun": `action: agent.run
+    with:
+      provider: claude
+      connection: anthropic-main
+      model: m`,
+		"HarnessRun": `action: harness.run
+    secrets: [DOCS_KEY]
+    with:
+      provider: claude`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, err := spec.LoadYAML(context.Background(), []byte(`
+secrets:
+  - name: DOCS_KEY
+    provider: env
+    key: SRC_DOCS_KEY
+steps:
+  - id: review
+    `+step+`
+      prompt: Hi.
+      mcp_servers:
+        - name: docs
+          url: https://docs.example.com/mcp
+          headers: {authorization: "Bearer ${DOCS_KEY}"}
+`))
+			require.ErrorContains(t, err, `step "review": an inline entry of mcp_servers on a CLI step cannot refer to the secret "DOCS_KEY", because the CLI of the step would hold it; add an mcp connection for a server that needs a key`)
+		})
+	}
+}
+
 // A tool name that the YAML reader takes as a number when it is plain
 // loads as a string when quoted, as the editor writes it
 // (ui/src/features/visual-editor/doc/ops/fields.ts readsAsNumber).
@@ -119,8 +227,8 @@ func TestMCPServersNumericNames(t *testing.T) {
 	}
 }
 
-// dagu validate refuses each malformed entry, naming it, and mcp_servers
-// outside a chat.completion step.
+// dagu validate refuses each malformed entry, naming it and never its url
+// or a header value, and mcp_servers outside a chat.completion step.
 func TestMCPServersErrors(t *testing.T) {
 	t.Parallel()
 
@@ -134,7 +242,17 @@ func TestMCPServersErrors(t *testing.T) {
 		{name: "NotAList", servers: "docs", wantErr: "mcp_servers must be a list of entries"},
 		{name: "Preset", servers: "[work/gmail]", field: "mcp_servers[0]", wantErr: `the entry "work/gmail" names a Google preset`},
 		{name: "PresetObject", servers: "[{connection: work, server: gmail}]", wantErr: `the entry "work/gmail" names a Google preset`},
-		{name: "Inline", servers: "[{name: docs, url: \"https://docs.example.com/mcp\", headers: {x-api-key: key-secret}}]", field: "mcp_servers[0]", wantErr: `the entry "docs" is an inline entry`},
+		{name: "InlineAndConnection", servers: "[{name: docs, connection: docs, url: \"https://docs.example.com/mcp\"}]", field: "mcp_servers[0]", wantErr: "an entry names a connection or a url, never both"},
+		{name: "InlineNoName", servers: "[{url: \"https://docs.example.com/mcp\"}]", field: "mcp_servers[0].name", wantErr: "an inline entry needs a name"},
+		{name: "InlineNameDagu", servers: "[{name: dagu, url: \"https://docs.example.com/mcp\"}]", field: "mcp_servers[0].name", wantErr: `the name "dagu" belongs to the tool bridge`},
+		{name: "InlineNameReference", servers: `[{name: "${NAME}", url: "https://docs.example.com/mcp"}]`, field: "mcp_servers[0].name", wantErr: "must be a literal name, not a reference"},
+		{name: "InlineScheme", servers: "[{name: docs, url: \"ftp://docs.example.com/mcp\"}]", field: "mcp_servers[0].url", wantErr: "expected the scheme http or https"},
+		{name: "InlineUserInfo", servers: "[{name: docs, url: \"https://user:key-secret@docs.example.com/mcp\"}]", field: "mcp_servers[0].url", wantErr: "must not have user information"},
+		{name: "InlineUnknownKey", servers: "[{name: docs, url: \"https://docs.example.com/mcp\", header: {}}]", wantErr: `unknown field "header". Did you mean "headers"?`},
+		{name: "InlineHeaderReserved", servers: "[{name: docs, url: \"https://docs.example.com/mcp\", headers: {Host: key-secret}}]", field: "mcp_servers[0].headers", wantErr: `header "host" is set by Dagu or is hop-by-hop`},
+		{name: "InlineHeaderNotString", servers: "[{name: docs, url: \"https://docs.example.com/mcp\", headers: {x-n: 5}}]", field: "mcp_servers[0].headers.x-n", wantErr: "a header value must be a string"},
+		{name: "InlineDuplicate", servers: "[{name: docs, url: \"https://docs.example.com/mcp\"}, {name: docs, url: \"https://docs.example.com/mcp\"}]", field: "mcp_servers[1]", wantErr: `two entries name the server "docs"`},
+		{name: "InlineNamesConnection", servers: "[docs, {name: docs, url: \"https://docs.example.com/mcp\"}]", field: "mcp_servers[1]", wantErr: `two entries name the server "docs"`},
 		{name: "Null", servers: "null", field: "llm.mcp_servers", wantErr: "mcp_servers must be a list of entries, got null"},
 		{name: "Reference", servers: `["${CONN}"]`, wantErr: "must be a literal name, not a reference"},
 		{name: "BadName", servers: "[Docs]", wantErr: "must be up to 63 lowercase letters"},
@@ -203,9 +321,9 @@ func TestAgentRunMCPServers(t *testing.T) {
 	require.NotNil(t, dag.Steps[0].AgentRun.MCPServers, "an empty list stays apart from no key")
 
 	for servers, wantErr := range map[string]string{
-		"null":                                   "with.mcp_servers': mcp_servers must be a list of entries, got null",
-		"[work/gmail]":                           `with.mcp_servers[0]': the entry "work/gmail" names a Google preset`,
-		"[{name: docs, url: \"https://x/mcp\"}]": `with.mcp_servers[0]': the entry "docs" is an inline entry`,
+		"null":         "with.mcp_servers': mcp_servers must be a list of entries, got null",
+		"[work/gmail]": `with.mcp_servers[0]': the entry "work/gmail" names a Google preset`,
+		"[{name: docs, url: \"https://x/mcp\", connection: docs}]": `with.mcp_servers[0]': an entry names a connection or a url, never both`,
 	} {
 		_, err := spec.LoadYAML(context.Background(), []byte(head+servers+"\n"))
 		require.ErrorContains(t, err, wantErr, servers)

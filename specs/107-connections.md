@@ -215,10 +215,10 @@ reads its own catalog of an OAuth connection
 a DAG names only in `mcp_servers` to a check-only request alone
 ([Workers](#workers)), and a worker reports the consumers `mcp_servers`
 and `mcp_servers.claude`. The node status of such a step records the
-connections of its `mcp_servers` with the masked account and the outcome
-of the last call, and the counts of calls and refused calls, which the REST
-API returns, and a start that fails on one of them counts for the failure
-cause of its run ([Run Records](#run-records)). Not implemented yet: the
+connections of its `mcp_servers` with the masked account, and its inline
+entries by name, with the outcome of the last call, and the counts of calls and refused calls, which the REST
+API returns, and a start that fails on one of its connections counts for
+the failure cause of its run ([Run Records](#run-records)). Not implemented yet: the
 consumers `mcp_servers.<cli>` of other CLIs.
 
 Google documents that revoking a token ends the account's grant to every
@@ -1455,7 +1455,9 @@ the coordinator must be upgraded, and the run's other steps run.
     the last call of the final attempt, `ok` or an error of Spec 095,
     absent before a call. The account is that of the credential that the
     attempt uses, with the connection's stored values masked, and at most
-    256 bytes. On a worker, it comes with the tool catalog.
+    256 bytes. On a worker, it comes with the tool catalog. An inline
+    entry of [Spec 090](090-agent-tools.md#mcp-servers) is listed by its
+    `name`, with no account, and is never the failure cause of its run.
   - `mcpCalls`: the calls of the gateway in the final attempt, refused
     calls included. It can exceed the budget of 100, since each call past
     it counts with `budget_exhausted`.
