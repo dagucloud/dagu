@@ -71,9 +71,8 @@ type cliAdapter struct {
 	// configFile, when set, returns the name and the content of a file of
 	// the CLI's config for the relay at baseURL, which serves protocol, and
 	// flags, the attempt's options. The file is the only one of a new folder
-	// that the CLI can read and cannot write, rename, or replace, and that
-	// configFileEnv names to the CLI. The CLI writes its data in the config
-	// directory.
+	// that configFileEnv names to the CLI. The CLI writes its data in the
+	// config directory.
 	configFile    func(protocol connection.Protocol, baseURL string, flags map[string]any) (name string, content []byte)
 	configFileEnv string
 	// aliases are the model aliases that the CLI documents. Dagu passes an

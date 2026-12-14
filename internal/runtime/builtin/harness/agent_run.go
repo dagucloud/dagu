@@ -810,10 +810,9 @@ func (a *agentHarness) parseStream(spool *os.File) (agentStream, error) {
 // saveStream appends the stream of the CLI in spool, masked, to the stream
 // file next to stdout, the stdout log of the step, so the file keeps the
 // stream of each retry, each ending with a line end. A failed append leaves
-// the file as it was, so the next retry starts a new record. It opens the
-// file as Dagu opens the stdout log, so it passes no link that an agent
-// step made. A step with no stdout log keeps no stream file. When the logs
-// of the run go to another host, the stream file of the step goes there too.
+// the file as it was, so the next retry starts a new record. A step with no
+// stdout log keeps no stream file. When the logs of the run go to another
+// host, the stream file of the step goes there too.
 func saveStream(ctx context.Context, step, stdout string, spool *os.File, masker *masking.Masker) error {
 	info, err := spool.Stat()
 	if err != nil || stdout == "" || info.Size() == 0 {

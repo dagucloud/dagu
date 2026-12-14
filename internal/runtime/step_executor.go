@@ -93,7 +93,8 @@ func (e *StepExecutor) execute(ctx context.Context, node *Node, onSetup []func()
 		return recordPreRunAbort(ctx, node, err, stepTimeout, attemptStarted)
 	}
 
-	ctx, cmd, err := node.setupExecutor(ctx, e.override)
+	// Registered before setupExecutor, which creates the output file, so
+	// that a panic while it builds the executor still removes the file.
 	defer func() {
 		if cleanupErr := node.cleanupStepOutputFile(); cleanupErr != nil {
 			logger.Warn(ctx, "Failed to remove step output file",
@@ -101,6 +102,7 @@ func (e *StepExecutor) execute(ctx context.Context, node *Node, onSetup []func()
 				tag.Error(cleanupErr))
 		}
 	}()
+	ctx, cmd, err := node.setupExecutor(ctx, e.override)
 	if errors.Is(err, errStepNotListed) {
 		node.SetStatus(ir.NodeSkipped)
 		node.SetSkippedByNodeList(true)

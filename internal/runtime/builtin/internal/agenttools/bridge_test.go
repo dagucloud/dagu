@@ -124,8 +124,6 @@ func (c *childRuns) recorded() []childRun {
 }
 
 const (
-	// testWorkDir is the work directory of the run of the tests of the bridge.
-	testWorkDir = "/tmp/run-1"
 	// relaySecret stands for the relay secret of the attempt.
 	relaySecret = "relay-secret-value"
 	// testAttempt is the attempt that records each child run of childRuns.
@@ -163,7 +161,7 @@ func startTestBridgeWith(t *testing.T, runs *childRuns, maxToolCalls int, skills
 	}
 	base := executor.WithSubWorkflowRunner(context.Background(), runs)
 	ctx := runctx.NewContext(base, &ir.DAG{Name: "parent", LocalDAGs: locals}, "run-1", "/tmp/log",
-		runctx.WithRootDAGRun(ir.NewDAGRunRef("parent", "run-1")), runctx.WithWorkDir(testWorkDir), runctx.WithSkillsDir(skillsDir))
+		runctx.WithRootDAGRun(ir.NewDAGRunRef("parent", "run-1")), runctx.WithSkillsDir(skillsDir))
 	ctx = runtime.WithEnv(ctx, runtime.NewEnv(ctx, ir.Step{Name: "ask"}))
 
 	registry, err := BuildAgentToolRegistry(ctx, []ir.ToolEntry{
