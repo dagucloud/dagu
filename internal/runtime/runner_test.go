@@ -6178,6 +6178,37 @@ func TestWaitStep(t *testing.T) {
 	})
 }
 
+// A handler reports its start before it runs, so that a worker's status
+// shows it running while it executes.
+func TestRunner_ReportsHandlerStart(t *testing.T) {
+	t.Parallel()
+
+	helper := setupRunner(t, withOnExit(successStep("onExit")))
+	plan := helper.newPlan(t, successStep("1"))
+	dag := &ir.DAG{Name: "test_dag", WorkingDir: plan.workDir}
+	logFile := filepath.Join(helper.cfg.LogDir, dag.Name+".log")
+	ctx := runtime.NewContext(helper.Context, dag, helper.cfg.DAGRunID, logFile)
+
+	progressCh := make(chan runtime.ProgressUpdate)
+	drained := make(chan []ir.NodeStatus, 1)
+	go func() {
+		var statuses []ir.NodeStatus
+		for update := range progressCh {
+			// Read before the ack, while the runner waits for it.
+			if update.Node.Name() == "onExit" {
+				statuses = append(statuses, update.Node.State().Status)
+			}
+			update.Ack(nil)
+		}
+		drained <- statuses
+	}()
+	err := helper.runner.Run(ctx, plan.Plan, progressCh)
+	close(progressCh)
+
+	require.NoError(t, err)
+	require.Equal(t, []ir.NodeStatus{ir.NodeRunning, ir.NodeSucceeded}, <-drained)
+}
+
 // Each inline retry is reported, so that its count is persisted before the
 // step finishes.
 func TestRunner_ReportsEachRetry(t *testing.T) {

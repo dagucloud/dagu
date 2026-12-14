@@ -679,10 +679,10 @@ type MCPGateway interface {
 	// the step reads any catalog: it fails with an outcome of Spec 095
 	// Errors when the run cannot, such as connection_forbidden.
 	Admit(ctx context.Context) error
-	// Attempt starts the gateway's part of one attempt of a step. Each
-	// token that its listings and calls send stays removed from their
-	// answers until the attempt ends.
-	Attempt() MCPAttempt
+	// Attempt starts the gateway's part of one attempt of the step named
+	// step. Each token that its listings and calls send stays removed from
+	// their answers until the attempt ends.
+	Attempt(step string) MCPAttempt
 }
 
 // MCPAttempt is the MCP gateway of one attempt of a step.
@@ -714,6 +714,15 @@ type MCPAttempt interface {
 	End()
 }
 
+// MCPAttendedTools is an MCPAttempt whose gateway lets fewer tools run
+// unattended than the step's unattended names, as on a worker, where the
+// steps of one name share the tools that each of them lets run unattended.
+type MCPAttendedTools interface {
+	// Attended reports whether the last catalog of conn that Tools
+	// returned needs an approval for tool.
+	Attended(conn *connection.Connection, tool string) bool
+}
+
 // MCPResult is an MCP server's answer to a tool call, with every stored
 // value of its connection removed (Spec 095 "Calls").
 type MCPResult struct {
@@ -742,6 +751,11 @@ const (
 	MCPUpstreamError        MCPOutcome = "upstream_error"
 	MCPResultTooLarge       MCPOutcome = "result_too_large"
 	MCPConfirmationRequired MCPOutcome = "confirmation_required"
+	MCPConnectionForbidden  MCPOutcome = "connection_forbidden"
+	MCPGatewayUnavailable   MCPOutcome = "gateway_unavailable"
+	MCPToolNotOffered       MCPOutcome = "tool_not_offered"
+	MCPApprovalRequired     MCPOutcome = "approval_required"
+	MCPRequestTooLarge      MCPOutcome = "request_too_large"
 )
 
 // MCPCallError is a call of the MCP gateway that was refused or got no

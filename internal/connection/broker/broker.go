@@ -239,6 +239,30 @@ func (b *Broker) Rejected(ctx context.Context, conn *connection.Connection, reso
 	return b.token(ctx, conn, resource, request{minTTL: minTTL, rejected: token})
 }
 
+// Connected reports whether conn, an OAuth connection, can get a token: it
+// fails with ErrReconnectRequired while conn is not connected or its app
+// is invalid. It reads the stored state alone, and never refreshes a token.
+func (b *Broker) Connected(ctx context.Context, conn *connection.Connection) error {
+	if conn == nil {
+		return connection.ErrNotFound
+	}
+	app, state, err := b.read(ctx, conn)
+	if err != nil {
+		return err
+	}
+	if app.Status == connection.AppStatusInvalid {
+		return appInvalid(conn, app.Name, app.StatusReason)
+	}
+	switch state.Status {
+	case connection.TokenStatusConnected:
+	case connection.TokenStatusPending:
+		return reconnectRequired(conn, "the connection was never connected")
+	case connection.TokenStatusNeedsReconnect:
+		return needsReconnect(conn, state.StatusReason)
+	}
+	return nil
+}
+
 func (b *Broker) token(ctx context.Context, conn *connection.Connection, resource string, req request) (string, time.Duration, error) {
 	if conn == nil {
 		return "", 0, connection.ErrNotFound

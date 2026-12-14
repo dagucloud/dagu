@@ -50,7 +50,7 @@ type fakeMCPGateway struct {
 
 func (g *fakeMCPGateway) Admit(context.Context) error { return nil }
 
-func (g *fakeMCPGateway) Attempt() runtime.MCPAttempt {
+func (g *fakeMCPGateway) Attempt(string) runtime.MCPAttempt {
 	g.mu.Lock()
 	g.started++
 	n := g.started

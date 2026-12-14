@@ -164,6 +164,31 @@ func mcpServerConnections(dag *ir.DAG) []ir.ConnectionRef {
 	return refs
 }
 
+// MCPServerSteps returns, for each step of dag named stepName, foreach
+// bodies and handlers included, its entry of mcp_servers that names the
+// connection conn. found reports whether dag has a step of that name, and
+// entries is nil when one of them names no such entry.
+func MCPServerSteps(dag *ir.DAG, stepName, conn string) (found bool, entries []ir.MCPServer) {
+	names := true
+	walkSteps(dag, func(step ir.Step, _ string) {
+		if step.Name != stepName {
+			return
+		}
+		found = true
+		servers := step.MCPServers()
+		i := slices.IndexFunc(servers, func(server ir.MCPServer) bool { return server.Connection == conn })
+		if i < 0 {
+			names = false
+			return
+		}
+		entries = append(entries, servers[i])
+	})
+	if !names {
+		return found, nil
+	}
+	return found, entries
+}
+
 // rejectNullMCPServers refuses a null mcp_servers in the llm block of raw,
 // a step's normalized map, which is the only place where a null key still
 // differs from a missing one.

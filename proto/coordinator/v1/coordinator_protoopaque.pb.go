@@ -966,6 +966,7 @@ type Task struct {
 	xxx_hidden_NeedsSandbox               bool                   `protobuf:"varint,54,opt,name=needs_sandbox,json=needsSandbox,proto3"`
 	xxx_hidden_ParentSecrets              []string               `protobuf:"bytes,55,rep,name=parent_secrets,json=parentSecrets,proto3"`
 	xxx_hidden_AgentRun                   bool                   `protobuf:"varint,56,opt,name=agent_run,json=agentRun,proto3"`
+	xxx_hidden_McpGateway                 bool                   `protobuf:"varint,57,opt,name=mcp_gateway,json=mcpGateway,proto3"`
 	XXX_raceDetectHookData                protoimpl.RaceDetectHookData
 	XXX_presence                          [2]uint32
 	unknownFields                         protoimpl.UnknownFields
@@ -1385,6 +1386,13 @@ func (x *Task) GetAgentRun() bool {
 	return false
 }
 
+func (x *Task) GetMcpGateway() bool {
+	if x != nil {
+		return x.xxx_hidden_McpGateway
+	}
+	return false
+}
+
 func (x *Task) SetOperation(v Operation) {
 	x.xxx_hidden_Operation = v
 }
@@ -1535,7 +1543,7 @@ func (x *Task) SetIncludeDownstream(v bool) {
 
 func (x *Task) SetBaseConfigWorkspace(v string) {
 	x.xxx_hidden_BaseConfigWorkspace = &v
-	protoimpl.X.SetPresent(&(x.XXX_presence[1]), 37, 55)
+	protoimpl.X.SetPresent(&(x.XXX_presence[1]), 37, 56)
 }
 
 func (x *Task) SetBypassPreconditions(v bool) {
@@ -1604,6 +1612,10 @@ func (x *Task) SetParentSecrets(v []string) {
 
 func (x *Task) SetAgentRun(v bool) {
 	x.xxx_hidden_AgentRun = v
+}
+
+func (x *Task) SetMcpGateway(v bool) {
+	x.xxx_hidden_McpGateway = v
 }
 
 func (x *Task) HasPreviousStatus() bool {
@@ -1748,6 +1760,10 @@ type Task_builder struct {
 	// task that it hands to a worker. A worker refuses the agent.run steps of
 	// a task without it.
 	AgentRun bool
+	// Set by a coordinator that serves the MCP gateway of steps on workers
+	// (Spec 095) on each task that it hands to a worker. A worker fails the
+	// steps with mcp_servers of a task without it when they start.
+	McpGateway bool
 }
 
 func (b0 Task_builder) Build() *Task {
@@ -1792,7 +1808,7 @@ func (b0 Task_builder) Build() *Task {
 	x.xxx_hidden_TargetWorkerId = b.TargetWorkerId
 	x.xxx_hidden_IncludeDownstream = b.IncludeDownstream
 	if b.BaseConfigWorkspace != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[1]), 37, 55)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[1]), 37, 56)
 		x.xxx_hidden_BaseConfigWorkspace = b.BaseConfigWorkspace
 	}
 	x.xxx_hidden_BypassPreconditions = b.BypassPreconditions
@@ -1812,6 +1828,7 @@ func (b0 Task_builder) Build() *Task {
 	x.xxx_hidden_NeedsSandbox = b.NeedsSandbox
 	x.xxx_hidden_ParentSecrets = b.ParentSecrets
 	x.xxx_hidden_AgentRun = b.AgentRun
+	x.xxx_hidden_McpGateway = b.McpGateway
 	return m0
 }
 
@@ -12339,6 +12356,929 @@ func (b0 SkillFileChunk_builder) Build() *SkillFileChunk {
 	return m0
 }
 
+// MCPCaller names the step of an attempt dispatched to the calling worker
+// that uses the MCP gateway.
+type MCPCaller struct {
+	state                 protoimpl.MessageState `protogen:"opaque.v1"`
+	xxx_hidden_WorkerId   string                 `protobuf:"bytes,1,opt,name=worker_id,json=workerId,proto3"`
+	xxx_hidden_AttemptKey string                 `protobuf:"bytes,2,opt,name=attempt_key,json=attemptKey,proto3"`
+	xxx_hidden_AttemptId  string                 `protobuf:"bytes,3,opt,name=attempt_id,json=attemptId,proto3"`
+	xxx_hidden_ClaimToken string                 `protobuf:"bytes,4,opt,name=claim_token,json=claimToken,proto3"`
+	xxx_hidden_DagName    string                 `protobuf:"bytes,5,opt,name=dag_name,json=dagName,proto3"`
+	xxx_hidden_StepName   string                 `protobuf:"bytes,6,opt,name=step_name,json=stepName,proto3"`
+	unknownFields         protoimpl.UnknownFields
+	sizeCache             protoimpl.SizeCache
+}
+
+func (x *MCPCaller) Reset() {
+	*x = MCPCaller{}
+	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[101]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *MCPCaller) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*MCPCaller) ProtoMessage() {}
+
+func (x *MCPCaller) ProtoReflect() protoreflect.Message {
+	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[101]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+func (x *MCPCaller) GetWorkerId() string {
+	if x != nil {
+		return x.xxx_hidden_WorkerId
+	}
+	return ""
+}
+
+func (x *MCPCaller) GetAttemptKey() string {
+	if x != nil {
+		return x.xxx_hidden_AttemptKey
+	}
+	return ""
+}
+
+func (x *MCPCaller) GetAttemptId() string {
+	if x != nil {
+		return x.xxx_hidden_AttemptId
+	}
+	return ""
+}
+
+func (x *MCPCaller) GetClaimToken() string {
+	if x != nil {
+		return x.xxx_hidden_ClaimToken
+	}
+	return ""
+}
+
+func (x *MCPCaller) GetDagName() string {
+	if x != nil {
+		return x.xxx_hidden_DagName
+	}
+	return ""
+}
+
+func (x *MCPCaller) GetStepName() string {
+	if x != nil {
+		return x.xxx_hidden_StepName
+	}
+	return ""
+}
+
+func (x *MCPCaller) SetWorkerId(v string) {
+	x.xxx_hidden_WorkerId = v
+}
+
+func (x *MCPCaller) SetAttemptKey(v string) {
+	x.xxx_hidden_AttemptKey = v
+}
+
+func (x *MCPCaller) SetAttemptId(v string) {
+	x.xxx_hidden_AttemptId = v
+}
+
+func (x *MCPCaller) SetClaimToken(v string) {
+	x.xxx_hidden_ClaimToken = v
+}
+
+func (x *MCPCaller) SetDagName(v string) {
+	x.xxx_hidden_DagName = v
+}
+
+func (x *MCPCaller) SetStepName(v string) {
+	x.xxx_hidden_StepName = v
+}
+
+type MCPCaller_builder struct {
+	_ [0]func() // Prevents comparability and use of unkeyed literals for the builder.
+
+	WorkerId   string
+	AttemptKey string
+	AttemptId  string
+	ClaimToken string
+	DagName    string
+	StepName   string
+}
+
+func (b0 MCPCaller_builder) Build() *MCPCaller {
+	m0 := &MCPCaller{}
+	b, x := &b0, m0
+	_, _ = b, x
+	x.xxx_hidden_WorkerId = b.WorkerId
+	x.xxx_hidden_AttemptKey = b.AttemptKey
+	x.xxx_hidden_AttemptId = b.AttemptId
+	x.xxx_hidden_ClaimToken = b.ClaimToken
+	x.xxx_hidden_DagName = b.DagName
+	x.xxx_hidden_StepName = b.StepName
+	return m0
+}
+
+// MCPGatewayError is an outcome of Spec 095 Errors that refused or failed a
+// listing or a call. Its message names no endpoint and holds no stored
+// value.
+type MCPGatewayError struct {
+	state                   protoimpl.MessageState `protogen:"opaque.v1"`
+	xxx_hidden_Outcome      string                 `protobuf:"bytes,1,opt,name=outcome,proto3"`
+	xxx_hidden_Message      string                 `protobuf:"bytes,2,opt,name=message,proto3"`
+	xxx_hidden_RetryAfter   string                 `protobuf:"bytes,3,opt,name=retry_after,json=retryAfter,proto3"`
+	xxx_hidden_RetryAfterMs int64                  `protobuf:"varint,4,opt,name=retry_after_ms,json=retryAfterMs,proto3"`
+	xxx_hidden_Dispatched   bool                   `protobuf:"varint,5,opt,name=dispatched,proto3"`
+	unknownFields           protoimpl.UnknownFields
+	sizeCache               protoimpl.SizeCache
+}
+
+func (x *MCPGatewayError) Reset() {
+	*x = MCPGatewayError{}
+	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[102]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *MCPGatewayError) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*MCPGatewayError) ProtoMessage() {}
+
+func (x *MCPGatewayError) ProtoReflect() protoreflect.Message {
+	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[102]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+func (x *MCPGatewayError) GetOutcome() string {
+	if x != nil {
+		return x.xxx_hidden_Outcome
+	}
+	return ""
+}
+
+func (x *MCPGatewayError) GetMessage() string {
+	if x != nil {
+		return x.xxx_hidden_Message
+	}
+	return ""
+}
+
+func (x *MCPGatewayError) GetRetryAfter() string {
+	if x != nil {
+		return x.xxx_hidden_RetryAfter
+	}
+	return ""
+}
+
+func (x *MCPGatewayError) GetRetryAfterMs() int64 {
+	if x != nil {
+		return x.xxx_hidden_RetryAfterMs
+	}
+	return 0
+}
+
+func (x *MCPGatewayError) GetDispatched() bool {
+	if x != nil {
+		return x.xxx_hidden_Dispatched
+	}
+	return false
+}
+
+func (x *MCPGatewayError) SetOutcome(v string) {
+	x.xxx_hidden_Outcome = v
+}
+
+func (x *MCPGatewayError) SetMessage(v string) {
+	x.xxx_hidden_Message = v
+}
+
+func (x *MCPGatewayError) SetRetryAfter(v string) {
+	x.xxx_hidden_RetryAfter = v
+}
+
+func (x *MCPGatewayError) SetRetryAfterMs(v int64) {
+	x.xxx_hidden_RetryAfterMs = v
+}
+
+func (x *MCPGatewayError) SetDispatched(v bool) {
+	x.xxx_hidden_Dispatched = v
+}
+
+type MCPGatewayError_builder struct {
+	_ [0]func() // Prevents comparability and use of unkeyed literals for the builder.
+
+	Outcome string
+	Message string
+	// The valid Retry-After of a rate_limited answer, masked, as the agent may
+	// see it; empty otherwise.
+	RetryAfter string
+	// Time from the answer until that Retry-After passes, at least 0.
+	RetryAfterMs int64
+	// Set when the server may have received the tools/call of a failed call.
+	Dispatched bool
+}
+
+func (b0 MCPGatewayError_builder) Build() *MCPGatewayError {
+	m0 := &MCPGatewayError{}
+	b, x := &b0, m0
+	_, _ = b, x
+	x.xxx_hidden_Outcome = b.Outcome
+	x.xxx_hidden_Message = b.Message
+	x.xxx_hidden_RetryAfter = b.RetryAfter
+	x.xxx_hidden_RetryAfterMs = b.RetryAfterMs
+	x.xxx_hidden_Dispatched = b.Dispatched
+	return m0
+}
+
+type ListMCPToolsRequest struct {
+	state                 protoimpl.MessageState `protogen:"opaque.v1"`
+	xxx_hidden_Caller     *MCPCaller             `protobuf:"bytes,1,opt,name=caller,proto3"`
+	xxx_hidden_Connection string                 `protobuf:"bytes,2,opt,name=connection,proto3"`
+	xxx_hidden_Cursor     string                 `protobuf:"bytes,3,opt,name=cursor,proto3"`
+	unknownFields         protoimpl.UnknownFields
+	sizeCache             protoimpl.SizeCache
+}
+
+func (x *ListMCPToolsRequest) Reset() {
+	*x = ListMCPToolsRequest{}
+	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[103]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ListMCPToolsRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ListMCPToolsRequest) ProtoMessage() {}
+
+func (x *ListMCPToolsRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[103]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+func (x *ListMCPToolsRequest) GetCaller() *MCPCaller {
+	if x != nil {
+		return x.xxx_hidden_Caller
+	}
+	return nil
+}
+
+func (x *ListMCPToolsRequest) GetConnection() string {
+	if x != nil {
+		return x.xxx_hidden_Connection
+	}
+	return ""
+}
+
+func (x *ListMCPToolsRequest) GetCursor() string {
+	if x != nil {
+		return x.xxx_hidden_Cursor
+	}
+	return ""
+}
+
+func (x *ListMCPToolsRequest) SetCaller(v *MCPCaller) {
+	x.xxx_hidden_Caller = v
+}
+
+func (x *ListMCPToolsRequest) SetConnection(v string) {
+	x.xxx_hidden_Connection = v
+}
+
+func (x *ListMCPToolsRequest) SetCursor(v string) {
+	x.xxx_hidden_Cursor = v
+}
+
+func (x *ListMCPToolsRequest) HasCaller() bool {
+	if x == nil {
+		return false
+	}
+	return x.xxx_hidden_Caller != nil
+}
+
+func (x *ListMCPToolsRequest) ClearCaller() {
+	x.xxx_hidden_Caller = nil
+}
+
+type ListMCPToolsRequest_builder struct {
+	_ [0]func() // Prevents comparability and use of unkeyed literals for the builder.
+
+	Caller     *MCPCaller
+	Connection string
+	Cursor     string
+}
+
+func (b0 ListMCPToolsRequest_builder) Build() *ListMCPToolsRequest {
+	m0 := &ListMCPToolsRequest{}
+	b, x := &b0, m0
+	_, _ = b, x
+	x.xxx_hidden_Caller = b.Caller
+	x.xxx_hidden_Connection = b.Connection
+	x.xxx_hidden_Cursor = b.Cursor
+	return m0
+}
+
+// ListMCPToolsResponse is one page of at most 4 MiB, all fields included.
+// Every page of a listing comes from one catalog of one credential
+// generation.
+type ListMCPToolsResponse struct {
+	state                   protoimpl.MessageState `protogen:"opaque.v1"`
+	xxx_hidden_Error        *MCPGatewayError       `protobuf:"bytes,1,opt,name=error,proto3"`
+	xxx_hidden_Tools        *[]*MCPTool            `protobuf:"bytes,2,rep,name=tools,proto3"`
+	xxx_hidden_NextCursor   string                 `protobuf:"bytes,3,opt,name=next_cursor,json=nextCursor,proto3"`
+	xxx_hidden_Restart      bool                   `protobuf:"varint,4,opt,name=restart,proto3"`
+	xxx_hidden_ConnectionId string                 `protobuf:"bytes,5,opt,name=connection_id,json=connectionId,proto3"`
+	xxx_hidden_Generation   int64                  `protobuf:"varint,6,opt,name=generation,proto3"`
+	xxx_hidden_AgeMs        int64                  `protobuf:"varint,7,opt,name=age_ms,json=ageMs,proto3"`
+	xxx_hidden_Account      string                 `protobuf:"bytes,8,opt,name=account,proto3"`
+	unknownFields           protoimpl.UnknownFields
+	sizeCache               protoimpl.SizeCache
+}
+
+func (x *ListMCPToolsResponse) Reset() {
+	*x = ListMCPToolsResponse{}
+	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[104]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ListMCPToolsResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ListMCPToolsResponse) ProtoMessage() {}
+
+func (x *ListMCPToolsResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[104]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+func (x *ListMCPToolsResponse) GetError() *MCPGatewayError {
+	if x != nil {
+		return x.xxx_hidden_Error
+	}
+	return nil
+}
+
+func (x *ListMCPToolsResponse) GetTools() []*MCPTool {
+	if x != nil {
+		if x.xxx_hidden_Tools != nil {
+			return *x.xxx_hidden_Tools
+		}
+	}
+	return nil
+}
+
+func (x *ListMCPToolsResponse) GetNextCursor() string {
+	if x != nil {
+		return x.xxx_hidden_NextCursor
+	}
+	return ""
+}
+
+func (x *ListMCPToolsResponse) GetRestart() bool {
+	if x != nil {
+		return x.xxx_hidden_Restart
+	}
+	return false
+}
+
+func (x *ListMCPToolsResponse) GetConnectionId() string {
+	if x != nil {
+		return x.xxx_hidden_ConnectionId
+	}
+	return ""
+}
+
+func (x *ListMCPToolsResponse) GetGeneration() int64 {
+	if x != nil {
+		return x.xxx_hidden_Generation
+	}
+	return 0
+}
+
+func (x *ListMCPToolsResponse) GetAgeMs() int64 {
+	if x != nil {
+		return x.xxx_hidden_AgeMs
+	}
+	return 0
+}
+
+func (x *ListMCPToolsResponse) GetAccount() string {
+	if x != nil {
+		return x.xxx_hidden_Account
+	}
+	return ""
+}
+
+func (x *ListMCPToolsResponse) SetError(v *MCPGatewayError) {
+	x.xxx_hidden_Error = v
+}
+
+func (x *ListMCPToolsResponse) SetTools(v []*MCPTool) {
+	x.xxx_hidden_Tools = &v
+}
+
+func (x *ListMCPToolsResponse) SetNextCursor(v string) {
+	x.xxx_hidden_NextCursor = v
+}
+
+func (x *ListMCPToolsResponse) SetRestart(v bool) {
+	x.xxx_hidden_Restart = v
+}
+
+func (x *ListMCPToolsResponse) SetConnectionId(v string) {
+	x.xxx_hidden_ConnectionId = v
+}
+
+func (x *ListMCPToolsResponse) SetGeneration(v int64) {
+	x.xxx_hidden_Generation = v
+}
+
+func (x *ListMCPToolsResponse) SetAgeMs(v int64) {
+	x.xxx_hidden_AgeMs = v
+}
+
+func (x *ListMCPToolsResponse) SetAccount(v string) {
+	x.xxx_hidden_Account = v
+}
+
+func (x *ListMCPToolsResponse) HasError() bool {
+	if x == nil {
+		return false
+	}
+	return x.xxx_hidden_Error != nil
+}
+
+func (x *ListMCPToolsResponse) ClearError() {
+	x.xxx_hidden_Error = nil
+}
+
+type ListMCPToolsResponse_builder struct {
+	_ [0]func() // Prevents comparability and use of unkeyed literals for the builder.
+
+	Error      *MCPGatewayError
+	Tools      []*MCPTool
+	NextCursor string
+	// Set alone when the catalog changed since the cursor's page: the listing
+	// starts again from the first page.
+	Restart      bool
+	ConnectionId string
+	Generation   int64
+	AgeMs        int64
+	Account      string
+}
+
+func (b0 ListMCPToolsResponse_builder) Build() *ListMCPToolsResponse {
+	m0 := &ListMCPToolsResponse{}
+	b, x := &b0, m0
+	_, _ = b, x
+	x.xxx_hidden_Error = b.Error
+	x.xxx_hidden_Tools = &b.Tools
+	x.xxx_hidden_NextCursor = b.NextCursor
+	x.xxx_hidden_Restart = b.Restart
+	x.xxx_hidden_ConnectionId = b.ConnectionId
+	x.xxx_hidden_Generation = b.Generation
+	x.xxx_hidden_AgeMs = b.AgeMs
+	x.xxx_hidden_Account = b.Account
+	return m0
+}
+
+type MCPTool struct {
+	state                  protoimpl.MessageState `protogen:"opaque.v1"`
+	xxx_hidden_Name        string                 `protobuf:"bytes,1,opt,name=name,proto3"`
+	xxx_hidden_Description string                 `protobuf:"bytes,2,opt,name=description,proto3"`
+	xxx_hidden_InputSchema []byte                 `protobuf:"bytes,3,opt,name=input_schema,json=inputSchema,proto3"`
+	xxx_hidden_Annotations []byte                 `protobuf:"bytes,4,opt,name=annotations,proto3"`
+	xxx_hidden_Hash        string                 `protobuf:"bytes,5,opt,name=hash,proto3"`
+	xxx_hidden_Unattended  bool                   `protobuf:"varint,6,opt,name=unattended,proto3"`
+	unknownFields          protoimpl.UnknownFields
+	sizeCache              protoimpl.SizeCache
+}
+
+func (x *MCPTool) Reset() {
+	*x = MCPTool{}
+	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[105]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *MCPTool) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*MCPTool) ProtoMessage() {}
+
+func (x *MCPTool) ProtoReflect() protoreflect.Message {
+	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[105]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+func (x *MCPTool) GetName() string {
+	if x != nil {
+		return x.xxx_hidden_Name
+	}
+	return ""
+}
+
+func (x *MCPTool) GetDescription() string {
+	if x != nil {
+		return x.xxx_hidden_Description
+	}
+	return ""
+}
+
+func (x *MCPTool) GetInputSchema() []byte {
+	if x != nil {
+		return x.xxx_hidden_InputSchema
+	}
+	return nil
+}
+
+func (x *MCPTool) GetAnnotations() []byte {
+	if x != nil {
+		return x.xxx_hidden_Annotations
+	}
+	return nil
+}
+
+func (x *MCPTool) GetHash() string {
+	if x != nil {
+		return x.xxx_hidden_Hash
+	}
+	return ""
+}
+
+func (x *MCPTool) GetUnattended() bool {
+	if x != nil {
+		return x.xxx_hidden_Unattended
+	}
+	return false
+}
+
+func (x *MCPTool) SetName(v string) {
+	x.xxx_hidden_Name = v
+}
+
+func (x *MCPTool) SetDescription(v string) {
+	x.xxx_hidden_Description = v
+}
+
+func (x *MCPTool) SetInputSchema(v []byte) {
+	if v == nil {
+		v = []byte{}
+	}
+	x.xxx_hidden_InputSchema = v
+}
+
+func (x *MCPTool) SetAnnotations(v []byte) {
+	if v == nil {
+		v = []byte{}
+	}
+	x.xxx_hidden_Annotations = v
+}
+
+func (x *MCPTool) SetHash(v string) {
+	x.xxx_hidden_Hash = v
+}
+
+func (x *MCPTool) SetUnattended(v bool) {
+	x.xxx_hidden_Unattended = v
+}
+
+type MCPTool_builder struct {
+	_ [0]func() // Prevents comparability and use of unkeyed literals for the builder.
+
+	Name        string
+	Description string
+	InputSchema []byte
+	Annotations []byte
+	Hash        string
+	Unattended  bool
+}
+
+func (b0 MCPTool_builder) Build() *MCPTool {
+	m0 := &MCPTool{}
+	b, x := &b0, m0
+	_, _ = b, x
+	x.xxx_hidden_Name = b.Name
+	x.xxx_hidden_Description = b.Description
+	x.xxx_hidden_InputSchema = b.InputSchema
+	x.xxx_hidden_Annotations = b.Annotations
+	x.xxx_hidden_Hash = b.Hash
+	x.xxx_hidden_Unattended = b.Unattended
+	return m0
+}
+
+// CallMCPToolRequest is at most 1 MiB.
+type CallMCPToolRequest struct {
+	state                   protoimpl.MessageState `protogen:"opaque.v1"`
+	xxx_hidden_Caller       *MCPCaller             `protobuf:"bytes,1,opt,name=caller,proto3"`
+	xxx_hidden_Connection   string                 `protobuf:"bytes,2,opt,name=connection,proto3"`
+	xxx_hidden_ConnectionId string                 `protobuf:"bytes,3,opt,name=connection_id,json=connectionId,proto3"`
+	xxx_hidden_Generation   int64                  `protobuf:"varint,4,opt,name=generation,proto3"`
+	xxx_hidden_Tool         string                 `protobuf:"bytes,5,opt,name=tool,proto3"`
+	xxx_hidden_Arguments    []byte                 `protobuf:"bytes,6,opt,name=arguments,proto3"`
+	xxx_hidden_CheckOnly    bool                   `protobuf:"varint,7,opt,name=check_only,json=checkOnly,proto3"`
+	unknownFields           protoimpl.UnknownFields
+	sizeCache               protoimpl.SizeCache
+}
+
+func (x *CallMCPToolRequest) Reset() {
+	*x = CallMCPToolRequest{}
+	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[106]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CallMCPToolRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CallMCPToolRequest) ProtoMessage() {}
+
+func (x *CallMCPToolRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[106]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+func (x *CallMCPToolRequest) GetCaller() *MCPCaller {
+	if x != nil {
+		return x.xxx_hidden_Caller
+	}
+	return nil
+}
+
+func (x *CallMCPToolRequest) GetConnection() string {
+	if x != nil {
+		return x.xxx_hidden_Connection
+	}
+	return ""
+}
+
+func (x *CallMCPToolRequest) GetConnectionId() string {
+	if x != nil {
+		return x.xxx_hidden_ConnectionId
+	}
+	return ""
+}
+
+func (x *CallMCPToolRequest) GetGeneration() int64 {
+	if x != nil {
+		return x.xxx_hidden_Generation
+	}
+	return 0
+}
+
+func (x *CallMCPToolRequest) GetTool() string {
+	if x != nil {
+		return x.xxx_hidden_Tool
+	}
+	return ""
+}
+
+func (x *CallMCPToolRequest) GetArguments() []byte {
+	if x != nil {
+		return x.xxx_hidden_Arguments
+	}
+	return nil
+}
+
+func (x *CallMCPToolRequest) GetCheckOnly() bool {
+	if x != nil {
+		return x.xxx_hidden_CheckOnly
+	}
+	return false
+}
+
+func (x *CallMCPToolRequest) SetCaller(v *MCPCaller) {
+	x.xxx_hidden_Caller = v
+}
+
+func (x *CallMCPToolRequest) SetConnection(v string) {
+	x.xxx_hidden_Connection = v
+}
+
+func (x *CallMCPToolRequest) SetConnectionId(v string) {
+	x.xxx_hidden_ConnectionId = v
+}
+
+func (x *CallMCPToolRequest) SetGeneration(v int64) {
+	x.xxx_hidden_Generation = v
+}
+
+func (x *CallMCPToolRequest) SetTool(v string) {
+	x.xxx_hidden_Tool = v
+}
+
+func (x *CallMCPToolRequest) SetArguments(v []byte) {
+	if v == nil {
+		v = []byte{}
+	}
+	x.xxx_hidden_Arguments = v
+}
+
+func (x *CallMCPToolRequest) SetCheckOnly(v bool) {
+	x.xxx_hidden_CheckOnly = v
+}
+
+func (x *CallMCPToolRequest) HasCaller() bool {
+	if x == nil {
+		return false
+	}
+	return x.xxx_hidden_Caller != nil
+}
+
+func (x *CallMCPToolRequest) ClearCaller() {
+	x.xxx_hidden_Caller = nil
+}
+
+type CallMCPToolRequest_builder struct {
+	_ [0]func() // Prevents comparability and use of unkeyed literals for the builder.
+
+	Caller       *MCPCaller
+	Connection   string
+	ConnectionId string
+	Generation   int64
+	Tool         string
+	Arguments    []byte
+	// Set to check only that the connection and its generation still hold, as
+	// before a call; tool and arguments are then empty, and nothing is sent.
+	CheckOnly bool
+}
+
+func (b0 CallMCPToolRequest_builder) Build() *CallMCPToolRequest {
+	m0 := &CallMCPToolRequest{}
+	b, x := &b0, m0
+	_, _ = b, x
+	x.xxx_hidden_Caller = b.Caller
+	x.xxx_hidden_Connection = b.Connection
+	x.xxx_hidden_ConnectionId = b.ConnectionId
+	x.xxx_hidden_Generation = b.Generation
+	x.xxx_hidden_Tool = b.Tool
+	x.xxx_hidden_Arguments = b.Arguments
+	x.xxx_hidden_CheckOnly = b.CheckOnly
+	return m0
+}
+
+// CallMCPToolResponse is at most 8 MiB.
+type CallMCPToolResponse struct {
+	state                        protoimpl.MessageState `protogen:"opaque.v1"`
+	xxx_hidden_Error             *MCPGatewayError       `protobuf:"bytes,1,opt,name=error,proto3"`
+	xxx_hidden_Text              string                 `protobuf:"bytes,2,opt,name=text,proto3"`
+	xxx_hidden_StructuredContent []byte                 `protobuf:"bytes,3,opt,name=structured_content,json=structuredContent,proto3"`
+	xxx_hidden_IsError           bool                   `protobuf:"varint,4,opt,name=is_error,json=isError,proto3"`
+	unknownFields                protoimpl.UnknownFields
+	sizeCache                    protoimpl.SizeCache
+}
+
+func (x *CallMCPToolResponse) Reset() {
+	*x = CallMCPToolResponse{}
+	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[107]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CallMCPToolResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CallMCPToolResponse) ProtoMessage() {}
+
+func (x *CallMCPToolResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[107]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+func (x *CallMCPToolResponse) GetError() *MCPGatewayError {
+	if x != nil {
+		return x.xxx_hidden_Error
+	}
+	return nil
+}
+
+func (x *CallMCPToolResponse) GetText() string {
+	if x != nil {
+		return x.xxx_hidden_Text
+	}
+	return ""
+}
+
+func (x *CallMCPToolResponse) GetStructuredContent() []byte {
+	if x != nil {
+		return x.xxx_hidden_StructuredContent
+	}
+	return nil
+}
+
+func (x *CallMCPToolResponse) GetIsError() bool {
+	if x != nil {
+		return x.xxx_hidden_IsError
+	}
+	return false
+}
+
+func (x *CallMCPToolResponse) SetError(v *MCPGatewayError) {
+	x.xxx_hidden_Error = v
+}
+
+func (x *CallMCPToolResponse) SetText(v string) {
+	x.xxx_hidden_Text = v
+}
+
+func (x *CallMCPToolResponse) SetStructuredContent(v []byte) {
+	if v == nil {
+		v = []byte{}
+	}
+	x.xxx_hidden_StructuredContent = v
+}
+
+func (x *CallMCPToolResponse) SetIsError(v bool) {
+	x.xxx_hidden_IsError = v
+}
+
+func (x *CallMCPToolResponse) HasError() bool {
+	if x == nil {
+		return false
+	}
+	return x.xxx_hidden_Error != nil
+}
+
+func (x *CallMCPToolResponse) ClearError() {
+	x.xxx_hidden_Error = nil
+}
+
+type CallMCPToolResponse_builder struct {
+	_ [0]func() // Prevents comparability and use of unkeyed literals for the builder.
+
+	Error             *MCPGatewayError
+	Text              string
+	StructuredContent []byte
+	IsError           bool
+}
+
+func (b0 CallMCPToolResponse_builder) Build() *CallMCPToolResponse {
+	m0 := &CallMCPToolResponse{}
+	b, x := &b0, m0
+	_, _ = b, x
+	x.xxx_hidden_Error = b.Error
+	x.xxx_hidden_Text = b.Text
+	x.xxx_hidden_StructuredContent = b.StructuredContent
+	x.xxx_hidden_IsError = b.IsError
+	return m0
+}
+
 var File_proto_coordinator_v1_coordinator_proto protoreflect.FileDescriptor
 
 const file_proto_coordinator_v1_coordinator_proto_rawDesc = "" +
@@ -12361,7 +13301,7 @@ const file_proto_coordinator_v1_coordinator_proto_rawDesc = "" +
 	"\x0fDispatchRequest\x12(\n" +
 	"\x04task\x18\x01 \x01(\v2\x14.coordinator.v1.TaskR\x04task\x12>\n" +
 	"\x1badmission_reservation_token\x18\x02 \x01(\tR\x19admissionReservationToken\"\x12\n" +
-	"\x10DispatchResponse\"\xe5\x12\n" +
+	"\x10DispatchResponse\"\x86\x13\n" +
 	"\x04Task\x127\n" +
 	"\toperation\x18\x06 \x01(\x0e2\x19.coordinator.v1.OperationR\toperation\x12)\n" +
 	"\x11root_dag_run_name\x18\x01 \x01(\tR\x0erootDagRunName\x12%\n" +
@@ -12432,7 +13372,9 @@ const file_proto_coordinator_v1_coordinator_proto_rawDesc = "" +
 	"skillsJson\x12#\n" +
 	"\rneeds_sandbox\x186 \x01(\bR\fneedsSandbox\x12%\n" +
 	"\x0eparent_secrets\x187 \x03(\tR\rparentSecrets\x12\x1b\n" +
-	"\tagent_run\x188 \x01(\bR\bagentRun\x1aA\n" +
+	"\tagent_run\x188 \x01(\bR\bagentRun\x12\x1f\n" +
+	"\vmcp_gateway\x189 \x01(\bR\n" +
+	"mcpGateway\x1aA\n" +
 	"\x13WorkerSelectorEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01B\x18\n" +
@@ -13009,7 +13951,71 @@ const file_proto_coordinator_v1_coordinator_proto_rawDesc = "" +
 	"\x0eSkillFileChunk\x12\x12\n" +
 	"\x04path\x18\x01 \x01(\tR\x04path\x12\x12\n" +
 	"\x04size\x18\x02 \x01(\x03R\x04size\x12\x12\n" +
-	"\x04data\x18\x03 \x01(\fR\x04data*P\n" +
+	"\x04data\x18\x03 \x01(\fR\x04data\"\xc1\x01\n" +
+	"\tMCPCaller\x12\x1b\n" +
+	"\tworker_id\x18\x01 \x01(\tR\bworkerId\x12\x1f\n" +
+	"\vattempt_key\x18\x02 \x01(\tR\n" +
+	"attemptKey\x12\x1d\n" +
+	"\n" +
+	"attempt_id\x18\x03 \x01(\tR\tattemptId\x12\x1f\n" +
+	"\vclaim_token\x18\x04 \x01(\tR\n" +
+	"claimToken\x12\x19\n" +
+	"\bdag_name\x18\x05 \x01(\tR\adagName\x12\x1b\n" +
+	"\tstep_name\x18\x06 \x01(\tR\bstepName\"\xac\x01\n" +
+	"\x0fMCPGatewayError\x12\x18\n" +
+	"\aoutcome\x18\x01 \x01(\tR\aoutcome\x12\x18\n" +
+	"\amessage\x18\x02 \x01(\tR\amessage\x12\x1f\n" +
+	"\vretry_after\x18\x03 \x01(\tR\n" +
+	"retryAfter\x12$\n" +
+	"\x0eretry_after_ms\x18\x04 \x01(\x03R\fretryAfterMs\x12\x1e\n" +
+	"\n" +
+	"dispatched\x18\x05 \x01(\bR\n" +
+	"dispatched\"\x80\x01\n" +
+	"\x13ListMCPToolsRequest\x121\n" +
+	"\x06caller\x18\x01 \x01(\v2\x19.coordinator.v1.MCPCallerR\x06caller\x12\x1e\n" +
+	"\n" +
+	"connection\x18\x02 \x01(\tR\n" +
+	"connection\x12\x16\n" +
+	"\x06cursor\x18\x03 \x01(\tR\x06cursor\"\xad\x02\n" +
+	"\x14ListMCPToolsResponse\x125\n" +
+	"\x05error\x18\x01 \x01(\v2\x1f.coordinator.v1.MCPGatewayErrorR\x05error\x12-\n" +
+	"\x05tools\x18\x02 \x03(\v2\x17.coordinator.v1.MCPToolR\x05tools\x12\x1f\n" +
+	"\vnext_cursor\x18\x03 \x01(\tR\n" +
+	"nextCursor\x12\x18\n" +
+	"\arestart\x18\x04 \x01(\bR\arestart\x12#\n" +
+	"\rconnection_id\x18\x05 \x01(\tR\fconnectionId\x12\x1e\n" +
+	"\n" +
+	"generation\x18\x06 \x01(\x03R\n" +
+	"generation\x12\x15\n" +
+	"\x06age_ms\x18\a \x01(\x03R\x05ageMs\x12\x18\n" +
+	"\aaccount\x18\b \x01(\tR\aaccount\"\xb8\x01\n" +
+	"\aMCPTool\x12\x12\n" +
+	"\x04name\x18\x01 \x01(\tR\x04name\x12 \n" +
+	"\vdescription\x18\x02 \x01(\tR\vdescription\x12!\n" +
+	"\finput_schema\x18\x03 \x01(\fR\vinputSchema\x12 \n" +
+	"\vannotations\x18\x04 \x01(\fR\vannotations\x12\x12\n" +
+	"\x04hash\x18\x05 \x01(\tR\x04hash\x12\x1e\n" +
+	"\n" +
+	"unattended\x18\x06 \x01(\bR\n" +
+	"unattended\"\xfd\x01\n" +
+	"\x12CallMCPToolRequest\x121\n" +
+	"\x06caller\x18\x01 \x01(\v2\x19.coordinator.v1.MCPCallerR\x06caller\x12\x1e\n" +
+	"\n" +
+	"connection\x18\x02 \x01(\tR\n" +
+	"connection\x12#\n" +
+	"\rconnection_id\x18\x03 \x01(\tR\fconnectionId\x12\x1e\n" +
+	"\n" +
+	"generation\x18\x04 \x01(\x03R\n" +
+	"generation\x12\x12\n" +
+	"\x04tool\x18\x05 \x01(\tR\x04tool\x12\x1c\n" +
+	"\targuments\x18\x06 \x01(\fR\targuments\x12\x1d\n" +
+	"\n" +
+	"check_only\x18\a \x01(\bR\tcheckOnly\"\xaa\x01\n" +
+	"\x13CallMCPToolResponse\x125\n" +
+	"\x05error\x18\x01 \x01(\v2\x1f.coordinator.v1.MCPGatewayErrorR\x05error\x12\x12\n" +
+	"\x04text\x18\x02 \x01(\tR\x04text\x12-\n" +
+	"\x12structured_content\x18\x03 \x01(\fR\x11structuredContent\x12\x19\n" +
+	"\bis_error\x18\x04 \x01(\bR\aisError*P\n" +
 	"\tOperation\x12\x19\n" +
 	"\x15OPERATION_UNSPECIFIED\x10\x00\x12\x13\n" +
 	"\x0fOPERATION_START\x10\x01\x12\x13\n" +
@@ -13061,7 +14067,7 @@ const file_proto_coordinator_v1_coordinator_proto_rawDesc = "" +
 	"\x12WorkerRemovalState\x12$\n" +
 	" WORKER_REMOVAL_STATE_UNSPECIFIED\x10\x00\x12!\n" +
 	"\x1dWORKER_REMOVAL_STATE_REMOVING\x10\x01\x12 \n" +
-	"\x1cWORKER_REMOVAL_STATE_REMOVED\x10\x022\x83\x1a\n" +
+	"\x1cWORKER_REMOVAL_STATE_REMOVED\x10\x022\xb6\x1b\n" +
 	"\x12CoordinatorService\x12A\n" +
 	"\x04Poll\x12\x1b.coordinator.v1.PollRequest\x1a\x1c.coordinator.v1.PollResponse\x12M\n" +
 	"\bDispatch\x12\x1f.coordinator.v1.DispatchRequest\x1a .coordinator.v1.DispatchResponse\x12S\n" +
@@ -13099,10 +14105,12 @@ const file_proto_coordinator_v1_coordinator_proto_rawDesc = "" +
 	"\x06Enroll\x12\x1d.coordinator.v1.EnrollRequest\x1a\x1e.coordinator.v1.EnrollResponse\x12e\n" +
 	"\x10RenewCertificate\x12'.coordinator.v1.RenewCertificateRequest\x1a(.coordinator.v1.RenewCertificateResponse\x12Y\n" +
 	"\fRemoveWorker\x12#.coordinator.v1.RemoveWorkerRequest\x1a$.coordinator.v1.RemoveWorkerResponse\x12[\n" +
-	"\x0fFetchSkillFiles\x12&.coordinator.v1.FetchSkillFilesRequest\x1a\x1e.coordinator.v1.SkillFileChunk0\x01BAZ?github.com/dagucloud/dagu/v2/proto/coordinator/v1;coordinatorv1b\x06proto3"
+	"\x0fFetchSkillFiles\x12&.coordinator.v1.FetchSkillFilesRequest\x1a\x1e.coordinator.v1.SkillFileChunk0\x01\x12Y\n" +
+	"\fListMCPTools\x12#.coordinator.v1.ListMCPToolsRequest\x1a$.coordinator.v1.ListMCPToolsResponse\x12V\n" +
+	"\vCallMCPTool\x12\".coordinator.v1.CallMCPToolRequest\x1a#.coordinator.v1.CallMCPToolResponseBAZ?github.com/dagucloud/dagu/v2/proto/coordinator/v1;coordinatorv1b\x06proto3"
 
 var file_proto_coordinator_v1_coordinator_proto_enumTypes = make([]protoimpl.EnumInfo, 11)
-var file_proto_coordinator_v1_coordinator_proto_msgTypes = make([]protoimpl.MessageInfo, 105)
+var file_proto_coordinator_v1_coordinator_proto_msgTypes = make([]protoimpl.MessageInfo, 112)
 var file_proto_coordinator_v1_coordinator_proto_goTypes = []any{
 	(Operation)(0),                              // 0: coordinator.v1.Operation
 	(WorkerHealthStatus)(0),                     // 1: coordinator.v1.WorkerHealthStatus
@@ -13216,27 +14224,34 @@ var file_proto_coordinator_v1_coordinator_proto_goTypes = []any{
 	(*RemoveWorkerResponse)(nil),                // 109: coordinator.v1.RemoveWorkerResponse
 	(*FetchSkillFilesRequest)(nil),              // 110: coordinator.v1.FetchSkillFilesRequest
 	(*SkillFileChunk)(nil),                      // 111: coordinator.v1.SkillFileChunk
-	nil,                                         // 112: coordinator.v1.PollRequest.LabelsEntry
-	nil,                                         // 113: coordinator.v1.Task.WorkerSelectorEntry
-	nil,                                         // 114: coordinator.v1.WorkerInfo.LabelsEntry
-	nil,                                         // 115: coordinator.v1.HeartbeatRequest.LabelsEntry
+	(*MCPCaller)(nil),                           // 112: coordinator.v1.MCPCaller
+	(*MCPGatewayError)(nil),                     // 113: coordinator.v1.MCPGatewayError
+	(*ListMCPToolsRequest)(nil),                 // 114: coordinator.v1.ListMCPToolsRequest
+	(*ListMCPToolsResponse)(nil),                // 115: coordinator.v1.ListMCPToolsResponse
+	(*MCPTool)(nil),                             // 116: coordinator.v1.MCPTool
+	(*CallMCPToolRequest)(nil),                  // 117: coordinator.v1.CallMCPToolRequest
+	(*CallMCPToolResponse)(nil),                 // 118: coordinator.v1.CallMCPToolResponse
+	nil,                                         // 119: coordinator.v1.PollRequest.LabelsEntry
+	nil,                                         // 120: coordinator.v1.Task.WorkerSelectorEntry
+	nil,                                         // 121: coordinator.v1.WorkerInfo.LabelsEntry
+	nil,                                         // 122: coordinator.v1.HeartbeatRequest.LabelsEntry
 }
 var file_proto_coordinator_v1_coordinator_proto_depIdxs = []int32{
-	112, // 0: coordinator.v1.PollRequest.labels:type_name -> coordinator.v1.PollRequest.LabelsEntry
+	119, // 0: coordinator.v1.PollRequest.labels:type_name -> coordinator.v1.PollRequest.LabelsEntry
 	15,  // 1: coordinator.v1.PollResponse.task:type_name -> coordinator.v1.Task
 	15,  // 2: coordinator.v1.DispatchRequest.task:type_name -> coordinator.v1.Task
 	0,   // 3: coordinator.v1.Task.operation:type_name -> coordinator.v1.Operation
-	113, // 4: coordinator.v1.Task.worker_selector:type_name -> coordinator.v1.Task.WorkerSelectorEntry
+	120, // 4: coordinator.v1.Task.worker_selector:type_name -> coordinator.v1.Task.WorkerSelectorEntry
 	42,  // 5: coordinator.v1.Task.previous_status:type_name -> coordinator.v1.DAGRunStatusProto
 	16,  // 6: coordinator.v1.Task.project:type_name -> coordinator.v1.ProjectScope
 	20,  // 7: coordinator.v1.GetWorkersResponse.workers:type_name -> coordinator.v1.WorkerInfo
-	114, // 8: coordinator.v1.WorkerInfo.labels:type_name -> coordinator.v1.WorkerInfo.LabelsEntry
+	121, // 8: coordinator.v1.WorkerInfo.labels:type_name -> coordinator.v1.WorkerInfo.LabelsEntry
 	39,  // 9: coordinator.v1.WorkerInfo.running_tasks:type_name -> coordinator.v1.RunningTask
 	1,   // 10: coordinator.v1.WorkerInfo.health_status:type_name -> coordinator.v1.WorkerHealthStatus
 	2,   // 11: coordinator.v1.WorkerInfo.connection:type_name -> coordinator.v1.WorkerConnection
 	7,   // 12: coordinator.v1.WorkerInfo.environment:type_name -> coordinator.v1.HostEnvironment
 	23,  // 13: coordinator.v1.GetH2CCallersResponse.callers:type_name -> coordinator.v1.H2CCaller
-	115, // 14: coordinator.v1.HeartbeatRequest.labels:type_name -> coordinator.v1.HeartbeatRequest.LabelsEntry
+	122, // 14: coordinator.v1.HeartbeatRequest.labels:type_name -> coordinator.v1.HeartbeatRequest.LabelsEntry
 	38,  // 15: coordinator.v1.HeartbeatRequest.stats:type_name -> coordinator.v1.WorkerStats
 	25,  // 16: coordinator.v1.HeartbeatRequest.machine:type_name -> coordinator.v1.MachineSample
 	7,   // 17: coordinator.v1.HeartbeatRequest.environment:type_name -> coordinator.v1.HostEnvironment
@@ -13310,81 +14325,90 @@ var file_proto_coordinator_v1_coordinator_proto_depIdxs = []int32{
 	8,   // 85: coordinator.v1.InviteRecord.kind:type_name -> coordinator.v1.InviteKind
 	9,   // 86: coordinator.v1.RemoveWorkerRequest.runs:type_name -> coordinator.v1.RemoveWorkerRuns
 	10,  // 87: coordinator.v1.RemoveWorkerResponse.state:type_name -> coordinator.v1.WorkerRemovalState
-	11,  // 88: coordinator.v1.CoordinatorService.Poll:input_type -> coordinator.v1.PollRequest
-	13,  // 89: coordinator.v1.CoordinatorService.Dispatch:input_type -> coordinator.v1.DispatchRequest
-	18,  // 90: coordinator.v1.CoordinatorService.GetWorkers:input_type -> coordinator.v1.GetWorkersRequest
-	21,  // 91: coordinator.v1.CoordinatorService.GetH2CCallers:input_type -> coordinator.v1.GetH2CCallersRequest
-	24,  // 92: coordinator.v1.CoordinatorService.Heartbeat:input_type -> coordinator.v1.HeartbeatRequest
-	29,  // 93: coordinator.v1.CoordinatorService.AckTaskClaim:input_type -> coordinator.v1.AckTaskClaimRequest
-	31,  // 94: coordinator.v1.CoordinatorService.ClaimAgentSessionCleanup:input_type -> coordinator.v1.ClaimAgentSessionCleanupRequest
-	33,  // 95: coordinator.v1.CoordinatorService.CompleteAgentSessionCleanup:input_type -> coordinator.v1.CompleteAgentSessionCleanupRequest
-	35,  // 96: coordinator.v1.CoordinatorService.RunHeartbeat:input_type -> coordinator.v1.RunHeartbeatRequest
-	40,  // 97: coordinator.v1.CoordinatorService.ReportStatus:input_type -> coordinator.v1.ReportStatusRequest
-	43,  // 98: coordinator.v1.CoordinatorService.StreamLogs:input_type -> coordinator.v1.LogChunk
-	45,  // 99: coordinator.v1.CoordinatorService.StreamArtifacts:input_type -> coordinator.v1.ArtifactChunk
-	48,  // 100: coordinator.v1.CoordinatorService.PutWorkspaceBundle:input_type -> coordinator.v1.WorkspaceBundleChunk
-	50,  // 101: coordinator.v1.CoordinatorService.HasWorkspaceBundle:input_type -> coordinator.v1.HasWorkspaceBundleRequest
-	52,  // 102: coordinator.v1.CoordinatorService.GetWorkspaceBundle:input_type -> coordinator.v1.GetWorkspaceBundleRequest
-	53,  // 103: coordinator.v1.CoordinatorService.GetDAGRunStatus:input_type -> coordinator.v1.GetDAGRunStatusRequest
-	55,  // 104: coordinator.v1.CoordinatorService.RequestCancel:input_type -> coordinator.v1.RequestCancelRequest
-	60,  // 105: coordinator.v1.CoordinatorService.GetState:input_type -> coordinator.v1.GetStateRequest
-	62,  // 106: coordinator.v1.CoordinatorService.PutState:input_type -> coordinator.v1.PutStateRequest
-	64,  // 107: coordinator.v1.CoordinatorService.DeleteState:input_type -> coordinator.v1.DeleteStateRequest
-	66,  // 108: coordinator.v1.CoordinatorService.ListState:input_type -> coordinator.v1.ListStateRequest
-	68,  // 109: coordinator.v1.CoordinatorService.GetDAG:input_type -> coordinator.v1.GetDAGRequest
-	70,  // 110: coordinator.v1.CoordinatorService.ResolveSecretReference:input_type -> coordinator.v1.ResolveSecretReferenceRequest
-	72,  // 111: coordinator.v1.CoordinatorService.ResolveRuntimeProfile:input_type -> coordinator.v1.ResolveRuntimeProfileRequest
-	90,  // 112: coordinator.v1.CoordinatorService.ResolveNodes:input_type -> coordinator.v1.ResolveNodesRequest
-	76,  // 113: coordinator.v1.CoordinatorService.ResolveConnectionToken:input_type -> coordinator.v1.ResolveConnectionTokenRequest
-	79,  // 114: coordinator.v1.CoordinatorService.RelayModelRequest:input_type -> coordinator.v1.RelayClientMessage
-	94,  // 115: coordinator.v1.CoordinatorService.GetJoinReadiness:input_type -> coordinator.v1.GetJoinReadinessRequest
-	97,  // 116: coordinator.v1.CoordinatorService.CreateInvite:input_type -> coordinator.v1.CreateInviteRequest
-	99,  // 117: coordinator.v1.CoordinatorService.ListInvites:input_type -> coordinator.v1.ListInvitesRequest
-	101, // 118: coordinator.v1.CoordinatorService.DeleteInvite:input_type -> coordinator.v1.DeleteInviteRequest
-	104, // 119: coordinator.v1.CoordinatorService.Enroll:input_type -> coordinator.v1.EnrollRequest
-	106, // 120: coordinator.v1.CoordinatorService.RenewCertificate:input_type -> coordinator.v1.RenewCertificateRequest
-	108, // 121: coordinator.v1.CoordinatorService.RemoveWorker:input_type -> coordinator.v1.RemoveWorkerRequest
-	110, // 122: coordinator.v1.CoordinatorService.FetchSkillFiles:input_type -> coordinator.v1.FetchSkillFilesRequest
-	12,  // 123: coordinator.v1.CoordinatorService.Poll:output_type -> coordinator.v1.PollResponse
-	14,  // 124: coordinator.v1.CoordinatorService.Dispatch:output_type -> coordinator.v1.DispatchResponse
-	19,  // 125: coordinator.v1.CoordinatorService.GetWorkers:output_type -> coordinator.v1.GetWorkersResponse
-	22,  // 126: coordinator.v1.CoordinatorService.GetH2CCallers:output_type -> coordinator.v1.GetH2CCallersResponse
-	28,  // 127: coordinator.v1.CoordinatorService.Heartbeat:output_type -> coordinator.v1.HeartbeatResponse
-	30,  // 128: coordinator.v1.CoordinatorService.AckTaskClaim:output_type -> coordinator.v1.AckTaskClaimResponse
-	32,  // 129: coordinator.v1.CoordinatorService.ClaimAgentSessionCleanup:output_type -> coordinator.v1.ClaimAgentSessionCleanupResponse
-	34,  // 130: coordinator.v1.CoordinatorService.CompleteAgentSessionCleanup:output_type -> coordinator.v1.CompleteAgentSessionCleanupResponse
-	36,  // 131: coordinator.v1.CoordinatorService.RunHeartbeat:output_type -> coordinator.v1.RunHeartbeatResponse
-	41,  // 132: coordinator.v1.CoordinatorService.ReportStatus:output_type -> coordinator.v1.ReportStatusResponse
-	44,  // 133: coordinator.v1.CoordinatorService.StreamLogs:output_type -> coordinator.v1.StreamLogsResponse
-	46,  // 134: coordinator.v1.CoordinatorService.StreamArtifacts:output_type -> coordinator.v1.StreamArtifactsResponse
-	49,  // 135: coordinator.v1.CoordinatorService.PutWorkspaceBundle:output_type -> coordinator.v1.PutWorkspaceBundleResponse
-	51,  // 136: coordinator.v1.CoordinatorService.HasWorkspaceBundle:output_type -> coordinator.v1.HasWorkspaceBundleResponse
-	48,  // 137: coordinator.v1.CoordinatorService.GetWorkspaceBundle:output_type -> coordinator.v1.WorkspaceBundleChunk
-	54,  // 138: coordinator.v1.CoordinatorService.GetDAGRunStatus:output_type -> coordinator.v1.GetDAGRunStatusResponse
-	56,  // 139: coordinator.v1.CoordinatorService.RequestCancel:output_type -> coordinator.v1.RequestCancelResponse
-	61,  // 140: coordinator.v1.CoordinatorService.GetState:output_type -> coordinator.v1.GetStateResponse
-	63,  // 141: coordinator.v1.CoordinatorService.PutState:output_type -> coordinator.v1.PutStateResponse
-	65,  // 142: coordinator.v1.CoordinatorService.DeleteState:output_type -> coordinator.v1.DeleteStateResponse
-	67,  // 143: coordinator.v1.CoordinatorService.ListState:output_type -> coordinator.v1.ListStateResponse
-	69,  // 144: coordinator.v1.CoordinatorService.GetDAG:output_type -> coordinator.v1.GetDAGResponse
-	71,  // 145: coordinator.v1.CoordinatorService.ResolveSecretReference:output_type -> coordinator.v1.ResolveSecretReferenceResponse
-	75,  // 146: coordinator.v1.CoordinatorService.ResolveRuntimeProfile:output_type -> coordinator.v1.ResolveRuntimeProfileResponse
-	91,  // 147: coordinator.v1.CoordinatorService.ResolveNodes:output_type -> coordinator.v1.ResolveNodesResponse
-	77,  // 148: coordinator.v1.CoordinatorService.ResolveConnectionToken:output_type -> coordinator.v1.ResolveConnectionTokenResponse
-	84,  // 149: coordinator.v1.CoordinatorService.RelayModelRequest:output_type -> coordinator.v1.RelayServerMessage
-	95,  // 150: coordinator.v1.CoordinatorService.GetJoinReadiness:output_type -> coordinator.v1.GetJoinReadinessResponse
-	98,  // 151: coordinator.v1.CoordinatorService.CreateInvite:output_type -> coordinator.v1.CreateInviteResponse
-	100, // 152: coordinator.v1.CoordinatorService.ListInvites:output_type -> coordinator.v1.ListInvitesResponse
-	102, // 153: coordinator.v1.CoordinatorService.DeleteInvite:output_type -> coordinator.v1.DeleteInviteResponse
-	105, // 154: coordinator.v1.CoordinatorService.Enroll:output_type -> coordinator.v1.EnrollResponse
-	107, // 155: coordinator.v1.CoordinatorService.RenewCertificate:output_type -> coordinator.v1.RenewCertificateResponse
-	109, // 156: coordinator.v1.CoordinatorService.RemoveWorker:output_type -> coordinator.v1.RemoveWorkerResponse
-	111, // 157: coordinator.v1.CoordinatorService.FetchSkillFiles:output_type -> coordinator.v1.SkillFileChunk
-	123, // [123:158] is the sub-list for method output_type
-	88,  // [88:123] is the sub-list for method input_type
-	88,  // [88:88] is the sub-list for extension type_name
-	88,  // [88:88] is the sub-list for extension extendee
-	0,   // [0:88] is the sub-list for field type_name
+	112, // 88: coordinator.v1.ListMCPToolsRequest.caller:type_name -> coordinator.v1.MCPCaller
+	113, // 89: coordinator.v1.ListMCPToolsResponse.error:type_name -> coordinator.v1.MCPGatewayError
+	116, // 90: coordinator.v1.ListMCPToolsResponse.tools:type_name -> coordinator.v1.MCPTool
+	112, // 91: coordinator.v1.CallMCPToolRequest.caller:type_name -> coordinator.v1.MCPCaller
+	113, // 92: coordinator.v1.CallMCPToolResponse.error:type_name -> coordinator.v1.MCPGatewayError
+	11,  // 93: coordinator.v1.CoordinatorService.Poll:input_type -> coordinator.v1.PollRequest
+	13,  // 94: coordinator.v1.CoordinatorService.Dispatch:input_type -> coordinator.v1.DispatchRequest
+	18,  // 95: coordinator.v1.CoordinatorService.GetWorkers:input_type -> coordinator.v1.GetWorkersRequest
+	21,  // 96: coordinator.v1.CoordinatorService.GetH2CCallers:input_type -> coordinator.v1.GetH2CCallersRequest
+	24,  // 97: coordinator.v1.CoordinatorService.Heartbeat:input_type -> coordinator.v1.HeartbeatRequest
+	29,  // 98: coordinator.v1.CoordinatorService.AckTaskClaim:input_type -> coordinator.v1.AckTaskClaimRequest
+	31,  // 99: coordinator.v1.CoordinatorService.ClaimAgentSessionCleanup:input_type -> coordinator.v1.ClaimAgentSessionCleanupRequest
+	33,  // 100: coordinator.v1.CoordinatorService.CompleteAgentSessionCleanup:input_type -> coordinator.v1.CompleteAgentSessionCleanupRequest
+	35,  // 101: coordinator.v1.CoordinatorService.RunHeartbeat:input_type -> coordinator.v1.RunHeartbeatRequest
+	40,  // 102: coordinator.v1.CoordinatorService.ReportStatus:input_type -> coordinator.v1.ReportStatusRequest
+	43,  // 103: coordinator.v1.CoordinatorService.StreamLogs:input_type -> coordinator.v1.LogChunk
+	45,  // 104: coordinator.v1.CoordinatorService.StreamArtifacts:input_type -> coordinator.v1.ArtifactChunk
+	48,  // 105: coordinator.v1.CoordinatorService.PutWorkspaceBundle:input_type -> coordinator.v1.WorkspaceBundleChunk
+	50,  // 106: coordinator.v1.CoordinatorService.HasWorkspaceBundle:input_type -> coordinator.v1.HasWorkspaceBundleRequest
+	52,  // 107: coordinator.v1.CoordinatorService.GetWorkspaceBundle:input_type -> coordinator.v1.GetWorkspaceBundleRequest
+	53,  // 108: coordinator.v1.CoordinatorService.GetDAGRunStatus:input_type -> coordinator.v1.GetDAGRunStatusRequest
+	55,  // 109: coordinator.v1.CoordinatorService.RequestCancel:input_type -> coordinator.v1.RequestCancelRequest
+	60,  // 110: coordinator.v1.CoordinatorService.GetState:input_type -> coordinator.v1.GetStateRequest
+	62,  // 111: coordinator.v1.CoordinatorService.PutState:input_type -> coordinator.v1.PutStateRequest
+	64,  // 112: coordinator.v1.CoordinatorService.DeleteState:input_type -> coordinator.v1.DeleteStateRequest
+	66,  // 113: coordinator.v1.CoordinatorService.ListState:input_type -> coordinator.v1.ListStateRequest
+	68,  // 114: coordinator.v1.CoordinatorService.GetDAG:input_type -> coordinator.v1.GetDAGRequest
+	70,  // 115: coordinator.v1.CoordinatorService.ResolveSecretReference:input_type -> coordinator.v1.ResolveSecretReferenceRequest
+	72,  // 116: coordinator.v1.CoordinatorService.ResolveRuntimeProfile:input_type -> coordinator.v1.ResolveRuntimeProfileRequest
+	90,  // 117: coordinator.v1.CoordinatorService.ResolveNodes:input_type -> coordinator.v1.ResolveNodesRequest
+	76,  // 118: coordinator.v1.CoordinatorService.ResolveConnectionToken:input_type -> coordinator.v1.ResolveConnectionTokenRequest
+	79,  // 119: coordinator.v1.CoordinatorService.RelayModelRequest:input_type -> coordinator.v1.RelayClientMessage
+	94,  // 120: coordinator.v1.CoordinatorService.GetJoinReadiness:input_type -> coordinator.v1.GetJoinReadinessRequest
+	97,  // 121: coordinator.v1.CoordinatorService.CreateInvite:input_type -> coordinator.v1.CreateInviteRequest
+	99,  // 122: coordinator.v1.CoordinatorService.ListInvites:input_type -> coordinator.v1.ListInvitesRequest
+	101, // 123: coordinator.v1.CoordinatorService.DeleteInvite:input_type -> coordinator.v1.DeleteInviteRequest
+	104, // 124: coordinator.v1.CoordinatorService.Enroll:input_type -> coordinator.v1.EnrollRequest
+	106, // 125: coordinator.v1.CoordinatorService.RenewCertificate:input_type -> coordinator.v1.RenewCertificateRequest
+	108, // 126: coordinator.v1.CoordinatorService.RemoveWorker:input_type -> coordinator.v1.RemoveWorkerRequest
+	110, // 127: coordinator.v1.CoordinatorService.FetchSkillFiles:input_type -> coordinator.v1.FetchSkillFilesRequest
+	114, // 128: coordinator.v1.CoordinatorService.ListMCPTools:input_type -> coordinator.v1.ListMCPToolsRequest
+	117, // 129: coordinator.v1.CoordinatorService.CallMCPTool:input_type -> coordinator.v1.CallMCPToolRequest
+	12,  // 130: coordinator.v1.CoordinatorService.Poll:output_type -> coordinator.v1.PollResponse
+	14,  // 131: coordinator.v1.CoordinatorService.Dispatch:output_type -> coordinator.v1.DispatchResponse
+	19,  // 132: coordinator.v1.CoordinatorService.GetWorkers:output_type -> coordinator.v1.GetWorkersResponse
+	22,  // 133: coordinator.v1.CoordinatorService.GetH2CCallers:output_type -> coordinator.v1.GetH2CCallersResponse
+	28,  // 134: coordinator.v1.CoordinatorService.Heartbeat:output_type -> coordinator.v1.HeartbeatResponse
+	30,  // 135: coordinator.v1.CoordinatorService.AckTaskClaim:output_type -> coordinator.v1.AckTaskClaimResponse
+	32,  // 136: coordinator.v1.CoordinatorService.ClaimAgentSessionCleanup:output_type -> coordinator.v1.ClaimAgentSessionCleanupResponse
+	34,  // 137: coordinator.v1.CoordinatorService.CompleteAgentSessionCleanup:output_type -> coordinator.v1.CompleteAgentSessionCleanupResponse
+	36,  // 138: coordinator.v1.CoordinatorService.RunHeartbeat:output_type -> coordinator.v1.RunHeartbeatResponse
+	41,  // 139: coordinator.v1.CoordinatorService.ReportStatus:output_type -> coordinator.v1.ReportStatusResponse
+	44,  // 140: coordinator.v1.CoordinatorService.StreamLogs:output_type -> coordinator.v1.StreamLogsResponse
+	46,  // 141: coordinator.v1.CoordinatorService.StreamArtifacts:output_type -> coordinator.v1.StreamArtifactsResponse
+	49,  // 142: coordinator.v1.CoordinatorService.PutWorkspaceBundle:output_type -> coordinator.v1.PutWorkspaceBundleResponse
+	51,  // 143: coordinator.v1.CoordinatorService.HasWorkspaceBundle:output_type -> coordinator.v1.HasWorkspaceBundleResponse
+	48,  // 144: coordinator.v1.CoordinatorService.GetWorkspaceBundle:output_type -> coordinator.v1.WorkspaceBundleChunk
+	54,  // 145: coordinator.v1.CoordinatorService.GetDAGRunStatus:output_type -> coordinator.v1.GetDAGRunStatusResponse
+	56,  // 146: coordinator.v1.CoordinatorService.RequestCancel:output_type -> coordinator.v1.RequestCancelResponse
+	61,  // 147: coordinator.v1.CoordinatorService.GetState:output_type -> coordinator.v1.GetStateResponse
+	63,  // 148: coordinator.v1.CoordinatorService.PutState:output_type -> coordinator.v1.PutStateResponse
+	65,  // 149: coordinator.v1.CoordinatorService.DeleteState:output_type -> coordinator.v1.DeleteStateResponse
+	67,  // 150: coordinator.v1.CoordinatorService.ListState:output_type -> coordinator.v1.ListStateResponse
+	69,  // 151: coordinator.v1.CoordinatorService.GetDAG:output_type -> coordinator.v1.GetDAGResponse
+	71,  // 152: coordinator.v1.CoordinatorService.ResolveSecretReference:output_type -> coordinator.v1.ResolveSecretReferenceResponse
+	75,  // 153: coordinator.v1.CoordinatorService.ResolveRuntimeProfile:output_type -> coordinator.v1.ResolveRuntimeProfileResponse
+	91,  // 154: coordinator.v1.CoordinatorService.ResolveNodes:output_type -> coordinator.v1.ResolveNodesResponse
+	77,  // 155: coordinator.v1.CoordinatorService.ResolveConnectionToken:output_type -> coordinator.v1.ResolveConnectionTokenResponse
+	84,  // 156: coordinator.v1.CoordinatorService.RelayModelRequest:output_type -> coordinator.v1.RelayServerMessage
+	95,  // 157: coordinator.v1.CoordinatorService.GetJoinReadiness:output_type -> coordinator.v1.GetJoinReadinessResponse
+	98,  // 158: coordinator.v1.CoordinatorService.CreateInvite:output_type -> coordinator.v1.CreateInviteResponse
+	100, // 159: coordinator.v1.CoordinatorService.ListInvites:output_type -> coordinator.v1.ListInvitesResponse
+	102, // 160: coordinator.v1.CoordinatorService.DeleteInvite:output_type -> coordinator.v1.DeleteInviteResponse
+	105, // 161: coordinator.v1.CoordinatorService.Enroll:output_type -> coordinator.v1.EnrollResponse
+	107, // 162: coordinator.v1.CoordinatorService.RenewCertificate:output_type -> coordinator.v1.RenewCertificateResponse
+	109, // 163: coordinator.v1.CoordinatorService.RemoveWorker:output_type -> coordinator.v1.RemoveWorkerResponse
+	111, // 164: coordinator.v1.CoordinatorService.FetchSkillFiles:output_type -> coordinator.v1.SkillFileChunk
+	115, // 165: coordinator.v1.CoordinatorService.ListMCPTools:output_type -> coordinator.v1.ListMCPToolsResponse
+	118, // 166: coordinator.v1.CoordinatorService.CallMCPTool:output_type -> coordinator.v1.CallMCPToolResponse
+	130, // [130:167] is the sub-list for method output_type
+	93,  // [93:130] is the sub-list for method input_type
+	93,  // [93:93] is the sub-list for extension type_name
+	93,  // [93:93] is the sub-list for extension extendee
+	0,   // [0:93] is the sub-list for field type_name
 }
 
 func init() { file_proto_coordinator_v1_coordinator_proto_init() }
@@ -13414,7 +14438,7 @@ func file_proto_coordinator_v1_coordinator_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_proto_coordinator_v1_coordinator_proto_rawDesc), len(file_proto_coordinator_v1_coordinator_proto_rawDesc)),
 			NumEnums:      11,
-			NumMessages:   105,
+			NumMessages:   112,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

@@ -610,6 +610,7 @@ func TestDispatchAgentRunTaskWaitsForAgentRunWorker(t *testing.T) {
 	require.NotNil(t, polled.Task)
 	assert.Equal(t, "run-agent", polled.Task.DagRunId)
 	assert.True(t, polled.Task.AgentRun, "the coordinator states that it runs agent.run on a worker")
+	assert.True(t, polled.Task.McpGateway, "the coordinator states that it serves the MCP gateway of steps on workers")
 
 	refused := newHoldFixture(t, 0)
 	refused.heartbeatWithoutAgentRun(t, "worker-gpu", gpu)
