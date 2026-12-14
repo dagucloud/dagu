@@ -92,6 +92,8 @@ Do not hand-edit generated files.
 - Edit `api/v1/api.yaml`, then run `make api`.
 - Edit `proto/**/*.proto`, then run `make proto`.
 - After OpenAPI changes, run `cd ui && pnpm gen:api`.
+- After changing a CLI in `internal/agentcli/`, run `make schema`. It writes
+  the provider parts of `internal/cmn/schema/dag.schema.json`.
 - Build and copy frontend assets with `make ui`.
 
 Review generated diffs with the source change that caused them.

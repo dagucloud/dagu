@@ -210,6 +210,13 @@ llms:
 	@printf '%b\n' "${COLOR_GREEN}Generating llms.txt and llms-full.txt...${COLOR_RESET}"
 	@go run ./internal/tools/llmsgen/cmd -source skills/dagu -source-prefix skills/dagu -output llms.txt -full-output llms-full.txt
 
+# schema generates the parts of the DAG schema that derive from the built-in
+# agent CLIs.
+.PHONY: schema
+schema:
+	@printf '%b\n' "${COLOR_GREEN}Generating the CLI parts of dag.schema.json...${COLOR_RESET}"
+	@go run ./internal/tools/schemagen/cmd -schema internal/cmn/schema/dag.schema.json
+
 # api-validate validates the OpenAPI specification.
 .PHONY: api-validate
 api-validate:
