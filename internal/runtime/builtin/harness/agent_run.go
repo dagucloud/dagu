@@ -467,7 +467,7 @@ func (a *agentHarness) driverInput(in *agentcli.Input, system string, jsonSchema
 // not drive, or for a step that turns on a built-in tool, and an empty
 // folder of the attempt otherwise.
 func (a *agentHarness) attemptWorkDir(files *attemptFiles) (string, error) {
-	if run := a.step.AgentRun; a.driver == nil || run.CLI != nil && run.CLI.Builtin != nil {
+	if run := a.step.AgentRun; a.driver == nil || run.CLI != nil && len(run.CLI.Builtin.Names()) > 0 {
 		return a.workDir, nil
 	}
 	return files.EmptyDir()
