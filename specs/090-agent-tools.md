@@ -70,13 +70,23 @@ Implemented:
   the tools of the bridge with the source `dag:<name>`.
 - The sections of the editor form of a `chat.completion` step in the
   [UI contract](#ui-contract), and the label `MCP` of its MCP servers.
+- The built-in tools of the provider of an `agent.run` step in its editor
+  form, with the label `Built-in`.
+- The skills that the editor offers, as the [UI contract](#ui-contract)
+  states.
+- The DAG tools of `dags` in the editor form of a `chat.completion` step
+  and of an `agent.run` step, with the label `DAG`: a pick of a DAG of the
+  DAGs directory, the note of the list form of `tools` and the key `dags`
+  that the first add or remove of a DAG tool writes, and the `params` of
+  an entry read-only.
+- The slots of the canvas beside a step of the main lane, in their places
+  for each direction of the graph.
 
 Not implemented yet: the store of the versions of a skill; the key
 `tool_for`; the inline entry of `mcp_servers`; and the rest of the
-[UI contract](#ui-contract): the labels `DAG` and `Built-in`, the slots of
-the canvas, the note of the list form, the `params` of an entry, and the
-skills that the editor offers. Each change that implements a part of this
-spec updates this status.
+[UI contract](#ui-contract): the card of a slot with an entry and the slots
+of a handler step. Each change that implements a part of this spec updates
+this status.
 
 ## Scope
 
@@ -606,7 +616,7 @@ Its Options section has the sampling keys `temperature`, `top_p` and
 `max_tokens`.
 
 The editor shows a note on a step with the list form of `tools`. It writes the
-key `dags` when the author edits the step for the first time.
+key `dags` when the author first adds or removes a DAG tool.
 
 The editor shows the `params` of an entry of `dags` read-only, with the action
 "Edit this in YAML". The form does not edit `params` until D03 (#4189) decides

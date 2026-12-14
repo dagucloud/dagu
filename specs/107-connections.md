@@ -206,14 +206,20 @@ Implemented so far:
   `http.request`, a mail account, or `smtp`, as warnings that block no
   save. It does not yet warn on an app with `agent` set.
 
-The rules of this spec for `mcp_servers` of a `chat.completion` step are
-implemented as far as [Spec 095](095-mcp-servers.md#status) states: its
-connections are declared and admitted, the MCP gateway reads its own
-catalog of an OAuth connection ([Tool Catalog](#tool-catalog)), and the
-coordinator answers a connection that a DAG names only in `mcp_servers`
-to a check-only request alone ([Workers](#workers)), and a worker reports
-the consumer `mcp_servers`. Not implemented yet: the consumers
-`mcp_servers.<cli>`, and [Run Records](#run-records).
+The rules of this spec for `mcp_servers` of a `chat.completion` step, and
+of an `agent.run` and a `harness.run` step of `claude`, are implemented as
+far as [Spec 095](095-mcp-servers.md#status) states, in a local run and on
+a worker: their connections are declared and admitted, the MCP gateway
+reads its own catalog of an OAuth connection
+([Tool Catalog](#tool-catalog)), the coordinator answers a connection that
+a DAG names only in `mcp_servers` to a check-only request alone
+([Workers](#workers)), and a worker reports the consumers `mcp_servers`
+and `mcp_servers.claude`. The node status of such a step records the
+connections of its `mcp_servers` with the masked account and the outcome
+of the last call, and the counts of calls and refused calls, which the REST
+API returns, and a start that fails on one of them counts for the failure
+cause of its run ([Run Records](#run-records)). Not implemented yet: the
+consumers `mcp_servers.<cli>` of other CLIs.
 
 Google documents that revoking a token ends the account's grant to every
 client of the project, so [Token Cleanup](#token-cleanup) leaves Google's

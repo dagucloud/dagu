@@ -38,8 +38,11 @@ const gatewayConnection = "docs"
 // arguments, or with rate_limited until limitUntil when it is set. With
 // listing set, the catalog is cold: a read closes listing and waits for the
 // end of its context. attempted, when set, runs at the start of attempt n.
+// refused, when set, is the refusal of every step, as the gateway of a run
+// on a worker under a coordinator that does not serve it gives.
 type fakeMCPGateway struct {
 	tools      []string
+	refused    error
 	listing    chan struct{}
 	limitUntil time.Time
 	attempted  func(n int)
@@ -48,7 +51,7 @@ type fakeMCPGateway struct {
 	ended      int
 }
 
-func (g *fakeMCPGateway) Admit(context.Context) error { return nil }
+func (g *fakeMCPGateway) Admit(context.Context) error { return g.refused }
 
 func (g *fakeMCPGateway) Attempt(string) runtime.MCPAttempt {
 	g.mu.Lock()
@@ -374,9 +377,10 @@ func TestAgentRunClaudeGatewayStopAtStart(t *testing.T) {
 }
 
 // The gateway fails the step before its CLI starts: with gateway_unavailable
-// in a run without the gateway, such as a run on a worker, and when the name
-// that the CLI gives a tool, mcp__dagu_gateway__<name>, is over 64
-// characters, naming the tool.
+// in a run without the gateway, such as a workflow test case, and on a worker
+// under a coordinator that does not serve it, and when the name that the CLI
+// gives a tool, mcp__dagu_gateway__<name>, is over 64 characters, naming the
+// tool.
 func TestAgentRunClaudeGatewayStartFailures(t *testing.T) {
 	t.Parallel()
 	step := ir.AgentRun{
@@ -390,6 +394,14 @@ func TestAgentRunClaudeGatewayStartFailures(t *testing.T) {
 	assert.Equal(t, "gateway_unavailable", agentErr.Reason)
 	assert.NoFileExists(t, filepath.Join(run.out, "args"), "the CLI did not start")
 
+	run = newAgentRun(t, step, nil, runtime.WithMCPGateway(&fakeMCPGateway{refused: errOlderCoordinator}))
+	err = run.exec.Run(run.ctx)
+	agentErr, ok = executor.AsAgentError(err)
+	require.True(t, ok, "%v", err)
+	assert.Equal(t, "gateway_unavailable", agentErr.Reason)
+	assert.ErrorContains(t, err, "upgrade the coordinator")
+	assert.NoFileExists(t, filepath.Join(run.out, "args"), "the CLI did not start")
+
 	long := strings.Repeat("a", 40)
 	gateway := &fakeMCPGateway{tools: []string{long}}
 	run = newAgentRun(t, step, nil, runtime.WithMCPGateway(gateway))
@@ -398,6 +410,10 @@ func TestAgentRunClaudeGatewayStartFailures(t *testing.T) {
 	assert.NoFileExists(t, filepath.Join(run.out, "args"), "the CLI did not start")
 	assert.Equal(t, 1, gateway.attemptsEnded())
 }
+
+// errOlderCoordinator is the refusal of the gateway of a run on a worker under
+// a coordinator that does not serve it.
+var errOlderCoordinator = &runctx.MCPCallError{Outcome: runctx.MCPGatewayUnavailable, Text: "upgrade the coordinator"}
 
 // newGatewayHarnessRun prepares a harness.run step of the fake claude with
 // config, whose mcp_servers name docs with search in unattended, in a run
@@ -568,7 +584,8 @@ func TestHarnessRunMCPRecordPerAttempt(t *testing.T) {
 // can set the MCP servers or tool permissions of claude, by its name, as a
 // bare "--", or by a value or prompt that claude would read as an option,
 // runs a provider without an MCP adapter, or the step runs in a container,
-// and when the run has no MCP gateway (Spec 067 "MCP servers").
+// and when the run has no MCP gateway or its coordinator does not serve it,
+// with no fallback attempt (Spec 067 "MCP servers").
 func TestHarnessRunMCPRefusedBeforeLaunch(t *testing.T) {
 	t.Parallel()
 	for name, tc := range map[string]struct {
@@ -628,5 +645,16 @@ func TestHarnessRunMCPRefusedBeforeLaunch(t *testing.T) {
 		require.NoError(t, err)
 		require.ErrorContains(t, run.exec.Run(run.ctx), "gateway_unavailable")
 		assert.NoFileExists(t, filepath.Join(run.out, "args"), "no CLI started")
+	})
+
+	t.Run("older coordinator", func(t *testing.T) {
+		t.Parallel()
+		run, err := newGatewayHarnessRun(t, &fakeMCPGateway{refused: errOlderCoordinator}, map[string]any{
+			"provider": "claude", "fallback": []any{map[string]any{"provider": "claude"}},
+		})
+		require.NoError(t, err)
+		require.ErrorContains(t, run.exec.Run(run.ctx), "gateway_unavailable: upgrade the coordinator")
+		assert.NoFileExists(t, filepath.Join(run.out, "args"), "no CLI started")
+		assert.NotContains(t, run.stderr.String(), "trying fallback")
 	})
 }

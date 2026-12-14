@@ -179,8 +179,8 @@ func TestMCPServersErrors(t *testing.T) {
 }
 
 // An agent.run step of claude takes mcp_servers as chat.completion does, and
-// declares each connection with the consumer mcp_servers, so no worker runs
-// it. Its errors name the key of the step.
+// declares each connection with the consumer mcp_servers. A worker of this
+// build runs it. Its errors name the key of the step.
 func TestAgentRunMCPServers(t *testing.T) {
 	t.Parallel()
 
@@ -195,7 +195,8 @@ func TestAgentRunMCPServers(t *testing.T) {
 		{Name: "docs", Consumers: []string{spec.ConnectionConsumerMCPServers}},
 		{Name: "tracker", Consumers: []string{spec.ConnectionConsumerMCPServers}},
 	}, dag.MCPConnections)
-	assert.Contains(t, spec.ConnectionConsumers(dag), spec.ConnectionConsumerMCPServers)
+	assert.Contains(t, spec.ConnectionConsumers(dag), spec.ConnectionConsumerMCPServersClaude)
+	assert.Subset(t, spec.SupportedConnectionConsumers(), spec.ConnectionConsumers(dag))
 
 	dag, err = spec.LoadYAML(context.Background(), []byte(head+"[]\n"))
 	require.NoError(t, err)

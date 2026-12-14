@@ -138,7 +138,7 @@ function newStepBox(
 }
 
 /** Focuses the first control in the box, or the box itself when it has none. */
-function focusBox(box: HTMLElement): void {
+function focusBox(box: HTMLElement): () => void {
   for (let parent = box.parentElement; parent; parent = parent.parentElement) {
     if (parent instanceof HTMLDetailsElement) parent.open = true;
   }
@@ -146,6 +146,23 @@ function focusBox(box: HTMLElement): void {
   if (target === box && !box.hasAttribute('tabindex')) box.tabIndex = -1;
   target.focus();
   target.scrollIntoView?.({ block: 'nearest' });
+  if (target !== box) return () => {};
+  // A control that loads, such as the model picker, is disabled at first:
+  // the box keeps the focus until the control can take it.
+  const observer = new MutationObserver(() => {
+    const control = box.querySelector<HTMLElement>(FOCUSABLE);
+    if (document.activeElement !== box) observer.disconnect();
+    else if (control) {
+      observer.disconnect();
+      control.focus();
+    }
+  });
+  observer.observe(box, {
+    subtree: true,
+    childList: true,
+    attributeFilter: ['disabled'],
+  });
+  return () => observer.disconnect();
 }
 
 /** What identifies a step across edits that move its key. */
@@ -192,8 +209,9 @@ function countUnder(
  *
  * In a split view (`InspectorViewContext`) the sections are in two
  * segments, Parameters and Settings, and the YAML section is left out.
- * Both segments stay mounted. A focus path shows and focuses its field;
- * a step that was not in the last model starts with focus in its form.
+ * Both segments stay mounted, and a step that was not in the last model
+ * starts with focus in its form. In any view, a focus path shows and
+ * focuses its field.
  */
 export function StepInspector(props: StepInspectorProps): ReactElement {
   const { ts } = useI18n();
@@ -214,7 +232,7 @@ export function StepInspector(props: StepInspectorProps): ReactElement {
 
   // A field to show, from the host.
   useEffect(() => {
-    if (!split || stepKey === null || view.focusPath === null) return;
+    if (stepKey === null || view.focusPath === null) return;
     const path = view.focusPath;
     const section = sectionOfPath(path, ai);
     view.clearFocus();
@@ -224,7 +242,7 @@ export function StepInspector(props: StepInspectorProps): ReactElement {
       path,
       seq: (last?.seq ?? 0) + 1,
     }));
-  }, [split, stepKey, view, ai]);
+  }, [stepKey, view, ai]);
 
   // A step that the last model did not have was just inserted. A plain
   // selection of an existing step leaves the focus alone.
@@ -259,7 +277,7 @@ export function StepInspector(props: StepInspectorProps): ReactElement {
       reveal.path === null
         ? newStepBox(root, reveal.naming ?? 'name')
         : fieldBox(root, reveal.path);
-    if (box) focusBox(box);
+    return box ? focusBox(box) : undefined;
   }, [reveal]);
   const revealKey = (section: SectionId) =>
     reveal?.sections.includes(section) ? reveal.seq : undefined;

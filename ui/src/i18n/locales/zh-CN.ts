@@ -1505,16 +1505,63 @@ export const baseChinese = {
     '此版本的 Dagu 中，{action} 步骤无法使用 MCP 服务器。',
   'Edit this in YAML': '请在 YAML 中编辑',
   'Entry {number}': '条目 {number}',
+  'DAG tools': 'DAG 工具',
+  'Add a DAG': '添加 DAG',
+  'Search DAGs': '搜索 DAG',
+  'No matching DAGs': '没有匹配的 DAG',
+  'Loading DAGs…': '正在加载 DAG…',
+  "Couldn't load the DAGs.": '无法加载 DAG。',
+  'Type to find more DAGs.': '输入以查找更多 DAG。',
+  'Set by the model': '由模型设置',
+  'The list form of tools is deprecated. A change here rewrites it as dags.':
+    'tools 的列表形式已弃用。在此处修改会将其改写为 dags。',
+  'These DAG tools share YAML through an anchor, alias or merge key. Edit them in YAML.':
+    '这些 DAG 工具通过锚点、别名或合并键共享 YAML。请在 YAML 中编辑。',
   'Only the agent CLI claude can use MCP servers in this version of Dagu.':
     '此版本的 Dagu 中，只有智能体 CLI claude 可以使用 MCP 服务器。',
   'These MCP servers share YAML through an anchor or alias. Edit them in YAML.':
     '这些 MCP 服务器通过锚点或别名共享 YAML。请在 YAML 中编辑。',
   'System message': '系统消息',
   Skills: '技能',
+  'Add a skill': '添加技能',
+  'Search skills': '搜索技能',
+  'Skill name': '技能名称',
+  'No matching skills': '没有匹配的技能',
+  'Loading skills…': '正在加载技能…',
+  'A step can use at most {max} skills.': '一个步骤最多可以使用 {max} 个技能。',
+  'These skills share YAML through an anchor or alias. Edit them in YAML.':
+    '这些技能通过锚点或别名共享 YAML。请在 YAML 中编辑。',
   Limits: '限制',
   Options: '选项',
   Output: '输出',
   'Built-in': '内置',
+  'Built-in tools': '内置工具',
+  'Read files of the workspace.': '读取工作区的文件。',
+  'Write files of the workspace.': '写入工作区的文件。',
+  'Replace one exact text in a file.': '替换文件中的一段确切文本。',
+  'Search files by content and by name.': '按内容和名称搜索文件。',
+  'Run the shell commands that the patterns allow.':
+    '运行模式允许的 shell 命令。',
+  'Allowed commands': '允许的命令',
+  'Denied commands': '禁止的命令',
+  'New allowed command': '新的允许命令',
+  'New denied command': '新的禁止命令',
+  'Add allowed command': '添加允许命令',
+  'Add denied command': '添加禁止命令',
+  '* matches every command. Write a command prefix.':
+    '* 会匹配所有命令。请写一个命令前缀。',
+  'Add an allowed command before a denied one.':
+    '请先添加允许命令，再添加禁止命令。',
+  'Remove the denied commands before the last allowed one.':
+    '请先删除禁止命令，再删除最后一个允许命令。',
+  'A pattern is a command prefix. A final * means any arguments. A deny pattern wins over an allow pattern.':
+    '模式是命令前缀。末尾的 * 表示任意参数。禁止模式优先于允许模式。',
+  'Choose an agent CLI to pick its built-in tools.':
+    '请选择智能体 CLI 以选择其内置工具。',
+  'The agent CLI {provider} has no built-in tools.':
+    '智能体 CLI {provider} 没有内置工具。',
+  'These built-in tools share YAML through an anchor or alias. Edit them in YAML.':
+    '这些内置工具通过锚点或别名共享 YAML。请在 YAML 中编辑。',
   'The agent CLI runs as a restricted user, on a host or worker with a sandbox.':
     '智能体 CLI 以受限用户身份运行在带有沙箱的主机或 Worker 上。',
   'Require a specific output format': '要求特定的输出格式',
@@ -1678,6 +1725,10 @@ export const baseChinese = {
   File: '文件',
   Form: '表单',
   'Add a step': '添加步骤',
+  'No model': '无模型',
+  'Model: {model}': '模型：{model}',
+  'Add a tool to {step}': '为 {step} 添加工具',
+  'Add a skill to {step}': '为 {step} 添加技能',
   'Search for an action': '搜索操作',
   'Recently used': '最近使用',
   Popular: '常用',

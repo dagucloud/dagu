@@ -171,8 +171,8 @@ func startServices(t *testing.T, dagu *harness.Runner, env []string) (*harness.P
 }
 
 // startWorker starts the worker spec094-worker with the label spec094=true
-// and env, under the coordinator at coordinatorPort.
-func startWorker(t *testing.T, dagu *harness.Runner, coordinatorPort int, env []string) {
+// and env, under the coordinator at coordinatorPort, and returns it.
+func startWorker(t *testing.T, dagu *harness.Runner, coordinatorPort int, env []string) *harness.Process {
 	t.Helper()
 	worker := dagu.StartWithEnv(env,
 		"worker",
@@ -183,6 +183,7 @@ func startWorker(t *testing.T, dagu *harness.Runner, coordinatorPort int, env []
 	)
 	t.Cleanup(worker.Stop)
 	logOnFailure(t, "worker", worker)
+	return worker
 }
 
 // startOn serves p on ip, and returns its URL.
