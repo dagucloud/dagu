@@ -2731,11 +2731,22 @@ The canvas draws an agent node in the same way as a `chat.completion` node. The 
 same slots read-only, from the DAG of the run, with no "+" node.
 
 The editor form of an agent node has these sections: Model, System message, Prompt, Tools, Skills,
-Limits and Output. The provider is required, and the list of providers has the agent providers only.
-The section Model is the Model section of [Spec 093](093-model-connections.md#step-forms). The
-Limits section has the keys `max_tool_iterations` and `max_tool_calls`. The Tools section shows
-the DAG tools of `dags`, the category `builtin` of the tool map, and the servers of `mcp_servers`:
-connections ([Spec 095](095-mcp-servers.md#step-forms)) and inline entries.
+Limits and Output. The provider is required. Its list has every built-in CLI, and the field also
+takes the name of an entry of `harnesses`. The section Model is the Model section of [Spec
+093](093-model-connections.md#step-forms). The Limits section has the keys `max_tool_iterations`
+and `max_tool_calls`. The Tools section shows the DAG tools of `dags`, the category `builtin` of the
+tool map, and the servers of `mcp_servers`: connections ([Spec
+095](095-mcp-servers.md#step-forms)) and inline entries. It offers only the built-in tools of the
+provider, and a tool that the CLI turns on only together with others turns on and off with them. A
+provider without an MCP gateway gets no MCP servers.
+
+The editor and the Connections page take the built-in CLIs from `GET /cli-providers`, which does not
+change while the server runs. Each entry gives the name of the CLI, its program, whether `agent.run`
+drives it or runs it as a [text agent](#text-and-acp-agents), the protocols of its adapter in the
+order of [Spec 093](093-model-connections.md#choosing-the-protocol), its effort levels, the keys of
+the step whose [capability](#capabilities) it has, and its built-in tools, each with the tools that
+turn on only together with it. A CLI with no adapter has no protocols and no effort levels. Any
+signed-in user may read the list, also while connections are off.
 
 The run view shows the same sections, read-only.
 
