@@ -334,9 +334,7 @@ export function stepFieldYaml(
   const entry = findStep(parseDocumentAsServer(text), key)?.node;
   const node = isMap(entry) ? entry.getIn(path, true) : undefined;
   if (!isNode(node)) return undefined;
-  const fragment = new YamlDocument();
-  fragment.contents = node.clone();
-  return String(fragment).trimEnd();
+  return String(new YamlDocument(node.clone())).trimEnd();
 }
 
 function setField(
