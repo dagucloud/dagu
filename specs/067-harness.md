@@ -199,12 +199,12 @@ repository there using the existing container volume configuration.
 ### Containerized execution
 
 A step-level `container:` block runs the resolved provider's binary inside
-an image-created container, using that binary as its entrypoint.
+an image-created container, using that binary as its entrypoint. The
+process in a container reads the same standard input as on the host, which
+ends after its last byte.
 `dagu validate` checks the general harness configuration. The following
 container-specific restrictions are checked at runtime:
 
-- `prompt_mode: stdin` fails with `harness: containerized harness does not
-  support stdin input`.
 - `container.name` is rejected for image-mode harness steps. Running inside
   an existing container uses `container.exec`.
 - `provider: opencode` with `managed: true` fails with `harness: managed
@@ -403,11 +403,10 @@ exists on disk or in `PATH` -- that is deferred to run time.
   process's own real exit code, and its own stdout/stderr are captured as
   usual -- this is a real process failure, not a wrapper-level validation
   error.
-- A containerized step (`container:` set) whose provider's `prompt_mode` is
-  `stdin`, whose `container.name` is set (image mode), or whose
-  `provider: opencode` step sets `managed: true`: each fails as described
-  above in Containerized execution, before any container daemon is
-  contacted.
+- A containerized step (`container:` set) whose `container.name` is set
+  (image mode), or whose `provider: opencode` step sets `managed: true`:
+  each fails as described above in Containerized execution, before any
+  container daemon is contacted.
 - A step with skills that runs in a container or on a node target fails
   with `harness: skills require trusted host-local execution`. A skill that cannot be installed or published fails
   the step with `harness: provision skill "<name>": ...` before that

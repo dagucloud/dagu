@@ -2428,37 +2428,6 @@ func osUnsetForTest(t *testing.T, key string) {
 	})
 }
 
-// TestRunContainerOnce_StdinScriptRejected covers the daemon-free rejection path:
-// containerized harness does not support stdin input, because Client.Run has no
-// stdin. The script + container combination is rejected earlier at validation
-// (see TestValidateHarnessStep_ScriptWithContainerRejected); this guards the
-// remaining stdin source — a custom provider with prompt_mode: stdin — which is
-// only knowable after provider resolution, so it must be rejected before any SDK
-// client is initialized.
-func TestRunContainerOnce_StdinScriptRejected(t *testing.T) {
-	exec := &harnessExecutor{
-		step: ir.Step{
-			Name:      "review",
-			Container: &ir.Container{Image: "localhost/reviewer:latest"},
-		},
-		prompt: "do the thing",
-		script: "extra stdin context",
-	}
-	cfg := providerConfig{
-		name: "stdinly",
-		definition: &ir.HarnessDefinition{
-			Binary:     "stdinly",
-			PromptMode: ir.HarnessPromptModeStdin,
-			FlagStyle:  ir.HarnessFlagStyleGNULong,
-		},
-		flags: map[string]any{"provider": "stdinly"},
-	}
-	_, err := exec.runContainerOnce(newHarnessTestContext(t, nil, exec.step), cfg)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "does not support stdin")
-	assert.Equal(t, 1, exec.ExitCode())
-}
-
 func TestWaitForCanceledContainerRun(t *testing.T) {
 	t.Parallel()
 
@@ -2481,34 +2450,6 @@ func TestWaitForCanceledContainerRun(t *testing.T) {
 
 		require.ErrorIs(t, waitForCanceledContainerRun(ctx, runDone), context.Canceled)
 	})
-}
-
-// TestValidateHarnessStep_ScriptWithContainerRejected proves the script + container
-// combination fails fast at DAG-load validation rather than at run time. The
-// containerized harness provider runs via Client.Run which has no stdin, so a
-// script piped to stdin on the host path cannot be delivered.
-func TestValidateHarnessStep_ScriptWithContainerRejected(t *testing.T) {
-	step := ir.Step{
-		Name:           "review",
-		Commands:       []ir.CommandEntry{{Command: "do the thing"}},
-		Script:         "extra stdin context",
-		Container:      &ir.Container{Image: "localhost/reviewer:latest"},
-		ExecutorConfig: ir.ExecutorConfig{Config: map[string]any{"provider": "claude"}},
-	}
-	err := validateHarnessStep(step)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "script")
-	assert.Contains(t, err.Error(), "container")
-
-	// Same step WITHOUT a container is valid (script on the host path is fine).
-	stepNoContainer := step
-	stepNoContainer.Container = nil
-	require.NoError(t, validateHarnessStep(stepNoContainer))
-
-	// Same step WITHOUT a script is valid (containerized harness, no stdin needed).
-	stepNoScript := step
-	stepNoScript.Script = ""
-	require.NoError(t, validateHarnessStep(stepNoScript))
 }
 
 // TestBuildHarnessContainerRunConfig_AcceptsResourceLimits proves the harness
