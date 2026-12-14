@@ -150,7 +150,9 @@ Implemented so far:
   step above, as [Inline Entries](#inline-entries) states, in a local run
   and on a worker.
 
-`mcp_servers` on `codex` and on ACP agents, and the DAGs on a row of the
+An `agent.run` step of `codex` reaches the gateway as
+[Spec 091](091-agent-node.md#tool-bridge-of-codex) states. `mcp_servers` on
+`harness.run` of `codex` and on ACP agents, and the DAGs on a row of the
 Connections Page come later. Until then `dagu validate` refuses
 `mcp_servers` on an `agent.run` step whose provider has no MCP gateway
 ([Spec 091](091-agent-node.md#capabilities)), and on `harness.run` steps
@@ -174,7 +176,7 @@ The gateway comes in this order, each step working on its own:
    step forms, and `harness.run` of `claude` in a local run, are
    implemented.
 6. `agent.run` and `harness.run` of `claude` on a worker, and `codex`.
-   `claude` on a worker is implemented.
+   `claude` on a worker and `agent.run` of `codex` are implemented.
 
 A Google preset and ACP agents come after these.
 
@@ -182,9 +184,6 @@ A Google preset and ACP agents come after these.
 
 - An adapter for the `opencode` CLI outside ACP, and one for `harness.run`
   of pi.
-- For `codex`: the longest gateway tool name after the CLI rewrites it,
-  when two rewritten names collide, and how Dagu learns that the CLI
-  reached the gateway. The `codex` step of the rollout settles them.
 - Whether `mcp.call` takes a static connection, which needs Spec 098 to
   state the static rules beside its OAuth ones.
 
@@ -407,7 +406,7 @@ Here `docs` and `tracker` are `mcp` connections of the step's project.
 | CLI | MCP servers |
 | --- | --- |
 | `claude` | A temporary `--mcp-config` file, as RFC 026 states |
-| `codex` | `-c mcp_servers` overrides, with `bearer_token_env_var`, as RFC 026 states |
+| `codex` | For `agent.run`, the server `dagu_gateway` of a `--config` setting, with `bearer_token_env_var` ([Spec 091](091-agent-node.md#tool-bridge-of-codex)). For `harness.run`, no adapter yet. See [Status](#status) |
 | A local ACP agent, such as `opencode acp` | HTTP MCP entries in `session/new`, as RFC 026 states |
 | A remote ACP agent | None. It cannot reach the gateway, and RFC 026 refuses it |
 | `opencode`, outside ACP | No adapter yet. See [Status](#status). An `opencode` step with a model connection runs the CLI (Spec 093), so it cannot use `mcp_servers` yet |
