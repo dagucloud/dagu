@@ -66,11 +66,23 @@ export function useShareKey(): (
 }
 
 /**
- * Whether Share can name owner. The connections API takes no workspace
- * with uppercase letters, since DAG workspace labels are lowercased.
+ * Whether Share can name owner. While projects are off, the connections
+ * API takes no workspace with uppercase letters, since DAG workspace
+ * labels are lowercased; a project name has no such rule.
  */
-export function shareable(owner: string): boolean {
-  return owner === owner.toLowerCase();
+export function shareable(owner: string, projectsEnabled: boolean): boolean {
+  return projectsEnabled || owner === owner.toLowerCase();
+}
+
+/**
+ * target without what the owners in shared make invalid: those owners,
+ * which hold a connection already, and all projects, which they refuse.
+ */
+function validTarget(target: ShareTarget, shared: string[]): ShareTarget {
+  return {
+    all: target.all && shared.length === 0,
+    projects: target.projects.filter((owner) => !shared.includes(owner)),
+  };
 }
 
 /**
@@ -120,7 +132,9 @@ export function SharePicker({
         GLOBAL_WORKSPACE,
         ...(appBarContext.workspaces ?? []).map((workspace) => workspace.name),
       ];
-  const unshareable = owners.some((owner) => !shareable(owner));
+  const unshareable = owners.some(
+    (owner) => !shareable(owner, projectsEnabled)
+  );
 
   function toggle(owner: string, picked: boolean) {
     const rest = target.projects.filter((name) => name !== owner);
@@ -168,7 +182,10 @@ export function SharePicker({
                   already || target.all || target.projects.includes(owner)
                 }
                 disabled={
-                  disabled || already || target.all || !shareable(owner)
+                  disabled ||
+                  already ||
+                  target.all ||
+                  !shareable(owner, projectsEnabled)
                 }
                 onCheckedChange={(checked) => toggle(owner, checked === true)}
               />
@@ -327,7 +344,9 @@ function SharedKeyDialog({
     error: sharesError,
     mutate: reloadShares,
   } = useQuery('/oauth-apps/{appId}/shares', { params });
-  const [target, setTarget] = useState<ShareTarget | null>(null);
+  const [picked, setTarget] = useState<ShareTarget | null>(null);
+  // A refresh of the shares may make part of the pick invalid.
+  const target = picked && shares ? validTarget(picked, shares.projects) : null;
   const [busy, setBusy] = useState(false);
   const [rotating, setRotating] = useState(false);
   const [deleting, setDeleting] = useState(false);
@@ -338,9 +357,18 @@ function SharedKeyDialog({
     setBusy(true);
     setError(null);
     try {
-      await shareKey(app.id, target);
+      const created = await shareKey(app.id, target);
+      // The answer names the new recipients before the refresh does, so
+      // Share never offers a pick that they make invalid.
+      const known = shares?.projects ?? [];
+      void reloadShares({
+        all: (shares?.all ?? false) || target.all,
+        projects: [
+          ...known,
+          ...created.filter((owner) => !known.includes(owner)),
+        ].sort(),
+      });
       setTarget(null);
-      void reloadShares();
       onChanged();
     } catch (err) {
       setError(
@@ -451,7 +479,12 @@ function SharedKeyDialog({
               ) : (
                 <>
                   {shares.projects.length > 0 ? (
-                    <p>{shares.projects.map(label).join(', ')}</p>
+                    // One item each, since a display name may hold a comma.
+                    <ul className="space-y-0.5">
+                      {shares.projects.map((owner) => (
+                        <li key={owner}>{label(owner)}</li>
+                      ))}
+                    </ul>
                   ) : (
                     <p className="text-muted-foreground">
                       {ts('Not shared yet.')}

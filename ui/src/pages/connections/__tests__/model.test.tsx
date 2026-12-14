@@ -690,6 +690,14 @@ const PROJECTS_ON = {
   refresh: vi.fn(),
 } as unknown as ProjectContextValue;
 
+/** The recipients that a shared key's dialog lists under Shared with. */
+function recipients(dialog: HTMLElement): (string | null)[] {
+  const list = within(dialog).getByText('Shared with').nextElementSibling;
+  return [...(list?.querySelectorAll('li') ?? [])].map(
+    (item) => item.textContent
+  );
+}
+
 describe('shared keys', () => {
   // A share refused for a project that has a connection of the name keeps
   // the created key, so the next pick shares it without creating it again.
@@ -858,6 +866,67 @@ describe('shared keys', () => {
     ).toBeDisabled();
   });
 
+  // A project name has no lowercase rule, so a project such as Ops is the
+  // default target of its own page.
+  it('shares with a project of uppercase letters', async () => {
+    const user = userEvent.setup();
+    mocks.role = UserRole.admin;
+    mocks.routes['GET /oauth-apps'] = () => ({ apps: [] });
+    const projects = {
+      ...PROJECTS_ON,
+      projects: [{ name: 'Ops', displayName: 'Ops', role: UserRole.admin }],
+      project: 'Ops',
+    } as ProjectContextValue;
+
+    const dialog = await startWizard(user, 'openai', projects);
+    await user.click(within(dialog).getByRole('radio', { name: /Shared key/ }));
+
+    const ops = within(dialog).getByLabelText('Ops');
+    expect(ops).toBeChecked();
+    expect(ops).toBeEnabled();
+    expect(within(dialog).queryByText(/uppercase letters/)).toBeNull();
+  });
+
+  // The answer of a Share names its recipients at once, so while the
+  // refresh is pending, Share neither offers them again nor all projects,
+  // which they would refuse.
+  it('shares an unused key with one project, then offers all no more', async () => {
+    const user = userEvent.setup();
+    mocks.role = UserRole.admin;
+    mocks.routes['GET /oauth-apps'] = () => ({ apps: [sharedKey()] });
+    mocks.routes['GET /oauth-apps/{appId}/shares'] = () => ({
+      all: false,
+      projects: [],
+    });
+    mocks.routes['POST /oauth-apps/{appId}/shares'] = () => {
+      mocks.routes['GET /oauth-apps/{appId}/shares'] = () =>
+        new Promise(() => undefined);
+      return { projects: ['research'] };
+    };
+
+    renderAt('/connections', PROJECTS_ON);
+    await user.click(await screen.findByRole('button', { name: 'llm' }));
+    const dialog = await screen.findByRole('dialog');
+    expect(await within(dialog).findByText('Not shared yet.')).toBeVisible();
+    await user.click(within(dialog).getByRole('button', { name: 'Share' }));
+    await user.click(within(dialog).getByLabelText('Research (research)'));
+    await user.click(within(dialog).getByRole('button', { name: 'Share' }));
+
+    await waitFor(() =>
+      expect(recipients(dialog)).toEqual(['Research (research)'])
+    );
+    await user.click(within(dialog).getByRole('button', { name: 'Share' }));
+    expect(within(dialog).getByLabelText('Research (research)')).toBeDisabled();
+    expect(
+      within(dialog).getByLabelText(
+        'All projects, and each project created later'
+      )
+    ).toBeDisabled();
+    expect(mocks.bodies['POST /oauth-apps/{appId}/shares']).toEqual([
+      { projects: ['research'] },
+    ]);
+  });
+
   it('offers no shared key to a manager', async () => {
     const user = userEvent.setup();
     mocks.routes['GET /oauth-apps'] = () => ({ apps: [sharedKey()] });
@@ -907,7 +976,7 @@ describe('shared keys', () => {
 
     await user.click(name);
     const dialog = await screen.findByRole('dialog');
-    expect(await within(dialog).findByText('Global, ops')).toBeVisible();
+    await waitFor(() => expect(recipients(dialog)).toEqual(['Global', 'ops']));
 
     await user.click(
       within(dialog).getByRole('button', { name: 'Rotate key' })

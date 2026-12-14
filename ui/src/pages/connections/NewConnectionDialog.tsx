@@ -260,7 +260,7 @@ export function NewConnectionDialog({
   const [pickedTarget, setShareTarget] = useState<ShareTarget | null>(null);
   const shareTarget = pickedTarget ?? {
     all: false,
-    projects: shareable(here) ? [here] : [],
+    projects: shareable(here, projectsEnabled) ? [here] : [],
   };
   // A shared key that the dialog created and has not yet shared, which a
   // retry shares rather than creating it again.
