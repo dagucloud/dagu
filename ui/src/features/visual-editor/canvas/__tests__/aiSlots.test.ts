@@ -141,6 +141,14 @@ describe('AI slots of a step', () => {
         })
       )
     ).toEqual({ name: 'gpt', via: 'shared', more: 0 });
+    // ...and its provider and model, which name no connection.
+    expect(
+      modelOf(
+        graphOf([step(0, 'chat.completion', {})], {
+          llm: { model: 'gpt-4o', replacesConnection: true },
+        })
+      )
+    ).toEqual({ name: 'gpt-4o', via: '', more: 0 });
     expect(
       modelOf(
         graphOf([

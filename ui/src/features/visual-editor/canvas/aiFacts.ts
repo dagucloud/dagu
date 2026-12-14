@@ -53,8 +53,18 @@ function modelFacts(
     stepConsumer(action, values[PROVIDER_PROPERTY], defaults),
     defaults
   );
+  // A chat step that names no model, no connection and no provider takes
+  // the whole `llm` block of the DAG, a provider and its model included.
+  const inheritsLlm =
+    action === 'chat.completion' &&
+    !step.connection &&
+    values[MODEL_PROPERTY] === undefined &&
+    values[PROVIDER_PROPERTY] === undefined;
   return {
-    name: step.model || step.inheritedModel,
+    name:
+      step.model ||
+      step.inheritedModel ||
+      (inheritsLlm ? (defaults?.llm?.model ?? '') : ''),
     via: step.connection || text(values[PROVIDER_PROPERTY]),
     more: 0,
   };

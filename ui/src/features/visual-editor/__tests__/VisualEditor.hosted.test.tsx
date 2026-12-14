@@ -2078,19 +2078,27 @@ describe.skipIf(realSchema === null)('VisualEditor AI slots', () => {
     );
   }
 
+  const initial = [
+    'steps:',
+    '  - name: ask',
+    '    action: agent.run',
+    '    with:',
+    '      provider: claude',
+    '      model: opus',
+    '      prompt: hi',
+    '',
+  ].join('\n');
+
+  function expectFocusIn(field: string) {
+    const box = screen
+      .getByTestId('ve-inspector')
+      .querySelector(`[data-field-path="${field}"]`);
+    expect(box, field).toContainElement(document.activeElement as HTMLElement);
+  }
+
   // A sub-node of the canvas opens the form, not the YAML, on the field of
   // its slot.
   it('opens the section of each sub-node', () => {
-    const initial = [
-      'steps:',
-      '  - name: ask',
-      '    action: agent.run',
-      '    with:',
-      '      provider: claude',
-      '      model: opus',
-      '      prompt: hi',
-      '',
-    ].join('\n');
     state.text = initial;
     render(
       wrap(
@@ -2107,12 +2115,13 @@ describe.skipIf(realSchema === null)('VisualEditor AI slots', () => {
     ] as const;
     for (const [name, field] of opens) {
       fireEvent.click(screen.getByRole('button', { name }));
-      const box = screen
-        .getByTestId('ve-inspector')
-        .querySelector(`[data-field-path="${field}"]`);
-      expect(box, field).toContainElement(
-        document.activeElement as HTMLElement
-      );
+      expectFocusIn(field);
     }
+  });
+
+  it('focuses the field of a slot in a form with no split view', () => {
+    renderEditor({ initial });
+    fireEvent.click(screen.getByRole('button', { name: 'Add a tool to ask' }));
+    expectFocusIn('with.dags');
   });
 });

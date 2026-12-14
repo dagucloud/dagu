@@ -192,8 +192,9 @@ function countUnder(
  *
  * In a split view (`InspectorViewContext`) the sections are in two
  * segments, Parameters and Settings, and the YAML section is left out.
- * Both segments stay mounted. A focus path shows and focuses its field;
- * a step that was not in the last model starts with focus in its form.
+ * Both segments stay mounted, and a step that was not in the last model
+ * starts with focus in its form. In any view, a focus path shows and
+ * focuses its field.
  */
 export function StepInspector(props: StepInspectorProps): ReactElement {
   const { ts } = useI18n();
@@ -214,7 +215,7 @@ export function StepInspector(props: StepInspectorProps): ReactElement {
 
   // A field to show, from the host.
   useEffect(() => {
-    if (!split || stepKey === null || view.focusPath === null) return;
+    if (stepKey === null || view.focusPath === null) return;
     const path = view.focusPath;
     const section = sectionOfPath(path, ai);
     view.clearFocus();
@@ -224,7 +225,7 @@ export function StepInspector(props: StepInspectorProps): ReactElement {
       path,
       seq: (last?.seq ?? 0) + 1,
     }));
-  }, [split, stepKey, view, ai]);
+  }, [stepKey, view, ai]);
 
   // A step that the last model did not have was just inserted. A plain
   // selection of an existing step leaves the focus alone.

@@ -105,7 +105,12 @@ import {
   StepSideDrawer,
 } from '@/features/dags/components/step-details/StepSideDrawer';
 import { buildActionCatalog, StepInspector } from './inspector';
-import { useInspectorView } from './inspector/InspectorViewContext';
+import {
+  DEFAULT_INSPECTOR_VIEW,
+  InspectorViewContext,
+  useInspectorView,
+  type InspectorView,
+} from './inspector/InspectorViewContext';
 import {
   buildReferenceCandidates,
   declaresRepeat,
@@ -485,7 +490,20 @@ export function VisualEditor(props: VisualEditorProps): ReactElement {
     handleRef,
   } = props;
   const { ts } = useI18n();
-  const inspectorView = useInspectorView();
+  // A field to focus in the form. A host with a split view keeps it; the
+  // form of a plain view keeps its own.
+  const hostView = useInspectorView();
+  const [ownFocus, setOwnFocus] = useState<string | null>(null);
+  const ownView = useMemo<InspectorView>(
+    () => ({
+      ...DEFAULT_INSPECTOR_VIEW,
+      focusPath: ownFocus,
+      setFocusPath: setOwnFocus,
+      clearFocus: () => setOwnFocus(null),
+    }),
+    [ownFocus]
+  );
+  const inspectorView = hostView.split ? hostView : ownView;
   const { schema } = useSchema();
   const details = validation?.dag;
   const inheritedType = validation?.inheritedType ?? details?.type;
@@ -1375,41 +1393,43 @@ export function VisualEditor(props: VisualEditorProps): ReactElement {
         data-testid="ve-inspector"
       >
         <div className="min-h-0 flex-1">
-          <StepInspector
-            model={model}
-            step={selected}
-            serverStep={serverStep}
-            schema={formSchema}
-            catalog={catalog}
-            customActions={customActions}
-            connections={connections}
-            candidates={candidates}
-            candidatesAtPath={candidatesAtPath}
-            issues={issues.byStep[selected] ?? []}
-            readOnly={readOnly || frozen}
-            onEdit={onEdit}
-            embedded={inDrawer}
-            onClose={() => {
-              setFormOpen(false);
-              select(null);
-            }}
-            onShowYaml={
-              onYamlVisibleChange && !inDrawer
-                ? () => showYamlFor(selected)
-                : undefined
-            }
-            runPanel={
-              !serverName || outputColumnRoot
-                ? undefined
-                : (stepRunFacts ?? (
-                    <StepRunPanel
-                      dagName={dagName}
-                      runId={resolvedRunId}
-                      stepName={serverName}
-                    />
-                  ))
-            }
-          />
+          <InspectorViewContext.Provider value={inspectorView}>
+            <StepInspector
+              model={model}
+              step={selected}
+              serverStep={serverStep}
+              schema={formSchema}
+              catalog={catalog}
+              customActions={customActions}
+              connections={connections}
+              candidates={candidates}
+              candidatesAtPath={candidatesAtPath}
+              issues={issues.byStep[selected] ?? []}
+              readOnly={readOnly || frozen}
+              onEdit={onEdit}
+              embedded={inDrawer}
+              onClose={() => {
+                setFormOpen(false);
+                select(null);
+              }}
+              onShowYaml={
+                onYamlVisibleChange && !inDrawer
+                  ? () => showYamlFor(selected)
+                  : undefined
+              }
+              runPanel={
+                !serverName || outputColumnRoot
+                  ? undefined
+                  : (stepRunFacts ?? (
+                      <StepRunPanel
+                        dagName={dagName}
+                        runId={resolvedRunId}
+                        stepName={serverName}
+                      />
+                    ))
+              }
+            />
+          </InspectorViewContext.Provider>
         </div>
         {!inputColumnRoot && (
           <div className="max-h-[35%] flex-shrink-0 overflow-y-auto border-t px-2 py-1">
