@@ -1782,12 +1782,17 @@ func newStdoutSpool() (*os.File, error) {
 // makes for it.
 const stepSpoolName = "stdout"
 
-// newStepSpool creates the spool of the raw stdout of the step's CLI in a
-// folder of its own that the step's processes cannot write: in the private
-// folder of the step under isolation, and in the temp folder of the system
-// otherwise. cleanupStdoutSpool removes the folder with the spool.
+// newStepSpool creates the spool of the raw stdout of the step's CLI. Under
+// isolation it is in a folder of its own in the private folder of the step,
+// which the step's processes cannot write; cleanupStdoutSpool removes the
+// folder with the spool. Otherwise the CLI runs as the user of the worker,
+// and the spool is in the temp folder of the system.
 func newStepSpool(ctx context.Context) (*os.File, error) {
-	dir, remove, err := sandbox.FromContext(ctx).ReadOnlyDir("dagu-harness-stdout-")
+	step := sandbox.FromContext(ctx)
+	if !step.Isolated() {
+		return newStdoutSpool()
+	}
+	dir, remove, err := step.ReadOnlyDir("dagu-harness-stdout-")
 	if err != nil {
 		return nil, err
 	}
