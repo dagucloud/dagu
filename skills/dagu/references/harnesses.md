@@ -272,7 +272,7 @@ See the AI Steps section of `references/steptypes.md` for protocols, errors, and
 
 ## MCP Servers
 
-`with.mcp_servers` gives a `claude` step the MCP servers of `mcp` connections, through Dagu's MCP gateway, in a local run and on a worker. The visual editor does not edit it on `harness.run`; set it in YAML:
+`with.mcp_servers` gives a `claude` step the MCP servers of `mcp` connections, or of inline entries with `name` and `url`, through Dagu's MCP gateway, in a local run and on a worker. The visual editor does not edit it on `harness.run`; set it in YAML:
 
 ```yaml
 steps:
@@ -291,6 +291,7 @@ steps:
 
 - Declare it on the step, not in `harness:` defaults or in `fallback`. Every attempt, `fallback` entries included, must be `claude`, outside a container.
 - List in `unattended` each tool the agent should call; the gateway refuses any other tool.
+- An inline entry's `url` and headers cannot refer to a secret on `harness.run` or `agent.run`, since the CLI would hold it; `dagu validate` refuses it. Use an `mcp` connection for a server that needs a key. See `references/steptypes.md` for inline entries.
 - Do not also set the CLI's own MCP or permission flags, such as `mcp_config`, `strict_mcp_config`, `allowed_tools`, or `disallowed_tools`.
 
 ## Agent Skills

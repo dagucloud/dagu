@@ -1470,7 +1470,7 @@ steps:
 - A run on a worker cannot use a connection whose base URL is a loopback address, such as the default of the `ollama` preset.
 - At run time, a model outside the connection's allowed models fails with `model_not_allowed`. A key the provider rejects (401) fails that request with `key_rejected`, and later requests fail with `reconnect_required` until a manager rotates the key (`dagu connection rotate`).
 
-**MCP servers.** `mcp_servers` lists `mcp` connections of the project: an OAuth sign-in (`dagu connection add mcp`), or a static URL with a token or headers (Connections page, or `POST /connections` with `grant: static`). The step reaches each server through Dagu's MCP gateway and never sees its token.
+**MCP servers.** `mcp_servers` lists `mcp` connections of the project: an OAuth sign-in (`dagu connection add mcp`), or a static URL with a token or headers (Connections page, or `POST /connections` with `grant: static`). The step reaches each server through Dagu's MCP gateway and never sees its token. An inline entry names a server in the DAG file instead, with `name` and `url`, and needs no connection.
 
 ```yaml
 steps:
@@ -1491,7 +1491,34 @@ steps:
 - An entry is a connection name, or `{connection, tools, unattended}`. A bare name offers every tool but lets the step call none, since it has no `unattended`. `tools` limits the tools offered; left out, every tool of the server is offered. Names are literals.
 - Every tool of an `mcp` connection counts as a write tool, and these steps refuse a call of a tool that `unattended` does not name (`approval_required`). List in `unattended` each tool the step should call.
 - A name in `tools` or `unattended` that the server does not list fails the step when it starts.
-- Supported on `chat.completion`, on `agent.run` with `provider: claude`, and on `harness.run` when every attempt, `fallback` entries included, is `claude` outside a container; in a local run and on a worker. Declare it on the step, not in `harness:` defaults or `fallback`. `dagu validate` refuses it on `codex` and other CLIs, and refuses an inline entry with `url` in place of `connection`.
+- Supported on `chat.completion`, on `agent.run` with `provider: claude`, and on `harness.run` when every attempt, `fallback` entries included, is `claude` outside a container; in a local run and on a worker. Declare it on the step, not in `harness:` defaults or `fallback`. `dagu validate` refuses it on `codex` and other CLIs.
+
+An inline entry has `name` (required, a connection-style name, not `dagu`), `url` (required, `http` or `https`, no user information), optional `headers` (string values, at most 16), and `tools` and `unattended` as above. An entry has `connection` or `url`, never both.
+
+```yaml
+secrets:
+  - name: DOCS_KEY
+    provider: env
+    key: DOCS_API_KEY
+steps:
+  - id: research
+    action: chat.completion
+    with:
+      connection: anthropic-main
+      model: claude-sonnet-4-6
+      prompt: Find the release notes.
+      mcp_servers:
+        - name: docs
+          url: https://docs.example.com/mcp
+          headers:
+            authorization: Bearer ${DOCS_KEY}
+          unattended: [search]
+```
+
+- Put a credential in a secret. A literal `url` or header value is stored and shown with the DAG, like a literal `env` value.
+- The step resolves `url` and the headers when it starts; a reference with no value fails the step. The gateway sends the headers only to `url`, follows no redirect, and removes the header values, each referenced secret's value, and the `url` past its host from what the server returns. A 401 fails the listing, or gives a call `auth_rejected`, with no retry.
+- On `agent.run` and `harness.run`, an inline `url` or header cannot refer to a secret, since the CLI would hold it; `dagu validate` refuses it. Use an `mcp` connection for a server that needs a key there.
+- The step's own process lists and calls the server, also on a worker, so an inline-only step needs no coordinator support. Every tool counts as a write tool; list in `unattended` each tool the step should call.
 
 **Skills.** `skills` lists skill names on `chat.completion` (in `with` or the DAG-level `llm` block) and `agent.run`, at most 20 per step. A skill is a folder `skills/<name>/` at the top of the project's DAGs directory, which DAG discovery skips. Its `SKILL.md` starts with front matter:
 
