@@ -17,7 +17,7 @@ Load only the reference file that matches the task.
 - Use `type: build` only for local regular-file pipelines whose unchanged transformations should be reused across runs.
 - Prefer `id` on every step. Omit `name` unless the display label must differ from the step ID.
 - Prefer `dagu schema ...` and `dagu validate ...` over guessing field names or shapes.
-- For requests against a running Dagu server (list, create, run, stop, schedule, API keys and service accounts, publishing a DAG as an A2A agent), follow `references/server-operations.md`: detect whether a server exists without asking, then prefer MCP, then REST, then a CLI remote context, and use the local CLI or file edits only as a stated last resort. With no server detected, work locally as usual. A local CLI pointed at the server's data directory is not a server request.
+- For requests against a running Dagu server (list, create, run, stop, schedule, API keys and service accounts, publishing a DAG as an A2A agent), follow `references/server-operations.md`. Detect whether a server exists without asking, then prefer MCP, then REST, then a CLI remote context, and use the local CLI or file edits only as a stated last resort. With no server detected, work locally as usual. A local CLI pointed at the server's data directory is not a server request.
 - Prefer `action: template.render` when generating text files, prompts, or artifacts instead of assembling them with shell `echo` or heredocs.
 - Prefer `action: js.run` for transforming data between steps (parsing, filtering, reshaping, extracting with regular expressions, computing values) instead of `python -c`, Python or Node heredocs, or `awk`, `sed`, and `jq` pipelines in `run:`. It needs no interpreter on the host or worker, Dagu passes its script as written so `${...}` and `$` need no escaping, syntax errors fail validation before a run, and its returned value is clean stdout for `output:`. Pass data in with `with.input` or `with.input_file`. Keep `run:` for invoking CLIs and for work that needs the network, the filesystem, environment variables, or a library; `js.run` has none of these. A single jq path such as `.items[].id` is fine in `jq.filter`.
 - Prefer `action: router.route` to choose which steps run next. `with.routes` maps patterns (exact text, `re:`, or `num:`) to target steps. Every matching pattern's targets run, the other targets are skipped, and a value that matches nothing skips them all while the run still succeeds. Targets need no `depends` on the router, but the router needs `depends` on the step that computes its value unless the value is a `${steps.<id>.outputs.<name>}` reference. When several checks decide the branch, compute the route value in a `js.run` step from upstream outputs and route on it, instead of a `run:` script that both decides and acts. Use step `preconditions` to gate one step, not to choose between steps.
@@ -3570,7 +3570,7 @@ Ask only if a server is detected and the request could equally mean local DAG fi
 
 ## Routing order
 
-Once a server is detected, use the first tier that supports the operation and reaches the selected target; a tier pointing at a different server (for example connected MCP tools for production when staging was named) is not eligible. Fall back only when it is unavailable, unsupported, or its key is rejected for that whole surface (after a timed-out write, check the run list before retrying so it does not start twice), and say which tier was used when it affects the result.
+Once a server is detected, use the first tier that supports the operation and reaches the selected target; a tier pointing at a different server (for example connected MCP tools for production when staging was named) is not eligible. Fall back only when it is unavailable, unsupported, or its key lacks that surface (403 on REST or MCP) (after a timed-out write, check the run list before retrying so it does not start twice), and say which tier was used when it affects the result.
 
 1. **MCP**, either already-connected Dagu tools or the server's `<server>/mcp` endpoint: tools `dagu_read`, `dagu_change`, `dagu_execute`.
 2. **REST API** (`<server>/api/v1`).
@@ -3586,7 +3586,8 @@ Setting `DAGU_HOME` or `DAGU_DAGS_DIR` only points a local CLI at the server's f
 - **Key owner:** an API key belongs to a service account or to a user. It acts as its owner.
   - A service account's key has the account's role and workspace access.
   - A user's key has its own role, but never more than its owner has now. A `developer` key of a `viewer` can read but not run.
-  - An unknown key, an expired key, and a key of a disabled account or user all answer 401. Report it. Do not try another key.
+  - An unknown key, an expired key, and a key of a disabled account or user all answer 401. Report it and stop. Do not fall back to a tier with another credential.
+  - A key without the request's surface gets 403 on REST and MCP, and 401 on A2A.
 - **Reachability:** MCP `initialize` then `tools/list`; REST `GET /api/v1/health` (no auth) and `GET /api/v1/dags`. Close any MCP session you open with `DELETE` and the session id.
 - **Remote context:** `dagu context list`. Creating one changes CLI state, so ask first. Use `dagu context add <name> --server <url>/api/v1` and let the CLI prompt for the key instead of passing it in argv. The prompt needs an interactive terminal; without one the command fails with `--api-key is required`, so ask the user to run it.
 - **Write permission:** a successful read does not prove writes are allowed, and `dagu_change` with `mode=preview` never writes. Write permission is known only when an apply succeeds; report an authorization error as is.
@@ -3608,7 +3609,7 @@ Setting `DAGU_HOME` or `DAGU_DAGS_DIR` only points a local CLI at the server's f
 | Add a worker on another host (admin) | `dagu_execute` `add_worker`: first without `address` for readiness, then with `address` | `GET /workers/join-readiness`, then `POST /workers/invites` | not supported; `dagu worker invite` runs on a host with the coordinator's peer token |
 | List or delete worker invites (admin; ask before deleting) | not supported | `GET /workers/invites`, `DELETE /workers/invites/{id}` | no |
 | Remove a worker that joined with an invite (admin; ask first) | not supported | `POST /workers/removals` `{"workerId": "<worker ID>", "certificateId": "<certificate ID>", "runs": "finish"}` (`runs`: `finish` or `stop`) | no |
-| List or manage API keys and service accounts (admin, or project `manager`; ask before delete, disable, or expiry changes) | not supported | `GET`/`POST /api-keys` and `GET`/`PATCH`/`DELETE /api-keys/{keyId}` (every key the caller manages, both kinds), `GET`/`POST /service-accounts`, `PATCH`/`DELETE /service-accounts/{id}`, `POST /service-accounts/{id}/keys`, `PATCH`/`DELETE /service-accounts/{id}/keys/{keyId}` | no |
+| List or manage API keys and service accounts (admin; with projects on, a project `manager` for accounts and own user keys scoped only to projects they manage; others answer 404; ask before delete, disable, or expiry changes) | not supported | `GET`/`POST /api-keys` and `GET`/`PATCH`/`DELETE /api-keys/{keyId}` (every key the caller manages, both kinds), `GET`/`POST /service-accounts`, `GET`/`PATCH`/`DELETE /service-accounts/{id}`, `POST /service-accounts/{id}/keys`, `PATCH`/`DELETE /service-accounts/{id}/keys/{keyId}` | no |
 | Approve, reject, push back a waiting step | `dagu_execute` | where supported | not supported |
 | Schedule | `schedule:` via `dagu_change` | edit the DAG spec | no separate command |
 
@@ -3620,37 +3621,40 @@ The live MCP `tools/list` schema and the server's OpenAPI document are authorita
 - For create and update, preview, check `valid`, apply, then read the DAG back.
 - Report a run's `statusLabel` (such as `succeeded`), not the numeric `status`.
 - Pass the key to `curl` through a config file on stdin (`-K -`) so it stays out of argv and output.
-- A new key's secret is in the create response (`key`) only. Hand it to the user once. Never log, store, or repeat it.
+- A new key's secret is in the create response (`key`) only. Prefer asking the user to create keys in the Web UI. When you create one by API, write the response to a file with mode 600, never to tool output or chat, and give the user the path.
 - A service account holds the role and workspace access. Its keys only prove the caller is the account.
-- Key limits: at most 10 keys per account (the 11th answers 409). Without a paid license, at most 2 keys on the server in total (403).
-- `PATCH /service-accounts/{id}` with `"disabled": true` stops all the account's keys. `false` restores them.
-- `expiresAt` (RFC 3339) on create or `PATCH` makes a key fail from that time. `null` removes it. Answers show `expired: true` once it passes.
-- To rotate a service account's key:
+- Key limits: at most 10 keys per account (the 11th answers 409). Without a paid license, at most 2 keys on the server in total (403). Expired keys count until deleted.
+- `PATCH /service-accounts/{id}` with `"disabled": true` stops all the account's keys. `false` restores the unexpired ones.
+- `expiresAt` (RFC 3339) makes a key fail from that time. On create it must be in the future. On `PATCH`, a past time expires the key at once, and `null` removes the expiry, which revives an expired key. Answers show `expired: true` once it passes.
+- To rotate a service account's key, confirm the old key's new expiry with the user first, then:
   1. Read the old key with `GET /service-accounts/{id}`. If it has expired, create a new key instead.
   2. `POST /service-accounts/{id}/keys` with a new, unique `name` and the old key's `allowedSurfaces`.
   3. `PATCH /service-accounts/{id}/keys/{oldKeyId}` with an `expiresAt` a few days ahead, or its current `expiresAt` if that is sooner. Never extend it. The Web UI's Rotate uses 7 days.
-  4. Both keys work until then. Hand over the new secret once.
+  4. If the `PATCH` is refused, the new key exists and the old expiry is unchanged. If its outcome is unknown, read the old key back. Report the result; do not create another key on retry.
+  5. Both keys work until the old one expires, while the account is enabled.
 - An invite from `POST /workers/invites` appears only in that response. Hand it to the user for the worker host; never log, store, or repeat it. Take `certificateId` for a removal from `GET /workers`.
 
 ## Publish a DAG as an A2A agent
 
 A server can serve DAGs to other agents over A2A 1.0 JSON-RPC. It is off by default.
 
+It needs `auth.mode: builtin` (other modes answer 401 to every A2A call) and `queues.enabled: true` (otherwise new messages are refused). Ask before changing the server configuration or restarting it.
+
 1. Set `a2a.enabled: true` and `public_url` in the server configuration, then restart. Without `public_url` the server refuses to start. Agent URLs are built from it.
 2. Add one YAML file per agent to `paths.a2a_dir` (default `<dags_dir>/a2a`). No restart is needed. Deleting the file removes the agent.
-3. Check the files with `dagu validate <paths.a2a_dir>`. Callers get only 404 for an invalid file.
-4. Give the caller a key that accepts the `a2a` surface. Usually a service account's key with a role that can run the DAG (`operator`). The `a2a` surface does not open REST or MCP.
+3. Check the files with `dagu validate <paths.a2a_dir>`. An invalid file answers 404 on its agent URLs and is left out of the catalog, so read the reason from `dagu validate` or the server log.
+4. Confirm who receives the key and what it may run. Give them a key with `allowedSurfaces: ["a2a"]`, usually a service account's key whose role can run the DAG (`operator`). The key can run every published DAG its owner can run. Adding `a2a` to an existing key keeps its REST and MCP surfaces.
 
 Publishing file fields:
 
 | Field | Meaning |
 |---|---|
 | file name | Agent ID: letters, digits, `_`, `-`, at most 64. Extension `.yaml`. |
-| `dag` | Required. The DAG name. |
+| `dag` | Required. A DAG name in the default project. Each DAG has at most one publishing file; two files for one DAG are both invalid. |
 | `name`, `description` | Shown to callers. Default to the DAG's. |
 | `tags` | List of strings shown to callers. |
-| `text_param` | The param a plain-text message fills. |
-| `retired` | `true` refuses new messages. Existing tasks stay readable. |
+| `text_param` | The declared param a plain-text message fills. |
+| `retired` | `true` refuses new messages and hides the card and catalog entry. Existing tasks stay readable with direct `GetTask`, but `a2a.get_task` fails because it reads the card first. |
 
 Unknown fields make the file invalid.
 
@@ -3663,10 +3667,10 @@ Endpoints, under `public_url`:
 | `GET /.well-known/ai-catalog.json` | Agents this key may run |
 
 - A message holds exactly one part. A data part (a JSON object) becomes the DAG's params. A text part fills `text_param`, and is refused when the file sets none.
-- A completed task's `outputs` artifact holds the DAG's root `outputs`. It is absent when the DAG has no root `outputs`, or when they exceed `max_output_size` (the status message then says so).
-- A partially succeeded run is also `completed`. Check the run in Dagu when that difference matters.
-- `a2a.max_wait` (default `30s`) bounds a blocking `SendMessage`. Then it answers the task as it is; poll `GetTask`.
-- Another Dagu DAG calls the agent with `a2a.send` and `a2a.get_task` (`steptypes.md`).
+- A `TASK_STATE_COMPLETED` task's `outputs` artifact holds the DAG's root `outputs`. It is absent when the DAG has none, when every result is missing, skipped, or masked, or when they exceed `max_output_size` (the status message then says so).
+- A partially succeeded run is also `TASK_STATE_COMPLETED`. Check the run in Dagu when that difference matters.
+- A blocking `SendMessage` returns when the run ends or waits for a person, or after `a2a.max_wait` (default `30s`, counted from admission). Poll `GetTask` while the task is still submitted or working.
+- Another Dagu DAG calls the agent with `a2a.send` and `a2a.get_task` (`steptypes.md`). They need an `https` agent URL. `a2a.send` sends a text part, so the publishing file needs `text_param`.
 
 ## Ask first
 
