@@ -1462,30 +1462,38 @@ steps:
 
 - `connection` is a literal name; a `${...}` reference fails validation. `model` may be a reference. Set `model` beside `connection`, unless `llm.connection` names the same connection and `llm.model` gives one model.
 - `effort` (`low`, `medium`, `high`, `xhigh`, `max`) applies to `agent.run` and `harness.run`, within the levels of the CLI in the table below; another level fails with `effort_unsupported`. `chat.completion` keeps `thinking`.
-- `llm.connection` is the default of every `chat.completion` step that sets neither `provider`, `connection`, nor a model list, and of every `agent.run` step without `connection`; such a step keeps its own `model` and takes `llm.model` only when it sets none. In a project's base config it is the project's default model. A `harness.run` attempt of a CLI of the table below without `connection` takes it only when the process that runs the step (a worker's configuration on a worker) sets `ai.require_connections: true`; the run then fails with `connection_required` when that connection is missing, is not a model connection, or serves none of the CLI's protocols.
+- `llm.connection` is the default of every `chat.completion` step that sets neither `provider`, `connection`, nor a model list, and of every `agent.run` step without `connection`; such a step keeps its own `model` and takes `llm.model` only when it sets none. In a project's base config it is the project's default model. A `harness.run` attempt of a CLI with protocols in the table below without `connection` takes it only when the process that runs the step (a worker's configuration on a worker) sets `ai.require_connections: true`; the run then fails with `connection_required` when that connection is missing, is not a model connection, or serves none of the CLI's protocols.
 - A `chat.completion` step with `connection` sets no `provider`, `base_url`, or `api_key_name`, and no model list. To fall back across connections, give `with.model` entries of `{connection, name}` instead.
-- `harness.run` takes `connection` on each CLI of the table below, on the step and on each `fallback` entry. Another built-in CLI (`aider`, `amp`, `cursor`, `kiro`) fails validation with `adapter_missing`; a local custom harness gets `connection` as a CLI flag, and a remote ACP harness refuses it. A harness step on a connection cannot run in a container or set an option that changes the CLI's provider or credential (`option_conflict`).
+- `harness.run` takes `connection` on each CLI with protocols in the table below, on the step and on each `fallback` entry. Another built-in CLI fails validation with `adapter_missing`; a local custom harness gets `connection` as a CLI flag, and a remote ACP harness refuses it. A harness step on a connection cannot run in a container or set an option that changes the CLI's provider or credential (`option_conflict`).
 - The connection must serve a protocol of its consumer, and the step uses the first one of the consumer's order that it serves: `chat.completion` uses `anthropic-messages` or `openai-chat`, and each CLI the protocols of the table below. Otherwise the run fails at start with `protocol_mismatch`.
 - Without a connection, `harness.run` uses the CLI's own sign-in and `chat.completion` its `provider` keys. With `ai.require_connections: true` in the server configuration, both fail with `connection_required`.
 - A run on a worker cannot use a connection whose base URL is a loopback address, such as the default of the `ollama` preset.
 - At run time, a model outside the connection's allowed models fails with `model_not_allowed`. A key the provider rejects (401) fails that request with `key_rejected`, and later requests fail with `reconnect_required` until a manager rotates the key (`dagu connection rotate`).
 
-The CLIs with a model adapter, the protocols each uses in order, and the `effort` levels each accepts:
+The built-in agent CLIs. A CLI with protocols has a model adapter: it uses them in that order, and accepts the `effort` levels of its row, those after `on` on that protocol alone. `agent.run` drives a `driven` CLI and runs a `text` CLI as a text agent. A driven CLI turns on the built-in tools of its row, those joined by `+` only together, and gets skills as folders that it reads itself or through the tools `load_skill` and `read_skill_file`. It takes every key of `agent.run` and `output_schema` but those of its last column. `harness.run` installs `skills` for a CLI with Yes in its column.
 
-| CLI | Protocols | `effort` |
-|-----|-----------|----------|
-| `claude` | `anthropic-messages` | `low` to `max` |
-| `cline` | `anthropic-messages`, `openai-chat`, `gemini-generate-content` | `low` to `xhigh` |
-| `codex` | `openai-responses` | `low` to `max` |
-| `copilot` | `anthropic-messages`, `openai-responses`, `openai-chat` | `low` to `max` |
-| `deepseek` | `openai-chat`, `openai-responses`, `anthropic-messages`, `gemini-generate-content` | `low` to `max`; `low` to `xhigh` on `gemini-generate-content` |
-| `droid` | `anthropic-messages`, `openai-responses`, `openai-chat` | `low` to `xhigh` |
-| `gemini` | `gemini-generate-content` | `low` to `high` |
-| `goose` | `anthropic-messages`, `openai-responses`, `openai-chat` | None |
-| `kilo` | `anthropic-messages`, `openai-responses`, `gemini-generate-content`, `openai-chat` | `low` to `max`; `low` to `high` on `gemini-generate-content` |
-| `opencode` | `anthropic-messages`, `openai-chat` | `low` to `max` |
-| `pi` | `anthropic-messages`, `openai-responses`, `openai-chat` | `low` to `xhigh` |
-| `qwen` | `openai-chat`, `anthropic-messages` | None |
+<!-- BEGIN agent CLIs: make schema writes this table from the CLI definitions. -->
+
+| CLI | `agent.run` | Protocols | `effort` | Built-in tools | `skills` | `harness.run` skills | Keys not taken |
+|-----|-------------|-----------|----------|----------------|----------|----------------------|----------------|
+| `aider` | text | None | None | None | None | No | `system`, `dags`, `max_tool_calls`, `tools`, `skills`, `max_tool_iterations`, `mcp_servers`, `output_schema`, `connection`, `model`, `effort` |
+| `amp` | text | None | None | None | None | Yes | `system`, `dags`, `max_tool_calls`, `tools`, `skills`, `max_tool_iterations`, `mcp_servers`, `output_schema`, `connection`, `model`, `effort` |
+| `claude` | driven | `anthropic-messages` | `low`, `medium`, `high`, `xhigh`, `max` | `read`, `write`, `edit`, `search`, `shell` | Folders | Yes | None |
+| `cline` | driven | `anthropic-messages`, `openai-chat`, `gemini-generate-content` | `low`, `medium`, `high`, `xhigh` | `read`, `write+edit`, `search` | Folders | Yes | `output_schema` |
+| `codex` | driven | `openai-responses` | `low`, `medium`, `high`, `xhigh`, `max` | `write+edit`, `shell`; `shell` not with `write+edit` | Tools | Yes | None |
+| `copilot` | driven | `anthropic-messages`, `openai-responses`, `openai-chat` | `low`, `medium`, `high`, `xhigh`, `max` | `read`, `write+edit`, `search` | Tools | Yes | `output_schema` |
+| `cursor` | text | None | None | None | None | Yes | `system`, `dags`, `max_tool_calls`, `tools`, `skills`, `max_tool_iterations`, `mcp_servers`, `output_schema`, `connection`, `model`, `effort` |
+| `deepseek` | driven | `openai-chat`, `openai-responses`, `anthropic-messages`, `gemini-generate-content` | `low`, `medium`, `high`, `xhigh`, `max`; `low`, `medium`, `high`, `xhigh` on `gemini-generate-content` | `read`, `write`, `edit`, `search` | Folders | No | `system`, `output_schema` |
+| `droid` | driven | `anthropic-messages`, `openai-responses`, `openai-chat` | `low`, `medium`, `high`, `xhigh` | `read`, `write`, `edit`, `search` | Tools | Yes | `output_schema` |
+| `gemini` | driven | `gemini-generate-content` | `low`, `medium`, `high` | `read`, `write+edit`, `search`, `shell` | Tools | Yes | `output_schema` |
+| `goose` | driven | `anthropic-messages`, `openai-responses`, `openai-chat` | None | `write`, `edit` | Folders | Yes | None |
+| `kilo` | driven | `anthropic-messages`, `openai-responses`, `gemini-generate-content`, `openai-chat` | `low`, `medium`, `high`, `xhigh`, `max`; `low`, `medium`, `high` on `gemini-generate-content` | `read`, `write+edit`, `search`, `shell` | Tools | Yes | `output_schema` |
+| `kiro` | text | None | None | None | None | Yes | `system`, `dags`, `max_tool_calls`, `tools`, `skills`, `max_tool_iterations`, `mcp_servers`, `output_schema`, `connection`, `model`, `effort` |
+| `opencode` | driven | `anthropic-messages`, `openai-chat` | `low`, `medium`, `high`, `xhigh`, `max` | `read`, `write+edit`, `search`, `shell` | Tools | Yes | `output_schema` |
+| `pi` | driven | `anthropic-messages`, `openai-responses`, `openai-chat` | `low`, `medium`, `high`, `xhigh` | `read`, `write`, `edit`, `search` | Tools | Yes | `output_schema` |
+| `qwen` | driven | `openai-chat`, `anthropic-messages` | None | `read`, `write+edit`, `shell` | Tools | Yes | None |
+
+<!-- END agent CLIs -->
 
 **MCP servers.** `mcp_servers` lists `mcp` connections of the project: an OAuth sign-in (`dagu connection add mcp`), or a static URL with a token or headers (Connections page, or `POST /connections` with `grant: static`). The step reaches each server through Dagu's MCP gateway and never sees its token. An inline entry names a server in the DAG file instead, with `name` and `url`, and needs no connection.
 
@@ -1564,7 +1572,7 @@ steps:
 
 - `name` equals the folder name: lowercase letters, digits, and single `-`. `description` is required. Other allowed keys are `license`, `compatibility`, `metadata` (string values only), and `allowed-tools`; any other key refuses the skill.
 - Besides `SKILL.md`, the folder may hold only `references/`, `scripts/`, and `assets/`. Symlinks, hidden files other than `.gitkeep`, and non-UTF-8 text in `SKILL.md`, `references/`, or `scripts/` refuse the skill. `dagu validate` reports a missing or refused skill, naming the rule.
-- The model of a `chat.completion` step reads a skill with the tools `load_skill` and `read_skill_file`. An `agent.run` step gives the skill folders to a CLI that reads skill files itself (`claude`, `cline`, `deepseek`, `goose`), and those two tools to any other driven CLI. Dagu never runs a script of a skill and never expands `${...}` in it, so keep secrets out.
+- The model of a `chat.completion` step reads a skill with the tools `load_skill` and `read_skill_file`. An `agent.run` step gives the skill folders to a CLI with Folders in the `skills` column of the table above, and those two tools to a CLI with Tools. Dagu never runs a script of a skill and never expands `${...}` in it, so keep secrets out.
 - Manage skills on the Skills page or through `/skills` of the REST API.
 - `harness.run` has a different `with.skills`: entries of `{source, name}` that install skills from GitHub. See `references/harnesses.md`.
 
@@ -1723,27 +1731,12 @@ steps:
 
 `with` is closed: `prompt` and `provider` are required, and the other keys are `system`, `connection`, `model`, `effort`, `dags`, `tools`, `skills`, `mcp_servers`, `max_tool_iterations`, and `max_tool_calls`.
 
-Each driven CLI takes every key and `output_schema` except those of its "Not taken" column, and has the built-in tools that the table lists. `write+edit` turn on only together; `codex` turns on `shell` only without them.
+The table of the built-in agent CLIs in the AI Steps section gives the keys that each CLI takes and its built-in tools.
 
-| Provider | Built-in tools | Not taken |
-|----------|----------------|-----------|
-| `claude` | `read`, `write`, `edit`, `search`, `shell` | None |
-| `cline` | `read`, `write+edit`, `search` | `output_schema` |
-| `codex` | `write+edit`, or `shell` | None |
-| `copilot` | `read`, `write+edit`, `search` | `output_schema` |
-| `deepseek` | `read`, `write`, `edit`, `search` | `system`, `output_schema` |
-| `droid` | `read`, `write`, `edit`, `search` | `output_schema` |
-| `gemini` | `read`, `write+edit`, `search`, `shell` | `output_schema` |
-| `goose` | `write`, `edit` | None |
-| `kilo` | `read`, `write+edit`, `search`, `shell` | `output_schema` |
-| `opencode` | `read`, `write+edit`, `search`, `shell` | `output_schema` |
-| `pi` | `read`, `write`, `edit`, `search` | `output_schema` |
-| `qwen` | `read`, `write+edit`, `shell` | None |
-
-- `provider` is a literal name, as on `harness.run`: a `harnesses:` entry, which wins over a built-in CLI of its name, or a built-in CLI. The CLIs of the table above are driven. `aider`, `amp`, `cursor`, `kiro`, and an entry without `protocol` are text agents whose stdout is the result; an entry with `protocol: acp` is an ACP agent whose answer is the result. Text and ACP agents take none of `system`, `dags`, `max_tool_calls`, `tools`, `skills`, `max_tool_iterations`, `mcp_servers`, and `output_schema`, and publish no `tool_calls`. A key the provider cannot honor fails validation with `the provider "<name>" lacks <capability>, which <key> needs`.
+- `provider` is a literal name, as on `harness.run`: a `harnesses:` entry, which wins over a built-in CLI of its name, or a built-in CLI. A CLI that the table of the AI Steps section marks `driven` is driven. One that it marks `text`, and an entry without `protocol`, are text agents whose stdout is the result; an entry with `protocol: acp` is an ACP agent whose answer is the result. Text and ACP agents take none of `system`, `dags`, `max_tool_calls`, `tools`, `skills`, `max_tool_iterations`, `mcp_servers`, and `output_schema`, and publish no `tool_calls`. A key the provider cannot honor fails validation with `the provider "<name>" lacks <capability>, which <key> needs`.
 - The model comes from `connection` and `model`, or from `llm.connection` and `llm.model`. Without one, a step of a CLI with a model adapter (every driven CLI) fails `dagu validate` with `connection_required`. Any other provider runs on the CLI's own sign-in and takes none of `connection`, `model`, and `effort`. The AI Steps section lists the protocols and `effort` levels of each CLI.
 - A driven CLI runs in an empty folder of the attempt unless `tools.builtin` names a tool; then it runs in the step's working directory. See the AI Steps section above.
-- `tools.builtin` picks the CLI's own tools of the table above; it is the only key of `tools`. `read`, `write`, `edit`, and `search` are each `true`. `shell` takes `allow`, a non-empty list of command prefixes where a final ` *` means any arguments, and an optional `deny` that wins over `allow`. `shell: true` and a `*` pattern are invalid; on `codex`, a pattern with another `*`, a quote, or a backslash fails the attempt. A tool the step does not name has no effect.
+- `tools.builtin` picks the CLI's own tools of the table of the AI Steps section; it is the only key of `tools`. `read`, `write`, `edit`, and `search` are each `true`. `shell` takes `allow`, a non-empty list of command prefixes where a final ` *` means any arguments, and an optional `deny` that wins over `allow`. `shell: true` and a `*` pattern are invalid; on `codex`, a pattern with another `*`, a quote, or a backslash fails the attempt. A tool the step does not name has no effect.
 - `dags` offers DAGs as tools, as on `chat.completion`, through a local MCP bridge of each attempt; `max_tool_calls` (default 100) caps the calls in one attempt. The agent sets each param that `params` does not fix, as the model does on `chat.completion`. Its steps must be command steps on this host (no container, SSH, `approval`, or sub-DAG), it cannot be `type: agent`, and its child run must stay local (`worker_selector: local` under distributed execution). Put it in the step's file so the DAG runs anywhere. A tool DAG alone in its own file also works, but a worker refuses one it would fetch from the coordinator; only a copy in the worker's own DAGs directory runs there.
 - `skills` and `mcp_servers` are as in the AI Steps section; every driven CLI takes both.
 - `max_tool_iterations` caps model turns. Reaching it fails the attempt, as on a `chat.completion` step with `output_schema`; an unstructured `chat.completion` step still succeeds there.
@@ -1785,7 +1778,7 @@ steps:
     output: RESULT
 ```
 
-Set exactly one of `with.prompt` (inline text) or `with.prompt_files` (an ordered array of external prompt files). The resulting prompt is passed to the selected provider according to its built-in adapter or custom harness definition. `with.provider` can be a built-in provider adapter (`aider`, `amp`, `claude`, `cline`, `codex`, `copilot`, `cursor`, `deepseek`, `droid`, `gemini`, `goose`, `kilo`, `kiro`, `opencode`, `pi`, `qwen`) or a top-level `harnesses:` entry. For host subprocess runs, each built-in adapter either pipes `with.stdin` to stdin or folds it into the prompt; see `references/harnesses.md` for the provider table. `with.skills` installs Agent Skills into the step's working directory before each attempt of a supported host-local provider; see `references/harnesses.md`.
+Set exactly one of `with.prompt` (inline text) or `with.prompt_files` (an ordered array of external prompt files). The resulting prompt is passed to the selected provider according to its built-in adapter or custom harness definition. `with.provider` can be a built-in CLI of the table of the AI Steps section or a top-level `harnesses:` entry. For host subprocess runs, each built-in adapter either pipes `with.stdin` to stdin or folds it into the prompt; see `references/harnesses.md` for the provider table. `with.skills` installs Agent Skills into the step's working directory before each attempt of a supported host-local provider; see `references/harnesses.md`.
 
 Harness behavior:
 

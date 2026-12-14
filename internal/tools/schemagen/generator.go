@@ -4,8 +4,9 @@
 // Package schemagen writes the parts of the DAG schema that derive from the
 // built-in agent CLIs: the provider names of harness.run and agent.run, the
 // keys of agent.run that each CLI lacks, and the built-in tools that it
-// turns on, alone or together. Every other part of the schema is written by
-// hand.
+// turns on, alone or together. It also writes the table of the CLIs in the
+// skill reference. Every other part of the schema and of the reference is
+// written by hand.
 package schemagen
 
 import (
