@@ -100,8 +100,12 @@ var aiderRoutes = map[connection.Protocol]aiderRoute{
 // which can name other model settings; the analytics, the check for a new
 // version and the release notes, which a new home offers each time; the
 // warnings about a model outside the list of aider and the URLs of a
-// prompt, which aider offers to open in the browser and to fetch; and the
-// model catalog that litellm downloads.
+// prompt, which aider offers to open in the browser and to fetch; the
+// model catalog that litellm downloads; and the browser, which aider opens
+// with Python's webbrowser for the URL of an error, since its question
+// takes the end of stdin as yes. webbrowser runs the command of BROWSER
+// first and stops when it succeeds, so true opens nothing. Windows has no
+// true command, so webbrowser there goes on to the default browser.
 var aiderSwitches = []string{
 	"PYTHON_DOTENV_DISABLED=1",
 	"AIDER_ANALYTICS=false",
@@ -110,6 +114,7 @@ var aiderSwitches = []string{
 	"AIDER_SHOW_MODEL_WARNINGS=false",
 	"AIDER_DETECT_URLS=false",
 	"LITELLM_LOCAL_MODEL_COST_MAP=True",
+	"BROWSER=true",
 }
 
 // aiderModel returns the model of route as aider names it.

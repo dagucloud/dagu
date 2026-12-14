@@ -71,7 +71,8 @@ func TestAiderConfig(t *testing.T) {
 // route, key, option, or settings file, in any letter case, and the step
 // drops it. The home of aider is the config folder, which also holds the
 // model settings that load last, and the switches keep aider from reading
-// a .env file and from reaching anything beside the relay. git keeps the
+// a .env file, from reaching anything beside the relay, and from opening
+// the browser of the deployment. git keeps the
 // global config of the user, so the commits of aider keep the user's name.
 func TestAiderEnvironment(t *testing.T) {
 	t.Parallel()
@@ -88,6 +89,7 @@ func TestAiderEnvironment(t *testing.T) {
 		"USE_LITELLM_PROXY=True",
 		"GITHUB_COPILOT_TOKEN=token",
 		"HTTPS_PROXY=http://egress-proxy:3128",
+		"BROWSER=xdg-open",
 	}, Route{}, "the-secret", "/tmp/home")
 	vars := aiderEnv(env)
 	for _, name := range []string{"Openai_Api_Base", "ANTHROPIC_API_KEY", "GOOGLE_API_KEY", "aider_model_settings_file", "LITELLM_PROXY_API_BASE", "USE_LITELLM_PROXY", "GITHUB_COPILOT_TOKEN"} {
@@ -106,6 +108,7 @@ func TestAiderEnvironment(t *testing.T) {
 		assert.Equal(t, "false", vars[name], name)
 	}
 	assert.Equal(t, "True", vars["LITELLM_LOCAL_MODEL_COST_MAP"])
+	assert.Equal(t, "true", vars["BROWSER"], "no browser opens")
 }
 
 // git reads the global config of the user from .gitconfig of the home, or
