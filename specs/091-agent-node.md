@@ -104,8 +104,12 @@ the [Loopback Listener](095-mcp-servers.md#loopback-listener) of Spec 095, with 
 [Flags of the claude provider](#flags-of-the-claude-provider) and the check at start of [Stream of
 claude](#stream-of-claude). No worker runs a DAG with such a step yet.
 
+The editor form of an agent node has the sections of the [UI contract](#ui-contract), with the
+switch of `sandbox` in Limits.
+
 Not implemented: `codex` on Windows; the MCP gateway of a `codex` step and of a step on a worker;
-the other admission errors of Spec 093; and the UI contract.
+the other admission errors of Spec 093; and the rest of the UI contract: the slots of the canvas
+and the sandbox mark of the agent card.
 
 [Spec 090](090-agent-tools.md) and [Spec 092](092-agent-workers.md) are its companions. Each open
 item has a default, or for `codex` a proposal. See [Open items](#open-items).

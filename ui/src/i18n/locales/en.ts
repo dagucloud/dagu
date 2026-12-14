@@ -1594,6 +1594,21 @@ export const baseEnglish = {
     'Only the agent CLI claude can use MCP servers in this version of Dagu.',
   'These MCP servers share YAML through an anchor or alias. Edit them in YAML.':
     'These MCP servers share YAML through an anchor or alias. Edit them in YAML.',
+  'System message': 'System message',
+  Tools: 'Tools',
+  Skills: 'Skills',
+  Limits: 'Limits',
+  Options: 'Options',
+  Output: 'Output',
+  'Built-in': 'Built-in',
+  'The agent CLI runs as a restricted user, on a host or worker with a sandbox.':
+    'The agent CLI runs as a restricted user, on a host or worker with a sandbox.',
+  'Require a specific output format': 'Require a specific output format',
+  'The answer takes the shape of a JSON schema, written as YAML.':
+    'The answer takes the shape of a JSON schema, written as YAML.',
+  'Output format': 'Output format',
+  'The output format must be a YAML mapping.':
+    'The output format must be a YAML mapping.',
   Routes: 'Routes',
   'Add entry': 'Add entry',
   Targets: 'Targets',

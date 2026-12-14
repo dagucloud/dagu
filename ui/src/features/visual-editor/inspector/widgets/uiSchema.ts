@@ -28,6 +28,7 @@ const LONG_TEXT_NAMES = new Set([
   'query',
   'script',
   'sql',
+  'system',
   'template',
 ]);
 const LONG_TEXT_DESCRIPTION = /multi-?line|request body|script|template/i;
@@ -122,7 +123,7 @@ function propertyUiSchema(
 }
 
 /** The fields of the Model section of each action, in their order. */
-const MODEL_SECTIONS: Record<ModelAction, readonly string[]> = {
+export const MODEL_SECTIONS: Record<ModelAction, readonly string[]> = {
   'chat.completion': [CONNECTION_PROPERTY, MODEL_PROPERTY, PROVIDER_PROPERTY],
   'agent.run': [
     PROVIDER_PROPERTY,
@@ -204,6 +205,9 @@ function modelSectionUiSchema(
   return uiSchema;
 }
 
+/** The key of agent.run that runs its CLI in the sandbox (Spec 103). */
+const SANDBOX_PROPERTY = 'sandbox';
+
 /**
  * Builds the uiSchema of a flat `with` schema: a connection field, which
  * has connectionPattern, the pattern of the connectionName definition, uses
@@ -216,7 +220,8 @@ function modelSectionUiSchema(
  * the select widgets of the theme. Nested objects, and the objects of
  * arrays, get their own entries. The config of a model step, by action,
  * gets its Model section (`modelSectionUiSchema`), whose titles translate
- * renders in the reader's language.
+ * renders in the reader's language, and the sandbox key of agent.run is a
+ * switch.
  */
 export function buildUiSchema(
   withSchema: JSONSchema,
@@ -249,6 +254,14 @@ export function buildUiSchema(
       uiSchema,
       modelSectionUiSchema(action, properties, uiSchema, translate)
     );
+  }
+  if (action === 'agent.run' && properties.includes(SANDBOX_PROPERTY)) {
+    uiSchema[SANDBOX_PROPERTY] = {
+      'ui:widget': 'Switch',
+      'ui:description': translate(
+        'The agent CLI runs as a restricted user, on a host or worker with a sandbox.'
+      ),
+    };
   }
   return uiSchema;
 }

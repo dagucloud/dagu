@@ -14,6 +14,7 @@ import {
 import { useI18n } from '@/i18n/I18nProvider';
 import { I18nText } from '@/i18n/I18nText';
 import { ConnectionStatusBadge } from '@/pages/connections/shared';
+import { KindBadge } from '../../tools/KindBadge';
 import type { EditorConnections, ValidationIssue } from '../../contracts';
 import { FieldIssues } from '../FieldIssues';
 import { SearchPicker, WaitingTrigger } from '../SearchPicker';
@@ -473,8 +474,9 @@ export function McpServersSection({
   }
   return (
     <div className="space-y-1" data-field-path={`with.${MCP_SERVERS_PROPERTY}`}>
-      <div className="text-xs font-medium text-muted-foreground">
+      <div className="flex items-center gap-1 text-xs font-medium text-muted-foreground">
         <I18nText text="MCP servers" />
+        <KindBadge kind="mcp" />
       </div>
       {body}
       <FieldIssues issues={issues} />

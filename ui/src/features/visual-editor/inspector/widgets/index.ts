@@ -27,6 +27,7 @@ import {
   ReferenceTextWidget,
 } from './ReferenceTextWidget';
 import { StringOrMapField } from './StringOrMap';
+import { SwitchWidget } from './SwitchWidget';
 import {
   FreeValueField,
   SuggestedTextField,
@@ -80,6 +81,7 @@ export const inspectorWidgets: RegistryWidgetsType = {
   ...schemaFormWidgets,
   TextWidget: ReferenceTextWidget,
   TextareaWidget: ReferenceTextareaWidget,
+  Switch: SwitchWidget,
 };
 
 /**

@@ -8788,6 +8788,9 @@
           },
           "description": "Explicit chat messages."
         },
+        "system": {
+          "$ref": "#/definitions/llmConfig/properties/system"
+        },
         "dags": {
           "$ref": "#/definitions/llmConfig/properties/dags"
         },
@@ -8804,6 +8807,18 @@
         },
         "tool_result_max_bytes": {
           "$ref": "#/definitions/llmConfig/properties/tool_result_max_bytes"
+        },
+        "max_tool_iterations": {
+          "$ref": "#/definitions/llmConfig/properties/max_tool_iterations"
+        },
+        "temperature": {
+          "$ref": "#/definitions/llmConfig/properties/temperature"
+        },
+        "top_p": {
+          "$ref": "#/definitions/llmConfig/properties/top_p"
+        },
+        "max_tokens": {
+          "$ref": "#/definitions/llmConfig/properties/max_tokens"
         },
         "files": {
           "$ref": "#/definitions/modelFiles"

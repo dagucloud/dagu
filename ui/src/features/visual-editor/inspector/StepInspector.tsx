@@ -23,6 +23,14 @@ import { NoticeLine } from '@/features/dags/components/dag-editor/NoticeLine';
 import { issuesUnder, stepIssues } from './issues';
 import { Section } from './Section';
 import { ActionSection, isRunStep } from './sections/Action';
+import { AiSections } from './sections/ai/AiSections';
+import {
+  aiActionOf,
+  aiSectionOfPath,
+  OUTPUT_SCHEMA_KEY,
+  type AiAction,
+  type AiSectionId,
+} from './sections/ai/sections';
 import { FlowSection } from './sections/Flow';
 import { GeneralSection } from './sections/General';
 import { ParametersSection } from './sections/Parameters';
@@ -40,13 +48,24 @@ const FLOW_FIELDS = [
   'outputs',
 ];
 
-type SectionId = 'general' | 'action' | 'parameters' | 'flow';
+type SectionId = 'general' | 'action' | 'parameters' | 'flow' | AiSectionId;
 
-/** The section that shows a field path relative to the step, or null. */
-export function sectionOfPath(path: string): SectionId | null {
+/**
+ * The section that shows a field path relative to the step, or null. A
+ * step of an AI action, ai, has the sections of its action in place of
+ * Parameters.
+ */
+export function sectionOfPath(
+  path: string,
+  ai: AiAction | null = null
+): SectionId | null {
   const head = path.split(/[.[]/)[0] ?? '';
   if (GENERAL_FIELDS.includes(head)) return 'general';
   if (ACTION_FIELDS.includes(head)) return 'action';
+  if (ai) {
+    const section = aiSectionOfPath(ai, path);
+    if (section || head === 'with') return section;
+  }
   if (head === 'with') return 'parameters';
   if (FLOW_FIELDS.includes(head)) return 'flow';
   return null;
@@ -183,6 +202,7 @@ export function StepInspector(props: StepInspectorProps): ReactElement {
   const memory = useStepMemory();
   const step = findStep(props);
   const stepKey = step?.key ?? null;
+  const ai = step && !isRunStep(step) ? aiActionOf(step) : null;
   const split = view.split;
   const grouped = useMemo(
     () =>
@@ -197,7 +217,7 @@ export function StepInspector(props: StepInspectorProps): ReactElement {
   useEffect(() => {
     if (!split || stepKey === null || view.focusPath === null) return;
     const path = view.focusPath;
-    const section = sectionOfPath(path);
+    const section = sectionOfPath(path, ai);
     view.clearFocus();
     if (section) view.setSegment(segmentOfSection(section));
     setReveal((last) => ({
@@ -205,7 +225,7 @@ export function StepInspector(props: StepInspectorProps): ReactElement {
       path,
       seq: (last?.seq ?? 0) + 1,
     }));
-  }, [split, stepKey, view]);
+  }, [split, stepKey, view, ai]);
 
   // A step that the last model did not have was just inserted. A plain
   // selection of an existing step leaves the focus alone.
@@ -240,6 +260,9 @@ export function StepInspector(props: StepInspectorProps): ReactElement {
   }, [reveal]);
   const revealKey = (section: SectionId) =>
     reveal?.sections.includes(section) ? reveal.seq : undefined;
+  // A new step opens every section of its parameters.
+  const aiRevealKey = (section: AiSectionId) =>
+    revealKey(section) ?? revealKey('parameters');
 
   const closeButton = (
     <Button
@@ -290,7 +313,9 @@ export function StepInspector(props: StepInspectorProps): ReactElement {
   const counts = {
     general: countUnder(fieldIssues, GENERAL_FIELDS),
     action: countUnder(fieldIssues, ACTION_FIELDS),
-    parameters: hasAction ? countUnder(fieldIssues, ['with']) : 0,
+    parameters: hasAction
+      ? countUnder(fieldIssues, ai ? ['with', OUTPUT_SCHEMA_KEY] : ['with'])
+      : 0,
     flow: countUnder(fieldIssues, FLOW_FIELDS),
   };
 
@@ -312,22 +337,27 @@ export function StepInspector(props: StepInspectorProps): ReactElement {
       <ActionSection {...common} catalog={props.catalog} />
     </Section>
   );
-  const parametersSection = hasAction && (
-    <Section
-      title={<I18nText text="Parameters" />}
-      count={counts.parameters}
-      revealKey={revealKey('parameters')}
-    >
-      <ParametersSection
-        {...common}
-        schema={props.schema}
-        customActions={props.customActions}
-        connections={props.connections}
-        modelDefaults={props.model.modelDefaults}
-        docText={props.model.text}
-      />
-    </Section>
-  );
+  const parametersProps = {
+    ...common,
+    schema: props.schema,
+    customActions: props.customActions,
+    connections: props.connections,
+    modelDefaults: props.model.modelDefaults,
+    docText: props.model.text,
+  };
+  const parametersSection =
+    hasAction &&
+    (ai ? (
+      <AiSections {...parametersProps} action={ai} revealKey={aiRevealKey} />
+    ) : (
+      <Section
+        title={<I18nText text="Parameters" />}
+        count={counts.parameters}
+        revealKey={revealKey('parameters')}
+      >
+        <ParametersSection {...parametersProps} />
+      </Section>
+    ));
   const flowSection = (
     <Section
       title={<I18nText text="Flow" />}
