@@ -123,17 +123,17 @@ func CanonicalStaticResource(raw string) (string, error) {
 // ValidateInlineURL checks the url of an inline entry of mcp_servers (Spec
 // 090 "MCP servers"): an absolute http or https URL with no user
 // information, which the gateway could not remove from what the server
-// returns. An error names the host at most, since the rest can hold a
-// secret.
+// returns. An error is fixed text, with no part of the url, since any part
+// can come from a secret.
 func ValidateInlineURL(raw string) error {
 	u, err := url.Parse(raw)
 	switch {
 	case err != nil || u.Opaque != "" || u.Hostname() == "":
 		return errors.New("url: expected an absolute URL")
 	case !strings.EqualFold(u.Scheme, "http") && !strings.EqualFold(u.Scheme, "https"):
-		return fmt.Errorf("url of host %s: expected the scheme http or https", u.Host)
+		return errors.New("url: expected the scheme http or https")
 	case u.User != nil:
-		return fmt.Errorf("url of host %s must not have user information; send a credential in headers", u.Host)
+		return errors.New("url must not have user information; send a credential in headers")
 	}
 	return nil
 }

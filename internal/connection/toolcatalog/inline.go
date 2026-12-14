@@ -36,8 +36,8 @@ type InlineServer struct {
 
 // NewInlineServer returns the server at url, which gets headers, through
 // client. Besides the header values and the url past its host, it removes
-// each of secrets, the values that the step resolved into them, of at least
-// 8 bytes, from what the server returns.
+// each of secrets, the secret values that the step inserted into them,
+// whatever their length, from what the server returns.
 func NewInlineServer(client *mcpprobe.Client, url string, headers map[string]string, secrets []string) *InlineServer {
 	cred := connection.StaticCredential{Resource: url, Headers: headers}
 	scrub := newScrubber(cred)
@@ -47,7 +47,7 @@ func NewInlineServer(client *mcpprobe.Client, url string, headers map[string]str
 	for _, secret := range secrets {
 		extra = append(extra, secret, textproto.TrimString(secret))
 	}
-	scrub.parts = append(scrub.parts, escapedForms(longForms(extra))...)
+	scrub.parts = append(scrub.parts, escapedForms(extra)...)
 	return &InlineServer{cred: cred, client: client, scrub: scrub}
 }
 

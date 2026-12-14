@@ -27,9 +27,10 @@ var ErrNoMCPGateway = errors.New("gateway_unavailable: this run has no MCP gatew
 // named step, and returns the gateway's policy of the attempt, whose calls
 // write their lines to stepLog. sources maps each other tool name of the
 // step to the source of the tool, and prefix starts the name of a tool of
-// the gateway as the model or the CLI writes it. The caller closes the
-// session when the attempt ends.
-func StartMCP(ctx context.Context, step string, servers []ir.MCPServer, sources map[string]string, prefix string, stepLog io.Writer) (*MCPSession, error) {
+// the gateway as the model or the CLI writes it. cli marks a step whose CLI
+// reaches the gateway, whose inline entries may use no secret. The caller
+// closes the session when the attempt ends.
+func StartMCP(ctx context.Context, step string, servers []ir.MCPServer, sources map[string]string, prefix string, cli bool, stepLog io.Writer) (*MCPSession, error) {
 	rCtx := runtime.GetDAGContext(ctx)
 	if rCtx.MCPGateway == nil {
 		return nil, ErrNoMCPGateway
@@ -46,7 +47,7 @@ func StartMCP(ctx context.Context, step string, servers []ir.MCPServer, sources 
 			return nil, ErrNoMCPGateway
 		}
 	}
-	attempt := newInlineAttempt(rCtx.MCPGateway.Attempt(step))
+	attempt := newInlineAttempt(rCtx.MCPGateway.Attempt(step), cli)
 	pinned, err := PinMCPServers(ctx, attempt, servers, sources, prefix)
 	if err != nil {
 		attempt.End()

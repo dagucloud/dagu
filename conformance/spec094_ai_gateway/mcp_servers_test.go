@@ -226,8 +226,9 @@ steps:
 
 // The values of the inline entry of TestChatInlineMCPServers: the key and
 // the query value come from secrets, and the path is written in the DAG.
+// The key is short, since a secret of any length is removed.
 const (
-	mcpInlineKey   = "conformance-inline-bearer-key"
+	mcpInlineKey   = "zQ!7"
 	mcpInlineQuery = "conformance-inline-query-value"
 	mcpInlinePath  = "conformance-inline-path-value"
 )

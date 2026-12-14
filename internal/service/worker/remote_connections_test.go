@@ -613,7 +613,7 @@ func TestRemoteMCPGatewayCheck(t *testing.T) {
 // admission asks nothing for a connection that the DAG names only in
 // mcp_servers, and each step with mcp_servers fails when it starts with
 // gateway_unavailable. A coordinator without the RPCs fails a listing the
-// same way.
+// same way. A worker whose connections are off gives the run no gateway.
 func TestRemoteMCPGatewayOldCoordinator(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -638,4 +638,8 @@ func TestRemoteMCPGatewayOldCoordinator(t *testing.T) {
 	_, err = conns.MCPGateway().Attempt("ask").Tools(ctx, docsConnection)
 	require.ErrorAs(t, err, &cerr)
 	assert.Equal(t, runctx.MCPGatewayUnavailable, cerr.Outcome)
+
+	// No step then dials a server, an inline one included.
+	conns.connectionsOff = true
+	assert.Nil(t, conns.MCPGateway())
 }

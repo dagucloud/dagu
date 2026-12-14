@@ -44,27 +44,11 @@ func EvalObject[T any](ctx context.Context, obj T) (T, error) {
 	return val, nil
 }
 
-// EvalResolved evaluates value, the text of the executor field at path,
-// and fails when a reference in it, as written, has no value. A value that a
-// reference brings in may itself hold text such as ${NAME}. The error names
-// the reference and never a value.
-func EvalResolved(ctx context.Context, path, value string) (string, error) {
-	env := GetEnv(ctx)
-	var notices cmnvalue.ValueReferenceNoticeCollector
-	field := cmnvalue.ExecutorConfigField(path)
-	resolver := newResolver(env, cmnvalue.WithValueReferenceNotices(&notices), cmnvalue.RejectUnqualifiedItemFields())
-	resolved, err := resolver.String(ctx, value, field)
-	if err != nil {
-		// The resolver's error can quote the text.
-		return "", fmt.Errorf("%s could not be resolved", path)
-	}
-	if env.Scope != nil {
-		cmnvalue.ReportUnresolvedEnvExpansionNotices(value, field, env.Scope, &notices)
-	}
-	if unresolved := notices.Notices(); len(unresolved) > 0 {
-		return "", fmt.Errorf("%s: the reference %s has no value", path, unresolved[0].Token)
-	}
-	return resolved, nil
+// Interpolate replaces each reference in value with its value in the scope
+// of ctx, by lookup alone, and returns each value it inserted, as
+// cmnvalue.Resolver.Interpolate states.
+func Interpolate(ctx context.Context, value string) (string, []cmnvalue.Insertion, error) {
+	return newResolver(GetEnv(ctx)).Interpolate(ctx, value)
 }
 
 // resolverFromEnv builds a resolver that reports preserved strict step-output

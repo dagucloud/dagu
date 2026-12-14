@@ -6,10 +6,8 @@ package agenttools
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
-	"maps"
-	"slices"
-	"strings"
 	"time"
 
 	"github.com/dagucloud/dagu/v2/internal/connection"
@@ -33,35 +31,58 @@ type inlineAttempt struct {
 	servers map[*connection.Connection]*toolcatalog.InlineServer
 	// client is the MCP client of the inline servers.
 	client *mcpprobe.Client
+	// cli marks a step whose CLI reaches the gateway, which an inline entry
+	// may hand no secret.
+	cli bool
 }
 
 var _ runctx.MCPAttendedTools = (*inlineAttempt)(nil)
 
-func newInlineAttempt(base runctx.MCPAttempt) *inlineAttempt {
+func newInlineAttempt(base runctx.MCPAttempt, cli bool) *inlineAttempt {
 	return &inlineAttempt{
 		MCPAttempt: base,
 		servers:    make(map[*connection.Connection]*toolcatalog.InlineServer),
 		client:     mcpprobe.New(nil).WithPlainHTTP(),
+		cli:        cli,
 	}
 }
+
+// errCLIInlineSecret refuses a secret in an inline entry of a CLI step.
+var errCLIInlineSecret = errors.New("an inline entry of mcp_servers on a CLI step cannot use a secret, because the CLI of the step would hold it; add an mcp connection for a server that needs a key")
 
 // open resolves the url and the header values of server, an inline entry,
 // and returns the connection that stands for it in the attempt. An error
 // names a reference that has no value, and never the url or a header value.
 func (a *inlineAttempt) open(ctx context.Context, server ir.MCPServer) (*connection.Connection, error) {
 	fail := func(err error) error { return fmt.Errorf("mcp_servers: inline entry %q: %w", server.Name, err) }
-	url, err := runtime.EvalResolved(ctx, "url", server.URL)
-	if err != nil {
-		return nil, fail(err)
+	var secrets []string
+	resolve := func(path, raw string) (string, error) {
+		text, inserted, err := runtime.Interpolate(ctx, raw)
+		if err != nil {
+			return "", fmt.Errorf("%s: %w", path, err)
+		}
+		for _, in := range inserted {
+			if in.Secret {
+				secrets = append(secrets, in.Value)
+			}
+		}
+		return text, nil
 	}
-	if err := connection.ValidateInlineURL(url); err != nil {
+	url, err := resolve("url", server.URL)
+	if err != nil {
 		return nil, fail(err)
 	}
 	resolved := make(map[string]string, len(server.Headers))
 	for name, value := range server.Headers {
-		if resolved[name], err = runtime.EvalResolved(ctx, "headers."+name, value); err != nil {
+		if resolved[name], err = resolve("headers."+name, value); err != nil {
 			return nil, fail(err)
 		}
+	}
+	if a.cli && len(secrets) > 0 {
+		return nil, fail(errCLIInlineSecret)
+	}
+	if err := connection.ValidateInlineURL(url); err != nil {
+		return nil, fail(err)
 	}
 	headers, err := connection.ValidateInlineHeaders(resolved)
 	if err != nil {
@@ -73,26 +94,8 @@ func (a *inlineAttempt) open(ctx context.Context, server ir.MCPServer) (*connect
 		Grant:    connection.GrantStatic,
 		Resource: connection.ResourceOrigin(url),
 	}
-	a.servers[conn] = toolcatalog.NewInlineServer(a.client, url, headers, referencedSecrets(ctx, url, headers))
+	a.servers[conn] = toolcatalog.NewInlineServer(a.client, url, headers, secrets)
 	return conn, nil
-}
-
-// referencedSecrets returns the value of each secret of the step that url
-// or a header value holds, such as the key in "Bearer <key>", so that the
-// gateway removes the key on its own too.
-func referencedSecrets(ctx context.Context, url string, headers map[string]string) []string {
-	env := runtime.GetEnv(ctx)
-	if env.Scope == nil {
-		return nil
-	}
-	texts := append([]string{url}, slices.Collect(maps.Values(headers))...)
-	var values []string
-	for _, secret := range env.Scope.AllSecrets() {
-		if secret != "" && slices.ContainsFunc(texts, func(text string) bool { return strings.Contains(text, secret) }) {
-			values = append(values, secret)
-		}
-	}
-	return values
 }
 
 // Tools lists the tools of an inline entry's server.
