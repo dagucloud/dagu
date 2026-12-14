@@ -1886,6 +1886,8 @@ describe('nodeTypes', () => {
       'handler',
       'router',
       'step',
+      'subadd',
+      'submodel',
       'tool',
     ]);
   });

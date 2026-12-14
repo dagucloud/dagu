@@ -55,6 +55,9 @@ const (
 	setApartLibrarySuffix = ".library"
 	// projectBaseConfigFileName is a file of the DAG directory, not a DAG.
 	projectBaseConfigFileName = "base.yaml"
+	// projectA2ADirName is the folder of the DAG directory that holds the
+	// project's A2A publishing files, not DAGs.
+	projectA2ADirName = "a2a"
 )
 
 // ProjectPaths holds the directories of one project.
@@ -261,6 +264,20 @@ func (c *Config) ProjectBaseConfig(name string) (string, error) {
 	return filepath.Join(paths.DAGsDir, projectBaseConfigFileName), nil
 }
 
+// ProjectA2ADir returns the folder of the A2A publishing files of the
+// project called name, "" naming the default project: paths.a2a_dir for the
+// default project, and a2a in the DAG directory of any other.
+func (c *Config) ProjectA2ADir(name string) (string, error) {
+	if name == "" || strings.EqualFold(name, defaultProjectName) {
+		return c.Paths.A2ADir, nil
+	}
+	paths, err := c.ProjectPaths(name)
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(paths.DAGsDir, projectA2ADirName), nil
+}
+
 // WorkspaceBaseConfigDir returns the directory of the workspace base
 // configs that a DAG's workspace label layers over its base config. It is
 // empty while projects are on: a label then adds no layer.
@@ -299,7 +316,7 @@ func (c *Config) DiscoverySkipRootsFor(dagsDir string) []string {
 	if dagsDir == "" || filepath.Clean(dagsDir) == filepath.Clean(c.Paths.DAGsDir) {
 		return roots
 	}
-	return append(roots, filepath.Join(dagsDir, "a2a"))
+	return append(roots, filepath.Join(dagsDir, projectA2ADirName))
 }
 
 // ProjectWarnings returns the warnings that a process serving projects logs

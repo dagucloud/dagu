@@ -51,6 +51,10 @@ const (
 	// ConnectionConsumerModelPi is an attempt of the pi CLI on a model
 	// connection, which its adapter points at the gateway.
 	ConnectionConsumerModelPi = "model.pi"
+	// ConnectionConsumerMCPServersClaude is an attempt of the claude CLI in
+	// a step with mcp_servers, which reaches the MCP gateway of the attempt
+	// through its loopback listener (Spec 095 "On a Worker").
+	ConnectionConsumerMCPServersClaude = "mcp_servers.claude"
 	// ConnectionConsumerAgentRun is an agent.run step, which a worker runs
 	// under the contract of Spec 092, "agent.run on a worker". A DAG uses it
 	// with or without a connection.
@@ -66,6 +70,12 @@ var modelAdapterConsumers = map[string]string{
 	connection.ConsumerPi:       ConnectionConsumerModelPi,
 }
 
+// mcpAdapterConsumers maps each CLI whose MCP adapter this build runs to its
+// worker consumer.
+var mcpAdapterConsumers = map[string]string{
+	connection.ConsumerClaude: ConnectionConsumerMCPServersClaude,
+}
+
 // connectionStepConsumers maps each executor whose with block takes a
 // connection to its consumer.
 var connectionStepConsumers = map[string]string{
@@ -78,13 +88,15 @@ var connectionStepConsumers = map[string]string{
 // coordinator's gateway, so it runs ConnectionConsumerModel, runs the
 // claude, codex, opencode, and pi adapters, so it runs the consumer of each,
 // runs agent.run steps, so it runs ConnectionConsumerAgentRun, and serves
-// the MCP gateway of chat.completion steps through the coordinator, so it
-// runs ConnectionConsumerMCPServers.
+// the MCP gateway through the coordinator, to chat.completion steps and to
+// the claude CLI, so it runs ConnectionConsumerMCPServers and
+// ConnectionConsumerMCPServersClaude.
 func SupportedConnectionConsumers() []string {
 	return []string{
 		ConnectionConsumerAgentRun, ConnectionConsumerHTTP, ConnectionConsumerMail, ConnectionConsumerMCP,
 		ConnectionConsumerModel, ConnectionConsumerModelClaude, ConnectionConsumerModelCodex,
 		ConnectionConsumerModelOpenCode, ConnectionConsumerModelPi, ConnectionConsumerSecret, ConnectionConsumerMCPServers,
+		ConnectionConsumerMCPServersClaude,
 	}
 }
 
@@ -171,6 +183,18 @@ func ConnectionConsumers(dag *ir.DAG) []string {
 			}
 			if step.MCPServers() != nil {
 				add(ConnectionConsumerMCPServers)
+				for _, provider := range mcpServerCLIs(step) {
+					// A provider that is a reference names its CLI only
+					// when the step starts, so it needs every adapter.
+					if strings.Contains(provider, "${") {
+						for _, consumer := range mcpAdapterConsumers {
+							add(consumer)
+						}
+					}
+					if consumer, ok := mcpAdapterConsumers[provider]; ok {
+						add(consumer)
+					}
+				}
 			}
 			consumer, ok := connectionStepConsumers[step.ExecutorConfig.Type]
 			if !ok {
@@ -203,6 +227,19 @@ func ConnectionConsumers(dag *ir.DAG) []string {
 	visit(dag)
 	slices.Sort(consumers)
 	return consumers
+}
+
+// mcpServerCLIs returns the provider of each attempt of step, fallback
+// entries included, when it is an agent.run or a harness.run step.
+func mcpServerCLIs(step ir.Step) []string {
+	if step.ExecutorConfig.Type != "harness" {
+		return nil
+	}
+	var providers []string
+	for _, attempt := range ir.HarnessAttempts(step.ExecutorConfig.Config) {
+		providers = append(providers, harnessProviderName(attempt))
+	}
+	return providers
 }
 
 // collectConnections records the connections that steps name in

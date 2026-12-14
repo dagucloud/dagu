@@ -171,6 +171,8 @@ func (a *fakeMCPAttempt) End() {
 //     unattended.
 //   - loop, a foreach step whose body step each lets search run
 //     unattended.
+//   - agent, an agent.run step of claude, and review, a harness.run step of
+//     claude, each letting search run unattended.
 //
 // Its local DAG child has a step ask that names docs too.
 type mcpRun struct {
@@ -226,6 +228,10 @@ func newMCPRun(t *testing.T, opts mcpRunOptions) *mcpRun {
 			chat("fin", askDocs),
 			{Name: "loop", ExecutorConfig: ir.ExecutorConfig{Type: ir.ExecutorTypeForeach},
 				Foreach: &ir.ForeachConfig{Items: []any{1, 2}, Steps: []ir.Step{chat("each", askDocs)}}},
+			{Name: "agent", ExecutorConfig: ir.ExecutorConfig{Type: "harness", Config: map[string]any{"provider": "claude"}},
+				AgentRun: &ir.AgentRun{Provider: "claude", MCPServers: []ir.MCPServer{askDocs}}},
+			{Name: "review", ExecutorConfig: ir.ExecutorConfig{Type: "harness", Config: map[string]any{"provider": "claude"}},
+				HarnessMCPServers: []ir.MCPServer{askDocs}},
 		},
 		HandlerOn: ir.HandlerOn{
 			Exit:    new(chat("dup", docsWith([]string{"search", "read"}, []string{"read"}))),
@@ -495,6 +501,20 @@ func TestMCPGatewayRunningStep(t *testing.T) {
 	case <-time.After(10 * time.Second):
 		t.Fatal("the listing did not end")
 	}
+}
+
+// The CLI of an agent.run or a harness.run step reaches the gateway of its
+// attempt on the worker, which lists and calls through the coordinator under
+// the policy of the step (Spec 095 "On a Worker").
+func TestMCPGatewayCLISteps(t *testing.T) {
+	t.Parallel()
+	r := newMCPRun(t, mcpRunOptions{})
+	for _, step := range []string{"agent", "review"} {
+		assert.Equal(t, []string{"search+unattended", "read", "delete"}, toolNames(r.list(t, r.step(step), "docs", "")), step)
+		assert.Nil(t, r.call(t, r.step(step), "search").GetError(), step)
+		assert.Equal(t, string(runctx.MCPApprovalRequired), r.call(t, r.step(step), "delete").GetError().GetOutcome(), step)
+	}
+	assert.Equal(t, []string{`agent search {"q":"notes"}`, `review search {"q":"notes"}`}, r.gateway.sent())
 }
 
 // A step of a foreach body serves its requests while its foreach step runs,

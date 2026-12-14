@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/dagucloud/dagu/v2/internal/a2apub"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -119,4 +120,40 @@ func TestCatalogIgnoresEndedRequest(t *testing.T) {
 	// invalid file is warned of, once
 	assert.Equal(t, http.StatusServiceUnavailable, code)
 	assert.Equal(t, 1, strings.Count(logs.String(), "Invalid A2A publishing file"), logs.String())
+}
+
+// projectList serves the agents of several projects, as while projects are
+// on.
+type projectList []Project
+
+func (l projectList) Get(_ context.Context, name string) (Project, error) {
+	for _, p := range l {
+		if strings.EqualFold(p.Name, name) {
+			return p, nil
+		}
+	}
+	return Project{}, ErrAgentNotFound
+}
+
+func (l projectList) List(context.Context) ([]Project, error) { return l, nil }
+
+// With projects on, a project whose publishing folder cannot be read is left
+// out of the AI Catalog, and the agents of the other projects stay listed.
+func TestCatalogLeavesOutUnreadableProject(t *testing.T) {
+	g := newRig(t, time.Second)
+	unreadable := filepath.Join(t.TempDir(), "a2a")
+	// A file where the folder belongs cannot be read as one.
+	require.NoError(t, os.WriteFile(unreadable, nil, 0o600))
+	billing := g.agents.Projects.(oneProject).Project
+	billing.Name = "billing"
+	g.agents.Projects = projectList{billing, {Name: "broken", Registry: a2apub.New(unreadable, nil, nil), Backend: g.backend}}
+	g.agents.AgentURL = func(project, id string) string { return "https://dagu.example.com/a2a/agents/" + project + "/" + id }
+
+	code, _, body := g.catalog(t)
+
+	require.Equal(t, http.StatusOK, code, body)
+	var doc struct{ Entries []struct{ URL string } }
+	require.NoError(t, json.Unmarshal([]byte(body), &doc))
+	require.Len(t, doc.Entries, 1)
+	assert.Equal(t, "https://dagu.example.com/a2a/agents/billing/incident/.well-known/agent-card.json", doc.Entries[0].URL)
 }

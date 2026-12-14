@@ -230,11 +230,9 @@ describe.skipIf(!realSchema)('AI step sections', () => {
       'with.messages',
       'with.prompt',
     ]);
-    expect(keysOf('Tools')).toEqual([
-      'with.dags',
-      'with.mcp_servers',
-      'with.tools',
-    ]);
+    // The list form of tools, which a chat step alone takes, shows only
+    // when the step has it.
+    expect(keysOf('Tools')).toEqual(['with.dags', 'with.mcp_servers']);
     expect(keysOf('Skills')).toEqual(['with.skills']);
     expect(keysOf('Limits')).toEqual([
       'with.max_tool_iterations',

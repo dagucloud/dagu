@@ -8,6 +8,7 @@ import type {
   StepKey,
 } from '../contracts';
 import { isLauncherKey } from '../launchers/model';
+import { isSubNode } from './aiSlots';
 import {
   bundleGapExtra,
   detectBundles,
@@ -23,6 +24,12 @@ import {
 import type { Waypoint } from './engine/geometry';
 import { isGhostKey } from './ghost';
 import { layeredRoutes, type LayeredBand, type LayeredRoute } from './layered';
+import {
+  planSubRow,
+  subItemSize,
+  type SubBox,
+  type SubRowPlan,
+} from './subRow';
 import {
   AGENT_NODE_KEY,
   type CanvasNodeWithRoutes,
@@ -203,6 +210,10 @@ export function nodeSize(
       ? { width: COMPACT_NODE_SIZE, height: COMPACT_NODE_SIZE }
       : { width: LAUNCHER_WIDTH, height: LAUNCHER_HEIGHT };
   }
+  const sub = (node as CanvasNodeWithRoutes).sub;
+  if (sub) {
+    return subItemSize(sub.model ? 'model' : 'add', compact);
+  }
   if (node.kind === 'agent') {
     const tasks = (node as CanvasNodeWithRoutes).hub?.tasks.length ?? 0;
     return { width: HUB_WIDTH, height: hubHeight(tasks) };
@@ -219,6 +230,42 @@ export function nodeSize(
     return compactBox(direction);
   }
   return { width: NODE_WIDTH, height: NODE_HEIGHT };
+}
+
+/**
+ * Where the sub-nodes of a step are, from its top left, or null for a node
+ * with none (see `planSubRow`).
+ */
+export function subRowPlan(
+  node: CanvasNode,
+  compact: boolean,
+  direction: CanvasDirection
+): SubRowPlan | null {
+  const items = (node as CanvasNodeWithRoutes).subRow;
+  if (!items || items.length === 0) {
+    return null;
+  }
+  const box = nodeSize(node, compact, direction);
+  if (!compact) {
+    return planSubRow(items, box, direction, compact);
+  }
+  // The links of a compact step leave its card, not its caption.
+  const card = compactCardOffset(direction);
+  return planSubRow(
+    items,
+    {
+      ...box,
+      ...(direction === 'LR' ? { overhang: COMPACT_CAPTION_HEIGHT / 2 } : {}),
+      tile: {
+        x: card.left,
+        y: card.top,
+        width: COMPACT_NODE_SIZE,
+        height: COMPACT_NODE_SIZE,
+      },
+    },
+    direction,
+    compact
+  );
 }
 
 /**
@@ -324,9 +371,19 @@ function layoutComponent(
   compact: boolean
 ): ComponentLayout {
   const byKey = new Map(graph.nodes.map((node) => [node.key, node]));
+  // A step with sub-nodes is ranked with their room; its place is its own.
+  const rooms = new Map<string, SubBox>();
   const nodes = keys.flatMap((key) => {
     const node = byKey.get(key);
-    return node ? [{ key, ...nodeSize(node, compact, direction) }] : [];
+    if (!node) {
+      return [];
+    }
+    const room = subRowPlan(node, compact, direction)?.room;
+    if (room) {
+      rooms.set(key, room);
+      return [{ key, width: room.width, height: room.height }];
+    }
+    return [{ key, ...nodeSize(node, compact, direction) }];
   });
   const members = new Set(keys);
   const edges = graph.edges.filter(
@@ -412,7 +469,10 @@ function layoutComponent(
     }
     const x = Math.round(p.x);
     const y = Math.round(p.y);
-    positions[node.key] = { x, y };
+    const room = rooms.get(node.key);
+    positions[node.key] = room
+      ? { x: Math.round(p.x - room.x), y: Math.round(p.y - room.y) }
+      : { x, y };
     width = Math.max(width, x + node.width);
     height = Math.max(height, y + node.height);
   }
@@ -673,14 +733,18 @@ export function layoutRoutes(
   let offset = 0;
   let mainRight = 0;
   let mainBottom = 0;
-  for (const keys of connectedComponents(graph)) {
-    const part = layoutComponent(graph, keys, direction, compact);
+  // The sub-nodes are not ranked: they sit in the room of their step.
+  const steps = graph.nodes.some(isSubNode)
+    ? { ...graph, nodes: graph.nodes.filter((node) => !isSubNode(node)) }
+    : graph;
+  for (const keys of connectedComponents(steps)) {
+    const part = layoutComponent(steps, keys, direction, compact);
     const dx = horizontal ? 0 : offset;
     const dy = horizontal ? offset : 0;
     for (const [key, p] of Object.entries(part.positions)) {
       positions[key] = { x: p.x + dx, y: p.y + dy };
     }
-    const routed = edgeWaypoints(graph, part, direction, compact, dx, dy);
+    const routed = edgeWaypoints(steps, part, direction, compact, dx, dy);
     Object.assign(waypoints, routed.waypoints);
     Object.assign(bundles, routed.bundles);
     mainRight = Math.max(mainRight, part.width + dx);
@@ -701,6 +765,19 @@ export function layoutRoutes(
       y += size.height + NODE_SEP;
     } else {
       x += size.width + NODE_SEP;
+    }
+  }
+  for (const node of steps.nodes) {
+    const plan = subRowPlan(node, compact, direction);
+    const at = positions[node.key];
+    if (!plan || !at) {
+      continue;
+    }
+    for (const [key, box] of Object.entries(plan.items)) {
+      positions[key] = {
+        x: Math.round(at.x + box.x),
+        y: Math.round(at.y + box.y),
+      };
     }
   }
   return { positions, waypoints, bundles };

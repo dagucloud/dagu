@@ -1102,37 +1102,6 @@ describe.skipIf(!realSchema)('ParametersSection map rows', () => {
     expect(view.withValue()).toEqual({ message: 'hi' });
   });
 
-  it('removes the params of a DAG of agent.run and keeps the DAG', () => {
-    const view = setupYaml(
-      [
-        'steps:',
-        '  - name: a',
-        '    action: agent.run',
-        '    with:',
-        '      prompt: p',
-        '      dags:',
-        '        - name: child',
-        '          params:',
-        '            region: us',
-        '',
-      ].join('\n'),
-      { schema: realSchema! }
-    );
-    run([() => removeRow('dags', 0, 'params', 'region')]);
-    expect(view.text()).toBe(
-      [
-        'steps:',
-        '  - name: a',
-        '    action: agent.run',
-        '    with:',
-        '      prompt: p',
-        '      dags:',
-        '        - name: child',
-        '',
-      ].join('\n')
-    );
-  });
-
   it.each([
     ['top down', ['Status', 'Owner']],
     ['bottom up', ['Owner', 'Status']],
@@ -1188,8 +1157,6 @@ describe.skipIf(!realSchema)('ParametersSection map rows', () => {
     ],
     ['human.task', ['form', 'properties'], {}, {}],
     ['human.task', ['push_back', 'form', 'properties'], {}, {}],
-    ['agent.run', ['dags', 0, 'params'], 7, 'New Value', ['x', 'x']],
-    ['chat.completion', ['dags', 0, 'params'], 7, 'New Value', ['x', 'x']],
   ];
   /** The value that holds leaf at path. */
   const nest = (path: Path, leaf: unknown): unknown =>
