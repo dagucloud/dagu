@@ -15,7 +15,13 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { useI18n } from '@/i18n/I18nProvider';
 import { SkillIssues } from '../SkillIssues';
-import type { SkillIssue, SkillWriteResult, WriteOutcome } from '../api';
+import { formatBytes } from '@/lib/formatBytes';
+import {
+  SKILL_FILE_MAX_BYTES,
+  type SkillIssue,
+  type SkillWriteResult,
+  type WriteOutcome,
+} from '../api';
 
 /** The folders of a skill that hold its files, besides SKILL.md. */
 const FILE_FOLDERS = ['references/', 'assets/', 'scripts/'];
@@ -50,12 +56,15 @@ export function FileDialog({
     issues: SkillIssue[];
   } | null>(null);
 
-  const path = text.trim();
+  // A replacement writes the path as the API listed it, never a trimmed one.
+  const path = fixedPath ?? text.trim();
   const inFolder = FILE_FOLDERS.some(
     (folder) => path.startsWith(folder) && path.length > folder.length
   );
   const replacing = fixedPath !== undefined || existing.has(path);
-  const canWrite = inFolder && !busy && (fixedPath === undefined || !!file);
+  const tooLarge = !!file && file.size > SKILL_FILE_MAX_BYTES;
+  const canWrite =
+    inFolder && !busy && !tooLarge && (fixedPath === undefined || !!file);
 
   const submit = async (event: React.FormEvent) => {
     event.preventDefault();
@@ -134,6 +143,13 @@ export function FileDialog({
                   setFailure(null);
                 }}
               />
+              {tooLarge && (
+                <p className="text-xs text-destructive">
+                  {ts('A file can hold at most {max}.', {
+                    max: formatBytes(SKILL_FILE_MAX_BYTES),
+                  })}
+                </p>
+              )}
             </div>
             {failure && (
               <div role="alert" className="space-y-1">

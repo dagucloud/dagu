@@ -46,11 +46,14 @@ export function NewSkillDialog({
   remoteNode,
   existing,
   onClose,
+  onConflict,
   onCreated,
 }: {
   remoteNode: string;
   existing: ReadonlySet<string>;
   onClose: () => void;
+  /** Reads the list again after a create met a skill of the name. */
+  onConflict: () => Promise<unknown>;
   onCreated: (name: string) => void;
 }): React.ReactElement {
   const { ts } = useI18n();
@@ -84,11 +87,14 @@ export function NewSkillDialog({
       'create',
       ts('The skill was not created.')
     );
-    setBusy(false);
     if (outcome.ok) {
+      setBusy(false);
       onCreated(name);
       return;
     }
+    // The list shows the skill that won before another attempt.
+    if (outcome.kind === 'conflict') await onConflict();
+    setBusy(false);
     setFailure(outcome.message);
   };
 

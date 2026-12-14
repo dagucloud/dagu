@@ -12,7 +12,13 @@ import {
   Upload,
 } from 'lucide-react';
 import React from 'react';
-import { Link, useHref, useNavigate, useParams } from 'react-router-dom';
+import {
+  Link,
+  useHref,
+  useNavigate,
+  useParams,
+  useSearchParams,
+} from 'react-router-dom';
 import {
   InlineLoadError,
   LoadErrorState,
@@ -25,14 +31,17 @@ import { CopyButton } from '@/components/ui/copy-button';
 import { useErrorModal } from '@/components/ui/error-modal';
 import Title from '@/components/ui/title';
 import { AppBarContext } from '@/contexts/AppBarContext';
-import { useCanWrite } from '@/contexts/AuthContext';
 import { useLeaveGuardHost } from '@/contexts/LeaveGuardHostContext';
-import { useRequestProject } from '@/contexts/ProjectContext';
+import {
+  ProjectScopeProvider,
+  useRequestProject,
+} from '@/contexts/ProjectContext';
 import { useLeaveGuardLinks } from '@/features/workflow-workspace/settings/useLeaveGuardLinks';
 import { useSettingsLeaveGuard } from '@/features/workflow-workspace/settings/useSettingsLeaveGuard';
 import { useClient, useQuery } from '@/hooks/api';
 import { useI18n } from '@/i18n/I18nProvider';
 import { formatBytes } from '@/lib/formatBytes';
+import { PROJECT_PARAM } from '@/lib/project';
 import { isNotFoundQueryError } from '@/lib/queryErrors';
 import { cn } from '@/lib/utils';
 import {
@@ -47,8 +56,9 @@ import {
   type SkillTarget,
   type WriteFailure,
 } from '../api';
-import { SKILLS_PATH, skillPath } from '../paths';
+import { skillPath, skillsPath } from '../paths';
 import { RefusedBadge, SkillIssues } from '../SkillIssues';
+import { useCanWriteSkills } from '../useCanWriteSkills';
 import { FileDialog } from './FileDialog';
 
 // Monaco is large: the list of skills never loads it.
@@ -62,10 +72,22 @@ interface Loaded {
   hash: string;
 }
 
-/** Unsaved text, with the hash of the version that the edit started from. */
+/**
+ * Unsaved text of one file, with the hash of the version that the edit
+ * started from.
+ */
 interface Draft {
+  path: string;
   text: string;
   base: string;
+}
+
+/** A dialog that writes over the version shown when it opened. */
+interface Pending {
+  /** The file; absent for the skill itself or for a new file. */
+  path?: string;
+  /** The hash of the version shown when the dialog opened. */
+  hash: string;
 }
 
 /**
@@ -74,22 +96,46 @@ interface Draft {
  */
 export default function SkillPage(): React.ReactElement {
   const { name = '' } = useParams();
+  // The project that the address names decides every request of the page,
+  // from the first read on.
+  const [searchParams] = useSearchParams();
+  const linked = searchParams.get(PROJECT_PARAM)?.trim() ?? '';
+  return (
+    <ProjectScopeProvider project={linked}>
+      <ScopedSkill name={name} />
+    </ProjectScopeProvider>
+  );
+}
+
+function ScopedSkill({ name }: { name: string }): React.ReactElement {
   const remoteNode =
     React.useContext(AppBarContext).selectedRemoteNode || 'local';
   const project = useRequestProject();
   // A draft belongs to one skill of one project on one node: a draft and
   // its hash never reach the skill of the same name elsewhere.
-  return <Skill key={`${project}\0${remoteNode}\0${name}`} name={name} />;
+  return (
+    <Skill
+      key={`${project}\0${remoteNode}\0${name}`}
+      name={name}
+      project={project}
+    />
+  );
 }
 
-function Skill({ name }: { name: string }): React.ReactElement {
+function Skill({
+  name,
+  project,
+}: {
+  name: string;
+  project: string;
+}): React.ReactElement {
   const { t, ts } = useI18n();
   const appBar = React.useContext(AppBarContext);
   const remoteNode = appBar.selectedRemoteNode || 'local';
   const client = useClient();
   const navigate = useNavigate();
   const { showError } = useErrorModal();
-  const canWrite = useCanWrite();
+  const canWrite = useCanWriteSkills();
   const target = React.useMemo<SkillTarget>(
     () => ({ name, remoteNode }),
     [name, remoteNode]
@@ -114,13 +160,9 @@ function Skill({ name }: { name: string }): React.ReactElement {
     issues: SkillIssue[];
   } | null>(null);
   const [busy, setBusy] = React.useState(false);
-  const [fileDialog, setFileDialog] = React.useState<{ path?: string } | null>(
-    null
-  );
+  const [fileDialog, setFileDialog] = React.useState<Pending | null>(null);
   // The file to delete, or the skill when path is absent.
-  const [deleting, setDeleting] = React.useState<{ path?: string } | null>(
-    null
-  );
+  const [deleting, setDeleting] = React.useState<Pending | null>(null);
   const [reloads, setReloads] = React.useState(0);
 
   const files = React.useMemo(
@@ -136,10 +178,10 @@ function Skill({ name }: { name: string }): React.ReactElement {
 
   // A file that a reload or another writer removed closes.
   React.useEffect(() => {
-    if (data && open !== SKILL_FILE && !openFile && !draft) {
+    if (data && open !== SKILL_FILE && !openFile && !draft && !busy) {
       setOpen(SKILL_FILE);
     }
-  }, [data, open, openFile, draft]);
+  }, [data, open, openFile, draft, busy]);
 
   let loaded: Loaded | null = null;
   if (data && open === SKILL_FILE) {
@@ -147,8 +189,12 @@ function Skill({ name }: { name: string }): React.ReactElement {
   } else if (fileText && 'text' in fileText) {
     loaded = fileText;
   }
-  const dirty = draft !== null && draft.text !== loaded?.text;
-  const editable = canWrite && !busy && !conflict && loaded !== null;
+  // A draft shows only in the file that it was typed in.
+  const shownDraft = draft?.path === open ? draft : null;
+  const dirty = draft !== null;
+  // A file read without the hash of its version cannot be written.
+  const editable =
+    canWrite && !busy && !conflict && loaded !== null && loaded.hash !== '';
   // Other writes wait until the draft is saved or discarded, so that the
   // draft keeps the version it started from.
   const canChange = canWrite && !busy && !conflict && !dirty && !!data;
@@ -161,6 +207,7 @@ function Skill({ name }: { name: string }): React.ReactElement {
   const register = useLeaveGuardHost()?.register;
   React.useEffect(() => register?.(guard), [register, guard]);
   const baseHref = useHref(skillPath(name)).replace(/\/+$/, '');
+  const listPath = skillsPath(project);
   useLeaveGuardLinks({ dirty, baseHref, guard });
 
   const fail = (outcome: WriteFailure) => {
@@ -175,21 +222,20 @@ function Skill({ name }: { name: string }): React.ReactElement {
   };
 
   const save = async () => {
-    if (!draft || !dirty || !editable) return;
-    const path = open;
-    const text = draft.text;
+    if (!shownDraft || !editable) return;
+    const { path, text, base } = shownDraft;
     setBusy(true);
     setFailure(null);
     const fallback = ts('The change was not saved.');
     const outcome =
       path === SKILL_FILE
-        ? await writeSkill(client, target, text, { hash: draft.base }, fallback)
+        ? await writeSkill(client, target, text, { hash: base }, fallback)
         : await writeSkillFile(
             client,
             target,
             path,
             new Blob([text]),
-            draft.base,
+            base,
             fallback
           );
     if (outcome.ok) {
@@ -243,43 +289,48 @@ function Skill({ name }: { name: string }): React.ReactElement {
     });
   };
 
-  const writeFile = async (path: string, content: Blob) => {
+  // Nothing is editable until the write, the reread and the switch to the
+  // written file are done.
+  const writeFile = async (path: string, content: Blob, hash: string) => {
+    setBusy(true);
     const outcome = await writeSkillFile(
       client,
       target,
       path,
       content,
-      data?.hash ?? '',
+      hash,
       ts('The file was not saved.')
     );
     if (outcome.ok) {
       setFileDialog(null);
       setFailure(null);
+      setDraft(null);
       await detail.mutate();
       setOpen(path);
     } else if (outcome.kind === 'conflict') {
       setFileDialog(null);
       setConflict(true);
     }
+    setBusy(false);
     return outcome;
   };
 
   const confirmDelete = async () => {
-    if (!data || !deleting) return;
-    const path = deleting.path;
+    if (!deleting) return;
+    const { path, hash } = deleting;
     setBusy(true);
     setFailure(null);
     if (path === undefined) {
       const outcome = await deleteSkill(
         client,
         target,
-        data.hash,
+        hash,
         ts('The skill was not deleted.')
       );
       setBusy(false);
       setDeleting(null);
       if (outcome.ok) {
-        navigate(SKILLS_PATH, { replace: true });
+        navigate(listPath, { replace: true });
       } else {
         fail(outcome);
       }
@@ -289,7 +340,7 @@ function Skill({ name }: { name: string }): React.ReactElement {
       client,
       target,
       path,
-      data.hash,
+      hash,
       ts('The file was not deleted.')
     );
     setDeleting(null);
@@ -319,7 +370,7 @@ function Skill({ name }: { name: string }): React.ReactElement {
       <NotFoundState
         title={ts('Skill not found')}
         description={ts('This project has no skill named {name}.', { name })}
-        action={{ to: SKILLS_PATH, label: ts('Back to skills') }}
+        action={{ to: listPath, label: ts('Back to skills') }}
       />
     ) : (
       <LoadErrorState
@@ -351,23 +402,25 @@ function Skill({ name }: { name: string }): React.ReactElement {
         />
       </div>
     );
-  } else if (!loaded && !draft) {
+  } else if (!loaded && !shownDraft) {
     body = <PageLoading />;
   } else {
     body = (
       <React.Suspense fallback={<PageLoading />}>
         <MarkdownEditor
-          value={draft?.text ?? loaded?.text ?? ''}
+          value={shownDraft?.text ?? loaded?.text ?? ''}
           readOnly={!editable}
           onChange={(value) => {
-            if (value === undefined || !loaded) return;
+            if (value === undefined || !loaded || !editable) return;
             const base = loaded;
+            const path = open;
+            // A text back at the version shown is no change.
             setDraft((previous) =>
-              previous
-                ? { ...previous, text: value }
-                : value === base.text
-                  ? null
-                  : { text: value, base: base.hash }
+              value === base.text
+                ? null
+                : previous?.path === path
+                  ? { ...previous, text: value }
+                  : { path, text: value, base: base.hash }
             );
           }}
         />
@@ -380,7 +433,7 @@ function Skill({ name }: { name: string }): React.ReactElement {
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0 flex-1 basis-64 space-y-1">
           <Link
-            to={SKILLS_PATH}
+            to={listPath}
             className="inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground"
           >
             <ArrowLeft className="size-3" />
@@ -406,7 +459,7 @@ function Skill({ name }: { name: string }): React.ReactElement {
               size="sm"
               variant="destructive"
               disabled={!canChange}
-              onClick={() => setDeleting({})}
+              onClick={() => setDeleting({ hash: data.hash })}
             >
               <Trash2 />
               {ts('Delete skill')}
@@ -488,7 +541,7 @@ function Skill({ name }: { name: string }): React.ReactElement {
               variant="ghost"
               className="justify-start"
               disabled={!canChange}
-              onClick={() => setFileDialog({})}
+              onClick={() => setFileDialog({ hash: data.hash })}
             >
               <FilePlus />
               {ts('Add a file')}
@@ -518,7 +571,7 @@ function Skill({ name }: { name: string }): React.ReactElement {
                   <Button
                     size="xs"
                     variant="primary"
-                    disabled={!dirty || !editable}
+                    disabled={!shownDraft || !editable}
                     onClick={() => void save()}
                   >
                     <Save />
@@ -530,7 +583,9 @@ function Skill({ name }: { name: string }): React.ReactElement {
                     <Button
                       size="xs"
                       disabled={!canChange}
-                      onClick={() => setFileDialog({ path: open })}
+                      onClick={() =>
+                        setFileDialog({ path: open, hash: data.hash })
+                      }
                     >
                       <Upload />
                       {ts('Replace')}
@@ -539,7 +594,9 @@ function Skill({ name }: { name: string }): React.ReactElement {
                       size="xs"
                       variant="ghost"
                       disabled={!canChange}
-                      onClick={() => setDeleting({ path: open })}
+                      onClick={() =>
+                        setDeleting({ path: open, hash: data.hash })
+                      }
                     >
                       <Trash2 />
                       {ts('Delete file')}
@@ -557,7 +614,7 @@ function Skill({ name }: { name: string }): React.ReactElement {
         <FileDialog
           path={fileDialog.path}
           existing={new Set(files.map((file) => file.path))}
-          onWrite={writeFile}
+          onWrite={(path, content) => writeFile(path, content, fileDialog.hash)}
           onClose={() => setFileDialog(null)}
         />
       )}

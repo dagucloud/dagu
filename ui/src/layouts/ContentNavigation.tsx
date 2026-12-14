@@ -11,6 +11,7 @@ import { Button } from '@/components/ui/button';
 import { useIsAdmin } from '@/contexts/AuthContext';
 import { useConfig } from '@/contexts/ConfigContext';
 import { useProjects } from '@/contexts/ProjectContext';
+import { PROJECT_PARAM, projectLink } from '@/lib/project';
 import { cn } from '@/lib/utils';
 import { useI18n } from '@/i18n/I18nProvider';
 import { translate, type TranslationKey } from '@/i18n/messages';
@@ -198,11 +199,16 @@ export function getBreadcrumbItems(
   }
 
   if (segments[0] === 'skills') {
-    items.push({ label: t('navigation.skills'), to: '/skills' });
+    // A skill's name is unique only in its project.
+    const project = new URLSearchParams(search).get(PROJECT_PARAM) ?? '';
+    items.push({
+      label: t('navigation.skills'),
+      to: projectLink('/skills', project),
+    });
     if (segments[1]) {
       items.push({
         label: decodePathSegment(segments[1]),
-        to: `/skills/${segments[1]}`,
+        to: projectLink(`/skills/${segments[1]}`, project),
       });
     }
     return items;

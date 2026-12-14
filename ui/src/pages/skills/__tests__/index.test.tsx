@@ -17,14 +17,18 @@ const h = vi.hoisted(() => ({
   canWrite: false,
   post: vi.fn(),
   downloadBlob: vi.fn(),
+  project: '',
 }));
 
 vi.mock('@/hooks/api', () => ({
   useQuery: () => ({ data: h.list, mutate: vi.fn() }),
   useClient: () => ({ POST: h.post }),
 }));
-vi.mock('@/contexts/AuthContext', () => ({
-  useCanWrite: () => h.canWrite,
+vi.mock('../useCanWriteSkills', () => ({
+  useCanWriteSkills: () => h.canWrite,
+}));
+vi.mock('@/contexts/ProjectContext', () => ({
+  useRequestProject: () => h.project,
 }));
 vi.mock('@/lib/download', () => ({ downloadBlob: h.downloadBlob }));
 
@@ -64,6 +68,7 @@ describe('SkillsPage', () => {
     h.canWrite = false;
     h.post.mockReset();
     h.downloadBlob.mockReset();
+    h.project = '';
     h.list = {
       truncated: false,
       skills: [
@@ -104,6 +109,34 @@ describe('SkillsPage', () => {
       screen.getByText(/name differs from the folder/)
     ).toBeInTheDocument();
     expect(screen.getByText(/description is short/)).toBeInTheDocument();
+  });
+
+  // A copied row link opens the skill of this project, never one of the
+  // same name in the reader's project.
+  it('links each skill in its project', () => {
+    h.project = 'team';
+    renderPage();
+    expect(screen.getByRole('link', { name: 'pdf' })).toHaveAttribute(
+      'href',
+      '/skills/pdf?project=team'
+    );
+  });
+
+  it('refuses a download of more skills than one ZIP holds', async () => {
+    h.list = {
+      truncated: false,
+      skills: Array.from({ length: 101 }, (_, i) => summary(`s${i}`)),
+    };
+    renderPage();
+
+    await userEvent.click(
+      screen.getByRole('checkbox', { name: 'Select all skills' })
+    );
+
+    expect(
+      screen.getByRole('button', { name: /Download \(101\)/ })
+    ).toBeDisabled();
+    expect(screen.getByText(/at most 100 skills/)).toBeInTheDocument();
   });
 
   it('offers a new skill only to a user who may write', () => {

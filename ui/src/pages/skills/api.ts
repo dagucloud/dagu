@@ -10,6 +10,12 @@ type Client = ReturnType<typeof useClient>;
 export type SkillIssue = components['schemas']['SkillIssue'];
 export type SkillWriteResult = components['schemas']['SkillWriteResult'];
 
+/** The largest file that the API writes or reads, in bytes. */
+export const SKILL_FILE_MAX_BYTES = 4 * 1024 * 1024;
+
+/** The most skills that one ZIP download holds. */
+export const SKILL_DOWNLOAD_MAX = 100;
+
 /** The file that defines a skill. It has its own write route. */
 export const SKILL_FILE = 'SKILL.md';
 
@@ -47,7 +53,11 @@ function failure(
 ): WriteFailure {
   const error = (body ?? {}) as ErrorBody;
   const message = error.message || fallback;
-  if (status === 409 || status === 412) return { kind: 'conflict', message };
+  // A missing precondition (428) also means the page holds no version that
+  // it may write over: it reloads like after a conflict.
+  if (status === 409 || status === 412 || status === 428) {
+    return { kind: 'conflict', message };
+  }
   if (status === 400 && error.issues?.length) {
     return { kind: 'invalid', message, issues: error.issues };
   }

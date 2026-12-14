@@ -1,12 +1,13 @@
 // Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-import { render, screen, waitFor } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@/test/userEvent';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { components } from '@/api/v1/schema';
 import { AppBarContext } from '@/contexts/AppBarContext';
+import { WithProjectsOn } from '@/test/projects';
 import SkillPage from '..';
 
 type SkillDetail = components['schemas']['SkillDetail'];
@@ -21,21 +22,32 @@ const h = vi.hoisted(() => ({
   get: vi.fn(),
   put: vi.fn(),
   del: vi.fn(),
+  /** The project that the read and the client of the page address. */
+  projects: [] as string[],
 }));
 
-vi.mock('@/hooks/api', () => {
+// The real hooks name the project of useRequestProject in each request; the
+// fakes record it.
+vi.mock('@/hooks/api', async () => {
+  const { useRequestProject } = await import('@/contexts/ProjectContext');
   const client = {
     GET: (...args: unknown[]) => h.get(...args),
     PUT: (...args: unknown[]) => h.put(...args),
     DELETE: (...args: unknown[]) => h.del(...args),
   };
   return {
-    useQuery: () => ({ data: h.detail, mutate: h.mutate }),
-    useClient: () => client,
+    useQuery: () => {
+      h.projects.push(useRequestProject());
+      return { data: h.detail, mutate: h.mutate };
+    },
+    useClient: () => {
+      h.projects.push(useRequestProject());
+      return client;
+    },
   };
 });
-vi.mock('@/contexts/AuthContext', () => ({
-  useCanWrite: () => h.canWrite,
+vi.mock('../../useCanWriteSkills', () => ({
+  useCanWriteSkills: () => h.canWrite,
 }));
 vi.mock('@/components/editors/MarkdownEditor', () => ({
   default: ({
@@ -90,9 +102,9 @@ function writeResult(hash: string) {
   };
 }
 
-function renderPage() {
-  render(
-    <MemoryRouter initialEntries={['/skills/pdf']}>
+function renderPage(path = '/skills/pdf') {
+  const tree = () => (
+    <MemoryRouter initialEntries={[path]}>
       <AppBarContext.Provider
         value={{ setTitle: vi.fn(), selectedRemoteNode: 'local' } as never}
       >
@@ -103,6 +115,9 @@ function renderPage() {
       </AppBarContext.Provider>
     </MemoryRouter>
   );
+  const view = render(tree());
+  // Renders again, as after a revalidation that changed h.detail.
+  return () => view.rerender(tree());
 }
 
 async function editSkill(text: string) {
@@ -115,10 +130,15 @@ describe('SkillPage', () => {
   beforeEach(() => {
     h.canWrite = true;
     h.detail = detail();
-    h.mutate.mockReset().mockResolvedValue(undefined);
+    h.mutate.mockReset();
     h.get.mockReset();
     h.put.mockReset();
     h.del.mockReset();
+    h.projects = [];
+    // Like SWR, a mutate with data puts it in the cache the page reads.
+    h.mutate.mockImplementation(async (data?: unknown) => {
+      if (data) h.detail = data;
+    });
   });
 
   it('shows SKILL.md and the files, read-only for a user who may not write', async () => {
@@ -175,7 +195,7 @@ describe('SkillPage', () => {
     expect(screen.getByRole('button', { name: /Save/ })).toBeDisabled();
     expect(h.put).toHaveBeenCalledTimes(1);
 
-    const current = detail({ hash: NEW_HASH });
+    const current = detail({ hash: NEW_HASH, content: 'theirs' });
     h.get.mockResolvedValue({
       data: current,
       response: new Response(null, { status: 200 }),
@@ -183,14 +203,135 @@ describe('SkillPage', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Reload' }));
 
     await waitFor(() =>
-      expect(h.mutate).toHaveBeenCalledWith(current, { revalidate: false })
-    );
-    expect(screen.getByRole('textbox', { name: 'Editor' })).toHaveValue(
-      '---\nname: pdf\n---\nRead PDFs.\n'
+      expect(screen.getByRole('textbox', { name: 'Editor' })).toHaveValue(
+        'theirs'
+      )
     );
     expect(
       screen.queryByText(/The skill changed on the server/)
     ).not.toBeInTheDocument();
+
+    // The next save starts from the version that the reload read.
+    h.put.mockResolvedValue(writeResult('c'.repeat(64)));
+    await editSkill('merged');
+    await userEvent.click(screen.getByRole('button', { name: /Save/ }));
+    await waitFor(() => expect(h.put).toHaveBeenCalledTimes(2));
+    expect(h.put.mock.calls[1]![1].params.header).toEqual({
+      'If-Match': NEW_HASH,
+    });
+  });
+
+  // A confirmation authorizes the version that it was opened on, never one
+  // that a revalidation brought in while it was open.
+  it('deletes a file with the hash of the version shown when its dialog opened', async () => {
+    h.del.mockResolvedValue(writeResult(NEW_HASH));
+    h.get.mockResolvedValue({
+      data: 'form rules',
+      response: new Response(null, {
+        status: 200,
+        headers: { ETag: `"${HASH}"` },
+      }),
+    });
+    const rerender = renderPage();
+
+    await userEvent.click(
+      screen.getByRole('button', { name: /references\/forms\.md/ })
+    );
+    await userEvent.click(
+      await screen.findByRole('button', { name: /Delete file/ })
+    );
+    expect(
+      await screen.findByText('Delete references/forms.md?')
+    ).toBeInTheDocument();
+
+    h.detail = detail({ hash: NEW_HASH });
+    rerender();
+    await userEvent.click(screen.getByRole('button', { name: /^Delete$/ }));
+
+    await waitFor(() => expect(h.del).toHaveBeenCalled());
+    expect(h.del.mock.calls[0]![1].params).toMatchObject({
+      query: { path: 'references/forms.md' },
+      header: { 'If-Match': HASH },
+    });
+  });
+
+  // A path differs from another one by a trailing space; a replacement
+  // writes the one that the API listed.
+  it('replaces a file at its exact path and refuses one above 4 MiB', async () => {
+    h.detail = detail({
+      files: [
+        { path: 'SKILL.md', size: 30, sha256: 's', text: true },
+        { path: 'assets/logo.png ', size: 3, sha256: 'l', text: false },
+      ],
+    });
+    h.put.mockResolvedValue(writeResult(NEW_HASH));
+    renderPage();
+    const user = userEvent.setup();
+
+    await user.click(screen.getByRole('button', { name: /assets\/logo\.png/ }));
+    await user.click(screen.getByRole('button', { name: 'Replace' }));
+    const input = await screen.findByLabelText('File from the computer');
+
+    await user.upload(
+      input,
+      new File([new Uint8Array(4 * 1024 * 1024 + 1)], 'big.png')
+    );
+    expect(screen.getByText(/A file can hold at most/)).toBeInTheDocument();
+    const dialog = screen.getByRole('dialog');
+    expect(
+      within(dialog).getByRole('button', { name: 'Replace' })
+    ).toBeDisabled();
+
+    await user.upload(input, new File(['png'], 'logo.png'));
+    await user.click(within(dialog).getByRole('button', { name: 'Replace' }));
+
+    await waitFor(() => expect(h.put).toHaveBeenCalled());
+    expect(h.put.mock.calls[0]![1].params).toMatchObject({
+      query: { path: 'assets/logo.png ' },
+      header: { 'If-Match': HASH },
+    });
+  });
+
+  it('addresses the project that the link names and keeps it on the way back', async () => {
+    render(
+      <WithProjectsOn>
+        <MemoryRouter initialEntries={['/skills/pdf?project=team']}>
+          <AppBarContext.Provider
+            value={{ setTitle: vi.fn(), selectedRemoteNode: 'local' } as never}
+          >
+            <Routes>
+              <Route path="/skills/:name" element={<SkillPage />} />
+            </Routes>
+          </AppBarContext.Provider>
+        </MemoryRouter>
+      </WithProjectsOn>
+    );
+
+    expect(
+      await screen.findByRole('link', { name: /Back to skills/ })
+    ).toHaveAttribute('href', '/skills?project=team');
+    expect(h.projects.length).toBeGreaterThan(0);
+    expect(new Set(h.projects)).toEqual(new Set(['team']));
+  });
+
+  it('keeps a file read without its version read-only', async () => {
+    h.get.mockResolvedValue({
+      data: 'form rules',
+      response: new Response(null, { status: 200 }),
+    });
+    renderPage();
+
+    await userEvent.click(
+      screen.getByRole('button', { name: /references\/forms\.md/ })
+    );
+    await waitFor(() =>
+      expect(screen.getByRole('textbox', { name: 'Editor' })).toHaveValue(
+        'form rules'
+      )
+    );
+    expect(screen.getByRole('textbox', { name: 'Editor' })).toHaveAttribute(
+      'readonly'
+    );
   });
 
   it('shows the issues of a refused save', async () => {

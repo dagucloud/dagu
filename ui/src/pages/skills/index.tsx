@@ -23,13 +23,14 @@ import {
 } from '@/components/ui/table';
 import Title from '@/components/ui/title';
 import { AppBarContext } from '@/contexts/AppBarContext';
-import { useCanWrite } from '@/contexts/AuthContext';
+import { useRequestProject } from '@/contexts/ProjectContext';
 import { useClient, useQuery } from '@/hooks/api';
 import { useI18n } from '@/i18n/I18nProvider';
-import { downloadSkills } from './api';
+import { downloadSkills, SKILL_DOWNLOAD_MAX } from './api';
 import { NewSkillDialog } from './NewSkillDialog';
 import { skillPath } from './paths';
 import { RefusedBadge, SkillIssues } from './SkillIssues';
+import { useCanWriteSkills } from './useCanWriteSkills';
 
 type SkillSummary = components['schemas']['SkillSummary'];
 
@@ -41,7 +42,8 @@ export default function SkillsPage(): React.ReactElement {
   const client = useClient();
   const navigate = useNavigate();
   const { showError } = useErrorModal();
-  const canWrite = useCanWrite();
+  const canWrite = useCanWriteSkills();
+  const project = useRequestProject();
   const [picked, setPicked] = React.useState<ReadonlySet<string>>(new Set());
   const [creating, setCreating] = React.useState(false);
   const [downloading, setDownloading] = React.useState(false);
@@ -63,6 +65,7 @@ export default function SkillsPage(): React.ReactElement {
   );
   const pickedNames = [...picked].filter((name) => names.has(name));
   const allPicked = skills.length > 0 && pickedNames.length === skills.length;
+  const tooMany = pickedNames.length > SKILL_DOWNLOAD_MAX;
 
   const toggle = (name: string, on: boolean) =>
     setPicked((previous) => {
@@ -146,6 +149,7 @@ export default function SkillsPage(): React.ReactElement {
                 <SkillRow
                   key={skill.name}
                   skill={skill}
+                  project={project}
                   picked={picked.has(skill.name)}
                   onPick={(on) => toggle(skill.name, on)}
                 />
@@ -171,7 +175,7 @@ export default function SkillsPage(): React.ReactElement {
         <div className="flex gap-2">
           <Button
             size="sm"
-            disabled={pickedNames.length === 0 || downloading}
+            disabled={pickedNames.length === 0 || tooMany || downloading}
             onClick={() => void download()}
           >
             <Download />
@@ -190,15 +194,24 @@ export default function SkillsPage(): React.ReactElement {
           )}
         </div>
       </div>
+      {tooMany && (
+        <p role="status" className="text-sm text-warning">
+          {ts('A download holds at most {max} skills. {count} are selected.', {
+            max: SKILL_DOWNLOAD_MAX,
+            count: pickedNames.length,
+          })}
+        </p>
+      )}
       {content}
       {creating && (
         <NewSkillDialog
           remoteNode={remoteNode}
           existing={names}
           onClose={() => setCreating(false)}
+          onConflict={() => list.mutate()}
           onCreated={(name) => {
             void list.mutate();
-            navigate(skillPath(name));
+            navigate(skillPath(name, project));
           }}
         />
       )}
@@ -208,10 +221,12 @@ export default function SkillsPage(): React.ReactElement {
 
 function SkillRow({
   skill,
+  project,
   picked,
   onPick,
 }: {
   skill: SkillSummary;
+  project: string;
   picked: boolean;
   onPick: (on: boolean) => void;
 }): React.ReactElement {
@@ -228,7 +243,7 @@ function SkillRow({
       <TableCell className="whitespace-normal align-top">
         <div className="flex flex-wrap items-center gap-2">
           <Link
-            to={skillPath(skill.name)}
+            to={skillPath(skill.name, project)}
             className="break-words font-medium text-primary hover:underline"
           >
             {skill.name}

@@ -19,6 +19,9 @@ export const skillMessages = defineMessages({
     Files: 'Files',
     'Download ({count})': 'Download ({count})',
     'The download failed': 'The download failed',
+    'A download holds at most {max} skills. {count} are selected.':
+      'A download holds at most {max} skills. {count} are selected.',
+    'A file can hold at most {max}.': 'A file can hold at most {max}.',
     'New skill': 'New skill',
     Refused: 'Refused',
     'The name of the skill folder. It cannot change later.':
@@ -79,6 +82,9 @@ export const skillMessages = defineMessages({
     Files: '文件',
     'Download ({count})': '下载（{count}）',
     'The download failed': '下载失败',
+    'A download holds at most {max} skills. {count} are selected.':
+      '一次下载最多包含 {max} 个技能。已选择 {count} 个。',
+    'A file can hold at most {max}.': '文件最大为 {max}。',
     'New skill': '新建技能',
     Refused: '已拒绝',
     'The name of the skill folder. It cannot change later.':
@@ -140,6 +146,9 @@ export const skillMessages = defineMessages({
     Files: 'ファイル',
     'Download ({count})': 'ダウンロード ({count})',
     'The download failed': 'ダウンロードに失敗しました',
+    'A download holds at most {max} skills. {count} are selected.':
+      '1 回のダウンロードに含められるスキルは {max} 個までです。{count} 個選択されています。',
+    'A file can hold at most {max}.': 'ファイルは {max} までです。',
     'New skill': '新しいスキル',
     Refused: '拒否',
     'The name of the skill folder. It cannot change later.':
@@ -201,6 +210,10 @@ export const skillMessages = defineMessages({
     Files: 'Dateien',
     'Download ({count})': 'Herunterladen ({count})',
     'The download failed': 'Der Download ist fehlgeschlagen',
+    'A download holds at most {max} skills. {count} are selected.':
+      'Ein Download enthält höchstens {max} Skills. {count} sind ausgewählt.',
+    'A file can hold at most {max}.':
+      'Eine Datei darf höchstens {max} groß sein.',
     'New skill': 'Neuer Skill',
     Refused: 'Abgelehnt',
     'The name of the skill folder. It cannot change later.':
@@ -263,6 +276,9 @@ export const skillMessages = defineMessages({
     Files: 'Fichiers',
     'Download ({count})': 'Télécharger ({count})',
     'The download failed': 'Le téléchargement a échoué',
+    'A download holds at most {max} skills. {count} are selected.':
+      'Un téléchargement contient au plus {max} compétences. {count} sont sélectionnées.',
+    'A file can hold at most {max}.': 'Un fichier fait au plus {max}.',
     'New skill': 'Nouvelle compétence',
     Refused: 'Refusée',
     'The name of the skill folder. It cannot change later.':

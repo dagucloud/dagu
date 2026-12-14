@@ -472,7 +472,8 @@ through the API, also on a remote node.
   saved. The address of a skill names its project, and a change never moves to the skill of the
   same name in another project or on another node.
 - The delete of a skill and of a file asks first, and the question names the skill or the file.
-- The page downloads one skill, or the skills that the user picks, as a ZIP file.
+- The page downloads one skill, or the skills that the user picks, as a ZIP file. It refuses a file
+  above 4 MiB and a download of more than 100 skills before it sends a request.
 
 ## Security
 
