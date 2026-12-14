@@ -1887,6 +1887,7 @@ describe('nodeTypes', () => {
       'router',
       'step',
       'subadd',
+      'subcard',
       'submodel',
       'tool',
     ]);
