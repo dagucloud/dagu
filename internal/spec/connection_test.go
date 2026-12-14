@@ -919,6 +919,11 @@ steps:
   - action: harness.run
     with: {provider: pi, connection: openai-team, model: m, effort: max, prompt: Review.}
 `, wantErr: `effort_unsupported: the provider "pi" accepts the effort levels low, medium, high, xhigh`},
+		{name: "NoEffortLevel", yaml: `
+steps:
+  - action: harness.run
+    with: {provider: goose, connection: openai-team, model: m, effort: low, prompt: Review.}
+`, wantErr: `effort_unsupported: the provider "goose" accepts no effort level`},
 		{name: "ClaudeSettings", yaml: `
 steps:
   - action: harness.run

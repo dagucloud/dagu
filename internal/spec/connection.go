@@ -661,6 +661,9 @@ func adapterMissing(provider string) error {
 }
 
 func effortUnsupported(provider string, levels []string) error {
+	if len(levels) == 0 {
+		return fmt.Errorf("effort_unsupported: the provider %q accepts no effort level", provider)
+	}
 	return fmt.Errorf("effort_unsupported: the provider %q accepts the effort levels %s", provider, strings.Join(levels, ", "))
 }
 
