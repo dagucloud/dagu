@@ -188,7 +188,8 @@ Not implemented yet: the items 4 and 6 of the
 adapter [Contract](#contract), the item 5 beyond an `agent.run` step of
 `codex`, the gateway of Spec 094 beyond `chat.completion`, `claude`, `codex`,
 `opencode`, and `pi`, Shared key in the Add of a model field of the
-editor, and the DAGs that name a connection on its row and on Remove.
+editor, the DAGs that name a connection on its row and on Remove, and
+the connection of a model step in its status ([Runs](#runs)).
 
 **Open items.** These points are not decided:
 

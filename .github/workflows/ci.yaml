@@ -87,6 +87,7 @@ jobs:
       windows_specific: ${{ steps.filter.outputs.windows_specific }}
       windows_packages: ${{ steps.filter.outputs.windows_packages }}
       e2e: ${{ steps.filter.outputs.e2e }}
+      sandbox: ${{ steps.filter.outputs.sandbox }}
       # The heavy checks run on main and on a pull request with the full-ci
       # label.
       heavy: ${{ github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-ci') }}
@@ -108,6 +109,7 @@ jobs:
             echo "windows=true" >> "${GITHUB_OUTPUT}"
             echo "windows_specific=true" >> "${GITHUB_OUTPUT}"
             echo "e2e=true" >> "${GITHUB_OUTPUT}"
+            echo "sandbox=true" >> "${GITHUB_OUTPUT}"
             echo "windows_packages=./..." >> "${GITHUB_OUTPUT}"
             exit 0
           fi
@@ -127,6 +129,7 @@ jobs:
             echo "windows=true" >> "${GITHUB_OUTPUT}"
             echo "windows_specific=true" >> "${GITHUB_OUTPUT}"
             echo "e2e=true" >> "${GITHUB_OUTPUT}"
+            echo "sandbox=true" >> "${GITHUB_OUTPUT}"
             echo "windows_packages=./..." >> "${GITHUB_OUTPUT}"
             exit 0
           fi
@@ -141,6 +144,7 @@ jobs:
             echo "windows=true" >> "${GITHUB_OUTPUT}"
             echo "windows_specific=true" >> "${GITHUB_OUTPUT}"
             echo "e2e=true" >> "${GITHUB_OUTPUT}"
+            echo "sandbox=true" >> "${GITHUB_OUTPUT}"
             echo "windows_packages=./..." >> "${GITHUB_OUTPUT}"
             exit 0
           fi
@@ -159,6 +163,7 @@ jobs:
           windows_changed=false
           windows_specific=false
           e2e_changed=false
+          sandbox_changed=false
           while IFS= read -r file; do
             case "${file}" in
               *.go|go.mod|go.sum|Makefile|llms.txt|skills/*|scripts/ci/*|.github/opencode/*|.github/actions/setup-go-cache/*|.github/workflows/ci.yaml)
@@ -197,12 +202,20 @@ jobs:
                 ;;
             esac
 
+            # The tests of agent runs on a sandbox worker, as root.
+            case "${file}" in
+              internal/runtime/sandbox/*|internal/runtime/sandbox_step.go|internal/runtime/runner.go|internal/ir/step_secrets.go|internal/runtime/builtin/harness/*|internal/service/worker/*|internal/service/coordinator/*|internal/service/scheduler/*|internal/dispatch/*|conformance/spec092_agent_workers/*|.github/workflows/ci.yaml)
+                sandbox_changed=true
+                ;;
+            esac
+
           done <<< "${changed_files}"
 
           echo "go=${go_changed}" >> "${GITHUB_OUTPUT}"
           echo "windows=${windows_changed}" >> "${GITHUB_OUTPUT}"
           echo "windows_specific=${windows_specific}" >> "${GITHUB_OUTPUT}"
           echo "e2e=${e2e_changed}" >> "${GITHUB_OUTPUT}"
+          echo "sandbox=${sandbox_changed}" >> "${GITHUB_OUTPUT}"
 
           # A pull request tests on Windows only the changed packages that
           # have files for some systems alone: a file named for Windows or
@@ -438,6 +451,22 @@ jobs:
         run: |
           scripts/ci/run-go-test-plan.sh "${RUNNER_TEMP}/conformance-plan.tsv" \
             gotestsum --format=testname --format-hide-empty-pkg -- -v -count=1 -parallel=4 -ldflags=-w
+
+      # The Spec 092 tests named TestRoot switch to restricted users, so they
+      # need user ID 0 and no-new-privileges. They run only for a change to
+      # the sandbox, the worker, the dispatch, the queue or agent.run. The
+      # runner builds the tests and their fake CLI, so root builds nothing.
+      - name: Test agent workers as root
+        if: ${{ !cancelled() && needs.changes.outputs.sandbox == 'true' }}
+        env:
+          CGO_ENABLED: "0"
+        run: |
+          go test -c -o "${RUNNER_TEMP}/spec092.test" ./conformance/spec092_agent_workers
+          go build -o "${RUNNER_TEMP}/spec092-claude" ./conformance/spec092_agent_workers/testdata/claude.go
+          cd conformance/spec092_agent_workers
+          sudo env DAGU_BIN="${GITHUB_WORKSPACE}/.local/bin/dagu" DAGU_TEST_FAKE_CLAUDE="${RUNNER_TEMP}/spec092-claude" \
+            DAGU_TEST_REQUIRE_ISOLATION=1 \
+            setpriv --no-new-privs "${RUNNER_TEMP}/spec092.test" -test.run '^TestRoot' -test.count=1 -test.v
 
       # The saved cache also serves the jobs that test other packages, so
       # the job compiles, without linking, every test package and the

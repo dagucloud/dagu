@@ -2871,16 +2871,15 @@ steps:
 			wantErr: "harness",
 		},
 		{
-			name: "RejectMCPServersOnStep",
+			name: "AcceptMCPServersOnStep",
 			spec: `
 steps:
   - action: harness.run
     with:
       prompt: Implement the plan
       provider: claude
-      mcp_servers: [github]
+      mcp_servers: [github, {connection: tracker, tools: [search], unattended: [search]}]
 `,
-			wantErr: "steps",
 		},
 		{
 			name: "RejectMCPServersInStepFallback",
@@ -2897,7 +2896,7 @@ steps:
 			wantErr: "steps",
 		},
 		{
-			name: "RejectMCPServersInHarnessTemplate",
+			name: "RejectMCPServersInTemplateFallback",
 			spec: `
 actions:
   review:
@@ -2907,7 +2906,9 @@ actions:
       with:
         provider: claude
         prompt: Review
-        mcp_servers: [github]
+        fallback:
+          - provider: claude
+            mcp_servers: [github]
 steps:
   - action: review
 `,

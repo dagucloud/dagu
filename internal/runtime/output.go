@@ -117,10 +117,12 @@ func (oc *OutputCoordinator) setupMasker(ctx context.Context, data NodeData) err
 	// Create masker if there are secrets to mask. A step that uses a
 	// connection gets one in any case, so that it can mask tokens minted
 	// while it runs and Google token formats in its logs, and so does a step
-	// whose CLI uses a model connection, for its relay secret. So does a step
+	// whose CLI uses a model connection, for its relay secret, and a step
+	// with mcp_servers, for the secret of its MCP gateway. So does a step
 	// of a run in which a step can fetch a registry secret while this one
 	// runs (Spec 103).
-	if len(secretEnvs) > 0 || stepConnection(ctx, data.Step) != "" || usesModelConnection(ctx, data.Step) || rCtx.RunSecrets != nil {
+	if len(secretEnvs) > 0 || stepConnection(ctx, data.Step) != "" || usesModelConnection(ctx, data.Step) ||
+		data.Step.MCPServers() != nil || rCtx.RunSecrets != nil {
 		oc.masker = masking.NewMasker(masking.SourcedEnvVars{
 			Secrets: secretEnvs,
 		})

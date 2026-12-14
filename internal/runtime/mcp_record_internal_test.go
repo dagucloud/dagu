@@ -50,6 +50,33 @@ func TestMCPRecord(t *testing.T) {
 	assert.Equal(t, 2, state.MCPRefused)
 }
 
+// A restarted record holds only what the new attempt records, and lists
+// the connections of mcp_servers again without a connection past them
+// that failed the start of the earlier attempt.
+func TestMCPRecordRestart(t *testing.T) {
+	t.Parallel()
+
+	names := make([]string, maxMCPRecordConnections+1)
+	for i := range names {
+		names[i] = fmt.Sprintf("server%d", i)
+	}
+	ctx, recorded := watchMCP(context.Background(), mcpRecordStep(names...))
+	record := MCPRecordFrom(ctx)
+	record.Started("server0", "ops@example.com", nil)
+	record.Called("server0", "rate_limited", true)
+	record.Started("server32", "", fmt.Errorf("%w: %w", broker.ErrReconnectRequired, broker.ErrNeedsAttention))
+
+	record.Restart()
+	record.Called("server1", "approval_required", false)
+
+	use := recorded()
+	require.Len(t, use.connections, maxMCPRecordConnections)
+	assert.Equal(t, ir.NodeMCPConnection{Name: "server0"}, use.connections[0])
+	assert.Equal(t, ir.NodeMCPConnection{Name: "server1", LastOutcome: "approval_required"}, use.connections[1])
+	assert.Equal(t, 1, use.calls)
+	assert.Equal(t, 1, use.refused)
+}
+
 // The record lists the first 32 connections of mcp_servers, and keeps at
 // most 256 bytes of an account, cut on a UTF-8 boundary, so that each
 // write of the step's status stays small. A connection past them that

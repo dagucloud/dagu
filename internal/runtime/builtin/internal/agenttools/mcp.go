@@ -149,6 +149,19 @@ func newMCPSession(ctx context.Context, gateway runctx.MCPAttempt, servers []MCP
 	return s
 }
 
+// KeepHolds gives each server of s, a session that has made no call yet, the
+// hold of a 429 of the same connection in prev, the session of an earlier
+// fallback attempt of the step whose calls have ended (Spec 095 Limits).
+func (s *MCPSession) KeepHolds(prev *MCPSession) {
+	for _, server := range s.servers {
+		for _, held := range prev.servers {
+			if held.conn.Name == server.conn.Name {
+				server.holdUntil, server.retryAfter, server.stopped = held.holdUntil, held.retryAfter, held.stopped
+			}
+		}
+	}
+}
+
 // Close ends the attempt and its gateway. Calls past the budget, which
 // have no line of their own, get one line in the step log and in the
 // process log.
