@@ -79,13 +79,13 @@ func effortCell(cli *agentcli.CLI) string {
 	if cli.Model == nil {
 		return none
 	}
-	cell := codeList(spec.CLIEffortLevels(cli.Name))
+	cells := []string{codeList(spec.CLIEffortLevels(cli.Name))}
 	for _, protocol := range cli.Model.Protocols {
 		if _, ok := cli.Model.ProtocolEfforts[protocol]; ok {
-			cell += "; " + codeList(spec.CLIProtocolEffortLevels(cli.Name, protocol)) + " on " + code(string(protocol))
+			cells = append(cells, codeList(spec.CLIProtocolEffortLevels(cli.Name, protocol))+" on "+code(string(protocol)))
 		}
 	}
-	return cell
+	return strings.Join(cells, "; ")
 }
 
 // toolsCell returns the built-in tools that the driver d turns on, those
