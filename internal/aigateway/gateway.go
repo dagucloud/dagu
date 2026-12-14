@@ -270,10 +270,6 @@ func (g *Gateway) Do(ctx context.Context, req Request, sink ResponseSink) (answe
 	if err != nil {
 		return "", failureOf(err)
 	}
-	secrets, err := maskedSecrets(key.Credential)
-	if err != nil {
-		return "", Fail(ReasonConnectionUnavailable, "%s", err.Error())
-	}
 	endpoint, ok := key.Credential.Endpoints[req.Protocol]
 	if !ok {
 		return "", Fail(ReasonProtocolMismatch, "connection %q does not serve %s", req.Connection.Name, req.Protocol)
@@ -283,7 +279,7 @@ func (g *Gateway) Do(ctx context.Context, req Request, sink ResponseSink) (answe
 		return "", failure
 	}
 
-	failure = g.roundTrip(ctx, callCtx, cancel, httpReq, newMasker(secrets), sink, &record)
+	failure = g.roundTrip(ctx, callCtx, cancel, httpReq, newMasker(maskedSecrets(key.Credential)), sink, &record)
 	switch {
 	case record.Status == http.StatusUnauthorized:
 		// A late 401 to a rotated key changes nothing: the broker compares the
@@ -301,25 +297,26 @@ func (g *Gateway) Do(ctx context.Context, req Request, sink ResponseSink) (answe
 }
 
 // maskedSecrets returns what masking hides in an answer: the key, and the
-// path of each base URL and of the models URL past its origin, with its
-// leading slash, which can hold a secret (Spec 093, "Binding"). A path that a
-// preset publishes as its default is public, so it stays. Each is normalized
-// as the echo check of the models reader normalizes it, and fails as that
-// check fails on a secret that does not settle.
-func maskedSecrets(cred connection.ModelCredential) ([]string, error) {
-	values := []string{cred.Key}
-	for _, path := range privatePaths(cred) {
-		values = append(values, "/"+path)
-	}
-	secrets := make([]string, 0, len(values))
-	for _, value := range values {
-		secret, settled := normalizeEcho(value)
-		if !settled {
-			return nil, errUnsettledSecret
+// path of each base URL and of the models URL past its origin, which can hold
+// a secret (Spec 093, "Binding"), as stored and decoded. A path that a preset
+// publishes as its default is public, so it stays. A path is masked with its
+// leading slash, and also without it when it has more than one segment: a
+// single segment alone can be a common word of an answer.
+func maskedSecrets(cred connection.ModelCredential) []string {
+	secrets := []string{cred.Key}
+	for _, escaped := range privatePaths(cred) {
+		spellings := []string{escaped}
+		if decoded, err := url.PathUnescape(escaped); err == nil && decoded != escaped {
+			spellings = append(spellings, decoded)
 		}
-		secrets = append(secrets, secret)
+		for _, path := range spellings {
+			secrets = append(secrets, "/"+path)
+			if strings.Contains(escaped, "/") {
+				secrets = append(secrets, path)
+			}
+		}
 	}
-	return secrets, nil
+	return secrets
 }
 
 // roundTrip sends the call to the upstream and streams its response to the

@@ -103,19 +103,17 @@ func writeSlowly(w http.ResponseWriter, text string) {
 }
 
 // Each copy of the key in an answer of any status, as sent, JSON-escaped,
-// percent-encoded up to three times, or in another letter case, becomes as
-// many '*' as it has bytes, in the body and the headers, also when the copy
-// spans chunks.
+// percent-encoded, or in another letter case, becomes as many '*' as it has
+// bytes, in the body and the headers, also when the copy spans chunks.
 func TestMaskAnswer(t *testing.T) {
 	t.Parallel()
 	forms := map[string]string{
-		"raw":                 slashKey,
-		"escaped slash":       `sk-ab\/cd+EF`,
-		"unicode":             `\u0073k-ab\u002Fcd\u002bEF`,
-		"nested escapes":      `sk-ab\\\/cd\\u002bEF`,
-		"percent-encoded":     `sk-ab%2Fcd%2BEF`,
-		"encoded three times": `sk-ab%25252fcd%25252BEF`,
-		"letter case":         `SK-AB/CD+ef`,
+		"raw":             slashKey,
+		"escaped slash":   `sk-ab\/cd+EF`,
+		"unicode":         `\u0073k-ab\u002Fcd\u002bEF`,
+		"nested escapes":  `sk-ab\\\/cd\\u002bEF`,
+		"percent-encoded": `sk-ab%2Fcd%2BEF`,
+		"letter case":     `SK-AB/CD+ef`,
 	}
 	for name, form := range forms {
 		for _, status := range []int{http.StatusOK, http.StatusBadRequest} {
@@ -170,30 +168,51 @@ func TestMaskBaseURL(t *testing.T) {
 }
 
 // The path of the models URL can hold a secret as a base URL path can, so
-// an answer never shows it. Each secret path is masked in each spelling that
-// the echo check of the models reader decodes to it.
+// an answer never shows it. A secret path is masked as stored, decoded, and
+// percent-encoded, and without its leading slash when it has more than one
+// segment. The key is masked as sent, whatever escapes it holds.
 func TestMaskURLEchoes(t *testing.T) {
 	t.Parallel()
 	const path = "/gw/tok-9f2e"
-	tests := map[string]struct{ base, models, echo string }{
-		"models URL path":     {models: "https://models.example.com" + path, echo: path},
-		"encoded three times": {base: path, echo: "%25252Fgw%25252FTOK-9f2e"},
-		"encoded segment":     {base: "/gw%2Ftok-9f2e", echo: "%2fgw%2ftok%2D9f2e"},
+	tests := map[string]struct{ base, models, key, echo string }{
+		"models URL path":  {models: "https://models.example.com" + path, echo: path},
+		"percent-encoded":  {base: path, echo: "%2Fgw%2fTOK-9f2e"},
+		"no leading slash": {base: path, echo: "gw/tok-9f2e"},
+		"escaped as sent":  {base: "/gw%2Ftok-9f2e", echo: "/gw%2Ftok-9f2e"},
+		"escaped, decoded": {base: "/gw%2Ftok-9f2e", echo: "/gw/tok-9f2e"},
+		"key as sent":      {key: "sk-%25%34%31-tok", echo: "sk-%25%34%31-tok"},
 	}
 	for name, tc := range tests {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-				_, _ = io.WriteString(w, `{"text":"`+tc.echo+`/x"}`)
+				_, _ = io.WriteString(w, `{"text":"`+tc.echo+` x"}`)
 			}))
 			defer upstream.Close()
 			src := sourceFor(upstream.URL+tc.base, connection.ProtocolAnthropicMessages, connection.AuthXAPIKey)
 			src.modelsURL = tc.models
+			if tc.key != "" {
+				src.key = tc.key
+			}
 			sink := &recSink{}
 			require.Nil(t, failureOnly(newGateway(t, src, testLimits(), nil).Do(context.Background(), request("/v1/messages", `{}`), sink)))
-			assert.Equal(t, `{"text":"`+strings.Repeat("*", len(tc.echo))+`/x"}`, sink.body())
+			assert.Equal(t, `{"text":"`+strings.Repeat("*", len(tc.echo))+` x"}`, sink.body())
 		})
 	}
+}
+
+// A path of one segment is masked only with its leading slash, so an answer
+// keeps the same word elsewhere.
+func TestMaskOneSegmentPath(t *testing.T) {
+	t.Parallel()
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, `{"text":"see /proxy and the proxy"}`)
+	}))
+	defer upstream.Close()
+	src := sourceFor(upstream.URL+"/proxy", connection.ProtocolAnthropicMessages, connection.AuthXAPIKey)
+	sink := &recSink{}
+	require.Nil(t, failureOnly(newGateway(t, src, testLimits(), nil).Do(context.Background(), request("/v1/messages", `{}`), sink)))
+	assert.Equal(t, `{"text":"see ****** and the proxy"}`, sink.body())
 }
 
 // A header name can echo the key as a value can, so it is masked too.
@@ -210,20 +229,6 @@ func TestMaskHeaderName(t *testing.T) {
 	for name := range sink.header {
 		assert.NotContains(t, strings.ToLower(name), strings.ToLower(realKey))
 	}
-}
-
-// A connection with a secret path that still decodes after three passes
-// cannot be masked, so its requests fail before the provider is called.
-func TestUnsettledSecretPath(t *testing.T) {
-	t.Parallel()
-	var calls atomic.Int32
-	upstream := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { calls.Add(1) }))
-	defer upstream.Close()
-	src := sourceFor(upstream.URL+"/gw%252525252Ftok", connection.ProtocolAnthropicMessages, connection.AuthXAPIKey)
-	failure := failureOnly(newGateway(t, src, testLimits(), nil).Do(context.Background(), request("/v1/messages", `{}`), &recSink{}))
-	require.NotNil(t, failure)
-	assert.Equal(t, aigateway.ReasonConnectionUnavailable, failure.Reason)
-	assert.Zero(t, calls.Load())
 }
 
 // A failed call to the provider leaves no path of the base URL in the log

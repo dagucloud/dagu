@@ -306,10 +306,11 @@ adapter gives the CLI the relay address as its base URL.
   [Binding](093-model-connections.md#binding) treats as secret becomes as
   many `*` as it has bytes, in the names and values of the headers and in
   the body. This covers each value as sent, in any letter case, with any
-  of its characters percent-encoded up to three times, and in every
-  JSON-escaped form of it, such as one with `\/` or `\uXXXX` escapes. The
-  part of a base URL or of the models URL past its origin is masked, bare
-  and inside a URL, except a path that a preset of Spec 093
+  of its characters percent-encoded once, and in every JSON-escaped form
+  of it, such as one with `\/` or `\uXXXX` escapes. The path of a base URL
+  or of the models URL past its origin is masked as stored and decoded,
+  bare and inside a URL, and also without its leading slash when it has
+  more than one segment, except a path that a preset of Spec 093
   [Presets](093-model-connections.md#presets) publishes as the path of
   its default base URL, such as `/v1`: such a path is public for every
   connection, whichever preset it uses. Paths compare without a trailing
@@ -538,7 +539,7 @@ output.
 | `request_too_large` | 413 | `error` | The body or the headers are over the limit |
 | `response_too_large` | 502 | `error` | The answer is over the limit |
 | `too_many_streams` | 503 | `error` | A limit of open streams is reached |
-| `connection_unavailable` | 503 | `error` | The process cannot read the connection or decrypt its key, or a secret of its URLs still decodes after the three passes that masking undoes |
+| `connection_unavailable` | 503 | `error` | The process cannot read the connection or decrypt its key |
 | `relay_unavailable` | 503 | `error` | The relay cannot reach the gateway |
 | `upstream_error` | 502 | `error` | The connection, the TLS, or the protocol to the provider failed, the provider redirected, or its answer has a content encoding other than `identity` |
 | `upstream_timeout` | 504 | `error` | A timeout of the gateway ended the call |

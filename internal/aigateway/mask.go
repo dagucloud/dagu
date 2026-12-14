@@ -19,8 +19,7 @@ import (
 const maxEscapes = 3
 
 // masker finds the copies of its secrets in a text: each secret in any
-// letter case, with any of its characters percent-encoded up to as many
-// times as the echo check of the models reader decodes, and in every
+// letter case, with any of its characters percent-encoded once, and in every
 // JSON-escaped form of it, up to two levels of JSON strings. Each byte of a
 // copy becomes '*', so a text keeps its length.
 type masker struct {
@@ -35,9 +34,8 @@ type atom []spelling
 type spelling struct {
 	// raw is the character's UTF-8 bytes.
 	raw []byte
-	// percent are raw percent-encoded once, then again up to maxEchoDecodes
-	// times, with lower-case hex digits.
-	percent [][]byte
+	// percent is raw percent-encoded, with lower-case hex digits.
+	percent []byte
 	// escapes are the forms that follow a run of backslashes: the \u escape
 	// of the first UTF-16 code unit, and the short escape of a character that
 	// JSON has one for.
@@ -75,14 +73,8 @@ func newMasker(secrets []string) *masker {
 // newSpelling returns the forms of the character r.
 func newSpelling(r rune) spelling {
 	s := spelling{raw: utf8.AppendRune(nil, r)}
-	prefix := "%"
-	for range maxEchoDecodes {
-		var form []byte
-		for _, b := range s.raw {
-			form = fmt.Appendf(form, "%s%02x", prefix, b)
-		}
-		s.percent = append(s.percent, form)
-		prefix += "25"
+	for _, b := range s.raw {
+		s.percent = fmt.Appendf(s.percent, "%%%02x", b)
 	}
 	if r >= 0x10000 {
 		u := r - 0x10000
@@ -151,10 +143,8 @@ func atomForms(buf []byte, p int, a atom, partial *bool) []int {
 		if end := matchText(buf, p, s.raw, false, partial); end >= 0 {
 			ends = append(ends, end)
 		}
-		for _, form := range s.percent {
-			if end := matchText(buf, p, form, true, partial); end >= 0 {
-				ends = append(ends, end)
-			}
+		if end := matchText(buf, p, s.percent, true, partial); end >= 0 {
+			ends = append(ends, end)
 		}
 		for k := 1; k <= maxEscapes; k++ {
 			q := p + k

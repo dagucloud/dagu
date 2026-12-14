@@ -86,12 +86,12 @@ func TestMaskForms(t *testing.T) {
 			`{"text":"sk-end\\"}`,
 			`{"text":"` + stars(`sk-end\\`) + `"}`,
 		},
-		// A character matches in any letter case and percent-encoded up to
-		// three times, with hex digits in any case.
+		// A character matches in any letter case and percent-encoded, with
+		// hex digits in any case.
 		"percent and letter case": {
 			[]string{"/gw/tok"},
-			`at %2fGW%252Ftok and %25252Fgw/tok`,
-			`at ` + stars(`%2fGW%252Ftok`) + ` and ` + stars(`%25252Fgw/tok`),
+			`at %2fGW%2Ftok and /gw/TOK`,
+			`at ` + stars(`%2fGW%2Ftok`) + ` and ` + stars(`/gw/TOK`),
 		},
 		// A control character matches its JSON short escape.
 		"short escape": {
