@@ -10,7 +10,7 @@ Use these files with an AI agent when authoring, validating, or troubleshooting 
 
 ## References
 
-- [Actions](https://raw.githubusercontent.com/dagucloud/dagu/main/skills/dagu/references/steptypes.md): Load when choosing an action or checking action-specific behavior such as `human.task`, `dag.run`, `parallel`, `git.worktree.*`, `jq.filter`, `js.run`, `router.route`, `file.*`, `xlsx.*`, `state.*`, `template.render`, `chat.completion`, `browser.*`, or `computer.*`
+- [Actions](https://raw.githubusercontent.com/dagucloud/dagu/main/skills/dagu/references/steptypes.md): Load when choosing an action or checking action-specific behavior such as `human.task`, `dag.run`, `parallel`, `git.worktree.*`, `jq.filter`, `js.run`, `router.route`, `file.*`, `xlsx.*`, `state.*`, `template.render`, `chat.completion`, `agent.run`, `browser.*`, or `computer.*`, or the model connections, `mcp_servers`, and `skills` of AI steps
 - [Remote Action Packages](https://raw.githubusercontent.com/dagucloud/dagu/main/skills/dagu/references/dagu-action.md): Load when creating a reusable `dagu-action.yaml` package or checking action input/output schema behavior
 - [Dagu CLI Reference](https://raw.githubusercontent.com/dagucloud/dagu/main/skills/dagu/references/cli.md): Load when choosing or using Dagu CLI commands, including workflow inspection, execution, and cleanup operations, writing or running workflow tests (`*.test.yaml` files and `dagu test`), and browser sessions for building a browser step on a site you have not seen
 - [Context References, Scoped Values, And Step Outputs](https://raw.githubusercontent.com/dagucloud/dagu/main/skills/dagu/references/context.md): Load when using `${context.*}` metadata references or declared step `outputs:`
@@ -23,4 +23,4 @@ Use these files with an AI agent when authoring, validating, or troubleshooting 
 
 ## Optional
 
-- [All files in one document](https://raw.githubusercontent.com/dagucloud/dagu/main/llms-full.txt): Every file above, about 299 KB.
+- [All files in one document](https://raw.githubusercontent.com/dagucloud/dagu/main/llms-full.txt): Every file above, about 320 KB.
