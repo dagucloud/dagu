@@ -125,7 +125,22 @@ func (a *API) a2aRegistry() (*a2apub.Registry, error) {
 			a.a2aErr = fmt.Errorf("find the A2A publishing folder: %w", err)
 			return
 		}
-		a.a2aAgents = a2apub.New(dir, a2apub.ValidatingResolver(a.loadA2ADAG), a.identifyA2ADAG)
+		// identify names the path that a publishing file's DAG reference
+		// finds, the DAG file it resolves to, and where its runs are stored.
+		// The registry reads within one DAG lookup scope, so the lookups of a
+		// request share one walk of the DAG directory.
+		identify := func(ctx context.Context, name string) (string, string, string, error) {
+			entry, err := a.dagRepository.Locate(ctx, name)
+			if err != nil {
+				return "", "", "", err
+			}
+			dag, err := a.dagRepository.GetMetadata(ctx, name)
+			if err != nil {
+				return entry, "", "", err
+			}
+			return entry, dag.Location, filedagrun.DAGDirName(a.config.Paths.DAGRunsDir, dag.Name), nil
+		}
+		a.a2aAgents = a2apub.New(dir, a2apub.ValidatingResolver(a.loadA2ADAG), identify)
 	})
 	return a.a2aAgents, a.a2aErr
 }
@@ -143,20 +158,4 @@ func (a *API) loadA2ADAG(ctx context.Context, name string) (*ir.DAG, error) {
 			dag.Location)
 	}
 	return dag, nil
-}
-
-// identifyA2ADAG names the path that a publishing file's DAG reference finds,
-// the DAG file it resolves to, and where its runs are stored. The registry
-// reads within one DAG lookup scope, so the lookups of a request share one
-// walk of the DAG directory.
-func (a *API) identifyA2ADAG(ctx context.Context, name string) (string, string, string, error) {
-	entry, err := a.dagRepository.Locate(ctx, name)
-	if err != nil {
-		return "", "", "", err
-	}
-	dag, err := a.dagRepository.GetMetadata(ctx, name)
-	if err != nil {
-		return entry, "", "", err
-	}
-	return entry, dag.Location, filedagrun.DAGDirName(a.config.Paths.DAGRunsDir, dag.Name), nil
 }
