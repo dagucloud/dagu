@@ -11,7 +11,6 @@ import (
 	"log/slog"
 	"maps"
 	"os"
-	"slices"
 	"strings"
 	"sync"
 
@@ -257,7 +256,6 @@ func (e *enqueueExecutor) enqueueOne(ctx context.Context, runParams executor.Run
 		ScheduleWindow: rCtx.ScheduleWindow,
 		TargetNodes:    rCtx.TargetNodes,
 		Location:       rCtx.DAG.ChildFile(child.DAG),
-		ParentSecrets:  slices.Sorted(maps.Values(rCtx.EnvScope.AllSecrets())),
 	})
 	if err != nil {
 		return enqueueRunOutput{}, err

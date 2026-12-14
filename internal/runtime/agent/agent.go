@@ -344,10 +344,6 @@ type Agent struct {
 	secretValues map[string]string
 	// parentSecrets are the values of the secrets of the parent run.
 	parentSecrets []string
-	// keptParentSecrets are the values of parentSecrets that the retried
-	// status locates, for a run that dag.enqueue admitted. Each status
-	// locates them again (Spec 103).
-	keptParentSecrets []string
 	// agentStart records the start of an agent CLI of the run, in this
 	// attempt or an earlier one. The status persists it (Spec 103).
 	agentStart *runctx.AgentStart
@@ -630,10 +626,6 @@ func New(
 	if dagRepository != nil {
 		dagLoader = dagRepository
 	}
-	var keptParentSecrets []string
-	if opts.RetryTarget != nil {
-		keptParentSecrets = opts.RetryTarget.ParentSecrets()
-	}
 
 	a := &Agent{
 		cleanupDone:              make(chan struct{}),
@@ -660,8 +652,7 @@ func New(
 		secretReferenceResolver:  secretReferenceResolverForDAG(dag, opts),
 		connectionChecker:        opts.ConnectionChecker,
 		secretValues:             opts.SecretValues,
-		parentSecrets:            append(slices.Clone(opts.ParentSecrets), keptParentSecrets...),
-		keptParentSecrets:        keptParentSecrets,
+		parentSecrets:            slices.Clone(opts.ParentSecrets),
 		agentStart:               runctx.NewAgentStart(opts.RetryTarget != nil && opts.RetryTarget.AgentStepRan),
 		redirectRoot:             opts.RedirectRoot,
 		profileStore:             opts.ProfileStore,
@@ -2053,7 +2044,6 @@ func (a *Agent) Status(ctx context.Context) ir.DAGRunStatus {
 		status := ir.NewStatusBuilder(a.dag).
 			Create(a.dagRunID, runStatus, os.Getpid(), time.Time{}, statusOpts...)
 		status.AgentStepRan = a.agentStart.Ran()
-		status.SetParentSecrets(a.keptParentSecrets)
 		a.maskStatusSecrets(&status)
 		return status
 	}
@@ -2130,7 +2120,6 @@ func (a *Agent) Status(ctx context.Context) ir.DAGRunStatus {
 			opts...,
 		)
 	status.AgentStepRan = a.agentStart.Ran()
-	status.SetParentSecrets(a.keptParentSecrets)
 	a.maskStatusSecrets(&status)
 	return status
 }
@@ -2546,14 +2535,16 @@ func (a *Agent) HandleHTTP(ctx context.Context) sock.HTTPHandlerFunc {
 			// Return the current status of the dag-run.
 			dagStatus := a.Status(ctx)
 			dagStatus.Status = ir.Running
-			a.maskInputSecrets(&dagStatus)
 			statusJSON, err := json.Marshal(dagStatus)
 			if err != nil {
 				encodeError(w, err)
 				return
 			}
 			w.WriteHeader(http.StatusOK)
-			_, _ = w.Write(statusJSON)
+			// Another process of the Dagu user, such as an agent CLI, can
+			// read the socket, so no field of the response holds a secret of
+			// the run (Spec 103).
+			_, _ = w.Write([]byte(a.maskSecrets(string(statusJSON))))
 		case r.Method == http.MethodPost && stopRe.MatchString(r.URL.Path):
 			// Handle Stop request for the dag-run. The stop is recorded
 			// before the reply, so a run still starting up when the caller

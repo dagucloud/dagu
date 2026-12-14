@@ -425,7 +425,6 @@ func (r *Local) Enqueue(ctx context.Context, req executor.EnqueueRequest) (execu
 		ScheduleTime:     req.ScheduleTime,
 		ScheduleWindow:   req.ScheduleWindow,
 		TargetNodes:      req.TargetNodes,
-		ParentSecrets:    req.ParentSecrets,
 	})
 	if err != nil {
 		return executor.EnqueueResult{}, fmt.Errorf("failed to enqueue DAG run: %w", err)

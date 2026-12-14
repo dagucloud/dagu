@@ -61,9 +61,6 @@ type QueueRequest struct {
 	A2AContextID string
 	// TargetNodes narrows the run's steps with nodes to the nodes it names.
 	TargetNodes []string
-	// ParentSecrets holds the values of the secrets of the parent run. The
-	// queued status locates those that its params carry (Spec 103).
-	ParentSecrets []string
 	// BoundWorker is the worker node the run is bound to (BoundWorker), or
 	// empty.
 	BoundWorker string
@@ -230,9 +227,7 @@ func queuedStatus(req QueueRequest, dagRun ir.DAGRunRef, attemptID, logFile, arc
 	}
 	opts = append(opts, ir.WithDates(req.Dates), ir.WithDefaultSlot(req.DefaultSlot))
 
-	status := ir.NewStatusBuilder(req.DAG).Create(req.DAGRunID, ir.Queued, 0, time.Time{}, opts...)
-	status.SetParentSecrets(req.ParentSecrets)
-	return status
+	return ir.NewStatusBuilder(req.DAG).Create(req.DAGRunID, ir.Queued, 0, time.Time{}, opts...)
 }
 
 // queuedStatusWriteResult captures non-fatal status write side effects.
