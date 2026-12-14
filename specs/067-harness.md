@@ -236,9 +236,8 @@ the built-in CLI providers `amp`, `claude`, `cline`, `codex`, `copilot`,
 `cursor`, `droid`, `gemini`, `goose`, `kilo`, `kiro`, `opencode`, `pi` or
 `qwen`, running on the host: not in a container, not on a node target, and not
 as managed OpenCode. An `opencode` step that does not set `managed: true` runs
-the local CLI. When skills are declared, `with.cd` (codex), `with.dir`
-(opencode) and `with.workspace` (cursor) must name the step's working
-directory.
+the local CLI. When skills are declared, `with.cd` (codex) and
+`with.workspace` (cursor) must name the step's working directory.
 
 Before each provider attempt, Dagu installs every skill with the skills
 installer. A lockfile in the `dagu` binary pins the installer and every

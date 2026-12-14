@@ -30,7 +30,7 @@ func init() {
 		SkillAgent: &SkillAgent{ID: "opencode"},
 		Model: &ModelAdapter{
 			Protocols: []connection.Protocol{connection.ProtocolAnthropicMessages, connection.ProtocolOpenAIChat},
-			Conflicts: []string{"attach", "managed", "server"},
+			Conflicts: []string{"managed", "server"},
 			Use:       useOpenCodeConnection,
 			Environ:   openCodeEnvironment,
 			Config:    openCodeConfig,
@@ -60,7 +60,7 @@ func init() {
 
 // openCodeHarness is how harness.run runs opencode.
 var openCodeHarness = Invocation{
-	Binary: "opencode", PrefixArgs: []string{"run"}, WorkDirOption: "dir",
+	Binary: "opencode", PrefixArgs: []string{"run"},
 	Prompt: Prompt{Mode: ir.HarnessPromptModeArg},
 }
 

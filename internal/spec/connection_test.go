@@ -980,14 +980,14 @@ steps:
   - action: harness.run
     with: {provider: pi, connection: openai-team, model: m, extension: ./override.ts, prompt: Review.}
 `, wantErr: conflict + ` "extension"`},
-		{name: "FallbackAttach", yaml: `
+		{name: "FallbackServer", yaml: `
 steps:
   - action: harness.run
     with:
       provider: claude
       prompt: Review.
-      fallback: [{provider: opencode, connection: openai-team, model: m, attach: "http://127.0.0.1:4096"}]
-`, wantErr: "with.fallback[0].attach"},
+      fallback: [{provider: opencode, connection: openai-team, model: m, server: "http://127.0.0.1:4096"}]
+`, wantErr: "with.fallback[0].server"},
 		{name: "StepContainer", yaml: `
 steps:
   - action: harness.run
