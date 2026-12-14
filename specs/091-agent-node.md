@@ -1032,6 +1032,181 @@ failure kind, so a failed attempt has the kind `error` unless the relay of the a
 | A reason of Spec 093 | The gateway of the attempt failed a model request. See [Spec 093](093-model-connections.md#errors). |
 | A reason of Spec 095 | A server of `mcp_servers` failed at use, or its MCP gateway failed. See [Spec 095](095-mcp-servers.md#errors). |
 
+## The provider `qwen`
+
+`qwen` has every capability of [Capabilities](#capabilities), and the built-in tools `read`,
+`write`, `edit` and `shell`. `write` and `edit` turn on only together, since the edit tool of the
+CLI also writes a new file.
+
+The skills of the step reach the agent through the tools `load_skill` and `read_skill_file` of the
+tool bridge, as for [`codex`](#the-provider-codex).
+
+For `max_tool_iterations` set to N, Dagu passes N as `--max-session-turns`. The CLI counts each
+model turn, and not a retry of a request. It ends before turn N+1 with the exit code 53 and no
+result event. The attempt then fails with the kind `error` and the reason `max_tool_iterations`,
+and the step exit code is 53.
+
+Dagu runs the CLI bare (`--bare`). Without it, the CLI reads the settings of the system, the user
+and the project, where an entry of `modelProviders` can send the model requests to another base
+URL. It also loads instruction files and skills of the home and the working directory, and makes
+model requests of its own: a memory request after the answer, and a check of each tool call that
+needs approval. The bare mode keeps all of these out. A setting that decides the model route, the
+tools or the tool bridge is then an argument or a variable of the attempt, which no file of the
+user or the project overrides.
+
+This version does not give:
+
+- the built-in tool `search`: a bare run has no search tool.
+- a tool `write` apart from `edit`: a bare run has no write tool of its own.
+- `effort`: a bare run takes the effort from no flag, variable or setting, so the adapter of
+  `qwen` accepts no level ([Spec 093](093-model-connections.md#clis)).
+- an end of the CLI by itself while the provider limits the rate: the CLI retries a request that
+  gets the status 429 for 10 minutes or more. The timeout of the step ends such a wait.
+- the protocols `openai-responses` and `anthropic-messages` ([Spec
+  093](093-model-connections.md#choosing-the-protocol)): the Responses route of the CLI posts to
+  `/v1/responses`, which the relay does not serve, and the Anthropic route needs another
+  `--auth-type`, which the adapter cannot choose by the protocol.
+
+### Command of `qwen`
+
+| Key | CLI value |
+| --- | --- |
+| `prompt` | The whole stdin of the CLI. Dagu ends stdin after the prompt, so a prompt that starts with `-` is never an option. |
+| `system` | `--append-system-prompt`. The CLI keeps its own prompt. |
+| `connection` | `--auth-type openai`. The adapter of `qwen` points the CLI at the relay of the attempt ([Spec 093](093-model-connections.md#adapters)). |
+| `model` | `--model`. |
+| `effort` | None. See [The provider `qwen`](#the-provider-qwen). |
+| `tools.builtin` | `--exclude-tools` and `--allowed-tools`. See the table below. |
+| `dags` | The tool bridge, as the server `dagu` of `--mcp-config`. See [Tool bridge of `qwen`](#tool-bridge-of-qwen). |
+| `mcp_servers` | The MCP gateway of the step, as the server `dagu_gateway` of `--mcp-config`. See [Tool bridge of `qwen`](#tool-bridge-of-qwen). |
+| `max_tool_calls` | The tool bridge refuses a call over the limit. |
+| `skills` | The tools `load_skill` and `read_skill_file` of the tool bridge. `--append-system-prompt` lists the skills as the section `Skills` of [Spec 090](090-agent-tools.md#use-at-run-time), after the text of `system`. |
+| `max_tool_iterations` | `--max-session-turns`. |
+| `output_schema` | `--json-schema @<file>`: a new file of the attempt that holds the schema as one line, which the CLI can read and cannot change. Dagu removes it with the attempt. |
+| `timeout_sec` | Dagu stops the step. |
+
+Dagu runs `qwen --output-format stream-json --auth-type openai --bare --chat-recording=false`, then
+`--model`, then `--append-system-prompt`, then `--exclude-tools`, then `--allowed-tools`, then
+`--mcp-config`, then `--max-session-turns`, then `--json-schema`. A flag is absent when its key is
+absent, but `--exclude-tools` and `--mcp-config` are always there. Each rule of a tool is one
+argument. The CLI runs in the folder of [Working directory](#working-directory). Its `HOME`,
+`USERPROFILE` and `QWEN_HOME` are the empty config folder of the attempt ([Spec
+093](093-model-connections.md#clis)).
+
+| Setting | Effect |
+| --- | --- |
+| `--bare` | No settings file, instruction file such as `QWEN.md`, skill, hook, extension, or MCP server but those of `--mcp-config` loads. The CLI makes one model request for each turn and none of its own. |
+| `--chat-recording=false` | The CLI keeps no transcript of the session. |
+| `QWEN_CODE_UNATTENDED_RETRY=0` | A model request that keeps failing ends the run after the retries of the CLI, and the CLI does not wait for capacity with no end. |
+| `QWEN_USAGE_STATISTICS_ENABLED=false`, `QWEN_CODE_MODELS_DEV_REFRESH=off` | The CLI sends no usage statistics and fetches no model catalog. |
+
+The CLI also reads the first `.qwen/.env` or `.env` file in its working directory or a folder above
+it, and the `.env` files of its home. A variable from such a file applies only when the
+environment of the CLI does not set it, so no such file changes a variable of this section or of
+the adapter.
+
+| Neutral entry | CLI value |
+| --- | --- |
+| `read` | `read_file` |
+| `write`, `edit` | `edit`, which is also the allow rule `edit` |
+| `shell` | `run_shell_command`. Each allow pattern gives the allow rule `run_shell_command(<pattern>)`, and each deny pattern the same deny rule in `--exclude-tools`. |
+
+`--exclude-tools` names each tool of a bare run that the step does not turn on, of `read_file`,
+`edit`, `notebook_edit`, `run_shell_command`, `get_goal` and `update_goal`, then the deny rules. An
+excluded tool is not offered to the model, and the CLI refuses a call of it. The CLI asks no one:
+it runs `read_file`, `edit` with its allow rule, and a command of the shell that an allow rule
+matches, and refuses any other command. The CLI decides if a command matches, and it refuses a
+command that it reads as a write of a file unless the step also turns on `edit`. The CLI splits a
+rule at each comma, so a shell pattern with a comma fails the attempt before the CLI starts, with
+the reason `command`.
+
+Some text of the prompt and of the working directory reaches the model with no tool:
+
+- The CLI gives the model the names of the folders under its working directory.
+- `@<path>` in the prompt puts the content of that file of the working directory in the prompt.
+- A prompt that starts with a command of the CLI, such as `/clear`, runs that command and does
+  not reach the model. A command that a run without a terminal does not have fails the attempt.
+
+With no built-in tool, the working directory is a new, empty folder, so the first two give nothing.
+
+#### Tool bridge of `qwen`
+
+An attempt gives the CLI its servers with `--mcp-config <file>`, a new file of the attempt with the
+mode 0400, alone in its folder, which Dagu removes with the attempt:
+
+```json
+{"mcpServers":{"dagu":{"httpUrl":"<url>","headers":{"Authorization":"Bearer <secret>"},"trust":true,"timeout":<milliseconds>}}}
+```
+
+| Part | Effect |
+| --- | --- |
+| `httpUrl` | The address of the server. |
+| `headers` | The secret of the server. A bare run expands no variable in the file, so the file holds the secrets of the bridge and of the MCP gateway. |
+| `trust` | The CLI runs each call of a tool of the server and asks no one. |
+| `timeout` | The time limit of the CLI for one call: `timeout_sec` of the step in milliseconds, or 2147483647, the longest that the CLI keeps, for a step with no `timeout_sec` or a longer one. |
+
+The config has no server with no bridge and no `mcp_servers`. The model reaches each tool of the
+bridge as `mcp__dagu__<name>`, and each tool of the MCP gateway as `mcp__dagu_gateway__<tool>`. The
+CLI renames a tool whose name is longer than 63 characters, so a tool of the bridge with a name of
+more than 52 characters, or a gateway tool with a name of more than 44 characters, fails the step
+when it starts.
+
+### Stream of `qwen`
+
+**Check at start.** The CLI reports each MCP server in the event `system/init` (`mcp_servers`, with
+`name` and `status`), and runs on without a server that it cannot reach. The check is that of
+[Stream of `claude`](#stream-of-claude): the server `dagu` needs the status `connected`, and the
+server `dagu_gateway` needs it and a request to the MCP gateway with the secret of the attempt.
+
+**Extraction.** The CLI writes one JSON event per line. Dagu ignores a line that is not JSON. The
+text result is the field `result` of the last event `result`. For a model request that failed, the
+CLI writes an assistant message with a text such as `[API Error: 401 …]`, which is never the
+result. When a line is an object that does not decode, or is longer than Dagu reads, a call can be
+lost: the attempt fails with `no_result`.
+
+**Typed result.** The CLI gives the model the tool `structured_output`, whose input is the schema
+of `output_schema`, and refuses an input that does not match the schema. The channel of the typed
+result is the field `structured_result` of the event `result`. A run whose model gives no typed
+result ends with the terminal reason `structured_output_missing`.
+
+**tool_calls.** The list has each `tool_use` block of the stream, except the tool
+`structured_output`. A call that the CLI refused is in the list.
+
+| Call | Name |
+| --- | --- |
+| `mcp__dagu__<name>` | `<name>` |
+| `mcp__dagu_gateway__<tool>` | `<tool>`, the name that the MCP gateway gives the tool |
+| `read_file` | `read` |
+| `edit` | `edit`, also for a step that names `write` |
+| `run_shell_command` | `shell` |
+| Any other name | The name that the CLI gave |
+
+**Token counts.** The step records the `usage` of each assistant message that reports tokens, one
+model request each. Its input tokens are `input_tokens`, which counts `cache_read_input_tokens`,
+and its output tokens `output_tokens`. The notice of a failed model request reports none.
+
+**Detection with qwen.** The CLI reports no failure kind, so a failed attempt has the kind `error`
+unless the relay of the attempt gives another ([Failure kinds](#failure-kinds)).
+
+| Kind | Case |
+| --- | --- |
+| `ok` | Exit code 0, a result with `subtype: "success"` and `is_error: false`, and Dagu read every line. |
+| `error` | Any other case. |
+
+| Reason | Case |
+| --- | --- |
+| `max_tool_iterations` | The CLI exited with the code 53 and wrote no result: it reached `--max-session-turns`. |
+| `exit` | The CLI exited with a code other than 0 and 53 and wrote no result, such as at a failed start. Or it reported success and exited with a code other than 0. |
+| `no_result` | The CLI exited with the code 0 and wrote no result, or the result has the terminal reason `structured_output_missing`, or Dagu could not read a line. |
+| The terminal reason of the result, such as `api_error`, or else its subtype | The result is an error. |
+| `invalid_json`, `schema_mismatch` | See [Typed result](#typed-result). |
+| `command` | A shell pattern with a comma. See [Command of `qwen`](#command-of-qwen). |
+| `interrupted` | A stop or a timeout of the step ended the CLI. |
+| `bridge_unavailable`, `gateway_unavailable` | The CLI did not reach the tool bridge or the MCP gateway. See [Stream of `qwen`](#stream-of-qwen). |
+| `mcp_config`, `json_schema`, `stdout` | Dagu could not write the MCP config, the schema file or the result. |
+| A reason of Spec 093 | The gateway of the attempt failed a model request. See [Spec 093](093-model-connections.md#errors). |
+| A reason of Spec 095 | A server of `mcp_servers` failed at use, or its MCP gateway failed. See [Spec 095](095-mcp-servers.md#errors). |
+
 ## `agent.run` on a worker
 
 A worker reports whether it supports the contract of this section, for each [provider](#provider)

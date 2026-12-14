@@ -660,6 +660,7 @@ and its consumer accept:
 | `codex` | `openai-responses` |
 | `opencode` | `anthropic-messages`, `openai-chat` |
 | `pi` | `anthropic-messages`, `openai-responses`, `openai-chat` |
+| `qwen` | `openai-chat` |
 
 A step whose connection serves none of its consumer's protocols fails
 admission with `protocol_mismatch`.
@@ -720,6 +721,7 @@ conformance test confirms them.
 | `codex` | `-c model_provider=dagu`, and `model_providers.dagu` with the relay `base_url`, `wire_api = "responses"`, and `env_key`, a variable that holds the relay secret, as command-line overrides, which the CLI reads above its user and project config files | Every `OPENAI_` and `CODEX_` variable, `OPENAI_API_KEY`, `OPENAI_BASE_URL`, and `CODEX_API_KEY` among them. A new, empty `CODEX_HOME` for each attempt, so no login and no user config loads; a project config cannot set the provider | `-m` | `model_reasoning_effort`: the levels the model lists |
 | `opencode` | A `dagu` provider in `OPENCODE_CONFIG_CONTENT`, the only one of `enabled_providers`, with the AI SDK package of the protocol, the relay `baseURL`, and the secret as `{env:<variable>}` | Every `OPENCODE_` variable but `OPENCODE_PERMISSION`, `OPENCODE_AUTH_CONTENT`, `OPENCODE_API_KEY`, `OPENCODE_CONFIG`, and `OPENCODE_CONFIG_DIR` among them. `OPENCODE_DISABLE_PROJECT_CONFIG=1`, so no project config or project `.opencode` folder loads. A new, empty folder for each attempt as `XDG_CONFIG_HOME` and `XDG_DATA_HOME`, so no login and no global config loads | `-m dagu/<model>` | `--variant`, with the model marked as one that reasons, since opencode applies a variant only to such a model |
 | `pi` | A `dagu` provider in a generated `models.json`, with the relay `baseUrl`, the `api` of the protocol, and the secret as `$<variable>`, and a `settings.json` that turns off the retries of the CLI. Both are in a new `PI_CODING_AGENT_DIR` for each attempt, a private folder where the CLI keeps its state and its sessions | `PI_CODING_AGENT_DIR`, `PI_CODING_AGENT_SESSION_DIR`, and `PI_PACKAGE_DIR`, so no login and no user settings load; `--agent-dir` is an `option_conflict`. Project-local files, with `--no-approve`, so no project settings, extensions, packages, or project skills load. Instruction files such as `AGENTS.md`, with `--no-context-files`, and the skills of the user, with `--no-skills` | `--provider dagu --model <model>` | `--thinking`: `low` to `xhigh`, with the model marked as one that reasons, since pi applies a level only to such a model |
+| `qwen` | `--auth-type openai`, with the relay as `OPENAI_BASE_URL` and the secret as `OPENAI_API_KEY` | Every `QWEN_` and `OPENAI_` variable. A new, empty `QWEN_HOME` for each attempt, with `--bare`, so no settings file of the system, the user or the project, no stored login, and no `modelProviders` entry that changes the route loads; `--auth-type`, `--openai-api-key` and `--openai-base-url` are an `option_conflict` | `--model` | None: a bare run takes no effort level, so `effort` fails with `effort_unsupported` |
 
 - The effort select offers the levels that both the CLI and the model
   accept. A level that the CLI does not accept fails validation with
