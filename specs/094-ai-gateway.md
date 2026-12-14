@@ -45,8 +45,8 @@ Implemented so far:
   secret, its checks and refusals, and its end with the attempt, in front
   of the gateway of the local mode in a local run, and of the RPC on a
   worker. An `agent.run` step of `claude` or `codex` uses the same relay
-  in a local run, and the relay of a `codex` step enforces its
-  `max_tool_iterations`.
+  in a local run and on a worker, and the relay of a `codex` step
+  enforces its `max_tool_iterations`.
 - [Version Check](#version-check): a worker reports the consumer `model`,
   so a DAG that uses a model connection goes only to a worker of this
   release. A worker under a coordinator without the RPC fails such a run
@@ -58,8 +58,7 @@ Implemented so far:
   connection goes only to a worker that runs that adapter.
 
 Not implemented yet: the `ai.relay` keys of
-[Configuration](#configuration), and the gateway's use by `agent.run` on
-a worker. The points that are not
+[Configuration](#configuration). The points that are not
 decided are in [Open Items](#open-items).
 
 This spec is the companion of [Spec 093: Model

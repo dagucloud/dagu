@@ -70,7 +70,8 @@ Implemented:
   the tools of the bridge with the source `dag:<name>`.
 
 Not implemented yet: the store of the versions of a skill; the key
-`tool_for`; and the inline entry of `mcp_servers`. Each change that
+`tool_for`; the inline entry of `mcp_servers`; and the
+[UI contract](#ui-contract). Each change that
 implements a part of this spec updates this status.
 
 ## Scope
@@ -582,10 +583,30 @@ tool. Each kind has one label: `DAG`, `MCP` or `Built-in`. Each place of the
 editor that shows a tool uses the same label for its kind. A chat step takes
 DAG tools and MCP servers. An agent step takes DAG tools, MCP servers and the
 built-in tools of its provider. The run view shows the tools of a step
-read-only.
+read-only, as the DAG of the run defines them. It shows no count of calls for
+each tool in this version.
+
+The canvas draws the slots of [Spec 091](091-agent-node.md#ui-contract) beside
+a `chat.completion` node and an `agent.run` node. A `harness.run` node has no
+slots. In a graph from top to bottom, the Model slot sits to the left of the
+node, and the Skills slot, then the Tools slot, sit to the right. In a graph
+from left to right, the Model slot sits above the node, and the Skills slot,
+then the Tools slot, sit below.
+
+The editor form of a `chat.completion` step has the sections of an agent node
+([Spec 091](091-agent-node.md#ui-contract)), and an Options section. Its
+Prompt section has the keys `prompt` and `messages`. Its Tools section shows
+the DAG tools of `dags` and the servers of `mcp_servers`. Its Limits section
+has the keys `max_tools`, `tool_result_max_bytes` and `max_tool_iterations`.
+Its Options section has the sampling keys `temperature`, `top_p` and
+`max_tokens`.
 
 The editor shows a note on a step with the list form of `tools`. It writes the
 key `dags` when the author edits the step for the first time.
+
+The editor shows the `params` of an entry of `dags` read-only, with the action
+"Edit this in YAML". The form does not edit `params` until D03 (#4189) decides
+`from_ai` on `agent.run`.
 
 The editor offers the skills that the API of
 [Spec 096](096-skills.md#the-api) lists. A pick writes the name in
