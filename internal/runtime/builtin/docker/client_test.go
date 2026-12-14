@@ -1978,7 +1978,7 @@ func TestClientExec_SendsStdin(t *testing.T) {
 
 	var stdout strings.Builder
 	exitCode, err := runWithin(t, func() (int, error) {
-		return cli.Exec(context.Background(), []string{"cat"}, strings.NewReader(stdinTestInput), &stdout, io.Discard, nativeExecOptions())
+		return cli.Exec(context.Background(), []string{"cat"}, []byte(stdinTestInput), &stdout, io.Discard, nativeExecOptions())
 	})
 
 	require.NoError(t, err)
@@ -2052,7 +2052,7 @@ func TestClientRun_SendsStdinToNewContainer(t *testing.T) {
 
 	var stdout strings.Builder
 	exitCode, err := runWithin(t, func() (int, error) {
-		return cli.Run(context.Background(), []string{"cat"}, strings.NewReader(stdinTestInput), &stdout, io.Discard)
+		return cli.Run(context.Background(), []string{"cat"}, []byte(stdinTestInput), &stdout, io.Discard)
 	})
 
 	require.NoError(t, err)

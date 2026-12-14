@@ -301,7 +301,7 @@ func deepseekCommand(in Input) (Command, error) {
 	return Command{
 		Args: slices.Concat(deepseekProfile, in.MCP.Args,
 			[]string{"--" + deepseekPatchFlag, patch, "--approval-policy", "never", "--json", "--", "-"}),
-		Stdin: strings.NewReader(in.Prompt),
+		Stdin: []byte(in.Prompt),
 	}, nil
 }
 

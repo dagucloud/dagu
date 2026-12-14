@@ -4,6 +4,7 @@
 package harness
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -601,7 +602,7 @@ func (e *harnessExecutor) runHostSubprocessOnce(ctx context.Context, cfg provide
 	return out, err
 }
 
-func (e *harnessExecutor) invocationCommand(ctx context.Context, cfg providerConfig, args []string, stdin io.Reader, stdout *os.File, stderr io.Writer) (*exec.Cmd, error) {
+func (e *harnessExecutor) invocationCommand(ctx context.Context, cfg providerConfig, args []string, stdin []byte, stdout *os.File, stderr io.Writer) (*exec.Cmd, error) {
 	envs := runtime.AllEnvsMap(ctx)
 	binaryPath, err := resolveBinaryPath(cfg.binaryName(), e.workDir, envs)
 	if err != nil {
@@ -628,7 +629,7 @@ func (e *harnessExecutor) invocationCommand(ctx context.Context, cfg providerCon
 	cmd.Stdout = stdout
 	cmd.Stderr = stderr
 	if stdin != nil {
-		cmd.Stdin = stdin
+		cmd.Stdin = bytes.NewReader(stdin)
 	}
 	return cmd, nil
 }
@@ -1507,7 +1508,7 @@ func (cfg providerConfig) binaryName() string {
 	return cfg.invocation().Binary
 }
 
-func (cfg providerConfig) buildInvocation(prompt, script string) ([]string, io.Reader, error) {
+func (cfg providerConfig) buildInvocation(prompt, script string) ([]string, []byte, error) {
 	args, stdin, err := cfg.invocation().Args(agentcli.Attempt{Options: cfg.flags, Args: cfg.args}, prompt, script)
 	if err != nil {
 		return nil, nil, fmt.Errorf("harness: %w for provider %q", err, cfg.name)

@@ -4,7 +4,6 @@
 package agentcli
 
 import (
-	"io"
 	"testing"
 
 	"github.com/dagucloud/dagu/v2/internal/connection"
@@ -70,9 +69,7 @@ func TestQwenCommand(t *testing.T) {
 		"--max-session-turns", "4",
 		"--json-schema", "@/tmp/b/schema.json",
 	}, command.Args)
-	stdin, err := io.ReadAll(command.Stdin)
-	require.NoError(t, err)
-	assert.Equal(t, "-review the diff", string(stdin))
+	assert.Equal(t, "-review the diff", string(command.Stdin))
 
 	// qwen splits a rule at each comma, so such a pattern cannot pass.
 	in.Tools.Builtin.Shell.Allow = []string{"echo a,b"}

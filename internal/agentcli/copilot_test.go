@@ -4,7 +4,6 @@
 package agentcli
 
 import (
-	"io"
 	"os"
 	"path/filepath"
 	"testing"
@@ -56,9 +55,7 @@ func TestCopilotCommand(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	prompt, err := io.ReadAll(command.Stdin)
-	require.NoError(t, err)
-	assert.Equal(t, "--help with the review", string(prompt))
+	assert.Equal(t, "--help with the review", string(command.Stdin))
 	assert.Contains(t, command.Args, "--available-tools=view,create,apply_patch,edit,dagu-lookup")
 	assert.Contains(t, command.Args, "--agent=dagu")
 	agent, err := os.ReadFile(filepath.Join(home, "agents", "dagu.agent.md"))

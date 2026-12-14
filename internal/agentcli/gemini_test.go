@@ -5,7 +5,6 @@ package agentcli
 
 import (
 	"encoding/json"
-	"io"
 	"path/filepath"
 	"testing"
 	"time"
@@ -124,9 +123,7 @@ func TestGeminiCommand(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, []string{"--output-format", "stream-json", "--skip-trust", "--model", "gemini-3-pro-preview"}, command.Args)
 	assert.Equal(t, []string{"GEMINI_CLI_HOME=" + filepath.Join("/config", "agent"), "GEMINI_SYSTEM_MD=false"}, command.Env)
-	prompt, err := io.ReadAll(command.Stdin)
-	require.NoError(t, err)
-	assert.Equal(t, "-review $HOME", string(prompt))
+	assert.Equal(t, "-review $HOME", string(command.Stdin))
 
 	for _, name := range []string{".gemini/settings.json", "agent/.gemini/settings.json"} {
 		settings := parseGeminiSettings(t, files[name])

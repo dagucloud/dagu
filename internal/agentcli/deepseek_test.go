@@ -5,7 +5,6 @@ package agentcli
 
 import (
 	"encoding/json"
-	"io"
 	"path/filepath"
 	"testing"
 	"time"
@@ -97,9 +96,7 @@ func TestDeepseekCommand(t *testing.T) {
 		"--profile", "headless", "--patch", "/read-only/mcp.yml", "--patch", "/read-only/dagu.yml",
 		"--approval-policy", "never", "--json", "--", "-",
 	}, command.Args)
-	prompt, err := io.ReadAll(command.Stdin)
-	require.NoError(t, err)
-	assert.Equal(t, "-review {{ x }}", string(prompt))
+	assert.Equal(t, "-review {{ x }}", string(command.Stdin))
 
 	var rows []struct {
 		ID       string          `json:"id"`

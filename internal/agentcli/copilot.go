@@ -185,7 +185,7 @@ func copilotCommand(in Input) (Command, error) {
 		}
 		args = append(args, "--agent="+copilotAgentName)
 	}
-	return Command{Args: args, Stdin: strings.NewReader(in.Prompt)}, nil
+	return Command{Args: args, Stdin: []byte(in.Prompt)}, nil
 }
 
 // copilotToolArgs returns --available-tools with the built-in tools of

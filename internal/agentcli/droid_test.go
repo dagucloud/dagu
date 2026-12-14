@@ -5,7 +5,6 @@ package agentcli
 
 import (
 	"encoding/json"
-	"io"
 	"math"
 	"testing"
 	"time"
@@ -99,9 +98,7 @@ func TestDroidCommand(t *testing.T) {
 		"--only-tools", "ToolSearch,Read,Grep,Glob,LS,MCP:dagu",
 		"--append-system-prompt-file", "/read-only/system.md",
 	}, command.Args)
-	prompt, err := io.ReadAll(command.Stdin)
-	require.NoError(t, err)
-	assert.Equal(t, "-review the diff", string(prompt))
+	assert.Equal(t, "-review the diff", string(command.Stdin))
 }
 
 // The mcp.json of an attempt in the home of droid names each server with

@@ -359,8 +359,8 @@ func (c *Client) Close(ctx context.Context) {
 }
 
 // Exec executes the command in the running container. A non-nil stdin is the
-// command's standard input.
-func (c *Client) Exec(ctx context.Context, cmd []string, stdin io.Reader, stdout, stderr io.Writer, opts ExecOptions) (int, error) {
+// whole standard input of the command.
+func (c *Client) Exec(ctx context.Context, cmd []string, stdin []byte, stdout, stderr io.Writer, opts ExecOptions) (int, error) {
 	c.mu.Lock()
 	if c.containerID == "" {
 		c.mu.Unlock()
@@ -602,8 +602,8 @@ func (c *Client) StopContainerKeepAlive(ctx context.Context) {
 }
 
 // Run executes the command in the container and returns exit code. A non-nil
-// stdin is the command's standard input.
-func (c *Client) Run(ctx context.Context, cmd []string, stdin io.Reader, stdout, stderr io.Writer) (int, error) {
+// stdin is the whole standard input of the command.
+func (c *Client) Run(ctx context.Context, cmd []string, stdin []byte, stdout, stderr io.Writer) (int, error) {
 	logger.Debug(ctx, "Docker: Run started",
 		slog.Any("cmd", cmd),
 		slog.String("containerID", c.containerID),
@@ -995,7 +995,7 @@ func wrapCommandWithShell(shell, cmd []string) []string {
 	return append(shellWithFlag, cmdString)
 }
 
-func (c *Client) execInContainer(ctx context.Context, cli *client.Client, cmd []string, stdin io.Reader, stdout, stderr io.Writer, opts ExecOptions) (int, error) {
+func (c *Client) execInContainer(ctx context.Context, cli *client.Client, cmd []string, stdin []byte, stdout, stderr io.Writer, opts ExecOptions) (int, error) {
 	// Get container ID from context
 	c.mu.Lock()
 	containerID := c.containerID
@@ -1148,14 +1148,14 @@ func (c *Client) execInContainer(ctx context.Context, cli *client.Client, cmd []
 	}
 }
 
-// sendStdin copies stdin to an attached stream in the background, then closes
+// sendStdin writes stdin to an attached stream in the background, then closes
 // the write side of the stream, which the daemon passes on to the process as
-// the end of its input. The returned func closes the stream and waits for the
-// copy to end.
-func sendStdin(ctx context.Context, stream *client.HijackedResponse, stdin io.Reader) func() {
+// the end of its input. The returned func closes the stream, which ends a
+// write that the process does not read, and waits for the write to end.
+func sendStdin(ctx context.Context, stream *client.HijackedResponse, stdin []byte) func() {
 	var wg sync.WaitGroup
 	wg.Go(func() {
-		_, err := io.Copy(stream.Conn, stdin)
+		_, err := stream.Conn.Write(stdin)
 		if closeErr := stream.CloseWrite(); err == nil {
 			err = closeErr
 		}

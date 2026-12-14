@@ -248,7 +248,7 @@ func geminiCommand(in Input) (Command, error) {
 			// No .env file replaces the system prompt of the CLI.
 			"GEMINI_SYSTEM_MD=false",
 		},
-		Stdin: strings.NewReader(in.Prompt),
+		Stdin: []byte(in.Prompt),
 	}, nil
 }
 

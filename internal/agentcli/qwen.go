@@ -185,7 +185,7 @@ func qwenCommand(in Input) (Command, error) {
 	// config folder of the attempt. Node takes the home from USERPROFILE
 	// on Windows.
 	env := append(slices.Clone(qwenAgentEnv), "HOME="+in.ConfigDir, "USERPROFILE="+in.ConfigDir)
-	return Command{Args: args, Env: env, Stdin: strings.NewReader(in.Prompt)}, nil
+	return Command{Args: args, Env: env, Stdin: []byte(in.Prompt)}, nil
 }
 
 // qwenToolArgs returns --exclude-tools with each tool of qwenBareTools that

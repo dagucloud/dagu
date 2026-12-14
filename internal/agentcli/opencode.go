@@ -426,7 +426,7 @@ func openCodeCommand(in Input) (Command, error) {
 	return Command{
 		Args:  args,
 		Env:   []string{openCodeConfigEnv + "=" + path},
-		Stdin: strings.NewReader(in.Prompt),
+		Stdin: []byte(in.Prompt),
 	}, nil
 }
 

@@ -71,7 +71,7 @@ func TestBuiltinProviderInvocations(t *testing.T) {
 			args, stdin, err := configs[0].buildInvocation("hello", "context")
 			require.NoError(t, err)
 			assert.Equal(t, tt.expectedArgs, args)
-			assert.Equal(t, tt.expectedStdin, mustReadAll(t, stdin))
+			assert.Equal(t, tt.expectedStdin, string(stdin))
 		})
 	}
 }
@@ -1536,7 +1536,7 @@ func TestResolveProvider(t *testing.T) {
 		args, stdin, err := cfg.buildInvocation("hello", "context")
 		require.NoError(t, err)
 		assert.Equal(t, []string{"-p", "hello"}, args)
-		assert.Equal(t, "context", mustReadAll(t, stdin))
+		assert.Equal(t, "context", string(stdin))
 	})
 
 	t.Run("custom_definition_shadows_builtin", func(t *testing.T) {
@@ -1556,7 +1556,7 @@ func TestResolveProvider(t *testing.T) {
 		args, stdin, err := cfg.buildInvocation("hello", "context")
 		require.NoError(t, err)
 		assert.Equal(t, []string{"run", "--prompt", "hello", "--model", "gemini-2.5-pro"}, args)
-		assert.Equal(t, "context", mustReadAll(t, stdin))
+		assert.Equal(t, "context", string(stdin))
 	})
 
 	t.Run("deleted_definition_reveals_builtin", func(t *testing.T) {
@@ -1723,7 +1723,7 @@ func TestProviderConfigBuildInvocation(t *testing.T) {
 		args, stdin, err := cfg.buildInvocation("hello", "context")
 		require.NoError(t, err)
 		assert.Equal(t, []string{"run", "hello", "--model", "gemini-2.5-pro"}, args)
-		assert.Equal(t, "context", mustReadAll(t, stdin))
+		assert.Equal(t, "context", string(stdin))
 	})
 
 	t.Run("arg_mode_after_flags", func(t *testing.T) {
@@ -1745,7 +1745,7 @@ func TestProviderConfigBuildInvocation(t *testing.T) {
 		args, stdin, err := cfg.buildInvocation("hello", "context")
 		require.NoError(t, err)
 		assert.Equal(t, []string{"exec", "-model", "sonnet", "hello"}, args)
-		assert.Equal(t, "context", mustReadAll(t, stdin))
+		assert.Equal(t, "context", string(stdin))
 	})
 
 	t.Run("flag_mode", func(t *testing.T) {
@@ -1775,7 +1775,7 @@ func TestProviderConfigBuildInvocation(t *testing.T) {
 			"--allowedTool", "shell(git:*)",
 			"--model", "gemini-2.5-pro",
 		}, args)
-		assert.Equal(t, "context", mustReadAll(t, stdin))
+		assert.Equal(t, "context", string(stdin))
 	})
 
 	t.Run("stdin_mode", func(t *testing.T) {
@@ -1796,7 +1796,7 @@ func TestProviderConfigBuildInvocation(t *testing.T) {
 		args, stdin, err := cfg.buildInvocation("hello", "context")
 		require.NoError(t, err)
 		assert.Equal(t, []string{"run", "--model", "o3"}, args)
-		assert.Equal(t, "hello\n\ncontext", mustReadAll(t, stdin))
+		assert.Equal(t, "hello\n\ncontext", string(stdin))
 	})
 }
 
@@ -2644,17 +2644,6 @@ func writeHarnessTestBinary(t *testing.T, name, content string) string {
 	path := filepath.Join(t.TempDir(), name)
 	require.NoError(t, os.WriteFile(path, []byte(content), 0o755))
 	return path
-}
-
-func mustReadAll(t *testing.T, reader io.Reader) string {
-	t.Helper()
-
-	if reader == nil {
-		return ""
-	}
-	data, err := io.ReadAll(reader)
-	require.NoError(t, err)
-	return string(data)
 }
 
 func mustFallback(t *testing.T, value any) []map[string]any {

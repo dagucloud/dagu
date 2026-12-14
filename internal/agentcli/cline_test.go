@@ -5,7 +5,6 @@ package agentcli
 
 import (
 	"encoding/json"
-	"io"
 	"os"
 	"path/filepath"
 	"testing"
@@ -80,9 +79,7 @@ func TestClineCommand(t *testing.T) {
 		"--config", agentDir, "--data-dir", filepath.Join(home, "data"),
 		"--model", "claude-sonnet", "--thinking", "high",
 	}, command.Args)
-	stdin, err := io.ReadAll(command.Stdin)
-	require.NoError(t, err)
-	assert.Equal(t, "-review the notes", string(stdin))
+	assert.Equal(t, "-review the notes", string(command.Stdin))
 	assert.Contains(t, command.Env, "HOME="+home)
 	assert.Contains(t, command.Env, "USERPROFILE="+home)
 

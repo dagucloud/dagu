@@ -280,7 +280,7 @@ func codexCommand(in Input) (Command, error) {
 	return Command{
 		Args:  append(args, "--", "-"),
 		Env:   []string{codexUserHomeEnv + "=" + in.ConfigDir},
-		Stdin: strings.NewReader(in.Prompt),
+		Stdin: []byte(in.Prompt),
 	}, nil
 }
 

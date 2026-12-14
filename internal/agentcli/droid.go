@@ -247,7 +247,7 @@ func droidCommand(in Input) (Command, error) {
 	if in.SystemFile != "" {
 		args = append(args, "--append-system-prompt-file", in.SystemFile)
 	}
-	return Command{Args: args, Stdin: strings.NewReader(in.Prompt)}, nil
+	return Command{Args: args, Stdin: []byte(in.Prompt)}, nil
 }
 
 // droidToolList returns the tools of droid that an attempt of in turns on:

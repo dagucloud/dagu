@@ -5,7 +5,6 @@ package agentcli
 
 import (
 	"fmt"
-	"io"
 	"slices"
 	"sort"
 	"strconv"
@@ -81,7 +80,7 @@ func Custom(def *ir.HarnessDefinition) Invocation {
 // prompt and the script of the step. The script is the stdin unless the CLI
 // folds it after the prompt; a CLI that reads its prompt from stdin gets both
 // there. stdin is nil when the CLI gets nothing on it.
-func (inv Invocation) Args(a Attempt, prompt, script string) ([]string, io.Reader, error) {
+func (inv Invocation) Args(a Attempt, prompt, script string) ([]string, []byte, error) {
 	if inv.FoldScript || inv.Prompt.Mode == ir.HarnessPromptModeStdin {
 		prompt, script = FoldScript(prompt, script), ""
 	}
@@ -94,7 +93,7 @@ func (inv Invocation) Args(a Attempt, prompt, script string) ([]string, io.Reade
 	case ir.HarnessPromptModeFlag:
 		promptArgs = []string{inv.Prompt.Flag, prompt}
 	case ir.HarnessPromptModeStdin:
-		return append(args, flags...), strings.NewReader(prompt), nil
+		return append(args, flags...), []byte(prompt), nil
 	default:
 		return nil, nil, fmt.Errorf("unsupported prompt_mode %q", inv.Prompt.Mode)
 	}
@@ -106,7 +105,7 @@ func (inv Invocation) Args(a Attempt, prompt, script string) ([]string, io.Reade
 	if script == "" {
 		return args, nil, nil
 	}
-	return args, strings.NewReader(script), nil
+	return args, []byte(script), nil
 }
 
 // Flags returns the options as arguments of the CLI: those of LeadingKeys

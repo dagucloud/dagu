@@ -5,7 +5,6 @@ package agentcli
 
 import (
 	"encoding/json"
-	"io"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -161,9 +160,7 @@ func TestOpenCodeCommand(t *testing.T) {
 		"run", "--format", "json", "--agent", "dagu", "--model", "dagu/claude-sonnet-4-6#high", "--standalone", "--title", "dagu",
 	}, command.Args)
 	assert.Equal(t, []string{"OPENCODE_CONFIG=/read-only/opencode.json"}, command.Env)
-	stdin, err := io.ReadAll(command.Stdin)
-	require.NoError(t, err)
-	assert.Equal(t, "-review the diff", string(stdin))
+	assert.Equal(t, "-review the diff", string(command.Stdin))
 	assert.JSONEq(t, `{
 		"agents": {"dagu": {"mode": "primary", "permissions": [
 			{"action": "*", "resource": "*", "effect": "deny"},

@@ -259,9 +259,9 @@ type Command struct {
 	// Env holds the variables that the environment of the CLI gets after
 	// those of the model adapter, each in place of any of the same name.
 	Env []string
-	// Stdin is the stdin of the CLI, or nil for none. A CLI that reads its
-	// prompt from stdin gets it here.
-	Stdin io.Reader
+	// Stdin is the whole stdin of the CLI, or nil for none. A CLI that reads
+	// its prompt from stdin gets it here.
+	Stdin []byte
 }
 
 // Transcript is what an attempt takes from the stdout of its CLI.
