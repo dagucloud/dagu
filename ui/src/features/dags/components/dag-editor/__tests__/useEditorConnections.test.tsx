@@ -235,23 +235,21 @@ describe('useEditorConnections', () => {
     await waitFor(() => expect(getTools).toHaveBeenCalledTimes(1));
   });
 
-  // A rotation or a reconnect can change the tools that the server lists.
-  it('lists the tools again when the connection changes', async () => {
+  // A rotation can change the tools that the server lists, also when the
+  // status stays connected.
+  it('lists the tools again when the credential changes', async () => {
+    const rotated = (generation: number) =>
+      useQueryMock.mockReturnValue({
+        data: {
+          connections: [{ ...tracker, status: 'connected', generation }],
+        },
+        mutate,
+      });
+    rotated(1);
     const { rerender } = renderConnections('local', 'connection: tracker\n');
     await waitFor(() => expect(getTools).toHaveBeenCalledTimes(1));
 
-    useQueryMock.mockReturnValue({
-      data: {
-        connections: [
-          {
-            ...tracker,
-            status: 'connected',
-            updatedAt: '2026-12-14T00:00:00Z',
-          },
-        ],
-      },
-      mutate,
-    });
+    rotated(2);
     rerender({ spec: 'connection: tracker\n' });
     await waitFor(() => expect(getTools).toHaveBeenCalledTimes(2));
   });

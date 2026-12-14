@@ -126,9 +126,9 @@ export function useEditorConnections(
   const connections = enabled ? data?.connections : undefined;
   const choicesRevision = useChoicesRevision(saved?.spec, connections);
 
-  // Tools by workspace, name, and state of the connection: another DAG's
-  // workspace has its own connections, and a connection that changes, as
-  // by a rotation or a reconnect, lists its tools anew. A key without an
+  // Tools by workspace, name, status, and credential generation: another
+  // DAG's workspace has its own connections, and a connection whose
+  // credential changes, as by a rotation or a reconnect, lists anew. A key without an
   // entry is not asked yet.
   const [tools, setTools] = React.useState<
     Record<string, EditorConnectionTools>
@@ -141,7 +141,7 @@ export function useEditorConnections(
   const toolsKey = React.useCallback(
     (name: string) => {
       const listed = connections?.find((c) => c.name === name);
-      return JSON.stringify([scope, name, listed?.status, listed?.updatedAt]);
+      return JSON.stringify([scope, name, listed?.status, listed?.generation]);
     },
     [connections, scope]
   );
