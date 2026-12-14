@@ -170,7 +170,8 @@ substitutions `$(...)` that Dagu evaluates in its fields run as the Dagu user.
 
 The sandbox protects the Dagu user only while the agent runs. A later step that runs a file that
 the agent changed, such as `npm test` after the agent step, runs the agent's code as the Dagu user,
-with that step's secrets. Dagu does not prevent it. Put checks that run the agent's output inside
+with that step's secrets. A step that runs in a container, over SSH or through another executor is
+the same: a DAG with an agent step gives it no other rule. Dagu does not prevent it. Put checks that run the agent's output inside
 the agent step, or in a separate run.
 
 ## Host configuration
