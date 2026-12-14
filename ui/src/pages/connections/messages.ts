@@ -439,8 +439,8 @@ export const connectionMessages = defineMessages({
       'A workspace with uppercase letters cannot hold connections, since DAG workspace labels are lowercased.',
     'Each project created later': 'Each project created later',
     'Sign in': 'Sign in',
-    'Sign in with OAuth, for a server that follows the MCP authorization spec.':
-      'Sign in with OAuth, for a server that follows the MCP authorization spec.',
+    'Sign in with OAuth, for a server that follows the MCP specification for sign-in.':
+      'Sign in with OAuth, for a server that follows the MCP specification for sign-in.',
     'A token that Dagu sends as authorization: Bearer.':
       'A token that Dagu sends as authorization: Bearer.',
     Headers: 'Headers',
@@ -893,7 +893,7 @@ export const connectionMessages = defineMessages({
       '含大写字母的工作区不能拥有连接，因为 DAG 的工作区标签会转为小写。',
     'Each project created later': '之后创建的每个项目',
     'Sign in': '登录',
-    'Sign in with OAuth, for a server that follows the MCP authorization spec.':
+    'Sign in with OAuth, for a server that follows the MCP specification for sign-in.':
       '通过 OAuth 登录，适用于遵循 MCP 授权规范的服务器。',
     'A token that Dagu sends as authorization: Bearer.':
       'Dagu 以 authorization: Bearer 发送的令牌。',
@@ -1366,7 +1366,7 @@ export const connectionMessages = defineMessages({
       '大文字を含むワークスペースは接続を持てません。DAG のワークスペースラベルは小文字になるためです。',
     'Each project created later': '今後作成される各プロジェクト',
     'Sign in': 'サインイン',
-    'Sign in with OAuth, for a server that follows the MCP authorization spec.':
+    'Sign in with OAuth, for a server that follows the MCP specification for sign-in.':
       'OAuth でサインインします。MCP 認可仕様に従うサーバー向けです。',
     'A token that Dagu sends as authorization: Bearer.':
       'Dagu が authorization: Bearer として送るトークン。',
@@ -1849,7 +1849,7 @@ export const connectionMessages = defineMessages({
       'Ein Arbeitsbereich mit Großbuchstaben kann keine Verbindungen haben, da DAG-Arbeitsbereichslabels kleingeschrieben werden.',
     'Each project created later': 'Jedes später erstellte Projekt',
     'Sign in': 'Anmelden',
-    'Sign in with OAuth, for a server that follows the MCP authorization spec.':
+    'Sign in with OAuth, for a server that follows the MCP specification for sign-in.':
       'Mit OAuth anmelden, für einen Server, der der MCP-Autorisierungsspezifikation folgt.',
     'A token that Dagu sends as authorization: Bearer.':
       'Ein Token, das Dagu als authorization: Bearer sendet.',
@@ -2333,10 +2333,10 @@ export const connectionMessages = defineMessages({
       'Un espace de travail avec des majuscules ne peut pas avoir de connexions, car les libellés d’espace de travail des DAG sont en minuscules.',
     'Each project created later': 'Chaque projet créé plus tard',
     'Sign in': 'Se connecter',
-    'Sign in with OAuth, for a server that follows the MCP authorization spec.':
+    'Sign in with OAuth, for a server that follows the MCP specification for sign-in.':
       'Se connecter avec OAuth, pour un serveur qui suit la spécification d’autorisation MCP.',
     'A token that Dagu sends as authorization: Bearer.':
-      'Un jeton que Dagu envoie comme authorization: Bearer.',
+      'Un jeton que Dagu envoie dans l’en-tête authorization, avec le schéma Bearer.',
     Headers: 'En-têtes',
     'Fixed headers, such as an API key header.':
       'Des en-têtes fixes, comme un en-tête de clé d’API.',
@@ -2367,6 +2367,6 @@ export const connectionMessages = defineMessages({
     'Rotate credentials': 'Renouveler les identifiants',
     'Credential rejected': 'Identifiants refusés',
     'Remove {name}? Its credential and tool list are deleted, and DAGs that name it fail when they start.':
-      'Retirer {name} ? Ses identifiants et sa liste d’outils sont supprimés, et les DAG qui la nomment échouent au démarrage.',
+      'Supprimer {name}\u00a0? Ses identifiants et sa liste d’outils sont supprimés, et les DAG qui la nomment échouent au démarrage.',
   },
 });

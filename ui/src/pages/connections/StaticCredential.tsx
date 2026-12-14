@@ -133,7 +133,7 @@ export function CredentialChoice({
       [MCPCredential.signIn]: {
         label: ts('Sign in'),
         description: ts(
-          'Sign in with OAuth, for a server that follows the MCP authorization spec.'
+          'Sign in with OAuth, for a server that follows the MCP specification for sign-in.'
         ),
       },
       [MCPCredential.token]: {
