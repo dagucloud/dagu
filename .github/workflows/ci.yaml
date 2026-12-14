@@ -204,7 +204,7 @@ jobs:
 
             # The tests of agent runs on a sandbox worker, as root.
             case "${file}" in
-              internal/runtime/sandbox/*|internal/runtime/builtin/harness/*|internal/service/worker/*|internal/service/coordinator/*|internal/dispatch/*|conformance/spec092_agent_workers/*|.github/workflows/ci.yaml)
+              internal/runtime/sandbox/*|internal/runtime/builtin/harness/*|internal/service/worker/*|internal/service/coordinator/*|internal/service/scheduler/*|internal/dispatch/*|conformance/spec092_agent_workers/*|.github/workflows/ci.yaml)
                 sandbox_changed=true
                 ;;
             esac
@@ -454,8 +454,9 @@ jobs:
 
       # The Spec 092 tests named TestRoot switch to restricted users, so they
       # need user ID 0 and no-new-privileges. They run only for a change to
-      # the sandbox, the worker, the dispatch or agent.run. Root builds the
-      # fake CLI with a Go cache of its own, apart from the runner's.
+      # the sandbox, the worker, the dispatch, the queue or agent.run. Root
+      # builds the fake CLI with a Go cache of its own, apart from the
+      # runner's.
       - name: Test agent workers as root
         if: ${{ !cancelled() && needs.changes.outputs.sandbox == 'true' }}
         env:
