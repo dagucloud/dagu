@@ -17,6 +17,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	filedagrun "github.com/dagucloud/dagu/v2/internal/persis/file/dagrun"
+	"github.com/dagucloud/dagu/v2/internal/skill"
 	"github.com/stretchr/testify/require"
 )
 
@@ -299,11 +300,15 @@ func TestLoadSkillReadsTheSkillWhenTheStepStarts(t *testing.T) {
 	require.Len(t, first.SkillDefinitions, 1)
 	require.Len(t, second.SkillDefinitions, 1)
 	require.Equal(t, second.Step.LLM.Skills[0].Hash, first.SkillDefinitions[0].Hash, "the run named the loaded version")
-	require.NotEqual(t, first.SkillDefinitions[0].Hash, second.SkillDefinitions[0].Hash)
+	now, err := skill.Read(dagu.ProjectPath("skills/refund-policy"))
+	require.NoError(t, err)
+	require.Equal(t, now.Hash, second.SkillDefinitions[0].Hash, "the record names the edited version")
+	require.NotEqual(t, first.SkillDefinitions[0].Hash, now.Hash)
 }
 
-// Spec 090, "Skill list": the saved DAG and the status of a run name each
-// skill and hold no body and no file of it.
+// Spec 090, "Skill list": the saved DAG and the status of a run define each
+// skill by its name, its description and its hash, with no body and no file.
+// The model calls no skill tool, so no tool result holds the text either.
 func TestRunHoldsNoSkillText(t *testing.T) {
 	t.Parallel()
 

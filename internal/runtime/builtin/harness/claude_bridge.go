@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"slices"
@@ -56,8 +57,11 @@ func (a *agentHarness) bridgeCatalog(ctx context.Context, secrets []string) (*ag
 			return nil, fmt.Errorf("agent.run: the name of with.skills[%d] holds the value of a secret of the run, which Dagu never records or passes to the CLI", i)
 		}
 	}
-	registry, err := agenttools.BuildAgentToolRegistry(ctx, cli.Tools, skills)
+	registry, err := a.buildCatalog(ctx, cli.Tools, skills, secrets)
 	if err != nil {
+		if _, ok := executor.AsAgentError(err); ok {
+			return nil, err
+		}
 		return nil, fmt.Errorf("agent.run: %w", err)
 	}
 	for i, entry := range cli.Tools {
@@ -78,6 +82,25 @@ func (a *agentHarness) bridgeCatalog(ctx context.Context, secrets []string) (*ag
 		}
 	}
 	return registry, nil
+}
+
+// buildCatalog builds the catalog of the tools and the skills of the step.
+// A catalog with skills reads them as a mount does: a stop of the step ends
+// the read, and a skill that the step cannot read is a skillsFailure.
+func (a *agentHarness) buildCatalog(ctx context.Context, tools []ir.ToolEntry, skills []ir.SkillEntry, secrets []string) (*agenttools.ToolRegistry, error) {
+	if len(skills) == 0 {
+		return agenttools.BuildAgentToolRegistry(ctx, tools, skills)
+	}
+	var registry *agenttools.ToolRegistry
+	stopped, err := a.whileSkillsLoad(ctx, func(ctx context.Context) error {
+		var err error
+		registry, err = agenttools.BuildAgentToolRegistry(ctx, tools, skills)
+		return err
+	})
+	if _, ok := errors.AsType[*agenttools.SkillsError](err); ok || (err != nil && stopped) {
+		return nil, skillsFailure(stopped, err, masking.NewValueMasker(secrets))
+	}
+	return registry, err
 }
 
 // toolDefinitions returns the record of the effective catalog of registry,

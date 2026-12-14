@@ -155,14 +155,27 @@ func (c ctxReader) Read(p []byte) (int, error) {
 }
 
 // mountSkills mounts the skills of an attempt as the dialect of the step's
-// provider does. A stop of the step ends the mount as the end of ctx does,
-// with the reason interrupted. The error of a failed mount holds no value of
-// masker.
+// provider does. A failed mount is a skillsFailure.
 func (a *agentHarness) mountSkills(ctx context.Context, skills []ir.SkillEntry, masker *masking.Masker) (skillMount, error) {
+	mount := noMount()
+	stopped, err := a.whileSkillsLoad(ctx, func(ctx context.Context) error {
+		var err error
+		mount, err = a.dialect.mountSkills(ctx, sandbox.FromContext(ctx), a.step.Name, skills)
+		return err
+	})
+	if err != nil {
+		return mount, skillsFailure(stopped, err, masker)
+	}
+	return mount, nil
+}
+
+// whileSkillsLoad runs load with a context that a stop of the step ends as
+// the end of ctx does, and reports whether the step stopped.
+func (a *agentHarness) whileSkillsLoad(ctx context.Context, load func(context.Context) error) (bool, error) {
 	a.mu.Lock()
 	if a.stopRequested {
 		a.mu.Unlock()
-		return noMount(), executor.NewAgentError(executor.AgentKindError, 1, reasonInterrupted, context.Canceled)
+		return true, context.Canceled
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	a.skillCancel = cancel
@@ -173,15 +186,19 @@ func (a *agentHarness) mountSkills(ctx context.Context, skills []ir.SkillEntry, 
 		a.skillCancel = nil
 		a.mu.Unlock()
 	}()
-	mount, err := a.dialect.mountSkills(ctx, sandbox.FromContext(ctx), a.step.Name, skills)
-	if err != nil {
-		reason := reasonSkillsMount
-		if ctx.Err() != nil {
-			reason = reasonInterrupted
-		}
-		return mount, executor.NewAgentError(executor.AgentKindError, 1, reason, errors.New(masker.MaskString(err.Error())))
+	err := load(ctx)
+	return ctx.Err() != nil, err
+}
+
+// skillsFailure is the error of an attempt whose skills Dagu could not give
+// the agent: the reason is interrupted after a stop and skills_mount
+// otherwise. It holds no value of masker.
+func skillsFailure(stopped bool, err error, masker *masking.Masker) error {
+	reason := reasonSkillsMount
+	if stopped {
+		reason = reasonInterrupted
 	}
-	return mount, nil
+	return executor.NewAgentError(executor.AgentKindError, 1, reason, errors.New(masker.MaskString(err.Error())))
 }
 
 // skillDefinitions returns the record of skills, with the secret values of

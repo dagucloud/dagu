@@ -14,6 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
+	"github.com/dagucloud/dagu/v2/internal/skill"
 )
 
 // The command of claude has the flags of Spec 091 in their order, with no
@@ -323,7 +324,10 @@ func TestClaudeSkillChanged(t *testing.T) {
 	loaded, mounted := node.Step.AgentRun.CLI.Skills, node.SkillDefinitions
 	require.Len(t, loaded, 1)
 	require.Len(t, mounted, 1)
-	require.NotEqual(t, loaded[0].Hash, mounted[0].Hash, "the record names the edited version")
+	now, err := skill.Read(p.dagu.ProjectPath("skills/review-guide"))
+	require.NoError(t, err)
+	require.Equal(t, now.Hash, mounted[0].Hash, "the record names the edited version")
+	require.NotEqual(t, loaded[0].Hash, now.Hash)
 }
 
 // A skill that no longer exists when the step starts fails the attempt with

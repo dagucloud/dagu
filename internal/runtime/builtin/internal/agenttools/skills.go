@@ -59,6 +59,15 @@ type skillFile struct {
 	text *string
 }
 
+// SkillsError is the error of a catalog whose skills the step could not
+// read: a skill that is gone or refused, or skills above the limits of a
+// step.
+type SkillsError struct{ Err error }
+
+func (e *SkillsError) Error() string { return e.Err.Error() }
+
+func (e *SkillsError) Unwrap() error { return e.Err }
+
 // skillBinding is the data of the tools load_skill and read_skill_file.
 type skillBinding struct {
 	skills map[string]stepSkill
@@ -74,7 +83,7 @@ func (b *catalogBuilder) addSkills(entries []ir.SkillEntry) error {
 	}
 	skills, err := readStepSkills(b.ctx, entries)
 	if err != nil {
-		return err
+		return &SkillsError{Err: err}
 	}
 	b.registry.skills = &SkillSet{skills: skills}
 

@@ -13,6 +13,7 @@ import (
 	"regexp"
 	goruntime "runtime"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -20,6 +21,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/dagucloud/dagu/v2/internal/cmn/cmdutil"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
 	"github.com/dagucloud/dagu/v2/internal/runtime/executor"
@@ -600,6 +602,71 @@ func TestAgentRunCodexSkillSecrets(t *testing.T) {
 			assert.NoFileExists(t, filepath.Join(run.out, "args"), "the CLI did not start")
 		})
 	}
+}
+
+// waitingSkillFiles is a source of skill files that answers no request: it
+// closes asked at the first one and waits for the end of its context.
+type waitingSkillFiles struct{ asked chan struct{} }
+
+func (w waitingSkillFiles) SkillsDir(ctx context.Context, _, _, _ string) (string, error) {
+	close(w.asked)
+	<-ctx.Done()
+	return "", ctx.Err()
+}
+
+// The tools of a codex step read its skills as the claude mount does: a
+// skill that is gone fails the attempt with skills_mount before the CLI
+// starts, and a graceful stop ends a read that waits for the coordinator
+// with the reason interrupted (Spec 091, "Skills").
+func TestAgentRunCodexSkillFailure(t *testing.T) {
+	t.Parallel()
+	skillsDir := t.TempDir()
+	tone := writeSkillFolder(t, skillsDir, "tone", map[string]string{
+		"SKILL.md": "---\nname: tone\ndescription: Voice of the reply.\n---\nBe kind.\n",
+	})
+	step := agentRunStepOf("codex", ir.AgentRun{
+		Connection: "anthropic-main", Model: "gpt-5", Prompt: "Review.",
+		CLI: &ir.AgentCLIConfig{Skills: []ir.SkillEntry{tone}},
+	})
+
+	t.Run("removed", func(t *testing.T) {
+		t.Parallel()
+		run, err := setUpStep(t, "codex", step, nil, runtime.WithSkillsDir(t.TempDir()))
+		require.NoError(t, err)
+		err = run.exec.Run(run.ctx)
+		agentErr, ok := executor.AsAgentError(err)
+		require.True(t, ok, "%v", err)
+		assert.Equal(t, reasonSkillsMount, agentErr.Reason)
+		assert.ErrorContains(t, err, `skill "tone" no longer exists in the skills directory`)
+		assert.NoFileExists(t, filepath.Join(run.out, "args"), "the CLI did not start")
+	})
+
+	t.Run("stopped", func(t *testing.T) {
+		t.Parallel()
+		source := waitingSkillFiles{asked: make(chan struct{})}
+		run, err := setUpStep(t, "codex", step, nil, runtime.WithSkillFiles(source))
+		require.NoError(t, err)
+		done := make(chan error, 1)
+		go func() { done <- run.exec.Run(run.ctx) }()
+		select {
+		case <-source.asked:
+		case <-time.After(10 * time.Second):
+			t.Fatal("the step did not ask for its skill")
+		}
+		stopper := run.exec.(interface {
+			Stop(cmdutil.TerminationIntent) error
+		})
+		require.NoError(t, stopper.Stop(cmdutil.GracefulTermination(syscall.SIGTERM)))
+		select {
+		case err = <-done:
+		case <-time.After(10 * time.Second):
+			t.Fatal("the stop did not end the read of the skill")
+		}
+		agentErr, ok := executor.AsAgentError(err)
+		require.True(t, ok, "%v", err)
+		assert.Equal(t, reasonInterrupted, agentErr.Reason)
+		assert.NoFileExists(t, filepath.Join(run.out, "args"), "the CLI did not start")
+	})
 }
 
 // A step whose codex is not installed fails before the CLI starts, with an
