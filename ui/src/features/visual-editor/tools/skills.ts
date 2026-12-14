@@ -8,7 +8,7 @@ type SkillSummary = components['schemas']['SkillSummary'];
 /** The key of a step's `with` that names its skills (Spec 090). */
 export const SKILLS_PROPERTY = 'skills';
 
-/** The most distinct skills that a step can name (Spec 090 Limits). */
+/** The most distinct skills that a step can name (Spec 090 Skill list). */
 export const MAX_STEP_SKILLS = 20;
 
 /** The longest skill name, in characters (Spec 096 The format). */

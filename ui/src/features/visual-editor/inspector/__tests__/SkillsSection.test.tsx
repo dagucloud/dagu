@@ -177,7 +177,7 @@ describe.skipIf(!realSchema)('Skills section', () => {
     setup(agent('skills: [tone]'));
 
     expect(entry(0)).toHaveTextContent('About tone');
-    expect(reads.requests.at(-1)).toEqual({
+    expect(reads.requests[reads.requests.length - 1]).toEqual({
       params: { query: { remoteNode: 'local', project: 'payments' } },
     });
   });
