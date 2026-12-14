@@ -162,7 +162,7 @@ func statusFileExists(path string) bool {
 		}
 		// A file that cannot be read is taken to hold a status unless it is
 		// empty.
-		info, statErr := os.Stat(path)
+		info, statErr := statStatusFile(path)
 		if statErr != nil {
 			return !os.IsNotExist(statErr)
 		}
