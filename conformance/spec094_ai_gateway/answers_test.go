@@ -8,9 +8,11 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
@@ -38,6 +40,37 @@ func streamAnswer(chunks []string) http.HandlerFunc {
 			_, _ = fmt.Fprint(w, chunk)
 			flusher.Flush()
 		}
+	}
+}
+
+// ackWait bounds how long a held stream waits for the fake claude to
+// acknowledge its first event.
+const ackWait = 30 * time.Second
+
+// heldStream is an answer that writes its first chunk, then holds back the
+// rest until the fake claude creates ack, which it does once the first event
+// has arrived, or until ackWait ends. So an answer that the gateway or the
+// relay holds until its end shows as acked false.
+type heldStream struct {
+	ack    string
+	chunks []string
+	acked  atomic.Bool
+}
+
+func (s *heldStream) serve(w http.ResponseWriter, _ *http.Request) {
+	w.Header().Set("Content-Type", "text/event-stream")
+	flusher := w.(http.Flusher)
+	_, _ = fmt.Fprint(w, s.chunks[0])
+	flusher.Flush()
+	for deadline := time.Now().Add(ackWait); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+		if _, err := os.Stat(s.ack); err == nil {
+			s.acked.Store(true)
+			break
+		}
+	}
+	for _, chunk := range s.chunks[1:] {
+		_, _ = fmt.Fprint(w, chunk)
+		flusher.Flush()
 	}
 }
 
@@ -130,10 +163,17 @@ func TestEncodedAnswer(t *testing.T) {
 	result := dagu.RunWithEnv(claudeEnv(t, dagu, env), "start", "claude.yaml")
 	result.ExpectNonZeroExitCode()
 
-	require.Contains(t, result.Stdout()+result.Stderr(),
-		`connection "anthropic-main": upstream_error: the provider answered with a content encoding other than identity`)
+	const reason = "upstream_error: the provider answered with a content encoding other than identity, which the gateway does not take"
+	require.Contains(t, result.Stdout()+result.Stderr(), `connection "anthropic-main": `+reason)
 	require.Equal(t, []string{"POST /v1/messages " + modelKey}, fake.requests())
 	require.Equal(t, "identity", acceptEncoding.Load())
+	// The CLI read a whole 502 refusal of the gateway, with no byte of the
+	// provider's answer.
+	data, err := fileutil.ReadFile(dagu.ProjectPath("refusal.txt"))
+	require.NoError(t, err)
+	status, body, _ := strings.Cut(string(data), "\n")
+	require.Equal(t, "502", status)
+	require.JSONEq(t, `{"type":"error","error":{"type":"dagu_relay_error","message":"`+reason+`"}}`, body)
 	expectNoKey(t, dagu.ProjectPath("."), strings.TrimPrefix(env[0], "DAGU_HOME="))
 }
 
@@ -163,9 +203,9 @@ func TestRedirectRefused(t *testing.T) {
 }
 
 // An answer whose one event is far larger than a chunk of the gateway and a
-// message of the relay reaches the CLI whole and in order, at the default
-// limits (Spec 094 §Limits and Timeouts, §Stream, Cancel, and
-// Backpressure).
+// message of the relay reaches the CLI before the provider ends the answer,
+// and whole and in order, at the default limits (Spec 094 §Limits and
+// Timeouts, §Stream, Cancel, and Backpressure).
 func TestLargeChunk(t *testing.T) {
 	t.Parallel()
 	// About 3 MiB of numbered words, so a lost or reordered part shows.
@@ -173,20 +213,21 @@ func TestLargeChunk(t *testing.T) {
 	for i := range 400_000 {
 		fmt.Fprintf(&text, "%07d ", i)
 	}
-	stream := sseDelta(text.String()) + sseStop
-	fake := &provider{answer: streamAnswer([]string{stream})}
-	env, _, _ := gatewayHome(t, fake.start(t))
 	dagu := harness.NewRunner(t)
+	held := &heldStream{ack: dagu.ProjectPath("first-event.txt"), chunks: []string{sseDelta(text.String()), sseStop}}
+	fake := &provider{answer: held.serve}
+	env, _, _ := gatewayHome(t, fake.start(t))
 	result := dagu.RunWithEnv(claudeEnv(t, dagu, env), "start", "claude.yaml")
 	result.ExpectExitCode(0)
 
 	require.Equal(t, []string{"POST /v1/messages " + modelKey}, fake.requests())
-	expectAnswer(t, dagu, stream)
+	require.True(t, held.acked.Load(), "the first event reached the CLI only with the end of the answer")
+	expectAnswer(t, dagu, strings.Join(held.chunks, ""))
 }
 
 // An answer of many small events, each flushed alone, with the key split
-// over as many flushes as it has bytes, reaches the CLI whole and in order,
-// with the key masked (Spec 094 §Answers, §Stream, Cancel, and
+// over as many flushes as it has bytes, reaches the CLI as it arrives, and
+// whole and in order, with the key masked (Spec 094 §Answers, §Stream, Cancel, and
 // Backpressure).
 func TestManyChunks(t *testing.T) {
 	t.Parallel()
@@ -202,13 +243,15 @@ func TestManyChunks(t *testing.T) {
 		}
 		return append(out, `"}}`+"\n\n", sseStop)
 	}
-	fake := &provider{answer: streamAnswer(chunks(modelKey))}
-	env, _, _ := gatewayHome(t, fake.start(t))
 	dagu := harness.NewRunner(t)
+	held := &heldStream{ack: dagu.ProjectPath("first-event.txt"), chunks: chunks(modelKey)}
+	fake := &provider{answer: held.serve}
+	env, _, _ := gatewayHome(t, fake.start(t))
 	result := dagu.RunWithEnv(claudeEnv(t, dagu, env), "start", "claude.yaml")
 	result.ExpectExitCode(0)
 
 	require.Equal(t, []string{"POST /v1/messages " + modelKey}, fake.requests())
+	require.True(t, held.acked.Load(), "the first event reached the CLI only with the end of the answer")
 	expectAnswer(t, dagu, strings.Join(chunks(strings.Repeat("*", len(modelKey))), ""))
 	expectNoKey(t, dagu.ProjectPath("."), strings.TrimPrefix(env[0], "DAGU_HOME="))
 }

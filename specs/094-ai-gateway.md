@@ -754,7 +754,7 @@ with `key_rejected` and makes the connection `needs_reconnect`. With
 from it only in letter case fails with `model_not_allowed`. A key echoed
 JSON-escaped is masked, an encoded answer and a redirect fail with
 `upstream_error`, and one large event and many small ones reach a CLI
-step whole and in order. It runs the chat step on a worker with a Dagu
+step as they arrive, whole and in order. It runs the chat step on a worker with a Dagu
 home of its own, and asserts that the provider gets the key through the
 coordinator, that the run keeps the masked answer, and that no file of the worker or of the coordinator holds
 the key, and that a connection with a loopback base URL fails a run on a
