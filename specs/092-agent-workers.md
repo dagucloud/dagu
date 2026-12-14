@@ -38,12 +38,11 @@ On main:
   other users, as [When isolation is lost](#when-isolation-is-lost) states.
 - On a worker, a `harness.run` attempt with a model connection sends its requests through the relay
   to the gateway in the coordinator, within the limits of [Spec 094](094-ai-gateway.md#status).
-- A worker reports the status of each step, with its child runs, to the coordinator. A task carries
-  a snapshot of each skill of its DAG.
-- A coordinator sends an attempt on a worker the files of a skill as the contract of
-  [`agent.run` on a worker](#agentrun-on-a-worker) states. Only a step of the DAG of the dispatched
-  attempt gets them: a step of a child DAG that runs in the process of the worker fails its mount
-  with `skills_mount`.
+- A worker reports the status of each step, with its child runs, to the coordinator. In a task, the
+  DAG names each skill by its name, its description and its hash, and holds no file of a skill.
+- A coordinator sends an attempt on a worker the files of a skill, from the skills directory of the
+  run's project, as [The contract](#the-contract) states, also to a step of a child DAG of the same
+  file that runs in the process of the worker.
 
 Not implemented yet: the [clean state between runs](#clean-state-between-runs).
 
@@ -319,7 +318,7 @@ as with a missing sandbox.
 
 ### The contract
 
-The contract adds to what main has, the status of each step and the skill snapshots:
+The contract adds to what main has, the status of each step and the names of the skills:
 
 - The coordinator keeps the stream file of each execution of the step, masked, as a local run keeps
   it, also for a failed execution: one file for the step, with the name that a local run gives it,
@@ -332,16 +331,19 @@ The contract adds to what main has, the status of each step and the skill snapsh
   fails with the reason `stdout`.
 - The child runs of the tool bridge report to the coordinator as the child runs of a local run do.
   The references to them travel in the step status, so they follow the rules of step status.
-- The worker gets every file of the version of each skill that the run names, for every provider.
-  A `claude` step mounts them under the access rules of
-  [Spec 091](091-agent-node.md#skills-of-claude), with or without the sandbox. The coordinator sends an
-  attempt only the skills that a step of its DAG names, each in the version that the step names, and
-  only while the attempt and the step run. A skill that the worker cannot get in that version, whole,
-  fails the attempt with `skills_mount`. The worker keeps the files of a skill for the attempt in a
-  folder that only the worker user can write, and each execution of a step in the attempt mounts
-  them from there after it checks the version again. The coordinator sends each skill to an attempt
-  at most three times: once, and again after a transfer that failed. The limits apply per
-  coordinator process; a restart or another replica starts a fresh count.
+- The worker gets every file of each skill that a step reads, for every provider, as the
+  coordinator reads it from the skills directory of the run's project when the step starts
+  ([Spec 090](090-agent-tools.md#skill-list)). A `claude` step mounts them under the access rules of
+  [Spec 091](091-agent-node.md#skills-of-claude), with or without the sandbox. The coordinator sends
+  an attempt only a skill that a step of its DAG, or of a DAG of the same file, names, and only while
+  the attempt runs. It reads only inside the skills directory of the run's project and follows no
+  link: a skills directory that is a link gives no skill. A skill that the worker cannot get whole fails the step, and an `agent.run`
+  step with `skills_mount`. The worker keeps the files of each version of a skill for the attempt in a
+  folder that only the worker user can write. When the skill still has a version that the worker
+  keeps, the coordinator sends no file, and the step reads that folder after it checks the version
+  again. The coordinator sends each version of a skill to an attempt at most three times: once, and
+  again after a transfer that failed. The limits apply per coordinator process; a restart or
+  another replica starts a fresh count.
 - A DAG of `dags` that the worker gets by name from the coordinator comes as its text alone,
   without the base config and the file that a local run gives it. The step fails when it starts,
   before its CLI starts and before the other checks of a tool DAG, with an error that names the DAG

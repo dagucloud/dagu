@@ -290,8 +290,8 @@ func mergeCodexCalls(items, calls []string) []string {
 
 // codexNoSkills is the mountSkills of codex, which mounts no skill: the tool
 // bridge serves them.
-func codexNoSkills(context.Context, *sandbox.Step, skillsDirFunc, []ir.SkillEntry) (string, func() error, error) {
-	return "", func() error { return nil }, nil
+func codexNoSkills(context.Context, *sandbox.Step, string, []ir.SkillEntry) (skillMount, error) {
+	return noMount(), nil
 }
 
 // codexEvent is the part of an event of `codex exec --json` that Dagu reads.

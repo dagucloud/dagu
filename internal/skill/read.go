@@ -126,8 +126,46 @@ func ReadContext(ctx context.Context, dir string) (*Skill, error) {
 	if err != nil {
 		return nil, err
 	}
+	return readAt(ctx, pathLocation(abs))
+}
+
+// location is where a skill folder is. The folder is the entry that lstat
+// sees, and openRoot opens it.
+type location struct {
+	// dir is the absolute path of the folder: the key of the cache and the Dir
+	// of the result.
+	dir      string
+	lstat    func() (fs.FileInfo, error)
+	readlink func() (string, error)
+	openRoot func() (*os.Root, error)
+}
+
+// pathLocation is the skill folder at the absolute path dir.
+func pathLocation(dir string) location {
+	return location{
+		dir:      dir,
+		lstat:    func() (fs.FileInfo, error) { return os.Lstat(dir) },
+		readlink: func() (string, error) { return os.Readlink(dir) },
+		openRoot: func() (*os.Root, error) { return os.OpenRoot(dir) },
+	}
+}
+
+// rootLocation is the skill folder name in parent. Every lookup stays inside
+// parent.
+func rootLocation(parent *os.Root, name string) location {
+	return location{
+		dir:      filepath.Join(parent.Name(), name),
+		lstat:    func() (fs.FileInfo, error) { return parent.Lstat(name) },
+		readlink: func() (string, error) { return parent.Readlink(name) },
+		openRoot: func() (*os.Root, error) { return parent.OpenRoot(name) },
+	}
+}
+
+// readAt is ReadContext for the folder at loc.
+func readAt(ctx context.Context, loc location) (*Skill, error) {
+	abs := loc.dir
 	name := filepath.Base(abs)
-	info, err := os.Lstat(abs)
+	info, err := loc.lstat()
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
 			return nil, ErrNotFound
@@ -137,7 +175,7 @@ func ReadContext(ctx context.Context, dir string) (*Skill, error) {
 	if info.Mode()&fs.ModeSymlink != 0 {
 		// The hash holds the target of the link, so it is not the hash of an empty
 		// skill and it changes with the link.
-		target, _ := os.Readlink(abs)
+		target, _ := loc.readlink()
 		sum := sha256.Sum256([]byte("symlink:" + target))
 		return &Skill{Name: name, Dir: abs, Hash: hashLines([]hashLine{{path: "", sum: hex.EncodeToString(sum[:])}}), Issues: []Issue{{
 			Severity: SeverityError, Rule: RuleFolderLink,
@@ -161,15 +199,15 @@ func ReadContext(ctx context.Context, dir string) (*Skill, error) {
 			return nil, err
 		}
 		start := now()
-		before, folderIssues, newest, err := walk(ctx, abs)
+		before, folderIssues, newest, err := walk(ctx, loc)
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			return nil, ctxErr
 		}
 		if err != nil {
-			if _, statErr := os.Lstat(abs); errors.Is(statErr, fs.ErrNotExist) {
+			if _, statErr := loc.lstat(); errors.Is(statErr, fs.ErrNotExist) {
 				return nil, ErrNotFound
 			}
-			unreadable = !errors.Is(err, fs.ErrNotExist)
+			unreadable = !errors.Is(err, fs.ErrNotExist) && !errors.Is(err, errFolderChanged)
 			continue
 		}
 		signature := signatureOf(before, folderIssues)
@@ -180,7 +218,7 @@ func ReadContext(ctx context.Context, dir string) (*Skill, error) {
 		if cached, ok := lookup(abs, signature); settled && ok {
 			return cached, nil
 		}
-		s, err := readFiles(ctx, abs, name, before, folderIssues)
+		s, err := readFiles(ctx, loc, name, before, folderIssues)
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			return nil, ctxErr
 		}
@@ -188,7 +226,7 @@ func ReadContext(ctx context.Context, dir string) (*Skill, error) {
 			unreadable = !errors.Is(err, fs.ErrNotExist) && !errors.Is(err, errFolderChanged)
 			continue
 		}
-		after, afterIssues, _, err := walk(ctx, abs)
+		after, afterIssues, _, err := walk(ctx, loc)
 		if err != nil || signatureOf(after, afterIssues) != signature {
 			unreadable = false
 			continue
@@ -286,7 +324,13 @@ func signatureOf(entries []entry, issues []Issue) string {
 
 // walk lists the non-directory entries of the folder, sorted by path, and the
 // issues of the layout. It reads no file content.
-func walk(ctx context.Context, dir string) (entries []entry, issues []Issue, newest time.Time, err error) { //nolint:revive // the walk gives the entries, the issues, the newest time and an error
+func walk(ctx context.Context, loc location) (entries []entry, issues []Issue, newest time.Time, err error) { //nolint:revive // the walk gives the entries, the issues, the newest time and an error
+	root, err := openFolder(loc)
+	if err != nil {
+		return nil, nil, time.Time{}, err
+	}
+	defer func() { _ = root.Close() }()
+	dir := loc.dir
 	add := func(rule, file, format string, args ...any) {
 		issues = append(issues, Issue{Severity: SeverityError, Rule: rule, File: file, Message: fmt.Sprintf(format, args...)})
 	}
@@ -303,7 +347,7 @@ func walk(ctx context.Context, dir string) (entries []entry, issues []Issue, new
 	count := 0
 	var visit func(rel string) error
 	visit = func(rel string) error {
-		items, err := os.ReadDir(filepath.Join(dir, filepath.FromSlash(rel)))
+		items, err := readDir(root, rel)
 		if err != nil {
 			return err
 		}
@@ -327,7 +371,7 @@ func walk(ctx context.Context, dir string) (entries []entry, issues []Issue, new
 				add(RulePath, path, "the path is %d bytes long; the limit is %d bytes", len(path), MaxPathLength)
 				continue
 			}
-			info, err := os.Lstat(filepath.Join(dir, filepath.FromSlash(path)))
+			info, err := root.Lstat(filepath.FromSlash(path))
 			if err != nil {
 				return err
 			}
@@ -416,6 +460,21 @@ func walk(ctx context.Context, dir string) (entries []entry, issues []Issue, new
 	return entries, issues, newest, nil
 }
 
+// readDir lists the folder rel of root, sorted by name.
+func readDir(root *os.Root, rel string) ([]fs.DirEntry, error) {
+	if rel == "" {
+		rel = "."
+	}
+	f, err := root.Open(filepath.FromSlash(rel))
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = f.Close() }()
+	items, err := f.ReadDir(-1)
+	sort.Slice(items, func(i, j int) bool { return items[i].Name() < items[j].Name() })
+	return items, err
+}
+
 // checkPathSegment returns a message when the name of a file is not valid.
 func checkPathSegment(name string) string {
 	if !utf8.ValidString(name) {
@@ -434,13 +493,13 @@ func checkPathSegment(name string) string {
 var readFiles = build
 
 // build reads the content of the files and checks the skill.
-func build(ctx context.Context, dir, name string, entries []entry, folderIssues []Issue) (*Skill, error) {
-	root, err := openFolder(dir)
+func build(ctx context.Context, loc location, name string, entries []entry, folderIssues []Issue) (*Skill, error) {
+	root, err := openFolder(loc)
 	if err != nil {
 		return nil, err
 	}
 	defer func() { _ = root.Close() }()
-	s := &Skill{Name: name, Dir: dir}
+	s := &Skill{Name: name, Dir: loc.dir}
 	s.Issues = append(s.Issues, folderIssues...)
 
 	var total int64
@@ -532,14 +591,14 @@ func build(ctx context.Context, dir, name string, entries []entry, folderIssues 
 	return s, nil
 }
 
-// openFolder opens the skill folder dir. The root keeps every read inside the
-// folder, also when a file becomes a link after the walk.
-func openFolder(dir string) (*os.Root, error) {
-	before, err := os.Lstat(dir)
+// openFolder opens the skill folder at loc. The root keeps every read inside
+// the folder, also when a file becomes a link after the walk.
+func openFolder(loc location) (*os.Root, error) {
+	before, err := loc.lstat()
 	if err != nil {
 		return nil, err
 	}
-	root, err := os.OpenRoot(dir)
+	root, err := loc.openRoot()
 	if err != nil {
 		return nil, err
 	}
@@ -598,6 +657,11 @@ func (c ctxReader) Read(p []byte) (int, error) {
 // ErrFileChanged in place of its last bytes, so a complete read always has
 // the recorded SHA-256.
 func (s *Skill) Open(rel string) (io.ReadCloser, error) {
+	return s.openAt(pathLocation(s.Dir), rel)
+}
+
+// openAt is Open for the folder of the skill at loc.
+func (s *Skill) openAt(loc location, rel string) (io.ReadCloser, error) {
 	file, ok := s.File(rel)
 	if !ok {
 		return nil, fmt.Errorf("skill %q has no file %q: %w", s.Name, rel, fs.ErrNotExist)
@@ -606,7 +670,7 @@ func (s *Skill) Open(rel string) (io.ReadCloser, error) {
 		return nil, fmt.Errorf("skill %q: file %q: %w", s.Name, rel, ErrFileTooLarge)
 	}
 	changed := fmt.Errorf("skill %q: file %q: %w", s.Name, rel, ErrFileChanged)
-	root, err := openFolder(s.Dir)
+	root, err := openFolder(loc)
 	if err != nil {
 		return nil, openFailure(changed, err)
 	}

@@ -389,7 +389,8 @@ func TestBuildToolRegistryChecksOnlyModelInputs(t *testing.T) {
 func TestToolDefinitionsRecordTheSource(t *testing.T) {
 	t.Parallel()
 
-	ctx := catalogContext(t, map[string]*ir.DAG{
+	dir := t.TempDir()
+	ctx := skillsContext(t, dir, map[string]*ir.DAG{
 		"refund": toolDAG("refund", "Refund", "customer_id", "amount"),
 		"lookup": toolDAG("lookup", "Lookup"),
 	})
@@ -397,7 +398,7 @@ func TestToolDefinitionsRecordTheSource(t *testing.T) {
 	refund.Params = map[string]ir.ToolParam{"customer_id": {Value: "c-42"}}
 	registry, err := BuildToolRegistry(ctx, &ir.LLMConfig{
 		ToolEntries: []ir.ToolEntry{refund, listedEntry("lookup")},
-		Skills:      []ir.SkillEntry{skillEntry("tone", "Be kind.")},
+		Skills:      []ir.SkillEntry{writeSkill(t, dir, "tone", "Be kind.", nil)},
 	})
 	require.NoError(t, err)
 

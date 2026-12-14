@@ -155,13 +155,13 @@ func definedDAG(name, description string, params ...string) *ir.DAG {
 // as the tools of an agent step. The entry lookup fixes the input ID.
 func startTestBridge(t *testing.T, runs *childRuns) *Bridge {
 	t.Helper()
-	bridge, _ := startTestBridgeWith(t, runs, 0, nil)
+	bridge, _ := startTestBridgeWith(t, runs, 0, "", nil)
 	return bridge
 }
 
 // startTestBridgeWith is startTestBridge with the limit maxToolCalls and the
 // tools of skills, which also returns the local DAGs of the run.
-func startTestBridgeWith(t *testing.T, runs *childRuns, maxToolCalls int, skills []ir.SkillEntry) (*Bridge, map[string]*ir.DAG) {
+func startTestBridgeWith(t *testing.T, runs *childRuns, maxToolCalls int, skillsDir string, skills []ir.SkillEntry) (*Bridge, map[string]*ir.DAG) {
 	t.Helper()
 
 	locals := map[string]*ir.DAG{
@@ -171,7 +171,7 @@ func startTestBridgeWith(t *testing.T, runs *childRuns, maxToolCalls int, skills
 	}
 	base := executor.WithSubWorkflowRunner(context.Background(), runs)
 	ctx := runctx.NewContext(base, &ir.DAG{Name: "parent", LocalDAGs: locals}, "run-1", "/tmp/log",
-		runctx.WithRootDAGRun(ir.NewDAGRunRef("parent", "run-1")), runctx.WithWorkDir(testWorkDir))
+		runctx.WithRootDAGRun(ir.NewDAGRunRef("parent", "run-1")), runctx.WithWorkDir(testWorkDir), runctx.WithSkillsDir(skillsDir))
 	ctx = runtime.WithEnv(ctx, runtime.NewEnv(ctx, ir.Step{Name: "ask"}))
 	step, err := sandbox.Begin(ctx, sandbox.Request{StepName: "ask", Log: io.Discard})
 	require.NoError(t, err)
@@ -349,16 +349,12 @@ func TestBridgeServesSkills(t *testing.T) {
 	t.Parallel()
 
 	guide, empty, failed := "Say please.", noOutputsText, failedRunText+"failed"
-	file := func(path string, text *string) ir.SkillFile {
-		return ir.SkillFile{Path: path, Size: int64(len(*text)), Text: text}
-	}
 	runs := &childRuns{}
-	bridge, _ := startTestBridgeWith(t, runs, 0, []ir.SkillEntry{{
-		Name: "tone", Description: "Voice", Body: "Be kind.\n",
-		Files: []ir.SkillFile{
-			file("references/guide.md", &guide), file("references/empty.md", &empty), file("references/failed.md", &failed),
-		},
-	}})
+	dir := t.TempDir()
+	tone := writeSkill(t, dir, "tone", "Be kind.", map[string]string{
+		"references/guide.md": guide, "references/empty.md": empty, "references/failed.md": failed,
+	})
+	bridge, _ := startTestBridgeWith(t, runs, 0, dir, []ir.SkillEntry{tone})
 	assert.Equal(t, []string{"lookup", "boom", "quiet", LoadSkillToolName, ReadSkillFileToolName}, bridge.ToolNames())
 	ctx, session := connect(t, bridge)
 
@@ -397,7 +393,7 @@ func TestBridgeRunsTheCheckedDefinition(t *testing.T) {
 	t.Parallel()
 
 	runs := &childRuns{}
-	bridge, locals := startTestBridgeWith(t, runs, 0, nil)
+	bridge, locals := startTestBridgeWith(t, runs, 0, "", nil)
 	changed := definedDAG("lookup", "Changed")
 	changed.YamlData = []byte("name: lookup\nsteps:\n  - action: human.task\n")
 	locals["lookup"] = changed
@@ -506,7 +502,7 @@ func TestBridgeMaxToolCalls(t *testing.T) {
 	t.Parallel()
 
 	runs := &childRuns{}
-	bridge, _ := startTestBridgeWith(t, runs, 2, nil)
+	bridge, _ := startTestBridgeWith(t, runs, 2, "", nil)
 	ctx, session := connect(t, bridge)
 
 	for range 2 {

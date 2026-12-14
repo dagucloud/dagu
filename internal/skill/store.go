@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"math/rand/v2"
 	"os"
@@ -110,11 +111,67 @@ func (s *Store) ReadContext(ctx context.Context, name string) (*Skill, error) {
 	return ReadContext(ctx, s.Dir(name))
 }
 
-// ReadVersion reads the skill name and checks that it is valid and has the
-// version hash. A skill that is gone, refused or changed is an error that
-// names the skill and no folder. The end of ctx stops the read.
-func (s *Store) ReadVersion(ctx context.Context, name, hash string) (*Skill, error) {
+// ReadValid reads the skill name as it is now and checks that it is valid. A
+// skill that is gone or refused is an error that names the skill and no
+// folder. The end of ctx stops the read.
+func (s *Store) ReadValid(ctx context.Context, name string) (*Skill, error) {
 	sk, err := s.ReadContext(ctx, name)
+	return validSkill(name, sk, err)
+}
+
+// ErrLinkedDir is returned by OpenRootStore for a skills directory that is a
+// symbolic link.
+var ErrLinkedDir = errors.New("the skills directory is a symbolic link")
+
+// RootStore reads the skills of one skills directory through a root opened
+// on it: every lookup and every read of a file stays inside that directory,
+// also when a folder in its path is replaced after the store opened.
+type RootStore struct{ root *os.Root }
+
+// OpenRootStore opens the skills directory dir. It fails with ErrLinkedDir
+// when dir is a symbolic link, and with an error that matches
+// fs.ErrNotExist when dir does not exist. The caller closes the store.
+func OpenRootStore(dir string) (*RootStore, error) {
+	before, err := os.Lstat(dir)
+	switch {
+	case err != nil:
+		return nil, err
+	case before.Mode()&fs.ModeSymlink != 0:
+		return nil, ErrLinkedDir
+	case !before.IsDir():
+		return nil, &fs.PathError{Op: "open", Path: dir, Err: fs.ErrNotExist}
+	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return nil, err
+	}
+	// A link that replaced dir after the Lstat opens its target.
+	if opened, err := root.Stat("."); err != nil || !os.SameFile(before, opened) {
+		_ = root.Close()
+		return nil, ErrLinkedDir
+	}
+	return &RootStore{root: root}, nil
+}
+
+// Close closes the store.
+func (s *RootStore) Close() error { return s.root.Close() }
+
+// ReadValid is Store.ReadValid for the skills of the store.
+func (s *RootStore) ReadValid(ctx context.Context, name string) (*Skill, error) {
+	if !IsSafeFolderName(name) {
+		return validSkill(name, nil, ErrNotFound)
+	}
+	sk, err := readAt(ctx, rootLocation(s.root, name))
+	return validSkill(name, sk, err)
+}
+
+// Open is Skill.Open for a skill that the store read, from inside the store.
+func (s *RootStore) Open(sk *Skill, rel string) (io.ReadCloser, error) {
+	return sk.openAt(rootLocation(s.root, sk.Name), rel)
+}
+
+// validSkill is the result of ReadValid for the read of the skill name.
+func validSkill(name string, sk *Skill, err error) (*Skill, error) {
 	switch {
 	case errors.Is(err, ErrNotFound):
 		return nil, fmt.Errorf("skill %q no longer exists in the skills directory", name)
@@ -133,13 +190,6 @@ func (s *Store) ReadVersion(ctx context.Context, name, hash string) (*Skill, err
 		}
 		return nil, fmt.Errorf("skill %q is refused because it no longer follows the Agent Skills format: rules %s",
 			name, strings.Join(rules, ", "))
-	}
-	if hash == "" {
-		return nil, fmt.Errorf("the run names no version of the skill %q", name)
-	}
-	if sk.Hash != hash {
-		return nil, fmt.Errorf("skill %q changed after the run took version %s; start a new run to use the skill as it is now",
-			name, hash)
 	}
 	return sk, nil
 }

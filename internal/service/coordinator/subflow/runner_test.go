@@ -322,7 +322,7 @@ func TestRunnerRunDispatchesTheSkillsOfTheChild(t *testing.T) {
 	withSkills := func(name string, skills ...string) *ir.DAG {
 		dag := &ir.DAG{Name: name, YamlData: []byte("name: " + name)}
 		for _, skill := range skills {
-			dag.Steps = append(dag.Steps, ir.Step{LLM: &ir.LLMConfig{Skills: []ir.SkillEntry{{Name: skill, Body: skill + " body"}}}})
+			dag.Steps = append(dag.Steps, ir.Step{LLM: &ir.LLMConfig{Skills: []ir.SkillEntry{{Name: skill}}}})
 		}
 		return dag
 	}

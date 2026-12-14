@@ -502,6 +502,7 @@ func (e *Engine) runLocal(ctx context.Context, dag *ir.DAG, runID string, opts R
 			TriggerType:              ir.TriggerTypeManual,
 			DefaultExecMode:          configExecutionMode(e.defaultMode),
 			ArtifactDir:              artifactDir,
+			SkillsDir:                filepath.Join(e.cfg.Paths.DAGsDir, spec.SkillsDirName),
 		},
 	)
 

@@ -5,7 +5,6 @@ package harness
 
 import (
 	"context"
-	"io"
 	"io/fs"
 	"maps"
 	"os"
@@ -26,7 +25,7 @@ import (
 )
 
 // guideFiles is a skill folder with every kind of file: SKILL.md with keys
-// that the snapshot of the run does not keep and CRLF line ends, a nested
+// that the record of the run does not keep and CRLF line ends, a nested
 // reference, a binary asset and a script.
 var guideFiles = map[string]string{
 	"SKILL.md":             "---\nname: guide\ndescription: Read the guide. Use when asked.\nlicense: MIT\nmetadata:\n  author: me\n---\n# Guide\r\n\r\nBody.\r\n",
@@ -130,10 +129,37 @@ func TestAgentRunClaudeNoSkills(t *testing.T) {
 	assert.Empty(t, run.exec.(executor.SkillDefinitionProvider).GetSkillDefinitions())
 }
 
-// The mount copies only the version of a skill that the run names, from a
-// folder that still follows Spec 096. Otherwise the attempt fails with the
-// reason skills_mount before the CLI starts, and the error holds no secret of
-// the run, also when the folder does.
+// The mount copies each skill as the skills directory holds it when the
+// attempt starts, also after an edit since the DAG loaded, and records the
+// version that it mounted (Spec 091, "Skills").
+func TestAgentRunClaudeSkillsEditedAfterLoad(t *testing.T) {
+	t.Parallel()
+	if goruntime.GOOS == "windows" {
+		t.Skip("the fake CLI is a shell script")
+	}
+	skillsDir := t.TempDir()
+	loaded := writeSkillFolder(t, skillsDir, "guide", guideFiles)
+	edited := maps.Clone(guideFiles)
+	edited["scripts/run.sh"] = "echo bye\n"
+	now := writeSkillFolder(t, skillsDir, "guide", edited)
+	require.NotEqual(t, loaded.Hash, now.Hash)
+	run := newAgentRun(t, skillsStep(loaded), nil, runtime.WithSkillsDir(skillsDir))
+	_, done := run.start(t, run.ctx)
+
+	args := strings.Split(strings.TrimSuffix(run.file(t, "args"), "\n"), "\n")
+	agentDir := args[slices.Index(args, "--add-dir")+1]
+	data, err := os.ReadFile(filepath.Join(agentDir, ".claude", "skills", "guide", "scripts", "run.sh"))
+	require.NoError(t, err)
+	assert.Equal(t, "echo bye\n", string(data))
+	run.finish(t, `{"type":"result","subtype":"success","is_error":false,"result":"ok"}`, "0")
+	require.NoError(t, <-done)
+	assert.Equal(t, []ir.SkillDefinition{{Name: "guide", Description: "Read the guide. Use when asked.", Hash: now.Hash}},
+		run.exec.(executor.SkillDefinitionProvider).GetSkillDefinitions())
+}
+
+// A skill that is gone or no longer follows Spec 096 fails the attempt with
+// the reason skills_mount before the CLI starts, and the error holds no
+// secret of the run, also when the folder does.
 func TestAgentRunClaudeSkillsMountFailure(t *testing.T) {
 	t.Parallel()
 	if goruntime.GOOS == "windows" {
@@ -146,12 +172,6 @@ func TestAgentRunClaudeSkillsMountFailure(t *testing.T) {
 		noDir  bool
 		want   string
 	}{
-		"changed": {
-			change: func(t *testing.T, folder string) {
-				require.NoError(t, os.WriteFile(filepath.Join(folder, "assets", "logo.bin"), []byte("new"), 0o600))
-			},
-			want: `skill "guide" changed after the run took version `,
-		},
 		"removed": {
 			change: func(t *testing.T, folder string) { require.NoError(t, os.RemoveAll(folder)) },
 			want:   `skill "guide" no longer exists in the skills directory`,
@@ -197,6 +217,11 @@ func TestAgentRunClaudeSkillsMountFailure(t *testing.T) {
 	}
 }
 
+// skillsContext returns the context of a run whose skills directory is dir.
+func skillsContext(base context.Context, dir string, opts ...runtime.ContextOption) context.Context {
+	return runtime.NewContext(base, &ir.DAG{Name: "release"}, "run-1", "", append(opts, runtime.WithSkillsDir(dir))...)
+}
+
 // A mount whose context ends stops, and its removal leaves no folder behind.
 func TestMountSkillsCanceled(t *testing.T) {
 	skillsDir := t.TempDir()
@@ -205,20 +230,15 @@ func TestMountSkillsCanceled(t *testing.T) {
 	for _, name := range []string{"TMPDIR", "TMP", "TEMP"} {
 		t.Setenv(name, tmp)
 	}
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(skillsContext(context.Background(), skillsDir))
 	cancel()
 
-	_, remove, err := mountSkills(ctx, nil, localSkillsDir(skillsDir), []ir.SkillEntry{guide})
+	mount, err := mountSkills(ctx, nil, "review", []ir.SkillEntry{guide})
 	require.ErrorIs(t, err, context.Canceled)
-	require.NoError(t, remove())
+	require.NoError(t, mount.remove())
 	entries, err := os.ReadDir(tmp)
 	require.NoError(t, err)
 	assert.Empty(t, entries)
-}
-
-// localSkillsDir finds every skill in the skills directory dir.
-func localSkillsDir(dir string) skillsDirFunc {
-	return func(context.Context, ir.SkillEntry) (string, error) { return dir, nil }
 }
 
 // fakeSkillFiles gives the skills directory dir for every skill, as the
@@ -231,16 +251,16 @@ type fakeSkillFiles struct {
 	calls []string
 }
 
-func (f *fakeSkillFiles) SkillsDir(_ context.Context, dagName, stepName string, entry ir.SkillEntry) (string, error) {
+func (f *fakeSkillFiles) SkillsDir(_ context.Context, dagName, stepName, name string) (string, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.calls = append(f.calls, dagName+" "+stepName+" "+entry.Name)
+	f.calls = append(f.calls, dagName+" "+stepName+" "+name)
 	return f.dir, nil
 }
 
 // A run with a source of skill files mounts the skills of a step from the
-// folder that the source gives, in place of its skills directory, and checks
-// the version there. The source learns the DAG and the step that ask.
+// folder that the source gives, in place of its skills directory. The source
+// learns the DAG and the step that ask, also for a step of a child DAG.
 func TestAgentRunClaudeSkillsFromSource(t *testing.T) {
 	t.Parallel()
 	if goruntime.GOOS == "windows" {
@@ -250,35 +270,19 @@ func TestAgentRunClaudeSkillsFromSource(t *testing.T) {
 	guide := writeSkillFolder(t, skillsDir, "guide", guideFiles)
 	changed := maps.Clone(guideFiles)
 	changed["scripts/run.sh"] = "echo bye\n"
-	writeSkillFolder(t, kept, "guide", changed)
+	fetched := writeSkillFolder(t, kept, "guide", changed)
 	source := &fakeSkillFiles{dir: kept}
-	run := newAgentRun(t, skillsStep(guide), nil, runtime.WithSkillsDir(skillsDir), runtime.WithSkillFiles(source))
 
-	err := run.exec.Run(run.ctx)
-	agentErr, ok := executor.AsAgentError(err)
-	require.True(t, ok, "%v", err)
-	assert.Equal(t, reasonSkillsMount, agentErr.Reason)
-	assert.ErrorContains(t, err, `skill "guide" changed after the run took version`)
-	assert.Equal(t, []string{"release review guide"}, source.calls)
-	assert.NoFileExists(t, filepath.Join(run.out, "args"), "the CLI did not start")
-}
-
-// logFactory is the log writer factory of a run on a worker.
-type logFactory struct{}
-
-func (logFactory) NewStepWriter(context.Context, string, int) io.WriteCloser { return nil }
-
-// A step of a child DAG that runs in the process of a worker gets no source
-// of skill files: the coordinator serves the steps of the dispatched
-// attempt alone. Its mount fails with a reason that says so.
-func TestMountSkillsChildOnWorker(t *testing.T) {
-	t.Parallel()
-	guide := writeSkillFolder(t, t.TempDir(), "guide", guideFiles)
-	ctx := runtime.NewContext(context.Background(), &ir.DAG{Name: "child"}, "run-1", "", runtime.WithLogWriterFactory(logFactory{}))
-
-	_, remove, err := mountSkills(ctx, nil, stepSkillsDir(ctx, "review"), []ir.SkillEntry{guide})
-	require.ErrorIs(t, err, errChildSkillsOnWorker)
-	require.NoError(t, remove())
+	child := runtime.NewContext(context.Background(), &ir.DAG{Name: "child"}, "run-2", "", runtime.WithSkillFiles(source))
+	mount, err := mountSkills(child, nil, "review", []ir.SkillEntry{guide})
+	require.NoError(t, err)
+	defer func() { require.NoError(t, mount.remove()) }()
+	data, err := os.ReadFile(filepath.Join(mount.dir, ".claude", "skills", "guide", "scripts", "run.sh"))
+	require.NoError(t, err)
+	assert.Equal(t, "echo bye\n", string(data))
+	require.Len(t, mount.skills, 1)
+	assert.Equal(t, fetched.Hash, mount.skills[0].Hash)
+	assert.Equal(t, []string{"child review guide"}, source.calls)
 }
 
 // A local mount copies two folders whose names differ only by case as the
@@ -300,11 +304,11 @@ func TestMountSkillsLocalCaseAliases(t *testing.T) {
 	}
 	guide := writeSkillFolder(t, skillsDir, "guide", files)
 
-	agentDir, remove, err := mountSkills(context.Background(), nil, localSkillsDir(skillsDir), []ir.SkillEntry{guide})
+	mount, err := mountSkills(skillsContext(context.Background(), skillsDir), nil, "review", []ir.SkillEntry{guide})
 	require.NoError(t, err)
-	defer func() { require.NoError(t, remove()) }()
+	defer func() { require.NoError(t, mount.remove()) }()
 	for rel, content := range files {
-		data, err := os.ReadFile(filepath.Join(agentDir, ".claude", "skills", "guide", filepath.FromSlash(rel)))
+		data, err := os.ReadFile(filepath.Join(mount.dir, ".claude", "skills", "guide", filepath.FromSlash(rel)))
 		require.NoError(t, err, rel)
 		assert.Equal(t, content, string(data), rel)
 	}

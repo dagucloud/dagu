@@ -45,6 +45,10 @@ type ProjectStores struct {
 	AgentSessionCleanupQueue *agentsession.CleanupQueue
 	// EventService records the events of the project's runs.
 	EventService *eventstore.Service
+	// SkillsDir is the skills directory of the project whose runs these are
+	// (Spec 090, "Skill files"). Every read of a skill stays inside it. Empty
+	// serves no skill.
+	SkillsDir string
 }
 
 // ProjectSource finds the stores of the runs of registered projects other

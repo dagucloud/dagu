@@ -248,7 +248,6 @@ type Handler struct {
 	relayOpenTimeout          time.Duration                      // How long a relay stream may take to send its open message; 0 is the default
 	relayStreams              relayStreams                       // Open relay streams of each attempt
 	relayLocalURLs            bool                               // Tests only: the relay calls a base URL that is local to this host
-	skillsDir                 string                             // Skills of the default project for steps on workers; empty serves none
 	skillTransfers            skillTransfers                     // Open transfers of skill files and their count per attempt
 	projectsEnabled           bool                               // Resolve secrets and profiles without workspace layers
 	workerNodes               *workerNodeRecorder                // Records workers that set an ID as nodes
@@ -379,8 +378,8 @@ type HandlerConfig struct {
 	// CallMCPTool refuse each request with gateway_unavailable.
 	MCPGateway runctx.MCPGateway
 	// SkillsDir is the skills directory of the default project, from which
-	// FetchSkillFiles serves the skills of steps on workers. Optional -
-	// when empty, FetchSkillFiles refuses each request.
+	// FetchSkillFiles serves the skills of its steps on workers. Optional -
+	// when empty, FetchSkillFiles refuses each request of the project.
 	SkillsDir string
 	// Projects finds the stores of the runs of the projects other than the
 	// default project's own DAGs, which the fields above hold. Optional -
@@ -489,7 +488,6 @@ func NewHandler(cfg HandlerConfig) *Handler {
 		connectionsEnabled:        cfg.ConnectionsEnabled,
 		modelGateway:              cfg.ModelGateway,
 		mcpGateway:                cfg.MCPGateway,
-		skillsDir:                 cfg.SkillsDir,
 		projectsEnabled:           cfg.ProjectsEnabled,
 		workerNodes:               newWorkerNodeRecorder(cfg.WorkerNodeStore),
 		h2cCallers:                cfg.H2CCallers,
@@ -518,6 +516,7 @@ func NewHandler(cfg HandlerConfig) *Handler {
 			TrustedHostKeys:          cfg.TrustedHostKeys,
 			AgentSessionCleanupQueue: cfg.AgentSessionCleanupQueue,
 			EventService:             cfg.EventService,
+			SkillsDir:                cfg.SkillsDir,
 		},
 	}
 	h.removals.now = func() time.Time { return h.clock() }
