@@ -27885,6 +27885,8 @@ components:
           description: "static mcp only: the name of each header the connection sends. No response holds a value or a value derived from it."
           items:
             $ref: "#/components/schemas/ConnectionHeader"
+        catalog:
+          $ref: "#/components/schemas/ConnectionCatalogSummary"
         preset:
           type: string
           description: "model only: the preset ID, or custom."
@@ -27960,6 +27962,21 @@ components:
         updatedAt:
           type: string
           format: date-time
+
+    ConnectionCatalogSummary:
+      type: object
+      description: "mcp only, in GET /connections, for developer or above in the workspace: the tool catalog that GET /connections/{name}/tools serves, as stored for the connection's current credential. It is read without a request to the MCP server."
+      properties:
+        toolCount:
+          type: integer
+          description: "The number of tools of the stored catalog. Absent when none is stored, as before the first listing or after a rotation."
+        listedAt:
+          type: string
+          format: date-time
+          description: "When the stored catalog was listed."
+        error:
+          type: string
+          description: "Why the last listing of the catalog failed, while this server process holds the failure, for 30 seconds."
 
     ConnectionHeader:
       type: object

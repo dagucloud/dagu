@@ -11,10 +11,8 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
-import { useClient, useQuery } from '@/hooks/api';
-import { whenEnabled } from '@/hooks/queryUtils';
+import { useClient } from '@/hooks/api';
 import { useI18n } from '@/i18n/I18nProvider';
-import { getQueryErrorMessage } from '@/lib/queryErrors';
 import { Loader2 } from 'lucide-react';
 import React, { useState } from 'react';
 import { MCPCredential } from './mcp';
@@ -53,14 +51,12 @@ function CredentialState({
 /**
  * The list row's summary of a static mcp connection: the host of its MCP
  * server, its credential, and the count of its tools or why they could
- * not be listed. canList tells whether the user may list them.
+ * not be listed.
  */
 export function StaticSummary({
   connection,
-  canList,
 }: {
   connection: Connection;
-  canList: boolean;
 }): React.ReactElement {
   return (
     <>
@@ -69,50 +65,31 @@ export function StaticSummary({
         {' · '}
         <CredentialState connection={connection} />
       </span>
-      <ToolCount connection={connection} canList={canList} />
+      <ToolCount connection={connection} />
     </>
   );
 }
 
 /**
- * The count of a connected static connection's tools, or why they could
- * not be listed. Any other status shows its reason, since a listing would
- * send nothing.
+ * The tool count of the catalog that the list read as stored, or why its
+ * last listing failed. A connection that is not connected shows the
+ * reason of its status instead, since no listing reaches its server.
  */
 function ToolCount({
   connection,
-  canList,
 }: {
   connection: Connection;
-  canList: boolean;
 }): React.ReactElement | null {
   const { ts } = useI18n();
-  const connected = connection.status === ConnectionStatus.connected;
-  const { data, error } = useQuery(
-    '/connections/{name}/tools',
-    whenEnabled(canList && connected, {
-      params: {
-        path: { name: connection.name },
-        query: { workspace: connection.workspace, remoteNode: LOCAL_NODE },
-      },
-    }),
-    // A stale catalog makes the server list the tools again, so a focus
-    // of the tab does not ask for them.
-    { revalidateOnFocus: false }
-  );
-  const failure = !connected
-    ? connection.statusReason
-    : error
-      ? getQueryErrorMessage(error, ts('Could not list the tools.'))
-      : data?.servers.find((server) => server.error)?.error;
+  const failure =
+    connection.status === ConnectionStatus.connected
+      ? connection.catalog?.error
+      : connection.statusReason;
   if (failure) {
     return <span className="mt-1 block text-warning">{failure}</span>;
   }
-  if (!data) return null;
-  const count = data.servers.reduce(
-    (total, server) => total + server.tools.length,
-    0
-  );
+  const count = connection.catalog?.toolCount;
+  if (count === undefined) return null;
   return (
     <span className="text-muted-foreground">
       {' · '}

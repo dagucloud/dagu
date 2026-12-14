@@ -27,7 +27,7 @@ import Title from '@/components/ui/title';
 import { AppBarContext } from '@/contexts/AppBarContext';
 import { useIsAdmin } from '@/contexts/AuthContext';
 import { useProjects } from '@/contexts/ProjectContext';
-import { useQuery } from '@/hooks/api';
+import { useClient, useQuery } from '@/hooks/api';
 import { whenEnabled } from '@/hooks/queryUtils';
 import { useI18n } from '@/i18n/I18nProvider';
 import { Plus } from 'lucide-react';
@@ -81,6 +81,7 @@ function ConnectionList(): React.ReactElement {
   const { t, ts } = useI18n();
   const [searchParams, setSearchParams] = useSearchParams();
   const navigate = useNavigate();
+  const client = useClient();
   const { enabled: projectsEnabled } = useProjects();
   const workspace = useConnectionWorkspace(
     searchParams.get('workspace'),
@@ -105,6 +106,26 @@ function ConnectionList(): React.ReactElement {
   const sharedKeys = (appList?.apps ?? []).filter(
     (app) => app.provider === ConnectionProviderName.model
   );
+
+  /**
+   * Lists the tools of created, a static mcp connection, once, and reloads
+   * the list. The create's probe keeps nothing that the server returned,
+   * so this listing stores the catalog that the new row shows.
+   */
+  async function listCreated(created: Connection) {
+    if (canTest && created.status === ConnectionStatus.connected) {
+      // A failed listing is held by the server, and the row shows it.
+      await client
+        .GET('/connections/{name}/tools', {
+          params: {
+            path: { name: created.name },
+            query: { workspace: created.workspace, remoteNode: LOCAL_NODE },
+          },
+        })
+        .catch(() => undefined);
+    }
+    await mutate();
+  }
 
   function message(text: string): React.ReactElement {
     return (
@@ -179,7 +200,7 @@ function ConnectionList(): React.ReactElement {
           // its tools or why they could not be listed.
           onCreated={(created) => {
             if (created.grant === ConnectionGrant.static) {
-              void mutate();
+              void listCreated(created);
               return;
             }
             navigate(connectionPath(created.name, workspace), {
@@ -249,10 +270,7 @@ function ConnectionList(): React.ReactElement {
                       // when its key was set and what can use it.
                       <ModelSummary connection={connection} />
                     ) : connection.grant === ConnectionGrant.static ? (
-                      <StaticSummary
-                        connection={connection}
-                        canList={canTest}
-                      />
+                      <StaticSummary connection={connection} />
                     ) : (
                       connection.account || (
                         <span className="text-muted-foreground">—</span>

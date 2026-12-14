@@ -198,8 +198,9 @@ beforeEach(() => {
 
 describe('static MCP wizard', () => {
   // A sign-in refuses a credential in the URL's query, which a static
-  // connection stores encrypted. The values go once, in the create, and
-  // the list then shows the row with its tools.
+  // connection stores encrypted. The values go once, in the create. The
+  // create's probe stores no catalog, so the wizard lists the tools once,
+  // and the list then shows the row with the stored count.
   it('creates a connection with headers', async () => {
     const user = userEvent.setup();
     const record = staticConnection({
@@ -242,9 +243,14 @@ describe('static MCP wizard', () => {
       within(dialog).getByLabelText('Name of header 2'),
       'x-team'
     );
-    mocks.routes['GET /connections'] = () => ({ connections: [record] });
-    mocks.routes['GET /connections/{name}/tools'] = () =>
-      tools('search', 'create_issue', 'close_issue');
+    let stored = false;
+    mocks.routes['GET /connections/{name}/tools'] = () => {
+      stored = true;
+      return tools('search', 'create_issue', 'close_issue');
+    };
+    mocks.routes['GET /connections'] = () => ({
+      connections: [{ ...record, catalog: stored ? { toolCount: 3 } : {} }],
+    });
     await user.click(create);
 
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
@@ -263,6 +269,7 @@ describe('static MCP wizard', () => {
     expect(row).toHaveTextContent('Headers x-api-key, x-team');
     expect(await within(row).findByText(/3 tools/)).toBeVisible();
     expect(row).toHaveTextContent('Connected');
+    expect(mocks.bodies['GET /connections/{name}/tools']).toHaveLength(1);
   });
 
   // The server's refusal shows as it came, and the token leaves its field,
@@ -309,32 +316,29 @@ describe('static MCP wizard', () => {
 
 describe('static MCP connections list', () => {
   // A connection whose probe failed shows why, and one that is connected
-  // the count of its tools or why the listing failed.
+  // the count of its stored catalog or why its listing failed. The rows
+  // read what the list holds, and list no tools of their own.
   it('shows the credential and the tools or the error', async () => {
     mocks.routes['GET /connections'] = () => ({
       connections: [
-        staticConnection({ name: 'tokened', tokenSet: true }),
+        staticConnection({
+          name: 'tokened',
+          tokenSet: true,
+          catalog: { toolCount: 1 },
+        }),
         staticConnection({
           name: 'probed',
           headers: headers('x-api-key'),
           status: ConnectionStatus.pending,
           statusReason: 'The server answered 403.',
         }),
-        staticConnection({ name: 'open', host: 'open.example.com:8443' }),
+        staticConnection({
+          name: 'open',
+          host: 'open.example.com:8443',
+          catalog: { toolCount: 2, error: 'The server is unavailable.' },
+        }),
       ],
     });
-    const listed: string[] = [];
-    mocks.routes['GET /connections/{name}/tools'] = ({ params }) => {
-      const { name } = (params as { path: { name: string } }).path;
-      listed.push(name);
-      return name === 'tokened'
-        ? tools('search')
-        : {
-            servers: [
-              { server: '', tools: [], error: 'The server is unavailable.' },
-            ],
-          };
-    };
     renderAt('/connections?workspace=ops');
 
     const row = async (name: string) =>
@@ -351,8 +355,8 @@ describe('static MCP connections list', () => {
     expect(
       await within(open).findByText('The server is unavailable.')
     ).toBeVisible();
-    // A pending connection's listing would send nothing, so none is asked.
-    expect(listed).not.toContain('probed');
+    expect(open).not.toHaveTextContent('2 tools');
+    expect(mocks.bodies['GET /connections/{name}/tools']).toBeUndefined();
   });
 });
 
