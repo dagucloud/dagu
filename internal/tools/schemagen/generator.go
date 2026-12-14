@@ -128,30 +128,31 @@ func lackedTools(d *agentcli.Driver) object {
 // trimmedName returns a pattern that matches name with any white space that
 // strings.TrimSpace removes around it, as the loader reads a provider.
 func trimmedName(name string) string {
+	return "^" + spaceClass + "*" + regexp.QuoteMeta(name) + spaceClass + "*$"
+}
+
+// spaceClass is a class of a regular expression that matches each rune that
+// strings.TrimSpace removes: those for which unicode.IsSpace holds.
+var spaceClass = func() string {
 	var class strings.Builder
 	class.WriteByte('[')
-	add := func(lo, hi, stride rune) {
-		if stride == 1 {
-			class.WriteRune(lo)
-			if hi > lo {
-				class.WriteByte('-')
-				class.WriteRune(hi)
-			}
-			return
+	for r := rune(0); r <= unicode.MaxRune; r++ {
+		if !unicode.IsSpace(r) {
+			continue
 		}
-		for c := lo; c <= hi; c += stride {
-			class.WriteRune(c)
+		lo := r
+		for r < unicode.MaxRune && unicode.IsSpace(r+1) {
+			r++
 		}
-	}
-	for _, r := range unicode.White_Space.R16 {
-		add(rune(r.Lo), rune(r.Hi), rune(r.Stride))
-	}
-	for _, r := range unicode.White_Space.R32 {
-		add(rune(r.Lo), rune(r.Hi), rune(r.Stride))
+		class.WriteRune(lo)
+		if r > lo {
+			class.WriteByte('-')
+			class.WriteRune(r)
+		}
 	}
 	class.WriteByte(']')
-	return "^" + class.String() + "*" + regexp.QuoteMeta(name) + class.String() + "*$"
-}
+	return class.String()
+}()
 
 // valueSpan returns where the value at path, the segments of a JSON
 // pointer, starts and ends in doc.
