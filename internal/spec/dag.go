@@ -4136,6 +4136,8 @@ func composeHandlerOn(inherited, current ir.HandlerOn) (ir.HandlerOn, error) {
 		if !ok {
 			continue
 		}
+		// The list replaces the inherited one, skill names included.
+		effective.HarnessSkills = authored.HarnessSkills
 		skills, err := ir.ParseHarnessSkills(raw)
 		if err == nil && len(skills) == 0 {
 			effective.ExecutorConfig.Config = cloneMap(effective.ExecutorConfig.Config)

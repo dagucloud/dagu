@@ -2255,6 +2255,13 @@ func buildStepExecutor(ctx stepBuildContext, s *step, result *ir.Step) error {
 			stepConfig = maps.Clone(stepConfig)
 			delete(stepConfig, ir.HarnessMCPServersKey)
 		}
+		if raw, ok := stepConfig["skills"]; ok && result.AgentRun == nil {
+			skills, err := parseHarnessSkillEntries(ctx.buildContext, raw, s.executorConfigFieldName()+".skills")
+			if err != nil {
+				return err
+			}
+			result.HarnessSkills = skills
+		}
 	}
 	maps.Copy(result.ExecutorConfig.Config, stepConfig)
 

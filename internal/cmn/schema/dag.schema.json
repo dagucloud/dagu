@@ -5961,24 +5961,29 @@
     "harnessSkills": {
       "type": "array",
       "items": {
-        "type": "object",
-        "additionalProperties": false,
-        "required": ["source", "name"],
-        "properties": {
-          "source": {
-            "type": "string",
-            "pattern": "^[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9_.][A-Za-z0-9_.-]*(@[A-Za-z0-9][A-Za-z0-9_.+/-]*)?$",
-            "description": "GitHub owner/repo, optionally followed by @<tag> or @<full 40-character commit SHA>. Without a revision the default branch is used."
-          },
-          "name": {
-            "type": "string",
-            "maxLength": 64,
-            "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$",
-            "description": "Name of the skill in the repository."
+        "oneOf": [
+          { "$ref": "#/definitions/skillEntry" },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["source", "name"],
+            "properties": {
+              "source": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9_.][A-Za-z0-9_.-]*(@[A-Za-z0-9][A-Za-z0-9_.+/-]*)?$",
+                "description": "GitHub owner/repo, optionally followed by @<tag> or @<full 40-character commit SHA>. Without a revision the default branch is used."
+              },
+              "name": {
+                "type": "string",
+                "maxLength": 64,
+                "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$",
+                "description": "Name of the skill in the repository."
+              }
+            }
           }
-        }
+        ]
       },
-      "description": "Agent Skills installed into the step's working directory before each attempt of a supported built-in CLI provider. Declare them on the step, not in harness defaults or fallback providers."
+      "description": "Agent Skills put in the step's working directory before each attempt: the name of a skill of the skills directory, for any provider that runs on this host, or a skill from GitHub, for a supported built-in CLI provider. Declare them on the step, not in harness defaults or fallback providers."
     },
     "harnessDefaultsConfig": {
       "allOf": [

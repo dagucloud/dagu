@@ -86,6 +86,40 @@ func parseSkillEntries(ctx buildContext, raw any, path string) ([]ir.SkillEntry,
 		names = append(names, name)
 		paths = append(paths, itemPath)
 	}
+	return loadSkillEntries(ctx, names, paths, path)
+}
+
+// parseHarnessSkillEntries loads the items of the skills list of a
+// harness.run step that are skill names (Spec 067 "Skills"). The other items,
+// skills from GitHub, are left to ir.ParseHarnessSkills, which also refuses a
+// name that the list repeats, and a list that is not one.
+func parseHarnessSkillEntries(ctx buildContext, raw any, path string) ([]ir.SkillEntry, error) {
+	items, _ := raw.([]any)
+	var names, paths []string
+	seen := make(map[string]bool, len(items))
+	for i, item := range items {
+		if _, ok := item.(string); !ok {
+			continue
+		}
+		itemPath := fmt.Sprintf("%s[%d]", path, i)
+		name, err := parseSkillName(item, itemPath)
+		if err != nil {
+			return nil, err
+		}
+		if seen[name] {
+			continue
+		}
+		seen[name] = true
+		names = append(names, name)
+		paths = append(paths, itemPath)
+	}
+	return loadSkillEntries(ctx, names, paths, path)
+}
+
+// loadSkillEntries loads each named skill from the skills directory of the
+// DAGs directory. paths are the fields of the names, and path the field of
+// the list. The names are counted before any folder is read.
+func loadSkillEntries(ctx buildContext, names, paths []string, path string) ([]ir.SkillEntry, error) {
 	if len(names) > skill.MaxSkillsPerStep {
 		return nil, ir.NewValidationError(path, nil,
 			fmt.Errorf("a step can use %d skills at most, but the list names %d skills", skill.MaxSkillsPerStep, len(names)))
@@ -229,8 +263,8 @@ func catalogTokens(entries []ir.SkillEntry) int {
 }
 
 // StepNamesSkill reports whether each step of dag named stepName, among its
-// steps, foreach bodies and handlers, is a chat or agent.run step that names
-// the skill name, and one such step exists. A request names a step by its
+// steps, foreach bodies and handlers, is a chat, agent.run, or harness.run
+// step that names the skill name, and one such step exists. A request names a step by its
 // name alone, so it cannot tell same-named steps apart. A step that names
 // more skills than a step may names none.
 func StepNamesSkill(dag *ir.DAG, stepName, name string) bool {
@@ -246,6 +280,9 @@ func StepNamesSkill(dag *ir.DAG, stepName, name string) bool {
 		}
 		if step.AgentRun != nil && step.AgentRun.CLI != nil {
 			skills = step.AgentRun.CLI.Skills
+		}
+		if step.HarnessSkills != nil {
+			skills = step.HarnessSkills
 		}
 		named = named && len(skills) <= skill.MaxSkillsPerStep && slices.ContainsFunc(skills, func(entry ir.SkillEntry) bool {
 			return entry.Name == name

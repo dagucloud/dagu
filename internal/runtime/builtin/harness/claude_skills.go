@@ -108,7 +108,7 @@ func copySkills(ctx context.Context, dir string, skills []*skill.Skill) error {
 			if err := ctx.Err(); err != nil {
 				return err
 			}
-			if err := copySkillFile(ctx, root, sk, folder, file.Path); err != nil {
+			if err := copySkillFile(ctx, root, sk, folder, file.Path, mountDirPerm, mountFilePerm); err != nil {
 				return fmt.Errorf("skill %q: file %s: %w", sk.Name, file.Path, pathCause(err))
 			}
 		}
@@ -117,10 +117,11 @@ func copySkills(ctx context.Context, dir string, skills []*skill.Skill) error {
 }
 
 // copySkillFile copies the file rel of sk, with the bytes that its hash
-// covers, to folder/rel in root.
-func copySkillFile(ctx context.Context, root *os.Root, sk *skill.Skill, folder, rel string) error {
+// covers, to folder/rel in root, creating folders with dirPerm and the file
+// with filePerm.
+func copySkillFile(ctx context.Context, root *os.Root, sk *skill.Skill, folder, rel string, dirPerm, filePerm os.FileMode) error {
 	target := path.Join(folder, rel)
-	if err := root.MkdirAll(filepath.FromSlash(path.Dir(target)), mountDirPerm); err != nil {
+	if err := root.MkdirAll(filepath.FromSlash(path.Dir(target)), dirPerm); err != nil {
 		return err
 	}
 	src, err := sk.Open(rel)
@@ -128,7 +129,7 @@ func copySkillFile(ctx context.Context, root *os.Root, sk *skill.Skill, folder, 
 		return err
 	}
 	defer func() { _ = src.Close() }()
-	dst, err := root.OpenFile(filepath.FromSlash(target), os.O_WRONLY|os.O_CREATE|os.O_EXCL, mountFilePerm)
+	dst, err := root.OpenFile(filepath.FromSlash(target), os.O_WRONLY|os.O_CREATE|os.O_EXCL, filePerm)
 	if err != nil {
 		return err
 	}

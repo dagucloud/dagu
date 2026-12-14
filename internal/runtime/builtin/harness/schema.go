@@ -14,14 +14,19 @@ var configSchema = &jsonschema.Schema{
 		"provider": {Type: "string", Description: "Harness provider name. Use a built-in CLI provider (aider, amp, claude, cline, codex, copilot, cursor, deepseek, droid, gemini, goose, kilo, kiro, opencode, pi, or qwen) or a custom top-level harnesses entry."},
 		"skills": {
 			Type:        "array",
-			Description: "Project-local Agent Skills to provision before a supported host-local harness CLI attempt.",
+			Description: "Agent Skills to put in the working directory before each attempt: the name of a skill of the skills directory, or a skill from GitHub.",
 			Items: &jsonschema.Schema{
-				Type: "object",
-				Properties: map[string]*jsonschema.Schema{
-					"source": {Type: "string", Description: "GitHub owner/repo (default branch), owner/repo@tag, or owner/repo@<full commit SHA>. Tags and default branches can change; use a full SHA for reproducibility."},
-					"name":   {Type: "string", Description: "Exact Agent Skill name."},
+				AnyOf: []*jsonschema.Schema{
+					{Type: "string", Description: "Name of a skill of the skills directory (skills/<name>/SKILL.md)."},
+					{
+						Type: "object",
+						Properties: map[string]*jsonschema.Schema{
+							"source": {Type: "string", Description: "GitHub owner/repo (default branch), owner/repo@tag, or owner/repo@<full commit SHA>. Tags and default branches can change; use a full SHA for reproducibility."},
+							"name":   {Type: "string", Description: "Exact Agent Skill name."},
+						},
+						Required: []string{"source", "name"},
+					},
 				},
-				Required: []string{"source", "name"},
 			},
 		},
 		"fallback": {

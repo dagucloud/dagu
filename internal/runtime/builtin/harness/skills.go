@@ -27,6 +27,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
 	"github.com/dagucloud/dagu/v2/internal/runtime/executor"
+	"github.com/dagucloud/dagu/v2/internal/skill"
 	dagutools "github.com/dagucloud/dagu/v2/internal/tools"
 )
 
@@ -55,24 +56,55 @@ var skillAgentRoots = map[string]string{
 	"claude-code": ".claude", "goose": ".goose", "kiro-cli": ".kiro", "qwen-code": ".qwen",
 }
 
-func skillPrompt(prompt string, skills []ir.HarnessSkill) string {
-	names := make([]string, 0, len(skills))
-	for _, skill := range skills {
-		names = append(names, skill.Name)
+// sharedSkillDir is the project directory of skills that most agents read. A
+// provider without a directory of its own gets its skills there.
+const sharedSkillDir = ".agents"
+
+// skillAgentRoot is the project directory of the skills of an installer
+// agent, or of a provider without one when agent is "".
+func skillAgentRoot(agent string) string {
+	if root, ok := skillAgentRoots[agent]; ok {
+		return root
 	}
-	return prompt + "\n\nLoad and follow these installed Agent Skills using your native skill discovery: " + strings.Join(names, ", ") + "."
+	return sharedSkillDir
 }
 
-// configureSkillProvider validates the effective provider, including fallbacks.
-func configureSkillProvider(cfg *providerConfig) error {
+// projectSkillOrigin is the origin of a copy of a skill of the skills
+// directory, in the record of a published copy.
+const projectSkillOrigin = "dagu skills directory"
+
+// skillPrompt is the text that ends the prompt of an attempt. It names each
+// skill of the step with the path of its SKILL.md, so an agent without native
+// skill discovery can read it too.
+func skillPrompt(workDir, root string, names []string) string {
+	skills := make([]string, len(names))
+	for i, name := range names {
+		skills[i] = name + " at " + filepath.Join(workDir, root, "skills", name, "SKILL.md")
+	}
+	return "\n\nLoad and follow these Agent Skills, installed in the working directory: " + strings.Join(skills, ", ") + "."
+}
+
+// configureSkillProvider checks that the provider of an attempt can take the
+// skills of the step, and sets the folder they go to. Skills from GitHub need
+// a built-in CLI that the skills installer knows. Skills of the skills
+// directory go to any provider that runs on this host: in the folder where
+// the CLI reads skills, or in the shared folder.
+func configureSkillProvider(cfg *providerConfig, fromGitHub bool) error {
+	if cfg.definition != nil && cfg.definition.IsRemote() {
+		return fmt.Errorf("harness: skills are not supported for remote ACP agent %q; use a provider that runs on this host", cfg.name)
+	}
 	agent, ok := ir.HarnessSkillAgent(cfg.name)
 	if !ok || cfg.definition != nil {
-		return fmt.Errorf("harness: skills are not supported for provider %q; use a supported built-in host-local CLI provider", cfg.name)
+		agent = ""
+	}
+	if fromGitHub && agent == "" {
+		return fmt.Errorf("harness: skills from GitHub are not supported for provider %q; use a supported built-in host-local CLI provider, or a skill of the skills directory", cfg.name)
 	}
 	if cfg.required {
 		return errors.New("harness: skills do not support managed OpenCode; set managed: false")
 	}
 	cfg.skillAgent = agent
+	cfg.skillRoot = skillAgentRoot(agent)
 	if cfg.managed {
 		cfg.managed = false
 		cfg.modeReason = "declared skills require the local CLI"
@@ -83,6 +115,10 @@ func configureSkillProvider(cfg *providerConfig) error {
 // validateSkillWorkingDirectory keeps native skill discovery rooted at the
 // Dagu step directory. Provider directory overrides must not change that root.
 func validateSkillWorkingDirectory(cfg providerConfig, workDir string) error {
+	// The flags of a harnesses entry are its own.
+	if cfg.definition != nil {
+		return nil
+	}
 	var key string
 	switch cfg.name {
 	case "codex":
@@ -143,10 +179,9 @@ func sameSkillDirectory(base, other string) bool {
 	return err == nil && otherInfo.IsDir() && os.SameFile(baseInfo, otherInfo)
 }
 
-func (e *harnessExecutor) provisionSkills(ctx context.Context, agent string) error {
-	if agent == "" {
-		return errors.New("harness: no skills installer agent configured")
-	}
+// provisionSkills puts every skill of the step in the folder of the attempt
+// that cfg configures, and sets the prompt text that names them.
+func (e *harnessExecutor) provisionSkills(ctx context.Context, cfg providerConfig) error {
 	if e.step.Container != nil || e.step.Nodes != nil || rootContainerConfigured(ctx) {
 		return errors.New("harness: skills require trusted host-local execution")
 	}
@@ -173,7 +208,32 @@ func (e *harnessExecutor) provisionSkills(ctx context.Context, agent string) err
 	if err := fileutil.MkdirAll(workDir, 0o750); err != nil {
 		return err
 	}
+	if err := e.installSkills(ctx, workDir, cfg.skillAgent); err != nil {
+		return err
+	}
+	if err := e.publishProjectSkills(ctx, workDir, cfg.skillRoot); err != nil {
+		return err
+	}
+	names := make([]string, 0, len(e.skills)+len(e.step.HarnessSkills))
+	for _, skill := range e.skills {
+		names = append(names, skill.Name)
+	}
+	for _, entry := range e.step.HarnessSkills {
+		names = append(names, entry.Name)
+	}
+	e.skillPrompt = skillPrompt(workDir, cfg.skillRoot, names)
+	return nil
+}
 
+// installSkills installs the skills of the step from GitHub with the skills
+// installer, for the installer's agent.
+func (e *harnessExecutor) installSkills(ctx context.Context, workDir, agent string) error {
+	if len(e.skills) == 0 {
+		return nil
+	}
+	if agent == "" {
+		return errors.New("harness: no skills installer agent configured")
+	}
 	// A copy published from the same full commit SHA needs no network.
 	var pending []ir.HarnessSkill
 	for _, skill := range e.skills {
@@ -199,6 +259,59 @@ func (e *harnessExecutor) provisionSkills(ctx context.Context, agent string) err
 		}
 		if err := e.installSkill(ctx, workDir, installer, agent, skill, envs); err != nil {
 			return fmt.Errorf("harness: provision skill %q: %w", skill.Name, err)
+		}
+	}
+	return nil
+}
+
+// publishProjectSkills copies each skill of the skills directory that the step
+// names, as it is now, into root/skills/<name> of the working directory.
+func (e *harnessExecutor) publishProjectSkills(ctx context.Context, workDir, root string) error {
+	if len(e.step.HarnessSkills) == 0 {
+		return nil
+	}
+	skills, err := runtime.ReadStepSkills(ctx, e.step.Name, e.step.HarnessSkills)
+	if err != nil {
+		return fmt.Errorf("harness: %w", err)
+	}
+	staging, err := os.MkdirTemp("", "dagu-skill-")
+	if err != nil {
+		return err
+	}
+	defer func() { _ = fileutil.RemoveAll(staging) }()
+	for _, sk := range skills {
+		if e.isStopRequested() {
+			return context.Canceled
+		}
+		source := filepath.Join(staging, sk.Name)
+		err := stageSkill(ctx, source, sk)
+		if err == nil {
+			err = publishSkill(ctx, workDir, source, root, sk.Name, projectSkillOrigin)
+		}
+		if err != nil {
+			return fmt.Errorf("harness: provision skill %q: %w", sk.Name, err)
+		}
+	}
+	return nil
+}
+
+// stageSkill writes the files of sk, with the bytes that its hash covers, into
+// the new folder dir.
+func stageSkill(ctx context.Context, dir string, sk *skill.Skill) error {
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		return err
+	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = root.Close() }()
+	for _, file := range sk.Files {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if err := copySkillFile(ctx, root, sk, ".", file.Path, 0o700, 0o600); err != nil {
+			return fmt.Errorf("file %s: %w", file.Path, pathCause(err))
 		}
 	}
 	return nil
@@ -693,11 +806,7 @@ func publishedPinnedSkill(workDir, agent string, skill ir.HarnessSkill) bool {
 	if !ir.IsHarnessSkillCommitSHA(revision) {
 		return false
 	}
-	root, ok := skillAgentRoots[agent]
-	if !ok {
-		root = ".agents"
-	}
-	agents := filepath.Join(workDir, root)
+	agents := filepath.Join(workDir, skillAgentRoot(agent))
 	digest, origin, err := readSkillRecord(skillRecordPath(agents, skill.Name))
 	if err != nil || origin != skillOrigin(skill.Source) {
 		return false

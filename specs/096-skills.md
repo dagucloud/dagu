@@ -16,8 +16,9 @@ stream ZIP files. A `chat.completion` step uses skills as
 [Spec 090](090-agent-tools.md#skills) states, also on a worker, an `agent.run` step of `claude`
 mounts them in a local run as [Spec 091](091-agent-node.md#skills-of-claude) states, the tool bridge
 of an `agent.run` step of `codex` serves them in a local run as
-[Spec 091](091-agent-node.md#the-provider-codex) states, and `dagu validate` refuses a skill with an
-error. The Skills page of [User interface](#user-interface) lists, shows, edits, deletes and
+[Spec 091](091-agent-node.md#the-provider-codex) states, a `harness.run` step copies them into its
+working directory for any provider that runs on the host as [Spec 067](067-harness.md#skills)
+states, and `dagu validate` refuses a skill with an error. The Skills page of [User interface](#user-interface) lists, shows, edits, deletes and
 downloads skills.
 
 ## Scope
@@ -33,7 +34,7 @@ This spec defines:
 
 This spec does not define:
 
-- the use of a skill by a step: the `skills` key, `chat.completion` and `agent.run`
+- the use of a skill by a step: the `skills` key, `chat.completion`, `agent.run` and `harness.run`
 - the record of the version of a skill that a run uses, and its transfer to a worker. See
   [Spec 090](090-agent-tools.md#skill-list) and [Spec 091](091-agent-node.md#skills).
 - `dagu validate` for skills. See [Spec 090](090-agent-tools.md#skill-errors).
