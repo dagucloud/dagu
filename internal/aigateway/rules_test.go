@@ -403,9 +403,9 @@ func TestAllowedModels(t *testing.T) {
 
 }
 
-// A provider's answer passes with its own status and gives the attempt a
-// reason. A 401 reports the rejected key to the key source once, with the
-// generation that the request read.
+// A provider's answer passes with its own status, and one with a status of
+// 400 or more gives the attempt a reason. A 401 reports the rejected key to
+// the key source once, with the generation that the request read.
 func TestAnswerReasons(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
@@ -417,9 +417,12 @@ func TestAnswerReasons(t *testing.T) {
 		{"key rejected", http.StatusUnauthorized, request("/v1/messages", `{}`), aigateway.ReasonKeyRejected},
 		{"model unknown", http.StatusNotFound, request("/v1/messages", `{"model":"claude-sonet-4-6"}`), aigateway.ReasonModelUnknown},
 		{"one model unknown", http.StatusNotFound, request("/v1/models/claude-sonet-4-6", ""), aigateway.ReasonModelUnknown},
-		{"404 without a model", http.StatusNotFound, request("/v1/messages", `{}`), ""},
+		{"404 without a model", http.StatusNotFound, request("/v1/messages", `{}`), aigateway.ReasonProviderError},
 		{"rate limited", http.StatusTooManyRequests, request("/v1/messages", `{}`), aigateway.ReasonRateLimited},
-		{"forbidden", http.StatusForbidden, request("/v1/messages", `{}`), ""},
+		{"bad request", http.StatusBadRequest, request("/v1/messages", `{}`), aigateway.ReasonProviderError},
+		{"forbidden", http.StatusForbidden, request("/v1/messages", `{}`), aigateway.ReasonProviderError},
+		{"server error", http.StatusInternalServerError, request("/v1/messages", `{}`), aigateway.ReasonProviderError},
+		{"ok", http.StatusOK, request("/v1/messages", `{}`), ""},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

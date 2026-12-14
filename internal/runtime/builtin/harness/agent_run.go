@@ -430,11 +430,14 @@ func (a *agentHarness) run(ctx context.Context) error {
 	}
 	// The CLI has exited, so the relay settles the reason that the gateway
 	// gave the latest request. Its kind and reason replace those of the CLI
-	// (Spec 094, "Failure Reasons"). The stderr of the CLI stays in the step
-	// log, which masks it.
+	// (Spec 094, "Failure Reasons"), except that provider_error, which names
+	// no cause, leaves a kind that the CLI read from the answer. The stderr
+	// of the CLI stays in the step log, which masks it.
 	cause = conn.failed(cause)
 	if failure, ok := errors.AsType[*aigateway.Failure](conn.relay.Failure()); ok {
-		if failureKind := ir.AgentFailureKind(failure.Reason.Kind()); !checkFailed || keepsAgentKind(failureKind) {
+		failureKind := ir.AgentFailureKind(failure.Reason.Kind())
+		generic := failure.Reason == aigateway.ReasonProviderError && keepsAgentKind(kind)
+		if !generic && (!checkFailed || keepsAgentKind(failureKind)) {
 			kind, reason = failureKind, string(failure.Reason)
 		}
 	}
@@ -640,7 +643,8 @@ func holdsSecret(text string, secrets []string) bool {
 }
 
 // keepsAgentKind reports whether a failure of kind keeps its kind when the
-// CLI did not reach the tool bridge or the MCP gateway.
+// CLI did not reach the tool bridge or the MCP gateway, or when the gateway
+// gave the latest request provider_error.
 func keepsAgentKind(kind ir.AgentFailureKind) bool {
 	return kind == ir.AgentKindAuthRequired || kind == ir.AgentKindRateLimited
 }

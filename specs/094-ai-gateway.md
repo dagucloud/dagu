@@ -348,6 +348,7 @@ adapter gives the CLI the relay address as its base URL.
     states. There is no refresh and no retry.
   - 404 to a request that names a model: `model_unknown`.
   - 429: the kind `rate_limited` of Spec 091.
+  - Any other status of 400 or more: `provider_error`.
 - A connection that is `needs_reconnect`, or whose shared key is
   `invalid`, fails each request at once with `reconnect_required`, as
   Spec 107 states, and the provider gets no request.
@@ -575,6 +576,7 @@ the attempt these reasons, as [Answers](#answers) states:
 | 401, or a Gemini error of `API_KEY_INVALID` | `key_rejected` | `auth_required` |
 | 404 to a request that names a model | `model_unknown` | `error` |
 | 429 | `rate_limited` | `rate_limited` |
+| Any other status of 400 or more | `provider_error` | `error` |
 
 A refusal with a status of 400 or more has the header
 `x-should-retry: false`, except `too_many_streams`, `relay_unavailable`,

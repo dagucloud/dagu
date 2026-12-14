@@ -386,7 +386,9 @@ func TestAgentRunClaudeToolNameLimit(t *testing.T) {
 // A failed attempt fails the step with the exit code of its kind, writes the
 // kind to the step log, and publishes nothing. A failure of a model request
 // names the connection, and the gateway's reason and kind replace those of
-// the CLI (Spec 091, "Failure kinds"; Spec 094, "Failure Reasons").
+// the CLI, except that provider_error leaves a kind auth_required or
+// rate_limited that the CLI read (Spec 091, "Failure kinds"; Spec 094,
+// "Failure Reasons").
 func TestAgentRunClaudeFailure(t *testing.T) {
 	t.Parallel()
 	for name, tc := range map[string]struct {
@@ -420,6 +422,18 @@ func TestAgentRunClaudeFailure(t *testing.T) {
 			exit: "1", model: "claude-sonnet-4-6", status: http.StatusUnauthorized,
 			kind: ir.AgentKindAuthRequired, reason: "key_rejected", exitCode: 77,
 			want: `connection "anthropic-main": key_rejected`,
+		},
+		"provider error": {
+			stream: `{"type":"result","subtype":"success","is_error":true,"api_error_status":400}`, exit: "1",
+			model: "claude-sonnet-4-6", status: http.StatusBadRequest,
+			kind: ir.AgentKindError, reason: "provider_error", exitCode: 1,
+			want: `connection "anthropic-main": provider_error`,
+		},
+		"auth_required over a provider error": {
+			stream: `{"type":"result","subtype":"success","is_error":true,"result":"Please run /login"}`, exit: "1",
+			model: "claude-sonnet-4-6", status: http.StatusForbidden,
+			kind: ir.AgentKindAuthRequired, reason: "auth_required", exitCode: 77,
+			want: `connection "anthropic-main": provider_error`,
 		},
 	} {
 		t.Run(name, func(t *testing.T) {

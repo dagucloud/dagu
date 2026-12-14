@@ -567,9 +567,11 @@ outcome of the CLI is a failure, the check at start fails, or a text agent on a 
 exits with 0, and no stop or timeout ended the attempt, the last outcome that the relay of the
 attempt recorded decides: when the gateway gave the latest model request a reason of
 [Failure Reasons](094-ai-gateway.md#failure-reasons) of Spec 094, that reason and its kind replace
-those that Dagu reads from the CLI. The section of each provider states its exceptions for the check
-at start. When the outcome of the CLI is `ok` and the check at start passed or did not apply, a
-failure to save the stream, to validate the result or to write stdout keeps its own kind and reason.
+those that Dagu reads from the CLI. The reason `provider_error` names no cause, so a CLI that reads
+`auth_required` or `rate_limited` keeps that kind and its reason. The section of each provider
+states its exceptions for the check at start. When the outcome of the CLI is `ok` and the check at
+start passed or did not apply, a failure to save the stream, to validate the result or to write
+stdout keeps its own kind and reason.
 
 **Authentication.** An attempt of the kind `auth_required` fails the step with the code 77. Dagu
 does not wait and `retry_policy` does not retry it. A new attempt with the same credential cannot

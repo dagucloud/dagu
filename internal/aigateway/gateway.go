@@ -297,6 +297,8 @@ func (g *Gateway) Do(ctx context.Context, req Request, sink ResponseSink) (answe
 		answer = ReasonModelUnknown
 	case record.Status == http.StatusTooManyRequests:
 		answer = ReasonRateLimited
+	case record.Status >= http.StatusBadRequest:
+		answer = ReasonProviderError
 	}
 	return answer, failure
 }

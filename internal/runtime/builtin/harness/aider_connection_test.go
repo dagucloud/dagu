@@ -90,25 +90,39 @@ func TestAiderConnection(t *testing.T) {
 // aider exits with 0 after a failed model request, so the reason that the
 // gateway gave the latest model request of the attempt fails it, with the
 // kind of the reason, and its stdout is no result (Spec 091, "Text and ACP
-// agents").
+// agents"). An answer whose status names no cause fails it with
+// provider_error.
 func TestAiderConnectionFailure(t *testing.T) {
 	t.Parallel()
-	run := newAiderRun(t, ir.AgentRun{Connection: "anthropic-main", Model: "gpt-5", Prompt: "Review."})
-	run.status.Store(http.StatusUnauthorized)
-	env, done := run.start(t, run.ctx)
+	for _, tc := range []struct {
+		status   int
+		kind     ir.AgentFailureKind
+		reason   string
+		exitCode int
+	}{
+		{http.StatusUnauthorized, ir.AgentKindAuthRequired, "key_rejected", 77},
+		{http.StatusBadRequest, ir.AgentKindError, "provider_error", 1},
+	} {
+		t.Run(http.StatusText(tc.status), func(t *testing.T) {
+			t.Parallel()
+			run := newAiderRun(t, ir.AgentRun{Connection: "anthropic-main", Model: "gpt-5", Prompt: "Review."})
+			run.status.Store(int32(tc.status))
+			env, done := run.start(t, run.ctx)
 
-	resp := complete(t, aiderRelay(t, env), env["MODEL_RELAY_API_KEY"], "gpt-5")
-	_, _ = io.Copy(io.Discard, resp.Body)
-	_ = resp.Body.Close()
-	require.Equal(t, http.StatusUnauthorized, resp.StatusCode)
+			resp := complete(t, aiderRelay(t, env), env["MODEL_RELAY_API_KEY"], "gpt-5")
+			_, _ = io.Copy(io.Discard, resp.Body)
+			_ = resp.Body.Close()
+			require.Equal(t, tc.status, resp.StatusCode)
 
-	run.finish(t, "The API provider is not able to authenticate you. Check your API key.", "0")
-	err := <-done
-	agentErr, ok := executor.AsAgentError(err)
-	require.True(t, ok, "%v", err)
-	assert.Equal(t, ir.AgentKindAuthRequired, agentErr.Kind)
-	assert.Equal(t, "key_rejected", agentErr.Reason)
-	assert.Equal(t, 77, run.exec.(executor.ExitCoder).ExitCode())
-	assert.ErrorContains(t, err, `connection "anthropic-main": key_rejected`)
-	assert.Empty(t, run.stdout.String())
+			run.finish(t, "The model request failed.", "0")
+			err := <-done
+			agentErr, ok := executor.AsAgentError(err)
+			require.True(t, ok, "%v", err)
+			assert.Equal(t, tc.kind, agentErr.Kind)
+			assert.Equal(t, tc.reason, agentErr.Reason)
+			assert.Equal(t, tc.exitCode, run.exec.(executor.ExitCoder).ExitCode())
+			assert.ErrorContains(t, err, `connection "anthropic-main": `+tc.reason)
+			assert.Empty(t, run.stdout.String())
+		})
+	}
 }

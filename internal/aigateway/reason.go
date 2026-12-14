@@ -57,6 +57,9 @@ const (
 	ReasonKeyRejected  Reason = "key_rejected"
 	ReasonModelUnknown Reason = "model_unknown"
 	ReasonRateLimited  Reason = "rate_limited"
+	// ReasonProviderError is the reason of any other answer with a status of
+	// 400 or more.
+	ReasonProviderError Reason = "provider_error"
 )
 
 // Kind is the kind of an attempt that fails with a reason (Spec 091).

@@ -139,8 +139,9 @@ func TestGeminiAllowedModels(t *testing.T) {
 
 // Gemini answers a key that it does not accept with a 400 whose ErrorInfo
 // names API_KEY_INVALID. That answer, as a 401 does, gives key_rejected and
-// reports the key to the key source, while another 400 or a 403 gives no
-// reason. Each answer reaches the client with its own status and body.
+// reports the key to the key source, while another 400 or a 403 gives
+// provider_error. Each answer reaches the client with its own status and
+// body.
 func TestGeminiAnswerReasons(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
@@ -151,12 +152,12 @@ func TestGeminiAnswerReasons(t *testing.T) {
 	}{
 		{"key not valid", http.StatusBadRequest, `{"error":{"code":400,"message":"API key not valid. Please pass a valid API key.","status":"INVALID_ARGUMENT",` +
 			`"details":[{"@type":"type.googleapis.com/google.rpc.ErrorInfo","reason":"API_KEY_INVALID","domain":"googleapis.com"}]}}`, aigateway.ReasonKeyRejected},
-		{"bad request", http.StatusBadRequest, `{"error":{"code":400,"message":"Invalid JSON payload","status":"INVALID_ARGUMENT"}}`, ""},
+		{"bad request", http.StatusBadRequest, `{"error":{"code":400,"message":"Invalid JSON payload","status":"INVALID_ARGUMENT"}}`, aigateway.ReasonProviderError},
 		{"unauthenticated", http.StatusUnauthorized, `{"error":{"code":401,"message":"no","status":"UNAUTHENTICATED"}}`, aigateway.ReasonKeyRejected},
-		{"permission denied", http.StatusForbidden, `{"error":{"code":403,"message":"no","status":"PERMISSION_DENIED"}}`, ""},
+		{"permission denied", http.StatusForbidden, `{"error":{"code":403,"message":"no","status":"PERMISSION_DENIED"}}`, aigateway.ReasonProviderError},
 		{"model unknown", http.StatusNotFound, `{"error":{"code":404,"message":"models/x is not found","status":"NOT_FOUND"}}`, aigateway.ReasonModelUnknown},
 		{"quota", http.StatusTooManyRequests, `{"error":{"code":429,"message":"quota","status":"RESOURCE_EXHAUSTED"}}`, aigateway.ReasonRateLimited},
-		{"internal", http.StatusInternalServerError, `{"error":{"code":500,"message":"internal","status":"INTERNAL"}}`, ""},
+		{"internal", http.StatusInternalServerError, `{"error":{"code":500,"message":"internal","status":"INTERNAL"}}`, aigateway.ReasonProviderError},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
