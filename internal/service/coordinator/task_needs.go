@@ -98,7 +98,7 @@ func (n taskNeeds) metByPoller(worker *workerInfo) bool {
 // needs.
 func (n taskNeeds) metByRecord(record dispatch.WorkerHeartbeatRecord) bool {
 	return dispatch.RunsConnectionConsumers(record.ConnectionConsumers, n.connectionConsumers) &&
-		record.RunsSandboxNeed(n.sandbox)
+		dispatch.MeetsSandboxNeed(record.SandboxMode, n.sandbox)
 }
 
 // reportedSandboxMode returns the sandbox mode a worker reported, user, or

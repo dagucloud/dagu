@@ -674,6 +674,8 @@ message GetDAGRunStatusRequest {
   string root_dag_run_name = 3;
   string root_dag_run_id = 4;
   ProjectScope project = 5;
+  // The attempt the call acts for; unset on a call that acts for none.
+  CallerAttempt caller = 6;
 }
 
 // Response message for getting DAG run status.

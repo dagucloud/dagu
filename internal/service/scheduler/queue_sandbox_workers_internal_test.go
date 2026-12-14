@@ -30,7 +30,7 @@ func TestQueuedAgentRunWaitsForSandboxWorker(t *testing.T) {
 	labels := map[string]string{"gpu": "true"}
 	agent := &ir.DAG{Name: "verify", WorkerSelector: labels, Steps: []ir.Step{{Name: "verify", AgentRun: &ir.AgentRun{Provider: "claude", Sandbox: true}}}}
 	worker := dispatch.WorkerHeartbeatRecord{
-		WorkerID: "gpu-1", Labels: labels, LastHeartbeatAt: now.UnixMilli(), SandboxMode: new(""),
+		WorkerID: "gpu-1", Labels: labels, LastHeartbeatAt: now.UnixMilli(),
 		ConnectionConsumers: spec.SupportedConnectionConsumers(),
 	}
 
@@ -46,25 +46,18 @@ func TestQueuedAgentRunWaitsForSandboxWorker(t *testing.T) {
 	available, _ = workerAvailableInSnapshot([]dispatch.WorkerHeartbeatRecord{worker}, now, time.Minute, unsandboxed, nil, false)
 	assert.True(t, available, "an agent.run step without sandbox: true takes a worker without a mode")
 
-	// A record that does not say, as an older coordinator writes it, is no
-	// worker that claims the run.
-	worker.SandboxMode = nil
-	available, defs = workerAvailableInSnapshot([]dispatch.WorkerHeartbeatRecord{worker}, now, time.Minute, agent, nil, false)
-	assert.False(t, available)
-	assert.Equal(t, noSandboxWorkerConditionDefs, defs)
-
-	worker.SandboxMode = new(string(config.SandboxModeUser))
+	worker.SandboxMode = string(config.SandboxModeUser)
 	available, _ = workerAvailableInSnapshot([]dispatch.WorkerHeartbeatRecord{worker}, now, time.Minute, agent, nil, false)
 	assert.True(t, available)
 
 	// A worker with a mode outside the run's project does not hide that the
 	// only worker of the project has none.
 	outside := dispatch.WorkerHeartbeatRecord{
-		WorkerID: "gpu-2", Labels: labels, LastHeartbeatAt: now.UnixMilli(), SandboxMode: new("user"),
+		WorkerID: "gpu-2", Labels: labels, LastHeartbeatAt: now.UnixMilli(), SandboxMode: "user",
 		ConnectionConsumers: spec.SupportedConnectionConsumers(),
 	}
 	inside := dispatch.WorkerHeartbeatRecord{
-		WorkerID: "gpu-3", Labels: labels, LastHeartbeatAt: now.UnixMilli(), SandboxMode: new(""), Projects: true,
+		WorkerID: "gpu-3", Labels: labels, LastHeartbeatAt: now.UnixMilli(), Projects: true,
 		ConnectionConsumers: spec.SupportedConnectionConsumers(),
 	}
 	available, defs = workerAvailableInSnapshot([]dispatch.WorkerHeartbeatRecord{outside, inside}, now, time.Minute, agent, nil, true)
@@ -88,7 +81,7 @@ func TestQueuedDispatchConditionNoAgentRunWorker(t *testing.T) {
 	older := slices.DeleteFunc(spec.SupportedConnectionConsumers(), func(consumer string) bool {
 		return consumer == spec.ConnectionConsumerAgentRun
 	})
-	worker := dispatch.WorkerHeartbeatRecord{WorkerID: "gpu-1", LastHeartbeatAt: now.UnixMilli(), SandboxMode: new(""), ConnectionConsumers: older}
+	worker := dispatch.WorkerHeartbeatRecord{WorkerID: "gpu-1", LastHeartbeatAt: now.UnixMilli(), ConnectionConsumers: older}
 	review := &ir.DAG{Name: "review", Steps: []ir.Step{{Name: "review", AgentRun: &ir.AgentRun{Provider: "claude"}}}}
 	available, defs := workerAvailableInSnapshot([]dispatch.WorkerHeartbeatRecord{worker}, now, time.Minute, review, nil, false)
 	assert.False(t, available)

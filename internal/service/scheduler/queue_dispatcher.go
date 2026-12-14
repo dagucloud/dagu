@@ -1789,7 +1789,7 @@ func workerAvailableInSnapshot(
 			withoutProjects = true
 			continue
 		}
-		if !dispatch.MeetsSandboxNeed(reportedSandboxMode(record), needsSandbox) {
+		if !dispatch.MeetsSandboxNeed(record.SandboxMode, needsSandbox) {
 			withoutSandbox = true
 			continue
 		}
@@ -1870,15 +1870,6 @@ func isNoConnectionWorker(err error) bool {
 // agent.run step when no matching worker runs agent.run.
 func isNoAgentRunWorker(err error) bool {
 	return strings.Contains(errorMessage(err), "no worker runs agent.run")
-}
-
-// reportedSandboxMode returns the sandbox mode of the record, empty when a
-// coordinator that predates the mode wrote it.
-func reportedSandboxMode(record dispatch.WorkerHeartbeatRecord) string {
-	if record.SandboxMode == nil {
-		return ""
-	}
-	return *record.SandboxMode
 }
 
 // isNoSandboxWorker reports the coordinator's refusal of a DAG with a

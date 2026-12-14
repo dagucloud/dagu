@@ -76,7 +76,7 @@ func newHoldFixture(t *testing.T, wait time.Duration) *holdFixture {
 func (f *holdFixture) heartbeat(t *testing.T, workerID string, labels map[string]string) {
 	t.Helper()
 	require.NoError(t, f.heartbeats.Upsert(t.Context(), dispatch.WorkerHeartbeatRecord{
-		WorkerID: workerID, Labels: labels, LastHeartbeatAt: time.Now().UnixMilli(), SandboxMode: new(""),
+		WorkerID: workerID, Labels: labels, LastHeartbeatAt: time.Now().UnixMilli(),
 		ConnectionTokens: true, ConnectionConsumers: spec.SupportedConnectionConsumers(),
 	}))
 }
@@ -526,7 +526,7 @@ func TestDispatchSandboxTaskWaitsForSandboxWorker(t *testing.T) {
 
 	require.NoError(t, refused.heartbeats.Upsert(ctx, dispatch.WorkerHeartbeatRecord{
 		WorkerID: "worker-user", Labels: gpu, LastHeartbeatAt: time.Now().UnixMilli(),
-		SandboxMode: new(string(config.SandboxModeUser)), ConnectionTokens: true, ConnectionConsumers: spec.SupportedConnectionConsumers(),
+		SandboxMode: string(config.SandboxModeUser), ConnectionTokens: true, ConnectionConsumers: spec.SupportedConnectionConsumers(),
 	}))
 	_, err = refused.h.Dispatch(ctx, &coordinatorv1.DispatchRequest{Task: sandboxTask("run-user")})
 	require.NoError(t, err)
@@ -565,7 +565,7 @@ func olderConsumers() []string {
 func (f *holdFixture) heartbeatWithoutAgentRun(t *testing.T, workerID string, labels map[string]string) {
 	t.Helper()
 	require.NoError(t, f.heartbeats.Upsert(t.Context(), dispatch.WorkerHeartbeatRecord{
-		WorkerID: workerID, Labels: labels, LastHeartbeatAt: time.Now().UnixMilli(), SandboxMode: new(""),
+		WorkerID: workerID, Labels: labels, LastHeartbeatAt: time.Now().UnixMilli(),
 		ConnectionTokens: true, ConnectionConsumers: olderConsumers(),
 	}))
 }
@@ -799,8 +799,8 @@ func TestSandboxShortfallAmongProjectWorkers(t *testing.T) {
 		f := newHoldFixture(t, wait)
 		f.h.projects = stubProjects{scope: weather, stores: &ProjectStores{DAGRunRepository: f.runs.repository}}
 		for _, record := range []dispatch.WorkerHeartbeatRecord{
-			{WorkerID: "worker-sandbox", Labels: cpu, SandboxMode: new("user")},
-			{WorkerID: "worker-project", Labels: cpu, SandboxMode: new(""), Projects: true},
+			{WorkerID: "worker-sandbox", Labels: cpu, SandboxMode: "user"},
+			{WorkerID: "worker-project", Labels: cpu, Projects: true},
 		} {
 			record.LastHeartbeatAt = time.Now().UnixMilli()
 			record.ConnectionTokens, record.ConnectionConsumers = true, spec.SupportedConnectionConsumers()
@@ -832,7 +832,7 @@ func TestHeldProjectDispatchFailsSayingWorkersLackProjects(t *testing.T) {
 		f.h.projects = stubProjects{scope: scope, stores: &ProjectStores{DAGRunRepository: f.runs.repository}}
 		require.NoError(t, f.heartbeats.Upsert(t.Context(), dispatch.WorkerHeartbeatRecord{
 			WorkerID: "worker-old", Labels: map[string]string{"type": "cpu"}, Version: "2.28.0",
-			LastHeartbeatAt: time.Now().UnixMilli(), SandboxMode: new(""),
+			LastHeartbeatAt: time.Now().UnixMilli(),
 		}))
 		task := cpuTask("run-project")
 		task.Project = convert.ProjectScopeToProto(scope)
@@ -874,8 +874,7 @@ func TestHeartbeatRecordsOnlyKnownSandboxModes(t *testing.T) {
 		require.NoError(t, err)
 		record, err := f.heartbeats.Get(t.Context(), "worker-"+want)
 		require.NoError(t, err)
-		require.NotNil(t, record.SandboxMode)
-		assert.Equal(t, want, *record.SandboxMode, mode)
+		assert.Equal(t, want, record.SandboxMode, mode)
 	}
 }
 
@@ -1168,7 +1167,7 @@ func TestBoundDispatchFailsWhenWorkerLosesSandbox(t *testing.T) {
 
 	f := newHoldFixture(t, holdWait)
 	require.NoError(t, f.heartbeats.Upsert(t.Context(), dispatch.WorkerHeartbeatRecord{
-		WorkerID: "tokyo-gw", LastHeartbeatAt: time.Now().UnixMilli(), SandboxMode: new("user"),
+		WorkerID: "tokyo-gw", LastHeartbeatAt: time.Now().UnixMilli(), SandboxMode: "user",
 		ConnectionTokens: true, ConnectionConsumers: spec.SupportedConnectionConsumers(),
 	}))
 	task := boundTask("run-bound")
@@ -1178,21 +1177,48 @@ func TestBoundDispatchFailsWhenWorkerLosesSandbox(t *testing.T) {
 
 	now := time.Now().Add(2 * holdWait)
 	f.h.startedAt = time.Now().Add(-2 * holdWait)
-	// A record that an older coordinator wrote does not say, so the run waits.
 	require.NoError(t, f.heartbeats.Upsert(t.Context(), dispatch.WorkerHeartbeatRecord{
 		WorkerID: "tokyo-gw", LastHeartbeatAt: now.UnixMilli(),
-	}))
-	f.h.expireGoneWorkerDispatches(t.Context(), now)
-	assert.Equal(t, ir.NotStarted, f.status(t, "run-bound").Status)
-
-	require.NoError(t, f.heartbeats.Upsert(t.Context(), dispatch.WorkerHeartbeatRecord{
-		WorkerID: "tokyo-gw", LastHeartbeatAt: now.UnixMilli(), SandboxMode: new(""),
+		ConnectionTokens: true, ConnectionConsumers: spec.SupportedConnectionConsumers(),
 	}))
 	f.h.expireGoneWorkerDispatches(t.Context(), now)
 
 	runStatus := f.status(t, "run-bound")
 	assert.Equal(t, ir.Failed, runStatus.Status)
 	assert.Equal(t, `worker node "tokyo-gw": no worker has a sandbox: set the block sandbox in the configuration of a worker that runs in a container`, runStatus.Error)
+}
+
+// A bound run whose worker restarts without a connection consumer the run
+// uses fails, rather than waiting for a claim the worker never makes. A
+// certificate worker whose record an older coordinator wrote with only the
+// token flag runs the consumers of an older worker, so its run waits.
+func TestBoundDispatchFailsWhenWorkerLosesConsumer(t *testing.T) {
+	t.Parallel()
+
+	f := newHoldFixture(t, holdWait)
+	f.heartbeat(t, "tokyo-gw", nil)
+	task := boundTask("run-bound")
+	task.Definition = "steps:\n  - name: read\n    action: mcp.call\n    with: {connection: work, tool: search}\n"
+	_, err := f.h.Dispatch(t.Context(), &coordinatorv1.DispatchRequest{Task: task})
+	require.NoError(t, err)
+
+	now := time.Now().Add(2 * holdWait)
+	f.h.startedAt = time.Now().Add(-2 * holdWait)
+	require.NoError(t, f.heartbeats.Upsert(t.Context(), dispatch.WorkerHeartbeatRecord{
+		WorkerID: "tokyo-gw", LastHeartbeatAt: now.UnixMilli(), ConnectionTokens: true, CertificateID: "cert-a",
+	}))
+	f.h.expireGoneWorkerDispatches(t.Context(), now)
+	assert.Equal(t, ir.NotStarted, f.status(t, "run-bound").Status)
+
+	require.NoError(t, f.heartbeats.Upsert(t.Context(), dispatch.WorkerHeartbeatRecord{
+		WorkerID: "tokyo-gw", LastHeartbeatAt: now.UnixMilli(),
+		ConnectionTokens: true, ConnectionConsumers: []string{spec.ConnectionConsumerSecret},
+	}))
+	f.h.expireGoneWorkerDispatches(t.Context(), now)
+
+	runStatus := f.status(t, "run-bound")
+	assert.Equal(t, ir.Failed, runStatus.Status)
+	assert.Contains(t, runStatus.Error, `worker node "tokyo-gw": no workers match the required selector: the DAG declares connections`)
 }
 
 // A run is not failed before its task has waited the grace, however long ago
@@ -1210,6 +1236,27 @@ func TestBoundDispatchGraceCountsFromEnqueue(t *testing.T) {
 
 	f.h.expireGoneWorkerDispatches(t.Context(), time.Now().Add(10*time.Second))
 	assert.Equal(t, ir.NotStarted, f.status(t, "run-new").Status)
+}
+
+// Without a shared heartbeat store, a worker last heard from just inside the
+// grace keeps its bound run, however the heartbeat time falls within its
+// millisecond.
+func TestBoundDispatchGraceUsesExactLocalHeartbeat(t *testing.T) {
+	t.Parallel()
+
+	f := newHoldFixture(t, holdWait)
+	f.dispatchBound(t, "run-local")
+	f.h.workerHeartbeatStore = nil
+	f.h.startedAt = time.Now().Add(-2 * holdWait)
+	// The heartbeat is 500µs after the cutoff, and 700µs into its
+	// millisecond, so a time cut to the millisecond falls before the cutoff.
+	now := time.UnixMilli(time.Now().Add(2 * holdWait).UnixMilli()).Add(200 * time.Microsecond)
+	f.h.mu.Lock()
+	f.h.heartbeats["tokyo-gw"] = &heartbeatInfo{workerID: "tokyo-gw", lastHeartbeatAt: now.Add(-holdWait + 500*time.Microsecond)}
+	f.h.mu.Unlock()
+
+	f.h.expireGoneWorkerDispatches(t.Context(), now)
+	assert.Equal(t, ir.NotStarted, f.status(t, "run-local").Status)
 }
 
 // The stale heartbeat pass drops a heartbeat record well before the grace

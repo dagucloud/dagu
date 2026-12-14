@@ -333,6 +333,16 @@ func (h *Handler) workerConnectionConsumers(ctx context.Context, reported []stri
 	return nil
 }
 
+// withLegacyConsumers returns record with the consumers of an older worker
+// when a coordinator that predates connection consumers wrote only the flag
+// for a worker with a certificate.
+func withLegacyConsumers(record dispatch.WorkerHeartbeatRecord) dispatch.WorkerHeartbeatRecord {
+	if len(record.ConnectionConsumers) == 0 && record.ConnectionTokens && record.CertificateID != "" {
+		record.ConnectionConsumers = legacyConnectionConsumers
+	}
+	return record
+}
+
 // declaredConnection returns the connection named name that dag declares.
 func declaredConnection(dag *ir.DAG, name string) (ir.ConnectionRef, bool) {
 	for _, ref := range dag.Connections {

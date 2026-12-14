@@ -1136,11 +1136,16 @@ Rules:
   cleanups.
 - A call without a project ID addresses the default project. The
   coordinator refuses such a call for a task of another project.
-- A worker's calls for another project's DAG state and DAG definitions name
-  the attempt they act for, and the coordinator serves them only while that
-  worker holds the attempt's lease in that project. This check routes calls
-  to the right project; it does not authenticate them. The attempt a call
-  names is the caller's own claim, and every worker shares one credential.
+- A worker's calls for another project's DAG state, DAG definitions, and
+  run statuses name the attempt they act for, and the coordinator serves
+  them only while that worker holds the attempt's lease in that project. A
+  call with a worker certificate counts only for an attempt that the
+  certificate accepted ([Spec 108](108-peer-transport.md#runs-of-a-certificate)).
+  A run status call on the peer token that names no attempt, as the
+  scheduler's and the CLI's, reads any run of the project. On the peer
+  token this check routes calls to the right project; it does not
+  authenticate them. The attempt a call names is the caller's own claim,
+  and every worker on the peer token shares one credential.
 - Projects separate what users can see and change through the API and the
   UI. They do not isolate workflow code: a step, run locally or on a shared
   worker, runs with that process's permissions and coordinator credential,

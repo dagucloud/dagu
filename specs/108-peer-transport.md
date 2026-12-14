@@ -688,8 +688,9 @@ retry as a new certificate.
 
 - A call about a run acts for the run only with the worker certificate
   that accepted it: a status report, a run heartbeat, a log or artifact
-  stream, and a request for a secret, connection token, node, or runtime
-  profile. A call with another worker certificate that names the run's
+  stream, a request for a secret, connection token, node, or runtime
+  profile, and a read of DAG state, a DAG definition, or a run status that
+  names the attempt it acts for. A call with another worker certificate that names the run's
   worker is refused: a request with `PermissionDenied`, the others as for a
   superseded attempt. A call on the peer token acts for any run, as before
   this spec, since every worker on it shares one credential. A connection

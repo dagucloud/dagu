@@ -2584,7 +2584,7 @@ func (h *Handler) Heartbeat(ctx context.Context, req *coordinatorv1.HeartbeatReq
 			CertificateID:       info.certificateID,
 			InviteID:            info.inviteID,
 			Projects:            req.Projects,
-			SandboxMode:         &info.sandboxMode,
+			SandboxMode:         info.sandboxMode,
 		}); err != nil {
 			if pass != nil {
 				// The pass this heartbeat reserved did not happen, so the
@@ -3115,7 +3115,7 @@ func (h *Handler) listHealthyWorkers(ctx context.Context) ([]dispatch.WorkerHear
 
 				ConnectionConsumers: hb.connectionConsumers,
 				Projects:            hb.projects,
-				SandboxMode:         &hb.sandboxMode,
+				SandboxMode:         hb.sandboxMode,
 			})
 		}
 		h.mu.Unlock()
@@ -3138,12 +3138,7 @@ func (h *Handler) listHealthyWorkers(ctx context.Context) ([]dispatch.WorkerHear
 		if _, removed := h.removals.get(record.CertificateID); record.CertificateID != "" && removed {
 			continue
 		}
-		// A coordinator that predates connection consumers writes only the
-		// flag; such a worker runs what an older worker runs.
-		if len(record.ConnectionConsumers) == 0 && record.ConnectionTokens && record.CertificateID != "" {
-			record.ConnectionConsumers = legacyConnectionConsumers
-		}
-		healthy = append(healthy, record)
+		healthy = append(healthy, withLegacyConsumers(record))
 	}
 	return healthy, nil
 }
@@ -4210,6 +4205,14 @@ func (h *Handler) GetDAGRunStatus(ctx context.Context, req *coordinatorv1.GetDAG
 	ctx, err := h.inProjectOf(ctx, req.GetProject())
 	if err != nil {
 		return nil, err
+	}
+	// A call on the peer token that names no attempt reads any run, as the
+	// scheduler's and the CLI's do; a worker's call follows the rule of its
+	// other reads.
+	if req.GetCaller() != nil || h.callerCertificate(ctx) != nil {
+		if err := h.authorizeCaller(ctx, req.GetCaller()); err != nil {
+			return nil, err
+		}
 	}
 	if h.stores(ctx).DAGRunRepository == nil {
 		return nil, status.Error(codes.FailedPrecondition, "DAG run status query not configured: dagRunRepository is nil")

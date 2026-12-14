@@ -858,6 +858,34 @@ func TestClientSendsNoProjectCallToRefusedCoordinator(t *testing.T) {
 	assert.Zero(t, olderStatusCalls.Load())
 }
 
+// A client for a worker's attempt of another project names that attempt in
+// its run status reads, so the coordinator can check the caller's lease.
+func TestClientInAttemptSendsCallerWithStatusRead(t *testing.T) {
+	t.Parallel()
+
+	callers := make(chan *coordinatorv1.CallerAttempt, 1)
+	service := &mockCoordinatorService{
+		getRunStatusFunc: func(_ context.Context, req *coordinatorv1.GetDAGRunStatusRequest) (*coordinatorv1.GetDAGRunStatusResponse, error) {
+			callers <- req.GetCaller()
+			return &coordinatorv1.GetDAGRunStatusResponse{}, nil
+		},
+	}
+	registry, err := coordinator.NewStaticRegistry(startMockServers(t, service))
+	require.NoError(t, err)
+	run := coordinator.WorkerAttempt{
+		WorkerID: "worker-1", AttemptKey: "key-1", AttemptID: "attempt-1", Project: dispatch.ProjectScope{ID: "weather"},
+	}
+	client := coordinator.InAttempt(coordinator.New(registry, coordinator.DefaultConfig()), run)
+
+	_, err = client.GetDAGRunStatus(guardedContext(t), "forecast", "run-1", nil)
+	require.NoError(t, err)
+	caller := <-callers
+	require.NotNil(t, caller)
+	assert.Equal(t, "worker-1", caller.GetWorkerId())
+	assert.Equal(t, "key-1", caller.GetAttemptKey())
+	assert.Equal(t, "attempt-1", caller.GetAttemptId())
+}
+
 // startMockServers serves each of services and returns their addresses.
 func startMockServers(t *testing.T, services ...*mockCoordinatorService) []string {
 	t.Helper()
@@ -2123,6 +2151,41 @@ func TestClientHeartbeatFailsOverAfterHealthCheckStalls(t *testing.T) {
 	require.NotNil(t, resp)
 	assert.Equal(t, int32(2), healthServer.calls.Load())
 	assert.Equal(t, int32(1), heartbeatCalls.Load())
+}
+
+// A stalled health check of one coordinator takes only its share of the
+// call's deadline, so the call still reaches the next one.
+func TestClientStatusFailsOverAfterHealthCheckStalls(t *testing.T) {
+	t.Parallel()
+
+	healthServer := &stallFirstHealthCheckServer{}
+	mockCoord := &mockCoordinatorService{
+		getRunStatusFunc: func(context.Context, *coordinatorv1.GetDAGRunStatusRequest) (*coordinatorv1.GetDAGRunStatusResponse, error) {
+			return &coordinatorv1.GetDAGRunStatusResponse{Found: true}, nil
+		},
+	}
+	firstServer, firstAddr := startMockServerWithHealth(t, mockCoord, healthServer)
+	defer firstServer.Stop()
+	secondServer, secondAddr := startMockServerWithHealth(t, mockCoord, healthServer)
+	defer secondServer.Stop()
+
+	firstHost, firstPort := parseHostPort(firstAddr)
+	secondHost, secondPort := parseHostPort(secondAddr)
+	monitor := &mockServiceMonitor{
+		members: []serviceregistry.HostInfo{
+			{ID: "coord-a", Host: firstHost, Port: firstPort, Status: serviceregistry.ServiceStatusActive},
+			{ID: "coord-b", Host: secondHost, Port: secondPort, Status: serviceregistry.ServiceStatusActive},
+		},
+	}
+	client := coordinator.New(monitor, coordinator.DefaultConfig())
+	connectMembers(t, client, monitor.members)
+
+	ctx, cancel := context.WithTimeout(t.Context(), failoverHeartbeatTimeout)
+	defer cancel()
+	result, err := client.GetDAGRunStatus(ctx, "dag", "run-1", nil)
+	require.NoError(t, err)
+	assert.True(t, result.Found)
+	assert.Equal(t, int32(2), healthServer.calls.Load())
 }
 
 func TestClientRPCFailuresPreserveActiveLogStream(t *testing.T) {
