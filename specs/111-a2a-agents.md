@@ -18,8 +18,9 @@ All paths are under the server's base path.
 
 | Method and path | Purpose |
 | --- | --- |
-| `GET /a2a/agents/{id}/.well-known/agent-card.json` | Agent Card |
-| `POST /a2a/agents/{id}` | A2A 1.0 JSON-RPC |
+| `GET /a2a/agents/{project}/{id}/.well-known/agent-card.json` | Agent Card |
+| `POST /a2a/agents/{project}/{id}` | A2A 1.0 JSON-RPC |
+| `GET /a2a/agents/{id}/.well-known/agent-card.json`, `POST /a2a/agents/{id}` | the same, for an agent of the default project |
 | `GET /.well-known/ai-catalog.json` | AI Catalog v0.9 |
 
 - While `a2a.enabled` is false, every path under `/a2a/` and the AI Catalog path answer HTTP 404, not the UI.
@@ -51,7 +52,7 @@ All paths are under the server's base path.
 
 The card is `application/json` with `Cache-Control: private, no-store`. A retired agent has none (HTTP 404).
 
-- One JSON-RPC interface, protocol version `1.0`, at the absolute URL `public_url` + `/a2a/agents/{id}`. `public_url` includes the base path, as in every link Dagu generates.
+- One JSON-RPC interface, protocol version `1.0`, at the absolute URL `public_url` + `/a2a/agents/{project}/{id}`, as [Projects](#projects) defines it. `public_url` includes the base path, as in every link Dagu generates.
 - `version` is a short digest of the publication fields, the DAG's parameter schema, its output types, and its YAML, so any change to the DAG other than leading or trailing whitespace changes it.
 - One skill with the agent's ID, name, description, and tags. Name and description default to those of the DAG. Tags come only from the publishing file and are empty when it sets none.
 - `defaultInputModes` is `application/json`, plus `text/plain` only when the publication sets `text_param`. `defaultOutputModes` is `application/json`.
@@ -63,9 +64,9 @@ The card is `application/json` with `Cache-Control: private, no-store`. A retire
 `GET /.well-known/ai-catalog.json` (under the base path) answers an AI Catalog v0.9 document as `application/json` with `Cache-Control: private, no-store`. It needs the same credentials as the Agent Card.
 
 - The document is `{"specVersion":"0.9","host":{"displayName":"Dagu"},"entries":[...]}`. `entries` is `[]` when there is none, never null.
-- Each entry has `identifier` and `url`, both the absolute Agent Card URL (`public_url` + `/a2a/agents/{id}/.well-known/agent-card.json`), `type` `application/a2a-agent-card+json`, `displayName` and `description` as on the card, and `tags` (`[]` when none). Entries are ordered by agent ID.
+- Each entry has `identifier` and `url`, both the absolute Agent Card URL (`public_url` + `/a2a/agents/{project}/{id}/.well-known/agent-card.json`), `type` `application/a2a-agent-card+json`, `displayName` and `description` as on the card, and `tags` (`[]` when none). Entries are ordered by project name, then by agent ID.
 - It lists only agents the caller may run. A retired agent, an invalid or missing-DAG publishing file, and an agent the caller may not run are left out. Invalid files are never reported to the client; the server logs a warning once for each problem of a file, and again when the problem changes.
-- An unreadable publishing directory answers HTTP 500.
+- A project whose publishing folder cannot be read is left out, as [Projects](#projects) defines it.
 - A request that ends while the publishing files and their DAGs are read, as on server shutdown, answers HTTP 503 and logs no invalid file.
 
 ### SendMessage
@@ -120,7 +121,7 @@ A request refused with HTTP 401 records the entry REST records for its own refus
 
 ### Projects
 
-While projects are on ([Spec 102](102-projects.md)), each project publishes its own agents from its own folder, and its agents run its DAGs.
+Each project ([Spec 102](102-projects.md)) publishes its own agents from its own folder, and its agents run its DAGs.
 
 ```text
 paths.a2a_dir/hello.yaml               ──▶  /a2a/agents/default/hello
@@ -129,7 +130,7 @@ paths.a2a_dir/hello.yaml               ──▶  /a2a/agents/default/hello
 ```
 
 - **Folder.** A project's publishing folder is `a2a` in its DAG directory, so the project's git sync syncs it with the project's DAG files. The default project's is `paths.a2a_dir`, so a configured path keeps working.
-- **Endpoints.** The Agent Card is at `GET /a2a/agents/{project}/{id}/.well-known/agent-card.json`, and JSON-RPC at `POST /a2a/agents/{project}/{id}`. `{project}` matches a project's name without regard to case. The paths without `{project}` reach the default project's agents, so v2 clients keep working. While projects are off, a path with `{project}` answers 404.
+- **Endpoints.** The Agent Card is at `GET /a2a/agents/{project}/{id}/.well-known/agent-card.json`, and JSON-RPC at `POST /a2a/agents/{project}/{id}`. `{project}` matches a project's name without regard to case. The paths without `{project}` reach the default project's agents, so v2 clients keep working.
 - **IDs.** An agent ID is unique within its project. Two projects may each publish an agent of the same ID; they are two agents with their own tasks.
 - **Access.** A card, a catalog entry, and `SendMessage` need permission to run the DAG in the agent's project: the caller's role there, from a server-wide role or a grant on the project, as REST enqueue checks it for a request that names the project. `GetTask` needs a role in the project. The `a2a` surface of a key reaches the projects the key's access reaches.
 - A project the caller cannot see, one that does not exist, and one marked deleting answer HTTP 404 on every path, as an unknown agent does. A project whose stores are not open yet answers HTTP 503.
@@ -154,5 +155,5 @@ paths.a2a_dir/hello.yaml               ──▶  /a2a/agents/default/hello
 ## Verification
 
 - `internal/a2ainbound` tests: run-ID derivation, message validation, state mapping, output projection, endpoints, concurrent duplicates, and unsupported methods.
-- `internal/intg` `TestA2A*`: disabled routes, the credential matrix and its audit entries, the task lifecycle against real runs with a replay after the run ended, closed admission, cancellation of queued and active runs, ownership with narrowed permissions, failed tasks, retirement and deletion, the body limit, and concurrent duplicates. With projects on: an agent of a project and its run there, one agent ID in two projects, a project the caller cannot see, and the AI Catalog of the projects a key can see.
-- `conformance/spec111_a2a_agents`: against the binary, the endpoints, the credential matrix, the AI Catalog, the task lifecycle, retirement and deletion, two publishing files whose DAGs share a name, and a task that a second key of the same service account reads and cancels, also after the first key is deleted, while a key of another account gets `TaskNotFoundError`. With projects on: the project endpoints and the paths without a project, a run in the agent's project, a project hidden from a key, the AI Catalog by project, and a library DAG that publishes nothing.
+- `internal/intg` `TestA2A*`: disabled routes, the credential matrix and its audit entries, the task lifecycle against real runs with a replay after the run ended, closed admission, cancellation of queued and active runs, ownership with narrowed permissions, failed tasks, retirement and deletion, the body limit, concurrent duplicates, an agent of a project and its run there, one agent ID in two projects, a project the caller cannot see, and the AI Catalog of the projects a key can see.
+- `conformance/spec111_a2a_agents`: against the binary, the endpoints, the credential matrix, the AI Catalog, the task lifecycle, retirement and deletion, two publishing files whose DAGs share a name, and a task that a second key of the same service account reads and cancels, also after the first key is deleted, while a key of another account gets `TaskNotFoundError`, the project endpoints and the paths without a project, a run in the agent's project, a project hidden from a key, the AI Catalog by project, and a library DAG that publishes nothing.
