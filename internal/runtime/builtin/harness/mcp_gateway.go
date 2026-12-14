@@ -87,7 +87,7 @@ func (e *harnessExecutor) openGateway(ctx context.Context, servers []ir.MCPServe
 	// The node records the last attempt, and the session of the attempt
 	// keeps only the holds of the earlier ones.
 	runtime.MCPRecordFrom(ctx).Restart()
-	session, err := agenttools.StartMCP(startCtx, servers, sources, gatewayToolPrefix, stepLog)
+	session, err := agenttools.StartMCP(startCtx, e.step.Name, servers, sources, gatewayToolPrefix, stepLog)
 	stopped := err != nil && ctx.Err() == nil && startCtx.Err() != nil
 	cancel()
 	e.mu.Lock()

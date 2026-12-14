@@ -82,6 +82,12 @@ const (
 // supportedVersions are the versions a server may answer initialize with.
 var supportedVersions = []string{protocolVersion, "2025-06-18", "2025-03-26", "2024-11-05"}
 
+// ErrAddressRefused is the error, or wraps it, that a dial of WithDial
+// returns to refuse the address of a server. A probe or a listing then ends
+// as AddressRefused, and a request of Transport fails with an error that
+// wraps it.
+var ErrAddressRefused = errors.New("the server's address is refused")
+
 var (
 	// errTooLarge ends a read past a cap.
 	errTooLarge = errors.New("response too large")
@@ -113,6 +119,8 @@ const (
 	// InsufficientScope: the server answered 403 with a Bearer challenge
 	// whose error is insufficient_scope. Result.Scope holds its scope.
 	InsufficientScope
+	// AddressRefused: the dial of WithDial refused the server's address.
+	AddressRefused
 )
 
 // reasons are the texts of the outcomes but HTTPStatus.
@@ -125,6 +133,7 @@ var reasons = map[Outcome]string{
 	NotMCP:            "the server did not answer as an MCP server",
 	TooLarge:          "the server's answer was too large",
 	InsufficientScope: "the server answered HTTP 403 with insufficient_scope",
+	AddressRefused:    "the server's address is one that this process does not dial",
 }
 
 // Result is the result of a probe. It holds nothing the server chose but
@@ -169,6 +178,14 @@ func New(roots *x509.CertPool) *Client {
 		probeTimeout:       probeTimeout,
 		listRequestTimeout: listRequestTimeout,
 	}
+}
+
+// WithDial returns a copy of c that opens each connection to a server with
+// dial, such as one that refuses some addresses.
+func (c *Client) WithDial(dial func(ctx context.Context, network, addr string) (net.Conn, error)) *Client {
+	out := *c
+	out.dial = dial
+	return &out
 }
 
 // Probe asks the server at cred.Resource, with cred's values, to list its
@@ -303,6 +320,9 @@ func (c *Client) dialTLS(ctx context.Context, network, addr string, timeout time
 	}
 	raw, err := c.dial(ctx, network, addr)
 	if err != nil {
+		if errors.Is(err, ErrAddressRefused) {
+			return nil, ErrAddressRefused
+		}
 		if ctx.Err() != nil {
 			return nil, context.DeadlineExceeded
 		}
@@ -609,6 +629,8 @@ func failure(ctx context.Context, err error) Result {
 		// net/http gives this limit no type of its own.
 		err != nil && strings.Contains(err.Error(), "server response headers exceeded"):
 		return Result{Outcome: TooLarge}
+	case errors.Is(err, ErrAddressRefused):
+		return Result{Outcome: AddressRefused}
 	case errors.Is(err, errTLS):
 		return Result{Outcome: TLSFailure}
 	case ctx.Err() != nil, errors.Is(err, context.DeadlineExceeded), errors.As(err, &netErr) && netErr.Timeout():

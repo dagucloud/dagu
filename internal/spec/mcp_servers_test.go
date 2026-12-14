@@ -56,8 +56,8 @@ steps:
 		{Name: "wiki", Consumers: []string{spec.ConnectionConsumerMCPServers}},
 	}, dag.MCPConnections)
 	assert.Contains(t, spec.ConnectionConsumers(dag), spec.ConnectionConsumerMCPServers)
-	assert.NotContains(t, spec.SupportedConnectionConsumers(), spec.ConnectionConsumerMCPServers,
-		"no worker runs mcp_servers yet, so such a DAG is not dispatched")
+	assert.Contains(t, spec.SupportedConnectionConsumers(), spec.ConnectionConsumerMCPServers,
+		"a worker serves the gateway through the coordinator, so it reports the consumer")
 
 	// The snapshot keeps tools apart, and a reader of an older release
 	// finds no gateway-only connection among the declared ones.
