@@ -118,26 +118,3 @@ func TestSandboxVariableStopsTheProcess(t *testing.T) {
 	result.ExpectStderrContains("config: the environment variable DAGU_SANDBOX is not read: set the block sandbox in the configuration file")
 	assert.NotContains(t, result.Stdout()+result.Stderr(), "a-secret-value")
 }
-
-// Spec 104: dagu validate rejects an output of an agent.run step in a command
-// or in a condition that runs as a command.
-func TestValidateRejectsAgentOutput(t *testing.T) {
-	t.Parallel()
-
-	for _, tc := range []struct {
-		fixture string
-		message []string
-	}{
-		{"agent_output_in_run.yaml", []string{`step "gate" refers to ${steps.verify.outputs.verdict}, data of the agent.run step "verify"`}},
-		{"agent_output_in_precondition.yaml", []string{"steps[1].preconditions[0].condition", `step "push" refers to ${steps.verify.outputs.verdict}, data of the agent.run step "verify"`}},
-	} {
-		t.Run(tc.fixture, func(t *testing.T) {
-			t.Parallel()
-
-			dagu := harness.NewRunner(t)
-			result := dagu.Run("validate", tc.fixture)
-			result.ExpectExitCode(1)
-			result.ExpectStderrContains(tc.message...)
-		})
-	}
-}

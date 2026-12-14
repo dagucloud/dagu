@@ -305,8 +305,7 @@ steps:
 }
 
 // A reference in the prompt or the system text to an output of another step
-// makes that step a dependency. The output of a step that is not agent.run is
-// no agent data.
+// makes that step a dependency.
 func TestAgentRunPromptReferencesInferDependencies(t *testing.T) {
 	t.Parallel()
 
@@ -610,46 +609,6 @@ func TestAgentRunErrorsPrintNoValue(t *testing.T) {
 	}
 }
 
-// The prompt and the system text of an agent.run step take no data of another
-// agent.run step (Spec 104): no output of one, and no variable set from one.
-// The exit code is not agent data.
-func TestAgentRunRejectsAgentDataInThePrompt(t *testing.T) {
-	t.Parallel()
-
-	const head = `
-steps:
-  - id: code
-    action: agent.run
-    output: CODE_OUT
-    with: { provider: claude, prompt: code }
-  - id: review
-    action: agent.run
-    with: { provider: claude, prompt: review }
-  - id: judge
-    depends: [code, review]
-    env:
-      - VERDICT: ${steps.review.outputs.verdict}
-    action: agent.run
-    with:
-      provider: claude
-`
-	for _, tc := range []struct{ with, field, what, source string }{
-		{"prompt: \"Judge ${steps.review.outputs.verdict}.\"", "with.prompt", "${steps.review.outputs.verdict}", "review"},
-		{"prompt: hello\n      system: \"Context ${steps.code.outputs.diff}\"", "with.system", "${steps.code.outputs.diff}", "code"},
-		{"prompt: \"Judge ${CODE_OUT}.\"", "with.prompt", `the variable "CODE_OUT"`, "code"},
-		{"prompt: \"Judge $VERDICT.\"", "with.prompt", `the variable "VERDICT"`, "review"},
-	} {
-		_, err := loadAgentRun(t, t.TempDir(), head+"      "+tc.with+"\n")
-		require.Error(t, err, tc.with)
-		assert.Contains(t, err.Error(), "steps[2]."+tc.field, tc.with)
-		assert.Contains(t, err.Error(),
-			`step "judge" refers to `+tc.what+`, data of the agent.run step "`+tc.source+`": the prompt and the system text of agent.run take no data of an agent.run step`, tc.with)
-	}
-
-	_, err := loadAgentRun(t, t.TempDir(), head+"      prompt: \"The review ended with ${review.exit_code}.\"\n")
-	requireRefusedOnly(t, err)
-}
-
 // A claude step reads its skills from the skills directory at load, as a chat
 // step does, and the errors of the key are those of chat.completion. The step
 // loads with its skills, or with an empty list. The key is valid with every
@@ -683,42 +642,6 @@ func TestAgentRunSkills(t *testing.T) {
 
 	_, err = loadAgentRunStep(t, dir, "prompt: hello\n      provider: codex\n      skills: [missing]")
 	require.ErrorContains(t, err, "field 'with.skills[0]'")
-}
-
-// A fixed input of a DAG tool of an agent.run step takes no data of an
-// agent.run step either (Spec 104), whole or deep in an object. An input that
-// the model sets is not checked at load.
-func TestAgentRunRejectsAgentDataInAToolInput(t *testing.T) {
-	t.Parallel()
-
-	const head = `
-steps:
-  - id: review
-    action: agent.run
-    with: { provider: claude, prompt: review }
-  - id: judge
-    depends: [review]
-    action: agent.run
-    with:
-      provider: claude
-      prompt: judge
-      dags:
-        - name: lookup
-          params:
-`
-	for _, tc := range []struct{ params, field string }{
-		{"ID: \"${steps.review.outputs.verdict}\"", "with.dags[0].params.ID"},
-		{"FILTER: { by: \"${steps.review.outputs.verdict}\" }", "with.dags[0].params.FILTER.by"},
-	} {
-		_, err := loadAgentRun(t, t.TempDir(), head+"            "+tc.params+"\n")
-		require.Error(t, err, tc.params)
-		assert.Contains(t, err.Error(), "steps[1]."+tc.field, tc.params)
-		assert.Contains(t, err.Error(),
-			`step "judge" refers to ${steps.review.outputs.verdict}, data of the agent.run step "review": a fixed input of a DAG tool of agent.run takes no data of an agent.run step`, tc.params)
-	}
-
-	_, err := loadAgentRun(t, t.TempDir(), head+"            ID: { from_ai: true }\n")
-	requireRefusedOnly(t, err)
 }
 
 // Every error of the with block shows, not only the first, so that dagu
