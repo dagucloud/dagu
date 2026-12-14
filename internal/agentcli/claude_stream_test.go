@@ -1,12 +1,10 @@
 // Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-package harness
+package agentcli
 
 import (
 	"bytes"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 
@@ -35,7 +33,7 @@ not json at all
 	assert.Equal(t, []string{"search", "docs__search", "WebFetch"}, stream.toolCalls)
 	require.NotNil(t, stream.result)
 	assert.Equal(t, "done", *stream.result.Result)
-	assert.Equal(t, ir.AgentKindOK, classifyClaude(0, stream).kind)
+	assert.Equal(t, ir.AgentKindOK, classifyClaude(0, stream).Kind)
 }
 
 // A line that spans writes is read whole. A CLI that writes no line end
@@ -60,8 +58,8 @@ func TestClaudeStreamLines(t *testing.T) {
 
 // The first event system/init tells whether the CLI reached the server dagu
 // of the tool bridge: only the status connected counts, also when the event
-// spans writes, and a later event changes nothing. serversUnreached, which
-// follows the stdout file of a running CLI, gives the same verdict.
+// spans writes, and a later event changes nothing. claudeWatch, which reads
+// the lines of a running CLI, gives the same verdict for that event.
 func TestClaudeStreamInit(t *testing.T) {
 	t.Parallel()
 	for servers, connected := range map[string]bool{
@@ -78,48 +76,28 @@ func TestClaudeStreamInit(t *testing.T) {
 		_, _ = stream.Write([]byte(text[:30]))
 		_, _ = stream.Write([]byte(text[30:]))
 		stream.Flush()
-		assert.True(t, stream.initSeen, servers)
-		assert.Equal(t, connected, stream.bridgeConnected, servers)
+		require.NotNil(t, stream.connected, servers)
+		assert.Equal(t, connected, stream.connected["dagu"], servers)
 
-		spool := filepath.Join(t.TempDir(), "stdout")
-		require.NoError(t, os.WriteFile(spool, []byte(text), 0o600))
-		assert.Equal(t, !connected, serversUnreached(spool, nil, []string{"dagu"}), servers)
+		lines := strings.Split(text, "\n")
+		_, ok := claudeWatch([]byte(lines[0]))
+		assert.False(t, ok, servers)
+		watched, ok := claudeWatch([]byte(lines[1]))
+		require.True(t, ok, servers)
+		assert.Equal(t, connected, watched["dagu"], servers)
 	}
-	assert.False(t, readStream(`{"type":"result","subtype":"success","is_error":false}`).initSeen)
+	assert.Nil(t, readStream(`{"type":"result","subtype":"success","is_error":false}`).connected)
 }
 
 // The first event system/init tells apart the server dagu_gateway of the MCP
-// gateway, and serversUnreached needs each server that it watches to be
-// connected.
+// gateway.
 func TestClaudeStreamGatewayInit(t *testing.T) {
 	t.Parallel()
 	text := `{"type":"system","subtype":"init","mcp_servers":[{"name":"dagu","status":"connected"},{"name":"dagu_gateway","status":"failed"}]}` + "\n"
 	stream := readStream(text)
-	assert.True(t, stream.bridgeConnected)
-	assert.False(t, stream.gatewayConnected)
-	assert.True(t, readStream(strings.Replace(text, "failed", "connected", 1)).gatewayConnected)
-
-	spool := filepath.Join(t.TempDir(), "stdout")
-	require.NoError(t, os.WriteFile(spool, []byte(text), 0o600))
-	assert.False(t, serversUnreached(spool, nil, []string{"dagu"}))
-	assert.True(t, serversUnreached(spool, nil, []string{"dagu", "dagu_gateway"}))
-}
-
-// serversUnreached gives no verdict for a CLI that exits before its event
-// system/init, or whose stream has no such event in its first
-// maxInitWatchBytes.
-func TestBridgeUnreachedNoInit(t *testing.T) {
-	t.Parallel()
-	exited := make(chan struct{})
-	close(exited)
-	for name, text := range map[string]string{
-		"exited":     `{"type":"result","subtype":"success","is_error":false}` + "\n",
-		"over limit": strings.Repeat("x", maxInitWatchBytes) + "\n" + `{"type":"system","subtype":"init","mcp_servers":[]}` + "\n",
-	} {
-		spool := filepath.Join(t.TempDir(), "stdout")
-		require.NoError(t, os.WriteFile(spool, []byte(text), 0o600))
-		assert.False(t, serversUnreached(spool, exited, []string{"dagu"}), name)
-	}
+	assert.True(t, stream.connected["dagu"])
+	assert.False(t, stream.connected["dagu_gateway"])
+	assert.True(t, readStream(strings.Replace(text, "failed", "connected", 1)).connected["dagu_gateway"])
 }
 
 // classifyClaude follows the tables of Spec 091, "Failure kinds".
@@ -157,8 +135,8 @@ func TestClaudeFailureKinds(t *testing.T) {
 		"retry events only": {`{"type":"system","subtype":"api_retry","error":"rate_limit"}` + "\n" + `{"type":"result","subtype":"success","is_error":false}`, 0, ir.AgentKindOK, ""},
 	} {
 		outcome := classifyClaude(tc.exit, readStream(tc.stream))
-		assert.Equal(t, tc.kind, outcome.kind, name)
-		assert.Equal(t, tc.reason, outcome.reason, name)
+		assert.Equal(t, tc.kind, outcome.Kind, name)
+		assert.Equal(t, tc.reason, outcome.Reason, name)
 	}
 }
 

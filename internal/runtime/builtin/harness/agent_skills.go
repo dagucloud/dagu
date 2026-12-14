@@ -13,6 +13,7 @@ import (
 	"path"
 	"path/filepath"
 
+	"github.com/dagucloud/dagu/v2/internal/agentcli"
 	"github.com/dagucloud/dagu/v2/internal/cmn/masking"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
@@ -26,13 +27,6 @@ import (
 // reasonSkillsMount is the reason of an attempt whose skills Dagu could not
 // mount.
 const reasonSkillsMount = "skills_mount"
-
-// claudeSkillTool is the tool of the CLI that reads a mounted skill.
-const claudeSkillTool = "Skill"
-
-// claudeSkillsDir is the folder of the agent directory where the CLI finds
-// the skills.
-const claudeSkillsDir = ".claude/skills"
 
 const (
 	// mountDirPerm and mountFilePerm let only the owner read the mount.
@@ -62,10 +56,10 @@ func noMount() skillMount {
 }
 
 // mountSkills reads each skill of the step stepName as it is now and copies
-// its whole folder into <agent directory>/.claude/skills/<name>/, in a new
-// temp folder of the attempt. A skill that is gone or refused fails the
-// mount, and so does the end of ctx.
-func mountSkills(ctx context.Context, stepName string, entries []ir.SkillEntry) (skillMount, error) {
+// its whole folder into <agent directory>/<files.Dir>/<name>/, in a new
+// temp folder of the attempt of the CLI named cli. A skill that is gone or
+// refused fails the mount, and so does the end of ctx.
+func mountSkills(ctx context.Context, stepName, cli string, files agentcli.SkillFiles, entries []ir.SkillEntry) (skillMount, error) {
 	if len(entries) == 0 {
 		return noMount(), nil
 	}
@@ -73,11 +67,11 @@ func mountSkills(ctx context.Context, stepName string, entries []ir.SkillEntry) 
 	if err != nil {
 		return noMount(), err
 	}
-	dir, remove, err := newTempDir("dagu-claude-agent-")
+	dir, remove, err := newTempDir("dagu-" + cli + "-agent-")
 	if err != nil {
 		return noMount(), fmt.Errorf("create the agent directory: %w", err)
 	}
-	err = copySkills(ctx, dir, skills)
+	err = copySkills(ctx, dir, files.Dir, skills)
 	// A stop that comes after the last check of a step still fails the mount.
 	if err == nil {
 		err = ctx.Err()
@@ -88,9 +82,9 @@ func mountSkills(ctx context.Context, stepName string, entries []ir.SkillEntry) 
 	return skillMount{dir: filepath.Join(dir, agentDirName), skills: skills, remove: remove}, nil
 }
 
-// copySkills writes the files of each skill below the agent directory in dir.
-// Every write stays in dir, whatever the name of a file.
-func copySkills(ctx context.Context, dir string, skills []*skill.Skill) error {
+// copySkills writes the files of each skill below skillsDir of the agent
+// directory in dir. Every write stays in dir, whatever the name of a file.
+func copySkills(ctx context.Context, dir, skillsDir string, skills []*skill.Skill) error {
 	root, err := os.OpenRoot(dir)
 	if err != nil {
 		return err
@@ -100,7 +94,7 @@ func copySkills(ctx context.Context, dir string, skills []*skill.Skill) error {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		folder := path.Join(agentDirName, claudeSkillsDir, sk.Name)
+		folder := path.Join(agentDirName, skillsDir, sk.Name)
 		if err := root.MkdirAll(filepath.FromSlash(folder), mountDirPerm); err != nil {
 			return fmt.Errorf("skill %q: create its folder: %w", sk.Name, err)
 		}
@@ -149,13 +143,18 @@ func (c ctxReader) Read(p []byte) (int, error) {
 	return c.r.Read(p)
 }
 
-// mountSkills mounts the skills of an attempt as the dialect of the step's
-// provider does. A failed mount is a skillsFailure.
+// mountSkills mounts the skills of an attempt for a CLI that reads them as
+// files, and mounts none for one that gets them through tools. A failed
+// mount is a skillsFailure.
 func (a *agentHarness) mountSkills(ctx context.Context, skills []ir.SkillEntry, masker *masking.Masker) (skillMount, error) {
 	mount := noMount()
 	stopped, err := a.whileSkillsLoad(ctx, func(ctx context.Context) error {
+		files, ok := a.driver.Skills.(agentcli.SkillFiles)
+		if !ok {
+			return nil
+		}
 		var err error
-		mount, err = a.dialect.mountSkills(ctx, a.step.Name, skills)
+		mount, err = mountSkills(ctx, a.step.Name, a.cli.Name, files, skills)
 		return err
 	})
 	if err != nil {

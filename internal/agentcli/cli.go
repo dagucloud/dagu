@@ -31,6 +31,9 @@ type CLI struct {
 	Model *ModelAdapter
 	// MCP gives the CLI loopback MCP servers, or is nil when it takes none.
 	MCP *MCP
+	// Agent runs the CLI as the agent of an agent.run step, or is nil when
+	// agent.run does not run it.
+	Agent *Driver
 }
 
 // SkillAgent is the agent of a CLI in the pinned skills installer.
@@ -63,9 +66,13 @@ func define(c CLI) *CLI {
 		m.File != nil && (m.File.Env == "" || m.File.Content == nil)) {
 		panic(fmt.Sprintf("agentcli: the model adapter of CLI %q is incomplete", c.Name))
 	}
-	if m := c.MCP; m != nil && (m.Prefix == nil || m.MaxToolName <= 0 ||
-		m.Harness != nil && (m.Deliver == nil || m.Harness.Approve == nil)) {
+	if m := c.MCP; m != nil && (m.Prefix == nil || m.MaxToolName <= 0 || m.Deliver == nil ||
+		m.Harness != nil && m.Harness.Approve == nil) {
 		panic(fmt.Sprintf("agentcli: the MCP of CLI %q is incomplete", c.Name))
+	}
+	if a := c.Agent; a != nil && (c.MCP == nil || a.Command == nil || a.Parse == nil || a.Skills == nil ||
+		a.BridgeMissed == nil || a.ToolCalls == nil) {
+		panic(fmt.Sprintf("agentcli: the agent driver of CLI %q is incomplete", c.Name))
 	}
 	if _, dup := registry[c.Name]; dup {
 		panic(fmt.Sprintf("agentcli: duplicate CLI %q", c.Name))

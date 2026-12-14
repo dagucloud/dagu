@@ -4,14 +4,11 @@
 package harness
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
 	"slices"
-	"time"
 
 	"github.com/dagucloud/dagu/v2/internal/agentcli"
 	"github.com/dagucloud/dagu/v2/internal/cmn/masking"
@@ -22,7 +19,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/runtime/executor"
 )
 
-// Spec 091, "Tool bridge": what an attempt of the provider claude builds
+// Spec 091, "Tool bridge": what an attempt of an agent.run step builds
 // around its CLI for the DAG tools of the step.
 
 // reasonBridgeUnavailable is the reason of an attempt whose CLI cannot reach
@@ -41,7 +38,7 @@ func (a *agentHarness) bridgeCatalog(ctx context.Context, secrets []string) (*ag
 		return nil, nil
 	}
 	var skills []ir.SkillEntry
-	if ir.HasAgentSkillTools(a.step.AgentRun.Provider) {
+	if _, ok := a.driver.Skills.(agentcli.SkillTools); ok {
 		skills = cli.Skills
 	}
 	if len(cli.Tools) == 0 && len(skills) == 0 {
@@ -134,9 +131,10 @@ func toolDefinitions(registry *agenttools.ToolRegistry, secrets []string) []ir.T
 }
 
 // startBridge starts the tool bridge of the attempt for registry, whose secret
-// the step's logs mask. A call refuses arguments that hold one of secrets. It
-// returns nil when registry is nil.
-func (a *agentHarness) startBridge(ctx context.Context, registry *agenttools.ToolRegistry, secrets []string) (*agenttools.Bridge, error) {
+// the step's logs mask. A call refuses arguments that hold one of secrets,
+// and calls records each call that the bridge admits. It returns nil when
+// registry is nil.
+func (a *agentHarness) startBridge(ctx context.Context, registry *agenttools.ToolRegistry, calls *agenttools.CallLog, secrets []string) (*agenttools.Bridge, error) {
 	if registry == nil {
 		return nil, nil
 	}
@@ -147,6 +145,7 @@ func (a *agentHarness) startBridge(ctx context.Context, registry *agenttools.Too
 		Secrets:        secrets,
 		DAGRunID:       runtime.GetDAGContext(ctx).DAGRunID,
 		Step:           a.step.Name,
+		Calls:          calls,
 	})
 	if err != nil {
 		return nil, executor.NewAgentError(ir.AgentKindError, 1, reasonBridgeUnavailable, err)
@@ -155,71 +154,4 @@ func (a *agentHarness) startBridge(ctx context.Context, registry *agenttools.Too
 		a.maskSecrets(bridge.Secret())
 	}
 	return bridge, nil
-}
-
-// claudeBridgeMissed is the bridgeMissed of claude, which tells in its event
-// system/init whether it connected to the bridge.
-func claudeBridgeMissed(transcript agentTranscript, _ *agenttools.Bridge) string {
-	if transcript.bridgeUnreached {
-		return "the CLI did not report the tool bridge as connected"
-	}
-	return ""
-}
-
-// claudeToolCalls is the toolCalls of claude, whose stream lists each call.
-func claudeToolCalls(transcript agentTranscript, _ *agenttools.Bridge) []string {
-	return transcript.toolCalls
-}
-
-const (
-	// maxInitWatchBytes bounds the part of the stream that serversUnreached
-	// reads for the event system/init, which the CLI writes first.
-	maxInitWatchBytes = 1 << 20
-	// initWatchInterval is the wait of serversUnreached for more output.
-	initWatchInterval = 50 * time.Millisecond
-)
-
-// serversUnreached follows the file at path, the stdout of the running CLI,
-// from its start, and reports whether the first event system/init does not
-// give each of servers the status connected. It returns false once exited is
-// closed, or after maxInitWatchBytes with no such event, and keeps nothing
-// but the line that it reads. It reads through a handle of its own, so it
-// never moves the file position that the CLI writes at.
-func serversUnreached(path string, exited <-chan struct{}, servers []string) bool {
-	spool, err := os.Open(path) //nolint:gosec // path is the stdout spool that the attempt created.
-	if err != nil {
-		return false
-	}
-	defer func() { _ = spool.Close() }()
-	tick := time.NewTicker(initWatchInterval)
-	defer tick.Stop()
-	buf := make([]byte, 32<<10)
-	var line []byte
-	var offset int64
-	for offset < maxInitWatchBytes {
-		n, err := spool.ReadAt(buf[:min(int64(len(buf)), maxInitWatchBytes-offset)], offset)
-		offset += int64(n)
-		for chunk := buf[:n]; len(chunk) > 0; {
-			end := bytes.IndexByte(chunk, '\n')
-			if end < 0 {
-				line = append(line, chunk...)
-				break
-			}
-			line = append(line, chunk[:end]...)
-			chunk = chunk[end+1:]
-			if event, ok := parseEvent(line); ok && event.isInit() {
-				return slices.ContainsFunc(servers, func(name string) bool { return !event.connected(name) })
-			}
-			line = line[:0]
-		}
-		if n > 0 && err == nil {
-			continue
-		}
-		select {
-		case <-exited:
-			return false
-		case <-tick.C:
-		}
-	}
-	return false
 }

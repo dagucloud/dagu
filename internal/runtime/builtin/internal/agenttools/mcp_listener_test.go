@@ -22,7 +22,7 @@ import (
 // startTestListener serves the tools of f's session until the test ends.
 func startTestListener(t *testing.T, f *mcpFixture) *MCPListener {
 	t.Helper()
-	listener, err := StartMCPListener(context.Background(), f.session, 0)
+	listener, err := StartMCPListener(context.Background(), f.session, 0, nil)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = listener.Close() })
 	return listener

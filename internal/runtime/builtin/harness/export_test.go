@@ -46,10 +46,10 @@ func SharedContainerHarnessEnvForTest(userEnv map[string]string) []string {
 	return sharedContainerHarnessEnv(userEnv)
 }
 
-// MountSkillsForTest mounts skills from files, as the step stepName of the
-// DAG dagName mounts them.
+// MountSkillsForTest mounts skills from files, as an attempt of claude in
+// the step stepName of the DAG dagName mounts them.
 func MountSkillsForTest(ctx context.Context, files runtime.SkillFiles, dagName, stepName string, skills []ir.SkillEntry) (string, func() error, error) {
 	ctx = runtime.NewContext(ctx, &ir.DAG{Name: dagName}, "run-1", "", runtime.WithSkillFiles(files))
-	mount, err := mountSkills(ctx, stepName, skills)
+	mount, err := mountSkills(ctx, stepName, "claude", claudeSkillFiles, skills)
 	return mount.dir, mount.remove, err
 }

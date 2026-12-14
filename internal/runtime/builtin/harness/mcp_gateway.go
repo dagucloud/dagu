@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"strings"
+	"time"
 
 	"github.com/dagucloud/dagu/v2/internal/agentcli"
 	"github.com/dagucloud/dagu/v2/internal/ir"
@@ -29,23 +30,23 @@ const reasonGatewayUnavailable = "gateway_unavailable"
 // startGateway starts the MCP gateway of the attempt for the step's
 // mcp_servers, whose secret the step's logs mask, and returns its listener
 // with the func that ends both. registry is the catalog of the tool bridge,
-// or nil, whose names no tool of the gateway may take, and stepLog takes a
-// line for each call. It returns no listener when the step has no
-// mcp_servers. A stop of the step ends the start as the end of ctx does,
-// with the reason interrupted.
-func (a *agentHarness) startGateway(ctx context.Context, registry *agenttools.ToolRegistry, stepLog io.Writer) (*agenttools.MCPListener, func(), error) {
+// or nil, whose names no tool of the gateway may take, calls records each
+// call that the listener admits, and stepLog takes a line for each call. It
+// returns no listener when the step has no mcp_servers. A stop of the step
+// ends the start as the end of ctx does, with the reason interrupted.
+func (a *agentHarness) startGateway(ctx context.Context, registry *agenttools.ToolRegistry, calls *agenttools.CallLog, stepLog io.Writer) (*agenttools.MCPListener, func(), error) {
 	servers := a.step.AgentRun.MCPServers
 	if servers == nil {
 		return nil, func() {}, nil
 	}
-	if a.dialect.gatewayMissed == nil {
+	if a.driver.GatewayMissed == nil {
 		return nil, nil, fmt.Errorf("agent.run: this version of Dagu gives the provider %q no MCP gateway", a.step.AgentRun.Provider)
 	}
 	sources := make(map[string]string)
 	for _, tool := range registry.ToolDefinitions() {
 		sources[tool.Name] = tool.Source
 	}
-	listener, closeGateway, err := a.openGateway(ctx, servers, sources, toolNaming(a.cli, agentcli.GatewayServer), stepLog)
+	listener, closeGateway, err := a.openGateway(ctx, servers, sources, toolNaming(a.cli, agentcli.GatewayServer), calls, stepLog)
 	switch {
 	case errors.Is(err, errGatewayStopped):
 		return nil, nil, executor.NewAgentError(ir.AgentKindError, 1, reasonInterrupted, err)
@@ -75,12 +76,13 @@ var (
 // the gateway of the attempt, whose secret the step's logs mask. It returns
 // the listener with the func that ends both. sources maps each other tool
 // name of the step to its source, naming is how the CLI writes the name of
-// a tool of the gateway, and stepLog takes a line for each call.
+// a tool of the gateway, calls records each call that the listener admits,
+// or is nil, and stepLog takes a line for each call.
 // The gateway keeps the hold of a 429 of each connection from the gateway
 // of the step's previous attempt. A stop of the step ends the start with
 // errGatewayStopped; the attempt then stops waiting for a catalog, whose
 // shared read goes on.
-func (e *harnessExecutor) openGateway(ctx context.Context, servers []ir.MCPServer, sources map[string]string, naming agenttools.ToolNaming, stepLog io.Writer) (*agenttools.MCPListener, func(), error) {
+func (e *harnessExecutor) openGateway(ctx context.Context, servers []ir.MCPServer, sources map[string]string, naming agenttools.ToolNaming, calls *agenttools.CallLog, stepLog io.Writer) (*agenttools.MCPListener, func(), error) {
 	e.mu.Lock()
 	if e.stopRequested {
 		e.mu.Unlock()
@@ -108,7 +110,7 @@ func (e *harnessExecutor) openGateway(ctx context.Context, servers []ir.MCPServe
 		session.KeepHolds(e.mcpSession)
 	}
 	e.mcpSession = session
-	listener, err := agenttools.StartMCPListener(ctx, session, agenttools.ToolResultMaxBytes(ctx, nil))
+	listener, err := agenttools.StartMCPListener(ctx, session, agenttools.ToolResultMaxBytes(ctx, nil), calls)
 	if err != nil {
 		session.Close(ctx)
 		return nil, nil, fmt.Errorf("%w: %w", errGatewayListener, err)
@@ -136,23 +138,10 @@ type loopbackListener interface {
 	ToolNames() []string
 }
 
-// mcpServer returns the loopback MCP server named name that listener serves.
-func mcpServer(name string, listener loopbackListener) agentcli.Server {
-	return agentcli.Server{Name: name, URL: listener.URL(), Secret: listener.Secret(), Tools: listener.ToolNames()}
-}
-
-// claudeGatewayMissed is the gatewayMissed of claude, which needs both its
-// event system/init to give the gateway the status connected and the
-// gateway to get a request with the secret of the attempt (Spec 091, "Stream
-// of claude").
-func claudeGatewayMissed(transcript agentTranscript, gateway *agenttools.MCPListener) string {
-	switch {
-	case !transcript.gatewayConnected:
-		return "the CLI did not report the MCP gateway as connected"
-	case !gateway.Reached():
-		return "the MCP gateway got no request with the secret of the attempt"
-	}
-	return ""
+// mcpServer returns the loopback MCP server named name that listener serves
+// in a step with timeout, or 0 for none.
+func mcpServer(name string, listener loopbackListener, timeout time.Duration) agentcli.Server {
+	return agentcli.Server{Name: name, URL: listener.URL(), Secret: listener.Secret(), Tools: listener.ToolNames(), CallTimeout: timeout}
 }
 
 // noFallbackError ends a harness.run step at the attempt that returned it,
@@ -214,11 +203,11 @@ type attemptGateway struct {
 // it to the CLI of cfg, with the approval of each tool that the gateway
 // offers. Its error ends the step with no fallback attempt.
 func (e *harnessExecutor) startAttemptGateway(ctx context.Context, cfg providerConfig, stepLog io.Writer) (*attemptGateway, error) {
-	listener, closeGateway, err := e.openGateway(ctx, e.step.HarnessMCPServers, nil, toolNaming(cfg.cli, agentcli.GatewayServer), stepLog)
+	listener, closeGateway, err := e.openGateway(ctx, e.step.HarnessMCPServers, nil, toolNaming(cfg.cli, agentcli.GatewayServer), nil, stepLog)
 	if err != nil {
 		return nil, noFallbackError{fmt.Errorf("harness: %w", err)}
 	}
-	server := mcpServer(agentcli.GatewayServer, listener)
+	server := mcpServer(agentcli.GatewayServer, listener, e.step.Timeout)
 	delivery, removeDelivery, err := deliverMCP(cfg.cli, []agentcli.Server{server})
 	if err != nil {
 		closeGateway()

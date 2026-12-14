@@ -4,10 +4,13 @@
 package agentcli
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
+	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 // The environment of the deployment can carry a model route of the egress proxy
@@ -52,4 +55,49 @@ func TestRelayEnvironmentReplacesTheRouteOfTheDeployment(t *testing.T) {
 	assert.Equal(t, []string{"10.0.0.0/8,example.org,localhost,internal.example,127.0.0.1"}, got["NO_PROXY"])
 	assert.Empty(t, got["No_Proxy"])
 	assert.Equal(t, got["NO_PROXY"], got["no_proxy"])
+}
+
+// The builtin tools of a step become --tools, --allowedTools and
+// --disallowedTools, right before the MCP flags (Spec 091, "Flags of the
+// claude provider").
+func TestClaudeArgsTools(t *testing.T) {
+	t.Parallel()
+	shell := &ir.BuiltinShell{Allow: []string{"git diff *", "go test"}, Deny: []string{"git push *"}}
+	for _, tc := range []struct {
+		name  string
+		tools *ir.AgentCLIConfig
+		want  []string
+	}{
+		{"none", nil, []string{"--tools", ""}},
+		{"no builtin", &ir.AgentCLIConfig{}, []string{"--tools", ""}},
+		{"read", &ir.AgentCLIConfig{Builtin: &ir.BuiltinTools{Read: true}},
+			[]string{"--tools", "Read", "--allowedTools", "Read"}},
+		{"search", &ir.AgentCLIConfig{Builtin: &ir.BuiltinTools{Search: true}},
+			[]string{"--tools", "Grep,Glob", "--allowedTools", "Grep", "Glob"}},
+		{"shell", &ir.AgentCLIConfig{Builtin: &ir.BuiltinTools{Shell: &ir.BuiltinShell{Allow: []string{"ls"}}}},
+			[]string{"--tools", "Bash", "--allowedTools", "Bash(ls)"}},
+		{"all", &ir.AgentCLIConfig{Builtin: &ir.BuiltinTools{Read: true, Write: true, Edit: true, Search: true, Shell: shell}},
+			[]string{
+				"--tools", "Read,Write,Edit,Grep,Glob,Bash",
+				"--allowedTools", "Read", "Write", "Edit", "Grep", "Glob", "Bash(git diff *)", "Bash(go test)",
+				"--disallowedTools", "Bash(git push *)",
+			}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			args := claudeInvocation{prompt: "Review.", system: "Be brief.", tools: tc.tools, mcp: []string{"--strict-mcp-config", "--mcp-config", "/tmp/mcp.json"}}.args()
+			start := slices.Index(args, "--append-system-prompt") + 2
+			end := slices.Index(args, "--strict-mcp-config")
+			assert.Equal(t, tc.want, args[start:end])
+		})
+	}
+}
+
+// The system text passes as written, its white space included.
+func TestClaudeArgsSystem(t *testing.T) {
+	t.Parallel()
+	args := claudeInvocation{prompt: "Review.", system: " Be brief.\n\n", mcp: []string{"--strict-mcp-config", "--mcp-config", "/tmp/mcp.json"}}.args()
+	i := slices.Index(args, "--append-system-prompt")
+	require.GreaterOrEqual(t, i, 0)
+	assert.Equal(t, " Be brief.\n\n", args[i+1])
 }

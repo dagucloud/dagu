@@ -1,18 +1,16 @@
 // Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-package harness
+package agentcli
 
 import (
 	"bytes"
 	"encoding/json"
 	"errors"
 	"io"
-	"slices"
 	"strconv"
 	"strings"
 
-	"github.com/dagucloud/dagu/v2/internal/agentcli"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 )
 
@@ -64,16 +62,10 @@ type claudeStream struct {
 	lastAssistantError string
 	// result is the last message of the type result.
 	result *claudeEvent
-	// initSeen is set by the first event system/init, and bridgeConnected
-	// and gatewayConnected when that event gives the server of the tool
-	// bridge or of the MCP gateway the status connected.
-	initSeen, bridgeConnected, gatewayConnected bool
+	// connected tells, by name, whether the first event system/init gave
+	// each MCP server the status connected. It is nil before that event.
+	connected map[string]bool
 }
-
-// maxStreamLine is the longest line of the stream that Dagu reads. A longer
-// line is dropped up to its line end, so a CLI that writes no line end
-// cannot fill the memory of the process.
-const maxStreamLine = 64 << 20
 
 // Write reads the complete lines of p and keeps the rest for the next call.
 func (s *claudeStream) Write(p []byte) (int, error) {
@@ -120,10 +112,8 @@ func (s *claudeStream) readLine(line []byte) {
 	}
 	switch event.Type {
 	case "system":
-		if event.isInit() && !s.initSeen {
-			s.initSeen = true
-			s.bridgeConnected = event.connected(agentcli.BridgeServer)
-			s.gatewayConnected = event.connected(agentcli.GatewayServer)
+		if event.isInit() && s.connected == nil {
+			s.connected = event.connectedServers()
 		}
 	case "assistant":
 		s.lastAssistantError = event.Error
@@ -155,10 +145,24 @@ func parseEvent(line []byte) (*claudeEvent, bool) {
 // isInit reports whether the event is system/init.
 func (e *claudeEvent) isInit() bool { return e.Type == "system" && e.Subtype == "init" }
 
-// connected reports whether the event gives the MCP server name the status
-// connected.
-func (e *claudeEvent) connected(name string) bool {
-	return slices.Contains(e.MCPServers, claudeMCPStatus{Name: name, Status: mcpConnectedStatus})
+// connectedServers tells, by name, whether the event gives each MCP server
+// the status connected.
+func (e *claudeEvent) connectedServers() map[string]bool {
+	connected := make(map[string]bool, len(e.MCPServers))
+	for _, server := range e.MCPServers {
+		connected[server.Name] = connected[server.Name] || server.Status == mcpConnectedStatus
+	}
+	return connected
+}
+
+// claudeWatch is the Watch of claude, whose first event system/init gives
+// the status of each MCP server.
+func claudeWatch(line []byte) (map[string]bool, bool) {
+	event, ok := parseEvent(line)
+	if !ok || !event.isInit() {
+		return nil, false
+	}
+	return event.connectedServers(), true
 }
 
 // structuredOutputTool is the tool of the CLI that carries the typed result.
@@ -187,7 +191,7 @@ func (s *claudeStream) readToolUses(content json.RawMessage) {
 // normalizeToolName returns the name of a tool call as the output tool_calls
 // lists it (Spec 091, "Typed result").
 func normalizeToolName(name string) string {
-	for _, server := range []string{"mcp__dagu__", "mcp__dagu_gateway__"} {
+	for _, server := range []string{mcpToolPrefix(BridgeServer), mcpToolPrefix(GatewayServer)} {
 		if tool, ok := strings.CutPrefix(name, server); ok && tool != "" {
 			return tool
 		}
@@ -204,29 +208,29 @@ func normalizeToolName(name string) string {
 	}
 }
 
-// parseClaudeStream reads stdout, the whole stream of an attempt of claude.
-func parseClaudeStream(stdout io.Reader) (agentStream, error) {
+// parseClaudeStream is the Parse of claude: stdout is the whole stream of
+// an attempt.
+func parseClaudeStream(stdout io.Reader, exitCode int) (Transcript, error) {
 	stream := &claudeStream{}
 	if _, err := io.Copy(stream, stdout); err != nil {
-		return nil, err
+		return Transcript{}, err
 	}
 	stream.Flush()
-	return stream, nil
+	return stream.transcript(exitCode), nil
 }
 
-// transcript implements agentStream.
-func (s *claudeStream) transcript(exitCode int) agentTranscript {
-	transcript := agentTranscript{
-		toolCalls:        s.toolCalls,
-		outcome:          classifyClaude(exitCode, s),
-		bridgeUnreached:  s.initSeen && !s.bridgeConnected,
-		gatewayConnected: s.gatewayConnected,
+// transcript returns the transcript of an attempt that exited with exitCode.
+func (s *claudeStream) transcript(exitCode int) Transcript {
+	transcript := Transcript{
+		Calls:     s.toolCalls,
+		Connected: s.connected,
+		Outcome:   classifyClaude(exitCode, s),
 	}
 	if result := s.result; result != nil {
 		if result.Result != nil {
-			transcript.text = *result.Result
+			transcript.Text = *result.Result
 		}
-		transcript.structuredOutput = result.StructuredOutput
+		transcript.Structured = result.StructuredOutput
 	}
 	return transcript
 }
@@ -236,14 +240,14 @@ func (s *claudeStream) transcript(exitCode int) agentTranscript {
 // assistant message, and not the events system/api_retry, since the CLI can
 // recover from them. A text test is a fallback when the structured fields
 // are absent.
-func classifyClaude(exitCode int, stream *claudeStream) agentOutcome {
+func classifyClaude(exitCode int, stream *claudeStream) Outcome {
 	result := stream.result
 	if result == nil {
 		if exitCode != 0 {
-			return agentOutcome{kind: ir.AgentKindError, reason: "exit",
-				detail: "the CLI exited with the code " + strconv.Itoa(exitCode) + " and wrote no result message"}
+			return Outcome{Kind: ir.AgentKindError, Reason: "exit",
+				Detail: "the CLI exited with the code " + strconv.Itoa(exitCode) + " and wrote no result message"}
 		}
-		return agentOutcome{kind: ir.AgentKindError, reason: "no_result", detail: "the CLI wrote no result message"}
+		return Outcome{Kind: ir.AgentKindError, Reason: "no_result", Detail: "the CLI wrote no result message"}
 	}
 
 	if result.IsError {
@@ -257,26 +261,26 @@ func classifyClaude(exitCode int, stream *claudeStream) agentOutcome {
 			kind = kindFromText(result.Result)
 		}
 		if kind != ir.AgentKindError {
-			return agentOutcome{kind: kind, reason: string(kind), detail: "the CLI ended with " + string(kind)}
+			return Outcome{Kind: kind, Reason: string(kind), Detail: "the CLI ended with " + string(kind)}
 		}
 	}
 
 	switch {
 	case result.Subtype == "success" && !result.IsError && exitCode == 0:
-		return agentOutcome{kind: ir.AgentKindOK}
+		return Outcome{Kind: ir.AgentKindOK}
 	case result.Subtype == "error_max_turns":
-		return agentOutcome{kind: ir.AgentKindError, reason: "max_tool_iterations",
-			detail: "the CLI reached max_tool_iterations before an answer"}
+		return Outcome{Kind: ir.AgentKindError, Reason: "max_tool_iterations",
+			Detail: "the CLI reached max_tool_iterations before an answer"}
 	case result.Subtype == "error_max_structured_output_retries":
-		return agentOutcome{kind: ir.AgentKindError, reason: "schema_mismatch",
-			detail: "the CLI ended with error_max_structured_output_retries"}
+		return Outcome{Kind: ir.AgentKindError, Reason: "schema_mismatch",
+			Detail: "the CLI ended with error_max_structured_output_retries"}
 	case result.Subtype == "success" && exitCode != 0:
-		return agentOutcome{kind: ir.AgentKindError, reason: "exit",
-			detail: "the CLI reported success and exited with the code " + strconv.Itoa(exitCode)}
+		return Outcome{Kind: ir.AgentKindError, Reason: "exit",
+			Detail: "the CLI reported success and exited with the code " + strconv.Itoa(exitCode)}
 	case result.Subtype != "" && result.Subtype != "success":
-		return agentOutcome{kind: ir.AgentKindError, reason: result.Subtype, detail: "the CLI ended with " + result.Subtype}
+		return Outcome{Kind: ir.AgentKindError, Reason: result.Subtype, Detail: "the CLI ended with " + result.Subtype}
 	default:
-		return agentOutcome{kind: ir.AgentKindError, reason: "error", detail: "the CLI ended with an error result"}
+		return Outcome{Kind: ir.AgentKindError, Reason: "error", Detail: "the CLI ended with an error result"}
 	}
 }
 
@@ -298,4 +302,32 @@ func kindFromText(text *string) ir.AgentFailureKind {
 	default:
 		return ir.AgentKindError
 	}
+}
+
+// claudeBridgeMissed is the BridgeMissed of claude, which tells in its event
+// system/init whether it connected to the bridge.
+func claudeBridgeMissed(t Transcript, _ bool) string {
+	if t.Connected != nil && !t.Connected[BridgeServer] {
+		return "the CLI did not report the tool bridge as connected"
+	}
+	return ""
+}
+
+// claudeGatewayMissed is the GatewayMissed of claude, which needs both its
+// event system/init to give the gateway the status connected and the
+// gateway to get a request with the secret of the attempt (Spec 091, "Stream
+// of claude").
+func claudeGatewayMissed(t Transcript, reached bool) string {
+	switch {
+	case !t.Connected[GatewayServer]:
+		return "the CLI did not report the MCP gateway as connected"
+	case !reached:
+		return "the MCP gateway got no request with the secret of the attempt"
+	}
+	return ""
+}
+
+// claudeToolCalls is the ToolCalls of claude, whose stream lists each call.
+func claudeToolCalls(t Transcript, _ []Call) []string {
+	return t.Calls
 }

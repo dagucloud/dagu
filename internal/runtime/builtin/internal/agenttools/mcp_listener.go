@@ -39,6 +39,8 @@ type MCPListener struct {
 	resultMax int
 	tools     []*mcpsdk.Tool
 	server    *mcpsdk.Server
+	// log records each admitted call, in its order.
+	log *CallLog
 
 	ctx    context.Context
 	cancel context.CancelFunc
@@ -52,13 +54,13 @@ type MCPListener struct {
 // StartMCPListener starts the listener of session on a random free port of
 // 127.0.0.1 with a new secret. ctx is the context of the step, and a call
 // ends when the listener closes. A result fits resultMax bytes; 0 sets no
-// limit.
-func StartMCPListener(ctx context.Context, session *MCPSession, resultMax int) (*MCPListener, error) {
+// limit. calls records each call that the listener admits, or is nil.
+func StartMCPListener(ctx context.Context, session *MCPSession, resultMax int, calls *CallLog) (*MCPListener, error) {
 	srv, listener, err := listenLoopback("the MCP gateway")
 	if err != nil {
 		return nil, err
 	}
-	l := &MCPListener{loopbackServer: srv, session: session, resultMax: resultMax, tools: []*mcpsdk.Tool{}}
+	l := &MCPListener{loopbackServer: srv, session: session, resultMax: resultMax, log: calls, tools: []*mcpsdk.Tool{}}
 	for _, tool := range session.offered() {
 		l.tools = append(l.tools, &mcpsdk.Tool{
 			Name:        tool.Name,
@@ -133,6 +135,7 @@ func (l *MCPListener) call(ctx context.Context, req *mcpsdk.CallToolRequest) *mc
 		return &mcpsdk.CallToolResult{Content: []mcpsdk.Content{&mcpsdk.TextContent{Text: "the MCP gateway is closed"}}, IsError: true}
 	}
 	defer l.calls.Done()
+	l.log.add(agentcli.GatewayServer, req.Params.Name)
 	callCtx, cancel := context.WithCancel(l.ctx)
 	defer cancel()
 	// The SDK detaches the context of a request from its HTTP request, so a
