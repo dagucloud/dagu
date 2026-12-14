@@ -336,8 +336,8 @@ each later step gets a new `HOME` of the Dagu user with the mode `0700`, and `XD
 it. The step then does not see the CLI's own sign-in ([Spec 093](093-model-connections.md#policy)).
 Its log names the folder and the fix: keep `HOME` where only the Dagu user can write.
 
-**Bare repositories.** Every process of such a step gets the git setting
-`safe.bareRepository=explicit`, appended to `GIT_CONFIG_COUNT`, `GIT_CONFIG_KEY_<n>` and
+**Bare repositories.** Every process of such a step, and every process of an agent step, gets the
+git setting `safe.bareRepository=explicit`, appended to `GIT_CONFIG_COUNT`, `GIT_CONFIG_KEY_<n>` and
 `GIT_CONFIG_VALUE_<n>`, and to `GIT_CONFIG_PARAMETERS` when it is set.
 
 ## Pool of restricted users

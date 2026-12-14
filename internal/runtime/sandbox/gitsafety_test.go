@@ -6,6 +6,7 @@ package sandbox
 import (
 	"bytes"
 	"context"
+	"io"
 	"os/exec"
 	"runtime"
 	"strings"
@@ -104,4 +105,25 @@ func TestGitSafetyInheritedEnv(t *testing.T) {
 	defer func() { _ = process.Release() }()
 	require.NoError(t, process.Wait())
 	assert.Equal(t, "kept 1 safe.bareRepository explicit", stdout.String())
+}
+
+// Each process of an agent step gets the setting, also one that runs as the
+// Dagu user, since an earlier agent step may have shaped its work directory.
+func TestGitSafetyAgentProcess(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS == "windows" {
+		t.Skip("needs /bin/sh")
+	}
+
+	step, err := Begin(context.Background(), Request{StepName: "review", Log: io.Discard})
+	require.NoError(t, err)
+	cmd := exec.Command("/bin/sh", "-c", `printf '%s %s %s' "$GIT_CONFIG_COUNT" "$GIT_CONFIG_KEY_0" "$GIT_CONFIG_VALUE_0"`)
+	cmd.Env = []string{"PATH=/usr/bin:/bin"}
+	var stdout bytes.Buffer
+	cmd.Stdout = &stdout
+	process, err := StartManagedProcess(WithStep(context.Background(), step), cmd)
+	require.NoError(t, err)
+	defer func() { _ = process.Release() }()
+	require.NoError(t, process.Wait())
+	assert.Equal(t, "1 safe.bareRepository explicit", stdout.String())
 }

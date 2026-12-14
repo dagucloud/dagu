@@ -394,8 +394,9 @@ func (s *Step) End(ctx context.Context) error {
 
 // StartManagedProcess starts cmd as cmdutil.StartManagedProcess does. For an
 // agent step in ctx, it first applies the rules of the step to cmd: the
-// variables, and with isolation the user, the group, HOME, TMPDIR, the output
-// file and the place of the working directory.
+// variables, the git setting of Spec 103 included, and with isolation the
+// user, the group, HOME, TMPDIR, the output file and the place of the working
+// directory.
 func StartManagedProcess(ctx context.Context, cmd *exec.Cmd) (*cmdutil.ManagedProcess, error) {
 	step := FromContext(ctx)
 	if step == nil || cmd == nil {
@@ -446,7 +447,9 @@ func StartManagedProcess(ctx context.Context, cmd *exec.Cmd) (*cmdutil.ManagedPr
 // prepare applies the rules of the step to cmd before it starts. The caller
 // calls release once the start returns.
 func (s *Step) prepare(cmd *exec.Cmd) (release func(), err error) {
-	env := filterEnv(cmd.Env)
+	// An earlier agent step of the run may have shaped the work directory,
+	// so every agent process gets the git setting (Spec 103).
+	env := filterEnv(WithGitSafety(cmd.Env))
 	if s.iso == nil {
 		if err := s.checkEnv(env); err != nil {
 			return nil, err
