@@ -31,6 +31,7 @@ func init() {
 		Model: &ModelAdapter{
 			Protocols: []connection.Protocol{connection.ProtocolAnthropicMessages, connection.ProtocolOpenAIChat},
 			Conflicts: []string{"managed", "server"},
+			HostCheck: checkOpenCodeHost,
 			Use:       useOpenCodeConnection,
 			Environ:   openCodeEnvironment,
 			Config:    openCodeConfig,
@@ -42,12 +43,11 @@ func init() {
 			Deliver:     openCodeDeliver,
 		},
 		Agent: &Driver{
-			Preflight: checkOpenCodeHost,
-			Build:     openCodeCommand,
-			Read:      parseOpenCodeStream,
-			System:    &SystemInput{File: true},
-			Tools:     openCodeTools,
-			Skills:    SkillTools{},
+			Build:  openCodeCommand,
+			Read:   parseOpenCodeStream,
+			System: &SystemInput{File: true},
+			Tools:  openCodeTools,
+			Skills: SkillTools{},
 			// The step limit of the CLI ends a run with no sign in its
 			// stream, so the relay keeps the limit.
 			Turns:         RelayTurns{IsTurn: openCodeTurnRequest},
@@ -407,17 +407,16 @@ func openCodeHostConfigs() []string {
 	return []string{"/etc/opencode"}
 }
 
-// checkOpenCodeHost fails a step of opencode before its CLI starts while the
-// host has a configuration of the system that opencode reads. Such a
-// configuration can change the model route, add an MCP server, a plugin or
-// a skill, or allow a tool to the agent of the attempt.
+// checkOpenCodeHost is the HostCheck of opencode: a configuration of the
+// system that opencode reads can change the model route, add an MCP server,
+// a plugin or a skill, or allow a tool to the agent of the attempt.
 func checkOpenCodeHost() error {
 	path, err := firstHostConfig(openCodeHostConfigs())
 	if err != nil {
-		return fmt.Errorf("agent.run: check the configuration of opencode on the host: %w", err)
+		return fmt.Errorf("check the configuration of opencode on the host: %w", err)
 	}
 	if path != "" {
-		return fmt.Errorf("agent.run: opencode reads %s of the host, which can change the model route, the tools or the skills of the CLI; an opencode step does not run while it exists", path)
+		return fmt.Errorf("opencode reads %s of the host, which can change the model route, the tools or the skills of the CLI; an opencode step on a model connection does not run while it exists", path)
 	}
 	return nil
 }

@@ -104,6 +104,11 @@ type modelConnection struct {
 // The relay ends with ctx.
 func (e *harnessExecutor) startModelConnection(ctx context.Context, cfg providerConfig, turns *aigateway.TurnLimit, files *attemptFiles) (*modelConnection, error) {
 	name, adapter := cfg.connection, cfg.cli.Model
+	if adapter.HostCheck != nil {
+		if err := adapter.HostCheck(); err != nil {
+			return nil, fmt.Errorf("connection %q: %w", name, err)
+		}
+	}
 	rCtx := runtime.GetDAGContext(ctx)
 	conn, err := rCtx.Connections.Connection(ctx, name)
 	if err != nil {

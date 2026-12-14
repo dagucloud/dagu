@@ -32,6 +32,7 @@ func init() {
 				connection.ProtocolGeminiGenerateContent, connection.ProtocolOpenAIChat,
 			},
 			Conflicts:    []string{"attach", "cloud-fork"},
+			HostCheck:    checkKiloHost,
 			Use:          useKiloConnection,
 			RelayOptions: kiloRelayOptions,
 			Environ:      kiloEnvironment,
@@ -46,7 +47,6 @@ func init() {
 		Agent: &Driver{
 			Build:         kiloCommand,
 			Read:          parseKiloStream,
-			Preflight:     checkKiloHost,
 			System:        &SystemInput{},
 			Tools:         kiloTools,
 			Skills:        SkillTools{},
@@ -351,17 +351,16 @@ func kiloHostConfigs() []string {
 	return []string{"/etc/kilo"}
 }
 
-// checkKiloHost is the Preflight of kilo: it fails a step of kilo before its
-// CLI starts while the host has a managed config that kilo reads. Such a
-// config can change the model route, add an MCP server, or allow a tool to
-// the agent of the attempt.
+// checkKiloHost is the HostCheck of kilo: a managed config that kilo reads
+// can change the model route, add an MCP server, or allow a tool to the
+// agent of the attempt.
 func checkKiloHost() error {
 	path, err := firstHostConfig(kiloHostConfigs())
 	if err != nil {
-		return fmt.Errorf("agent.run: check the managed config of kilo on the host: %w", err)
+		return fmt.Errorf("check the managed config of kilo on the host: %w", err)
 	}
 	if path != "" {
-		return fmt.Errorf("agent.run: kilo reads %s of the host, which can change the model route, the tools or the MCP servers of the CLI; a kilo step does not run while it exists", path)
+		return fmt.Errorf("kilo reads %s of the host, which can change the model route, the tools or the MCP servers of the CLI; a kilo step on a model connection does not run while it exists", path)
 	}
 	return nil
 }

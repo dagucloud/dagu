@@ -758,7 +758,14 @@ Each adapter's conformance test confirms them.
   host that the CLI applies beyond those switches, such as managed
   settings of a CLI version without them, ranks above the adapter, and
   the CLI then uses the route and credential it sets. The operator
-  controls the host; Dagu does not detect such a policy.
+  controls the host; Dagu detects only the files of the next item.
+- The adapters of `codex`, `droid`, `goose`, `kilo`, and `opencode` name
+  the configuration files of the host that the CLI reads beside its
+  switches and that can change its route, as the section of the provider
+  in [Spec 091](091-agent-node.md) lists them. An attempt of such a CLI on
+  a model connection, by `agent.run` or `harness.run`, fails before the
+  CLI starts while the host has one, and the error names the file. An
+  attempt on the CLI's own sign-in makes no such check.
 - A harness step that runs in a container, by its own `container` or
   the DAG's (Spec 067), cannot use a model connection yet, as RFC 026
   refuses `mcp_servers` there. Such a step fails validation with
@@ -773,8 +780,8 @@ Each adapter's conformance test confirms them.
   user's home beside its global config, so they still load on
   `harness.run`; on `agent.run` the config folder of the attempt is the
   home of the CLI ([Spec 091](091-agent-node.md#command-of-kilo)). A
-  managed config of the host ranks above the adapter, so an `agent.run`
-  step of kilo does not run while the host has one ([Spec
+  managed config of the host ranks above the adapter, so an attempt of
+  kilo on a model connection does not run while the host has one ([Spec
   091](091-agent-node.md#managed-config-of-kilo)).
 - Another built-in harness provider, such as `cursor` or `aider`, has no
   adapter. A step that gives it `connection` fails validation with

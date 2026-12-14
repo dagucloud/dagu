@@ -28,6 +28,7 @@ func init() {
 			},
 			Efforts:   []string{"low", "medium", "high", "xhigh"},
 			Conflicts: []string{"settings", "trust-folder", "spec-model", "worker-model", "validator-model"},
+			HostCheck: checkDroidHost,
 			Use:       useDroidConnection,
 			Environ:   droidEnvironment,
 			Files:     droidConfig,
@@ -38,7 +39,6 @@ func init() {
 			Deliver:     droidDeliver,
 		},
 		Agent: &Driver{
-			Preflight:     checkDroidHost,
 			Build:         droidCommand,
 			Read:          parseDroidStream,
 			System:        &SystemInput{File: true},
@@ -225,17 +225,16 @@ func droidHostConfigs() []string {
 	return nil
 }
 
-// checkDroidHost is the Preflight of droid: it fails a step of droid before
-// its CLI starts while the host has a settings file of the system that
-// droid reads. Such a file can change the model route, add a hook that runs
-// a command, or change the permissions of the tools of the attempt.
+// checkDroidHost is the HostCheck of droid: a settings file of the system
+// that droid reads can change the model route, add a hook that runs a
+// command, or change the permissions of the tools of the attempt.
 func checkDroidHost() error {
 	path, err := firstHostConfig(droidHostConfigs())
 	if err != nil {
-		return fmt.Errorf("agent.run: check the settings of droid on the host: %w", err)
+		return fmt.Errorf("check the settings of droid on the host: %w", err)
 	}
 	if path != "" {
-		return fmt.Errorf("agent.run: droid reads %s of the host, which can change the model route, the hooks or the tools of the CLI; a droid step does not run while it exists", path)
+		return fmt.Errorf("droid reads %s of the host, which can change the model route, the hooks or the tools of the CLI; a droid step on a model connection does not run while it exists", path)
 	}
 	return nil
 }

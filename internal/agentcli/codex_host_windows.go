@@ -23,9 +23,9 @@ const (
 
 // codexHostConfig returns the first configuration of the host that codex
 // reads on Windows, whatever its CODEX_HOME, or "": the registry value that
-// names its requirements, and the configuration, the requirements and the
-// skills of the system in ProgramData. codex on Windows reads no managed
-// configuration of CODEX_HOME.
+// names its requirements, and the configuration and the requirements of the
+// system in ProgramData. codex on Windows reads no managed configuration of
+// CODEX_HOME.
 func codexHostConfig() (string, error) {
 	key, err := winreg.OpenKey(winreg.LOCAL_MACHINE, codexRequirementsPolicyKey, winreg.QUERY_VALUE|winreg.WOW64_64KEY)
 	switch {
@@ -38,13 +38,23 @@ func codexHostConfig() (string, error) {
 	case !errors.Is(err, winreg.ErrNotExist):
 		return "", err
 	}
+	dir := codexSystemDir()
+	return firstHostConfig([]string{filepath.Join(dir, "config.toml"), filepath.Join(dir, "requirements.toml")})
+}
+
+// codexHostSkills returns the folder of the skills of the system that codex
+// reads.
+func codexHostSkills() string {
+	return filepath.Join(codexSystemDir(), "skills")
+}
+
+// codexSystemDir returns the folder of the files of the system of codex in
+// ProgramData.
+func codexSystemDir() string {
 	// codex takes this folder when Windows cannot name ProgramData.
 	programData, err := windows.KnownFolderPath(windows.FOLDERID_ProgramData, 0)
 	if err != nil {
 		programData = `C:\ProgramData`
 	}
-	dir := filepath.Join(programData, "OpenAI", "Codex")
-	return firstHostConfig([]string{
-		filepath.Join(dir, "config.toml"), filepath.Join(dir, "requirements.toml"), filepath.Join(dir, "skills"),
-	})
+	return filepath.Join(programData, "OpenAI", "Codex")
 }

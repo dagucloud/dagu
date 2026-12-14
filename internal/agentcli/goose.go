@@ -39,6 +39,7 @@ func init() {
 			// A recipe or a sub-recipe can name a provider of its own, and
 			// the provider of a recipe ranks above GOOSE_PROVIDER.
 			Conflicts: []string{"provider", "recipe", "sub-recipe"},
+			HostCheck: checkGooseHost,
 			Use:       useGooseConnection,
 			Environ:   gooseEnvironment,
 			Config:    gooseRelayRoute,
@@ -49,7 +50,7 @@ func init() {
 			Deliver:     gooseDeliver,
 		},
 		Agent: &Driver{
-			Preflight: checkGooseHost,
+			Preflight: checkGooseWindows,
 			Build:     gooseCommand,
 			Read:      parseGooseStream,
 			System:    &SystemInput{},
@@ -186,17 +187,22 @@ var gooseAgentEnv = []string{
 // HOME holds.
 var errGooseOnWindows = errors.New(`agent.run: this version of Dagu does not run the provider "goose" on Windows`)
 
-// checkGooseHost fails a step of goose before its CLI starts on Windows, and
-// while the host has the configuration of the system of goose. goose reads
-// that file beside its own config, and a key of it that no variable of the
-// attempt sets, such as a lead model or a system prompt file, can change
-// the model route or the instructions of the CLI.
-func checkGooseHost() error {
+// checkGooseWindows is the Preflight of goose: it fails a step of goose
+// before its CLI starts on Windows.
+func checkGooseWindows() error {
 	if runtime.GOOS == "windows" {
 		return errGooseOnWindows
 	}
+	return nil
+}
+
+// checkGooseHost is the HostCheck of goose: goose reads the configuration of
+// the system beside its own config, and a key of it that no variable of the
+// attempt sets, such as a lead model or a system prompt file, can change
+// the model route or the instructions of the CLI.
+func checkGooseHost() error {
 	if _, err := os.Lstat(gooseSystemConfig); !errors.Is(err, fs.ErrNotExist) {
-		return fmt.Errorf("agent.run: goose reads %s of the host, which can change the model route or the instructions of the CLI; a goose step does not run while it exists", gooseSystemConfig)
+		return fmt.Errorf("goose reads %s of the host, which can change the model route or the instructions of the CLI; a goose step on a model connection does not run while it exists", gooseSystemConfig)
 	}
 	return nil
 }

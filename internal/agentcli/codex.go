@@ -30,6 +30,7 @@ func init() {
 		Model: &ModelAdapter{
 			Protocols:    []connection.Protocol{connection.ProtocolOpenAIResponses},
 			Conflicts:    []string{codexConfigFlag, "profile", "oss", "local-provider", "remote", "remote-auth-token-env", "cloud"},
+			HostCheck:    checkCodexHost,
 			Use:          useCodexConnection,
 			RelayOptions: codexRelayOptions,
 			Environ:      codexEnvironment,
@@ -46,7 +47,7 @@ func init() {
 			Reserved: []string{"list_mcp_resources", "list_mcp_resource_templates", "read_mcp_resource"},
 		},
 		Agent: &Driver{
-			Preflight:     checkCodexHost,
+			Preflight:     checkCodexSkills,
 			Build:         codexCommand,
 			Read:          parseCodexStream,
 			System:        &SystemInput{},
@@ -216,18 +217,31 @@ var codexServerAuthEnv = map[string]string{BridgeServer: "TOOL_BRIDGE_AUTH", Gat
 // of a loopback MCP server with no CallTimeout: one year.
 const codexCallCeilingSec = 365 * 24 * 60 * 60
 
-// checkCodexHost fails a step of codex before its CLI starts while the host
-// has a configuration or a skill folder that codex reads beside its
-// arguments. Such a file can add an MCP server, change the model route, rank
-// above the settings of the attempt or give the model a skill, and no
-// argument removes it.
+// checkCodexHost is the HostCheck of codex: a configuration of the host
+// that codex reads beside its arguments can add an MCP server, change the
+// model route or rank above the settings of the attempt, and no argument
+// removes it.
 func checkCodexHost() error {
 	path, err := codexHostConfig()
 	if err != nil {
-		return fmt.Errorf("agent.run: check the configuration of codex on the host: %w", err)
+		return fmt.Errorf("check the configuration of codex on the host: %w", err)
 	}
 	if path != "" {
-		return fmt.Errorf("agent.run: codex reads %s of the host, which can change the model route, the tools or the skills of the CLI; a codex step does not run while it exists", path)
+		return fmt.Errorf("codex reads %s of the host, which can change the model route or the tools of the CLI; a codex step on a model connection does not run while it exists", path)
+	}
+	return nil
+}
+
+// checkCodexSkills is the Preflight of codex: it fails a step of codex
+// before its CLI starts while the host has the folder of the skills of the
+// system, which codex loads beside its arguments.
+func checkCodexSkills() error {
+	path, err := firstHostConfig([]string{codexHostSkills()})
+	if err != nil {
+		return fmt.Errorf("agent.run: check the skills of codex on the host: %w", err)
+	}
+	if path != "" {
+		return fmt.Errorf("agent.run: codex gives the model the skills of %s of the host; a codex step does not run while it exists", path)
 	}
 	return nil
 }

@@ -145,9 +145,16 @@ func TestContract(t *testing.T) {
 	for _, cli := range drivenCLIs() {
 		t.Run(cli.Name, func(t *testing.T) {
 			t.Parallel()
-			if cli.Agent.Preflight != nil {
-				if err := cli.Agent.Preflight(); err != nil {
-					t.Skip(err)
+			// A check of the host fails every step of the CLI on this host.
+			checks := []func() error{cli.Agent.Preflight}
+			if cli.Model != nil {
+				checks = append(checks, cli.Model.HostCheck)
+			}
+			for _, check := range checks {
+				if check != nil {
+					if err := check(); err != nil {
+						t.Skip(err)
+					}
 				}
 			}
 			for _, tc := range contractCases {

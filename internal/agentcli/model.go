@@ -30,6 +30,11 @@ type ModelAdapter struct {
 	// credential, or server of the CLI, which the connection decides
 	// (Spec 093 "Keys").
 	Conflicts []string
+	// HostCheck, when set, fails an attempt on a connection before its CLI
+	// starts while the host has a configuration that the CLI reads beside
+	// the adapter's and that can change the route of the CLI. Its error
+	// names the configuration.
+	HostCheck func() error
 	// Use sets the options of an attempt on a connection whose model is
 	// model, or "" when the attempt has none.
 	Use func(a *Attempt, model string)
