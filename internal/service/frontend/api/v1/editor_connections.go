@@ -121,6 +121,25 @@ func (a *API) connectionIssues(ctx context.Context, dag *ir.DAG, doc map[string]
 			issues = append(issues, connectionIssue(&field, err.Error()))
 		}
 	}
+	return append(issues, protocolEffortIssues(dag, required, byName)...)
+}
+
+// protocolEffortIssues returns a warning for each attempt of dag on a model
+// connection of byName whose CLI does not accept its effort level on the
+// protocol of the connection, which admission refuses. Each names its step
+// and key. With inherit, an attempt that takes llm.connection counts too.
+func protocolEffortIssues(dag *ir.DAG, inherit bool, byName map[string]*connection.Connection) []api.ValidationIssue {
+	var issues []api.ValidationIssue
+	for _, err := range spec.ProtocolEffortErrors(dag, inherit, func(use agentcli.ModelConnection) (connection.Protocol, error) {
+		conn := byName[use.Name]
+		if conn == nil {
+			// The check of the missing or unread record reports it.
+			return "", connection.ErrNotFound
+		}
+		return conn.ProtocolFor(spec.RefConsumer(use.Provider))
+	}) {
+		issues = append(issues, connectionIssue(nil, err.Error()))
+	}
 	return issues
 }
 
