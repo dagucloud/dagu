@@ -626,6 +626,38 @@ func TestDispatchAgentRunTaskWaitsForAgentRunWorker(t *testing.T) {
 	assert.Equal(t, `worker node "worker-gpu": no worker runs agent.run: upgrade the matching workers`, status.Convert(err).Message())
 }
 
+// A run whose claude CLI has mcp_servers goes only to a worker that reports
+// the consumer mcp_servers.claude, and not to one that serves the MCP gateway
+// of chat.completion steps alone (Spec 095 "On a Worker").
+func TestDispatchClaudeMCPServersTaskToAdapterWorker(t *testing.T) {
+	t.Parallel()
+
+	gpu := map[string]string{"type": "gpu"}
+	task := cpuTask("run-mcp-claude")
+	task.WorkerSelector = gpu
+	task.Definition = "steps:\n  - name: review\n    action: harness.run\n    with: {prompt: hello, provider: claude, mcp_servers: [docs]}\n"
+
+	f := newHoldFixture(t, time.Hour)
+	ctx := t.Context()
+	_, err := f.h.Dispatch(ctx, &coordinatorv1.DispatchRequest{Task: task})
+	require.NoError(t, err)
+	f.pollNoneWith(t, &coordinatorv1.PollRequest{
+		WorkerId: "worker-chat", PollerId: "p-chat", Labels: gpu, ConnectionTokens: true,
+		ConnectionConsumers: slices.DeleteFunc(spec.SupportedConnectionConsumers(), func(consumer string) bool {
+			return consumer == spec.ConnectionConsumerMCPServersClaude
+		}),
+	})
+
+	polled, err := f.h.Poll(ctx, &coordinatorv1.PollRequest{
+		WorkerId: "worker-new", PollerId: "p1", Labels: gpu, ConnectionTokens: true,
+		ConnectionConsumers: spec.SupportedConnectionConsumers(),
+	})
+	require.NoError(t, err)
+	require.NotNil(t, polled.Task)
+	assert.Equal(t, "run-mcp-claude", polled.Task.DagRunId)
+	assert.True(t, polled.Task.McpGateway, "the coordinator states that it serves the MCP gateway of steps on workers")
+}
+
 // A command step with nodes of a DAG that also has an agent.run step goes to
 // its bound worker node though that worker does not run agent.run: the
 // worker runs the step alone.
