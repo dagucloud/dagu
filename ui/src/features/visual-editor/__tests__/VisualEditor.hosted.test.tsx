@@ -26,6 +26,7 @@ import {
   type RightPanelId,
 } from '@/contexts/RightPanelContext';
 import { UserPreferencesProvider } from '@/contexts/UserPreference';
+import userEvent from '@/test/userEvent';
 import type {
   ApiDAGDetails,
   ApiDAGRunDetails,
@@ -2178,21 +2179,29 @@ describe.skipIf(realSchema === null)('VisualEditor AI slots', () => {
   });
 
   // A row of a card opens the form at its entry.
-  it('focuses the entry of a row of a card', () => {
+  // A row of a card opens the form at its entry. The entry itself takes
+  // the focus, so that Enter removes nothing.
+  it('focuses the entry of a row of a card', async () => {
     const text = initial.replace(
       '      prompt: hi\n',
       '      prompt: hi\n      dags: [{ name: lookup }]\n      skills: [review]\n'
     );
     state.text = text;
     render(wrap(<Harness initial={text} connections={connections(0)} />));
+    const user = userEvent.setup();
+    const entry = (field: string) =>
+      screen
+        .getByTestId('ve-inspector')
+        .querySelector<HTMLElement>(`[data-field-path="${field}"]`);
 
-    fireEvent.click(screen.getByRole('button', { name: 'lookup' }));
-    expect(document.activeElement).toBe(
-      control('with.dags[0]', 'button', /^Remove lookup$/)
-    );
-    fireEvent.click(screen.getByRole('button', { name: 'review' }));
-    expect(document.activeElement).toBe(
-      control('with.skills[0]', 'button', /^Remove review$/)
-    );
+    for (const [row, field] of [
+      ['lookup', 'with.dags[0]'],
+      ['review', 'with.skills[0]'],
+    ] as const) {
+      fireEvent.click(screen.getByRole('button', { name: row }));
+      expect(document.activeElement).toBe(entry(field));
+      await user.keyboard('{Enter}');
+      expect(state.text).toBe(text);
+    }
   });
 });

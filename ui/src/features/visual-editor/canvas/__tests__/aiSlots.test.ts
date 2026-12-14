@@ -157,8 +157,9 @@ steps:
         { kind: 'dag', name: 'lookup', path: 'with.dags[0]' },
         { kind: 'dag', name: '', path: 'with.dags[1]' },
         { kind: 'mcp', name: 'github', path: 'with.mcp_servers[0]' },
-        { kind: 'mcp', name: 'docs', path: 'with.mcp_servers[1]' },
+        { kind: 'mcp', name: '', path: 'with.mcp_servers[1]' },
         { kind: 'builtin', name: 'read', path: 'with.tools.builtin.read' },
+        { kind: 'builtin', name: '', path: 'with.tools.builtin.write' },
         { kind: 'builtin', name: 'shell', path: 'with.tools.builtin.shell' },
       ],
       skills: [{ kind: 'skill', name: 'review', path: 'with.skills[0]' }],
@@ -179,11 +180,116 @@ steps:
     });
   });
 
+  // A value that the step form leaves to the YAML is one row with no name
+  // at the box that says so; only an empty slot has a "+".
+  it('reads the tools by the rules of the step form', () => {
+    const tools = (action: string, values: Record<string, unknown>) =>
+      (graphOf([step(0, action, values)]).nodes[0] as CanvasNodeWithRoutes).ai
+        ?.tools;
+    const yamlOnly = (kind: string, path: string) => [{ kind, name: '', path }];
+
+    expect(
+      tools('agent.run', {
+        provider: 'codex',
+        tools: { builtin: { read: true } },
+        mcp_servers: ['github'],
+      })
+    ).toEqual([
+      ...yamlOnly('mcp', 'with.mcp_servers'),
+      ...yamlOnly('builtin', 'with.tools'),
+    ]);
+    expect(
+      tools('agent.run', {
+        provider: 'claude',
+        tools: { builtin: { read: 'yes', shell: true, bash: true } },
+      })
+    ).toEqual([
+      { kind: 'builtin', name: '', path: 'with.tools.builtin.read' },
+      { kind: 'builtin', name: '', path: 'with.tools.builtin.shell' },
+      ...yamlOnly('builtin', 'with.tools'),
+    ]);
+    expect(
+      tools('agent.run', { provider: 'claude', tools: { other: [1] } })
+    ).toEqual(yamlOnly('builtin', 'with.tools'));
+    expect(tools('chat.completion', { tools: { builtin: {} } })).toEqual(
+      yamlOnly('dag', 'with.tools')
+    );
+  });
+
+  // An entry that names no mcp connection can hold a credential in its URL.
+  it('names no MCP entry that is not a connection', () => {
+    const ai = (
+      graphOf([agent(0, { mcp_servers: ['https://u:secret@h/mcp'] })])
+        .nodes[0] as CanvasNodeWithRoutes
+    ).ai;
+    expect(ai?.tools).toEqual([
+      { kind: 'mcp', name: '', path: 'with.mcp_servers[0]' },
+    ]);
+  });
+
+  // The form shows only a notice for YAML that anchors, aliases or merge
+  // keys share: the rows keep their names and open that notice.
+  it('opens the group of shared YAML', () => {
+    const ai = yamlGraph(`
+x-servers: &servers [github]
+x-builtin: &builtin { read: true }
+steps:
+  - action: agent.run
+    with:
+      provider: claude
+      prompt: hi
+      mcp_servers: *servers
+      tools: { builtin: *builtin }
+      skills: [review]
+`).nodes[0] as CanvasNodeWithRoutes;
+    expect(ai.ai).toMatchObject({
+      tools: [
+        { kind: 'mcp', name: 'github', path: 'with.mcp_servers' },
+        { kind: 'builtin', name: 'read', path: 'with.tools' },
+      ],
+      skills: [{ kind: 'skill', name: 'review', path: 'with.skills[0]' }],
+    });
+  });
+
+  // The loader applies merge keys and aliases to `with`.
+  it('reads a merged and an aliased with', () => {
+    const graph = yamlGraph(`
+steps:
+  - name: a
+    action: agent.run
+    with: &w { provider: claude, prompt: hi, sandbox: true, tools: { builtin: { read: true } } }
+  - name: b
+    action: agent.run
+    with: { <<: *w, prompt: again }
+  - name: c
+    action: agent.run
+    with: *w
+`);
+    for (const node of graph.nodes.slice(1, 3)) {
+      expect((node as CanvasNodeWithRoutes).ai).toMatchObject({
+        sandbox: true,
+        tools: [{ kind: 'builtin', name: 'read', path: 'with.tools' }],
+      });
+    }
+  });
+
+  // The loader takes a skill once.
+  it('keeps the first row of a repeated skill', () => {
+    const ai = (
+      graphOf([agent(0, { skills: ['review', ' review ', 'triage'] })])
+        .nodes[0] as CanvasNodeWithRoutes
+    ).ai;
+    expect(ai?.skills).toEqual([
+      { kind: 'skill', name: 'review', path: 'with.skills[0]' },
+      { kind: 'skill', name: 'triage', path: 'with.skills[2]' },
+    ]);
+  });
+
   it('counts MCP servers and built-in tools as tools', () => {
     const graph = graphOf([
       agent(0, { mcp_servers: ['github'] }),
       agent(1, { tools: { builtin: { read: true } } }),
-      agent(2, { tools: { builtin: { read: false } } }),
+      agent(2, { tools: { builtin: {} } }),
     ]);
 
     const adds = withAiSlots(graph, true).nodes.filter((node) => {

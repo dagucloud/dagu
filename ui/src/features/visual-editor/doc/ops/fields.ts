@@ -256,7 +256,14 @@ export function stepFieldShared(
   key: StepKey,
   path: (string | number)[]
 ): boolean {
-  const doc = parseDocumentAsServer(text);
+  return fieldShared(parseDocumentAsServer(text), key, path);
+}
+
+function fieldShared(
+  doc: Document,
+  key: StepKey,
+  path: (string | number)[]
+): boolean {
   let node: unknown = findStep(doc, key)?.node;
   for (const part of path) {
     if (sharesNode(node)) return true;
@@ -271,6 +278,22 @@ export function stepFieldShared(
     node = isMap(node) || isSeq(node) ? node.get(part, true) : undefined;
   }
   return holdsSharedNode(node);
+}
+
+/**
+ * `stepFieldShared` and `stepFieldMerged` of each field at paths of the
+ * step with key, from one read of text.
+ */
+export function stepFieldsInYaml(
+  text: string,
+  key: StepKey,
+  paths: (string | number)[][]
+): { shared: boolean; merged: boolean }[] {
+  const doc = parseDocumentAsServer(text);
+  return paths.map((path) => ({
+    shared: fieldShared(doc, key, path),
+    merged: fieldMerged(doc, key, path),
+  }));
 }
 
 /** Whether a merge key of map can give key. */
@@ -294,7 +317,14 @@ export function stepFieldMerged(
   key: StepKey,
   path: (string | number)[]
 ): boolean {
-  const doc = parseDocumentAsServer(text);
+  return fieldMerged(parseDocumentAsServer(text), key, path);
+}
+
+function fieldMerged(
+  doc: Document,
+  key: StepKey,
+  path: (string | number)[]
+): boolean {
   const entry = findStep(doc, key)?.node;
   const last = path[path.length - 1];
   if (!isMap(entry) || last === undefined) return false;

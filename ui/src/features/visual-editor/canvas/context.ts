@@ -19,6 +19,8 @@ export interface CanvasActions {
   editable: boolean;
   /** True for a view that only reads (a run); the hover toolbar has no Run step. */
   readOnly?: boolean;
+  /** True while a YAML error freezes the canvas: its nodes send no command. */
+  frozen?: boolean;
   /** True when step cards show only their icon (names, ids and actions hidden). */
   compact?: boolean;
   onCommand(cmd: CanvasCommand): void;

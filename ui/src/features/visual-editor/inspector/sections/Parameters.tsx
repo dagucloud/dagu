@@ -55,11 +55,11 @@ import {
   isLargeActionSchema,
   reduceToEssentialFields,
 } from '../withSchema';
-import { DAGS_KEY, TOOLS_KEY } from '../../tools/parse';
+import { dagToolsShowTools, DAGS_KEY, TOOLS_KEY } from '../../tools/parse';
 import { McpServersSection } from './McpServers';
 import { MCP_SERVERS_PROPERTY, mcpServersRefusal } from './mcpServerEntries';
 import { BuiltinTools, TOOLS_PROPERTY } from './tools/BuiltinTools';
-import { DagToolsSection, dagToolsShowTools } from './tools/DagTools';
+import { DagToolsSection } from './tools/DagTools';
 
 export interface ParametersSectionProps extends SectionProps {
   schema: JSONSchema;

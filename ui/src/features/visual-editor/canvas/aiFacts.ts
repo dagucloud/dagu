@@ -5,26 +5,22 @@ import { CONNECTION_PROPERTY } from '@/features/dags/components/dag-editor/conne
 import type { ModelDefaults, StepView } from '../contracts';
 import { aiActionOf } from '../inspector/sections/ai/sections';
 import {
-  MCP_SERVERS_PROPERTY,
-  readEntries,
-} from '../inspector/sections/mcpServerEntries';
-import {
   MODEL_PROPERTY,
   PROVIDER_PROPERTY,
   stepConsumer,
 } from '../inspector/widgets/modelStep';
 import {
-  DAGS_KEY,
-  readBuiltinTools,
-  readDagTools,
-  TOOLS_KEY,
-} from '../tools/parse';
-import { readStepSkills, SKILLS_PROPERTY } from '../tools/skills';
+  NO_SHARED_GROUPS,
+  sharedGroups,
+  skillEntries,
+  toolEntries,
+} from './slotEntries';
 import type { AiStepFacts, SlotEntry, StepModelFacts } from './types';
 
 /** The keys of a chat step's `with` that are not keys of its `llm` block. */
 const MESSAGE_KEYS = ['prompt', 'messages'];
 const SANDBOX_KEY = 'sandbox';
+const MERGE_KEY = '<<';
 
 type Values = Record<string, unknown>;
 
@@ -114,97 +110,59 @@ function agentModel(
   return { name: model, via: connection || provider, more: 0 };
 }
 
-// The one entry of a key whose value only the YAML editor shows, or none
-// for an absent key.
-function unread(
-  kind: SlotEntry['kind'],
-  key: string,
-  value: unknown
-): SlotEntry[] {
-  return value === undefined ? [] : [{ kind, name: '', path: `with.${key}` }];
-}
-
 /**
- * The name of an entry of `mcp_servers` that the form leaves to the YAML:
- * a Google preset, or the name of an inline entry.
+ * A value with its YAML merge keys applied, as the loader applies them: the
+ * keys of a map win over those that `<<` gives, and an earlier map of a
+ * merged list wins over a later one. The plain value has its aliases
+ * resolved already.
  */
-function serverName(raw: unknown): string {
-  if (typeof raw === 'string') return raw.trim();
-  return isRecord(raw) ? text(raw.name) : '';
-}
-
-/**
- * The tools of an `llm` block: the DAG tools, the MCP servers and the
- * built-in tools, each read as the step form reads it.
- */
-function toolEntries(llm: Values): SlotEntry[] {
-  const dags = readDagTools(llm);
-  const servers = readEntries(llm[MCP_SERVERS_PROPERTY]);
-  const builtin = readBuiltinTools(llm);
-  return [
-    ...(dags
-      ? dags.entries.map((entry) => ({
-          kind: 'dag' as const,
-          name: entry.kind === 'dag' ? entry.name.trim() : '',
-          path: entry.path,
-        }))
-      : unread('dag', DAGS_KEY, llm[DAGS_KEY])),
-    ...(servers
-      ? servers.map((entry, index) => ({
-          kind: 'mcp' as const,
-          name:
-            entry.kind === 'connection'
-              ? entry.connection.trim()
-              : serverName(entry.raw),
-          path: `with.${MCP_SERVERS_PROPERTY}[${index}]`,
-        }))
-      : unread('mcp', MCP_SERVERS_PROPERTY, llm[MCP_SERVERS_PROPERTY])),
-    ...(builtin
-      ? builtin.map((name) => ({
-          kind: 'builtin' as const,
-          name,
-          path: `with.${TOOLS_KEY}.builtin.${name}`,
-        }))
-      : unread('builtin', TOOLS_KEY, llm[TOOLS_KEY])),
-  ];
-}
-
-function skillEntries(llm: Values): SlotEntry[] {
-  const skills = readStepSkills(llm);
-  return skills
-    ? skills.map((name, index) => ({
-        kind: 'skill' as const,
-        name,
-        path: `with.${SKILLS_PROPERTY}[${index}]`,
-      }))
-    : unread('skill', SKILLS_PROPERTY, llm[SKILLS_PROPERTY]);
+function withMerges(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(withMerges);
+  if (!isRecord(value)) return value;
+  const own = Object.fromEntries(
+    Object.entries(value)
+      .filter(([key]) => key !== MERGE_KEY)
+      .map(([key, item]) => [key, withMerges(item)])
+  );
+  if (!Object.prototype.hasOwnProperty.call(value, MERGE_KEY)) return own;
+  const sources = [value[MERGE_KEY]].flat().map(withMerges).filter(isRecord);
+  return Object.assign({}, ...sources.reverse(), own);
 }
 
 /**
  * What the slots of a chat or agent step show, or undefined for a step of
  * another action. It reads the step and the DAG's `llm` block as the loader
  * does, without the defaults of the project, which only the server knows.
+ * With `docText`, the YAML of the DAG, an entry that YAML nodes share
+ * points at the notice of its group in the form.
  */
 export function readAiFacts(
   step: StepView,
-  defaults: ModelDefaults | undefined
+  defaults: ModelDefaults | undefined,
+  docText?: string
 ): AiStepFacts | undefined {
   const action = aiActionOf(step);
   if (!action || step.broken !== undefined) return undefined;
-  const values = isRecord(step.value.with) ? step.value.with : {};
-  const dag = defaults?.llm?.block;
+  const entry = withMerges(step.value) as Values;
+  const values = isRecord(entry.with) ? entry.with : {};
+  const block = defaults?.llm?.block;
+  const dag = block && (withMerges(block) as Values);
   const llm = action === 'chat.completion' ? chatLlm(values, dag) : values;
   const inherited = dag !== undefined && llm === dag;
   // An entry of the DAG's block is no field of the step.
   const own = (entries: SlotEntry[]) =>
     inherited ? entries.map(({ kind, name }) => ({ kind, name })) : entries;
+  const shared =
+    inherited || docText === undefined
+      ? NO_SHARED_GROUPS
+      : sharedGroups(step, docText, action, values);
   return {
     model:
       action === 'chat.completion'
         ? modelOf(llm)
         : agentModel(values, defaults),
-    tools: own(toolEntries(llm)),
-    skills: own(skillEntries(llm)),
+    tools: own(toolEntries(action, llm, shared)),
+    skills: own(skillEntries(llm, shared)),
     inherited,
     sandbox: action === 'agent.run' && values[SANDBOX_KEY] === true,
   };

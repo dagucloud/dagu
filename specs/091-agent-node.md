@@ -109,10 +109,12 @@ The editor form of an agent node has the sections of the [UI contract](#ui-contr
 switch of `sandbox` in Limits and the built-in tools of the provider in Tools. The canvas draws the
 Model slot of an agent node of the main lane, with the model that the step and the `llm` block of
 the DAG give, the "+" node of an empty slot, the card of a slot with an entry and the sandbox mark
-of the agent card. The run view draws the Model slot and the cards.
+of the agent card. A run view that reads the YAML of the run draws the Model slot, the cards and the
+mark.
 
 Not implemented: `codex` on Windows; the MCP gateway of a `codex` step; the other admission errors
-of Spec 093; and the rest of the UI contract: the slots of a handler step and a model that only the
+of Spec 093; and the rest of the UI contract: the slots of a handler step, the slots and the mark
+on the canvas of a sub-run, which the API gives without the YAML, and a model that only the
 defaults of the project give.
 
 [Spec 090](090-agent-tools.md) and [Spec 092](092-agent-workers.md) are its companions. Each open

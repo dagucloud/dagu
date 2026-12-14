@@ -31,12 +31,7 @@ const LINE_CLASS =
  */
 function SlotCardNodeComponent({ data }: NodeProps<StepFlowNode>) {
   const { ts } = useI18n();
-  const {
-    compact = false,
-    editable,
-    readOnly = false,
-    onCommand,
-  } = useCanvasActions();
+  const { compact = false, frozen = false, onCommand } = useCanvasActions();
   const { node } = data;
   const sub = node.sub;
   const lines = sub?.card;
@@ -60,7 +55,7 @@ function SlotCardNodeComponent({ data }: NodeProps<StepFlowNode>) {
   const opener = (entry: SlotEntry | undefined) => {
     const focus = entry?.path;
     // A run view opens the read-only form; a frozen canvas opens nothing.
-    if (focus === undefined || (!editable && !readOnly)) return undefined;
+    if (focus === undefined || frozen) return undefined;
     return () => onCommand({ kind: 'openInspector', step: sub.owner, focus });
   };
   const note = inherited ? ts('From the llm block of the DAG') : undefined;

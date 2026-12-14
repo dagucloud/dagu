@@ -22,7 +22,12 @@ import { buildCanvasGraph } from '../graph';
 import { CANVAS_DETAILS_KEY } from '../useCanvasDetails';
 import { statusCardClass } from '../statusStyle';
 import { agentColumns } from '../layout';
-import { SUB_ICON_SIZE, SUB_LEAF_HEIGHT, SUB_LEAF_WIDTH } from '../subRow';
+import {
+  SLOT_CARD_LINE,
+  SUB_ICON_SIZE,
+  SUB_LEAF_HEIGHT,
+  SUB_LEAF_WIDTH,
+} from '../subRow';
 import { AUTO_FIT_SETTLE_MS } from '../useAutoFit';
 import { neighbourStep } from '../neighbours';
 import type { CanvasKeyHandlers } from '../useCanvasKeymap';
@@ -2639,14 +2644,71 @@ describe('VisualCanvas AI slots', () => {
     ).toBeInTheDocument();
   });
 
-  it('keeps the cards of a frozen canvas and opens nothing', () => {
-    const { props } = renderCanvas({ graph: toolGraph, frozen: true });
+  // A frozen view of a run is frozen too.
+  it.each([
+    ['edit', false],
+    ['run', true],
+  ])('keeps the cards of a frozen %s view and opens nothing', (_, readOnly) => {
+    const { props, unmount } = renderCanvas({
+      graph: toolGraph,
+      frozen: true,
+      readOnly,
+    });
     const row = within(
       screen.getByRole('group', { name: 'Tools of ask' })
     ).getByRole('button', { name: 'lookup' });
     expect(row).toBeDisabled();
     fireEvent.click(row);
+    unmount();
+
+    window.localStorage.setItem(CANVAS_DETAILS_KEY, '0');
+    try {
+      renderCanvas({ ...props, graph: toolGraph });
+      const tile = screen.getByRole('button', { name: 'Tools of ask' });
+      expect(tile).toBeDisabled();
+      fireEvent.click(tile);
+    } finally {
+      window.localStorage.removeItem(CANVAS_DETAILS_KEY);
+    }
     expect(props.onCommand).not.toHaveBeenCalled();
+  });
+
+  it('shows no raw value of an MCP entry that is not a connection', () => {
+    renderCanvas({
+      graph: askGraph({ mcp_servers: ['https://u:secret@h/mcp'] }),
+    });
+    const tools = screen.getByRole('group', { name: 'Tools of ask' });
+    expect(tools.outerHTML).not.toContain('secret');
+    expect(
+      within(tools).getByRole('button', { name: 'Edit this in YAML' })
+    ).toBeEnabled();
+  });
+
+  // A card that gets a line on a mounted canvas is laid out again: the
+  // Skills card keeps clear of the Tools card under it.
+  it('lays out a card again when it grows', () => {
+    const top = (key: string) =>
+      Number(
+        /translate\((-?[\d.]+)px, (-?[\d.]+)px\)/.exec(
+          nodeWrapper(key).style.transform
+        )![2]
+      );
+    const skills = 'slot:steps[0]:skills';
+    const tools = 'slot:steps[0]:tools';
+    const graphWith = (names: string[]) =>
+      askGraph({ dags: [{ name: 'lookup' }], skills: names });
+    const { rerender, props } = renderCanvas({
+      graph: graphWith(['a']),
+      direction: 'TB',
+    });
+    const gap = top(tools) - top(skills);
+
+    rerender(
+      <UserPreferencesProvider>
+        <VisualCanvas {...props} graph={graphWith(['a', 'b'])} />
+      </UserPreferencesProvider>
+    );
+    expect(top(tools) - top(skills)).toBe(gap + SLOT_CARD_LINE);
   });
 
   // On a canvas of a run, node keys are step names.
