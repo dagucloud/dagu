@@ -404,21 +404,13 @@ func withCarriedSecrets(task *dispatch.DispatchTask, req executor.SubWorkflowReq
 	if task.PreviousStatus != nil {
 		texts = append(texts, task.PreviousStatus.Params)
 	}
-	task.ParentSecrets = append(task.ParentSecrets, carriedSecrets(req.ParentSecrets, texts)...)
-	return task
-}
-
-// carriedSecrets returns each of secrets that one of texts holds, in any
-// spelling that masking knows.
-func carriedSecrets(secrets, texts []string) []string {
-	var carried []string
-	for _, secret := range secrets {
+	for _, secret := range req.ParentSecrets {
 		masker := masking.NewValueMasker([]string{secret})
 		if slices.ContainsFunc(texts, masker.Matches) {
-			carried = append(carried, secret)
+			task.ParentSecrets = append(task.ParentSecrets, secret)
 		}
 	}
-	return carried
+	return task
 }
 
 func (r *Runner) existingStatus(
