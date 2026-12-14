@@ -316,6 +316,7 @@ function AddServer({
   );
   return (
     <SearchPicker<EditorConnectionHint>
+      id={labelId}
       label={{ text: placeholder }}
       value={
         <span className="truncate text-muted-foreground">{placeholder}</span>
