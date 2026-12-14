@@ -306,8 +306,11 @@ func maskedSecrets(cred connection.ModelCredential) []string {
 	secrets := []string{cred.Key}
 	for _, escaped := range privatePaths(cred) {
 		spellings := []string{escaped}
-		if decoded, err := url.PathUnescape(escaped); err == nil && decoded != escaped {
-			spellings = append(spellings, decoded)
+		// Paths compare without their outer slashes, which can be escaped.
+		if decoded, err := url.PathUnescape(escaped); err == nil {
+			if decoded = strings.Trim(decoded, "/"); decoded != escaped {
+				spellings = append(spellings, decoded)
+			}
 		}
 		for _, path := range spellings {
 			secrets = append(secrets, "/"+path)

@@ -175,12 +175,13 @@ func TestMaskURLEchoes(t *testing.T) {
 	t.Parallel()
 	const path = "/gw/tok-9f2e"
 	tests := map[string]struct{ base, models, key, echo string }{
-		"models URL path":  {models: "https://models.example.com" + path, echo: path},
-		"percent-encoded":  {base: path, echo: "%2Fgw%2fTOK-9f2e"},
-		"no leading slash": {base: path, echo: "gw/tok-9f2e"},
-		"escaped as sent":  {base: "/gw%2Ftok-9f2e", echo: "/gw%2Ftok-9f2e"},
-		"escaped, decoded": {base: "/gw%2Ftok-9f2e", echo: "/gw/tok-9f2e"},
-		"key as sent":      {key: "sk-%25%34%31-tok", echo: "sk-%25%34%31-tok"},
+		"models URL path":          {models: "https://models.example.com" + path, echo: path},
+		"percent-encoded":          {base: path, echo: "%2Fgw%2fTOK-9f2e"},
+		"no leading slash":         {base: path, echo: "gw/tok-9f2e"},
+		"escaped as sent":          {base: "/gw%2Ftok-9f2e", echo: "/gw%2Ftok-9f2e"},
+		"escaped, decoded":         {base: "/gw%2Ftok-9f2e", echo: "/gw/tok-9f2e"},
+		"escaped slash at the end": {base: "/gw/token%2F", echo: "/gw/token"},
+		"key as sent":              {key: "sk-%25%34%31-tok", echo: "sk-%25%34%31-tok"},
 	}
 	for name, tc := range tests {
 		t.Run(name, func(t *testing.T) {
