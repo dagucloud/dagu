@@ -688,7 +688,11 @@ func publishSkill(ctx context.Context, workDir, source, agentRoot, name, origin 
 		return err
 	}
 
-	wanted, err := skillTree(source)
+	skip := installerSkipsEntry
+	if origin == projectSkillOrigin {
+		skip = runSkipsEntry
+	}
+	wanted, err := skillTree(source, skip)
 	if err != nil {
 		return err
 	}
@@ -697,7 +701,7 @@ func publishSkill(ctx context.Context, workDir, source, agentRoot, name, origin 
 	digest := skillTreeDigest(wanted)
 	replace := false
 	if _, err := os.Lstat(dest); err == nil {
-		existing, err := skillTree(dest)
+		existing, err := skillTree(dest, skip)
 		if err == nil && maps.Equal(wanted, existing) {
 			// Note the new origin of Dagu's own copy, never claim another.
 			if recorded, recordedOrigin, _ := readSkillRecord(record); recorded == digest && recordedOrigin != origin {
@@ -752,7 +756,7 @@ func publishSkill(ctx context.Context, workDir, source, agentRoot, name, origin 
 		// External project tools do not take Dagu's lock. An atomic no-replace
 		// rename protects even an empty directory created by such a tool.
 		if _, statErr := os.Lstat(dest); statErr == nil {
-			existing, treeErr := skillTree(dest)
+			existing, treeErr := skillTree(dest, skip)
 			if treeErr == nil && maps.Equal(wanted, existing) {
 				return nil
 			}
@@ -815,7 +819,7 @@ func publishedPinnedSkill(workDir, agent string, skill ir.HarnessSkill) bool {
 	if err != nil || origin != skillOrigin(skill.Source) {
 		return false
 	}
-	tree, err := skillTree(filepath.Join(agents, "skills", skill.Name))
+	tree, err := skillTree(filepath.Join(agents, "skills", skill.Name), installerSkipsEntry)
 	return err == nil && skillTreeDigest(tree) == digest
 }
 
@@ -892,7 +896,9 @@ type skillFile struct {
 	mode fs.FileMode
 }
 
-func skillTree(root string) (map[string]skillFile, error) {
+// skillTree lists the files of the skill at root, without the entries that
+// skip names.
+func skillTree(root string, skip func(fs.DirEntry) bool) (map[string]skillFile, error) {
 	info, err := os.Lstat(root)
 	if err != nil {
 		return nil, err
@@ -910,7 +916,7 @@ func skillTree(root string) (map[string]skillFile, error) {
 			return err
 		}
 		for _, entry := range entries {
-			if installerSkipsEntry(entry) {
+			if skip(entry) {
 				continue
 			}
 			path := filepath.Join(rel, entry.Name())
@@ -946,13 +952,24 @@ func skillTree(root string) (map[string]skillFile, error) {
 }
 
 // installerSkipsEntry reports whether the pinned installer leaves an entry out
-// of a skill it copies. Running a skill can create such entries, such as a
-// Python bytecode cache, and they must not make a published copy look edited.
+// of a skill it copies, or running the skill can create it.
 func installerSkipsEntry(entry fs.DirEntry) bool {
 	switch entry.Name() {
 	case "metadata.json":
 		return true
-	case ".git", "__pycache__", "__pypackages__":
+	case ".git":
+		return entry.IsDir()
+	default:
+		return runSkipsEntry(entry)
+	}
+}
+
+// runSkipsEntry reports whether running a skill can create an entry, such as
+// a Python bytecode cache. Such an entry must not make a published copy look
+// edited.
+func runSkipsEntry(entry fs.DirEntry) bool {
+	switch entry.Name() {
+	case "__pycache__", "__pypackages__":
 		return entry.IsDir()
 	default:
 		return false

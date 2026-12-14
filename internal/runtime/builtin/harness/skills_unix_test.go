@@ -129,7 +129,7 @@ func TestProjectSkillsForCustomHarness(t *testing.T) {
 	const front = "---\nname: refund-policy\ndescription: Refund rules. Use when a customer asks for a refund.\n---\n"
 	writeSkillFolder(t, skillsDir, "refund-policy", map[string]string{
 		"SKILL.md": front + "Refund within 30 days.\n", "references/regions.md": "EU: 14 days.\n",
-		"scripts/refund.sh": "#!/bin/sh\necho refunded\n",
+		"scripts/refund.sh": "#!/bin/sh\necho refunded\n", "assets/metadata.json": "{\"version\":1}\n",
 	})
 	require.NoError(t, os.Chmod(filepath.Join(skillsDir, "refund-policy", "scripts", "refund.sh"), 0o755))
 	entry := ir.SkillEntry{Name: "refund-policy"}
@@ -171,6 +171,17 @@ func TestProjectSkillsForCustomHarness(t *testing.T) {
 	doc, err := os.Stat(filepath.Join(installed, "SKILL.md"))
 	require.NoError(t, err)
 	require.Zero(t, doc.Mode().Perm()&0o111)
+
+	// A cache that running a script leaves in the copy does not make it
+	// look edited, and an edit of any file of the skill reaches the copy,
+	// metadata.json included, which only the GitHub installer leaves out.
+	require.NoError(t, os.MkdirAll(filepath.Join(installed, "scripts", "__pycache__"), 0o750))
+	require.NoError(t, os.WriteFile(filepath.Join(installed, "scripts", "__pycache__", "refund.pyc"), []byte{0}, 0o600))
+	writeSkillFolder(t, skillsDir, "refund-policy", map[string]string{"assets/metadata.json": "{\"version\":2}\n"})
+	run()
+	data, err = os.ReadFile(filepath.Join(installed, "assets", "metadata.json"))
+	require.NoError(t, err)
+	require.Equal(t, "{\"version\":2}\n", string(data))
 
 	writeSkillFolder(t, skillsDir, "refund-policy", map[string]string{"SKILL.md": front + "Refund within 60 days.\n"})
 	run()
