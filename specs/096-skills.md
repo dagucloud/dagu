@@ -469,7 +469,8 @@ through the API, also on a remote node.
   which discards the text. The UI never retries a write with the new hash by itself. A refused
   write shows the issues of the answer.
 - Leaving the page, by a link, by Back or Forward or by a reload, asks first while a change is not
-  saved.
+  saved. The address of a skill names its project, and a change never moves to the skill of the
+  same name in another project or on another node.
 - The delete of a skill and of a file asks first, and the question names the skill or the file.
 - The page downloads one skill, or the skills that the user picks, as a ZIP file.
 

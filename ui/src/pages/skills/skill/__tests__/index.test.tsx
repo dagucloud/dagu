@@ -175,9 +175,16 @@ describe('SkillPage', () => {
     expect(screen.getByRole('button', { name: /Save/ })).toBeDisabled();
     expect(h.put).toHaveBeenCalledTimes(1);
 
+    const current = detail({ hash: NEW_HASH });
+    h.get.mockResolvedValue({
+      data: current,
+      response: new Response(null, { status: 200 }),
+    });
     await userEvent.click(screen.getByRole('button', { name: 'Reload' }));
 
-    expect(h.mutate).toHaveBeenCalled();
+    await waitFor(() =>
+      expect(h.mutate).toHaveBeenCalledWith(current, { revalidate: false })
+    );
     expect(screen.getByRole('textbox', { name: 'Editor' })).toHaveValue(
       '---\nname: pdf\n---\nRead PDFs.\n'
     );

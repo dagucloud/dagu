@@ -27,6 +27,7 @@ import Title from '@/components/ui/title';
 import { AppBarContext } from '@/contexts/AppBarContext';
 import { useCanWrite } from '@/contexts/AuthContext';
 import { useLeaveGuardHost } from '@/contexts/LeaveGuardHostContext';
+import { useRequestProject } from '@/contexts/ProjectContext';
 import { useLeaveGuardLinks } from '@/features/workflow-workspace/settings/useLeaveGuardLinks';
 import { useSettingsLeaveGuard } from '@/features/workflow-workspace/settings/useSettingsLeaveGuard';
 import { useClient, useQuery } from '@/hooks/api';
@@ -73,8 +74,12 @@ interface Draft {
  */
 export default function SkillPage(): React.ReactElement {
   const { name = '' } = useParams();
-  // Another skill starts with no draft.
-  return <Skill key={name} name={name} />;
+  const remoteNode =
+    React.useContext(AppBarContext).selectedRemoteNode || 'local';
+  const project = useRequestProject();
+  // A draft belongs to one skill of one project on one node: a draft and
+  // its hash never reach the skill of the same name elsewhere.
+  return <Skill key={`${project}\0${remoteNode}\0${name}`} name={name} />;
 }
 
 function Skill({ name }: { name: string }): React.ReactElement {
@@ -202,12 +207,31 @@ function Skill({ name }: { name: string }): React.ReactElement {
     setBusy(false);
   };
 
+  // The conflict stays, and nothing is editable, until the current version
+  // is read: a draft never starts from the version that conflicted.
   const reload = async () => {
-    setDraft(null);
-    setConflict(false);
+    setBusy(true);
     setFailure(null);
-    setReloads((count) => count + 1);
-    await detail.mutate();
+    const fresh = await client
+      .GET('/skills/{name}', {
+        params: { path: { name }, query: { remoteNode } },
+      })
+      .catch((error: unknown) => ({
+        data: undefined,
+        error: { message: error instanceof Error ? error.message : '' },
+      }));
+    if (fresh.data) {
+      await detail.mutate(fresh.data, { revalidate: false });
+      setDraft(null);
+      setConflict(false);
+      setReloads((count) => count + 1);
+    } else {
+      setFailure({
+        message: fresh.error?.message || ts("Couldn't load the skill"),
+        issues: [],
+      });
+    }
+    setBusy(false);
   };
 
   const openPath = (path: string) => {
