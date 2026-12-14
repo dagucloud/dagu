@@ -244,6 +244,7 @@ steps:
   - id: fetch
     action: http.request
     with:
+      method: GET
       url: http://127.0.0.1:1/unused
 `, `step "fetch" is not a command step that runs on this host`},
 		{"approval", `
