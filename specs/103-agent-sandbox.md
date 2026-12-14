@@ -107,8 +107,9 @@ secrets from the variables of every later process.
 
 An agent step also gets no value of a secret of the run, however the value reached the step, such
 as in the `output:` variable of an earlier step or in a param. A child run gets the secret values
-of its parent run, masks them, and applies this rule with them. A value matches in each spelling
-that masking knows.
+of its parent run, masks them, and applies this rule with them. The status that a running run
+serves to other processes masks each secret value of the run in every field. A value matches in
+each spelling that masking knows.
 
 - Each variable of the agent step whose value holds a secret value does not reach the CLI. The
   step log names the variable, never the value.
@@ -116,7 +117,8 @@ that masking knows.
   `HOME`, `TMPDIR`, `PATH`, `DAGU_OUTPUT_FILE`, or one that Dagu sets for the CLI, as the sandbox
   sets them.
 - The step fails before the CLI starts when its `prompt`, `system`, model, shell patterns,
-  `output_schema` or working directory holds a secret value. The error names the field.
+  `output_schema`, working directory, or the name, description or input schema of a tool of its
+  tool bridge holds a secret value. The error names the field.
 
 Matching has no length floor. A short or common secret value, such as `1`, also drops an unrelated
 variable or fails a field with ordinary text.
@@ -335,9 +337,10 @@ each later step gets a new `HOME` of the Dagu user with the mode `0700`, and `XD
 it. The step then does not see the CLI's own sign-in ([Spec 093](093-model-connections.md#policy)).
 Its log names the folder and the fix: keep `HOME` where only the Dagu user can write.
 
-**Bare repositories.** Every process of such a step gets the git setting
-`safe.bareRepository=explicit`, appended to `GIT_CONFIG_COUNT`, `GIT_CONFIG_KEY_<n>` and
-`GIT_CONFIG_VALUE_<n>`, and to `GIT_CONFIG_PARAMETERS` when it is set.
+**Bare repositories.** Every process of such a step, and every process of an agent step, gets the
+git setting `safe.bareRepository=explicit`, appended to `GIT_CONFIG_COUNT`, `GIT_CONFIG_KEY_<n>` and
+`GIT_CONFIG_VALUE_<n>`, and to `GIT_CONFIG_PARAMETERS` when it is set. A variable that holds a secret
+stays a secret when the setting is appended to it.
 
 ## Pool of restricted users
 

@@ -15,6 +15,7 @@ import (
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/masking"
 	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v2/internal/llm"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
 	"github.com/dagucloud/dagu/v2/internal/runtime/builtin/internal/agenttools"
 	"github.com/dagucloud/dagu/v2/internal/runtime/executor"
@@ -38,8 +39,9 @@ const bridgeToolPrefix = "mcp__" + agenttools.BridgeServerName + "__"
 // bridgeCatalog builds the effective catalog of the DAG tools of the step,
 // with the tools of its skills for a provider that reads them through tools.
 // It returns nil when the step has no such tool. An error fails the step
-// before its CLI starts, also when a tool, DAG or skill name holds one of
-// secrets: the record and the tools of the CLI hold these names.
+// before its CLI starts, also when a tool, DAG or skill name, or the
+// description or input schema of a tool, holds one of secrets: the record and
+// the tools of the CLI hold them.
 func (a *agentHarness) bridgeCatalog(ctx context.Context, secrets []string) (*agenttools.ToolRegistry, error) {
 	cli := a.step.AgentRun.CLI
 	if cli == nil {
@@ -74,7 +76,11 @@ func (a *agentHarness) bridgeCatalog(ctx context.Context, secrets []string) (*ag
 		}
 	}
 	prefix, limit := a.dialect.bridgeToolPrefix, a.dialect.maxToolNameLen
-	for _, tool := range registry.ToLLMTools() {
+	tools := registry.ToLLMTools()
+	if err := checkServedTools(tools, secrets); err != nil {
+		return nil, err
+	}
+	for _, tool := range tools {
 		// Dagu does not cut the name: the author uses a DAG with a shorter name.
 		if name := tool.Function.Name; len(prefix+name) > limit {
 			return nil, fmt.Errorf("agent.run: the tool %q is too long for the tool bridge: the CLI takes at most %d characters for %s<name>",
@@ -82,6 +88,22 @@ func (a *agentHarness) bridgeCatalog(ctx context.Context, secrets []string) (*ag
 		}
 	}
 	return registry, nil
+}
+
+// checkServedTools fails when the description or the input schema of one of
+// tools, which the bridge serves to the CLI, holds one of secrets.
+func checkServedTools(tools []llm.Tool, secrets []string) error {
+	for _, tool := range tools {
+		schema, err := json.Marshal(tool.Function.Parameters)
+		if err != nil {
+			return fmt.Errorf("agent.run: the input schema of the tool %q: %w", tool.Function.Name, err)
+		}
+		if holdsSecret(tool.Function.Description, secrets) || holdsSecret(string(schema), secrets) {
+			return fmt.Errorf("agent.run: the description or input schema of the tool %q holds the value of a secret of the run, which Dagu never passes to the CLI",
+				tool.Function.Name)
+		}
+	}
+	return nil
 }
 
 // buildCatalog builds the catalog of the tools and the skills of the step.

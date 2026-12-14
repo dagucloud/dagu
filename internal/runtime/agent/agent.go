@@ -2541,7 +2541,10 @@ func (a *Agent) HandleHTTP(ctx context.Context) sock.HTTPHandlerFunc {
 				return
 			}
 			w.WriteHeader(http.StatusOK)
-			_, _ = w.Write(statusJSON)
+			// Another process of the Dagu user, such as an agent CLI, can
+			// read the socket, so no field of the response holds a secret of
+			// the run (Spec 103).
+			_, _ = w.Write([]byte(a.maskSecrets(string(statusJSON))))
 		case r.Method == http.MethodPost && stopRe.MatchString(r.URL.Path):
 			// Handle Stop request for the dag-run. The stop is recorded
 			// before the reply, so a run still starting up when the caller

@@ -395,7 +395,11 @@ func TestSandboxedStepEnvironment(t *testing.T) {
 			_, err = runEnv(t, ctx, step, workDir, env...)
 			require.NoError(t, err)
 
-			want := map[string]string{"PATH": "/usr/bin:/bin", "PLAIN": "kept", "DAGU_OUTPUT_FILE": "/tmp/step.out"}
+			// Every agent process also gets the git setting of Spec 103.
+			want := map[string]string{
+				"PATH": "/usr/bin:/bin", "PLAIN": "kept", "DAGU_OUTPUT_FILE": "/tmp/step.out",
+				"GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": gitSafetyKey, "GIT_CONFIG_VALUE_0": gitSafetyValue,
+			}
 			if sandbox {
 				want["HOME"], want["TMPDIR"] = step.Home(), step.Home()
 			}

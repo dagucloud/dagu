@@ -7,9 +7,11 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"testing"
 	"time"
@@ -21,6 +23,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/runctx"
 	"github.com/dagucloud/dagu/v2/internal/runtime/sandbox"
+	secretref "github.com/dagucloud/dagu/v2/internal/secret/ref"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -772,4 +775,36 @@ func TestNewContextChildOfAgentGetsGitSafety(t *testing.T) {
 
 	assert.True(t, gitSafety(sandbox.ForChildRun(sandbox.WithStep(parent, step), t.TempDir())))
 	assert.False(t, gitSafety(context.Background()), "a run with no agent step keeps git as it is")
+}
+
+// The git setting of a child run that an agent step started extends a secret
+// GIT_CONFIG_PARAMETERS as a secret: a step whose list does not name it does
+// not get it, and masking keeps its value before the setting (Spec 103).
+func TestNewContextChildOfAgentGitSafetyKeepsSecret(t *testing.T) {
+	t.Parallel()
+
+	const params = "'http.extraHeader=Authorization: Bearer tok3n'"
+	dag := &ir.DAG{
+		Name:            "tool",
+		Secrets:         []secretref.Ref{{Name: "GIT_CONFIG_PARAMETERS", Provider: "env", Key: "X"}},
+		SecretStepScope: true,
+		Steps:           []ir.Step{{Name: "push", Secrets: []string{"GIT_CONFIG_PARAMETERS"}}, {Name: "plain"}},
+	}
+	parent := runctx.NewContext(context.Background(), &ir.DAG{Name: "agent"}, "run-1", "")
+	step, err := sandbox.Begin(parent, sandbox.Request{StepName: "ask", Log: io.Discard})
+	require.NoError(t, err)
+	ctx := sandbox.ForChildRun(sandbox.WithStep(parent, step), t.TempDir())
+	rCtx := runctx.GetContext(runctx.NewContext(ctx, dag, "child-1", "",
+		runctx.WithSecrets([]string{"GIT_CONFIG_PARAMETERS=" + params})))
+
+	entry, ok := rCtx.StepContext(dag.Steps[0]).EnvScope.GetEntry("GIT_CONFIG_PARAMETERS")
+	require.True(t, ok)
+	assert.Equal(t, params+" 'safe.bareRepository=explicit'", entry.Value)
+	assert.Equal(t, cmnvalue.EnvSourceSecret, entry.Source)
+
+	plain := rCtx.StepContext(dag.Steps[1]).EnvScope
+	for _, env := range plain.ToSlice() {
+		assert.NotContains(t, env, "tok3n", "the step does not list the secret")
+	}
+	assert.Contains(t, slices.Collect(maps.Values(plain.AllSecrets())), params, "masking keeps the value before the setting")
 }

@@ -23,6 +23,7 @@ import (
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/masking"
 	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v2/internal/llm"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
 	"github.com/dagucloud/dagu/v2/internal/runtime/builtin/internal/agenttools"
 	"github.com/dagucloud/dagu/v2/internal/runtime/executor"
@@ -747,6 +748,38 @@ func TestAgentRunClaudeRefused(t *testing.T) {
 	err = run.exec.Run(run.ctx)
 	require.EqualError(t, err, "agent.run: a tool or DAG name of with.dags[0] holds the value of a secret of the run, which Dagu never records or passes to the CLI")
 	assert.NoFileExists(t, filepath.Join(run.out, "args"), "the CLI did not start")
+
+	// The bridge serves the description of each tool to the CLI, so it
+	// cannot hold a secret either.
+	tools = agentRunStep(ir.AgentRun{Connection: "anthropic-main", Model: "m", Prompt: "Review.", CLI: &ir.AgentCLIConfig{
+		Tools: []ir.ToolEntry{{Kind: ir.ToolEntryDAG, Name: "lookup", DAG: "lookup"}},
+	}})
+	run, err = setUpStep(t, "claude", tools, nil, runtime.WithSecrets([]string{"TOKEN=s3cr3t-value"}),
+		runtime.WithDAGLoader(toolDAGs{"lookup": {Name: "lookup", Description: "Looks up s3cr3t-value.", YamlData: []byte("steps:\n  - run: echo\n")}}))
+	require.NoError(t, err)
+	err = run.exec.Run(run.ctx)
+	require.EqualError(t, err, `agent.run: the description or input schema of the tool "lookup" holds the value of a secret of the run, which Dagu never passes to the CLI`)
+	assert.NoFileExists(t, filepath.Join(run.out, "args"), "the CLI did not start")
+}
+
+// The bridge serves the input schema of each tool to the CLI, so a schema
+// that holds a secret refuses the catalog, also when the name and the
+// description of the tool are clean.
+func TestCheckServedToolsSchema(t *testing.T) {
+	t.Parallel()
+	tool := func(def string) llm.Tool {
+		return llm.Tool{Type: "function", Function: llm.ToolFunction{
+			Name:        "lookup",
+			Description: "Looks up a record.",
+			Parameters: map[string]any{"type": "object", "properties": map[string]any{
+				"key": map[string]any{"type": "string", "default": def},
+			}},
+		}}
+	}
+	secrets := []string{"s3cr3t-value"}
+	require.NoError(t, checkServedTools([]llm.Tool{tool("plain")}, secrets))
+	require.EqualError(t, checkServedTools([]llm.Tool{tool("s3cr3t-value")}, secrets),
+		`agent.run: the description or input schema of the tool "lookup" holds the value of a secret of the run, which Dagu never passes to the CLI`)
 }
 
 // The builtin tools of a step become --tools, --allowedTools and
