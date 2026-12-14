@@ -2341,10 +2341,12 @@ patterns, then a rule that denies every other command of the shell, each above t
 pattern is a `commandPrefix` of the CLI, without its final ` *`. The CLI decides if a command
 matches: a prefix matches with any arguments after it, and the CLI checks each command of a chain
 such as `a && b`. The CLI replaces a variable such as `$HOME` in its settings and not in a policy
-file, so each pattern reaches the CLI as the step wrote it. A policy file of the host, in
-`/etc/gemini-cli/policies`, `/Library/Application Support/GeminiCli/policies` on macOS, or
-`C:\ProgramData\gemini-cli\policies` on Windows, ranks above these rules. The operator controls the
-host, as [Spec 093](093-model-connections.md#clis) states.
+file, so each pattern reaches the CLI as the step wrote it. gemini ranks a policy of the system
+above these rules, and no argument removes it, so it can allow a tool or a command that the step
+denies. While the host has the folder of these policies, `/etc/gemini-cli/policies`,
+`/Library/Application Support/GeminiCli/policies` on macOS, or `C:\ProgramData\gemini-cli\policies`
+on Windows, a step of `gemini` fails before its CLI starts, and the error names the folder. A
+folder whose presence Dagu cannot read counts as present.
 
 Some text of the prompt, the system text and the working directory changes what reaches the
 model:

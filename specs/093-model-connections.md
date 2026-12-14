@@ -767,13 +767,14 @@ Each adapter's conformance test confirms them.
   settings of a CLI version without them, ranks above the adapter, and
   the CLI then uses the route and credential it sets. The operator
   controls the host; Dagu detects only the files of the next item.
-- The adapters of `codex`, `droid`, `goose`, `kilo`, and `opencode` name
-  the configuration files of the host that the CLI reads beside its
-  switches and that can change its route, as the section of the provider
-  in [Spec 091](091-agent-node.md) lists them. An attempt of such a CLI on
-  a model connection, by `agent.run` or `harness.run`, fails before the
-  CLI starts while the host has one, and the error names the file. An
-  attempt on the CLI's own sign-in makes no such check.
+- The adapters of `codex`, `droid`, `gemini`, `goose`, `kilo`, and
+  `opencode` name the configuration files of the host that the CLI reads
+  beside its switches and that can change its route or its tools, as the
+  section of the provider in [Spec 091](091-agent-node.md) lists them. An
+  attempt of such a CLI on a model connection, by `agent.run` or
+  `harness.run`, fails before the CLI starts while the host has one, and
+  the error names the file. An attempt on the CLI's own sign-in makes no
+  such check.
 - A harness step that runs in a container, by its own `container` or
   the DAG's (Spec 067), cannot use a model connection yet, as RFC 026
   refuses `mcp_servers` there. Such a step fails validation with

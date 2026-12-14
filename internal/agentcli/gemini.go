@@ -9,6 +9,7 @@ import (
 	"math"
 	"path"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 
@@ -30,6 +31,7 @@ func init() {
 		Model: &ModelAdapter{
 			Protocols: []connection.Protocol{connection.ProtocolGeminiGenerateContent},
 			Efforts:   []string{"low", "medium", "high"},
+			HostCheck: checkGeminiHost,
 			Use:       useGeminiConnection,
 			Environ:   geminiEnvironment,
 			Files:     geminiConfig,
@@ -83,6 +85,33 @@ func useGeminiConnection(a *Attempt, route Route) {
 	if route.Model != "" {
 		a.Options[geminiModelFlag] = route.Model
 	}
+}
+
+// geminiHostPolicies returns the folder of the policies of the system that
+// gemini reads on this OS. gemini ranks them above the policies of the
+// attempt, and no switch of the CLI skips them.
+func geminiHostPolicies() []string {
+	switch runtime.GOOS {
+	case "darwin":
+		return []string{"/Library/Application Support/GeminiCli/policies"}
+	case "windows":
+		return []string{`C:\ProgramData\gemini-cli\policies`}
+	}
+	return []string{"/etc/gemini-cli/policies"}
+}
+
+// checkGeminiHost is the HostCheck of gemini: a policy of the system that
+// gemini reads can allow a tool or a command of the shell that the step
+// denies.
+func checkGeminiHost() error {
+	path, err := firstHostConfig(geminiHostPolicies())
+	if err != nil {
+		return fmt.Errorf("check the policies of gemini on the host: %w", err)
+	}
+	if path != "" {
+		return fmt.Errorf("gemini reads %s of the host, which can change the tools of the CLI; a gemini step on a model connection does not run while it exists", path)
+	}
+	return nil
 }
 
 // geminiEnvironment returns env with the relay of route as the only route
