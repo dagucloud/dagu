@@ -105,6 +105,7 @@ function choice(name: string, extra: Partial<ModelChoice> = {}): ModelChoice {
     preset: 'anthropic',
     protocol: ModelProtocolName.anthropic_messages,
     allowedModels: [],
+    efforts: ALL_EFFORTS,
     models: [SONNET, OPUS],
     truncated: false,
     ...extra,
@@ -126,6 +127,7 @@ function claudeChoices(extra: Partial<ModelChoices> = {}): ModelChoices {
         preset: 'openai',
         protocol: undefined,
         disabledReason: MISMATCH,
+        efforts: [],
         models: [],
       }),
       choice('stale', { allowedModels: [SONNET.id] }),
@@ -365,6 +367,33 @@ describe.skipIf(!realSchema)('Model section', () => {
       (option) => option.value
     );
     expect(levels).toEqual(['', 'low', 'medium', 'high']);
+  });
+
+  // The CLI accepts fewer levels on the protocol of the connection than on
+  // its others, and the catalog lacks the model.
+  it('offers the effort levels of the protocol of the connection', async () => {
+    api.choices.claude = claudeChoices({
+      connections: [
+        choice('anthropic-main', {
+          efforts: [EffortLevel.low, EffortLevel.medium],
+        }),
+      ],
+    });
+    setup(
+      dagText('agent.run', {
+        provider: 'claude',
+        connection: 'anthropic-main',
+        model: 'claude-new',
+        prompt: 'hi',
+      })
+    );
+    await picker('Model');
+
+    const effort = screen.getByRole('combobox', { name: 'Effort' });
+    const levels = [...effort.querySelectorAll('option')].map(
+      (option) => option.value
+    );
+    expect(levels).toEqual(['', 'low', 'medium']);
   });
 
   describe('warnings', () => {

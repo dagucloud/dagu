@@ -341,12 +341,20 @@ export function modelAliases(step: ModelStep): string[] {
   return step.choices.state === 'ready' ? step.choices.choices.aliases : [];
 }
 
-/** The effort levels that the step's CLI and model accept, from the lowest. */
+/**
+ * The effort levels that the step's CLI and model accept, from the lowest:
+ * those that the CLI accepts on the protocol of the step's connection, or on
+ * any of its protocols while the step cannot use the connection.
+ */
 export function effortLevels(step: ModelStep): string[] {
   if (step.choices.state !== 'ready') {
     return [];
   }
-  return catalogModel(step)?.efforts ?? step.choices.choices.efforts;
+  return (
+    catalogModel(step)?.efforts ??
+    usableChoice(step)?.efforts ??
+    step.choices.choices.efforts
+  );
 }
 
 /** A warning of a field, as a message of the catalogs and its values. */
@@ -429,18 +437,19 @@ export function modelWarnings(step: ModelStep): FieldWarning[] {
 }
 
 /**
- * The warning of an effort level that the step's CLI accepts and its
- * model's catalog entry lacks. A level that the CLI does not accept is an
- * error of validation.
+ * The warning of an effort level that the step's CLI accepts on the
+ * protocol of its connection and its model's catalog entry lacks. A level
+ * that the CLI does not accept there is an issue of validation.
  */
 export function effortWarnings(step: ModelStep): FieldWarning[] {
+  const choice = usableChoice(step);
   const entry = catalogModel(step);
   const { effort } = step;
   if (
+    !choice ||
     !entry ||
-    step.choices.state !== 'ready' ||
     !isLiteral(effort) ||
-    !(step.choices.choices.efforts as string[]).includes(effort) ||
+    !(choice.efforts as string[]).includes(effort) ||
     (entry.efforts as string[]).includes(effort)
   ) {
     return [];

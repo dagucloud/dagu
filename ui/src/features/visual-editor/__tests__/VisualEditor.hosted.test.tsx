@@ -2126,6 +2126,7 @@ describe.skipIf(realSchema === null)('VisualEditor AI slots', () => {
         name: 'main',
         preset: 'anthropic',
         allowedModels: [],
+        efforts: [],
         models: [{ id: 'opus', displayName: 'Opus', efforts: [] }],
         truncated: false,
       },

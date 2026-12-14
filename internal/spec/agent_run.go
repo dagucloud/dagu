@@ -47,6 +47,17 @@ func CLIEffortLevels(provider string) []string {
 	return slices.Clone(effortLevels)
 }
 
+// CLIProtocolEffortLevels returns the effort levels that the CLI provider
+// accepts on a model connection of protocol, from the lowest.
+func CLIProtocolEffortLevels(provider string, protocol connection.Protocol) []string {
+	if cli, ok := agentcli.Lookup(provider); ok && cli.Model != nil {
+		if levels, ok := cli.Model.ProtocolEfforts[protocol]; ok {
+			return slices.Clone(levels)
+		}
+	}
+	return CLIEffortLevels(provider)
+}
+
 // agentRunDraft carries the with of an agent.run step from the normalization
 // of the action to the build of the step. Only the normalizer creates it, and
 // it has no exported field, so a YAML key cannot fill it.

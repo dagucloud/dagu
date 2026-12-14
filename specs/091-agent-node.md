@@ -2752,10 +2752,10 @@ provider without an MCP gateway gets no MCP servers.
 The editor and the Connections page take the built-in CLIs from `GET /cli-providers`, which does not
 change while the server runs. Each entry gives the name of the CLI, its program, whether `agent.run`
 drives it or runs it as a [text agent](#text-and-acp-agents), the protocols of its adapter in the
-order of [Spec 093](093-model-connections.md#choosing-the-protocol), its effort levels, the keys of
-the step whose [capability](#capabilities) it has, and its built-in tools, each with the tools that
-turn on only together with it. A CLI with no adapter has no protocols and no effort levels. Any
-signed-in user may read the list, also while connections are off.
+order of [Spec 093](093-model-connections.md#choosing-the-protocol), each with the effort levels that
+the CLI accepts on it, the keys of the step whose [capability](#capabilities) it has, and its
+built-in tools, each with the tools that turn on only together with it. A CLI with no adapter has no
+protocols. Any signed-in user may read the list, also while connections are off.
 
 The run view shows the same sections, read-only.
 

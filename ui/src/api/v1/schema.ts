@@ -12111,9 +12111,7 @@ export interface components {
             binary: string;
             agentRun: components["schemas"]["CliAgentRun"];
             /** @description The protocols that the model adapter of the CLI accepts, in the order it prefers them (Spec 093 "Choosing the Protocol"). Empty for a CLI with no adapter, which runs on its own sign-in. */
-            protocols: components["schemas"]["ModelProtocolName"][];
-            /** @description The effort levels that the CLI accepts on a model connection, from the lowest. Empty for a CLI that takes none. */
-            efforts: components["schemas"]["EffortLevel"][];
+            protocols: components["schemas"]["CliProtocol"][];
             /** @description The keys of an agent.run step that need a capability of the provider and that the CLI has (Spec 091 "Capabilities"): keys of with, and the step key output_schema. mcp_servers is among them when the CLI reaches the MCP gateway. */
             agentRunKeys: string[];
             /** @description The built-in tools that an agent.run step of the CLI can turn on, in the order read, write, edit, search, shell (Spec 091 "Built-in tools"). Empty for a CLI that has none, or that cannot turn its own tools off. */
@@ -12124,6 +12122,11 @@ export interface components {
          * @enum {string}
          */
         CliAgentRun: CliAgentRun;
+        CliProtocol: {
+            protocol: components["schemas"]["ModelProtocolName"];
+            /** @description The effort levels that the CLI accepts on a model connection of this protocol, from the lowest. Empty for a CLI that takes none. */
+            efforts: components["schemas"]["EffortLevel"][];
+        };
         CliBuiltinTool: {
             name: components["schemas"]["BuiltinToolName"];
             /** @description The other tools that the CLI turns on only together with this one, so a step that names this tool names them too. */
@@ -12139,7 +12142,7 @@ export interface components {
             llmConnection?: string;
             /** @description The model of the llm block when it names one model and llmConnection. Absent otherwise. */
             llmModel?: string;
-            /** @description The effort levels the consumer accepts, from the lowest. Empty for chat.completion, which takes thinking instead. */
+            /** @description The effort levels the consumer accepts on any of its protocols, from the lowest, as validation checks a step whose connection it does not read. A connection that the step can use lists those of its protocol. Empty for chat.completion, which takes thinking instead. */
             efforts: components["schemas"]["EffortLevel"][];
             /** @description The model aliases that the CLI's adapter lists, such as sonnet for claude. A step's model takes one, which passes to the CLI unchanged. Empty for chat.completion and for a CLI without aliases. */
             aliases: string[];
@@ -12154,6 +12157,8 @@ export interface components {
             disabledReason?: string;
             /** @description The model IDs that requests may name. Empty allows every model. */
             allowedModels: string[];
+            /** @description The effort levels that the consumer accepts on protocol, from the lowest. Empty when the step cannot use the connection, and for chat.completion. */
+            efforts: components["schemas"]["EffortLevel"][];
             /** @description The models of the stored catalog, in the provider's order. Empty for a connection with no models URL, or before a good read. */
             models: components["schemas"]["ModelChoiceModel"][];
             /** @description True when the catalog's last good read stopped at its limit, so models may lack a model the provider serves. */
@@ -12169,7 +12174,7 @@ export interface components {
             id: string;
             /** @description The provider's name for people. Absent when it gives none. */
             displayName?: string;
-            /** @description The effort levels that both the consumer and the model accept, from the lowest. The consumer's levels when the catalog gives none for the model. */
+            /** @description The effort levels that both the consumer, on the protocol of the connection, and the model accept, from the lowest. The consumer's levels when the catalog gives none for the model. */
             efforts: components["schemas"]["EffortLevel"][];
         };
         ConnectionProviderListResponse: {

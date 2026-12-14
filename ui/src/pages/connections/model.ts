@@ -58,7 +58,9 @@ export function worksWith(
     protocols.some((protocol) => served.includes(protocol));
   return [
     ...(accepts(CHAT_COMPLETION_PROTOCOLS) ? ['chat.completion'] : []),
-    ...clis.filter((cli) => accepts(cli.protocols)).map((cli) => cli.name),
+    ...clis
+      .filter((cli) => accepts(cli.protocols.map((entry) => entry.protocol)))
+      .map((cli) => cli.name),
   ];
 }
 

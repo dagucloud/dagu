@@ -138,8 +138,9 @@ Implemented so far:
   are off, for a consumer of
   [Choosing the Protocol](#choosing-the-protocol). A connection that
   serves none of the consumer's protocols is listed disabled, with the
-  reason. Each other one lists the models of its stored catalog, with
-  the effort levels that both the CLI and the model accept, as
+  reason. Each other one lists the effort levels that the CLI accepts on
+  the protocol that it uses there, and the models of its stored catalog,
+  with the effort levels that both the CLI there and the model accept, as
   [CLIs](#clis) states. It starts no read of a catalog, however old. The
   answer also names the DAG's `llm.connection`, and `llm.model` when it
   is one model, and the aliases of the CLI's adapter.
@@ -748,12 +749,14 @@ Each adapter's conformance test confirms them.
 | `pi` | A `dagu` provider in a generated `models.json`, with the relay `baseUrl`, the `api` of the protocol, and the secret as `$<variable>`, and a `settings.json` that turns off the retries of the CLI. Both are in a new `PI_CODING_AGENT_DIR` for each attempt, a private folder where the CLI keeps its state and its sessions | `PI_CODING_AGENT_DIR`, `PI_CODING_AGENT_SESSION_DIR`, and `PI_PACKAGE_DIR`, so no login and no user settings load; `--agent-dir` is an `option_conflict`. Project-local files, with `--no-approve`, so no project settings, extensions, packages, or project skills load. Instruction files such as `AGENTS.md`, with `--no-context-files`, and the skills of the user, with `--no-skills` | `--provider dagu --model <model>` | `--thinking`: `low` to `xhigh`, with the model marked as one that reasons, since pi applies a level only to such a model |
 | `qwen` | `--auth-type openai`, with the relay as `OPENAI_BASE_URL` and the secret as `OPENAI_API_KEY`, or `--auth-type anthropic`, with the relay as `ANTHROPIC_BASE_URL` and the secret as `ANTHROPIC_API_KEY` | Every `QWEN_`, `OPENAI_`, and `ANTHROPIC_` variable. A new, empty `QWEN_HOME` for each attempt, with `--bare`, so no settings file of the system, the user or the project, no stored login, and no `modelProviders` entry that changes the route loads; `--auth-type`, `--openai-api-key` and `--openai-base-url` are an `option_conflict` | `--model` | None: a bare run takes no effort level, so `effort` fails with `effort_unsupported` |
 
-- The effort select offers the levels that both the CLI and the model
-  accept. A level that the CLI does not accept fails validation with
-  `effort_unsupported`. A level that the model's catalog lacks gets an
+- The effort select offers the levels that both the CLI, on the protocol
+  of the connection, and the model accept. A level that the CLI accepts on
+  none of its protocols fails validation with `effort_unsupported`, and
+  one that it does not accept on the protocol of the connection fails
+  admission with it. A level that the model's catalog lacks gets an
   editor warning, since validation reads no catalog. When the catalog
   gives no levels for a model, as an OpenAI catalog does, the select
-  offers the CLI's levels and warns about none.
+  offers the CLI's levels on the protocol and warns about none.
 - An adapter lists the aliases of its CLI, such as `sonnet` and `opus` for
   `claude`. The editor offers them, and they pass the editor's model
   warning. Dagu passes an alias to the CLI unchanged.

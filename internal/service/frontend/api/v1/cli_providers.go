@@ -29,16 +29,17 @@ func cliProvider(cli *agentcli.CLI) api.CliProvider {
 		Name:         cli.Name,
 		Binary:       cli.Harness.Binary,
 		AgentRun:     api.CliAgentRunText,
-		Protocols:    []api.ModelProtocolName{},
-		Efforts:      []api.EffortLevel{},
+		Protocols:    []api.CliProtocol{},
 		AgentRunKeys: nonNil(takes),
 		BuiltinTools: []api.CliBuiltinTool{},
 	}
 	if cli.Model != nil {
 		for _, protocol := range cli.Model.Protocols {
-			provider.Protocols = append(provider.Protocols, api.ModelProtocolName(protocol))
+			provider.Protocols = append(provider.Protocols, api.CliProtocol{
+				Protocol: api.ModelProtocolName(protocol),
+				Efforts:  effortLevels(spec.CLIProtocolEffortLevels(cli.Name, protocol)),
+			})
 		}
-		provider.Efforts = consumerEfforts(cli.Name)
 	}
 	if driver := cli.Agent; driver != nil {
 		provider.AgentRun = api.CliAgentRunDriven

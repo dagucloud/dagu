@@ -28565,7 +28565,6 @@ components:
         - binary
         - agentRun
         - protocols
-        - efforts
         - agentRunKeys
         - builtinTools
       properties:
@@ -28581,12 +28580,7 @@ components:
           type: array
           description: "The protocols that the model adapter of the CLI accepts, in the order it prefers them (Spec 093 \"Choosing the Protocol\"). Empty for a CLI with no adapter, which runs on its own sign-in."
           items:
-            $ref: "#/components/schemas/ModelProtocolName"
-        efforts:
-          type: array
-          description: "The effort levels that the CLI accepts on a model connection, from the lowest. Empty for a CLI that takes none."
-          items:
-            $ref: "#/components/schemas/EffortLevel"
+            $ref: "#/components/schemas/CliProtocol"
         agentRunKeys:
           type: array
           description: "The keys of an agent.run step that need a capability of the provider and that the CLI has (Spec 091 \"Capabilities\"): keys of with, and the step key output_schema. mcp_servers is among them when the CLI reaches the MCP gateway."
@@ -28604,6 +28598,20 @@ components:
       enum:
         - driven
         - text
+
+    CliProtocol:
+      type: object
+      required:
+        - protocol
+        - efforts
+      properties:
+        protocol:
+          $ref: "#/components/schemas/ModelProtocolName"
+        efforts:
+          type: array
+          description: "The effort levels that the CLI accepts on a model connection of this protocol, from the lowest. Empty for a CLI that takes none."
+          items:
+            $ref: "#/components/schemas/EffortLevel"
 
     CliBuiltinTool:
       type: object
@@ -28644,7 +28652,7 @@ components:
           description: "The model of the llm block when it names one model and llmConnection. Absent otherwise."
         efforts:
           type: array
-          description: "The effort levels the consumer accepts, from the lowest. Empty for chat.completion, which takes thinking instead."
+          description: "The effort levels the consumer accepts on any of its protocols, from the lowest, as validation checks a step whose connection it does not read. A connection that the step can use lists those of its protocol. Empty for chat.completion, which takes thinking instead."
           items:
             $ref: "#/components/schemas/EffortLevel"
         aliases:
@@ -28664,6 +28672,7 @@ components:
         - name
         - preset
         - allowedModels
+        - efforts
         - models
         - truncated
       properties:
@@ -28681,6 +28690,11 @@ components:
           description: "The model IDs that requests may name. Empty allows every model."
           items:
             type: string
+        efforts:
+          type: array
+          description: "The effort levels that the consumer accepts on protocol, from the lowest. Empty when the step cannot use the connection, and for chat.completion."
+          items:
+            $ref: "#/components/schemas/EffortLevel"
         models:
           type: array
           description: "The models of the stored catalog, in the provider's order. Empty for a connection with no models URL, or before a good read."
@@ -28708,7 +28722,7 @@ components:
           description: "The provider's name for people. Absent when it gives none."
         efforts:
           type: array
-          description: "The effort levels that both the consumer and the model accept, from the lowest. The consumer's levels when the catalog gives none for the model."
+          description: "The effort levels that both the consumer, on the protocol of the connection, and the model accept, from the lowest. The consumer's levels when the catalog gives none for the model."
           items:
             $ref: "#/components/schemas/EffortLevel"
 

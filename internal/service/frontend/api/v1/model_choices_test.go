@@ -231,3 +231,25 @@ func TestModelChoicesHiddenDAG(t *testing.T) {
 	server.Client().Get(modelChoicesPath("", "secret", "pi")).WithBearerToken(token).
 		ExpectStatus(http.StatusOK).Send(t)
 }
+
+// A connection that a step can use offers the effort levels that the CLI
+// accepts on its protocol: kilo takes no level above high on
+// gemini-generate-content. The choices still give every level of the CLI,
+// which a step whose connection is not read takes (Spec 093 "CLIs").
+func TestModelChoicesProtocolEfforts(t *testing.T) {
+	t.Parallel()
+	server := modelConnectionServer(t)
+	addGeminiConnection(t, server)
+	server.CreateDAGFile(t, server.Config.Paths.DAGsDir, "choices", []byte("steps:\n  - run: echo ok\n"))
+
+	var body api.ModelChoiceListResponse
+	server.Client().Get(modelChoicesPath("", "choices", "kilo")).ExpectStatus(http.StatusOK).Send(t).Unmarshal(t, &body)
+	efforts := map[string][]api.EffortLevel{}
+	for _, choice := range body.Connections {
+		efforts[choice.Name] = choice.Efforts
+	}
+	assert.Contains(t, body.Efforts, api.EffortLevelMax)
+	assert.Contains(t, efforts["anthropic-main"], api.EffortLevelMax)
+	assert.Contains(t, efforts["gemini-main"], api.EffortLevelHigh)
+	assert.NotContains(t, efforts["gemini-main"], api.EffortLevelXhigh)
+}

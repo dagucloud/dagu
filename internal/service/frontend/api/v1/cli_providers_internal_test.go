@@ -13,8 +13,9 @@ import (
 )
 
 // GET /cli-providers describes each built-in CLI from its definition: a
-// driven CLI with a model adapter, a text agent on its own sign-in, and
-// built-in tools that turn on only together.
+// driven CLI with a model adapter, the effort levels of each protocol, a
+// text agent on its own sign-in, and built-in tools that turn on only
+// together.
 func TestListCliProviders(t *testing.T) {
 	t.Parallel()
 
@@ -27,17 +28,27 @@ func TestListCliProviders(t *testing.T) {
 
 	claude := providers["claude"]
 	assert.Equal(t, apigen.CliAgentRunDriven, claude.AgentRun)
-	assert.Equal(t, []apigen.ModelProtocolName{apigen.ModelProtocolNameAnthropicMessages}, claude.Protocols)
-	assert.Contains(t, claude.Efforts, apigen.EffortLevelMax)
+	require.Len(t, claude.Protocols, 1)
+	assert.Equal(t, apigen.ModelProtocolNameAnthropicMessages, claude.Protocols[0].Protocol)
+	assert.Contains(t, claude.Protocols[0].Efforts, apigen.EffortLevelMax)
 	assert.Contains(t, claude.AgentRunKeys, "mcp_servers")
 	assert.Contains(t, claude.BuiltinTools, apigen.CliBuiltinTool{Name: apigen.BuiltinToolNameShell, Together: []apigen.BuiltinToolName{}})
 
 	// amp takes no API key, so it runs on its own sign-in.
 	assert.Equal(t, apigen.CliProvider{
 		Name: "amp", Binary: "amp", AgentRun: apigen.CliAgentRunText,
-		Protocols: []apigen.ModelProtocolName{}, Efforts: []apigen.EffortLevel{},
-		AgentRunKeys: []string{}, BuiltinTools: []apigen.CliBuiltinTool{},
+		Protocols: []apigen.CliProtocol{}, AgentRunKeys: []string{}, BuiltinTools: []apigen.CliBuiltinTool{},
 	}, providers["amp"])
+
+	// kilo takes no level above high on the Gemini API, and every level on
+	// its other protocols.
+	kilo := map[apigen.ModelProtocolName][]apigen.EffortLevel{}
+	for _, protocol := range providers["kilo"].Protocols {
+		kilo[protocol.Protocol] = protocol.Efforts
+	}
+	assert.Contains(t, kilo[apigen.ModelProtocolNameGeminiGenerateContent], apigen.EffortLevelHigh)
+	assert.NotContains(t, kilo[apigen.ModelProtocolNameGeminiGenerateContent], apigen.EffortLevelXhigh)
+	assert.Contains(t, kilo[apigen.ModelProtocolNameOpenaiChat], apigen.EffortLevelMax)
 
 	// opencode writes and edits files with one tool.
 	assert.Contains(t, providers["opencode"].BuiltinTools,
