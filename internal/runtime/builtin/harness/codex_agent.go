@@ -27,7 +27,6 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/runtime/builtin/internal/agenttools"
 	"github.com/dagucloud/dagu/v2/internal/runtime/executor"
 	"github.com/dagucloud/dagu/v2/internal/runtime/sandbox"
-	"github.com/dagucloud/dagu/v2/internal/skill"
 )
 
 // The dialect of the agent provider codex (Spec 091, "The provider codex"):
@@ -291,8 +290,8 @@ func mergeCodexCalls(items, calls []string) []string {
 
 // codexNoSkills is the mountSkills of codex, which mounts no skill: the tool
 // bridge serves them.
-func codexNoSkills(context.Context, *sandbox.Step, string, []ir.SkillEntry) (string, []*skill.Skill, func() error, error) {
-	return "", nil, func() error { return nil }, nil
+func codexNoSkills(context.Context, *sandbox.Step, string, []ir.SkillEntry) (skillMount, error) {
+	return noMount(), nil
 }
 
 // codexEvent is the part of an event of `codex exec --json` that Dagu reads.

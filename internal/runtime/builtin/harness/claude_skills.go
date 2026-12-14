@@ -47,25 +47,37 @@ const (
 // inside it.
 const agentDirName = "agent"
 
+// skillMount is the result of a mount of the skills of a step.
+type skillMount struct {
+	// dir is the agent directory, or "" when no skill is mounted.
+	dir string
+	// skills are the skills as the mount read them.
+	skills []*skill.Skill
+	// remove removes the folder of the attempt. The caller calls it after a
+	// failed mount too.
+	remove func() error
+}
+
+// noMount is the mount of no skill.
+func noMount() skillMount {
+	return skillMount{remove: func() error { return nil }}
+}
+
 // mountSkills reads each skill of the step stepName as it is now and copies
 // its whole folder into <agent directory>/.claude/skills/<name>/, in a new
 // folder of the attempt that the CLI of step can read and cannot change. A
 // skill that is gone or refused fails the mount, and so does the end of ctx.
-// It returns the agent directory, or "" when there is no skill, the skills
-// that it mounted, and the func that removes the folder of the attempt. The
-// caller calls that func after a failed mount too.
-func mountSkills(ctx context.Context, step *sandbox.Step, stepName string, entries []ir.SkillEntry) (string, []*skill.Skill, func() error, error) {
-	noop := func() error { return nil }
+func mountSkills(ctx context.Context, step *sandbox.Step, stepName string, entries []ir.SkillEntry) (skillMount, error) {
 	if len(entries) == 0 {
-		return "", nil, noop, nil
+		return noMount(), nil
 	}
 	skills, err := runtime.ReadStepSkills(ctx, stepName, entries)
 	if err != nil {
-		return "", nil, noop, err
+		return noMount(), err
 	}
 	dir, remove, err := step.ReadOnlyDir("dagu-claude-agent-")
 	if err != nil {
-		return "", nil, noop, fmt.Errorf("create the agent directory: %w", err)
+		return noMount(), fmt.Errorf("create the agent directory: %w", err)
 	}
 	err = copySkills(ctx, dir, skills)
 	if err == nil {
@@ -76,9 +88,9 @@ func mountSkills(ctx context.Context, step *sandbox.Step, stepName string, entri
 		err = ctx.Err()
 	}
 	if err != nil {
-		return "", nil, remove, err
+		return skillMount{remove: remove}, err
 	}
-	return filepath.Join(dir, agentDirName), skills, remove, nil
+	return skillMount{dir: filepath.Join(dir, agentDirName), skills: skills, remove: remove}, nil
 }
 
 // copySkills writes the files of each skill below the agent directory in dir.
@@ -143,15 +155,14 @@ func (c ctxReader) Read(p []byte) (int, error) {
 }
 
 // mountSkills mounts the skills of an attempt as the dialect of the step's
-// provider does, and returns the record of the skills that it mounted. A stop
-// of the step ends the mount as the end of ctx does, with the reason
-// interrupted. The error of a failed mount holds no value of masker. The
-// caller calls the returned func after a failed mount too.
-func (a *agentHarness) mountSkills(ctx context.Context, skills []ir.SkillEntry, masker *masking.Masker) (string, []ir.SkillDefinition, func() error, error) {
+// provider does. A stop of the step ends the mount as the end of ctx does,
+// with the reason interrupted. The error of a failed mount holds no value of
+// masker.
+func (a *agentHarness) mountSkills(ctx context.Context, skills []ir.SkillEntry, masker *masking.Masker) (skillMount, error) {
 	a.mu.Lock()
 	if a.stopRequested {
 		a.mu.Unlock()
-		return "", nil, func() error { return nil }, executor.NewAgentError(executor.AgentKindError, 1, reasonInterrupted, context.Canceled)
+		return noMount(), executor.NewAgentError(executor.AgentKindError, 1, reasonInterrupted, context.Canceled)
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	a.skillCancel = cancel
@@ -162,15 +173,15 @@ func (a *agentHarness) mountSkills(ctx context.Context, skills []ir.SkillEntry, 
 		a.skillCancel = nil
 		a.mu.Unlock()
 	}()
-	dir, mounted, remove, err := a.dialect.mountSkills(ctx, sandbox.FromContext(ctx), a.step.Name, skills)
+	mount, err := a.dialect.mountSkills(ctx, sandbox.FromContext(ctx), a.step.Name, skills)
 	if err != nil {
 		reason := reasonSkillsMount
 		if ctx.Err() != nil {
 			reason = reasonInterrupted
 		}
-		return "", nil, remove, executor.NewAgentError(executor.AgentKindError, 1, reason, errors.New(masker.MaskString(err.Error())))
+		return mount, executor.NewAgentError(executor.AgentKindError, 1, reason, errors.New(masker.MaskString(err.Error())))
 	}
-	return dir, skillDefinitions(mounted, masker), remove, nil
+	return mount, nil
 }
 
 // skillDefinitions returns the record of skills, with the secret values of

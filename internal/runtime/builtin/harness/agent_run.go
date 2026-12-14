@@ -34,7 +34,6 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/runtime/modelusage"
 	"github.com/dagucloud/dagu/v2/internal/runtime/resourcelimit"
 	"github.com/dagucloud/dagu/v2/internal/runtime/sandbox"
-	"github.com/dagucloud/dagu/v2/internal/skill"
 )
 
 // The executor of an agent.run step (Spec 091). The step runs as harness.run
@@ -112,10 +111,8 @@ type agentDialect struct {
 	maxToolNameLen   int
 	// mountSkills reads the skills of the step stepName and mounts them in a
 	// new folder of the attempt that the CLI of step can read and cannot
-	// change. It returns the agent directory, or "" when it mounts no skill,
-	// the skills that it mounted, and the func that removes the folder,
-	// which the caller calls after a failed mount too.
-	mountSkills func(ctx context.Context, step *sandbox.Step, stepName string, skills []ir.SkillEntry) (string, []*skill.Skill, func() error, error)
+	// change.
+	mountSkills func(ctx context.Context, step *sandbox.Step, stepName string, skills []ir.SkillEntry) (skillMount, error)
 	// parse reads stdout, all that the CLI wrote there.
 	parse func(stdout io.Reader) (agentStream, error)
 	// serversUnreached, when set, follows the file at path, the stdout of the
@@ -441,9 +438,9 @@ func (a *agentHarness) run(ctx context.Context) error {
 	if run.CLI != nil {
 		skills = run.CLI.Skills
 	}
-	agentDir, mounted, removeAgentDir, err := a.mountSkills(ctx, skills, masker)
+	mount, err := a.mountSkills(ctx, skills, masker)
 	defer func() {
-		if err := removeAgentDir(); err != nil {
+		if err := mount.remove(); err != nil {
 			_, _ = fmt.Fprintf(conn.stepLog, "agent: remove the agent directory: %v\n", pathCause(err))
 		}
 	}()
@@ -452,7 +449,7 @@ func (a *agentHarness) run(ctx context.Context) error {
 	}
 	// The skills of a provider that reads them through tools are those that
 	// the bridge read.
-	a.skills = mounted
+	a.skills = skillDefinitions(mount.skills, masker)
 	if skillSet := registry.SkillSet(); skillSet != nil {
 		a.skills = skillSet.Definitions(masker.MaskString)
 	}
@@ -482,7 +479,7 @@ func (a *agentHarness) run(ctx context.Context) error {
 	command := a.dialect.launch(agentInvocation{
 		attempt: cfg, configDir: conn.configDir, workDir: workDir, prompt: prompt, model: model, effort: run.Effort, system: system,
 		tools: run.CLI, bridge: bridge, gateway: gateway, bridgeConfig: bridgeConfig,
-		agentDir: agentDir, timeout: a.step.Timeout, maxTurns: run.MaxToolIterations, jsonSchema: string(jsonSchema),
+		agentDir: mount.dir, timeout: a.step.Timeout, maxTurns: run.MaxToolIterations, jsonSchema: string(jsonSchema),
 		schemaFile: schemaFile,
 	})
 	// An argument is checked as the CLI gets it: an encoding, such as a TOML

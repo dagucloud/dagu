@@ -50,6 +50,6 @@ func SharedContainerHarnessEnvForTest(userEnv map[string]string) []string {
 // DAG dagName mounts them, without isolation.
 func MountSkillsForTest(ctx context.Context, files runtime.SkillFiles, dagName, stepName string, skills []ir.SkillEntry) (string, func() error, error) {
 	ctx = runtime.NewContext(ctx, &ir.DAG{Name: dagName}, "run-1", "", runtime.WithSkillFiles(files))
-	dir, _, remove, err := mountSkills(ctx, nil, stepName, skills)
-	return dir, remove, err
+	mount, err := mountSkills(ctx, nil, stepName, skills)
+	return mount.dir, mount.remove, err
 }

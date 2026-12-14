@@ -233,9 +233,9 @@ func TestMountSkillsCanceled(t *testing.T) {
 	ctx, cancel := context.WithCancel(skillsContext(context.Background(), skillsDir))
 	cancel()
 
-	_, _, remove, err := mountSkills(ctx, nil, "review", []ir.SkillEntry{guide})
+	mount, err := mountSkills(ctx, nil, "review", []ir.SkillEntry{guide})
 	require.ErrorIs(t, err, context.Canceled)
-	require.NoError(t, remove())
+	require.NoError(t, mount.remove())
 	entries, err := os.ReadDir(tmp)
 	require.NoError(t, err)
 	assert.Empty(t, entries)
@@ -274,14 +274,14 @@ func TestAgentRunClaudeSkillsFromSource(t *testing.T) {
 	source := &fakeSkillFiles{dir: kept}
 
 	child := runtime.NewContext(context.Background(), &ir.DAG{Name: "child"}, "run-2", "", runtime.WithSkillFiles(source))
-	agentDir, mounted, remove, err := mountSkills(child, nil, "review", []ir.SkillEntry{guide})
+	mount, err := mountSkills(child, nil, "review", []ir.SkillEntry{guide})
 	require.NoError(t, err)
-	defer func() { require.NoError(t, remove()) }()
-	data, err := os.ReadFile(filepath.Join(agentDir, ".claude", "skills", "guide", "scripts", "run.sh"))
+	defer func() { require.NoError(t, mount.remove()) }()
+	data, err := os.ReadFile(filepath.Join(mount.dir, ".claude", "skills", "guide", "scripts", "run.sh"))
 	require.NoError(t, err)
 	assert.Equal(t, "echo bye\n", string(data))
-	require.Len(t, mounted, 1)
-	assert.Equal(t, fetched.Hash, mounted[0].Hash)
+	require.Len(t, mount.skills, 1)
+	assert.Equal(t, fetched.Hash, mount.skills[0].Hash)
 	assert.Equal(t, []string{"child review guide"}, source.calls)
 }
 
@@ -304,11 +304,11 @@ func TestMountSkillsLocalCaseAliases(t *testing.T) {
 	}
 	guide := writeSkillFolder(t, skillsDir, "guide", files)
 
-	agentDir, _, remove, err := mountSkills(skillsContext(context.Background(), skillsDir), nil, "review", []ir.SkillEntry{guide})
+	mount, err := mountSkills(skillsContext(context.Background(), skillsDir), nil, "review", []ir.SkillEntry{guide})
 	require.NoError(t, err)
-	defer func() { require.NoError(t, remove()) }()
+	defer func() { require.NoError(t, mount.remove()) }()
 	for rel, content := range files {
-		data, err := os.ReadFile(filepath.Join(agentDir, ".claude", "skills", "guide", filepath.FromSlash(rel)))
+		data, err := os.ReadFile(filepath.Join(mount.dir, ".claude", "skills", "guide", filepath.FromSlash(rel)))
 		require.NoError(t, err, rel)
 		assert.Equal(t, content, string(data), rel)
 	}
