@@ -145,7 +145,7 @@ func (att *Attempt) Exists() bool {
 
 // statusFileExists reports whether the status file at path holds a status.
 func statusFileExists(path string) bool {
-	info, err := fileutil.Stat(path)
+	info, err := statStatusFile(path)
 	if err != nil {
 		return !os.IsNotExist(err)
 	}
@@ -670,7 +670,7 @@ func readLatestStatusSnapshot(ctx context.Context, file string) (latest statusfi
 
 func openStatusFileWithRetry(path string) (*os.File, error) {
 	var file *os.File
-	err := retryTransientStatusRead(func() error {
+	err := retryTransientStatusRead(path, func() error {
 		opened, err := os.Open(path) //nolint:gosec
 		if err != nil {
 			return err
@@ -684,9 +684,23 @@ func openStatusFileWithRetry(path string) (*os.File, error) {
 	return file, nil
 }
 
-func retryTransientStatusRead(op func() error) error {
+// statStatusFile returns the file info of the status file at path, with the
+// retries of a status read.
+func statStatusFile(path string) (os.FileInfo, error) {
+	var info os.FileInfo
+	err := retryTransientStatusRead(path, func() error {
+		var err error
+		info, err = os.Stat(path)
+		return err
+	})
+	return info, err
+}
+
+// retryTransientStatusRead runs op, a read of the status file at path, again
+// while it fails with an error that may pass.
+func retryTransientStatusRead(path string, op func() error) error {
 	err := op()
-	if err == nil || !isTransientStatusReadError(err, 0) {
+	if err == nil || !isTransientStatusReadError(path, err, 0) {
 		return err
 	}
 
@@ -694,7 +708,7 @@ func retryTransientStatusRead(op func() error) error {
 	for retries := 1; retries <= 12; retries++ {
 		time.Sleep(wait)
 		err = op()
-		if err == nil || !isTransientStatusReadError(err, retries) {
+		if err == nil || !isTransientStatusReadError(path, err, retries) {
 			return err
 		}
 		wait *= 2
@@ -706,22 +720,23 @@ func retryTransientStatusRead(op func() error) error {
 	return err
 }
 
-// statusMissingRetries bounds how often a status read on Windows tries again
-// to open a file that is not found.
+// statusMissingRetries bounds how often a status read on Windows looks again
+// for a file that is not found.
 const statusMissingRetries = 4
 
-// isTransientStatusReadError reports whether a status read that failed with
-// err, after the given number of retries, may succeed when tried again.
-func isTransientStatusReadError(err error, retries int) bool {
+// isTransientStatusReadError reports whether a read of the status file at
+// path that failed with err, after the given number of retries, may succeed
+// when tried again.
+func isTransientStatusReadError(path string, err error, retries int) bool {
 	if runtime.GOOS != "windows" || err == nil {
 		return false
 	}
 	if errors.Is(err, os.ErrNotExist) {
 		// Replacing a file is not atomic for readers on Windows: while a
-		// compaction renames a new status file over the old one, an open can
-		// find no file at that name. A file that is really missing costs
-		// only these few short retries.
-		return retries < statusMissingRetries
+		// compaction renames a new status file over the old one, the file
+		// can be missing for a moment. A file whose attempt directory is gone
+		// too, as in a removed run, is not looked for again.
+		return retries < statusMissingRetries && fileutil.IsDir(filepath.Dir(path))
 	}
 
 	msg := strings.ToLower(err.Error())

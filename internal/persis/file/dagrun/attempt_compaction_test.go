@@ -6,6 +6,7 @@ package dagrun
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -78,8 +79,8 @@ func TestAttempt_WriteBoundsFileSize(t *testing.T) {
 	}
 }
 
-// A reader that opens the file during the replacements sees whole records
-// and never goes back to an older one.
+// A reader that opens the file during the replacements finds a status, sees
+// whole records, and never goes back to an older one.
 func TestAttempt_CompactionKeepsReadersWhole(t *testing.T) {
 	t.Parallel()
 
@@ -110,6 +111,10 @@ func TestAttempt_CompactionKeepsReadersWhole(t *testing.T) {
 			case <-stop:
 				return
 			default:
+			}
+			if !statusFileExists(file) {
+				readErr <- errors.New("the status file holds no status")
+				return
 			}
 			st, err := ParseStatusFile(file)
 			if err != nil {
@@ -150,20 +155,28 @@ func TestAttempt_CompactionKeepsReadersWhole(t *testing.T) {
 
 // Replacing a file is not atomic for readers on Windows: a read there can
 // find the status file missing while a compaction renames a new one over it,
-// so it opens the file again a few times before it fails. Elsewhere the
-// rename is atomic, and a missing file fails the read at once.
+// so it looks for the file again a few times before it fails, unless the
+// attempt directory is gone too. Elsewhere the rename is atomic, and a
+// missing file fails the read at once.
 func TestStatusReadRetriesMissingFile(t *testing.T) {
 	t.Parallel()
 
-	missing := &os.PathError{Op: "open", Path: "status.dat", Err: os.ErrNotExist}
-	tries := 0
-	err := retryTransientStatusRead(func() error {
-		tries++
-		if tries <= statusMissingRetries {
-			return missing
-		}
-		return nil
-	})
+	file := filepath.Join(t.TempDir(), JSONLStatusFile)
+	// read reports how often a read of path that finds no file the first
+	// failures times is tried, and how it ends.
+	read := func(path string, failures int) (int, error) {
+		tries := 0
+		err := retryTransientStatusRead(path, func() error {
+			tries++
+			if tries <= failures {
+				return &os.PathError{Op: "open", Path: path, Err: os.ErrNotExist}
+			}
+			return nil
+		})
+		return tries, err
+	}
+
+	tries, err := read(file, statusMissingRetries)
 	if runtime.GOOS != "windows" {
 		require.ErrorIs(t, err, os.ErrNotExist)
 		assert.Equal(t, 1, tries)
@@ -172,13 +185,14 @@ func TestStatusReadRetriesMissingFile(t *testing.T) {
 	require.NoError(t, err)
 
 	// A file that stays missing fails the read after those few retries.
-	tries = 0
-	err = retryTransientStatusRead(func() error {
-		tries++
-		return missing
-	})
+	tries, err = read(file, statusMissingRetries+1)
 	require.ErrorIs(t, err, os.ErrNotExist)
 	assert.Equal(t, statusMissingRetries+1, tries)
+
+	// A file whose attempt directory is gone fails the read at once.
+	tries, err = read(filepath.Join(filepath.Dir(file), "removed", JSONLStatusFile), 1)
+	require.ErrorIs(t, err, os.ErrNotExist)
+	assert.Equal(t, 1, tries)
 }
 
 // A record larger than the limit is not compacted at each write.
