@@ -1253,6 +1253,25 @@ describe('DAGSpec visual view', () => {
     expect(state?.model?.text).toBe(savedSpec);
   });
 
+  // Validation loads the text it is sent, which takes the right to write, so
+  // a reader takes the scope that comes with the saved spec.
+  it('gives a reader the reference scope of the saved spec', async () => {
+    const referenceScope = {
+      params: [{ name: 'region', reference: '${params.region}' }],
+      consts: [],
+      env: [],
+      secrets: [],
+      steps: [],
+    };
+    mocks.canWrite = false;
+    mocks.useQuery.mockReturnValue(specData({ referenceScope }));
+    await renderSpec();
+    await settle();
+
+    expect(mocks.post).not.toHaveBeenCalled();
+    expect(visual.props?.validation).toMatchObject({ referenceScope });
+  });
+
   it('gives a read-only editor to readers', async () => {
     mocks.canWrite = false;
     await renderSpec();

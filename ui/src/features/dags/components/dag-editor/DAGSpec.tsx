@@ -592,7 +592,8 @@ function DAGSpec({
   // buffer, so the saved spec is validated once each time it changes. The
   // definition that the server builds from it also changes with an inherited
   // base configuration or another node; the last result shows until the new
-  // one comes.
+  // one comes. Validation is for those who may write the DAG; the others take
+  // the scope that comes with the saved spec.
   const savedContext = React.useMemo(
     () => JSON.stringify([remoteNode, data?.dag ?? null]),
     [remoteNode, data?.dag]
@@ -605,6 +606,7 @@ function DAGSpec({
 
   React.useEffect(() => {
     if (
+      !editable ||
       serverSpec == null ||
       (savedValidation?.spec === serverSpec &&
         savedValidation.context === savedContext)
@@ -639,6 +641,7 @@ function DAGSpec({
     };
   }, [
     client,
+    editable,
     fileName,
     remoteNode,
     savedContext,
@@ -659,7 +662,11 @@ function DAGSpec({
               savedResult.issues
             ),
           }
-        : { dag: data?.dag, issues: [] };
+        : {
+            dag: data?.dag,
+            issues: [],
+            referenceScope: data?.referenceScope,
+          };
     }
     // A draft that does not build comes back without steps and without
     // reference data: the saved ones stay, so the views of the step keep
