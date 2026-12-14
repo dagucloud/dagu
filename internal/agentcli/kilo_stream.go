@@ -82,6 +82,9 @@ func kiloCallName(tool string) string {
 type kiloEvent struct {
 	Type string   `json:"type"`
 	Part kiloPart `json:"part"`
+	// Error is the error of an event error: a text, or an error of the
+	// session with a name and a message.
+	Error json.RawMessage `json:"error"`
 }
 
 // kiloPart is the part of an event: a text, a tool call or the end of a
@@ -121,8 +124,10 @@ type kiloStream struct {
 	step kiloStep
 	// calls are the tool calls, once each, in the order of the stream.
 	calls []kiloCall
-	// failed reports an event error.
-	failed bool
+	// failed reports an event error, and failure is the text of the last
+	// one.
+	failed  bool
+	failure string
 	// usage sums the token counts of the steps that ended, and steps
 	// counts them.
 	usage kiloTokens
@@ -150,7 +155,7 @@ type kiloCall struct {
 	start int64
 }
 
-// parseKiloStream is the Parse of kilo: stdout is the whole stream of an
+// parseKiloStream is the Read of kilo: stdout is the whole stream of an
 // attempt. It ignores a line that is not a JSON object. A line over
 // maxStreamLine or an object that does not decode counts as unread.
 func parseKiloStream(stdout io.Reader, exitCode int) (Transcript, error) {
@@ -199,8 +204,26 @@ func (s *kiloStream) readLine(line []byte) {
 			s.usage.add(*part.Tokens)
 		}
 	case "error":
-		s.failed = true
+		s.failed, s.failure = true, kiloFailure(event.Error)
 	}
+}
+
+// kiloFailure returns the text of the error of an event error, or "".
+func kiloFailure(raw json.RawMessage) string {
+	var text string
+	if json.Unmarshal(raw, &text) == nil {
+		return text
+	}
+	var session struct {
+		Name string `json:"name"`
+		Data struct {
+			Message string `json:"message"`
+		} `json:"data"`
+	}
+	if json.Unmarshal(raw, &session) != nil {
+		return ""
+	}
+	return strings.TrimPrefix(session.Name+": "+session.Data.Message, ": ")
 }
 
 func (u *kiloTokens) add(other kiloTokens) {
@@ -251,7 +274,7 @@ func (s *kiloStream) outcome(exitCode int) Outcome {
 	switch {
 	case s.failed:
 		return Outcome{Kind: ir.AgentKindError, Reason: "error",
-			Detail: "the CLI wrote an event error and exited with the code " + code}
+			Detail: "the CLI reported the error " + strconv.Quote(s.failure) + " and exited with the code " + code}
 	case exitCode != 0:
 		return Outcome{Kind: ir.AgentKindError, Reason: "exit", Detail: "the CLI exited with the code " + code}
 	case !s.step.finished:

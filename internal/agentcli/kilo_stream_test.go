@@ -52,6 +52,7 @@ func TestKiloStream(t *testing.T) {
 		text     string
 		calls    []string
 		reason   string
+		failure  string
 		usage    *ir.ModelUsage
 	}{
 		"answer after a bridge call": {
@@ -72,11 +73,12 @@ func TestKiloStream(t *testing.T) {
 			usage: &ir.ModelUsage{Calls: 1, InputTokens: 433, CachedInputTokens: 100, CacheWriteTokens: 20, OutputTokens: 11, ReasoningTokens: 5},
 		},
 		"rejected key": {
-			lines: []string{kiloRejectedLine}, exitCode: 1, reason: "error",
+			lines: []string{kiloRejectedLine}, exitCode: 1, reason: "error", failure: "APIError: Invalid API key",
 		},
 		"no output": {
 			lines: []string{kiloAnswerStartLine, kiloEmptyStopLine, kiloNoOutputLine}, exitCode: 1,
-			reason: "error", usage: &ir.ModelUsage{Calls: 1, InputTokens: 111, OutputTokens: 7},
+			reason: "error", failure: "run ended without an assistant message; the model returned no output",
+			usage: &ir.ModelUsage{Calls: 1, InputTokens: 111, OutputTokens: 7},
 		},
 		"cut answer": {
 			lines: []string{kiloAnswerStartLine, kiloAnswerLine, kiloLengthStopLine},
@@ -98,6 +100,7 @@ func TestKiloStream(t *testing.T) {
 			assert.Equal(t, tc.text, transcript.Text)
 			assert.Equal(t, tc.calls, kiloToolCalls(transcript, nil))
 			assert.Equal(t, tc.reason, transcript.Outcome.Reason)
+			assert.Contains(t, transcript.Outcome.Detail, tc.failure)
 			assert.Equal(t, tc.usage, transcript.Usage)
 			if tc.reason == "" {
 				assert.Equal(t, ir.AgentKindOK, transcript.Outcome.Kind)
