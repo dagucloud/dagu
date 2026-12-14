@@ -44,9 +44,15 @@ const (
 	ConnectionConsumerModel = "model"
 	// ConnectionConsumerAgentRun is an agent.run step, which a worker runs
 	// under the contract of Spec 091, "agent.run on a worker". A DAG uses it
-	// with or without a connection.
+	// with or without a connection. The step also uses the consumer of its
+	// provider: agent.run.<cli> for a built-in CLI, and agent.run.harness
+	// for an entry of harnesses.
 	ConnectionConsumerAgentRun = "agent.run"
 )
+
+// agentRunHarnessConsumer is the consumer of an agent.run step whose
+// provider is an entry of harnesses.
+const agentRunHarnessConsumer = ConnectionConsumerAgentRun + ".harness"
 
 // connectionStepConsumers maps each executor whose with block takes a
 // connection to its consumer.
@@ -59,16 +65,17 @@ var connectionStepConsumers = map[string]string{
 // runs. A worker of this build sends its model requests through the
 // coordinator's gateway, so it runs ConnectionConsumerModel, runs the
 // adapter of each CLI that has one, so it runs the consumer of each, runs
-// agent.run steps, so it runs ConnectionConsumerAgentRun, and serves the
-// MCP gateway through the coordinator, to chat.completion steps and to each
-// CLI that reaches it, so it runs ConnectionConsumerMCPServers and the
-// consumer of each such CLI.
+// agent.run steps of every provider, so it runs ConnectionConsumerAgentRun
+// and the consumer of each provider, and serves the MCP gateway through the
+// coordinator, to chat.completion steps and to each CLI that reaches it, so
+// it runs ConnectionConsumerMCPServers and the consumer of each such CLI.
 func SupportedConnectionConsumers() []string {
 	consumers := []string{
-		ConnectionConsumerAgentRun, ConnectionConsumerHTTP, ConnectionConsumerMail, ConnectionConsumerMCP,
+		ConnectionConsumerAgentRun, agentRunHarnessConsumer, ConnectionConsumerHTTP, ConnectionConsumerMail, ConnectionConsumerMCP,
 		ConnectionConsumerModel, ConnectionConsumerSecret, ConnectionConsumerMCPServers,
 	}
 	for _, cli := range agentcli.All() {
+		consumers = append(consumers, agentRunConsumer(agentcli.Provider{Name: cli.Name, CLI: cli}))
 		if cli.Model != nil {
 			consumers = append(consumers, modelAdapterConsumer(cli.Name))
 		}
@@ -77,6 +84,21 @@ func SupportedConnectionConsumers() []string {
 		}
 	}
 	return consumers
+}
+
+// agentRunConsumer returns the worker consumer of an agent.run step whose
+// provider is p.
+func agentRunConsumer(p agentcli.Provider) string {
+	if p.Definition != nil {
+		return agentRunHarnessConsumer
+	}
+	return ConnectionConsumerAgentRun + "." + p.Name
+}
+
+// IsAgentRunConsumer reports whether consumer is ConnectionConsumerAgentRun
+// or the consumer of the provider of an agent.run step.
+func IsAgentRunConsumer(consumer string) bool {
+	return consumer == ConnectionConsumerAgentRun || strings.HasPrefix(consumer, ConnectionConsumerAgentRun+".")
 }
 
 // modelAdapterConsumer returns the worker consumer of an attempt of the CLI
@@ -172,7 +194,7 @@ func ChatConnections(step ir.Step) []ChatModelConnection {
 
 // ConnectionConsumers returns the connection consumers that dag and its
 // local DAGs use, sorted and each once. A DAG that declares no connection
-// uses none but ConnectionConsumerAgentRun.
+// uses none but the consumers of its agent.run steps.
 func ConnectionConsumers(dag *ir.DAG) []string {
 	var consumers []string
 	add := func(consumer string) {
@@ -192,6 +214,7 @@ func ConnectionConsumers(dag *ir.DAG) []string {
 			}
 			if step.AgentRun != nil {
 				add(ConnectionConsumerAgentRun)
+				add(agentRunConsumer(agentcli.Resolve(step.AgentRun.Provider, dag.Harnesses)))
 			}
 			if step.MCPServers() != nil {
 				add(ConnectionConsumerMCPServers)

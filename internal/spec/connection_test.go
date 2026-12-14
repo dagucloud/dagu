@@ -329,7 +329,7 @@ name: child
 steps:
   - action: agent.run
     with: {provider: claude, connection: anthropic-main, model: claude-sonnet-4-6, prompt: Review.}
-`, want: []string{spec.ConnectionConsumerAgentRun, spec.ConnectionConsumerModel, "model.claude"}},
+`, want: []string{spec.ConnectionConsumerAgentRun, "agent.run.claude", spec.ConnectionConsumerModel, "model.claude"}},
 		// A DAG with mcp_servers on a chat.completion step goes only to a
 		// worker that serves the MCP gateway (Spec 095 "On a Worker").
 		{name: "MCPServersOnChat", yaml: `
@@ -355,7 +355,7 @@ steps:
   - action: agent.run
     with: {provider: claude, connection: anthropic-main, model: claude-sonnet-4-6, prompt: Review., mcp_servers: [docs]}
 `, want: []string{
-			spec.ConnectionConsumerAgentRun, spec.ConnectionConsumerMCPServers, "mcp_servers.claude",
+			spec.ConnectionConsumerAgentRun, "agent.run.claude", spec.ConnectionConsumerMCPServers, "mcp_servers.claude",
 			spec.ConnectionConsumerModel, "model.claude",
 		}},
 		{name: "MCPServersOnClaudeFallback", yaml: `

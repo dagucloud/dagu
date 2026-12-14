@@ -466,7 +466,7 @@ const agentRunDefinition = "steps:\n  - name: review\n    action: agent.run\n   
 // before agent.run on a worker reports.
 func olderConsumers() []string {
 	return slices.DeleteFunc(spec.SupportedConnectionConsumers(), func(consumer string) bool {
-		return consumer == spec.ConnectionConsumerAgentRun
+		return spec.IsAgentRunConsumer(consumer)
 	})
 }
 

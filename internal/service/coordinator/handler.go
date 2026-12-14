@@ -2022,7 +2022,7 @@ func workerShortfall(healthyWorkers []dispatch.WorkerHeartbeatRecord, task *coor
 // runs each of them but agent.run, errNoConnectionWorkers otherwise.
 func connectionShortfall(workers []dispatch.WorkerHeartbeatRecord, selector map[string]string, targetWorkerID string, consumers []string) error {
 	others := slices.DeleteFunc(slices.Clone(consumers), func(consumer string) bool {
-		return consumer == spec.ConnectionConsumerAgentRun
+		return spec.IsAgentRunConsumer(consumer)
 	})
 	if len(others) < len(consumers) && anyWorkerMatches(workers, selector, targetWorkerID, taskNeeds{connectionConsumers: others}) {
 		return errNoAgentRunWorkers
@@ -2295,7 +2295,7 @@ func (h *Handler) writeHeldAttemptStatus(ctx context.Context, dagRunID string, a
 // None names a worker, since the run's readers need not see the worker list.
 func (h *Handler) heldDispatchError(ctx context.Context, task *dispatch.DispatchTask) string {
 	if task.Project != (dispatch.ProjectScope{}) ||
-		slices.Contains(task.ConnectionConsumers, spec.ConnectionConsumerAgentRun) {
+		slices.ContainsFunc(task.ConnectionConsumers, spec.IsAgentRunConsumer) {
 		workers, err := h.listHealthyWorkers(ctx)
 		current := &coordinatorv1.Task{WorkerSelector: task.WorkerSelector, TargetWorkerId: task.TargetWorkerID, Project: convert.ProjectScopeToProto(task.Project)}
 		needs := func() taskNeeds { return taskNeeds{connectionConsumers: task.ConnectionConsumers} }

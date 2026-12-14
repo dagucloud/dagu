@@ -575,7 +575,7 @@ func TestQueueProcessorAgentRunWaitsForAgentRunWorker(t *testing.T) {
 	f.dag.Connections = []ir.ConnectionRef{{Name: "model-main"}}
 	f.enqueueRun("waiting-run", nil)
 	older := slices.DeleteFunc(spec.SupportedConnectionConsumers(), func(consumer string) bool {
-		return consumer == spec.ConnectionConsumerAgentRun
+		return spec.IsAgentRunConsumer(consumer)
 	})
 	require.NoError(t, heartbeats.Upsert(f.ctx, dispatch.WorkerHeartbeatRecord{
 		WorkerID: "worker-1", LastHeartbeatAt: time.Now().UTC().UnixMilli(),

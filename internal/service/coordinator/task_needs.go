@@ -42,7 +42,7 @@ func runConnectionConsumers(dag *ir.DAG, nodeStep string) []string {
 	}
 	if child, err := dag.NodeStepChild(nodeStep); err == nil && !child.HasAgentRunStep() {
 		consumers = slices.DeleteFunc(consumers, func(consumer string) bool {
-			return consumer == spec.ConnectionConsumerAgentRun
+			return spec.IsAgentRunConsumer(consumer)
 		})
 	}
 	return consumers
@@ -62,12 +62,12 @@ func loadNeedsDAG(ctx context.Context, task *coordinatorv1.Task) (*ir.DAG, error
 	return spec.LoadYAML(ctx, []byte(task.Definition), opts...)
 }
 
-// apply records the needs on task, where a claim reads them. agent.run
-// alone needs no connection token.
+// apply records the needs on task, where a claim reads them. The consumers
+// of agent.run alone need no connection token.
 func (n taskNeeds) apply(task *coordinatorv1.Task) {
 	task.ConnectionConsumers = n.connectionConsumers
 	task.NeedsConnectionTokens = slices.ContainsFunc(n.connectionConsumers, func(consumer string) bool {
-		return consumer != spec.ConnectionConsumerAgentRun
+		return !spec.IsAgentRunConsumer(consumer)
 	})
 }
 
