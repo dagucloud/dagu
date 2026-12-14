@@ -1628,6 +1628,12 @@ export const baseGerman = {
     'Diese MCP-Server teilen YAML über einen Anker oder Alias. Bearbeite sie in YAML.',
   'System message': 'Systemnachricht',
   Skills: 'Skills',
+  'Add a skill': 'Skill hinzufügen',
+  'Search skills': 'Skills durchsuchen',
+  'Skill name': 'Name des Skills',
+  'No matching skills': 'Keine passenden Skills',
+  'These skills share YAML through an anchor or alias. Edit them in YAML.':
+    'Diese Skills teilen YAML über einen Anker oder Alias. Bearbeite sie in YAML.',
   Limits: 'Limits',
   Options: 'Optionen',
   Output: 'Ausgabe',
