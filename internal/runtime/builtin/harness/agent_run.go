@@ -454,7 +454,7 @@ func (a *agentHarness) run(ctx context.Context) error {
 		a.skills = skillSet.Definitions(masker.MaskString)
 	}
 
-	spool, err := newStdoutSpool()
+	spool, err := newStepSpool(ctx)
 	if err != nil {
 		return fmt.Errorf("agent.run: create the stdout spool: %w", err)
 	}
@@ -899,11 +899,11 @@ func sendStream(ctx context.Context, logs runtime.LogWriterFactory, step string,
 	return nil
 }
 
-// appendMasked appends spool to file through masker, and ends it with a
-// line end. The line end that spool lacks passes through masker, so it
-// completes no secret that ends with one.
+// appendMasked appends spool to file through masker, as a step log masks
+// its text, and ends it with a line end. The line end that spool lacks
+// passes through masker, so it completes no secret that ends with one.
 func appendMasked(file, spool *os.File, masker *masking.Masker) error {
-	masked := masking.NewMaskingWriter(file, masker)
+	masked := masking.NewLogMaskingWriter(file, masker)
 	if _, err := io.Copy(masked, spool); err != nil {
 		return err
 	}

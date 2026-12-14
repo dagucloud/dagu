@@ -304,10 +304,13 @@ adapter gives the CLI the relay address as its base URL.
 - In every answer, of any status, each copy of the key and of each part of
   the connection's URLs that Spec 093
   [Binding](093-model-connections.md#binding) treats as secret becomes as
-  many `*` as it has bytes, in the headers and in the body. This covers
-  each value as sent and in every JSON-escaped form of it, such as one with
-  `\/` or `\uXXXX` escapes. The part of a base URL past its origin is
-  masked, bare and inside a URL, except a path that a preset of Spec 093
+  many `*` as it has bytes, in the names and values of the headers and in
+  the body. This covers each value as sent, in any letter case, with any
+  of its characters percent-encoded once, and in every JSON-escaped form
+  of it, such as one with `\/` or `\uXXXX` escapes. The path of a base URL
+  or of the models URL past its origin is masked as stored and decoded,
+  bare and inside a URL, and also without its leading slash when it has
+  more than one segment, except a path that a preset of Spec 093
   [Presets](093-model-connections.md#presets) publishes as the path of
   its default base URL, such as `/v1`: such a path is public for every
   connection, whichever preset it uses. Paths compare without a trailing
@@ -791,7 +794,7 @@ Each item has a default. The default applies until the owner decides.
 | A test of the real Claude Code with an API key, before its adapter lands. The measure below used a subscription token, which Spec 093 now forbids | The measure below |
 | A proxy between a worker and the coordinator that buffers or cuts a stream | The idle timeout and the cancel. A deployment with such a proxy tests it |
 | Which JSON-escaped forms of a secret [Answers](#answers) masks | The forms of a value in a JSON string, and in a JSON string inside another one |
-| Which part of a base URL past its origin masking treats as secret | The whole path, unless some preset publishes it as the path of its default base URL, compared without a trailing slash |
+| Which part of a base URL or of the models URL past its origin masking treats as secret | The whole path, unless some preset publishes it as the path of its default base URL, compared without a trailing slash |
 
 ### Measured with Claude Code
 

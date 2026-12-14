@@ -279,8 +279,7 @@ func (g *Gateway) Do(ctx context.Context, req Request, sink ResponseSink) (answe
 		return "", failure
 	}
 
-	masker := newMasker(secretParts(key.Credential))
-	failure = g.roundTrip(ctx, callCtx, cancel, httpReq, masker, sink, &record)
+	failure = g.roundTrip(ctx, callCtx, cancel, httpReq, newMasker(maskedSecrets(key.Credential)), sink, &record)
 	switch {
 	case record.Status == http.StatusUnauthorized:
 		// A late 401 to a rotated key changes nothing: the broker compares the
@@ -297,20 +296,30 @@ func (g *Gateway) Do(ctx context.Context, req Request, sink ResponseSink) (answe
 	return answer, failure
 }
 
-// secretParts returns what masking hides in an answer: the key, and the path
-// of each base URL past its origin, which can hold a secret (Spec 093,
-// "Binding"). A path that a preset publishes as its default is public, so
-// it stays.
-func secretParts(cred connection.ModelCredential) []string {
-	parts := []string{cred.Key}
-	for _, endpoint := range cred.Endpoints {
-		u, err := url.Parse(endpoint.BaseURL)
-		if err != nil || strings.Trim(u.Path, "/") == "" || connection.IsPresetPath(u.Path) {
-			continue
+// maskedSecrets returns what masking hides in an answer: the key, and the
+// path of each base URL and of the models URL past its origin, which can hold
+// a secret (Spec 093, "Binding"), as stored and decoded. A path that a preset
+// publishes as its default is public, so it stays. A path is masked with its
+// leading slash, and also without it when it has more than one segment: a
+// single segment alone can be a common word of an answer.
+func maskedSecrets(cred connection.ModelCredential) []string {
+	secrets := []string{cred.Key}
+	for _, escaped := range privatePaths(cred) {
+		spellings := []string{escaped}
+		// Paths compare without their outer slashes, which can be escaped.
+		if decoded, err := url.PathUnescape(escaped); err == nil {
+			if decoded = strings.Trim(decoded, "/"); decoded != escaped {
+				spellings = append(spellings, decoded)
+			}
 		}
-		parts = append(parts, strings.TrimSuffix(u.Path, "/"), strings.TrimSuffix(u.EscapedPath(), "/"))
+		for _, path := range spellings {
+			secrets = append(secrets, "/"+path)
+			if strings.Contains(escaped, "/") {
+				secrets = append(secrets, path)
+			}
+		}
 	}
-	return parts
+	return secrets
 }
 
 // roundTrip sends the call to the upstream and streams its response to the
@@ -334,8 +343,7 @@ func (g *Gateway) roundTrip(ctx, callCtx context.Context, cancel context.CancelF
 	if encoded(resp.Header) {
 		return Fail(ReasonUpstreamError, "the provider answered with a content encoding other than identity, which the gateway does not take")
 	}
-	header := filterResponseHeaders(resp.Header)
-	masker.maskHeader(header)
+	header := masker.maskHeader(filterResponseHeaders(resp.Header))
 	if err := sink.Head(callCtx, resp.StatusCode, header); err != nil {
 		return g.classify(ctx, callCtx, origin, err)
 	}
