@@ -35,15 +35,19 @@ type fakeWorker struct {
 // heartbeat sends the worker's heartbeats until the test ends.
 func (w fakeWorker) heartbeat(t *testing.T) {
 	t.Helper()
-	ctx, cancel := context.WithCancel(metadata.AppendToOutgoingContext(context.Background(), "dagu-peer-token", peerToken))
+	ctx, cancel := context.WithCancel(metadata.AppendToOutgoingContext(t.Context(), "dagu-peer-token", peerToken))
+	timeout := harness.WaitTimeout(t)
 	send := func() error {
-		_, err := w.client.Heartbeat(ctx, &coordinatorv1.HeartbeatRequest{
+		callCtx, cancelCall := context.WithTimeout(ctx, timeout)
+		defer cancelCall()
+		_, err := w.client.Heartbeat(callCtx, &coordinatorv1.HeartbeatRequest{
 			WorkerId: w.id, Host: w.id, Labels: map[string]string{"spec094": "true"},
 			Stats:            &coordinatorv1.WorkerStats{TotalPollers: 1},
 			ConnectionTokens: true, ConnectionConsumers: w.consumers,
 		})
 		return err
 	}
+	t.Cleanup(cancel)
 	require.NoError(t, send())
 	done := make(chan struct{})
 	t.Cleanup(func() { cancel(); <-done })
