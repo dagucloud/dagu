@@ -1559,6 +1559,29 @@ export const baseChinese = {
   Options: '选项',
   Output: '输出',
   'Built-in': '内置',
+  'Built-in tools': '内置工具',
+  'Read files of the workspace.': '读取工作区的文件。',
+  'Write files of the workspace.': '写入工作区的文件。',
+  'Replace one exact text in a file.': '替换文件中的一段确切文本。',
+  'Search files by content and by name.': '按内容和名称搜索文件。',
+  'Run the shell commands that the patterns allow.':
+    '运行模式允许的 shell 命令。',
+  'Allowed commands': '允许的命令',
+  'Denied commands': '禁止的命令',
+  'New allowed command': '新的允许命令',
+  'New denied command': '新的禁止命令',
+  'Add allowed command': '添加允许命令',
+  'Add denied command': '添加禁止命令',
+  '* matches every command. Write a command prefix.':
+    '* 会匹配所有命令。请写一个命令前缀。',
+  'A pattern is a command prefix. A final * means any arguments. A deny pattern wins over an allow pattern.':
+    '模式是命令前缀。末尾的 * 表示任意参数。禁止模式优先于允许模式。',
+  'Choose an agent CLI to pick its built-in tools.':
+    '请选择智能体 CLI 以选择其内置工具。',
+  'The agent CLI {provider} has no built-in tools.':
+    '智能体 CLI {provider} 没有内置工具。',
+  'These built-in tools share YAML through an anchor or alias. Edit them in YAML.':
+    '这些内置工具通过锚点或别名共享 YAML。请在 YAML 中编辑。',
   'The agent CLI runs as a restricted user, on a host or worker with a sandbox.':
     '智能体 CLI 以受限用户身份运行在带有沙箱的主机或 Worker 上。',
   'Require a specific output format': '要求特定的输出格式',

@@ -1653,6 +1653,32 @@ export const baseFrench = {
   Options: 'Options',
   Output: 'Sortie',
   'Built-in': 'Intégré',
+  'Built-in tools': 'Outils intégrés',
+  'Read files of the workspace.': 'Lire les fichiers de l’espace de travail.',
+  'Write files of the workspace.':
+    'Écrire les fichiers de l’espace de travail.',
+  'Replace one exact text in a file.':
+    'Remplacer un texte exact dans un fichier.',
+  'Search files by content and by name.':
+    'Rechercher des fichiers par contenu et par nom.',
+  'Run the shell commands that the patterns allow.':
+    'Exécuter les commandes shell que les motifs autorisent.',
+  'Allowed commands': 'Commandes autorisées',
+  'Denied commands': 'Commandes interdites',
+  'New allowed command': 'Nouvelle commande autorisée',
+  'New denied command': 'Nouvelle commande interdite',
+  'Add allowed command': 'Ajouter une commande autorisée',
+  'Add denied command': 'Ajouter une commande interdite',
+  '* matches every command. Write a command prefix.':
+    '* correspond à toutes les commandes. Écrivez un préfixe de commande.',
+  'A pattern is a command prefix. A final * means any arguments. A deny pattern wins over an allow pattern.':
+    'Un motif est un préfixe de commande. Un * final accepte tous les arguments. Un motif interdit l’emporte sur un motif autorisé.',
+  'Choose an agent CLI to pick its built-in tools.':
+    'Choisissez une CLI d’agent pour choisir ses outils intégrés.',
+  'The agent CLI {provider} has no built-in tools.':
+    'La CLI d’agent {provider} n’a aucun outil intégré.',
+  'These built-in tools share YAML through an anchor or alias. Edit them in YAML.':
+    'Ces outils intégrés partagent du YAML par une ancre ou un alias. Modifiez-les en YAML.',
   'The agent CLI runs as a restricted user, on a host or worker with a sandbox.':
     'La CLI de l’agent s’exécute en tant qu’utilisateur restreint, sur un hôte ou un worker doté d’un bac à sable.',
   'Require a specific output format': 'Exiger un format de sortie précis',

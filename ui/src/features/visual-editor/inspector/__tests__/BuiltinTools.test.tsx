@@ -1,0 +1,338 @@
+// Copyright The Dagu Authors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
+import { useCallback, useMemo, useState } from 'react';
+import { MemoryRouter } from 'react-router-dom';
+import { describe, expect, it, vi } from 'vitest';
+import {
+  ValidationIssueSeverity,
+  ValidationIssueSource,
+} from '@/api/v1/schema';
+import type { DagEditOp, ValidationIssue } from '../../contracts';
+import { parseDagDoc, parseDagDocLenient, resolveStepNames } from '../../doc';
+import { useEditSession, type EditSession } from '../../useEditSession';
+import { ParametersSection } from '../sections/Parameters';
+import { realSchema } from './realSchema';
+
+// The Model section of a step reads its model choices, which these tests
+// leave unread.
+vi.mock('@/hooks/api', async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  useQuery: () => ({ data: undefined, error: undefined, mutate: vi.fn() }),
+}));
+
+/** The YAML of a DAG with one agent.run step of provider and `with` lines. */
+function agent(provider: string, ...lines: string[]): string {
+  return [
+    'steps:',
+    '  - name: s',
+    '    action: agent.run',
+    '    with:',
+    `      provider: ${provider}`,
+    '      prompt: hi',
+    ...lines.map((line) => `      ${line}`),
+    '',
+  ].join('\n');
+}
+
+const issue = (field: string, message: string): ValidationIssue => ({
+  severity: ValidationIssueSeverity.error,
+  source: ValidationIssueSource.build,
+  message,
+  stepPath: 'steps[0]',
+  fieldPath: `steps[0].${field}`,
+});
+
+/**
+ * Renders the Tools section of the first step of text as the editor does:
+ * each edit goes through an edit session, and the step is parsed back from
+ * the text.
+ */
+function setup(
+  text: string,
+  options: {
+    readOnly?: boolean;
+    fieldIssues?: Record<string, ValidationIssue[]>;
+  } = {}
+) {
+  const doc = { text, session: null as EditSession | null };
+  function Editor() {
+    const [shown, setShown] = useState(text);
+    doc.text = shown;
+    const model = useMemo(() => parseDagDocLenient(shown), [shown]);
+    const names = useMemo(() => resolveStepNames(model), [model]);
+    const session = useEditSession({ text: shown, setText: setShown, names });
+    doc.session = session;
+    const onEdit = useCallback((op: DagEditOp) => session.apply(op), [session]);
+    return (
+      <ParametersSection
+        step={model.steps[0]!}
+        readOnly={options.readOnly ?? false}
+        onEdit={onEdit}
+        fieldIssues={options.fieldIssues ?? {}}
+        schema={realSchema!}
+        customActions={[]}
+        docText={shown}
+        candidates={[]}
+        keys={['dags', 'tools', 'mcp_servers']}
+      />
+    );
+  }
+  render(<Editor />, { wrapper: MemoryRouter });
+  return {
+    text: () => doc.text,
+    tools: () =>
+      (parseDagDoc(doc.text).steps[0]?.value.with as Record<string, unknown>)
+        .tools,
+    apply: (op: DagEditOp) => act(() => void doc.session!.apply(op)),
+  };
+}
+
+const block = () =>
+  document.querySelector<HTMLElement>('[data-field-path="with.tools"]')!;
+const box = (tool: string) =>
+  within(block()).getByRole('checkbox', { name: tool });
+const input = (name: string) => within(block()).getByRole('textbox', { name });
+
+function addPattern(list: 'allowed' | 'denied', pattern: string) {
+  fireEvent.change(input(`New ${list} command`), {
+    target: { value: pattern },
+  });
+  fireEvent.keyDown(input(`New ${list} command`), { key: 'Enter' });
+}
+
+describe.skipIf(!realSchema)('built-in tools of an agent step', () => {
+  it('offers the tools of claude under the Built-in label', () => {
+    setup(agent('claude'));
+
+    expect(within(block()).getByText('Built-in tools')).toBeVisible();
+    expect(
+      within(block()).getByText('Built-in', { selector: 'span' })
+    ).toBeVisible();
+    for (const tool of ['read', 'write', 'edit', 'search']) {
+      expect(box(tool)).not.toBeChecked();
+    }
+    expect(input('New allowed command')).toBeVisible();
+    expect(input('New denied command')).toBeVisible();
+  });
+
+  it.each(['read', 'write', 'edit', 'search'])(
+    'writes %s: true and removes it again',
+    (tool) => {
+      const { text, tools } = setup(agent('claude'));
+
+      fireEvent.click(box(tool));
+      expect(tools()).toEqual({ builtin: { [tool]: true } });
+      expect(box(tool)).toBeChecked();
+
+      // The maps that the removal empties go with it.
+      fireEvent.click(box(tool));
+      expect(text()).toBe(agent('claude'));
+    }
+  );
+
+  it('writes the command patterns of shell', () => {
+    const { text, tools } = setup(agent('claude'));
+
+    addPattern('allowed', ' git diff * ');
+    addPattern('allowed', 'go test *');
+    addPattern('denied', 'git push');
+    expect(tools()).toEqual({
+      builtin: {
+        shell: { allow: ['git diff *', 'go test *'], deny: ['git push'] },
+      },
+    });
+
+    fireEvent.click(
+      within(block()).getByRole('button', { name: 'Remove git diff *' })
+    );
+    expect(tools()).toEqual({
+      builtin: { shell: { allow: ['go test *'], deny: ['git push'] } },
+    });
+
+    fireEvent.click(
+      within(block()).getByRole('button', { name: 'Remove git push' })
+    );
+    fireEvent.click(
+      within(block()).getByRole('button', { name: 'Remove go test *' })
+    );
+    expect(text()).toBe(agent('claude'));
+  });
+
+  it('refuses a pattern that matches every command', () => {
+    const { tools } = setup(agent('claude'));
+
+    fireEvent.change(input('New allowed command'), { target: { value: '*' } });
+    const add = within(block()).getByRole('button', {
+      name: 'Add allowed command',
+    });
+    expect(add).toBeDisabled();
+    expect(
+      within(block()).getByText(
+        '* matches every command. Write a command prefix.'
+      )
+    ).toBeVisible();
+
+    fireEvent.change(input('New allowed command'), { target: { value: ' ' } });
+    expect(add).toBeDisabled();
+    fireEvent.keyDown(input('New allowed command'), { key: 'Enter' });
+    expect(tools()).toBeUndefined();
+  });
+
+  // Each edit touches its own key: comments and other keys stay.
+  it('keeps comments and the rest of the tool map', () => {
+    const before = agent(
+      'claude',
+      '# The tools of the CLI.',
+      'tools:',
+      '  builtin:',
+      '    read: true # always',
+      '    shell:',
+      '      allow:',
+      '        - git diff * # review only'
+    );
+    const { text } = setup(before);
+
+    fireEvent.click(box('search'));
+    addPattern('allowed', 'go test *');
+
+    expect(text()).toBe(
+      agent(
+        'claude',
+        '# The tools of the CLI.',
+        'tools:',
+        '  builtin:',
+        '    read: true # always',
+        '    shell:',
+        '      allow:',
+        '        - git diff * # review only',
+        '        - go test *',
+        '    search: true'
+      )
+    );
+  });
+
+  it('follows a switch of the provider', () => {
+    const { apply } = setup(
+      agent('claude', 'tools: { builtin: { read: true } }')
+    );
+    expect(box('read')).toBeChecked();
+
+    apply({
+      kind: 'setStepField',
+      step: 'steps[0]',
+      path: ['with', 'provider'],
+      value: 'codex',
+    });
+    expect(
+      within(block()).getByText('The agent CLI codex has no built-in tools.')
+    ).toBeVisible();
+    expect(within(block()).queryByRole('checkbox')).toBeNull();
+    expect(within(block()).queryByRole('textbox')).toBeNull();
+
+    apply({
+      kind: 'setStepField',
+      step: 'steps[0]',
+      path: ['with', 'provider'],
+      value: ' claude ',
+    });
+    expect(box('read')).toBeChecked();
+  });
+
+  it('says that codex has no built-in tools, with the error of a pick', () => {
+    setup(agent('codex', 'tools: { builtin: { read: true } }'), {
+      fieldIssues: {
+        'with.tools.builtin.read': [
+          issue(
+            'with.tools.builtin.read',
+            'the provider "codex" has no built-in tool "read"'
+          ),
+        ],
+      },
+    });
+
+    expect(
+      within(block()).getByText('The agent CLI codex has no built-in tools.')
+    ).toBeVisible();
+    expect(within(block()).getByRole('alert')).toHaveTextContent(
+      'the provider "codex" has no built-in tool "read"'
+    );
+  });
+
+  // A value that the server rejects shows its error at its place.
+  it.each([
+    ["'*'", 'with.tools.builtin.shell.allow[0]'],
+    ['""', 'with.tools.builtin.shell.allow[0]'],
+  ])('shows the error of the pattern %s', (pattern, field) => {
+    const message =
+      'a command pattern must be a command prefix; an empty pattern and * are not valid';
+    setup(
+      agent('claude', `tools: { builtin: { shell: { allow: [${pattern}] } } }`),
+      { fieldIssues: { [field]: [issue(field, message)] } }
+    );
+
+    const allow = block().querySelector<HTMLElement>(
+      '[data-field-path="with.tools.builtin.shell.allow"]'
+    )!;
+    expect(within(allow).getByRole('alert')).toHaveTextContent(message);
+    expect(allow.querySelector(`[data-field-path="${field}"]`)).not.toBeNull();
+  });
+
+  it('leaves shell: true to the YAML editor, with its error', () => {
+    const field = 'with.tools.builtin.shell';
+    const message =
+      'shell must be an object with allow and deny; the value true is not valid because it allows every command';
+    setup(agent('claude', 'tools: { builtin: { read: true, shell: true } }'), {
+      fieldIssues: { [field]: [issue(field, message)] },
+    });
+
+    const shell = block().querySelector<HTMLElement>(
+      `[data-field-path="${field}"]`
+    )!;
+    expect(within(shell).getByText('Edit this in YAML')).toBeVisible();
+    expect(within(shell).getByRole('alert')).toHaveTextContent(message);
+    expect(within(shell).queryByRole('textbox')).toBeNull();
+    expect(box('read')).toBeChecked();
+  });
+
+  it('leaves a tool map that shares YAML to the YAML editor', () => {
+    setup(
+      [
+        'x-tools: &tools',
+        '  builtin: { read: true }',
+        'steps:',
+        '  - name: s',
+        '    action: agent.run',
+        '    with:',
+        '      provider: claude',
+        '      prompt: hi',
+        '      tools: *tools',
+        '',
+      ].join('\n')
+    );
+
+    expect(
+      within(block()).getByText(
+        'These built-in tools share YAML through an anchor or alias. Edit them in YAML.'
+      )
+    ).toBeVisible();
+    expect(within(block()).queryByRole('checkbox')).toBeNull();
+  });
+
+  it('shows the tools read-only', () => {
+    setup(
+      agent(
+        'claude',
+        'tools: { builtin: { read: true, shell: { allow: [git diff *] } } }'
+      ),
+      { readOnly: true }
+    );
+
+    expect(box('read')).toBeDisabled();
+    expect(box('read')).toBeChecked();
+    expect(within(block()).getByText('git diff *')).toBeVisible();
+    expect(within(block()).queryByRole('textbox')).toBeNull();
+    expect(within(block()).queryByRole('button')).toBeNull();
+  });
+});

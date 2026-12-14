@@ -57,6 +57,7 @@ import {
 } from '../withSchema';
 import { McpServersSection } from './McpServers';
 import { MCP_SERVERS_PROPERTY, mcpServersRefusal } from './mcpServerEntries';
+import { BuiltinTools, TOOLS_PROPERTY } from './tools/BuiltinTools';
 
 export interface ParametersSectionProps extends SectionProps {
   schema: JSONSchema;
@@ -271,8 +272,8 @@ export function OtherKeys({
  * changed value that a field owns whole (`sendWhole`). Keys that the
  * schema does not know are shown read-only and kept. Large schemas show
  * their essential fields only; `router.route` shows `value` and a route
- * table. An AI step shows its MCP servers below the form. With `keys`,
- * the form edits those keys alone.
+ * table. An AI step shows its MCP servers below the form, and an agent
+ * step its built-in tools. With `keys`, the form edits those keys alone.
  */
 export function ParametersSection({
   step,
@@ -314,14 +315,26 @@ export function ParametersSection({
     if (keys) {
       delete form.description;
     }
-    // The MCP servers of an AI step have a section of their own.
-    if (modelAction && form.properties?.[MCP_SERVERS_PROPERTY]) {
+    // The MCP servers of an AI step, and the built-in tools of an agent
+    // step, have blocks of their own.
+    if (modelAction && form.properties) {
       const properties = { ...form.properties };
       delete properties[MCP_SERVERS_PROPERTY];
+      if (modelAction === 'agent.run') delete properties[TOOLS_PROPERTY];
       form.properties = properties;
     }
     return form;
   }, [fullSchema, large, isRouter, modelAction, keys]);
+
+  const showsBuiltinTools =
+    modelAction === 'agent.run' && (!keys || keys.includes(TOOLS_PROPERTY));
+  const builtinToolsShared = useMemo(
+    () =>
+      showsBuiltinTools &&
+      docText !== undefined &&
+      stepFieldShared(docText, step.key, ['with', TOOLS_PROPERTY]),
+    [showsBuiltinTools, docText, step.key]
+  );
 
   const showsMcpServers =
     modelAction !== null && (!keys || keys.includes(MCP_SERVERS_PROPERTY));
@@ -573,6 +586,15 @@ export function ParametersSection({
         showErrorList={false}
         onChange={onChange}
       />
+      {showsBuiltinTools && (
+        <BuiltinTools
+          value={step.value.with}
+          shared={builtinToolsShared}
+          readOnly={readOnly}
+          fieldIssues={fieldIssues}
+          edit={editAtOnce}
+        />
+      )}
       {modelAction && showsMcpServers && (
         <McpServersSection
           action={modelAction}
