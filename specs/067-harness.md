@@ -243,7 +243,7 @@ does ([Spec 090](090-agent-tools.md#skill-errors)): a skill that does not
 exist or breaks the format of Spec 096 is refused, and so are skills above the
 limits of a step. The run records the name, description and hash of each,
 and a step on a worker gets their files as
-[Spec 092](092-agent-workers.md) states.
+[Spec 091](091-agent-node.md#the-contract) states.
 
 Every provider a step with skills may run, fallbacks included, must run on the
 host: not in a container, not on a node target, not as a remote ACP agent, and
@@ -261,24 +261,26 @@ skills installer puts skills for the attempt's CLI (for example
 `.claude/skills/<name>`), or `.agents/skills/<name>` for a provider that has
 none. Dagu reads a skill of the skills directory as it is at that moment and
 copies its whole folder. A file with an execute bit keeps it in the copy, so
-the agent can run a script of the skill directly. It installs a skill from GitHub with the skills
-installer. A lockfile in the `dagu` binary pins the installer and every
-package it loads; npm installs them once per tools directory and checks each
-against its integrity hash. Dagu then publishes the complete skill directory.
-A tag is fetched as `refs/tags/<tag>`, never as a branch of the same name, and
-a commit must match the fetched commit exactly. A source without a revision
-uses the repository's default branch.
+the agent can run a script of the skill directly. Dagu installs a skill from
+GitHub with the skills installer. A lockfile in the `dagu` binary pins the
+installer and every package it loads; npm installs them once per tools
+directory and checks each against its integrity hash. Dagu then publishes the
+complete skill directory. A tag is fetched as `refs/tags/<tag>`, never as a
+branch of the same name, and a commit must match the fetched commit exactly. A
+source without a revision uses the repository's default branch.
 
 An existing skill directory with identical contents is reused. The comparison
-ignores entries the installer never copies: files named `metadata.json` and
-directories named `.git`, `__pycache__` or `__pypackages__`. A directory
-that Dagu published earlier, and that has not changed since, is replaced with
-the new contents. Any other existing directory is left in place and the step
-fails. A directory Dagu published from the same full commit SHA with the same
-installer, unchanged since, is reused without installing again, so it needs no
-network. The prompt of each attempt ends with a line that asks the agent to
-load the skills, and names each skill with the absolute path of its
-`SKILL.md`, so an agent without its own skill discovery can read it.
+ignores directories named `__pycache__` or `__pypackages__`, which running a
+skill can create. For a skill from GitHub, it also ignores the other entries
+that the installer never copies: files named `metadata.json` and directories
+named `.git`. A directory that Dagu published earlier, and that has not
+changed since, is replaced with the new contents. Any other existing directory
+is left in place and the step fails. A directory Dagu published from the same
+full commit SHA with the same installer, unchanged since, is reused without
+installing again, so it needs no network. The prompt of each attempt ends with
+a line that asks the agent to load the skills, and names each skill with the
+absolute path of the `SKILL.md` of its copy, so an agent without its own skill
+discovery can read it.
 
 npm and the installer receive only the host, proxy, certificate and npm
 settings of the step's environment, not workflow variables or secrets. Unless
