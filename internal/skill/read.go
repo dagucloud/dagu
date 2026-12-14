@@ -514,7 +514,7 @@ func build(ctx context.Context, loc location, name string, entries []entry, fold
 			continue
 		}
 		total += e.size
-		file := File{Path: e.rel, Size: e.size, Text: IsTextPath(e.rel)}
+		file := File{Path: e.rel, Size: e.size, Text: IsTextPath(e.rel), Executable: e.mode&0o111 != 0}
 		rel := filepath.FromSlash(e.rel)
 		switch {
 		case e.size > MaxFileBytes:

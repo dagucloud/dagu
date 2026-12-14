@@ -40,7 +40,9 @@ func validHarnessSkillRevision(revision string) bool {
 		!strings.HasSuffix(revision, ".") && !strings.Contains(revision+"/", ".lock/")
 }
 
-// ParseHarnessSkills checks literal skill declarations at load and execution.
+// ParseHarnessSkills checks literal skill declarations at load and execution
+// and returns the skills from GitHub. Skill names are checked only for
+// duplicates; Step.HarnessSkills holds those skills.
 func ParseHarnessSkills(raw any) ([]HarnessSkill, error) {
 	var list []any
 	switch v := raw.(type) {
@@ -51,15 +53,25 @@ func ParseHarnessSkills(raw any) ([]HarnessSkill, error) {
 			list = append(list, item)
 		}
 	default:
-		return nil, fmt.Errorf("skills must be an array of objects")
+		return nil, fmt.Errorf("skills must be an array of skill names and objects")
 	}
 
 	seen := make(map[string]bool)
 	skills := make([]HarnessSkill, 0, len(list))
 	for i, item := range list {
+		// A string names a skill of the skills directory, which the loader
+		// reads into Step.HarnessSkills.
+		if name, ok := item.(string); ok {
+			name = strings.TrimSpace(name)
+			if seen[name] {
+				return nil, fmt.Errorf("skills[%d] duplicates skill name %q", i, name)
+			}
+			seen[name] = true
+			continue
+		}
 		entry, ok := item.(map[string]any)
 		if !ok {
-			return nil, fmt.Errorf("skills[%d] must be an object", i)
+			return nil, fmt.Errorf("skills[%d] must be a skill name or an object", i)
 		}
 		for key := range entry {
 			if key != "source" && key != "name" {

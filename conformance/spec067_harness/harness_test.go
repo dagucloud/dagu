@@ -6,6 +6,7 @@ package spec067_harness_test
 
 import (
 	"fmt"
+	"path/filepath"
 	"testing"
 
 	"github.com/dagucloud/dagu/v2/conformance/harness"
@@ -356,7 +357,7 @@ steps:
       provider: mycli
       prompt: hi
       skills:` + skill,
-			wantStderr: `harness skills are not supported for provider "mycli"`,
+			wantStderr: `harness skills from GitHub are not supported for provider "mycli"`,
 		},
 		{
 			name: "skills on a fallback provider",
@@ -417,6 +418,38 @@ steps:
 			result.ExpectStderrContains(tc.wantStderr)
 		})
 	}
+}
+
+// A harness.run step names skills of the skills directory for any provider
+// that runs on this host. Before the attempt, Dagu copies each skill into the
+// shared skills folder of the working directory, for a provider that has no
+// folder of its own, and the prompt ends with the path of each SKILL.md.
+func TestHarnessProjectSkills(t *testing.T) {
+	t.Parallel()
+	dagu := harness.NewRunner(t)
+	writeFakeHarnessScripts(dagu)
+	dagu.WriteFile("skills/refund-policy/SKILL.md", "---\nname: refund-policy\ndescription: Refund rules. Use when a customer asks for a refund.\n---\nRefund within 30 days.\n")
+	dagu.WriteFile("agent/keep.txt", "")
+	dagu.WriteFile("reply.yaml", fmt.Sprintf(`harnesses:
+  fake:
+    binary: sh
+    prefix_args: [%q]
+working_dir: %q
+steps:
+  - id: reply
+    action: harness.run
+    with:
+      provider: fake
+      prompt: Draft the reply.
+      skills: [refund-policy]
+`, dagu.ProjectPath("scripts/fake_ok.sh"), dagu.ProjectPath("agent")))
+	// The skills directory is the folder skills of the DAGs directory.
+	env := []string{"DAGU_DAGS_DIR=" + dagu.ProjectPath(".")}
+	result := dagu.RunWithEnv(env, "start", "reply.yaml")
+	result.ExpectExitCode(0)
+	skillFile := filepath.Join(dagu.ProjectPath("agent"), ".agents", "skills", "refund-policy", "SKILL.md")
+	requireContainsAll(t, stepStdout(t, result.Stdout(), 0), "ARG:Draft the reply.", "refund-policy at "+skillFile)
+	dagu.ExpectFileContains("agent/.agents/skills/refund-policy/SKILL.md", "Refund within 30 days.")
 }
 
 func TestHarnessPromptFiles(t *testing.T) {

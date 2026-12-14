@@ -44,27 +44,33 @@ func inferHarnessSkillTools(dag *ir.DAG) error {
 		if err != nil {
 			return fmt.Errorf("step %q with.skills: %w", step.Name, err)
 		}
-		if len(skills) == 0 {
+		if len(skills) == 0 && len(step.HarnessSkills) == 0 {
 			continue
 		}
-		for _, skill := range skills {
+		declared := slices.Clone(skills)
+		for _, entry := range step.HarnessSkills {
+			declared = append(declared, ir.HarnessSkill{Name: entry.Name})
+		}
+		for _, skill := range declared {
 			if prev, ok := sources[skill.Name]; ok && prev != skill.Source {
-				return fmt.Errorf("step %q: skill %q is declared from both %q and %q; use one source per skill name in a DAG", step.Name, skill.Name, prev, skill.Source)
+				return fmt.Errorf("step %q: skill %q is declared from both %s and %s; use one source per skill name in a DAG",
+					step.Name, skill.Name, skillSource(prev), skillSource(skill.Source))
 			}
 			sources[skill.Name] = skill.Source
 		}
 		if dag.Container != nil || step.Container != nil || step.Nodes != nil {
 			return fmt.Errorf("step %q: skills require host-local harness execution", step.Name)
 		}
-		if err := validateSkillProvider(dag.Harnesses, cfg); err != nil {
+		fromGitHub := len(skills) > 0
+		if err := validateSkillProvider(dag.Harnesses, cfg, fromGitHub); err != nil {
 			return fmt.Errorf("step %q: %w", step.Name, err)
 		}
 		for _, fallback := range fallbacks {
-			if err := validateSkillProvider(dag.Harnesses, fallback); err != nil {
+			if err := validateSkillProvider(dag.Harnesses, fallback, fromGitHub); err != nil {
 				return fmt.Errorf("step %q fallback: %w", step.Name, err)
 			}
 		}
-		needed = true
+		needed = needed || fromGitHub
 	}
 	if !needed {
 		return nil
@@ -72,14 +78,30 @@ func inferHarnessSkillTools(dag *ir.DAG) error {
 	return addHarnessSkillNode(dag)
 }
 
-func validateSkillProvider(defs ir.HarnessDefinitions, cfg map[string]any) error {
+// skillSource describes the source of a harness skill in an error. A skill of
+// the skills directory has no source.
+func skillSource(source string) string {
+	if source == "" {
+		return "the skills directory"
+	}
+	return strconv.Quote(source)
+}
+
+// validateSkillProvider checks that the provider of an attempt can take the
+// skills of its step. Any provider that runs on this host takes skills of the
+// skills directory; skills from GitHub also need a built-in CLI that the
+// skills installer knows.
+func validateSkillProvider(defs ir.HarnessDefinitions, cfg map[string]any, fromGitHub bool) error {
 	provider, _ := cfg["provider"].(string)
 	// Variable-selected providers are checked again after runtime resolution.
 	if strings.Contains(provider, "${") {
 		return nil
 	}
-	if _, ok := ir.HarnessSkillAgent(provider); !ok || !ir.IsEffectiveBuiltinCLIHarnessProvider(provider, defs) {
-		return fmt.Errorf("harness skills are not supported for provider %q; use a supported built-in host-local CLI provider", provider)
+	if def := defs[provider]; def != nil && def.IsRemote() {
+		return fmt.Errorf("harness skills are not supported for remote ACP agent %q; use a provider that runs on this host", provider)
+	}
+	if _, ok := ir.HarnessSkillAgent(provider); fromGitHub && (!ok || !ir.IsEffectiveBuiltinCLIHarnessProvider(provider, defs)) {
+		return fmt.Errorf("harness skills from GitHub are not supported for provider %q; use a supported built-in host-local CLI provider, or a skill of the skills directory", provider)
 	}
 	if provider == "opencode" && cfg["managed"] == true {
 		return fmt.Errorf("harness skills do not support managed OpenCode; set managed: false")

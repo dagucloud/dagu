@@ -19,7 +19,7 @@ const (
 	ReadSkillFileToolName = "read_skill_file"
 )
 
-// SkillEntry is one skill of a chat step or of an agent step, as the loader
+// SkillEntry is one skill of a chat, agent, or harness step, as the loader
 // found it when it read and checked the folder (Spec 096). The run records
 // the entry and no content of the skill: a step reads the skill from the
 // skills directory of the run's project when it starts.
@@ -42,8 +42,8 @@ type SkillDefinition struct {
 	Hash string `json:"hash,omitempty"`
 }
 
-// SkillEntries returns the skills that the llm block, the chat and agent steps
-// and the handlers of the DAGs and of their local DAGs list, each name once, sorted by name. A load of a
+// SkillEntries returns the skills that the llm block, the chat, agent, and
+// harness steps and the handlers of the DAGs and of their local DAGs list, each name once, sorted by name. A load of a
 // DAG with the entries of the DAG it was built from gives each step the skills
 // that the run received.
 func SkillEntries(dags ...*DAG) []SkillEntry {
@@ -86,6 +86,7 @@ func (d *DAG) collectSkills(byName map[string]SkillEntry) {
 		if step.AgentRun != nil && step.AgentRun.CLI != nil {
 			add(step.AgentRun.CLI.Skills)
 		}
+		add(step.HarnessSkills)
 		if step.Foreach != nil {
 			for i := range step.Foreach.Steps {
 				addStep(&step.Foreach.Steps[i])

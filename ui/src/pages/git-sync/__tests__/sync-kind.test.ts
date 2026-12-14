@@ -19,6 +19,7 @@ describe('sync-kind', () => {
       'a2a-publishing',
       'doc',
       'doc-asset',
+      'skill',
       'file',
     ]);
     for (const kind of syncKindFilters) {
@@ -39,6 +40,7 @@ describe('sync-kind', () => {
     expect(normalizeSyncItemKind(SyncItemKind.doc)).toBe('doc');
     expect(normalizeSyncItemKind(SyncItemKind.doc_asset)).toBe('doc-asset');
     expect(normalizeSyncItemKind(SyncItemKind.file)).toBe('file');
+    expect(normalizeSyncItemKind(SyncItemKind.skill)).toBe('skill');
     expect(normalizeSyncItemKind(SyncItemKind.calendar)).toBe('calendar');
     expect(normalizeSyncItemKind(SyncItemKind.a2a_publishing)).toBe(
       'a2a-publishing'

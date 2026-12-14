@@ -57,6 +57,9 @@ export const gitSyncMessages = defineMessages({
       'An admin can sync the DAGs and Wiki pages of this project with a Git repository in its Git sync settings.',
     'Set up Git sync': 'Set up Git sync',
     'Edit settings': 'Edit settings',
+    'skill file': 'skill file',
+    'skill files': 'skill files',
+    skill: 'skill',
   },
   'zh-CN': {
     'Loading the settings...': '正在加载设置...',
@@ -108,6 +111,9 @@ export const gitSyncMessages = defineMessages({
       '管理员可以在此项目的 Git 同步设置中，将其 DAG 和 Wiki 页面与 Git 仓库同步。',
     'Set up Git sync': '设置 Git 同步',
     'Edit settings': '编辑设置',
+    'skill file': '技能文件',
+    'skill files': '技能文件',
+    skill: '技能',
   },
   ja: {
     'Loading the settings...': '設定を読み込んでいます...',
@@ -161,6 +167,9 @@ export const gitSyncMessages = defineMessages({
       '管理者は、このプロジェクトの Git 同期の設定で、DAG と Wiki ページを Git リポジトリと同期できます。',
     'Set up Git sync': 'Git 同期を設定',
     'Edit settings': '設定を編集',
+    'skill file': 'スキルファイル',
+    'skill files': 'スキルファイル',
+    skill: 'スキル',
   },
   de: {
     'Loading the settings...': 'Einstellungen werden geladen …',
@@ -218,6 +227,9 @@ export const gitSyncMessages = defineMessages({
       'Ein Administrator kann die DAGs und Wiki-Seiten dieses Projekts in seinen Git-Sync-Einstellungen mit einem Git-Repository synchronisieren.',
     'Set up Git sync': 'Git-Sync einrichten',
     'Edit settings': 'Einstellungen bearbeiten',
+    'skill file': 'Skill-Datei',
+    'skill files': 'Skill-Dateien',
+    skill: 'Skill',
   },
   fr: {
     'Loading the settings...': 'Chargement des réglages…',
@@ -274,5 +286,8 @@ export const gitSyncMessages = defineMessages({
       'Un administrateur peut synchroniser les DAG et les pages Wiki de ce projet avec un dépôt Git dans ses réglages de synchronisation Git.',
     'Set up Git sync': 'Configurer la synchronisation Git',
     'Edit settings': 'Modifier les réglages',
+    'skill file': 'fichier de compétence',
+    'skill files': 'fichiers de compétence',
+    skill: 'compétence',
   },
 });

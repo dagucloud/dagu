@@ -2852,7 +2852,20 @@ steps:
       skills:
         - source: obra/superpowers@22f0b463e7a5e579904dd6211a520321035526f7
           name: test-driven-development
+        - refund-policy
 `,
+		},
+		{
+			name: "RejectSkillNameWithUpperCase",
+			spec: `
+steps:
+  - action: harness.run
+    with:
+      prompt: Draft the reply
+      provider: claude
+      skills: [Refund-Policy]
+`,
+			wantErr: "steps",
 		},
 		{
 			name: "RejectSkillsInHarnessDefaults",

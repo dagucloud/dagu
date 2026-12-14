@@ -11,6 +11,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	goruntime "runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -253,6 +254,69 @@ func TestFetchSkillFiles(t *testing.T) {
 	got, err = readSkill(t, files, "child", "review", "tone")
 	require.NoError(t, err)
 	assert.Equal(t, map[string]string{"SKILL.md": "---\nname: tone\ndescription: How to talk.\n---\nBe kind.\n"}, got)
+}
+
+// A worker gets the execute bit of each file of a skill with its bytes, so a
+// script of the skill keeps it on the worker (Spec 091). A change of the bit
+// alone makes a new version, which the worker fetches; a version that it
+// holds already, it reuses.
+func TestFetchSkillFilesExecuteBit(t *testing.T) {
+	if goruntime.GOOS == "windows" {
+		t.Skip("files on Windows have no execute bit")
+	}
+	t.Parallel()
+	r := newSkillRun(t, skillRunOptions{})
+	script := filepath.Join(r.skillsDir, "guide", "scripts", "run.sh")
+	files := newSource(t, r.client, r.run, "claim-1")
+
+	ctx, cancel := context.WithTimeout(context.Background(), hangGuard)
+	defer cancel()
+	for _, perm := range []os.FileMode{0o755, 0o600, 0o755} {
+		require.NoError(t, os.Chmod(script, perm))
+		dir, err := files.SkillsDir(ctx, "agent-dag", "review", "guide")
+		require.NoError(t, err)
+		got, err := os.Stat(filepath.Join(dir, "guide", "scripts", "run.sh"))
+		require.NoError(t, err)
+		assert.Equal(t, perm&0o100, got.Mode().Perm()&0o100, "source mode %o", perm)
+		doc, err := os.Stat(filepath.Join(dir, "guide", "SKILL.md"))
+		require.NoError(t, err)
+		assert.Zero(t, doc.Mode().Perm()&0o111)
+	}
+}
+
+// A worker of an earlier release names the versions that it holds by the
+// hash of the skill alone. The coordinator matches them so, also for a skill
+// with an executable file, so the worker does not run out of transfers.
+func TestFetchSkillFilesOlderWorker(t *testing.T) {
+	t.Parallel()
+	r := newSkillRun(t, skillRunOptions{})
+	require.NoError(t, os.Chmod(filepath.Join(r.skillsDir, "guide", "scripts", "run.sh"), 0o755))
+	sk, err := skill.Read(filepath.Join(r.skillsDir, "guide"))
+	require.NoError(t, err)
+	held, err := hex.DecodeString(sk.Hash)
+	require.NoError(t, err)
+
+	stream := &recordedStream{ctx: t.Context()}
+	require.NoError(t, r.handler.FetchSkillFiles(&coordinatorv1.FetchSkillFilesRequest{
+		WorkerId: r.run.WorkerID, AttemptKey: r.run.AttemptKey, AttemptId: r.run.AttemptID, ClaimToken: "claim-1",
+		DagName: "agent-dag", StepName: "review", SkillName: "guide", SkillHashes: held,
+	}, stream))
+	require.Len(t, stream.chunks, 1)
+	assert.Equal(t, sk.Hash, stream.chunks[0].GetHeldHash())
+}
+
+// recordedStream keeps the chunks that a transfer sends.
+type recordedStream struct {
+	grpc.ServerStream
+	ctx    context.Context
+	chunks []*coordinatorv1.SkillFileChunk
+}
+
+func (s *recordedStream) Context() context.Context { return s.ctx }
+
+func (s *recordedStream) Send(chunk *coordinatorv1.SkillFileChunk) error {
+	s.chunks = append(s.chunks, chunk)
+	return nil
 }
 
 // A run of a project other than the default one gets the skills of the
