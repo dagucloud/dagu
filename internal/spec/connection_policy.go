@@ -189,6 +189,36 @@ func InheritedConnectionErrors(dag *ir.DAG, usable func(name, cli string) error)
 	return errs
 }
 
+// ProtocolEffortErrors returns an effort_unsupported error for each attempt
+// of dag, not of its local DAGs, on a model connection whose CLI does not
+// accept its effort level on the protocol of the connection (Spec 093
+// "CLIs"). inherit adds the attempts that take llm.connection, as under
+// ai.require_connections. protocol returns the protocol of the CLI of use
+// on its connection, or an error that another check reports. Each error
+// names the step and the key.
+func ProtocolEffortErrors(dag *ir.DAG, inherit bool, protocol func(use agentcli.ModelConnection) (connection.Protocol, error)) []error {
+	var errs []error
+	walkSteps(dag, func(step ir.Step, _ string) {
+		attempts := ir.HarnessAttempts(step.ExecutorConfig.Config)
+		for _, use := range agentcli.ModelConnections(step, dag.Harnesses, dag.LLM, inherit) {
+			effort, _ := attempts[use.Attempt]["effort"].(string)
+			cli, ok := agentcli.Lookup(use.Provider)
+			if effort == "" || !ok || cli.Model.ProtocolEfforts == nil || !declaresUse(dag, use) {
+				continue
+			}
+			p, err := protocol(use)
+			if err != nil {
+				continue
+			}
+			if levels, ok := cli.Model.ProtocolEfforts[p]; ok && !slices.Contains(levels, effort) {
+				err := fmt.Errorf("%w on %s", effortUnsupported(use.Provider, levels), p)
+				errs = append(errs, fmt.Errorf("step %q: %w", step.Name, ir.NewValidationError(harnessAttemptField(use.Attempt)+"effort", nil, err)))
+			}
+		}
+	})
+	return errs
+}
+
 // InheritedConnectionRequired returns the connection_required error of use,
 // an attempt that takes llm.connection, whose CLI cannot use it for cause.
 func InheritedConnectionRequired(use agentcli.ModelConnection, cause error) error {

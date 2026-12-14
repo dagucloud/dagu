@@ -31,6 +31,10 @@ func init() {
 				connection.ProtocolAnthropicMessages, connection.ProtocolOpenAIResponses,
 				connection.ProtocolGeminiGenerateContent, connection.ProtocolOpenAIChat,
 			},
+			// @ai-sdk/google takes no level above high.
+			ProtocolEfforts: map[connection.Protocol][]string{
+				connection.ProtocolGeminiGenerateContent: {"low", "medium", "high"},
+			},
 			Conflicts: []string{"attach", "cloud-fork"},
 			HostCheck: checkKiloHost,
 			Use:       useKiloConnection,

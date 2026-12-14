@@ -26,6 +26,9 @@ type ModelAdapter struct {
 	// Efforts are the effort levels that the CLI accepts, from the lowest,
 	// or nil when it accepts every level of Spec 093 "Keys".
 	Efforts []string
+	// ProtocolEfforts are the effort levels, from the lowest, that the CLI
+	// accepts on a protocol where it accepts fewer than Efforts.
+	ProtocolEfforts map[connection.Protocol][]string
 	// Conflicts are the options that change the provider, base URL,
 	// credential, or server of the CLI, which the connection decides
 	// (Spec 093 "Keys").

@@ -234,6 +234,44 @@ steps:
 	}, errs)
 }
 
+// kilo accepts fewer effort levels on gemini-generate-content than on its
+// other protocols. An attempt on a model connection whose CLI does not
+// accept its level on the protocol of the connection fails with
+// effort_unsupported, which names the step, the key, and the protocol
+// (Spec 093 "CLIs").
+func TestProtocolEffortErrors(t *testing.T) {
+	t.Parallel()
+
+	loaded, err := spec.LoadYAML(t.Context(), []byte(`
+steps:
+  - id: gemini
+    action: harness.run
+    with: {provider: kilo, connection: gemini-main, model: gemini-3-pro, effort: xhigh, prompt: Code.}
+  - id: openai
+    action: harness.run
+    with: {provider: kilo, connection: openai-main, model: gpt-5, effort: xhigh, prompt: Code.}
+  - id: agent
+    action: agent.run
+    with: {provider: kilo, connection: gemini-main, model: gemini-3-pro, effort: max, prompt: Code.}
+`))
+	require.NoError(t, err)
+	protocols := map[string]connection.Protocol{
+		"gemini-main": connection.ProtocolGeminiGenerateContent,
+		"openai-main": connection.ProtocolOpenAIChat,
+	}
+	errs := spec.ProtocolEffortErrors(loaded, false, func(use agentcli.ModelConnection) (connection.Protocol, error) {
+		return protocols[use.Name], nil
+	})
+	got := make([]string, 0, len(errs))
+	for _, err := range errs {
+		got = append(got, err.Error())
+	}
+	assert.Equal(t, []string{
+		`step "gemini": field 'with.effort': effort_unsupported: the provider "kilo" accepts the effort levels low, medium, high on gemini-generate-content`,
+		`step "agent": field 'with.effort': effort_unsupported: the provider "kilo" accepts the effort levels low, medium, high on gemini-generate-content`,
+	}, got)
+}
+
 func assertMissingConnections(t *testing.T, want []string, errs []error) {
 	t.Helper()
 	got := make([]string, 0, len(errs))

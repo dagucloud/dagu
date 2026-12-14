@@ -33,6 +33,10 @@ func init() {
 				connection.ProtocolOpenAIChat, connection.ProtocolOpenAIResponses,
 				connection.ProtocolAnthropicMessages, connection.ProtocolGeminiGenerateContent,
 			},
+			// The Gemini API has no level above xhigh.
+			ProtocolEfforts: map[connection.Protocol][]string{
+				connection.ProtocolGeminiGenerateContent: {"low", "medium", "high", "xhigh"},
+			},
 			Conflicts: []string{deepseekPatchFlag},
 			Environ:   deepseekEnvironment,
 			Files:     deepseekConfig,

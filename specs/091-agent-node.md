@@ -1792,7 +1792,8 @@ This version does not give `deepseek`:
   never`, an option of its profile, and `harness.run` puts the arguments of the MCP gateway before
   the profile.
 - `effort: max` on the protocol `gemini-generate-content`: dsh has no level above `xhigh` for the
-  Gemini API, and the attempt fails with the reason `turn_failed` before its first model request.
+  Gemini API, so the run of such a step fails admission with `effort_unsupported` ([Spec
+  093](093-model-connections.md#errors)).
 
 ### Command of `deepseek`
 
