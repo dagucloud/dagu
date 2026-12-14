@@ -23,7 +23,8 @@ const (
 // keeps it with the step, next to the harness.run configuration that the step
 // runs as.
 type AgentRun struct {
-	// Provider is the literal provider of the step. It is an agent provider.
+	// Provider is the literal provider of the step: a built-in CLI or an
+	// entry of harnesses.
 	Provider string `json:"provider,omitempty"`
 	// Connection is the model connection of the step (Spec 093). It is empty
 	// when the step names none.
@@ -48,10 +49,9 @@ type AgentRun struct {
 	// MCPServers are the MCP servers of the step, in the order written (Spec
 	// 095 "One Key"). Empty, not nil, when the key holds an empty list.
 	MCPServers []MCPServer `json:"mcpServers,omitzero"`
-	// PendingKeys lists the keys of the step that this version reads and
-	// does not run yet for its provider, in order. The loader refuses a step
-	// with one, so no saved DAG has it.
-	PendingKeys []string `json:"-"`
+	// ToolCalls reports that the step publishes the output tool_calls: its
+	// provider is a CLI that agent.run drives (Spec 091, "Tool calls").
+	ToolCalls bool `json:"toolCalls,omitempty"`
 }
 
 // AgentCLIConfig holds the tool keys and the skills of an agent.run step.

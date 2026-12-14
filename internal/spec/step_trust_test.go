@@ -601,7 +601,7 @@ steps:
           params:
             ID: ${steps.verify.outputs.verdict}
 `)
-	requireRefusedOnly(t, err)
+	require.NoError(t, err)
 }
 
 // Spec 032, "Secrets": in an agent DAG, an action gets the secrets of its
@@ -872,7 +872,7 @@ func TestStepTrustAgentRunWithoutStepScope(t *testing.T) {
               - id: leaf
                 run: echo ${API_KEY} > /dev/null
 `)
-	requireRefusedOnly(t, err)
+	require.NoError(t, err)
 	assert.False(t, dag.SecretStepScope)
 	assert.False(t, dag.SecretScopeOf(dag.Steps[0]).Allows("GIT_TOKEN"), "the agent.run step gets no secret")
 	assert.True(t, dag.SecretScopeOf(dag.Steps[1]).Allows("GIT_TOKEN"))
