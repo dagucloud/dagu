@@ -734,7 +734,9 @@ func retryReplacedStatusRead(path string, op func() error) error {
 // compactionUnderway reports whether dir holds the temporary file of a
 // compaction, which the compaction renames over the status file.
 func compactionUnderway(dir string) bool {
-	entries, err := fileutil.ReadDir(dir)
+	// A listing that fails, as of a directory that is being removed, is not
+	// retried: the read then looks once more without waiting.
+	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return false
 	}
