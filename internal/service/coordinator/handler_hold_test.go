@@ -1238,6 +1238,27 @@ func TestBoundDispatchGraceCountsFromEnqueue(t *testing.T) {
 	assert.Equal(t, ir.NotStarted, f.status(t, "run-new").Status)
 }
 
+// Without a shared heartbeat store, a worker last heard from just inside the
+// grace keeps its bound run, however the heartbeat time falls within its
+// millisecond.
+func TestBoundDispatchGraceUsesExactLocalHeartbeat(t *testing.T) {
+	t.Parallel()
+
+	f := newHoldFixture(t, holdWait)
+	f.dispatchBound(t, "run-local")
+	f.h.workerHeartbeatStore = nil
+	f.h.startedAt = time.Now().Add(-2 * holdWait)
+	// The heartbeat is 500µs after the cutoff, and 700µs into its
+	// millisecond, so a time cut to the millisecond falls before the cutoff.
+	now := time.UnixMilli(time.Now().Add(2 * holdWait).UnixMilli()).Add(200 * time.Microsecond)
+	f.h.mu.Lock()
+	f.h.heartbeats["tokyo-gw"] = &heartbeatInfo{workerID: "tokyo-gw", lastHeartbeatAt: now.Add(-holdWait + 500*time.Microsecond)}
+	f.h.mu.Unlock()
+
+	f.h.expireGoneWorkerDispatches(t.Context(), now)
+	assert.Equal(t, ir.NotStarted, f.status(t, "run-local").Status)
+}
+
 // The stale heartbeat pass drops a heartbeat record well before the grace
 // ends, and the worker node record then dates the worker's last heartbeat,
 // so the run waits out the grace from then.

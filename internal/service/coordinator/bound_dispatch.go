@@ -51,13 +51,13 @@ func (h *Handler) expireGoneWorkerDispatches(ctx context.Context, now time.Time)
 		return
 	}
 	for _, task := range tasks {
-		record, err := h.lastHeartbeat(ctx, task.BoundNode)
+		record, lastSeen, err := h.lastHeartbeat(ctx, task.BoundNode)
 		var (
 			reason string
 			gone   bool
 		)
 		if err == nil {
-			reason, gone, err = h.boundWorkerGone(ctx, task.BoundNode, record, now, grace)
+			reason, gone, err = h.boundWorkerGone(ctx, task.BoundNode, lastSeen, now, grace)
 		}
 		if err == nil && !gone && record != nil {
 			reason, gone = boundWorkerCannotServe(task, *record)
@@ -94,11 +94,7 @@ func (h *Handler) expireGoneWorkerDispatches(ctx context.Context, now time.Time)
 // not gone, also while it is being removed, since a replacement may take its
 // place. The node record of a worker recorded as online dates only its first
 // heartbeat, so it says nothing of when the worker was last seen.
-func (h *Handler) boundWorkerGone(ctx context.Context, node string, record *dispatch.WorkerHeartbeatRecord, now time.Time, grace time.Duration) (string, bool, error) {
-	var lastSeen time.Time
-	if record != nil {
-		lastSeen = record.LastHeartbeatTime()
-	}
+func (h *Handler) boundWorkerGone(ctx context.Context, node string, lastSeen, now time.Time, grace time.Duration) (string, bool, error) {
 	if lastSeen.IsZero() && h.workerNodes != nil {
 		recorded, err := h.workerNodes.store.Get(ctx, node)
 		switch {
@@ -143,26 +139,28 @@ func boundWorkerCannotServe(task *dispatch.DispatchTask, record dispatch.WorkerH
 	return "", false
 }
 
-// lastHeartbeat returns the last heartbeat record of the worker, as the
-// shared presence store or, without that store, this coordinator's copy
-// holds it, or nil when none is held.
-func (h *Handler) lastHeartbeat(ctx context.Context, workerID string) (*dispatch.WorkerHeartbeatRecord, error) {
+// lastHeartbeat returns the last heartbeat record of the worker and when it
+// arrived, as the shared presence store or, without that store, this
+// coordinator's copy holds them, or nil and the zero time when none is held.
+func (h *Handler) lastHeartbeat(ctx context.Context, workerID string) (*dispatch.WorkerHeartbeatRecord, time.Time, error) {
 	if h.workerHeartbeatStore == nil {
 		h.mu.Lock()
 		defer h.mu.Unlock()
 		info, ok := h.heartbeats[workerID]
 		if !ok {
-			return nil, nil
+			return nil, time.Time{}, nil
 		}
 		return &dispatch.WorkerHeartbeatRecord{
-			WorkerID: workerID, LastHeartbeatAt: info.lastHeartbeatAt.UnixMilli(),
-			Projects: info.projects, Version: info.version,
+			WorkerID: workerID, Projects: info.projects, Version: info.version,
 			ConnectionConsumers: info.connectionConsumers, SandboxMode: info.sandboxMode,
-		}, nil
+		}, info.lastHeartbeatAt, nil
 	}
 	record, err := h.workerHeartbeatStore.Get(ctx, workerID)
 	if errors.Is(err, dispatch.ErrWorkerHeartbeatNotFound) {
-		return nil, nil
+		return nil, time.Time{}, nil
 	}
-	return record, err
+	if err != nil {
+		return nil, time.Time{}, err
+	}
+	return record, record.LastHeartbeatTime(), nil
 }
