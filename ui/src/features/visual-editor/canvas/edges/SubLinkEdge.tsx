@@ -43,6 +43,32 @@ export function subLinkPath(
   return `M ${from.x},${from.y} C ${from.x},${mid} ${to.x},${mid} ${to.x},${to.y}`;
 }
 
+// The drawn link. A move of another node gives the same path, and the link
+// does not draw again.
+const SubLinkPath = memo(function SubLinkPath({
+  id,
+  path,
+}: {
+  id: string;
+  path: string;
+}) {
+  return (
+    <g data-testid="ve-canvas-sub-link">
+      <BaseEdge
+        id={id}
+        path={path}
+        interactionWidth={0}
+        className="stroke-muted-foreground"
+        style={{
+          strokeWidth: 1.25,
+          strokeDasharray: DASHED,
+          pointerEvents: 'none',
+        }}
+      />
+    </g>
+  );
+});
+
 /**
  * The link from a chat or agent step to one of its sub-nodes. It reads the
  * boxes of both ends, so that it follows a drag. It is thin and dashed, has
@@ -57,23 +83,14 @@ function SubLinkEdgeComponent({ id, data }: EdgeProps<CanvasFlowEdge>) {
     return null;
   }
   return (
-    <g data-testid="ve-canvas-sub-link">
-      <BaseEdge
-        id={id}
-        path={subLinkPath(
-          { x: owner.x + link.from.x, y: owner.y + link.from.y },
-          { x: sub.x + link.to.x, y: sub.y + link.to.y },
-          link.side
-        )}
-        interactionWidth={0}
-        className="stroke-muted-foreground"
-        style={{
-          strokeWidth: 1.25,
-          strokeDasharray: DASHED,
-          pointerEvents: 'none',
-        }}
-      />
-    </g>
+    <SubLinkPath
+      id={id}
+      path={subLinkPath(
+        { x: owner.x + link.from.x, y: owner.y + link.from.y },
+        { x: sub.x + link.to.x, y: sub.y + link.to.y },
+        link.side
+      )}
+    />
   );
 }
 

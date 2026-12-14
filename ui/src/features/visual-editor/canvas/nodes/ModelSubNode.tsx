@@ -14,12 +14,14 @@ import { CARD_OUTLINE } from './NodeParts';
 
 /**
  * The round Model node of a chat or agent step: the model, and under it the
- * model connection, else the provider. A compact canvas draws the icon
- * alone. A click opens the Model section of the form of the step.
+ * model connection, else the provider. Above a step, left to right, the
+ * text sits over the icon, so that the link from the step enters the icon
+ * without crossing it. A compact canvas draws the icon alone. A click opens
+ * the Model section of the form of the step.
  */
 function ModelSubNodeComponent({ data }: NodeProps<StepFlowNode>) {
   const { ts } = useI18n();
-  const { compact, onCommand } = useCanvasActions();
+  const { compact, direction, onCommand } = useCanvasActions();
   const { node } = data;
   const sub = node.sub;
   if (!sub?.model) return null;
@@ -28,6 +30,24 @@ function ModelSubNodeComponent({ data }: NodeProps<StepFlowNode>) {
   const shown = more > 0 ? `${model} +${more}` : model;
   const title = [shown, via].filter(Boolean).join('\n');
   const icon = compact ? SUB_COMPACT_SIZE : SUB_ICON_SIZE;
+  const above = direction === 'LR';
+  const label = !compact && (
+    <span className={cn('flex w-full flex-col', above ? 'mb-1' : 'mt-1')}>
+      <span
+        className={cn(
+          'w-full truncate text-center text-xs font-medium leading-4',
+          !name && 'text-muted-foreground'
+        )}
+      >
+        {shown}
+      </span>
+      {via && (
+        <span className="w-full truncate text-center text-[11px] leading-[14px] text-muted-foreground">
+          {via}
+        </span>
+      )}
+    </span>
+  );
   return (
     <button
       type="button"
@@ -44,9 +64,14 @@ function ModelSubNodeComponent({ data }: NodeProps<StepFlowNode>) {
           focus: SLOT_FOCUS.model,
         })
       }
-      className="nodrag nopan group flex h-full w-full cursor-pointer flex-col items-center text-card-foreground outline-none"
+      className={cn(
+        'nodrag nopan group flex h-full w-full cursor-pointer flex-col items-center text-card-foreground outline-none',
+        above && 'justify-end'
+      )}
     >
+      {above && label}
       <span
+        data-testid="ve-model-icon"
         style={{ width: icon, height: icon }}
         className={cn(
           'flex shrink-0 items-center justify-center rounded-full bg-card text-muted-foreground group-hover:text-primary group-focus-visible:ring-2 group-focus-visible:ring-ring',
@@ -55,23 +80,7 @@ function ModelSubNodeComponent({ data }: NodeProps<StepFlowNode>) {
       >
         <Bot className={compact ? 'h-5 w-5' : 'h-6 w-6'} aria-hidden="true" />
       </span>
-      {!compact && (
-        <>
-          <span
-            className={cn(
-              'mt-1 w-full truncate text-center text-xs font-medium leading-4',
-              !name && 'text-muted-foreground'
-            )}
-          >
-            {shown}
-          </span>
-          {via && (
-            <span className="w-full truncate text-center text-[11px] leading-[14px] text-muted-foreground">
-              {via}
-            </span>
-          )}
-        </>
-      )}
+      {!above && label}
     </button>
   );
 }

@@ -22,6 +22,7 @@ import { buildCanvasGraph } from '../graph';
 import { CANVAS_DETAILS_KEY } from '../useCanvasDetails';
 import { statusCardClass } from '../statusStyle';
 import { agentColumns } from '../layout';
+import { SUB_ICON_SIZE, SUB_LEAF_HEIGHT, SUB_LEAF_WIDTH } from '../subRow';
 import { AUTO_FIT_SETTLE_MS } from '../useAutoFit';
 import { neighbourStep } from '../neighbours';
 import type { CanvasKeyHandlers } from '../useCanvasKeymap';
@@ -2489,5 +2490,72 @@ describe('VisualCanvas AI slots', () => {
     ).toBeInTheDocument();
     expect(document.querySelector('[data-shape="add"]')).toBeNull();
     expect(screen.queryByRole('button', { name: /^Add a / })).toBeNull();
+  });
+
+  // The Model link ends at the round icon and never crosses its text: top to
+  // bottom at the side of the icon, left to right under it, where the text
+  // sits over the icon.
+  it('ends the Model link at its icon', () => {
+    const key = 'slot:steps[0]:model';
+    const end = () => {
+      const d = document
+        .getElementById(`${key}>link`)!
+        .getAttribute('d')!
+        .split(/[ ,]/)
+        .map(Number);
+      const at = /translate\((-?[\d.]+)px, (-?[\d.]+)px\)/.exec(
+        nodeWrapper(key).style.transform
+      )!;
+      return {
+        x: d[d.length - 2]! - Number(at[1]),
+        y: d[d.length - 1]! - Number(at[2]),
+      };
+    };
+    const { rerender, props } = renderCanvas({ graph: agentGraph });
+    expect(end()).toEqual({ x: SUB_LEAF_WIDTH / 2, y: SUB_LEAF_HEIGHT });
+    expect(nodeCard(key).lastElementChild).toBe(
+      screen.getByTestId('ve-model-icon')
+    );
+
+    rerender(
+      <UserPreferencesProvider>
+        <VisualCanvas {...props} direction="TB" />
+      </UserPreferencesProvider>
+    );
+    expect(end()).toEqual({
+      x: (SUB_LEAF_WIDTH + SUB_ICON_SIZE) / 2,
+      y: SUB_ICON_SIZE / 2,
+    });
+    expect(nodeCard(key).firstElementChild).toBe(
+      screen.getByTestId('ve-model-icon')
+    );
+  });
+
+  // On a canvas of a run, node keys are step names.
+  it('keeps the gestures of a step named like a sub-node', () => {
+    const { props } = renderCanvas({
+      graph: {
+        nodes: [
+          {
+            key: 'slot:prepare',
+            label: 'slot:prepare',
+            kind: 'run',
+            lane: 'main',
+            issues: { errors: 0, warnings: 0 },
+          },
+        ],
+        edges: [],
+        editableEdges: true,
+      },
+    });
+    fireEvent.click(nodeCard('slot:prepare'));
+    expect(props.onSelect).toHaveBeenLastCalledWith('slot:prepare');
+    fireEvent.doubleClick(nodeCard('slot:prepare'));
+    expect(props.onCommand).toHaveBeenCalledWith({
+      kind: 'openInspector',
+      step: 'slot:prepare',
+    });
+    expect(fireEvent.contextMenu(nodeCard('slot:prepare'))).toBe(false);
+    expect(screen.getByRole('menu')).toBeInTheDocument();
   });
 });
