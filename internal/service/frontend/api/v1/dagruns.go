@@ -2744,7 +2744,7 @@ func (a *API) GetDAGRunSpec(ctx context.Context, request api.GetDAGRunSpecReques
 
 	response := &api.GetDAGRunSpec200JSONResponse{
 		Spec:           string(dag.YamlData),
-		ReferenceScope: a.runSpecReferenceScope(ctx, dag),
+		ReferenceScope: a.readableReferenceScope(ctx, a.runSpecReferenceScope(ctx, dag)),
 	}
 	if dag.Type != "" {
 		response.Type = ptrOf(api.DAGType(dag.Type))

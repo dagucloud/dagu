@@ -398,7 +398,7 @@ func (a *API) GetDAGSpec(ctx context.Context, request api.GetDAGSpecRequestObjec
 		Errors:                errs,
 		Warnings:              dag.BuildWarnings,
 		ValueReferenceNotices: valueReferenceNotices,
-		ReferenceScope:        buildReferenceScope(dag),
+		ReferenceScope:        a.readableReferenceScope(ctx, buildReferenceScope(dag)),
 	}, nil
 }
 
@@ -769,6 +769,19 @@ func (a *API) redactDAGEnvValues(ctx context.Context, details *api.DAGDetails) {
 	}
 	redacted := maskEnvValues(*details.Env)
 	details.Env = &redacted
+}
+
+// readableReferenceScope returns scope without const values below the
+// developer role: a DAG inherits the consts of the global base config, which
+// only developers and above may read.
+func (a *API) readableReferenceScope(ctx context.Context, scope *api.ReferenceScope) *api.ReferenceScope {
+	if scope == nil || a.requireDeveloperInScope(ctx) == nil {
+		return scope
+	}
+	for i := range scope.Consts {
+		scope.Consts[i].DefaultValue = nil
+	}
+	return scope
 }
 
 // maskEnvValues returns env with each value replaced by the mask.

@@ -2549,11 +2549,13 @@ func TestSubmittedSpecLoadRequiresDAGWrite(t *testing.T) {
 }
 
 // A reader cannot validate a spec, so the saved spec comes with the values
-// that its steps can reference.
+// that its steps can reference. Const values stay with developers and above,
+// as a DAG inherits the consts of the global base config.
 func TestGetDAGSpecIncludesReferenceScope(t *testing.T) {
 	t.Parallel()
 
 	helper := test.Setup(t)
+	require.NoError(t, os.WriteFile(helper.Config.Paths.BaseConfig, []byte("consts:\n  - TOKEN: base-value\n"), 0o600))
 	dag := helper.DAG(t, "name: spec-scope\nparams:\n  - region: us\nsteps:\n  - run: echo hi\n")
 	apiImpl := localapi.New(
 		helper.DAGRepository,
@@ -2566,14 +2568,25 @@ func TestGetDAGSpecIncludesReferenceScope(t *testing.T) {
 		helper.ServiceRegistry,
 		nil,
 		nil,
+		localapi.WithAuthService(stubAuthService{}),
 	)
+	scopeFor := func(role auth.Role) *api.ReferenceScope {
+		ctx := auth.WithUser(context.Background(), &auth.User{Role: role, WorkspaceAccess: auth.AllWorkspaceAccess()})
+		respObj, err := apiImpl.GetDAGSpec(ctx, api.GetDAGSpecRequestObject{FileName: dag.FileName()})
+		require.NoError(t, err)
+		resp := asGetDAGSpecResp(t, respObj)
+		require.NotNil(t, resp.ReferenceScope)
+		require.Len(t, resp.ReferenceScope.Params, 1)
+		require.Equal(t, "region", resp.ReferenceScope.Params[0].Name)
+		require.Len(t, resp.ReferenceScope.Consts, 1)
+		require.Equal(t, "TOKEN", resp.ReferenceScope.Consts[0].Name)
+		return resp.ReferenceScope
+	}
 
-	respObj, err := apiImpl.GetDAGSpec(context.Background(), api.GetDAGSpecRequestObject{FileName: dag.FileName()})
-	require.NoError(t, err)
-	resp := asGetDAGSpecResp(t, respObj)
-	require.NotNil(t, resp.ReferenceScope)
-	require.Len(t, resp.ReferenceScope.Params, 1)
-	require.Equal(t, "region", resp.ReferenceScope.Params[0].Name)
+	developer := scopeFor(auth.RoleDeveloper)
+	require.NotNil(t, developer.Consts[0].DefaultValue)
+	assert.Equal(t, "base-value", *developer.Consts[0].DefaultValue)
+	assert.Nil(t, scopeFor(auth.RoleViewer).Consts[0].DefaultValue)
 }
 
 func TestGetDAGDetails_EditorHintsKeepDistinctDescriptions(t *testing.T) {
