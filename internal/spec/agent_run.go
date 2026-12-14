@@ -42,17 +42,12 @@ const agentRunAction = "agent.run"
 // harness.run, from the lowest to the highest (Spec 093, "Keys").
 var effortLevels = []string{"low", "medium", "high", "xhigh", "max"}
 
-// cliEffortLevels lists the effort levels of a CLI that accepts fewer
-// than the levels of Spec 093 ("CLIs"). Another CLI accepts each level.
-var cliEffortLevels = map[string][]string{
-	"pi": {"low", "medium", "high", "xhigh"},
-}
-
 // CLIEffortLevels returns the effort levels that the CLI provider accepts,
-// from the lowest.
+// from the lowest: those of its model adapter, or every level of Spec 093
+// ("CLIs") when the adapter does not limit them.
 func CLIEffortLevels(provider string) []string {
-	if levels, ok := cliEffortLevels[provider]; ok {
-		return slices.Clone(levels)
+	if cli, ok := agentcli.Lookup(provider); ok && cli.Model != nil && cli.Model.Efforts != nil {
+		return slices.Clone(cli.Model.Efforts)
 	}
 	return slices.Clone(effortLevels)
 }
@@ -467,7 +462,7 @@ func inheritAgentRunModel(ctx stepBuildContext, src agentRunSource, run *ir.Agen
 	if dagLLM == nil || dagLLM.Connection == "" {
 		dagLLM = nil
 	}
-	if run.Connection == "" && !src.has("connection") && dagLLM != nil && ir.HasHarnessAdapter(run.Provider, agentRunHarnesses(ctx)) {
+	if run.Connection == "" && !src.has("connection") && dagLLM != nil && agentcli.Resolve(run.Provider, agentRunHarnesses(ctx)).Model() != nil {
 		run.Connection = dagLLM.Connection
 	}
 	if run.Connection == "" || src.has("model") {

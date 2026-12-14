@@ -168,7 +168,7 @@ func codexLaunch(in agentInvocation) agentCommand {
 		args = append(args, "--model", in.model)
 	}
 	// The adapter's settings point the CLI at the relay and map effort.
-	adapter, _ := in.attempt.flags[codexConfigFlag].([]string)
+	adapter, _ := in.attempt.flags["config"].([]string)
 	settings := append(slices.Clone(adapter), codexAgentSettings...)
 	env := []string{codexHomeVar + "=" + in.configDir}
 	if in.bridge != nil {
@@ -179,7 +179,7 @@ func codexLaunch(in agentInvocation) agentCommand {
 		settings = append(settings, "developer_instructions="+tomlString(in.system))
 	}
 	for _, setting := range settings {
-		args = append(args, "--"+codexConfigFlag, setting)
+		args = append(args, "--config", setting)
 	}
 	if in.schemaFile != "" {
 		args = append(args, "--output-schema", in.schemaFile)

@@ -237,7 +237,7 @@ func (h *Handler) connectionOwner(ctx context.Context, dag *ir.DAG) (string, boo
 // admitConnection admits ref among the connections of owner, as
 // connectionOwner returns it.
 func (h *Handler) admitConnection(ctx context.Context, owner string, ref ir.ConnectionRef) error {
-	err := connection.Admit(ctx, h.connectionStore, owner, ref.Name, ref.Consumers, ref.Servers, ref.Origins)
+	err := connection.Admit(ctx, h.connectionStore, owner, ref.Name, spec.RefConsumers(ref.Consumers), ref.Servers, ref.Origins)
 	if h.projectsEnabled && errors.Is(err, connection.ErrNotFound) {
 		return fmt.Errorf("%w: %q in project %q", connection.ErrNotFound, ref.Name, owner)
 	}

@@ -170,7 +170,7 @@ func (h *Handler) authorizeRelay(ctx context.Context, id relayIdentity, connName
 	chosen := connection.Protocol(protocol)
 	stepChose := func(consumers []string) bool {
 		return slices.ContainsFunc(consumers, func(consumer string) bool {
-			protocol, err := conn.ProtocolFor(consumer)
+			protocol, err := conn.ProtocolFor(spec.RefConsumer(consumer))
 			return err == nil && protocol == chosen
 		})
 	}

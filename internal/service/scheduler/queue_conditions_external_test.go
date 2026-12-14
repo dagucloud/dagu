@@ -519,10 +519,10 @@ func TestQueueProcessorCLIConnectionRun(t *testing.T) {
 	}
 	for provider, olderConsumers := range map[string][]string{
 		"claude":   older,
-		"codex":    append(slices.Clone(older), spec.ConnectionConsumerModelClaude),
-		"opencode": append(slices.Clone(older), spec.ConnectionConsumerModelClaude, spec.ConnectionConsumerModelCodex),
-		"pi": append(slices.Clone(older), spec.ConnectionConsumerModelClaude, spec.ConnectionConsumerModelCodex,
-			spec.ConnectionConsumerModelOpenCode),
+		"codex":    append(slices.Clone(older), "model.claude"),
+		"opencode": append(slices.Clone(older), "model.claude", "model.codex"),
+		"pi": append(slices.Clone(older), "model.claude", "model.codex",
+			"model.opencode"),
 	} {
 		t.Run(provider, func(t *testing.T) {
 			t.Parallel()

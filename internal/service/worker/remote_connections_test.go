@@ -31,6 +31,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/runtime"
 	"github.com/dagucloud/dagu/v2/internal/service/coordinator"
 	"github.com/dagucloud/dagu/v2/internal/serviceregistry"
+	"github.com/dagucloud/dagu/v2/internal/spec"
 	coordinatorv1 "github.com/dagucloud/dagu/v2/proto/coordinator/v1"
 )
 
@@ -285,7 +286,7 @@ func TestRemoteConnectionsModelBinding(t *testing.T) {
 
 	conn, err := conns.Connection(ctx, "anthropic-main")
 	require.NoError(t, err)
-	protocol, err := conn.ProtocolFor(connection.ConsumerChatCompletion)
+	protocol, err := conn.ProtocolFor(connection.ChatCompletion)
 	require.NoError(t, err)
 	assert.Equal(t, connection.ProtocolAnthropicMessages, protocol)
 	assert.Len(t, conn.Model.Protocols, 2)
@@ -302,7 +303,7 @@ func TestRemoteConnectionsInherited(t *testing.T) {
 
 	conn, err := conns.InheritedConnection(ctx, "anthropic-main")
 	require.NoError(t, err)
-	_, err = conn.ProtocolFor(connection.ConsumerClaude)
+	_, err = conn.ProtocolFor(spec.RefConsumer("claude"))
 	require.NoError(t, err)
 	_, err = conns.Connection(ctx, "anthropic-main")
 	require.NoError(t, err)

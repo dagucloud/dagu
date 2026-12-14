@@ -28,7 +28,7 @@ var ErrDisabled = errors.New("connections are not enabled; set experimental_conn
 // An empty workspace is that of DAGs without a workspace label, whose
 // connections are in secret.GlobalWorkspace. No other workspace falls back
 // to it.
-func Admit(ctx context.Context, store Store, workspace, name string, consumers, servers, origins []string) error {
+func Admit(ctx context.Context, store Store, workspace, name string, consumers []Consumer, servers, origins []string) error {
 	key := Key{Workspace: secret.NormalizeWorkspace(workspace), Name: name}
 	conn, err := store.Get(ctx, key)
 	if errors.Is(err, ErrNotFound) {
@@ -59,7 +59,7 @@ func Admit(ctx context.Context, store Store, workspace, name string, consumers, 
 // Admit reads c's app from store only for the agent check, and reads no
 // token: a connection that is pending, needs reconnecting, or uses an
 // invalid app passes, and fails when a step asks for its token.
-func (c *Connection) Admit(ctx context.Context, store Store, consumers, servers, origins []string) error {
+func (c *Connection) Admit(ctx context.Context, store Store, consumers []Consumer, servers, origins []string) error {
 	name := c.Name
 	if c.Grant == GrantStatic {
 		return c.admitStatic(consumers)
@@ -67,7 +67,7 @@ func (c *Connection) Admit(ctx context.Context, store Store, consumers, servers,
 	if err := c.admitConsumers(consumers); err != nil {
 		return err
 	}
-	if c.Provider != ProviderMCP && slices.Contains(consumers, ConsumerMCPServers) {
+	if c.Provider != ProviderMCP && slices.ContainsFunc(consumers, isMCPServers) {
 		return fmt.Errorf("connection %q: mcp_servers takes only an %s connection, not one of the provider %s", name, ProviderMCP, c.Provider)
 	}
 	// Model consumers name no server and send to no URL of their own.
