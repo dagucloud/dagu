@@ -462,7 +462,7 @@ func TestMCPGatewayCheckRefreshesNothing(t *testing.T) {
 
 	ctx := context.Background()
 	provider := oauth2test.New(t, oauth2test.Options{ClientID: "client"})
-	stores := file.NewServerStores(&config.Config{Paths: config.PathsConfig{DataDir: t.TempDir()}})
+	stores := projectStores(t, "ops")
 	store, err := stores.ConnectionStore()
 	require.NoError(t, err)
 	app, err := store.CreateApp(ctx, &connection.App{
