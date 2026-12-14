@@ -178,10 +178,11 @@ func TestProjectSkillsForCustomHarness(t *testing.T) {
 	data, err := os.ReadFile(filepath.Join(installed, "references", "regions.md"))
 	require.NoError(t, err)
 	require.Equal(t, "EU: 14 days.\n", string(data))
-	// A script keeps its execute bit, and the other files get none.
+	// A script keeps its execute bit, and the other files get none. The
+	// process umask may clear the bits of others.
 	script, err := os.Stat(filepath.Join(installed, "scripts", "refund.sh"))
 	require.NoError(t, err)
-	require.Equal(t, os.FileMode(0o111), script.Mode().Perm()&0o111)
+	require.NotZero(t, script.Mode().Perm()&0o100)
 	doc, err := os.Stat(filepath.Join(installed, "SKILL.md"))
 	require.NoError(t, err)
 	require.Zero(t, doc.Mode().Perm()&0o111)

@@ -93,6 +93,24 @@ func TestPublishSkillIgnoresRuntimeCache(t *testing.T) {
 	require.Equal(t, "revision 2", string(data))
 }
 
+// A copy published from the skills directory stays Dagu's to replace when
+// the same name later comes from GitHub, also when the copy holds a file
+// that the comparison of an installed copy leaves out.
+func TestPublishSkillReplacesCopyOfOtherOrigin(t *testing.T) {
+	t.Parallel()
+	project, github, workDir := t.TempDir(), t.TempDir(), t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(project, "SKILL.md"), []byte("project"), 0o600))
+	require.NoError(t, os.Mkdir(filepath.Join(project, "assets"), 0o750))
+	require.NoError(t, os.WriteFile(filepath.Join(project, "assets", "metadata.json"), []byte("{}"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(github, "SKILL.md"), []byte("github"), 0o600))
+
+	require.NoError(t, publishSkill(context.Background(), workDir, project, ".agents", "implement", projectSkillOrigin))
+	require.NoError(t, publishSkill(context.Background(), workDir, github, ".agents", "implement", skillOrigin("owner/repo")))
+	data, err := fileutil.ReadFile(filepath.Join(workDir, ".agents", "skills", "implement", "SKILL.md"))
+	require.NoError(t, err)
+	require.Equal(t, "github", string(data))
+}
+
 func TestSkillPrompt(t *testing.T) {
 	t.Parallel()
 	workDir := t.TempDir()

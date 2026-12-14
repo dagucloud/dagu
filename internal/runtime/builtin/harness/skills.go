@@ -704,10 +704,7 @@ func publishSkill(ctx context.Context, workDir, source, agentRoot, name, origin 
 		return err
 	}
 
-	skip := installerSkipsEntry
-	if origin == projectSkillOrigin {
-		skip = runSkipsEntry
-	}
+	skip := originSkipsEntry(origin)
 	wanted, err := skillTree(source, skip)
 	if err != nil {
 		return err
@@ -725,7 +722,7 @@ func publishSkill(ctx context.Context, workDir, source, agentRoot, name, origin 
 			}
 			return nil
 		}
-		if err != nil || !publishedSkill(record, existing) {
+		if err != nil || !publishedSkill(record, dest) {
 			return fmt.Errorf("existing project skill %q differs from requested source and Dagu did not install it or it was edited since; refusing to overwrite", name)
 		}
 		replace = true
@@ -816,10 +813,15 @@ func renameSkillDirectory(ctx context.Context, source, target string) error {
 	return fileutil.Rename(source, target)
 }
 
-// publishedSkill reports whether tree is the copy named by record: one Dagu
-// published that has not changed since.
-func publishedSkill(record string, tree map[string]skillFile) bool {
-	digest, _, err := readSkillRecord(record)
+// publishedSkill reports whether dir holds the copy named by record: one Dagu
+// published that has not changed since. The copy is compared as its origin
+// was, which can differ from the origin now requested.
+func publishedSkill(record, dir string) bool {
+	digest, origin, err := readSkillRecord(record)
+	if err != nil {
+		return false
+	}
+	tree, err := skillTree(dir, originSkipsEntry(origin))
 	return err == nil && digest == skillTreeDigest(tree)
 }
 
@@ -965,6 +967,15 @@ func skillTree(root string, skip func(fs.DirEntry) bool) (map[string]skillFile, 
 		return nil
 	}
 	return tree, walk(".")
+}
+
+// originSkipsEntry returns the rule that leaves entries out of the comparison
+// of a copy from origin.
+func originSkipsEntry(origin string) func(fs.DirEntry) bool {
+	if origin == projectSkillOrigin {
+		return runSkipsEntry
+	}
+	return installerSkipsEntry
 }
 
 // installerSkipsEntry reports whether the pinned installer leaves an entry out
