@@ -9,6 +9,7 @@ import { AgentNode } from './AgentNode';
 import { HandlerNode } from './HandlerNode';
 import { ModelSubNode } from './ModelSubNode';
 import { RouterNode } from './RouterNode';
+import { SlotCardNode } from './SlotCardNode';
 import { StepNode } from './StepNode';
 import { ToolNode } from './ToolNode';
 
@@ -21,4 +22,5 @@ export const nodeTypes = {
   tool: ToolNode,
   submodel: ModelSubNode,
   subadd: AddSubNode,
+  subcard: SlotCardNode,
 } satisfies Record<string, ComponentType<NodeProps<StepFlowNode>>>;

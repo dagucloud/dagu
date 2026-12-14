@@ -240,7 +240,7 @@ function buildNode(
   }
   // The steps of an agent DAG draw as tool cards, with no slots.
   if (lane === 'main' && input.model.dagType !== 'agent') {
-    const ai = readAiFacts(step, input.model.modelDefaults);
+    const ai = readAiFacts(step, input.model.modelDefaults, input.model.text);
     if (ai) node.ai = ai;
   }
   if (isRouter(step)) {

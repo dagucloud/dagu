@@ -3,7 +3,8 @@
 
 import type { CanvasGraph, CanvasNode, StepKey } from '../contracts';
 import type { SubItem, SubSlot } from './subRow';
-import type { CanvasNodeWithRoutes, NodePositions } from './types';
+import { planSlotCard, type SlotLine } from './toolGroups';
+import type { CanvasNodeWithRoutes, NodePositions, SlotEntry } from './types';
 
 const SUB_PREFIX = 'slot:';
 
@@ -38,10 +39,10 @@ export function subNodeKeys(graph: CanvasGraph): ReadonlySet<string> {
 
 /**
  * Adds the sub-nodes of the chat and agent steps to a graph for the layout
- * and the drawing: the Model node of each, and with `adds` a "+" for each
- * empty Tools or Skills slot. Each step gets the list of its sub-nodes, so
- * that the layout keeps their room. It is the same graph when no step has
- * one. The edits never read the result.
+ * and the drawing: the Model node of each, the card of each Tools or Skills
+ * slot with entries, and with `adds` a "+" for each empty one. Each step
+ * gets the list of its sub-nodes, so that the layout keeps their room. It
+ * is the same graph when no step has one. The edits never read the result.
  */
 export function withAiSlots(graph: CanvasGraph, adds: boolean): CanvasGraph {
   const nodes: CanvasNode[] = [];
@@ -52,10 +53,10 @@ export function withAiSlots(graph: CanvasGraph, adds: boolean): CanvasGraph {
       continue;
     }
     const subs: { item: SubItem; node: CanvasNodeWithRoutes }[] = [];
-    const add = (slot: SubSlot, kind: SubItem['kind']) => {
+    const add = (slot: SubSlot, kind: SubItem['kind'], card?: SlotLine[]) => {
       const key = subNodeKey(node.key, slot);
       subs.push({
-        item: { key, slot, kind },
+        item: { key, slot, kind, ...(card ? { lines: card.length } : {}) },
         node: {
           key,
           // The label of a sub-node names its step.
@@ -67,6 +68,7 @@ export function withAiSlots(graph: CanvasGraph, adds: boolean): CanvasGraph {
             owner: node.key,
             slot,
             ...(kind === 'model' ? { model: ai.model } : {}),
+            ...(card ? { card } : {}),
           },
         },
       });
@@ -74,9 +76,12 @@ export function withAiSlots(graph: CanvasGraph, adds: boolean): CanvasGraph {
     add('model', 'model');
     // A step that takes the DAG's whole `llm` block has no "+": an entry of
     // its own would replace the block, and with it the model.
-    const empty = adds && !ai.inherited;
-    if (empty && !ai.hasSkills) add('skills', 'add');
-    if (empty && !ai.hasTools) add('tools', 'add');
+    const slot = (name: SubSlot, entries: SlotEntry[]) => {
+      if (entries.length > 0) add(name, 'card', planSlotCard(entries));
+      else if (adds && !ai.inherited) add(name, 'add');
+    };
+    slot('skills', ai.skills);
+    slot('tools', ai.tools);
     const owner: CanvasNodeWithRoutes = {
       ...node,
       subRow: subs.map((sub) => sub.item),

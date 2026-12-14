@@ -28,7 +28,7 @@ import type {
   JSONSchema,
   ModelDefaults,
 } from '../../contracts';
-import { stepFieldMerged, stepFieldShared } from '../../doc';
+import { stepFieldMerged, stepFieldShared, stepValueMerged } from '../../doc';
 import { FieldIssues } from '../FieldIssues';
 import { diffFormData, sameValue, toFieldOps } from '../formDiff';
 import { issuesUnder } from '../issues';
@@ -55,11 +55,11 @@ import {
   isLargeActionSchema,
   reduceToEssentialFields,
 } from '../withSchema';
-import { DAGS_KEY, TOOLS_KEY } from '../../tools/parse';
+import { dagToolsShowTools, DAGS_KEY, TOOLS_KEY } from '../../tools/parse';
 import { McpServersSection } from './McpServers';
 import { MCP_SERVERS_PROPERTY, mcpServersRefusal } from './mcpServerEntries';
 import { BuiltinTools, TOOLS_PROPERTY } from './tools/BuiltinTools';
-import { DagToolsSection, dagToolsShowTools } from './tools/DagTools';
+import { DagToolsSection } from './tools/DagTools';
 
 export interface ParametersSectionProps extends SectionProps {
   schema: JSONSchema;
@@ -360,6 +360,16 @@ export function ParametersSection({
       stepFieldShared(docText, step.key, ['with', MCP_SERVERS_PROPERTY]),
     [showsMcpServers, docText, step.key]
   );
+  // The gate reads the provider that a merge key gives, as the loader and
+  // the canvas do.
+  const mcpRefusal = useMemo(() => {
+    if (!modelAction || !showsMcpServers) return null;
+    const merged =
+      docText !== undefined && docText.includes('<<')
+        ? stepValueMerged(docText, step.key)?.with
+        : undefined;
+    return mcpServersRefusal(modelAction, merged ?? step.value.with);
+  }, [modelAction, showsMcpServers, docText, step.key, step.value.with]);
 
   // DAG tools that YAML nodes share or a merge key gives are edited in YAML.
   const dagsShared = useMemo(() => {
@@ -640,7 +650,7 @@ export function ParametersSection({
       {modelAction && showsMcpServers && (
         <McpServersSection
           action={modelAction}
-          refusal={mcpServersRefusal(modelAction, step.value.with)}
+          refusal={mcpRefusal}
           shared={mcpServersShared}
           value={
             isPlainObject(step.value.with)

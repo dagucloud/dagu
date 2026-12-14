@@ -3,18 +3,26 @@
 
 import { CONNECTION_PROPERTY } from '@/features/dags/components/dag-editor/connectionSchema';
 import type { ModelDefaults, StepView } from '../contracts';
+import { stepValueMerged } from '../doc';
 import { aiActionOf } from '../inspector/sections/ai/sections';
-import { MCP_SERVERS_PROPERTY } from '../inspector/sections/mcpServerEntries';
 import {
   MODEL_PROPERTY,
   PROVIDER_PROPERTY,
   stepConsumer,
 } from '../inspector/widgets/modelStep';
-import type { AiStepFacts, StepModelFacts } from './types';
+import {
+  NO_SHARED_GROUPS,
+  sharedGroups,
+  skillEntries,
+  stepSource,
+  toolEntries,
+} from './slotEntries';
+import type { AiStepFacts, SlotEntry, StepModelFacts } from './types';
 
 /** The keys of a chat step's `with` that are not keys of its `llm` block. */
 const MESSAGE_KEYS = ['prompt', 'messages'];
-const TOOL_KEYS = ['dags', 'tools', MCP_SERVERS_PROPERTY];
+const SANDBOX_KEY = 'sandbox';
+const MERGE_KEY = '<<';
 
 type Values = Record<string, unknown>;
 
@@ -24,14 +32,6 @@ function isRecord(value: unknown): value is Values {
 
 function text(value: unknown): string {
   return typeof value === 'string' ? value.trim() : '';
-}
-
-// True when a value names at least one entry: a non-empty list, a map with
-// such a value, or a scalar other than false.
-function names(value: unknown): boolean {
-  if (Array.isArray(value)) return value.length > 0;
-  if (isRecord(value)) return Object.values(value).some(names);
-  return value !== undefined && value !== null && value !== false;
 }
 
 /** The model of an `llm` block: its single model, or its model list. */
@@ -116,23 +116,42 @@ function agentModel(
  * What the slots of a chat or agent step show, or undefined for a step of
  * another action. It reads the step and the DAG's `llm` block as the loader
  * does, without the defaults of the project, which only the server knows.
+ * With `docText`, the YAML of the DAG, the merge keys of the step apply,
+ * a step whose YAML gives no map has no slots, and an entry that YAML
+ * nodes share points at the notice of its group in the form.
  */
 export function readAiFacts(
   step: StepView,
-  defaults: ModelDefaults | undefined
+  defaults: ModelDefaults | undefined,
+  docText?: string
 ): AiStepFacts | undefined {
   const action = aiActionOf(step);
   if (!action || step.broken !== undefined) return undefined;
-  const values = isRecord(step.value.with) ? step.value.with : {};
+  // The loader applies the merge keys of the step.
+  const entry =
+    docText !== undefined && stepSource(docText, step).includes(MERGE_KEY)
+      ? stepValueMerged(docText, step.key)
+      : step.value;
+  if (entry === null) return undefined;
+  const values = isRecord(entry.with) ? entry.with : {};
   const dag = defaults?.llm?.block;
   const llm = action === 'chat.completion' ? chatLlm(values, dag) : values;
+  const inherited = dag !== undefined && llm === dag;
+  // An entry of the DAG's block is no field of the step.
+  const own = (entries: SlotEntry[]) =>
+    inherited ? entries.map(({ kind, name }) => ({ kind, name })) : entries;
+  const shared =
+    inherited || docText === undefined
+      ? NO_SHARED_GROUPS
+      : sharedGroups(step, docText, action, values);
   return {
     model:
       action === 'chat.completion'
         ? modelOf(llm)
         : agentModel(values, defaults),
-    hasTools: TOOL_KEYS.some((key) => names(llm[key])),
-    hasSkills: names(llm.skills),
-    inherited: dag !== undefined && llm === dag,
+    tools: own(toolEntries(action, llm, shared)),
+    skills: own(skillEntries(llm, shared)),
+    inherited,
+    sandbox: action === 'agent.run' && values[SANDBOX_KEY] === true,
   };
 }

@@ -90,6 +90,17 @@ export function readDagTools(value: unknown): DagTools | null {
 }
 
 /**
+ * Whether the DAG tools show the step's `tools`: a chat step takes only
+ * its list form, and an agent step shows it here while it holds one.
+ */
+export function dagToolsShowTools(action: string, value: unknown): boolean {
+  return (
+    action === 'chat.completion' ||
+    (isRecord(value) && Array.isArray(value[TOOLS_KEY]))
+  );
+}
+
+/**
  * The tool name that the loader gives an entry named name (Spec 090 Tool
  * names): the name without the space around it, with each character
  * outside [A-Za-z0-9_-] as an underscore.
