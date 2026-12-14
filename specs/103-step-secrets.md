@@ -17,7 +17,7 @@ In short:
 - An agent step, in any DAG, a `foreach` step and a step in its body get no secret.
 - The DAG-level values that reach every step get no secret with step scope or with an agent step.
 - On a worker, the value of a registry secret arrives only when a step that lists it starts.
-- An agent step gets no secret value of the run, however the value reached it.
+- Dagu filters the secret values of the run from the inputs that it gives an agent step.
 
 ```yaml
 secrets:
@@ -94,11 +94,11 @@ secrets from the variables of every later process.
 
 ## Values at the agent step
 
-An agent step gets no value of a secret of the run, however the value reached the step, such as in
-the `output:` variable of an earlier step or in a param. A child run gets the secret values of its
-parent run, masks them, and applies this rule with them. The status that a running run serves to
-other processes masks each secret value of the run in every field. A value matches in each spelling
-that masking knows.
+Dagu checks the inputs that it gives an agent step for the secret values of the run, however a value
+reached them, such as through the `output:` variable of an earlier step or a param. The rules below
+say what it does with each input. A child run gets the secret values of its parent run, masks them,
+and applies these rules with them. The status that a running run serves to other processes masks
+each secret value of the run in every field. A value matches in each spelling that masking knows.
 
 - The process of the agent step gets no variable whose name starts with `DAGU_`, except
   `DAGU_OUTPUT_FILE`.
@@ -117,22 +117,22 @@ variable or fails a field with ordinary text.
 
 - Step scope follows names, not values. A step can read a secret with provider `env` from the
   environment of the Dagu process. Dagu does not check a dotenv file or a computed value.
-- An agent step runs as the Dagu user. Its CLI can read each file that the Dagu user can read, such
-  as a dotenv file or the data directory ([Spec 093](093-model-connections.md#policy)), and the
-  environment of another process of that user, such as a step that runs at the same time with its
-  secrets.
+- An agent step runs as the Dagu user. Its CLI can read what the operating system lets that user
+  read: files such as a dotenv file or the data directory ([Spec
+  093](093-model-connections.md#policy)), and, where the system allows it, the environment of
+  another process of that user, such as a step that runs at the same time with its secrets.
 - A later step that runs a file that the agent changed, such as `npm test` after the agent step,
   runs the agent's code with that step's secrets. Put checks that run the agent's output inside the
   agent step, or in a separate run.
-- Any local user can read the arguments of the processes of a host. Keep secrets out of process
-  arguments.
+- The operating system can let other local users read the arguments of a process. Keep secrets out
+  of process arguments.
 
 ## Conformance
 
-`conformance/spec091_agent_node` runs an agent step with a fake CLI. It checks that the CLI gets no
-`DAGU_` variable but `DAGU_OUTPUT_FILE`, and that no variable that holds a secret value reaches the
-CLI, in a run and in a child run that got the secret values of its parent. Unit tests of the agent
-step check the fields and the variables that fail the step before the CLI starts. Unit tests also
-cover the errors of `dagu validate` for the key `secrets`, step scope, and the two phases of
-[Resolution](#resolution) on a worker. Black-box tests of those rules go in
-`conformance/spec103_step_secrets/`, which has none yet.
+`conformance/spec091_agent_node` runs an agent step with a fake CLI. In a run, it checks that the
+CLI gets no `DAGU_` variable but `DAGU_OUTPUT_FILE`, and that a variable that holds a secret value
+does not reach the CLI. In a child run, it checks that a param that carries a secret of the parent
+does not reach the CLI. Unit tests of the agent step check the fields and the variables that fail
+the step before the CLI starts. Unit tests also cover the errors of `dagu validate` for the key
+`secrets`, step scope, and the two phases of [Resolution](#resolution) on a worker. Black-box tests
+of those rules go in `conformance/spec103_step_secrets/`, which has none yet.

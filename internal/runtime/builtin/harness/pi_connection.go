@@ -13,12 +13,11 @@ import (
 )
 
 // The pi adapter of Spec 093 "Adapters": an attempt of pi on a model
-// connection selects the provider dagu of a models.json in a
-// PI_CODING_AGENT_DIR of its own, which holds no login and no settings and
-// which the CLI cannot write. The provider points at the relay of the
-// attempt and reads the relay secret from a variable. The CLI keeps its
-// sessions in the attempt's config directory and loads no project-local
-// files.
+// connection selects the provider dagu of a models.json in a new
+// PI_CODING_AGENT_DIR of the attempt, which holds no login and no
+// settings. The provider points at the relay of the attempt and reads the
+// relay secret from a variable. The CLI keeps its sessions in the
+// attempt's config directory and loads no project-local files.
 
 const (
 	// piProvider is the provider of models.json that points at the relay.
