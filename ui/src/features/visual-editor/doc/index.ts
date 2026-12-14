@@ -20,6 +20,7 @@ import {
   opSetStepFields,
   opSetStepId,
 } from './ops/fields';
+export { stepFieldShared } from './ops/fields';
 import { opSetRestartPolicy } from './ops/setRestart';
 import { opSetSchedule, opSetScheduleParam } from './ops/schedule';
 import {
