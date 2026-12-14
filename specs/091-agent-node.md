@@ -896,6 +896,188 @@ unless the relay of the attempt gives another ([Failure kinds](#failure-kinds)).
 | `json_schema`, `stdout` | Dagu could not write the schema file or the result. |
 | A reason of Spec 093 | The gateway of the attempt failed a model request. See [Spec 093](093-model-connections.md#errors). |
 
+## The provider `goose`
+
+`goose` has every capability of [Capabilities](#capabilities), and the built-in tools `write` and
+`edit`. It has no `read` and no `search`: goose has no tool that reads or searches a text file. It
+has no `shell`: the shell tool of goose takes no command patterns, so it cannot keep the `allow`
+and `deny` patterns of [Spec 090](090-agent-tools.md#the-builtin-category).
+
+The model always has the tool `load_skill` of goose and the skills `goose-doc-guide` and
+`web-search` that goose builds in: no setting of goose removes them. `load_skill` reads only the
+files of a skill that goose found, and both skills are texts that tell the model to use the shell
+tool, which a step never has.
+
+Dagu mounts the whole folder of each skill of the step, as for `claude`, in
+`<agent directory>/.agents/skills/<name>/`, and the agent directory is the `HOME` of the CLI. goose
+lists each skill with its description in its instructions. Its tool `load_skill` gives the text of
+`SKILL.md` for the name of the skill, and each other file of the skill for `<name>/<path>`.
+
+For `max_tool_iterations` set to N, Dagu passes N as `--max-turns`. goose sends at most N model
+requests of its agent loop, and ends the attempt with an error of the kind `resourceExhausted`
+when the model asks for one more turn. Dagu maps that error to the reason `max_tool_iterations`.
+
+This version does not give `goose`:
+
+- `effort`: goose sends an effort only for a model of its own catalog, so a step of `goose` with
+  `effort` fails validation with `effort_unsupported` of
+  [Spec 093](093-model-connections.md#errors).
+- `mcp_servers` in `harness.run`: the flag of goose that adds an HTTP server takes no header, so
+  the CLI cannot send the token of the MCP gateway.
+- A step on Windows, and a step on a host with a [configuration of goose](#configuration-of-goose)
+  that the attempt cannot override.
+
+### Command of `goose`
+
+| Key | CLI value |
+| --- | --- |
+| `prompt` | The field `prompt` of the recipe of the attempt. |
+| `system` | The field `instructions` of the recipe. goose keeps its own prompt, and adds the text after its list of skills. |
+| `connection` | No flag. The adapter of `goose` points the CLI at the relay of the attempt ([Spec 093](093-model-connections.md#adapters)). |
+| `model` | `--model`. |
+| `dags` | The tool bridge, as the extension `dagu` of the recipe. See [Tool bridge of `goose`](#tool-bridge-of-goose). |
+| `max_tool_calls` | The tool bridge refuses a call over the limit. |
+| `mcp_servers` | The MCP gateway of the step, as the extension `dagu_gateway` of the recipe ([Spec 095](095-mcp-servers.md#clis)). |
+| `tools.builtin` | The extension `developer` of goose in the recipe, with the tools `write`, `edit` or both as its only tools. |
+| `skills` | Files in the agent directory. |
+| `max_tool_iterations` | `--max-turns <n>`. A step with no key passes no `--max-turns`. |
+| `output_schema` | The field `response.json_schema` of the recipe. |
+| `timeout_sec` | Dagu stops the step. |
+
+Dagu runs `goose run --no-session --output-format stream-json --recipe <file>`, then `--model`,
+then `--max-turns` for a step with `max_tool_iterations`. Dagu does not pass `--no-profile`, which
+drops the extensions of a recipe. The CLI runs in the folder of [Working
+directory](#working-directory), with these variables beside those of the adapter:
+
+| Variable | Effect |
+| --- | --- |
+| `GOOSE_MODE=auto` | goose runs each tool call of the model and asks no one. |
+| `CONTEXT_FILE_NAMES=[]` | No hint file, such as `AGENTS.md` or `.goosehints`, of the working directory or a folder around it reaches the model. |
+| `GOOSE_DISABLE_SESSION_NAMING=true` | goose sends the model no request for a title of the session. |
+| `HOME` | The agent directory when the step has a skill, and the empty config folder of the attempt otherwise, so no skill of the user loads. |
+
+**Recipe.** The recipe is a new file of the attempt, the only file of its folder, which only the
+user of the CLI can read and no one can change. Dagu removes it with the attempt. It holds the
+prompt, the system text, the schema, and the secrets of the bridge and of the MCP gateway, and no
+argument holds any of them. goose renders the whole file as a template before it reads it as YAML,
+so Dagu writes the recipe as JSON with each `{` of a string as the escape `{`. The prompt, the
+system text and the schema reach the model as the step wrote them, braces and quotes included.
+
+The recipe lists every extension of the attempt: the extension `developer` when the step turns on
+a built-in tool, then the bridge, then the MCP gateway. A step with none of them gets an empty
+list. So no extension of the profile of goose and no server of a plugin loads. The model also has
+`load_skill`, and the tool `final_output` for a step with `output_schema`.
+
+`GOOSE_PATH_ROOT` is the empty config folder of the attempt, so no config, sign-in, skill or hint of
+the user loads ([Spec 093](093-model-connections.md#clis)). goose keeps its state and its logs
+there, and Dagu removes them with the attempt. The CLI runs in an empty
+folder, so no skill of a repository loads. A step that turns on a built-in tool runs the CLI in the
+working directory of the step: goose then also loads the skills of `.agents/skills`,
+`.goose/skills` and `.claude/skills` and of the plugins of `.agents/plugins` of that folder, which
+the author of the step controls. The tools `write` and `edit` reach every file that the user of the
+CLI can write.
+
+At each start goose also fetches the public model catalog of `models.dev`, with no data of the
+step. No setting of goose turns that request off, and this version does not stop it.
+
+#### Tool bridge of `goose`
+
+An attempt with a tool bridge gives the CLI the extension `dagu` in the recipe:
+
+```text
+{"type":"streamable_http","name":"dagu","uri":"<url>","headers":{"Authorization":"Bearer <secret>"},"timeout":<seconds>}
+```
+
+| Part | Effect |
+| --- | --- |
+| `uri` | The address of the bridge. |
+| `headers` | The secret of the bridge. No variable of the CLI holds it, so no process that the CLI starts gets it. |
+| `timeout` | The time limit of the CLI for a request to the bridge: `timeout_sec` of the step, rounded up to a second, or one year (31536000) for a step with no `timeout_sec`. The timeout of the step, not the CLI, ends a call. |
+
+The MCP gateway is the extension `dagu_gateway` in the same form, with the secret of the gateway.
+goose runs each call of a tool of either and asks no one.
+
+The model reaches each tool of the bridge as `dagu__<name>`, and each tool of the gateway as
+`dagu_gateway__<tool>`. goose passes a name of at most 64 characters as it is, and cuts a longer
+one and adds a hash to it. So a tool of the bridge with a name of more than 58 characters, or a
+tool of the gateway with a name of more than 50 characters, fails the step when it starts, and the
+error names the tool.
+
+**Check at start.** goose connects to each extension when it starts, before its first model
+request. It goes on without an extension that it cannot reach, and can still exit with the code
+0. So when the bridge got no request with the secret of the attempt before the CLI ended, the
+attempt fails with the kind `error` and the reason `bridge_unavailable`, also when the CLI
+reported success. The MCP gateway gets the same check, with the reason `gateway_unavailable`. A
+failure of the kind `auth_required` or `rate_limited`, of the CLI or of the gateway of Spec 094,
+keeps its kind.
+
+#### Configuration of goose
+
+goose reads `/etc/goose/config.yaml` on Linux and macOS, beside the config of `GOOSE_PATH_ROOT`. A
+key of that file that no variable of the attempt sets, such as a lead model or a file of the system
+prompt, can change the model route or the instructions of the CLI. While the file exists, a step of
+`goose` fails before its CLI starts, and the error names the file. A file whose presence Dagu
+cannot read counts as present.
+
+On Windows, goose looks for the skills of the user in the profile folder of the user, whatever
+`HOME` holds. A step of `goose` that a process on Windows runs fails before its CLI starts.
+
+### Stream of `goose`
+
+**Extraction.** The CLI writes one JSON event per line, and a banner and warnings that are not
+JSON, which Dagu ignores. Each event `message` holds a message of the session. The model streams a
+text in parts, each a message with the ID of the whole. The text result is the text of the last
+message of the agent that holds a text or a tool request, so a text before a later tool request is
+never the answer. When a line after the start of that message is an object that does not decode
+or is longer than Dagu reads, the answer is lost: the attempt fails with `no_result`.
+
+**Typed result.** goose gives the model the tool `final_output` with the schema of `output_schema`.
+goose checks each call against the schema and refuses one that does not match, and the model can
+call it again. The channel of the typed result is the arguments of the last call of
+`final_output` that goose accepted. goose also writes the value as its last text, which Dagu does
+not read as the result.
+
+**tool_calls.** The list has each tool request of the stream, in order, except the tool
+`final_output`. A call that goose refused, such as one of a tool that the attempt does not have, is
+in the list. A request whose call goose could not read names no tool and is not in the list.
+
+| Call | Name |
+| --- | --- |
+| `dagu__<name>` | `<name>` |
+| `dagu_gateway__<tool>` | `<tool>`, the name that the MCP gateway gives the tool |
+| `write`, `edit` | `write`, `edit` |
+| Any other name | The name that the CLI gave. |
+
+**Token counts.** The event `complete` gives the token counts of the session. Its input count
+includes the cached input tokens. The count of calls is the number of answers of the model in the
+stream. A failed attempt writes no event `complete`, and the step records no counts for it.
+
+**Detection with goose.**
+
+| Kind | Case |
+| --- | --- |
+| `ok` | Exit code 0, an event `complete`, and an answer with a text. |
+| `auth_required` | The event `error` after a message with an error of the kind `authentication`. |
+| `error` | Any other case. goose retries a model request that got the status 429 or 500 three times before it fails, and reports no kind of its own for it, so the relay of the attempt gives the kind ([Failure kinds](#failure-kinds)). |
+
+| Reason | Case |
+| --- | --- |
+| `max_tool_iterations` | The event `error` after an error of the kind `resourceExhausted`, which goose writes at the limit of `--max-turns`. |
+| `turn_failed` | Any other event `error`. |
+| `exit` | The CLI exited with a code other than 0 and wrote no event `error`. |
+| `no_result` | The CLI exited with the code 0 and wrote no event `complete`, or no answer with a text, or Dagu lost the answer. |
+| `invalid_json`, `schema_mismatch` | See [Typed result](#typed-result). |
+| `interrupted` | A stop or a timeout of the step ended the CLI. |
+| `bridge_unavailable`, `gateway_unavailable` | See [Tool bridge of `goose`](#tool-bridge-of-goose). |
+| `command`, `stdout` | Dagu could not write the recipe or the result. |
+| `skills_mount` | Dagu could not mount a skill. See [Skills](#skills). |
+| A reason of Spec 093 | The gateway of the attempt failed a model request. See [Spec 093](093-model-connections.md#errors). |
+| A reason of Spec 095 | A server of `mcp_servers` failed at use, or its MCP gateway failed. See [Spec 095](095-mcp-servers.md#errors). |
+
+The reason of an attempt of the kind `auth_required` is the name of the kind. With a model
+connection, a 401 of the provider to the stored key is the kind `auth_required` with the reason
+`key_rejected` of [Spec 093](093-model-connections.md#errors).
+
 ## The provider `pi`
 
 `pi` has every capability of [Capabilities](#capabilities) but a schema input, and the built-in

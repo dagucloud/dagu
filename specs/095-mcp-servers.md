@@ -408,6 +408,7 @@ Here `docs` and `tracker` are `mcp` connections of the step's project.
 | --- | --- |
 | `claude` | A temporary `--mcp-config` file, as RFC 026 states |
 | `codex` | `-c mcp_servers` overrides, with `bearer_token_env_var`, as RFC 026 states |
+| `goose` | In `agent.run`, the extension `dagu_gateway` of the recipe of the attempt, with the secret in its header ([Spec 091](091-agent-node.md#tool-bridge-of-goose)). `harness.run` refuses `mcp_servers`: the flag of goose that adds an HTTP server takes no header |
 | A local ACP agent, such as `opencode acp` | HTTP MCP entries in `session/new`, as RFC 026 states |
 | A remote ACP agent | None. It cannot reach the gateway, and RFC 026 refuses it |
 | `opencode`, outside ACP | No adapter yet. See [Status](#status). An `opencode` step with a model connection runs the CLI (Spec 093), so it cannot use `mcp_servers` yet |
