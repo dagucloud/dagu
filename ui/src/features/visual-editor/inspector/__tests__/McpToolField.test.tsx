@@ -3,6 +3,7 @@
 
 import { act, fireEvent, screen, within } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
+import { ConnectionGrant } from '@/api/v1/schema';
 import type { ConnectionTool } from '@/features/dags/components/dag-editor/connectionSchema';
 import type { EditorConnections } from '../../contracts';
 import {
@@ -222,7 +223,7 @@ describe('McpToolField', () => {
     [
       'a static connection',
       { connection: 'tracker' },
-      ready([tracker({ state: 'unlisted' })]),
+      ready([{ ...tracker(), grant: ConnectionGrant.static }]),
     ],
     // The call goes to the url, whose tools the list does not hold.
     [

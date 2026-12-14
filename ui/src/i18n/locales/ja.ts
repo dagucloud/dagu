@@ -1601,6 +1601,12 @@ export const baseJapanese = {
   "Couldn't load the model choices.": 'モデルの候補を読み込めませんでした。',
   'Each entry of the model list names its own connection.':
     'モデルリストの各エントリーが自身の接続を指定します。',
+  'MCP servers': 'MCP サーバー',
+  'Add an MCP server': 'MCP サーバーを追加',
+  'Run without a person': '人の確認なしで実行',
+  '{action} steps cannot use MCP servers in this version of Dagu.':
+    'このバージョンの Dagu では、{action} ステップは MCP サーバーを使えません。',
+  'Edit this in YAML': 'YAML で編集してください',
   Routes: 'ルート',
   'Add entry': 'エントリを追加',
   Targets: 'ターゲット',

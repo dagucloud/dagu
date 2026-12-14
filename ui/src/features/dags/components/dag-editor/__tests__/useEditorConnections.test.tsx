@@ -218,18 +218,18 @@ describe('useEditorConnections', () => {
     });
   });
 
-  // The server refuses to list the tools of a static mcp connection.
-  it('asks no tools of a static mcp connection', () => {
+  // The MCP servers of a step take a static mcp connection.
+  it('lists the tools of a static mcp connection', async () => {
     useQueryMock.mockReturnValue({
       data: { connections: [{ ...tracker, grant: 'static' }] },
       mutate,
     });
-    const { result } = renderConnections('local', 'connection: tracker\n');
+    renderConnections('local', 'connection: tracker\n');
 
-    expect(result.current).toMatchObject({
-      list: [{ name: 'tracker', tools: { state: 'unlisted' } }],
+    await waitFor(() => expect(getTools).toHaveBeenCalledTimes(1));
+    expect(getTools.mock.calls[0]?.[1]).toMatchObject({
+      params: { path: { name: 'tracker' } },
     });
-    expect(getTools).not.toHaveBeenCalled();
   });
 
   it('tells the tools of a named connection as they load', async () => {

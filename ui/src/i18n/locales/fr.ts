@@ -1635,6 +1635,12 @@ export const baseFrench = {
     'Impossible de charger les choix de modèles.',
   'Each entry of the model list names its own connection.':
     'Chaque entrée de la liste de modèles indique sa propre connexion.',
+  'MCP servers': 'Serveurs MCP',
+  'Add an MCP server': 'Ajouter un serveur MCP',
+  'Run without a person': 'Exécuter sans personne',
+  '{action} steps cannot use MCP servers in this version of Dagu.':
+    'Les étapes {action} ne peuvent pas utiliser de serveurs MCP dans cette version de Dagu.',
+  'Edit this in YAML': 'Modifier ceci en YAML',
   Routes: 'Routes',
   'Add entry': 'Ajouter une entrée',
   Targets: 'Cibles',

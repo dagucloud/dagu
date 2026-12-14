@@ -1614,6 +1614,12 @@ export const baseGerman = {
     'Die Modellauswahl konnte nicht geladen werden.',
   'Each entry of the model list names its own connection.':
     'Jeder Eintrag der Modellliste nennt seine eigene Verbindung.',
+  'MCP servers': 'MCP-Server',
+  'Add an MCP server': 'MCP-Server hinzufügen',
+  'Run without a person': 'Ohne Person ausführen',
+  '{action} steps cannot use MCP servers in this version of Dagu.':
+    '{action}-Schritte können in dieser Version von Dagu keine MCP-Server verwenden.',
+  'Edit this in YAML': 'In YAML bearbeiten',
   Routes: 'Wege',
   'Add entry': 'Eintrag hinzufügen',
   Targets: 'Ziele',

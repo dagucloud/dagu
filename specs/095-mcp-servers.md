@@ -95,12 +95,19 @@ Implemented so far:
   [Stream of claude](091-agent-node.md#stream-of-claude) applies, and the
   node status has the same record. As for `chat.completion`, no worker
   runs such a DAG.
+- The [Step Forms](#step-forms) of `chat.completion`, `agent.run`, and
+  `harness.run`. The MCP servers of a `chat.completion` step, and of an
+  `agent.run` step of `claude`, list the project's `mcp` connections, and
+  each entry shows the tools of its catalog with check boxes and a toggle
+  "Run without a person". Another `agent.run` step, and a `harness.run`
+  step, say that they cannot use MCP servers in this version, and offer
+  no pick.
 
 `mcp_servers` on `agent.run` of `codex` and on `harness.run`,
 `chat.completion` and `agent.run` on a worker, and the
-[User Interface](#user-interface) come later. Until then `dagu validate`
-refuses `mcp_servers` on `codex` `agent.run` steps and on `harness.run`
-steps.
+[Connections Page](#connections-page) come later. Until then
+`dagu validate` refuses `mcp_servers` on `codex` `agent.run` steps and on
+`harness.run` steps.
 
 The gateway comes in this order, each step working on its own:
 
@@ -117,7 +124,8 @@ The gateway comes in this order, each step working on its own:
 4. The [Records](#records), `agent.run` of `claude` in a local run, and
    `chat.completion` on a worker. The Records and `agent.run` of `claude`
    in a local run are implemented.
-5. `harness.run` of `claude` in a local run, and the user interface.
+5. `harness.run` of `claude` in a local run, and the user interface. The
+   step forms are implemented.
 6. `harness.run` of `claude` on a worker, and `codex`.
 
 A Google preset, the inline entry of Spec 090, and ACP agents come after
