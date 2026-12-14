@@ -181,7 +181,7 @@ A Google preset and ACP agents come after these.
 **Open items.** These points are not decided:
 
 - An adapter for the `opencode` CLI outside ACP, and one for `harness.run`
-  of pi.
+  of pi and copilot.
 - For `codex`: the longest gateway tool name after the CLI rewrites it,
   when two rewritten names collide, and how Dagu learns that the CLI
   reached the gateway. The `codex` step of the rollout settles them.
@@ -408,6 +408,7 @@ Here `docs` and `tracker` are `mcp` connections of the step's project.
 | --- | --- |
 | `claude` | A temporary `--mcp-config` file, as RFC 026 states |
 | `codex` | `-c mcp_servers` overrides, with `bearer_token_env_var`, as RFC 026 states |
+| `copilot` | For `agent.run`, the server `dagu_gateway` of the MCP config file of the attempt ([Spec 091](091-agent-node.md#tool-bridge-of-copilot)). For `harness.run`, no adapter yet. See [Status](#status) |
 | `goose` | In `agent.run`, the extension `dagu_gateway` of the recipe of the attempt, with the secret in its header ([Spec 091](091-agent-node.md#tool-bridge-of-goose)). `harness.run` refuses `mcp_servers`: the flag of goose that adds an HTTP server takes no header |
 | A local ACP agent, such as `opencode acp` | HTTP MCP entries in `session/new`, as RFC 026 states |
 | A remote ACP agent | None. It cannot reach the gateway, and RFC 026 refuses it |

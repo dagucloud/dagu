@@ -1565,6 +1565,140 @@ finish reason of `run_result` decides. The CLI tells no rate limit apart, so a f
 | `stdout` | Dagu could not write the result. |
 | A reason of Spec 093 | The gateway of the attempt failed a model request. See [Spec 093](093-model-connections.md#errors). |
 
+## The provider `copilot`
+
+`copilot`, the GitHub Copilot CLI, has every capability of [Capabilities](#capabilities) but a
+schema input, and the built-in tools `read`, `write`, `edit` and `search`. It turns on `write` and
+`edit` only together: the CLI gives some models, such as the `gpt-5` models, one tool that writes
+and edits files in place of its tools `create` and `edit`.
+
+The skills of the step reach the agent through the tools `load_skill` and `read_skill_file` of the
+tool bridge, as for [`codex`](#the-provider-codex). The model gets no tool `skill` of the CLI, so
+the CLI lists no skill of its own, the user or the project.
+
+For `max_tool_iterations` set to N, the relay of the attempt counts the model requests of the CLI. A
+request counts unless the CLI marks it as a compaction of the history, so a retry of a turn by the
+CLI and a request of a kind that Dagu does not know count too. The relay passes N requests that
+count, and refuses each later one with the reason `max_tool_iterations` of [Spec
+094](094-ai-gateway.md#failure-reasons), so no provider gets it. The CLI then fails, and the attempt
+fails with the kind `error` and that reason.
+
+This version does not give:
+
+- `output_schema`: copilot has no structured output, and Dagu never reads JSON from free text.
+- the built-in tool `shell`: the CLI runs each command that it holds to be read-only without any
+  rule, and a pattern of `deny` does not stop a chained command that a pattern of `allow` matches,
+  so the patterns of a step cannot limit it.
+- token counts: the stream gives only the output tokens of each message.
+
+### Command of `copilot`
+
+| Key | CLI value |
+| --- | --- |
+| `prompt` | The whole stdin of the CLI. Dagu ends stdin after the prompt, so a prompt that starts with `-` is never an option. |
+| `system` | `--agent=dagu`: the instructions of the custom agent `dagu`, the text after the front matter of a new file `agents/dagu.agent.md` in the config folder of the attempt. The CLI adds the text, as written, to its system message after its own instructions. An agent of the project with the same name does not replace it. |
+| `connection` | No flag. The adapter of `copilot` points the CLI at the relay of the attempt ([Spec 093](093-model-connections.md#adapters)). |
+| `model` | `--model`. |
+| `effort` | `--reasoning-effort`. |
+| `tools.builtin` | `--available-tools`: `read` is the tool `view` of copilot, `write` its tool `create`, `edit` its tool `edit`, and `search` its tools `grep` and `glob`. `write` and `edit` also give `apply_patch`, the tool of the models that get no `create` and `edit`, and `--allow-tool=write`, so the CLI writes files and asks no one. |
+| `dags` | The tool bridge, as the server `dagu`. See [Tool bridge of `copilot`](#tool-bridge-of-copilot). |
+| `mcp_servers` | The MCP gateway of the step, as the server `dagu_gateway`. See [Tool bridge of `copilot`](#tool-bridge-of-copilot). |
+| `max_tool_calls` | The tool bridge refuses a call over the limit. |
+| `skills` | The tools `load_skill` and `read_skill_file` of the tool bridge. The instructions of the agent `dagu` list the skills as the section `Skills` of [Spec 090](090-agent-tools.md#use-at-run-time), after the text of `system`. |
+| `max_tool_iterations` | No flag. The relay of the attempt refuses a model turn over the limit. |
+| `timeout_sec` | Dagu stops the step. |
+
+Dagu runs `copilot --output-format json --no-custom-instructions`, then `--model` and
+`--reasoning-effort`, then `--available-tools=<names>` and `--allow-tool=write`, then
+`--disable-builtin-mcps` and the arguments of the [tool bridge](#tool-bridge-of-copilot), then
+`--agent=dagu` for a step with a system text or skills. The CLI runs in the folder of [Working
+directory](#working-directory), with the prompt as its stdin.
+
+| Arguments | Effect |
+| --- | --- |
+| `--output-format json` | The CLI writes one JSON event per line. With no prompt in its arguments, it reads the prompt from stdin, and asks no one: it refuses each call of a tool that no rule allows. |
+| `--no-custom-instructions` | No instruction file of the user or the project, such as `AGENTS.md` or `.github/copilot-instructions.md`, reaches the model. |
+| `--available-tools=<names>` | The model gets only these tools: the built-in tools of the step, then `dagu-<name>` and `dagu_gateway-<tool>` for the tools of the loopback servers of the attempt. An empty list gives none. So the model gets no shell, no `sql`, and no tool `skill` or `task`, in which the CLI would list the skills, commands and agents of the project. |
+| `--disable-builtin-mcps` | No MCP server that the CLI brings loads. |
+
+The config folder of the attempt is the `COPILOT_HOME` of the CLI ([Spec
+093](093-model-connections.md#clis)), where it keeps its own state. So no configuration, sign-in,
+MCP server, instruction, agent or skill of the user loads.
+
+#### Tool bridge of `copilot`
+
+An attempt with a tool bridge or an MCP gateway gives the CLI its servers, `dagu` for the bridge and
+`dagu_gateway` for the MCP gateway, in a file, `--additional-mcp-config @<file>`: a new file of the
+attempt, which the CLI can read and cannot change. Dagu removes it with the attempt.
+
+```json
+{"mcpServers":{"dagu":{"type":"http","url":"<url>","headers":{"Authorization":"Bearer <secret>"},"timeout":<milliseconds>}}}
+```
+
+| Part | Effect |
+| --- | --- |
+| `url` | The address of the server. |
+| `headers` | The secret of the attempt for the server. Only the user of the CLI can read the file, and no argument or variable holds the secret. |
+| `timeout` | The time limit of the CLI for the list of the tools of the server and for one call: `timeout_sec` of the step, in milliseconds, or one year (31536000000) for a step with no `timeout_sec`. So the timeout of the step, not the CLI, ends a call. |
+
+`--allow-tool=<server>` for each server lets the CLI run each call of a tool of the server and ask
+no one. `COPILOT_MCP_TOOL_CACHE=false` keeps the CLI from storing the tools of a server in its cache,
+which the attempts share. copilot names a tool `<server>-<tool>` and takes at most 64 characters for
+that name, so a tool of the bridge or of the MCP gateway with a longer name fails the step when it
+starts.
+
+**Check at start.** The CLI connects to its MCP servers before its first model request, and reports
+the status of each in the event `session.mcp_servers_loaded`. It runs on without a server that it
+cannot reach. When that event does not report the bridge as `connected`, Dagu stops the CLI, and
+the attempt fails with the kind `error` and the reason `bridge_unavailable`, also when the CLI
+answered. The same holds for the MCP gateway, with the reason `gateway_unavailable`. A failed
+attempt that wrote no such event keeps its own reason. A failure of the kind `auth_required` or
+`rate_limited` of the gateway of Spec 094 keeps its kind.
+
+### Stream of `copilot`
+
+**Extraction.** The CLI writes one JSON event per line. Dagu ignores a line that is not JSON. The
+text result is the field `content` of the last event `assistant.message`, which MUST be a string.
+When it is not, or a line after it is an object that does not decode or is longer than Dagu reads,
+the final answer is lost: the attempt fails with `no_result`, and no earlier message stands in for
+it.
+
+**tool_calls.** Each event `tool.execution_start` is a call, in the order of the stream. A call that
+the CLI refused, such as one of a tool that the step does not name, is in the list.
+
+| Call | Name |
+| --- | --- |
+| A tool of the server `dagu` | Its tool name |
+| A tool of the server `dagu_gateway` | The name that the MCP gateway gives the tool |
+| `view` | `read` |
+| `create` | `write` |
+| `edit`, `apply_patch` | `edit` |
+| `grep`, `rg`, `glob` | `search` |
+| `bash`, `powershell` | `shell` |
+| Any other name | The name that copilot gave |
+
+**Detection with copilot.** The CLI sends a failed model request again a few times. It then writes
+the event `session.error`, whose `errorType` tells the failure, and exits with 1.
+
+| Kind | Case |
+| --- | --- |
+| `ok` | Exit code 0, the event `result`, and an assistant message. |
+| `auth_required` | An exit code other than 0 after a `session.error` of the type `authentication`. |
+| `rate_limited` | An exit code other than 0 after a `session.error` of the type `rate_limit`. |
+| `error` | Any other case. |
+
+| Reason | Case |
+| --- | --- |
+| `session_error` | An exit code other than 0 after a `session.error` of another type, such as `query`. |
+| `exit` | The CLI exited with a code other than 0 and wrote no `session.error`. A failed start writes no event. |
+| `no_result` | The CLI exited with the code 0 and wrote no event `result` or no assistant message, or Dagu lost the final answer. |
+| `max_tool_iterations` | The relay of the attempt refused a model turn over the limit. See [The provider `copilot`](#the-provider-copilot). |
+| `interrupted` | A stop or a timeout of the step ended the CLI. |
+| `bridge_unavailable`, `gateway_unavailable` | The CLI did not reach the tool bridge or the MCP gateway. See [Tool bridge of `copilot`](#tool-bridge-of-copilot). |
+| `command`, `mcp_config`, `stdout` | Dagu could not write the file of the agent `dagu`, the MCP config, or the result. |
+| A reason of Spec 093 | The gateway of the attempt failed a model request. See [Spec 093](093-model-connections.md#errors). |
+| A reason of Spec 095 | A server of `mcp_servers` failed at use, or its MCP gateway failed. See [Spec 095](095-mcp-servers.md#errors). |
+
 ## `agent.run` on a worker
 
 A worker reports whether it supports the contract of this section, for each [provider](#provider)
