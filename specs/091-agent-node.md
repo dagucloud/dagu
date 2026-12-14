@@ -67,13 +67,9 @@ without the sandbox of Spec 103, which needs Linux.
 
 The [Skills](#skills) of a `claude` step in a local run: the mount with `--add-dir`, the tool `Skill`,
 the modes with and without isolation, the reason `skills_mount`, and `skillDefinitions` in the record
-of the step. Until the store of the versions of [Spec 090](090-agent-tools.md#skill-list) exists,
-the mount reads each skill from the skills directory when the attempt starts. A skill whose hash is
-no longer the version that the run names fails the attempt with `skills_mount`, and the error names
-the skill. The embedded engine API gives its runs no skills directory yet, so a step with skills fails
-there with `skills_mount` before its CLI starts. The tools of a `codex` step serve the skills that
-the DAG of the run holds, as for `chat.completion` ([Spec 090](090-agent-tools.md#status)), and
-read no skills directory.
+of the step. The embedded engine API gives its runs no skills directory yet, so a step with skills
+fails there with `skills_mount` before its CLI starts. The tools of a `codex` step read the skills
+as for `chat.completion` ([Spec 090](090-agent-tools.md#status)).
 
 The [tool bridge](#tool-bridge) serves the entries of `dags`: its lifetime, address,
 authentication, list and call, names and limits, with `max_tool_calls` and its default of 100 calls
@@ -323,25 +319,26 @@ The `skills` key of `agent.run` is a list of skill names. [Spec 096](096-skills.
 skill folders, the format, the rules that refuse a skill and the limits. [Spec 090](090-agent-tools.md)
 defines the key. The key is valid with every agent provider.
 
-For each skill of the step, in the version that the run names ([Spec
+For each skill of the step, as the step reads it when the attempt starts ([Spec
 090](090-agent-tools.md#skill-list)):
 
 - The agent can read `SKILL.md` and the files of the skill that the section of its provider names.
 - With the sandbox ([Spec 103](103-agent-sandbox.md#isolation)), the agent cannot change the skill.
 - Dagu never runs a script of a skill and gives no file the execute permission.
 - A skill holds no secret: Dagu does not evaluate value references in the body of a skill.
-- When Dagu cannot give the agent the version of a skill that the run names, the attempt fails with
-  the kind `error` and the reason `skills_mount`. The error names the skill.
+- When Dagu cannot give the agent a skill, such as a skill that no longer exists, the attempt fails
+  with the kind `error` and the reason `skills_mount`. The error names the skill.
 
 The section of each provider states how the skills reach the agent: [Skills of
 `claude`](#skills-of-claude) and [The provider `codex`](#the-provider-codex).
 
-On a worker, the agent of a step of the DAG of the dispatched attempt gets every file of the version
-of each skill that the run names from the coordinator. A step of a child DAG that runs in the
-process of the worker fails with `skills_mount`. See [Spec 092](092-agent-workers.md#status).
+On a worker, the agent of a step gets every file of each skill from the coordinator, which reads the
+skills directory of the run's project. This holds for a step of the DAG of the dispatched attempt and
+for a step of a child DAG of the same file that runs in the process of the worker. See [Spec
+092](092-agent-workers.md#the-contract).
 
 The record of the step lists the skills in `skillDefinitions`: the name, the description and the
-hash of each skill.
+hash of each skill that the step read.
 
 ## Tool bridge
 
@@ -588,7 +585,7 @@ inline entry, and the agent holds only the gateway token of the step
 
 ### Skills of `claude`
 
-Dagu mounts the whole folder of each skill, in the version that the run names
+Dagu mounts the whole folder of each skill, as the step reads it when the attempt starts
 ([Spec 090](090-agent-tools.md#skill-list)), in `<agent directory>/.claude/skills/<name>/`. The
 mount holds the original bytes of `SKILL.md` and every file of `references/`, `assets/` and
 `scripts/`. The agent can read each of these files. Dagu does not rewrite `SKILL.md`. The agent

@@ -27,17 +27,11 @@ Implemented:
 - The key `skills` in the `with` of a `chat.completion` step and in the
   `llm` block, the tools `load_skill` and `read_skill_file`, the section
   `Skills` of the system message, and the errors of
-  [Skill errors](#skill-errors). For now the DAG that Dagu saves for the run
-  holds the name, the description, the hash and the body of each skill, the
-  path, the size and the SHA-256 of each text file of `references/` and
-  `scripts/`, and the text of each file that `read_skill_file` returns,
-  instead of a store of the versions. The limit of 4 MiB of
-  [Skill list](#skill-list) bounds this text. A run on a worker and a child
-  DAG that runs in the same process use the skills of the DAG of the run, as
-  [Skill list](#skill-list) states: neither reads a skills directory. A
-  run on a worker that calls a DAG of another file whose steps use skills
-  fails when the worker reads that DAG from the coordinator, which sends it
-  without its skills.
+  [Skill errors](#skill-errors). A step reads its skills as
+  [Skill list](#skill-list) states, also on a worker and in a child DAG of
+  the same file that runs in the process of a worker. A run on a worker that
+  calls a DAG of another file whose steps use skills fails when the worker
+  reads that DAG from the coordinator, which sends it without its skills.
 - The [Record](#record) and the [Skill record](#skill-record) of a
   `chat.completion` step: the source `dag:<name>` of a DAG tool and
   `skills` of `load_skill` and `read_skill_file`, and the name, the
@@ -52,15 +46,12 @@ Implemented:
   ([Spec 091](091-agent-node.md#status)).
 - The runtime of the key `skills` of an `agent.run` step of the provider
   `claude` in a local run: the mount of
-  [Spec 091](091-agent-node.md#skills-of-claude). For now the mount reads each skill
-  from the skills directory when the attempt starts, and fails when the
-  skill no longer has the version that the run names.
+  [Spec 091](091-agent-node.md#skills-of-claude).
 - The runtime of the key `skills` of an `agent.run` step of the provider
   `codex` in a local run: the tools `load_skill` and `read_skill_file` of
   the tool bridge of [Spec 091](091-agent-node.md#the-provider-codex), the
   section `Skills` in its system text, and their [Record](#record) with
-  the source `skills`. They serve the skills that the DAG of the run holds,
-  as for `chat.completion`.
+  the source `skills`. They read the skills as for `chat.completion`.
 - The runtime of [The builtin category](#the-builtin-category) on a step of
   the provider `claude`: the flags of
   [Spec 091](091-agent-node.md#flags-of-the-claude-provider).
@@ -87,9 +78,8 @@ Implemented:
   a worker, with its errors of [Errors](#errors). The editor shows an
   inline entry by its place, read-only, with "Edit this in YAML".
 
-Not implemented yet: the store of the versions of a skill; the key
-`tool_for`; and the rest of the [UI contract](#ui-contract): the slots of
-a handler step. Each change that
+Not implemented yet: the key `tool_for`; and the rest of the
+[UI contract](#ui-contract): the slots of a handler step. Each change that
 implements a part of this spec updates this status.
 
 ## Scope
@@ -207,13 +197,18 @@ body in [Spec 096](096-skills.md#the-rules). The text of the skills of a step
 is at most 4194304 bytes (4 MiB): the bodies, and the files that
 `read_skill_file` returns.
 
-Dagu reads the skill folders when it loads the DAG. The DAG that Dagu saves for
-the run names each skill by its name and its hash, the version of
-[Spec 096](096-skills.md#the-hash), and holds no file of a skill. Each attempt
-of the run, on any host, uses that version. Dagu stores the files of a version
-once, however many runs name it, and keeps them at least as long as a stored
-run names the version. A DAG with no `skills` key does not read the skills
+Dagu reads the skill folders when it loads the DAG, and checks them. The DAG
+that Dagu saves for the run names each skill by its name, its description and
+its hash, the version of [Spec 096](096-skills.md#the-hash). It holds no body
+and no file of a skill. A DAG with no `skills` key does not read the skills
 directory.
+
+A step reads each of its skills from the skills directory of the run's project
+when it starts, on any host, and uses the skill as it is then. An edit of a
+skill during a run applies to the steps that start after the edit. A step whose
+skill no longer exists, or breaks a rule of an error of Spec 096, fails when it
+starts, and the error names the skill. The limits of this section apply again
+when the step reads its skills.
 
 ### Use at run time
 
@@ -230,7 +225,7 @@ an error result to the model.
 
 When a skill has a text file in `references/` or `scripts/`, Dagu adds the
 tool `read_skill_file` too. It has two inputs, `name` and `path`. It returns
-the text of one such file of the version that the run names. The file
+the text of one such file, as the step read it when it started. The file
 `.gitkeep` is not such a file. Any other path, and a file that Spec 096 marks
 `file-too-large-to-read`, give an error result to the model. The path is
 the path of the file in the skill folder, with `/` separators, as the result
@@ -262,7 +257,8 @@ The record of the catalog shows `load_skill` and `read_skill_file`, when the
 step has them, as tools with the source `skills`.
 
 Dagu also saves the skills of the step with the session record. For each skill,
-the record has the name, the description and the hash. The record has no body.
+the record has the name, the description and the hash of the skill that the
+step read. The record has no body.
 
 ### Skill errors
 
