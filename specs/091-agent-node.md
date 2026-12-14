@@ -2067,6 +2067,174 @@ with 0 otherwise, also when its agent ran out of steps.
 | A reason of Spec 093 | The gateway of the attempt failed a model request. See [Spec 093](093-model-connections.md#errors). |
 | A reason of Spec 095 | A server of `mcp_servers` failed at use, or its MCP gateway failed. See [Spec 095](095-mcp-servers.md#errors). |
 
+## The provider `droid`
+
+`droid` has every capability of [Capabilities](#capabilities) but a schema input, and the built-in
+tools `read`, `write`, `edit` and `search`.
+
+The skills of the step reach the agent through the tools `load_skill` and `read_skill_file` of the
+tool bridge, as for [`codex`](#the-provider-codex). droid loads no skill itself: the home of the
+attempt holds none, folder trust keeps out those of the project, and `--disable-builtin-skills`
+those of Factory.
+
+For `max_tool_iterations` set to N, the relay of the attempt counts the model requests of the CLI.
+droid marks no compaction of the history and no retry, so every request counts: a request that
+droid sends again after a failed one, and the turn in which the model loads the tools of the
+loopback servers ([Tool bridge of `droid`](#tool-bridge-of-droid)), included. The relay passes N
+requests, and refuses each later one with the reason `max_tool_iterations` of [Spec
+094](094-ai-gateway.md#failure-reasons), so no provider gets it. The attempt then fails with the
+kind `error` and that reason.
+
+This version does not give:
+
+- `output_schema`: droid takes a schema only in its JSON-RPC mode, checks the answer itself, and
+  exits with 0 when the answer does not match, and Dagu never reads JSON from free text.
+- the built-in tool `shell`: the shell tool of droid runs each command that no rule of its settings
+  denies, and its rules cannot hold a pattern of `allow` or `deny` as Spec 090 defines it.
+- the `effort` level `max`: droid sends a request of `anthropic-messages` at that level with no
+  thinking.
+
+### Command of `droid`
+
+| Key | CLI value |
+| --- | --- |
+| `prompt` | The whole stdin of the CLI. Dagu ends stdin after the prompt, so a prompt that starts with `-` is never an option. |
+| `system` | `--append-system-prompt-file <file>`: a new file of the attempt that holds the text, which the CLI can read and cannot change. droid adds the text after its own system prompt. |
+| `connection` | No flag. The adapter of `droid` points the CLI at the relay of the attempt ([Spec 093](093-model-connections.md#adapters)). |
+| `model` | `--model custom:<model>`, the custom model of the adapter. |
+| `effort` | `--reasoning-effort`, and the level of the custom model. With `anthropic-messages`, droid gives `xhigh` the thinking of `high`. |
+| `tools.builtin` | `--only-tools`: `read` is the tool `Read` of droid, `write` is `Create`, `edit` is `Edit`, and `search` is `Grep`, `Glob` and `LS`. |
+| `dags` | The tool bridge, as the server `dagu`. See [Tool bridge of `droid`](#tool-bridge-of-droid). |
+| `mcp_servers` | The MCP gateway of the step, as the server `dagu_gateway`. See [Tool bridge of `droid`](#tool-bridge-of-droid). |
+| `max_tool_calls` | The tool bridge refuses a call over the limit. |
+| `skills` | The tools `load_skill` and `read_skill_file` of the tool bridge. The system file lists the skills as the section `Skills` of [Spec 090](090-agent-tools.md#use-at-run-time), after the text of `system`. |
+| `max_tool_iterations` | No flag. The relay of the attempt refuses a model turn over the limit. |
+| `timeout_sec` | Dagu stops the step. |
+
+Dagu runs `droid exec --output-format stream-json --disable-builtin-skills --auto high`, then the
+options of the adapter, then `--only-tools <ids>`, then `--append-system-prompt-file`. The CLI runs
+in the folder of [Working directory](#working-directory), with the prompt as its stdin.
+
+| Arguments | Effect |
+| --- | --- |
+| `--output-format stream-json` | The CLI writes one JSON event per line. |
+| `--disable-builtin-skills` | No skill of Factory reaches the model. |
+| `--auto high` | The CLI runs each call of a tool that it offers and asks no one. Without it, droid refuses each call of a tool of an MCP server. |
+| `--require-folder-trust`, `--no-telemetry`, `--no-cloud-sync` | The options of the adapter: no settings, hook, MCP server, skill, droid or instruction file such as `AGENTS.md` of the working directory or of a folder above it loads, and the CLI sends Factory no telemetry and no session. |
+| `--only-tools <ids>` | The model gets only these tools: `ToolSearch`, the built-in tools of the step, and the tools of `MCP:dagu` and `MCP:dagu_gateway` for each loopback server of the attempt with a tool. droid refuses each call of another tool. It drops `ToolSearch` when no server is in the list. |
+
+The config folder of the attempt is the home of droid ([Spec 093](093-model-connections.md#clis)).
+Its folder `.factory` holds the settings of the adapter and `mcp.json`, and droid keeps its own
+state there. So no configuration, sign-in, MCP server or skill of the user loads, and a settings
+file of the system fails the step ([Settings of the host](#settings-of-the-host)).
+
+droid asks the API of Factory for its feature flags at start, with no credential. The adapter
+points the variable `FACTORY_API_BASE_URL` at `http://127.0.0.1:0`, an address that no connection
+reaches, so the request never leaves the host. droid does not document this variable: a version
+that ignores it sends this one request to Factory, and runs on without an answer.
+
+#### Tool bridge of `droid`
+
+An attempt with a tool bridge or an MCP gateway gives the CLI its servers in the `mcp.json` of the
+folder `.factory` of its home:
+
+```json
+{"mcpServers":{"dagu":{"type":"http","url":"<url>","headers":{"Authorization":"Bearer ${TOOL_BRIDGE_AUTH}"},"oauth":false,"timeout":<milliseconds>}}}
+```
+
+| Part | Effect |
+| --- | --- |
+| `type`, `url` | The server speaks MCP over HTTP at this address. |
+| `headers` | The CLI reads the secret of the server from a variable of its environment, which Dagu sets for the attempt: `TOOL_BRIDGE_AUTH` for `dagu`, and `MCP_GATEWAY_AUTH` for `dagu_gateway`. The file holds no secret. |
+| `oauth` | `false`: the CLI looks for no OAuth server of the server. |
+| `timeout` | The time limit of the CLI for one call: `timeout_sec` of the step, in milliseconds, or 2147483647, about 24.8 days and the longest that droid takes, for a step with no `timeout_sec` or a longer one. |
+
+The CLI runs each call of a tool of a server and asks no one. droid names a tool
+`<server>__<tool>`, with `_` for each character other than an ASCII letter, a digit, `_` or `-`. It
+takes at most 64 characters for that name, so a tool of the bridge or of the MCP gateway with a
+longer name fails the step when it starts. droid cuts a longer name and ends it with a hash.
+
+**Deferred tools.** The model gets the tools of the servers by name only. Its first request has
+the tool `ToolSearch` and a list of the names of the tools of the servers, under `Deferred tools`,
+in a note of the CLI before the prompt. The model calls `ToolSearch` with the query
+`select:<name>[,<name>...]` to load tools of the list, and each later request has them as tools.
+
+**Check at start.** droid connects to each server of its `mcp.json` before its first model request.
+It ends with no event when a server in `--only-tools` lists no tool, as when the CLI cannot reach
+it. When the bridge got no request with the secret of the attempt before the CLI ended, the attempt
+fails with the kind `error` and the reason `bridge_unavailable`, also when the CLI answered. The
+same holds for the MCP gateway, with the reason `gateway_unavailable`. A failure of the kind
+`auth_required` or `rate_limited` of the gateway of Spec 094 keeps its kind.
+
+#### Settings of the host
+
+droid reads a settings file of the system, the settings of an organization for each user of the
+host, and ranks it above the settings of the attempt. No argument removes it. Such a file can point
+the model elsewhere, add a hook that runs a command, or change the permissions of the tools. While
+the host has one, a step of `droid` fails before its CLI starts, and the error names the file. Dagu
+looks for it where droid does:
+
+| OS | File |
+| --- | --- |
+| Linux | `/etc/factory/settings.json` |
+| macOS | `/Library/Application Support/Factory/settings.json` |
+| Windows | `C:\Program Files\Factory\settings.json` |
+
+A file whose presence Dagu cannot read counts as present.
+
+### Stream of `droid`
+
+**Extraction.** The CLI writes one JSON event per line, and the event `completion` last. Dagu passes
+over a line that is not JSON, an event in which a field that Dagu reads has another type, and a
+line longer than Dagu reads. The text result is the field `finalText` of the event `completion`. When
+that event is lost, the attempt fails with `no_result`, and no event `message` stands in for it.
+
+**tool_calls.** Each event `tool_call` is a call, named by its `toolId`, in the order of the stream.
+A call that droid refuses is in the list. A call of `ToolSearch`, through which the model loads the
+tools of the servers, is not.
+
+| Call | Name |
+| --- | --- |
+| `dagu__<name>` | `<name>`, the tool name |
+| `dagu_gateway__<tool>` | `<tool>`, the name that the MCP gateway gives the tool |
+| `Read`, `Create`, `Edit` | `read`, `write`, `edit` |
+| `Grep`, `Glob`, `LS` | `search` |
+| `ToolSearch` | None |
+| Any other name | The name that droid gave |
+
+droid keeps the name of each tool of the bridge and of the MCP gateway, since such a name has no
+character that droid replaces and is not longer than droid takes.
+
+**Token counts.** The step records the `usage` of the event `completion`, or of the event `error`
+of the source `cli`: the counts of the whole attempt. Its input tokens are `input_tokens`,
+`cache_read_input_tokens` and `cache_creation_input_tokens`, its output tokens `output_tokens`,
+reasoning included, and its model requests the sum of `model_calls` of `by_model`, which counts no
+failed request.
+
+**Detection with droid.** droid ends with the code 1 after a failed model request, and writes the
+event `error` of the source `cli` with an `error_code`. It sends a failed request again, up to 5
+times for the status 429 and 10 times for a server error, unless the answer has the header
+`X-Should-Retry: false`, which the relay of the attempt sets on each refusal of its own.
+
+| Kind | Case |
+| --- | --- |
+| `ok` | Exit code 0, and an event `completion`. |
+| `auth_required` | The event `error` of the source `cli` has the `error_code` `auth_error`. |
+| `rate_limited` | The event `error` of the source `cli` has the `error_code` `rate_limit`. |
+| `error` | Any other case. |
+
+| Reason | Case |
+| --- | --- |
+| The `error_code`, or `error` | The event `error` of the source `cli` has another `error_code`, such as `invalid_request` or `overloaded`, or none. |
+| `exit` | The CLI exited with a code other than 0 and wrote no event `error` of the source `cli`. A failed start writes no event. |
+| `no_result` | The CLI exited with the code 0 and wrote no event `completion`, or Dagu lost the final answer. |
+| `max_tool_iterations` | The relay of the attempt refused a model turn over the limit. See [The provider `droid`](#the-provider-droid). |
+| `interrupted` | A stop or a timeout of the step ended the CLI. |
+| `bridge_unavailable`, `gateway_unavailable` | The CLI did not reach the tool bridge or the MCP gateway. See [Tool bridge of `droid`](#tool-bridge-of-droid). |
+| `mcp_config`, `stdout` | Dagu could not write `mcp.json` or the result. |
+| A reason of Spec 093 | The gateway of the attempt failed a model request. See [Spec 093](093-model-connections.md#errors). |
+| A reason of Spec 095 | A server of `mcp_servers` failed at use, or its MCP gateway failed. See [Spec 095](095-mcp-servers.md#errors). |
+
 ## `agent.run` on a worker
 
 A worker reports whether it supports the contract of this section, for each [provider](#provider)

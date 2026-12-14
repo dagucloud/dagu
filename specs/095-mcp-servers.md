@@ -182,8 +182,8 @@ A Google preset and ACP agents come after these.
 
 **Open items.** These points are not decided:
 
-- An adapter for `harness.run` of the `opencode` CLI outside ACP, pi and
-  copilot.
+- An adapter for `harness.run` of the `opencode` CLI outside ACP, pi,
+  copilot and droid.
 - Whether `mcp.call` takes a static connection, which needs Spec 098 to
   state the static rules beside its OAuth ones.
 
@@ -408,6 +408,7 @@ Here `docs` and `tracker` are `mcp` connections of the step's project.
 | `claude` | A temporary `--mcp-config` file, as RFC 026 states |
 | `codex` | For `agent.run`, the server `dagu_gateway` of a `--config` setting, with `bearer_token_env_var` ([Spec 091](091-agent-node.md#tool-bridge-of-codex)). For `harness.run`, no adapter yet. See [Status](#status) |
 | `copilot` | For `agent.run`, the server `dagu_gateway` of the MCP config file of the attempt ([Spec 091](091-agent-node.md#tool-bridge-of-copilot)). For `harness.run`, no adapter yet. See [Status](#status) |
+| `droid` | For `agent.run`, the server `dagu_gateway` of the `mcp.json` of the home of the attempt ([Spec 091](091-agent-node.md#tool-bridge-of-droid)). For `harness.run`, no adapter yet. See [Status](#status) |
 | `goose` | In `agent.run`, the extension `dagu_gateway` of the recipe of the attempt, with the secret in its header ([Spec 091](091-agent-node.md#tool-bridge-of-goose)). `harness.run` refuses `mcp_servers`: the flag of goose that adds an HTTP server takes no header |
 | A local ACP agent, such as `opencode acp` | HTTP MCP entries in `session/new`, as RFC 026 states |
 | A remote ACP agent | None. It cannot reach the gateway, and RFC 026 refuses it |
