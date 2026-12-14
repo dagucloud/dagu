@@ -1,0 +1,11 @@
+working_dir: .
+steps:
+  - name: review
+    action: agent.run
+    stdout: answer.txt
+    with:
+      provider: codex
+      connection: openai-team
+      model: gpt-5
+      effort: high
+      prompt: Review the change.

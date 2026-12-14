@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package coordinator
@@ -13,6 +13,7 @@ import (
 	"google.golang.org/grpc/connectivity"
 
 	"github.com/dagucloud/dagu/v2/internal/dispatch"
+	"github.com/dagucloud/dagu/v2/internal/runctx"
 	"github.com/dagucloud/dagu/v2/internal/serviceregistry"
 )
 
@@ -89,6 +90,12 @@ func RereadRemovalsForTest(h *Handler) {
 // checks its lease again.
 func SetRelayRecheckIntervalForTest(h *Handler, interval time.Duration) {
 	h.relayRecheckInterval = interval
+}
+
+// SetSkillFilesTimeoutForTest sets how long a source of skill files that
+// NewSkillFiles returns waits for the transfer of one skill.
+func SetSkillFilesTimeoutForTest(files runctx.SkillFiles, timeout time.Duration) {
+	files.(*skillFiles).timeout = timeout
 }
 
 // SetRelayOpenTimeoutForTest sets how long a model relay stream may take to

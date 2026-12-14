@@ -705,6 +705,7 @@ name = "dagu-desktop"
 version = "0.0.0"
 dependencies = [
  "base64 0.22.1",
+ "block2",
  "dbus",
  "getrandom 0.3.4",
  "httparse",
@@ -715,6 +716,7 @@ dependencies = [
  "objc2",
  "objc2-foundation",
  "objc2-service-management",
+ "objc2-user-notifications",
  "percent-encoding",
  "reqwest",
  "rfd",
@@ -723,6 +725,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.11.3",
+ "sys-locale",
  "tauri",
  "tauri-build",
  "tauri-plugin-single-instance",
@@ -731,6 +734,7 @@ dependencies = [
  "uds_windows",
  "webkit2gtk",
  "webview2-com",
+ "windows",
  "windows-core",
  "windows-sys 0.61.2",
 ]
@@ -2668,6 +2672,8 @@ version = "0.3.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9df9128cbbfef73cda168416ccf7f837b62737d748333bfe9ab71c245d76613e"
 dependencies = [
+ "bitflags",
+ "block2",
  "objc2",
  "objc2-foundation",
 ]
@@ -3855,6 +3861,15 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 3.0.10",
+]
+
+[[package]]
+name = "sys-locale"
+version = "0.3.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8eab9a99a024a169fe8a903cf9d4a3b3601109bcc13bd9e3c6fff259138626c4"
+dependencies = [
+ "libc",
 ]
 
 [[package]]

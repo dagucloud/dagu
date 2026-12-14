@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package convert
@@ -42,6 +42,7 @@ func DispatchTaskToProto(task *dispatch.DispatchTask) (*coordinatorv1.Task, erro
 		Params:                     task.Params,
 		ParallelItem:               task.ParallelItem,
 		PassedEnvs:                 append([]string(nil), task.PassedEnv...),
+		ParentSecrets:              append([]string(nil), task.ParentSecrets...),
 		TargetNodes:                append([]string(nil), task.TargetNodes...),
 		QueueName:                  task.QueueName,
 		ProfileName:                task.ProfileName,
@@ -114,6 +115,7 @@ func ProtoToDispatchTask(task *coordinatorv1.Task) (*dispatch.DispatchTask, erro
 		Params:                     task.Params,
 		ParallelItem:               task.ParallelItem,
 		PassedEnv:                  append([]string(nil), task.PassedEnvs...),
+		ParentSecrets:              append([]string(nil), task.ParentSecrets...),
 		TargetNodes:                append([]string(nil), task.TargetNodes...),
 		QueueName:                  task.QueueName,
 		ProfileName:                task.ProfileName,

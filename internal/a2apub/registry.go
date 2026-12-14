@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package a2apub
@@ -20,6 +20,7 @@ import (
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v2/internal/persis"
 )
 
 var (
@@ -83,15 +84,32 @@ type Result struct {
 }
 
 // Registry reads the publishing files in one directory on demand. It holds no
-// state beyond a parse cache with one entry per file in the directory,
-// refreshed when a file's mtime or size changes and pruned when a file
-// disappears. It starts no goroutine.
+// state beyond a parse cache and an identity cache, each with at most one
+// entry per file in the directory, refreshed when the publishing file or its
+// DAG file changes and pruned when a publishing file disappears. It starts no
+// goroutine.
 type Registry struct {
-	dir     string
-	resolve Resolver
+	dir      string
+	resolve  Resolver
+	identify func(ctx context.Context, ref string) (entry, file, runs string, err error)
 
-	mu    sync.Mutex
-	cache map[string]cached
+	mu     sync.Mutex
+	cache  map[string]cached
+	idents map[string]identified
+}
+
+// identity is what makes two publications one DAG: the DAG file, or where
+// its runs are stored, folded to lower case.
+type identity struct{ file, runs string }
+
+// identified is the identity of a publishing file's DAG, or the failure to
+// identify it, kept while the reference and what it finds stay unchanged.
+type identified struct {
+	ref   string
+	entry string
+	info  os.FileInfo
+	id    identity
+	ok    bool
 }
 
 type cached struct {
@@ -104,8 +122,25 @@ type cached struct {
 
 // New returns a registry of the publishing files in dir. The directory may be
 // absent, which means no agent is published.
-func New(dir string, resolve Resolver) *Registry {
-	return &Registry{dir: dir, resolve: resolve, cache: map[string]cached{}}
+//
+// identify names the path that a reference finds before following links
+// (entry), the DAG file it resolves to, and where its runs are stored; two
+// publications that share the file or the runs are the same DAG. It returns
+// entry, when known, even when the DAG cannot be identified. An identity is
+// kept while entry, followed, stays the same file with the same mtime and
+// size. With nil, resolve is used, with the DAG's name as where its runs are
+// stored, and nothing is kept.
+func New(dir string, resolve Resolver, identify func(ctx context.Context, ref string) (entry, file, runs string, err error)) *Registry {
+	if identify == nil {
+		identify = func(ctx context.Context, ref string) (string, string, string, error) {
+			dag, err := resolve(ctx, ref)
+			if err != nil {
+				return "", "", "", err
+			}
+			return "", dag.Location, dag.Name, nil
+		}
+	}
+	return &Registry{dir: dir, resolve: resolve, identify: identify, cache: map[string]cached{}, idents: map[string]identified{}}
 }
 
 // Dir returns the publishing directory.
@@ -118,12 +153,11 @@ func (r *Registry) List(ctx context.Context) ([]Entry, error) {
 }
 
 // Get returns the entry of an agent ID. It returns ErrNotFound when no file
-// has the ID, and an error wrapping ErrInvalid when the file is not valid.
-// It resolves only the requested file's DAG; another file that names the
-// same DAG, compared by its reference without the YAML extension, makes both
-// invalid, as in Load. References that differ in spelling but name one DAG,
-// such as a path and a name, are caught by Load and validate, not here.
+// has the ID, and an error wrapping ErrInvalid when the file is not valid,
+// as in Load. It resolves only the requested file's DAG and identifies the
+// others; a DAG that may publish the same DAG as another is resolved too.
 func (r *Registry) Get(ctx context.Context, id string) (Entry, error) {
+	ctx = persis.WithDAGLookupScope(ctx)
 	parsed, problems, err := r.scan()
 	if err != nil {
 		return Entry{}, err
@@ -135,36 +169,17 @@ func (r *Registry) Get(ctx context.Context, id string) (Entry, error) {
 	if i < 0 {
 		return Entry{}, fmt.Errorf("%w: %s", ErrNotFound, id)
 	}
-	pf := parsed[i]
-	invalid := func(err error) (Entry, error) {
-		return Entry{}, fmt.Errorf("%w: %w", ErrInvalid, Problem{File: pf.path, ID: pf.id, Err: err})
+	entry, problem := r.entry(ctx, parsed[i], r.check(ctx, parsed, id))
+	if problem != nil {
+		return Entry{}, fmt.Errorf("%w: %w", ErrInvalid, *problem)
 	}
-	ref := dagRef(pf.fields.DAG)
-	for _, other := range parsed {
-		if other.id != pf.id && dagRef(other.fields.DAG) == ref {
-			return invalid(fmt.Errorf("dag %q is published by more than one file", pf.fields.DAG))
-		}
-	}
-	target, err := r.resolve(ctx, pf.fields.DAG)
-	if err != nil {
-		return invalid(fmt.Errorf("dag %q: %w", pf.fields.DAG, err))
-	}
-	if err := checkTextParam(pf.fields.TextParam, target); err != nil {
-		return invalid(err)
-	}
-	return entryOf(pf, target), nil
-}
-
-// dagRef normalizes a DAG reference for comparison without resolving it.
-func dagRef(ref string) string {
-	ref = strings.TrimSpace(ref)
-	ref = strings.TrimSuffix(ref, ".yaml")
-	return strings.TrimSuffix(ref, ".yml")
+	return entry, nil
 }
 
 // Load reads the directory and returns every file as an entry or a problem.
 // An error means the directory itself cannot be read.
 func (r *Registry) Load(ctx context.Context) (Result, error) {
+	ctx = persis.WithDAGLookupScope(ctx)
 	parsed, problems, err := r.scan()
 	if err != nil {
 		return Result{}, err
@@ -321,43 +336,143 @@ func (r *Registry) prune(seen map[string]struct{}) {
 			delete(r.cache, path)
 		}
 	}
+	for path := range r.idents {
+		if _, ok := seen[path]; !ok {
+			delete(r.idents, path)
+		}
+	}
 }
 
 // resolveAll resolves each file's DAG and splits the files into entries and
-// problems. Files that publish the same DAG, or share an ID that differs only
-// in the extension, are all problems.
+// problems.
 func (r *Registry) resolveAll(ctx context.Context, files []parsedFile, res *Result) {
-	type resolved struct {
-		file   parsedFile
-		target *ir.DAG
-	}
-	var ok []resolved
-	byDAG := map[string]int{}
+	pubs := r.check(ctx, files, "")
 	for _, pf := range files {
-		target, err := r.resolve(ctx, pf.fields.DAG)
-		if err != nil {
-			res.Problems = append(res.Problems, Problem{File: pf.path, ID: pf.id, Err: fmt.Errorf("dag %q: %w", pf.fields.DAG, err)})
+		entry, problem := r.entry(ctx, pf, pubs)
+		if problem != nil {
+			res.Problems = append(res.Problems, *problem)
 			continue
 		}
-		byDAG[identity(target)]++
-		ok = append(ok, resolved{pf, target})
-	}
-	for _, rf := range ok {
-		if byDAG[identity(rf.target)] > 1 {
-			res.Problems = append(res.Problems, Problem{File: rf.file.path, ID: rf.file.id, Err: fmt.Errorf("dag %q is published by more than one file", rf.file.fields.DAG)})
-			continue
-		}
-		f := rf.file.fields
-		if err := checkTextParam(f.TextParam, rf.target); err != nil {
-			res.Problems = append(res.Problems, Problem{File: rf.file.path, ID: rf.file.id, Err: err})
-			continue
-		}
-		res.Entries = append(res.Entries, entryOf(rf.file, rf.target))
+		res.Entries = append(res.Entries, entry)
 	}
 }
 
-// identity names a DAG independent of how a file refers to it.
-func identity(dag *ir.DAG) string { return cmp.Or(dag.Location, dag.Name) }
+// publications is what one read finds about the DAGs of the publishing files.
+type publications struct {
+	// dup holds the IDs of the files that publish the same DAG as another.
+	dup map[string]bool
+	// resolved holds the DAGs already resolved, by file ID.
+	resolved map[string]resolution
+}
+
+type resolution struct {
+	target *ir.DAG
+	err    error
+}
+
+// check finds the files that publish the same DAG as another: their DAGs are
+// one file, or keep their runs in one place, compared without regard to
+// case. Identifying a DAG only nominates it; it counts once it resolves, so a
+// DAG that fails validation publishes nothing. With only set, just the files
+// that share the identity of that file's DAG are resolved and counted.
+func (r *Registry) check(ctx context.Context, files []parsedFile, only string) publications {
+	ids := map[string]identity{}
+	for _, pf := range files {
+		if it, ok := r.identityOf(ctx, pf, only == ""); ok {
+			ids[pf.id] = it
+		}
+	}
+	if only != "" {
+		want, ok := ids[only]
+		for id, it := range ids {
+			if !ok || it.runs != want.runs && (it.file == "" || it.file != want.file) {
+				delete(ids, id)
+			}
+		}
+	}
+	shared := func(of map[string]identity) map[string]bool {
+		byFile, byRuns := map[string]int{}, map[string]int{}
+		for _, it := range of {
+			if it.file != "" {
+				byFile[it.file]++
+			}
+			byRuns[it.runs]++
+		}
+		out := map[string]bool{}
+		for id, it := range of {
+			out[id] = byFile[it.file] > 1 || byRuns[it.runs] > 1
+		}
+		return out
+	}
+	pubs := publications{dup: map[string]bool{}, resolved: map[string]resolution{}}
+	nominated := shared(ids)
+	confirmed := map[string]identity{}
+	for _, pf := range files {
+		if !nominated[pf.id] {
+			continue
+		}
+		target, err := r.resolve(ctx, pf.fields.DAG)
+		pubs.resolved[pf.id] = resolution{target, err}
+		if err == nil {
+			confirmed[pf.id] = ids[pf.id]
+		}
+	}
+	pubs.dup = shared(confirmed)
+	return pubs
+}
+
+// identityOf identifies the DAG of a publishing file. Unless fresh, it uses
+// the kept identity, or kept failure, while the reference is unchanged and
+// the path it finds still leads to the same, unchanged file. A full read of
+// the directory refreshes it, which catches a reference that now finds
+// another path.
+func (r *Registry) identityOf(ctx context.Context, pf parsedFile, fresh bool) (identity, bool) {
+	r.mu.Lock()
+	c, kept := r.idents[pf.path]
+	r.mu.Unlock()
+	if kept && !fresh && c.ref == pf.fields.DAG && unchanged(c.entry, c.info) {
+		return c.id, c.ok
+	}
+	entry, file, runs, err := r.identify(ctx, pf.fields.DAG)
+	it := identity{file, strings.ToLower(runs)}
+	info, statErr := os.Stat(entry)
+	r.mu.Lock()
+	if entry != "" && statErr == nil && time.Since(info.ModTime()) > racyWindow {
+		r.idents[pf.path] = identified{ref: pf.fields.DAG, entry: entry, info: info, id: it, ok: err == nil}
+	} else {
+		delete(r.idents, pf.path)
+	}
+	r.mu.Unlock()
+	return it, err == nil
+}
+
+// unchanged reports whether path, links followed, is still the file kept,
+// with the same mtime and size.
+func unchanged(path string, kept os.FileInfo) bool {
+	now, err := os.Stat(path)
+	return err == nil && os.SameFile(kept, now) && now.Size() == kept.Size() && now.ModTime().Equal(kept.ModTime())
+}
+
+// entry resolves the DAG of one file, or returns why the file is invalid.
+func (r *Registry) entry(ctx context.Context, pf parsedFile, pubs publications) (Entry, *Problem) {
+	invalid := func(err error) (Entry, *Problem) {
+		return Entry{}, &Problem{File: pf.path, ID: pf.id, Err: err}
+	}
+	if pubs.dup[pf.id] {
+		return invalid(fmt.Errorf("dag %q is published by more than one file", pf.fields.DAG))
+	}
+	res, ok := pubs.resolved[pf.id]
+	if !ok {
+		res.target, res.err = r.resolve(ctx, pf.fields.DAG)
+	}
+	if res.err != nil {
+		return invalid(fmt.Errorf("dag %q: %w", pf.fields.DAG, res.err))
+	}
+	if err := checkTextParam(pf.fields.TextParam, res.target); err != nil {
+		return invalid(err)
+	}
+	return entryOf(pf, res.target), nil
+}
 
 func checkTextParam(name string, dag *ir.DAG) error {
 	if name == "" {

@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package api
@@ -155,7 +155,7 @@ func (a *API) readAttention(ctx context.Context) (map[string]projectAttention, e
 			found := counts[project]
 			found.signedIn++
 			switch {
-			case state.Status == connection.TokenStatusNeedsReconnect:
+			case state.Status == connection.TokenStatusNeedsReconnect, sharedKeyRejected(conn):
 				found.needsReconnect++
 			case state.Status == connection.TokenStatusConnected && !state.RefreshTokenExpiresAt.IsZero():
 				found.refreshTokenExpiries = append(found.refreshTokenExpiries, state.RefreshTokenExpiresAt)

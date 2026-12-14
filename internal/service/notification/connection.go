@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package notification
@@ -197,7 +197,10 @@ func plainTextTarget(target notificationmodel.Target) notificationmodel.Target {
 func connectionTitle(event chatbridge.NotificationEvent) string {
 	change := event.Connection
 	subject := "Connection " + connectionNames(change.Connections)
-	if change.AppID != "" {
+	switch {
+	case change.SharedKey:
+		subject = "Shared key " + change.AppName
+	case change.AppID != "":
 		subject = "OAuth app " + change.AppName
 	}
 	if event.Type == eventstore.TypeConnectionRestored {
@@ -212,6 +215,10 @@ func connectionText(event chatbridge.NotificationEvent, links runLinks) string {
 	restored := event.Type == eventstore.TypeConnectionRestored
 	var b strings.Builder
 	switch {
+	case change.SharedKey && restored:
+		fmt.Fprintf(&b, "Shared key %q has a new key. Its connections send it from their next request: %s.", change.AppName, connectionNames(change.Connections))
+	case change.SharedKey:
+		fmt.Fprintf(&b, "Shared key %q: Key rejected. The model steps of its connections fail until an admin rotates the key: %s.", change.AppName, connectionNames(change.Connections))
 	case change.AppID != "" && restored:
 		fmt.Fprintf(&b, "OAuth app %q has a new client ID or secret. Its connections try it on their next token request: %s.", change.AppName, connectionNames(change.Connections))
 	case change.AppID != "":
@@ -238,10 +245,16 @@ func connectionText(event chatbridge.NotificationEvent, links runLinks) string {
 
 // connectionAction says where to fix a connection or app that needs
 // attention: its page under a usable public URL, or else the Connections
-// page and the CLI command. A rejected model key is rotated, not
-// reconnected.
+// page and the CLI command. A rejected model key, own or shared, is rotated,
+// not reconnected.
 func connectionAction(change *eventstore.ConnectionChange, links runLinks) string {
 	base := normalizeNotificationPublicURL(links.publicURL)
+	if change.SharedKey {
+		if base == "" {
+			return "Rotate the key on the Connections page."
+		}
+		return "Rotate the key: " + base + connectionsPagePath
+	}
 	if change.AppID != "" || len(change.Connections) != 1 {
 		if base == "" {
 			return "Fix it on the Connections page."

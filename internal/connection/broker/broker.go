@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 // Package broker hands out the access tokens of connections. A process
@@ -139,8 +139,8 @@ type StatusChange struct {
 	AppFrom, AppTo connection.AppStatus
 	// Reason is the provider's error, without secrets.
 	Reason string
-	// KeyRejected marks a model connection whose provider refused its key,
-	// which a rotation fixes, not a reconnect.
+	// KeyRejected marks a model connection, or a shared key, whose
+	// provider refused its key, which a rotation fixes, not a reconnect.
 	KeyRejected bool
 	// CredentialRejected marks a static mcp connection whose server
 	// refused its credential, which a rotation fixes, not a reconnect.
@@ -174,6 +174,8 @@ type Config struct {
 	CacheTokens bool
 	// OnStatusChange, when set, receives each status change that the
 	// broker's own writes make, after the connection's lock is released.
+	// StaticRejected reports while it holds the lock, as the connect
+	// engine does for the same connections.
 	OnStatusChange func(context.Context, StatusChange)
 }
 
@@ -322,9 +324,15 @@ func (b *Broker) token(ctx context.Context, conn *connection.Connection, resourc
 // for the api_key grant without a key, and when a base URL is not on one
 // of conn's bound hosts. A connection of another provider fails with
 // connection.ErrNotModelConnection.
+//
+// A connection on a shared key gets the key that the app holds, with its
+// generation, only while the app is ok, and reads no token state.
 func (b *Broker) ModelKey(ctx context.Context, conn *connection.Connection) (ModelKey, error) {
 	if err := modelConnection(conn); err != nil {
 		return ModelKey{}, err
+	}
+	if conn.App != "" {
+		return b.sharedModelKey(ctx, conn)
 	}
 	state, err := b.store.TokenState(ctx, conn)
 	if err != nil {
@@ -341,7 +349,31 @@ func (b *Broker) ModelKey(ctx context.Context, conn *connection.Connection) (Mod
 		// wrote, hands out no key.
 		return ModelKey{}, fmt.Errorf("connection %q: unknown status %q", conn.Name, state.Status)
 	}
-	cred := state.ModelCredential
+	return boundModelKey(conn, state.ModelCredential, state.Generation)
+}
+
+// sharedModelKey returns the key of the shared key that conn uses. The key
+// is checked against the bound hosts of the app read with it, so a change of
+// the app's base URLs after conn was read applies at once.
+func (b *Broker) sharedModelKey(ctx context.Context, conn *connection.Connection) (ModelKey, error) {
+	app, err := b.store.GetApp(ctx, conn.App)
+	if err != nil {
+		return ModelKey{}, fmt.Errorf("connection %q: shared key: %w", conn.Name, err)
+	}
+	if !app.Provider.HoldsModelKey() {
+		return ModelKey{}, fmt.Errorf("connection %q: app %q is not a shared key", conn.Name, app.Name)
+	}
+	if app.Status == connection.AppStatusInvalid {
+		return ModelKey{}, needsReconnect(conn, fmt.Sprintf("shared key %q: %s", app.Name, app.StatusReason))
+	}
+	current := *conn
+	current.UseSharedKey(app)
+	return boundModelKey(&current, app.ModelCredential, app.Generation)
+}
+
+// boundModelKey returns cred, the stored credential of conn, with its
+// generation, once each base URL is on conn's bound hosts.
+func boundModelKey(conn *connection.Connection, cred *connection.ModelCredential, generation int64) (ModelKey, error) {
 	switch {
 	case conn.Grant == connection.GrantAPIKey && (cred == nil || cred.Key == ""):
 		return ModelKey{}, fmt.Errorf("connection %q: %w", conn.Name, ErrKeyMissing)
@@ -358,7 +390,7 @@ func (b *Broker) ModelKey(ctx context.Context, conn *connection.Connection) (Mod
 				conn.Name, protocol, strings.Join(conn.AllBoundHosts(), ", "))
 		}
 	}
-	return ModelKey{Credential: *cred, Generation: state.Generation}, nil
+	return ModelKey{Credential: *cred, Generation: generation}, nil
 }
 
 // ModelKeyRejected reports that the provider answered 401 to the key of
@@ -370,6 +402,9 @@ func (b *Broker) ModelKey(ctx context.Context, conn *connection.Connection) (Mod
 // connection of the none grant holds no key, so its status never changes.
 // Like ModelKey, it is not part of Source.
 //
+// For a connection on a shared key, it sets the app invalid in place of the
+// connection's status, under the same rules, against the app's generation.
+//
 // The status, the connection event, its notification, and the audit entry
 // carry one fixed reason, so no request or answer data reaches them.
 func (b *Broker) ModelKeyRejected(ctx context.Context, conn *connection.Connection, generation int64) error {
@@ -378,6 +413,9 @@ func (b *Broker) ModelKeyRejected(ctx context.Context, conn *connection.Connecti
 	}
 	if conn.Grant == connection.GrantNone {
 		return nil
+	}
+	if conn.App != "" {
+		return b.sharedModelKeyRejected(ctx, conn, generation)
 	}
 	var from connection.TokenStatus
 	_, err := b.store.UpdateTokenState(ctx, conn, func(st *connection.TokenState) error {
@@ -401,6 +439,37 @@ func (b *Broker) ModelKeyRejected(ctx context.Context, conn *connection.Connecti
 	if b.onStatusChange != nil {
 		change := newStatusChange(conn, keyRejectedReason)
 		change.ConnectionFrom, change.ConnectionTo = from, connection.TokenStatusNeedsReconnect
+		change.KeyRejected = true
+		b.onStatusChange(context.WithoutCancel(ctx), *change)
+	}
+	return nil
+}
+
+// sharedModelKeyRejected sets the shared key of conn invalid once, while
+// generation is still its credential's.
+func (b *Broker) sharedModelKeyRejected(ctx context.Context, conn *connection.Connection, generation int64) error {
+	var from connection.AppStatus
+	_, err := b.store.UpdateApp(ctx, conn.App, func(a *connection.App) error {
+		if a.Generation != generation {
+			return errStaleKey
+		}
+		if a.Status == connection.AppStatusInvalid {
+			return errNoChange
+		}
+		from = a.Status
+		a.Status = connection.AppStatusInvalid
+		a.StatusReason = keyRejectedReason
+		return nil
+	})
+	switch {
+	case errors.Is(err, errStaleKey), errors.Is(err, errNoChange):
+		return nil
+	case err != nil:
+		return fmt.Errorf("connection %q: shared key: %w", conn.Name, err)
+	}
+	if b.onStatusChange != nil {
+		change := newStatusChange(conn, keyRejectedReason)
+		change.AppFrom, change.AppTo = from, connection.AppStatusInvalid
 		change.KeyRejected = true
 		b.onStatusChange(context.WithoutCancel(ctx), *change)
 	}

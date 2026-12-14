@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package api
@@ -131,6 +131,7 @@ var externalOperations = map[string][]externalCheck{
 	"ListDAGRuns":       {{extauthz.ActionRunsList, scopeProject}},
 	"GetDAGRunActivity": {{extauthz.ActionRunsList, scopeProject}},
 	"GetDAGRunChanges":  {{extauthz.ActionRunsList, scopeProject}},
+	"GetDAGRunNotices":  {{extauthz.ActionRunsList, scopeProject}},
 	"ListArtifacts":     {{extauthz.ActionRunsList, scopeProject}},
 	"ListBackfills":     {{extauthz.ActionRunsList, scopeProject}},
 	"GetBackfill":       {{extauthz.ActionRunsList, scopeProject}},
@@ -289,6 +290,8 @@ var externalOperations = map[string][]externalCheck{
 	"ListConnectionProviders":    {{extauthz.ActionConnectionsRead, scopeProject}},
 	"ListConnectionTemplates":    {{extauthz.ActionConnectionsRead, scopeProject}},
 	"ListConnectionTools":        {{extauthz.ActionConnectionsRead, scopeProject}},
+	"GetConnectionModels":        {{extauthz.ActionConnectionsRead, scopeProject}},
+	"ListModelChoices":           {{extauthz.ActionConnectionsRead, scopeProject}, {extauthz.ActionWorkflowsWrite, scopeModelChoicesWorkflow}},
 	"ListOAuthApps":              {{extauthz.ActionConnectionsRead, scopeProject}},
 	"GetOAuthApp":                {{extauthz.ActionConnectionsRead, scopeProject}},
 
@@ -297,6 +300,7 @@ var externalOperations = map[string][]externalCheck{
 	"DeleteConnection":                {{extauthz.ActionConnectionsWrite, scopeProject}},
 	"ImportConnection":                {{extauthz.ActionConnectionsWrite, scopeProject}},
 	"TestConnection":                  {{extauthz.ActionConnectionsWrite, scopeProject}},
+	"ReloadConnectionModels":          {{extauthz.ActionConnectionsWrite, scopeProject}},
 	"FetchConnectionToken":            {{extauthz.ActionConnectionsWrite, scopeProject}},
 	"StartConnectionAuthorization":    {{extauthz.ActionConnectionsWrite, scopeProject}},
 	"CompleteConnectionAuthorization": {{extauthz.ActionConnectionsWrite, scopeProject}},

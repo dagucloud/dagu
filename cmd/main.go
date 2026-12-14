@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package main
@@ -66,6 +66,7 @@ func init() {
 	rootCmd.AddCommand(cmd.CmdCoordinator())
 	rootCmd.AddCommand(cmd.CmdWorker())
 	rootCmd.AddCommand(cmd.Peer())
+	rootCmd.AddCommand(cmd.Sandbox())
 	rootCmd.AddCommand(cmd.Retry())
 	rootCmd.AddCommand(cmd.StartAll())
 	rootCmd.AddCommand(cmd.Cleanup())

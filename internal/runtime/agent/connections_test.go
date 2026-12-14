@@ -1,12 +1,17 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package agent_test
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -19,6 +24,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/persis/file"
 	"github.com/dagucloud/dagu/v2/internal/persis/file/projectregistry"
 	"github.com/dagucloud/dagu/v2/internal/project"
+	"github.com/dagucloud/dagu/v2/internal/runctx"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
 	"github.com/dagucloud/dagu/v2/internal/runtime/agent"
 	"github.com/dagucloud/dagu/v2/internal/test"
@@ -41,8 +47,9 @@ func (c *missingConnections) CheckConnection(_ context.Context, project string, 
 
 func (c *missingConnections) Connections(string) runtime.Connections { return nil }
 
-// Every declared connection is checked in the run's project, and a failed
-// check fails the run before its first step, naming each connection.
+// Every declared connection, those of mcp_servers included, is checked in
+// the run's project, and a failed check fails the run before its first
+// step, naming each connection.
 func TestAgent_ConnectionCheckFailsBeforeAnyStep(t *testing.T) {
 	t.Parallel()
 
@@ -58,12 +65,16 @@ steps:
   - name: send
     action: mcp.call
     with: {connection: ops-mail, tool: send}
+  - name: ask
+    action: chat.completion
+    with: {provider: openai, model: gpt-4o, prompt: Hi., mcp_servers: [docs]}
 `)
 	checker := &missingConnections{}
 	dagAgent := dag.Agent(test.WithAgentOptions(agent.Options{ConnectionChecker: checker}))
 	err := dagAgent.Run(dagAgent.Context)
 	require.ErrorContains(t, err, `connection "work-google" not found`)
 	require.ErrorContains(t, err, `connection "ops-mail" not found`)
+	require.ErrorContains(t, err, `connection "docs" not found`)
 	require.Equal(t, ir.Failed, dagAgent.Status(th.Context).Status)
 
 	// The stored status names the connections, so the run page shows them.
@@ -72,10 +83,134 @@ steps:
 	require.Contains(t, stored.Error, `connection "work-google" not found`)
 	require.Contains(t, stored.Error, `connection "ops-mail" not found`)
 
-	require.Equal(t, []string{"ops/work-google[gmail]", "ops/ops-mail[]"}, checker.checks)
+	require.Equal(t, []string{"ops/work-google[gmail]", "ops/ops-mail[]", "ops/docs[]"}, checker.checks)
 	for _, node := range dagAgent.Status(th.Context).Nodes {
 		require.Equal(t, ir.NodeNotStarted, node.Status, "step %q ran", node.Step.Name)
 	}
+}
+
+// With ai.require_connections, a model step that would use the provider keys
+// or a CLI's own sign-in fails the run before its first step with
+// connection_required, also in a process that checks no connection record
+// (Spec 093 "Policy").
+func TestAgent_RequireConnectionsFailsBeforeAnyStep(t *testing.T) {
+	t.Parallel()
+
+	th := test.Setup(t, test.WithConfigMutator(func(cfg *config.Config) {
+		cfg.AI.RequireConnections = true
+	}))
+	dag := th.DAG(t, `
+steps:
+  - name: local
+    run: echo started
+  - name: summarize
+    action: chat.completion
+    with: {provider: openai, model: gpt-4o, prompt: Hi.}
+  - name: review
+    action: harness.run
+    with: {provider: claude, prompt: Review.}
+`)
+	dagAgent := dag.Agent()
+	err := dagAgent.Run(dagAgent.Context)
+	require.ErrorIs(t, err, connection.ErrConnectionRequired)
+	require.ErrorContains(t, err, `step "summarize": field 'llm.connection': connection_required`)
+	require.ErrorContains(t, err, `step "review": field 'with.connection': connection_required`)
+	for _, node := range dagAgent.Status(th.Context).Nodes {
+		require.Equal(t, ir.NodeNotStarted, node.Status, "step %q ran", node.Step.Name)
+	}
+}
+
+// With ai.require_connections, a CLI step that names no connection takes
+// llm.connection, and fails the run before its first step with
+// connection_required when its CLI cannot use the connection: it serves
+// none of the CLI's protocols, is not a model connection, or is missing.
+// The step would otherwise use the CLI's own sign-in (Spec 093 "Keys").
+func TestAgent_InheritedConnectionUnusable(t *testing.T) {
+	t.Parallel()
+
+	stores := projectStores(t, "ops")
+	store, err := stores.ConnectionStore()
+	require.NoError(t, err)
+	ctx := context.Background()
+	_, err = store.Create(ctx, &connection.Connection{
+		Project: "ops", Name: "anthropic-main", Provider: connection.ProviderModel, Grant: connection.GrantAPIKey,
+		Model: &connection.ModelSettings{Preset: "anthropic", Protocols: map[connection.Protocol]connection.ModelProtocol{
+			connection.ProtocolAnthropicMessages: {Origin: "https://api.anthropic.com", Auth: connection.AuthXAPIKey},
+		}},
+	})
+	require.NoError(t, err)
+	app, err := store.CreateApp(ctx, &connection.App{
+		Name: "Example", Provider: connection.ProviderOAuth2, Kind: connection.AppKindBYO,
+		ClientID: "client", ClientType: connection.ClientTypeWeb,
+		Endpoints: &connection.Endpoints{Token: "https://auth.example.com/token"},
+	})
+	require.NoError(t, err)
+	_, err = store.Create(ctx, &connection.Connection{
+		Project: "ops", Name: "work", Provider: connection.ProviderOAuth2,
+		App: app.ID, Grant: connection.GrantAuthorizationCode,
+	})
+	require.NoError(t, err)
+	checker := agent.NewStoreConnectionChecker(stores.ConnectionStore, stores.ConnectionLocks(), nil, nil)
+
+	for name, conn := range map[string]string{
+		"another protocol": "anthropic-main", "not a model connection": "work", "missing": "absent",
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			th := test.Setup(t, test.WithConfigMutator(func(cfg *config.Config) {
+				cfg.AI.RequireConnections = true
+			}))
+			th.DAGRunMgr = runtime.NewManager(th.DAGRunRepository, th.ProcRepository, th.Config, runtime.WithManagerProject("ops"))
+			dag := th.DAG(t, fmt.Sprintf(`
+llm: {connection: %s, model: gpt-5}
+steps:
+  - name: local
+    run: echo started
+  - name: review
+    action: harness.run
+    with: {provider: codex, prompt: Review.}
+`, conn))
+			dagAgent := dag.Agent(test.WithAgentOptions(agent.Options{ConnectionChecker: checker}))
+			err := dagAgent.Run(dagAgent.Context)
+			require.ErrorIs(t, err, connection.ErrConnectionRequired)
+			require.ErrorContains(t, err, fmt.Sprintf(`step "review": field 'with.connection': connection_required: ai.require_connections is on, and codex cannot take llm.connection %q`, conn))
+			for _, node := range dagAgent.Status(th.Context).Nodes {
+				require.Equal(t, ir.NodeNotStarted, node.Status, "step %q ran", node.Step.Name)
+			}
+		})
+	}
+}
+
+// Without ai.require_connections, a CLI step that names no connection uses
+// its own sign-in, so a mail account's connection that is also
+// llm.connection is still checked only at use, and the run starts.
+func TestAgent_InheritedConnectionWithoutPolicy(t *testing.T) {
+	t.Parallel()
+
+	th := test.Setup(t)
+	dag := th.DAG(t, `
+llm: {connection: ops-mail, model: gpt-5}
+mail_accounts:
+  ops@example.com:
+    imap: {host: imap.example.com}
+    connection: ops-mail
+steps:
+  - name: local
+    run: echo started
+  - name: review
+    depends: [local]
+    preconditions:
+      - condition: "no"
+        expected: "yes"
+    action: harness.run
+    with: {provider: codex, prompt: Review.}
+`)
+	checker := &missingConnections{}
+	dagAgent := dag.Agent(test.WithAgentOptions(agent.Options{ConnectionChecker: checker}))
+	_ = dagAgent.Run(dagAgent.Context)
+
+	require.Equal(t, ir.NodeSucceeded, dagAgent.Status(th.Context).Nodes[0].Status)
+	require.Empty(t, checker.checks)
 }
 
 // A mail account's connection is checked when a step uses the account, so
@@ -197,7 +332,7 @@ func TestStoreConnections(t *testing.T) {
 	}
 	setToken("at-1")
 
-	checker := agent.NewStoreConnectionChecker(stores.ConnectionStore, stores.ConnectionLocks(), nil)
+	checker := agent.NewStoreConnectionChecker(stores.ConnectionStore, stores.ConnectionLocks(), nil, nil)
 	conns := checker.Connections("ops")
 	conn, err := conns.Connection(ctx, "work")
 	require.NoError(t, err)
@@ -247,7 +382,7 @@ func TestRefusedConnectionGetsNoToken(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	checker := agent.NewStoreConnectionChecker(stores.ConnectionStore, stores.ConnectionLocks(), nil)
+	checker := agent.NewStoreConnectionChecker(stores.ConnectionStore, stores.ConnectionLocks(), nil, nil)
 	ctx = runtime.NewContext(ctx, &ir.DAG{Name: "refused"}, "run-1", "dag.log", runtime.WithConnections(checker.Connections("ops")))
 	node := runtime.NewNode(ir.Step{
 		Name: "get",
@@ -261,4 +396,116 @@ func TestRefusedConnectionGetsNoToken(t *testing.T) {
 
 	require.ErrorContains(t, err, `connection "work": with.connection cannot use an mcp connection`)
 	require.Zero(t, provider.TokenCalls())
+}
+
+// The MCP gateway checks a connection's status before it reads a catalog:
+// a pending connection fails with reconnect_required and is never listed.
+func TestMCPGatewayPending(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	stores := projectStores(t, "ops")
+	store, err := stores.ConnectionStore()
+	require.NoError(t, err)
+	app, err := store.CreateApp(ctx, &connection.App{
+		Name: "docs", Provider: connection.ProviderMCP, Kind: connection.AppKindBYO,
+		ClientID: "client", ClientType: connection.ClientTypeWeb,
+		Endpoints: &connection.Endpoints{Authorize: "https://auth.example.com/authorize", Token: "https://auth.example.com/token"},
+	})
+	require.NoError(t, err)
+	conn, err := store.Create(ctx, &connection.Connection{
+		Project: "ops", Name: "docs", Provider: connection.ProviderMCP, Resource: "https://docs.example.com/mcp",
+		App: app.ID, Grant: connection.GrantAuthorizationCode,
+	})
+	require.NoError(t, err)
+
+	checker := agent.NewStoreConnectionChecker(stores.ConnectionStore, stores.ConnectionLocks(), stores.ConnectionCatalogLocks(), nil)
+	attempt := checker.(agent.MCPGatewaySource).MCPGateway().Attempt()
+	defer attempt.End()
+	_, err = attempt.Tools(ctx, conn)
+	require.ErrorIs(t, err, broker.ErrReconnectRequired)
+	_, err = store.Catalog(ctx, conn, "mcp-gateway")
+	require.ErrorIs(t, err, connection.ErrCatalogNotFound)
+}
+
+// A token that a reconnect stored after the attempt pinned its generation
+// is never sent: the call gets connection_changed, not dispatched. The
+// account recorded is that of the pinned generation, so the attempt that
+// pinned the old one gets none, and one that pins the new one gets the
+// new account.
+func TestMCPGatewayCallReconnected(t *testing.T) {
+	t.Parallel()
+
+	var requests atomic.Int32
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { requests.Add(1) }))
+	t.Cleanup(srv.Close)
+	ctx := context.Background()
+	stores := projectStores(t, "ops")
+	store, err := stores.ConnectionStore()
+	require.NoError(t, err)
+	app, err := store.CreateApp(ctx, &connection.App{
+		Name: "docs", Provider: connection.ProviderMCP, Kind: connection.AppKindBYO,
+		ClientID: "client", ClientType: connection.ClientTypeWeb,
+		Endpoints: &connection.Endpoints{Authorize: "https://auth.example.com/authorize", Token: "https://auth.example.com/token"},
+	})
+	require.NoError(t, err)
+	conn, err := store.Create(ctx, &connection.Connection{
+		Project: "ops", Name: "docs", Provider: connection.ProviderMCP, Resource: srv.URL + "/mcp",
+		App: app.ID, Grant: connection.GrantAuthorizationCode,
+	})
+	require.NoError(t, err)
+	_, err = store.UpdateTokenState(ctx, conn, func(st *connection.TokenState) error {
+		st.Status = connection.TokenStatusConnected
+		st.Generation = 2
+		st.Account = "other@example.com"
+		st.AccessTokens = map[string]connection.AccessToken{"": {Token: "at-other-account", ExpiresAt: time.Now().Add(time.Hour)}}
+		return nil
+	})
+	require.NoError(t, err)
+
+	checker := agent.NewStoreConnectionChecker(stores.ConnectionStore, stores.ConnectionLocks(), stores.ConnectionCatalogLocks(), nil)
+	gateway := checker.(agent.MCPGatewaySource).MCPGateway()
+	attempt := gateway.Attempt()
+	defer attempt.End()
+	_, err = attempt.Call(ctx, conn, 1, "search", json.RawMessage(`{}`))
+	var cerr *runctx.MCPCallError
+	require.ErrorAs(t, err, &cerr)
+	require.Equal(t, runctx.MCPConnectionChanged, cerr.Outcome)
+	require.False(t, cerr.Dispatched)
+	require.Zero(t, requests.Load())
+	_, err = attempt.Account(ctx, conn, 1)
+	require.ErrorContains(t, err, "connection_changed")
+
+	next := gateway.Attempt()
+	defer next.End()
+	account, err := next.Account(ctx, conn, 2)
+	require.NoError(t, err)
+	require.Equal(t, "other@example.com", account)
+}
+
+// A local chat step with an empty mcp_servers, in a run that declares no
+// connection, makes its start checks and runs.
+func TestAgent_EmptyMCPServers(t *testing.T) {
+	t.Parallel()
+
+	model := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"choices":[{"message":{"role":"assistant","content":"hello"},"finish_reason":"stop"}]}`)
+	}))
+	t.Cleanup(model.Close)
+	th := test.Setup(t)
+	dag := th.DAG(t, `
+steps:
+  - name: ask
+    action: chat.completion
+    with: {provider: local, model: local-model, base_url: "`+model.URL+`", stream: false, prompt: Hi., mcp_servers: []}
+`)
+	stores := file.NewServerStores(th.Config)
+	checker := agent.NewStoreConnectionChecker(stores.ConnectionStore, stores.ConnectionLocks(), stores.ConnectionCatalogLocks(), nil)
+	dagAgent := dag.Agent(test.WithAgentOptions(agent.Options{ConnectionChecker: checker}))
+	require.NoError(t, dagAgent.Run(dagAgent.Context))
+
+	nodes := dagAgent.Status(th.Context).Nodes
+	require.Len(t, nodes, 1)
+	require.Equal(t, ir.NodeSucceeded, nodes[0].Status)
 }

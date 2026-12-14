@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 //! The welcome panel of the first start (RFC 033 §First launch), a page of
@@ -14,13 +14,13 @@ use std::sync::{Arc, Mutex};
 use serde::Serialize;
 use tauri::{AppHandle, Manager, State, Url, WebviewUrl, WebviewWindowBuilder};
 
+use crate::i18n::{t, tf};
 use crate::service::{self, settings};
 use crate::window::Locator;
 
 const LABEL: &str = "welcome";
 const PAGE: &str = "welcome.html";
-const TITLE: &str = "Welcome to Dagu Desktop";
-const SIZE: (f64, f64) = (560.0, 640.0);
+const WIDTH: f64 = 560.0;
 
 /// What the first start found for the welcome panel.
 pub(crate) struct Welcome {
@@ -55,6 +55,11 @@ pub(crate) struct View {
 
 /// Opens the welcome panel with what the first start found.
 pub(super) fn open(app: &AppHandle, welcome: Welcome) {
+    let height = if welcome.credentials.is_empty() && welcome.unsupported.is_empty() {
+        520.0
+    } else {
+        740.0
+    };
     match app.try_state::<Mutex<Welcome>>() {
         Some(state) => *state.lock().unwrap() = welcome,
         None => {
@@ -63,8 +68,9 @@ pub(super) fn open(app: &AppHandle, welcome: Welcome) {
     }
     let shown = crate::window::present(app.get_webview_window(LABEL), || {
         let builder = WebviewWindowBuilder::new(app, LABEL, WebviewUrl::App(PAGE.into()))
-            .title(TITLE)
-            .inner_size(SIZE.0, SIZE.1)
+            .title(t("welcome.title"))
+            .inner_size(WIDTH, height)
+            .prevent_overflow()
             .resizable(false)
             .center()
             .devtools(cfg!(debug_assertions))
@@ -93,8 +99,8 @@ pub(crate) async fn read_welcome(
     welcome: State<'_, Mutex<Welcome>>,
     locator: State<'_, Arc<Locator>>,
 ) -> Result<View, String> {
-    let desktop = service::desktop_folder()
-        .map_err(|err| format!("Cannot find the Dagu Desktop folder: {err}"))?;
+    let desktop =
+        service::desktop_folder().map_err(|err| tf("error.desktopFolder", &[("err", &err)]))?;
     let settings =
         settings::read(&service::settings_file(&desktop)).map_err(|err| err.to_string())?;
     let url = locator.report().ok().and_then(|report| report.url);
@@ -117,7 +123,7 @@ pub(crate) async fn keep_credentials(
             .collect()
     };
     if credentials.is_empty() {
-        return Err("Choose a credential to keep.".to_owned());
+        return Err(t("welcome.chooseCredential").to_owned());
     }
     service::keep(credentials)?;
     welcome

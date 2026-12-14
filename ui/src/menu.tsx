@@ -38,7 +38,7 @@ import {
 import { useScrollFade } from './hooks/useScrollFade';
 import { useConnectionAttention } from '@/hooks/useConnectionAttention';
 import {
-  commandPaletteShortcut,
+  useCommandPaletteShortcut,
   useCommandPalette,
 } from './components/command-palette/CommandPaletteProvider';
 
@@ -236,7 +236,7 @@ function CommandPaletteTrigger({
 }): React.ReactElement {
   const { open } = useCommandPalette();
   const { ts } = useI18n();
-  const shortcut = commandPaletteShortcut();
+  const shortcut = useCommandPaletteShortcut();
 
   return (
     <div className="px-1">
@@ -244,8 +244,8 @@ function CommandPaletteTrigger({
         type="button"
         onClick={open}
         aria-label={ts('Search...')}
-        aria-keyshortcuts="Meta+K Control+K"
-        title={isOpen ? undefined : `${ts('Search...')} (${shortcut})`}
+        aria-keyshortcuts={shortcut.keys}
+        title={isOpen ? undefined : `${ts('Search...')} (${shortcut.label})`}
         className={cn(
           'flex h-8 w-full items-center gap-2.5 rounded-md px-2 text-sm text-sidebar-foreground transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-sidebar-ring',
           isOpen && !customColor
@@ -258,7 +258,7 @@ function CommandPaletteTrigger({
           <>
             <span className="truncate">{ts('Search...')}</span>
             <kbd className="ml-auto rounded border border-sidebar-border px-1.5 font-sans text-[11px] leading-4">
-              {shortcut}
+              {shortcut.label}
             </kbd>
           </>
         )}

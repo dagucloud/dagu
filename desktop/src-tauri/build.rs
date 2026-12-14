@@ -1,12 +1,15 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 /// The commands of the app. Each window may call only those that its
-/// capability grants: the window of Dagu those of the stream adapter and of
-/// downloads (`capabilities/window.json`, RFC 033 §Desktop window), and
+/// capability grants: the window of Dagu those of the stream adapter, of
+/// downloads, of the language and of the update (`capabilities/window.json`, RFC 033
+/// §Desktop window), every panel the one that reads its texts, and
 /// Settings and the welcome panel their own (`capabilities/settings.json`,
-/// `capabilities/welcome.json`). The app has `install_cli` and
-/// `set_up_mcp_client` only on macOS and Linux.
+/// `capabilities/welcome.json`), both the commands that read and set up the
+/// notifications, Settings alone the one that turns them off by status, and
+/// only the shortcuts panel may save keyboard preferences. The app has `install_cli`
+/// and `set_up_mcp_client` only on macOS and Linux.
 const COMMANDS: &[&str] = &[
     "open_event_source",
     "open_web_socket",
@@ -17,6 +20,10 @@ const COMMANDS: &[&str] = &[
     "save_download",
     "save_file",
     "read_settings",
+    "save_startup",
+    "set_schedules_paused",
+    "read_shortcuts",
+    "save_shortcuts",
     "save_port",
     "save_coordinator",
     "show_peer_token",
@@ -24,6 +31,13 @@ const COMMANDS: &[&str] = &[
     "change_browser_password",
     "remove_app",
     "show_notices",
+    "show_shortcuts",
+    "read_messages",
+    "set_locale",
+    "update_app",
+    "read_notifications",
+    "set_up_notifications",
+    "set_notified",
     "read_welcome",
     "keep_credentials",
     "install_cli",

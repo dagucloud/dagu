@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package convert_test
@@ -196,6 +196,20 @@ func TestDispatchTaskPassedEnvRoundTrips(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, got)
 	assert.Equal(t, []string{"TODAY=2026-01-01", "GH_USER=octocat"}, got.PassedEnv)
+}
+
+func TestDispatchTaskParentSecretsRoundTrips(t *testing.T) {
+	t.Parallel()
+
+	task := &dispatch.DispatchTask{ParentSecrets: []string{"s3cr3t", "other"}}
+
+	protoTask, err := convert.DispatchTaskToProto(task)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"s3cr3t", "other"}, protoTask.ParentSecrets)
+
+	got, err := convert.ProtoToDispatchTask(protoTask)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"s3cr3t", "other"}, got.ParentSecrets)
 }
 
 func TestDispatchTaskTargetNodesRoundTrips(t *testing.T) {

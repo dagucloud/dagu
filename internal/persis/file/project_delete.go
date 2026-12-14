@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package file
@@ -73,6 +73,10 @@ type DeleteProjectOptions struct {
 	// GrantsLock, when set, is held while the grants, service accounts, and
 	// API keys change, so that other writes do not overwrite them.
 	GrantsLock sync.Locker
+	// ServiceAccountDeleted, when set, is called with each service account
+	// the delete deletes, also when the delete then fails. It runs while
+	// GrantsLock is held.
+	ServiceAccountDeleted func(account auth.ServiceAccount)
 }
 
 // ProjectWiki is the part of the default wiki directory and its stores
@@ -621,7 +625,13 @@ func removeGrants(ctx context.Context, server *ServerStores, id string, opts Del
 		return fmt.Errorf("remove the user grants: %w", err)
 	}
 	accounts := server.ServiceAccountStore()
-	if err := accounts.RemoveProjectGrants(ctx, id, accountKeysDeleter(keys)); err != nil {
+	deleted, err := accounts.RemoveProjectGrants(ctx, id, accountKeysDeleter(keys))
+	if opts.ServiceAccountDeleted != nil {
+		for _, account := range deleted {
+			opts.ServiceAccountDeleted(account)
+		}
+	}
+	if err != nil {
 		return fmt.Errorf("remove the service account grants: %w", err)
 	}
 	// An account that survives keeps its keys, whatever their copies hold.
@@ -641,22 +651,19 @@ func removeGrants(ctx context.Context, server *ServerStores, id string, opts Del
 }
 
 // accountKeysDeleter returns what deletes every key of a service account.
-// It reads the keys once, on its first call, so that one removal reads them
-// once however many accounts it deletes.
+// It reads the keys on each call, which runs under the lock that holds back
+// a key create on that account, so a key created on an account after an
+// earlier account was deleted is not missed.
 func accountKeysDeleter(keys auth.APIKeyStore) func(ctx context.Context, accountID string) error {
-	var byAccount map[string][]*auth.APIKey
 	return func(ctx context.Context, accountID string) error {
-		if byAccount == nil {
-			list, err := keys.List(ctx)
-			if err != nil {
-				return fmt.Errorf("read the API keys: %w", err)
-			}
-			byAccount = make(map[string][]*auth.APIKey)
-			for _, key := range list {
-				byAccount[key.ServiceAccountID] = append(byAccount[key.ServiceAccountID], key)
-			}
+		list, err := keys.List(ctx)
+		if err != nil {
+			return fmt.Errorf("read the API keys: %w", err)
 		}
-		for _, key := range byAccount[accountID] {
+		for _, key := range list {
+			if key.ServiceAccountID != accountID {
+				continue
+			}
 			if err := keys.Delete(ctx, key.ID); err != nil && !errors.Is(err, auth.ErrAPIKeyNotFound) {
 				return fmt.Errorf("delete API key %s: %w", key.Name, err)
 			}

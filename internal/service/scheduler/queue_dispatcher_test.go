@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package scheduler
@@ -82,7 +82,7 @@ func TestResumeAdmissionDispatch(t *testing.T) {
 				require.NoError(t, err)
 				d := f.processor.newQueueDispatcher()
 				d.dagRunRepository = persis.NewDAGRunRepository(&failedAdmissionAck{}, nil, persis.DAGRunRepositoryOptions{})
-				assert.False(t, d.dispatchQueuedItem(f.ctx, items[0], f.dag.Name, queueDispatchBatch{maxConcurrency: 1}, func() {}, func() {}, nil))
+				assert.False(t, d.dispatchQueuedItem(f.ctx, items[0], f.dag.Name, queueDispatchBatch{maxConcurrency: 1}, &queue{}, nil))
 			} else {
 				f.processor.ProcessQueueItems(f.ctx, f.dag.Name)
 			}
@@ -173,12 +173,12 @@ func TestQueueDispatcher_SelectRunnableQueueItemsSkipsInvalidItems(t *testing.T)
 	dispatcher := newQueueDispatcher(queueDispatchDeps{})
 	validRef := ir.NewDAGRunRef("dag", "run-ok")
 
-	runnable, retryScan, err := dispatcher.selectRunnableQueueItemsInQueue(t.Context(), "", []queuedomain.QueuedItemData{
+	runnable, outcome, err := dispatcher.selectRunnableQueueItemsInQueue(t.Context(), "", []queuedomain.QueuedItemData{
 		testQueuedItem{id: "bad", err: fmt.Errorf("invalid queued item")},
 		testQueuedItem{id: "ok", ref: &validRef},
 	}, 1, &workerHeartbeatSnapshot{})
 	require.NoError(t, err)
 	require.Len(t, runnable, 1)
 	assert.Equal(t, "ok", runnable[0].ID())
-	assert.True(t, retryScan)
+	assert.True(t, outcome.retryScan)
 }

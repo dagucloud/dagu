@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package frontend
@@ -43,6 +43,11 @@ func TestCredentialTypeFromRequestUsesDocumentedValues(t *testing.T) {
 	apiKeyReq := httptest.NewRequest(http.MethodGet, "/mcp", nil)
 	apiKeyReq.Header.Set("Authorization", "Bearer dagu_invalid")
 	require.Equal(t, "api_key", credentialTypeFromRequest(apiKeyReq))
+
+	// The authentication scheme is case-insensitive.
+	lowerReq := httptest.NewRequest(http.MethodGet, "/mcp", nil)
+	lowerReq.Header.Set("Authorization", "bearer dagu_invalid")
+	require.Equal(t, "api_key", credentialTypeFromRequest(lowerReq))
 
 	jwtReq := httptest.NewRequest(http.MethodGet, "/mcp", nil)
 	jwtReq.Header.Set("Authorization", "Bearer jwt-token")

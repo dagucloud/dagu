@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package command
@@ -92,10 +92,6 @@ func (e *multiCommandExecutor) Kill(sig os.Signal) error {
 	}
 	return nil
 }
-
-// RunsUntrusted implements executor.UntrustedRunner: each command runs through
-// a commandExecutor.
-func (*multiCommandExecutor) RunsUntrusted() {}
 
 func (e *multiCommandExecutor) Run(ctx context.Context) error {
 	for i, cfg := range e.configs {

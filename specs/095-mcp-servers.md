@@ -26,33 +26,115 @@ Implemented so far:
   with the stored values, and the status follows the table there. A
   Test answers one result, for the service `""`, with the fixed text of
   the failure. Nothing the server returns is kept, shown, or logged.
-- `GET /connections/{name}/tools` and Try it
-  (`POST /connections/{name}/tools/{tool}/call`) refuse a static
-  connection before any request, and no tool catalog is kept for it. A
-  connection whose create stopped before its credential was written
-  shows as `broken`.
+- The tool catalog of a static connection, read by
+  `GET /connections/{name}/tools` and by the editor's stored catalogs,
+  under the rules of a checked listing in Spec 107
+  [Tool Catalog](107-connections.md#tool-catalog) and the removal of
+  [Credentials](#credentials) for tool listings, with the outcomes
+  `connection_changed`, `catalog_unsafe`, `catalog_too_large`, and
+  `upstream_unavailable`. A listing of a connection that is not
+  `connected` sends no request and fails with `reconnect_required`, and
+  a 401 changes the status as [Connection Status](#connection-status)
+  states. A stored catalog of the credential's generation serves readers
+  whatever the status, as for an OAuth connection.
+- Try it of a static connection (`POST /connections/{name}/tools/{tool}/call`
+  and `POST /connections/{name}/calls/{id}/confirmation`), with the
+  confirmation flow and the limits of Spec 107
+  [REST API](107-connections.md#rest-api), under
+  [Credentials](#credentials): its requests go only to `resource`
+  itself, and the values are removed from the result, the tool's errors,
+  and each form's message and schema. A content item other than text
+  becomes a line that names its type, and a result with a value in a
+  number, or with keys that removal would merge, fails with a fixed
+  error. When a stored value could be written as a number, so does any
+  number in `structuredContent`. A form over 64 KiB as the server sent
+  it, with each later form of the call, or a form whose schema cannot be
+  cleaned, is cancelled without being shown; the latter fails the call
+  with `confirmation_required`. A 429 shows a fixed text. A call of a connection that is not
+  `connected` sends nothing and fails with `reconnect_required`, and a
+  401 changes the status as [Connection Status](#connection-status)
+  states. A connection whose create stopped before its credential was
+  written shows as `broken`.
 - Admission: every consumer of Spec 107 but `mcp_servers` refuses a
   static connection, and so do the token broker and the coordinator's
   token answers to workers. A run on a worker fails admission with a
   loopback `resource`.
+- `mcp_servers` on `chat.completion` in a local run, steps 2 and 3 of the
+  order below: `dagu validate` checks each entry as [One Key](#one-key)
+  states, admission checks each connection, and the step makes the checks
+  of [Tools](#tools) and [Tool Names](#tool-names) when it starts,
+  reading the gateway's own catalog of an OAuth connection. The model then
+  calls the offered tools through the gateway in the step's process, under
+  [Calls](#calls), [Credentials](#credentials), and [Limits](#limits):
+  the allow-list, `unattended`, the pinned tools and their recheck, the
+  order of the outcomes before a call, the budget, the hold of a 429, and
+  one retry of an OAuth call after a 401. The gateway opens a session with
+  the server for each call, and closes it when the call ends. Each call
+  within the budget has its line in the step log and in the process log,
+  and the end of the attempt one line of each for the calls past it. A run
+  in which the gateway is not available fails the step with
+  `gateway_unavailable`, and a child DAG that runs in the process of its
+  parent on a worker with `connection_forbidden`. No worker reports the
+  consumer `mcp_servers` yet, so no worker runs such a DAG. The
+  coordinator answers a connection that a DAG names only in
+  `mcp_servers` to a check-only request alone, as Spec 107
+  [Workers](107-connections.md#workers) states.
+- The node status of such a step records each connection of its
+  `mcp_servers`, with its account and the outcome of its last call, and
+  the counts of calls and of refused calls of the final attempt, which
+  the REST API returns, as [Records](#records) states. A step that fails
+  when it starts on a connection in `needs_reconnect`, or on an `invalid`
+  app, counts as failed on that connection for the failure cause of its
+  run, as Spec 107 [Run Records](107-connections.md#run-records) states.
+- `mcp_servers` on `agent.run` of `claude` in a local run: the step
+  makes the checks of `chat.completion` when each attempt starts, and the
+  CLI reaches the gateway of the attempt through the
+  [Loopback Listener](#loopback-listener), under the same policy, with
+  the limits of a request of [Limits](#limits) and `tool_not_offered`.
+  The check at start of Spec 091
+  [Stream of claude](091-agent-node.md#stream-of-claude) applies, and the
+  node status has the same record. As for `chat.completion`, no worker
+  runs such a DAG.
 
-The tool catalog of a static connection, its tools listing and Try it,
-the removal of the values from what the server returns, `mcp_servers`,
-the MCP gateway of RFC 026, the CLI, and the
-[User Interface](#user-interface) come later.
+`mcp_servers` on `agent.run` of `codex` and on `harness.run`,
+`chat.completion` and `agent.run` on a worker, and the
+[User Interface](#user-interface) come later. Until then `dagu validate`
+refuses `mcp_servers` on `codex` `agent.run` steps and on `harness.run`
+steps.
+
+The gateway comes in this order, each step working on its own:
+
+1. The tool catalog of a static connection, with
+   `GET /connections/{name}/tools`, under the rules of Spec 107
+   [Tool Catalog](107-connections.md#tool-catalog) and
+   [Credentials](#credentials), and then Try it, as Credentials states.
+   Both are implemented.
+2. `mcp_servers` on `chat.completion`. `dagu validate` accepts it, and
+   rejects a Google preset and an inline entry, naming the entry. A run
+   makes the checks of [Tools](#tools) and [Tool Names](#tool-names)
+   when the step starts. Implemented.
+3. The calls of `chat.completion` in a local run. Implemented.
+4. The [Records](#records), `agent.run` of `claude` in a local run, and
+   `chat.completion` on a worker. The Records and `agent.run` of `claude`
+   in a local run are implemented.
+5. `harness.run` of `claude` in a local run, and the user interface.
+6. `harness.run` of `claude` on a worker, and `codex`.
+
+A Google preset, the inline entry of Spec 090, and ACP agents come after
+these.
 
 **Open items.** These points are not decided:
 
-- The route by which the MCP gateway of a step on a worker reaches a
-  server: through the egress proxy with the proxy credential, as
-  [On a Worker](#on-a-worker) states, or through the coordinator.
 - An adapter for the `opencode` CLI outside ACP, and one for pi.
+- For `codex`: the longest gateway tool name after the CLI rewrites it,
+  when two rewritten names collide, and how Dagu learns that the CLI
+  reached the gateway. The `codex` step of the rollout settles them.
 - Whether `mcp.call` takes a static connection, which needs Spec 098 to
   state the static rules beside its OAuth ones.
 
 This spec extends the provider `mcp` of
 [Spec 107: Connections](107-connections.md). Steps use an MCP server
-through `mcp_servers` and the MCP gateway of
+through `mcp_servers` and the [MCP Gateway](#mcp-gateway) of
 [RFC 026](../rfcs/026-mcp-tools-for-ai-steps.md).
 [Spec 093](093-model-connections.md) gives the same steps their model.
 
@@ -62,13 +144,16 @@ This spec defines:
 
 - the grant `static` of an `mcp` connection: a bearer token or headers
 - the one key that names an MCP server in a step
+- the MCP gateway of a step: where it runs, the tools it offers, its
+  calls, its credentials, its limits, its records, and its errors
 - which CLIs can use MCP servers, and the error for one that cannot
 - the UI that adds an MCP server with a static credential
 
 This spec does not define:
 
-- the MCP gateway, the tool allow-list, approvals, confirmations, and
-  tool catalogs. See RFC 026 and Spec 107.
+- approvals and confirmation tasks in agent DAGs, and the read-only
+  tools of a Google preset. See RFC 026.
+- tool catalogs. See Spec 107.
 - the connect flow of an `mcp` connection with OAuth. See Spec 107.
 - the inline entry of `mcp_servers`, which names a server in the DAG
   file. See Spec 090.
@@ -97,7 +182,7 @@ sequenceDiagram
   participant G as MCP gateway of the step
   participant S as MCP server
   A->>G: tools/list, gateway token
-  Note over G,S: On a worker the route is open. See On a Worker
+  Note over G,S: On a worker the coordinator sends these. See On a Worker
   G->>S: tools/list, stored token or headers
   S-->>G: every tool
   G-->>A: only the tools that the step lists
@@ -152,7 +237,7 @@ fixed headers.
 - `resource` is a credential past its host, since its path or query can
   hold a secret. Dagu stores it encrypted, as the values. Responses,
   errors, audit entries, and the check-only reply of a worker's admission
-  show only the host. A worker gets the rest only with the values.
+  show only the host. A worker never gets the rest.
 - Dagu removes the values, and `resource` past its host or any part of it
   that can hold a secret, from everything the server returns before Dagu
   stores it, shows it, or passes it on: tool listings, tool results,
@@ -226,8 +311,25 @@ mcp_servers:
     unattended: [add_comment]
 ```
 
-- The gateway of RFC 026 offers the agent only the tools in `tools`, or
-  every listed tool when `tools` is left out. It refuses a call of another
+Here `docs` and `tracker` are `mcp` connections of the step's project.
+
+- An entry is a connection name, or an object with `connection` and the
+  optional `tools` and `unattended`, each a list of tool names. The
+  string `<connection>/<service>`, and an object with `server`, name a
+  Google preset. Each name is a literal: a name from a parameter, a
+  variable, or another reference fails validation.
+- `dagu validate` checks each entry without reading a connection or a
+  catalog: an unknown key, a value of the wrong type, a name that is not a
+  literal, a connection name that breaks the rules of Spec 107
+  [Names](107-connections.md#names), and two entries that name one
+  connection. The checks that need a connection record run at
+  admission, as Spec 107
+  [Admission Checks](107-connections.md#admission-checks) states: the
+  connection exists in the run's project and is an `mcp` connection. The
+  checks that need the connection's status or a catalog run when the step
+  starts, as [MCP Gateway](#mcp-gateway) states.
+- The [MCP gateway](#mcp-gateway) offers the agent only the tools in
+  `tools`, or every listed tool when `tools` is left out. It refuses a call of another
   tool. The agent never sees a tool that `tools` leaves out.
 - A server of a static connection is not a preset, so RFC 026 counts each
   of its tools as a write tool. Only an agent DAG waits for a person before
@@ -259,22 +361,361 @@ adapter:
 step "triage": harness provider "pi" cannot use mcp_servers: Dagu has no MCP adapter for pi; remove mcp_servers, or use claude, codex, or an ACP agent
 ```
 
+## MCP Gateway
+
+Each attempt of a step with `mcp_servers` has its own MCP gateway. The
+gateway holds the credential of each server, offers the agent only the
+tools that the step allows, and calls the server for the agent. The agent
+never holds a credential of a server.
+
+An attempt is one run of the step's model loop or CLI: an attempt of
+[Spec 091](091-agent-node.md#terms) for `agent.run`, each provider that
+`harness.run` tries, and each execution of a `chat.completion` step,
+with its model fallbacks.
+
+This section covers the entries that name an `mcp` connection. A Google
+preset and the inline entry of Spec 090 come later, as
+[Status](#status) states. [Errors](#errors) gives each error of the
+gateway once, with its phase and the form of its result.
+
+### Where It Runs
+
+| Run | Policy of the step | Credential, and requests to the server |
+| --- | --- | --- |
+| A local run | The process of the run | The process of the run |
+| A step on a worker | The worker process | The coordinator. See [On a Worker](#on-a-worker) |
+
+The policy is the allow-list, `unattended`, the pinned tools, the budget,
+and the limits of this section. A `chat.completion` step calls the
+gateway in its process. A CLI reaches it through the
+[Loopback Listener](#loopback-listener).
+
+### Tools
+
+- When an attempt starts, the gateway reads the tool catalog of each
+  connection, as Spec 107 [Tool Catalog](107-connections.md#tool-catalog)
+  states: the catalog that a static connection's readers share, or the
+  gateway's own catalog of an OAuth connection. A listing that fails then
+  fails the step with its outcome.
+- The gateway pins each tool that it offers for the whole attempt: the
+  name, and the hash of the description, the input schema, and the
+  annotations.
+- The gateway offers the tools in `tools` that the catalog has, every tool
+  of the catalog when `tools` is left out, and none when `tools` is
+  empty.
+- A name in `tools` or `unattended` that the catalog lacks, or a name in
+  `unattended` that the gateway does not offer, fails the step when it
+  starts, naming the tool.
+- Each tool of an `mcp` connection is a write tool. Outside an agent DAG,
+  a call of a tool that `unattended` does not name gets
+  `approval_required`, in the order of [Credentials](#credentials), and
+  counts as refused.
+- Before a call, the gateway reads the catalog again, at most once a
+  minute. Once a newer catalog lacks a pinned tool, or lists it with
+  another hash, `tool_changed` holds for that tool for the rest of the
+  attempt, also when a later catalog lists it as pinned again. A call
+  gets it unless an outcome before it in the order of
+  [Credentials](#credentials) holds. A
+  tool that the server adds is not offered before the next attempt.
+- A refresh that fails, whatever its outcome, keeps the catalog. While
+  the catalog is older than 10 minutes, each call to that server gets
+  `catalog_unavailable`. A new listing may start 30 seconds after the
+  failed one, at the next read that the once-a-minute rule allows. So a
+  change of a tool on the server blocks its calls at most 13 minutes
+  later: 10 minutes of catalog age, 1 minute between reads, and 2 minutes
+  of a listing.
+
+### Tool Names
+
+- The gateway names a tool `<connection>__<tool>`, and replaces each
+  character outside `[A-Za-z0-9_-]` with `_`. A connection name has no
+  `_` ([Spec 107](107-connections.md#names)), so the first `__` ends it.
+- The gateway does not cut a name. The step fails when it starts, naming
+  both sources, when two tools get one name, or a tool gets the name of a
+  DAG tool, a tool step, or a skill tool of the step.
+- The step also fails when it starts when a name, as the CLI writes it,
+  is longer than the CLI takes, as the section of the CLI in
+  [Spec 091](091-agent-node.md) states. On `chat.completion` the limit is
+  64 characters.
+
+### Calls
+
+- The agent sees only tools. The gateway answers `initialize`, `ping`,
+  and `tools/list` itself, from the pinned tools, and says that the list
+  does not change. It passes `tools/call` on to the server. It refuses
+  any other request, such as one for resources, prompts, completion, or
+  logging.
+- An agent that closes its request cancels the call.
+- A `chat.completion` step that calls a name outside its catalog gets the
+  result `tool "<name>" not found` of
+  [Spec 090](090-agent-tools.md#the-effective-catalog), and the gateway
+  gets no call. A CLI that calls a name that the gateway does not offer
+  gets `tool_not_offered`.
+- The gateway declines a confirmation request of the server at once, and
+  the call gets `confirmation_required`. It offers the server no sampling
+  and no roots, and drops the server's notifications.
+- A result holds the text content and the `structuredContent` of the
+  server's answer. Each other content item becomes one line that names
+  its type. Every other field of the answer, `_meta` included, is
+  dropped.
+- A result with `isError` true from the server, or an MCP error answer of
+  the server to `tools/call`, reaches the agent as a tool error with the
+  server's text after removal. Its outcome is `tool_error`, and it counts
+  as a call that the server answered, not as refused. An HTTP status or a
+  failure of the transport keeps its own outcome, such as
+  `auth_rejected`, `rate_limited`, `upstream_unavailable`, or
+  `upstream_error`.
+- A refused or failed call gets a result with `isError` true, and the step
+  goes on. The model or the agent decides what follows.
+
+### Credentials
+
+- Each request of the gateway, a listing or a call, goes only to the
+  connection's `resource` itself, over HTTPS with a verified certificate.
+  It follows no redirect and uses no proxy of the environment. The other
+  readers of an OAuth connection keep the rules of Spec 107
+  [Binding](107-connections.md#binding).
+- Each OAuth token that the gateway sends stays valid for at least 5 more
+  minutes, or for half the provider's token lifetime when that is
+  shorter. The gateway takes it from the broker of Spec 107
+  [Contract](107-connections.md#contract), as a step that uses a token in
+  its process does.
+- Before a catalog is saved, and before anything that the server returns
+  reaches a worker, a model, a CLI, or a log, the gateway removes from it
+  the static values, `resource` past its host, and each OAuth token that
+  it holds or mints. Of `resource`, the whole path past the host and the
+  whole query count where they end at a token boundary: the end of the
+  text, or a byte other than a letter, a digit, or one of `-._~:`. Each
+  segment of the path and each value of the query, as written and
+  decoded, counts on its own anywhere when it has at least 8 bytes, so a
+  path such as `/mcp` leaves the word `mcp` alone. It removes each value
+  as written and as JSON escapes it. This covers tool names, descriptions, input schemas, annotations,
+  result text, `structuredContent`, and the content of tool errors.
+- Removal never changes what a tool does. A listing fails with
+  `catalog_unsafe` when such a value is in a tool name, in a key of a
+  schema, or in a schema's `enum`, `const`, `pattern`, `$ref`, `$id`,
+  `default`, or `examples`. Only free text, such as `description` and
+  `title`, is masked.
+- Try it of a static connection keeps the confirmation flow and the limits
+  of Spec 107 [REST API](107-connections.md#rest-api). Dagu removes the
+  values from a form's message and schema before it shows them, and
+  cancels, with a fixed error, a form whose schema it cannot clean by the
+  rule above.
+- An error of the gateway is a fixed text, and names no endpoint.
+- A step with a connection that is not `connected`, or whose app is
+  `invalid`, fails with `reconnect_required` before its first model
+  request, and before its CLI starts.
+- Each tool call has one retry of its own after a rejected credential. On
+  a 401, an OAuth call reports the token and retries once, as Spec 107
+  [Rejected Tokens](107-connections.md#rejected-tokens) states: the broker
+  refreshes only when the rejected token is the stored one and was
+  obtained at least a minute earlier. Otherwise the retry sends the
+  stored token, which the broker refreshes only when it has less than the
+  time above left. A static call neither refreshes nor
+  retries, and its 401 changes the status as
+  [Connection Status](#connection-status) states. The requests that open
+  and close a session with the server have an allowance of their own, and
+  never use the retry of a call.
+- Before the gateway sends a call, the call gets the first of these that
+  holds: `budget_exhausted`, `tool_not_offered`, `approval_required`,
+  `connection_changed`, `reconnect_required`, `tool_changed`,
+  `rate_limited`, `catalog_unavailable`. So a failed refresh never hides
+  an outcome that lasts for the attempt.
+  - `connection_changed`: since the attempt started, the connection was
+    rotated, reconnected, removed, or replaced by another of its name.
+  - `reconnect_required`: the connection is `needs_reconnect`, or its app
+    is `invalid`.
+  Each holds for that server for the rest of the attempt, and the step
+  goes on. This order decides the outcome of every call before it is
+  sent: a call gets an outcome that holds only when no outcome before it
+  in the order holds too.
+- A call whose request the server rejects because the connection needs a
+  reconnect gets the tool error `reconnect_required`. A call that the
+  server answered keeps its result, also when the connection turned
+  `needs_reconnect` while it was in flight, because the call already had
+  its effect. Every later call to that server gets its outcome by the
+  order above. Returning a tool error for an answered call would tell the agent that
+  an action failed which the server already performed.
+- A sent call whose credential fails gets `connection_changed` or
+  `reconnect_required` when either now holds, else
+  `upstream_unavailable` when a refresh failed for a reason that may
+  pass, else `auth_rejected`: the server rejected the retried credential,
+  and the connection stays `connected`.
+- A 403 with `insufficient_scope` gives `insufficient_scope`, naming the
+  scope. A network failure, a timeout, or a 5xx gives
+  `upstream_unavailable`. Any other HTTP status that has no outcome of its
+  own, such as 400 or 404, gives `upstream_error`.
+
+The removal has limits:
+
+- A server can encode a value, such as in base64, so that the removal
+  misses it.
+- A step that runs as the Dagu user can read the state of the host, the
+  stored credentials included, as Spec 093
+  [Policy](093-model-connections.md#policy) states.
+- A server that trusts its network is safe only while the deployment lets
+  the agent reach it neither directly nor through a proxy, as
+  [Static Credentials](#static-credentials) states.
+
+### Limits
+
+| Limit | Value |
+| --- | --- |
+| Calls of the gateway in one attempt, refused calls included | 100 |
+| A request to the gateway | 1 MiB of body, 32 KiB of headers |
+| A call, from the agent's request to its result, the wait behind another call and the coordinator's part included | 35 seconds |
+| One request to the server: connect, TLS, answer, and stream | 30 seconds |
+| An answer of the server to a call, decoded | 8 MiB |
+| Calls in flight to one server | 1. Later calls wait, in order |
+| The close of a server's session at the end of the attempt | 5 seconds, best effort |
+
+- `max_tool_calls` of Spec 091 does not limit the gateway, and the
+  gateway's budget does not count the calls of the tool bridge.
+- Past the budget, each call gets `budget_exhausted`, with no line in the
+  step log or the process log. At the end of the attempt, one line of
+  each gives the number of such calls.
+- A CLI request with headers or a body over a limit gets the HTTP status
+  413 with no MCP result, and is not a call. On `chat.completion`,
+  arguments over 1 MiB get `request_too_large`, and arguments that are
+  not a JSON object get `invalid_arguments`.
+- A `chat.completion` step cuts a result at its `tool_result_max_bytes`,
+  and a CLI step at `agent_tools.tool_result_max_bytes`, as Spec 090
+  [Limits](090-agent-tools.md#limits) states. 0 means no limit within
+  8 MiB. Text is cut on a UTF-8 boundary. A `structuredContent` over the
+  limit gives `result_too_large`.
+- The tools that the gateway offers a `chat.completion` step count
+  against its `max_tools`.
+- A 429 gives `rate_limited`, with the `Retry-After` of the answer when
+  it is a valid number of seconds or HTTP date. Until that time passes,
+  `rate_limited` holds for the step's calls to that connection, in this
+  attempt and in each later `fallback` attempt of the step, in the order
+  of [Credentials](#credentials). An absent or malformed `Retry-After`
+  holds nothing. The hold never runs past the step's remaining time. A
+  `Retry-After` past that time, or past 15 minutes, stops the server for
+  the rest of the step: `rate_limited` holds for it, also after the
+  advertised time passes.
+- The result of the 429 itself carries the server's `Retry-After` when it
+  is valid, also when its time has already passed, and none otherwise. A
+  later call that the hold refuses carries the advertised `Retry-After`
+  while that time has not passed, and none once it has.
+
+### Loopback Listener
+
+A CLI step reaches the gateway of its attempt through one listener.
+
+- The listener serves the MCP streamable HTTP transport at `/mcp`, on
+  `127.0.0.1` and a random free port. Another path gets 404. It takes at
+  most 8 connections at a time.
+- Dagu makes a new secret for each attempt: 32 random bytes. The listener
+  takes `Authorization: Bearer <secret>`, compares in constant time, and
+  answers any other value with 401. It refuses a request whose `Host` is
+  not a loopback name or address, and a request with an `Origin` header.
+- Dagu masks the secret in the output of the step from before the CLI
+  starts. The secret stops working when the listener closes, at the end
+  of the attempt.
+- The CLI reads the secret as the section of its provider in Spec 091
+  states, never from a process argument.
+- `NO_PROXY` and `no_proxy` of the CLI name `127.0.0.1` and `localhost`.
+
 ### On a Worker
 
-This section is the current design option for the route that
-[Status](#status) lists as open.
+- The worker process applies the policy of the step and serves the
+  listener. The coordinator holds the credential of each connection, for
+  each grant: it lists the tools, calls the server, and removes the
+  stored values from the answer before the worker gets it. The worker
+  gets no static value, no `resource` past its host, and no token from a
+  request of the gateway. A connection that another consumer of the DAG
+  also names keeps that consumer's token answers, as Spec 107
+  [Workers](107-connections.md#workers) states.
+- The coordinator calls the server directly, never through the egress
+  proxy. It may reach a private address, since a manager entered
+  `resource`. It refuses a request that dials a loopback or unspecified
+  address, with `connection_forbidden`.
+- The coordinator answers a listing or a call of a worker only when all
+  of these hold, and refuses it with `connection_forbidden` otherwise:
+  - the worker proves the dispatch of the attempt and holds its fresh
+    lease, as Spec 094 [Identity Checks](094-ai-gateway.md#identity-checks)
+    1 and 2 state;
+  - connections are on;
+  - the attempt has not ended, and the step is a step of the DAG of the
+    attempt's dispatched snapshot that has started and has not ended, by
+    the status that the worker reports;
+  - the connection resolves in the run's project, and the step names it
+    in `mcp_servers`. When several steps of that DAG have the step's name,
+    each of them names it, and the step gets only the tools and the
+    `unattended` names that all of them allow.
+- The coordinator refuses a call of a tool that the step does not offer,
+  with `tool_not_offered`, and of a write tool that the step's
+  `unattended` does not name, with `approval_required`. While a call
+  runs, it checks the lease, the attempt, and the step again every 10
+  seconds, and ends the call when a check fails.
+- The coordinator keeps one session with the server for each attempt,
+  step, connection, and credential generation, and at most 128 sessions
+  at a time. A session closes after 5 minutes without a call, and when
+  the lease of its attempt ends. A call that needs a new session while
+  128 are open gets `gateway_busy`. A call that an open session serves
+  never does.
+- A call that the worker sends to the coordinator holds the attempt with
+  the proof of its dispatch, the step, the connection, the tool's name on
+  the server, and the arguments, at most 1 MiB in all. Its answer holds
+  the result after removal, or an error of [Errors](#errors), at most
+  8 MiB in all. A catalog comes in pages of at most
+  4 MiB, and no listing mixes pages of two catalogs or of two credential
+  generations. The answer to a listing names the account of the
+  connection.
+- A call whose answer the worker does not get within the 35 seconds of
+  [Limits](#limits) gets `upstream_unavailable`. The worker cannot tell
+  whether the server got the call, so the call counts as a call and not
+  as refused.
+- A step uses the gateway on a worker only in the DAG of its own
+  dispatched attempt. A step of a child DAG that runs in the process of
+  its parent fails when it starts with `connection_forbidden`, and the
+  error says to dispatch the child DAG to a worker of its own, such as
+  with `worker_selector`.
+- A worker reports the connection consumer `mcp_servers` with its polls
+  and heartbeats when it serves the gateway, and `mcp_servers.<cli>` for
+  each CLI adapter it runs. The coordinator dispatches a DAG with
+  `mcp_servers` only as Spec 107 [Workers](107-connections.md#workers)
+  states.
+- A worker uses the gateway only under a coordinator that states that it
+  serves it. Under another coordinator, admission makes no check-only
+  request for a connection that the DAG names only in `mcp_servers`, and
+  each step with `mcp_servers` fails when it starts with
+  `gateway_unavailable`, saying that the coordinator must be upgraded.
+  The run's other steps run.
+- The deployment makes a server that trusts its network reachable from
+  the coordinator, and not from the worker, directly or through any proxy
+  route that the agent can use.
 
-- The gateway runs in the Dagu worker process, which Spec 092 trusts, and
-  serves the agent on `127.0.0.1` only. The agent holds only the gateway
-  token of its step.
-- The gateway takes the values from the coordinator, as RFC 026 takes a
-  token on a worker. It reaches the server through the egress proxy, with
-  the proxy credential, so the proxy MUST allow the server's host only
-  with that credential (`--allow-with-credential` of Spec 105). The agent
-  cannot use the proxy credential, so it cannot reach the server past
-  the gateway. The deployment makes the server reachable from the agent
-  only through the gateway: not through any proxy route the agent can
-  use, such as `--allow` hosts and `--upstream`, and not directly.
+### Records
+
+- The step log has one line for each call within the budget
+  ([Limits](#limits)): the connection, the tool, the outcome, the time in
+  milliseconds, and the bytes of the request and of the result. The bytes are those of the arguments as the agent sent
+  them, and of the result as the agent received it. The line never holds
+  the arguments or the result. A call of a name that the gateway does not
+  offer names no connection.
+- The process log has at least one line for each call within the budget,
+  with the attribute `action=mcp_gateway_call`: the run, the DAG, the
+  step, the worker, the connection, the tool, the outcome, the time, and
+  the bytes. It never holds a credential, an argument, or a result. The
+  process that decides the outcome writes the line: on a worker, the
+  worker for a call that its policy refuses or whose answer it never gets,
+  and the coordinator for each request that it receives, refused or not.
+  A request that the coordinator received
+  but whose answer the worker lost has two, one from each process; a
+  request lost before the coordinator has only the worker's line.
+- These rules cover the gateway's own lines. A CLI's stdout and raw
+  stream hold what the CLI prints, which can include the arguments and
+  results of its calls, and a `chat.completion` step's session keeps each
+  tool call and result, as for any tool. Both are masked as any output of
+  the step is ([Spec 107](107-connections.md#masking)).
+- The node status of the step records each connection of `mcp_servers`
+  and the counts of the final attempt, as Spec 107
+  [Run Records](107-connections.md#run-records) states.
+- A `chat.completion` step records each tool of the gateway with the
+  source `mcp:<connection>` ([Spec 090](090-agent-tools.md#record)). The
+  `tool_calls` of a CLI step stay as Spec 091 states.
 
 ## User Interface
 
@@ -308,6 +749,7 @@ This section is the current design option for the route that
 `dagu validate` rejects:
 
 - `mcp_servers` on a step whose CLI has no MCP adapter
+- an entry that breaks a rule of [One Key](#one-key)
 
 The routes refuse, with the status 400:
 
@@ -315,10 +757,42 @@ The routes refuse, with the status 400:
 - a header name or value that breaks a rule of
   [Static Credentials](#static-credentials)
 
-A step fails at run time with:
+A step also fails when it starts, before its first model request or its
+CLI, with a name in `tools` or `unattended` that the gateway cannot
+offer, or with a tool name that two sources give or that is too long for
+the CLI, as [Tools](#tools) and [Tool Names](#tool-names) state. The
+error names the tool, or both sources.
 
-- `reconnect_required`: the connection is not `connected`
-- the failures of the MCP gateway of RFC 026
+Each error of the gateway has one phase or more. At the start, the step
+fails before its first model request or its CLI. A listing outcome at the
+start fails the step, and during a refresh gives later calls
+`catalog_unavailable`. A tool error is a result with `isError` true, and
+the step goes on.
+
+| Error | Phase | When |
+| --- | --- | --- |
+| `reconnect_required` | Start, call | At the start: a connection is not `connected`, or its app is `invalid`. In a call: as [Credentials](#credentials) orders it, the connection is `needs_reconnect`, or its app `invalid`, before the call is sent, or the server rejected the call because the connection needs a reconnect. A rejected retry while the connection stays `connected` gets `auth_rejected`, and a call that the server answered keeps its result |
+| `gateway_unavailable` | Start, end of the attempt | The listener cannot start, or the coordinator does not serve the gateway ([On a Worker](#on-a-worker)). At the end, the CLI did not reach the gateway, as Spec 091 and Spec 067 state |
+| `connection_forbidden` | Start, listing, call | On a worker: a check of the coordinator in [On a Worker](#on-a-worker) fails, the step is in a child DAG that runs in the process of its parent, or a request dials a loopback or unspecified address |
+| `connection_changed` | Listing, call | The connection was rotated, reconnected, removed, or replaced during a listing of Spec 107 [Tool Catalog](107-connections.md#tool-catalog) that checks it, or since the attempt started |
+| `catalog_unsafe` | Listing | A stored value is in a tool name, a key of a schema, or a part of a schema that removal would change ([Credentials](#credentials)) |
+| `catalog_too_large` | Listing | A listing is over a size or count limit of Spec 107 [Tool Catalog](107-connections.md#tool-catalog). A listing that runs out of time gets `upstream_unavailable` |
+| `catalog_unavailable` | Call | A refresh failed, whatever its outcome, and the catalog is older than 10 minutes |
+| `approval_required` | Call | Outside an agent DAG, the tool is a write tool that `unattended` does not name |
+| `tool_not_offered` | Call | A CLI called a name that the gateway does not offer, or the coordinator finds the tool outside what the step offers |
+| `tool_changed` | Call | A newer catalog lacked the pinned tool, or listed it with another hash. It holds for the rest of the attempt, in the order of [Credentials](#credentials) |
+| `budget_exhausted` | Call | The attempt has made 100 calls |
+| `rate_limited` | Call | The server answered 429, its `Retry-After` has not passed, or a long `Retry-After` stopped the server for the step. The error carries the `Retry-After` as [Limits](#limits) states |
+| `auth_rejected` | Call | The server rejected the retried credential, and the connection stays `connected` |
+| `insufficient_scope` | Call | The server answered 403 with `insufficient_scope`. The error names the scope |
+| `upstream_unavailable` | Listing, call | A network failure, a timeout, a 5xx, or a refresh that failed for a reason that may pass. On a worker, also a call whose answer the worker never got from the coordinator |
+| `gateway_busy` | Call | On a worker, the call needs a new session while 128 are open. A call that an open session serves never gets it |
+| `request_too_large` | Call | On `chat.completion`, the arguments are over 1 MiB. On a worker, the request to the coordinator would be over 1 MiB, and the worker does not send it. A CLI's request over a limit of the listener gets the status 413 instead, with no MCP result |
+| `invalid_arguments` | Call | On `chat.completion`, the arguments are not a JSON object. The gateway does not send them |
+| `upstream_error` | Call | The server answered with an HTTP status that has no outcome of its own, such as 400 or 404, or did not answer as an MCP server, or its answer holds a stored value where removal would change the result ([Credentials](#credentials)) |
+| `tool_error` | Call | The server answered the call with an MCP error, which the agent gets after removal ([Calls](#calls)). An HTTP or transport failure keeps its own outcome |
+| `result_too_large` | Call | The answer is over 8 MiB, or its `structuredContent` is over the result limit |
+| `confirmation_required` | Call | The server sent a confirmation request, which the gateway declined. The error names the rule and the ways to let the action through that Spec 107 [Confirmation Requests](107-connections.md#confirmation-requests) lists for `mcp.call` |
 
 ## Examples
 
@@ -354,8 +828,9 @@ A read of it:
 
 ### A Step
 
-The tools of a static server count as write tools, so a harness step lists
-the ones it calls in `unattended`:
+The step needs the connection `docs` above in its project. The tools of a
+static server count as write tools, so a harness step lists the ones it
+calls in `unattended`:
 
 ```yaml
 steps:
@@ -372,5 +847,18 @@ steps:
 
 ## Conformance
 
-No test exists yet. Each change that implements a part of this spec adds
-its tests here and updates [Status](#status).
+- `conformance/spec094_ai_gateway/mcp_servers_test.go`: a
+  `chat.completion` step of a local run calls a tool of a static
+  connection through the gateway, a write tool outside `unattended` gets
+  `approval_required` and is never sent, each call has its line in the
+  step log, and no file of the run holds the stored value.
+- `conformance/spec091_agent_node/gateway_test.go`: an `agent.run` step
+  of `claude` in a local run gets the server `dagu_gateway` with a new
+  secret for each attempt and the allow rule of each offered tool, an
+  attempt that sends the gateway no request fails with
+  `gateway_unavailable`, the calls of the retry follow the policy of
+  `chat.completion` and `tool_not_offered`, and no argument, variable, or
+  file of the run holds a secret.
+
+Each change that implements a part of this spec adds its tests here and
+updates [Status](#status).

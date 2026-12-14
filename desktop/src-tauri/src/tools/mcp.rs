@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 //! MCP setup, a native action of Settings (RFC 033 §Port, discovery and
@@ -16,6 +16,7 @@ use serde::Serialize;
 use serde_json::{Map, Value, json};
 use tauri::State;
 
+use crate::i18n::{t, tf};
 use crate::service;
 use crate::window::Locator;
 
@@ -143,10 +144,9 @@ pub(crate) async fn set_up_mcp_client(
     client: String,
     role: String,
 ) -> Result<String, String> {
-    let home =
-        service::account_home().map_err(|err| format!("Cannot find your home folder: {err}"))?;
-    let desktop = service::desktop_folder()
-        .map_err(|err| format!("Cannot find the Dagu Desktop folder: {err}"))?;
+    let home = service::account_home().map_err(|err| tf("error.homeFolder", &[("err", &err)]))?;
+    let desktop =
+        service::desktop_folder().map_err(|err| tf("error.desktopFolder", &[("err", &err)]))?;
     set_up(
         &home,
         &desktop,
@@ -172,9 +172,9 @@ fn set_up(
     let client = CLIENTS
         .iter()
         .find(|client| client.id == id)
-        .ok_or("Choose an MCP client.")?;
+        .ok_or(t("mcp.chooseClient"))?;
     if !ROLES.contains(&role) {
-        return Err("Choose a role.".to_owned());
+        return Err(t("mcp.chooseRole").to_owned());
     }
     let folder = client.folder(home);
     if !folder.is_dir() {
@@ -187,7 +187,7 @@ fn set_up(
     // A link, as from a folder of dotfiles, keeps naming the file.
     let file = client.file(home);
     let file = fs::canonicalize(&file).unwrap_or(file);
-    let unusable = |err: String| format!("Cannot add Dagu to {}: {err}", file.display());
+    let unusable = |err: String| tf("mcp.cannotAdd", &[("path", &file.display()), ("err", &err)]);
     let read = || {
         let data = match fs::read(&file) {
             Ok(data) => Some(data),
@@ -199,14 +199,17 @@ fn set_up(
     // The configuration is checked before the key exists, so that a file
     // that cannot take Dagu leaves no key behind.
     read()?;
-    let command = super::copy(desktop, source)
-        .map_err(|err| format!("Cannot copy dagu to the Dagu Desktop folder: {err}"))?;
-    let command = command
-        .to_str()
-        .ok_or("The path of the Dagu Desktop folder is not UTF-8.")?;
+    let command =
+        super::copy(desktop, source).map_err(|err| tf("error.copyDagu", &[("err", &err)]))?;
+    let command = command.to_str().ok_or(t("mcp.notUtf8"))?;
     let key = locator
         .create_mcp_key(&format!("{} (Dagu Desktop)", client.name), role)
-        .map_err(|err| format!("Cannot create an API key for {}: {err}", client.name))?;
+        .map_err(|err| {
+            tf(
+                "mcp.cannotCreateKey",
+                &[("client", &client.name), ("err", &err)],
+            )
+        })?;
     // Read again, so that what the client saved meanwhile stays.
     let mut config = read()?;
     if let Some(servers) = config
@@ -218,11 +221,15 @@ fn set_up(
     let mut data = serde_json::to_vec_pretty(&config).map_err(|err| unusable(err.to_string()))?;
     data.push(b'\n');
     // The file holds the key, so only the user may read it.
-    service::write_private(&file, &data)
-        .map_err(|err| format!("Cannot write {}: {err}", file.display()))?;
-    Ok(format!(
-        "{name} uses Dagu with the {role} role. Restart {name} if it is open.",
-        name = client.name
+    service::write_private(&file, &data).map_err(|err| {
+        tf(
+            "error.cannotWrite",
+            &[("path", &file.display()), ("err", &err)],
+        )
+    })?;
+    Ok(tf(
+        "mcp.ready",
+        &[("client", &client.name), ("role", &role)],
     ))
 }
 

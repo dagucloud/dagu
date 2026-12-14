@@ -9,3 +9,6 @@ generate:
 compatibility:
   apply-chi-middleware-first-to-last: true
   always-prefix-enum-values: true
+output-options:
+  overlay:
+    path: api/v1/server-overlay.yaml

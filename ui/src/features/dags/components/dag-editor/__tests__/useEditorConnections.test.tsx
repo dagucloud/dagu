@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { act, renderHook, waitFor } from '@testing-library/react';
@@ -67,6 +67,44 @@ beforeEach(() => {
 });
 
 describe('useEditorConnections', () => {
+  // The model choices depend on the saved DAG and on the connections: a
+  // change of either gives a new revision, in the render that shows it, and
+  // a text edit does not. The server reads them from the DAG's project.
+  it('names the saved DAG with a revision of its model choices', () => {
+    const wrapper = ({ children }: { children: React.ReactNode }) => (
+      <ConfigContext.Provider value={{ connectionsEnabled: true } as Config}>
+        {children}
+      </ConfigContext.Provider>
+    );
+    const { result, rerender } = renderHook(
+      (props: { spec: string; saved: string }) =>
+        useEditorConnections('local', props.spec, {
+          name: 'demo',
+          spec: props.saved,
+        }),
+      { wrapper, initialProps: { spec: 'a', saved: 'a' } }
+    );
+    const choices = () =>
+      result.current.state === 'ready'
+        ? [result.current.dag, result.current.choicesRevision]
+        : [];
+    const first = choices()[1] as number;
+    expect(choices()[0]).toBe('demo');
+
+    rerender({ spec: 'ab', saved: 'a' });
+    expect(choices()).toEqual(['demo', first]);
+
+    rerender({ spec: 'ab', saved: 'ab' });
+    expect(choices()).toEqual(['demo', first + 1]);
+
+    useQueryMock.mockReturnValue({
+      data: { connections: [{ ...tracker, status: 'connected' }] },
+      mutate,
+    });
+    rerender({ spec: 'ab', saved: 'ab' });
+    expect(choices()).toEqual(['demo', first + 2]);
+  });
+
   // This server does not serve a remote node's connections: a request would
   // be refused, so none is sent.
   it('reads nothing for a DAG of a remote node', () => {

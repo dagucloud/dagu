@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import {
@@ -64,6 +64,28 @@ function hasTools(connection: Connection): boolean {
   );
 }
 
+/** The saved DAG of the editor, whose model choices its steps read. */
+export interface SavedDag {
+  name: string;
+  /** The saved text. */
+  spec: string | undefined;
+}
+
+/**
+ * Counts the changes of the saved text and of the list, during the render
+ * that shows them, so that no render pairs a new list with older choices.
+ */
+function useChoicesRevision(
+  spec: string | undefined,
+  connections: unknown
+): number {
+  const seen = React.useRef({ spec, connections, revision: 0 });
+  if (seen.current.spec !== spec || seen.current.connections !== connections) {
+    seen.current = { spec, connections, revision: seen.current.revision + 1 };
+  }
+  return seen.current.revision;
+}
+
 /**
  * Returns the connections of the DAG's project for the editor, with the
  * tools of each one that spec names or that a field asks for with
@@ -75,17 +97,21 @@ function hasTools(connection: Connection): boolean {
  * reconnected in another tab. A listing read again stays shown, marked
  * `retrying`, until the new one replaces it. It reads nothing and is
  * unavailable while connections are off, or for a DAG of a remote node,
- * whose connections this server does not serve.
+ * whose connections this server does not serve. With saved, the list names
+ * the saved DAG, whose model choices the server reads from the DAG's
+ * project, and a revision that changes with the list and the saved text.
  */
 export function useEditorConnections(
   remoteNode: string,
-  spec: string | null
+  spec: string | null,
+  saved?: SavedDag
 ): EditorConnections {
   const enabled =
     useConfig().connectionsEnabled === true && remoteNode === LOCAL_NODE;
   const client = useClient();
   // Requests name the page's project, which owns the connections.
   const project = useRequestProject();
+  const dag = saved?.name;
   const { data, error, mutate } = useQuery(
     '/connections',
     whenEnabled(enabled, { params: { query: { remoteNode: LOCAL_NODE } } }),
@@ -94,6 +120,7 @@ export function useEditorConnections(
     { ...PREFETCH_OPTIONS, shouldRetryOnError: false }
   );
   const connections = enabled ? data?.connections : undefined;
+  const choicesRevision = useChoicesRevision(saved?.spec, connections);
 
   // Tools by project and name: another project has its own connections.
   // A key without an entry is not asked yet.
@@ -227,6 +254,8 @@ export function useEditorConnections(
     }
     return {
       state: 'ready',
+      dag,
+      choicesRevision: dag === undefined ? undefined : choicesRevision,
       // A failed read keeps the list read before, with the error.
       readFailed: Boolean(error),
       list: connections.map((connection) => ({
@@ -240,5 +269,15 @@ export function useEditorConnections(
       refresh,
       readTools,
     };
-  }, [connections, enabled, error, readTools, refresh, tools, toolsKey]);
+  }, [
+    choicesRevision,
+    connections,
+    dag,
+    enabled,
+    error,
+    readTools,
+    refresh,
+    tools,
+    toolsKey,
+  ]);
 }

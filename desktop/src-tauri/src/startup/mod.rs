@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 //! What the app does when it starts (RFC 033 §First launch, §Existing Dagu
@@ -53,6 +53,7 @@ use std::thread;
 use rfd::{MessageButtons, MessageDialogResult};
 use tauri::{AppHandle, Manager};
 
+use crate::i18n::{t, tf};
 use crate::service::credentials::{BROWSER_PASSWORD, Credentials, Keychain};
 use crate::service::{self, Command, State, settings};
 use crate::tray;
@@ -62,10 +63,11 @@ use import::{Report, Verdict};
 use setup::Bind;
 use welcome::Welcome;
 
-const USE_THIS_PROFILE: &str = "Use This Profile";
-const USE_SEPARATE_PROFILE: &str = "Use a Separate Profile";
-const RUN_WORKFLOWS: &str = "Run Them in the Background";
-const CANCEL: &str = "Cancel";
+// The keys of the buttons of the questions at startup.
+const USE_THIS_PROFILE: &str = "startup.useThisProfile";
+const USE_SEPARATE_PROFILE: &str = "startup.useSeparateProfile";
+const RUN_WORKFLOWS: &str = "startup.runWorkflows";
+const CANCEL: &str = "dialog.cancel";
 
 /// The instance of Dagu Desktop's service that has no builtin sign-in, as
 /// setup found, so that only the browser shows Dagu (Spec 110,
@@ -110,24 +112,21 @@ impl From<String> for Quit {
     }
 }
 
-/// Decides, on a thread of its own, whether the app runs the profile. When
-/// the user cancels, or the start fails, the app quits once the user
-/// dismisses the reason; the background service keeps running.
+/// Decides whether the app runs the profile. This waits for native dialogs
+/// and must run off the main thread. Cancelling or failing quits the app
+/// and leaves the background service running.
 pub(crate) fn begin(app: &AppHandle) {
-    let app = app.clone();
-    thread::spawn(move || {
-        if let Err(quit) = start(&app) {
-            if let Quit::Failed(reason) = quit {
-                ask(&app, reason, MessageButtons::Ok);
-            }
-            app.exit(0);
+    if let Err(quit) = start(app) {
+        if let Quit::Failed(reason) = quit {
+            ask(app, reason, MessageButtons::Ok);
         }
-    });
+        app.exit(0);
+    }
 }
 
 fn start(app: &AppHandle) -> Result<(), Quit> {
-    let desktop = service::desktop_folder()
-        .map_err(|err| format!("Cannot find the Dagu Desktop folder: {err}"))?;
+    let desktop =
+        service::desktop_folder().map_err(|err| tf("error.desktopFolder", &[("err", &err)]))?;
     let recorded = settings::read(&service::settings_file(&desktop))
         .map_err(|err| err.to_string())?
         .profile;
@@ -183,10 +182,7 @@ fn start(app: &AppHandle) -> Result<(), Quit> {
     #[cfg(target_os = "linux")]
     match service::systemd::register() {
         Ok(registration) => tray::show_registration(app, registration),
-        Err(err) => tell(
-            app,
-            format!("Cannot register the Dagu Desktop service. {err}"),
-        ),
+        Err(err) => tell(app, tf("startup.cannotRegister", &[("err", &err)])),
     }
     #[cfg(target_os = "macos")]
     match service::agent::register() {
@@ -195,12 +191,16 @@ fn start(app: &AppHandle) -> Result<(), Quit> {
     }
     #[cfg(windows)]
     {
-        service::task::ensure()
-            .map_err(|err| format!("Cannot register the Dagu Desktop service. {err}"))?;
+        service::task::ensure().map_err(|err| tf("startup.cannotRegister", &[("err", &err)]))?;
         tray::show_registration(app, service::Registration::Registered);
     }
     tray::poll_now(app);
     let username = bind_desktop_user(app, &desktop, &locator);
+    // A window that opened before the handoff shows the web UI of the
+    // previous version, whose files the new service no longer serves.
+    if service::handoff().is_some() {
+        window::reload(app);
+    }
     show_dagu(app, &locator, false);
     if let Candidate::Imported { report, .. } = candidate {
         welcome::open(
@@ -237,7 +237,7 @@ pub(crate) fn open(app: &AppHandle) {
         && bind_desktop_user(app, &desktop, &locator).is_some()
     {
         // A window may show the splash.
-        window::reload(app);
+        window::refresh_splash(app);
     }
     show_dagu(app, &locator, true);
 }
@@ -261,7 +261,8 @@ fn show_dagu(app: &AppHandle, locator: &Locator, asked: bool) {
             }
         }
         _ if asked => window::show(app),
-        _ => window::reload(app),
+        Ok(_) => window::refresh_splash(app),
+        Err(_) => {}
     }
 }
 
@@ -282,8 +283,8 @@ fn can_bind() -> bool {
 /// Opens Dagu in the browser at url, the address of its server.
 fn open_in_browser(app: &AppHandle, url: Option<String>) {
     let opened = match url {
-        Some(url) => window::open(url).map_err(|err| format!("Cannot open the browser: {err}")),
-        None => Err("The window cannot sign in, and Dagu has no browser address now.".to_owned()),
+        Some(url) => window::open(url).map_err(|err| tf("error.openBrowser", &[("err", &err)])),
+        None => Err(t("startup.noBrowserAddress").to_owned()),
     };
     if let Err(err) = opened {
         tell(app, err);
@@ -293,7 +294,7 @@ fn open_in_browser(app: &AppHandle, url: Option<String>) {
 /// Starts Dagu again when Quit stopped it.
 fn start_after_quit(app: &AppHandle) {
     if let Err(err) = tray::start_after_quit() {
-        tell(app, format!("Cannot start Dagu again. {err}"));
+        tell(app, tf("startup.cannotStartAgain", &[("err", &err)]));
     }
 }
 
@@ -381,7 +382,7 @@ fn decide(desktop: &Path, candidate: &Candidate, locator: &Locator) -> Result<De
     // separate profile.
     let definitions = !candidate.is_separate();
     let decision = decision::decide(&desktop.join("run"), id, paths, definitions, locator)
-        .map_err(|err| format!("Cannot check for another Dagu of the profile: {err}"))?;
+        .map_err(|err| tf("startup.cannotCheckOther", &[("err", &err)]))?;
     // The host already has the profile, so there is nothing to ask.
     Ok(match decision {
         Decision::Ask(_) if stopped => Decision::Run,
@@ -424,19 +425,15 @@ fn not_eligible(app: &AppHandle, message: &str, separate: bool) -> Choice {
         // The app quits on Cancel, so the message waits for the user.
         ask(
             app,
-            format!("Dagu Desktop cannot run Dagu. {message}."),
+            tf("startup.cannotRun", &[("message", &message)]),
             MessageButtons::Ok,
         );
         return Choice::Cancel;
     }
-    let message = format!(
-        "The Dagu profile of your shell cannot run in Dagu Desktop. {message}.\n\n\
-         It stays with its existing service. Dagu Desktop can start with a \
-         separate, empty profile instead."
-    );
+    let message = tf("startup.profileNotEligible", &[("message", &message)]);
     let buttons =
-        MessageButtons::OkCancelCustom(USE_SEPARATE_PROFILE.to_owned(), CANCEL.to_owned());
-    if window::chose(&ask(app, message, buttons), USE_SEPARATE_PROFILE) {
+        MessageButtons::OkCancelCustom(t(USE_SEPARATE_PROFILE).to_owned(), t(CANCEL).to_owned());
+    if window::chose(&ask(app, message, buttons), t(USE_SEPARATE_PROFILE)) {
         Choice::Separate
     } else {
         Choice::Cancel
@@ -447,37 +444,34 @@ fn not_eligible(app: &AppHandle, message: &str, separate: bool) -> Choice {
 /// Desktop a separate profile, unless it is the separate one.
 fn other_dagu(app: &AppHandle, signs: &[String], separate: bool) -> Choice {
     let signs: String = signs.iter().map(|sign| format!("\n- {sign}")).collect();
-    let mut message = format!(
-        "Another Dagu may use this profile:\n{signs}\n\nStop it first, then choose {USE_THIS_PROFILE}."
+    let mut message = tf(
+        "startup.otherDagu",
+        &[("signs", &signs), ("button", &t(USE_THIS_PROFILE))],
     );
     let buttons = if separate {
-        MessageButtons::OkCancelCustom(USE_THIS_PROFILE.to_owned(), CANCEL.to_owned())
+        MessageButtons::OkCancelCustom(t(USE_THIS_PROFILE).to_owned(), t(CANCEL).to_owned())
     } else {
-        message.push_str(" Or let Dagu Desktop start with a separate, empty profile.");
+        message.push(' ');
+        message.push_str(t("startup.orSeparate"));
         MessageButtons::YesNoCancelCustom(
-            USE_THIS_PROFILE.to_owned(),
-            USE_SEPARATE_PROFILE.to_owned(),
-            CANCEL.to_owned(),
+            t(USE_THIS_PROFILE).to_owned(),
+            t(USE_SEPARATE_PROFILE).to_owned(),
+            t(CANCEL).to_owned(),
         )
     };
-    choice(&ask(app, message, buttons), USE_THIS_PROFILE)
+    choice(&ask(app, message, buttons), t(USE_THIS_PROFILE))
 }
 
 /// Asks whether to run the workflows of the profile, in folder, or to start
 /// with a separate profile.
 fn workflows(app: &AppHandle, folder: &str) -> Choice {
-    let message = format!(
-        "Your Dagu profile already holds workflows in {folder}.\n\n\
-         Dagu Desktop can run them in the background, on their schedules, also \
-         when its window is closed. Or it can start with a separate, empty \
-         profile and leave them alone."
-    );
+    let message = tf("startup.workflows", &[("folder", &folder)]);
     let buttons = MessageButtons::YesNoCancelCustom(
-        RUN_WORKFLOWS.to_owned(),
-        USE_SEPARATE_PROFILE.to_owned(),
-        CANCEL.to_owned(),
+        t(RUN_WORKFLOWS).to_owned(),
+        t(USE_SEPARATE_PROFILE).to_owned(),
+        t(CANCEL).to_owned(),
     );
-    choice(&ask(app, message, buttons), RUN_WORKFLOWS)
+    choice(&ask(app, message, buttons), t(RUN_WORKFLOWS))
 }
 
 /// Returns the choice of answer to a dialog whose first button, labeled
@@ -486,7 +480,7 @@ fn workflows(app: &AppHandle, folder: &str) -> Choice {
 fn choice(answer: &MessageDialogResult, run: &str) -> Choice {
     match answer {
         MessageDialogResult::Custom(label) if label == run => Choice::Run,
-        MessageDialogResult::Custom(label) if label == USE_SEPARATE_PROFILE => Choice::Separate,
+        MessageDialogResult::Custom(label) if label == t(USE_SEPARATE_PROFILE) => Choice::Separate,
         MessageDialogResult::Ok | MessageDialogResult::Yes => Choice::Run,
         MessageDialogResult::No => Choice::Separate,
         _ => Choice::Cancel,

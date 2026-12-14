@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package ir
@@ -144,14 +144,6 @@ type Step struct {
 	AgentRun *AgentRun `json:"agentRun,omitempty"`
 	// Secrets lists the names of the DAG secrets that the step gets (Spec 103).
 	Secrets []string `json:"secrets,omitempty"`
-	// Untrusted marks a step that runs code that an agent wrote or controls. It
-	// is the effective value of the key untrusted (Spec 103, "Default of the
-	// key").
-	Untrusted bool `json:"untrusted,omitempty"`
-	// UntrustedKey is the value of the key untrusted that the author wrote, or nil
-	// when the key is absent. The loader reads it to set Untrusted for the whole
-	// DAG. It is not stored.
-	UntrustedKey *bool `json:"-"`
 }
 
 const (
@@ -347,6 +339,19 @@ func (c CommandEntry) String() string {
 // HasMultipleCommands returns true if the step has multiple commands to execute.
 func (s *Step) HasMultipleCommands() bool {
 	return len(s.Commands) > 1
+}
+
+// MCPServers returns the entries of mcp_servers of the step when it is a
+// chat.completion or an agent.run step: nil without the key, and empty with
+// an empty list.
+func (s Step) MCPServers() []MCPServer {
+	if s.AgentRun != nil {
+		return s.AgentRun.MCPServers
+	}
+	if s.ExecutorConfig.Type != ExecutorTypeChat || s.LLM == nil {
+		return nil
+	}
+	return s.LLM.MCPServers
 }
 
 // HasStructuredOutput reports whether the step publishes object-form output.

@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package agent
@@ -314,4 +314,34 @@ func TestResolveDatesOwnDefaultSlotCalendar(t *testing.T) {
 	require.NoError(t, a.resolveDates(context.Background()))
 	assert.True(t, a.defaultSlot)
 	assert.Equal(t, []ir.DateValue{{Name: "last_open_day", Value: "2026-11-06"}}, a.dates)
+}
+
+// The status records the start of an agent CLI of the run, and a retry takes
+// the record from the saved status of the attempt that it retries, not from
+// the statuses of its nodes: an agent step that failed before its CLI started
+// leaves no record (Spec 103).
+func TestStatusRecordsAgentStart(t *testing.T) {
+	t.Parallel()
+
+	failedAgent := &ir.Node{Step: ir.Step{Name: "fix", AgentRun: &ir.AgentRun{Provider: "claude"}}, Status: ir.NodeFailed}
+	for name, tc := range map[string]struct {
+		saved    *ir.DAGRunStatus
+		startNow bool
+		want     bool
+	}{
+		"first attempt":              {want: false},
+		"CLI starts in this attempt": {startNow: true, want: true},
+		"retry after a CLI start":    {saved: &ir.DAGRunStatus{AgentStepRan: true}, want: true},
+		"retry after a failed start": {saved: &ir.DAGRunStatus{Nodes: []*ir.Node{failedAgent}}, want: false},
+		"retry that starts the CLI":  {saved: &ir.DAGRunStatus{Nodes: []*ir.Node{failedAgent}}, startNow: true, want: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			a := New("run-1", &ir.DAG{Name: "fix"}, t.TempDir(), "", runtime.Manager{}, nil, Options{RetryTarget: tc.saved})
+			if tc.startNow {
+				a.agentStart.Mark()
+			}
+			assert.Equal(t, tc.want, a.Status(context.Background()).AgentStepRan)
+		})
+	}
 }

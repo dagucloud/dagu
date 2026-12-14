@@ -46,7 +46,7 @@ var _ rtagent.ConnectionChecker = v2ConnectionChecker{}
 
 // newV2ConnectionChecker returns the checker of a run of dag, whose
 // workspace's store open opens.
-func newV2ConnectionChecker(dag *ir.DAG, open func(workspace string) (connection.Store, error), locks connection.Locks) rtagent.ConnectionChecker {
+func newV2ConnectionChecker(dag *ir.DAG, open func(workspace string) (connection.Store, error), locks connection.Locks, catalogLocks connection.CatalogLocks) rtagent.ConnectionChecker {
 	name, state := workspace.WorkspaceLabelFromLabels(dag.Labels)
 	if state == workspace.WorkspaceLabelInvalid {
 		return v2ConnectionChecker{err: errNoWorkspace}
@@ -56,7 +56,7 @@ func newV2ConnectionChecker(dag *ir.DAG, open func(workspace string) (connection
 	return v2ConnectionChecker{
 		// The embedded engine has no event store, so its status changes
 		// record no event, as its runs record none.
-		checker:   rtagent.NewStoreConnectionChecker(opener, locks, nil),
+		checker:   rtagent.NewStoreConnectionChecker(opener, locks, catalogLocks, nil),
 		workspace: name,
 	}
 }
@@ -80,4 +80,21 @@ func (c v2ConnectionChecker) Connections(string) runtime.Connections {
 		return nil
 	}
 	return c.checker.Connections(project.DefaultName)
+}
+
+// ModelGateway gives the run the model gateway of its workspace's
+// connections.
+func (c v2ConnectionChecker) ModelGateway(runID, dagName string) runtime.ModelGateway {
+	if source, ok := c.checker.(rtagent.ModelGatewaySource); ok {
+		return source.ModelGateway(runID, dagName)
+	}
+	return nil
+}
+
+// MCPGateway gives the run the MCP gateway of its workspace's connections.
+func (c v2ConnectionChecker) MCPGateway() runtime.MCPGateway {
+	if source, ok := c.checker.(rtagent.MCPGatewaySource); ok {
+		return source.MCPGateway()
+	}
+	return nil
 }

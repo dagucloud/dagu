@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package cmd
@@ -24,6 +24,10 @@ func printSandbox(ctx *Context) error {
 	if sandbox.UIDSet() {
 		values["uid"] = strconv.FormatUint(uint64(sandbox.UID), 10)
 		sources["uid"] = "file"
+	}
+	if sandbox.SizeSet() {
+		values["size"] = strconv.FormatUint(uint64(sandbox.Size), 10)
+		sources["size"] = "file"
 	}
 	out := ctx.Command.OutOrStdout()
 	_, _ = fmt.Fprintln(out, "\nSandbox (key, value that applies, source):")

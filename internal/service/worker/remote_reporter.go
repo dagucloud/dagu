@@ -1,10 +1,11 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package worker
 
 import (
 	"context"
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
@@ -73,6 +74,8 @@ func (m remoteRunMetadata) withAttemptID(attemptID string) remoteRunMetadata {
 	}
 	return m
 }
+
+var _ runtime.AgentStreamSaver = (*remoteRunReporter)(nil)
 
 type remoteRunReporter struct {
 	client    coordinator.Client
@@ -145,6 +148,16 @@ func (r *remoteRunReporter) NewStepWriter(ctx context.Context, stepName string, 
 		return &discardWriteCloser{}
 	}
 	return streamer.NewStepWriter(ctx, stepName, streamType)
+}
+
+// SaveAgentStream implements runtime.AgentStreamSaver through the log
+// streamer of the run of ctx.
+func (r *remoteRunReporter) SaveAgentStream(ctx context.Context, stepName string, record io.Reader) error {
+	streamer := r.logStreamerFor(r.metadataFromContext(ctx))
+	if streamer == nil {
+		return errors.New("the run has no log stream to its coordinator")
+	}
+	return streamer.SaveAgentStream(ctx, stepName, record)
 }
 
 func (r *remoteRunReporter) NewSchedulerLogWriter(ctx context.Context, localFile *os.File) io.WriteCloser {
@@ -529,6 +542,13 @@ type schedulerLogStatusFinalizer interface {
 }
 
 func (p *finalSchedulerLogStatusPusher) Push(ctx context.Context, status ir.DAGRunStatus) error {
+	_, err := p.PushAcknowledged(ctx, status)
+	return err
+}
+
+// PushAcknowledged pushes status as Push does and passes on the attempt that
+// the wrapped pusher names as saved.
+func (p *finalSchedulerLogStatusPusher) PushAcknowledged(ctx context.Context, status ir.DAGRunStatus) (string, error) {
 	if p.finalizer != nil && shouldFinalizeSchedulerLogBeforeStatus(status.Status) {
 		if ran, err := p.finalizer.finalizeSchedulerLogForStatus(ctx, status); ran {
 			if err != nil {
@@ -542,10 +562,10 @@ func (p *finalSchedulerLogStatusPusher) Push(ctx context.Context, status ir.DAGR
 				pushCtx, cancel = context.WithTimeout(pushCtx, remoteTerminalStatusReportTimeout)
 				defer cancel()
 			}
-			return p.pusher.Push(pushCtx, status)
+			return runtime.PushAcknowledged(pushCtx, p.pusher, status)
 		}
 	}
-	return p.pusher.Push(ctx, status)
+	return runtime.PushAcknowledged(ctx, p.pusher, status)
 }
 
 func shouldFinalizeSchedulerLogBeforeStatus(status ir.Status) bool {

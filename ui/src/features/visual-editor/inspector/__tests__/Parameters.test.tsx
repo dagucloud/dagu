@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
@@ -114,6 +114,7 @@ function setupYaml(
   render(<Editor />, { wrapper: MemoryRouter });
   return {
     ops: doc.ops,
+    text: () => doc.text,
     /** The `with` block of the step that the text holds. */
     withValue: () => parseDagDoc(doc.text).steps[0]?.value.with,
     setText: (text: string) =>
@@ -708,5 +709,532 @@ describe.skipIf(!realSchema)('ParametersSection cleared objects', () => {
     expect(view.withValue()).toEqual(
       Object.fromEntries(Object.entries(value).filter(([k]) => k !== key))
     );
+  });
+});
+
+// Removing the last row of a map removes the map's key from the step, and
+// the maps that the removal empties, up to a list item, as before #4996.
+describe.skipIf(!realSchema)('ParametersSection map rows', () => {
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => vi.useRealTimers());
+
+  type Path = (string | number)[];
+
+  const INTS = { type: 'object', additionalProperties: { type: 'integer' } };
+  /** A custom action with a map of rows in each place that rjsf shows one. */
+  const MAPS: EditorCustomActionHint = {
+    name: 'my.maps',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        message: { type: 'string' },
+        codes: INTS,
+        anyv: { type: 'object', additionalProperties: true },
+        mixed: {
+          type: 'object',
+          properties: { name: { type: 'string' } },
+          additionalProperties: { type: 'integer' },
+        },
+        holder: {
+          type: 'object',
+          properties: { codes: INTS, label: { type: 'string' } },
+        },
+        groups: { type: 'object', additionalProperties: INTS },
+        byname: {
+          type: 'object',
+          additionalProperties: {
+            type: 'object',
+            properties: { name: { type: 'string' }, codes: INTS },
+          },
+        },
+        rows: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: { label: { type: 'string' }, codes: INTS },
+          },
+        },
+        maps: { type: 'array', items: INTS },
+      },
+    },
+  };
+  const REQUIRED_MAP: EditorCustomActionHint = {
+    name: 'my.required',
+    inputSchema: {
+      type: 'object',
+      required: ['codes'],
+      properties: { message: { type: 'string' }, codes: INTS },
+    },
+  };
+
+  const open = (action: string, value: Record<string, unknown>) =>
+    setupYaml(stringify({ steps: [{ name: 'a', action, with: value }] }), {
+      schema: realSchema!,
+      customActions: [MAPS, REQUIRED_MAP],
+    });
+  /** The id that rjsf gives the field at path of the form. */
+  const idOf = (path: Path) => ['root', ...path].join('_');
+  const click = (id: string) => fireEvent.click(document.getElementById(id)!);
+  const removeRow = (...path: Path) => click(`${idOf(path)}__remove`);
+  const addRow = (...path: Path) => click(`${idOf(path)}__add`);
+  const type = (path: Path, text: string) => {
+    const input = document.getElementById(idOf(path))!;
+    act(() => input.focus());
+    fireEvent.change(input, { target: { value: text } });
+  };
+  /** Gives the map row at path a new name, as leaving its key box does. */
+  const rename = (path: Path, name: string) => {
+    const input = document.getElementById(`${idOf(path)}-key`)!;
+    act(() => input.focus());
+    fireEvent.blur(input, { target: { value: name } });
+  };
+  /** Runs each edit, each sent on its own. */
+  const run = (edits: (() => void)[]) => {
+    for (const edit of edits) {
+      edit();
+      wait();
+    }
+  };
+
+  it.each<[string, Record<string, unknown>, (() => void)[], unknown]>([
+    ['the only row', { codes: { a: 1 } }, [() => removeRow('codes', 'a')], {}],
+    [
+      'two rows, a then b',
+      { codes: { a: 1, b: 2 } },
+      [() => removeRow('codes', 'a'), () => removeRow('codes', 'b')],
+      {},
+    ],
+    [
+      'two rows, b then a',
+      { codes: { a: 1, b: 2 } },
+      [() => removeRow('codes', 'b'), () => removeRow('codes', 'a')],
+      {},
+    ],
+    [
+      'two rows in one send',
+      { codes: { a: 1, b: 2 } },
+      [
+        () => {
+          removeRow('codes', 'a');
+          removeRow('codes', 'b');
+        },
+      ],
+      {},
+    ],
+    [
+      'the old row after a new row is filled',
+      { codes: { a: 1 } },
+      [
+        () => addRow('codes'),
+        () => type(['codes', 'newKey'], '5'),
+        () => removeRow('codes', 'a'),
+      ],
+      { codes: { newKey: 5 } },
+    ],
+    [
+      'the first of two new rows',
+      {},
+      [
+        () => addRow('codes'),
+        () => addRow('codes'),
+        () => removeRow('codes', 'newKey'),
+      ],
+      { codes: { 'newKey-1': 'New Value' } },
+    ],
+    [
+      'the only row, a new row, and the new row in one send',
+      { codes: { a: 1 } },
+      [
+        () => {
+          removeRow('codes', 'a');
+          addRow('codes');
+          removeRow('codes', 'newKey');
+        },
+      ],
+      {},
+    ],
+    [
+      'the only row, a new row, and the new row',
+      { codes: { a: 1 } },
+      [
+        () => removeRow('codes', 'a'),
+        () => addRow('codes'),
+        () => removeRow('codes', 'newKey'),
+      ],
+      {},
+    ],
+    [
+      'the only row, then a new row',
+      { codes: { a: 1 } },
+      [
+        () => removeRow('codes', 'a'),
+        () => addRow('codes'),
+        () => type(['codes', 'newKey'], '9'),
+      ],
+      { codes: { newKey: 9 } },
+    ],
+    [
+      'a row added in the same send',
+      {},
+      [
+        () => {
+          addRow('codes');
+          removeRow('codes', 'newKey');
+        },
+        () => type(['message'], 'yo'),
+      ],
+      { message: 'yo' },
+    ],
+    [
+      'a row added to a null map in the same send',
+      { codes: null },
+      [
+        () => {
+          addRow('codes');
+          removeRow('codes', 'newKey');
+        },
+        () => type(['message'], 'yo'),
+      ],
+      { message: 'yo', codes: null },
+    ],
+    [
+      'the only row of a map of any value',
+      { anyv: { k: 'v' } },
+      [() => removeRow('anyv', 'k')],
+      {},
+    ],
+    [
+      'the only row of an object with a field',
+      { mixed: { extra: 1 } },
+      [() => removeRow('mixed', 'extra')],
+      {},
+    ],
+    [
+      'the only row of an object whose field is set',
+      { mixed: { extra: 1 } },
+      [() => type(['mixed', 'name'], 'n'), () => removeRow('mixed', 'extra')],
+      { mixed: { name: 'n' } },
+    ],
+    [
+      'the only row of a map in an object',
+      { holder: { codes: { a: 1 } } },
+      [() => removeRow('holder', 'codes', 'a')],
+      {},
+    ],
+    [
+      'the only row of a map in an object with a field',
+      { holder: { codes: { a: 1 }, label: 'l' } },
+      [() => removeRow('holder', 'codes', 'a')],
+      { holder: { label: 'l' } },
+    ],
+    [
+      'the only row of a map in a row of a map',
+      { groups: { g: { x: 1 } } },
+      [() => removeRow('groups', 'g', 'x')],
+      {},
+    ],
+    [
+      'the only row of a map beside another row of a map',
+      { groups: { g: { x: 1 }, h: { y: 2 } } },
+      [() => removeRow('groups', 'g', 'x')],
+      { groups: { h: { y: 2 } } },
+    ],
+    [
+      'the only row of a map in an object in a row of a map',
+      { byname: { n1: { name: 'a', codes: { x: 1 } } } },
+      [() => removeRow('byname', 'n1', 'codes', 'x')],
+      { byname: { n1: { name: 'a' } } },
+    ],
+    [
+      'the only row of a map in a list item',
+      { rows: [{ label: 'l', codes: { x: 1 } }] },
+      [() => removeRow('rows', 0, 'codes', 'x')],
+      { rows: [{ label: 'l' }] },
+    ],
+    [
+      'the only row of the only map of a list item',
+      { rows: [{ codes: { x: 1 } }, { label: 'z' }] },
+      [() => removeRow('rows', 0, 'codes', 'x')],
+      { rows: [{}, { label: 'z' }] },
+    ],
+    // A list item stays, so the items after it keep their places.
+    [
+      'the only row of a list item that is a map',
+      { maps: [{ x: 1 }, { y: 2 }] },
+      [() => removeRow('maps', 0, 'x')],
+      { maps: [{}, { y: 2 }] },
+    ],
+  ])('removes %s', (_, value, edits, expected) => {
+    const view = open(MAPS.name, { message: 'hi', ...value });
+    run(edits);
+    expect(view.withValue()).toEqual({
+      message: 'hi',
+      ...(expected as object),
+    });
+  });
+
+  // A move in the same send gives the path of the emptied map to another
+  // item, whose own empty map stays.
+  it('keeps the empty map of an item moved with a row removal', () => {
+    const view = open(MAPS.name, {
+      rows: [
+        { label: 'a', codes: { x: 1 } },
+        { label: 'b', codes: {} },
+      ],
+    });
+    const list = document.querySelector<HTMLElement>(
+      '[data-field-path="with.rows"]'
+    )!;
+    run([
+      () => {
+        removeRow('rows', 0, 'codes', 'x');
+        const [down] = within(list).getAllByRole('button', {
+          name: /move down/i,
+        });
+        fireEvent.click(down!);
+      },
+    ]);
+    const { rows } = view.withValue() as { rows: unknown[] };
+    expect(rows[0]).toEqual({ label: 'b', codes: {} });
+  });
+
+  // A removal that leaves rows in its map, and a later change at the
+  // map's path, end what the form knows of the removal: a new {} at the
+  // path is written.
+  it.each<[string, Record<string, unknown>, (() => void)[], unknown]>([
+    [
+      'a row added to it in the same send',
+      { g: { x: 1 }, h: { y: 2 } },
+      [
+        () => {
+          removeRow('groups', 'g', 'x');
+          addRow('groups', 'g');
+        },
+        () => removeRow('groups', 'g'),
+        () => addRow('groups'),
+        () => rename(['groups', 'newKey'], 'g'),
+      ],
+      { h: { y: 2 }, g: {} },
+    ],
+    [
+      'a row left',
+      { g: { x: 1, z: 2 }, h: { y: 2 } },
+      [
+        () => removeRow('groups', 'g', 'x'),
+        () => removeRow('groups', 'g'),
+        () => addRow('groups'),
+        () => rename(['groups', 'newKey'], 'g'),
+      ],
+      { h: { y: 2 }, g: {} },
+    ],
+    [
+      'a rename onto its name',
+      { a: { x: 1, y: 2 }, b: {} },
+      [
+        () => removeRow('groups', 'a', 'x'),
+        () => rename(['groups', 'a'], 'c'),
+        () => rename(['groups', 'b'], 'a'),
+      ],
+      { c: { y: 2 }, a: {} },
+    ],
+  ])(
+    'keeps a new empty map where a row was removed, %s',
+    (_, groups, edits, expected) => {
+      const view = open(MAPS.name, { message: 'hi', groups });
+      run(edits);
+      expect(view.withValue()).toEqual({ message: 'hi', groups: expected });
+    }
+  );
+
+  // The action changes and keeps the parameters, and the map is a JSON
+  // editor there: an emptied editor writes {}.
+  it('writes {} from a JSON editor where rows were removed', () => {
+    const ARGS: EditorCustomActionHint = {
+      name: 'my.args',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          connection: { type: 'string' },
+          tool: { type: 'string' },
+          arguments: { type: 'object', properties: { data: INTS } },
+        },
+      },
+    };
+    const text = stringify({
+      steps: [
+        {
+          name: 'a',
+          action: ARGS.name,
+          with: {
+            connection: 'tracker',
+            tool: 'query',
+            arguments: { data: { a: 1, b: 2 } },
+          },
+        },
+      ],
+    });
+    const tool: ConnectionTool = {
+      name: 'query',
+      inputSchema: { type: 'object', properties: { data: { type: 'object' } } },
+    };
+    const view = setupYaml(text, {
+      schema: realSchema!,
+      customActions: [ARGS],
+      connections: ready([
+        tracker({ state: 'ready', servers: [{ server: '', tools: [tool] }] }),
+      ]),
+    });
+    run([() => removeRow('arguments', 'data', 'a')]);
+    view.setText(view.text().replace(ARGS.name, 'mcp.call'));
+    run([
+      () =>
+        fireEvent.change(screen.getByRole('textbox', { name: 'data' }), {
+          target: { value: '{}' },
+        }),
+    ]);
+    expect(view.withValue()).toMatchObject({ arguments: { data: {} } });
+  });
+
+  it('removes a required map with its only row', () => {
+    const view = open(REQUIRED_MAP.name, { message: 'hi', codes: { a: 1 } });
+    run([() => removeRow('codes', 'a')]);
+    expect(view.withValue()).toEqual({ message: 'hi' });
+  });
+
+  it('removes the params of a DAG of agent.run and keeps the DAG', () => {
+    const view = setupYaml(
+      [
+        'steps:',
+        '  - name: a',
+        '    action: agent.run',
+        '    with:',
+        '      prompt: p',
+        '      dags:',
+        '        - name: child',
+        '          params:',
+        '            region: us',
+        '',
+      ].join('\n'),
+      { schema: realSchema! }
+    );
+    run([() => removeRow('dags', 0, 'params', 'region')]);
+    expect(view.text()).toBe(
+      [
+        'steps:',
+        '  - name: a',
+        '    action: agent.run',
+        '    with:',
+        '      prompt: p',
+        '      dags:',
+        '        - name: child',
+        '',
+      ].join('\n')
+    );
+  });
+
+  it.each([
+    ['top down', ['Status', 'Owner']],
+    ['bottom up', ['Owner', 'Status']],
+  ])('removes the set of xlsx.update_rows row by row, %s', (_, order) => {
+    const head = [
+      'steps:',
+      '  - name: a',
+      '    action: xlsx.update_rows',
+      '    with:',
+      '      path: a.xlsx',
+      '      key: ID',
+      '      rows: ${rows}',
+    ];
+    const view = setupYaml(
+      [
+        ...head,
+        '      set:',
+        '        Status: status',
+        '        Owner: owner',
+        '',
+      ].join('\n'),
+      { schema: realSchema! }
+    );
+    run(order.map((key) => () => removeRow('set', key)));
+    expect(view.text()).toBe([...head, ''].join('\n'));
+  });
+
+  /**
+   * A built-in map that the form shows with rows: its path, the value of a
+   * row, the value of a new row, and the text typed into a new row with
+   * the value it gives, where the row has one text box.
+   */
+  const BUILTIN_MAPS: [string, Path, unknown, unknown, [string, unknown]?][] = [
+    ['xlsx.update_rows', ['set'], 'v', {}],
+    ['xlsx.append', ['set'], 'v', {}],
+    ['xlsx.append', ['cells'], 'v', {}],
+    ['xlsx.append', ['allowed'], ['a'], []],
+    ['http.request', ['status_exit_codes'], 1, 'New Value', ['5', 5]],
+    ['clickhouse.query', ['params'], 7, 'New Value', ['x', 'x']],
+    ['clickhouse.query', ['settings'], true, 'New Value', ['x', 'x']],
+    ['container.run', ['container'], 7, 'New Value', ['x', 'x']],
+    ['container.run', ['host'], 7, 'New Value', ['x', 'x']],
+    ['container.run', ['network'], 7, 'New Value', ['x', 'x']],
+    ['container.run', ['exec'], 7, 'New Value', ['x', 'x']],
+    ['data.filter', ['where'], {}, {}],
+    ['decision.evaluate', ['questions'], {}, {}],
+    [
+      'decision.evaluate',
+      ['questions', 'r1', 'criteria'],
+      'v',
+      'New Value',
+      ['x', 'x'],
+    ],
+    ['human.task', ['form', 'properties'], {}, {}],
+    ['human.task', ['push_back', 'form', 'properties'], {}, {}],
+    ['agent.run', ['dags', 0, 'params'], 7, 'New Value', ['x', 'x']],
+    ['chat.completion', ['dags', 0, 'params'], 7, 'New Value', ['x', 'x']],
+  ];
+  /** The value that holds leaf at path. */
+  const nest = (path: Path, leaf: unknown): unknown =>
+    path.reduceRight<unknown>(
+      (value, part) => (typeof part === 'number' ? [value] : { [part]: value }),
+      leaf
+    );
+  /** The with block that the step holds once the map at path is removed. */
+  const without = (path: Path): unknown => {
+    const item = path.findIndex((part) => typeof part === 'number');
+    return item < 0 ? undefined : nest(path.slice(0, item + 1), {});
+  };
+
+  describe.each(BUILTIN_MAPS)('%s %j', (action, path, row, added, fill) => {
+    const openMap = (rows: Record<string, unknown>) =>
+      open(action, nest(path, rows) as Record<string, unknown>);
+
+    it('removes the map with its only row', () => {
+      const view = openMap({ k1: row });
+      run([() => removeRow(...path, 'k1')]);
+      expect(view.withValue()).toEqual(without(path));
+    });
+
+    it('keeps a new row when the old row is removed', () => {
+      const view = openMap({ k1: row });
+      const [text, filled] = fill ?? [];
+      run([
+        () => addRow(...path),
+        () => text !== undefined && type([...path, 'newKey'], text),
+        () => removeRow(...path, 'k1'),
+      ]);
+      expect(view.withValue()).toEqual(
+        nest(path, { newKey: fill ? filled : added })
+      );
+    });
+
+    it('keeps two new rows when the old row is removed', () => {
+      const view = openMap({ k1: row });
+      run([
+        () => addRow(...path),
+        () => addRow(...path),
+        () => removeRow(...path, 'k1'),
+      ]);
+      expect(view.withValue()).toEqual(
+        nest(path, { newKey: added, 'newKey-1': added })
+      );
+    });
   });
 });

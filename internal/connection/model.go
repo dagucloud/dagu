@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package connection
@@ -67,6 +67,13 @@ var consumerProtocols = map[string][]Protocol{
 	ConsumerPi:             {ProtocolAnthropicMessages, ProtocolOpenAIResponses, ProtocolOpenAIChat},
 }
 
+// IsModelConsumer reports whether consumer is a model consumer of Spec 093
+// "Choosing the Protocol".
+func IsModelConsumer(consumer string) bool {
+	_, ok := consumerProtocols[consumer]
+	return ok
+}
+
 var (
 	// ErrModelConnection refuses a model connection to every consumer but a
 	// model step: no step, secrets entry, mail account, or route receives
@@ -78,6 +85,10 @@ var (
 	// ErrProtocolMismatch reports a model connection that serves none of
 	// its consumer's protocols: protocol_mismatch.
 	ErrProtocolMismatch = errors.New("protocol_mismatch")
+	// ErrConnectionRequired reports a model step that would use a CLI's own
+	// sign-in or the provider keys of chat.completion where the policy
+	// needs a model connection: connection_required.
+	ErrConnectionRequired = errors.New("connection_required")
 )
 
 // ModelSettings are the fields of a model connection that its record
@@ -90,6 +101,73 @@ type ModelSettings struct {
 	// AllowedModels are the model IDs that requests may name, matched
 	// exactly. Empty allows every model.
 	AllowedModels []string
+	// CustomModels is what may be shown of the models URL of a custom
+	// connection, or nil when it has none. A preset derives its models URL
+	// from a base URL instead.
+	CustomModels *CustomModels
+	// SharedKey is set only on a connection on a shared key: what it shows
+	// of the key, read with the key's preset, protocols, and models URL.
+	SharedKey *SharedKey
+}
+
+// SharedKey is what a connection on a shared key shows of the key. It holds
+// no secret.
+type SharedKey struct {
+	Name         string
+	Status       AppStatus
+	StatusReason string
+	// KeyUpdatedAt is when the key was set.
+	KeyUpdatedAt time.Time
+}
+
+// UseSharedKey gives c, a connection on app, the preset, protocols, and
+// models URL of app, and what it shows of app, keeping c's allowed models.
+// A connection on a shared key holds none of them in its own record.
+func (c *Connection) UseSharedKey(app *App) {
+	var m ModelSettings
+	if c.Model != nil {
+		m.AllowedModels = c.Model.AllowedModels
+	}
+	if app.Model != nil {
+		m.Preset, m.Protocols, m.CustomModels = app.Model.Preset, app.Model.Protocols, app.Model.CustomModels
+	}
+	m.SharedKey = &SharedKey{Name: app.Name, Status: app.Status, StatusReason: app.StatusReason}
+	if app.ModelCredential != nil {
+		m.SharedKey.KeyUpdatedAt = app.ModelCredential.KeyUpdatedAt
+	}
+	c.Model = &m
+}
+
+// SharedKeyConnection returns a connection on app that no project holds,
+// with which the shared key's own catalog is read.
+func SharedKeyConnection(app *App) *Connection {
+	conn := &Connection{Name: app.Name, Provider: ProviderModel, App: app.ID, Grant: GrantAPIKey, Holder: HolderLocal}
+	conn.UseSharedKey(app)
+	return conn
+}
+
+// CustomModels is what a record shows of a custom connection's models URL:
+// the protocol whose auth and response form a read of the models uses, and
+// the URL's origin, since the rest of the URL can hold a secret.
+type CustomModels struct {
+	Protocol Protocol
+	Origin   string
+}
+
+// CustomModelsURL is the models URL of a custom connection, and the
+// protocol whose auth and response form a read of the models uses. The
+// zero value is no models URL.
+type CustomModelsURL struct {
+	URL      string
+	Protocol Protocol
+}
+
+// Shown returns what a record shows of m, or nil when m has no URL.
+func (m CustomModelsURL) Shown() *CustomModels {
+	if m.URL == "" {
+		return nil
+	}
+	return &CustomModels{Protocol: m.Protocol, Origin: urlOrigin(m.URL)}
 }
 
 // ModelProtocol is what a record shows of one protocol's endpoint: the
@@ -112,6 +190,8 @@ type ModelCredential struct {
 	// Key is empty for the none grant.
 	Key       string
 	Endpoints map[Protocol]ModelEndpoint
+	// ModelsURL is the models URL of a custom connection, or zero.
+	ModelsURL CustomModelsURL
 	// KeyUpdatedAt is when Key was set, or zero without a key.
 	KeyUpdatedAt time.Time
 }
@@ -184,6 +264,22 @@ func PresetEndpoints(preset string, given map[Protocol]ModelEndpoint) (map[Proto
 		endpoints[protocol] = e
 	}
 	return endpoints, nil
+}
+
+// ValidateModelsURL checks m, a models URL given to a connection on
+// preset: only custom takes one, even an empty one, which removes it. A URL
+// needs a protocol and follows the rules of a base URL that custom
+// accepts. An error names the URL's origin only.
+func ValidateModelsURL(preset string, m CustomModelsURL) error {
+	switch {
+	case preset != presetCustom:
+		return invalidf("only a %s connection takes a models URL; preset %q has its own", presetCustom, preset)
+	case m.URL == "":
+		return nil
+	case m.Protocol == "":
+		return invalidf("a models URL needs the protocol whose auth and response form a read of the models uses")
+	}
+	return validateURL("models URL", m.URL, true)
 }
 
 // ModelProtocols returns what a record shows of endpoints.
@@ -308,14 +404,14 @@ func dialsLocalHost(host string) bool {
 }
 
 // validateModel reports whether c fits the provider model: it has the grant
-// api_key or none, no app, none of the fields that a token's consumers use,
-// and valid model settings.
+// api_key or none, an app, a shared key, only with api_key, none of the
+// fields that a token's consumers use, and valid model settings.
 func (c *Connection) validateModel() error {
 	switch {
 	case c.Grant != GrantAPIKey && c.Grant != GrantNone:
 		return invalidf("a %s connection uses the %s or %s grant, not %s", ProviderModel, GrantAPIKey, GrantNone, c.Grant)
-	case c.App != "":
-		return invalidf("a %s connection holds its own key and has no app", ProviderModel)
+	case c.App != "" && c.Grant != GrantAPIKey:
+		return invalidf("a %s connection on a shared key uses the %s grant", ProviderModel, GrantAPIKey)
 	case len(c.Services) > 0, len(c.Scopes) > 0, len(c.BoundHosts) > 0, c.Resource != "":
 		return invalidf("a %s connection has no services, scopes, bound hosts, or resource", ProviderModel)
 	case c.AllowTokenExport:
@@ -346,6 +442,17 @@ func (s *ModelSettings) validate(grant Grant) error {
 			return err
 		}
 		if err := validateAuth(protocol, p.Auth); err != nil {
+			return err
+		}
+	}
+	if m := s.CustomModels; m != nil {
+		if s.Preset != presetCustom {
+			return invalidf("only a %s connection sets a models URL; preset %q has its own", presetCustom, s.Preset)
+		}
+		if _, ok := s.Protocols[m.Protocol]; !ok {
+			return invalidf("the models URL is read with protocol %q, which the connection does not serve", m.Protocol)
+		}
+		if err := validateURL("origin of the models URL", m.Origin, true); err != nil {
 			return err
 		}
 	}

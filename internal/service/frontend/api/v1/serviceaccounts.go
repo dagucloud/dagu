@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package api
@@ -6,8 +6,8 @@ package api
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
-	"slices"
 	"time"
 
 	"github.com/dagucloud/dagu/v2/api/v1"
@@ -224,6 +224,168 @@ func (a *API) DeleteServiceAccount(ctx context.Context, request api.DeleteServic
 	return api.DeleteServiceAccount204Response{}, nil
 }
 
+// CreateServiceAccountKey creates a key of a service account the caller
+// manages (see apiKeyManager). The key runs as the account.
+func (a *API) CreateServiceAccountKey(ctx context.Context, request api.CreateServiceAccountKeyRequestObject) (api.CreateServiceAccountKeyResponseObject, error) {
+	if err := a.requireAPIKeyManagement(); err != nil {
+		return nil, err
+	}
+	manager, err := a.apiKeyManager(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if request.Body == nil {
+		return nil, invalidRequestBodyError()
+	}
+	if len(request.Body.AllowedSurfaces) == 0 {
+		return nil, invalidAPIKeySurfaceError()
+	}
+	currentUser, ok := auth.UserFromContext(ctx)
+	if !ok {
+		return nil, &Error{
+			Code:       api.ErrorCodeUnauthorized,
+			Message:    "Not authenticated",
+			HTTPStatus: http.StatusUnauthorized,
+		}
+	}
+
+	a.apiKeyWriteMu.Lock()
+	defer a.apiKeyWriteMu.Unlock()
+	if _, err := a.managedServiceAccount(ctx, manager, request.ServiceAccountId); err != nil {
+		return nil, err
+	}
+	result, err := a.authService.CreateServiceAccountKey(ctx, request.ServiceAccountId, authservice.CreateServiceAccountKeyInput{
+		Name:            request.Body.Name,
+		Description:     valueOf(request.Body.Description),
+		AllowedSurfaces: toAuthAPIKeySurfaces(request.Body.AllowedSurfaces),
+		ExpiresAt:       request.Body.ExpiresAt,
+		// Another process may have changed the account since the check
+		// above, so the account as stored when the key is written decides.
+		Check: func(ctx context.Context, account *auth.ServiceAccount) error {
+			if !manager.managesAccount(account) {
+				return serviceAccountNotFoundError()
+			}
+			return a.requireCommunityAPIKeyLimit(ctx)
+		},
+	}, currentUser.ID)
+	if errors.Is(err, auth.ErrServiceAccountKeyLimit) {
+		return nil, &Error{
+			Code:       api.ErrorCodeConflict,
+			Message:    fmt.Sprintf("A service account holds at most %d keys. Delete one of its keys to create another.", auth.MaxServiceAccountKeys),
+			HTTPStatus: http.StatusConflict,
+		}
+	}
+	if err != nil {
+		return nil, serviceAccountError(apiKeyError(err))
+	}
+
+	details := keyAuditDetails(result.APIKey)
+	details["allowed_surfaces"] = auth.APIKeySurfaceStrings(result.APIKey.AllowedSurfaces)
+	if result.APIKey.ExpiresAt != nil {
+		details["expires_at"] = result.APIKey.ExpiresAt
+	}
+	a.logAudit(ctx, audit.CategoryAPIKey, "api_key_create", details)
+	return api.CreateServiceAccountKey201JSONResponse{
+		ApiKey: manager.toAPIKey(result.APIKey),
+		Key:    result.FullKey,
+	}, nil
+}
+
+// UpdateServiceAccountKey changes the name, description, allowed surfaces,
+// or expiry of a key of a service account the caller manages (see
+// apiKeyManager).
+func (a *API) UpdateServiceAccountKey(ctx context.Context, request api.UpdateServiceAccountKeyRequestObject) (api.UpdateServiceAccountKeyResponseObject, error) {
+	if err := a.requireAPIKeyManagement(); err != nil {
+		return nil, err
+	}
+	manager, err := a.apiKeyManager(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if request.Body == nil {
+		return nil, invalidRequestBodyError()
+	}
+	body := request.Body
+	input := authservice.UpdateAPIKeyInput{Name: body.Name, Description: body.Description}
+	if body.AllowedSurfaces != nil {
+		if len(*body.AllowedSurfaces) == 0 {
+			return nil, invalidAPIKeySurfaceError()
+		}
+		surfaces := toAuthAPIKeySurfaces(*body.AllowedSurfaces)
+		input.AllowedSurfaces = &surfaces
+	}
+	setExpiryChange(&input, body.ExpiresAt)
+
+	a.apiKeyWriteMu.Lock()
+	defer a.apiKeyWriteMu.Unlock()
+	if _, err := a.managedAccountKey(ctx, manager, request.ServiceAccountId, request.KeyId); err != nil {
+		return nil, err
+	}
+	key, err := a.authService.UpdateAPIKey(ctx, request.KeyId, input)
+	if err != nil {
+		return nil, serviceAccountError(apiKeyError(err))
+	}
+
+	details := keyAuditDetails(key)
+	if input.Name != nil {
+		details["name"] = key.Name
+	}
+	if input.Description != nil {
+		details["description"] = key.Description
+	}
+	if input.AllowedSurfaces != nil {
+		details["allowed_surfaces"] = auth.APIKeySurfaceStrings(key.AllowedSurfaces)
+	}
+	auditExpiryChange(details, input, key)
+	a.logAudit(ctx, audit.CategoryAPIKey, "api_key_update", details)
+	return api.UpdateServiceAccountKey200JSONResponse{ApiKey: manager.toAPIKey(key)}, nil
+}
+
+// DeleteServiceAccountKey deletes a key of a service account the caller
+// manages (see apiKeyManager). The account and its other keys stay.
+func (a *API) DeleteServiceAccountKey(ctx context.Context, request api.DeleteServiceAccountKeyRequestObject) (api.DeleteServiceAccountKeyResponseObject, error) {
+	if err := a.requireAPIKeyManagement(); err != nil {
+		return nil, err
+	}
+	manager, err := a.apiKeyManager(ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	a.apiKeyWriteMu.Lock()
+	defer a.apiKeyWriteMu.Unlock()
+	key, err := a.managedAccountKey(ctx, manager, request.ServiceAccountId, request.KeyId)
+	if err != nil {
+		return nil, err
+	}
+	if err := a.authService.DeleteAPIKey(ctx, request.KeyId); err != nil {
+		return nil, apiKeyError(err)
+	}
+
+	a.logAudit(ctx, audit.CategoryAPIKey, "api_key_delete", keyAuditDetails(key))
+	return api.DeleteServiceAccountKey204Response{}, nil
+}
+
+// managedAccountKey returns the key keyID of the service account accountID
+// when the caller manages the account (see managedServiceAccount). A key of
+// another account or a user's key is not found.
+func (a *API) managedAccountKey(
+	ctx context.Context, manager *apiKeyManager, accountID, keyID string,
+) (*auth.APIKey, error) {
+	if _, err := a.managedServiceAccount(ctx, manager, accountID); err != nil {
+		return nil, err
+	}
+	key, err := a.authService.GetAPIKey(ctx, keyID)
+	if err != nil {
+		return nil, apiKeyError(err)
+	}
+	if normalized := auth.NormalizeAPIKeyMetadata(key); normalized.AttributionClass != auth.APIKeyAttributionServiceAccount ||
+		normalized.ServiceAccountID != accountID {
+		return nil, apiKeyNotFoundError()
+	}
+	return key, nil
+}
+
 // managedServiceAccount returns the service account with the given ID when
 // the caller manages it, and the not-found error of a missing account
 // otherwise. It reads no key, so the answer for an account the caller may
@@ -274,20 +436,12 @@ func (a *API) logServiceAccountUpdate(ctx context.Context, before, after *auth.S
 	if from, to := auth.ServerRole(before.Role, before.WorkspaceAccess), auth.ServerRole(after.Role, after.WorkspaceAccess); from != to {
 		details["role"] = string(to)
 	}
-	if !sameProjectGrants(before.ProjectGrants, after.ProjectGrants) {
+	if !auth.ProjectGrantsEqual(before.ProjectGrants, after.ProjectGrants) {
 		details["project_grants"] = after.ProjectGrants
 	}
 	if len(details) > unchanged {
 		a.logAudit(ctx, audit.CategoryAPIKey, "service_account_update", details)
 	}
-}
-
-// sameProjectGrants reports whether a and b hold the same grants, in any
-// order.
-func sameProjectGrants(a, b []auth.ProjectGrant) bool {
-	return len(a) == len(b) && !slices.ContainsFunc(a, func(grant auth.ProjectGrant) bool {
-		return !slices.Contains(b, grant)
-	})
 }
 
 // keyServiceAccount returns the account of a service-account key as the key

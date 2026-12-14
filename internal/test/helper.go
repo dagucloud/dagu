@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package test
@@ -360,9 +360,6 @@ func Setup(t *testing.T, opts ...HelperOption) Helper {
 	cfg.Paths.EventStoreDir = filepath.Join(cfg.Paths.AdminLogsDir, "events")
 	cfg.Coordinator.Enabled = false
 	cfg.Coordinator.HealthPort = 0
-	// Connections are off in tests so none opens the connection stores
-	// unasked. Tests that need them can override via WithConfigMutator.
-	cfg.ConnectionsEnabled = false
 	// Default to "none" in tests so auth setup (bcrypt, token generation)
 	// doesn't slow down tests that don't need authentication.
 	// Tests that need auth can override via WithConfigMutator.

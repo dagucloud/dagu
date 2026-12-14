@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { backfillMessages } from '@/features/backfills/messages';
@@ -1512,10 +1512,32 @@ export const baseEnglish = {
     '{name} was added but is not connected yet.',
   'Only a manager of this project adds or reconnects connections.':
     'Only a manager of this project adds or reconnects connections.',
-  'Add a model connection with {command}.':
-    'Add a model connection with {command}.',
   "Couldn't load the connections.": "Couldn't load the connections.",
   'Edit the other fields in YAML': 'Edit the other fields in YAML',
+  'Project default ({name})': 'Project default ({name})',
+  "The CLI's own sign-in": "The CLI's own sign-in",
+  "No connection: the step's provider settings":
+    "No connection: the step's provider settings",
+  'Project default model ({model})': 'Project default model ({model})',
+  'Choose a model': 'Choose a model',
+  'Search models': 'Search models',
+  'No matching models': 'No matching models',
+  'Clear the model': 'Clear the model',
+  'Loading models…': 'Loading models…',
+  '{connection} does not allow the model {model}.':
+    '{connection} does not allow the model {model}.',
+  '{model} is not a model of {connection}. Did you mean {closest}?':
+    '{model} is not a model of {connection}. Did you mean {closest}?',
+  '{model} has no effort level {effort} on {connection}.':
+    '{model} has no effort level {effort} on {connection}.',
+  'The provider rejected the key of {connection}. A manager can rotate it on the Connections page.':
+    'The provider rejected the key of {connection}. A manager can rotate it on the Connections page.',
+  'Agent CLI': 'Agent CLI',
+  Model: 'Model',
+  Effort: 'Effort',
+  "Couldn't load the model choices.": "Couldn't load the model choices.",
+  'Each entry of the model list names its own connection.':
+    'Each entry of the model list names its own connection.',
   Routes: 'Routes',
   'Add entry': 'Add entry',
   Targets: 'Targets',
@@ -1909,7 +1931,6 @@ export const baseEnglish = {
   'Select an artifact': 'Select an artifact',
   'Select at least one event before saving.':
     'Select at least one event before saving.',
-  'Select attribution': 'Select attribution',
   'Select channel': 'Select channel',
   'Select connection': 'Select connection',
   'Select period': 'Select period',
@@ -1927,7 +1948,10 @@ export const baseEnglish = {
   'Server Status': 'Server Status',
   Service: 'Service',
   'Service account': 'Service account',
-  'Service Account Name': 'Service Account Name',
+  Owner: 'Owner',
+  'Select a service account': 'Select a service account',
+  'New service account': 'New service account',
+  "The key uses the account's access:": "The key uses the account's access:",
   Services: 'Services',
   Session: 'Session',
   'Session scope:': 'Session scope:',
@@ -3401,6 +3425,55 @@ export const baseEnglish = {
   "Couldn't load inventories.": "Couldn't load inventories.",
   "Couldn't load node labels.": "Couldn't load node labels.",
   'Dagu restarted. Reload to continue.': 'Dagu restarted. Reload to continue.',
+  'The service account or key no longer exists, or you no longer manage it.':
+    'The service account or key no longer exists, or you no longer manage it.',
+  'A service account with this name already exists.':
+    'A service account with this name already exists.',
+  'A service account holds at most 10 keys. Delete one of its keys to create another.':
+    'A service account holds at most 10 keys. Delete one of its keys to create another.',
+  'An API key with this name already exists.':
+    'An API key with this name already exists.',
+  'Only an admin can give a service account a server-wide role, or a grant on a project you do not manage.':
+    'Only an admin can give a service account a server-wide role, or a grant on a project you do not manage.',
+  'The request failed.': 'The request failed.',
+  'Edit service account': 'Edit service account',
+  'Create service account': 'Create service account',
+  'Create account': 'Create account',
+  'Service Accounts': 'Service Accounts',
+  'Identities for automation. An account holds the access; its keys prove the caller is the account.':
+    'Identities for automation. An account holds the access; its keys prove the caller is the account.',
+  'Loading service accounts...': 'Loading service accounts...',
+  'No service accounts found. Create one to get started.':
+    'No service accounts found. Create one to get started.',
+  'Failed to load service accounts': 'Failed to load service accounts',
+  'Failed to load the service account': 'Failed to load the service account',
+  'This account has no keys.': 'This account has no keys.',
+  'Disable service account': 'Disable service account',
+  'Delete service account': 'Delete service account',
+  'Delete API key': 'Delete API key',
+  'Disable "{name}"? Its keys stop working until the account is enabled again.':
+    'Disable "{name}"? Its keys stop working until the account is enabled again.',
+  'Delete "{name}" and its keys? Anything using its keys loses access at once.':
+    'Delete "{name}" and its keys? Anything using its keys loses access at once.',
+  'Delete the key "{name}"? Anything using it loses access at once. The account and its other keys stay.':
+    'Delete the key "{name}"? Anything using it loses access at once. The account and its other keys stay.',
+  'Select at least one accepted surface':
+    'Select at least one accepted surface',
+  'Rotate API Key': 'Rotate API Key',
+  'Creates a key with the surfaces of "{name}": {surfaces}. Both keys work until the old one expires.':
+    'Creates a key with the surfaces of "{name}": {surfaces}. Both keys work until the old one expires.',
+  'Old key expires': 'Old key expires',
+  'Pick a time in the future for the old key to expire.':
+    'Pick a time in the future for the old key to expire.',
+  'The old key cannot expire later than it already does.':
+    'The old key cannot expire later than it already does.',
+  'The old key has expired. Create a new key instead.':
+    'The old key has expired. Create a new key instead.',
+  'The old key was not set to expire. It keeps its previous expiry. Delete it once the new key is in use.':
+    'The old key was not set to expire. It keeps its previous expiry. Delete it once the new key is in use.',
+  'No expiry': 'No expiry',
+  "No answer came when setting the old key's expiry, so it may or may not expire. Check the old key, and delete it once the new key is in use.":
+    "No answer came when setting the old key's expiry, so it may or may not expire. Check the old key, and delete it once the new key is in use.",
 } as const;
 
 export type BaseStaticMessage = keyof typeof baseEnglish;

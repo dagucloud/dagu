@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package ir
@@ -127,8 +127,8 @@ func NoProjectWorkerConditions(checkedAt time.Time) []DAGRunCondition {
 }
 
 // NoSandboxWorkerConditions are the conditions a run of a DAG with an
-// untrusted step waits under when no healthy matching worker has a sandbox
-// mode. The scheduler's queue and the coordinator write the same pair.
+// agent.run step with sandbox: true waits under when no healthy matching
+// worker has a sandbox. The scheduler's queue and the coordinator write the same pair.
 func NoSandboxWorkerConditions(checkedAt time.Time) []DAGRunCondition {
 	return []DAGRunCondition{
 		NewDAGRunCondition(DAGRunConditionRunnable, DAGRunConditionStatusFalse, DAGRunReasonNoMatchingWorker,
@@ -138,10 +138,30 @@ func NoSandboxWorkerConditions(checkedAt time.Time) []DAGRunCondition {
 	}
 }
 
+// NoAgentRunWorkerConditions are the conditions a run of a DAG with an
+// agent.run step on a model connection waits under when its matching workers
+// run every other consumer of its connections but not agent.run, as a worker
+// of an older release does. The scheduler's queue and the coordinator write
+// the same pair.
+func NoAgentRunWorkerConditions(checkedAt time.Time) []DAGRunCondition {
+	return []DAGRunCondition{
+		NewDAGRunCondition(DAGRunConditionRunnable, DAGRunConditionStatusFalse, DAGRunReasonNoMatchingWorker,
+			NoAgentRunWorkerRunnableMessage, checkedAt),
+		NewDAGRunCondition(DAGRunConditionWorkerReady, DAGRunConditionStatusFalse, DAGRunReasonNoMatchingWorker,
+			NoAgentRunWorkerReadyMessage, checkedAt),
+	}
+}
+
+// Messages of NoAgentRunWorkerConditions.
+const (
+	NoAgentRunWorkerRunnableMessage = "The DAG-run cannot start because it has an agent.run step, and no healthy matching worker runs agent.run. Upgrade the matching workers."
+	NoAgentRunWorkerReadyMessage    = "No healthy matching worker runs agent.run. Upgrade the matching workers."
+)
+
 // Messages of NoSandboxWorkerConditions.
 const (
-	NoSandboxWorkerRunnableMessage = "The DAG-run cannot start because it has an untrusted step, and no healthy matching worker reports sandbox.mode user or off. Set sandbox.mode in the configuration of a worker that runs in a container."
-	NoSandboxWorkerReadyMessage    = "No healthy matching worker reports sandbox.mode user or off. Set sandbox.mode in the configuration of a worker that runs in a container."
+	NoSandboxWorkerRunnableMessage = "The DAG-run cannot start because it has an agent.run step with sandbox: true, and no healthy matching worker reports sandbox.mode user. Set the block sandbox in the configuration of a worker that runs in a container."
+	NoSandboxWorkerReadyMessage    = "No healthy matching worker reports sandbox.mode user. Set the block sandbox in the configuration of a worker that runs in a container."
 )
 
 // Messages of NoProjectWorkerConditions.
@@ -273,16 +293,20 @@ type DAGRunStatus struct {
 	// ModelUsageRecorded marks a status written by an engine that records
 	// each step's model usage, so a run that shows none used no model
 	// rather than ran before the engine recorded it.
-	ModelUsageRecorded bool   `json:"modelUsageRecorded,omitempty"`
-	OnInit             *Node  `json:"onInit,omitempty"`
-	OnExit             *Node  `json:"onExit,omitempty"`
-	OnSuccess          *Node  `json:"onSuccess,omitempty"`
-	OnFailure          *Node  `json:"onFailure,omitempty"`
-	OnAbort            *Node  `json:"onAbort,omitempty"`
-	OnWait             *Node  `json:"onWait,omitempty"`
-	CreatedAt          int64  `json:"createdAt,omitempty"`
-	QueuedAt           string `json:"queuedAt,omitempty"`
-	ScheduleTime       string `json:"scheduleTime,omitempty"`
+	ModelUsageRecorded bool `json:"modelUsageRecorded,omitempty"`
+	// AgentStepRan records that the CLI of an agent.run step of the run
+	// started, in this attempt or an earlier one, so that a retry keeps the
+	// protections for later steps of Spec 103.
+	AgentStepRan bool   `json:"agentStepRan,omitempty"`
+	OnInit       *Node  `json:"onInit,omitempty"`
+	OnExit       *Node  `json:"onExit,omitempty"`
+	OnSuccess    *Node  `json:"onSuccess,omitempty"`
+	OnFailure    *Node  `json:"onFailure,omitempty"`
+	OnAbort      *Node  `json:"onAbort,omitempty"`
+	OnWait       *Node  `json:"onWait,omitempty"`
+	CreatedAt    int64  `json:"createdAt,omitempty"`
+	QueuedAt     string `json:"queuedAt,omitempty"`
+	ScheduleTime string `json:"scheduleTime,omitempty"`
 	// IntervalStart, NextScheduledAt, and ScheduleTimezone describe the
 	// window the run's schedule slot owns. See ScheduleWindow.
 	IntervalStart    string `json:"intervalStart,omitempty"`
@@ -581,9 +605,14 @@ func (st *DAGRunStatus) ConnectionCause() []string {
 		if node == nil || node.Status != NodeFailed {
 			continue
 		}
-		cause := node.ConnectionCause
+		cause := slices.Clone(node.ConnectionCause)
 		if node.Connection != nil && node.Connection.Failure == ConnectionNeedsAttention {
-			cause = append(slices.Clone(cause), node.Connection.Name)
+			cause = append(cause, node.Connection.Name)
+		}
+		for _, conn := range node.MCPConnections {
+			if conn.Failure == ConnectionNeedsAttention {
+				cause = append(cause, conn.Name)
+			}
 		}
 		if len(cause) == 0 {
 			return nil

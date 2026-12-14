@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package api
@@ -356,6 +356,34 @@ func TestExternalAuthzBodyNamedWorkflows(t *testing.T) {
 	}, env.pdp.questions())
 }
 
+// Reading the model choices of a DAG also writes the workflow that its dag
+// query parameter names, since only someone who may edit the DAG reads them.
+func TestExternalAuthzModelChoices(t *testing.T) {
+	t.Parallel()
+	env := newExternalTestEnv(t,
+		"alice connections.read project:default",
+		"alice workflows.write workflow:default/forecast",
+	)
+	choices := func(dag string) externalRoute {
+		return externalRoute{
+			method: http.MethodGet, pattern: "/api/v1/model-choices", operationID: "ListModelChoices", takesProject: true,
+			request: generatedapi.ListModelChoicesRequestObject{Params: generatedapi.ListModelChoicesParams{Dag: dag}},
+		}
+	}
+	code, _ := env.serve(t, choices("forecast"), "/api/v1/model-choices?dag=forecast", "alice")
+	require.Equal(t, http.StatusOK, code)
+	code, called := env.serve(t, choices("payroll"), "/api/v1/model-choices?dag=payroll", "alice")
+	require.Equal(t, http.StatusForbidden, code)
+	require.False(t, called)
+
+	require.Equal(t, []string{
+		"alice connections.read project:default",
+		"alice workflows.write workflow:default/forecast",
+		"alice connections.read project:default",
+		"alice workflows.write workflow:default/payroll",
+	}, env.pdp.questions())
+}
+
 // An operation of a project is asked on the project the request addresses;
 // one that takes no project, or searches every project, is asked on the
 // server.
@@ -637,6 +665,8 @@ func TestExternalOperationsCoverAPI(t *testing.T) {
 					require.Containsf(t, path, "{name}", "%s is checked on the runs of a name it lacks", id)
 				case scopeRunAs:
 					requireRunAsName(t, id)
+				case scopeModelChoicesWorkflow:
+					require.Equalf(t, "ListModelChoices", id, "%s is checked on the workflow of a dag query parameter it lacks", id)
 				case scopeProject, scopeNewWorkflow, scopeRenamedWorkflow, scopeValidatedWorkflow:
 					// These fit any path: they read the project or the body.
 				}

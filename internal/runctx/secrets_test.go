@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package runctx_test
@@ -29,7 +29,7 @@ func stepScopeDAG() *ir.DAG {
 		Steps: []ir.Step{
 			{Name: "push", Secrets: []string{"GIT_TOKEN"}},
 			{Name: "plain"},
-			{Name: "verify", Untrusted: true},
+			{Name: "verify", AgentRun: &ir.AgentRun{Provider: "claude"}},
 		},
 	}
 }
@@ -43,7 +43,7 @@ func newScopeContext(t *testing.T, dag *ir.DAG) runctx.Context {
 }
 
 // Spec 103, "Step scope": a step of a DAG with step scope gets only the
-// secrets of its list, a step with no list gets none, and an untrusted step
+// secrets of its list, a step with no list gets none, and an agent.run step
 // gets none. Masking still has every secret of the run.
 func TestStepContextFiltersSecrets(t *testing.T) {
 	t.Parallel()
@@ -70,6 +70,28 @@ func TestStepContextFiltersSecrets(t *testing.T) {
 
 	// The run context itself keeps each secret.
 	assert.Len(t, rCtx.EnvScope.AllSecrets(), 2)
+}
+
+// An agent.run step gets no secret, and it gives the DAG no step scope: a
+// step with no list still gets each secret (Spec 103).
+func TestStepContextAgentRunWithoutStepScope(t *testing.T) {
+	t.Parallel()
+	dag := stepScopeDAG()
+	dag.SecretStepScope = false
+	dag.Steps = []ir.Step{{Name: "plain"}, {Name: "review", AgentRun: &ir.AgentRun{Provider: "claude"}}}
+	rCtx := newScopeContext(t, dag)
+
+	value, ok := rCtx.StepContext(dag.Steps[0]).EnvScope.Get("GIT_TOKEN")
+	assert.True(t, ok)
+	assert.Equal(t, "git-value", value)
+	// A DAG-level value that reaches every step, such as working_dir, reaches
+	// the agent.run step too.
+	for _, scoped := range []runctx.Context{rCtx.StepContext(dag.Steps[1]), rCtx.SharedContext()} {
+		for _, entry := range scoped.EnvScope.ToSlice() {
+			assert.NotContains(t, entry, "git-value")
+			assert.NotContains(t, entry, "api-value")
+		}
+	}
 }
 
 // A dropped secret does not fall back to a value that it shadows. A deferred

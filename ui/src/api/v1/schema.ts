@@ -346,6 +346,50 @@ export interface paths {
         patch: operations["updateServiceAccount"];
         trace?: never;
     };
+    "/service-accounts/{serviceAccountId}/keys": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Create service account key
+         * @description Creates a key that runs as the account. The full key is returned only in this response. An account holds at most 10 keys. Community edition installs can create up to 2 API keys in all.
+         */
+        post: operations["createServiceAccountKey"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/service-accounts/{serviceAccountId}/keys/{keyId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Delete service account key
+         * @description Deletes a key of the account. The account and its other keys stay.
+         */
+        delete: operations["deleteServiceAccountKey"];
+        options?: never;
+        head?: never;
+        /**
+         * Update service account key
+         * @description Changes a key's name, description, allowed surfaces, or expiry. Fields left out stay as they are.
+         */
+        patch: operations["updateServiceAccountKey"];
+        trace?: never;
+    };
     "/workers": {
         parameters: {
             query?: never;
@@ -1249,6 +1293,34 @@ export interface paths {
          *
          */
         get: operations["getDAGRunChanges"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/dag-run-notices": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the latest changes of runs to notify of
+         * @description Lists the latest changes of root runs that this server read from the
+         *     run events: when a run is queued, starts, waits for approval, or ends.
+         *     It keeps the latest 100 in memory, so a read reads no runs, and a
+         *     server that starts holds none. A client tells the user of the
+         *     changes with a later `changedAt` than the last one it saw. The
+         *     `dagrunnotices:all` topic of the stream gives the same list as runs
+         *     change. Runs of service DAGs are left out. The list is of the project
+         *     that `project` names.
+         *
+         */
+        get: operations["getDAGRunNotices"];
         put?: never;
         post?: never;
         delete?: never;
@@ -5214,7 +5286,7 @@ export interface paths {
         put?: never;
         /**
          * Create an OAuth app
-         * @description Registers an OAuth client from its fields, or from the client file the provider issued, such as a Google client JSON. Needs admin.
+         * @description Registers an OAuth client from its fields, or from the client file the provider issued, such as a Google client JSON. With provider model, creates a shared key: one model API key, with its preset, protocols, and models URL, that Share attaches to projects. Needs admin.
          */
         post: operations["createOAuthApp"];
         delete?: never;
@@ -5251,9 +5323,38 @@ export interface paths {
         head?: never;
         /**
          * Change an OAuth app
-         * @description Changes the fields given. A blank client secret keeps the stored one. A new client ID or secret sets the status back to ok. The client type of an app in use cannot change. Needs admin.
+         * @description Changes the fields given. A blank client secret keeps the stored one. A new client ID or secret sets the status back to ok. The client type of an app in use cannot change. A shared key takes name, protocols, modelsUrl, and key: a key rotates it while connections use it, sets it back to ok, and reaches every connection on it from its next request; a blank key keeps the stored one, and a new or changed base URL or models URL needs key in the same request. Needs admin.
          */
         patch: operations["updateOAuthApp"];
+        trace?: never;
+    };
+    "/oauth-apps/{appId}/shares": {
+        parameters: {
+            query?: {
+                /** @description name of the remote node */
+                remoteNode?: components["parameters"]["RemoteNode"];
+            };
+            header?: never;
+            path: {
+                appId: components["parameters"]["OAuthAppId"];
+            };
+            cookie?: never;
+        };
+        /**
+         * List where a shared key is shared
+         * @description Returns the projects that have a connection on the shared key, and whether the key is shared with all projects. Needs admin.
+         */
+        get: operations["listOAuthAppShares"];
+        put?: never;
+        /**
+         * Share a shared key with projects
+         * @description Creates, in each project given, or with all in every project, a model connection of the shared key's name with the grant api_key on the key. With all, each project created later gets one too. The connection is connected at once, holds no key, and takes the key's preset, protocols, and models URL. A project with a connection of that name, also one on the key, refuses the whole request with 409, naming each such project, and a project that does not exist refuses it with 400. Needs admin.
+         */
+        post: operations["shareOAuthApp"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/notification-settings/connection": {
@@ -5439,7 +5540,7 @@ export interface paths {
         head?: never;
         /**
          * Change a connection's metadata
-         * @description Changes the fields given and leaves the tokens as they are, so a service added later shows its missing scopes until a reconnect. New scopes of a client_credentials connection instead replace its token with one fetched for them; when that fetch fails, the change still succeeds, no token is left, and the next token request fetches again. The name, project, app, and resource never change. A model connection takes only protocols, allowedModels, and key: a key rotates the stored one, and the key, base URLs, and auth forms change together. Needs manager or above in the project, and admin to change token export or to set the scopes or bound hosts of a client_credentials connection. A body over 1 MiB is refused with 413.
+         * @description Changes the fields given and leaves the tokens as they are, so a service added later shows its missing scopes until a reconnect. New scopes of a client_credentials connection instead replace its token with one fetched for them; when that fetch fails, the change still succeeds, no token is left, and the next token request fetches again. The name, project, app, and resource never change. A model connection takes only protocols, modelsUrl, allowedModels, and key: a key rotates the stored one, and the key, base URLs, auth forms, and models URL change together. Needs manager or above in the project, and admin to change token export or to set the scopes or bound hosts of a client_credentials connection. A body over 1 MiB is refused with 413.
          */
         patch: operations["updateConnection"];
         trace?: never;
@@ -5476,6 +5577,26 @@ export interface paths {
          * @description Lists every provider, with available false for one this server cannot connect yet, with their services, scopes, and setup pages, and the redirect modes the server offers with the redirect URI to register for each. Needs a signed-in user.
          */
         get: operations["listConnectionProviders"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/model-choices": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the model choices of a step
+         * @description Lists the model connections that a step of the DAG can name for consumer, those of the DAG's project, with the models of each one's stored catalog, the aliases of the consumer's CLI, and the connection and model of the DAG's llm block. A connection that the step cannot use is listed disabled, with the reason. It reads the stored catalogs only and starts no read of a catalog, however old. No response holds key data or a base URL. A DAG that the project lacks or that the caller cannot see is refused with 404, and a dag that is not a DAG name, or a consumer that is neither chat.completion nor a CLI with an adapter, with 400. Needs the role that edits the DAG and reads the connections of its project.
+         */
+        get: operations["listModelChoices"];
         put?: never;
         post?: never;
         delete?: never;
@@ -5653,9 +5774,59 @@ export interface paths {
         put?: never;
         /**
          * Test a connection
-         * @description Probes each service with the connection's live token. With an app that has the agent flag, a service with an MCP server runs tools/list, which refreshes its tool catalog. Any other service reads its REST profile, which checks neither MCP access nor the catalog. A connection that needs a reconnect is refused with 409, and a refresh that fails for a reason that may pass returns 502 with the provider's error. Needs developer or above in the project.
+         * @description Probes each service with the connection's live token. With an app that has the agent flag, a service with an MCP server runs tools/list, which refreshes its tool catalog. Any other service reads its REST profile, which checks neither MCP access nor the catalog. A connection with tokens that needs a reconnect is refused with 409, and a refresh that fails for a reason that may pass returns 502 with the provider's error. A model connection reads its models instead, as POST .../models/reload does, and returns 200 with one result with an empty service, which fails, without calling the provider, while the connection's key needs a rotation; one with no models URL is refused with 400. Needs developer or above in the project.
          */
         post: operations["testConnection"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/connections/{name}/models": {
+        parameters: {
+            query?: {
+                /** @description name of the remote node */
+                remoteNode?: components["parameters"]["RemoteNode"];
+            };
+            header?: never;
+            path: {
+                name: components["parameters"]["ConnectionName"];
+            };
+            cookie?: never;
+        };
+        /**
+         * Read a model connection's model catalog
+         * @description Returns the stored catalog and calls no provider. When its last good read is older than ai.models_refresh_hours (24 by default; 0 never), or missing, and no read of this server process failed in the last 60 seconds, a read starts in the background, and a later request returns its result. A connection that is not a model connection, or has no models URL, is refused with 400. Needs developer or above in the project.
+         */
+        get: operations["getConnectionModels"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/connections/{name}/models/reload": {
+        parameters: {
+            query?: {
+                /** @description name of the remote node */
+                remoteNode?: components["parameters"]["RemoteNode"];
+            };
+            header?: never;
+            path: {
+                name: components["parameters"]["ConnectionName"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Read a model connection's models now
+         * @description Reads the models from the provider with the connection's key and returns the catalog it saved. A read in flight in this server process is joined instead; another server process that shares the data directory reads after it. A failed read is no error of this route: the catalog keeps the last good models and holds the error. A read, its waits included, ends within ai.models_timeout_sec and 5 seconds more, 25 seconds by default, and the request runs to its end even when the client leaves. A read that a rotation overtakes saves nothing and reads again with the new key. A connection that is not a model connection, or has no models URL, is refused with 400. Each reload is audited once, before the answer, with whether its read was good. Needs developer or above in the project.
+         */
+        post: operations["reloadConnectionModels"];
         delete?: never;
         options?: never;
         head?: never;
@@ -8407,6 +8578,19 @@ export interface components {
             /** @description Each DAG file once, with its latest change, the newest first */
             changes: components["schemas"]["DAGRunChange"][];
         };
+        /** @description The latest changes of root runs, the newest first */
+        DAGRunNotices: {
+            changes: components["schemas"]["DAGRunNotice"][];
+        };
+        /** @description A change of a root run: queued, started, waiting for approval, or ended */
+        DAGRunNotice: {
+            /**
+             * Format: int64
+             * @description When the server read the change, as Unix milliseconds. Each change has a later time than the one before it, also across restarts of the server while its clock does not go back.
+             */
+            changedAt: number;
+            run: components["schemas"]["DAGRunActivityRun"];
+        };
         /** @description The latest change of the root runs of a DAG file */
         DAGRunChange: {
             /** @description The fileName of the DAG in `GET /dags` */
@@ -8860,6 +9044,12 @@ export interface components {
             connection?: components["schemas"]["NodeConnection"];
             /** @description Connections that caused the failure of the sub-DAG runs of the step's latest attempt, each named once. Set only when every failed sub-DAG run failed on a connection that needs attention */
             connectionCause?: string[];
+            /** @description The connections of the step's mcp_servers in its latest attempt, in the order of mcp_servers */
+            mcpConnections?: components["schemas"]["NodeMCPConnection"][];
+            /** @description Calls of the MCP gateway in the step's latest attempt, refused calls included */
+            mcpCalls?: number;
+            /** @description Calls of the step's latest attempt that the MCP gateway did not send to a server */
+            mcpRefused?: number;
         };
         /** @description Durable state for a managed coding-agent session */
         AgentSession: {
@@ -8948,6 +9138,20 @@ export interface components {
              * @enum {string}
              */
             failure?: NodeConnectionFailure;
+        };
+        /** @description A connection of a step's mcp_servers */
+        NodeMCPConnection: {
+            /** @description Name of the connection */
+            name: string;
+            /** @description Account the connection acts as, such as an email address; empty when unknown */
+            account?: string;
+            /** @description Outcome of the latest call to the connection in the attempt: ok, or an error of the MCP gateway such as approval_required. Absent before a call */
+            lastOutcome?: string;
+            /**
+             * @description Why the connection failed the start of the attempt. Both values need the connection reconnected; needs_attention also sent connection.needs_attention
+             * @enum {string}
+             */
+            failure?: NodeMCPConnectionFailure;
         };
         /** @description What a step's calls to models used, over every attempt of the step in its run */
         StepModelUsage: {
@@ -9726,12 +9930,13 @@ export interface components {
             /** @description List of errors encountered during the request */
             errors: string[];
         };
-        /** @description Response object for listing distributed workers */
+        /** @description Response object for listing distributed workers. errorReason says why no coordinator listed the workers, as no_coordinator when none is configured, running, or reachable. It is absent when one listed them, also when another failed. */
         WorkersListResponse: {
             /** @description List of distributed workers */
             workers: components["schemas"]["Worker"][];
             /** @description List of errors encountered during the request */
             errors: string[];
+            errorReason?: components["schemas"]["WorkerAccessReason"];
         };
         /** @description Information about a distributed worker */
         Worker: {
@@ -9834,7 +10039,7 @@ export interface components {
          */
         WorkerInviteKind: WorkerInviteKind;
         /**
-         * @description Why a worker invite, removal, or join readiness call failed, in `Error.details.reason` and in a coordinator's `errorReason`, for a caller that picks an explanation. The message stays human-readable and may change; these names do not.
+         * @description Why a worker invite, removal, or join readiness call failed, in `Error.details.reason` and in a coordinator's `errorReason`, or why no coordinator listed the workers, in the workers list's `errorReason`, for a caller that picks an explanation. The message stays human-readable and may change; these names do not.
          *     - own_certificates: the coordinator uses peer.cert_file and peer.key_file, so it has no built-in CA.
          *     - ca_unavailable: the coordinator could not create or read its generated CA.
          *     - peer_token_missing: the server has no peer token. Set peer.token.
@@ -10443,6 +10648,13 @@ export interface components {
              * @description Last authentication timestamp
              */
             lastUsedAt?: string | null;
+            /**
+             * Format: date-time
+             * @description Time from which the key fails as an unknown key. Absent means the key never expires.
+             */
+            expiresAt?: string;
+            /** @description True from expiresAt on. An expired key stays listed until it is deleted. */
+            expired?: boolean;
         };
         /** @description Access of a user's API key under its owner's current access: server-wide and in each project, the lower of the key's role and the owner's, and no role where either has none. Present only on a user's key whose owner exists, is enabled, and can be read. */
         APIKeyAccess: {
@@ -10478,6 +10690,11 @@ export interface components {
             ownerUserId?: string;
             /** @description Service-account display name when attributionClass is service_account */
             serviceAccountName?: string;
+            /**
+             * Format: date-time
+             * @description Time from which the key fails. Must be in the future. Absent means the key never expires.
+             */
+            expiresAt?: string;
         };
         /** @description Create API key response */
         CreateAPIKeyResponse: {
@@ -10507,6 +10724,11 @@ export interface components {
             ownerUserId?: string;
             /** @description Service-account display name when attributionClass is service_account */
             serviceAccountName?: string;
+            /**
+             * Format: date-time
+             * @description New time from which the key fails. A past time expires the key at once; null removes the expiry.
+             */
+            expiresAt?: string | null;
         };
         /** @description An identity that holds API keys. Its access applies to every request made with any of its keys. */
         ServiceAccount: {
@@ -10578,6 +10800,34 @@ export interface components {
             projectGrants?: components["schemas"]["ProjectGrants"];
             /** @description True stops every key of the account; false restores them */
             disabled?: boolean;
+        };
+        /** @description Create service account key request. The key runs as the account and has its access. */
+        CreateServiceAccountKeyRequest: {
+            /** @description Human-readable name, unique across all keys */
+            name: string;
+            /** @description Purpose description */
+            description?: string;
+            /** @description Interfaces where this API key may be accepted */
+            allowedSurfaces: CreateServiceAccountKeyRequestAllowedSurfaces[];
+            /**
+             * Format: date-time
+             * @description Time from which the key fails. Must be in the future. Absent means the key never expires.
+             */
+            expiresAt?: string;
+        };
+        /** @description Update service account key request. Fields left out stay as they are. */
+        UpdateServiceAccountKeyRequest: {
+            /** @description New name */
+            name?: string;
+            /** @description New description */
+            description?: string;
+            /** @description Interfaces where this API key may be accepted */
+            allowedSurfaces?: UpdateServiceAccountKeyRequestAllowedSurfaces[];
+            /**
+             * Format: date-time
+             * @description New time from which the key fails. A past time expires the key at once; null removes the expiry.
+             */
+            expiresAt?: string | null;
         };
         /** @description Generic success response */
         SuccessResponse: {
@@ -11036,17 +11286,19 @@ export interface components {
          * @enum {string}
          */
         OAuthClientType: OAuthClientType;
+        /** @description An OAuth client, or, with provider model, a shared key: one model API key that connections in several projects use. A shared key has no kind, client type, client ID, or endpoints, and shows its key only as keySet and keyUpdatedAt. */
         OAuthApp: {
             id: string;
             name: string;
             provider: components["schemas"]["ConnectionProviderName"];
             /**
-             * @description byo for a client a user registered. cimd for this server's Client ID Metadata Document at one authorization server, whose client ID is the document's URL, without a secret. dcr for a client Dagu registered (RFC 7591) for the one connection that uses it. Removing that connection also deletes the app, as a best effort: a failed delete is logged and leaves the app for an admin to remove. The client stays registered at the authorization server.
+             * @description Absent for a shared key. byo for a client a user registered. cimd for this server's Client ID Metadata Document at one authorization server, whose client ID is the document's URL, without a secret. dcr for a client Dagu registered (RFC 7591) for the one connection that uses it. Removing that connection also deletes the app, as a best effort: a failed delete is logged and leaves the app for an admin to remove. The client stays registered at the authorization server.
              * @enum {string}
              */
-            kind: OAuthAppKind;
-            clientId: string;
-            clientType: components["schemas"]["OAuthClientType"];
+            kind?: OAuthAppKind;
+            /** @description Absent for a shared key. */
+            clientId?: string;
+            clientType?: components["schemas"]["OAuthClientType"];
             /** @description A web client's localhost callback over plain HTTP. On a server without a public URL, the server records it from a request of this host, one from a loopback address to a localhost origin, when the client is registered or its client type changes to web. Other changes keep it. A session that such a request starts redirects to it, and the server listens there during consent when its own listener does not. */
             callbackUri?: string;
             /** @description True when an admin attests that the client is set up for use by an AI-powered agent. */
@@ -11056,7 +11308,24 @@ export interface components {
             pkce: boolean;
             tokenAuth?: components["schemas"]["OAuthTokenAuth"];
             authorizationParams?: components["schemas"]["OAuthAuthorizationParams"];
-            /** @enum {string} */
+            /** @description Shared key only: the preset ID, or custom. */
+            preset?: string;
+            /** @description Shared key only: each protocol the key serves, keyed by its name, with the origin of its base URL. The rest of the URL can hold a secret, so no response shows it. */
+            protocols?: {
+                [key: string]: components["schemas"]["ModelProtocol"];
+            };
+            modelsUrl?: components["schemas"]["ModelsUrl"];
+            /** @description Shared key only: whether it holds a key. No response holds the key or a value derived from it. */
+            keySet?: boolean;
+            /**
+             * Format: date-time
+             * @description Shared key only: when the key was set.
+             */
+            keyUpdatedAt?: string;
+            /**
+             * @description invalid for a shared key whose provider answered 401 to its key, until a rotation.
+             * @enum {string}
+             */
             status: OAuthAppStatus;
             statusReason?: string;
             clientSecretConfigured: boolean;
@@ -11091,7 +11360,7 @@ export interface components {
         CreateOAuthAppRequest: {
             name: string;
             /**
-             * @description An mcp app is a client that a user registered at an MCP server's authorization server. Its kind is byo. A connection that names it skips discovery, whatever kinds of client the authorization server takes.
+             * @description An mcp app is a client that a user registered at an MCP server's authorization server. Its kind is byo. A connection that names it skips discovery, whatever kinds of client the authorization server takes. A model app is a shared key, which takes preset, protocols, modelsUrl, and key, and none of the fields of a client. Its name is a connection name, since Share names its connections after it.
              * @enum {string}
              */
             provider: CreateOAuthAppRequestProvider;
@@ -11106,6 +11375,15 @@ export interface components {
             pkce?: boolean;
             tokenAuth?: components["schemas"]["OAuthTokenAuth"];
             authorizationParams?: components["schemas"]["OAuthAuthorizationParams"];
+            /** @description Shared key only, and required: a preset ID, or custom. */
+            preset?: string;
+            /** @description Shared key only: the protocols the key serves. Defaults to every protocol of the preset with its defaults; custom names each. */
+            protocols?: {
+                [key: string]: components["schemas"]["ModelProtocolRequest"];
+            };
+            modelsUrl?: components["schemas"]["ModelsUrlRequest"];
+            /** @description Shared key only, and required: the API key. No response shows it. */
+            key?: string;
         };
         UpdateOAuthAppRequest: {
             name?: string;
@@ -11118,6 +11396,30 @@ export interface components {
             pkce?: boolean;
             tokenAuth?: components["schemas"]["OAuthTokenAuth"];
             authorizationParams?: components["schemas"]["OAuthAuthorizationParams"];
+            /** @description Shared key only: replaces the protocols the key serves. */
+            protocols?: {
+                [key: string]: components["schemas"]["ModelProtocolRequest"];
+            };
+            modelsUrl?: components["schemas"]["ModelsUrlRequest"];
+            /** @description Shared key only: rotates the key. A blank value keeps the stored one. */
+            key?: string;
+        };
+        /** @description Either projects or all. */
+        ShareOAuthAppRequest: {
+            /** @description The projects that get a connection on the shared key. */
+            projects?: string[];
+            /** @description Shares the key with every project, and with each project created later. Only while projects are on. */
+            all?: boolean;
+        };
+        OAuthAppShares: {
+            /** @description The key is shared with every project, and with each project created later. */
+            all: boolean;
+            /** @description The projects that have a connection on the key, sorted. */
+            projects: string[];
+        };
+        ShareOAuthAppResponse: {
+            /** @description The projects given whose connection on the shared key the request created. */
+            projects: string[];
         };
         /** @enum {string} */
         ConnectionAccess: ConnectionAccess;
@@ -11136,8 +11438,10 @@ export interface components {
             /** @description The project that owns the connection. Empty for the notification connection. */
             project: string;
             provider: components["schemas"]["ConnectionProviderName"];
-            /** @description The ID of the OAuth app. Empty for a model connection and a static mcp connection. */
+            /** @description The ID of the OAuth app, or of the shared key of a model connection. Empty for a model connection with its own key or none, and for a static mcp connection. */
             app: string;
+            /** @description model only: the name of the shared key the connection uses. Such a connection holds no key; it takes its preset, protocols, and models URL from the key, and shows the key's keySet, keyUpdatedAt, and, while the key is invalid, the status needs_reconnect. */
+            sharedKey?: string;
             /**
              * @description api_key and none are the grants of a model connection: its own key, or no key for a local model. static is an mcp connection with a fixed token or headers.
              * @enum {string}
@@ -11155,6 +11459,7 @@ export interface components {
             protocols?: {
                 [key: string]: components["schemas"]["ModelProtocol"];
             };
+            modelsUrl?: components["schemas"]["ModelsUrl"];
             /** @description model only: the model IDs that requests may name. Empty allows every model. */
             allowedModels?: string[];
             /** @description model only: whether the connection holds a key. No response holds the key or a value derived from it. */
@@ -11214,6 +11519,45 @@ export interface components {
             baseUrl?: string;
             auth?: components["schemas"]["ModelAuth"];
         };
+        /** @description custom only: the models URL, absent when the connection has none, so it has no catalog. The rest of the URL can hold a secret, so no response shows it. */
+        ModelsUrl: {
+            /** @description The scheme and host of the models URL. */
+            origin: string;
+            protocol: components["schemas"]["ModelProtocolName"];
+        };
+        /** @description custom only: where a read of the models goes, and the protocol of the connection whose auth and response form the read uses. Without one, the connection has no catalog. On a change it replaces the stored one, and a blank url removes it; omitted, the stored one stays. A new or changed URL of a connection that holds a key needs key in the same request. The protocol must be one that the connection serves, also after a change of protocols. */
+        ModelsUrlRequest: {
+            /** @description https, or http, with no user information, query, or fragment. Only its origin is shown back, since the rest can hold a secret. */
+            url: string;
+            protocol?: components["schemas"]["ModelProtocolName"];
+        };
+        /** @description The models that a model connection's provider lists. It holds no secret. */
+        ModelCatalog: {
+            /** @description The models of the last good read, in the provider's order. Empty before one. */
+            models: components["schemas"]["CatalogModel"][];
+            /** @description True when the last good read stopped at 5000 models or 10 pages. */
+            truncated: boolean;
+            /**
+             * Format: date-time
+             * @description When the last good read ended. Absent before one.
+             */
+            refreshedAt?: string;
+            /** @description Why the last read failed. Absent when it succeeded. */
+            error?: string;
+            /**
+             * Format: date-time
+             * @description When the failed read of error ended.
+             */
+            errorAt?: string;
+        };
+        CatalogModel: {
+            /** @description The model ID as the provider gives it. */
+            id: string;
+            /** @description The provider's name for people. Absent when it gives none. */
+            displayName?: string;
+            /** @description The effort levels the model supports, from the lowest. Empty when the provider gives none, as an OpenAI catalog does. */
+            efforts: CatalogModelEfforts[];
+        };
         ConnectionAttention: {
             /** @description Connections of the project in needs_reconnect status. */
             needsReconnect: number;
@@ -11257,11 +11601,12 @@ export interface components {
             protocols?: {
                 [key: string]: components["schemas"]["ModelProtocolRequest"];
             };
+            modelsUrl?: components["schemas"]["ModelsUrlRequest"];
             /** @description model only: the model IDs that requests may name, matched exactly. At most 1000 distinct IDs, each 1 to 256 bytes of UTF-8 with no control character. */
             allowedModels?: string[];
             /** @description model only: the API key, required for the api_key grant and refused for none. It is stored encrypted and never returned. At most 8192 bytes of UTF-8 with no control character. */
             key?: string;
-            /** @description The ID of the OAuth app. The connection takes its provider. Required without resource or provider. With resource, it names an mcp app that a user registered, which skips discovery; without it, the server discovers the MCP server's authorization server and uses its cimd app, or registers a dcr app for this connection alone. */
+            /** @description The ID of the OAuth app. The connection takes its provider. A shared key, an app of the provider model, is refused: only its Share attaches it to a project. Required without resource or provider. With resource, it names an mcp app that a user registered, which skips discovery; without it, the server discovers the MCP server's authorization server and uses its cimd app, or registers a dcr app for this connection alone. */
             app?: string;
             /** @description The URL of an MCP server, which makes an mcp connection. It must be HTTPS and is stored in canonical form. Discovery runs only here, and its fetches are HTTPS and bounded. Without app, the scopes default to those the server names; with app, which skips discovery, give the scopes the server needs. With the grant static, it may have a query, and it is stored encrypted, since past its host it can hold a secret; no response shows more than its host. */
             resource?: string;
@@ -11313,6 +11658,7 @@ export interface components {
             protocols?: {
                 [key: string]: components["schemas"]["ModelProtocolRequest"];
             };
+            modelsUrl?: components["schemas"]["ModelsUrlRequest"];
             /** @description model only: replaces the allowed model IDs. Empty allows every model. */
             allowedModels?: string[];
             /** @description model only: a new API key, which replaces the stored one and sets the status connected. Blank keeps the stored key. */
@@ -11372,6 +11718,71 @@ export interface components {
             userScopes: string[];
             setupLinks?: components["schemas"]["ConnectionProviderSetupLinks"];
             services: components["schemas"]["ConnectionPreset"][];
+            /** @description model only: the presets a create request's preset takes, in the order a client offers them, custom last. */
+            modelPresets?: components["schemas"]["ModelPreset"][];
+        };
+        ModelPreset: {
+            name: string;
+            /** @description True for a local-model preset, which takes http base URLs and the grant none. custom also takes http base URLs. */
+            local: boolean;
+            /** @description The protocols the preset serves, each with its defaults. A connection may leave some out, and takes no other. custom serves every protocol and has no defaults. */
+            protocols: components["schemas"]["ModelPresetProtocol"][];
+        };
+        ModelPresetProtocol: {
+            protocol: components["schemas"]["ModelProtocolName"];
+            /** @description The default base URL. Absent when the person gives one. */
+            baseUrl?: string;
+            auth?: components["schemas"]["ModelAuth"];
+            /** @description True for the protocol whose base URL and auth a read of the models uses. A connection that leaves it out has no models URL. At most one protocol of a preset has one. */
+            hasModelsUrl: boolean;
+        };
+        /**
+         * @description The form of a model API: Anthropic Messages, OpenAI Chat Completions, or OpenAI Responses.
+         * @enum {string}
+         */
+        ModelProtocolName: ModelProtocolName;
+        /**
+         * @description An effort level of a model step, from low to max.
+         * @enum {string}
+         */
+        EffortLevel: EffortLevel;
+        ModelChoiceListResponse: {
+            /** @description The connection that the DAG's llm block names, from the DAG or the project's base config. Absent when it names none. */
+            llmConnection?: string;
+            /** @description The model of the llm block when it names one model and llmConnection. Absent otherwise. */
+            llmModel?: string;
+            /** @description The effort levels the consumer accepts, from the lowest. Empty for chat.completion, which takes thinking instead. */
+            efforts: components["schemas"]["EffortLevel"][];
+            /** @description The model aliases that the CLI's adapter lists, such as sonnet for claude. A step's model takes one, which passes to the CLI unchanged. Empty for chat.completion and for a CLI without aliases. */
+            aliases: string[];
+            /** @description The model connections, ordered by name. */
+            connections: components["schemas"]["ModelChoice"][];
+        };
+        ModelChoice: {
+            name: string;
+            preset: string;
+            protocol?: components["schemas"]["ModelProtocolName"];
+            /** @description Why the step cannot use the connection, such as a protocol_mismatch. Absent when it can, and then protocol is the protocol it uses. */
+            disabledReason?: string;
+            /** @description The model IDs that requests may name. Empty allows every model. */
+            allowedModels: string[];
+            /** @description The models of the stored catalog, in the provider's order. Empty for a connection with no models URL, or before a good read. */
+            models: components["schemas"]["ModelChoiceModel"][];
+            /** @description True when the catalog's last good read stopped at its limit, so models may lack a model the provider serves. */
+            truncated: boolean;
+            /**
+             * Format: date-time
+             * @description When the catalog's last good read ended. Absent before one.
+             */
+            refreshedAt?: string;
+        };
+        ModelChoiceModel: {
+            /** @description The model ID, which a step's model takes. */
+            id: string;
+            /** @description The provider's name for people. Absent when it gives none. */
+            displayName?: string;
+            /** @description The effort levels that both the consumer and the model accept, from the lowest. The consumer's levels when the catalog gives none for the model. */
+            efforts: components["schemas"]["EffortLevel"][];
         };
         ConnectionProviderListResponse: {
             /** @description The server's usable public URL, with its base path: public_url, else the tunnel URL, else the origin of this request when it reached localhost or a loopback address such as 127.0.0.1 without a proxy: it has no Forwarded, X-Forwarded-*, or X-Real-IP header, and its Origin or Referer, when present, has the same origin. Absent when it has none. A server behind a proxy needs public_url. */
@@ -13263,7 +13674,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Name already exists */
+            /** @description Name already exists, or a change to the access or service account name of a key whose account holds other keys */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -13335,7 +13746,10 @@ export interface operations {
     };
     createServiceAccount: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description name of the remote node */
+                remoteNode?: components["parameters"]["RemoteNode"];
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -13404,7 +13818,10 @@ export interface operations {
     };
     getServiceAccount: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description name of the remote node */
+                remoteNode?: components["parameters"]["RemoteNode"];
+            };
             header?: never;
             path: {
                 /** @description unique identifier of the service account */
@@ -13463,7 +13880,10 @@ export interface operations {
     };
     deleteServiceAccount: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description name of the remote node */
+                remoteNode?: components["parameters"]["RemoteNode"];
+            };
             header?: never;
             path: {
                 /** @description unique identifier of the service account */
@@ -13520,7 +13940,10 @@ export interface operations {
     };
     updateServiceAccount: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description name of the remote node */
+                remoteNode?: components["parameters"]["RemoteNode"];
+            };
             header?: never;
             path: {
                 /** @description unique identifier of the service account */
@@ -13599,6 +14022,238 @@ export interface operations {
             };
         };
     };
+    createServiceAccountKey: {
+        parameters: {
+            query?: {
+                /** @description name of the remote node */
+                remoteNode?: components["parameters"]["RemoteNode"];
+            };
+            header?: never;
+            path: {
+                /** @description unique identifier of the service account */
+                serviceAccountId: components["parameters"]["ServiceAccountId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateServiceAccountKeyRequest"];
+            };
+        };
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CreateAPIKeyResponse"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Requires admin role, or the manager role in a project, or community API key limit reached */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Not found, or not managed by the caller */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Key name already exists, or the account holds 10 keys */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    deleteServiceAccountKey: {
+        parameters: {
+            query?: {
+                /** @description name of the remote node */
+                remoteNode?: components["parameters"]["RemoteNode"];
+            };
+            header?: never;
+            path: {
+                /** @description unique identifier of the service account */
+                serviceAccountId: components["parameters"]["ServiceAccountId"];
+                /** @description unique identifier of the API key */
+                keyId: components["parameters"]["APIKeyId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Key deleted */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Requires admin role, or the manager role in a project */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Not found, not a key of the account, or not managed by the caller */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    updateServiceAccountKey: {
+        parameters: {
+            query?: {
+                /** @description name of the remote node */
+                remoteNode?: components["parameters"]["RemoteNode"];
+            };
+            header?: never;
+            path: {
+                /** @description unique identifier of the service account */
+                serviceAccountId: components["parameters"]["ServiceAccountId"];
+                /** @description unique identifier of the API key */
+                keyId: components["parameters"]["APIKeyId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateServiceAccountKeyRequest"];
+            };
+        };
+        responses: {
+            /** @description Updated key */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIKeyResponse"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Requires admin role, or the manager role in a project */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Not found, not a key of the account, or not managed by the caller */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Key name already exists */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
     getWorkers: {
         parameters: {
             query?: {
@@ -13618,15 +14273,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["WorkersListResponse"];
-                };
-            };
-            /** @description Coordinator service unavailable */
-            503: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
                 };
             };
             /** @description Generic error response */
@@ -16331,6 +16977,49 @@ export interface operations {
                 };
             };
             /** @description The server does not run the event store, which alone feeds the change feed */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Generic error response */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    getDAGRunNotices: {
+        parameters: {
+            query?: {
+                /** @description name of the remote node */
+                remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
+                project?: components["parameters"]["ProjectSelector"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A successful response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DAGRunNotices"];
+                };
+            };
+            /** @description The server does not run the event store, which alone tells of the changes */
             501: {
                 headers: {
                     [name: string]: unknown;
@@ -30677,6 +31366,62 @@ export interface operations {
             default: components["responses"]["ConnectionError"];
         };
     };
+    listOAuthAppShares: {
+        parameters: {
+            query?: {
+                /** @description name of the remote node */
+                remoteNode?: components["parameters"]["RemoteNode"];
+            };
+            header?: never;
+            path: {
+                appId: components["parameters"]["OAuthAppId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Where the shared key is shared */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OAuthAppShares"];
+                };
+            };
+            default: components["responses"]["ConnectionError"];
+        };
+    };
+    shareOAuthApp: {
+        parameters: {
+            query?: {
+                /** @description name of the remote node */
+                remoteNode?: components["parameters"]["RemoteNode"];
+            };
+            header?: never;
+            path: {
+                appId: components["parameters"]["OAuthAppId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ShareOAuthAppRequest"];
+            };
+        };
+        responses: {
+            /** @description The projects that got a connection */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ShareOAuthAppResponse"];
+                };
+            };
+            default: components["responses"]["ConnectionError"];
+        };
+    };
     getNotificationConnection: {
         parameters: {
             query?: {
@@ -31103,6 +31848,36 @@ export interface operations {
             default: components["responses"]["ConnectionError"];
         };
     };
+    listModelChoices: {
+        parameters: {
+            query: {
+                /** @description name of the remote node */
+                remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
+                project?: components["parameters"]["ProjectSelector"];
+                /** @description The name of the DAG whose step picks a model. */
+                dag: string;
+                /** @description What uses the connection: chat.completion, or the CLI of an agent.run or harness.run step. */
+                consumer: PathsModelChoicesGetParametersQueryConsumer;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The model choices */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ModelChoiceListResponse"];
+                };
+            };
+            default: components["responses"]["ConnectionError"];
+        };
+    };
     listConnectionTemplates: {
         parameters: {
             query: {
@@ -31364,6 +32139,62 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ConnectionTestResponse"];
+                };
+            };
+            default: components["responses"]["ConnectionError"];
+        };
+    };
+    getConnectionModels: {
+        parameters: {
+            query?: {
+                /** @description name of the remote node */
+                remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
+                project?: components["parameters"]["ProjectSelector"];
+            };
+            header?: never;
+            path: {
+                name: components["parameters"]["ConnectionName"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The catalog */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ModelCatalog"];
+                };
+            };
+            default: components["responses"]["ConnectionError"];
+        };
+    };
+    reloadConnectionModels: {
+        parameters: {
+            query?: {
+                /** @description name of the remote node */
+                remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
+                project?: components["parameters"]["ProjectSelector"];
+            };
+            header?: never;
+            path: {
+                name: components["parameters"]["ConnectionName"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The catalog after the read */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ModelCatalog"];
                 };
             };
             default: components["responses"]["ConnectionError"];
@@ -31895,6 +32726,13 @@ export enum PathsWikiGetParametersQueryOrder {
     asc = "asc",
     desc = "desc"
 }
+export enum PathsModelChoicesGetParametersQueryConsumer {
+    chat_completion = "chat.completion",
+    claude = "claude",
+    codex = "codex",
+    opencode = "opencode",
+    pi = "pi"
+}
 export enum DAGRunActivityQueueBlockedReason {
     noMatchingWorker = "noMatchingWorker",
     noAvailableWorker = "noAvailableWorker",
@@ -32340,6 +33178,10 @@ export enum NodeConnectionFailure {
     reconnect_required = "reconnect_required",
     needs_attention = "needs_attention"
 }
+export enum NodeMCPConnectionFailure {
+    reconnect_required = "reconnect_required",
+    needs_attention = "needs_attention"
+}
 export enum AgentInteractionKind {
     permission = "permission",
     question = "question"
@@ -32545,6 +33387,16 @@ export enum UpdateAPIKeyRequestAttributionClass {
     user_owned = "user_owned",
     service_account = "service_account"
 }
+export enum CreateServiceAccountKeyRequestAllowedSurfaces {
+    rest_api = "rest_api",
+    mcp = "mcp",
+    a2a = "a2a"
+}
+export enum UpdateServiceAccountKeyRequestAllowedSurfaces {
+    rest_api = "rest_api",
+    mcp = "mcp",
+    a2a = "a2a"
+}
 export enum SyncStatus {
     synced = "synced",
     modified = "modified",
@@ -32641,7 +33493,8 @@ export enum OAuthTokenAuth {
 export enum CreateOAuthAppRequestProvider {
     google = "google",
     oauth2 = "oauth2",
-    mcp = "mcp"
+    mcp = "mcp",
+    model = "model"
 }
 export enum ConnectionAccess {
     read = "read",
@@ -32664,6 +33517,13 @@ export enum ConnectionStatus {
 export enum ModelAuth {
     x_api_key = "x-api-key",
     bearer = "bearer"
+}
+export enum CatalogModelEfforts {
+    low = "low",
+    medium = "medium",
+    high = "high",
+    xhigh = "xhigh",
+    max = "max"
 }
 export enum ConnectionAttentionNotificationConnection {
     needs_reconnect = "needs_reconnect",
@@ -32698,6 +33558,18 @@ export enum ConnectionRedirectMode {
     loopback = "loopback",
     paste = "paste",
     device_code = "device_code"
+}
+export enum ModelProtocolName {
+    anthropic_messages = "anthropic-messages",
+    openai_chat = "openai-chat",
+    openai_responses = "openai-responses"
+}
+export enum EffortLevel {
+    low = "low",
+    medium = "medium",
+    high = "high",
+    xhigh = "xhigh",
+    max = "max"
 }
 export enum ConnectionAuthorizationPhase {
     waiting = "waiting",

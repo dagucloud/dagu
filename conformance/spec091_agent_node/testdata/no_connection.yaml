@@ -1,6 +1,9 @@
 working_dir: .
 steps:
+  - id: prepare
+    run: echo ready > prepared.txt
   - id: review
+    depends: [prepare]
     action: agent.run
     with:
       provider: claude

@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package runctx_test
@@ -14,8 +14,8 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// Spec 103, "Isolation": an isolated untrusted step waits for the running
-// steps of its run, then holds the run alone. A trusted step that comes while
+// Spec 103, "Isolation": a sandboxed agent step waits for the running
+// steps of its run, then holds the run alone. Another step that comes while
 // it waits or runs waits for its end.
 func TestStepGate(t *testing.T) {
 	t.Parallel()

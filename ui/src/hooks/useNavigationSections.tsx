@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import {
@@ -25,6 +25,7 @@ import {
   Settings,
   SlidersHorizontal,
   SquareTerminal,
+  UserCog,
   Users,
   Webhook,
 } from 'lucide-react';
@@ -239,6 +240,12 @@ export function useNavigationSections(): {
             text: t('navigation.apiKeys'),
             icon: <KeyRound size={16} />,
           },
+        !isAdmin &&
+          canManageAPIKeys && {
+            to: '/service-accounts',
+            text: t('navigation.serviceAccounts'),
+            icon: <UserCog size={16} />,
+          },
         isAdmin &&
           withSubpages(
             {
@@ -261,6 +268,11 @@ export function useNavigationSections(): {
                 to: '/api-keys',
                 text: t('navigation.apiKeys'),
                 icon: <KeyRound size={16} />,
+              },
+              config.authMode === 'builtin' && {
+                to: '/service-accounts',
+                text: t('navigation.serviceAccounts'),
+                icon: <UserCog size={16} />,
               },
               {
                 to: '/settings',

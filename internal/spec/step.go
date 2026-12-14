@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package spec
@@ -152,9 +152,6 @@ type step struct {
 
 	// Secrets lists the names of the DAG secrets that the step gets (Spec 103).
 	Secrets []string `yaml:"secrets,omitempty"`
-	// Untrusted marks a step that runs code that an agent wrote or controls
-	// (Spec 103).
-	Untrusted *bool `yaml:"untrusted,omitempty"`
 
 	// Router configuration (type: router)
 	// Value is the expression to evaluate for routing
@@ -375,6 +372,9 @@ type llmConfig struct {
 	// MaxFileChars bounds the text of all the Files together, in characters
 	// (default: 1,000,000).
 	MaxFileChars *int `yaml:"max_file_chars,omitempty"`
+	// MCPServers names the MCP servers of a chat.completion step. The
+	// loader parses the raw value.
+	MCPServers any `yaml:"mcp_servers,omitempty"`
 }
 
 // llmMessage defines a message in the LLM session.
@@ -2956,6 +2956,10 @@ func llmConfigOf(ctx buildContext, cfg *llmConfig, dagLLM *ir.LLMConfig) (*ir.LL
 	if err := validateToolLimits(cfg); err != nil {
 		return nil, err
 	}
+	mcpServers, err := parseMCPServers(cfg.MCPServers, "llm.mcp_servers")
+	if err != nil {
+		return nil, err
+	}
 
 	return &ir.LLMConfig{
 		Provider:          cfg.Provider,
@@ -2977,6 +2981,7 @@ func llmConfigOf(ctx buildContext, cfg *llmConfig, dagLLM *ir.LLMConfig) (*ir.LL
 		WebSearch:         buildWebSearchConfig(cfg.WebSearch),
 		Files:             cfg.Files.Values(),
 		MaxFileChars:      cfg.MaxFileChars,
+		MCPServers:        mcpServers,
 
 		MaxTools:           cfg.MaxTools,
 		ToolResultMaxBytes: cfg.ToolResultMaxBytes,

@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package distr_test
@@ -120,10 +120,10 @@ func withConfigMutator(mutator func(*config.Config)) fixtureOption {
 	}
 }
 
-// withConnections turns experimental_connections on for the coordinator
+// withConnectionsOff turns experimental_connections off for the coordinator
 // and its workers.
-func withConnections() fixtureOption {
-	return withConfigMutator(func(c *config.Config) { c.ConnectionsEnabled = true })
+func withConnectionsOff() fixtureOption {
+	return withConfigMutator(func(c *config.Config) { c.ConnectionsEnabled = false })
 }
 
 func withDAGsDir(dir string) fixtureOption {
@@ -351,17 +351,6 @@ func (f *testFixture) setupWorkerMode(
 		workerConfig = &cfgCopy
 	}
 	return f.runWorker(f.coord.Context, workerID, labels, workerConfig, isolated, afterAckHook)
-}
-
-// setupSandboxWorker starts a worker whose configuration sets sandbox.mode.
-// Its runs read that configuration from their context, as in a worker
-// process.
-func (f *testFixture) setupSandboxWorker(workerID string, labels map[string]string, mode config.SandboxMode) *worker.Worker {
-	f.t.Helper()
-
-	cfgCopy := *f.coord.Config
-	cfgCopy.Sandbox = config.SandboxConfig{Mode: mode}
-	return f.runWorker(config.WithConfig(f.coord.Context, &cfgCopy), workerID, labels, &cfgCopy, false, nil)
 }
 
 // runWorker starts a worker with workerConfig on ctx. An isolated worker

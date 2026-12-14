@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { ConnectionProviderName, ConnectionStatus } from '@/api/v1/schema';
@@ -203,7 +203,8 @@ describe('resolveTool', () => {
 
 // Each object of the DAG schema with a connection property, by the
 // definition that holds it and its path there ('#' for the root), with the
-// use of its field: null for a connection that is not a connection name. A
+// use of its field: null for a connection that the editor does not
+// complete, as one that is not a connection name or one of mcp_servers. A
 // new one fails here until its use is decided, since the use comes from the
 // names of its sibling properties.
 const CONNECTION_FIELDS: Record<string, ConnectionUse | null> = {
@@ -217,6 +218,7 @@ const CONNECTION_FIELDS: Record<string, ConnectionUse | null> = {
   agentRunActionConfig: 'model',
   harnessProviderConfig: null,
   harnessExecutorConfig: null,
+  'mcpServers.items.oneOf.1': null,
 };
 
 describe.skipIf(!rawSchema || !realSchema)('connection fields', () => {

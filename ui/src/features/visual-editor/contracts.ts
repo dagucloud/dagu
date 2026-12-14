@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import type { KeyboardEvent, ReactNode, Ref } from 'react';
@@ -101,6 +101,8 @@ export interface DagDocModel {
   dagType: DagType;
   /** True when document 0 has a DAG-level `llm` block, which steps inherit. */
   hasLLM: boolean;
+  /** The DAG-level keys that model steps inherit, when document 0 has any. */
+  modelDefaults?: ModelDefaults;
   stepsForm: StepsForm;
   steps: StepView[];
   handlers: StepView[];
@@ -110,6 +112,26 @@ export interface DagDocModel {
    * that reads the tree of the text reads this text.
    */
   sanitizedText?: string;
+}
+
+/**
+ * The DAG-level keys of a document that its model steps take when they name
+ * none (Spec 093 Keys).
+ */
+export interface ModelDefaults {
+  /**
+   * The `llm` block: its literal `connection` and single `model`, and
+   * whether it sets `provider` or a model list, which replace a connection
+   * of the base config.
+   */
+  llm?: { connection?: string; model?: string; replacesConnection: boolean };
+  /** The literal `provider`, `connection`, and `model` of the `harness` block. */
+  harness?: { provider?: string; connection?: string; model?: string };
+  /**
+   * The names of the custom harnesses of `harnesses`, without those set to
+   * null, which restore a built-in CLI.
+   */
+  harnesses?: string[];
 }
 
 export interface NewStep {
@@ -141,6 +163,16 @@ export type DagEditOp =
       path: (string | number)[];
       value: unknown;
     } // value undefined removes the key
+  /**
+   * Sets or removes several fields of a step as one edit, as `setStepField`
+   * does each: the text changes only when every field applies. A removed
+   * field that the step lacks is skipped.
+   */
+  | {
+      kind: 'setStepFields';
+      step: StepKey;
+      fields: { path: (string | number)[]; value: unknown }[];
+    }
   /** Renames the map key at the end of `path`; its value, place and comments stay. */
   | {
       kind: 'renameStepField';
@@ -298,6 +330,7 @@ export interface ReferenceInputProps {
   id?: string;
   'aria-label'?: string;
   'aria-invalid'?: boolean;
+  'aria-describedby'?: string;
   onBlur?(): void;
   /** Called for a key that the open list does not use. */
   onKeyDown?(event: KeyboardEvent): void;

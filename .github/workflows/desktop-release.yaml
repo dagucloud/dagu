@@ -71,6 +71,12 @@ jobs:
             rust-targets: x86_64-unknown-linux-gnu
             platform: linux_amd64
             updater-targets: linux-x86_64
+          - name: Linux arm64
+            runner: ubuntu-22.04-arm
+            target: aarch64-unknown-linux-gnu
+            rust-targets: aarch64-unknown-linux-gnu
+            platform: linux_arm64
+            updater-targets: linux-aarch64
     env:
       TARGET: ${{ matrix.target }}
       PLATFORM: ${{ matrix.platform }}
@@ -301,7 +307,7 @@ jobs:
           fi
           GOBIN="$RUNNER_TEMP/bin" go install github.com/goreleaser/nfpm/v2/cmd/nfpm@v2.49.0
           PATH="$RUNNER_TEMP/bin:$PATH"
-          DAGU_DESKTOP_BINARY="src-tauri/target/$TARGET/release/dagu-desktop" \
+          DAGU_DESKTOP_BINARY="src-tauri/target/$TARGET/release/dagu-desktop" ARCH="${PLATFORM#linux_}" \
             sh packaging/linux/build-packages.sh ../.release/assets
           rm -f "$RUNNER_TEMP/packages-signing-key.asc"
 

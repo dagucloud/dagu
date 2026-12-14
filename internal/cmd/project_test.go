@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package cmd
@@ -9,11 +9,14 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"os/user"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
 
+	"github.com/dagucloud/dagu/v2/internal/audit"
+	"github.com/dagucloud/dagu/v2/internal/auth"
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 	"github.com/dagucloud/dagu/v2/internal/cmn/runenv"
@@ -648,6 +651,42 @@ func TestProjectCommands(t *testing.T) {
 	require.ErrorIs(t, err, project.ErrDefaultProject)
 	_, _, err = h.runDagu(t, []*cobra.Command{Project()}, "project", "delete", "nowhere")
 	require.EqualError(t, err, `delete project nowhere: project not found: "nowhere"`)
+}
+
+// Deleting a project through the CLI audits each service account it
+// deletes, as the OS user who ran the command.
+func TestProjectDeleteAuditsAccounts(t *testing.T) {
+	t.Parallel()
+	h := newProjectsHome(t)
+	ctx, err := NewContext(h.command(t, "project", ""), nil)
+	require.NoError(t, err)
+	weather, err := projectregistry.New(ctx.Config.Paths.DataDir).Get(ctx, "weather")
+	require.NoError(t, err)
+	account := &auth.ServiceAccount{
+		ID:              "sa-weather",
+		Name:            "weather-bot",
+		Role:            auth.RoleViewer,
+		WorkspaceAccess: &auth.WorkspaceAccess{},
+		ProjectGrants:   []auth.ProjectGrant{{ProjectID: weather.ID, Role: auth.RoleOperator}},
+	}
+	require.NoError(t, ctx.serverStores.ServiceAccountStore().Create(ctx, account))
+
+	_, _, err = h.runDagu(t, []*cobra.Command{Project()}, "project", "delete", "--yes", "weather")
+	require.NoError(t, err)
+
+	auditStore, err := ctx.serverStores.AuditStore(0)
+	require.NoError(t, err)
+	result, err := auditStore.Query(ctx, audit.QueryFilter{Category: audit.CategoryAPIKey})
+	require.NoError(t, err)
+	require.Len(t, result.Entries, 1)
+	entry := result.Entries[0]
+	current, err := user.Current()
+	require.NoError(t, err)
+	assert.Equal(t, "service_account_delete", entry.Action)
+	assert.Equal(t, "cli", entry.Source)
+	assert.Equal(t, current.Username, entry.Username)
+	assert.Contains(t, entry.Details, account.ID)
+	assert.Contains(t, entry.Details, account.Name)
 }
 
 // A migrated project with no DAG directory is active while a file that runs
