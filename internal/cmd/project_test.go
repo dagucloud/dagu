@@ -1086,7 +1086,8 @@ func TestProjectValidatePublishingFolder(t *testing.T) {
 
 // A project's a2a folder may link to a directory outside the DAG roots,
 // which the server reads through the link; it is still that project's
-// publishing folder.
+// publishing folder, also when named by the link's target, as from a
+// shell that changed into the folder.
 func TestProjectValidateLinkedPublishingFolder(t *testing.T) {
 	t.Parallel()
 	h := newProjectsHome(t, true)
@@ -1098,7 +1099,11 @@ func TestProjectValidateLinkedPublishingFolder(t *testing.T) {
 		t.Skipf("symlinks unavailable: %v", err)
 	}
 
-	for _, arg := range []string{folder, folder + string(filepath.Separator), filepath.Join(folder, "agent.yaml")} {
+	args := []string{
+		folder, folder + string(filepath.Separator), filepath.Join(folder, "agent.yaml"),
+		target, filepath.Join(target, "agent.yaml"),
+	}
+	for _, arg := range args {
 		_, stderr, err := h.runDagu(t, []*cobra.Command{Validate()}, "validate", arg)
 		require.NoError(t, err, stderr)
 	}

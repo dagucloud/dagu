@@ -32,65 +32,76 @@ type publishingArg struct {
 // file directly in it, from the DAG arguments. It returns the publishing
 // arguments first.
 func splitA2AArgs(ctx *Context, args []string) (a2a []publishingArg, dags []string, err error) {
+	folders, err := ctx.publishingFolders()
+	if err != nil {
+		return nil, nil, err
+	}
 	for _, arg := range args {
-		folder, isPath := folderOf(arg)
-		name, publishing := "", false
-		if isPath {
-			if name, publishing, err = ctx.publishingProject(folder); err != nil {
-				return nil, nil, err
-			}
-		}
-		if !publishing {
-			dags = append(dags, arg)
+		if name, ok := publishingProjectOf(folders, arg); ok {
+			a2a = append(a2a, publishingArg{path: arg, project: name})
 			continue
 		}
-		a2a = append(a2a, publishingArg{path: arg, project: name})
+		dags = append(dags, arg)
 	}
 	return a2a, dags, nil
 }
 
-// folderOf returns arg when it is a directory, or the directory that holds
-// it when it is another existing path.
-func folderOf(arg string) (string, bool) {
-	if info, err := os.Stat(arg); err == nil && info.IsDir() {
-		// Without a trailing separator, the directory holding the folder is
-		// its parent, not the folder itself.
-		return filepath.Clean(arg), true
-	}
-	// A name that is no existing path stays a DAG name.
-	if _, err := os.Lstat(arg); err != nil {
-		return "", false
-	}
-	return filepath.Dir(arg), true
+// publishingFolder is the publishing folder of a project.
+type publishingFolder struct {
+	project string
+	info    os.FileInfo
 }
 
-// publishingProject returns the project whose agents the directory at
-// folder publishes, and false when it is no publishing folder. The
-// default project publishes from paths.a2a_dir. With projects on, another
-// project publishes from the a2a folder of its DAG directory, found as
-// dagu validate finds the project of a DAG file there. The folder may link
-// elsewhere, so the project is that of the directory holding it.
-func (c *Context) publishingProject(folder string) (string, bool, error) {
-	info, err := os.Stat(folder)
-	if err != nil {
-		return "", false, nil
-	}
-	if dir, err := os.Stat(c.Config.Paths.A2ADir); err == nil && os.SameFile(dir, info) {
-		return project.DefaultName, true, nil
+// publishingFolders returns the publishing folders that exist: the default
+// project's, paths.a2a_dir, first, then with projects on the a2a folder of
+// each other project's DAG directory. A folder is known by its identity on
+// disk, so a path that reaches it through a link names it too.
+func (c *Context) publishingFolders() ([]publishingFolder, error) {
+	var folders []publishingFolder
+	if info, err := os.Stat(c.Config.Paths.A2ADir); err == nil {
+		folders = append(folders, publishingFolder{project: project.DefaultName, info: info})
 	}
 	if !c.Config.ProjectsEnabled || c.projectStores == nil {
-		return "", false, nil
+		return folders, nil
 	}
-	owner, err := c.projectOf(filepath.Join(filepath.Dir(folder), ownerProbeFile))
-	if err != nil || owner == "" || strings.EqualFold(owner, project.DefaultName) {
-		return "", false, err
-	}
-	path, err := c.Config.ProjectA2ADir(owner)
+	projects, err := projectregistry.New(c.Config.Paths.DataDir).List(c)
 	if err != nil {
-		return "", false, err
+		return nil, err
 	}
-	dir, err := os.Stat(path)
-	return owner, err == nil && os.SameFile(dir, info), nil
+	for _, p := range projects {
+		if strings.EqualFold(p.Name, project.DefaultName) {
+			continue
+		}
+		dir, err := c.Config.ProjectA2ADir(p.Name)
+		if err != nil {
+			return nil, err
+		}
+		if info, err := os.Stat(dir); err == nil {
+			folders = append(folders, publishingFolder{project: p.Name, info: info})
+		}
+	}
+	return folders, nil
+}
+
+// publishingProjectOf returns the project of the publishing folder that arg
+// is, or that directly holds arg, and false when there is none.
+func publishingProjectOf(folders []publishingFolder, arg string) (string, bool) {
+	info, err := os.Stat(arg)
+	if err != nil || !info.IsDir() {
+		// A name that is no existing path stays a DAG name.
+		if _, err := os.Lstat(arg); err != nil {
+			return "", false
+		}
+		if info, err = os.Stat(filepath.Dir(arg)); err != nil {
+			return "", false
+		}
+	}
+	for _, folder := range folders {
+		if os.SameFile(folder.info, info) {
+			return folder.project, true
+		}
+	}
+	return "", false
 }
 
 // publishingFile is a publishing file with what loading it found.

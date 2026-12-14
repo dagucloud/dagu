@@ -118,11 +118,6 @@ func walkFiles(dir string, selects func(name string) bool, add func(foundFile) e
 	})
 }
 
-// ownerProbeFile is the name of a file that a directory would hold, whose
-// owner is asked for to find the project of the directory, since ownership
-// is of files.
-const ownerProbeFile = ".dagu-owner-probe.yaml"
-
 // reservedDirs are the directories at the top of a DAGs directory that
 // hold files other than DAGs, which DAG discovery skips: the skills
 // directory (Spec 096) and the workspace base configs. A directory argument
@@ -138,7 +133,7 @@ var reservedDirs = []string{spec.SkillsDirName, workspace.BaseConfigDirName}
 func (c *Context) dagFilesIn(dir string) ([]foundFile, error) {
 	opts := dagDiscoveryOptions(c.Config)
 	// Ownership is of files, so ask about a file the directory would hold.
-	owner, err := c.inProjectOf(filepath.Join(dir, ownerProbeFile))
+	owner, err := c.inProjectOf(filepath.Join(dir, ".dagu-owner-probe.yaml"))
 	if err != nil {
 		return nil, err
 	}
