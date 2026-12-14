@@ -10,7 +10,6 @@ import (
 	"net"
 	"os"
 	"path/filepath"
-	goruntime "runtime"
 	"strconv"
 	"testing"
 
@@ -150,27 +149,6 @@ func runWorkerCheckIn(t *testing.T, home string, args ...string) (string, error)
 	command.SetArgs(append(checkArgs(home), args...))
 	err := command.ExecuteContext(t.Context())
 	return out.String(), err
-}
-
-// freeSandboxUID returns the first ID of a range of size IDs from 64011 on
-// that holds no real, effective or supplementary ID of the test process.
-func freeSandboxUID(t *testing.T, size int) int {
-	t.Helper()
-	groups, err := os.Getgroups()
-	if err != nil && goruntime.GOOS != "windows" {
-		require.NoError(t, err)
-	}
-	taken := append([]int{os.Getuid(), os.Geteuid(), os.Getgid(), os.Getegid()}, groups...)
-	first := 64011
-	for moved := true; moved; {
-		moved = false
-		for _, id := range taken {
-			if id >= first && id < first+size {
-				first, moved = id+1, true
-			}
-		}
-	}
-	return first
 }
 
 // checkHome returns a DAGU_HOME with an empty config file.
