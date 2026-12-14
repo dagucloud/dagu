@@ -220,9 +220,12 @@ func ConnectionConsumers(dag *ir.DAG) []string {
 				add(ConnectionConsumerMCPServers)
 				for _, provider := range mcpServerCLIs(step) {
 					for _, cli := range agentcli.All() {
-						// A provider that is a reference names its CLI only
-						// when the step starts, so it needs every adapter.
-						if cli.ReachesGateway() && (cli.Name == provider || strings.Contains(provider, "${")) {
+						// A provider that is a reference, which only
+						// harness.run takes, names its CLI only when the
+						// step starts, so it needs every CLI whose
+						// harness.run attempts reach the gateway.
+						_, err := agentcli.Provider{Name: cli.Name, CLI: cli}.HarnessMCP()
+						if (cli.Name == provider && cli.ReachesGateway()) || (strings.Contains(provider, "${") && err == nil) {
 							add(mcpAdapterConsumer(cli.Name))
 						}
 					}

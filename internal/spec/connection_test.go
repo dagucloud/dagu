@@ -835,7 +835,7 @@ func TestHarnessConnectionUnused(t *testing.T) {
 llm: {connection: openai-team, model: gpt-5}
 steps:
   - action: harness.run
-    with: {provider: gemini, prompt: Review.}
+    with: {provider: amp, prompt: Review.}
 `,
 		"CustomHarness": `
 harnesses:
