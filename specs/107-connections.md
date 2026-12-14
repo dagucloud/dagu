@@ -217,8 +217,8 @@ a DAG names only in `mcp_servers` to a check-only request alone
 and `mcp_servers.claude`. The node status of such a step records the
 connections of its `mcp_servers` with the masked account, and its inline
 entries by name, with the outcome of the last call, and the counts of calls and refused calls, which the REST
-API returns, and a start that fails on one of them counts for the failure
-cause of its run ([Run Records](#run-records)). Not implemented yet: the
+API returns, and a start that fails on one of its connections counts for
+the failure cause of its run ([Run Records](#run-records)). Not implemented yet: the
 consumers `mcp_servers.<cli>` of other CLIs.
 
 Google documents that revoking a token ends the account's grant to every

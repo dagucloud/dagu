@@ -143,6 +143,54 @@ steps:
 	assert.Equal(t, dag.Steps[0].LLM.MCPServers, snapshot.Steps[0].LLM.MCPServers)
 }
 
+// The url and the header values of an inline entry are fields of their
+// step: a step output that they name orders the step after its producer,
+// and an agent.run step cannot refer to a secret in them, since it gets
+// none.
+func TestMCPServersInlineReferences(t *testing.T) {
+	t.Parallel()
+
+	dag, err := spec.LoadYAML(context.Background(), []byte(`
+steps:
+  - id: prep
+    run: printf 'URL=https://docs.example.com/mcp\n' >> "$DAGU_OUTPUT_FILE"
+    outputs:
+      - name: URL
+  - id: ask
+    action: chat.completion
+    with:
+      provider: openai
+      model: gpt-5
+      prompt: Hi.
+      mcp_servers:
+        - name: docs
+          url: ${steps.prep.outputs.URL}
+`))
+	require.NoError(t, err)
+	require.NotEmpty(t, dag.Steps[1].InferredDepends)
+	assert.Equal(t, "prep", dag.Steps[1].InferredDepends[0].Step)
+
+	_, err = spec.LoadYAML(context.Background(), []byte(`
+secrets:
+  - name: DOCS_KEY
+    provider: env
+    key: SRC_DOCS_KEY
+steps:
+  - id: review
+    action: agent.run
+    with:
+      provider: claude
+      connection: anthropic-main
+      model: m
+      prompt: Hi.
+      mcp_servers:
+        - name: docs
+          url: https://docs.example.com/mcp
+          headers: {x-api-key: "${DOCS_KEY}"}
+`))
+	require.ErrorContains(t, err, `step "review" refers to the secret "DOCS_KEY", which it does not get; an agent.run step gets no secret`)
+}
+
 // A tool name that the YAML reader takes as a number when it is plain
 // loads as a string when quoted, as the editor writes it
 // (ui/src/features/visual-editor/doc/ops/fields.ts readsAsNumber).
@@ -187,6 +235,7 @@ func TestMCPServersErrors(t *testing.T) {
 		{name: "InlineNameDagu", servers: "[{name: dagu, url: \"https://docs.example.com/mcp\"}]", field: "mcp_servers[0].name", wantErr: `the name "dagu" belongs to the tool bridge`},
 		{name: "InlineNameReference", servers: `[{name: "${NAME}", url: "https://docs.example.com/mcp"}]`, field: "mcp_servers[0].name", wantErr: "must be a literal name, not a reference"},
 		{name: "InlineScheme", servers: "[{name: docs, url: \"ftp://docs.example.com/mcp\"}]", field: "mcp_servers[0].url", wantErr: "expected the scheme http or https"},
+		{name: "InlineUserInfo", servers: "[{name: docs, url: \"https://user:key-secret@docs.example.com/mcp\"}]", field: "mcp_servers[0].url", wantErr: "must not have user information"},
 		{name: "InlineUnknownKey", servers: "[{name: docs, url: \"https://docs.example.com/mcp\", header: {}}]", wantErr: `unknown field "header". Did you mean "headers"?`},
 		{name: "InlineHeaderReserved", servers: "[{name: docs, url: \"https://docs.example.com/mcp\", headers: {Host: key-secret}}]", field: "mcp_servers[0].headers", wantErr: `header "host" is set by Dagu or is hop-by-hop`},
 		{name: "InlineHeaderNotString", servers: "[{name: docs, url: \"https://docs.example.com/mcp\", headers: {x-n: 5}}]", field: "mcp_servers[0].headers.x-n", wantErr: "a header value must be a string"},

@@ -388,7 +388,7 @@ An inline entry has these keys.
 | Key | Type | Rule |
 | --- | --- | --- |
 | `name` | string | Required. Follows the rule of a connection name in [Spec 107](107-connections.md#names). |
-| `url` | string | Required. The scheme MUST be `http` or `https`. |
+| `url` | string | Required. The scheme MUST be `http` or `https`. No user information: a credential goes in `headers`. |
 | `headers` | map | Optional. String values. A name and a value follow the rules of a header of a static connection in [Spec 095](095-mcp-servers.md#static-credentials). |
 | `tools` | list | Optional. As for an entry that names a connection. |
 | `unattended` | list | Optional. As for an entry that names a connection. |
@@ -673,7 +673,8 @@ These cases fail the step at run time.
 - a DAG of an entry of `dags` that Dagu cannot find
 - a `params` key that the schema does not declare
 - a tool DAG or a tool step that evaluates text that the model sets
-- an inline entry whose `url` is not `http` or `https` once resolved
+- an inline entry whose `url` is not `http` or `https`, or has user
+  information, once resolved
 - a tool in `tools` of an inline entry that the server does not list
 - an inline entry whose server lists more than 1,000 tools or 1,000 pages
 - a failed connection to an MCP server during the build of the catalog
