@@ -57,13 +57,13 @@ func fakeCLI(name string, sources ...string) func() ([]byte, error) {
 	})
 }
 
-// fakeCLIs are the fakes of the CLIs that agent.run drives, by name: each
-// builds testdata/<name>.go with testdata/fake.go, the runtime that every
-// fake shares.
+// fakeCLIs are the fakes of the CLIs that agent.run drives, by binary: the
+// fake of a CLI builds testdata/<name>.go with testdata/fake.go, the runtime
+// that every fake shares.
 var fakeCLIs = func() map[string]func() ([]byte, error) {
 	fakes := map[string]func() ([]byte, error){}
 	for _, cli := range drivenCLIs() {
-		fakes[cli.Name] = fakeCLI(cli.Name, cli.Name+".go", "fake.go")
+		fakes[cli.Harness.Binary] = fakeCLI(cli.Harness.Binary, cli.Name+".go", "fake.go")
 	}
 	return fakes
 }()
@@ -158,13 +158,13 @@ func newProjectWith(t *testing.T, host string, status int) *project {
 
 	dagu := harness.NewRunner(t)
 	require.NoError(t, os.MkdirAll(dagu.ProjectPath("bin"), 0o750))
-	for name, build := range fakeCLIs {
+	for binary, build := range fakeCLIs {
 		data, err := build()
 		require.NoError(t, err)
 		if runtime.GOOS == "windows" {
-			name += ".exe"
+			binary += ".exe"
 		}
-		require.NoError(t, os.WriteFile(dagu.ProjectPath(filepath.Join("bin", name)), data, 0o755)) //nolint:gosec // the fake CLI runs
+		require.NoError(t, os.WriteFile(dagu.ProjectPath(filepath.Join("bin", binary)), data, 0o755)) //nolint:gosec // the fake CLI runs
 	}
 	return &project{t: t, dagu: dagu, home: home, env: []string{
 		"DAGU_HOME=" + home, "DAGU_DATA_DIR=" + cfg.Paths.DataDir, "DAGU_EXPERIMENTAL_CONNECTIONS=true",

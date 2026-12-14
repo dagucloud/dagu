@@ -33,8 +33,8 @@ type ModelAdapter struct {
 	// Use sets the options of an attempt on a connection whose model is
 	// model, or "" when the attempt has none.
 	Use func(a *Attempt, model string)
-	// RelayOptions, when set, adds to options, the attempt's own copy, the
-	// options that point the CLI at the relay at baseURL.
+	// RelayOptions, when set, changes options, the attempt's own copy, so
+	// that they point the CLI at the relay at baseURL.
 	RelayOptions func(options map[string]any, baseURL string)
 	// Environ returns env with the relay at baseURL as the CLI's only route
 	// and secret as its only credential, and configDir as its config
