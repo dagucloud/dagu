@@ -4129,9 +4129,10 @@ func composeHandlerOn(inherited, current ir.HandlerOn) (ir.HandlerOn, error) {
 		if authored == nil || effective == nil {
 			continue
 		}
-		if authored.ExecutorConfig.Type != "harness" {
-			// A handler of another action names none of the skills of an
-			// inherited harness.run handler.
+		// A handler of another action, agent.run included, which compiles
+		// to harness, names none of the skills of an inherited harness.run
+		// handler.
+		if authored.ExecutorConfig.Type != "harness" || authored.AgentRun != nil {
 			if authored.ExecutorConfig.Type != "" {
 				effective.HarnessSkills = nil
 			}

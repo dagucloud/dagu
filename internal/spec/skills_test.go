@@ -556,4 +556,12 @@ handler_on:
 	require.Len(t, entries, 1)
 	require.Equal(t, "tone", entries[0].Name)
 	require.True(t, spec.StepNamesSkill(dag, dag.HandlerOn.Success.Name, "tone"))
+
+	// So does an agent.run handler, which compiles to harness.run.
+	agent := agentRunLLM + "handler_on:\n  success:\n    action: agent.run\n    with:\n      provider: claude\n      prompt: Reply\n      skills: [tone]\n" + child
+	dag, err = spec.LoadYAML(t.Context(), []byte(agent), spec.WithBaseConfigContent(base), spec.WithDAGsDir(dir), spec.WithAllowBuildErrors())
+	require.NoError(t, err)
+	require.NotNil(t, dag.HandlerOn.Success.AgentRun)
+	require.Empty(t, dag.HandlerOn.Success.HarnessSkills)
+	require.True(t, spec.StepNamesSkill(dag, dag.HandlerOn.Success.Name, "tone"))
 }
