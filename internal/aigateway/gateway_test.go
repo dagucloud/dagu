@@ -4,11 +4,9 @@
 package aigateway_test
 
 import (
-	"bufio"
 	"bytes"
 	"context"
 	"io"
-	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -379,42 +377,6 @@ func TestDo_IgnoresTheProxyEnv(t *testing.T) {
 	require.NotNil(t, failure)
 	assert.Equal(t, aigateway.ReasonUpstreamError, failure.Reason)
 	assert.Zero(t, viaProxy.Load())
-}
-
-// The gateway keeps no idle connection, so the transport never reads, nor
-// logs, bytes that a provider sends after its answer: the client closes the
-// connection once the answer is read.
-func TestDo_ClosesConnection(t *testing.T) {
-	t.Parallel()
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = ln.Close() })
-	closed := make(chan error, 1)
-	go func() {
-		c, err := ln.Accept()
-		if err != nil {
-			closed <- err
-			return
-		}
-		defer func() { _ = c.Close() }()
-		br := bufio.NewReader(c)
-		req, err := http.ReadRequest(br)
-		if err != nil {
-			closed <- err
-			return
-		}
-		_, _ = io.Copy(io.Discard, req.Body)
-		_, _ = io.WriteString(c, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 2\r\n\r\n{}")
-		_ = c.SetReadDeadline(time.Now().Add(5 * time.Second))
-		_, err = br.ReadByte()
-		closed <- err
-	}()
-	src := sourceFor("http://"+ln.Addr().String(), connection.ProtocolAnthropicMessages, connection.AuthXAPIKey)
-	sink := &recSink{}
-	_, failure := newGateway(t, src, testLimits(), nil).Do(context.Background(), request("/v1/messages", `{}`), sink)
-	require.Nil(t, failure)
-	assert.Equal(t, "{}", sink.body())
-	require.ErrorIs(t, <-closed, io.EOF, "the client closed the connection after the answer")
 }
 
 func TestDo_StreamsChunkByChunk(t *testing.T) {

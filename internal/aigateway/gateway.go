@@ -173,9 +173,7 @@ func newUpstreamClient(transport http.RoundTripper) *http.Client {
 }
 
 // newTransport builds the transport of the calls to the provider: TLS
-// verification on, no compression, and no proxy. It keeps no idle
-// connection, so it never reads, nor logs, bytes that a provider sends
-// after an answer, which can echo the key.
+// verification on, no compression, and no proxy.
 func newTransport(limits Limits) *http.Transport {
 	dialer := &net.Dialer{Timeout: limits.ConnectTimeout, KeepAlive: 30 * time.Second}
 	return &http.Transport{
@@ -185,11 +183,10 @@ func newTransport(limits Limits) *http.Transport {
 		TLSHandshakeTimeout:   limits.ConnectTimeout,
 		ResponseHeaderTimeout: limits.ResponseHeaderTimeout,
 		DisableCompression:    true,
-		// -1 closes each HTTP/1.1 connection after its answer. Unlike
-		// DisableKeepAlives, it sends no "connection: close", with which a
-		// provider can miss that a canceled call ended.
-		MaxIdleConnsPerHost: -1,
-		ForceAttemptHTTP2:   true,
+		ForceAttemptHTTP2:     true,
+		MaxIdleConns:          32,
+		MaxIdleConnsPerHost:   8,
+		IdleConnTimeout:       90 * time.Second,
 	}
 }
 
