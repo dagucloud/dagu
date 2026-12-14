@@ -875,9 +875,9 @@ paths:
               schema:
                 $ref: "#/components/schemas/Error"
 
-  # Service accounts. An admin manages every account. While projects are on,
-  # a manager of a project also manages each account whose only roles are
-  # grants on projects the caller manages; any other account is not found.
+  # Service accounts. An admin manages every account. A manager of a
+  # project also manages each account whose only roles are grants on
+  # projects the caller manages; any other account is not found.
   /service-accounts:
     get:
       summary: "List service accounts"
@@ -26768,7 +26768,7 @@ components:
             type: string
         all:
           type: boolean
-          description: "Shares the key with every project, and with each project created later. Only while projects are on."
+          description: "Shares the key with every project, and with each project created later."
 
     OAuthAppShares:
       type: object
