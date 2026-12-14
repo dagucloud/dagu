@@ -97,6 +97,20 @@ func TestMCPRecordWithoutServers(t *testing.T) {
 	assert.Equal(t, mcpUse{}, recorded())
 }
 
+// An agent.run step with mcp_servers gets a record of its connections, as
+// a chat.completion step does.
+func TestMCPRecordAgentRun(t *testing.T) {
+	t.Parallel()
+
+	step := ir.Step{Name: "review", AgentRun: &ir.AgentRun{Provider: "claude", MCPServers: []ir.MCPServer{{Connection: "docs"}}}}
+	ctx, recorded := watchMCP(context.Background(), step)
+	record := MCPRecordFrom(ctx)
+	require.NotNil(t, record)
+	record.Started("docs", "ops@example.com", nil)
+	record.Called("docs", "ok", true)
+	assert.Equal(t, []ir.NodeMCPConnection{{Name: "docs", Account: "ops@example.com", LastOutcome: "ok"}}, recorded().connections)
+}
+
 // mcpRecordStep returns a chat.completion step whose mcp_servers name
 // connections.
 func mcpRecordStep(connections ...string) ir.Step {

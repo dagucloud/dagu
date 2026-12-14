@@ -753,13 +753,12 @@ steps:
 	}
 }
 
-// A key of Spec 091 that this version does not read yet fails with an error
-// that names it, not with the unknown-field error.
+// A key of Spec 091 that this version does not read yet for the provider
+// fails with an error that names it, not with the unknown-field error.
 func TestAgentRunKeysOfLaterVersions(t *testing.T) {
 	t.Parallel()
 
 	for _, tc := range []struct{ with, field, key string }{
-		{"provider: claude\n      mcp_servers: [{ connection: tracker }]", "with.mcp_servers", "mcp_servers"},
 		{"provider: codex\n      mcp_servers: [{ connection: tracker }]", "with.mcp_servers", "mcp_servers"},
 	} {
 		_, err := loadAgentRunStep(t, t.TempDir(), "prompt: hello\n      "+tc.with)
@@ -992,7 +991,7 @@ steps:
 		want []string
 	}{
 		{"with: { provider: codex, mcp_servers: [] }", []string{"agent.run needs a prompt", mcp}},
-		{"output_schema: { type: string }\n    with: { provider: claude, prompt: hello, mcp_servers: [] }", []string{"output_schema must declare type: object", mcp}},
+		{"output_schema: { type: string }\n    with: { provider: codex, prompt: hello, mcp_servers: [] }", []string{"output_schema must declare type: object", mcp}},
 		{"timeout_sec: -1\n    with: { provider: codex, prompt: hello, mcp_servers: [] }", []string{"timeout_sec must be >= 0", mcp}},
 		{"outputs:\n      - name: tool_calls\n    with: { provider: codex, prompt: hello, mcp_servers: [] }", []string{`the output "tool_calls" of an agent.run step`, mcp}},
 	} {

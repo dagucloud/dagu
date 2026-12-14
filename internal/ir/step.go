@@ -342,8 +342,12 @@ func (s *Step) HasMultipleCommands() bool {
 }
 
 // MCPServers returns the entries of mcp_servers of the step when it is a
-// chat.completion step: nil without the key, and empty with an empty list.
+// chat.completion or an agent.run step: nil without the key, and empty with
+// an empty list.
 func (s Step) MCPServers() []MCPServer {
+	if s.AgentRun != nil {
+		return s.AgentRun.MCPServers
+	}
 	if s.ExecutorConfig.Type != ExecutorTypeChat || s.LLM == nil {
 		return nil
 	}

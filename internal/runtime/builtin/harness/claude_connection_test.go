@@ -134,17 +134,21 @@ func (l *lockedBuilder) String() string {
 	return l.b.String()
 }
 
-// modelConnections hands out the one model connection of a run.
+// modelConnections hands out the one model connection of a run, and the mcp
+// connection docs of the MCP gateway.
 type modelConnections struct {
 	runtime.Connections
 	conn *connection.Connection
 }
 
 func (c modelConnections) Connection(_ context.Context, name string) (*connection.Connection, error) {
-	if name != c.conn.Name {
-		return nil, connection.ErrNotFound
+	switch name {
+	case c.conn.Name:
+		return c.conn, nil
+	case gatewayConnection:
+		return &connection.Connection{Workspace: "ops", Name: name, Provider: connection.ProviderMCP}, nil
 	}
-	return c.conn, nil
+	return nil, connection.ErrNotFound
 }
 
 // modelKeys holds the key of anthropic-main and its endpoint for the

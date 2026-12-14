@@ -7,7 +7,7 @@ Partially implemented.
 `dagu validate` and the loader check an `agent.run` step. Dagu runs a step of the built-in provider
 `claude` or `codex` on a model connection in a local run and on a worker. The loader refuses a step
 that uses a part of the action that has no runtime yet, with an error that names the part: the key
-`mcp_servers` of any provider. A DAG with such a step does not load, so Dagu never saves, queues or
+`mcp_servers` of a `codex` step. A DAG with such a step does not load, so Dagu never saves, queues or
 runs it.
 
 The checks are:
@@ -99,8 +99,13 @@ that the step checked, in a work directory of its own.
 The key `with.sandbox` runs the CLI as [Spec 103](103-agent-sandbox.md#status) states, and a run
 that sets it goes only to a worker with a sandbox ([Spec 092](092-agent-workers.md#routing)).
 
-Not implemented: `codex` on Windows; the MCP gateway of the step; the other admission errors of Spec 093; and
-the UI contract.
+A `claude` step with `mcp_servers` in a local run reaches the MCP gateway of each attempt through
+the [Loopback Listener](095-mcp-servers.md#loopback-listener) of Spec 095, with the flags of
+[Flags of the claude provider](#flags-of-the-claude-provider) and the check at start of [Stream of
+claude](#stream-of-claude). No worker runs a DAG with such a step yet.
+
+Not implemented: `codex` on Windows; the MCP gateway of a `codex` step and of a step on a worker;
+the other admission errors of Spec 093; and the UI contract.
 
 [Spec 090](090-agent-tools.md) and [Spec 092](092-agent-workers.md) are its companions. Each open
 item has a default, or for `codex` a proposal. See [Open items](#open-items).

@@ -25,9 +25,11 @@ type claudeInvocation struct {
 	// tools holds the tool keys of the step. It is nil when the step has
 	// none.
 	tools *ir.AgentCLIConfig
-	// bridgeRules are the allow rules of the tools of the tool bridge. They
-	// are nil when the attempt has no bridge.
-	bridgeRules []string
+	// bridgeRules are the allow rules of the tools of the tool bridge, and
+	// gatewayRules those of the MCP gateway. Each is nil when the attempt
+	// has no such server.
+	bridgeRules  []string
+	gatewayRules []string
 	// mcpConfig is the path of the MCP config of the attempt.
 	mcpConfig string
 	// agentDir is the agent directory of the mounted skills. It is empty
@@ -46,7 +48,7 @@ type claudeInvocation struct {
 func claudeLaunch(in agentInvocation) agentCommand {
 	return agentCommand{args: claudeInvocation{
 		prompt: in.prompt, model: in.model, effort: in.effort, system: in.system,
-		tools: in.tools, bridgeRules: bridgeAllowRules(in.bridge),
+		tools: in.tools, bridgeRules: bridgeAllowRules(in.bridge), gatewayRules: gatewayAllowRules(in.gateway),
 		mcpConfig: in.bridgeConfig, agentDir: in.agentDir, maxTurns: in.maxTurns, jsonSchema: in.jsonSchema,
 	}.args()}
 }
@@ -86,7 +88,8 @@ func (c claudeInvocation) args() []string {
 }
 
 // toolArgs returns --tools with the built-in tools of the step, then the
-// allow rules of those tools and of the tool bridge, and the deny rules
+// allow rules of those tools, of the tool bridge and of the MCP gateway, and
+// the deny rules
 // (Spec 091, "Flags of the claude provider"). Each rule is one argument. The
 // shell tool is allowed only through its patterns.
 func (c claudeInvocation) toolArgs() []string {
@@ -122,7 +125,7 @@ func (c claudeInvocation) toolArgs() []string {
 		names = append(names, claudeSkillTool)
 		allow = append(allow, claudeSkillTool)
 	}
-	allow = append(allow, c.bridgeRules...)
+	allow = append(append(allow, c.bridgeRules...), c.gatewayRules...)
 	args := []string{"--tools", strings.Join(names, ",")}
 	if len(allow) > 0 {
 		args = append(append(args, "--allowedTools"), allow...)

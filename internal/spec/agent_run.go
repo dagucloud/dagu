@@ -30,8 +30,9 @@ var agentRunWithKeys = []string{
 }
 
 // agentRunPendingKeys lists the keys of Spec 091 that this version does not
-// read yet. A step with one fails with an error that names the key.
-var agentRunPendingKeys = []string{"mcp_servers"}
+// read yet for some providers. A step with one fails with an error that
+// names the key, unless agentRunReads reads it for the step's provider.
+var agentRunPendingKeys = []string{mcpServersKey}
 
 // agentRunAction is the name of the action.
 const agentRunAction = "agent.run"
@@ -343,12 +344,27 @@ func readAgentRun(ctx stepBuildContext, src agentRunSource, s *step) (*ir.AgentR
 	if s.Container != nil {
 		add(ir.NewValidationError("container", nil, fmt.Errorf("an agent.run step does not run in a container")))
 	}
+	if raw, present := src.raw[mcpServersKey]; present && agentRunReads(run.Provider, mcpServersKey) {
+		if raw == nil {
+			add(ir.NewValidationError(src.field(mcpServersKey), nil, fmt.Errorf("%s must be a list of entries, got null", mcpServersKey)))
+		} else {
+			run.MCPServers, err = parseMCPServers(raw, src.field(mcpServersKey))
+			add(err)
+		}
+	}
 	for _, key := range agentRunPendingKeys {
-		if src.has(key) {
+		if src.has(key) && !agentRunReads(run.Provider, key) {
 			run.PendingKeys = append(run.PendingKeys, key)
 		}
 	}
 	return run, errs
+}
+
+// agentRunReads reports whether this version reads the pending key of a step
+// of the agent provider: mcp_servers only for a provider whose CLI reaches
+// the MCP gateway.
+func agentRunReads(provider, key string) bool {
+	return key == mcpServersKey && ir.HasAgentMCPGateway(provider)
 }
 
 // compileAgentRunToolKeys checks the keys dags, tools and skills of a step,

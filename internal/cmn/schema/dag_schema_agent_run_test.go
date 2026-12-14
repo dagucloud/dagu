@@ -13,7 +13,7 @@ import (
 // refuses what they refuse: a provider that is not an agent provider, the
 // keys of a later version, a built-in tool that the provider lacks, the
 // rules of Spec 093 that need no catalog, and an output_schema that is not
-// closed. A codex step takes each key but a built-in tool.
+// closed. A codex step takes each key but a built-in tool and mcp_servers.
 func TestDAGSchemaAgentRun(t *testing.T) {
 	t.Parallel()
 
@@ -30,6 +30,7 @@ func TestDAGSchemaAgentRun(t *testing.T) {
 		step("", "provider: codex, dags: [{ name: lookup, params: { A: b } }], tools: {}, max_tool_calls: 5"),
 		step("", "provider: codex, skills: [tone]"),
 		step("", "provider: codex, max_tool_iterations: 3"),
+		step("", "provider: claude, mcp_servers: [docs, { connection: tracker, tools: [search], unattended: [search] }]"),
 		step("    output_schema: { type: object, additionalProperties: false, properties: {} }\n", "provider: codex"),
 		// The loader trims the provider with strings.TrimSpace.
 		step("", "provider: ' claude '"),
@@ -59,7 +60,8 @@ func TestDAGSchemaAgentRun(t *testing.T) {
 		step("", "provider: codex, tools: { builtin: {} }"),
 		// A byte order mark is not a space that the loader trims.
 		step("", "provider: \"\\ufeffclaude\""),
-		step("", "provider: claude, mcp_servers: [{ connection: tracker }]"),
+		step("", "provider: codex, mcp_servers: [{ connection: tracker }]"),
+		step("", "provider: claude, mcp_servers: [{ connection: tracker, bogus: 1 }]"),
 		step("", "provider: claude, connection: '${CONN}', model: m"),
 		step("", "provider: claude, connection: cle1"),
 		step("", "provider: claude, effort: extreme"),

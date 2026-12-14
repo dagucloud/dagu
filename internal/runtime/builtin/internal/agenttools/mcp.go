@@ -53,6 +53,7 @@ const (
 	mcpCatalogUnavailable runctx.MCPOutcome = "catalog_unavailable"
 	mcpRequestTooLarge    runctx.MCPOutcome = "request_too_large"
 	mcpInvalidArguments   runctx.MCPOutcome = "invalid_arguments"
+	mcpToolNotOffered     runctx.MCPOutcome = "tool_not_offered"
 )
 
 // mcpEmptyError is the text of a tool error that leaves the model no text.
@@ -249,19 +250,93 @@ func (b *mcpBinding) call(ctx context.Context, args string, resultMax int) (stri
 		text, errText = "", mcpErrorText(err)
 	}
 	// The bytes received are those of the message that the model gets.
-	received := len(toolMessage(text, errText, resultMax))
+	b.session.logCall(ctx, b.server.conn.Name, b.tool.Tool.Name, outcome, start, len(args), len(toolMessage(text, errText, resultMax)))
+	return text, err
+}
+
+// logCall writes the line of a call within the budget to the step log and
+// to the process log. connection is empty for a call of a name that the
+// gateway does not offer.
+func (s *MCPSession) logCall(ctx context.Context, connection, tool string, outcome runctx.MCPOutcome, start time.Time, sent, received int) {
 	ms := time.Since(start).Milliseconds()
-	_, _ = fmt.Fprintf(b.session.stepLog, "mcp call %s %s: %s in %d ms, %d bytes sent, %d bytes received\n",
-		b.server.conn.Name, b.tool.Tool.Name, outcome, ms, len(args), received)
-	logger.Info(ctx, "MCP gateway call",
+	attrs := []slog.Attr{
 		slog.String("action", "mcp_gateway_call"),
-		slog.String("connection", b.server.conn.Name),
-		tag.Tool(b.tool.Tool.Name),
 		slog.String("outcome", string(outcome)),
 		slog.Int64("ms", ms),
-		slog.Int("requestBytes", len(args)),
-		slog.Int("resultBytes", received))
-	return text, err
+		slog.Int("requestBytes", sent),
+		slog.Int("resultBytes", received),
+	}
+	if connection == "" {
+		// The name comes from the agent and can hold a secret of the
+		// attempt, which only the masked step log may show.
+		_, _ = fmt.Fprintf(s.stepLog, "mcp call %s: %s in %d ms, %d bytes sent, %d bytes received\n", tool, outcome, ms, sent, received)
+		logger.Info(ctx, "MCP gateway call", attrs...)
+		return
+	}
+	_, _ = fmt.Fprintf(s.stepLog, "mcp call %s %s: %s in %d ms, %d bytes sent, %d bytes received\n", connection, tool, outcome, ms, sent, received)
+	logger.Info(ctx, "MCP gateway call", append(attrs, slog.String("connection", connection), tag.Tool(tool))...)
+}
+
+// CallTool makes the call of the tool name that a CLI sent through the
+// listener, with the arguments args, and returns the text that the CLI gets
+// and whether it is an error. The text fits resultMax bytes; 0 sets no
+// limit. A name that the gateway does not offer gets tool_not_offered, after
+// the budget (Spec 095 Calls, Credentials).
+func (s *MCPSession) CallTool(ctx context.Context, name string, args json.RawMessage, resultMax int) (string, bool) {
+	text := string(args)
+	if text == "null" {
+		text = ""
+	}
+	binding := s.binding(name)
+	if binding == nil {
+		if !s.admit() {
+			return toolMessage("", budgetExhausted().Error(), resultMax), true
+		}
+		start := time.Now()
+		message := toolMessage("", refusal(mcpToolNotOffered, fmt.Sprintf("the MCP gateway offers no tool %q", name)).Error(), resultMax)
+		s.logCall(ctx, "", name, mcpToolNotOffered, start, len(text), len(message))
+		return message, true
+	}
+	result, err := binding.call(ctx, text, resultMax)
+	if err != nil {
+		return toolMessage("", mcpErrorText(err), resultMax), true
+	}
+	return result, false
+}
+
+// binding returns the binding of the offered tool name, or nil.
+func (s *MCPSession) binding(name string) *mcpBinding {
+	for _, server := range s.servers {
+		for _, tool := range server.tools {
+			if tool.Name == name {
+				return &mcpBinding{session: s, server: server, tool: tool}
+			}
+		}
+	}
+	return nil
+}
+
+// offered returns the tools that the session offers, in the order of its
+// servers and their catalogs.
+func (s *MCPSession) offered() []MCPTool {
+	var tools []MCPTool
+	for _, server := range s.servers {
+		tools = append(tools, server.tools...)
+	}
+	return tools
+}
+
+// admit counts a call against the budget, and reports whether it is within
+// the budget.
+func (s *MCPSession) admit() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.calls++
+	if s.calls > mcpBudget {
+		s.past++
+		return false
+	}
+	return true
 }
 
 // jsonObject reports whether text is a JSON object.
@@ -273,15 +348,8 @@ func jsonObject(text string) bool {
 // decide returns the result of a call and its verdict: the first refusal
 // in the order of Spec 095 Credentials, or the server's answer.
 func (s *MCPSession) decide(ctx context.Context, b *mcpBinding, args string, resultMax int) (string, mcpVerdict, error) {
-	s.mu.Lock()
-	s.calls++
-	over := s.calls > mcpBudget
-	if over {
-		s.past++
-	}
-	s.mu.Unlock()
-	if over {
-		return "", mcpVerdict{outcome: mcpBudgetExhausted}, refusal(mcpBudgetExhausted, fmt.Sprintf("the attempt made the %d calls that the gateway allows", mcpBudget))
+	if !s.admit() {
+		return "", mcpVerdict{outcome: mcpBudgetExhausted}, budgetExhausted()
 	}
 	if len(args) > mcpMaxArguments {
 		return "", mcpVerdict{outcome: mcpRequestTooLarge}, refusal(mcpRequestTooLarge, fmt.Sprintf("the arguments are over %d MiB", mcpMaxArguments>>20))
@@ -464,6 +532,11 @@ func mcpErrorText(err error) string {
 		return cerr.Error() + "; retry after " + cerr.RetryAfter
 	}
 	return err.Error()
+}
+
+// budgetExhausted is the refusal of a call past the budget.
+func budgetExhausted() *runctx.MCPCallError {
+	return refusal(mcpBudgetExhausted, fmt.Sprintf("the attempt made the %d calls that the gateway allows", mcpBudget))
 }
 
 func refusal(outcome runctx.MCPOutcome, text string) *runctx.MCPCallError {

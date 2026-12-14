@@ -248,6 +248,16 @@ func HasAgentSkillTools(provider string) bool {
 	return slices.Contains(agentSkillToolProviders, provider)
 }
 
+// agentMCPGatewayProviders lists the agent providers whose CLI this version
+// connects to the MCP gateway of Spec 095.
+var agentMCPGatewayProviders = []string{"claude"}
+
+// HasAgentMCPGateway reports whether an agent.run step of the agent provider
+// takes mcp_servers in this version.
+func HasAgentMCPGateway(provider string) bool {
+	return slices.Contains(agentMCPGatewayProviders, provider)
+}
+
 // HarnessModelConnection is the model connection that one attempt of a
 // harness.run step uses.
 type HarnessModelConnection struct {

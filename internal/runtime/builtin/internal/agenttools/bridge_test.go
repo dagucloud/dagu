@@ -598,8 +598,8 @@ func requireStoppedServing(t *testing.T, b *Bridge) {
 }
 
 func activeConns(b *Bridge) int {
-	b.mu.Lock()
-	defer b.mu.Unlock()
+	b.connMu.Lock()
+	defer b.connMu.Unlock()
 	active := 0
 	for _, state := range b.conns {
 		if state == http.StateActive {
