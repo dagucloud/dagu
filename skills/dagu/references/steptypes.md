@@ -1801,7 +1801,7 @@ Container support:
 - Use step-level `container:` when only that step needs a container, or when it needs a different container from the root-level container.
 - Step-level `container:` takes precedence for that step.
 - The selected provider binary must exist inside the container that runs the step.
-- `with.stdin` and custom `prompt_mode: stdin` are rejected for containerized harness steps.
+- A containerized harness step reads `with.stdin` and a `prompt_mode: stdin` prompt as on the host.
 - Do not set `container.name` for step-level image-mode harness steps. Use `container.exec` when the step must run inside an existing container.
 - Docker or Podman is selected by the Dagu service process, not by a DAG YAML field.
 
