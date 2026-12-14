@@ -1008,7 +1008,7 @@ func TestLoadDAG(t *testing.T) {
 		loaded, err := handler.loadDAG(context.Background(), task)
 		require.NoError(t, err)
 		t.Cleanup(loaded.cleanup)
-		assert.Equal(t, []ir.SkillEntry{{Name: "tone", Description: "Voice", Body: "Be kind.\n", Hash: "h1"}}, loaded.dag.Steps[0].LLM.Skills)
+		assert.Equal(t, []ir.SkillEntry{{Name: "tone", Description: "Voice", Hash: "h1"}}, loaded.dag.Steps[0].LLM.Skills)
 	})
 
 	// A task that names its parent's DAG and a worker, but lost the handler

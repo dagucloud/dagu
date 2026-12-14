@@ -47,30 +47,27 @@ const (
 // inside it.
 const agentDirName = "agent"
 
-// skillsDirFunc returns the skills directory that holds the version of entry
-// that a step names.
-type skillsDirFunc func(ctx context.Context, entry ir.SkillEntry) (string, error)
-
-// mountSkills copies the whole folder of each skill from skillsDir into
-// <agent directory>/.claude/skills/<name>/, in a new folder of the attempt
-// that the CLI of step can read and cannot change. Each skill must still have
-// the version that the run names: a skill that changed, is gone or is refused
-// fails the mount, and so does the end of ctx. It returns the agent directory,
-// or "" when there is no skill, and the func that removes the folder of the
-// attempt. The caller calls that func after a failed mount too.
-func mountSkills(ctx context.Context, step *sandbox.Step, skillsDir skillsDirFunc, skills []ir.SkillEntry) (string, func() error, error) {
-	if len(skills) == 0 {
-		return "", func() error { return nil }, nil
-	}
+// mountSkills reads each skill of the step stepName as it is now and copies
+// its whole folder into <agent directory>/.claude/skills/<name>/, in a new
+// folder of the attempt that the CLI of step can read and cannot change. A
+// skill that is gone or refused fails the mount, and so does the end of ctx.
+// It returns the agent directory, or "" when there is no skill, the skills
+// that it mounted, and the func that removes the folder of the attempt. The
+// caller calls that func after a failed mount too.
+func mountSkills(ctx context.Context, step *sandbox.Step, stepName string, entries []ir.SkillEntry) (string, []*skill.Skill, func() error, error) {
 	noop := func() error { return nil }
-	if skillsDir == nil {
-		return "", noop, errors.New("this run has no skills directory to mount the skills from")
+	if len(entries) == 0 {
+		return "", nil, noop, nil
+	}
+	skills, err := runtime.ReadStepSkills(ctx, stepName, entries)
+	if err != nil {
+		return "", nil, noop, err
 	}
 	dir, remove, err := step.ReadOnlyDir("dagu-claude-agent-")
 	if err != nil {
-		return "", noop, fmt.Errorf("create the agent directory: %w", err)
+		return "", nil, noop, fmt.Errorf("create the agent directory: %w", err)
 	}
-	err = copySkills(ctx, dir, skillsDir, skills)
+	err = copySkills(ctx, dir, skills)
 	if err == nil {
 		err = step.ShareReadOnlyTree(ctx, dir)
 	}
@@ -79,29 +76,21 @@ func mountSkills(ctx context.Context, step *sandbox.Step, skillsDir skillsDirFun
 		err = ctx.Err()
 	}
 	if err != nil {
-		return "", remove, err
+		return "", nil, remove, err
 	}
-	return filepath.Join(dir, agentDirName), remove, nil
+	return filepath.Join(dir, agentDirName), skills, remove, nil
 }
 
 // copySkills writes the files of each skill below the agent directory in dir.
 // Every write stays in dir, whatever the name of a file.
-func copySkills(ctx context.Context, dir string, skillsDir skillsDirFunc, skills []ir.SkillEntry) error {
+func copySkills(ctx context.Context, dir string, skills []*skill.Skill) error {
 	root, err := os.OpenRoot(dir)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = root.Close() }()
-	for _, entry := range skills {
+	for _, sk := range skills {
 		if err := ctx.Err(); err != nil {
-			return err
-		}
-		from, err := skillsDir(ctx, entry)
-		if err != nil {
-			return err
-		}
-		sk, err := skill.NewStore(from).ReadVersion(ctx, entry.Name, entry.Hash)
-		if err != nil {
 			return err
 		}
 		folder := path.Join(agentDirName, claudeSkillsDir, sk.Name)
@@ -154,14 +143,15 @@ func (c ctxReader) Read(p []byte) (int, error) {
 }
 
 // mountSkills mounts the skills of an attempt as the dialect of the step's
-// provider does. A stop of the step ends the mount as the end of ctx does,
-// with the reason interrupted. The error of a failed mount holds no value of
-// masker. The caller calls the returned func after a failed mount too.
-func (a *agentHarness) mountSkills(ctx context.Context, skills []ir.SkillEntry, masker *masking.Masker) (string, func() error, error) {
+// provider does, and returns the record of the skills that it mounted. A stop
+// of the step ends the mount as the end of ctx does, with the reason
+// interrupted. The error of a failed mount holds no value of masker. The
+// caller calls the returned func after a failed mount too.
+func (a *agentHarness) mountSkills(ctx context.Context, skills []ir.SkillEntry, masker *masking.Masker) (string, []ir.SkillDefinition, func() error, error) {
 	a.mu.Lock()
 	if a.stopRequested {
 		a.mu.Unlock()
-		return "", func() error { return nil }, executor.NewAgentError(executor.AgentKindError, 1, reasonInterrupted, context.Canceled)
+		return "", nil, func() error { return nil }, executor.NewAgentError(executor.AgentKindError, 1, reasonInterrupted, context.Canceled)
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	a.skillCancel = cancel
@@ -172,54 +162,24 @@ func (a *agentHarness) mountSkills(ctx context.Context, skills []ir.SkillEntry, 
 		a.skillCancel = nil
 		a.mu.Unlock()
 	}()
-	dir, remove, err := a.dialect.mountSkills(ctx, sandbox.FromContext(ctx), stepSkillsDir(ctx, a.step.Name), skills)
+	dir, mounted, remove, err := a.dialect.mountSkills(ctx, sandbox.FromContext(ctx), a.step.Name, skills)
 	if err != nil {
 		reason := reasonSkillsMount
 		if ctx.Err() != nil {
 			reason = reasonInterrupted
 		}
-		return "", remove, executor.NewAgentError(executor.AgentKindError, 1, reason, errors.New(masker.MaskString(err.Error())))
+		return "", nil, remove, executor.NewAgentError(executor.AgentKindError, 1, reason, errors.New(masker.MaskString(err.Error())))
 	}
-	return dir, remove, nil
-}
-
-// errChildSkillsOnWorker fails the mount of a step of a child DAG that runs
-// in the process of a worker.
-var errChildSkillsOnWorker = errors.New("a step of a child DAG that runs in the process of a worker cannot mount skills yet; only a step of the DAG that the coordinator dispatched can")
-
-// stepSkillsDir returns where the step stepName finds its skills: the source
-// of skill files of the run, or else its skills directory. On a worker, a
-// run without a source is a child DAG in the process of the worker, whose
-// skills the coordinator does not serve yet. It is nil when the run has
-// neither.
-func stepSkillsDir(ctx context.Context, stepName string) skillsDirFunc {
-	rCtx, ok := runtime.LookupDAGContext(ctx)
-	switch {
-	case !ok:
-		return nil
-	case rCtx.SkillFiles != nil:
-		var dagName string
-		if rCtx.DAG != nil {
-			dagName = rCtx.DAG.Name
-		}
-		return func(ctx context.Context, entry ir.SkillEntry) (string, error) {
-			return rCtx.SkillFiles.SkillsDir(ctx, dagName, stepName, entry)
-		}
-	case rCtx.LogWriterFactory != nil:
-		return func(context.Context, ir.SkillEntry) (string, error) { return "", errChildSkillsOnWorker }
-	case rCtx.SkillsDir != "":
-		return func(context.Context, ir.SkillEntry) (string, error) { return rCtx.SkillsDir, nil }
-	}
-	return nil
+	return dir, skillDefinitions(mounted, masker), remove, nil
 }
 
 // skillDefinitions returns the record of skills, with the secret values of
 // the run masked in each description.
-func skillDefinitions(skills []ir.SkillEntry, masker *masking.Masker) []ir.SkillDefinition {
+func skillDefinitions(skills []*skill.Skill, masker *masking.Masker) []ir.SkillDefinition {
 	var definitions []ir.SkillDefinition
-	for _, entry := range skills {
+	for _, sk := range skills {
 		definitions = append(definitions, ir.SkillDefinition{
-			Name: entry.Name, Description: masker.MaskString(entry.Description), Hash: entry.Hash,
+			Name: sk.Name, Description: masker.MaskString(sk.Meta.Description), Hash: sk.Hash,
 		})
 	}
 	return definitions

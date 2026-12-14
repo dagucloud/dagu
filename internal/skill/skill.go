@@ -61,8 +61,8 @@ const (
 	// MaxSkillsPerStep and CatalogTokenBudget limit the skills of one step.
 	MaxSkillsPerStep   = 20
 	CatalogTokenBudget = 2000
-	// MaxStepTextBytes limits the text that a run keeps of the skills of one
-	// step: the bodies and the files that read_skill_file returns.
+	// MaxStepTextBytes limits the text that a step reads of its skills: the
+	// bodies and the files that read_skill_file returns.
 	MaxStepTextBytes = 4 << 20
 )
 
@@ -255,6 +255,24 @@ func (s *Skill) File(path string) (File, bool) {
 
 // Stats returns the sizes of the body of SKILL.md.
 func (s *Skill) Stats() Stats { return s.stats }
+
+// StepTextBytes returns the size of the text that a step reads of the skill:
+// the body of SKILL.md and the files that read_skill_file returns.
+func (s *Skill) StepTextBytes() int {
+	n := s.stats.BodyBytes
+	for _, f := range s.Files {
+		if IsReadable(f.Path) && f.Size <= MaxReadFileBytes {
+			n += int(f.Size)
+		}
+	}
+	return n
+}
+
+// CatalogLineBytes returns the size of the line "- <name>: <description>" of
+// a skill in the catalog of a step, with its line end.
+func CatalogLineBytes(name, description string) int {
+	return len("- ") + len(name) + len(": ") + len(description) + 1
+}
 
 // Stats holds the sizes of a body.
 type Stats struct {

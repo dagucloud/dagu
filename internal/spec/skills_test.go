@@ -70,7 +70,7 @@ func TestSkillEntriesLoadTheFiles(t *testing.T) {
 	require.Len(t, cfg.Skills, 2)
 	assert.Equal(t, "refund-policy", cfg.Skills[0].Name)
 	assert.Equal(t, "Refund rules", cfg.Skills[0].Description)
-	assert.Equal(t, "Refund in 30 days.\n", cfg.Skills[0].Body)
+	assert.Len(t, cfg.Skills[0].Hash, 64)
 	assert.Equal(t, "tone", cfg.Skills[1].Name)
 }
 
@@ -105,18 +105,15 @@ func writeSkillFiles(t *testing.T, dir, name string, files map[string]string) {
 	}
 }
 
-// The run keeps the name, the description, the hash and the body of a skill,
-// and the files that read_skill_file serves: the text of references/ and
-// scripts/, and only the size of a file above the limit of the tool.
-func TestSkillSnapshotHoldsTheFilesThatTheModelReads(t *testing.T) {
+// The DAG of the run names each skill by its name, its description and its
+// hash, and holds no body and no file of the skill (Spec 090, "Skill list").
+func TestSkillEntryHoldsNoContent(t *testing.T) {
 	t.Parallel()
 
 	dir := t.TempDir()
 	writeSkill(t, dir, "tone", skillFile("tone", "Rules of the voice", "Be kind.\n"))
 	writeSkillFiles(t, dir, "tone", map[string]string{
 		"references/words.md":  "Use the word thanks.\n",
-		"references/big.md":    strings.Repeat("x", skill.MaxReadFileBytes+1),
-		"references/.gitkeep":  "",
 		"scripts/check.sh":     "echo ok\n",
 		"assets/template.docx": "binary bytes",
 	})
@@ -124,23 +121,15 @@ func TestSkillSnapshotHoldsTheFilesThatTheModelReads(t *testing.T) {
 	dag, err := spec.LoadYAML(t.Context(), []byte(skillChatHead+"      skills: [tone]\n"), spec.WithDAGsDir(dir))
 	require.NoError(t, err)
 	entry := dag.Steps[0].LLM.Skills[0]
+	assert.Equal(t, "tone", entry.Name)
+	assert.Equal(t, "Rules of the voice", entry.Description)
 	assert.Len(t, entry.Hash, 64)
-	assert.Equal(t, "Be kind.\n", entry.Body)
-	require.Len(t, entry.Files, 3)
-	assert.Equal(t, "references/big.md", entry.Files[0].Path)
-	assert.Equal(t, int64(skill.MaxReadFileBytes+1), entry.Files[0].Size)
-	assert.Nil(t, entry.Files[0].Text)
-	assert.Equal(t, "references/words.md", entry.Files[1].Path)
-	require.NotNil(t, entry.Files[1].Text)
-	assert.Equal(t, "Use the word thanks.\n", *entry.Files[1].Text)
-	assert.Len(t, entry.Files[1].SHA256, 64)
-	assert.Equal(t, "scripts/check.sh", entry.Files[2].Path)
 
 	data, err := json.Marshal(dag)
 	require.NoError(t, err)
-	assert.NotContains(t, string(data), "template.docx")
-	assert.NotContains(t, string(data), `"path":"SKILL.md"`)
-	assert.NotContains(t, string(data), strings.Repeat("x", 100))
+	for _, content := range []string{"Be kind.", "Use the word thanks.", "echo ok", "template.docx", "references/words.md"} {
+		assert.NotContains(t, string(data), content)
+	}
 }
 
 // A skill folder that is a link is refused, so a skill never reads a folder
@@ -332,11 +321,7 @@ func TestRebuildKeepsTheSkillsOfTheRun(t *testing.T) {
 	rebuilt, err := spec.RebuildFromYAML(t.Context(), &stored)
 	require.NoError(t, err)
 	require.Len(t, rebuilt.Steps[0].LLM.Skills, 1)
-	kept := rebuilt.Steps[0].LLM.Skills[0]
-	assert.Equal(t, "Be kind.\n", kept.Body)
-	require.Len(t, kept.Files, 1)
-	require.NotNil(t, kept.Files[0].Text)
-	assert.Equal(t, "Use the word thanks.\n", *kept.Files[0].Text)
+	assert.Equal(t, loaded.Steps[0].LLM.Skills, rebuilt.Steps[0].LLM.Skills)
 }
 
 // Only chat.completion offers skills to its model. Another action that takes
@@ -403,7 +388,7 @@ func TestSkillsListInWithAndInTheLLMBlock(t *testing.T) {
 func TestLoadTakesTheSkillsOfTheRun(t *testing.T) {
 	t.Parallel()
 
-	received := []ir.SkillEntry{{Name: "tone", Description: "Voice", Body: "Be kind.\n", Hash: "h1"}}
+	received := []ir.SkillEntry{{Name: "tone", Description: "Voice", Hash: "h1"}}
 	cfg, err := loadSkillDAG(t, "      skills: [tone]\n", spec.WithSkills(received))
 	require.NoError(t, err)
 	assert.Equal(t, received, cfg.Skills)

@@ -110,10 +110,10 @@ func (s *Store) ReadContext(ctx context.Context, name string) (*Skill, error) {
 	return ReadContext(ctx, s.Dir(name))
 }
 
-// ReadVersion reads the skill name and checks that it is valid and has the
-// version hash. A skill that is gone, refused or changed is an error that
-// names the skill and no folder. The end of ctx stops the read.
-func (s *Store) ReadVersion(ctx context.Context, name, hash string) (*Skill, error) {
+// ReadValid reads the skill name as it is now and checks that it is valid. A
+// skill that is gone or refused is an error that names the skill and no
+// folder. The end of ctx stops the read.
+func (s *Store) ReadValid(ctx context.Context, name string) (*Skill, error) {
 	sk, err := s.ReadContext(ctx, name)
 	switch {
 	case errors.Is(err, ErrNotFound):
@@ -133,13 +133,6 @@ func (s *Store) ReadVersion(ctx context.Context, name, hash string) (*Skill, err
 		}
 		return nil, fmt.Errorf("skill %q is refused because it no longer follows the Agent Skills format: rules %s",
 			name, strings.Join(rules, ", "))
-	}
-	if hash == "" {
-		return nil, fmt.Errorf("the run names no version of the skill %q", name)
-	}
-	if sk.Hash != hash {
-		return nil, fmt.Errorf("skill %q changed after the run took version %s; start a new run to use the skill as it is now",
-			name, hash)
 	}
 	return sk, nil
 }

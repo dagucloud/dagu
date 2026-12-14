@@ -664,7 +664,7 @@ func TestAgentRunSkills(t *testing.T) {
 	skills := dag.Steps[0].AgentRun.CLI.Skills
 	require.Len(t, skills, 1)
 	assert.Equal(t, "tone", skills[0].Name)
-	assert.Equal(t, "Be kind.\n", skills[0].Body)
+	assert.Equal(t, "Voice", skills[0].Description)
 	assert.NotEmpty(t, skills[0].Hash, "the run names the version of the skill")
 
 	dag, err = loadAgentRunStep(t, dir, "prompt: hello\n      provider: claude\n      skills: []")

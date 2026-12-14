@@ -12108,8 +12108,8 @@ func (b0 RemoveWorkerResponse_builder) Build() *RemoveWorkerResponse {
 	return m0
 }
 
-// Request message for the files of one version of a skill. The identity
-// fields are those of RelayOpen.
+// Request message for the files of a skill. The identity fields are those
+// of RelayOpen.
 type FetchSkillFilesRequest struct {
 	state                 protoimpl.MessageState `protogen:"opaque.v1"`
 	xxx_hidden_WorkerId   string                 `protobuf:"bytes,1,opt,name=worker_id,json=workerId,proto3"`

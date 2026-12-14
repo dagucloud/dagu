@@ -67,9 +67,8 @@ without the sandbox of Spec 103, which needs Linux.
 
 The [Skills](#skills) of a `claude` step in a local run: the mount with `--add-dir`, the tool `Skill`,
 the modes with and without isolation, the reason `skills_mount`, and `skillDefinitions` in the record
-of the step. The embedded engine API gives its runs no skills directory yet, so a step with skills
-fails there with `skills_mount` before its CLI starts. The tools of a `codex` step read the skills
-as for `chat.completion` ([Spec 090](090-agent-tools.md#status)).
+of the step. The tools of a `codex` step read the skills as for `chat.completion` ([Spec
+090](090-agent-tools.md#status)).
 
 The [tool bridge](#tool-bridge) serves the entries of `dags`: its lifetime, address,
 authentication, list and call, names and limits, with `max_tool_calls` and its default of 100 calls

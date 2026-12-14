@@ -10,12 +10,10 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"regexp"
 	"strconv"
 	"strings"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/runctx"
 	"github.com/dagucloud/dagu/v2/internal/serviceregistry"
 	"github.com/dagucloud/dagu/v2/internal/skill"
@@ -58,15 +56,15 @@ func (cli *clientImpl) FetchSkillFiles(ctx context.Context, owner serviceregistr
 }
 
 // NewSkillFiles returns the source of the skill files of one attempt of a
-// run on a worker, and the func that removes the files it keeps. It fetches
-// each version of a skill from the coordinator once, into a folder that
-// only the worker can write, and gives every later execution of a step that
-// folder; the mount checks the version again each time. run and claimToken
-// prove the attempt that asks.
+// run on a worker, and the func that removes the files it keeps. Each time a
+// step asks for a skill, it asks the coordinator for the version that the
+// skill has now, and names the version that it keeps. It keeps each version
+// that the coordinator sends in a folder that only the worker can write.
+// run and claimToken prove the attempt that asks.
 func NewSkillFiles(client SkillFilesClient, owner serviceregistry.HostInfo, run WorkerAttempt, claimToken string) (runctx.SkillFiles, func() error) {
 	s := &skillFiles{
 		client: client, owner: owner, run: run, claimToken: claimToken, timeout: skillTransferTimeout,
-		lock: make(chan struct{}, 1), fetched: make(map[string]bool),
+		lock: make(chan struct{}, 1), kept: make(map[string]keptSkill),
 	}
 	return s, s.remove
 }
@@ -79,21 +77,26 @@ type skillFiles struct {
 	// timeout bounds the transfer of one skill.
 	timeout time.Duration
 
-	// lock serializes the fetches, and guards dir and fetched.
+	// lock serializes the fetches, and guards dir and kept.
 	lock chan struct{}
-	// dir holds a skills directory for each version, named by its hash. It
-	// is created at the first fetch.
-	dir     string
-	fetched map[string]bool
+	// dir holds a skills directory for each version that the coordinator
+	// sent. It is created at the first fetch.
+	dir string
+	// kept is the last version of each skill that the coordinator sent, by
+	// name.
+	kept map[string]keptSkill
 }
 
-// skillHash is the form of the hash of a version of a skill, which names its
-// folder.
-var skillHash = regexp.MustCompile(`^[0-9a-f]{64}$`)
+// keptSkill is a version of a skill that the worker keeps: the skills
+// directory that holds it, and its hash.
+type keptSkill struct {
+	root string
+	hash string
+}
 
-func (s *skillFiles) SkillsDir(ctx context.Context, dagName, stepName string, entry ir.SkillEntry) (string, error) {
-	if !skillHash.MatchString(entry.Hash) || !skill.IsSafeFolderName(entry.Name) {
-		return "", fmt.Errorf("the run names no valid version of the skill %q", entry.Name)
+func (s *skillFiles) SkillsDir(ctx context.Context, dagName, stepName, name string) (string, error) {
+	if !skill.IsSafeFolderName(name) {
+		return "", fmt.Errorf("the run names no valid skill %q", name)
 	}
 	select {
 	case s.lock <- struct{}{}:
@@ -104,50 +107,68 @@ func (s *skillFiles) SkillsDir(ctx context.Context, dagName, stepName string, en
 	if s.dir == "" {
 		dir, err := os.MkdirTemp("", "dagu-skill-files-")
 		if err != nil {
-			return "", fmt.Errorf("skill %q: create the folder of the skill files: %w", entry.Name, err)
+			return "", fmt.Errorf("skill %q: create the folder of the skill files: %w", name, err)
 		}
 		s.dir = dir
 	}
-	root := filepath.Join(s.dir, entry.Hash)
-	key := entry.Hash + "/" + entry.Name
-	if s.fetched[key] {
-		return root, nil
-	}
-	folder := filepath.Join(root, entry.Name)
-	err := s.fetch(ctx, dagName, stepName, entry, folder)
-	if err == nil {
-		// The whole version is checked before a mount reads any of it.
-		if _, err = skill.NewStore(root).ReadVersion(ctx, entry.Name, entry.Hash); err != nil {
-			err = fmt.Errorf("the files that the coordinator sent: %w", err)
-		}
-	}
+	kept := s.kept[name]
+	root, err := os.MkdirTemp(s.dir, "version-")
 	if err != nil {
-		return "", errors.Join(err, os.RemoveAll(folder))
+		return "", fmt.Errorf("skill %q: create the folder of the skill files: %w", name, err)
 	}
-	s.fetched[key] = true
+	sent, err := s.fetch(ctx, dagName, stepName, name, kept.hash, filepath.Join(root, name))
+	if err != nil {
+		return "", errors.Join(err, os.RemoveAll(root))
+	}
+	if sent == 0 {
+		// The skill still has the version that the worker keeps, which the
+		// step reads after a check of its files.
+		if err := os.RemoveAll(root); err != nil {
+			return "", fmt.Errorf("skill %q: remove an empty folder of the skill files: %w", name, err)
+		}
+		sk, err := skill.NewStore(kept.root).ReadValid(ctx, name)
+		if err == nil && sk.Hash != kept.hash {
+			err = fmt.Errorf("skill %q: the files that the worker keeps changed", name)
+		}
+		if err != nil {
+			return "", err
+		}
+		return kept.root, nil
+	}
+	// The whole version is checked before a step reads any of it.
+	sk, err := skill.NewStore(root).ReadValid(ctx, name)
+	if err != nil {
+		return "", errors.Join(fmt.Errorf("the files that the coordinator sent: %w", err), os.RemoveAll(root))
+	}
+	s.kept[name] = keptSkill{root: root, hash: sk.Hash}
 	return root, nil
 }
 
-// fetch writes the files of entry that the coordinator sends into folder. A
-// transfer that outlasts its timeout fails.
-func (s *skillFiles) fetch(ctx context.Context, dagName, stepName string, entry ir.SkillEntry, folder string) error {
+// fetch writes the files of the skill name that the coordinator sends into
+// folder, and returns how many it wrote. The coordinator sends none when the
+// skill still has the version held. A transfer that outlasts its timeout
+// fails.
+func (s *skillFiles) fetch(ctx context.Context, dagName, stepName, name, held, folder string) (int, error) {
 	transferCtx, cancel := context.WithTimeout(ctx, s.timeout)
 	defer cancel()
 	stream, err := s.client.FetchSkillFiles(transferCtx, s.owner, &coordinatorv1.FetchSkillFilesRequest{
 		WorkerId: s.run.WorkerID, AttemptKey: s.run.AttemptKey, AttemptId: s.run.AttemptID, ClaimToken: s.claimToken,
-		DagName: dagName, StepName: stepName, SkillName: entry.Name, SkillHash: entry.Hash,
+		DagName: dagName, StepName: stepName, SkillName: name, SkillHash: held,
 	})
+	var sent int
 	if err == nil {
-		err = writeSkillStream(stream, folder)
+		sent, err = writeSkillStream(stream, folder)
 	}
 	switch {
+	case err == nil && sent == 0 && held == "":
+		return 0, fmt.Errorf("skill %q: the coordinator sent no file of the skill", name)
 	case err == nil:
-		return nil
+		return sent, nil
 	// The stream can report the deadline before transferCtx records it.
 	case ctx.Err() == nil && (errors.Is(transferCtx.Err(), context.DeadlineExceeded) || status.Code(err) == codes.DeadlineExceeded):
-		return fmt.Errorf("skill %q: the coordinator did not send the files within %s", entry.Name, s.timeout)
+		return sent, fmt.Errorf("skill %q: the coordinator did not send the files within %s", name, s.timeout)
 	}
-	return skillFilesError(entry.Name, err)
+	return sent, skillFilesError(name, err)
 }
 
 // remove removes the files that the source keeps.
@@ -160,50 +181,51 @@ func (s *skillFiles) remove() error {
 	return os.RemoveAll(s.dir)
 }
 
-// writeSkillStream writes each file that the stream carries into folder.
-// The coordinator is not trusted: a path must be one that a skill can hold,
-// must not differ from another of the skill only by case or Unicode
-// normalization, which a file system that ignores them would merge, and the
-// files must stay within the limits of a skill.
-func writeSkillStream(stream coordinatorv1.CoordinatorService_FetchSkillFilesClient, folder string) error {
+// writeSkillStream writes each file that the stream carries into folder,
+// and returns how many it wrote. The coordinator is not trusted: a path must
+// be one that a skill can hold, must not differ from another of the skill
+// only by case or Unicode normalization, which a file system that ignores
+// them would merge, and the files must stay within the limits of a skill.
+func writeSkillStream(stream coordinatorv1.CoordinatorService_FetchSkillFilesClient, folder string) (int, error) {
 	if err := os.MkdirAll(folder, 0o700); err != nil {
-		return err
+		return 0, err
 	}
 	root, err := os.OpenRoot(folder)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	defer func() { _ = root.Close() }()
 	spellings := make(map[string]string)
-	var files, total int64
+	var files int
+	var total int64
 	for {
 		head, err := stream.Recv()
 		if errors.Is(err, io.EOF) {
-			return nil
+			return files, nil
 		}
 		if err != nil {
-			return err
+			return files, err
 		}
 		rel, size := head.GetPath(), head.GetSize()
 		if _, err := skill.CheckPath(rel); err != nil {
-			return fmt.Errorf("the coordinator sent the path %q, which a skill cannot hold", rel)
+			return files, fmt.Errorf("the coordinator sent the path %q, which a skill cannot hold", rel)
 		}
 		if err := checkSpelling(spellings, rel); err != nil {
-			return err
+			return files, err
 		}
 		files, total = files+1, total+size
 		switch {
 		case files > skill.MaxFiles:
-			return fmt.Errorf("the coordinator sent more than %d files", skill.MaxFiles)
+			return files, fmt.Errorf("the coordinator sent more than %d files", skill.MaxFiles)
 		case size < 0 || size > skill.MaxFileBytes || total > skill.MaxTotalBytes:
-			return fmt.Errorf("the coordinator sent files above the size limits of a skill")
+			return files, fmt.Errorf("the coordinator sent files above the size limits of a skill")
 		}
 		content, err := newSkillContent(stream, head)
 		if err != nil {
-			return err
+			return files, err
 		}
 		if err := writeSkillFile(root, rel, content); err != nil {
-			return fmt.Errorf("file %s: %w", rel, err)
+			return files, fmt.Errorf("file %s: %w", rel, err)
 		}
 	}
 }

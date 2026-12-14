@@ -15,7 +15,6 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
 	"github.com/dagucloud/dagu/v2/internal/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/dispatch"
-	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/skill"
 	"github.com/dagucloud/dagu/v2/internal/spec"
 	coordinatorv1 "github.com/dagucloud/dagu/v2/proto/coordinator/v1"
@@ -23,11 +22,11 @@ import (
 	"google.golang.org/grpc/status"
 )
 
-// Spec 092, "agent.run on a worker": a step on a worker gets every file of
-// the version of each skill that it names. The coordinator serves a skill
-// only to a step of the dispatched attempt's own DAG that names it at that
-// version, after the identity checks of the model relay, and runs them
-// again while it sends.
+// Spec 092, "The contract": a step on a worker gets every file of each skill
+// that it names, as the skills directory of the run's project holds it now.
+// The coordinator serves a skill only while the attempt runs, to a step of
+// the attempt's DAG or of a local DAG of its file that names it, after the
+// identity checks of the model relay, and runs them again while it sends.
 
 const (
 	skillFilesDenied = "skill files access denied"
@@ -40,8 +39,9 @@ const (
 	// maxSkillStreamsPerAttempt bounds the open transfers of one attempt.
 	maxSkillStreamsPerAttempt = 4
 	// maxSkillFetchesPerAttempt bounds how many times one attempt gets each
-	// skill. The worker keeps the files of a skill for the attempt, so it
-	// fetches each once, and again only after a transfer that failed.
+	// version of a skill. The worker keeps the files of a version for the
+	// attempt, so it fetches each once, and again only after a transfer that
+	// failed.
 	maxSkillFetchesPerAttempt = 3
 	// maxSkillLedgers bounds the attempts whose transfers the coordinator
 	// counts. A full ledger refuses a new attempt.
@@ -55,16 +55,18 @@ const (
 // ledger counts maxSkillLedgers attempts that their leases still authorize.
 var errSkillLedgerFull = status.Errorf(codes.ResourceExhausted, "%s: the coordinator counts the transfers of %d attempts already", skillFilesDenied, maxSkillLedgers)
 
-// skillTransfer is an authorized transfer of the files of one skill.
+// skillTransfer is an authorized transfer of the files of one skill. Its
+// skill is nil when the caller holds the version already.
 type skillTransfer struct {
 	id      relayIdentity
 	attempt dagrun.Attempt
-	dag     *ir.DAG
 	skill   *skill.Skill
 }
 
-// FetchSkillFiles sends every file of the version of a skill that a step of
-// the caller's attempt names.
+// FetchSkillFiles sends every file of a skill that a step of the caller's
+// attempt names, as the skills directory of the run's project holds it now.
+// It sends no file when the skill still has the version that the caller
+// holds.
 func (h *Handler) FetchSkillFiles(req *coordinatorv1.FetchSkillFilesRequest, stream coordinatorv1.CoordinatorService_FetchSkillFilesServer) error {
 	ctx, cancel := context.WithTimeout(stream.Context(), skillTransferTimeout)
 	defer cancel()
@@ -72,7 +74,7 @@ func (h *Handler) FetchSkillFiles(req *coordinatorv1.FetchSkillFilesRequest, str
 	if release != nil {
 		defer release()
 	}
-	if err != nil {
+	if err != nil || t.skill == nil {
 		return err
 	}
 	interval := h.relayRecheckInterval
@@ -112,25 +114,28 @@ func (h *Handler) FetchSkillFiles(req *coordinatorv1.FetchSkillFilesRequest, str
 }
 
 // authorizeSkillFiles runs the identity checks 1 to 3 of the model relay
-// for the caller, checks that a step of the attempt's own DAG names the
-// skill at the version that the request names, counts the transfer against
-// the budget of the attempt, and reads that version. A refusal is a gRPC
-// error. The caller calls the returned func, when not nil, once the
-// transfer ends.
+// for the caller, checks that a step of the attempt's DAG names the skill,
+// reads the skill from the skills directory of the run's project, and
+// counts the transfer of its version against the budget of the attempt. A
+// refusal is a gRPC error. The caller calls the returned func, when not nil,
+// once the transfer ends.
 func (h *Handler) authorizeSkillFiles(ctx context.Context, req *coordinatorv1.FetchSkillFilesRequest) (*skillTransfer, func(), error) {
-	if req.GetStepName() == "" || req.GetSkillName() == "" || req.GetSkillHash() == "" {
-		return nil, nil, status.Error(codes.InvalidArgument, "step_name, skill_name and skill_hash are required")
-	}
-	if h.skillsDir == "" {
-		return nil, nil, status.Error(codes.FailedPrecondition, "the coordinator has no skills directory")
+	if req.GetStepName() == "" || req.GetSkillName() == "" {
+		return nil, nil, status.Error(codes.InvalidArgument, "step_name and skill_name are required")
 	}
 	id := relayIdentity{
 		workerID: req.GetWorkerId(), attemptKey: req.GetAttemptKey(), attemptID: req.GetAttemptId(),
 		claimToken: req.GetClaimToken(), dagName: req.GetDagName(), stepName: req.GetStepName(),
 	}
-	lease, err := h.relayLease(ctx, id, skillFilesDenied, "skills")
+	lease, err := h.dispatchLease(ctx, id, skillFilesDenied)
 	if err != nil {
 		return nil, nil, err
+	}
+	if ctx, err = h.inProject(ctx, lease.Project); err != nil {
+		return nil, nil, err
+	}
+	if h.stores(ctx).SkillsDir == "" {
+		return nil, nil, status.Error(codes.FailedPrecondition, "the coordinator has no skills directory for the run's project")
 	}
 	// The count of open transfers comes before the reads of the attempt and
 	// of the skill, which a refused transfer does not need.
@@ -142,66 +147,68 @@ func (h *Handler) authorizeSkillFiles(ctx context.Context, req *coordinatorv1.Fe
 	if err != nil {
 		return nil, nil, err
 	}
-	t, err := h.authorizeSkillVersion(ctx, id, lease, req.GetSkillName(), req.GetSkillHash())
+	t, err := h.authorizeSkill(ctx, id, lease, req.GetSkillName(), req.GetSkillHash())
 	return t, release, err
 }
 
-// authorizeSkillVersion runs the checks of authorizeSkillFiles that read the
-// attempt, its DAG and the skill.
-func (h *Handler) authorizeSkillVersion(ctx context.Context, id relayIdentity, lease *dispatch.DAGRunLease, name, hash string) (*skillTransfer, error) {
+// authorizeSkill runs the checks of authorizeSkillFiles that read the
+// attempt, its DAG and the skill. held is the version that the caller holds.
+func (h *Handler) authorizeSkill(ctx context.Context, id relayIdentity, lease *dispatch.DAGRunLease, name, held string) (*skillTransfer, error) {
 	attempt, err := h.authorizedAttempt(ctx, lease, skillFilesDenied)
 	if err != nil {
 		return nil, err
 	}
-	runStatus, err := relayAttemptStatus(ctx, attempt, skillFilesDenied)
-	if err != nil {
+	if _, err := relayAttemptStatus(ctx, attempt, skillFilesDenied); err != nil {
 		return nil, err
 	}
 	dag, err := h.authorizedDAG(ctx, attempt, "", skillFilesDenied)
 	if err != nil {
 		return nil, err
 	}
-	// The status of the attempt tells whether a step of its own DAG is live,
-	// and not whether one of a child DAG in the worker's process is.
+	// The status of the attempt tells nothing of a step of a child DAG in
+	// the worker's process, so the attempt alone must be live. A child DAG
+	// of another file is not in the DAG that the coordinator holds.
+	stepDAG := dag
 	if id.dagName != "" && id.dagName != dag.Name {
-		return nil, status.Errorf(codes.PermissionDenied,
-			"%s: only a step of the DAG %q of the attempt gets skill files; a step of a child DAG that runs in the process of the worker does not yet",
-			skillFilesDenied, dag.Name)
+		if stepDAG = localDAGByName(dag, id.dagName); stepDAG == nil {
+			return nil, status.Errorf(codes.PermissionDenied,
+				"%s: the DAG %q of the attempt has no local DAG %q; only a step of the DAG of the attempt or of a DAG of its file gets skill files",
+				skillFilesDenied, dag.Name, id.dagName)
+		}
 	}
-	if err := relayStepLive(dag, runStatus, id.stepName, skillFilesDenied); err != nil {
-		return nil, err
+	// The skill comes from the DAG that the coordinator holds: a request gets
+	// no other skill of the project.
+	if !spec.StepNamesSkill(stepDAG, id.stepName, name) {
+		return nil, status.Errorf(codes.PermissionDenied, "%s: the step %q of the DAG %q does not name the skill %q",
+			skillFilesDenied, id.stepName, stepDAG.Name, name)
 	}
-	// The skill and its version come from the DAG that the coordinator holds:
-	// a request gets no other skill of the project.
-	if !spec.StepNamesSkill(dag, id.stepName, name, hash) {
-		return nil, status.Errorf(codes.PermissionDenied, "%s: the step %q of the DAG %q does not name the version %s of the skill %q",
-			skillFilesDenied, id.stepName, dag.Name, hash, name)
-	}
-	if !h.skillTransfers.fetch(id.attemptKey, name) {
-		return nil, status.Errorf(codes.ResourceExhausted, "%s: the attempt got the skill %q %d times already",
-			skillFilesDenied, name, maxSkillFetchesPerAttempt)
-	}
-	sk, err := skill.NewStore(h.skillsDir).ReadVersion(ctx, name, hash)
+	sk, err := skill.NewStore(h.stores(ctx).SkillsDir).ReadValid(ctx, name)
 	if err != nil {
 		if ctx.Err() != nil {
 			return nil, status.FromContextError(ctx.Err()).Err()
 		}
 		return nil, status.Error(codes.FailedPrecondition, err.Error())
 	}
-	return &skillTransfer{id: id, attempt: attempt, dag: dag, skill: sk}, nil
+	t := &skillTransfer{id: id, attempt: attempt}
+	if sk.Hash == held {
+		return t, nil
+	}
+	if !h.skillTransfers.fetch(id.attemptKey, name+"@"+sk.Hash) {
+		return nil, status.Errorf(codes.ResourceExhausted, "%s: the attempt got the version %s of the skill %q %d times already",
+			skillFilesDenied, sk.Hash, name, maxSkillFetchesPerAttempt)
+	}
+	t.skill = sk
+	return t, nil
 }
 
 // recheckSkillFiles runs the identity checks 1 to 3 again for an open
-// transfer, with the attempt and the DAG that it opened with.
+// transfer, with the attempt that it opened with.
 func (h *Handler) recheckSkillFiles(ctx context.Context, t *skillTransfer) error {
-	if _, err := h.relayLease(ctx, t.id, skillFilesDenied, "skills"); err != nil {
+	if _, err := h.dispatchLease(ctx, t.id, skillFilesDenied); err != nil {
 		return err
 	}
-	runStatus, err := relayAttemptStatus(ctx, t.attempt, skillFilesDenied)
-	if err != nil {
-		return err
-	}
-	return relayStepLive(t.dag, runStatus, t.id.stepName, skillFilesDenied)
+	_, err := relayAttemptStatus(ctx, t.attempt, skillFilesDenied)
+	return err
 }
 
 // stageSkillFile reads the whole file into buf, so no byte of a file that no
@@ -261,7 +268,7 @@ type skillTransfers struct {
 }
 
 // attemptTransfers are the open transfers of one attempt, and how many times
-// it got each skill.
+// it got each version of a skill.
 type attemptTransfers struct {
 	open    int
 	fetches map[string]int
@@ -323,16 +330,16 @@ func (t *skillTransfers) forget(attemptKey string) {
 	}
 }
 
-// fetch counts a transfer of the skill name for the attempt, unless the
-// attempt got it maxSkillFetchesPerAttempt times already. The attempt has a
-// transfer open, so the ledger keeps it.
-func (t *skillTransfers) fetch(attemptKey, name string) bool {
+// fetch counts a transfer of the version key of a skill for the attempt,
+// unless the attempt got it maxSkillFetchesPerAttempt times already. The
+// attempt has a transfer open, so the ledger keeps it.
+func (t *skillTransfers) fetch(attemptKey, version string) bool {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	a := t.attempts[attemptKey]
-	if a.fetches[name] >= maxSkillFetchesPerAttempt {
+	if a.fetches[version] >= maxSkillFetchesPerAttempt {
 		return false
 	}
-	a.fetches[name]++
+	a.fetches[version]++
 	return true
 }

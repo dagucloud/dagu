@@ -572,7 +572,11 @@ func TestAgentRunCodexBridgeUnreached(t *testing.T) {
 // names the value (Spec 103).
 func TestAgentRunCodexSkillSecrets(t *testing.T) {
 	t.Parallel()
-	skills := []ir.SkillEntry{{Name: "tone", Description: "Voice", Body: "Be kind.\n", Hash: "h1"}}
+	skillsDir := t.TempDir()
+	tone := writeSkillFolder(t, skillsDir, "tone", map[string]string{
+		"SKILL.md": "---\nname: tone\ndescription: Voice of the reply.\n---\nBe kind.\n",
+	})
+	skills := []ir.SkillEntry{tone}
 	for _, tc := range []struct {
 		name, system, secret, want string
 		skills                     []ir.SkillEntry
@@ -589,7 +593,8 @@ func TestAgentRunCodexSkillSecrets(t *testing.T) {
 			})
 			run, err := setUpStep(t, "codex", step, nil,
 				runtime.WithSecrets([]string{"TOKEN=" + tc.secret}),
-				runtime.WithRootDAGRun(ir.NewDAGRunRef("release", "run-1")))
+				runtime.WithRootDAGRun(ir.NewDAGRunRef("release", "run-1")),
+				runtime.WithSkillsDir(skillsDir))
 			require.NoError(t, err)
 			require.EqualError(t, run.exec.Run(run.ctx), tc.want)
 			assert.NoFileExists(t, filepath.Join(run.out, "args"), "the CLI did not start")

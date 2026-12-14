@@ -12206,18 +12206,18 @@ func (b0 RemoveWorkerResponse_builder) Build() *RemoveWorkerResponse {
 	return m0
 }
 
-// Request message for the files of one version of a skill. The identity
-// fields are those of RelayOpen.
+// Request message for the files of a skill. The identity fields are those
+// of RelayOpen.
 type FetchSkillFilesRequest struct {
 	state         protoimpl.MessageState `protogen:"hybrid.v1"`
 	WorkerId      string                 `protobuf:"bytes,1,opt,name=worker_id,json=workerId,proto3" json:"worker_id,omitempty"`
 	AttemptKey    string                 `protobuf:"bytes,2,opt,name=attempt_key,json=attemptKey,proto3" json:"attempt_key,omitempty"`
 	AttemptId     string                 `protobuf:"bytes,3,opt,name=attempt_id,json=attemptId,proto3" json:"attempt_id,omitempty"`
 	ClaimToken    string                 `protobuf:"bytes,4,opt,name=claim_token,json=claimToken,proto3" json:"claim_token,omitempty"` // Empty when the worker certificate proves the dispatch
-	DagName       string                 `protobuf:"bytes,5,opt,name=dag_name,json=dagName,proto3" json:"dag_name,omitempty"`          // The attempt's DAG or a child DAG of it
-	StepName      string                 `protobuf:"bytes,6,opt,name=step_name,json=stepName,proto3" json:"step_name,omitempty"`       // The agent.run step that names the skill
+	DagName       string                 `protobuf:"bytes,5,opt,name=dag_name,json=dagName,proto3" json:"dag_name,omitempty"`          // The attempt's DAG or a local DAG of its file
+	StepName      string                 `protobuf:"bytes,6,opt,name=step_name,json=stepName,proto3" json:"step_name,omitempty"`       // The step that names the skill
 	SkillName     string                 `protobuf:"bytes,7,opt,name=skill_name,json=skillName,proto3" json:"skill_name,omitempty"`
-	SkillHash     string                 `protobuf:"bytes,8,opt,name=skill_hash,json=skillHash,proto3" json:"skill_hash,omitempty"` // The version of the skill that the step names
+	SkillHash     string                 `protobuf:"bytes,8,opt,name=skill_hash,json=skillHash,proto3" json:"skill_hash,omitempty"` // The version that the worker holds; empty when none
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }

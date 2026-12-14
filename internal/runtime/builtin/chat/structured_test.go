@@ -92,7 +92,7 @@ func TestValidateStep(t *testing.T) {
 			name: "LoadSkillTool",
 			llm: &ir.LLMConfig{
 				ToolEntries: []ir.ToolEntry{{Kind: ir.ToolEntryDAG, Name: "load_skill", DAG: "load_skill"}},
-				Skills:      []ir.SkillEntry{{Name: "tone", Description: "d", Body: "b"}},
+				Skills:      []ir.SkillEntry{{Name: "tone", Description: "d"}},
 			},
 			wantErr: "reserved for the tool that loads a skill",
 		},
@@ -100,7 +100,7 @@ func TestValidateStep(t *testing.T) {
 			name: "ReadSkillFileTool",
 			llm: &ir.LLMConfig{
 				ToolEntries: []ir.ToolEntry{{Kind: ir.ToolEntryDAG, Name: "read_skill_file", DAG: "read_skill_file"}},
-				Skills:      []ir.SkillEntry{{Name: "tone", Description: "d", Body: "b"}},
+				Skills:      []ir.SkillEntry{{Name: "tone", Description: "d"}},
 			},
 			wantErr: "field 'llm.dags[0]': the tool name \"read_skill_file\" is reserved for the tool that reads a file of a skill",
 		},
@@ -217,7 +217,12 @@ type structuredRun struct {
 
 func newStructuredRun(t *testing.T, step ir.Step, providers map[string]*scriptedProvider) *structuredRun {
 	t.Helper()
-	ctx := chatRuntimeContext(t, nil)
+	return newStructuredRunIn(t, chatRuntimeContext(t, nil), step, providers)
+}
+
+// newStructuredRunIn is newStructuredRun with the executor built in ctx.
+func newStructuredRunIn(t *testing.T, ctx context.Context, step ir.Step, providers map[string]*scriptedProvider) *structuredRun {
+	t.Helper()
 	exec, err := newChatExecutor(ctx, step)
 	require.NoError(t, err)
 	run := &structuredRun{executor: exec.(*Executor)}

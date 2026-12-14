@@ -26,15 +26,14 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/runtime/builtin/harness"
 	"github.com/dagucloud/dagu/v2/internal/service/coordinator"
 	"github.com/dagucloud/dagu/v2/internal/serviceregistry"
-	"github.com/dagucloud/dagu/v2/internal/skill"
 	runtestutil "github.com/dagucloud/dagu/v2/internal/testutil"
 	coordinatorv1 "github.com/dagucloud/dagu/v2/proto/coordinator/v1"
 )
 
 // A step on a worker mounts each skill that it names from the files that the
 // coordinator sends over gRPC, byte for byte, binary and large files
-// included. A second mount in the attempt reads the files that the worker
-// kept (Spec 092).
+// included. A later mount in the attempt gets the skill as the coordinator
+// holds it then (Spec 092).
 func TestMountSkillsFromCoordinator(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -50,9 +49,7 @@ func TestMountSkillsFromCoordinator(t *testing.T) {
 		require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o750))
 		require.NoError(t, os.WriteFile(path, []byte(content), 0o600))
 	}
-	sk, err := skill.Read(filepath.Join(skillsDir, "guide"))
-	require.NoError(t, err)
-	guide := ir.SkillEntry{Name: "guide", Hash: sk.Hash}
+	guide := ir.SkillEntry{Name: "guide"}
 
 	// The attempt of worker-1 runs agent-dag, whose step review names guide.
 	dag := &ir.DAG{Name: "agent-dag", Steps: []ir.Step{{
@@ -103,8 +100,11 @@ func TestMountSkillsFromCoordinator(t *testing.T) {
 		assert.Equal(t, content, string(data), rel)
 	}
 
-	server.Stop()
-	_, removeAgain, err := harness.MountSkillsForTest(mountCtx, source, "agent-dag", "review", []ir.SkillEntry{guide})
-	require.NoError(t, err, "the second mount needs no coordinator")
-	require.NoError(t, removeAgain())
+	require.NoError(t, os.WriteFile(filepath.Join(skillsDir, "guide", "references", "a.md"), []byte("# B\n"), 0o600))
+	againDir, removeAgain, err := harness.MountSkillsForTest(mountCtx, source, "agent-dag", "review", []ir.SkillEntry{guide})
+	require.NoError(t, err)
+	defer func() { require.NoError(t, removeAgain()) }()
+	data, err := os.ReadFile(filepath.Join(againDir, ".claude", "skills", "guide", "references", "a.md"))
+	require.NoError(t, err)
+	assert.Equal(t, "# B\n", string(data))
 }

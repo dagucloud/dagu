@@ -132,8 +132,10 @@ service CoordinatorService {
   // holds end when it is. It takes the peer token.
   rpc RemoveWorker (RemoveWorkerRequest) returns (RemoveWorkerResponse);
 
-  // FetchSkillFiles sends every file of one version of a skill that a step
-  // of the caller's attempt names (Spec 092), so the worker can mount it.
+  // FetchSkillFiles sends every file of a skill that a step of the caller's
+  // attempt names, as the skills directory of the run's project holds it
+  // now (Spec 092). It sends no chunk when the skill still has the version
+  // that the request names.
   rpc FetchSkillFiles (FetchSkillFilesRequest) returns (stream SkillFileChunk);
 
   // ListMCPTools answers one page of the tools of an mcp connection that a
@@ -1179,17 +1181,17 @@ enum WorkerRemovalState {
   WORKER_REMOVAL_STATE_REMOVED = 2;  // The certificate is revoked
 }
 
-// Request message for the files of one version of a skill. The identity
-// fields are those of RelayOpen.
+// Request message for the files of a skill. The identity fields are those
+// of RelayOpen.
 message FetchSkillFilesRequest {
   string worker_id = 1;
   string attempt_key = 2;
   string attempt_id = 3;
   string claim_token = 4;  // Empty when the worker certificate proves the dispatch
-  string dag_name = 5;     // The attempt's DAG or a child DAG of it
-  string step_name = 6;    // The agent.run step that names the skill
+  string dag_name = 5;     // The attempt's DAG or a local DAG of its file
+  string step_name = 6;    // The step that names the skill
   string skill_name = 7;
-  string skill_hash = 8;   // The version of the skill that the step names
+  string skill_hash = 8;   // The version that the worker holds; empty when none
 }
 
 // One part of the files of a skill. A chunk with a path starts the file of

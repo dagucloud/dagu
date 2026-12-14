@@ -561,11 +561,11 @@ type Options struct {
 	DefaultSlot bool
 	// ArtifactDir is the per-run artifact directory when artifact storage is enabled.
 	ArtifactDir string
-	// SkillsDir is the skills directory of the run's project, from which an
-	// agent.run step mounts its skills. When empty, such a step fails.
+	// SkillsDir is the skills directory of the run's project, from which a
+	// step reads its skills. When empty, a step with skills fails.
 	SkillsDir string
-	// SkillFiles gives the files of the skills of an agent.run step in place
-	// of SkillsDir, such as from the coordinator on a worker.
+	// SkillFiles gives the files of the skills of a step in place of
+	// SkillsDir, such as from the coordinator on a worker.
 	SkillFiles runtime.SkillFiles
 	// AgentRunOnWorker reports that the coordinator of a run on a worker runs
 	// agent.run there (Spec 092).

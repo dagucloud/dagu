@@ -96,12 +96,11 @@ type Context struct {
 	// fetchedStep names the step whose fetched secrets the scope holds.
 	fetchedStep string
 	// SkillsDir is the skills directory of the run's project (Spec 096),
-	// from which an agent.run step mounts its skills. It is empty when the
-	// run has none.
+	// from which a step reads its skills. It is empty when the run has none.
 	SkillsDir string
-	// SkillFiles gives the skills of an agent.run step in place of
-	// SkillsDir. A run on a worker gets them from the coordinator. It is nil
-	// when the run reads SkillsDir.
+	// SkillFiles gives the skills of a step in place of SkillsDir. A run on
+	// a worker gets them from the coordinator. It is nil when the run reads
+	// SkillsDir.
 	SkillFiles SkillFiles
 	// AgentRunOnWorker reports that the coordinator of a run on a worker
 	// runs agent.run there (Spec 092). Without it, an agent.run step of a
@@ -794,12 +793,12 @@ func WithSkillsDir(dir string) ContextOption {
 	}
 }
 
-// SkillFiles gives a step the files of a version of a skill (Spec 092).
+// SkillFiles gives a step the files of a skill (Spec 092).
 type SkillFiles interface {
-	// SkillsDir returns a skills directory that holds the version of entry
-	// that the step stepName of the DAG dagName names. The caller reads it as
-	// the skills directory of a local run, which checks the version again.
-	SkillsDir(ctx context.Context, dagName, stepName string, entry ir.SkillEntry) (string, error)
+	// SkillsDir returns a skills directory that holds the current version of
+	// the skill name, for the step stepName of the DAG dagName. The caller
+	// reads it as the skills directory of a local run.
+	SkillsDir(ctx context.Context, dagName, stepName, name string) (string, error)
 }
 
 // WithSkillFiles sets the source of the files of the run's skills.

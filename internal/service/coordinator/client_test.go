@@ -622,7 +622,7 @@ func TestClientDispatchChecksTheSkillsOfTheTask(t *testing.T) {
       prompt: hi
       skills: [tone]
 `
-	skills := []ir.SkillEntry{{Name: "tone", Description: "Voice", Body: "Be kind.\n", Hash: "h1"}}
+	skills := []ir.SkillEntry{{Name: "tone", Description: "Voice", Hash: "h1"}}
 	tests := []struct {
 		name string
 		task dispatch.DispatchTask

@@ -47,20 +47,17 @@ var guideSkill = map[string]string{
 }
 
 // skillRun is an attempt that worker-1 runs of agent-dag, served by a
-// coordinator over gRPC with a skills directory that holds guide, tone and
-// secret. Its agent.run step review names guide, its step plain names no
-// skill, its step twin names guide while its exit handler, also named twin,
-// names none, and the step review of its local DAG child names tone. No step
-// names secret. The attempt was dispatched with the claim token
-// claim-1.
+// coordinator over gRPC with a skills directory of the run's project that
+// holds guide, tone and secret. Its agent.run step review names guide, its
+// step plain names no skill, its step twin names guide while its exit
+// handler, also named twin, names none, and the step review of its local DAG
+// child names tone. No step names secret. The attempt was dispatched with
+// the claim token claim-1.
 type skillRun struct {
 	handler   *coordinator.Handler
 	client    coordinator.SkillFilesClient
 	run       coordinator.WorkerAttempt
 	skillsDir string
-	guide     ir.SkillEntry
-	tone      ir.SkillEntry
-	secret    ir.SkillEntry
 }
 
 // skillRunOptions change the run of a test.
@@ -83,7 +80,7 @@ func newSkillRun(t *testing.T, opts skillRunOptions) *skillRun {
 	}
 	guide := writeSkill(t, skillsDir, "guide", guideFiles)
 	tone := writeSkill(t, skillsDir, "tone", map[string]string{"SKILL.md": "---\nname: tone\ndescription: How to talk.\n---\nBe kind.\n"})
-	secret := writeSkill(t, skillsDir, "secret", map[string]string{"SKILL.md": "---\nname: secret\ndescription: Not for this run.\n---\nHidden.\n"})
+	writeSkill(t, skillsDir, "secret", map[string]string{"SKILL.md": "---\nname: secret\ndescription: Not for this run.\n---\nHidden.\n"})
 
 	agentStep := func(name string, skills ...ir.SkillEntry) ir.Step {
 		return ir.Step{Name: name, AgentRun: &ir.AgentRun{Provider: "claude", CLI: &ir.AgentCLIConfig{Skills: skills}}}
@@ -120,18 +117,28 @@ func newSkillRun(t *testing.T, opts skillRunOptions) *skillRun {
 	if opts.leases != nil {
 		leases = opts.leases(leases)
 	}
-	handler := coordinator.NewHandler(coordinator.HandlerConfig{
+	cfg := coordinator.HandlerConfig{
 		DAGRunRepository:    repo,
 		DAGRunLeaseStore:    leases,
 		StaleLeaseThreshold: time.Minute,
 		SkillsDir:           skillsDir,
-	})
+	}
+	if opts.project != (dispatch.ProjectScope{}) {
+		// The run and its skills are the project's; the default project has
+		// neither.
+		cfg.DAGRunRepository = runtestutil.NewFileDAGRunRepository(filepath.Join(t.TempDir(), "dag-runs"), persis.DAGRunRepositoryOptions{})
+		cfg.SkillsDir = t.TempDir()
+		cfg.ProjectsEnabled = true
+		cfg.Projects = oneProject{scope: opts.project, stores: &coordinator.ProjectStores{
+			Name: "weather", DAGRunRepository: repo, SkillsDir: skillsDir,
+		}}
+	}
+	handler := coordinator.NewHandler(cfg)
 	return &skillRun{
 		handler:   handler,
 		client:    serveCoordinator(t, handler),
 		run:       coordinator.WorkerAttempt{WorkerID: "worker-1", AttemptKey: attemptKey, AttemptID: attempt.ID()},
 		skillsDir: skillsDir,
-		guide:     guide, tone: tone, secret: secret,
 	}
 }
 
@@ -162,10 +169,6 @@ func writeSkill(t *testing.T, skillsDir, name string, files map[string]string) i
 	return ir.SkillEntry{Name: name, Hash: sk.Hash}
 }
 
-// someHash is a hash of a version of a skill that a coordinator in a test
-// does not check.
-var someHash = strings.Repeat("a", 64)
-
 // newSource returns the source of skill files of the attempt run, whose
 // files go when the test ends.
 func newSource(t *testing.T, client coordinator.SkillFilesClient, run coordinator.WorkerAttempt, claimToken string) runctx.SkillFiles {
@@ -175,17 +178,17 @@ func newSource(t *testing.T, client coordinator.SkillFilesClient, run coordinato
 	return files
 }
 
-// readSkill reads the files of entry from files, as the step stepName of
-// dagName.
-func readSkill(t *testing.T, files runctx.SkillFiles, dagName, stepName string, entry ir.SkillEntry) (map[string]string, error) {
+// readSkill reads the files of the skill name from files, as the step
+// stepName of dagName.
+func readSkill(t *testing.T, files runctx.SkillFiles, dagName, stepName, name string) (map[string]string, error) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), hangGuard)
 	defer cancel()
-	dir, err := files.SkillsDir(ctx, dagName, stepName, entry)
+	dir, err := files.SkillsDir(ctx, dagName, stepName, name)
 	if err != nil {
 		return nil, err
 	}
-	folder := filepath.Join(dir, entry.Name)
+	folder := filepath.Join(dir, name)
 	got := map[string]string{}
 	err = filepath.WalkDir(folder, func(path string, d fs.DirEntry, err error) error {
 		if err != nil || d.IsDir() {
@@ -202,31 +205,52 @@ func readSkill(t *testing.T, files runctx.SkillFiles, dagName, stepName string, 
 	return got, err
 }
 
-// A step on a worker gets every file of the version of a skill that it
-// names, with its original bytes, and the worker keeps them for the
-// attempt (Spec 092).
+// A step on a worker gets every file of a skill that it names, with its
+// original bytes, and the worker keeps them for the attempt. A later read
+// gets no file again while the skill keeps its version, and gets the new
+// version after an edit. A step of a local DAG of the attempt's file gets
+// the skills that it names (Spec 092).
 func TestFetchSkillFiles(t *testing.T) {
 	t.Parallel()
 	r := newSkillRun(t, skillRunOptions{})
 	files := newSource(t, r.client, r.run, "claim-1")
 
-	got, err := readSkill(t, files, "agent-dag", "review", r.guide)
+	got, err := readSkill(t, files, "agent-dag", "review", "guide")
 	require.NoError(t, err)
 	assert.Equal(t, guideSkill, got)
 
-	// Each later execution in the attempt reads the files that the worker
-	// kept, beyond the fetches that the coordinator allows an attempt.
+	// The coordinator sends no file of a kept version, so these reads go
+	// beyond the fetches that it allows an attempt.
 	for range 4 {
-		got, err := readSkill(t, files, "agent-dag", "review", r.guide)
+		got, err := readSkill(t, files, "agent-dag", "review", "guide")
 		require.NoError(t, err)
 		assert.Equal(t, guideSkill, got)
 	}
+
+	require.NoError(t, os.WriteFile(filepath.Join(r.skillsDir, "guide", "scripts", "run.sh"), []byte("echo bye\n"), 0o600))
+	got, err = readSkill(t, files, "agent-dag", "review", "guide")
+	require.NoError(t, err)
+	assert.Equal(t, "echo bye\n", got["scripts/run.sh"])
+
+	got, err = readSkill(t, files, "child", "review", "tone")
+	require.NoError(t, err)
+	assert.Equal(t, map[string]string{"SKILL.md": "---\nname: tone\ndescription: How to talk.\n---\nBe kind.\n"}, got)
+}
+
+// A run of a project other than the default one gets the skills of the
+// skills directory of its project.
+func TestFetchSkillFilesOfAProject(t *testing.T) {
+	t.Parallel()
+	r := newSkillRun(t, skillRunOptions{project: dispatch.ProjectScope{ID: "p1"}})
+	got, err := readSkill(t, newSource(t, r.client, r.run, "claim-1"), "agent-dag", "review", "guide")
+	require.NoError(t, err)
+	assert.Equal(t, guideSkill, got)
 }
 
 // The coordinator serves a skill only to the worker that holds the fresh
-// lease of the attempt and proves its dispatch, for a live step that names
-// that version of the skill, and only a valid skill that still has that
-// version. A refusal sends no file.
+// lease of the attempt and proves its dispatch, while the attempt runs, for
+// a step of its DAG or of a local DAG of its file that names the skill, and
+// only a valid skill. A refusal sends no file.
 func TestFetchSkillFilesRefused(t *testing.T) {
 	t.Parallel()
 	for name, tc := range map[string]struct {
@@ -235,7 +259,7 @@ func TestFetchSkillFilesRefused(t *testing.T) {
 		run   func(*coordinator.WorkerAttempt)
 		dag   string
 		step  string
-		entry func(*skillRun) ir.SkillEntry
+		skill string
 		// change alters the skills directory after the run took its skills.
 		change func(t *testing.T, r *skillRun)
 		want   string
@@ -246,26 +270,15 @@ func TestFetchSkillFilesRefused(t *testing.T) {
 			want: "skill files access denied",
 		},
 		"skill of the project that no step names": {
-			entry: func(r *skillRun) ir.SkillEntry { return r.secret },
-			want:  `the step "review" of the DAG "agent-dag" does not name the version`,
-		},
-		"other version": {
-			entry: func(*skillRun) ir.SkillEntry { return ir.SkillEntry{Name: "guide", Hash: strings.Repeat("0", 64)} },
-			want:  "does not name the version",
+			skill: "secret",
+			want:  `the step "review" of the DAG "agent-dag" does not name the skill "secret"`,
 		},
 		"step without the skill": {step: "plain", want: `the step "plain" of the DAG "agent-dag" does not name`},
 		"skill of a child step": {
-			entry: func(r *skillRun) ir.SkillEntry { return r.tone },
+			skill: "tone",
 			want:  `the step "review" of the DAG "agent-dag" does not name`,
 		},
-		// The status of the attempt does not tell whether a step of a child
-		// DAG in the worker's process is live.
-		"step of a child DAG": {
-			dag:   "child",
-			entry: func(r *skillRun) ir.SkillEntry { return r.tone },
-			want:  `only a step of the DAG "agent-dag" of the attempt gets skill files`,
-		},
-		"DAG that the attempt does not name": {dag: "other", want: "only a step of the DAG"},
+		"DAG that the attempt does not name": {dag: "other", want: `the DAG "agent-dag" of the attempt has no local DAG "other"`},
 		// A request names a step by its name, so each step of that name must
 		// name the skill.
 		"same-named step without the skill": {step: "twin", want: `the step "twin" of the DAG "agent-dag" does not name`},
@@ -273,22 +286,10 @@ func TestFetchSkillFilesRefused(t *testing.T) {
 			opts: skillRunOptions{runStatus: ir.Succeeded},
 			want: "the attempt has the final status",
 		},
-		"project": {
-			opts: skillRunOptions{project: dispatch.ProjectScope{ID: "p1"}},
-			want: "skills are not supported yet on workers for runs of a project other than the default one",
-		},
-		"changed on the coordinator": {
-			change: func(t *testing.T, r *skillRun) {
-				require.NoError(t, os.WriteFile(filepath.Join(r.skillsDir, "guide", "assets", "logo.bin"), []byte("new"), 0o600))
-			},
-			want: `skill "guide" changed after the run took version`,
-		},
 		"removed on the coordinator": {
 			change: func(t *testing.T, r *skillRun) { require.NoError(t, os.RemoveAll(filepath.Join(r.skillsDir, "guide"))) },
 			want:   `skill "guide" no longer exists in the skills directory`,
 		},
-		// A file above the limit of a file makes the skill invalid, whatever
-		// version a DAG names.
 		"file above the limit": {
 			opts: skillRunOptions{guide: map[string]string{
 				"SKILL.md":       guideSkill["SKILL.md"],
@@ -303,7 +304,7 @@ func TestFetchSkillFilesRefused(t *testing.T) {
 			if tc.change != nil {
 				tc.change(t, r)
 			}
-			run, claim, dag, step, entry := r.run, "claim-1", "agent-dag", "review", r.guide
+			run, claim, dag, step, name := r.run, "claim-1", "agent-dag", "review", "guide"
 			if tc.run != nil {
 				tc.run(&run)
 			}
@@ -316,31 +317,32 @@ func TestFetchSkillFilesRefused(t *testing.T) {
 			if tc.step != "" {
 				step = tc.step
 			}
-			if tc.entry != nil {
-				entry = tc.entry(r)
+			if tc.skill != "" {
+				name = tc.skill
 			}
-			got, err := readSkill(t, newSource(t, r.client, run, claim), dag, step, entry)
+			got, err := readSkill(t, newSource(t, r.client, run, claim), dag, step, name)
 			require.Error(t, err)
 			assert.Contains(t, err.Error(), tc.want)
-			assert.Contains(t, err.Error(), `skill "`+entry.Name+`"`, "the error names the skill")
+			assert.Contains(t, err.Error(), `skill "`+name+`"`, "the error names the skill")
 			assert.Empty(t, got, "a refusal sends no file")
 		})
 	}
 }
 
-// An attempt gets each skill a fixed number of times, whatever the policies
-// of its steps and the counts the worker reports: a worker keeps the files
-// for the attempt and fetches again only after a transfer that failed.
+// An attempt gets each version of a skill a fixed number of times, whatever
+// the policies of its steps and the counts the worker reports: a worker
+// keeps the files for the attempt and fetches again only after a transfer
+// that failed.
 func TestFetchSkillFilesBudget(t *testing.T) {
 	t.Parallel()
 	r := newSkillRun(t, skillRunOptions{})
 	// Each source keeps its own files, so each read is a fetch.
 	for range 3 {
-		_, err := readSkill(t, newSource(t, r.client, r.run, "claim-1"), "agent-dag", "review", r.guide)
+		_, err := readSkill(t, newSource(t, r.client, r.run, "claim-1"), "agent-dag", "review", "guide")
 		require.NoError(t, err)
 	}
-	_, err := readSkill(t, newSource(t, r.client, r.run, "claim-1"), "agent-dag", "review", r.guide)
-	assert.ErrorContains(t, err, `the attempt got the skill "guide" 3 times already`)
+	_, err := readSkill(t, newSource(t, r.client, r.run, "claim-1"), "agent-dag", "review", "guide")
+	assert.ErrorContains(t, err, `of the skill "guide" 3 times already`)
 }
 
 // revocableLeases finds no lease once revoked is set, or after its first
@@ -407,7 +409,7 @@ func TestFetchSkillFilesLeaseEnds(t *testing.T) {
 			go func() {
 				ended <- r.handler.FetchSkillFiles(&coordinatorv1.FetchSkillFilesRequest{
 					WorkerId: r.run.WorkerID, AttemptKey: r.run.AttemptKey, AttemptId: r.run.AttemptID, ClaimToken: "claim-1",
-					DagName: "agent-dag", StepName: "review", SkillName: "guide", SkillHash: r.guide.Hash,
+					DagName: "agent-dag", StepName: "review", SkillName: "guide",
 				}, stream)
 			}()
 			if tc.revoke {
@@ -458,7 +460,7 @@ func TestFetchSkillFilesTimeout(t *testing.T) {
 	client := serveCoordinator(t, stalledServer{})
 	files := newSource(t, client, coordinator.WorkerAttempt{WorkerID: "worker-1"}, "claim-1")
 	coordinator.SetSkillFilesTimeoutForTest(files, 100*time.Millisecond)
-	_, err := readSkill(t, files, "agent-dag", "review", ir.SkillEntry{Name: "guide", Hash: someHash})
+	_, err := readSkill(t, files, "agent-dag", "review", "guide")
 	require.Error(t, err)
 	assert.Equal(t, `skill "guide": the coordinator did not send the files within 100ms`, err.Error())
 }
@@ -469,7 +471,7 @@ func TestFetchSkillFilesOlderCoordinator(t *testing.T) {
 	t.Parallel()
 	client := serveCoordinator(t, &coordinatorv1.UnimplementedCoordinatorServiceServer{})
 	files := newSource(t, client, coordinator.WorkerAttempt{WorkerID: "worker-1"}, "claim-1")
-	_, err := readSkill(t, files, "agent-dag", "review", ir.SkillEntry{Name: "guide", Hash: someHash})
+	_, err := readSkill(t, files, "agent-dag", "review", "guide")
 	require.Error(t, err)
 	assert.Equal(t, `skill "guide": the coordinator cannot send the files of a skill to a worker; upgrade the coordinator`, err.Error())
 }
@@ -531,7 +533,7 @@ func TestFetchSkillFilesBrokenStream(t *testing.T) {
 			t.Parallel()
 			client := serveCoordinator(t, &chunkServer{chunks: tc.chunks, end: tc.end})
 			files := newSource(t, client, coordinator.WorkerAttempt{WorkerID: "worker-1"}, "claim-1")
-			_, err := readSkill(t, files, "agent-dag", "review", ir.SkillEntry{Name: "guide", Hash: someHash})
+			_, err := readSkill(t, files, "agent-dag", "review", "guide")
 			require.Error(t, err)
 			assert.Contains(t, err.Error(), tc.want)
 		})
@@ -541,8 +543,7 @@ func TestFetchSkillFilesBrokenStream(t *testing.T) {
 // The worker does not trust the coordinator: it keeps only files at paths
 // that a skill can hold, that differ from the others by more than case or
 // Unicode normalization, whatever the file system, and within the limits of
-// a skill, and only the version that the run names. A refused transfer
-// leaves no file behind. The test sets the temporary folder, so it does not
+// a skill, and only a valid skill. A refused transfer leaves no file behind. The test sets the temporary folder, so it does not
 // run in parallel.
 func TestFetchSkillFilesUntrusted(t *testing.T) {
 	skillMD := guideSkill["SKILL.md"]
@@ -585,9 +586,10 @@ func TestFetchSkillFilesUntrusted(t *testing.T) {
 			want:   "above the size limits of a skill",
 		},
 		"too many files": {chunks: many, want: "more than 256 files"},
-		"another version": {
-			chunks: []*coordinatorv1.SkillFileChunk{file("SKILL.md", skillMD)},
-			want:   `the files that the coordinator sent: skill "guide" changed after the run took version`,
+		"no file":        {want: `skill "guide": the coordinator sent no file of the skill`},
+		"invalid skill": {
+			chunks: []*coordinatorv1.SkillFileChunk{file("SKILL.md", "No front matter.\n")},
+			want:   `the files that the coordinator sent: skill "guide" is refused`,
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -598,7 +600,7 @@ func TestFetchSkillFilesUntrusted(t *testing.T) {
 			}
 			client := serveCoordinator(t, &chunkServer{chunks: tc.chunks})
 			files := newSource(t, client, coordinator.WorkerAttempt{WorkerID: "worker-1"}, "claim-1")
-			_, err := readSkill(t, files, "agent-dag", "review", ir.SkillEntry{Name: "guide", Hash: someHash})
+			_, err := readSkill(t, files, "agent-dag", "review", "guide")
 			require.Error(t, err)
 			assert.Contains(t, err.Error(), tc.want)
 			var left []string
