@@ -285,7 +285,7 @@ func TestStepExecutorCapturesExecutorSideChannels(t *testing.T) {
 // (Spec 095, Records). JSON arguments stay a JSON object with the other
 // fields kept, since a later request sends them back to a model.
 func TestStepExecutorMasksSavedTranscript(t *testing.T) {
-	const secret = "transcript-secret-0123456789"
+	const secret = "transcript-token-qrstuvwxyz"
 	call := func(args string) ir.ToolCall {
 		return ir.ToolCall{ID: "call", Type: "function",
 			Function: ir.ToolCallFunction{Name: "lookup", Arguments: args}}
@@ -300,6 +300,9 @@ func TestStepExecutorMasksSavedTranscript(t *testing.T) {
 				call(`{"path":"demo\/key"}`),
 				// The secret spans two values, so no field can hold its mask.
 				call(`{"a":"left","b":"right"}`),
+				// The masked key collides with another key, whose value stays.
+				call(`{"profile-secret-a":"read","profile-*******":"write"}`),
+				call(`{"pin":123456,"operation":"read"}`),
 				call("token " + secret),
 			}},
 		}}, nil
@@ -313,6 +316,7 @@ func TestStepExecutorMasksSavedTranscript(t *testing.T) {
 	ctx := runtime.NewContext(context.Background(), &ir.DAG{}, "run-1", "dag.log",
 		runtime.WithSecrets([]string{
 			"API_TOKEN=" + secret, "KEY_PATH=demo/key", `SPAN=left","b":"right`,
+			"PROFILE=secret-a", "PIN=123456",
 		}))
 	require.NoError(t, node.Prepare(ctx, t.TempDir(), "run-1"))
 	t.Cleanup(func() { _ = node.Teardown() })
@@ -329,6 +333,8 @@ func TestStepExecutorMasksSavedTranscript(t *testing.T) {
 		`{"n":1,"token":"*******"}`,
 		`{"path":"*******"}`,
 		`{}`,
+		`{"profile-*******":"write","profile-*******#2":"read"}`,
+		`{"operation":"read","pin":"*******"}`,
 		"token *******",
 	}, args)
 }

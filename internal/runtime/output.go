@@ -238,7 +238,7 @@ func (oc *OutputCoordinator) maskChatMessages(msgs []ir.LLMMessage) []ir.LLMMess
 }
 
 // maskArguments masks tool-call arguments. JSON arguments stay JSON, as a
-// later request sends them back to a model: each key and string value is
+// later request sends them back to a model: each key, string, and number is
 // masked as decoded, so an escaped spelling cannot hide a secret, and a
 // document in which a secret still spans values becomes {}. Other arguments
 // are masked as text.
@@ -266,13 +266,18 @@ func maskArguments(args string, maskers []*masking.Masker) string {
 	return masked
 }
 
-// maskJSONValue masks the keys and string values of a decoded JSON value and
-// reports whether any of them changed.
+// maskJSONValue masks the keys, strings, and numbers of a decoded JSON value
+// and reports whether any of them changed. A masked number becomes a string.
 func maskJSONValue(v any, maskers []*masking.Masker) (any, bool) {
 	switch v := v.(type) {
 	case string:
 		masked := maskText(v, maskers)
 		return masked, masked != v
+	case json.Number:
+		if masked := maskText(string(v), maskers); masked != string(v) {
+			return masked, true
+		}
+		return v, false
 	case []any:
 		changed := false
 		for i, elem := range v {
@@ -284,13 +289,32 @@ func maskJSONValue(v any, maskers []*masking.Masker) (any, bool) {
 	case map[string]any:
 		masked := make(map[string]any, len(v))
 		changed := false
+		var renamed []string
 		for key, elem := range v {
-			maskedKey := maskText(key, maskers)
-			maskedElem, c := maskJSONValue(elem, maskers)
-			masked[maskedKey] = maskedElem
-			changed = changed || c || maskedKey != key
+			var c bool
+			v[key], c = maskJSONValue(elem, maskers)
+			changed = changed || c
+			if maskText(key, maskers) == key {
+				masked[key] = v[key]
+			} else {
+				renamed = append(renamed, key)
+			}
 		}
-		return masked, changed
+		// A masked key that collides with another key gets a numbered name,
+		// so no value is lost and the result does not depend on map order.
+		slices.Sort(renamed)
+		for _, key := range renamed {
+			base := maskText(key, maskers)
+			name := base
+			for n := 2; ; n++ {
+				if _, taken := masked[name]; !taken {
+					break
+				}
+				name = fmt.Sprintf("%s#%d", base, n)
+			}
+			masked[name] = v[key]
+		}
+		return masked, changed || len(renamed) > 0
 	default:
 		return v, false
 	}
