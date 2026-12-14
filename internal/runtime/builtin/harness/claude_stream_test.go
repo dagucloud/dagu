@@ -10,10 +10,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-
-	"github.com/dagucloud/dagu/v2/internal/runtime/executor"
 )
 
 func readStream(text string) *claudeStream {
@@ -36,7 +35,7 @@ not json at all
 	assert.Equal(t, []string{"search", "docs__search", "WebFetch"}, stream.toolCalls)
 	require.NotNil(t, stream.result)
 	assert.Equal(t, "done", *stream.result.Result)
-	assert.Equal(t, executor.AgentKindOK, classifyClaude(0, stream).kind)
+	assert.Equal(t, ir.AgentKindOK, classifyClaude(0, stream).kind)
 }
 
 // A line that spans writes is read whole. A CLI that writes no line end
@@ -135,27 +134,27 @@ func TestClaudeFailureKinds(t *testing.T) {
 	for name, tc := range map[string]struct {
 		stream string
 		exit   int
-		kind   executor.AgentFailureKind
+		kind   ir.AgentFailureKind
 		reason string
 	}{
-		"auth by assistant error": {assistant("authentication_failed") + result(`"subtype":"success"`), 1, executor.AgentKindAuthRequired, "auth_required"},
-		"auth by status":          {result(`"subtype":"error_during_execution","api_error_status":401`), 1, executor.AgentKindAuthRequired, "auth_required"},
-		"rate limit by assistant": {assistant("rate_limit") + result(`"subtype":"success"`), 1, executor.AgentKindRateLimited, "rate_limited"},
-		"rate limit by status":    {result(`"subtype":"error_during_execution","api_error_status":429`), 1, executor.AgentKindRateLimited, "rate_limited"},
-		"auth by text":            {result(`"subtype":"success","result":"Please run /login"`), 1, executor.AgentKindAuthRequired, "auth_required"},
-		"rate limit by text":      {result(`"subtype":"success","result":"You've hit your session limit"`), 1, executor.AgentKindRateLimited, "rate_limited"},
+		"auth by assistant error": {assistant("authentication_failed") + result(`"subtype":"success"`), 1, ir.AgentKindAuthRequired, "auth_required"},
+		"auth by status":          {result(`"subtype":"error_during_execution","api_error_status":401`), 1, ir.AgentKindAuthRequired, "auth_required"},
+		"rate limit by assistant": {assistant("rate_limit") + result(`"subtype":"success"`), 1, ir.AgentKindRateLimited, "rate_limited"},
+		"rate limit by status":    {result(`"subtype":"error_during_execution","api_error_status":429`), 1, ir.AgentKindRateLimited, "rate_limited"},
+		"auth by text":            {result(`"subtype":"success","result":"Please run /login"`), 1, ir.AgentKindAuthRequired, "auth_required"},
+		"rate limit by text":      {result(`"subtype":"success","result":"You've hit your session limit"`), 1, ir.AgentKindRateLimited, "rate_limited"},
 		// The text test is a fallback: a structured error that is neither
 		// wins over the words of the result.
-		"text beside a structured error": {assistant("server_error") + result(`"subtype":"error_during_execution","result":"Please run /login"`), 1, executor.AgentKindError, "error_during_execution"},
-		"max turns":                      {result(`"subtype":"error_max_turns"`), 1, executor.AgentKindError, "max_tool_iterations"},
-		"max budget":                     {result(`"subtype":"error_max_budget_usd"`), 1, executor.AgentKindError, "error_max_budget_usd"},
-		"structured output retries":      {result(`"subtype":"error_max_structured_output_retries"`), 1, executor.AgentKindError, "schema_mismatch"},
-		"error result with no subtype":   {result(`"result":"failed"`), 0, executor.AgentKindError, "error"},
-		"no result":                      {`{"type":"system","subtype":"init"}`, 0, executor.AgentKindError, "no_result"},
-		"no result and an exit code":     {"", 3, executor.AgentKindError, "exit"},
-		"success and an exit code":       {`{"type":"result","subtype":"success","is_error":false}`, 2, executor.AgentKindError, "exit"},
+		"text beside a structured error": {assistant("server_error") + result(`"subtype":"error_during_execution","result":"Please run /login"`), 1, ir.AgentKindError, "error_during_execution"},
+		"max turns":                      {result(`"subtype":"error_max_turns"`), 1, ir.AgentKindError, "max_tool_iterations"},
+		"max budget":                     {result(`"subtype":"error_max_budget_usd"`), 1, ir.AgentKindError, "error_max_budget_usd"},
+		"structured output retries":      {result(`"subtype":"error_max_structured_output_retries"`), 1, ir.AgentKindError, "schema_mismatch"},
+		"error result with no subtype":   {result(`"result":"failed"`), 0, ir.AgentKindError, "error"},
+		"no result":                      {`{"type":"system","subtype":"init"}`, 0, ir.AgentKindError, "no_result"},
+		"no result and an exit code":     {"", 3, ir.AgentKindError, "exit"},
+		"success and an exit code":       {`{"type":"result","subtype":"success","is_error":false}`, 2, ir.AgentKindError, "exit"},
 		// The CLI recovers from the events of a retry.
-		"retry events only": {`{"type":"system","subtype":"api_retry","error":"rate_limit"}` + "\n" + `{"type":"result","subtype":"success","is_error":false}`, 0, executor.AgentKindOK, ""},
+		"retry events only": {`{"type":"system","subtype":"api_retry","error":"rate_limit"}` + "\n" + `{"type":"result","subtype":"success","is_error":false}`, 0, ir.AgentKindOK, ""},
 	} {
 		outcome := classifyClaude(tc.exit, readStream(tc.stream))
 		assert.Equal(t, tc.kind, outcome.kind, name)

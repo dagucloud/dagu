@@ -89,7 +89,7 @@ func TestAgentRunCodexTurnLimit(t *testing.T) {
 
 	agentErr, ok := executor.AsAgentError(<-done)
 	require.True(t, ok)
-	assert.Equal(t, executor.AgentKindError, agentErr.Kind)
+	assert.Equal(t, ir.AgentKindError, agentErr.Kind)
 	assert.Equal(t, "max_tool_iterations", agentErr.Reason)
 	assert.Equal(t, 1, run.exec.(executor.ExitCoder).ExitCode())
 	assert.Contains(t, run.stderr.String(), "model request POST /responses: max_tool_iterations: the attempt reached its limit of 1 model turns")

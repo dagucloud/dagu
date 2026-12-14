@@ -132,19 +132,19 @@ func TestAgentRunCodexFailure(t *testing.T) {
 		// status, when set, is the status of the provider's answer to a
 		// request through the relay.
 		status   int
-		kind     executor.AgentFailureKind
+		kind     ir.AgentFailureKind
 		reason   string
 		exitCode int
 	}{
-		"turn failed":  {stream: failed, exit: "1", kind: executor.AgentKindError, reason: "turn_failed", exitCode: 1},
-		"failed start": {exit: "1", kind: executor.AgentKindError, reason: "exit", exitCode: 1},
+		"turn failed":  {stream: failed, exit: "1", kind: ir.AgentKindError, reason: "turn_failed", exitCode: 1},
+		"failed start": {exit: "1", kind: ir.AgentKindError, reason: "exit", exitCode: 1},
 		"no message": {
 			stream: `{"type":"turn.started"}` + "\n" + `{"type":"turn.completed","usage":{"input_tokens":1}}`, exit: "0",
-			kind: executor.AgentKindError, reason: "no_result", exitCode: 1,
+			kind: ir.AgentKindError, reason: "no_result", exitCode: 1,
 		},
 		"key rejected": {
 			stream: failed, exit: "1", status: http.StatusUnauthorized,
-			kind: executor.AgentKindAuthRequired, reason: "key_rejected", exitCode: 77,
+			kind: ir.AgentKindAuthRequired, reason: "key_rejected", exitCode: 77,
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -268,10 +268,10 @@ func TestCodexStream(t *testing.T) {
 			assert.Equal(t, tc.text, transcript.text)
 			assert.Equal(t, tc.usage, transcript.usage)
 			if tc.reason == "" {
-				assert.Equal(t, executor.AgentKindOK, transcript.outcome.kind)
+				assert.Equal(t, ir.AgentKindOK, transcript.outcome.kind)
 				return
 			}
-			assert.Equal(t, executor.AgentKindError, transcript.outcome.kind)
+			assert.Equal(t, ir.AgentKindError, transcript.outcome.kind)
 			assert.Equal(t, tc.reason, transcript.outcome.reason)
 		})
 	}
@@ -289,13 +289,13 @@ func TestCodexStreamLongLine(t *testing.T) {
 	require.NoError(t, err)
 	transcript := stream.transcript(0)
 	assert.Equal(t, "short", transcript.text)
-	assert.Equal(t, executor.AgentKindOK, transcript.outcome.kind)
+	assert.Equal(t, ir.AgentKindOK, transcript.outcome.kind)
 
 	stream, err = parseCodexStream(strings.NewReader(
 		`{"type":"item.completed","item":{"type":"agent_message","text":"first"}}` + "\n" + long + "\n" + completed))
 	require.NoError(t, err)
 	transcript = stream.transcript(0)
-	assert.Equal(t, executor.AgentKindError, transcript.outcome.kind)
+	assert.Equal(t, ir.AgentKindError, transcript.outcome.kind)
 	assert.Equal(t, "no_result", transcript.outcome.reason)
 }
 
@@ -520,17 +520,17 @@ func TestAgentRunCodexBridgeUnreached(t *testing.T) {
 		// reach makes the CLI open an MCP session with the bridge.
 		reach bool
 		// kind is empty for a successful attempt.
-		kind     executor.AgentFailureKind
+		kind     ir.AgentFailureKind
 		reason   string
 		exitCode int
 	}{
-		"failed start":              {exit: "1", kind: executor.AgentKindError, reason: "bridge_unavailable", exitCode: 1},
+		"failed start":              {exit: "1", kind: ir.AgentKindError, reason: "bridge_unavailable", exitCode: 1},
 		"success with no tool call": {stream: answered, exit: "0"},
 		"auth_required keeps its kind": {
 			stream: failed, exit: "1", status: http.StatusUnauthorized,
-			kind: executor.AgentKindAuthRequired, reason: "key_rejected", exitCode: 77,
+			kind: ir.AgentKindAuthRequired, reason: "key_rejected", exitCode: 77,
 		},
-		"reached then failed": {stream: failed, exit: "1", reach: true, kind: executor.AgentKindError, reason: "turn_failed", exitCode: 1},
+		"reached then failed": {stream: failed, exit: "1", reach: true, kind: ir.AgentKindError, reason: "turn_failed", exitCode: 1},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -780,7 +780,7 @@ func TestAgentRunCodexTypedResult(t *testing.T) {
 			}
 			agentErr, ok := executor.AsAgentError(err)
 			require.True(t, ok, "%v", err)
-			assert.Equal(t, executor.AgentKindError, agentErr.Kind)
+			assert.Equal(t, ir.AgentKindError, agentErr.Kind)
 			assert.Equal(t, tc.reason, agentErr.Reason)
 		})
 	}

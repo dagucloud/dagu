@@ -155,7 +155,7 @@ func (a *agentHarness) startBridge(ctx context.Context, registry *agenttools.Too
 		Step:           a.step.Name,
 	})
 	if err != nil {
-		return nil, executor.NewAgentError(executor.AgentKindError, 1, reasonBridgeUnavailable, err)
+		return nil, executor.NewAgentError(ir.AgentKindError, 1, reasonBridgeUnavailable, err)
 	}
 	if a.maskSecrets != nil {
 		a.maskSecrets(bridge.Secret())

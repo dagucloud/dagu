@@ -24,7 +24,6 @@ import (
 
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/runtime/builtin/internal/agenttools"
-	"github.com/dagucloud/dagu/v2/internal/runtime/executor"
 )
 
 // The dialect of the agent provider codex (Spec 091, "The provider codex"):
@@ -245,7 +244,7 @@ func codexBridgeConfig(string, *agenttools.Bridge, *agenttools.MCPListener) (str
 // a failed attempt missed it when the bridge got no request with the secret.
 // A successful attempt needs no call of a tool, so it stays a success.
 func codexBridgeMissed(transcript agentTranscript, bridge *agenttools.Bridge) string {
-	if transcript.outcome.kind == executor.AgentKindOK || bridge.Reached() {
+	if transcript.outcome.kind == ir.AgentKindOK || bridge.Reached() {
 		return ""
 	}
 	return "the CLI sent no request with the secret of the attempt to the tool bridge"
@@ -479,19 +478,19 @@ func (s *codexStream) outcome(exitCode int) agentOutcome {
 	code := strconv.Itoa(exitCode)
 	switch {
 	case s.failed:
-		return agentOutcome{kind: executor.AgentKindError, reason: "turn_failed",
+		return agentOutcome{kind: ir.AgentKindError, reason: "turn_failed",
 			detail: "the CLI reported turn.failed and exited with the code " + code}
 	case exitCode != 0:
-		return agentOutcome{kind: executor.AgentKindError, reason: "exit",
+		return agentOutcome{kind: ir.AgentKindError, reason: "exit",
 			detail: "the CLI exited with the code " + code}
 	case !s.completed:
-		return agentOutcome{kind: executor.AgentKindError, reason: "no_result", detail: "the CLI completed no turn"}
+		return agentOutcome{kind: ir.AgentKindError, reason: "no_result", detail: "the CLI completed no turn"}
 	case s.unread:
-		return agentOutcome{kind: executor.AgentKindError, reason: "no_result",
+		return agentOutcome{kind: ir.AgentKindError, reason: "no_result",
 			detail: "the CLI wrote a line after its last agent message that Dagu could not read"}
 	case !s.answered:
-		return agentOutcome{kind: executor.AgentKindError, reason: "no_result", detail: "the CLI wrote no agent message"}
+		return agentOutcome{kind: ir.AgentKindError, reason: "no_result", detail: "the CLI wrote no agent message"}
 	default:
-		return agentOutcome{kind: executor.AgentKindOK}
+		return agentOutcome{kind: ir.AgentKindOK}
 	}
 }

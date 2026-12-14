@@ -193,7 +193,7 @@ func skillsFailure(stopped bool, err error, masker *masking.Masker) error {
 	if stopped {
 		reason = reasonInterrupted
 	}
-	return executor.NewAgentError(executor.AgentKindError, 1, reason, errors.New(masker.MaskString(err.Error())))
+	return executor.NewAgentError(ir.AgentKindError, 1, reason, errors.New(masker.MaskString(err.Error())))
 }
 
 // skillDefinitions returns the record of skills, with the secret values of
