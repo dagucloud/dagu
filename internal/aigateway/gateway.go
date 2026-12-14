@@ -270,6 +270,10 @@ func (g *Gateway) Do(ctx context.Context, req Request, sink ResponseSink) (answe
 	if err != nil {
 		return "", failureOf(err)
 	}
+	secrets, err := maskedSecrets(key.Credential)
+	if err != nil {
+		return "", Fail(ReasonConnectionUnavailable, "%s", err.Error())
+	}
 	endpoint, ok := key.Credential.Endpoints[req.Protocol]
 	if !ok {
 		return "", Fail(ReasonProtocolMismatch, "connection %q does not serve %s", req.Connection.Name, req.Protocol)
@@ -279,8 +283,7 @@ func (g *Gateway) Do(ctx context.Context, req Request, sink ResponseSink) (answe
 		return "", failure
 	}
 
-	masker := newMasker(secretParts(key.Credential))
-	failure = g.roundTrip(ctx, callCtx, cancel, httpReq, masker, sink, &record)
+	failure = g.roundTrip(ctx, callCtx, cancel, httpReq, newMasker(secrets), sink, &record)
 	switch {
 	case record.Status == http.StatusUnauthorized:
 		// A late 401 to a rotated key changes nothing: the broker compares the
@@ -297,20 +300,26 @@ func (g *Gateway) Do(ctx context.Context, req Request, sink ResponseSink) (answe
 	return answer, failure
 }
 
-// secretParts returns what masking hides in an answer: the key, and the path
-// of each base URL past its origin, which can hold a secret (Spec 093,
-// "Binding"). A path that a preset publishes as its default is public, so
-// it stays.
-func secretParts(cred connection.ModelCredential) []string {
-	parts := []string{cred.Key}
-	for _, endpoint := range cred.Endpoints {
-		u, err := url.Parse(endpoint.BaseURL)
-		if err != nil || strings.Trim(u.Path, "/") == "" || connection.IsPresetPath(u.Path) {
-			continue
-		}
-		parts = append(parts, strings.TrimSuffix(u.Path, "/"), strings.TrimSuffix(u.EscapedPath(), "/"))
+// maskedSecrets returns what masking hides in an answer: the key, and the
+// path of each base URL and of the models URL past its origin, with its
+// leading slash, which can hold a secret (Spec 093, "Binding"). A path that a
+// preset publishes as its default is public, so it stays. Each is normalized
+// as the echo check of the models reader normalizes it, and fails as that
+// check fails on a secret that does not settle.
+func maskedSecrets(cred connection.ModelCredential) ([]string, error) {
+	values := []string{cred.Key}
+	for _, path := range privatePaths(cred) {
+		values = append(values, "/"+path)
 	}
-	return parts
+	secrets := make([]string, 0, len(values))
+	for _, value := range values {
+		secret, settled := normalizeEcho(value)
+		if !settled {
+			return nil, errUnsettledSecret
+		}
+		secrets = append(secrets, secret)
+	}
+	return secrets, nil
 }
 
 // roundTrip sends the call to the upstream and streams its response to the
@@ -334,8 +343,7 @@ func (g *Gateway) roundTrip(ctx, callCtx context.Context, cancel context.CancelF
 	if encoded(resp.Header) {
 		return Fail(ReasonUpstreamError, "the provider answered with a content encoding other than identity, which the gateway does not take")
 	}
-	header := filterResponseHeaders(resp.Header)
-	masker.maskHeader(header)
+	header := masker.maskHeader(filterResponseHeaders(resp.Header))
 	if err := sink.Head(callCtx, resp.StatusCode, header); err != nil {
 		return g.classify(ctx, callCtx, origin, err)
 	}

@@ -353,19 +353,7 @@ func credentialEchoes(cred connection.ModelCredential) (echoes, error) {
 		}
 		out.parts = append(out.parts, key)
 	}
-	urls := []string{cred.ModelsURL.URL}
-	for _, endpoint := range cred.Endpoints {
-		urls = append(urls, endpoint.BaseURL)
-	}
-	for _, raw := range urls {
-		u, err := url.Parse(raw)
-		if raw == "" || err != nil || connection.IsPresetPath(u.Path) {
-			continue
-		}
-		escaped := strings.Trim(u.EscapedPath(), "/")
-		if escaped == "" {
-			continue
-		}
+	for _, escaped := range privatePaths(cred) {
 		path, err := normalize(escaped)
 		if err != nil {
 			return echoes{}, err
@@ -381,6 +369,27 @@ func credentialEchoes(cred connection.ModelCredential) (echoes, error) {
 		}
 	}
 	return out, nil
+}
+
+// privatePaths returns the escaped path past the origin of each base URL
+// and of the models URL of cred, without its outer slashes, except an empty
+// one and one that a preset publishes as the path of its default base URL.
+func privatePaths(cred connection.ModelCredential) []string {
+	urls := []string{cred.ModelsURL.URL}
+	for _, endpoint := range cred.Endpoints {
+		urls = append(urls, endpoint.BaseURL)
+	}
+	var paths []string
+	for _, raw := range urls {
+		u, err := url.Parse(raw)
+		if raw == "" || err != nil || connection.IsPresetPath(u.Path) {
+			continue
+		}
+		if escaped := strings.Trim(u.EscapedPath(), "/"); escaped != "" {
+			paths = append(paths, escaped)
+		}
+	}
+	return paths
 }
 
 // holds reports whether s echoes the credential, so s may be neither

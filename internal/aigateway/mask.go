@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"unicode"
 	"unicode/utf8"
 )
 
@@ -17,17 +18,26 @@ import (
 // character, and one or two before a \u escape.
 const maxEscapes = 3
 
-// masker finds the copies of its secrets in a text: each secret as sent, and
-// in every JSON-escaped form of it, up to two levels of JSON strings. Each
-// byte of a copy becomes '*', so a text keeps its length.
+// masker finds the copies of its secrets in a text: each secret in any
+// letter case, with any of its characters percent-encoded up to as many
+// times as the echo check of the models reader decodes, and in every
+// JSON-escaped form of it, up to two levels of JSON strings. Each byte of a
+// copy becomes '*', so a text keeps its length.
 type masker struct {
 	secrets [][]atom
 }
 
-// atom is one character of a secret and its JSON-escaped forms.
-type atom struct {
+// atom is one character of a secret: a spelling for each of its letter
+// cases.
+type atom []spelling
+
+// spelling is one letter case of a character and its encoded forms.
+type spelling struct {
 	// raw is the character's UTF-8 bytes.
 	raw []byte
+	// percent are raw percent-encoded once, then again up to maxEchoDecodes
+	// times, with lower-case hex digits.
+	percent [][]byte
 	// escapes are the forms that follow a run of backslashes: the \u escape
 	// of the first UTF-16 code unit, and the short escape of a character that
 	// JSON has one for.
@@ -51,21 +61,39 @@ func newMasker(secrets []string) *masker {
 		}
 		var atoms []atom
 		for _, r := range s {
-			a := atom{raw: utf8.AppendRune(nil, r)}
-			if r >= 0x10000 {
-				r -= 0x10000
-				a.escapes, a.low = [][]byte{unitHex(0xd800 + (r >> 10))}, unitHex(0xdc00+(r&0x3ff))
-			} else {
-				a.escapes = [][]byte{unitHex(r)}
-			}
-			if short, ok := shortEscapes[r]; ok {
-				a.escapes = append(a.escapes, []byte{short})
+			a := atom{newSpelling(r)}
+			for c := unicode.SimpleFold(r); c != r; c = unicode.SimpleFold(c) {
+				a = append(a, newSpelling(c))
 			}
 			atoms = append(atoms, a)
 		}
 		m.secrets = append(m.secrets, atoms)
 	}
 	return m
+}
+
+// newSpelling returns the forms of the character r.
+func newSpelling(r rune) spelling {
+	s := spelling{raw: utf8.AppendRune(nil, r)}
+	prefix := "%"
+	for range maxEchoDecodes {
+		var form []byte
+		for _, b := range s.raw {
+			form = fmt.Appendf(form, "%s%02x", prefix, b)
+		}
+		s.percent = append(s.percent, form)
+		prefix += "25"
+	}
+	if r >= 0x10000 {
+		u := r - 0x10000
+		s.escapes, s.low = [][]byte{unitHex(0xd800 + (u >> 10))}, unitHex(0xdc00+(u&0x3ff))
+	} else {
+		s.escapes = [][]byte{unitHex(r)}
+	}
+	if short, ok := shortEscapes[r]; ok {
+		s.escapes = append(s.escapes, []byte{short})
+	}
+	return s
 }
 
 func unitHex(r rune) []byte { return fmt.Appendf(nil, "u%04x", r) }
@@ -115,28 +143,36 @@ func matchAtoms(buf []byte, p int, atoms []atom) (int, bool) {
 }
 
 // atomForms returns the ends of the forms of a that start at p in buf: the
-// character as sent, or one of its escapes after a run of backslashes.
+// character in a letter case as sent or percent-encoded, or one of its
+// escapes after a run of backslashes.
 func atomForms(buf []byte, p int, a atom, partial *bool) []int {
 	var ends []int
-	if end := matchText(buf, p, a.raw, false, partial); end >= 0 {
-		ends = append(ends, end)
-	}
-	for k := 1; k <= maxEscapes; k++ {
-		q := p + k
-		if q > len(buf) {
-			*partial = true
-			break
+	for _, s := range a {
+		if end := matchText(buf, p, s.raw, false, partial); end >= 0 {
+			ends = append(ends, end)
 		}
-		if buf[q-1] != '\\' {
-			break
-		}
-		for i, escape := range a.escapes {
-			end := matchText(buf, q, escape, i == 0, partial)
-			if end >= 0 && i == 0 && len(a.low) > 0 {
-				end = matchLow(buf, end, a.low, partial)
-			}
-			if end >= 0 {
+		for _, form := range s.percent {
+			if end := matchText(buf, p, form, true, partial); end >= 0 {
 				ends = append(ends, end)
+			}
+		}
+		for k := 1; k <= maxEscapes; k++ {
+			q := p + k
+			if q > len(buf) {
+				*partial = true
+				break
+			}
+			if buf[q-1] != '\\' {
+				break
+			}
+			for i, escape := range s.escapes {
+				end := matchText(buf, q, escape, i == 0, partial)
+				if end >= 0 && i == 0 && len(s.low) > 0 {
+					end = matchLow(buf, end, s.low, partial)
+				}
+				if end >= 0 {
+					ends = append(ends, end)
+				}
 			}
 		}
 	}
@@ -163,8 +199,8 @@ func matchLow(buf []byte, p int, low []byte, partial *bool) int {
 }
 
 // matchText returns the end of text at p in buf, or -1. hex compares the hex
-// digits of a \u escape in any case. It sets partial when buf ends inside
-// text.
+// digits of a \u escape or a percent-encoding in any case. It sets partial
+// when buf ends inside text.
 func matchText(buf []byte, p int, text []byte, hex bool, partial *bool) int {
 	for i, want := range text {
 		if p+i >= len(buf) {
@@ -182,15 +218,22 @@ func matchText(buf []byte, p int, text []byte, hex bool, partial *bool) int {
 	return p + len(text)
 }
 
-// maskHeader masks the values of header in place.
-func (m *masker) maskHeader(header http.Header) {
-	for _, values := range header {
-		for i, value := range values {
-			buf := []byte(value)
-			m.mask(buf, 0, false)
-			values[i] = string(buf)
+// maskHeader returns header with its values masked.
+func (m *masker) maskHeader(header http.Header) http.Header {
+	out := make(http.Header, len(header))
+	for name, values := range header {
+		for _, value := range values {
+			out[name] = append(out[name], m.maskText(value))
 		}
 	}
+	return out
+}
+
+// maskText returns s masked.
+func (m *masker) maskText(s string) string {
+	buf := []byte(s)
+	m.mask(buf, 0, false)
+	return string(buf)
 }
 
 // maskReader reads a body and masks its secrets. It holds back only the bytes

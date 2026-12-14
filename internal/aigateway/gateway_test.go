@@ -33,6 +33,7 @@ type fakeSource struct {
 	mu        sync.Mutex
 	endpoints map[connection.Protocol]connection.ModelEndpoint
 	key       string
+	modelsURL string
 	readErr   error
 	// rejected holds the generation of each ModelKeyRejected call.
 	rejected []int64
@@ -46,7 +47,9 @@ func (f *fakeSource) ModelKey(context.Context, *connection.Connection) (broker.M
 	if f.readErr != nil {
 		return broker.ModelKey{}, f.readErr
 	}
-	return broker.ModelKey{Credential: connection.ModelCredential{Key: f.key, Endpoints: f.endpoints}, Generation: testGeneration}, nil
+	return broker.ModelKey{Credential: connection.ModelCredential{
+		Key: f.key, Endpoints: f.endpoints, ModelsURL: connection.CustomModelsURL{URL: f.modelsURL},
+	}, Generation: testGeneration}, nil
 }
 
 func (f *fakeSource) ModelKeyRejected(_ context.Context, _ *connection.Connection, generation int64) error {
