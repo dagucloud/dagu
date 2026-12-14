@@ -36,7 +36,7 @@ func init() {
 				connection.ProtocolGeminiGenerateContent: {},
 			},
 			Conflicts: []string{
-				"anthropic-api-key", "api-key", "env-file", "openai-api-base", "openai-api-key", "set-env",
+				"alias", "anthropic-api-key", "api-key", "env-file", "openai-api-base", "openai-api-key", "set-env",
 				aiderSettingsFlag, aiderWeakModelFlag, aiderEditorModelFlag,
 			},
 			Use:     useAiderConnection,
@@ -48,11 +48,12 @@ func init() {
 
 // The aider adapter of Spec 093 "Adapters": an attempt of aider on a model
 // connection names its model with the litellm provider of the protocol, and
-// the model settings in its config directory, which is its home, point
-// every model at the relay of the attempt with the relay secret as the key.
-// Those settings load after those of the project, and aider reads no .env
-// file, so no file of the project or of the user changes the route or the
-// key.
+// the model settings in its config directory, which is its home, give every
+// model that model, that provider, the relay of the attempt, and the relay
+// secret as the key. Those settings load after those of the project and
+// replace the same parameters of a model's own settings, and aider reads no
+// .env file, so no file of the project or of the user changes the model,
+// the protocol, the route, or the key.
 
 const (
 	// aiderSettingsFlag names the model settings file that aider loads
@@ -134,18 +135,27 @@ func useAiderConnection(a *Attempt, route Route) {
 }
 
 // aiderConfig returns the config of aider in its home: model settings that
-// give every model the relay of route as its base URL and the secret of
-// relayKeyEnv, which litellm reads from the variable, as its key, and the
-// metadata of the model of route, so aider downloads no model catalog. Both
-// are JSON, which also reads as the YAML of the model settings.
+// give every model the model and the litellm provider of route, the relay
+// of route as its base URL, and the secret of relayKeyEnv, which litellm
+// reads from the variable, as its key, and the metadata of the model of
+// route, so aider downloads no model catalog. Both are JSON, which also
+// reads as the YAML of the model settings.
 func aiderConfig(route Route) map[string][]byte {
-	settings, _ := json.Marshal([]any{map[string]any{
-		"name": aiderExtraParams,
-		"extra_params": map[string]string{
-			"base_url": route.BaseURL + aiderRoutes[route.Protocol].path,
-			"api_key":  "os.environ/" + relayKeyEnv,
-		},
-	}})
+	params := map[string]any{
+		"custom_llm_provider": aiderRoutes[route.Protocol].provider,
+		"base_url":            route.BaseURL + aiderRoutes[route.Protocol].path,
+		"api_key":             "os.environ/" + relayKeyEnv,
+	}
+	if route.Model != "" {
+		params["model"] = aiderModel(route)
+		if route.Protocol == connection.ProtocolOpenAIChat {
+			// litellm sends extra_body on openai-chat as fields of the
+			// body, where a model of the project's settings would replace
+			// the model.
+			params["extra_body"] = map[string]string{"model": route.Model}
+		}
+	}
+	settings, _ := json.Marshal([]any{map[string]any{"name": aiderExtraParams, "extra_params": params}})
 	metadata, _ := json.Marshal(map[string]any{aiderModel(route): map[string]string{
 		"litellm_provider": aiderRoutes[route.Protocol].provider,
 		"mode":             "chat",

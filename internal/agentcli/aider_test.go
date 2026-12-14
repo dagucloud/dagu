@@ -28,15 +28,22 @@ func aiderEnv(env []string) map[string]string {
 
 // On each protocol, aider names the model with the litellm provider of the
 // protocol, which keeps the protocol whatever the model ID, and the model
-// settings give every model the relay, with the path of the Gemini API on
-// gemini-generate-content, and the relay secret from a variable. The
-// metadata of the model keeps aider from downloading a model catalog.
+// settings give every model that model and provider, the relay, with the
+// path of the Gemini API on gemini-generate-content, and the relay secret
+// from a variable, above the settings of a project. On openai-chat, whose
+// extra_body litellm sends as fields of the body, the model is also the
+// model of extra_body. The metadata of the model keeps aider from
+// downloading a model catalog.
 func TestAiderConfig(t *testing.T) {
 	t.Parallel()
-	for protocol, want := range map[connection.Protocol]struct{ model, baseURL string }{
-		connection.ProtocolOpenAIChat:            {"openai/gemini-2.5-pro", "http://127.0.0.1:4242"},
-		connection.ProtocolAnthropicMessages:     {"anthropic/gemini-2.5-pro", "http://127.0.0.1:4242"},
-		connection.ProtocolGeminiGenerateContent: {"gemini/gemini-2.5-pro", "http://127.0.0.1:4242/v1beta"},
+	for protocol, want := range map[connection.Protocol]struct {
+		provider, model, baseURL string
+		extraBody                map[string]any
+	}{
+		connection.ProtocolOpenAIChat: {"openai", "openai/gemini-2.5-pro", "http://127.0.0.1:4242",
+			map[string]any{"model": "gemini-2.5-pro"}},
+		connection.ProtocolAnthropicMessages:     {"anthropic", "anthropic/gemini-2.5-pro", "http://127.0.0.1:4242", nil},
+		connection.ProtocolGeminiGenerateContent: {"gemini", "gemini/gemini-2.5-pro", "http://127.0.0.1:4242/v1beta", nil},
 	} {
 		route := Route{Protocol: protocol, BaseURL: "http://127.0.0.1:4242", Model: "gemini-2.5-pro"}
 		attempt := Attempt{Options: map[string]any{}}
@@ -46,10 +53,14 @@ func TestAiderConfig(t *testing.T) {
 		files := aiderConfig(route)
 		var settings []map[string]any
 		require.NoError(t, json.Unmarshal(files[".aider.model.settings.yml"], &settings))
-		assert.Equal(t, []map[string]any{{
-			"name":         "aider/extra_params",
-			"extra_params": map[string]any{"base_url": want.baseURL, "api_key": "os.environ/MODEL_RELAY_API_KEY"},
-		}}, settings, protocol)
+		params := map[string]any{
+			"model": want.model, "custom_llm_provider": want.provider,
+			"base_url": want.baseURL, "api_key": "os.environ/MODEL_RELAY_API_KEY",
+		}
+		if want.extraBody != nil {
+			params["extra_body"] = want.extraBody
+		}
+		assert.Equal(t, []map[string]any{{"name": "aider/extra_params", "extra_params": params}}, settings, protocol)
 		var metadata map[string]map[string]any
 		require.NoError(t, json.Unmarshal(files[".aider.model.metadata.json"], &metadata))
 		assert.Contains(t, metadata, want.model, protocol)

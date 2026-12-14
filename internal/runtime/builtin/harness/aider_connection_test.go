@@ -34,14 +34,15 @@ func aiderRelay(t *testing.T, env map[string]string) string {
 	content, err := os.ReadFile(filepath.Join(env["HOME"], ".aider.model.settings.yml")) //nolint:gosec // the test's own folder
 	require.NoError(t, err)
 	var settings []struct {
-		Name        string            `json:"name"`
-		ExtraParams map[string]string `json:"extra_params"`
+		Name        string         `json:"name"`
+		ExtraParams map[string]any `json:"extra_params"`
 	}
 	require.NoError(t, json.Unmarshal(content, &settings), string(content))
 	require.Len(t, settings, 1)
 	assert.Equal(t, "aider/extra_params", settings[0].Name, "the settings of every model")
 	assert.Equal(t, "os.environ/MODEL_RELAY_API_KEY", settings[0].ExtraParams["api_key"])
-	return settings[0].ExtraParams["base_url"]
+	baseURL, _ := settings[0].ExtraParams["base_url"].(string)
+	return baseURL
 }
 
 // An attempt of aider on a model connection has the config folder of the
