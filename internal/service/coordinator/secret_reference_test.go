@@ -372,6 +372,58 @@ steps:
 	assert.Equal(t, "secret-value", resp.GetValue())
 }
 
+// A child that the repository serves is read with the base config of the
+// run that calls it, as the worker runs it, so a secret that only the
+// caller's base config declares resolves for the child.
+func TestResolveSecretReferenceChildUsesCallerBase(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	enc, err := crypto.NewEncryptor("test-key-for-secrets")
+	require.NoError(t, err)
+	secretStore, err := store.NewSecretStore(testutil.NewMemoryBackend().Collection("secrets"), enc)
+	require.NoError(t, err)
+	now := time.Now().UTC()
+	sec, err := secretpkg.New(secretpkg.CreateInput{Ref: "prod/my-secret", ProviderType: secretpkg.ProviderDaguManaged, CreatedBy: "test"}, now)
+	require.NoError(t, err)
+	require.NoError(t, secretStore.Create(ctx, sec, &secretpkg.WriteValueInput{Value: "secret-value", CreatedBy: "test", CreatedAt: now}))
+
+	dagRepository := runtestutil.NewFileDAGRepository(filepath.Join(t.TempDir(), "dags"))
+	require.NoError(t, dagRepository.Create(ctx, "base-child", []byte("name: base-child\nsteps:\n  - name: noop\n    run: \"true\"\n")))
+	dagRunRepository := runtestutil.NewFileDAGRunRepository(filepath.Join(t.TempDir(), "dag-runs"), persis.DAGRunRepositoryOptions{LatestStatusToday: true})
+	dag := &ir.DAG{
+		Name:           "caller",
+		BaseConfigData: []byte("secrets:\n  - name: MY_SECRET\n    ref: prod/my-secret\n"),
+		Steps:          []ir.Step{{Name: "child", SubDAG: &ir.SubDAG{Name: "base-child"}}},
+	}
+	attempt, err := dagRunRepository.CreateAttempt(ctx, dag, now, "run-1", persis.DAGRunCreateAttemptOptions{AttemptID: "attempt-1"})
+	require.NoError(t, err)
+	attemptKey := ir.GenerateAttemptKey(dag.Name, "run-1", dag.Name, "run-1", attempt.ID())
+	require.NoError(t, attempt.Open(ctx))
+	t.Cleanup(func() { require.NoError(t, attempt.Close(context.Background())) })
+	require.NoError(t, attempt.Write(ctx, ir.DAGRunStatus{
+		Name: dag.Name, DAGRunID: "run-1", AttemptID: attempt.ID(), AttemptKey: attemptKey, Status: ir.Running,
+	}))
+	leaseStore := store.NewDAGRunLeaseStore(testutil.NewMemoryBackend().Collection("leases"))
+	require.NoError(t, leaseStore.Upsert(ctx, dispatch.DAGRunLease{
+		AttemptKey: attemptKey, DAGRun: ir.DAGRunRef{Name: dag.Name, ID: "run-1"}, AttemptID: attempt.ID(),
+		WorkerID: "worker-1", ClaimedAt: now.UnixMilli(), LastHeartbeatAt: now.UnixMilli(),
+	}))
+	handler := coordinator.NewHandler(coordinator.HandlerConfig{
+		SecretStore:         secretStore,
+		DAGRepository:       dagRepository,
+		DAGRunRepository:    dagRunRepository,
+		DAGRunLeaseStore:    leaseStore,
+		StaleLeaseThreshold: time.Minute,
+	})
+
+	resp, err := handler.ResolveSecretReference(ctx, &coordinatorv1.ResolveSecretReferenceRequest{
+		Name: "MY_SECRET", Ref: "prod/my-secret",
+		WorkerId: "worker-1", AttemptKey: attemptKey, AttemptId: attempt.ID(), DagName: "base-child",
+	})
+	require.NoError(t, err)
+	assert.Equal(t, "secret-value", resp.GetValue())
+}
+
 // A worker may resolve the refs a DAG's SSH connections use, and no others:
 // a password the connection never reads, because it uses a key, is denied.
 func TestResolveSecretReferenceForSSHCredentials(t *testing.T) {

@@ -12,12 +12,12 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/dispatch"
 	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/persis"
 	"github.com/dagucloud/dagu/v2/internal/proto/convert"
 	secretpkg "github.com/dagucloud/dagu/v2/internal/secret"
 	"github.com/dagucloud/dagu/v2/internal/secret/providers"
 	secretref "github.com/dagucloud/dagu/v2/internal/secret/ref"
 	"github.com/dagucloud/dagu/v2/internal/serviceregistry"
+	"github.com/dagucloud/dagu/v2/internal/spec"
 	"github.com/dagucloud/dagu/v2/internal/workspace"
 	coordinatorv1 "github.com/dagucloud/dagu/v2/proto/coordinator/v1"
 	"google.golang.org/grpc/codes"
@@ -394,7 +394,7 @@ func (h *Handler) reachableDAG(ctx context.Context, dag *ir.DAG, name string, vi
 		}
 		visited[childName] = struct{}{}
 
-		child, err := h.stores(ctx).DAGRepository.GetDetails(ctx, childName, persis.DAGLoadOptions{})
+		child, err := h.loadChildDAG(ctx, dag, childName)
 		if err != nil {
 			continue
 		}
@@ -403,6 +403,21 @@ func (h *Handler) reachableDAG(ctx context.Context, dag *ir.DAG, name string, vi
 		}
 	}
 	return nil
+}
+
+// loadChildDAG loads the child DAG name from the repository as a worker
+// runs it for a step of caller: with the caller's base config, without its
+// handlers, so both see the same connections and secrets.
+func (h *Handler) loadChildDAG(ctx context.Context, caller *ir.DAG, name string) (*ir.DAG, error) {
+	source, err := h.stores(ctx).DAGRepository.GetSpec(ctx, name)
+	if err != nil {
+		return nil, err
+	}
+	opts := []spec.LoadOption{spec.WithName(name), spec.DeferQueue(), spec.WithoutEval()}
+	if len(caller.BaseConfigData) > 0 {
+		opts = append(opts, spec.WithBaseConfigContent(caller.BaseConfigData), spec.WithSkipBaseHandlers())
+	}
+	return spec.LoadYAML(ctx, []byte(source), opts...)
 }
 
 // externalSubDAGNames returns the child DAGs that steps of dag and of its
