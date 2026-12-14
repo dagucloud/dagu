@@ -1303,10 +1303,8 @@ This version does not give:
   `qwen` accepts no level ([Spec 093](093-model-connections.md#clis)).
 - an end of the CLI by itself while the provider limits the rate: the CLI retries a request that
   gets the status 429 for 10 minutes or more. The timeout of the step ends such a wait.
-- the protocols `openai-responses` and `anthropic-messages` ([Spec
-  093](093-model-connections.md#choosing-the-protocol)): the Responses route of the CLI posts to
-  `/v1/responses`, which the relay does not serve, and the Anthropic route needs another
-  `--auth-type`, which the adapter cannot choose by the protocol.
+- the protocol `openai-responses` ([Spec 093](093-model-connections.md#choosing-the-protocol)): the
+  Responses route of the CLI posts to `/v1/responses`, which the relay does not serve.
 
 ### Command of `qwen`
 
@@ -1314,7 +1312,7 @@ This version does not give:
 | --- | --- |
 | `prompt` | The whole stdin of the CLI. Dagu ends stdin after the prompt, so a prompt that starts with `-` is never an option. |
 | `system` | `--append-system-prompt`. The CLI keeps its own prompt. |
-| `connection` | `--auth-type openai`. The adapter of `qwen` points the CLI at the relay of the attempt ([Spec 093](093-model-connections.md#adapters)). |
+| `connection` | `--auth-type openai` on `openai-chat`, and `--auth-type anthropic` on `anthropic-messages`. The adapter of `qwen` points the CLI at the relay of the attempt ([Spec 093](093-model-connections.md#adapters)). |
 | `model` | `--model`. |
 | `effort` | None. See [The provider `qwen`](#the-provider-qwen). |
 | `tools.builtin` | `--exclude-tools` and `--allowed-tools`. See the table below. |
@@ -1326,13 +1324,16 @@ This version does not give:
 | `output_schema` | `--json-schema @<file>`: a new file of the attempt that holds the schema as one line, which the CLI can read and cannot change. Dagu removes it with the attempt. |
 | `timeout_sec` | Dagu stops the step. |
 
-Dagu runs `qwen --output-format stream-json --auth-type openai --bare --chat-recording=false`, then
-`--model`, then `--append-system-prompt`, then `--exclude-tools`, then `--allowed-tools`, then
-`--mcp-config`, then `--max-session-turns`, then `--json-schema`. A flag is absent when its key is
-absent, but `--exclude-tools` and `--mcp-config` are always there. Each rule of a tool is one
-argument. The CLI runs in the folder of [Working directory](#working-directory). Its `HOME`,
-`USERPROFILE` and `QWEN_HOME` are the empty config folder of the attempt ([Spec
-093](093-model-connections.md#clis)).
+Dagu runs `qwen --output-format stream-json --auth-type <type> --bare --chat-recording=false`, with
+the type of the protocol, then `--model`, then `--append-system-prompt`, then `--exclude-tools`,
+then `--allowed-tools`, then `--mcp-config`, then `--max-session-turns`, then `--json-schema`. A
+flag is absent when its key is absent, but `--exclude-tools` and `--mcp-config` are always there.
+Each rule of a tool is one argument. The CLI runs in the folder of [Working
+directory](#working-directory). Its `HOME`, `USERPROFILE` and `QWEN_HOME` are the empty config
+folder of the attempt ([Spec 093](093-model-connections.md#clis)).
+
+On `anthropic-messages`, the CLI asks in each request for extended thinking with a budget of 32000
+tokens, so the model of the step must support extended thinking.
 
 | Setting | Effect |
 | --- | --- |

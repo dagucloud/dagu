@@ -23,7 +23,9 @@ func init() {
 		Harness:    Invocation{Binary: "qwen", Prompt: Prompt{Mode: ir.HarnessPromptModeFlag, Flag: "-p"}},
 		SkillAgent: &SkillAgent{ID: "qwen-code", Root: ".qwen"},
 		Model: &ModelAdapter{
-			Protocols: []connection.Protocol{connection.ProtocolOpenAIChat},
+			// The Responses route posts to /v1/responses, a path that the
+			// relay does not serve.
+			Protocols: []connection.Protocol{connection.ProtocolOpenAIChat, connection.ProtocolAnthropicMessages},
 			// A bare run takes the effort from no flag, variable or setting.
 			Efforts:   []string{},
 			Conflicts: []string{qwenAuthTypeFlag, "openai-api-key", "openai-base-url"},

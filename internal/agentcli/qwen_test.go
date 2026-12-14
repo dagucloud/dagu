@@ -13,6 +13,29 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+// On anthropic-messages, qwen takes the relay and the secret from the
+// variables of the Anthropic route. The environment of the deployment can
+// select another route, key or home in any letter case, and the step drops
+// it.
+func TestQwenEnvironment(t *testing.T) {
+	t.Parallel()
+	env := qwenEnvironment([]string{
+		"PATH=/usr/bin",
+		"ANTHROPIC_BASE_URL=http://egress-proxy:8080",
+		"anthropic_api_key=user-key",
+		"OPENAI_API_KEY=user-key",
+		"Qwen_Home=/home/user/.qwen",
+	}, Route{Protocol: connection.ProtocolAnthropicMessages, BaseURL: "http://127.0.0.1:4242"}, "the-secret", "/tmp/home")
+	assert.Equal(t, []string{
+		"PATH=/usr/bin",
+		"NO_PROXY=127.0.0.1,localhost",
+		"no_proxy=127.0.0.1,localhost",
+		"QWEN_HOME=/tmp/home",
+		"ANTHROPIC_BASE_URL=http://127.0.0.1:4242",
+		"ANTHROPIC_API_KEY=the-secret",
+	}, env)
+}
+
 // An attempt on an anthropic-messages connection with every key that
 // changes the command of qwen (Spec 091, "Command of qwen"). The auth type
 // is that of the protocol, the tools that the step does not turn on are
