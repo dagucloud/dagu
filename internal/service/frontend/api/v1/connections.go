@@ -80,12 +80,18 @@ func (a *API) ConnectionsEnabled() bool {
 	return a.config != nil && a.config.ConnectionsEnabled
 }
 
-// ListConnections lists the connections of the API's project.
+// ListConnections lists the connections of the API's project. Those who
+// may list tools also see the stored catalog of each mcp connection.
 func (a *API) ListConnections(ctx context.Context, request api.ListConnectionsRequestObject) (api.ListConnectionsResponseObject, error) {
 	project, err := a.connectionProjectFor(ctx, auth.Role.IsSet)
 	if err != nil {
 		return nil, err
 	}
+	role, _, err := a.effectiveRoleForWorkspace(ctx, project)
+	if err != nil {
+		return nil, err
+	}
+	listsTools := role.CanWrite() && a.toolCatalog != nil
 	conns, err := a.connectionStore.List(ctx, project)
 	if err != nil {
 		return nil, fmt.Errorf("failed to list connections: %w", err)
@@ -106,13 +112,34 @@ func (a *API) ListConnections(ctx context.Context, request api.ListConnectionsRe
 		resp.Pagination = &page
 	}
 	for _, conn := range conns {
-		item, err := a.connectionResponse(ctx, conn)
+		item, state, err := a.connectionResponseState(ctx, conn)
 		if err != nil {
 			return nil, err
+		}
+		if listsTools && conn.Provider == connection.ProviderMCP && state != nil {
+			item.Catalog = a.catalogSummary(ctx, conn, state.Generation)
 		}
 		resp.Connections = append(resp.Connections, item)
 	}
 	return resp, nil
+}
+
+// catalogSummary returns what the list shows of the stored catalog of
+// conn, an mcp connection whose credential is of generation, or nil when
+// the catalog cannot be read. It sends nothing to the MCP server.
+func (a *API) catalogSummary(ctx context.Context, conn *connection.Connection, generation int64) *api.ConnectionCatalogSummary {
+	summary, err := a.toolCatalog.Summarize(ctx, conn, generation)
+	if err != nil {
+		logger.Warn(ctx, "Failed to read the stored tool catalog of a connection", tag.Name(conn.Name), tag.Error(err))
+		return nil
+	}
+	resp := &api.ConnectionCatalogSummary{Error: ptrOf(summary.Error)}
+	if summary.Listed {
+		// A catalog of no tools still has its count.
+		resp.ToolCount = &summary.Tools
+		resp.ListedAt = ptrOf(summary.ListedAt)
+	}
+	return resp
 }
 
 // CreateConnection creates a pending connection on an existing app.
@@ -552,14 +579,21 @@ func (a *API) getConnection(ctx context.Context, name string, allowed func(auth.
 // connectionResponse reads conn's token state and returns what the API
 // shows of conn, which holds no secret.
 func (a *API) connectionResponse(ctx context.Context, conn *connection.Connection) (api.Connection, error) {
+	resp, _, err := a.connectionResponseState(ctx, conn)
+	return resp, err
+}
+
+// connectionResponseState is connectionResponse that also returns the
+// token state it read, or nil when the connection shows as broken.
+func (a *API) connectionResponseState(ctx context.Context, conn *connection.Connection) (api.Connection, *connection.TokenState, error) {
 	state, err := storedTokenState(ctx, a.connectionStore, conn)
 	if err != nil {
-		return api.Connection{}, fmt.Errorf("connection %q: failed to read token state: %w", conn.Name, err)
+		return api.Connection{}, nil, fmt.Errorf("connection %q: failed to read token state: %w", conn.Name, err)
 	}
 	if incompleteStatic(conn, state) {
 		state = nil
 	}
-	return toConnectionResponse(conn, state), nil
+	return toConnectionResponse(conn, state), state, nil
 }
 
 // connectionProject returns the project whose connections the API serves.

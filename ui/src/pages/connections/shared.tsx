@@ -200,26 +200,31 @@ export function useCanReadOAuthApps(): boolean {
 
 /**
  * The status of a connection. A model connection's key that its provider
- * refused shows as Key rejected, since a rotation, not a reconnect, fixes
- * it.
+ * refused shows as Key rejected, and a static mcp credential that its
+ * server refused as Credential rejected, since a rotation, not a
+ * reconnect, fixes them.
  */
 export function ConnectionStatusBadge({
   status,
   provider,
+  grant,
 }: {
   status: ConnectionStatus;
   provider?: ConnectionProviderName;
+  grant?: ConnectionGrant;
 }): React.ReactElement {
   const { ts } = useI18n();
   const badge: (typeof STATUS_BADGES)[ConnectionStatus] | undefined =
     STATUS_BADGES[status];
   // A status that a newer server adds shows as it is named.
   if (!badge) return <Badge>{status}</Badge>;
+  const rejected = status === ConnectionStatus.needs_reconnect;
   const label =
-    provider === ConnectionProviderName.model &&
-    status === ConnectionStatus.needs_reconnect
+    rejected && provider === ConnectionProviderName.model
       ? 'Key rejected'
-      : badge.label;
+      : rejected && grant === ConnectionGrant.static
+        ? 'Credential rejected'
+        : badge.label;
   return <Badge variant={badge.variant}>{ts(label)}</Badge>;
 }
 

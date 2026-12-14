@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import {
+  Document as YamlDocument,
   Scalar,
   YAMLMap,
   YAMLSeq,
@@ -216,11 +217,15 @@ function sharesNode(node: unknown): boolean {
   return isAlias(node) || (isNode(node) && node.anchor !== undefined);
 }
 
-/** Whether item is a YAML merge key, `<<: *base`. */
+/**
+ * Whether item is a YAML merge key, `<<: *base`: a plain `<<`, not a
+ * quoted property name.
+ */
 function isMergePair(item: unknown): boolean {
   return (
     isPair(item) &&
     isScalar(item.key) &&
+    (item.key.type === undefined || item.key.type === Scalar.PLAIN) &&
     (item.key.value === '<<' || item.key.source === '<<')
   );
 }
@@ -297,6 +302,71 @@ export function opSetStepFields(
       }
     })
   );
+}
+
+/**
+ * Sets one field of a step entry, as `opSetStepField` does, to the node
+ * that `op.yaml` holds, with the comments of its text. A text with an
+ * anchor or an alias is refused: it would tie the field to other YAML.
+ */
+export function opSetStepFieldYaml(
+  text: string,
+  op: Extract<DagEditOp, { kind: 'setStepFieldYaml' }>
+): EditResult {
+  const parsed = parseDocumentAsServer(op.yaml, { intAsBigInt: true });
+  const error = parsed.errors[0];
+  if (error) {
+    const first = error.message.split('\n')[0] ?? error.message;
+    return { ok: false, code: 'invalidYaml', message: first.replace(/:$/, '') };
+  }
+  const node = parsed.contents;
+  if (isNode(node)) {
+    let shared = sharesNode(node);
+    visit(node, (_, item) => {
+      if (sharesNode(item)) {
+        shared = true;
+        return visit.BREAK;
+      }
+    });
+    if (shared) {
+      return {
+        ok: false,
+        code: 'invalidYaml',
+        message: 'The YAML of a field cannot hold anchors or aliases.',
+      };
+    }
+    // The comments above and below the value belong to the document.
+    node.commentBefore = joinComments(parsed.commentBefore, node.commentBefore);
+    node.comment = joinComments(node.comment, parsed.comment);
+  }
+  return editDocument(
+    text,
+    guarded((doc) => setField(doc, op.step, op.path, node ?? undefined))
+  );
+}
+
+function joinComments(
+  first: string | null | undefined,
+  second: string | null | undefined
+): string | undefined {
+  const parts = [first, second].filter((part): part is string => Boolean(part));
+  return parts.length > 0 ? parts.join('\n') : undefined;
+}
+
+/**
+ * The YAML text of the field at path of the step with key, with its
+ * comments, or undefined when the step lacks the field.
+ */
+export function stepFieldYaml(
+  text: string,
+  key: StepKey,
+  path: (string | number)[]
+): string | undefined {
+  const doc = parseDocumentAsServer(text, { intAsBigInt: true });
+  const entry = findStep(doc, key)?.node;
+  const node = isMap(entry) ? entry.getIn(path, true) : undefined;
+  if (!isNode(node)) return undefined;
+  return String(new YamlDocument(node.clone())).trimEnd();
 }
 
 function setField(

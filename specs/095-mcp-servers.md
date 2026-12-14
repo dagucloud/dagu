@@ -133,9 +133,11 @@ Implemented so far:
   attempt reports its end or its lease is gone. It writes the
   process-log line of each call that it receives, and the worker writes
   one for each call as in a local run.
+- The [Connections Page](#connections-page), but for the DAGs that name
+  a connection on its row.
 
 `mcp_servers` on `codex` and on ACP agents, the CLIs on a worker, and the
-[Connections Page](#connections-page) come later. Until then
+DAGs on a row of the Connections Page come later. Until then
 `dagu validate` refuses `mcp_servers` on `codex` `agent.run` steps, and on
 `harness.run` steps with an attempt of a provider other than `claude`.
 

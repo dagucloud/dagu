@@ -16,6 +16,7 @@ import {
 } from '@/features/dags/components/dag-editor/connectionSchema';
 import { useI18n } from '@/i18n/I18nProvider';
 import { ConnectDialog } from '@/pages/connections/ConnectDialog';
+import { MCPCredential } from '@/pages/connections/mcp';
 import {
   hasWizard,
   NewConnectionDialog,
@@ -26,6 +27,8 @@ import {
   useFetchToken,
 } from '@/pages/connections/shared';
 import type { SearchPickerHandle } from '../SearchPicker';
+
+const SIGN_IN_ONLY = [MCPCredential.signIn] as const;
 
 /** The connections of an editor that read its list. */
 export type ReadyConnections = Extract<EditorConnections, { state: 'ready' }>;
@@ -244,6 +247,9 @@ export function useConnectionActions({
           <NewConnectionDialog
             existing={list.map((connection) => connection.name)}
             offers={(provider) => connectionFits(use, provider)}
+            // Only mcp_servers takes a static mcp connection, and no
+            // connection field is one.
+            mcpCredentials={SIGN_IN_ONLY}
             open
             onClose={() => setFlow(null)}
             onCreated={created}

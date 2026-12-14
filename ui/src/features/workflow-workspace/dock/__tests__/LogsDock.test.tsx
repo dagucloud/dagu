@@ -518,6 +518,29 @@ describe('LogsDock resize', () => {
     expect(localStorage.getItem(DOCK_HEIGHT_KEY)).toBeNull();
   });
 
+  it('previews mouse drags even when Chrome changes the pointer ID', () => {
+    renderDock(finished);
+    fireEvent.click(toggleButton());
+    const separator = screen.getByRole('separator');
+    const base = defaultDockHeight();
+    fireEvent.pointerDown(separator, {
+      pointerType: 'mouse',
+      pointerId: 1,
+      button: 0,
+      clientY: 500,
+    });
+    fireEvent.mouseDown(separator, { button: 0, clientY: 500 });
+    fireEvent.pointerMove(document.body, { pointerId: 9, clientY: 450 });
+    fireEvent.mouseMove(document.body, { buttons: 1, clientY: 450 });
+    expect(dockSection()).toHaveStyle({ height: `${base + 50}px` });
+    expect(localStorage.getItem(DOCK_HEIGHT_KEY)).toBeNull();
+
+    fireEvent.mouseUp(document.body, { button: 0, clientY: 440 });
+    fireEvent.mouseMove(document.body, { clientY: 400 });
+    expect(separator).toHaveAttribute('aria-valuenow', String(base + 60));
+    expect(localStorage.getItem(DOCK_HEIGHT_KEY)).toBe(String(base + 60));
+  });
+
   it('resizes by drag', () => {
     renderDock(finished);
     fireEvent.click(toggleButton());

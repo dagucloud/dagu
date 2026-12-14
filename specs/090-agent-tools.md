@@ -68,11 +68,15 @@ Implemented:
   effective catalog of its entries, served by the tool bridge of
   [Spec 091](091-agent-node.md#tool-bridge), and its [Record](#record):
   the tools of the bridge with the source `dag:<name>`.
+- The sections of the editor form of a `chat.completion` step in the
+  [UI contract](#ui-contract), and the label `MCP` of its MCP servers.
 
 Not implemented yet: the store of the versions of a skill; the key
-`tool_for`; the inline entry of `mcp_servers`; and the
-[UI contract](#ui-contract). Each change that
-implements a part of this spec updates this status.
+`tool_for`; the inline entry of `mcp_servers`; and the rest of the
+[UI contract](#ui-contract): the labels `DAG` and `Built-in`, the slots of
+the canvas, the note of the list form, the `params` of an entry, and the
+skills that the editor offers. Each change that implements a part of this
+spec updates this status.
 
 ## Scope
 
@@ -832,3 +836,5 @@ keys `dags` and `tools` of `agent.run` and its tool bridge.
 | `TestSkillsNextToTheDAGFileAreNotRead` | A folder `skills` next to the DAG file is not read: only the folder `skills` of the DAGs directory is. |
 | `TestValidateRejectsSkillTextAboveTheLimit` | `dagu validate` rejects a step with more than 4 MiB of skill text, in one skill or in several that each fit below it, with the number and the limit. |
 | `TestDispatchedRunUsesTheSkillsOfTheRun` | A run on a worker with no skills directory uses the skills of the DAG of the run. The step messages API returns the source of each tool and the name, the description and the hash of each skill. |
+| `TestValidateRejectsASecretInAFixedInput` | `dagu validate` rejects a reference to a secret in a fixed input: on `chat.completion` by the name of the secret, by the variable that an env secret reads, and by a JSON path into the secret; on `agent.run` by a JSON path into the secret. |
+| `TestSkillRecordMasksASecretInTheDescription` | A secret value of the run in the description of a skill is masked in the record of the step and in the system message. |
