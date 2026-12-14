@@ -845,29 +845,35 @@ unless the relay of the attempt gives another ([Failure kinds](#failure-kinds)).
 
 ## UI contract
 
-The agent card of the canvas has the same slots as a `chat.completion` card.
+The agent card of the canvas has the same slots as a `chat.completion` card: Model, Tools and
+Skills. A card has no other slot. The DAG tools are rows of the Tools slot, and the prompt has no
+card in this version.
 
 | Slot | Shows |
 | --- | --- |
-| Model | The connection and the model, when the step has a connection, and else the provider and the model. In the edit view, the node has the model controls of [Spec 093](093-model-connections.md#step-forms). |
-| Tools | The tools of the step: the Dagu tools, the MCP servers and the built-in tools. |
+| Model | The connection and the model, when the step has a connection, and else the provider and the model. A click opens the Model section of the editor form. The node has no model controls. |
+| Tools | The tools of the step: the DAG tools of `dags`, the MCP servers and the built-in tools. |
 | Skills | The skills of the step. |
 
-A slot with no tool or no skill is a small round "+" node. It opens the list of choices of the slot.
-A slot with an entry is a card with a row for each entry. [Spec 090](090-agent-tools.md) defines the
-placement of the slots in each direction of the graph.
+A slot with no tool or no skill is a small round "+" node. A click on it opens the section of the
+slot in the editor form, with the control that adds an entry focused. The form is the only place to
+pick an entry: the canvas has no list of choices of its own in this version. A slot with an entry is
+a card with a row for each entry. [Spec 090](090-agent-tools.md#ui-contract) defines the placement
+of the slots in each direction of the graph.
 
-The canvas draws an agent node in the same way as a `chat.completion` node. The run view draws it
-in the same way.
+The canvas draws an agent node in the same way as a `chat.completion` node. The run view draws the
+same slots read-only, from the DAG of the run, with no "+" node.
 
 The editor form of an agent node has these sections: Model, System message, Prompt, Tools, Skills,
 Limits and Output. The provider is required, and the list of providers has the agent providers only.
 The section Model is the Model section of [Spec 093](093-model-connections.md#step-forms). The
-Limits section has the keys `max_tool_iterations` and `max_tool_calls`. The Tools section shows the
-DAG tools of `dags`, the category `builtin` of the tool map, and the servers of `mcp_servers`:
+Limits section has the keys `max_tool_iterations` and `max_tool_calls`, and a switch for the key
+`sandbox` ([Spec 103](103-agent-sandbox.md#the-sandbox-of-an-agent-step)). The Tools section shows
+the DAG tools of `dags`, the category `builtin` of the tool map, and the servers of `mcp_servers`:
 connections ([Spec 095](095-mcp-servers.md#step-forms)) and inline entries.
 
-The editor shows whether an agent node runs with the sandbox. The run view shows the same sections, read-only.
+The agent card shows a mark when the step runs with the sandbox. The run view shows the same
+sections, read-only.
 
 ## Errors
 
