@@ -42,8 +42,8 @@ func (c *storeConnectionChecker) MCPGateway() runtime.MCPGateway {
 }
 
 // NewMCPGateway returns an MCP gateway that reads the connections of every
-// workspace and project from the store open returns, as the gateway of a
-// local run of a checker of NewStoreConnectionChecker does, and opens each
+// project from the store open returns, as the gateway of a local run of a
+// checker of NewStoreConnectionChecker does, and opens each
 // connection to a server with dial. A coordinator serves the steps on
 // workers with it (Spec 095 "On a Worker").
 func NewMCPGateway(
