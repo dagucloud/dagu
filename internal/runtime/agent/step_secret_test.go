@@ -143,11 +143,18 @@ func TestAgentSocketMasksSecrets(t *testing.T) {
 	}
 	const secret = "s0ck3t-value-xyz789"
 	th := test.Setup(t)
-	release := filepath.Join(t.TempDir(), "release file")
+	dir := t.TempDir()
+	started, release := filepath.Join(dir, "started file"), filepath.Join(dir, "release file")
 	workDir := filepath.Join(t.TempDir(), "work-"+secret)
 	require.NoError(t, os.MkdirAll(workDir, 0o750))
-	// The child waits for the release file for 30 seconds at most.
-	wait := fmt.Sprintf("for i in $(seq 1 600); do [ -f %s ] && exit 0; sleep 0.05; done; exit 1", test.PosixQuote(release))
+	// The child waits for the release file for about 30 seconds at most:
+	// 600 rounds of 50 ms, with no shell variable for Dagu to expand.
+	wait := fmt.Sprintf(`printf started > %s
+for a in 0 1 2 3 4 5 6 7 8 9; do for b in 0 1 2 3 4 5 6 7 8 9; do for c in 0 1 2 3 4 5; do
+  [ -f %s ] && exit 0
+  sleep 0.05
+done; done; done
+`, test.PosixQuote(started), test.PosixQuote(release))
 	th.CreateDAGFile(t, th.Config.Paths.DAGsDir, "socket-child", fmt.Appendf(nil, `
 params:
   - TOKEN: default
@@ -177,6 +184,8 @@ steps:
 		<-done
 	})
 
+	// The socket serves the run once it has started.
+	waitForTestFile(t, started, 2*time.Minute)
 	var body string
 	require.Eventually(t, func() bool {
 		rw := mockResponseWriter{}
