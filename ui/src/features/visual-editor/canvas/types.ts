@@ -7,6 +7,7 @@ import type { LauncherState, LauncherStatus } from '../launchers/model';
 import type { EdgeBundleData } from './bundles';
 import type { RetryFacts } from './retryPolicy';
 import type { FlowEdge, FlowNode, Waypoint } from './engine';
+import type { SubItem, SubLink, SubSlot } from './subRow';
 
 /** Node type names of the canvas. */
 export type CanvasNodeType =
@@ -15,14 +16,26 @@ export type CanvasNodeType =
   | 'handler'
   | 'agent'
   | 'tool'
+  | 'submodel'
+  | 'subadd'
   | 'launcher'
   | 'ghost';
+
+/** The types of the sub-nodes that the canvas draws beside a step. */
+export const SUB_NODE_TYPES: ReadonlySet<string> = new Set<CanvasNodeType>([
+  'submodel',
+  'subadd',
+]);
 
 /** Key of the agent node of an agent DAG. It is not a step of the YAML. */
 export const AGENT_NODE_KEY = 'agent';
 
 /** Edge type names of the canvas: one for each `CanvasEdge` kind. */
-export type CanvasEdgeType = CanvasEdge['kind'] | 'launcher' | 'ghost';
+export type CanvasEdgeType =
+  | CanvasEdge['kind']
+  | 'launcher'
+  | 'ghost'
+  | 'sublink';
 
 /** Handle of a node that is not a router port. */
 export const SOURCE_HANDLE = 'source';
@@ -68,6 +81,40 @@ export interface ToolCardData {
   description?: string;
 }
 
+/** The model that a chat or agent step names, as its Model node shows it. */
+export interface StepModelFacts {
+  /** The model, its own or the inherited one; empty when the step names none. */
+  name: string;
+  /** The model connection, else the provider; empty when it has neither. */
+  via: string;
+  /** The entries of a model list after the first one. */
+  more: number;
+}
+
+/** What the slots of a chat or agent step show (Spec 091 UI contract). */
+export interface AiStepFacts {
+  model: StepModelFacts;
+  /** The step names a DAG tool, an MCP server or a built-in tool. */
+  hasTools: boolean;
+  hasSkills: boolean;
+  /**
+   * The step takes the whole `llm` block of the DAG, its tools and skills
+   * included: an entry of its own would replace that block.
+   */
+  inherited: boolean;
+}
+
+/**
+ * A sub-node of a chat or agent step: its Model node, or the "+" of an empty
+ * slot. It is not a step: the canvas adds it for the layout and the drawing.
+ */
+export interface SubNodeData {
+  owner: StepKey;
+  slot: SubSlot;
+  /** Set on the Model node. */
+  model?: StepModelFacts;
+}
+
 /**
  * The agent facts of the run that is shown. They are not in the graph: the
  * graph is what the YAML decides, and the nodes read the run from
@@ -95,6 +142,12 @@ export interface CanvasNodeWithRoutes extends CanvasNode {
   tool?: ToolCardData;
   /** The retry policy of the step, when it has one: its card draws the loop. */
   retry?: RetryFacts;
+  /** Set on a chat or agent step of the main lane: what its slots show. */
+  ai?: AiStepFacts;
+  /** Set on a step of the drawn graph that has sub-nodes. */
+  subRow?: SubItem[];
+  /** Set on a sub-node of the drawn graph. */
+  sub?: SubNodeData;
 }
 
 /**
@@ -147,6 +200,8 @@ export interface CanvasEdgeData extends Record<string, unknown> {
    * pieces of its path that it draws and where the pointer reaches it.
    */
   bundle?: EdgeBundleData;
+  /** Set on the link from a step to one of its sub-nodes. */
+  link?: SubLink;
 }
 
 export type StepFlowNode = FlowNode<StepNodeData, CanvasNodeType>;

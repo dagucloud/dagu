@@ -28,7 +28,7 @@ import type {
   JSONSchema,
   ModelDefaults,
 } from '../../contracts';
-import { stepFieldShared } from '../../doc';
+import { stepFieldMerged, stepFieldShared } from '../../doc';
 import { FieldIssues } from '../FieldIssues';
 import { diffFormData, sameValue, toFieldOps } from '../formDiff';
 import { issuesUnder } from '../issues';
@@ -55,8 +55,11 @@ import {
   isLargeActionSchema,
   reduceToEssentialFields,
 } from '../withSchema';
+import { DAGS_KEY, TOOLS_KEY } from '../../tools/parse';
 import { McpServersSection } from './McpServers';
 import { MCP_SERVERS_PROPERTY, mcpServersRefusal } from './mcpServerEntries';
+import { BuiltinTools, TOOLS_PROPERTY } from './tools/BuiltinTools';
+import { DagToolsSection, dagToolsShowTools } from './tools/DagTools';
 
 export interface ParametersSectionProps extends SectionProps {
   schema: JSONSchema;
@@ -271,8 +274,8 @@ export function OtherKeys({
  * changed value that a field owns whole (`sendWhole`). Keys that the
  * schema does not know are shown read-only and kept. Large schemas show
  * their essential fields only; `router.route` shows `value` and a route
- * table. An AI step shows its MCP servers below the form. With `keys`,
- * the form edits those keys alone.
+ * table. An AI step shows its MCP servers below the form, and an agent
+ * step its built-in tools. With `keys`, the form edits those keys alone.
  */
 export function ParametersSection({
   step,
@@ -301,6 +304,14 @@ export function ParametersSection({
     () => (action ? getActionWithSchema(schema, action, customActions) : null),
     [schema, action, customActions]
   );
+  // The DAG tools of an AI step, and the list form of `tools` with them,
+  // have a block of their own.
+  const showsDags =
+    modelAction !== null &&
+    fullSchema?.properties?.[DAGS_KEY] !== undefined &&
+    (!keys || keys.includes(DAGS_KEY));
+  const showsTools =
+    showsDags && dagToolsShowTools(trimmedAction, step.value.with);
   const formSchema = useMemo(() => {
     if (!fullSchema?.properties) {
       return null;
@@ -314,14 +325,31 @@ export function ParametersSection({
     if (keys) {
       delete form.description;
     }
-    // The MCP servers of an AI step have a section of their own.
-    if (modelAction && form.properties?.[MCP_SERVERS_PROPERTY]) {
+    // The MCP servers and the DAG tools of an AI step, and the built-in
+    // tools of an agent step, have blocks of their own.
+    if (modelAction && form.properties) {
       const properties = { ...form.properties };
       delete properties[MCP_SERVERS_PROPERTY];
+      delete properties[DAGS_KEY];
+      if (modelAction === 'agent.run' || showsTools) {
+        delete properties[TOOLS_PROPERTY];
+      }
       form.properties = properties;
     }
     return form;
-  }, [fullSchema, large, isRouter, modelAction, keys]);
+  }, [fullSchema, large, isRouter, modelAction, keys, showsTools]);
+
+  const showsBuiltinTools =
+    modelAction === 'agent.run' && (!keys || keys.includes(TOOLS_PROPERTY));
+  const builtinToolsShared = useMemo(
+    () =>
+      showsBuiltinTools &&
+      docText !== undefined &&
+      // Removing the last local tool would bring merged tools back.
+      (stepFieldShared(docText, step.key, ['with', TOOLS_PROPERTY]) ||
+        stepFieldMerged(docText, step.key, ['with', TOOLS_PROPERTY])),
+    [showsBuiltinTools, docText, step.key]
+  );
 
   const showsMcpServers =
     modelAction !== null && (!keys || keys.includes(MCP_SERVERS_PROPERTY));
@@ -332,6 +360,15 @@ export function ParametersSection({
       stepFieldShared(docText, step.key, ['with', MCP_SERVERS_PROPERTY]),
     [showsMcpServers, docText, step.key]
   );
+
+  // DAG tools that YAML nodes share or a merge key gives are edited in YAML.
+  const dagsShared = useMemo(() => {
+    if (!showsDags || docText === undefined) return false;
+    const inYaml = (key: string) =>
+      stepFieldShared(docText, step.key, ['with', key]) ||
+      stepFieldMerged(docText, step.key, ['with', key]);
+    return inYaml(DAGS_KEY) || (showsTools && inYaml(TOOLS_KEY));
+  }, [showsDags, showsTools, docText, step.key]);
 
   const known = useMemo(
     () => Object.keys(fullSchema?.properties ?? {}),
@@ -418,14 +455,15 @@ export function ParametersSection({
   // The pending form changes go first, in the same task, which the editor's
   // history keeps as one undo step with the changes. The changes apply
   // together or not at all.
+  // With listForm, the list form of `tools` becomes `dags` in the same edit.
   const editAtOnce = useCallback(
-    (changes: FieldChange[]) => {
+    (changes: FieldChange[], listForm = false) => {
       flush();
       if (readOnly) {
         return;
       }
       onEdit({
-        kind: 'setStepFields',
+        kind: listForm ? 'convertToolsListForm' : 'setStepFields',
         step: step.key,
         fields: changes.map(({ path, value }) => ({
           path: ['with', ...path],
@@ -555,6 +593,23 @@ export function ParametersSection({
           <I18nText text="Edit the other fields in YAML" />
         </p>
       )}
+      {showsDags && (
+        <DagToolsSection
+          value={step.value.with}
+          shared={dagsShared}
+          docText={docText ?? ''}
+          showsTools={showsTools}
+          readOnly={readOnly}
+          dagsIssues={issuesUnder(fieldIssues, `with.${DAGS_KEY}`)}
+          // The built-in tools show the issues of `tools` of an agent step.
+          toolsIssues={
+            modelAction === 'agent.run'
+              ? null
+              : issuesUnder(fieldIssues, `with.${TOOLS_KEY}`)
+          }
+          edit={editAtOnce}
+        />
+      )}
       <Form
         tagName="div"
         schema={formSchema as RJSFSchema}
@@ -573,6 +628,15 @@ export function ParametersSection({
         showErrorList={false}
         onChange={onChange}
       />
+      {showsBuiltinTools && (
+        <BuiltinTools
+          value={step.value.with}
+          shared={builtinToolsShared}
+          readOnly={readOnly}
+          fieldIssues={fieldIssues}
+          edit={editAtOnce}
+        />
+      )}
       {modelAction && showsMcpServers && (
         <McpServersSection
           action={modelAction}

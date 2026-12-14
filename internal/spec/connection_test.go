@@ -329,6 +329,55 @@ steps:
   - action: agent.run
     with: {provider: claude, connection: anthropic-main, model: claude-sonnet-4-6, prompt: Review.}
 `, want: []string{spec.ConnectionConsumerAgentRun, spec.ConnectionConsumerModel, spec.ConnectionConsumerModelClaude}},
+		// A DAG with mcp_servers on a chat.completion step goes only to a
+		// worker that serves the MCP gateway (Spec 095 "On a Worker").
+		{name: "MCPServersOnChat", yaml: `
+steps:
+  - action: chat.completion
+    with: {provider: openai, model: gpt-5, prompt: Hi., mcp_servers: [docs]}
+`, want: []string{spec.ConnectionConsumerMCPServers}},
+		// A DAG with mcp_servers on a CLI step, also in a local DAG, goes only
+		// to a worker that also runs the MCP adapter of each CLI of its
+		// attempts, fallback entries included.
+		{name: "MCPServersOnClaude", yaml: `
+steps:
+  - action: harness.run
+    with:
+      provider: claude
+      prompt: Review.
+      mcp_servers: [docs]
+  - action: dag.run
+    with: {dag: child}
+---
+name: child
+steps:
+  - action: agent.run
+    with: {provider: claude, connection: anthropic-main, model: claude-sonnet-4-6, prompt: Review., mcp_servers: [docs]}
+`, want: []string{
+			spec.ConnectionConsumerAgentRun, spec.ConnectionConsumerMCPServers, spec.ConnectionConsumerMCPServersClaude,
+			spec.ConnectionConsumerModel, spec.ConnectionConsumerModelClaude,
+		}},
+		{name: "MCPServersOnClaudeFallback", yaml: `
+steps:
+  - action: harness.run
+    with:
+      provider: claude
+      prompt: Review.
+      mcp_servers: [docs]
+      fallback: [{provider: claude, model: opus}]
+`, want: []string{spec.ConnectionConsumerMCPServers, spec.ConnectionConsumerMCPServersClaude}},
+		// A provider that is a reference names its CLI only when the step
+		// starts, so the DAG needs a worker that runs every MCP adapter.
+		{name: "MCPServersOnProviderReference", yaml: `
+params:
+  - PROVIDER: claude
+steps:
+  - action: harness.run
+    with:
+      provider: "${PROVIDER}"
+      prompt: Review.
+      mcp_servers: [docs]
+`, want: []string{spec.ConnectionConsumerMCPServers, spec.ConnectionConsumerMCPServersClaude}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

@@ -3,10 +3,9 @@
 ## Status
 
 Partially implemented. [MCP servers](#mcp-servers) is implemented for
-`claude` in a local run. `dagu validate` refuses `mcp_servers` on a step
-with an attempt of another provider, and no worker runs a step with
-`mcp_servers` yet, as Spec 095 [Status](095-mcp-servers.md#status)
-states.
+`claude`, in a local run and on a worker. `dagu validate` refuses
+`mcp_servers` on a step with an attempt of another provider, as Spec 095
+[Status](095-mcp-servers.md#status) states.
 
 ## Scope
 

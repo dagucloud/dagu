@@ -765,6 +765,7 @@ function FlowView<N extends FlowNode, E extends FlowEdge>({
     () =>
       nodes.map((node) => ({
         id: node.id,
+        type: node.type,
         x: node.position.x,
         y: node.position.y,
         width: node.width,

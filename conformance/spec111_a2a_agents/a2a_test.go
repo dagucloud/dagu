@@ -32,8 +32,9 @@ steps:
 `
 
 type instance struct {
-	base  string
-	admin string
+	server *harness.Process
+	base   string
+	admin  string
 	// publishing is the directory of the publishing files.
 	publishing string
 }
@@ -41,10 +42,30 @@ type instance struct {
 // start runs dagu start-all with built-in authentication under a base path.
 func start(t *testing.T, enabled bool) *instance {
 	t.Helper()
+	return startIn(t, newHome(t), enabled)
+}
+
+// newHome returns a Dagu home whose DAG hello is published as hello.
+func newHome(t *testing.T) string {
+	t.Helper()
 	home := filepath.Join(t.TempDir(), "dagu")
-	require.NoError(t, os.MkdirAll(filepath.Join(home, "dags", "a2a"), 0o750))
-	require.NoError(t, os.WriteFile(filepath.Join(home, "dags", "hello.yaml"), []byte(helloDAG), 0o600))
-	require.NoError(t, os.WriteFile(filepath.Join(home, "dags", "a2a", "hello.yaml"), []byte("dag: hello\ntext_param: PROMPT\n"), 0o600))
+	writeFile(t, home, "dags/hello.yaml", helloDAG)
+	writeFile(t, home, "dags/a2a/hello.yaml", "dag: hello\ntext_param: PROMPT\n")
+	return home
+}
+
+// writeFile writes content to the file at rel below home.
+func writeFile(t *testing.T, home, rel, content string) {
+	t.Helper()
+	path := filepath.Join(home, filepath.FromSlash(rel))
+	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o750))
+	require.NoError(t, os.WriteFile(path, []byte(content), 0o600))
+}
+
+// startIn is start in the Dagu home home, with extraEnv added to the
+// server's environment.
+func startIn(t *testing.T, home string, enabled bool, extraEnv ...string) *instance {
+	t.Helper()
 	port := harness.FreePort(t)
 	env := []string{
 		"DAGU_HOME=" + home,
@@ -57,9 +78,9 @@ func start(t *testing.T, enabled bool) *instance {
 		"DAGU_AUTH_BUILTIN_INITIAL_ADMIN_PASSWORD=adminpass123",
 		fmt.Sprintf("DAGU_A2A_ENABLED=%t", enabled),
 	}
-	server := harness.NewRunner(t).StartWithEnv(env, "start-all", "--host=127.0.0.1", fmt.Sprintf("--port=%d", port))
+	server := harness.NewRunner(t).StartWithEnv(append(env, extraEnv...), "start-all", "--host=127.0.0.1", fmt.Sprintf("--port=%d", port))
 	t.Cleanup(server.Stop)
-	in := &instance{base: fmt.Sprintf("http://127.0.0.1:%d/dagu", port), publishing: filepath.Join(home, "dags", "a2a")}
+	in := &instance{server: server, base: fmt.Sprintf("http://127.0.0.1:%d/dagu", port), publishing: filepath.Join(home, "dags", "a2a")}
 	deadline := time.Now().Add(harness.WaitTimeout(t))
 	for {
 		select {
@@ -436,4 +457,85 @@ func TestSharedDAGNamePublishesNothing(t *testing.T) {
 	got, errCode := in.rpc(t, key, "GetTask", map[string]any{"id": first.ID})
 	require.Zero(t, errCode)
 	require.Equal(t, first.ID, got.ID)
+}
+
+// TestProjects proves Spec 111 "Projects". Project billing publishes its
+// own hello from its own folder: it is served at billing's paths and runs
+// its DAG in billing, while the paths without a project reach the default
+// project's hello. A key with a grant on billing alone finds no agent of
+// the default project, and the AI Catalog lists the agents of the projects
+// a key can see, by project. A publishing file that names a library DAG
+// publishes nothing, and the server log says why.
+func TestProjects(t *testing.T) {
+	t.Parallel()
+	home := newHome(t)
+	// The registry is written as `dagu project create` would write it.
+	writeFile(t, home, "data/projects.json", `{"schema_version":1,"projects":[`+
+		`{"id":"0f6a1c52-58f4-4d0e-9a3e-3b7c2d1e9a40","name":"billing","display_name":"billing",`+
+		`"created_at":"2026-01-01T00:00:00Z","slot_seed":"0f6a1c52-58f4-4d0e-9a3e-3b7c2d1e9a40"}]}`)
+	writeFile(t, home, "projects/billing/hello.yaml", helloDAG)
+	writeFile(t, home, "projects/billing/a2a/hello.yaml", "dag: hello\ntext_param: PROMPT\n")
+	writeFile(t, home, "library/shared.yaml", helloDAG)
+	writeFile(t, home, "projects/billing/a2a/shared.yaml", "dag: shared\n")
+	in := startIn(t, home, true, "DAGU_ALT_DAGS_DIR="+filepath.Join(home, "library"))
+	in.login(t)
+	key := in.key(t, "agent", "a2a")
+	billing := in.createKey(t, "/api/v1/api-keys", `{"name":"billing",`+
+		`"projectGrants":[{"project":"billing","role":"operator"}],"allowedSurfaces":["a2a"],`+
+		`"attributionClass":"service_account","serviceAccountName":"billing"}`).secret
+	card := func(path string) string { return "/a2a/agents/" + path + "/.well-known/agent-card.json" }
+	url := func(path string) string { return "https://dagu.example.test/dagu/a2a/agents/" + path }
+
+	// The server serves billing once it has opened billing's stores.
+	require.Eventually(t, func() bool {
+		code, _ := in.do(t, http.MethodGet, card("billing/hello"), key, "")
+		return code == http.StatusOK
+	}, harness.WaitTimeout(t), 100*time.Millisecond)
+	for path, want := range map[string]string{"billing/hello": "billing/hello", "Billing/hello": "billing/hello", "hello": "default/hello"} {
+		code, body := in.do(t, http.MethodGet, card(path), key, "")
+		require.Equal(t, http.StatusOK, code, body)
+		require.Contains(t, body, `"url":"`+url(want)+`"`, path)
+	}
+	created, errCode := in.rpcTo(t, "billing/hello", key, "SendMessage", message("m1", map[string]any{"PROMPT": "hi"}))
+	require.Zero(t, errCode)
+	code, body := in.do(t, http.MethodGet, "/api/v1/dag-runs/hello/"+created.ID+"?project=billing", in.admin, "")
+	require.Equal(t, http.StatusOK, code, body)
+	require.Contains(t, body, `"triggerType":"a2a"`)
+	code, body = in.do(t, http.MethodGet, "/api/v1/dag-runs/hello/"+created.ID, in.admin, "")
+	require.Equal(t, http.StatusNotFound, code, "the run is billing's: %s", body)
+	done := in.waitState(t, "billing/hello", key, created.ID, "TASK_STATE_COMPLETED")
+	require.JSONEq(t, `{"answer":"hi"}`, string(done.Artifacts[0].Parts[0].Data))
+
+	for _, path := range []string{"hello", "default/hello", "nowhere/hello"} {
+		code, _ := in.do(t, http.MethodGet, card(path), billing, "")
+		require.Equal(t, http.StatusNotFound, code, path)
+		code, _ = in.do(t, http.MethodPost, "/a2a/agents/"+path, billing, `{"jsonrpc":"2.0","id":1,"method":"GetTask","params":{"id":"x"}}`)
+		require.Equal(t, http.StatusNotFound, code, path)
+	}
+	require.Equal(t, []string{url("billing/hello") + "/.well-known/agent-card.json", url("default/hello") + "/.well-known/agent-card.json"},
+		in.catalog(t, key))
+	require.Equal(t, []string{url("billing/hello") + "/.well-known/agent-card.json"}, in.catalog(t, billing))
+
+	code, _ = in.do(t, http.MethodGet, card("billing/shared"), key, "")
+	require.Equal(t, http.StatusNotFound, code)
+	require.Contains(t, in.server.Output(), "is a library DAG")
+}
+
+// catalog returns the identifiers of the AI Catalog that key reads, in
+// order.
+func (in *instance) catalog(t *testing.T, key string) []string {
+	t.Helper()
+	code, body := in.do(t, http.MethodGet, "/.well-known/ai-catalog.json", key, "")
+	require.Equal(t, http.StatusOK, code, body)
+	var doc struct {
+		Entries []struct {
+			Identifier string `json:"identifier"`
+		} `json:"entries"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(body), &doc))
+	ids := []string{}
+	for _, entry := range doc.Entries {
+		ids = append(ids, entry.Identifier)
+	}
+	return ids
 }
