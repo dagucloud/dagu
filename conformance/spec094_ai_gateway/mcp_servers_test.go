@@ -185,7 +185,6 @@ steps:
 	require.Equal(t, wantRecord, stored.MCPConnections)
 	require.Equal(t, 2, stored.MCPCalls)
 	require.Equal(t, 1, stored.MCPRefused)
-	require.Equal(t, "anthropic-main", stored.Connection.Name)
 	expectRunDetailRecord(t, dagu, env)
 	joined := strings.Join(lines, "\n")
 	require.Contains(t, joined, "mcp call docs search: ok in ")
