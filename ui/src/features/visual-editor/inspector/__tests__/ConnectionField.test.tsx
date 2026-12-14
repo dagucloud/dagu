@@ -360,6 +360,10 @@ async function addLinear(
     await within(wizard).findByRole('button', { name: /Any MCP server/ })
   );
   await user.type(within(wizard).getByLabelText('Name'), 'linear');
+  // An mcp.call names only a connection that signs in.
+  expect(
+    within(wizard).queryByRole('group', { name: 'Credential' })
+  ).toBeNull();
   await user.type(
     within(wizard).getByLabelText('MCP server URL'),
     'https://mcp.example.com/mcp'

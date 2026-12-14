@@ -304,3 +304,16 @@ func TestClaudeSkills(t *testing.T) {
 	require.Equal(t, "How to review a change. Use when asked for a review.", skills[0].Description)
 	require.NotEmpty(t, skills[0].Hash)
 }
+
+// A skill that changed after the run named its version fails the attempt
+// with skills_mount before the CLI starts, and the error names the skill. A
+// step before the agent step edits the skill (Spec 091 §Status, §Skills).
+func TestClaudeSkillChanged(t *testing.T) {
+	t.Parallel()
+	p := newProject(t)
+	result := p.start("skills_changed.yaml")
+	result.ExpectNonZeroExitCode()
+	require.Contains(t, result.Stdout()+result.Stderr(),
+		`agent attempt ended error (skills_mount): skill "review-guide" changed after the run took version`)
+	require.Zero(t, p.attempts(), "the CLI did not start")
+}

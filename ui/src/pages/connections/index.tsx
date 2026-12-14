@@ -1,7 +1,11 @@
 // Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-import { ConnectionProviderName, ConnectionStatus } from '@/api/v1/schema';
+import {
+  ConnectionGrant,
+  ConnectionProviderName,
+  ConnectionStatus,
+} from '@/api/v1/schema';
 import { InlineLoadError } from '@/components/PageStates';
 import { Button } from '@/components/ui/button';
 import {
@@ -23,7 +27,7 @@ import Title from '@/components/ui/title';
 import { AppBarContext } from '@/contexts/AppBarContext';
 import { useIsAdmin } from '@/contexts/AuthContext';
 import { useProjects } from '@/contexts/ProjectContext';
-import { useQuery } from '@/hooks/api';
+import { useClient, useQuery } from '@/hooks/api';
 import { whenEnabled } from '@/hooks/queryUtils';
 import { useI18n } from '@/i18n/I18nProvider';
 import { Plus } from 'lucide-react';
@@ -47,6 +51,7 @@ import {
 import { KeyState } from './ModelSettings';
 import { NewConnectionDialog } from './NewConnectionDialog';
 import { SharedKeyList } from './SharedKeys';
+import { StaticSummary, toolListingFetch } from './StaticMCP';
 import { worksWith } from './model';
 
 const COLUMN_COUNT = 4;
@@ -76,6 +81,7 @@ function ConnectionList(): React.ReactElement {
   const { t, ts } = useI18n();
   const [searchParams, setSearchParams] = useSearchParams();
   const navigate = useNavigate();
+  const client = useClient();
   const { enabled: projectsEnabled } = useProjects();
   const workspace = useConnectionWorkspace(
     searchParams.get('workspace'),
@@ -85,7 +91,7 @@ function ConnectionList(): React.ReactElement {
     params: { query: { workspace, remoteNode: LOCAL_NODE } },
   });
   const connections = data?.connections ?? [];
-  const { canManage } = useConnectionAccess(workspace);
+  const { canTest, canManage } = useConnectionAccess(workspace);
   const [adding, setAdding] = useState(false);
   // Shared keys are apps of the server, which only an admin manages.
   const isAdmin = useIsAdmin();
@@ -100,6 +106,28 @@ function ConnectionList(): React.ReactElement {
   const sharedKeys = (appList?.apps ?? []).filter(
     (app) => app.provider === ConnectionProviderName.model
   );
+
+  /**
+   * Lists the tools of created, a static mcp connection, once, and reloads
+   * the list. The create's probe keeps nothing that the server returned,
+   * so this listing stores the catalog that the new row shows.
+   */
+  async function listCreated(created: Connection) {
+    if (canTest && created.status === ConnectionStatus.connected) {
+      // A failed listing is held by the server, and the row shows it.
+      await client
+        .GET('/connections/{name}/tools', {
+          params: {
+            path: { name: created.name },
+            query: { workspace: created.workspace, remoteNode: LOCAL_NODE },
+          },
+          // The row reads the catalog once the listing has stored it.
+          fetch: toolListingFetch,
+        })
+        .catch(() => undefined);
+    }
+    await mutate();
+  }
 
   function message(text: string): React.ReactElement {
     return (
@@ -170,14 +198,19 @@ function ConnectionList(): React.ReactElement {
             if (isAdmin) void reloadApps();
           }}
           // A new connection's page opens, signing in at once when it needs
-          // to.
-          onCreated={(created) =>
+          // to. A static mcp connection stays in the list, whose row shows
+          // its tools or why they could not be listed.
+          onCreated={(created) => {
+            if (created.grant === ConnectionGrant.static) {
+              void listCreated(created);
+              return;
+            }
             navigate(connectionPath(created.name, workspace), {
               state: {
                 connect: connectRoute(created) === 'sign-in',
               } as ConnectionPageState,
-            })
-          }
+            });
+          }}
           onShared={(shared) => {
             if (shared.here) navigate(connectionPath(shared.name, workspace));
             else void mutate();
@@ -238,6 +271,8 @@ function ConnectionList(): React.ReactElement {
                       // A model connection has no account: its row shows
                       // when its key was set and what can use it.
                       <ModelSummary connection={connection} />
+                    ) : connection.grant === ConnectionGrant.static ? (
+                      <StaticSummary connection={connection} />
                     ) : (
                       connection.account || (
                         <span className="text-muted-foreground">—</span>
@@ -248,6 +283,7 @@ function ConnectionList(): React.ReactElement {
                     <ConnectionStatusBadge
                       status={connection.status}
                       provider={connection.provider}
+                      grant={connection.grant}
                     />
                     {/* As on the badge, only a connected sign-in counts
                         down; another status already says what to do. */}

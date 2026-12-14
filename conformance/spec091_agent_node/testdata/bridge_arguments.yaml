@@ -1,0 +1,21 @@
+working_dir: .
+steps:
+  - id: review
+    action: agent.run
+    with:
+      provider: claude
+      connection: anthropic-main
+      model: claude-sonnet-4-6
+      prompt: arguments
+      dags:
+        - name: lookup
+          params:
+            TICKET: t-42
+---
+name: lookup
+working_dir: .
+params: [TICKET]
+steps:
+  - run: echo ran >> lookup.runs
+  - run: echo "ticket $TICKET"
+    output: ANSWER

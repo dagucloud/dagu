@@ -1,0 +1,11 @@
+working_dir: .
+env:
+  - CLI: claude
+steps:
+  - name: review
+    action: harness.run
+    with:
+      provider: ${CLI}
+      connection: anthropic-main
+      model: claude-sonnet-4-6
+      prompt: Review the change.
