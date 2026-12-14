@@ -44,11 +44,41 @@ export interface ToolRow {
 }
 
 /**
- * Whether a step of action takes `mcp_servers` in this version of Dagu:
- * `dagu validate` refuses the key on every AI step but chat.completion.
+ * Why a step cannot name MCP servers in this version of Dagu, or null when
+ * it can: `dagu validate` takes `mcp_servers` on chat.completion, and on
+ * agent.run with an agent CLI that reaches the MCP gateway.
  */
-export function takesMcpServers(action: ModelAction): boolean {
-  return action === 'chat.completion';
+export type McpServersRefusal = 'action' | 'provider' | null;
+
+/** The agent CLIs of agent.run that reach the MCP gateway. */
+const GATEWAY_PROVIDERS = ['claude'];
+
+/** Why a step of action with the `with` block value cannot name MCP servers. */
+export function mcpServersRefusal(
+  action: ModelAction,
+  value: unknown
+): McpServersRefusal {
+  switch (action) {
+    case 'chat.completion':
+      return null;
+    case 'agent.run': {
+      const provider = isPlainObject(value) ? value.provider : undefined;
+      return typeof provider === 'string' &&
+        GATEWAY_PROVIDERS.includes(provider)
+        ? null
+        : 'provider';
+    }
+    case 'harness.run':
+      return 'action';
+  }
+}
+
+/**
+ * Whether the server takes name as a tool name: a name that is blank or
+ * holds a reference fails validation.
+ */
+export function isToolName(name: string): boolean {
+  return name.trim() !== '' && !name.includes('$');
 }
 
 function namesOf(value: unknown): string[] | undefined | null {
@@ -130,51 +160,62 @@ export function removeEntry(count: number, index: number): FieldChange[] {
     : [{ path: [MCP_SERVERS_PROPERTY, index], value: undefined }];
 }
 
-/** The lists of an entry that a change sets, each left out when it stays. */
-interface Lists {
-  tools?: string[];
-  unattended?: string[];
+type ListKey = typeof TOOLS_KEY | typeof UNATTENDED_KEY;
+
+/**
+ * The changes that remove name from the list key of the entry at index,
+ * item by item from the last, so that the other items keep their comments
+ * and quotes. A list of `unattended` that the removal empties goes.
+ */
+function removeName(
+  index: number,
+  entry: ConnectionEntry,
+  key: ListKey,
+  name: string
+): FieldChange[] {
+  const list = entry[key] ?? [];
+  if (key === UNATTENDED_KEY && list.every((item) => item === name)) {
+    return [{ path: [MCP_SERVERS_PROPERTY, index, key], value: undefined }];
+  }
+  return list
+    .map((item, at) => (item === name ? at : -1))
+    .filter((at) => at >= 0)
+    .reverse()
+    .map((at) => ({
+      path: [MCP_SERVERS_PROPERTY, index, key, at],
+      value: undefined,
+    }));
 }
 
 /**
- * The changes that set the lists of next in the entry at index. An empty
- * `unattended` is left out, and an entry of a name alone becomes an object.
+ * The changes that add name to the list key of the entry at index. An
+ * entry of a name alone becomes an object with the list.
  */
-function setLists(
+function addName(
   index: number,
   entry: ConnectionEntry,
-  next: Lists
+  key: ListKey,
+  name: string
 ): FieldChange[] {
-  const lists: Lists = {
-    tools: TOOLS_KEY in next ? next.tools : entry.tools,
-    unattended: UNATTENDED_KEY in next ? next.unattended : entry.unattended,
-  };
-  if (lists.unattended?.length === 0) {
-    lists.unattended = undefined;
-  }
   if (entry.short) {
     return [
       {
         path: [MCP_SERVERS_PROPERTY, index],
-        value: {
-          [CONNECTION_KEY]: entry.connection,
-          ...(lists.tools ? { [TOOLS_KEY]: lists.tools } : {}),
-          ...(lists.unattended ? { [UNATTENDED_KEY]: lists.unattended } : {}),
-        },
+        value: { [CONNECTION_KEY]: entry.connection, [key]: [name] },
       },
     ];
   }
-  return (Object.keys(next) as (keyof Lists)[]).map((key) => ({
-    path: [MCP_SERVERS_PROPERTY, index, key],
-    value: lists[key],
-  }));
+  const list = entry[key];
+  return list
+    ? [{ path: [MCP_SERVERS_PROPERTY, index, key, list.length], value: name }]
+    : [{ path: [MCP_SERVERS_PROPERTY, index, key], value: [name] }];
 }
 
 /**
  * The changes that offer the tool name of the entry at index, or stop
- * offering it, given the names of the connection's catalog. An entry that
- * offers every tool gets the allow-list of the catalog. A tool that is no
- * longer offered no longer runs without a person either.
+ * offering it, given the tool names of the connection's catalog. An entry
+ * that offers every tool gets the allow-list of the catalog less the tool.
+ * A tool that is no longer offered no longer runs without a person either.
  */
 export function offerTool(
   index: number,
@@ -183,17 +224,29 @@ export function offerTool(
   name: string,
   offered: boolean
 ): FieldChange[] {
-  const base = entry.tools ?? catalog;
   if (offered) {
-    return setLists(index, entry, {
-      tools: base.includes(name) ? base : [...base, name],
-    });
+    return entry.tools && !entry.tools.includes(name)
+      ? addName(index, entry, TOOLS_KEY, name)
+      : [];
   }
-  const next: Lists = { tools: base.filter((tool) => tool !== name) };
+  const changes: FieldChange[] = [];
+  if (entry.tools) {
+    changes.push(...removeName(index, entry, TOOLS_KEY, name));
+  } else {
+    const tools = catalog.filter((tool) => tool !== name);
+    changes.push(
+      entry.short
+        ? {
+            path: [MCP_SERVERS_PROPERTY, index],
+            value: { [CONNECTION_KEY]: entry.connection, [TOOLS_KEY]: tools },
+          }
+        : { path: [MCP_SERVERS_PROPERTY, index, TOOLS_KEY], value: tools }
+    );
+  }
   if (entry.unattended?.includes(name)) {
-    next.unattended = entry.unattended.filter((tool) => tool !== name);
+    changes.push(...removeName(index, entry, UNATTENDED_KEY, name));
   }
-  return setLists(index, entry, next);
+  return changes;
 }
 
 /**
@@ -206,8 +259,10 @@ export function runUnattended(
   name: string,
   unattended: boolean
 ): FieldChange[] {
-  const others = (entry.unattended ?? []).filter((tool) => tool !== name);
-  return setLists(index, entry, {
-    unattended: unattended ? [...others, name] : others,
-  });
+  if (!unattended) {
+    return removeName(index, entry, UNATTENDED_KEY, name);
+  }
+  return entry.unattended?.includes(name)
+    ? []
+    : addName(index, entry, UNATTENDED_KEY, name);
 }

@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import {
+  Scalar,
   YAMLMap,
   YAMLSeq,
   isAlias,
@@ -9,8 +10,9 @@ import {
   isNode,
   isScalar,
   isSeq,
+  visit,
 } from 'yaml';
-import type { Document, Node, Scalar } from 'yaml';
+import type { Document, Node } from 'yaml';
 import type {
   ApplyEditOptions,
   DagEditOp,
@@ -94,8 +96,34 @@ function entryMap(step: IndexedStep, create: boolean): YAMLMap | null {
 }
 
 /**
- * Sets the text of a scalar and keeps its quote or block style. A scalar that
- * held a number or a boolean loses its number format and its tag.
+ * Whether the server reads text written plain as a number although the
+ * YAML library writes it plain: the server's YAML reader takes `0b10`,
+ * `1_000`, and `0777` as numbers. Its other plain scalars match those of
+ * YAML 1.2, which the library quotes itself.
+ */
+function readsAsNumber(text: string): boolean {
+  if (text.startsWith('_') || text.split('.').length > 2) return false;
+  const digits = text.replace(/^\+/, '').replace(/^-/, '').replace(/_/g, '');
+  const integer = /^(?:0x[0-9a-fA-F]+|0o[0-7]+|0b[01]+|0[0-7]+|[0-9]+)$/;
+  const float = /^(?:[0-9]+\.[0-9]*|\.[0-9]+)(?:[eE][+-]?[0-9]+)?$/;
+  return integer.test(digits) || float.test(digits);
+}
+
+/** Quotes a plain string scalar that the server would read as a number. */
+function keepString(node: Scalar): void {
+  if (
+    typeof node.value === 'string' &&
+    (node.type === undefined || node.type === Scalar.PLAIN) &&
+    readsAsNumber(node.value)
+  ) {
+    node.type = Scalar.QUOTE_DOUBLE;
+  }
+}
+
+/**
+ * Sets the text of a scalar and keeps its quote or block style, unless the
+ * server would read the plain text as a number. A scalar that held a
+ * number or a boolean loses its number format and its tag.
  */
 function setScalarString(node: Scalar, value: string): void {
   if (node.value === value) return;
@@ -106,6 +134,7 @@ function setScalarString(node: Scalar, value: string): void {
     delete node.minFractionDigits;
   }
   node.value = value;
+  keepString(node);
 }
 
 function stringScalar(node: unknown): Scalar<string> | null {
@@ -165,6 +194,38 @@ function isNullScalar(node: unknown): boolean {
     node === null ||
     (isScalar(node) && node.value === null)
   );
+}
+
+function sharesNode(node: unknown): boolean {
+  return isAlias(node) || (isNode(node) && node.anchor !== undefined);
+}
+
+/**
+ * Whether the field at path of the step with key, the step, or a node
+ * between them or under the field is an alias or has an anchor: an edit of
+ * the field would also change the places that share the node, or fail. A
+ * field that the step lacks shares nothing.
+ */
+export function stepFieldShared(
+  text: string,
+  key: StepKey,
+  path: (string | number)[]
+): boolean {
+  const step = findStep(parseDocumentAsServer(text), key);
+  let node: unknown = step?.node;
+  for (const part of path) {
+    if (sharesNode(node)) return true;
+    node = isMap(node) || isSeq(node) ? node.get(part, true) : undefined;
+  }
+  if (!isNode(node)) return false;
+  let shared = false;
+  visit(node, (_, item) => {
+    if (sharesNode(item)) {
+      shared = true;
+      return visit.BREAK;
+    }
+  });
+  return shared;
 }
 
 /**
@@ -277,7 +338,10 @@ function setField(
   writeValue(doc, container, last, value);
 }
 
-/** Sets a value; a string that replaces a string keeps its style. */
+/**
+ * Sets a value; a string that replaces a string keeps its style. Each
+ * string of the value stays a string for the server.
+ */
 function writeValue(
   doc: Document,
   container: Container,
@@ -291,6 +355,7 @@ function writeValue(
     return;
   }
   const node = doc.createNode(value);
+  visit(node, { Scalar: (_, scalar) => keepString(scalar) });
   copyLeadingTrivia(existing, node);
   putChild(container, key, node);
 }

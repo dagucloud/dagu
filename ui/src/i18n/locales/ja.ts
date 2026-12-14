@@ -1607,6 +1607,11 @@ export const baseJapanese = {
   '{action} steps cannot use MCP servers in this version of Dagu.':
     'このバージョンの Dagu では、{action} ステップは MCP サーバーを使えません。',
   'Edit this in YAML': 'YAML で編集してください',
+  'Entry {number}': 'エントリー {number}',
+  'Only the agent CLI claude can use MCP servers in this version of Dagu.':
+    'このバージョンの Dagu で MCP サーバーを使えるのはエージェント CLI claude だけです。',
+  'These MCP servers share YAML through an anchor or alias. Edit them in YAML.':
+    'これらの MCP サーバーはアンカーまたはエイリアスで YAML を共有しています。YAML で編集してください。',
   Routes: 'ルート',
   'Add entry': 'エントリを追加',
   Targets: 'ターゲット',

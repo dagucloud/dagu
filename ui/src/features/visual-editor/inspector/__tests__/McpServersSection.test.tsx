@@ -1,10 +1,11 @@
 // Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-import { fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 import { useCallback, useMemo, useState } from 'react';
 import { MemoryRouter } from 'react-router-dom';
 import { describe, expect, it, vi } from 'vitest';
+import { parse } from 'yaml';
 import {
   ConnectionGrant,
   ConnectionProviderName,
@@ -13,9 +14,9 @@ import {
 import { connectionHint } from '@/features/dags/components/dag-editor/__tests__/connectionHint';
 import type { DagEditOp, EditorConnections } from '../../contracts';
 import { parseDagDoc, parseDagDocLenient, resolveStepNames } from '../../doc';
-import { useEditSession } from '../../useEditSession';
+import { useEditSession, type EditSession } from '../../useEditSession';
 import { ParametersSection } from '../sections/Parameters';
-import { ready, readyOf, tracker } from './mcpFixtures';
+import { ping, ready, readyOf, tracker } from './mcpFixtures';
 import { realSchema } from './realSchema';
 
 vi.mock('@/pages/connections/shared', async (importOriginal) => ({
@@ -30,13 +31,21 @@ vi.mock('@/hooks/api', async (importOriginal) => ({
   useQuery: () => ({ data: undefined, error: undefined, mutate: vi.fn() }),
 }));
 
-const docs = connectionHint({
-  name: 'docs',
-  provider: ConnectionProviderName.mcp,
-  grant: ConnectionGrant.static,
-  status: ConnectionStatus.connected,
-  tools: { state: 'unread' },
-});
+function mcpConnection(
+  name: string,
+  extra: Partial<Parameters<typeof connectionHint>[0]> = {}
+) {
+  return connectionHint({
+    name,
+    provider: ConnectionProviderName.mcp,
+    grant: ConnectionGrant.static,
+    status: ConnectionStatus.connected,
+    tools: { state: 'unread' },
+    ...extra,
+  });
+}
+
+const docs = mcpConnection('docs');
 const anthropic = connectionHint({
   name: 'anthropic-main',
   provider: ConnectionProviderName.model,
@@ -60,19 +69,26 @@ function dagText(action: string, withBlock: Record<string, unknown>): string {
   ].join('\n');
 }
 
+const chat = (servers?: unknown) =>
+  dagText('chat.completion', {
+    prompt: 'hi',
+    ...(servers === undefined ? {} : { mcp_servers: servers }),
+  });
+
 /**
  * Renders the parameters of the first step of text as the editor does,
  * with connections: each edit goes through an edit session, and the step
  * is parsed back from the text.
  */
 function setup(text: string, connections: EditorConnections) {
-  const doc = { text };
+  const doc = { text, session: null as EditSession | null };
   function Editor() {
     const [shown, setShown] = useState(text);
     doc.text = shown;
     const model = useMemo(() => parseDagDocLenient(shown), [shown]);
     const names = useMemo(() => resolveStepNames(model), [model]);
     const session = useEditSession({ text: shown, setText: setShown, names });
+    doc.session = session;
     const onEdit = useCallback((op: DagEditOp) => session.apply(op), [session]);
     return (
       <ParametersSection
@@ -84,12 +100,15 @@ function setup(text: string, connections: EditorConnections) {
         customActions={[]}
         connections={connections}
         modelDefaults={model.modelDefaults}
+        docText={shown}
         candidates={[]}
       />
     );
   }
   render(<Editor />, { wrapper: MemoryRouter });
   return {
+    text: () => doc.text,
+    undo: () => act(() => doc.session!.undo()),
     servers: () =>
       (
         parseDagDoc(doc.text).steps[0]?.value.with as
@@ -99,28 +118,33 @@ function setup(text: string, connections: EditorConnections) {
   };
 }
 
-const chat = (servers?: unknown) =>
-  dagText('chat.completion', {
-    prompt: 'hi',
-    ...(servers === undefined ? {} : { mcp_servers: servers }),
-  });
-
+const offerBox = (tool: string) => screen.getByRole('checkbox', { name: tool });
 const unattendedSwitch = (tool: string) =>
   screen.getByRole('switch', { name: `Run without a person ${tool}` });
+const addButton = () =>
+  screen.queryByRole('button', { name: 'Add an MCP server' });
 
 describe.skipIf(!realSchema)('MCP servers section', () => {
   it("adds a pick of the project's mcp connections", () => {
     const { servers } = setup(chat(), ready([tracker(), docs, anthropic]));
 
-    fireEvent.click(screen.getByRole('button', { name: 'Add an MCP server' }));
+    fireEvent.click(addButton()!);
     const options = screen.getAllByRole('option');
-    expect(options.map((option) => option.textContent)).toEqual([
-      'tracker',
-      'docs',
-    ]);
+    expect(options).toHaveLength(2);
+    expect(options[0]).toHaveTextContent(/^tracker/);
+    expect(options[1]).toHaveTextContent(/^docs/);
     fireEvent.click(options[1]!);
 
     expect(servers()).toEqual(['docs']);
+  });
+
+  it('shows the status of a connection and locks its tools until it is connected', () => {
+    const stale = { ...tracker(), status: ConnectionStatus.needs_reconnect };
+    setup(chat(['tracker']), ready([stale]));
+
+    expect(screen.getByText('Needs reconnect')).toBeVisible();
+    expect(offerBox('ping')).toBeDisabled();
+    expect(unattendedSwitch('ping')).toBeDisabled();
   });
 
   it('asks for the catalog of a named connection', () => {
@@ -140,34 +164,93 @@ describe.skipIf(!realSchema)('MCP servers section', () => {
       'true',
       'true',
     ]);
-    fireEvent.click(screen.getByRole('checkbox', { name: 'ping' }));
+    fireEvent.click(offerBox('ping'));
 
     expect(servers()).toEqual([
       { connection: 'tracker', tools: ['create_issue', 'list_issues'] },
     ]);
   });
 
-  it('writes unattended with the toggle of an offered tool', () => {
+  it('leaves an empty allow-list when the last tool goes', () => {
     const { servers } = setup(
+      chat([{ connection: 'tracker', tools: ['ping'] }]),
+      ready([tracker()])
+    );
+
+    fireEvent.click(offerBox('ping'));
+
+    expect(servers()).toEqual([{ connection: 'tracker', tools: [] }]);
+  });
+
+  // The Go loader reads a plain 0b10 or 0x10 as a number, and refuses a
+  // tool name with a reference.
+  it('writes names that the server reads as strings', () => {
+    const odd = mcpConnection('0b10', {
+      tools: {
+        state: 'ready',
+        servers: [
+          {
+            server: '',
+            tools: [
+              { ...ping, name: '0x10' },
+              { ...ping, name: 'run_$TOOL' },
+            ],
+          },
+        ],
+      },
+    });
+    const { text } = setup(chat(), ready([odd]));
+
+    fireEvent.click(addButton()!);
+    fireEvent.click(screen.getByRole('option'));
+    expect(screen.queryByRole('checkbox', { name: 'run_$TOOL' })).toBeNull();
+    fireEvent.click(unattendedSwitch('0x10'));
+
+    expect(parse(text(), { version: '1.1' }).steps[0].with.mcp_servers).toEqual(
+      [{ connection: '0b10', unattended: ['0x10'] }]
+    );
+  });
+
+  it('writes unattended with the toggle of an offered tool', async () => {
+    const { servers, undo } = setup(
       chat([{ connection: 'tracker', tools: ['create_issue', 'list_issues'] }]),
       ready([tracker()])
     );
 
     expect(unattendedSwitch('ping')).toBeDisabled();
     fireEvent.click(unattendedSwitch('create_issue'));
-    expect(servers()).toEqual([
+    const both = [
       {
         connection: 'tracker',
         tools: ['create_issue', 'list_issues'],
         unattended: ['create_issue'],
       },
-    ]);
+    ];
+    expect(servers()).toEqual(both);
+    // Edits in one task make one undo step.
+    await act(() => new Promise((done) => setTimeout(done, 0)));
 
-    // A tool that the step stops offering stops running without a person.
-    fireEvent.click(screen.getByRole('checkbox', { name: 'create_issue' }));
+    // A tool that the step stops offering stops running without a person,
+    // in one edit, which one undo takes back.
+    fireEvent.click(offerBox('create_issue'));
     expect(servers()).toEqual([
       { connection: 'tracker', tools: ['list_issues'] },
     ]);
+    undo();
+    expect(servers()).toEqual(both);
+  });
+
+  it('clears the permission of a tool that is not offered', () => {
+    const { servers } = setup(
+      chat([{ connection: 'tracker', tools: ['ping'], unattended: ['gone'] }]),
+      ready([tracker()])
+    );
+
+    const gone = unattendedSwitch('gone');
+    expect(gone).toBeEnabled();
+    fireEvent.click(gone);
+
+    expect(servers()).toEqual([{ connection: 'tracker', tools: ['ping'] }]);
   });
 
   it('removes a tool that the catalog lacks', () => {
@@ -177,27 +260,106 @@ describe.skipIf(!realSchema)('MCP servers section', () => {
     );
 
     expect(screen.getByText('Unknown tool')).toBeVisible();
-    fireEvent.click(screen.getByRole('checkbox', { name: 'gone' }));
+    fireEvent.click(offerBox('gone'));
 
     expect(servers()).toEqual([{ connection: 'tracker', tools: ['ping'] }]);
   });
 
-  it.each(['agent.run', 'harness.run'])(
-    'says why a %s step offers no pick',
-    (action) => {
-      setup(
-        dagText(action, { provider: 'claude', prompt: 'hi' }),
-        ready([tracker()])
-      );
+  it('keeps the comments and quotes of the items that stay', () => {
+    const input = [
+      'steps:',
+      '  - name: s',
+      '    action: chat.completion',
+      '    with:',
+      '      prompt: hi # greeting',
+      '      mcp_servers:',
+      '        - connection: tracker # the tracker',
+      '          tools:',
+      "            - 'create_issue' # files issues",
+      '            - ping',
+      '        - docs # static',
+      '',
+    ].join('\n');
+    const { text } = setup(input, ready([tracker(), docs]));
 
-      expect(
-        screen.getByText(
-          `${action} steps cannot use MCP servers in this version of Dagu.`
-        )
-      ).toBeVisible();
-      expect(
-        screen.queryByRole('button', { name: 'Add an MCP server' })
-      ).toBeNull();
-    }
-  );
+    fireEvent.click(offerBox('ping'));
+    expect(text()).toBe(input.replace('            - ping\n', ''));
+
+    fireEvent.click(screen.getByRole('button', { name: 'Remove tracker' }));
+    expect(text()).toBe(
+      [
+        'steps:',
+        '  - name: s',
+        '    action: chat.completion',
+        '    with:',
+        '      prompt: hi # greeting',
+        '      mcp_servers:',
+        '        - docs # static',
+        '',
+      ].join('\n')
+    );
+  });
+
+  it('leaves MCP servers that share YAML to the YAML editor', () => {
+    const input = [
+      'x-servers: &servers [tracker]',
+      'steps:',
+      '  - name: s',
+      '    action: chat.completion',
+      '    with:',
+      '      prompt: hi',
+      '      mcp_servers: *servers',
+      '',
+    ].join('\n');
+    setup(input, ready([tracker()]));
+
+    expect(
+      screen.getByText(
+        'These MCP servers share YAML through an anchor or alias. Edit them in YAML.'
+      )
+    ).toBeVisible();
+    expect(screen.queryByRole('checkbox')).toBeNull();
+    expect(addButton()).toBeNull();
+  });
+
+  // An inline entry can hold a credential in its url or headers.
+  it('names an entry that the form leaves to the YAML by its place', () => {
+    setup(
+      chat([
+        'tracker',
+        { url: 'https://user:secret@mcp.example.com', name: 'inline' },
+      ]),
+      ready([tracker()])
+    );
+
+    expect(screen.getByText('Entry 2')).toBeVisible();
+    expect(screen.queryByText(/secret/)).toBeNull();
+  });
+
+  it('offers a pick on an agent.run step of claude', () => {
+    setup(
+      dagText('agent.run', { provider: 'claude', prompt: 'hi' }),
+      ready([tracker()])
+    );
+
+    expect(addButton()).toBeVisible();
+  });
+
+  it.each([
+    [
+      'agent.run',
+      'codex',
+      'Only the agent CLI claude can use MCP servers in this version of Dagu.',
+    ],
+    [
+      'harness.run',
+      'claude',
+      'harness.run steps cannot use MCP servers in this version of Dagu.',
+    ],
+  ])('says why a %s step of %s offers no pick', (action, provider, reason) => {
+    setup(dagText(action, { provider, prompt: 'hi' }), ready([tracker()]));
+
+    expect(screen.getByText(reason)).toBeVisible();
+    expect(addButton()).toBeNull();
+  });
 });

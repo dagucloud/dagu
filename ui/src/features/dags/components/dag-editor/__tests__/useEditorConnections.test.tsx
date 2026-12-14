@@ -218,18 +218,42 @@ describe('useEditorConnections', () => {
     });
   });
 
-  // The MCP servers of a step take a static mcp connection.
-  it('lists the tools of a static mcp connection', async () => {
+  // Only mcp_servers takes a static mcp connection, and its field asks for
+  // the tools: a `connection:` elsewhere in the text reads none.
+  it('lists the tools of a static mcp connection when a field asks', async () => {
     useQueryMock.mockReturnValue({
       data: { connections: [{ ...tracker, grant: 'static' }] },
       mutate,
     });
-    renderConnections('local', 'connection: tracker\n');
+    const { result } = renderConnections('local', 'connection: tracker\n');
+    await act(async () => undefined);
+    expect(getTools).not.toHaveBeenCalled();
 
-    await waitFor(() => expect(getTools).toHaveBeenCalledTimes(1));
-    expect(getTools.mock.calls[0]?.[1]).toMatchObject({
-      params: { path: { name: 'tracker' } },
+    act(() => {
+      if (result.current.state === 'ready') result.current.readTools('tracker');
     });
+    await waitFor(() => expect(getTools).toHaveBeenCalledTimes(1));
+  });
+
+  // A rotation or a reconnect can change the tools that the server lists.
+  it('lists the tools again when the connection changes', async () => {
+    const { rerender } = renderConnections('local', 'connection: tracker\n');
+    await waitFor(() => expect(getTools).toHaveBeenCalledTimes(1));
+
+    useQueryMock.mockReturnValue({
+      data: {
+        connections: [
+          {
+            ...tracker,
+            status: 'connected',
+            updatedAt: '2026-12-14T00:00:00Z',
+          },
+        ],
+      },
+      mutate,
+    });
+    rerender({ spec: 'connection: tracker\n' });
+    await waitFor(() => expect(getTools).toHaveBeenCalledTimes(2));
   });
 
   it('tells the tools of a named connection as they load', async () => {

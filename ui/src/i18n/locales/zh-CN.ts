@@ -1547,6 +1547,11 @@ export const baseChinese = {
   '{action} steps cannot use MCP servers in this version of Dagu.':
     '此版本的 Dagu 中，{action} 步骤无法使用 MCP 服务器。',
   'Edit this in YAML': '请在 YAML 中编辑',
+  'Entry {number}': '条目 {number}',
+  'Only the agent CLI claude can use MCP servers in this version of Dagu.':
+    '此版本的 Dagu 中，只有智能体 CLI claude 可以使用 MCP 服务器。',
+  'These MCP servers share YAML through an anchor or alias. Edit them in YAML.':
+    '这些 MCP 服务器通过锚点或别名共享 YAML。请在 YAML 中编辑。',
   Routes: '路由',
   'Add entry': '添加条目',
   Targets: '目标',

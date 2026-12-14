@@ -150,8 +150,11 @@ export function mcpCallOf(
 export function useMcpCall(props: FieldProps): McpCall {
   const connections = contextConnections(props.registry.formContext);
   const call = mcpCallOf(useObjectData(), connections);
+  // A static mcp connection serves no mcp.call, so its tools stay unread.
   const unread =
-    connections.state === 'ready' && call.connection?.tools.state === 'unread'
+    connections.state === 'ready' &&
+    call.connection?.tools.state === 'unread' &&
+    call.connection.grant !== ConnectionGrant.static
       ? call.connection.name
       : '';
   useEffect(() => {

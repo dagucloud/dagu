@@ -3,7 +3,7 @@
 
 import { X } from 'lucide-react';
 import { useEffect, useId, type ReactElement } from 'react';
-import { ConnectionProviderName } from '@/api/v1/schema';
+import { ConnectionProviderName, ConnectionStatus } from '@/api/v1/schema';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Switch } from '@/components/ui/switch';
@@ -13,6 +13,7 @@ import {
 } from '@/features/dags/components/dag-editor/connectionSchema';
 import { useI18n } from '@/i18n/I18nProvider';
 import { I18nText } from '@/i18n/I18nText';
+import { ConnectionStatusBadge } from '@/pages/connections/shared';
 import type { EditorConnections, ValidationIssue } from '../../contracts';
 import { FieldIssues } from '../FieldIssues';
 import { SearchPicker, WaitingTrigger } from '../SearchPicker';
@@ -21,22 +22,30 @@ import { ListingErrors } from '../widgets/mcpFieldParts';
 import type { ModelAction } from '../widgets/modelStep';
 import {
   addEntry,
+  isToolName,
   MCP_SERVERS_PROPERTY,
   offerTool,
   readEntries,
   removeEntry,
   runUnattended,
-  takesMcpServers,
   toolRows,
   type ConnectionEntry,
   type McpServerEntry,
+  type McpServersRefusal,
   type ToolRow,
 } from './mcpServerEntries';
 
 export interface McpServersSectionProps {
   action: ModelAction;
+  /** Why the step cannot name MCP servers, or null when it can. */
+  refusal: McpServersRefusal;
   /** The step's `mcp_servers`. */
   value: unknown;
+  /**
+   * Whether `mcp_servers`, or a node over or under it, is a YAML anchor or
+   * alias, which only the YAML editor edits.
+   */
+  shared: boolean;
   connections: EditorConnections;
   readOnly: boolean;
   /** The issues of `with.mcp_servers` and the fields under it. */
@@ -90,9 +99,10 @@ function ToolLine({
         <span id={toggleId} className="text-xs text-muted-foreground">
           <I18nText text="Run without a person" />
         </span>
+        {/* A tool that is not offered can still lose its permission. */}
         <Switch
           checked={row.unattended}
-          disabled={locked || !row.offered}
+          disabled={locked || (!row.offered && !row.unattended)}
           aria-labelledby={`${toggleId} ${nameId}`}
           onCheckedChange={onUnattended}
         />
@@ -146,9 +156,16 @@ function EntryTools({
             />,
           ]
         : [];
-  const listed = server && !server.error ? server.tools : [];
+  // A name that the server refuses as a tool name is never written.
+  const listed =
+    server && !server.error
+      ? server.tools.filter((tool) => isToolName(tool.name))
+      : [];
   const catalog = listed.map((tool) => tool.name);
   const rows = failed.length === 0 ? toolRows(entry, catalog) : [];
+  // The tools of a connection that is not connected may have changed.
+  const toolsLocked =
+    locked || connection.status !== ConnectionStatus.connected;
   return (
     <>
       {rows.length > 0 ? (
@@ -160,7 +177,7 @@ function EntryTools({
               description={
                 listed.find((tool) => tool.name === row.name)?.description
               }
-              locked={locked}
+              locked={toolsLocked}
               onOffer={(offered) =>
                 edit(offerTool(index, entry, catalog, row.name, offered))
               }
@@ -188,7 +205,11 @@ function EntryTools({
   );
 }
 
-/** An entry of `mcp_servers`: its name, a button that removes it, and its tools. */
+/**
+ * An entry of `mcp_servers`: its name and status, a button that removes
+ * it, and its tools. An entry that the form leaves to the YAML is named by
+ * its place alone, since it can hold credentials.
+ */
 function EntryCard({
   index,
   entry,
@@ -209,13 +230,11 @@ function EntryCard({
   const name =
     entry.kind === 'connection'
       ? entry.connection
-      : typeof entry.raw === 'string'
-        ? entry.raw
-        : JSON.stringify(entry.raw);
+      : ts('Entry {number}', { number: index + 1 });
   const connection =
     entry.kind === 'connection'
       ? listedConnections(connections).find(
-          (listed) => listed.name === entry.connection
+          (listed) => listed.name === entry.connection && isMcp(listed)
         )
       : undefined;
   let body: ReactElement | null = null;
@@ -226,22 +245,21 @@ function EntryCard({
       </p>
     );
   } else if (connections.state === 'ready') {
-    body =
-      connection && isMcp(connection) ? (
-        <EntryTools
-          index={index}
-          entry={entry}
-          connection={connection}
-          locked={locked}
-          retry={() => void connections.refresh()}
-          focusId={removeId}
-          edit={edit}
-        />
-      ) : (
-        <p className="text-xs text-warning">
-          <I18nText text="Unknown connection" />
-        </p>
-      );
+    body = connection ? (
+      <EntryTools
+        index={index}
+        entry={entry}
+        connection={connection}
+        locked={locked}
+        retry={() => void connections.refresh()}
+        focusId={removeId}
+        edit={edit}
+      />
+    ) : (
+      <p className="text-xs text-warning">
+        <I18nText text="Unknown connection" />
+      </p>
+    );
   }
   return (
     <li
@@ -249,12 +267,15 @@ function EntryCard({
       data-field-path={`with.${MCP_SERVERS_PROPERTY}[${index}]`}
     >
       <div className="flex items-center gap-2">
-        <span
-          className="min-w-0 flex-1 truncate font-mono text-xs font-medium text-foreground"
-          title={name}
-        >
+        <span className="min-w-0 flex-1 truncate font-mono text-xs font-medium text-foreground">
           {name}
         </span>
+        {connection ? (
+          <ConnectionStatusBadge
+            status={connection.status}
+            provider={connection.provider}
+          />
+        ) : null}
         <Button
           id={removeId}
           type="button"
@@ -330,9 +351,15 @@ function AddServer({
       }}
       rowKey={(connection) => connection.name}
       renderRow={(connection) => (
-        <span className="min-w-0 flex-1 truncate text-foreground">
-          {connection.name}
-        </span>
+        <>
+          <span className="min-w-0 flex-1 truncate text-foreground">
+            {connection.name}
+          </span>
+          <ConnectionStatusBadge
+            status={connection.status}
+            provider={connection.provider}
+          />
+        </>
       )}
       isCurrent={() => false}
       onPick={(connection) => onPick(connection.name)}
@@ -347,24 +374,26 @@ function AddServer({
  * that `mcp_servers` names, with the tools of its connection's catalog, a
  * check box that offers each one and a toggle that runs it without a
  * person, and a picker that adds one of the project's mcp connections. A
- * step that cannot name MCP servers in this version says so and offers no
+ * step that cannot name MCP servers in this version says why and offers no
  * picker. An entry that names no mcp connection, such as a Google preset,
- * is edited in YAML.
+ * and a list that shares YAML nodes, are edited in YAML.
  */
 export function McpServersSection({
   action,
+  refusal,
   value,
+  shared,
   connections,
   readOnly,
   issues,
   edit,
 }: McpServersSectionProps): ReactElement {
-  const takes = takesMcpServers(action);
-  const entries = takes ? readEntries(value) : [];
+  const entries = refusal || shared ? [] : readEntries(value);
   // The catalogs of the entries' connections, read once each.
   const unread = listedConnections(connections)
     .filter(
       (connection) =>
+        isMcp(connection) &&
         connection.tools.state === 'unread' &&
         entries?.some(
           (entry) =>
@@ -382,13 +411,25 @@ export function McpServersSection({
   }, [connections, unread]);
 
   let body: ReactElement;
-  if (!takes) {
+  if (refusal === 'action') {
     body = (
       <p className="text-xs text-muted-foreground">
         <I18nText
           text="{action} steps cannot use MCP servers in this version of Dagu."
           values={{ action }}
         />
+      </p>
+    );
+  } else if (refusal === 'provider') {
+    body = (
+      <p className="text-xs text-muted-foreground">
+        <I18nText text="Only the agent CLI claude can use MCP servers in this version of Dagu." />
+      </p>
+    );
+  } else if (shared) {
+    body = (
+      <p className="text-xs text-muted-foreground">
+        <I18nText text="These MCP servers share YAML through an anchor or alias. Edit them in YAML." />
       </p>
     );
   } else if (entries === null) {

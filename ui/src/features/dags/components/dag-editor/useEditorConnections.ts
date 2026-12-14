@@ -1,7 +1,11 @@
 // Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-import { ConnectionProviderName, type components } from '@/api/v1/schema';
+import {
+  ConnectionGrant,
+  ConnectionProviderName,
+  type components,
+} from '@/api/v1/schema';
 import { useConfig } from '@/contexts/ConfigContext';
 import { useClient, useQuery } from '@/hooks/api';
 import { PREFETCH_OPTIONS, whenEnabled } from '@/hooks/queryUtils';
@@ -78,9 +82,10 @@ function useChoicesRevision(
 /**
  * Returns the connections of the DAG's workspace, or of the page's project
  * while projects are on, for the editor, with the tools of each one that
- * spec names or that a field asks for with `readTools`. The list is read
- * once, and the tools of each connection once, for the editor's session: a
- * keystroke reads nothing. The list, and the tools that failed to list for
+ * spec names, other than a static mcp connection, or that a field asks for
+ * with `readTools`. The list is read once, and the tools of each connection
+ * once for each state of it that the list shows: a keystroke reads
+ * nothing. The list, and the tools that failed to list for
  * a connection or one of its servers, are read again on refresh, and when
  * the live connection attention changes, as when a connection is
  * reconnected in another tab. A listing read again stays shown, marked
@@ -121,8 +126,10 @@ export function useEditorConnections(
   const connections = enabled ? data?.connections : undefined;
   const choicesRevision = useChoicesRevision(saved?.spec, connections);
 
-  // Tools by workspace and name: another DAG's workspace has its own
-  // connections. A key without an entry is not asked yet.
+  // Tools by workspace, name, and state of the connection: another DAG's
+  // workspace has its own connections, and a connection that changes, as
+  // by a rotation or a reconnect, lists its tools anew. A key without an
+  // entry is not asked yet.
   const [tools, setTools] = React.useState<
     Record<string, EditorConnectionTools>
   >({});
@@ -132,8 +139,11 @@ export function useEditorConnections(
   const [refreshes, setRefreshes] = React.useState(0);
   const handledRefreshes = React.useRef(refreshes);
   const toolsKey = React.useCallback(
-    (name: string) => JSON.stringify([scope, name]),
-    [scope]
+    (name: string) => {
+      const listed = connections?.find((c) => c.name === name);
+      return JSON.stringify([scope, name, listed?.status, listed?.updatedAt]);
+    },
+    [connections, scope]
   );
 
   // The names, each once, of the connections with tools that spec names or
@@ -145,9 +155,18 @@ export function useEditorConnections(
     const withTools = new Set(
       connections.filter(hasTools).map((connection) => connection.name)
     );
+    // Only mcp_servers takes a static mcp connection, and its field asks
+    // for the tools of the entries it reads.
+    const scanned = new Set(
+      connections
+        .filter((c) => hasTools(c) && c.grant !== ConnectionGrant.static)
+        .map((c) => c.name)
+    );
     const names = new Set<string>();
     for (const match of spec?.matchAll(CONNECTION_FIELD) ?? []) {
-      names.add(match[3] ?? '');
+      if (scanned.has(match[3] ?? '')) {
+        names.add(match[3] ?? '');
+      }
     }
     for (const [key, name] of Object.entries(asked)) {
       if (key === toolsKey(name)) {

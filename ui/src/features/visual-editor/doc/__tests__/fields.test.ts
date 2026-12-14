@@ -284,6 +284,21 @@ describe('opSetStepField quote style', () => {
     ).toBe('steps:\n  - name: a\n    run: x\n    timeout_sec: ${T}\n');
   });
 
+  // The server reads a plain 0b10 or 1_000 as a number.
+  it('quotes a string that the server reads as a number', () => {
+    expect(
+      textOf(styled, setField(styled, 'steps[0]', ['env', 'PLAIN'], '1_000'))
+    ).toBe(styled.replace('three', '"1_000"'));
+    expect(
+      textOf(styled, setField(styled, 'steps[0]', ['env', 'NEW'], ['0b10']))
+    ).toBe(
+      styled.replace(
+        'PLAIN: three\n',
+        'PLAIN: three\n      NEW:\n        - "0b10"\n'
+      )
+    );
+  });
+
   it('keeps a trailing comment', () => {
     const input = 'steps:\n  - name: a\n    run: old # why\n';
     expect(textOf(input, setField(input, 'steps[0]', ['run'], 'new'))).toBe(

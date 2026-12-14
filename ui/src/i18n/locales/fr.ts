@@ -1641,6 +1641,11 @@ export const baseFrench = {
   '{action} steps cannot use MCP servers in this version of Dagu.':
     'Les étapes {action} ne peuvent pas utiliser de serveurs MCP dans cette version de Dagu.',
   'Edit this in YAML': 'Modifier ceci en YAML',
+  'Entry {number}': 'Entrée {number}',
+  'Only the agent CLI claude can use MCP servers in this version of Dagu.':
+    'Dans cette version de Dagu, seule la CLI d’agent claude peut utiliser des serveurs MCP.',
+  'These MCP servers share YAML through an anchor or alias. Edit them in YAML.':
+    'Ces serveurs MCP partagent du YAML par une ancre ou un alias. Modifiez-les en YAML.',
   Routes: 'Routes',
   'Add entry': 'Ajouter une entrée',
   Targets: 'Cibles',

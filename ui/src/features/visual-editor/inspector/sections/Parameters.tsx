@@ -28,6 +28,7 @@ import type {
   JSONSchema,
   ModelDefaults,
 } from '../../contracts';
+import { stepFieldShared } from '../../doc';
 import { FieldIssues } from '../FieldIssues';
 import { diffFormData, sameValue, toFieldOps } from '../formDiff';
 import { issuesUnder } from '../issues';
@@ -53,7 +54,7 @@ import {
   reduceToEssentialFields,
 } from '../withSchema';
 import { McpServersSection } from './McpServers';
-import { MCP_SERVERS_PROPERTY } from './mcpServerEntries';
+import { MCP_SERVERS_PROPERTY, mcpServersRefusal } from './mcpServerEntries';
 
 export interface ParametersSectionProps extends SectionProps {
   schema: JSONSchema;
@@ -62,6 +63,8 @@ export interface ParametersSectionProps extends SectionProps {
   connections?: EditorConnections;
   /** The DAG-level keys that a model step inherits, from the draft. */
   modelDefaults?: ModelDefaults;
+  /** The text of the DAG, whose YAML nodes tell what the form can edit. */
+  docText?: string;
 }
 
 /** Time between the last form change and the field edits that it sends. */
@@ -267,6 +270,7 @@ export function ParametersSection({
   customActions,
   connections = NO_CONNECTIONS,
   modelDefaults,
+  docText,
   candidates,
 }: ParametersSectionProps): ReactElement {
   const { ts } = useI18n();
@@ -297,6 +301,14 @@ export function ParametersSection({
     }
     return form;
   }, [fullSchema, large, isRouter, modelAction]);
+
+  const mcpServersShared = useMemo(
+    () =>
+      modelAction !== null &&
+      docText !== undefined &&
+      stepFieldShared(docText, step.key, ['with', MCP_SERVERS_PROPERTY]),
+    [modelAction, docText, step.key]
+  );
 
   const known = useMemo(
     () => Object.keys(fullSchema?.properties ?? {}),
@@ -529,6 +541,8 @@ export function ParametersSection({
       {modelAction && (
         <McpServersSection
           action={modelAction}
+          refusal={mcpServersRefusal(modelAction, step.value.with)}
+          shared={mcpServersShared}
           value={
             isPlainObject(step.value.with)
               ? step.value.with[MCP_SERVERS_PROPERTY]
