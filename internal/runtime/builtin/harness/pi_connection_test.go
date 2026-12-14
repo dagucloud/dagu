@@ -47,8 +47,8 @@ func parsePiModels(t *testing.T, content []byte) piProviders {
 // config and where the CLI can write its state and its sessions. dagu
 // points at the relay of the attempt and reads the relay secret from a
 // variable. The attempt gets the model of the DAG's llm block, its effort
-// as the thinking level, no project-local files, and no connection or
-// effort flag. A request with the relay secret reaches the provider with
+// as the thinking level, no project-local, instruction, or skill files,
+// and no connection or effort flag. A request with the relay secret reaches the provider with
 // the connection's key, and the relay and the folders end with the attempt
 // (Spec 093 "Adapters").
 func TestPiConnection(t *testing.T) {
@@ -58,7 +58,7 @@ func TestPiConnection(t *testing.T) {
 
 	agentDir, secret := env["PI_CODING_AGENT_DIR"], env["MODEL_RELAY_API_KEY"]
 	assert.NotEqual(t, "/home/user/.pi/agent", agentDir)
-	assert.Equal(t, "models.json\n", run.file(t, "config"), "the folder holds no login and no other settings")
+	assert.Equal(t, "models.json\nsettings.json\n", run.file(t, "config"), "the folder holds no login and no other settings")
 	assert.NotContains(t, env, "PI_CODING_AGENT_SESSION_DIR", "the sessions stay in the folder")
 	modelsPath := filepath.Join(agentDir, "models.json")
 	info, err := os.Stat(modelsPath)
@@ -77,7 +77,7 @@ func TestPiConnection(t *testing.T) {
 		"id": "claude-sonnet-4-6", "reasoning": true, "thinkingLevelMap": map[string]any{"xhigh": "xhigh"},
 	}}, dagu.Models, "pi applies a thinking level only to a model that reasons")
 	args := run.file(t, "args")
-	assert.Equal(t, "--provider\ndagu\n-p\nReview.\n--model\nclaude-sonnet-4-6\n--no-approve\n--thinking\nhigh\n", args)
+	assert.Equal(t, "--provider\ndagu\n-p\nReview.\n--model\nclaude-sonnet-4-6\n--no-approve\n--no-context-files\n--no-skills\n--thinking\nhigh\n", args)
 	assert.Len(t, secret, 43, "32 random bytes")
 	assert.NotContains(t, args, secret)
 	assert.NotContains(t, string(content), secret)
