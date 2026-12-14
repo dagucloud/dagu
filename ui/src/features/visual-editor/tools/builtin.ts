@@ -58,6 +58,20 @@ function isPatternList(value: unknown): boolean {
 }
 
 /**
+ * Whether the form edits value as the `shell` entry of `builtin`: a map
+ * with no key besides `allow` and `deny`. A key besides them would be lost
+ * when the shell goes, and `shell: true` would allow every command.
+ */
+export function isShellForm(value: unknown): boolean {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    !Array.isArray(value) &&
+    Object.keys(value).every((key) => key === 'allow' || key === 'deny')
+  );
+}
+
+/**
  * Whether the loader takes value as the `shell` entry of `builtin`: the
  * keys `allow`, a non-empty list of command patterns, and `deny`, a list
  * of command patterns.

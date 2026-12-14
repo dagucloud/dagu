@@ -7,6 +7,7 @@ import {
   CopyPlus,
   PanelRightOpen,
   Play,
+  ShieldCheck,
   Trash2,
 } from 'lucide-react';
 import {
@@ -44,6 +45,7 @@ import { DASHED } from '../edges/dash';
 import { Position } from '../engine';
 import { actionIcon } from '../icons';
 import { statusCardClass } from '../statusStyle';
+import type { CanvasNodeWithRoutes } from '../types';
 import {
   COMPACT_CAPTION_HEIGHT,
   COMPACT_CAPTION_WIDTH,
@@ -505,6 +507,35 @@ export function ReusedMarker({
 }
 
 /**
+ * The mark of an agent step that runs with the sandbox (Spec 091 UI
+ * contract). Nothing for any other step.
+ */
+export function SandboxMark({
+  node,
+  className,
+}: {
+  node: CanvasNode;
+  className?: string;
+}) {
+  const { ts } = useI18n();
+  if (!(node as CanvasNodeWithRoutes).ai?.sandbox) {
+    return null;
+  }
+  const label = ts('Runs in the sandbox');
+  return (
+    <span
+      data-testid="ve-node-sandbox"
+      role="img"
+      title={label}
+      aria-label={label}
+      className={cn('flex shrink-0 text-muted-foreground', className)}
+    >
+      <ShieldCheck className="size-3.5" aria-hidden="true" />
+    </span>
+  );
+}
+
+/**
  * Icon, label and subtitle of a node, with run state. The issue badges sit
  * on the top right corner of the card. A failed step shows the first line of
  * its error in place of the subtitle.
@@ -562,6 +593,7 @@ export function NodeHeader({
             )
           )}
           <ConditionMarks node={node} />
+          <SandboxMark node={node} />
           <NodeRunsMarker run={node.run} />
           <RepeatMarker node={node} />
           <RunMeta run={node.run} />
@@ -636,6 +668,7 @@ export function NodeCompactBody({
           <ReusedMarker node={node} />
         </span>
       )}
+      <SandboxMark node={node} className="absolute left-0.5 top-0.5" />
       <IssueBadges
         corner
         issues={node.issues}
