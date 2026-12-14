@@ -72,7 +72,7 @@ func gatewayProviderType(name string, protocol connection.Protocol) (llmpkg.Prov
 		return llmpkg.ProviderAnthropic, nil
 	case connection.ProtocolOpenAIChat:
 		return llmpkg.ProviderOpenAI, nil
-	case connection.ProtocolOpenAIResponses:
+	case connection.ProtocolOpenAIResponses, connection.ProtocolGeminiGenerateContent:
 	}
 	return "", fmt.Errorf("connection %q: %w: chat.completion does not speak %s", name, connection.ErrProtocolMismatch, protocol)
 }

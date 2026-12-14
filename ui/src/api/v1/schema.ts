@@ -11831,7 +11831,7 @@ export interface components {
             updatedAt: string;
         };
         /**
-         * @description The header that carries a model connection's key: x-api-key, or Authorization with bearer.
+         * @description The header that carries a model connection's key: x-api-key, x-goog-api-key, or Authorization with bearer.
          * @enum {string}
          */
         ModelAuth: ModelAuth;
@@ -11930,7 +11930,7 @@ export interface components {
             provider?: CreateConnectionRequestProvider;
             /** @description model only, and required: a preset ID, such as anthropic or ollama, or custom. It never changes. */
             preset?: string;
-            /** @description model only: the protocols the connection serves, keyed by anthropic-messages, openai-chat, or openai-responses. Omitted, every protocol of the preset with its defaults. A protocol the preset lacks is refused; custom takes any. */
+            /** @description model only: the protocols the connection serves, keyed by anthropic-messages, openai-chat, openai-responses, or gemini-generate-content. Omitted, every protocol of the preset with its defaults. A protocol the preset lacks is refused; custom takes any. */
             protocols?: {
                 [key: string]: components["schemas"]["ModelProtocolRequest"];
             };
@@ -12070,7 +12070,7 @@ export interface components {
             hasModelsUrl: boolean;
         };
         /**
-         * @description The form of a model API: Anthropic Messages, OpenAI Chat Completions, or OpenAI Responses.
+         * @description The form of a model API: Anthropic Messages, OpenAI Chat Completions, OpenAI Responses, or the Gemini API's generateContent.
          * @enum {string}
          */
         ModelProtocolName: ModelProtocolName;
@@ -34984,6 +34984,7 @@ export enum ConnectionStatus {
 }
 export enum ModelAuth {
     x_api_key = "x-api-key",
+    x_goog_api_key = "x-goog-api-key",
     bearer = "bearer"
 }
 export enum CatalogModelEfforts {
@@ -35030,7 +35031,8 @@ export enum ConnectionRedirectMode {
 export enum ModelProtocolName {
     anthropic_messages = "anthropic-messages",
     openai_chat = "openai-chat",
-    openai_responses = "openai-responses"
+    openai_responses = "openai-responses",
+    gemini_generate_content = "gemini-generate-content"
 }
 export enum EffortLevel {
     low = "low",
