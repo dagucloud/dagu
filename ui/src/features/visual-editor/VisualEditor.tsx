@@ -105,6 +105,7 @@ import {
   StepSideDrawer,
 } from '@/features/dags/components/step-details/StepSideDrawer';
 import { buildActionCatalog, StepInspector } from './inspector';
+import { useInspectorView } from './inspector/InspectorViewContext';
 import {
   buildReferenceCandidates,
   declaresRepeat,
@@ -484,6 +485,7 @@ export function VisualEditor(props: VisualEditorProps): ReactElement {
     handleRef,
   } = props;
   const { ts } = useI18n();
+  const inspectorView = useInspectorView();
   const { schema } = useSchema();
   const details = validation?.dag;
   const inheritedType = validation?.inheritedType ?? details?.type;
@@ -1177,6 +1179,13 @@ export function VisualEditor(props: VisualEditorProps): ReactElement {
       // Opening a step shows its YAML first; the form is one click away. A
       // step that calls a workflow opens it, when the host can.
       case 'openInspector': {
+        // A sub-node of the canvas opens the form on its section.
+        if (command.focus !== undefined) {
+          showFormFor(command.step);
+          const focus = command.focus;
+          startTransition(() => inspectorView.setFocusPath(focus));
+          return;
+        }
         const name = serverNameOf(command.step);
         if (name !== null && onOpenCall?.(name)) return;
         // Without a YAML view of the host, the form is the view of a step.

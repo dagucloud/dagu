@@ -2435,3 +2435,59 @@ describe('VisualCanvas ghost step', () => {
     expect(screen.queryByTestId('ve-canvas-ghost')).toBeNull();
   });
 });
+
+describe('VisualCanvas AI slots', () => {
+  const agentModel = makeModel([
+    makeStep({
+      key: 'steps[0]',
+      explicitName: 'ask',
+      kind: 'action',
+      action: 'agent.run',
+      value: {
+        name: 'ask',
+        action: 'agent.run',
+        with: { provider: 'claude', connection: 'main', model: 'opus' },
+      },
+    }),
+  ]);
+  const agentGraph = buildCanvasGraph({
+    model: agentModel,
+    names: makeNames(agentModel),
+    issues: { byStep: {}, dag: [] },
+  });
+
+  it('opens the Model section from the Model node', () => {
+    const { props } = renderCanvas({ graph: agentGraph });
+    fireEvent.click(screen.getByRole('button', { name: 'Model: opus, main' }));
+    expect(props.onCommand).toHaveBeenCalledWith({
+      kind: 'openInspector',
+      step: 'steps[0]',
+      focus: 'with.model',
+    });
+  });
+
+  it('opens the add control of an empty slot from its "+"', () => {
+    const { props } = renderCanvas({ graph: agentGraph });
+    fireEvent.click(screen.getByRole('button', { name: 'Add a skill to ask' }));
+    expect(props.onCommand).toHaveBeenCalledWith({
+      kind: 'openInspector',
+      step: 'steps[0]',
+      focus: 'with.skills',
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Add a tool to ask' }));
+    expect(props.onCommand).toHaveBeenLastCalledWith({
+      kind: 'openInspector',
+      step: 'steps[0]',
+      focus: 'with.dags',
+    });
+  });
+
+  it('draws the Model node without "+" in a read-only view', () => {
+    renderCanvas({ graph: agentGraph, readOnly: true });
+    expect(
+      screen.getByRole('button', { name: 'Model: opus, main' })
+    ).toBeInTheDocument();
+    expect(document.querySelector('[data-shape="add"]')).toBeNull();
+    expect(screen.queryByRole('button', { name: /^Add a / })).toBeNull();
+  });
+});

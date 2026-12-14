@@ -53,6 +53,10 @@ import { parseDagDoc } from '../doc';
 import { useRunOverlay } from '../run/useRunOverlay';
 import { realSchema } from '../inspector/__tests__/realSchema';
 import {
+  InspectorViewProvider,
+  useInspectorViewState,
+} from '../inspector/InspectorViewContext';
+import {
   scopeHttpJq,
   yamlArraySteps,
   yamlUnreadable,
@@ -2061,6 +2065,54 @@ describe.skipIf(realSchema === null)('VisualEditor seams of the NDV', () => {
       );
     } finally {
       roots.remove();
+    }
+  });
+});
+
+describe.skipIf(realSchema === null)('VisualEditor AI slots', () => {
+  function Split({ children }: { children: ReactNode }) {
+    return (
+      <InspectorViewProvider value={useInspectorViewState()}>
+        {children}
+      </InspectorViewProvider>
+    );
+  }
+
+  // A sub-node of the canvas opens the form, not the YAML, on the field of
+  // its slot.
+  it('opens the section of each sub-node', () => {
+    const initial = [
+      'steps:',
+      '  - name: ask',
+      '    action: agent.run',
+      '    with:',
+      '      provider: claude',
+      '      model: opus',
+      '      prompt: hi',
+      '',
+    ].join('\n');
+    state.text = initial;
+    render(
+      wrap(
+        <Split>
+          <Harness initial={initial} bar />
+        </Split>
+      )
+    );
+
+    const opens = [
+      ['Model: opus, claude', 'with.model'],
+      ['Add a tool to ask', 'with.dags'],
+      ['Add a skill to ask', 'with.skills'],
+    ] as const;
+    for (const [name, field] of opens) {
+      fireEvent.click(screen.getByRole('button', { name }));
+      const box = screen
+        .getByTestId('ve-inspector')
+        .querySelector(`[data-field-path="${field}"]`);
+      expect(box, field).toContainElement(
+        document.activeElement as HTMLElement
+      );
     }
   });
 });

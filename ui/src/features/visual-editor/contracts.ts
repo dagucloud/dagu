@@ -447,7 +447,9 @@ export interface CanvasGraphInput {
   overlay?: RunOverlay;
 }
 export type CanvasCommand =
-  | { kind: 'openInspector'; step: StepKey }
+  // `focus` is a field path relative to the step (`with.model`): the form
+  // opens on it in place of the YAML.
+  | { kind: 'openInspector'; step: StepKey; focus?: string }
   | { kind: 'runStep'; step: StepKey }
   | { kind: 'showRun'; step: StepKey }
   | { kind: 'rename'; step: StepKey }
