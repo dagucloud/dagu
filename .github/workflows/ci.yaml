@@ -280,6 +280,7 @@ jobs:
 
       - name: Check llms.txt is current
         run: |
+          git ls-files --error-unmatch llms.txt llms-full.txt
           make llms
           git diff --exit-code -- llms.txt llms-full.txt || (echo "llms.txt or llms-full.txt is stale. Please run 'make llms'" && exit 1)
 

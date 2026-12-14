@@ -112,7 +112,7 @@ func Generate(opts Options) (Files, error) {
 				return Files{}, fmt.Errorf("%s: %w", label, err)
 			}
 			guide = parseGuide(content)
-		} else if when, ok := guide[filepath.ToSlash(file)]; ok {
+		} else if when := guide[filepath.ToSlash(file)]; when != "" {
 			description = "Load " + when
 		}
 		if description == "" {

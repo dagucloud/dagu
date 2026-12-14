@@ -114,30 +114,40 @@ func TestGenerateFailsWhenRequiredReferenceIsMissing(t *testing.T) {
 }
 
 // The index takes each reference's description from the reference guide in
-// SKILL.md, so a reference the guide does not list fails the generation.
-func TestGenerateFailsWhenGuideOmitsReference(t *testing.T) {
+// SKILL.md, so a reference without guide text fails the generation.
+func TestGenerateFailsWithoutGuideDescription(t *testing.T) {
 	t.Parallel()
 
-	sourceDir := writeSkillTree(t)
-	skillPath := filepath.Join(sourceDir, "SKILL.md")
-	skill, err := os.ReadFile(skillPath)
-	if err != nil {
-		t.Fatalf("read SKILL.md: %v", err)
-	}
-	trimmed := strings.Replace(string(skill), "- `references/build.md` when building files\n", "", 1)
-	if err := os.WriteFile(skillPath, []byte(trimmed), 0o644); err != nil {
-		t.Fatalf("write SKILL.md: %v", err)
-	}
+	const entry = "- `references/build.md` when building files\n"
+	for name, replacement := range map[string]string{
+		"omitted entry": "",
+		"empty entry":   "- `references/build.md`\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 
-	_, err = llmsgen.Generate(llmsgen.Options{
-		SourceDir:    sourceDir,
-		SourcePrefix: "skills/dagu",
-	})
-	if err == nil {
-		t.Fatal("Generate() error = nil, want missing guide entry error")
-	}
-	if !strings.Contains(err.Error(), "references/build.md") {
-		t.Fatalf("Generate() error = %q, want missing build reference path", err)
+			sourceDir := writeSkillTree(t)
+			skillPath := filepath.Join(sourceDir, "SKILL.md")
+			skill, err := os.ReadFile(skillPath)
+			if err != nil {
+				t.Fatalf("read SKILL.md: %v", err)
+			}
+			edited := strings.Replace(string(skill), entry, replacement, 1)
+			if err := os.WriteFile(skillPath, []byte(edited), 0o644); err != nil {
+				t.Fatalf("write SKILL.md: %v", err)
+			}
+
+			_, err = llmsgen.Generate(llmsgen.Options{
+				SourceDir:    sourceDir,
+				SourcePrefix: "skills/dagu",
+			})
+			if err == nil {
+				t.Fatal("Generate() error = nil, want missing description error")
+			}
+			if !strings.Contains(err.Error(), "references/build.md") {
+				t.Fatalf("Generate() error = %q, want build reference path", err)
+			}
+		})
 	}
 }
 
