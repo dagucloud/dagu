@@ -405,7 +405,7 @@ func (p *dagParamPlan) rejectUndeclaredParams(overrides []paramPair) error {
 
 	var accepted []string
 	if p.kind == dagParamKindLegacy {
-		accepted = slices.Collect(maps.Keys(namedParamNames(p.entries)))
+		accepted = slices.Collect(maps.Keys(legacyParamNames(p.entries)))
 	} else {
 		accepted = slices.Clone(p.schemaOrder)
 	}
@@ -420,12 +420,17 @@ func (p *dagParamPlan) rejectUndeclaredParams(overrides []paramPair) error {
 	)
 }
 
-// namedParamNames returns the names of the entries that are not positional.
-func namedParamNames(entries []dagParamEntry) map[string]struct{} {
+// legacyParamNames returns the names a legacy params list declares: its
+// named entries and its bare words, as `params: [TARGET]` declares a param
+// named TARGET without a default.
+func legacyParamNames(entries []dagParamEntry) map[string]struct{} {
 	names := make(map[string]struct{})
 	for _, e := range entries {
-		if e.Name != "" && !isPositionalName(e.Name) {
+		switch {
+		case e.Name != "" && !isPositionalName(e.Name):
 			names[e.Name] = struct{}{}
+		case isParamReferenceName(e.Value):
+			names[e.Value] = struct{}{}
 		}
 	}
 	return names
@@ -434,14 +439,14 @@ func namedParamNames(entries []dagParamEntry) map[string]struct{} {
 // acceptsParam reports whether a run of the DAG can pass the named param: a
 // name the DAG or its base config declares, an internal runtime param, or a
 // name a params schema admits through patternProperties or
-// additionalProperties. A plan for an external schema the load did not read
-// accepts any name.
+// additionalProperties. A plan that cannot list the declared names leaves the
+// decision to the schema's validation.
 func (p *dagParamPlan) acceptsParam(name string) bool {
-	if p.namesUnread || isInternalRuntimeParam(name) || isDeclaredRuntimeParam(p.inheritedNames, name) {
+	if p.namesUnknown || isInternalRuntimeParam(name) || isDeclaredRuntimeParam(p.inheritedNames, name) {
 		return true
 	}
 	if p.kind == dagParamKindLegacy {
-		_, declared := namedParamNames(p.entries)[name]
+		_, declared := legacyParamNames(p.entries)[name]
 		return declared
 	}
 	_, declared := p.schemaProperties[name]

@@ -37,9 +37,11 @@ type dagParamPlan struct {
 	// inheritedNames holds the named params the base config declares and the
 	// DAG does not. Overrides of them pass through without validation.
 	inheritedNames map[string]struct{}
-	// namesUnread marks a plan that stands in for an external schema the
-	// load did not read. It does not know the declared names.
-	namesUnread bool
+	// namesUnknown marks a plan that cannot list the declared names: one
+	// that stands in for an external schema the load did not read, or a
+	// schema that declares its properties through $ref or composition. The
+	// schema's validation decides which names a run passes.
+	namesUnknown bool
 }
 
 type dagParamEntry struct {
@@ -323,7 +325,7 @@ func buildDAGParamPlan(ctx buildContext, d *dag) (*dagParamPlan, error) {
 			if err != nil {
 				return nil, err
 			}
-			plan.namesUnread = true
+			plan.namesUnknown = true
 			return plan, nil
 		}
 		if _, isRef := decl.(string); isRef && ctx.opts.Has(buildFlagNoSchemaFetch) {
@@ -490,6 +492,7 @@ func buildExternalSchemaParamPlan(input any, workingDir, dagLocation string) (*d
 		schemaProperties: schemaProperties,
 		schemaPatterns:   schemaPatternKeys(root),
 		schemaOpen:       schemaAdmitsAdditionalProperties(root),
+		namesUnknown:     schemaComposesProperties(root),
 		entries:          entries,
 	}
 

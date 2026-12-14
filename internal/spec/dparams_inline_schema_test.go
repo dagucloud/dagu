@@ -567,6 +567,26 @@ params:
 	assert.Contains(t, dag.Params, "other=foo")
 }
 
+// A schema that declares its properties through composition leaves the
+// names to its own validation.
+func TestSchemaParams_ComposedSchemaAcceptsItsProperties(t *testing.T) {
+	t.Parallel()
+
+	yaml := []byte(`
+name: composed-schema
+params:
+  schema:
+    type: object
+    allOf:
+      - properties:
+          region:
+            type: string
+`)
+	dag, err := LoadYAML(context.Background(), yaml, WithoutEval(), WithParams("region=us"))
+	require.NoError(t, err)
+	assert.Contains(t, dag.Params, "region=us")
+}
+
 // U20: ParamsJSON is produced correctly
 func TestBuildInlineSchemaParamPlan_ParamsJSONCorrect(t *testing.T) {
 	t.Parallel()

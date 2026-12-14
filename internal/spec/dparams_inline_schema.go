@@ -98,6 +98,7 @@ func buildInlineSchemaParamPlan(input any, skipValidation bool) (*dagParamPlan, 
 		schemaProperties: schemaProperties,
 		schemaPatterns:   schemaPatternKeys(root),
 		schemaOpen:       schemaAdmitsAdditionalProperties(root),
+		namesUnknown:     schemaComposesProperties(root),
 		entries:          entriesFromTypedMap(typedDefaults, schemaOrder),
 	}
 
@@ -209,6 +210,15 @@ func schemaAdmitsAdditionalProperties(root *jsonschema.Schema) bool {
 	}
 	ap := root.AdditionalProperties
 	return ap.Not == nil || !isEmptySchema(ap.Not)
+}
+
+// schemaComposesProperties reports whether a params schema can declare
+// properties outside its root properties, through $ref or a composition
+// keyword.
+func schemaComposesProperties(root *jsonschema.Schema) bool {
+	return root != nil && (root.Ref != "" || root.DynamicRef != "" ||
+		len(root.AllOf) > 0 || len(root.AnyOf) > 0 || len(root.OneOf) > 0 ||
+		root.If != nil || len(root.DependentSchemas) > 0)
 }
 
 func schemaPatternKeys(root *jsonschema.Schema) []string {
