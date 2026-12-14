@@ -5,7 +5,12 @@ package agentcli
 
 import (
 	"encoding/json"
+	"fmt"
+	"math"
+	"os/exec"
+	"slices"
 	"strings"
+	"time"
 
 	"github.com/dagucloud/dagu/v2/internal/connection"
 	"github.com/dagucloud/dagu/v2/internal/ir"
@@ -15,7 +20,7 @@ import (
 func init() {
 	define(CLI{
 		Name:       "pi",
-		Harness:    Invocation{Binary: "pi", Prompt: Prompt{Mode: ir.HarnessPromptModeFlag, Flag: "-p"}},
+		Harness:    piHarness,
 		SkillAgent: &SkillAgent{ID: "pi"},
 		Model: &ModelAdapter{
 			Protocols: []connection.Protocol{
@@ -27,8 +32,27 @@ func init() {
 			Environ:   piEnvironment,
 			Files:     piConfig,
 		},
+		MCP: &MCP{
+			Prefix:      mcpToolPrefix,
+			MaxToolName: piMaxToolName,
+			Deliver:     piDeliver,
+		},
+		Agent: &Driver{
+			Build:         piCommand,
+			Read:          parsePiStream,
+			System:        &SystemInput{File: true},
+			Tools:         piTools,
+			Skills:        SkillTools{},
+			Turns:         RelayTurns{IsTurn: piTurnRequest},
+			BridgeMissed:  piBridgeMissed,
+			GatewayMissed: piGatewayMissed,
+			ToolCalls:     piToolCalls,
+		},
 	})
 }
+
+// piHarness is how harness.run runs pi.
+var piHarness = Invocation{Binary: "pi", Prompt: Prompt{Mode: ir.HarnessPromptModeFlag, Flag: "-p"}}
 
 // The pi adapter of Spec 093 "Adapters": an attempt of pi on a model
 // connection selects the provider dagu of a models.json in the config
@@ -150,4 +174,167 @@ func piEnvironment(env []string, _, secret, configDir string) []string {
 	}
 	out = LoopbackNoProxy(out)
 	return append(out, piAgentDirEnv+"="+configDir, relayKeyEnv+"="+secret)
+}
+
+// The pi driver of Spec 091, "The provider pi": `pi --mode json` runs one
+// prompt and writes one JSON event per line. The adapter's options and
+// arguments select the provider dagu and keep the user's and the project's
+// configuration out, as on harness.run. The loopback MCP servers of the
+// attempt are servers of the mcp.json of the agent folder. The tool bridge
+// also serves the skills of the step, which the system text lists, since
+// pi lists the skills that it loads only to a model with its read tool.
+
+// piTools are the built-in tools of pi for each tool of Spec 090. pi's
+// shell tool takes every command, and no pattern limits it, so a step
+// cannot turn on shell.
+var piTools = ToolControl{
+	"read": {"read"}, "write": {"write"}, "edit": {"edit"}, "search": {piGrepTool, piFindTool, "ls"},
+}
+
+const (
+	// piGrepTool and piFindTool are the tools of pi that run rg and fd.
+	piGrepTool = "grep"
+	piFindTool = "find"
+	// piMCPFile is the file of the agent folder that lists the MCP servers.
+	piMCPFile = "mcp.json"
+	// piMCPExtension is the built-in extension of pi that connects to the
+	// MCP servers of mcp.json.
+	piMCPExtension = "builtin:mcp"
+	// piCallCeilingSec is pi's time limit for one call of a tool of a
+	// loopback MCP server with no CallTimeout: a day.
+	piCallCeilingSec = 24 * 60 * 60
+	// piMaxCallSec is the longest time limit for a call that pi keeps: with
+	// a longer one, pi never connects to the server and says nothing.
+	piMaxCallSec = 2147483
+)
+
+// piSearchPrograms are the programs that the tools grep and find of pi
+// run, each with the names under which pi looks for it on the PATH. With
+// no network of its own, pi cannot download a missing one.
+var piSearchPrograms = [][]string{{"rg"}, {"fd", "fdfind"}}
+
+// piServerAuthEnv names, for each loopback MCP server that pi takes, the
+// variable from which pi reads the secret of the server. A name that
+// starts with DAGU_ would not reach the process of an agent step.
+var piServerAuthEnv = map[string]string{BridgeServer: "TOOL_BRIDGE_AUTH", GatewayServer: "MCP_GATEWAY_AUTH"}
+
+// piCommand is the Build of pi: the command of an attempt for in. pi runs
+// the prompt in JSON mode with no session, no network of its own, no
+// prompt template, and no extension but its MCP support for the servers of
+// the attempt. It gets the system text as a file, and only the built-in
+// tools of the step and the tools of the loopback MCP servers.
+func piCommand(in Input) (Command, error) {
+	tools, err := piToolList(in)
+	if err != nil {
+		return Command{}, err
+	}
+	args := []string{"--mode", "json", "--no-session", "--offline", "--no-prompt-templates", "--no-extensions"}
+	args = append(args, in.MCP.Args...)
+	args = append(args, in.Attempt.Args...)
+	args = append(args, piHarness.Flags(in.Attempt.Options)...)
+	if in.SystemFile != "" {
+		args = append(args, "--append-system-prompt", in.SystemFile)
+	}
+	if len(tools) == 0 {
+		args = append(args, "--no-tools")
+	} else {
+		args = append(args, "--tools", strings.Join(tools, ","))
+	}
+	return Command{Args: append(args, "--", piPrompt(in.Prompt))}, nil
+}
+
+// piToolList returns the tools of pi that the attempt of in turns on: the
+// built-in tools of the step, and every tool of each loopback MCP server,
+// which pi drops unless the list names them. A step with search fails when
+// a program of piSearchPrograms is not on the PATH, since its tool would
+// fail each call.
+func piToolList(in Input) ([]string, error) {
+	var tools []string
+	if in.Tools != nil && in.Tools.Builtin != nil {
+		tools = piTools.Settings(in.Tools.Builtin)
+	}
+	if slices.Contains(tools, piGrepTool) {
+		for _, names := range piSearchPrograms {
+			if !slices.ContainsFunc(names, onPath) {
+				return nil, fmt.Errorf("the built-in tool search of pi runs %s, which is not on the PATH", names[0])
+			}
+		}
+	}
+	for _, server := range in.Servers {
+		tools = append(tools, mcpToolPrefix(server.Name)+"*")
+	}
+	return tools, nil
+}
+
+// onPath reports whether the program name is on the PATH.
+func onPath(name string) bool {
+	_, err := exec.LookPath(name)
+	return err == nil
+}
+
+// piPrompt returns prompt as the argument of pi after "--". pi attaches
+// the file that an argument starting with "@" names, and runs the command
+// that a prompt starting with "/" names, so such a prompt gets one leading
+// space, which pi passes to the model.
+func piPrompt(prompt string) string {
+	if strings.HasPrefix(prompt, "/") || strings.HasPrefix(prompt, "@") {
+		return " " + prompt
+	}
+	return prompt
+}
+
+// piMCPServer is a server of the mcp.json of an attempt.
+type piMCPServer struct {
+	URL     string            `json:"url"`
+	Headers map[string]string `json:"headers"`
+	// Exposure "direct" gives the model each tool of the server as a tool
+	// of its own.
+	Exposure string `json:"exposure"`
+	// Timeout is the time limit for a call, in seconds.
+	Timeout int64 `json:"timeout"`
+}
+
+// piDeliver is the Deliver of pi: the mcp.json of the agent folder of the
+// attempt with servers, each with the secret of the server in the variable
+// that its header names, and the MCP support of pi. pi calls each tool of
+// the servers without asking anyone. With no server, the attempt loads no
+// MCP support, since its command loads no extension.
+func piDeliver(servers []Server, files Files) (Delivery, error) {
+	if len(servers) == 0 {
+		return Delivery{}, nil
+	}
+	config := make(map[string]piMCPServer, len(servers))
+	var delivery Delivery
+	for _, server := range servers {
+		authEnv, ok := piServerAuthEnv[server.Name]
+		if !ok {
+			return Delivery{}, fmt.Errorf("pi takes no MCP server %q", server.Name)
+		}
+		config[server.Name] = piMCPServer{
+			URL:      server.URL,
+			Headers:  map[string]string{"Authorization": "Bearer ${" + authEnv + "}"},
+			Exposure: "direct",
+			Timeout:  piCallTimeout(server.CallTimeout),
+		}
+		delivery.Env = append(delivery.Env, authEnv+"="+server.Secret)
+	}
+	content, err := json.Marshal(map[string]any{"mcpServers": config})
+	if err != nil {
+		return Delivery{}, err
+	}
+	if _, err := files.Private(piMCPFile, content); err != nil {
+		return Delivery{}, err
+	}
+	delivery.Args = []string{"--extension", piMCPExtension}
+	return delivery, nil
+}
+
+// piCallTimeout returns pi's time limit for one call of a tool of a server
+// whose CallTimeout is timeout: timeout rounded up to a second, or
+// piCallCeilingSec for none, and at most piMaxCallSec.
+func piCallTimeout(timeout time.Duration) int64 {
+	if timeout <= 0 {
+		return piCallCeilingSec
+	}
+	return min(int64(math.Ceil(timeout.Seconds())), piMaxCallSec)
 }
