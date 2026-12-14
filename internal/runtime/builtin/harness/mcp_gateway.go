@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v2/internal/runctx"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
 	"github.com/dagucloud/dagu/v2/internal/runtime/builtin/internal/agenttools"
 	"github.com/dagucloud/dagu/v2/internal/runtime/executor"
@@ -52,10 +53,17 @@ func (a *agentHarness) startGateway(ctx context.Context, registry *agenttools.To
 	switch {
 	case errors.Is(err, errGatewayStopped):
 		return nil, nil, executor.NewAgentError(executor.AgentKindError, 1, reasonInterrupted, err)
-	case errors.Is(err, agenttools.ErrNoMCPGateway), errors.Is(err, errGatewayListener):
+	case errors.Is(err, agenttools.ErrNoMCPGateway), errors.Is(err, errGatewayListener), gatewayRefused(err):
 		return nil, nil, executor.NewAgentError(executor.AgentKindError, 1, reasonGatewayUnavailable, err)
 	}
 	return listener, closeGateway, err
+}
+
+// gatewayRefused reports whether err is the refusal of a gateway that the run
+// cannot use, such as one under a coordinator that does not serve it.
+func gatewayRefused(err error) bool {
+	var callErr *runctx.MCPCallError
+	return errors.As(err, &callErr) && callErr.Outcome == runctx.MCPGatewayUnavailable
 }
 
 var (

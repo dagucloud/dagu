@@ -289,6 +289,10 @@ $DAGU_HOME/
 - Every project, the default project included, keeps its skills in
   `skills/` at the top of its DAG directory. DAG discovery skips it. See
   [Spec 096](096-skills.md#terms).
+- Every project other than the default project keeps its A2A publishing
+  files in `a2a/` at the top of its DAG directory. DAG discovery skips it.
+  The default project's are in `paths.a2a_dir`. See
+  [Spec 111](111-a2a-agents.md#projects).
 - `paths.projects_dir` defaults to `projects` in the Dagu home that holds
   the default `dags` directory: the directory given by `--dagu-home`, else
   `$DAGU_HOME`, else `~/.dagu` when it exists. Without a Dagu home, it
@@ -400,7 +404,7 @@ when it is recreated.
 | Scope | Contents |
 | --- | --- |
 | Server | `config.yaml`, library DAG files, business calendars, the registry, the v2 webhook URLs that migration kept, users and their grants, API keys, OIDC and proxy authentication, the encryption key, license, upgrade check, the Dagu Cloud connection with its report and remote access state, remote nodes, coordinator and worker state (dispatch tasks, leases, active distributed runs, worker heartbeats, worker nodes), service registry, the scheduler lock, pause flag, and restart backoff, audit log, admin logs, notification channels and notification settings, incident providers, queues defined in `config.yaml` and the runs admitted to them |
-| Project | DAG files, base config, runs, logs, artifacts, run work directories, git sync settings and clone, process heartbeats, run events, DAG state, suspend flags, DAG settings, pins, views, scheduler state and checkpoints, watch state, slot index, backfills, materializations, agent session cleanups, secrets, profiles, notification routes, incident policies and incidents, wiki, skills, per-DAG webhooks and their public URLs, node inventories, trusted host keys, other queues |
+| Project | DAG files, base config, runs, logs, artifacts, run work directories, git sync settings and clone, process heartbeats, run events, DAG state, suspend flags, DAG settings, pins, views, scheduler state and checkpoints, watch state, slot index, backfills, materializations, agent session cleanups, secrets, profiles, notification routes, incident policies and incidents, wiki, skills, A2A publishing files, per-DAG webhooks and their public URLs, node inventories, trusted host keys, other queues |
 
 Rules:
 
