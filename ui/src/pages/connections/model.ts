@@ -4,6 +4,7 @@
 import {
   CreateConnectionRequestGrant,
   CreateConnectionRequestProvider,
+  CreateOAuthAppRequestProvider,
   ModelAuth,
   ModelProtocolName,
   type components,
@@ -12,10 +13,19 @@ import {
 type Connection = components['schemas']['Connection'];
 type ModelPreset = components['schemas']['ModelPreset'];
 type CreateConnectionRequest = components['schemas']['CreateConnectionRequest'];
+type CreateOAuthAppRequest = components['schemas']['CreateOAuthAppRequest'];
 type ModelProtocolRequest = components['schemas']['ModelProtocolRequest'];
+type ModelsUrlRequest = components['schemas']['ModelsUrlRequest'];
+type ShareOAuthAppRequest = components['schemas']['ShareOAuthAppRequest'];
 
 /** The preset that serves any provider and has no defaults. */
 export const CUSTOM_PRESET = 'custom';
+
+/**
+ * The key choice of a new model API that creates a shared key, which an
+ * admin's Share attaches to projects (Spec 093 "Shared Keys").
+ */
+export const SHARED_KEY = 'shared';
 
 /**
  * How long the page waits for a Reload or a Test of a model connection:
@@ -94,10 +104,14 @@ export type ModelDraft = {
   /** custom only: the models URL, or empty for none. */
   modelsUrl: string;
   modelsProtocol: ModelProtocolName | '';
-  /** api_key for the connection's own key, none for a local model. */
+  /**
+   * api_key for the connection's own key, none for a local model, and
+   * SHARED_KEY for a shared key.
+   */
   grant:
     | CreateConnectionRequestGrant.api_key
-    | CreateConnectionRequestGrant.none;
+    | CreateConnectionRequestGrant.none
+    | typeof SHARED_KEY;
 };
 
 export const EMPTY_MODEL_DRAFT: ModelDraft = {
@@ -164,29 +178,67 @@ export function modelDraftReady(
   );
 }
 
+/** The protocols and models URL that draft serves, as requests send them. */
+function endpointRequest(draft: ModelDraft): {
+  protocols: Record<string, ModelProtocolRequest>;
+  modelsUrl?: ModelsUrlRequest;
+} {
+  const protocols: Record<string, ModelProtocolRequest> = {};
+  for (const [protocol, entry] of servedProtocols(draft)) {
+    protocols[protocol] = { baseUrl: entry.baseUrl.trim(), auth: entry.auth };
+  }
+  if (draft.modelsUrl.trim() === '' || draft.modelsProtocol === '') {
+    return { protocols };
+  }
+  return {
+    protocols,
+    modelsUrl: { url: draft.modelsUrl.trim(), protocol: draft.modelsProtocol },
+  };
+}
+
 /** The create request of a model connection named name. */
 export function modelRequest(
   name: string,
   draft: ModelDraft,
   key: string
 ): CreateConnectionRequest {
-  const protocols: Record<string, ModelProtocolRequest> = {};
-  for (const [protocol, entry] of servedProtocols(draft)) {
-    protocols[protocol] = { baseUrl: entry.baseUrl.trim(), auth: entry.auth };
-  }
   const request: CreateConnectionRequest = {
     name,
     provider: CreateConnectionRequestProvider.model,
     preset: draft.preset,
-    grant: draft.grant,
-    protocols,
+    grant:
+      draft.grant === CreateConnectionRequestGrant.none
+        ? CreateConnectionRequestGrant.none
+        : CreateConnectionRequestGrant.api_key,
+    ...endpointRequest(draft),
   };
   if (draft.grant === CreateConnectionRequestGrant.api_key) request.key = key;
-  if (draft.modelsUrl.trim() !== '' && draft.modelsProtocol !== '') {
-    request.modelsUrl = {
-      url: draft.modelsUrl.trim(),
-      protocol: draft.modelsProtocol,
-    };
-  }
   return request;
+}
+
+/** The create request of a shared key named name. */
+export function sharedKeyRequest(
+  name: string,
+  draft: ModelDraft,
+  key: string
+): CreateOAuthAppRequest {
+  return {
+    name,
+    provider: CreateOAuthAppRequestProvider.model,
+    preset: draft.preset,
+    key,
+    ...endpointRequest(draft),
+  };
+}
+
+/**
+ * Where Share attaches a shared key: every project, now and later, or the
+ * named projects, which are workspaces while projects are off.
+ */
+export type ShareTarget = { all: boolean; projects: string[] };
+
+/** The share request of target, or null while it names nowhere. */
+export function shareRequest(target: ShareTarget): ShareOAuthAppRequest | null {
+  if (target.all) return { all: true };
+  return target.projects.length > 0 ? { projects: target.projects } : null;
 }

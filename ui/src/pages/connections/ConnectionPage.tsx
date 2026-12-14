@@ -300,9 +300,11 @@ function ConnectionView({
                 : ts('Reconnect')}
             </Button>
           )}
+          {/* A shared key's admin rotates it, not its connections. */}
           {canManage &&
             isModel &&
-            connection.grant === ConnectionGrant.api_key && (
+            connection.grant === ConnectionGrant.api_key &&
+            !connection.sharedKey && (
               <Button
                 size="sm"
                 variant={connected ? 'default' : 'primary'}
@@ -498,7 +500,7 @@ function ConnectionView({
 
       {canManage && isModel && (
         <RotateKeyDialog
-          connection={connection}
+          owner={connection}
           open={rotating}
           onClose={() => setRotating(false)}
           onRotated={() => {
@@ -517,7 +519,14 @@ function ConnectionView({
         initialFocus="cancel"
       >
         <div className="space-y-2 text-sm text-muted-foreground">
-          {isModel ? (
+          {connection.sharedKey ? (
+            <p>
+              {ts(
+                'Remove {name}? DAGs that name it fail when they start. The shared key {key} and its other connections stay.',
+                { name: connection.name, key: connection.sharedKey }
+              )}
+            </p>
+          ) : isModel ? (
             <p>
               {ts(
                 'Remove {name}? Its key and model list are deleted, and DAGs that name it fail when they start.',
