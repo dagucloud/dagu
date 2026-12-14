@@ -389,6 +389,7 @@ func (a *API) GetDAGSpec(ctx context.Context, request api.GetDAGSpecRequestObjec
 		Errors:                errs,
 		Warnings:              dag.BuildWarnings,
 		ValueReferenceNotices: valueReferenceNotices,
+		ReferenceScope:        buildReferenceScope(dag),
 	}, nil
 }
 

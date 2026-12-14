@@ -3045,6 +3045,8 @@ paths:
                     description: "Passive value-reference notices produced while loading this spec. These notices are not persisted."
                     items:
                       $ref: "#/components/schemas/ValueReferenceNotice"
+                  referenceScope:
+                    $ref: "#/components/schemas/ReferenceScope"
                 required:
                   - spec
                   - errors
@@ -4370,6 +4372,8 @@ paths:
                     description: "The DAG spec in YAML format"
                   type:
                     $ref: "#/components/schemas/DAGType"
+                  referenceScope:
+                    $ref: "#/components/schemas/ReferenceScope"
                 required:
                   - spec
         "404":

@@ -2507,6 +2507,34 @@ func TestGetDAGDetailsHidesEnvValuesBelowDeveloper(t *testing.T) {
 	assert.Contains(t, envFor(auth.RoleViewer), "BASE_TOKEN="+config.MaskedValue)
 }
 
+// A reader cannot validate a spec, so the saved spec comes with the values
+// that its steps can reference.
+func TestGetDAGSpecIncludesReferenceScope(t *testing.T) {
+	t.Parallel()
+
+	helper := test.Setup(t)
+	dag := helper.DAG(t, "name: spec-scope\nparams:\n  - region: us\nsteps:\n  - run: echo hi\n")
+	apiImpl := localapi.New(
+		helper.DAGRepository,
+		helper.DAGRunRepository,
+		helper.QueueStore,
+		helper.ProcRepository,
+		helper.DAGRunMgr,
+		helper.Config,
+		nil,
+		helper.ServiceRegistry,
+		nil,
+		nil,
+	)
+
+	respObj, err := apiImpl.GetDAGSpec(context.Background(), api.GetDAGSpecRequestObject{FileName: dag.FileName()})
+	require.NoError(t, err)
+	resp := asGetDAGSpecResp(t, respObj)
+	require.NotNil(t, resp.ReferenceScope)
+	require.Len(t, resp.ReferenceScope.Params, 1)
+	require.Equal(t, "region", resp.ReferenceScope.Params[0].Name)
+}
+
 func TestGetDAGDetails_EditorHintsKeepDistinctDescriptions(t *testing.T) {
 	t.Parallel()
 

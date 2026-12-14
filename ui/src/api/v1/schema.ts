@@ -16538,6 +16538,7 @@ export interface operations {
                         warnings?: string[];
                         /** @description Passive value-reference notices produced while loading this spec. These notices are not persisted. */
                         valueReferenceNotices: components["schemas"]["ValueReferenceNotice"][];
+                        referenceScope?: components["schemas"]["ReferenceScope"];
                     };
                 };
             };
@@ -17981,6 +17982,7 @@ export interface operations {
                         /** @description The DAG spec in YAML format */
                         spec: string;
                         type?: components["schemas"]["DAGType"];
+                        referenceScope?: components["schemas"]["ReferenceScope"];
                     };
                 };
             };

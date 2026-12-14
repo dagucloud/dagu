@@ -63,7 +63,6 @@ import {
 import { StepRunTabs } from '../step/StepRunTabs';
 import { useStepRunActions } from '../step/useStepRunActions';
 import { runDagDetails } from './runDagDetails';
-import { useRunReferenceScope } from './useRunReferenceScope';
 import { useRunSpec, type RunSpec } from './useRunSpec';
 
 const VisualEditor = lazy(() => import('@/features/visual-editor'));
@@ -163,11 +162,6 @@ function RunCanvasBody({
   const [inputRoot, setInputRoot] = useState<HTMLDivElement | null>(null);
   const [outputRoot, setOutputRoot] = useState<HTMLDivElement | null>(null);
   const [handle, setHandle] = useState<VisualEditorHandle | null>(null);
-  const scope = useRunReferenceScope(text, fileName, ndvState !== null);
-  const withScope = useMemo<VisualEditorValidation | null>(
-    () => (validation ? { ...validation, referenceScope: scope } : null),
-    [validation, scope]
-  );
 
   const closeNdv = useCallback(() => {
     setUrl({ ndv: null }, { replace: true });
@@ -266,7 +260,7 @@ function RunCanvasBody({
                   dagName={dagName}
                   text={text}
                   onTextChange={ignoreText}
-                  validation={withScope}
+                  validation={validation}
                   editable={false}
                   isDirty={false}
                   customActions={NO_ACTIONS}
@@ -449,15 +443,17 @@ function RunSnapshot(props: RunSnapshotCanvasProps) {
   // A type from the base config is not in the snapshot text: the type of
   // the run decides how the canvas draws the steps.
   const specType = spec.type;
+  const referenceScope = spec.referenceScope;
   const validation = useMemo<VisualEditorValidation | null>(
     () =>
       details
         ? {
             dag: { ...runDagDetails(details, dagName), type: specType },
             issues: [],
+            referenceScope,
           }
         : null,
-    [details, dagName, specType]
+    [details, dagName, specType, referenceScope]
   );
 
   const back = useCallback(() => setUrl({ def: null }), [setUrl]);
