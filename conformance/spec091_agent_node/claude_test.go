@@ -199,15 +199,12 @@ func TestTimeout(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
 		fixture, dag, event string
-		codex               bool
 	}{
-		{"timeout.yaml", "timeout", `"subtype":"init"`, false},
-		{"codex_timeout.yaml", "codex_timeout", `"type":"thread.started"`, true},
+		{"timeout.yaml", "timeout", `"subtype":"init"`},
+		{"codex_timeout.yaml", "codex_timeout", `"type":"thread.started"`},
 	} {
 		t.Run(tc.fixture, func(t *testing.T) {
 			t.Parallel()
-			if tc.codex {
-			}
 			p := newProject(t)
 			result := p.start(tc.fixture)
 			result.ExpectNonZeroExitCode()
