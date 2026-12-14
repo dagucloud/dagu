@@ -245,7 +245,9 @@ process.
   answer's own, so the CLI does not repeat the request and the step's
   `retry_policy` decides ([Spec 091](091-agent-node.md#failure-kinds)). A
   refusal that [Failure Reasons](#failure-reasons) lets a later request
-  pass gets none.
+  pass gets none. A CLI can still send the request again, as its section
+  of Spec 091 states, and under a limit of model turns each repeat counts
+  as a turn.
 - It copies the body, and caches nothing.
 - The relay of an `agent.run` attempt with a limit of model turns
   ([Spec 091](091-agent-node.md#the-action), for a CLI whose section
