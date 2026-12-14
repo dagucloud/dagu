@@ -163,7 +163,7 @@ func compileAgentRun(ctx stepBuildContext, s *step) (*step, *ir.AgentRun, error)
 	src := agentRunSource{label: "with", raw: draft.with}
 	run, errs := readAgentRun(ctx, src, s)
 	if len(errs) > 0 {
-		return nil, nil, appendAgentRunNeeds(ctx, errs, run, s)
+		return nil, nil, appendAgentRunNeeds(ctx, errs, run)
 	}
 
 	compiled := *s
@@ -183,10 +183,10 @@ func compileAgentRun(ctx stepBuildContext, s *step) (*step, *ir.AgentRun, error)
 	return &compiled, run, nil
 }
 
-// appendAgentRunNeeds appends to errs, the errors of the agent.run step s,
-// the errors of the needs of run, its compiled form: the build of the DAG
-// does not check a step that failed.
-func appendAgentRunNeeds(ctx stepBuildContext, errs ir.ErrorList, run *ir.AgentRun, s *step) ir.ErrorList {
+// appendAgentRunNeeds appends to errs, the errors of an agent.run step, the
+// errors of the needs of run, its compiled form: the build of the DAG does
+// not check a step that failed.
+func appendAgentRunNeeds(ctx stepBuildContext, errs ir.ErrorList, run *ir.AgentRun) ir.ErrorList {
 	if run == nil || run.Provider == "" {
 		return errs
 	}
